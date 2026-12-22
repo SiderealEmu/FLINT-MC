@@ -2,6 +2,7 @@
 //! (the player's respawn config, saved like vanilla as `respawn` in the player data).
 
 use super::entity::Tracker;
+use super::super::shield::DamageFrom;
 use super::super::travel::Trip;
 use super::*;
 use crate::game::enchant;
@@ -32,12 +33,15 @@ impl Sim {
         let cause = if a.has("cause") { Some(self.arg_entity(a, "cause", src)?) } else { None };
         let attacker = cause.or(entity);
         let name = self.name_anywhere(target);
+        // Where it comes from: `at` a place, else whatever deals it.
+        let pos = if a.has("location") { Some(self.arg_pos(a, "location", src)?) } else { entity.and_then(|e| self.entity_pos(e)) };
         // The target is hurt in its own level.
         self.enter_ent(target);
         let hurt = if self.is_player(target) {
+            self.eng.damage_from = pos.map(|pos| DamageFrom { pos, direct_living: entity.filter(|&e| Some(e) == attacker), piercing: false, along: None });
             self.hurt(target, amount, kind, attacker, 0.0)
         } else if self.mob(target).is_some() {
-            self.hurt_mob(target, amount, kind, attacker)
+            self.hurt_mob_with(target, amount, crate::game::mob::Damage { kind, attacker, direct: entity, pos, breach: 0 })
         } else {
             // Items and experience orbs have 5 health and break when it runs out; falling
             // blocks and lit TNT take no damage.

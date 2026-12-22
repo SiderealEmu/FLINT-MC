@@ -332,7 +332,9 @@ impl Sim {
 
     /// `LightningRodBlock.updateNeighbours`: the block behind the rod's tip.
     fn rod_update_neighbours(&mut self, s: u16, p: P) {
-        self.update_neighbors_at(rel(p, opposite(facing(s))), kind::block(s));
+        let front = opposite(facing(s));
+        let way = self.set_out(Some(front), None);
+        self.update_neighbors_way(rel(p, front), kind::block(s), 6, way);
     }
 
     /// `LightningRodBlock.tick`: unpowered again.

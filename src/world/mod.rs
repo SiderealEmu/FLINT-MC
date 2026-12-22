@@ -6,6 +6,7 @@
 //! new terrain costs almost no RAM, and the template's network encoding is built once.
 //! Saves use vanilla's 26.x format so the same world opens in vanilla and in Flint.
 
+pub mod border;
 pub mod chunk;
 pub mod dim;
 pub mod dimgen;
@@ -176,6 +177,8 @@ pub struct World {
     #[allow(dead_code)]
     pub dir: PathBuf,
     spawn: Arc<Mutex<Spawn>>,
+    /// Where each dimension ends (shared by all of them).
+    borders: Arc<border::Borders>,
     compression_level: u32,
     started: Instant,
     /// Block entities that work on their own (furnaces, brewing stands...) in loaded chunks.
@@ -632,6 +635,7 @@ impl World {
             store: Mutex::new(RegionStore::new(region_dir)),
             dir: dir.to_path_buf(),
             spawn: Arc::new(Mutex::new(Spawn { set: spawn, now: spawn })),
+            borders: Arc::new(border::Borders::new()),
             compression_level,
             started: Instant::now(),
             lids: Default::default(),
@@ -706,6 +710,7 @@ impl World {
             store: Mutex::new(RegionStore::new(d.folder(dir).join("region"))),
             dir: dir.to_path_buf(),
             spawn: overworld.spawn.clone(),
+            borders: overworld.borders.clone(),
             compression_level: overworld.compression_level,
             started: overworld.started,
             tickers: Mutex::new(HashMap::new()),
@@ -758,6 +763,22 @@ impl World {
     pub fn spawn(&self) -> (f64, f64, f64) {
         let [x, y, z] = self.spawn_point().pos;
         (x as f64 + 0.5, y as f64, z as f64 + 0.5)
+    }
+
+    /// Where this dimension ends.
+    #[inline]
+    pub fn border(&self) -> border::Edges {
+        self.borders.get(self.dim)
+    }
+
+    /// Where any dimension of this world ends, open or not.
+    pub fn border_of(&self, d: dim::Dim) -> border::Edges {
+        self.borders.get(d)
+    }
+
+    /// The game moves a dimension's border (`/worldborder`, every tick while it moves).
+    pub fn set_border(&self, d: dim::Dim, e: border::Edges) {
+        self.borders.set(d, e);
     }
 
     /// Move the world spawn (`/setworldspawn`) and record it in level.dat.

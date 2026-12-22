@@ -480,21 +480,12 @@ impl Sim {
     /// scales, inside the destination's border.
     fn approximate_exit(&self, pos: [f64; 3], from: Dim, to: Dim) -> P {
         let scale = from.coordinate_scale() / to.coordinate_scale();
-        let (x, z) = self.border_clamp(to, pos[0] * scale, pos[2] * scale);
+        let (x, z) = self.world.border_of(to).clamp(pos[0] * scale, pos[2] * scale);
         [x.floor() as i32, pos[1].floor() as i32, z.floor() as i32]
     }
 
-    fn border_clamp(&self, d: Dim, x: f64, z: f64) -> (f64, f64) {
-        self.cmd.border.of(d).clamp(x, z)
-    }
-
-    /// The border's lowest x and z and highest x and z.
-    pub(super) fn border_bounds(&self, d: Dim) -> [f64; 4] {
-        self.cmd.border.of(d).bounds()
-    }
-
     pub(super) fn border_contains(&self, d: Dim, p: P) -> bool {
-        self.cmd.border.of(d).contains(p[0] as f64, p[2] as f64)
+        self.world.border_of(d).contains_block(p)
     }
 
     /// The chunks a portal search around `approx` looks in (16 blocks into the Nether, 128
@@ -611,7 +602,7 @@ impl Sim {
                 if max_start < min_start {
                     return None;
                 }
-                let (x, z) = self.border_clamp(d, (origin[0] - dir[0]) as f64, (origin[2] - dir[2]) as f64);
+                let (x, z) = self.world.border_of(d).clamp((origin[0] - dir[0]) as f64, (origin[2] - dir[2]) as f64);
                 let b = [x.floor() as i32, origin[1].clamp(min_start, max_start), z.floor() as i32];
                 for side in -1..2 {
                     for w in 0..2 {

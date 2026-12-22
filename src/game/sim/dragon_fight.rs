@@ -257,9 +257,10 @@ impl Sim {
         if let Some(m) = self.mobs.list.get_mut(&id) {
             m.vel = [m.vel[0] + vel[0], m.vel[1] + vel[1], m.vel[2] + vel[2]];
             m.tracker.sync_velocity = true;
-        } else if let Some(p) = self.players.get(&id) {
+        } else if let Some(p) = self.players.get_mut(&id) {
             if !p.dead && p.gamemode != 3 {
-                p.send(Event::Velocity(vel));
+                let v = p.melee.server_vel;
+                p.thrown([v[0] + vel[0], v[1] + vel[1], v[2] + vel[2]]);
             }
         }
     }

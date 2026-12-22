@@ -221,6 +221,7 @@ pub struct Env {
     pub in_powder_snow: bool,
     /// Touching water (`isInWater`), as of the last environment tick.
     pub in_water: bool,
+    pub in_lava: bool,
     /// Holding the sneak key (careful steps don't burn on magma blocks).
     pub sneaking: bool,
     pub extinguish_cooldown: i32,
@@ -279,7 +280,7 @@ pub struct PortalState {
 
 impl Default for Env {
     fn default() -> Env {
-        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
+        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, in_lava: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
     }
 }
 

@@ -5,6 +5,7 @@ use crate::data::blocks::registry;
 use crate::data::generated as ids;
 use crate::game::collide::{self, Who};
 use crate::game::physics::Aabb;
+use crate::world::border::Edges;
 use crate::world::chunk::Chunk;
 use crate::world::{ChunkPos, World};
 use std::cell::RefCell;
@@ -30,6 +31,10 @@ pub trait BlockView {
     /// none does. Chunks answer from their sections' palettes, without reading blocks.
     fn may_have(&self, _min: [i32; 3], _max: [i32; 3], _f: &dyn Fn(u16) -> bool) -> bool {
         true
+    }
+    /// The world's border (none in views without one).
+    fn border(&self) -> Edges {
+        Edges::NONE
     }
 }
 
@@ -124,6 +129,9 @@ impl BlockView for Region<'_> {
             (min[2] >> 4..=max[2] >> 4).any(|cz| self.with(cx, cz, |c| c.is_some_and(|c| (y0..=y1).any(|s| c.sections[s as usize].blocks.may_have(f)))))
         })
     }
+    fn border(&self) -> Edges {
+        self.world.border()
+    }
 }
 
 /// Collision boxes of the blocks a box touches, for nobody in particular.
@@ -162,9 +170,12 @@ pub fn has_collision<V: BlockView + ?Sized>(v: &V, area: &Aabb) -> bool {
     has_collision_for(v, &Who::NONE, area)
 }
 
-/// Whether a box overlaps a block `who` collides with (vanilla `noCollision(entity, box)`,
-/// blocks only).
+/// Whether a box overlaps a block `who` collides with, or the world border where it is near
+/// it (vanilla `noCollision(entity, box)`, without other entities).
 pub fn has_collision_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb) -> bool {
+    if who.at.is_some_and(|[x, z]| v.border().in_wall(x, z, area)) {
+        return true;
+    }
     let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
     let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
     let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);

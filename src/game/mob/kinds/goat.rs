@@ -74,7 +74,7 @@ fn drop_horn(m: &mut Mob, cx: &mut Cx) -> bool {
 
 /// `RAM_TARGET_CONDITIONS`.
 fn rams(cx: &Cx, e: &Ent) -> bool {
-    e.ty != ty::GOAT && (cx.mob_griefing || e.ty != ty::ARMOR_STAND)
+    e.ty != ty::GOAT && (cx.mob_griefing || e.ty != ty::ARMOR_STAND) && cx.view.border().contains_box(&e.bb)
 }
 
 const RAMMER: Rammer = Rammer {

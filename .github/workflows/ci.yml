@@ -142,9 +142,10 @@ jobs:
             ./bedrock_diff run -flint "$FLINT" -shard ${{ matrix.part }}/4 -out out
           fi
           # Fights between two Bedrock clients under Flint's default (Java) combat rules must
-          # give vanilla Java's damage and knockback (docs/combat.md).
+          # give vanilla Java's damage and knockback (docs/combat.md). Bedrock has no world
+          # border to compare with, so Flint's stand-in is checked alone too.
           if [ ${{ matrix.part }} = 1 ]; then
-            ./bedrock_diff run -flint "$FLINT" -only pvpj -out out_pvpj
+            ./bedrock_diff run -flint "$FLINT" -only pvpj,border -out out_pvpj
           fi
       - uses: actions/upload-artifact@v4
         if: always()

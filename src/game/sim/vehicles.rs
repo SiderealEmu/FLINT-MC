@@ -70,7 +70,7 @@ impl Sim {
         // level.noCollision(boat, box): blocks, and the entities a boat collides with
         // (solid or pushable ones, the player included).
         let bb = m.bb();
-        if mob::view::has_collision(&region, &bb) {
+        if mob::view::has_collision_for(&region, &crate::game::collide::Who::mob(&m), &bb) {
             return false;
         }
         let blocked_by_player = self.players.values().any(|o| {

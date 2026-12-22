@@ -71,6 +71,7 @@ impl Duel {
         for _ in 0..ticks {
             self.t.tick += 1;
             self.t.tick_player(self.a);
+            self.t.player_server_motion(self.v);
         }
         let v = self.t.players.get_mut(&self.v).unwrap();
         (v.health, v.invulnerable, v.dead) = (20.0, 0, false);
@@ -153,10 +154,11 @@ fn the_cooldown_is_the_same_for_both_editions() {
 fn java_knockback_is_the_same_for_both_editions() {
     for ed in EDITIONS {
         let mut d = duel(&format!("melee_kb_{ed:?}"), Rules::java(), ed, stack("stick", 1));
-        // A plain hit: 0.4 away and 0.4 up.
+        // A plain hit: 0.4 away and 0.3608 up (0.4 and half of what gravity pulls one who
+        // stands), as measured on the vanilla server.
         let (dmg, evs) = d.click();
         assert_eq!(dmg, 1.0);
-        assert!(near(pushes(&evs)[0], [0.0, 0.4, 0.4]), "{ed:?}: {:?}", pushes(&evs));
+        assert!(near(pushes(&evs)[0], [0.0, 0.3608, 0.4]), "{ed:?}: {:?}", pushes(&evs));
         // Sprinting: half a block more along the look, and the knockback sound.
         d.rest(20);
         d.sprint();
@@ -167,10 +169,10 @@ fn java_knockback_is_the_same_for_both_editions() {
         // A victim in the air is not lifted (Java).
         d.rest(20);
         d.attacker().sprinting = false;
-        d.victim().snap.pos.on_ground = false;
+        d.victim().melee.grounded = false;
         let (_, evs) = d.click();
-        assert!(near(pushes(&evs)[0], [0.0, 0.0, 0.4]), "{ed:?}: in the air {:?}", pushes(&evs));
-        d.victim().snap.pos.on_ground = true;
+        assert!(near(pushes(&evs)[0], [0.0, -0.0784, 0.4]), "{ed:?}: in the air {:?}", pushes(&evs));
+        d.victim().melee.grounded = true;
         // Inside the half second after a hit a stronger one only does the difference, and
         // does not push again.
         d.rest(20);
@@ -188,16 +190,26 @@ fn java_knockback_is_the_same_for_both_editions() {
 fn a_jump_changes_java_knockback_like_vanilla() {
     let mut d = duel("melee_jump", Rules::java(), Edition::Java, stack("stick", 1));
     let v = d.v;
-    // The victim jumps: vanilla's server keeps 0.42 of upward motion for it, fading 2% a tick.
-    let up = Pos { x: 0.5, y: -59.58, z: 2.5, yaw: 0.0, pitch: 0.0, on_ground: false };
-    d.t.moved(v, up);
-    d.t.tick_player(v);
+    // The victim jumps. Hit right away it still has the 0.42 of the jump, then gravity
+    // pulls: 0.3332 a tick later, 0.2481, 0.1648... (all measured on the vanilla server).
+    let mut at = Pos { x: 0.5, y: -59.58, z: 2.5, yaw: 0.0, pitch: 0.0, on_ground: false };
+    let mut vel = 0.42_f32 as f64;
+    for _ in 0..9 {
+        d.t.moved(v, at);
+        d.victim().invulnerable = 0;
+        let (_, evs) = d.click();
+        let p = pushes(&evs)[0];
+        assert!((p[1] - vel).abs() < 1.0e-6 && (p[2] - 0.4).abs() < 1.0e-9, "{p:?}, not {vel}");
+        d.t.player_server_motion(v);
+        vel = (vel - 0.08) * 0.98_f32 as f64;
+        at.y += vel;
+    }
+    // Landed, only the pull is left of it.
+    d.t.moved(v, Pos { y: -60.0, on_ground: true, ..at });
+    d.t.player_server_motion(v);
+    d.victim().invulnerable = 0;
     let (_, evs) = d.click();
-    let p = pushes(&evs)[0];
-    assert!((p[1] - 0.42f32 as f64 * 0.98).abs() < 1e-6 && (p[2] - 0.4).abs() < 1e-9, "{p:?}");
-    // Landed, nothing is left of it.
-    d.t.moved(v, Pos { y: -60.0, on_ground: true, ..up });
-    assert_eq!(d.t.players[&v].melee.server_vel, [0.0; 3]);
+    assert!(near(pushes(&evs)[0], [0.0, 0.3608, 0.4]), "{:?}", pushes(&evs));
 }
 
 #[test]

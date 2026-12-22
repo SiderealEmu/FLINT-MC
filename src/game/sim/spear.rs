@@ -9,7 +9,7 @@
 //! counts for a target the jab did not find.
 
 use super::melee::enchant_bonus;
-use super::projectile::{clip_aabb, clip_blocks};
+use super::projectile::{clip_aabb, clip_flight};
 use super::*;
 use crate::game::attribute as attr;
 use crate::game::combat::{self, Flavor};
@@ -247,7 +247,7 @@ impl Sim {
         let max = if p.gamemode == 1 { MAX_RANGE_CREATIVE } else { MAX_RANGE };
         let mut to = at(max + dot(self.known_motion(id), look).max(0.0));
         let d2 = |p: [f64; 3]| (0..3).map(|i| (p[i] - eye[i]).powi(2)).sum::<f64>();
-        if let Some(h) = clip_blocks(&self.world, eye, to) {
+        if let Some(h) = clip_flight(&self.world, eye, to) {
             to = h.pos;
             if d2(to) < d2(from) {
                 return Vec::new();
@@ -264,7 +264,7 @@ impl Sim {
                 // A near miss counts when no block is between it and the target.
                 let Some(near) = clip_aabb(&b.inflate(MARGIN, MARGIN, MARGIN), from, to) else { return false };
                 let center = [0, 1, 2].map(|i| (b.min[i] + b.max[i]) / 2.0);
-                let towards = clip_blocks(&self.world, near, center).map_or(center, |h| h.pos);
+                let towards = clip_flight(&self.world, near, center).map_or(center, |h| h.pos);
                 clip_aabb(b, near, towards).is_some()
             })
             .map(|(target, _)| target)
@@ -310,7 +310,7 @@ impl Sim {
         let fire = weapon.enchantment("fire_aspect");
         let hurt;
         if self.players.contains_key(&target) {
-            let (full_hit, before) = self.players.get(&target).map_or((false, 0.0), |t| (t.invulnerable <= 10, t.health));
+            let (old, before) = self.players.get(&target).map_or(([0.0; 3], 0.0), |t| (t.melee.server_vel, t.health));
             hurt = st.hurts && self.hurt(target, total, DamageKind::Spear, Some(id), 0.0);
             if hurt {
                 self.dealt_stats(id, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));
@@ -319,7 +319,7 @@ impl Sim {
                 }
             }
             if st.pushes || hurt {
-                self.stab_push_player(target, from, look, hurt && full_hit, st, level);
+                self.stab_push_player(target, from, look, st, level, old);
             }
         } else {
             let (body, part) = match self.dragon_part(target) {
@@ -396,23 +396,18 @@ impl Sim {
         true
     }
 
-    /// A player pushed by a stab: the hurt's own push when it counted, 0.4 along the view
-    /// and the Knockback enchantment's on top. Bedrock pushes for a jab like any hit and for
-    /// a charge like a sprint hit.
-    fn stab_push_player(&mut self, target: i32, from: [f64; 3], look: [f64; 2], full_hit: bool, st: &Stab, level: u8) {
-        let Some(t) = self.knock_target(target) else { return };
-        let Some(p) = self.players.get(&target) else { return };
-        let away = combat::unit(p.snap.pos.x - from[0], p.snap.pos.z - from[2], [-look[0], -look[1]]);
-        let v = match self.s.combat.knockback {
-            Flavor::Java => {
-                let v = combat::knockback_java(&t, full_hit, away, look, if st.pushes { 0.8 } else { 0.0 });
-                let level = if st.pushes { level as f32 } else { 0.0 };
-                combat::knockback_java(&combat::Target { vel: v, ..t }, false, away, look, level)
+    /// A player pushed by a stab: 0.4 along the view, then the Knockback enchantment's share
+    /// (which a client that heard of the first never hears of: vanilla's order). Bedrock
+    /// pushes for a jab like any hit and for a charge like a sprint hit. `old`: the target's
+    /// speed before the hit.
+    fn stab_push_player(&mut self, target: i32, from: [f64; 3], look: [f64; 2], st: &Stab, level: u8, old: [f64; 3]) {
+        match self.s.combat.knockback {
+            Flavor::Java if st.pushes => {
+                self.knock_player_on(target, 0.4, look, old);
+                self.knock_player_on(target, level as f64 * 0.5, look, old);
             }
-            Flavor::Bedrock => combat::knockback_bedrock(&t, away, st.charge, level),
-        };
-        if v != t.vel {
-            p.send(Event::Velocity(v));
+            Flavor::Java => {}
+            Flavor::Bedrock => self.knock_player_bedrock(target, from, look, st.charge, level, old),
         }
     }
 

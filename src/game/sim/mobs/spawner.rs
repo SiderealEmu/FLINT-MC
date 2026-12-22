@@ -105,7 +105,10 @@ impl Sim {
     /// Chunks where mobs may be added: entities loaded and ticking (within simulation
     /// distance).
     fn can_spawn_in(&self, c: (i32, i32), ticking: &ChunkSet, region: &Region) -> bool {
-        ticking.contains(c) && matches!(self.mobs.chunks.get(&c), Some(Saved::Loaded { .. })) && region.loaded(c.0 * 16, c.1 * 16)
+        ticking.contains(c)
+            && matches!(self.mobs.chunks.get(&c), Some(Saved::Loaded { .. }))
+            && region.loaded(c.0 * 16, c.1 * 16)
+            && region.border().contains_chunk(c.0, c.1)
     }
 
     /// One tick of natural spawning (before mobs tick, as in vanilla).

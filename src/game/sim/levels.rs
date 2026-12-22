@@ -245,7 +245,6 @@ impl Sim {
         self.levels[from.index()] = Some(l);
         self.players.dim = d;
         self.cmd.forced.active = d.index();
-        self.cmd.border.active = d.index();
     }
 
     /// Make the level of player `id` the active one (nothing happens for unknown ids).
@@ -364,9 +363,12 @@ impl Sim {
         self.enter(to);
         let Some(p) = self.players.get(&id) else { return };
         let (time, weather) = (Self::time_for(p, self.full_time_sync()), self.weather_for(p));
+        let border = self.border_event(to);
         let Some(p) = self.players.get_mut(&id) else { return };
         let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, own: p.spawn_info(), respawn, time, weather };
         p.send(Event::ChangeDimension(Box::new(change)));
+        // `PlayerList.sendLevelInfo`: every level has a border of its own.
+        p.send(border);
         // The client starts the new dimension with nothing: everything about the player goes
         // out again (vanilla resends abilities, experience, health and effects).
         p.inv.all_dirty();
@@ -380,8 +382,6 @@ impl Sim {
             p.send(Event::EffectSet { effect: e.id, amplifier: e.amplifier, duration: e.duration, flags: e.java_flags(false), new: true });
         }
         self.track_players();
-        // `PlayerList.sendLevelInfo`: every level has a border of its own.
-        self.border_sync(id);
         if !respawn {
             self.send_post_effects(id);
         }

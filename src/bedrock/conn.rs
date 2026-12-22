@@ -20,6 +20,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 mod blockfx;
+mod border;
 mod bundle;
 mod cmd;
 mod decor;
@@ -378,6 +379,8 @@ struct Conn {
     look: std::sync::Arc<crate::game::effect::Look>,
     /// What commands showed this client: scoreboards, boss bars, a pending kick.
     view: cmd::CmdView,
+    /// The world border as this client was shown it.
+    border: border::View,
     /// Device-aware tuning: view distance, chunk pacing, mob update rate (conn/tune.rs).
     tune: tune::Tune,
     /// The client was told to spawn and got the creative and crafting lists.
@@ -529,6 +532,7 @@ impl Conn {
             stepping: false,
             punches: 0,
             view: cmd::CmdView::default(),
+            border: Default::default(),
             spawn_sent: false,
             recipes_sent: 0,
             login: None,
@@ -2358,6 +2362,7 @@ impl Conn {
             let touch_classic = input_mode == INPUT_MODE_TOUCH && interaction_model == INTERACTION_CLASSIC;
             self.vehicle_input(has, [x, y, z], stick, touch_classic, rot);
             self.tick_rowing();
+            self.border_tick();
         }
         Ok(())
     }
@@ -2368,6 +2373,7 @@ impl Conn {
     /// fills it on its own when its player puts a block into water, so it is sent whenever
     /// water was or is involved (`Event::BlockChanged`).
     fn update_block(&mut self, x: i32, y: i32, z: i32, state: u16, layer: bool) {
+        self.border_uncover((x, y, z));
         let hash = data::java_to_bedrock()[state as usize];
         // An item frame shown in that block stays while the block is air.
         if hash == data::java_to_bedrock()[0] && self.decor_block_changed((x, y, z)) {
@@ -2430,6 +2436,7 @@ impl Conn {
         self.chunks_rx = c.world.chunks_ready();
         self.loaded.clear();
         self.far_sent.clear();
+        self.border_forget();
         self.radius_for_world();
         self.center = None;
         self.pos = c.pos;
@@ -2600,6 +2607,7 @@ impl Conn {
             out.extend_from_slice(&FINAL_BLOCK);
             self.send_sealed(out);
             let sent: Vec<ChunkPos> = group.iter().map(|(p, _, _)| *p).collect();
+            self.border_chunks_sent(&sent);
             self.decor_in_chunks(&sent);
             self.entities_in_chunks(&sent);
         }
