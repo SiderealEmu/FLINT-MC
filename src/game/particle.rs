@@ -120,7 +120,7 @@ pub fn parse(ty: u16, opts: Option<&Compound>) -> Result<Particle, String> {
             let stack = item(need("item")?)?;
             // ItemStackTemplate: item, count, then the component patch.
             let mut tmp = Vec::new();
-            stack.write_java(&mut tmp);
+            stack.write_java_plain(&mut tmp);
             let skip = varint_len(&tmp) + varint_len(&tmp[varint_len(&tmp)..]);
             b.var(stack.id as i32);
             b.var(stack.count as i32);

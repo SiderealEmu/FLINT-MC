@@ -372,6 +372,17 @@ impl ItemStack {
         self.write_java_patch(b);
     }
 
+    /// The same for a stack whose tooltip nobody sees (worn, held or lying about).
+    pub fn write_java_plain(&self, b: &mut Vec<u8>) {
+        if self.is_empty() {
+            b.var(0);
+            return;
+        }
+        b.var(self.count as i32);
+        b.var(self.id as i32);
+        self.write_java_own_patch(b);
+    }
+
     /// `ItemStackTemplate.STREAM_CODEC` (advancement icons, pot sherds): the item first,
     /// then the count and the component patch.
     pub fn write_java_template(&self, b: &mut Vec<u8>) {
@@ -388,8 +399,24 @@ impl ItemStack {
         uses.iter().chain(it.map(|it| &it.java_cooldown))
     }
 
-    /// `DataComponentPatch.STREAM_CODEC`: added components, then removed ones.
+    /// `write_java_own_patch`, with the tooltip Bedrock would show where Java players get
+    /// Bedrock's look.
     fn write_java_patch(&self, b: &mut Vec<u8>) {
+        match crate::looks::tooltips().and_then(|damage| crate::looks::java::tooltip(self, damage)) {
+            Some(tooltip) => {
+                let mut shown = self.clone();
+                let c = shown.components.get_or_insert_with(Default::default);
+                for (name, v) in tooltip {
+                    c.insert(format!("minecraft:{name}"), v);
+                }
+                shown.write_java_own_patch(b);
+            }
+            None => self.write_java_own_patch(b),
+        }
+    }
+
+    /// `DataComponentPatch.STREAM_CODEC`: added components, then removed ones.
+    fn write_java_own_patch(&self, b: &mut Vec<u8>) {
         let Some(comp) = &self.components else {
             b.var(0);
             b.var(0);
@@ -448,7 +475,10 @@ impl ItemStack {
                 s.remove_component(name);
             }
         }
-        Ok(s)
+        Ok(match crate::looks::tooltips() {
+            Some(damage) => crate::looks::java::without_tooltip(s, damage),
+            None => s,
+        })
     }
 
     fn read_java_impl(r: &mut Reader, delimited: bool) -> DResult<ItemStack> {

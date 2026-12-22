@@ -1,0 +1,27 @@
+// What Bedrock has no picture of, drawn in Java's: the server marks these entities as bribed.
+{
+  "format_version": "1.10.0",
+  "render_controllers": {
+    "controller.render.flint.spectral_arrow": {
+      "geometry": "Geometry.default",
+      "materials": [ { "*": "Material.default" } ],
+      "textures": [ "Texture.flint_spectral" ],
+      "filter_lighting": true
+    },
+    "controller.render.flint.killer_rabbit": {
+      "geometry": "query.is_baby ? Geometry.baby : Geometry.default",
+      "materials": [ { "*": "Material.default" } ],
+      "textures": [ "query.is_baby ? Texture.flint_killer_baby : Texture.flint_killer" ]
+    },
+    "controller.render.flint.illusioner": {
+      "geometry": "Geometry.flint_illusioner",
+      "materials": [ { "*": "Material.default" } ],
+      "part_visibility": [
+        { "arms": "!query.is_casting && !query.facing_target_to_range_attack" },
+        { "leftarm": "query.is_casting || query.facing_target_to_range_attack" },
+        { "rightarm": "query.is_casting || query.facing_target_to_range_attack" }
+      ],
+      "textures": [ "Texture.flint_illusioner" ]
+    }
+  }
+}

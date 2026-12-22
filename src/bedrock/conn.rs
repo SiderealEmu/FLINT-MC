@@ -2000,6 +2000,7 @@ impl Conn {
         }
         let mut shown = super::mobs::Shown::of(m);
         shown.dim = self.dim.bedrock_id();
+        shown.any_pose = self.java_look && crate::looks::parts().stands;
         if shown.paddles != [false; 2] && !self.rowing.contains(&m.id) {
             self.rowing.push(m.id);
         }
@@ -3061,6 +3062,13 @@ impl Conn {
                         b.zz32(1);
                         b.zz32(0);
                     });
+                }
+            }
+            Event::Sound { java, pos, volume, pitch, .. } if self.blow_sound(java).is_some() => {
+                if let Some(name) = self.blow_sound(java)
+                    && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32))
+                {
+                    self.play_sound(&name, pos.map(|v| v as f32), *volume, *pitch);
                 }
             }
             Event::Sound { bedrock, pos, .. } => {
