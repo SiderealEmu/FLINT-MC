@@ -57,7 +57,7 @@ class Bot(CommandBot):
     """A bot that answers the resource pack a server with plugin items offers during
     configuration, as the vanilla client does: accepted then loaded, or declined."""
     # Every bot that is connected, so a bot that has nothing to do for a while still
-    # answers the server's keep-alives (it is dropped after a minute without an answer).
+    # answers the server's keep-alives (it is dropped after 15 seconds without an answer).
     online = []
 
     def __init__(self, name, out, decline=False, mod=False):
@@ -69,8 +69,19 @@ class Bot(CommandBot):
         Bot.online.append(self)
 
     def pump(self, secs):
+        while secs > 2:   # a long wait lets the others answer too
+            self.pumped = time.time()
+            super().pump(1)
+            secs -= 1
+            self.others()
         self.pumped = time.time()
         super().pump(secs)
+
+    def others(self):
+        for other in list(Bot.online):
+            if other is not self and time.time() - other.pumped > 5:
+                try: other.catch_up()
+                except (EOFError, OSError): Bot.online.remove(other)
 
     def catch_up(self, limit=3.0):
         """Read what the server has sent so far (a busy world sends an idle player
@@ -82,10 +93,7 @@ class Bot(CommandBot):
             if self.seq - before < 50: break
 
     def run(self, cmd, secs=0.5):
-        for other in list(Bot.online):
-            if other is not self and time.time() - other.pumped > 10:
-                try: other.catch_up()
-                except (EOFError, OSError): Bot.online.remove(other)
+        self.others()
         return super().run(cmd, secs)
 
     def on_packet(self, pid, data):
@@ -384,6 +392,7 @@ def fishing(op):
         end = time.time() + 20
         while time.time() < end and not any('fishing_bobber.splash' in str(e[1]) for e in op.events if e[0] == 'sound'):
             op.pump(0.05)
+            op.others()
         op.use_item(yaw, pitch); op.pump(1.2)
     cooked, raw = count('cooked_cod'), count('cod')
     expect(cooked == 2 and raw == 0, f'a plugin changes what is on the hook ({cooked} cooked and {raw} raw cod after {casts} cast(s))')
@@ -1897,7 +1906,8 @@ def companion(op, out, ore_state, block_state, grate_state, shaft_states, shaped
     mod.send(41, vi(3) + javabot.pos_long(*ore_at) + bytes([1]) + vi(mod.dig_seq)); mod.pump(0.4)
     expect(early == ([], [], []) and updates(mod, ore_at) == [0] and passed(op, 'if block %d %d %d minecraft:air' % ore_at),
            f'a client with the mod digs a plugin block by itself, and it breaks when the client is through ({early}, {updates(mod, ore_at)})')
-    effects = [e for e in mod.events if e[0] == 'level_event' and e[2] == ore_at]
+    # (2019 and 2020 are the bits that fly off while someone digs: the server sends them to all.)
+    effects = [e for e in mod.events if e[0] == 'level_event' and e[2] == ore_at and e[1] not in (2019, 2020)]
     dust = [rvi(d, rvi(d, 0)[1])[0] for d in mod.got(49)]
     broke = [n for n, *_ in mod.sounds if n.endswith('.break')]
     expect(not effects and ore_state not in dust and not broke, f'the mod shows its own break (the block\'s particles and sound), so the server sends it none ({effects}, {dust}, {broke})')
