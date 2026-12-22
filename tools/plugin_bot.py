@@ -4925,7 +4925,8 @@ def main():
     op.pump(0.5)
     saved = [c for c in op.chat if 'No fall damage here' in c]
     expect(saved and getattr(op, 'health', 20.0) == 20.0, f'the plugin cancels fall damage ({saved}, health {getattr(op, "health", None)})')
-    # A cactus takes half of what it would.
+    # A cactus takes half of what it would. (Without what still protects the player from before.)
+    op.run('effect clear PlugOp minecraft:resistance')
     op.run('damage PlugOp 8 minecraft:cactus', 0.4)
     expect(getattr(op, 'health', 20.0) == 16.0, f'the plugin halves what a cactus does (health {getattr(op, "health", None)})')
     op.run('gamemode creative')
