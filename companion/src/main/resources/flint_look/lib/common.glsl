@@ -20,6 +20,11 @@ const float PI = 3.14159265;
 #define KIND_WATER 5
 #define KIND_HAND 6
 #define KIND_CREATURE 7
+// What a block is made of, for the game's own pictures, which say nothing about it.
+#define KIND_METAL 8
+#define KIND_STONE 9 // polished
+#define KIND_GEM 10
+#define KIND_GLAZE 11 // ice, obsidian, glazed clay
 
 float sq(float x) { return x * x; }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }

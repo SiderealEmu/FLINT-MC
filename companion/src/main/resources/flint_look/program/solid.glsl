@@ -22,7 +22,7 @@ void main() {
     tint = gl_Color;
     kind = KIND_PLAIN;
     #ifdef TERRAIN
-    if (mc_Entity.x > 10000.0 && mc_Entity.x < 10010.0) kind = int(mc_Entity.x + 0.5) - 10000;
+    if (mc_Entity.x > 10000.0 && mc_Entity.x < 10012.0) kind = int(mc_Entity.x + 0.5) - 10000;
     #endif
     #ifdef HAND
     kind = KIND_HAND;

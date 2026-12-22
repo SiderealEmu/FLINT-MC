@@ -21,7 +21,7 @@ vec3 directLight(Surface s, vec3 toEye, vec3 toSun) {
     float k = sq(s.rough + 1.0) / 8.0;
     float g = 1.0 / ((nv * (1.0 - k) + k) * (lit * (1.0 - k) + k) * 4.0);
     vec3 f = fresnel(s.f0, max(dot(h, toEye), 0.0));
-    vec3 diffuse = s.albedo * (1.0 - 0.5 * s.metal); // (game metal keeps some of its own colour)
+    vec3 diffuse = s.albedo * (1.0 - 0.6 * s.metal); // (game metal keeps a part of its own colour)
     vec3 c = (diffuse * (1.0 - f) + min(d * g, 12.0) * f) * lit;
     // Leaves and grass glow when the sun is behind them.
     float behind = pow(max(dot(-toEye, toSun), 1e-4), 6.0);

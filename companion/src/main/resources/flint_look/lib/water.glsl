@@ -17,9 +17,11 @@ vec3 waterNormal(vec2 p, float t, float away) {
     vec2 d = vec2(waveHeight(p + vec2(e, 0), t) - h, waveHeight(p + vec2(0, e), t) - h) / e;
     return normalize(vec3(-d.x * LOOK_WAVE_HEIGHT, 1.0, -d.y * LOOK_WAVE_HEIGHT));
 }
-// Light that waves gather on the ground below.
-float caustics(vec2 p, float t) {
-    float a = waveHeight(p * 1.4, t * 0.9), b = waveHeight(p * 1.4 + 3.7, -t * 0.8);
+// Light that waves gather on the ground below. It comes in from the side the sun is on, so it
+// is followed back up to one height; straight down, it would run down walls in stripes.
+float caustics(vec3 at, vec3 toSun, float t) {
+    vec2 p = at.xz - toSun.xz / max(toSun.y, 0.25) * at.y;
+    float a = waveHeight(p * 1.9, t * 0.9), b = waveHeight(p * 1.9 + 3.7, -t * 0.8);
     float c = max(1.0 - abs(a - b) * 2.4, 0.0);
     return c * c * c * c;
 }

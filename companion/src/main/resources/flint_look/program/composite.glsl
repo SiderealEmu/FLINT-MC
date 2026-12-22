@@ -104,7 +104,10 @@ void main() {
             #ifdef HAS_SUN
             vec3 lit = skyColor(vec3(0, 1, 0)) * 0.55 + sunColor() * 0.09;
             vec3 ground = (gbufferModelViewInverse * vec4(viewAt(bent, deep), 1.0)).xyz + cameraPosition;
-            c *= mix(1.0, 0.55 + 1.3 * caustics(ground.xz, frameTimeCounter), smoothstep(0.1, 0.8, blocks) * smoothstep(0.6, 0.95, facing.z) * (1.0 - smoothstep(16.0, 48.0, length(view))));
+            vec3 toLight = mat3(gbufferModelViewInverse) * normalize(shadowLightPosition);
+            // (Walls get less of it than the ground.)
+            float flat_ = abs(normalize(cross(dFdx(ground), dFdy(ground)) + 1e-6).y);
+            c *= mix(1.0, 0.75 + 0.85 * caustics(ground, toLight, frameTimeCounter), mix(0.3, 1.0, flat_) * smoothstep(0.1, 0.8, blocks) * smoothstep(0.6, 0.95, facing.z) * (1.0 - smoothstep(16.0, 48.0, length(view))));
             #else
             vec3 lit = AIR_COLOR;
             #endif
@@ -115,6 +118,17 @@ void main() {
     if (front < 1.0 && kind != KIND_HAND) {
         float smooth_ = material.r, rough = sq(1.0 - smooth_);
         bool metal = material.g * 255.0 > 229.5;
+        #ifdef HAS_SUN
+        // Rain leaves puddles on open ground.
+        if (rainStrength > 0.0 && n.y > 0.7 && !water && !metal && kind != KIND_LEAVES && kind != KIND_PLANT) {
+            float wet = rainStrength * smoothstep(0.9, 0.97, facing.z) * (1.0 - smoothstep(0.9, 1.0, lookHeat) * smoothstep(0.1, 0.0, lookRain));
+            float puddle = smoothstep(0.42, 0.62, valueNoise((player.xz + cameraPosition.xz) * 0.35));
+            smooth_ = max(smooth_, wet * mix(0.45, 0.95, puddle));
+            rough = sq(1.0 - smooth_);
+            n = normalize(mix(n, vec3(0, 1, 0), wet * puddle));
+            material.g = max(material.g, 0.12 * wet * puddle);
+        }
+        #endif
         if (smooth_ > 0.25 || metal) {
             vec3 f0 = metal ? texture(colortex3, uv).rgb : vec3(max(material.g, 0.02));
             float grazing = clamp(dot(n, -dir), 0.0, 0.9999);
@@ -123,7 +137,7 @@ void main() {
             if (isEyeInWater == 1 && water) f = vec3(1.0 - smoothstep(0.55, 0.75, grazing));
             vec3 m = mirrored(view, to, n, rough, facing.z, noise);
             // A blue sky would turn gold green.
-            if (metal) m = mix(vec3(luma(m)), m, 0.35);
+            if (metal) m = mix(vec3(luma(m)), m, 0.15);
             #ifdef HAS_SUN
             if (water) {
                 // The sun on the waves.
@@ -132,7 +146,7 @@ void main() {
                 m += sunColor() * glint * sunShadow(player, vec3(0, 1, 0), 1.0, noise);
             }
             #endif
-            c = metal ? c + m * f * (0.45 + 0.65 * smooth_) : mix(c, m, f * (water ? 1.0 : smooth_));
+            c = metal ? c + m * f * (0.5 + 0.8 * smooth_) : mix(c, m, f * (water ? 1.0 : smooth_));
         }
     }
 

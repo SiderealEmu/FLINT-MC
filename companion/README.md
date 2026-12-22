@@ -103,6 +103,8 @@ there are, and each one's name and value as two strings. The mod has shaders of 
 - The server sends numbers, never programs. A setting the mod does not know, or that is not as
   many numbers as it should be, keeps its default. All of them, with the defaults, are in
   [`look.defaults`](src/main/resources/flint_look/look.defaults).
+- Blocks keep the pictures they have. Which of the game's blocks are metal, polished stone, gems or
+  ice, and so mirror what is around them, is in `flint_look/block.properties`.
 - Block pictures in the server's pack can come with a `_n` and an `_s` picture in the
   [labPBR](https://shaderlabs.org/wiki/LabPBR_Material_Standard) 1.3 format, for relief and shine.
 - The shaders need OpenGL 3.3, so they are made to work on a Mac too.

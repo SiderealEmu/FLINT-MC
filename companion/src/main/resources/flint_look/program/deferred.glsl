@@ -111,7 +111,7 @@ void main() {
     vec3 shadow = sunShadow(player, s.normal, max(dot(s.normal, toSun), 0.0), noise);
     // (Beyond the map's reach what the sky's light says has to do.)
     shadow *= smoothstep(0.0, 0.2, sky + float(length(player) < 24.0) * 0.2);
-    if (isEyeInWater == 1) shadow *= 0.5 + caustics((player + cameraPosition).xz, frameTimeCounter);
+    if (isEyeInWater == 1) shadow *= 0.5 + caustics(player + cameraPosition, toSun, frameTimeCounter);
     vec3 direct = directLight(s, -dir, toSun) * sunColor() * shadow;
     // A little sunlight comes back off the ground.
     light += sunColor() * skyLight(sky) * 0.035 * vec3(1.0, 0.92, 0.78) * (0.6 - 0.4 * s.normal.y);
@@ -122,8 +122,8 @@ void main() {
     vec3 direct = vec3(0.0);
     #endif
     // Real metal has no colour but in what it mirrors (composite.glsl adds that). Blocks of it would
-    // often look black that way, so they keep half of their own.
-    vec3 body = s.albedo * (1.0 - 0.5 * s.metal);
+    // often look black that way, so they keep a part of their own.
+    vec3 body = s.albedo * (1.0 - 0.6 * s.metal);
     vec3 c = body * light * shade + direct;
     c += s.albedo * s.glow * LOOK_GLOW * (kind == KIND_LAVA ? 1.6 : 1.0);
     color = vec4(c, 1.0);

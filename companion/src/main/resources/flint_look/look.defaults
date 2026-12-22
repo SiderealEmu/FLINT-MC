@@ -2,7 +2,7 @@
 # red, green and blue as light, not as a screen's numbers.
 sun.high = 1.0 0.93 0.82
 sun.low = 1.0 0.42 0.13
-sun.strength = 3.0
+sun.strength = 2.7
 sun.tilt = -32.0
 moon.color = 0.42 0.58 1.0
 moon.strength = 0.60
@@ -23,9 +23,9 @@ lamp.color = 1.45 0.72 0.30
 glow = 3.6
 dark = 0.010 0.011 0.015
 relief = 0.6
-water.color = 0.018 0.105 0.165
-water.takes = 0.30 0.095 0.065
-wave.height = 0.10
+water.color = 0.012 0.080 0.210
+water.takes = 0.36 0.130 0.050
+wave.height = 0.14
 wave.speed = 1.1
 exposure = 1.0
 bloom = 1.0

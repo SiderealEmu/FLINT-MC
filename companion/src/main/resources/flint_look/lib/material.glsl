@@ -29,6 +29,14 @@ Look surface(vec2 uv, mat3 tangents, int kind, vec3 albedo) {
     if (glow == 0.0 && kind == KIND_LIGHT) glow = smoothstep(0.55, 0.95, bright);
     if (kind == KIND_LAVA) glow = 0.35 + 0.65 * bright;
     if (kind == KIND_PLANT) s.r = 0.0;
+    if (kind >= KIND_METAL && s.r == 0.0) {
+        // Bright parts of the picture are worn smooth, dark ones are joints and scratches.
+        float worn = smoothstep(0.05, 0.55, bright) - 0.5;
+        if (kind == KIND_METAL) s.rg = vec2(0.74 + 0.14 * worn, 1.0);
+        if (kind == KIND_STONE) s.rg = vec2(0.80 + 0.16 * worn, 0.16);
+        if (kind == KIND_GEM) s.rg = vec2(0.82 + 0.12 * worn, 0.24);
+        if (kind == KIND_GLAZE) s.rg = vec2(0.90, 0.14);
+    }
     l.material = vec4(s.r, s.g, glow, (float(kind) + 0.5) / 16.0);
     return l;
 }

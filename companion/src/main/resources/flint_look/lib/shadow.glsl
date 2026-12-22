@@ -6,7 +6,7 @@ uniform sampler2D shadowtex0;
 uniform sampler2D shadowtex1;
 uniform sampler2D shadowcolor0;
 
-const int shadowMapResolution = 2048; // [1024 2048 3072 4096]
+const int shadowMapResolution = 3072; // [1024 2048 3072 4096]
 const float shadowDistance = 112.0; // [64.0 112.0 160.0]
 const float shadowDistanceRenderMul = 1.0;
 // (`sunPathRotation` is in lib/look.glsl: the game reads it as a plain number.)
@@ -42,7 +42,7 @@ vec3 sunShadow(vec3 player, vec3 n, float facing, float noise) {
     #if SHADOW_QUALITY == 0
     return mix(shadowTap(shadowScreen(clip) - vec3(0, 0, 0.0002)), vec3(1.0), fade);
     #else
-    int taps = SHADOW_QUALITY * 6;
+    int taps = SHADOW_QUALITY * 8;
     float turn = noise * 2.0 * PI;
     // How far away what throws the shadow is.
     float gap = 0.0, found = 0.0;
