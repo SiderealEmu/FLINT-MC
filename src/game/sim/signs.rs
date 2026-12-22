@@ -178,7 +178,7 @@ pub(super) fn facing_front(state: u16, kind: Ib, pos: P, px: f64, pz: f64) -> bo
     let (cx, cz) = sign_center(state, kind);
     let xd = px - (pos[0] as f64 + cx);
     let zd = pz - (pos[2] as f64 + cz);
-    let player_yrot = (zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
+    let player_yrot = crate::game::mob::angle_of(zd, xd) - 90.0;
     wrap_degrees(player_yrot - sign_yrot(state, kind)).abs() <= 90.0
 }
 

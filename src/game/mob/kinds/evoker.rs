@@ -84,7 +84,7 @@ pub fn cast_fangs(m: &mut Mob, cx: &mut Cx) {
     let Some(t) = m.target.and_then(|id| cx.scene.get(id)).cloned() else { return };
     let min_y = t.pos[1].min(m.pos[1]);
     let max_y = t.pos[1].max(m.pos[1]) + 1.0;
-    let angle = ((t.pos[2] - m.pos[2]).atan2(t.pos[0] - m.pos[0])) as f32;
+    let angle = super::super::atan2(t.pos[2] - m.pos[2], t.pos[0] - m.pos[0]) as f32;
     let (cos, sin) = (|a: f32| super::super::cos(a) as f64, |a: f32| super::super::sin(a) as f64);
     if m.dist_sqr(t.pos) < 9.0 {
         for i in 0..5 {

@@ -53,15 +53,7 @@ pub fn block_boxes_for(world: &World, who: &Who, area: &Aabb) -> Vec<Aabb> {
     for x in x0..x1 {
         for z in z0..z1 {
             for y in y0..y1 {
-                for b in collide::boxes(world.get_block(x, y, z), y, who) {
-                    let bb = Aabb {
-                        min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
-                        max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
-                    };
-                    if bb.intersects(area) {
-                        out.push(bb);
-                    }
-                }
+                out.extend(collide::placed(world.get_block(x, y, z), [x, y, z], who).iter().filter(|b| b.intersects(area)));
             }
         }
     }

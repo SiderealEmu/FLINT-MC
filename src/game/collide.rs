@@ -1,13 +1,16 @@
 //! Block collision shapes that depend on who runs into the block (vanilla
 //! `EntityCollisionContext`). Scaffolding carries what stands on top of it and lets everything
 //! else through; powder snow carries light mobs, leather boots and falling blocks, and catches
-//! what falls far. Every other block has one shape for all, read straight from the registry.
+//! what falls far. Every other block has one shape for all, read straight from the registry; bamboo,
+//! dripstone and sulfur spikes have it somewhere else in each column of blocks (`placed`).
 
 use super::inventory;
 use super::mob::{Mob, motion};
 use super::physics::Aabb;
 use super::player::Player;
+use super::shape_grid::Grid;
 use crate::data::blocks::{flag, registry};
+use crate::data::outlines;
 use crate::world::border::Edges;
 
 /// How an entity takes powder snow.
@@ -110,6 +113,58 @@ pub fn boxes(state: u16, y: i32, who: &Who) -> &'static [[f32; 6]] {
     if info.has(flag::SHAPE_BY_ENTITY) { by_entity(state, y, who) } else { &reg.shapes[info.shape as usize] }
 }
 
+/// A block's collision shape where the block is.
+pub struct Placed {
+    /// The boxes, seen from the block's corner (without `shift`).
+    pub boxes: &'static [[f32; 6]],
+    at: [f64; 3],
+    /// How far the shape is moved: bamboo and dripstone do not stand in the middle.
+    shift: Option<[f64; 3]>,
+}
+
+/// The collision shape `who` meets of a block in state `state` at `p`.
+#[inline]
+pub fn placed(state: u16, p: [i32; 3], who: &Who) -> Placed {
+    let boxes = boxes(state, p[1], who);
+    let shift = if !boxes.is_empty() && registry().info(state).has(flag::SHAPE_BY_PLACE) { Some(shift(state, p)) } else { None };
+    Placed { boxes, at: p.map(|c| c as f64), shift }
+}
+
+/// How far the shape of a block at `p` is from the one kept in the registry.
+#[cold]
+fn shift(state: u16, p: [i32; 3]) -> [f64; 3] {
+    let (here, kept) = (outlines::offset(state, p), outlines::offset(state, [0; 3]));
+    std::array::from_fn(|a| here[a] - kept[a])
+}
+
+impl Placed {
+    /// The boxes seen from the block's corner: least and greatest corner of each.
+    #[inline]
+    pub fn local(&self) -> impl Iterator<Item = [f64; 6]> + use<> {
+        let d = self.shift.unwrap_or([0.0; 3]);
+        self.boxes.iter().map(move |b| std::array::from_fn(|i| b[i] as f64 + d[i % 3]))
+    }
+
+    /// The boxes in the world.
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = Aabb> + use<> {
+        let [x, y, z] = self.at;
+        self.local().map(move |b| Aabb { min: [x + b[0], y + b[1], z + b[2]], max: [x + b[3], y + b[4], z + b[5]] })
+    }
+
+    pub fn is_whole(&self) -> bool {
+        matches!(self.boxes, [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]])
+    }
+
+    /// What of the shape may stop something that is inside of it already (`shape_grid`).
+    pub fn cells_ahead(&self, inside: &Aabb, area: &Aabb, out: &mut Vec<Aabb>) {
+        if let Some(grid) = Grid::of_block(self.boxes) {
+            let d = self.shift.unwrap_or([0.0; 3]);
+            grid.cells_ahead(std::array::from_fn(|a| self.at[a] + d[a]), inside, area, out);
+        }
+    }
+}
+
 #[cold]
 fn by_entity(state: u16, y: i32, who: &Who) -> &'static [[f32; 6]] {
     if who.placing {
@@ -136,4 +191,25 @@ fn by_entity(state: u16, y: i32, who: &Who) -> &'static [[f32; 6]] {
         Snow::Mob(m) => motion::can_walk_on_powder_snow(m),
     };
     if carries && who.above(top) && !who.descending { &[[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]] } else { &[] }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bamboo and dripstone stand beside the middle of their block, elsewhere in each column.
+    #[test]
+    fn shapes_that_move_with_the_place() {
+        let at = |name: &str, props: &[(&str, &str)], p: [i32; 3]| {
+            let state = props.iter().fold(registry().block(name).unwrap().default, |s, (k, v)| crate::game::kind::set_str(s, k, v));
+            placed(state, p, &Who::NONE).local().next().unwrap()
+        };
+        // (From a vanilla server's own `getCollisionShape`.)
+        assert_eq!(at("bamboo", &[], [0; 3]), [0.15625, 0.0, 0.15625, 0.34375, 1.0, 0.34375]);
+        assert_eq!(at("bamboo", &[], [7, 3, 5]), [0.5562500059604645, 0.0, 0.18958333507180214, 0.7437500059604645, 1.0, 0.37708333507180214]);
+        for name in ["pointed_dripstone", "sulfur_spike"] {
+            assert_eq!(at(name, &[("thickness", "base")], [7, 3, 5]), [0.25, 0.0, 0.0, 1.0, 1.0, 0.75]);
+        }
+        assert_eq!(at("oak_fence", &[], [7, 3, 5]), [0.375, 0.0, 0.375, 0.625, 1.5, 0.625]);
+    }
 }

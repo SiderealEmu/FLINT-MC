@@ -131,7 +131,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   spawns mobs as a spawner block does), detector rails noticing them, dispensers placing
   minecarts, hoppers reaching into chest boats and chest minecarts
 - [x] Minecarts: the experimental minecart improvements (the `minecart_improvements` feature
-  flag), for worlds made with it
+  flag), for worlds made with it, also where pistons push the carts
 - [x] Item frames and glow item frames (including maps on walls) and paintings
 - [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and
   marker stands, breaking, dispensers placing and dressing them)
@@ -164,6 +164,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   shulkers, happy ghasts and the world border in their way
 - [x] Entities around pistons as in vanilla: blocks are solid on their way, what they push
   meets cobwebs, fire, water and the like at once, and honey takes along what stands on it
+- [x] Things inside of a block's shape stop at its inner lines as in vanilla; bamboo, dripstone
+  and sulfur spikes stop things where they stand, not in the middle of their block
 - [x] Blocks on the way of mobs, items and shots in vanilla's exact order, however fast they
   are: through fire and then powder snow, over plates and tripwires, bubble columns, cauldrons
 - [x] The same for players, however fast they run or fall, and vanilla's checks of where Java

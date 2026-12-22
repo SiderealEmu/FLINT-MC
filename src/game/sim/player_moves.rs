@@ -10,7 +10,8 @@ use super::*;
 use crate::game::collide::Who;
 use crate::game::mob::motion;
 use crate::game::mob::types_gen::attr;
-use crate::game::mob::view::{Region, block_boxes_for, has_collision_for};
+use crate::game::mob::view::{Region, block_boxes_for, cells_ahead, has_collision_for};
+use crate::game::shape_grid::overlaps;
 use std::time::Instant;
 
 /// How much two boxes may overlap and still only touch (`1.0E-5F`).
@@ -100,11 +101,14 @@ impl Walls<'_> {
         self.mobs.any_near(area, |m| m.solid && m.alive() && Some(m.id) != self.mount && f(m.bb()))
     }
 
-    /// All of it in `area`.
-    pub fn boxes(&self, area: &Aabb, out: &mut Vec<Aabb>) {
+    /// All of it in `area`, for a player with the box `bb`.
+    pub fn boxes(&self, bb: &Aabb, area: &Aabb, out: &mut Vec<Aabb>) {
         out.clear();
         out.extend(self.who.walls(self.border, area));
         block_boxes_for(&self.region, &self.who, area, out);
+        if out.iter().any(|b| overlaps(b, bb)) {
+            cells_ahead(&self.region, &self.who, bb, area, out);
+        }
         self.any_solid(area, |b| {
             out.push(b);
             false
@@ -203,7 +207,7 @@ impl Sim {
                 d = walls.back_off(&bb, d, step);
             }
         }
-        let moved = motion::collide_stepping(&bb, d, step as f32, p.melee.grounded, |area, out| walls.boxes(area, out));
+        let moved = motion::collide_stepping(&bb, d, step as f32, p.melee.grounded, |area, out| walls.boxes(&bb, area, out));
         let gone = motion::len2(moved);
         let to = if gone > 1.0e-7 || motion::len2(d) - gone < 1.0e-7 { [from[0] + moved[0], from[1] + moved[1], from[2] + moved[2]] } else { from };
         // Up and down are never held against the client.
@@ -247,7 +251,7 @@ impl Sim {
         }
         let (walls, bb, down) = (self.walls_for(p), p.bb(), [0.0, -0.01, 0.0]);
         let mut boxes = Vec::new();
-        walls.boxes(&motion::expand_towards(&bb, down), &mut boxes);
+        walls.boxes(&bb, &motion::expand_towards(&bb, down), &mut boxes);
         motion::collide_with(down, &bb, &boxes)[1] == 0.0
     }
 
@@ -260,7 +264,7 @@ impl Sim {
             return false;
         }
         let mut boxes = Vec::new();
-        walls.boxes(&motion::expand_towards(&bb, [0.0, -1.0, 0.0]), &mut boxes);
+        walls.boxes(&bb, &motion::expand_towards(&bb, [0.0, -1.0, 0.0]), &mut boxes);
         motion::collide_with([0.0, -1.0, 0.0], &bb, &boxes)[1] > -1.0
     }
 

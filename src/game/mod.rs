@@ -20,6 +20,7 @@ pub mod component_format;
 pub mod dialog_format;
 pub mod component_tests;
 pub mod collide;
+pub mod shape_grid;
 pub mod attribute;
 pub mod combat;
 pub mod combat_log;

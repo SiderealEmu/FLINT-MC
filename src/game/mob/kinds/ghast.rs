@@ -79,13 +79,13 @@ pub fn face_movement_direction(m: &mut Mob, cx: &Cx) {
     let deg = 180.0 / std::f32::consts::PI;
     match target_ent(m, cx) {
         None => {
-            m.yaw = -(m.vel[0].atan2(m.vel[2]) as f32) * deg;
+            m.yaw = -(super::super::atan2(m.vel[0], m.vel[2]) as f32) * deg;
             m.body_yaw = m.yaw;
         }
         Some(t) => {
             if m.dist_sqr(t.pos) < 4096.0 {
                 let (xdd, zdd) = (t.pos[0] - m.pos[0], t.pos[2] - m.pos[2]);
-                m.yaw = -(xdd.atan2(zdd) as f32) * deg;
+                m.yaw = -(super::super::atan2(xdd, zdd) as f32) * deg;
                 m.body_yaw = m.yaw;
             }
         }

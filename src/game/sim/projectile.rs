@@ -19,7 +19,7 @@ use crate::game::mob::free_spot::{after_growth, around, free_spot};
 use crate::game::mob::projectile::{self as pj, Class, Pickup, Shooter};
 use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types_gen::{id as ty, meta};
-use crate::game::mob::vehicle::minecart::angle_of;
+use crate::game::mob::angle_of;
 use crate::game::mob::view::Region;
 use crate::game::mob::way::Move;
 use crate::game::mob::{self, Damage, Mob, MobType, combat};
@@ -258,25 +258,21 @@ pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64
     let diff = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let test = |p: P| -> Option<BlockHit> {
         let s = world.get_block(p[0], p[1], p[2]);
-        let mut boxes = collide::boxes(s, p[1], who);
-        let moving;
-        if boxes.is_empty() {
-            moving = world.movers.boxes_at(p);
-            boxes = &moving;
-        }
-        if boxes.is_empty() || diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2] < 1.0e-7 {
+        let shape = collide::placed(s, p, who);
+        let moving = if shape.boxes.is_empty() { world.movers.boxes_at(p) } else { Vec::new() };
+        let boxes = || shape.local().chain(moving.iter().map(|b| b.map(|c| c as f64)));
+        if shape.boxes.is_empty() && moving.is_empty() || diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2] < 1.0e-7 {
             return None;
         }
         let o = [p[0] as f64, p[1] as f64, p[2] as f64];
         let tp = [from[0] + diff[0] * 0.001, from[1] + diff[1] * 0.001, from[2] + diff[2] * 0.001];
-        let inside = boxes.iter().any(|b| (0..3).all(|a| tp[a] - o[a] >= b[a] as f64 && tp[a] - o[a] < b[a + 3] as f64));
+        let inside = boxes().any(|b| (0..3).all(|a| tp[a] - o[a] >= b[a] && tp[a] - o[a] < b[a + 3]));
         if inside {
             return Some(BlockHit { pos: tp, block: p, face: facing_back(diff), inside: true, border: false });
         }
         let mut best: Option<(f64, u8)> = None;
-        for b in boxes {
-            let min = [o[0] + b[0] as f64, o[1] + b[1] as f64, o[2] + b[2] as f64];
-            let max = [o[0] + b[3] as f64, o[1] + b[4] as f64, o[2] + b[5] as f64];
+        for b in boxes() {
+            let (min, max) = ([o[0] + b[0], o[1] + b[1], o[2] + b[2]], [o[0] + b[3], o[1] + b[4], o[2] + b[5]]);
             if let Some((t, f)) = clip_box(min, max, from, to) {
                 if best.is_none_or(|(bt, _)| t < bt) {
                     best = Some((t, f));

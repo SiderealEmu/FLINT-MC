@@ -243,7 +243,7 @@ impl Goal for Leap {
             m.pitch += 0.2 * super::super::wrap_degrees(-m.pitch);
         } else if (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() > 1.0e-5_f32 as f64 {
             let along = (v[0] * v[0] + v[2] * v[2]).sqrt();
-            m.pitch = (-v[1]).atan2(along).to_degrees() as f32;
+            m.pitch = ((-v[1]).atan2(along) * (180.0 / std::f32::consts::PI) as f64) as f32;
         }
     }
     goal_any!();

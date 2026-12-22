@@ -20,6 +20,7 @@ use crate::game::effect;
 use crate::game::envattr::Attr;
 use crate::game::physics::Aabb;
 use crate::game::player::PortalKind;
+use crate::game::shape_grid::overlaps;
 
 /// Vanilla `Shapes.collide` epsilon.
 const EPS: f64 = 1e-7;
@@ -180,6 +181,10 @@ fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aa
     let who = Who::mob(m);
     out.extend(who.walls(v.border(), area));
     view::block_boxes_for(v, &who, area, out);
+    let bb = m.bb();
+    if out.iter().any(|b| overlaps(b, &bb)) {
+        view::cells_ahead(v, &who, &bb, area, out);
+    }
     // MinecartCollisionContext: an experiment cart on rails passes through the block under
     // its rail and the one its slope climbs into (a block's boxes start inside its cell).
     if let super::kinds::Kind::Minecart(c) = &m.kind
@@ -401,17 +406,9 @@ pub fn find_support(v: &dyn BlockView, who: &Who, pos: [f64; 3], area: &Aabb) ->
     for x in x0..x1 {
         for y in y0..y1 {
             for z in z0..z1 {
-                let hit = collide::boxes(v.block(x, y, z), y, who).iter().any(|b| {
-                    let bb = Aabb {
-                        min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
-                        max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
-                    };
-                    bb.intersects(area)
-                });
-                if !hit {
-                    continue;
+                if collide::placed(v.block(x, y, z), [x, y, z], who).iter().any(|b| b.intersects(area)) {
+                    closer([x, y, z]);
                 }
-                closer([x, y, z]);
             }
         }
     }
@@ -501,14 +498,19 @@ fn block_jump_factor(m: &Mob, v: &dyn BlockView) -> f32 {
 
 // ----- gravity, friction -----
 
-/// `getGravity`: the `gravity` attribute (boats have their own) unless the mob has no gravity.
+/// `getGravity`: the `gravity` attribute of what lives; the rest have their own.
 pub fn gravity(m: &Mob) -> f64 {
-    if m.no_gravity {
-        0.0
-    } else if super::vehicle::boat::is_boat(m.ty) {
-        super::vehicle::boat::GRAVITY
-    } else {
-        m.attr(attr::GRAVITY)
+    use super::types_gen::id as ty;
+    use super::vehicle::{boat, minecart};
+    match m.ty {
+        _ if m.no_gravity => 0.0,
+        ty::SQUID | ty::GLOW_SQUID => 0.08,
+        _ if m.t.has(super::MobType::LIVING) => m.attr(attr::GRAVITY),
+        t if boat::is_boat(t) => boat::GRAVITY,
+        t if minecart::is_minecart(t) => minecart::gravity(m),
+        ty::FISHING_BOBBER => 0.03_f32 as f64,
+        ty::SHULKER_BULLET => 0.04,
+        _ => 0.0,
     }
 }
 
@@ -518,8 +520,16 @@ pub fn effective_gravity(m: &Mob) -> f64 {
     if m.vel[1] <= 0.0 && m.has_effect(effect::SLOW_FALLING) { g.min(0.01) } else { g }
 }
 
-/// `getAirDrag` (living entities).
+/// `getAirDrag`.
 pub fn air_drag(m: &Mob) -> f32 {
+    use super::vehicle::{boat, minecart};
+    if !m.t.has(super::MobType::LIVING) {
+        return match m.ty {
+            t if boat::is_boat(t) => 1.0,
+            t if minecart::is_minecart(t) => 0.95,
+            _ => 0.98,
+        };
+    }
     let base = if m.b.omnidirectional_air_mover(m) { 0.91 } else { 0.98 };
     modified_friction(base, m.attr(attr::AIR_DRAG_MODIFIER) as f32)
 }
@@ -653,11 +663,21 @@ enum By {
 pub fn piston_move(m: &mut Mob, cx: &mut Cx, d: Option<[f64; 3]>, after: impl FnOnce(&mut Mob)) {
     let from = m.pos;
     if let Some(d) = d {
-        move_by(m, cx, d, By::Piston);
+        piston_step(m, cx, d);
         super::kinds::shulker::settle(m);
     }
     super::vehicle::minecart::piston_moved(m, cx, m.pos[1] - from[1]);
     after(m);
+    moved_by_piston(m, cx, from);
+}
+
+/// `Entity.move` by a piston.
+pub fn piston_step(m: &mut Mob, cx: &mut Cx, d: [f64; 3]) {
+    move_by(m, cx, d, By::Piston);
+}
+
+/// What the blocks do between where a piston found it and where it is now.
+pub fn moved_by_piston(m: &mut Mob, cx: &mut Cx, from: [f64; 3]) {
     let to = m.pos;
     block_effects_with(m, cx, Some(vec![Move::straight(from, to)]), true);
     m.moves.pop();

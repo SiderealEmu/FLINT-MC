@@ -23,6 +23,7 @@ use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use crate::world::dim::Dim;
 use crate::world::dimtype;
+use crate::world::movers::Box3;
 
 /// `BedRule.Rule`: when a bed lets players sleep, or set their spawn point.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -206,7 +207,7 @@ fn yaw_toward(from: [f64; 3], at: P) -> f32 {
     let len = (dx * dx + dy * dy + dz * dz).sqrt();
     // `Vec3.normalize` gives zero for (nearly) no length.
     let (x, z) = if len < 1.0e-5 { (0.0, 0.0) } else { (dx / len, dz / len) };
-    wrap(z.atan2(x).to_degrees() - 90.0) as f32
+    wrap(crate::game::mob::atan2(z, x) * (180.0 / std::f32::consts::PI) as f64 - 90.0) as f32
 }
 
 /// Blocks of one world, loading chunks if need be (a spawn point can be far from anyone).
@@ -218,6 +219,9 @@ impl BlockView for Live<'_> {
     }
     fn movers(&self, area: &Aabb, f: &mut dyn FnMut([i32; 3], Aabb)) {
         self.0.movers.near(area.min, area.max, |p, min, max| f(p, Aabb { min, max }));
+    }
+    fn moving_shapes(&self, area: &Aabb, f: &mut dyn FnMut([i32; 3], &[Box3], &[Box3])) {
+        self.0.movers.near_shapes(area.min, area.max, f);
     }
     fn block(&self, x: i32, y: i32, z: i32) -> u16 {
         self.0.block_near(self.1, x, y, z)

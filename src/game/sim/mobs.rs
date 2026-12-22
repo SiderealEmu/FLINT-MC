@@ -2482,6 +2482,9 @@ impl Sim {
         if d != [0.0; 3] && self.knock_off_hanging(id) {
             return;
         }
+        if self.experimental_carts() && self.mobs.list.get(&id).is_some_and(|m| mob::vehicle::minecart::is_minecart(m.ty)) {
+            return self.piston_moves_cart(id, d);
+        }
         let free = self.entities.get(&id).map_or_else(|| self.mobs.list.get(&id).is_some_and(|m| m.no_physics), |e| e.no_physics);
         let d = if free { Some(d) } else { self.limit_piston_movement(id, d) };
         if self.entities.contains_key(&id) {
@@ -2494,7 +2497,7 @@ impl Sim {
 
     /// `Entity.limitPistonMovement`: at most 0.51 blocks along each axis in a game tick. (Each
     /// move goes along one.) None: no further.
-    fn limit_piston_movement(&mut self, id: i32, d: [f64; 3]) -> Option<[f64; 3]> {
+    pub(super) fn limit_piston_movement(&mut self, id: i32, d: [f64; 3]) -> Option<[f64; 3]> {
         if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= 1.0e-7 {
             return Some(d);
         }

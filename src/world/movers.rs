@@ -6,7 +6,7 @@ use super::*;
 use rustc_hash::FxHashMap;
 
 /// Least and greatest corner.
-type Box3 = [[f64; 3]; 2];
+pub type Box3 = [[f64; 3]; 2];
 
 /// One of them, kept under the position it will end at.
 #[derive(Default)]
@@ -74,7 +74,13 @@ impl Movers {
     /// a box: up to a block outside of it, but not at the corners. (Mostly there is none in the
     /// whole level: this is a single load then.)
     #[inline]
-    pub fn near(&self, min: [f64; 3], max: [f64; 3], f: impl FnMut([i32; 3], [f64; 3], [f64; 3])) {
+    pub fn near(&self, min: [f64; 3], max: [f64; 3], mut f: impl FnMut([i32; 3], [f64; 3], [f64; 3])) {
+        self.near_shapes(min, max, |p, still, moving| still.iter().chain(moving).for_each(|b| f(p, b[0], b[1])));
+    }
+
+    /// The same, with the boxes that stay where they are and the ones that move by themselves.
+    #[inline]
+    pub fn near_shapes(&self, min: [f64; 3], max: [f64; 3], f: impl FnMut([i32; 3], &[Box3], &[Box3])) {
         if self.any.load(Ordering::Relaxed) {
             self.look(min, max, f);
         }
@@ -102,7 +108,7 @@ impl Movers {
     }
 
     #[cold]
-    fn look(&self, min: [f64; 3], max: [f64; 3], mut f: impl FnMut([i32; 3], [f64; 3], [f64; 3])) {
+    fn look(&self, min: [f64; 3], max: [f64; 3], mut f: impl FnMut([i32; 3], &[Box3], &[Box3])) {
         let lo = min.map(|c| (c - 1.0e-7).floor() as i32 - 1);
         let hi = max.map(|c| (c + 1.0e-7).floor() as i32 + 1);
         let all = self.all.read();
@@ -114,7 +120,7 @@ impl Movers {
                     continue;
                 }
                 let through = m.way.is_some() && m.way == all.pushing;
-                m.still.iter().chain(m.moving.iter().filter(|_| !through)).for_each(|b| f(*p, b[0], b[1]));
+                f(*p, &m.still, if through { &[] } else { &m.moving });
             }
         }
     }

@@ -21,6 +21,7 @@ use crate::game::mob::fluid::{self as mfluid, Fluid};
 use crate::game::mob::motion::{self, deflate, expand_towards};
 use crate::game::mob::view::{self, BlockView};
 use crate::game::mob::way::{self, Effects, Met, Move};
+use crate::game::shape_grid::overlaps;
 
 /// `getAirDrag`: they keep 98% of their speed each tick.
 pub(super) const AIR_DRAG: f32 = 0.98;
@@ -386,6 +387,9 @@ impl Entity {
             let who = self.who();
             boxes.extend(who.walls(v.border(), &area));
             view::block_boxes_for(v, &who, &area, boxes);
+            if boxes.iter().any(|b| overlaps(b, &bb)) {
+                view::cells_ahead(v, &who, &bb, &area, boxes);
+            }
             motion::collide_with(delta, &bb, boxes)
         };
         let ml = len2(mv);

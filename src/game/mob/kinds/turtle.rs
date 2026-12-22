@@ -160,7 +160,7 @@ impl Behavior for Turtle {
             m.set_speed(0.0);
             return;
         }
-        let yaw = (d[2].atan2(d[0]) * 180.0_f32 as f64 / PI as f64) as f32 - 90.0;
+        let yaw = super::super::angle_of(d[2], d[0]) - 90.0;
         m.yaw = rotlerp(m.yaw, yaw, 90.0);
         m.body_yaw = m.yaw;
         let wanted = (m.ai.mover.speed * m.attr(attr::MOVEMENT_SPEED)) as f32;

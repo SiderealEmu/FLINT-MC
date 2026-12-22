@@ -1981,8 +1981,8 @@ impl Mob {
     pub fn look_at_point(&mut self, at: [f64; 3], y_max: f32, x_max: f32) {
         let (xd, yd, zd) = (at[0] - self.pos[0], at[1] - self.eye()[1], at[2] - self.pos[2]);
         let sd = (xd * xd + zd * zd).sqrt();
-        let y_rot = (zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
-        let x_rot = -(yd.atan2(sd) * 180.0 / std::f64::consts::PI) as f32;
+        let y_rot = angle_of(zd, xd) - 90.0;
+        let x_rot = -angle_of(yd, sd);
         let lerp = |a: f32, b: f32, max: f32| a + wrap_degrees(b - a).clamp(-max, max);
         self.pitch = lerp(self.pitch, x_rot, x_max);
         self.yaw = lerp(self.yaw, y_rot, y_max);
@@ -2106,6 +2106,14 @@ pub fn sin(x: f32) -> f32 {
 #[inline]
 pub fn cos(x: f32) -> f32 {
     crate::world::worldgen::mth::cos(x as f64)
+}
+
+pub use crate::world::worldgen::mth::atan2;
+
+/// `(float) (Mth.atan2(y, x) * (180.0F / (float) Math.PI))`: the angle of a direction in
+/// degrees. (The factor is a float: straight along an axis can come out a hair off.)
+pub fn angle_of(y: f64, x: f64) -> f32 {
+    (atan2(y, x) * (180.0 / std::f32::consts::PI) as f64) as f32
 }
 
 pub const DEG: f32 = std::f32::consts::PI / 180.0;
