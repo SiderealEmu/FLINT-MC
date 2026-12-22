@@ -2122,8 +2122,10 @@ impl Sim {
             _ => {
                 if m.t.name == "ice_ball" {
                     self.thrown_item_breaks(m, pos);
-                    let pitch = 0.4 / (fastrand::f32() * 0.4 + 0.8);
-                    self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.ice_ball.break", bedrock: "", pos, volume: 0.5, pitch });
+                    if !m.silent {
+                        let pitch = 0.4 / (fastrand::f32() * 0.4 + 0.8);
+                        self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.ice_ball.break", bedrock: "", pos, volume: 0.5, pitch });
+                    }
                     self.broadcast_near(pos, 16.0, Event::LevelSound { pos, name: "land", extra: -1, state: 0, entity: "minecraft:ice_ball" });
                 }
                 m.removed = true;
