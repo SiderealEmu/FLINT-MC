@@ -193,6 +193,11 @@ fn riders_go_where_a_plugin_moves_their_seat() {
     assert!(k.forward && k.right && k.jump && !k.backward && !k.left && !k.sprint);
     s.mount(me, seat).unwrap();
     assert_eq!(s.passengers(seat), vec![me]);
+    s.tick_mobs();
+    assert_eq!(s.vehicle(me), Some(seat));
+    s.players.get_mut(&me).unwrap().env.sneaking = true;
+    s.tick_mobs();
+    assert_eq!((s.vehicle(me), s.passengers(seat).len()), (None, 0), "sneaking gets off");
 }
 
 /// A dimension nobody was in has nothing to read and stays shut; its first chunks count as

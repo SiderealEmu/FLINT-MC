@@ -215,7 +215,7 @@ impl Sim {
             cx.poi = &self.mobs.poi;
             cx.hive_full = &hive_full;
             mob::tick::tick(m, &mut cx);
-            if mob::decor::display::is_inert(m.ty, m.t.base) {
+            if mob::decor::display::is_inert(m.ty, m.t.base) && m.passengers.is_empty() {
                 // (It only grew older.)
                 continue;
             }
