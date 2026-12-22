@@ -53,7 +53,7 @@ const TEXTURE_SIDES: std::ops::RangeInclusive<u32> = 8..=64;
 /// Fastest spin, degrees a tick (a little under a turn a tick).
 pub const MAX_SPIN: f32 = 360.0;
 /// Bedrock entity runtime ids for models start here (vanilla's go up to 257).
-const FIRST_RID: i32 = 4096;
+pub const FIRST_RID: i32 = 4096;
 
 /// The Bedrock entity ids Mojang's server lists (`AvailableActorIdentifiers`).
 const BEDROCK_ACTORS: &str = include_str!("../../assets/bedrock_actor_identifiers.txt");
@@ -73,7 +73,7 @@ const FACES: [(&str, Face); 6] =
     [("down", Face::Down), ("up", Face::Up), ("north", Face::North), ("south", Face::South), ("west", Face::West), ("east", Face::East)];
 
 impl Face {
-    fn java(self) -> &'static str {
+    pub fn java(self) -> &'static str {
         FACES.iter().find(|(_, f)| *f == self).map_or("north", |(n, _)| n)
     }
     /// The face's name in Bedrock geometry (whose frame is mirrored north to south).
@@ -456,11 +456,12 @@ fn atlas(m: &Model) -> (Vec<u8>, u32) {
     (sheet.encode_png(), side)
 }
 
-/// Where a face's picture starts on Bedrock, and how far it goes. Up and down faces lie the
-/// other way round in Bedrock's frame; a picture turned by half a turn is drawn so too.
-/// Quarter turns are not drawn on Bedrock.
-fn lay(at: [f32; 2], size: [f32; 2], face: Face, rotation: u16) -> ([f32; 2], [f32; 2]) {
-    if matches!(face, Face::Up | Face::Down) != (rotation == 180) { ([at[0] + size[0], at[1] + size[1]], [-size[0], -size[1]]) } else { (at, size) }
+/// Where a face's picture starts on Bedrock, and how far it goes. On a block (`flipped`) up
+/// and down faces lie the other way round than in Java, on an entity they lie the same way; a
+/// picture turned by half a turn is drawn from its other corner. Quarter turns are not drawn on
+/// Bedrock.
+fn lay(at: [f32; 2], size: [f32; 2], flipped: bool, rotation: u16) -> ([f32; 2], [f32; 2]) {
+    if flipped != (rotation == 180) { ([at[0] + size[0], at[1] + size[1]], [-size[0], -size[1]]) } else { (at, size) }
 }
 
 /// One box as a Bedrock cube of an entity.
@@ -481,7 +482,7 @@ fn cube(e: &Element, side: u32) -> Json {
     for (face, tex) in &e.faces {
         let [u1, v1, u2, v2] = tex.uv;
         let top = (tex.key as u32 * side) as f32;
-        let (at, size) = lay([u1 * s, top + v1 * s], [(u2 - u1) * s, (v2 - v1) * s], *face, tex.rotation);
+        let (at, size) = lay([u1 * s, top + v1 * s], [(u2 - u1) * s, (v2 - v1) * s], false, tex.rotation);
         uv.insert(face.bedrock().into(), json!({ "uv": at, "uv_size": size }));
     }
     c["uv"] = Json::Object(uv);
@@ -506,7 +507,8 @@ pub fn block_geometry(identifier: &str, elements: &[Element], material: impl Fn(
         }
         let mut uv = serde_json::Map::new();
         for (face, tex) in &e.faces {
-            let (at, size) = lay([tex.uv[0], tex.uv[1]], [tex.uv[2] - tex.uv[0], tex.uv[3] - tex.uv[1]], *face, tex.rotation);
+            let flipped = matches!(face, Face::Up | Face::Down);
+            let (at, size) = lay([tex.uv[0], tex.uv[1]], [tex.uv[2] - tex.uv[0], tex.uv[3] - tex.uv[1]], flipped, tex.rotation);
             let mut out = json!({ "uv": at, "uv_size": size });
             if let Some(m) = material(tex.key) {
                 out["material_instance"] = json!(m);
@@ -645,8 +647,9 @@ pub fn write_properties(b: &mut Vec<u8>, look: &Look) {
     }
 }
 
-/// The body of AvailableActorIdentifiers: Mojang's list with the models added.
-pub fn actor_identifiers(models: &[Model]) -> Compound {
+/// The body of AvailableActorIdentifiers: Mojang's list with the models and the shapes of
+/// mobs added.
+pub fn actor_identifiers<'a>(models: &[Model], shapes: impl Iterator<Item = &'a super::shapes::Shape>) -> Compound {
     let entry = |id: &str, rid: i32, bid: &str, egg: u8, summonable: u8| {
         let mut c = Compound::new();
         c.insert("bid", Tag::String(bid.into()));
@@ -666,6 +669,9 @@ pub fn actor_identifiers(models: &[Model]) -> Compound {
     }
     for m in models {
         list.push(entry(&m.id, m.rid, "", 0, 0));
+    }
+    for s in shapes {
+        list.push(entry(&s.actor, s.rid, "", 0, 0));
     }
     let mut c = Compound::new();
     c.insert("idlist", Tag::List(10, list));
@@ -780,7 +786,7 @@ mod tests {
         // Java's north face is Bedrock's south one, from the second picture (32 px down,
         // twice the size); the up face's picture lies half a turn round.
         assert_eq!(c["uv"]["south"], json!({ "uv": [0.0, 32.0], "uv_size": [24.0, 4.0] }));
-        assert_eq!(c["uv"]["up"], json!({ "uv": [28.0, 28.0], "uv_size": [-24.0, -24.0] }));
+        assert_eq!(c["uv"]["up"], json!({ "uv": [4.0, 4.0], "uv_size": [24.0, 24.0] }));
         let c = cube(&e[1], 32);
         assert_eq!((c["pivot"].clone(), c["rotation"].clone()), (json!([0.0, 8.0, 0.0]), json!([0.0, -22.5, 0.0])));
         // A Java east face turned half round is a Bedrock west face drawn half round.

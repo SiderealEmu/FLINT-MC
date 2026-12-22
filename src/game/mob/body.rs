@@ -1,0 +1,674 @@
+//! What a mob with a shape of its own (`plugin::shapes`) is doing, and how players see it.
+//!
+//! The server settles which movements play: `walk` or `idle` all the time, and on top of it
+//! what the mob does (`attack`, `hurt`, `death`) or what its plugin had it play. Bedrock
+//! clients are told the two by entity properties (`Synced::shape`) and move the bones
+//! themselves.
+//!
+//! Java clients have an item display for every bone with boxes, riding the mob, which they
+//! see as invisible. They are numbered after the mob (`ids`) and exist nowhere but in what is
+//! sent. Each glides from one pose to the next by itself: the server works out how the bone
+//! will stand a few ticks on and sends that, as far ahead as a straight glide stays close to
+//! the real movement (`GLIDES`), so a slow movement costs few packets and a fast one looks
+//! right. Nothing is worked out for a mob no Java player sees, and nothing is sent of a bone
+//! that stands still.
+
+use super::attrs::Modifier;
+use super::data::{Data, Synced, Value, flag};
+use super::track::{MobSpawn, MobUpdate, pack_degrees};
+use super::types_gen::{attr, base, id, meta};
+use super::{Mob, ride, slot, types};
+use crate::game::{ItemStack, turn};
+use crate::nbt::{Compound, Tag};
+use crate::plugin::content;
+use crate::plugin::mobs::OwnMob;
+use crate::plugin::models::RIGHT_ROTATION;
+use crate::plugin::shapes::{self, Doing, End, Placed, Shape};
+use std::ops::Range;
+use std::sync::Arc;
+use uuid::Uuid;
+
+/// How many ticks a bone may glide in a straight line, the longest that will do first.
+const GLIDES: [u32; 6] = [20, 10, 6, 4, 3, 2];
+/// How far a glide may be off the real movement (blocks, at the far end of the bone).
+const TOLERANCE: f32 = 0.03;
+/// Closer than this is the same place.
+const SAME: f32 = 0.004;
+/// How many ticks bones take from one movement to another, and turns take: as many as
+/// clients take for any mob's.
+const CHANGE: u32 = 3;
+/// How far the head turns before anybody is told (degrees).
+const LOOK: f32 = 1.5;
+/// How far players see the bones (Java's view range: 1 is 64 blocks).
+const VIEW_RANGE: f32 = 2.0;
+/// A mob stands once it has gone nowhere for this many ticks.
+const STANDS: u8 = 3;
+/// What Java clients dye a hurt mob with.
+const HURT: i32 = 0xff7070;
+
+/// What Bedrock's entity properties say of a mob with a shape, and that it has one.
+#[derive(Clone, Copy)]
+pub struct Shown {
+    pub own: &'static OwnMob,
+    /// What the server has it play (`shapes::playing`), 0 for nothing.
+    pub plays: i32,
+    pub walks: bool,
+    /// How much larger than its file it is.
+    pub size: f32,
+}
+
+impl PartialEq for Shown {
+    fn eq(&self, o: &Shown) -> bool {
+        std::ptr::eq(self.own, o.own) && (self.plays, self.walks, self.size) == (o.plays, o.walks, o.size)
+    }
+}
+
+impl std::fmt::Debug for Shown {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} plays {} walks {} size {}", self.own.id, self.plays, self.walks, self.size)
+    }
+}
+
+/// The most important last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    Hurt,
+    Attack,
+    Plugin,
+    Death,
+}
+
+/// A movement it plays on top of standing or walking.
+#[derive(Clone, Copy, Debug)]
+struct Act {
+    animation: u16,
+    rank: Rank,
+    began: u32,
+    /// The tick it is over at, if it ever is.
+    ends: Option<u32>,
+}
+
+/// What Java viewers were told of one bone: it glides from one place to another.
+#[derive(Clone, Copy, Debug)]
+struct Told {
+    from: Placed,
+    to: Placed,
+    start: u32,
+    until: u32,
+}
+
+/// What all bones have in common for Java viewers.
+#[derive(Clone, Debug, PartialEq)]
+struct Dress {
+    hurt: bool,
+    glows: bool,
+    unseen: bool,
+    name: Option<Arc<Tag>>,
+    /// The light it is shown in, -1 for the client's own.
+    light: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Body {
+    shape: &'static Shape,
+    /// Ticks it has been told of.
+    age: u32,
+    /// Where it was a tick ago, and how long it has not gone anywhere.
+    at: [f64; 3],
+    still: u8,
+    walks: bool,
+    /// When it began to walk or stand.
+    since: u32,
+    act: Option<Act>,
+    /// Which of an animation's two numbers was the last one (`shapes::playing`).
+    odd: bool,
+    swung: bool,
+    hurt: i32,
+    dying: bool,
+    /// Something else than time made the bones go another way.
+    changed: bool,
+    /// Some Java player sees it.
+    watched: bool,
+    bones: Vec<Told>,
+    yaw: u8,
+    look: [f32; 2],
+    dress: Dress,
+    /// Where its light was last looked at and when, and what was found.
+    lit: ([i32; 3], u32),
+    light: i32,
+    size: f32,
+}
+
+impl Body {
+    pub fn new(shape: &'static Shape, at: [f64; 3]) -> Body {
+        Body {
+            shape,
+            age: 0,
+            at,
+            still: STANDS,
+            walks: false,
+            since: 0,
+            act: None,
+            odd: false,
+            swung: false,
+            hurt: 0,
+            dying: false,
+            changed: false,
+            watched: false,
+            bones: Vec::new(),
+            yaw: 0,
+            look: [0.0; 2],
+            dress: Dress { hurt: false, glows: false, unseen: false, name: None, light: -1 },
+            lit: ([i32::MIN; 3], 0),
+            light: -1,
+            size: 1.0,
+        }
+    }
+
+    /// Play one of its movements unless something more important does.
+    fn start(&mut self, name: &str, rank: Rank) {
+        if self.act.is_some_and(|a| a.rank > rank) {
+            return;
+        }
+        let Some(animation) = self.shape.animation(name) else { return };
+        let a = &self.shape.animations[animation as usize];
+        let once = match rank {
+            Rank::Hurt | Rank::Attack => true,
+            Rank::Plugin => a.end == End::Over,
+            Rank::Death => false,
+        };
+        let ends = once.then(|| self.age + ((a.length * 20.0).ceil() as u32).max(1));
+        self.act = Some(Act { animation, rank, began: self.age, ends });
+        self.odd = !self.odd;
+        self.changed = true;
+    }
+
+    /// Whether anything about it changes with time alone.
+    fn moves(&self) -> bool {
+        let go = self.shape.animation(if self.walks { shapes::WALK } else { shapes::IDLE });
+        self.falls() || go.into_iter().chain(self.act.map(|a| a.animation)).any(|a| self.shape.animations[a as usize].moves())
+    }
+
+    /// Dies with no movement of its own for it: it falls over, as the game's mobs do.
+    fn falls(&self) -> bool {
+        self.dying && self.act.is_none_or(|a| a.rank != Rank::Death)
+    }
+}
+
+/// How much larger than its file a mob is.
+fn size(m: &Mob) -> f32 {
+    // (Many young have a size of their own instead of a scale, and cubes grow that way.)
+    let sized = m.is_baby() || m.t.is_a(base::ABSTRACTCUBEMOB);
+    let of_its_own = if sized { m.b.dimensions(m).1 / m.t.height } else { 1.0 };
+    m.scale() as f32 * of_its_own
+}
+
+/// The mob a Java client is told of in the place of some, and how much larger that one is to
+/// be: parts of these are drawn even when they are invisible (glowing eyes, wind), or their
+/// clients make smoke, sparks or sounds of their own.
+pub fn stand_in(ty: u16) -> Option<(u16, f64)> {
+    let own_ways = [
+        id::SPIDER,
+        id::CAVE_SPIDER,
+        id::PHANTOM,
+        id::ENDERMAN,
+        id::BREEZE,
+        id::BLAZE,
+        id::ENDERMITE,
+        id::GLOW_SQUID,
+        id::GUARDIAN,
+        id::ELDER_GUARDIAN,
+        id::WARDEN,
+        id::WITHER,
+    ];
+    if !own_ways.contains(&ty) {
+        return None;
+    }
+    // The one shaped most like it.
+    let t = types::get(ty);
+    let off = |by: u16| (types::get(by).width / types::get(by).height * t.height / t.width).ln().abs();
+    let by = [id::SILVERFISH, id::PIG, id::COW, id::SKELETON].into_iter().min_by(|a, b| off(*a).total_cmp(&off(*b)))?;
+    let b = types::get(by);
+    Some((by, ((t.width / b.width) as f64 * (t.height / b.height) as f64).sqrt()))
+}
+
+/// Where the client puts what rides the mob in this place, from its feet and turned with its
+/// body.
+fn seat(m: &Mob, index: usize) -> [f32; 3] {
+    match stand_in(m.ty) {
+        Some((by, larger)) => {
+            let t = types::get(by);
+            t.passenger.first().map_or([0.0, t.height, 0.0], |p| *p).map(|v| (v as f64 * larger * m.attrs.get(attr::SCALE)) as f32)
+        }
+        None => ride::rotate(m.b.seat_for(m, index, id::ITEM_DISPLAY), -m.body_yaw).map(|v| v as f32),
+    }
+}
+
+/// The attributes a Java client is sent of a mob: those its stand-in has, as large as it has
+/// to be to take up as much room.
+pub fn attributes(m: &Mob, mut list: Vec<(u8, f64, Vec<Modifier>)>) -> Vec<(u8, f64, Vec<Modifier>)> {
+    let Some((by, larger)) = m.body.as_ref().and_then(|_| stand_in(m.ty)) else { return list };
+    list.retain(|(a, ..)| types::get(by).attr(*a).is_some() && *a != attr::SCALE);
+    list.push((attr::SCALE, m.attrs.get(attr::SCALE) * larger, Vec::new()));
+    list
+}
+
+/// What clients are told a mob wears and holds. Of one with a shape they are told nothing
+/// they would draw, but that it has a saddle or a harness: Java clients steer nothing without.
+pub fn gear(m: &Mob) -> [ItemStack; slot::COUNT] {
+    if m.body.is_none() {
+        return m.equipment.clone();
+    }
+    let mut out = [const { ItemStack::EMPTY }; slot::COUNT];
+    for (s, name) in [(slot::SADDLE, "saddle"), (slot::BODY, "body")] {
+        if m.equipment[s].is_empty() {
+            continue;
+        }
+        let mut c = Compound::new();
+        c.insert("slot", Tag::String(name.into()));
+        out[s] = ItemStack::new(m.equipment[s].id, 1);
+        out[s].set_component("equippable", Tag::Compound(c));
+    }
+    out
+}
+
+fn look(m: &Mob) -> [f32; 2] {
+    [m.pitch, super::wrap_degrees(m.head_yaw - m.body_yaw)]
+}
+
+/// How every bone with boxes stands `on` ticks from now, as its display is to be.
+fn stand(m: &Mob, b: &Body, on: u32) -> Vec<Placed> {
+    let at = b.age + on;
+    let seconds = |since: u32| at.saturating_sub(since) as f32 / 20.0;
+    let mut plays = [(0, 0.0); 2];
+    let mut n = 0;
+    if let Some(go) = b.shape.animation(if b.walks { shapes::WALK } else { shapes::IDLE }) {
+        plays[0] = (go, seconds(b.since));
+        n = 1;
+    }
+    if let Some(a) = b.act.filter(|a| a.ends.is_none_or(|e| at < e)) {
+        plays[n] = (a.animation, seconds(a.began));
+        n += 1;
+    }
+    // `LivingEntityRenderer.setupRotations`.
+    let fallen = if b.falls() { 90.0 * ((m.death_time as f32 + on as f32 - 1.0).max(0.0) / 20.0 * 1.6).sqrt().min(1.0) } else { 0.0 };
+    let mut all = Vec::with_capacity(b.shape.bones.len());
+    b.shape.stand(&Doing { plays: &plays[..n], look: b.look, fallen }, &mut all);
+    let size = size(m);
+    let riders = m.passengers.len();
+    b.shape
+        .drawn
+        .iter()
+        .enumerate()
+        .map(|(k, &bone)| {
+            let p = all[bone as usize];
+            let seat = seat(m, riders + k);
+            Placed { at: [0, 1, 2].map(|i| p.at[i] / 16.0 * size - seat[i]), turn: p.turn, size: p.size.map(|v| v * size * b.shape.grow(bone)) }
+        })
+        .collect()
+}
+
+/// How they stand now, whatever players were told.
+#[cfg(test)]
+pub fn stands(m: &Mob) -> Vec<Placed> {
+    stand(m, m.body.as_ref().unwrap(), 0)
+}
+
+pub fn between(a: &Placed, b: &Placed, t: f32) -> Placed {
+    let mid = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t);
+    let turned = turn::between(a.turn.map(f64::from), b.turn.map(f64::from), t as f64);
+    Placed { at: mid(a.at, b.at), turn: turned.map(|v| v as f32), size: mid(a.size, b.size) }
+}
+
+/// How far apart two places of a bone are, at its far end (`reach` blocks from its middle).
+pub fn apart(a: &Placed, b: &Placed, reach: f32) -> f32 {
+    let far = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
+    let chord = |sign: f32| (0..4).map(|i| (a.turn[i] - sign * b.turn[i]).powi(2)).sum::<f32>().sqrt();
+    let turned = 4.0 * (chord(1.0).min(chord(-1.0)) / 2.0).min(1.0).asin();
+    far(a.at, b.at) + (turned + far(a.size, b.size)) * reach
+}
+
+impl Told {
+    /// Where the client has it `now`.
+    fn now(&self, now: u32) -> Placed {
+        if now >= self.until {
+            return self.to;
+        }
+        between(&self.from, &self.to, (now - self.start) as f32 / (self.until - self.start) as f32)
+    }
+}
+
+// ---------- what it does ----------
+
+/// Give a mob the body its plugin gave it a shape for.
+pub fn give(m: &mut Mob, own: &'static OwnMob) {
+    m.body = own.shape.as_deref().map(|s| Box::new(Body::new(s, m.pos)));
+    show_bedrock(m);
+}
+
+fn show_bedrock(m: &mut Mob) {
+    let shown = match (&m.body, m.own) {
+        (Some(b), Some(own)) => {
+            let plays = b.act.map_or(0, |a| shapes::playing(a.animation, b.odd));
+            Some(Shown { own, plays, walks: b.walks, size: size(m) })
+        }
+        _ => None,
+    };
+    m.data.set_shape(shown);
+}
+
+/// It strikes.
+pub fn swung(m: &mut Mob) {
+    if let Some(b) = &mut m.body {
+        b.swung = true;
+    }
+}
+
+impl Mob {
+    fn own_body(&mut self) -> Result<&mut Body, String> {
+        let kind = self.kind_id();
+        self.body.as_deref_mut().ok_or_else(|| format!("{kind} has no shape of its own"))
+    }
+
+    /// Play one of the movements its shape came with.
+    pub fn play(&mut self, name: &str) -> Result<(), String> {
+        let kind = self.kind_id();
+        let b = self.own_body()?;
+        if b.shape.animation(name).is_none() {
+            return Err(format!("{kind} has no animation \"{name}\""));
+        }
+        b.start(name, Rank::Plugin);
+        Ok(())
+    }
+
+    /// Stop what its plugin had it play.
+    pub fn stop_playing(&mut self) -> Result<(), String> {
+        let b = self.own_body()?;
+        if b.act.is_some_and(|a| a.rank == Rank::Plugin) {
+            (b.act, b.changed) = (None, true);
+        }
+        Ok(())
+    }
+}
+
+/// One tick of a mob's movements, before its viewers are told anything.
+pub fn tick(m: &mut Mob) {
+    let Some(b) = m.body.as_deref_mut() else { return };
+    b.age += 1;
+    let went = (m.pos[0] - b.at[0]).powi(2) + (m.pos[2] - b.at[2]).powi(2);
+    b.at = m.pos;
+    // (Not when it was carried off or put somewhere else, as a new one is.)
+    b.still = if went > 1e-4 && went < 4.0 && b.age > 1 && m.vehicle.is_none() { 0 } else { b.still.saturating_add(1) };
+    let walks = b.still < STANDS && !m.dead;
+    if walks != b.walks {
+        (b.walks, b.since, b.changed) = (walks, b.age, true);
+    }
+    if b.act.is_some_and(|a| a.ends.is_some_and(|e| b.age >= e)) {
+        (b.act, b.changed) = (None, true);
+    }
+    let hurt = m.hurt_time as i32;
+    if hurt > std::mem::replace(&mut b.hurt, hurt) {
+        b.start(shapes::HURT, Rank::Hurt);
+    }
+    if std::mem::take(&mut b.swung) {
+        b.start(shapes::ATTACK, Rank::Attack);
+    }
+    if m.dead && !b.dying {
+        (b.dying, b.changed) = (true, true);
+        b.start(shapes::DEATH, Rank::Death);
+    }
+    show_bedrock(m);
+}
+
+// ---------- Java ----------
+
+/// How many entities Java clients have for it beside its own.
+pub fn parts(m: &Mob) -> i32 {
+    m.body.as_ref().map_or(0, |b| b.shape.drawn.len() as i32)
+}
+
+/// Their ids.
+pub fn ids(m: &Mob) -> Range<i32> {
+    m.id + 1..m.id + 1 + parts(m)
+}
+
+/// The passengers of a mob as Java clients have them: its riders, then its bones.
+pub fn passengers(m: &Mob) -> Vec<i32> {
+    m.passengers.iter().copied().chain(ids(m)).collect()
+}
+
+/// Whether some Java player sees it; what they see is worked out from then on.
+pub fn watch(m: &mut Mob, watched: bool) {
+    let Some(mut b) = m.body.take() else { return };
+    if watched && !b.watched {
+        b.yaw = pack_degrees(m.body_yaw);
+        b.look = look(m);
+        b.dress = Dress::of(m, &b);
+        b.size = size(m);
+        b.changed = false;
+        let now = b.age;
+        b.bones = stand(m, &b, 0).into_iter().map(|p| Told { from: p, to: p, start: now, until: now }).collect();
+    }
+    b.watched = watched;
+    m.body = Some(b);
+}
+
+/// The blocks of the place clients take its light from and of its eyes, when it is time to
+/// look at them again.
+pub fn wants_light(m: &mut Mob) -> Option<[[i32; 3]; 2]> {
+    let up = seat(m, m.passengers.len())[1] as f64;
+    let (pos, eye) = (m.pos, m.eye_height());
+    let b = m.body.as_deref_mut().filter(|b| b.watched)?;
+    let block = |y: f64| [pos[0].floor() as i32, (pos[1] + y).floor() as i32, pos[2].floor() as i32];
+    let there = block(up);
+    if there == b.lit.0 && b.age.wrapping_sub(b.lit.1) < 20 {
+        return None;
+    }
+    b.lit = (there, b.age);
+    Some([there, block(eye)])
+}
+
+/// The light to show it in (as Java packs it), -1 for what its client finds.
+pub fn set_light(m: &mut Mob, light: i32) {
+    if let Some(b) = &mut m.body {
+        b.light = light;
+    }
+}
+
+impl Dress {
+    fn of(m: &Mob, b: &Body) -> Dress {
+        let flags = m.data.byte(meta::ENTITY_SHARED_FLAGS);
+        let name = match m.data.get(meta::ENTITY_CUSTOM_NAME) {
+            Value::Text(t) if m.data.bool(meta::ENTITY_CUSTOM_NAME_VISIBLE) => t.clone(),
+            _ => None,
+        };
+        Dress { hurt: m.hurt_time > 0 || m.dead, glows: flags & flag::GLOWING != 0, unseen: flags & flag::INVISIBLE != 0, name, light: b.light }
+    }
+}
+
+const POSE: u64 = 1 << meta::DISPLAY_TRANSLATION
+    | 1 << meta::DISPLAY_LEFT_ROTATION
+    | 1 << meta::DISPLAY_SCALE
+    | 1 << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION
+    | 1 << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS;
+const DRESS: u64 = 1 << meta::ENTITY_SHARED_FLAGS
+    | 1 << meta::ENTITY_CUSTOM_NAME
+    | 1 << meta::ENTITY_CUSTOM_NAME_VISIBLE
+    | 1 << meta::DISPLAY_BRIGHTNESS_OVERRIDE
+    | 1 << meta::DISPLAY_VIEW_RANGE
+    | 1 << meta::ITEM_DISPLAY_ITEM_STACK;
+
+impl Body {
+    /// The entity data of the `k`th display, gliding there in `ticks`. Without `all` only
+    /// what `POSE` names is right.
+    fn data(&self, k: usize, ticks: u32, all: bool) -> Arc<Synced> {
+        let mut d = Data::new(id::ITEM_DISPLAY);
+        super::decor::display::define(&mut d, id::ITEM_DISPLAY);
+        let to = &self.bones[k].to;
+        d.set(meta::DISPLAY_TRANSLATION, Value::Vec3(to.at));
+        d.set(meta::DISPLAY_LEFT_ROTATION, Value::Quat(to.turn));
+        d.set(meta::DISPLAY_SCALE, Value::Vec3(to.size));
+        d.set_int(meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION, ticks as i32);
+        d.force(meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS, Value::Int(0));
+        if all {
+            let look = &self.dress;
+            d.set(meta::DISPLAY_RIGHT_ROTATION, Value::Quat(RIGHT_ROTATION));
+            d.set_int(meta::DISPLAY_POS_ROT_INTERPOLATION_DURATION, CHANGE as i32);
+            d.set_float(meta::DISPLAY_VIEW_RANGE, if look.unseen { 0.0 } else { VIEW_RANGE });
+            d.set_int(meta::DISPLAY_BRIGHTNESS_OVERRIDE, look.light);
+            d.set_flag(meta::ENTITY_SHARED_FLAGS, flag::GLOWING, look.glows);
+            if let Some(name) = look.name.as_ref().filter(|_| k == 0) {
+                d.set(meta::ENTITY_CUSTOM_NAME, Value::Text(Some(name.clone())));
+                d.set_bool(meta::ENTITY_CUSTOM_NAME_VISIBLE, true);
+            }
+            let mut item = ItemStack::new(content::get().map_or(0, |c| c.carrier), 1);
+            item.set_component("item_model", Tag::String(self.shape.java_item_model(self.shape.drawn[k])));
+            if look.hurt {
+                let mut c = Compound::new();
+                c.insert("colors", Tag::IntArray(vec![HURT]));
+                item.set_component("custom_model_data", Tag::Compound(c));
+            }
+            d.set(meta::ITEM_DISPLAY_ITEM_STACK, Value::Item(item));
+        }
+        d.snapshot()
+    }
+}
+
+/// The spawns of a mob's bones for a new Java viewer, after its own.
+pub fn show(m: &Mob, out: &mut Vec<MobSpawn>) {
+    let Some(b) = m.body.as_deref().filter(|b| b.watched) else { return };
+    let last = b.bones.len().wrapping_sub(1);
+    for k in 0..b.bones.len() {
+        out.push(MobSpawn {
+            id: m.id + 1 + k as i32,
+            // Made from the mob's own, so that no two entities share one.
+            uuid: Uuid::from_u128(m.uuid.as_u128() ^ (k as u128 + 1) << 64),
+            ty: id::ITEM_DISPLAY,
+            pos: m.tracker.base,
+            vel: [0.0; 3],
+            yaw: b.yaw as f32 * 360.0 / 256.0,
+            pitch: 0.0,
+            head_yaw: 0.0,
+            body_yaw: 0.0,
+            on_ground: false,
+            data: b.data(k, 0, true),
+            attrs: Vec::new(),
+            equipment: Box::new([const { ItemStack::EMPTY }; slot::COUNT]),
+            vehicle: Some(m.id),
+            passengers: Vec::new(),
+            seats: Vec::new(),
+            // (Told once, with the last of them.)
+            vehicle_passengers: if k == last { passengers(m) } else { Vec::new() },
+            vehicle_seats: Vec::new(),
+            health: 0.0,
+            max_health: 0.0,
+            baby: false,
+            spawn_data: 0,
+            leash: None,
+        });
+    }
+}
+
+/// What Java viewers of a mob's bones need to hear this tick.
+pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
+    let Some(mut b) = m.body.take() else { return };
+    if b.watched {
+        b.tell(m, out);
+    }
+    b.changed = false;
+    m.body = Some(b);
+}
+
+impl Body {
+    fn tell(&mut self, m: &Mob, out: &mut Vec<MobUpdate>) {
+        let (now, first) = (self.age, m.id + 1);
+        if now % CHANGE == 0 {
+            let yaw = pack_degrees(m.body_yaw);
+            if yaw != self.yaw {
+                self.yaw = yaw;
+                out.extend((0..self.bones.len()).map(|k| MobUpdate::Move {
+                    id: first + k as i32,
+                    from: m.pos,
+                    to: m.pos,
+                    pos: false,
+                    rot: true,
+                    sync: false,
+                    yaw: m.body_yaw,
+                    pitch: 0.0,
+                    head_yaw: 0.0,
+                    on_ground: false,
+                }));
+            }
+            let look = look(m);
+            if (0..2).any(|i| (look[i] - self.look[i]).abs() > LOOK) {
+                (self.look, self.changed) = (look, true);
+            }
+        }
+        if m.passengers != m.tracker.passengers || size(m) != self.size {
+            self.size = size(m);
+            self.changed = true;
+        }
+        let dress = Dress::of(m, self);
+        let dressed = dress != self.dress;
+        self.dress = dress;
+
+        let moves = self.moves();
+        // How they stand that many ticks on, as far as somebody wants to know.
+        let mut ahead: [Option<Vec<Placed>>; GLIDES[0] as usize + 1] = Default::default();
+        for k in 0..self.bones.len() {
+            let mut on = |n: u32| ahead[n as usize].get_or_insert_with(|| stand(m, self, n))[k];
+            let told = self.bones[k];
+            let reach = self.shape.reach(self.shape.drawn[k]) / 16.0;
+            let from = told.now(now);
+            let glide = if told.until > now {
+                // On its way: is it still where it is to go?
+                if !self.changed || apart(&on(told.until - now), &told.to, reach) < SAME { None } else { Some(CHANGE) }
+            } else if !moves || self.changed {
+                Some(CHANGE)
+            } else {
+                let fits = |n: u32, on: &mut dyn FnMut(u32) -> Placed| {
+                    let to = on(n);
+                    (1..n).all(|i| apart(&between(&from, &to, i as f32 / n as f32), &on(i), reach) < TOLERANCE)
+                };
+                Some(GLIDES.into_iter().find(|&n| fits(n, &mut on)).unwrap_or(GLIDES[GLIDES.len() - 1]))
+            };
+            let mut there = false;
+            if let Some(n) = glide {
+                let to = on(n);
+                there = apart(&from, &to, reach) < SAME;
+                // One that stands still is looked at again later.
+                let until = now + if there && !moves { GLIDES[0] } else { n };
+                self.bones[k] = if there { Told { from, to: from, start: now, until } } else { Told { from, to, start: now, until } };
+            }
+            if dressed || glide.is_some() && !there {
+                let left = self.bones[k].until - now;
+                out.push(MobUpdate::Data {
+                    id: first + k as i32,
+                    data: self.data(k, left, dressed),
+                    dirty: if dressed { POSE | DRESS } else { POSE },
+                    health: 0.0,
+                    max_health: 0.0,
+                });
+                // The client begins a new glide from where it has the bone.
+                self.bones[k] = Told { from, start: now, ..self.bones[k] };
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stand_ins_take_up_as_much_room() {
+        assert_eq!(stand_in(id::ZOMBIE), None);
+        for (ty, by) in [(id::SPIDER, id::SILVERFISH), (id::ENDERMAN, id::SKELETON), (id::ENDERMITE, id::SILVERFISH)] {
+            let (t, (b, larger)) = (types::get(ty), stand_in(ty).unwrap());
+            assert_eq!(b, by, "{}", t.name);
+            let b = types::get(b);
+            let (wide, high) = ((b.width as f64 * larger) / t.width as f64, (b.height as f64 * larger) / t.height as f64);
+            assert!((wide * high - 1.0).abs() < 1e-3 && (0.6..1.7).contains(&wide), "{} is {wide} as wide", t.name);
+        }
+    }
+}

@@ -2317,17 +2317,12 @@ impl Sim {
     fn splash_instant(&mut self, t: Target, id: u8, amp: u8, scale: f64, by: &Mob, attacker: Option<i32>) {
         use crate::game::effect::{INSTANT_DAMAGE, INSTANT_HEALTH, SATURATION};
         let undead = !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| tm.tagged("inverted_healing_and_harm"));
-        let heal = (scale * (4u32 << amp.min(29)) as f64 + 0.5) as i32 as f32;
-        let harm = (scale * (6u32 << amp.min(28)) as f64 + 0.5) as i32 as f32;
+        let heal = (scale * crate::game::effect::heal_amount(amp) as f64 + 0.5) as i32 as f32;
+        let harm = (scale * crate::game::effect::harm_amount(amp) as f64 + 0.5) as i32 as f32;
         match (id, undead) {
             (INSTANT_HEALTH, false) | (INSTANT_DAMAGE, true) => {
                 if t.player {
-                    if let Some(p) = self.players.get_mut(&t.id) {
-                        if !p.dead && p.health > 0.0 {
-                            p.health = (p.health + heal).min(p.max_health());
-                            p.health_dirty = true;
-                        }
-                    }
+                    self.heal_player(t.id, heal);
                 } else {
                     self.with_mob(t.id, |mm, _| combat::heal(mm, heal));
                 }
@@ -2503,7 +2498,7 @@ impl Sim {
             pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z],
             eye_height: p.eye_height(),
             vel: self.known_motion(id),
-            on_ground: p.snap.pos.on_ground,
+            on_ground: p.on_ground(),
             yaw: p.snap.pos.yaw,
             pitch: p.snap.pos.pitch,
         })

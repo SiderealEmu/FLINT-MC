@@ -12,7 +12,7 @@ use crate::nbt::Tag;
 use crate::plugin::content::{self, tests::png};
 use crate::plugin::{self as pl, Host};
 
-fn mob_like(name: &str, shown: &str, like: &str) -> pl::CustomMob {
+pub(super) fn mob_like(name: &str, shown: &str, like: &str) -> pl::CustomMob {
     pl::CustomMob {
         name: name.into(),
         display_name: shown.into(),
@@ -64,7 +64,7 @@ fn to(x: f64, z: f64) -> pl::Vec3 {
     pl::Vec3 { x, y: -60.0, z }
 }
 
-fn new(s: &mut Sim, kind: &str, x: f64, z: f64, data: Option<&str>) -> i32 {
+pub(super) fn new(s: &mut Sim, kind: &str, x: f64, z: f64, data: Option<&str>) -> i32 {
     Host::spawn_entity(s, kind, at(x, z), data).unwrap()
 }
 
@@ -154,7 +154,8 @@ fn commands_and_its_egg_know_a_plugins_mob() {
     let before: Vec<i32> = s.mobs.list.keys().copied().collect();
     s.use_spawn_egg(p, 0, [0, -61, 2], st("grass_block", &[]), 1);
     // (One guard in 400 is a child on a chicken's back, as zombies are.)
-    let hatched: Vec<_> = s.mobs.list.values().filter(|m| !before.contains(&m.id)).map(|m| (m.kind_id(), m.spawn_reason.name())).filter(|m| m.1 != "jockey").collect();
+    let hatched: Vec<_> =
+        s.mobs.list.values().filter(|m| !before.contains(&m.id)).map(|m| (m.kind_id(), m.spawn_reason.name())).filter(|m| m.1 != "jockey").collect();
     assert_eq!(hatched, [("town:guard", "spawn_item_use")]);
 
     // Used on a spawner, it sets what comes out of it.

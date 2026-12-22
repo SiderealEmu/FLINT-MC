@@ -60,6 +60,8 @@ impl Sim {
         p.gamemode = g;
         p.refresh_attrs();
         p.snap.gamemode = g;
+        // (`updateInvisibilityStatus`: a spectator is invisible, to itself as well.)
+        p.effects_dirty |= was_spectator || g == 3;
         p.fall_distance = 0.0;
         // `GameType.updatePlayerAbilities`: survival and adventure stop flying
         // (unless a plugin lets them), spectators fly.

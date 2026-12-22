@@ -998,6 +998,15 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   levels are changed (0 given, 5 taken), so `/execute run` and completion follow it,
   and their client is sent the same copy. `minecraft.command.selector` gives or takes `@a` and
   the like inside commands.
+  A mob of a plugin's own is one of the game's mobs with the plugin's id beside it
+  (`game/mob/own.rs`). One with a shape of its own (`plugin/shapes.rs` reads what Blockbench
+  exports) is an entity type of its own to Bedrock clients, which the pack Flint builds draws
+  and moves; the server names the movement in two entity properties. A Java client is told of a
+  mob nobody sees and of an item display riding it for each bone (`game/mob/body.rs`): the
+  server works out how the bones stand, sends each the pose it will have in 2 to 20 ticks, as
+  far ahead as a straight glide stays within 0.03 blocks of the real movement, and lets the
+  client glide there. A bone that stands still costs nothing, nor does a mob no Java player
+  sees.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -1964,7 +1973,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (504 checks) and `bplugin.js` (215 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (512 checks) and `bplugin.js` (219 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

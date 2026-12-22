@@ -131,7 +131,7 @@ impl Sim {
         };
         if !blocked {
             // `ServerPlayer.indicateDamage`: the view tilts away from the blow.
-            p.send(Event::HurtTilt { yaw: z.atan2(x).to_degrees() as f32 - p.snap.pos.yaw });
+            p.send(Event::HurtTilt { yaw: (z.atan2(x) * 180.0 / std::f32::consts::PI as f64 - p.snap.pos.yaw as f64) as f32 });
         }
         match self.s.combat.knockback {
             Flavor::Java => self.knock_player(id, 0.4, x, z),

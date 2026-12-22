@@ -205,7 +205,7 @@ impl Entity {
     }
 
     /// `getOnPos(offset)`.
-    fn on_pos(&self, v: &dyn BlockView, off: f32) -> [i32; 3] {
+    pub(super) fn on_pos(&self, v: &dyn BlockView, off: f32) -> [i32; 3] {
         let y = (self.pos[1] - off as f64).floor() as i32;
         match self.support {
             Some(s) if off <= 1.0e-5 => s,
@@ -218,7 +218,7 @@ impl Entity {
     }
 
     /// `getBlockPosBelowThatAffectsMyMovement`: items and orbs reach further down.
-    fn pos_below(&self, v: &dyn BlockView) -> [i32; 3] {
+    pub(super) fn pos_below(&self, v: &dyn BlockView) -> [i32; 3] {
         self.on_pos(v, if matches!(self.body, Body::Item { .. } | Body::Xp { .. }) { 0.999999 } else { 0.500001 })
     }
 

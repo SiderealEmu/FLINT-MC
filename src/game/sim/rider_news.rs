@@ -26,11 +26,12 @@ impl Sim {
     }
 
     /// The passengers of an entity as Java clients have them: a moving structure's blocks ride
-    /// it, too.
+    /// it, too, and so do the bones of a mob with a shape of its own.
     pub(super) fn passengers_shown(&self, vehicle: i32) -> Vec<i32> {
-        match self.mobs.list.get(&vehicle).filter(|m| mob::decor::moving::of(m).is_some()) {
-            Some(m) => mob::decor::moving::passengers(m),
-            None => self.passengers_of(vehicle),
+        match self.mobs.list.get(&vehicle) {
+            Some(m) if mob::decor::moving::of(m).is_some() => mob::decor::moving::passengers(m),
+            Some(m) if m.body.is_some() => mob::body::passengers(m),
+            _ => self.passengers_of(vehicle),
         }
     }
 

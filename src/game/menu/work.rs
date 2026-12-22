@@ -89,6 +89,9 @@ pub struct Work {
     pub recipes: Vec<u16>,
     pub selected: i32,
     pub input_item: u16,
+    /// Whether anything was ever put in a loom or stonecutter: until then the data slot for
+    /// the selection says 0 (`DataSlot.standalone`), not -1.
+    pub used: bool,
     /// Anvil: the name typed, the cost in levels, how many repair materials the result uses,
     /// and whether only the name changes.
     pub name: Option<String>,
@@ -121,6 +124,7 @@ impl Default for Work {
             recipes: Vec::new(),
             selected: -1,
             input_item: 0,
+            used: false,
             name: None,
             cost: 0,
             repair_count: 0,
@@ -156,7 +160,7 @@ pub fn data(menu: &Menu) -> Option<([i32; 10], usize)> {
     let mut d = [0; 10];
     let n = match menu.kind {
         MenuKind::Stonecutter | MenuKind::Loom => {
-            d[0] = w.selected;
+            d[0] = if w.used { w.selected } else { 0 };
             1
         }
         MenuKind::Smithing => {
@@ -307,13 +311,9 @@ fn increased_cost(c: i32) -> i32 {
     (c as i64 * 2 + 1).min(i32::MAX as i64) as i32
 }
 
-/// The name an item shows (custom name, else its English name).
+/// The name an item shows (`getHoverName().getString()`), in English as on vanilla's server.
 pub fn hover_name(s: &ItemStack) -> String {
-    match s.component("custom_name") {
-        Some(Tag::String(n)) => n.clone(),
-        Some(Tag::Compound(c)) => c.str("text").unwrap_or("").to_string(),
-        _ => s.info().display.to_string(),
-    }
+    crate::game::sim::item_name(s).to_plain()
 }
 
 /// `GrindstoneMenu.removeNonCursesFrom`.
@@ -541,6 +541,7 @@ impl View<'_> {
                 let input = self.own(0);
                 if input.id != self.menu.work.input_item || input.is_empty() != (self.menu.work.input_item == 0) {
                     // setupRecipeList
+                    self.menu.work.used = true;
                     self.menu.work.input_item = if input.is_empty() { 0 } else { input.id };
                     self.menu.work.selected = -1;
                     self.set_own(1, ItemStack::EMPTY);
@@ -710,6 +711,7 @@ impl View<'_> {
 
     /// `LoomMenu.slotsChanged`.
     fn loom_changed(&mut self) {
+        self.menu.work.used = true;
         let (b, d, p) = (self.own(0), self.own(1), self.own(2));
         if b.is_empty() || d.is_empty() {
             self.set_own(3, ItemStack::EMPTY);
@@ -1198,6 +1200,9 @@ mod tests {
         let o = anvil(&stack("iron_sword", 1), &ItemStack::EMPTY, Some("Blade"), false);
         assert!(o.only_renaming && o.cost == 1 && repair_cost(&o.result) == 0);
         assert_eq!(hover_name(&o.result), "Blade");
+        let mut brew = ItemStack::new(crate::data::items::item_id("potion").unwrap(), 1);
+        brew.set_component("potion_contents", Tag::String("minecraft:strong_swiftness".into()));
+        assert_eq!(hover_name(&brew), "Potion of Swiftness");
         // Typing the item's own name changes nothing.
         let o = anvil(&stack("iron_sword", 1), &ItemStack::EMPTY, Some("Iron Sword"), false);
         assert!(o.result.is_empty() && o.cost == 0);

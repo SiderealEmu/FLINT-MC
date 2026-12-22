@@ -4,10 +4,11 @@
 //! In the world such a mob is a mob of its base type that carries a reference to what is
 //! declared here (`Mob::own`, see `game::mob::own`). Clients are never told of a new kind of
 //! entity: they see the base type, or, for one that looks like a person, a mannequin with its
-//! skin (`game::mob::track`). The skin of a Java client comes out of the pack, a Bedrock
+//! skin (`game::mob::track`), or a shape of its own (`shapes`). The skin of a Java client comes out of the pack, a Bedrock
 //! client is sent it as it is sent any player's.
 
 use super::content::{Drops, JavaFiles, display_problem, name_problem, some_of, split, texture_problem};
+use super::shapes::{self, Shape};
 use super::{CustomItem, CustomMob, ItemBehaviour, MobLook};
 use crate::command::reader::Reader;
 use crate::command::snbt;
@@ -54,6 +55,7 @@ pub struct OwnMob {
     /// The type it is made like.
     pub ty: u16,
     pub skin: Option<Skin>,
+    pub shape: Option<Box<Shape>>,
     /// Attribute and base value.
     pub attrs: Vec<(u8, f64)>,
     /// Saved data that every new one gets.
@@ -136,10 +138,12 @@ fn read(plugin: &str, m: CustomMob) -> Result<(OwnMob, Option<Vec<u8>>), String>
     }
     let ty = base_type(&m.made_like)?;
     let t = types::get(ty);
-    let skin = match &m.look {
-        MobLook::Same => None,
-        MobLook::Person(png) => Some(skin(&id, png, false)?),
-        MobLook::SlimPerson(png) => Some(skin(&id, png, true)?),
+    let (skin, shape) = match &m.look {
+        MobLook::Same => (None, None),
+        MobLook::Person(png) => (Some(skin(&id, png, false)?), None),
+        MobLook::SlimPerson(png) => (Some(skin(&id, png, true)?), None),
+        // (Its Bedrock type gets its number once all mobs are known.)
+        MobLook::Shape(s) => (None, Some(Box::new(shapes::read(&id, s, 0)?))),
     };
     let mut attrs: Vec<(u8, f64)> = Vec::new();
     for (name, v) in &m.attributes {
@@ -183,6 +187,7 @@ fn read(plugin: &str, m: CustomMob) -> Result<(OwnMob, Option<Vec<u8>>), String>
         display: m.display_name.trim().to_string(),
         ty,
         skin,
+        shape,
         attrs,
         data,
         drops,
@@ -251,7 +256,15 @@ pub fn check(declared: Vec<(String, CustomMob)>, left_out: &mut Vec<String>) -> 
         good.push(own);
     }
     good.sort_by(|a, b| a.id.cmp(&b.id));
+    for (k, s) in good.iter_mut().filter_map(|m| m.shape.as_mut()).enumerate() {
+        s.rid = shapes::FIRST_RID + k as i32;
+    }
     (good, eggs)
+}
+
+/// The shapes among them.
+pub fn shapes_of(mobs: &[OwnMob]) -> impl Iterator<Item = &Shape> {
+    mobs.iter().filter_map(|m| m.shape.as_deref())
 }
 
 /// Take out the drops there is something wrong with (`wrong`), once all items are known.
@@ -268,11 +281,14 @@ pub fn check_drops(mobs: &mut [OwnMob], wrong: impl Fn(&Drops) -> Option<String>
     }
 }
 
-/// The mobs' part of the Java pack: the skins of those that look like people.
+/// The mobs' part of the Java pack: the skins of those that look like people, and shapes.
 pub fn java_files(mobs: &[OwnMob], out: &mut impl JavaFiles) {
     for skin in mobs.iter().filter_map(|m| m.skin.as_ref()) {
         let (ns, path) = split(&skin.texture);
         out.file(&format!("assets/{ns}/textures/{path}.png"), &skin.png);
+    }
+    for shape in shapes_of(mobs) {
+        shape.java_files(out);
     }
 }
 

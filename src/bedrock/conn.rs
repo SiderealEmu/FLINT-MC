@@ -1447,6 +1447,10 @@ impl Conn {
         for m in models {
             self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::property_definitions(m), b));
         }
+        let shapes = || crate::plugin::mobs::shapes_of(crate::plugin::content::get().map_or(&[][..], |r| r.mobs()));
+        for s in shapes() {
+            self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&crate::plugin::shapes::property_definitions(s), b));
+        }
         self.flush_batch();
         // A sub-client shares the item registry its primary player was sent (Mojang's server
         // sends it once per connection).
@@ -1458,8 +1462,8 @@ impl Conn {
         self.send_raw_batch(bio);
         // What armour can be trimmed with (the smithing table, and trims worn by anyone).
         self.send(TRIM_DATA, super::item::trim_data);
-        // Mojang's list of entity types, with those of plugins' models added.
-        self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(models), b));
+        // Mojang's list of entity types, with those of plugins' models and mobs added.
+        self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(models, shapes()), b));
         self.send(CAMERA_PRESETS, super::camera::presets);
         self.send(CAMERA_AIM_ASSIST_PRESETS, super::camera::aim_assist);
         self.send(CAMERA_SPLINE, |b| b.uvar(0)); // none
@@ -1817,7 +1821,7 @@ impl Conn {
 
     /// Spawn a mob on this client (types Bedrock cannot show are skipped).
     fn show_mob(&mut self, m: &crate::game::mob::track::MobSpawn) {
-        if crate::game::mob::types::get(m.ty).bedrock.is_empty() || super::mobs::not_shown(m) || self.mobs.contains_key(&m.id) {
+        if crate::game::mob::types::get(m.ty).bedrock.is_empty() && m.data.shape.is_none() || super::mobs::not_shown(m) || self.mobs.contains_key(&m.id) {
             return;
         }
         // Item frames are blocks here, and paintings have a packet of their own.
@@ -1946,7 +1950,7 @@ impl Conn {
             self.paddles_sent = (false, false);
             self.steer_sent = None;
             self.ride_jump = None;
-            // The keys are followed only while riding: none stays held for whoever gets off.
+            // Whoever gets on or off starts anew: what is still held comes with the next input.
             if self.ride_sent.take().is_some() {
                 self.game.send(ToGame::Input { id: self.id, keys: 0, stick: [0.0; 2], server: false });
             }
@@ -1958,8 +1962,20 @@ impl Conn {
     /// client when it predicts its vehicle (the input then carries where the boat is), and by
     /// the server from the keys held when it does not.
     fn vehicle_input(&mut self, has: impl Fn(u32) -> bool, at: [f32; 3], stick: [f32; 2], touch_classic: bool, rot: Option<(f32, f32)>) {
+        use crate::game::mob::vehicle::boat::key;
+        let jump = has(INPUT_JUMP_DOWN) || has(INPUT_JUMP_CURRENT_RAW);
+        let keys = |stick: [f32; 2]| {
+            let held = [(jump, key::JUMP), (stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT), (has(INPUT_SPRINT_DOWN), key::SPRINT)];
+            held.iter().filter(|h| h.0).fold(0, |all, h| all | h.1)
+        };
         let Some((v, first)) = self.vehicle else {
             self.predicts_vehicle = false;
+            // On foot only the keys count, for data packs that ask what is pressed.
+            let sent = (keys(stick), [0.0; 2], false);
+            if self.ride_sent.unwrap_or_default() != sent {
+                self.ride_sent = Some(sent);
+                self.game.send(ToGame::Input { id: self.id, keys: sent.0, stick: sent.1, server: false });
+            }
             return;
         };
         let ty = self.mobs.get(&v).map(|m| m.ty);
@@ -1980,14 +1996,7 @@ impl Conn {
         // minecart is nudged along its rails by them, plugins read them), and the stick
         // itself: a living mount is moved by the server from its first rider's, unless the
         // client says that it moves the mount.
-        use crate::game::mob::vehicle::boat::key;
-        let jump = has(INPUT_JUMP_DOWN) || has(INPUT_JUMP_CURRENT_RAW);
-        let mut keys = if jump { key::JUMP } else { 0 };
-        for (on, k) in [(stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT), (has(INPUT_SPRINT_DOWN), key::SPRINT)] {
-            if on {
-                keys |= k;
-            }
-        }
+        let keys = keys(stick);
         let living = ty.is_some_and(|ty| crate::game::mob::types::get(ty).is_a(crate::game::mob::types_gen::base::MOB));
         let predicted = first && living && has(INPUT_CLIENT_PREDICTED_VEHICLE);
         let sent = (keys, stick, first && !boat && !predicted);
@@ -3311,6 +3320,9 @@ impl Conn {
             }
             Event::ChangeDimension(c) => self.change_dimension(c),
             Event::BlockBroken { by, x, y, z, state } => self.block_broken(*by, *x, *y, *z, *state),
+            // Whoever digs is shown their own blows as their client reports them.
+            Event::Dug { by, x, y, z, face, tick } if *by != self.id => self.dug(*x, *y, *z, *face as i32, tick % 5 == 1),
+            Event::Dug { .. } => {}
             Event::BreakProgress { by, x, y, z, stage, ticks } => self.break_progress(*by, *x, *y, *z, *stage, *ticks),
             Event::Swing { id, offhand, .. } => self.swing_event(*id, "", false, *offhand),
             Event::SwingFor { id, source, own } => self.swing_event(*id, source, *own, false),

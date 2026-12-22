@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.48.0;
+package flint:plugin@0.49.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1262,6 +1262,32 @@ interface types {
         part: land-part,
     }
 
+    /// A shape made of boxes, as Blockbench exports a "Bedrock Entity": every box sits on a
+    /// bone, bones hang on one another, and animations turn, move and size them. Players of
+    /// both editions see it with nothing installed.
+    ///
+    /// It faces north in Blockbench, its feet at 0 0 0. The boxes are for the eyes only: it
+    /// walks, is hit and carries riders as the mob it is made like, so make it about that
+    /// size (or give it the attribute `minecraft:scale`, which makes both larger). It shows no armour and nothing
+    /// in its hands.
+    record mob-shape {
+        /// The geometry file (JSON, `minecraft:geometry`, format 1.12.0 or newer): at most
+        /// 64 bones and 512 boxes, and no meshes.
+        geometry: string,
+        /// The picture of all boxes, PNG, each side 16 to 512 pixels. Pixels that are half
+        /// see-through let the world show.
+        texture: list<u8>,
+        /// The animations file (JSON, `animations`), if it moves. An animation goes by the
+        /// last word of its name in the file: `walk` for `animation.beetle.walk`. Five play
+        /// by themselves: `idle` and `walk` as it stands or walks, `attack` as it strikes,
+        /// `hurt` and `death` (the game takes a dead mob away after one second). The others
+        /// play when the plugin says so (`server.play-animation`). Only numbers are read, no
+        /// Molang formulas.
+        animations: option<string>,
+        /// The bone that turns to where the mob looks.
+        head: option<string>,
+    }
+
     /// What a mob of the plugin's own looks like, to players of both editions.
     variant mob-look {
         /// As the mob it is made like.
@@ -1271,6 +1297,8 @@ interface types {
         person(list<u8>),
         /// The same with arms three pixels wide.
         slim-person(list<u8>),
+        /// A shape of its own.
+        shape(mob-shape),
     }
 
     /// What a mob of the plugin's own sounds like: ids of the game's sounds
@@ -2546,6 +2574,14 @@ interface server {
     /// keeps spinning by itself until told otherwise; it costs the server a packet to the
     /// Java players near it every second or so, and nothing for Bedrock players.
     spin-model: func(id: s32, axis: model-axis, degrees: f32) -> result<_, string>;
+    /// Have a mob with a shape of its own play one of its animations, by the last word of
+    /// its name, from the start: on top of its walking or standing, and in place of an
+    /// `attack` or `hurt` it would play. One that does not loop is over at its end; others go
+    /// on until `stop-animation` or another one. Fails for an entity with no shape and for an
+    /// animation it does not have.
+    play-animation: func(entity: s32, name: string) -> result<_, string>;
+    /// Stop what `play-animation` began. Fails for an entity with no shape.
+    stop-animation: func(entity: s32) -> result<_, string>;
 
     // ----- blocks -----
 

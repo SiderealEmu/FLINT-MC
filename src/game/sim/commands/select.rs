@@ -607,7 +607,7 @@ fn wrapped_in(lo: Option<f32>, hi: Option<f32>, v: f32) -> bool {
 
 /// An item stack's name (`getHoverName`): the custom one, a written book's title or the
 /// item's own.
-pub(in crate::game::sim) fn item_name(stack: &ItemStack) -> Text {
+pub(in crate::game) fn item_name(stack: &ItemStack) -> Text {
     if let Some(n) = stack.component("custom_name") {
         return Text(n.clone());
     }
@@ -629,10 +629,17 @@ fn plain_item_name(stack: &ItemStack) -> Text {
     let key = |tail: &str| Text::key(&format!("{}.{tail}", item_key(stack.id)));
     match crate::data::items::item(stack.id).name {
         "potion" | "splash_potion" | "lingering_potion" | "tipped_arrow" => {
-            if let Some(c) = stack.whole("potion_contents").as_ref().and_then(|t| t.as_compound()) {
-                let potion = c.str("potion").map(|p| p.strip_prefix("minecraft:").unwrap_or(p));
+            // (A potion without anything of its own is written as its name alone.)
+            let own = stack.whole("potion_contents");
+            let named = match own.as_deref() {
+                Some(Tag::Compound(c)) => Some((c.str("custom_name"), c.str("potion"))),
+                Some(Tag::String(p)) => Some((None, Some(p.as_str()))),
+                _ => None,
+            };
+            if let Some((custom, potion)) = named {
+                let potion = potion.map(|p| p.strip_prefix("minecraft:").unwrap_or(p));
                 let base = potion.map(|p| p.strip_prefix("long_").or(p.strip_prefix("strong_")).unwrap_or(p));
-                return key(&format!("effect.{}", c.str("custom_name").or(base).unwrap_or("empty")));
+                return key(&format!("effect.{}", custom.or(base).unwrap_or("empty")));
             }
         }
         "player_head" => {

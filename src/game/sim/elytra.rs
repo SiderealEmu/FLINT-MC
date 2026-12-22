@@ -53,7 +53,7 @@ fn glider_slots(p: &Player) -> Vec<usize> {
 /// `Player.canGlide`: in the air, not riding, not levitating, not flying, with a working
 /// glider on.
 fn can_glide(p: &Player) -> bool {
-    !p.dead && !p.snap.pos.on_ground && p.vehicle.is_none() && !p.flying && p.effect(crate::game::effect::LEVITATION).is_none() && !glider_slots(p).is_empty()
+    !p.dead && !p.on_ground() && p.vehicle.is_none() && !p.flying && p.effect(crate::game::effect::LEVITATION).is_none() && !glider_slots(p).is_empty()
 }
 
 impl Sim {
