@@ -81,18 +81,20 @@ struct Start {
     files: Files,
     /// The paths vanilla has no file for.
     added: Vec<&'static str>,
+    patches: BTreeMap<String, Vec<Value>>,
 }
 
 static START: OnceLock<Start> = OnceLock::new();
 
-/// Put the packs' files in place, once, before anything reads the game's data.
-pub fn install(files: Files) {
-    if files.is_empty() {
+/// Put the packs' files in place, once, before anything reads the game's data. `patches`:
+/// see `patches`.
+pub fn install(files: Files, patches: BTreeMap<String, Vec<Value>>) {
+    if files.is_empty() && patches.is_empty() {
         return;
     }
     let vanilla = crate::vanilla::datapack();
     let added = files.keys().filter(|k| !vanilla.contains(k)).map(|k| &*Box::leak(k.clone().into_boxed_str())).collect();
-    if START.set(Start { files, added }).is_err() {
+    if START.set(Start { files, added, patches }).is_err() {
         log::error!("the data packs' world files were already in place");
     }
 }
@@ -105,7 +107,18 @@ pub fn any() -> bool {
 /// A number that tells one set of pack files from another (0: there are none).
 pub fn fingerprint() -> u64 {
     static F: OnceLock<u64> = OnceLock::new();
-    *F.get_or_init(|| START.get().map_or(0, |s| hash(&s.files)))
+    *F.get_or_init(|| {
+        START.get().map_or(0, |s| {
+            let patches = s.patches.iter().map(|(k, v)| (format!("{k} patches"), Some(Arc::new(Value::from(v.clone())))));
+            hash(&s.files.iter().map(|(k, v)| (k.clone(), v.clone())).chain(patches).collect())
+        })
+    })
+}
+
+/// JSON merge patches for a file that no pack has: a dimension's, whose entry stands in the
+/// world's own settings ("dimension/overworld"). Applied in order.
+pub fn patches(path: &str) -> &'static [Value] {
+    START.get().and_then(|s| s.patches.get(path)).map_or(&[], |v| v.as_slice())
 }
 
 /// FNV-1a over the paths and contents, never 0.

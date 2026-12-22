@@ -59,6 +59,7 @@ mod wire;
 pub use item::ItemStack;
 pub(crate) use sim::splash_data;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
+pub mod plugin_packs;
 pub use sim::{CmdSettings, JigsawRequest, SbRequest, Settings, TibRequest, bedrock_structure_actor, start_packs};
 
 use std::sync::Arc;

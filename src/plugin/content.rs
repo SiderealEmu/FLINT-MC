@@ -566,6 +566,8 @@ pub struct Declared {
     pub models: Vec<(String, CustomModel)>,
     /// Checked on their own (`plugin::land`): what newly made land gets.
     pub land: Vec<(String, super::LandAddition)>,
+    /// Each plugin's data pack files (`game::plugin_packs`), in the order of the plugins.
+    pub world_files: Vec<crate::game::plugin_packs::PluginPack>,
     /// Some plugin shows pictures on players' screens (`plugin::pictures`).
     pub pictures: bool,
 }
