@@ -298,14 +298,17 @@ pub(super) struct Shown {
     pub sent: Option<[i64; 5]>,
 }
 
-/// Whether it blocks: a Bedrock player by sneaking, a Java player by using a shield.
+/// Whether it blocks: a Bedrock player by sneaking or sitting on something, a Java player by
+/// using a shield.
 pub(super) fn blocks(look: &crate::game::effect::Look, acting: u8, bedrock: bool) -> bool {
-    if bedrock { look.stance.pose == crate::game::stance::pose::CROUCHING } else { acting & ACTING_BLOCKS != 0 }
+    if bedrock { acting & ACTING_SITS != 0 || look.stance.pose == crate::game::stance::pose::CROUCHING } else { acting & ACTING_BLOCKS != 0 }
 }
 
 const ACTING_USES: u8 = 1;
 const ACTING_SPINS: u8 = 2;
 const ACTING_BLOCKS: u8 = 4;
+/// Only told to `blocks` and `other_body`: who sits is known by the seats.
+const ACTING_SITS: u8 = 8;
 
 pub(super) fn other_body(look: &crate::game::effect::Look, acting: u8, bedrock: bool, turning: bool) -> Body {
     use crate::game::stance;
@@ -1448,7 +1451,8 @@ impl Conn {
         let Some(o) = self.others.get(&id) else { return };
         let shown = self.bodies.entry(id).or_default();
         let bedrock = o.edition == crate::game::Edition::Bedrock;
-        let blocking = blocks(&o.look, shown.acting, bedrock);
+        let acting = shown.acting | if self.seated.contains(&id) { ACTING_SITS } else { 0 };
+        let blocking = blocks(&o.look, acting, bedrock);
         if shown.sent.is_some_and(|s| (s[3] & 1 << FLAG2_BLOCKING != 0) != blocking) {
             shown.turning = true;
             if shown.shields != [false; 2] {
@@ -1461,7 +1465,7 @@ impl Conn {
                 self.shield_turns.push((now + Duration::from_millis(100), id, false));
             }
         }
-        let body = other_body(&o.look, shown.acting, bedrock, shown.turning);
+        let body = other_body(&o.look, acting, bedrock, shown.turning);
         let effects = o.look.bedrock;
         let key = body.key(effects);
         // Only what changed, as Mojang's server sends it (everything the first time).

@@ -309,13 +309,15 @@ impl Sim {
     }
 
     /// Bedrock players raise a shield by sneaking with it in either hand (main hand first)
-    /// and lower it when they stand up, as Geyser turns it into Java's use and release.
+    /// and lower it when they stand up, as Geyser turns it into Java's use and release. One
+    /// who sits on something holds it up all the time (Mojang's Bedrock server, the
+    /// `seatshield` script of tools/bedrock_diff).
     pub(super) fn bedrock_shield_sneak(&mut self, id: i32, sneaking: bool) {
         let Some(p) = self.players.get(&id) else { return };
         if !matches!(p.snap.edition, Edition::Bedrock) || p.dead || p.gamemode == 3 {
             return;
         }
-        if sneaking {
+        if sneaking || p.vehicle.is_some() {
             if p.using.is_some() {
                 return;
             }

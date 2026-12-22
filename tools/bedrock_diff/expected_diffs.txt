@@ -256,9 +256,6 @@ cushion@*/*/AddActor[mob]:EntityMetadata.<keys not sent> (missing)  # Mojang sen
 cushion@*/*/SetActorData[mob]:EntityMetadata.<keys not sent> (missing)  # as above
 cushion@*/place/AddActor[mob]:Yaw (value)  # Mojang turns a placed cushion to face the player, Java the way the player looks; Flint shows Java's turn (Geyser's choice) so both editions see the same cushion
 cushion@*/place/SetActorData[mob]:EntityMetadata.Scale (extra)  # Flint repeats the scale with every update of the cushion's data
-cushion@*/getup/SetActorLink:EntityLink.RiderInitiated (value)  # TODO: Mojang marks the unlink as the rider's doing even after /ride; the client shows the same either way
-cushion@Watcher/sit/SetActorData[player:Sitter*]* (*)  # Mojang sends the sitter's flags again as it sits down (and stamps the client tick); Flint sends the seat only
-cushion@Watcher/getup/SetActorData[player:Sitter*]* (*)  # TODO: Mojang raises a seated player's Blocking flags (72, 73) and leaves TransitionBlocking on when it gets up, so its updates pair up differently
 
 # ---------------------------------------------------------------- boats and minecarts
 # How vehicles look and what they send. Where Bedrock's rules differ from Java's, Flint keeps
@@ -359,7 +356,7 @@ stand@*/place/AddActor[mob]:*Yaw (value)  # Mojang turns the body first and the 
 stand@*/*/LevelSoundEvent[mob spawn] (never-sent)  # no sound is heard for it
 stand@*/*/MobEquipment[mob] (never-sent)  # Mojang repeats what the stand holds (nothing) with every piece of armour
 stand@*/stick/* (*)  # the stand takes no stick, as above
-stand@*/pose/* (*)  # TODO: a sneaking tap changes a Bedrock stand's pose; on Flint it takes a piece of armour, as in Java
+stand@*/pose/* (*)  # a sneaking tap changes a Bedrock stand's pose; on Flint it takes a piece of armour for players of both editions, as in Java, where a stand keeps the pose its maker gave it
 stand@*/undress/*MobArmourEquipment* (*)  # as above: the pose tap changed what is left on
 stand@*/undress/*LevelSoundEvent[*] (*)  # as above
 stand@*/fall/LevelSoundEvent[mob fall*] (never-sent)  # Mojang ties the thud to the stand, Flint does not

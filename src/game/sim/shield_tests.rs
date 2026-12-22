@@ -154,6 +154,24 @@ fn bedrock_players_raise_a_shield_by_sneaking() {
 }
 
 #[test]
+fn seated_bedrock_players_hold_their_shield_up() {
+    let mut s = sim("shield_seated");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let boat = s.summon("oak_boat", [0.5, -60.0, 0.5]).unwrap();
+    s.players.get_mut(&id).unwrap().inv.set(inventory::OFFHAND, stack("shield", 1));
+    assert!(s.start_riding(id, boat, true));
+    s.tick_player(id);
+    assert!(s.players[&id].using.is_none(), "a Java player uses it when it wants to");
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    s.tick_player(id);
+    assert_eq!(s.players[&id].using.as_ref().map(|u| u.hand), Some(1));
+    s.bedrock_shield_sneak(id, false);
+    assert!(s.players[&id].using.is_some(), "still up: it sits");
+    s.stop_riding(id);
+    assert!(s.players[&id].using.is_none(), "lowered on getting off");
+}
+
+#[test]
 fn any_item_with_blocks_attacks_blocks_as_its_component_says() {
     let mut s = sim("shield_component");
     let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);

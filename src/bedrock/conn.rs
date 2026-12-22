@@ -1924,7 +1924,9 @@ impl Conn {
                 self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(vehicle, p, kind)));
             }
             now.push(p);
-            self.seated.insert(p);
+            if self.seated.insert(p) {
+                self.other_data(p);
+            }
         }
         if !now.is_empty() {
             self.linked.insert(vehicle, now);
@@ -2120,6 +2122,7 @@ impl Conn {
             && let Some(o) = self.others.get(&id)
         {
             self.move_player(id, o.pos);
+            self.other_data(id);
         }
     }
 

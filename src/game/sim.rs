@@ -2644,10 +2644,10 @@ impl Sim {
 
     fn tick_player(&mut self, id: i32) {
         self.tick_effects(id);
-        // A sneaking Bedrock player holds its shield up whenever it can: again once an axe's
+        // A sneaking or seated Bedrock player holds its shield up whenever it can: again once an axe's
         // cooldown is over, or with a shield it took in hand while sneaking (Mojang's
         // Bedrock server blocks again 5 seconds after the axe without a new sneak).
-        if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock && p.env.sneaking && p.using.is_none() && !p.dead) {
+        if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock && (p.env.sneaking || p.vehicle.is_some()) && p.using.is_none() && !p.dead) {
             self.bedrock_shield_sneak(id, true);
         }
         let difficulty = self.s.difficulty;
