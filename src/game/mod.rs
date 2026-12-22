@@ -149,18 +149,27 @@ pub struct Flight {
     pub flying: bool,
     /// Times creative mode's speed.
     pub speed: f32,
+    /// A plugin holds them where they are (`hold-still`).
+    pub still: bool,
 }
 
 impl Default for Flight {
     fn default() -> Flight {
-        Flight { allowed: false, flying: false, speed: 1.0 }
+        Flight { allowed: false, flying: false, speed: 1.0, still: false }
     }
 }
 
 impl Flight {
     /// Vanilla's `Abilities.flyingSpeed`.
     pub fn wire_speed(&self) -> f32 {
-        0.05 * self.speed
+        if self.still { 0.0 } else { 0.05 * self.speed }
+    }
+
+    /// Vanilla's `Abilities.walkingSpeed`: how fast a player walks is the attribute's to say; by
+    /// this a Java client works out how much wider they see when they are faster than usual. With
+    /// 0 it leaves the view alone, or it would zoom in on whoever is held still.
+    pub fn wire_walk(&self) -> f32 {
+        if self.still { 0.0 } else { 0.1 }
     }
 
     /// The game mode changed: one without flight ends it, unless a plugin allows it.

@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.55.0;
+package flint:plugin@0.56.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -577,17 +577,17 @@ interface types {
         /// Shimmers like an enchanted item.
         glint: bool,
         /// What it does besides being carried: nothing, or it is food, a tool or a
-        /// weapon, armour, or something held in use such as a bow.
+        /// weapon, armour, a shield, or something held in use such as a bow.
         behaviour: item-behaviour,
         /// What an anvil repairs it with, if it wears down: items, vanilla's
         /// (`minecraft:diamond`) and plugins' (`gems:ruby`), and item tags
         /// (`#minecraft:planks`), at most 32. Each gives back a quarter of its durability.
-        /// None: for a tool or armour what vanilla's is repaired with (iron ingots for an
-        /// iron one), for anything else nothing. Two of the item always go together, at an
+        /// None: for a tool, armour or a shield what vanilla's is repaired with (iron ingots
+        /// for an iron one, planks for a shield), for anything else nothing. Two of the item always go together, at an
         /// anvil, a grindstone or a crafting table.
         repaired-by: option<list<string>>,
-        /// Which enchantments it takes, from an enchanting table and from books. None: a tool
-        /// or armour takes those of vanilla's; anything else that wears down takes Unbreaking,
+        /// Which enchantments it takes, from an enchanting table and from books. None: a tool,
+        /// armour or a shield takes those of vanilla's; anything else that wears down takes Unbreaking,
         /// Mending and Curse of Vanishing from books, as a brush does; the rest take none.
         enchanting: option<enchanting>,
     }
@@ -603,8 +603,9 @@ interface types {
         value: u8,
     }
 
-    /// What an item of a plugin's own does. A food, tool or armour piece works like the
-    /// vanilla ones on both editions: players eat it, dig and fight with it, wear it.
+    /// What an item of a plugin's own does. A food, tool, armour piece or shield works like the
+    /// vanilla ones on both editions: players eat it, dig and fight with it, wear it, block
+    /// with it.
     variant item-behaviour {
         /// Nothing: it is carried, traded and crafted with.
         plain,
@@ -612,6 +613,33 @@ interface types {
         tool(tool-spec),
         armour(armour-spec),
         held(held-spec),
+        shield(shield-spec),
+    }
+
+    /// A shield. Players raise it as they do vanilla's, from either hand: Java players with the
+    /// use button, Bedrock players by sneaking. It stops what comes from ahead of them, wears
+    /// down by what it stops (3 or more at once, as vanilla's), and is out of use for a while
+    /// when an axe hits it. Arrows with Piercing and whatever else goes through vanilla's shield
+    /// go through this one too. `on-shield-block` tells of each hit it is about to stop.
+    record shield-spec {
+        /// The picture on their arm, a PNG laid out as the game's
+        /// `textures/entity/shield/shield_base_nopattern.png`: 64x64 (or 128x128, 256x256,
+        /// 512x512). The item's own `texture` is what lies in a slot or on the ground.
+        texture: list<u8>,
+        /// How much it takes before it breaks, 1 to 65535. None: vanilla's (336).
+        durability: option<u16>,
+        /// Ticks from raising it until it stops anything, 0 to 1200 (vanilla: 5). Bedrock
+        /// players wait as long.
+        delay: u16,
+        /// How wide it covers them, in degrees, 1 to 360: 180 as vanilla's is all that comes
+        /// from ahead, 360 is all round.
+        arc: u16,
+        /// How much of the damage it stops, 0.0 to 1.0 (vanilla: 1.0, all of it). They take
+        /// the rest.
+        stops: f32,
+        /// How many ticks an axe's hit puts it out of use, 0 to 1200 (vanilla: 100). 0: axes
+        /// do nothing to it.
+        disabled: u16,
     }
 
     /// An item that is held in use for as long as the player keeps the use button down, and
@@ -769,7 +797,8 @@ interface types {
     }
 
     /// An armour piece. It works like the vanilla piece of its look (the iron helmet
-    /// for `helmet` and `iron`), with the numbers given here instead.
+    /// for `helmet` and `iron`), with the numbers given here instead. It takes trims at a
+    /// smithing table as that one does, drawn over its worn look, a look of its own too.
     record armour-spec {
         piece: armour-piece,
         look: armour-look,
@@ -2519,6 +2548,13 @@ interface server {
     /// It lasts until it is changed, the player leaves or the plugins stop; walking speed
     /// is the attribute `minecraft:movement_speed`.
     set-flight: func(player: s32, flight: flight);
+    /// Hold a player where they stand, or let them go again: while they work a control, watch a
+    /// scene, wait for a round to start. Their walking keys and the jump key do nothing (in the
+    /// air of creative mode too), but `held-keys` still tells which they hold. They look about,
+    /// click and use things as ever; what pushes or carries them still does, they still fall,
+    /// and what they ride goes where they steer it. (In deep water a Java player still swims,
+    /// slowly.) It lasts until it is taken back, the player leaves or the plugins stop.
+    hold-still: func(player: s32, still: bool);
     /// What `set-flight` gave a player, and whether they fly right now.
     get-flight: func(player: s32) -> option<flight>;
     /// Take a player out of the others' sight: their body, their dot on the locator bar and
@@ -2748,8 +2784,8 @@ interface server {
     /// Who rides an entity, the first seat first.
     passengers: func(entity: s32) -> list<s32>;
     /// The movement keys a player holds right now, for steering a vehicle of the plugin's
-    /// own. They are followed on both editions while the player rides something, in any seat; on
-    /// foot a Bedrock player holds none. Nothing for anyone who is not online.
+    /// own, a machine, a game. They are followed on both editions, in any seat and on foot, for
+    /// one who is held still (`hold-still`) too. Nothing for anyone who is not online.
     held-keys: func(player: s32) -> option<player-keys>;
 
     // ----- moving structures -----
@@ -3290,6 +3326,10 @@ interface events {
     /// `minecraft:fall`; `attacker` is the entity id of who did it). `amount` is before
     /// armor, shields and effects. Can be cancelled or changed.
     on-damage: func(player: player, amount: f32, cause: string, attacker: option<s32>) -> damage-outcome;
+    /// A player's raised shield (vanilla's or a plugin's own) is about to stop `amount` of
+    /// damage. `cause` and `attacker` are as in `on-damage`, which came before. Can be
+    /// cancelled: the hit goes past the shield, which takes no harm.
+    on-shield-block: func(player: player, shield: item-stack, amount: f32, cause: string, attacker: option<s32>) -> outcome;
     /// A player died, with the death message shown to everyone.
     on-death: func(player: player, message: string) -> outcome;
     /// A player came back to life.

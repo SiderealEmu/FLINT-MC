@@ -107,6 +107,8 @@ mod plugin_fence_tests;
 #[cfg(test)]
 mod plugin_tool_tests;
 #[cfg(test)]
+mod plugin_shield_tests;
+#[cfg(test)]
 mod plugin_host_tests;
 #[cfg(test)]
 mod plugin_name_tests;

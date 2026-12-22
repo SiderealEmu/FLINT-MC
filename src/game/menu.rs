@@ -14,6 +14,8 @@ pub mod bundle;
 mod work;
 #[cfg(test)]
 pub(crate) use work::{anvil, grindstone};
+#[cfg(test)]
+pub(crate) use work::{accepts, smithing};
 pub use work::{Check, Fx, Trade, Work, WorkReq};
 
 /// Where a slot's item is stored.

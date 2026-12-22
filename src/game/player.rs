@@ -215,6 +215,8 @@ pub struct Player {
     /// creative mode's speed).
     pub fly_allowed: bool,
     pub fly_speed: f32,
+    /// A plugin holds them where they are (`hold-still`).
+    pub held_still: bool,
     /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
     /// everyone without a permission.
     pub hidden: Option<Option<String>>,
@@ -548,6 +550,7 @@ impl Player {
             touch: Touch::default(),
             fly_allowed: false,
             fly_speed: 1.0,
+            held_still: false,
             hidden: None,
             cannot_see: Vec::new(),
             own_time: None,
@@ -569,6 +572,11 @@ impl Player {
     /// Flying, if they may (`getAbilities().flying`).
     pub fn is_flying(&self) -> bool {
         self.flying && self.may_fly()
+    }
+
+    /// Tell the client whether and how it may fly.
+    pub fn send_flight(&self) {
+        self.send(super::Event::Flight(super::Flight { allowed: self.fly_allowed, flying: self.flying, speed: self.fly_speed, still: self.held_still }));
     }
 
     #[inline]

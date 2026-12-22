@@ -37,6 +37,7 @@ pub mod pictures;
 pub mod recipes;
 mod runtime;
 pub mod shapes;
+pub mod shields;
 pub mod sounds;
 pub mod stash;
 pub mod web;
@@ -301,6 +302,7 @@ pub enum Ev {
     Mount,
     Dismount,
     Target,
+    ShieldBlock,
     WeatherChange,
 }
 
@@ -380,6 +382,7 @@ pub trait Host {
     fn flight(&self, id: i32) -> Option<Flight> {
         None
     }
+    fn hold_still(&mut self, id: i32, still: bool) {}
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
     fn show_player(&mut self, id: i32) {}
     fn can_see(&self, viewer: i32, id: i32) -> bool {

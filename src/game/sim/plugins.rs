@@ -1183,6 +1183,17 @@ impl Sim {
         self.with_plugins(|rt, h| rt.on_damage(h, &p, amount, &cause, attacker)).unwrap_or(Some(amount))
     }
 
+    /// A player's raised shield is about to stop `amount` of damage: false when a plugin has it
+    /// go past.
+    pub(super) fn plugin_shield_block(&mut self, id: i32, shield: &ItemStack, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
+        if !self.plugins.wants(Ev::ShieldBlock) || self.plugins.busy() {
+            return true;
+        }
+        let (Some(p), Some(item)) = (self.api_player(id), api_stack(shield)) else { return true };
+        let cause = kind.id();
+        self.with_plugins(|rt, h| rt.on_shield_block(h, &p, &item, amount, &cause, attacker)).unwrap_or(true)
+    }
+
     /// A player reels in `stack`: what is on the hook after plugins had their say (None:
     /// nothing).
     pub(super) fn plugin_fish(&mut self, id: i32, at: [f64; 3], stack: ItemStack) -> Option<ItemStack> {
@@ -2006,6 +2017,10 @@ impl pl::Host for Sim {
 
     fn flight(&self, id: i32) -> Option<pl::Flight> {
         self.plug_flight(id)
+    }
+
+    fn hold_still(&mut self, id: i32, still: bool) {
+        self.plug_hold_still(id, still)
     }
 
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {

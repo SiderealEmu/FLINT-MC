@@ -556,8 +556,8 @@ side ([guide](plugin-sdk/README.md)).
   anvil with a material the plugin names, and used on blocks as vanilla's are (an axe strips
   logs, a hoe tills), and enchantments for any item, on both editions (API 0.53). Tested with
   scripted clients.
-- [ ] Shields of a plugin's own
-- [ ] Trims on a plugin's armour
+- [x] Shields of a plugin's own, trims on a plugin's armour, and players who are held still
+  while they work a control, on both editions (API 0.56)
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1

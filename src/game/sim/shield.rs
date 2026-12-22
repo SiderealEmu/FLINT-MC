@@ -90,7 +90,15 @@ impl BlocksAttacks {
     fn of(stack: &ItemStack) -> Option<BlocksAttacks> {
         match stack.component("blocks_attacks") {
             Some(Tag::Compound(c)) => Some(Self::parse(c)),
-            _ => stack.is_shield().then(Self::shield),
+            _ => match crate::plugin::shields::of(stack) {
+                Some(s) => Some(BlocksAttacks {
+                    delay_seconds: s.delay as f32 / 20.0,
+                    disable_scale: s.disable_scale(),
+                    reductions: vec![Reduction { angle: s.half(), types: None, base: 0.0, factor: s.stops }],
+                    ..Self::shield()
+                }),
+                None => stack.is_shield().then(Self::shield),
+            },
         }
     }
 
@@ -219,6 +227,10 @@ impl Sim {
             return ba.resolve(kind, 1.0, angle).map(|_| Blocked { amount: 0.0, sound });
         }
         let blocked = ba.resolve(kind, amount, angle);
+        if blocked.is_some_and(|b| !self.plugin_shield_block(id, &stack, b, kind, attacker)) {
+            return None;
+        }
+        let p = self.players.get(&id)?;
         // `hurtBlockingItem`.
         let wear = ba.item_damage(blocked.unwrap_or(0.0));
         if wear > 0 {

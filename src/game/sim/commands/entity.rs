@@ -79,7 +79,7 @@ impl Sim {
         p.send(Event::GameMode(g));
         if lands {
             p.flying = false;
-            p.send(Event::Flight(crate::game::Flight { allowed: p.fly_allowed, flying: false, speed: p.fly_speed }));
+            p.send_flight();
         }
         if g == 3 {
             self.drop_shoulder_parrots(id);

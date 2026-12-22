@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.55.0";
+pub const API_VERSION: &str = "0.56.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -1043,6 +1043,11 @@ impl Runtime {
         self.damage(host, Ev::Damage, amount, |b, s, amount| b.flint_plugin_events().call_on_damage(s, player, amount, cause, attacker))
     }
 
+    /// A raised shield is about to stop `amount` of damage: whether it does.
+    pub fn on_shield_block(&mut self, host: &mut (dyn Host + 'static), player: &Player, shield: &ItemStack, amount: f32, cause: &str, attacker: Option<i32>) -> bool {
+        self.ask(host, Ev::ShieldBlock, |b, s| b.flint_plugin_events().call_on_shield_block(s, player, shield, amount, cause, attacker))
+    }
+
     /// The damage left after every plugin had its say (None: cancelled). Each plugin sees
     /// the amount the one before it left.
     fn damage(
@@ -1727,6 +1732,10 @@ impl server::Host for State {
 
     fn get_flight(&mut self, player: i32) -> Option<Flight> {
         self.host().flight(player)
+    }
+
+    fn hold_still(&mut self, player: i32, still: bool) {
+        self.host().hold_still(player, still)
     }
 
     fn hide_player(&mut self, player: i32, seen_by: Option<String>) {
