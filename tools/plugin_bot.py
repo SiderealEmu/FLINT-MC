@@ -1117,9 +1117,10 @@ def cuts(op):
     op.use_on(*at, 1); op.pump(0.4)
     sent, want = list(updates(op, at)), first[CUTS[1]] + offset(CUTS[1], 'type=double,waterlogged=false')
     expect(one and sent and sent[-1] == want and passed(op, 'if block %d %d %d #minecraft:slabs[type=double]' % at), f'a second slab in the same place fills it ({one}, {sent}, {want})')
+    before = lying_or_held(op, 'gems:ruby_brick_slab')
     op.run('setblock %d %d %d minecraft:air destroy' % at, 0.6)
-    r = list(op.run('execute positioned %d.5 %d.5 %d.5 run data get entity @e[type=item,distance=..2,limit=1] Item.count' % at))
-    expect(any(re.search(r'\b2$', t.strip()) for t in r), f'and both drop when it breaks ({r})')
+    drops = lying_or_held(op, 'gems:ruby_brick_slab') - before
+    expect(drops == 2, f'and both drop when it breaks ({drops} besides {before})')
     op.run('kill @e[type=item]')
     r = list(op.run('recipe give PlugOp gems:ruby_brick_stairs')) + list(op.run('recipe give PlugOp gems:ruby_brick_slab'))
     expect(not any('nknown' in t for t in r), f'they have recipes ({r})')
@@ -1495,7 +1496,7 @@ def gem_beetle(op, host, port):
         n, j = rvi(d, 0)
         for _ in range(n): v, j = rvi(d, j); gone.add(v)
     expect(any('Ruby Beetle' in t for t in r) and {eid, *bones} <= gone, f'it dies with all its bones ({r}, {sorted(gone)})')
-    op.run('kill @e[type=item]', 0.2); op.run('clear', 0.2)
+    op.run('kill @e[type=item]', 0.2); op.run('clear', 0.2); op.run('effect clear PlugOp', 0.2)
 
 SET_PASSENGERS, MOVE_POS, POSITION_SYNC, BLOCK_DISPLAY = 110, 55, 36, 15
 
@@ -4112,6 +4113,11 @@ def main():
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
+    # (Flat worlds are full of slimes, which stand where a block is to go and hurt whoever is in
+    # survival: none come while the gems plugin is played.)
+    of_gems = has_gems and any(p in parts for p in ('gems', 'beetle', 'cart'))
+    if of_gems:
+        op.run('gamerule spawn_mobs false', 0.2); op.run('kill @e[type=slime]', 0.2)
     if has_gems and 'gems' in parts:
         gems(op, user, out, host, port)
         gem_cog(op, host, port)
@@ -4122,6 +4128,8 @@ def main():
         gem_beetle(op, host, port)
     if has_gems and ('gems' in parts or 'cart' in parts):
         cart(op)
+    if of_gems:
+        op.run('gamerule spawn_mobs true', 0.2)
     if 'permissions' in parts:
         permissions(op, user, folder)
         vanilla_permissions(op, user, folder)
