@@ -1,13 +1,16 @@
 //! `/item replace|fill|override|modify` (vanilla 26.x `ItemCommands`): slot sources
-//! (`container.*` names or inline `slot_range`/`group`/`filtered`/`limit_slots` sources),
-//! item providers (replace: each item once, fill: cycled, override: then empty) and item
-//! modifiers, on entity slots (players, mobs, dropped items) and container blocks.
+//! (`container.*` names, data packs' ones or inline ones), item providers (replace: each item
+//! once, fill: cycled, override: then empty) and item modifiers, on entity slots (players,
+//! mobs, dropped items), container blocks and the contents of items (bundles, shulker boxes).
 
 use super::*;
 use super::entity::Tracker;
+use super::predicate::{LootCtx, loot_entity};
 use crate::command::args::IdOrInline;
+use crate::game::contents::{Holds, Slots};
 use crate::game::item::ItemStack;
 use crate::game::mob::MobType;
+use crate::game::predicate::{Target, tag_json};
 use crate::game::{inventory, loot};
 use crate::nbt::Tag;
 use serde_json::Value;
@@ -25,12 +28,28 @@ struct Addr(Holder, i32);
 
 /// A slot source, parsed (vanilla `SlotSource` types).
 enum SlotSrc {
-    /// `slot_range`: slots of the container (or, `this`, of the command's entity).
-    Range { this: bool, slots: Vec<i32> },
+    /// `slot_range`: slots of what the command names, an entity or the block.
+    Range(SlotsOf, Vec<i32>),
     Group(Vec<SlotSrc>),
     Filtered(Box<SlotSrc>, Value),
     Limit(Box<SlotSrc>, i32),
+    /// What is in the items in the slots.
+    Contents(Box<SlotSrc>, Holds),
     Empty,
+}
+
+#[derive(Clone, Copy)]
+enum SlotsOf {
+    /// What the command names.
+    Container,
+    Entity(Target),
+    Block,
+}
+
+/// Where a slot source is asked for slots.
+struct Around<'a> {
+    container: Option<Holder>,
+    ctx: &'a LootCtx,
 }
 
 /// Slots a source picked (vanilla `SlotCollection`).
@@ -39,6 +58,7 @@ enum Coll {
     Concat(Vec<Coll>),
     Filtered(Box<Coll>, Value),
     Limited(Box<Coll>, i32),
+    Contents(Box<Coll>, Holds),
 }
 
 /// Vanilla `SlotSelector` chain, ending in a `TrackingSlotSelector`.
@@ -74,6 +94,14 @@ impl Selector {
         self.selected += 1;
         true
     }
+
+    /// With another condition on the slots.
+    fn within<T>(&mut self, layer: Layer, f: impl FnOnce(&mut Selector) -> T) -> T {
+        self.layers.push(layer);
+        let r = f(self);
+        self.layers.pop();
+        r
+    }
 }
 
 /// Vanilla `ItemProvider`: `of` (each item once), `cycle`, and `orElseProvide(EMPTY)`.
@@ -88,17 +116,52 @@ impl Provider {
     fn has_next(&self) -> bool {
         self.fallback || if self.cycle { !self.items.is_empty() } else { self.pos < self.items.len() }
     }
+
+    fn peek(&self) -> ItemStack {
+        let at = if self.cycle { self.pos % self.items.len().max(1) } else { self.pos };
+        self.items.get(at).cloned().unwrap_or_default()
+    }
+
     fn next(&mut self) -> ItemStack {
-        let s = if self.cycle {
-            self.items[self.pos % self.items.len()].clone()
-        } else if self.pos < self.items.len() {
-            self.items[self.pos].clone()
-        } else {
-            return ItemStack::default();
-        };
-        self.pos += 1;
+        let s = self.peek();
+        self.pos += (self.cycle || self.pos < self.items.len()) as usize;
         s
     }
+
+    /// Go on to the next that is something; false, and stay, if nothing is left that is.
+    fn find_item(&mut self) -> bool {
+        let len = self.items.len();
+        let left = if self.cycle { len } else { len.saturating_sub(self.pos) };
+        match (0..left).find(|i| !self.items[(self.pos + i) % len].is_empty()) {
+            Some(i) => {
+                self.pos += i;
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// `ContainerComponent.Mutable.replaceSlotItems`: the slots that are there, then new ones for as
+/// long as there are items and room.
+fn replace_contents(inside: &mut Slots, items: &mut Provider, sel: &mut Selector) -> i32 {
+    let mut n = 0;
+    for i in 0..inside.items.len() {
+        if !items.has_next() {
+            break;
+        }
+        if sel.try_select(&inside.items[i]) && inside.set(i, items.next()) {
+            n += 1;
+        }
+    }
+    while items.has_next() && inside.can_grow() && sel.try_select(&ItemStack::EMPTY) {
+        if inside.wants_items() && !items.find_item() || !inside.add(items.peek()) {
+            break;
+        }
+        items.next();
+        n += 1;
+    }
+    n
 }
 
 /// The parsed `slots` argument: the source and the name errors print.
@@ -186,8 +249,8 @@ impl Sim {
             let modifier = if a.has("modifier") { Some(self.item_modifier(a)?) } else { None };
             let mut items = self.item_source_items(&source, &source_slots.src, src)?;
             if let Some(m) = &modifier {
-                let ctx = loot::Ctx { origin: Some(src.pos), ..Default::default() };
-                items = items.into_iter().map(|s| limit_size(loot::modify_stack(m, &ctx, s))).collect();
+                let at = self.command_loot(src);
+                items = self.with_loot(at, |ctx| items.into_iter().map(|s| limit_size(loot::modify_stack(m, ctx, s))).collect());
             }
             if op != "override" && items.is_empty() {
                 return Err(match &source_slots.name {
@@ -215,13 +278,14 @@ impl Sim {
     }
 
     fn item_modify(&mut self, src: &Source, kind: &str, target: &[Holder], slots: &SlotArg, modifier: &Value) -> CResult<i32> {
-        let ctx = loot::Ctx { origin: Some(src.pos), ..Default::default() };
+        let at = self.command_loot(src);
+        let mut change = |sim: &mut Sim, s: ItemStack| sim.with_loot(at.clone(), |ctx| limit_size(loot::modify_stack(modifier, ctx, s)));
         let mut sel = Selector::default();
         let mut tr = Tracker::new();
         let mut blocks = Vec::new();
         for &h in target {
             let coll = self.item_target_slots(h, &slots.src, src, &mut blocks)?;
-            let n = self.modify_slots(&coll, &mut sel, &mut |s| limit_size(loot::modify_stack(modifier, &ctx, s)));
+            let n = self.modify_slots(&coll, &mut sel, &mut change);
             tr.track(holder_key(h), n);
         }
         self.item_blocks_done(&blocks);
@@ -268,28 +332,25 @@ impl Sim {
 
     fn slot_arg(&self, a: &Args, name: &str) -> CResult<SlotArg> {
         match a.get(name) {
-            Some(Arg::NamedSlots(n, v)) => Ok(SlotArg { src: SlotSrc::Range { this: false, slots: v.clone() }, name: Some(n.clone()) }),
-            Some(Arg::Inline(IdOrInline::Inline(tag))) => Ok(SlotArg { src: parse_slot_source(&super::packs::tag_to_json(tag), 0)?, name: None }),
-            Some(Arg::Inline(IdOrInline::Id(id))) => {
-                let json = crate::data::items::datapack_json(&format!("slot_source/{}", id.strip_prefix("minecraft:").unwrap_or(id)));
-                match json {
-                    Some(j) => Ok(SlotArg { src: parse_slot_source(&j, 0)?, name: Some(id.clone()) }),
-                    None => Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(id), t("minecraft:slot_source")])),
-                }
+            Some(Arg::NamedSlots(n, v)) => Ok(SlotArg { src: SlotSrc::Range(SlotsOf::Container, v.clone()), name: Some(n.clone()) }),
+            Some(Arg::Inline(source)) => {
+                let (source, name) = match source {
+                    IdOrInline::Inline(tag) => (tag_json(tag), None),
+                    IdOrInline::Id(id) => (Value::String(id.clone()), Some(id.clone())),
+                };
+                Ok(SlotArg { src: slot_source(&source, 0), name })
             }
             _ => Err(CmdError::tr("slot.unknown", vec![t("")])),
         }
     }
 
     fn item_modifier(&self, a: &Args) -> CResult<Value> {
-        let modifier = match a.get("modifier") {
-            Some(Arg::Inline(IdOrInline::Inline(tag))) => super::packs::tag_to_json(tag),
+        Ok(match a.get("modifier") {
+            Some(Arg::Inline(IdOrInline::Inline(tag))) => tag_json(tag),
             Some(Arg::Inline(IdOrInline::Id(id))) if loot::exists("item_modifier", id) => Value::String(id.clone()),
             Some(Arg::Inline(IdOrInline::Id(id))) => return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(id), t("minecraft:item_modifier")])),
-            _ => return Ok(Value::Null),
-        };
-        super::lootctx::check("item_modifier", &modifier, super::lootctx::MODIFIER)?;
-        Ok(modifier)
+            _ => Value::Null,
+        })
     }
 
     /// `execute if items|slots`: copies of the items in the slots, and how many slots
@@ -304,7 +365,7 @@ impl Sim {
             if let Holder::Block(pos) = h {
                 self.item_block_open(pos, true, &mut blocks)?;
             }
-            let coll = self.provide(&slots.src, h, src);
+            let coll = self.provide(&slots.src, &Around { container: Some(h), ctx: &self.command_loot(src) });
             size += self.coll_size(&coll);
             items.extend(self.item_copies(&coll));
         }
@@ -319,7 +380,20 @@ impl Sim {
             Coll::Concat(l) => l.iter().map(|x| self.coll_size(x)).sum(),
             Coll::Filtered(..) => self.item_copies(c).len() as i32,
             Coll::Limited(inner, n) => self.coll_size(inner).min(*n),
+            Coll::Contents(inner, holds) => self.item_copies(inner).iter().filter_map(|s| holds.items(s)).map(|l| l.len() as i32).sum(),
         }
+    }
+
+    /// The items in the slots a source names in a loot table (the `slots` entry).
+    pub(super) fn loot_slots(&mut self, source: &Value, ctx: &LootCtx) -> Vec<ItemStack> {
+        let mut blocks = Vec::new();
+        if let Some((_, pos)) = ctx.block {
+            let _ = self.item_block_open(pos, true, &mut blocks);
+        }
+        let coll = self.provide(&slot_source(source, 0), &Around { container: None, ctx });
+        let items = self.item_copies(&coll);
+        self.item_blocks_done(&blocks);
+        items
     }
 
     /// Copies of the items in the slots a source picks (vanilla `getSlots` + `itemCopies`).
@@ -330,7 +404,7 @@ impl Sim {
             if let Holder::Block(pos) = h {
                 self.item_block_open(pos, true, &mut blocks)?;
             }
-            let coll = self.provide(s, h, src);
+            let coll = self.provide(s, &Around { container: Some(h), ctx: &self.command_loot(src) });
             out.extend(self.item_copies(&coll));
         }
         self.item_blocks_done(&blocks);
@@ -341,7 +415,7 @@ impl Sim {
         if let Holder::Block(pos) = h {
             self.item_block_open(pos, false, blocks)?;
         }
-        Ok(self.provide(s, h, src))
+        Ok(self.provide(s, &Around { container: Some(h), ctx: &self.command_loot(src) }))
     }
 
     /// Make a container block's items live (unpacking its loot table, as vanilla's
@@ -376,23 +450,22 @@ impl Sim {
         }
     }
 
-    /// Vanilla `SlotSource.provide` for one holder.
-    fn provide(&mut self, s: &SlotSrc, h: Holder, src: &Source) -> Coll {
+    /// Vanilla `SlotSource.provide`.
+    fn provide(&mut self, s: &SlotSrc, at: &Around) -> Coll {
         match s {
-            SlotSrc::Range { this, slots } => {
-                let h = if *this {
-                    match src.entity {
-                        Some(id) => Holder::Ent(id),
-                        None => return Coll::Slots(Vec::new()),
-                    }
-                } else {
-                    h
+            SlotSrc::Range(of, slots) => {
+                let h = match of {
+                    SlotsOf::Container => at.container,
+                    SlotsOf::Entity(who) => loot_entity(Some(self), *who, at.ctx).map(Holder::Ent),
+                    SlotsOf::Block => at.ctx.block.map(|b| Holder::Block(b.1)),
                 };
+                let Some(h) = h else { return Coll::Slots(Vec::new()) };
                 Coll::Slots(slots.iter().filter(|&&n| self.has_slot(h, n)).map(|&n| Addr(h, n)).collect())
             }
-            SlotSrc::Group(l) => Coll::Concat(l.iter().map(|x| self.provide(x, h, src)).collect()),
-            SlotSrc::Filtered(inner, p) => Coll::Filtered(Box::new(self.provide(inner, h, src)), p.clone()),
-            SlotSrc::Limit(inner, n) => Coll::Limited(Box::new(self.provide(inner, h, src)), *n),
+            SlotSrc::Group(l) => Coll::Concat(l.iter().map(|x| self.provide(x, at)).collect()),
+            SlotSrc::Filtered(inner, p) => Coll::Filtered(Box::new(self.provide(inner, at)), p.clone()),
+            SlotSrc::Limit(inner, n) => Coll::Limited(Box::new(self.provide(inner, at)), *n),
+            SlotSrc::Contents(inner, holds) => Coll::Contents(Box::new(self.provide(inner, at)), *holds),
             SlotSrc::Empty => Coll::Slots(Vec::new()),
         }
     }
@@ -451,6 +524,23 @@ impl Sim {
                 true
             }
             Holder::Ent(id) => self.in_ent_level(id, |s| s.set_entity_slot(id, n, stack)),
+        }
+    }
+
+    /// Keep what was done to the item in a slot, in which it stays: nobody is told but those who
+    /// look (no disc starts to play again).
+    fn slot_touch(&mut self, a: Addr, stack: ItemStack) {
+        match a.0 {
+            Holder::Block(pos) => {
+                let Some(c) = self.containers.get_mut(&pos) else { return };
+                if let Some(s) = c.items.get_mut(a.1 as usize) {
+                    *s = stack;
+                    c.version = c.version.wrapping_add(1);
+                }
+            }
+            Holder::Ent(_) => {
+                self.slot_set(a, stack);
+            }
         }
     }
 
@@ -526,6 +616,49 @@ impl Sim {
             Coll::Concat(l) => l.iter().flat_map(|x| self.item_copies(x)).collect(),
             Coll::Filtered(inner, p) => self.item_copies(inner).into_iter().filter(|s| loot::item_matches(s, p)).collect(),
             Coll::Limited(inner, n) => self.item_copies(inner).into_iter().take(*n as usize).collect(),
+            Coll::Contents(inner, holds) => self.item_copies(inner).iter().filter_map(|s| holds.items(s)).flatten().collect(),
+        }
+    }
+
+    /// Go through the items in the slots and do something to what is in each.
+    fn each_contents(&mut self, c: &Coll, holds: Holds, sel: &mut Selector, f: &mut dyn FnMut(&mut Sim, &mut Slots)) {
+        self.visit(c, sel, &mut |sim, s| {
+            let mut inside = Slots::open(holds, s);
+            f(sim, &mut inside);
+            inside.store(s);
+        });
+    }
+
+    /// `SlotCollection.modifySlots` with something that changes the items where they are.
+    fn visit(&mut self, c: &Coll, sel: &mut Selector, f: &mut dyn FnMut(&mut Sim, &mut ItemStack)) {
+        match c {
+            Coll::Slots(v) => {
+                for &a in v {
+                    let mut s = self.slot_get(a);
+                    if sel.try_select(&s) {
+                        // (Vanilla puts things into nothing as well, and counts them.)
+                        let nothing = s.is_empty();
+                        f(self, &mut s);
+                        if !nothing {
+                            self.slot_touch(a, s);
+                        }
+                    }
+                }
+            }
+            Coll::Concat(l) => l.iter().for_each(|x| self.visit(x, sel, f)),
+            Coll::Filtered(inner, p) => sel.within(Layer::Filter(p.clone()), |sel| self.visit(inner, sel, f)),
+            Coll::Limited(inner, limit) => sel.within(Layer::Limit(*limit, 0), |sel| self.visit(inner, sel, f)),
+            Coll::Contents(inner, holds) => self.each_contents(inner, *holds, &mut Selector::default(), &mut |sim, inside| {
+                for i in 0..inside.items.len() {
+                    if sel.try_select(&inside.items[i]) {
+                        let mut s = inside.items[i].clone();
+                        f(sim, &mut s);
+                        if !inside.items[i].is_empty() {
+                            inside.items[i] = s;
+                        }
+                    }
+                }
+            }),
         }
     }
 
@@ -548,45 +681,43 @@ impl Sim {
                 n
             }
             Coll::Concat(l) => l.iter().map(|x| self.replace_slots(x, items, sel)).sum(),
-            Coll::Filtered(inner, p) => {
-                sel.layers.push(Layer::Filter(p.clone()));
-                let n = self.replace_slots(inner, items, sel);
-                sel.layers.pop();
-                n
-            }
-            Coll::Limited(inner, limit) => {
-                sel.layers.push(Layer::Limit(*limit, 0));
-                let n = self.replace_slots(inner, items, sel);
-                sel.layers.pop();
+            Coll::Filtered(inner, p) => sel.within(Layer::Filter(p.clone()), |sel| self.replace_slots(inner, items, sel)),
+            Coll::Limited(inner, limit) => sel.within(Layer::Limit(*limit, 0), |sel| self.replace_slots(inner, items, sel)),
+            Coll::Contents(inner, holds) => {
+                let mut n = 0;
+                self.each_contents(inner, *holds, &mut Selector::default(), &mut |_, inside| n += replace_contents(inside, items, sel));
                 n
             }
         }
     }
 
     /// Vanilla `SlotCollection.modifySlots` with a `CountingModifier`: slots changed.
-    fn modify_slots(&mut self, c: &Coll, sel: &mut Selector, f: &mut dyn FnMut(ItemStack) -> ItemStack) -> i32 {
+    fn modify_slots(&mut self, c: &Coll, sel: &mut Selector, f: &mut dyn FnMut(&mut Sim, ItemStack) -> ItemStack) -> i32 {
         match c {
             Coll::Slots(v) => {
                 let mut n = 0;
                 for &a in v {
                     let cur = self.slot_get(a);
-                    if sel.try_select(&cur) && self.slot_set(a, f(cur)) {
-                        n += 1;
+                    if sel.try_select(&cur) {
+                        let new = f(self, cur);
+                        n += self.slot_set(a, new) as i32;
                     }
                 }
                 n
             }
             Coll::Concat(l) => l.iter().map(|x| self.modify_slots(x, sel, f)).sum(),
-            Coll::Filtered(inner, p) => {
-                sel.layers.push(Layer::Filter(p.clone()));
-                let n = self.modify_slots(inner, sel, f);
-                sel.layers.pop();
-                n
-            }
-            Coll::Limited(inner, limit) => {
-                sel.layers.push(Layer::Limit(*limit, 0));
-                let n = self.modify_slots(inner, sel, f);
-                sel.layers.pop();
+            Coll::Filtered(inner, p) => sel.within(Layer::Filter(p.clone()), |sel| self.modify_slots(inner, sel, f)),
+            Coll::Limited(inner, limit) => sel.within(Layer::Limit(*limit, 0), |sel| self.modify_slots(inner, sel, f)),
+            Coll::Contents(inner, holds) => {
+                let mut n = 0;
+                self.each_contents(inner, *holds, &mut Selector::default(), &mut |sim, inside| {
+                    for i in 0..inside.items.len() {
+                        if sel.try_select(&inside.items[i]) {
+                            let new = f(sim, inside.items[i].clone());
+                            n += inside.set(i, new) as i32;
+                        }
+                    }
+                });
                 n
             }
         }
@@ -617,50 +748,43 @@ fn limit_size(mut s: ItemStack) -> ItemStack {
     s
 }
 
-/// A slot source in its data-pack (JSON) form: a typed object, an id, or a list (`group`).
-fn parse_slot_source(v: &Value, depth: u8) -> CResult<SlotSrc> {
-    let bad = |m: &str| CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(m)]);
-    if depth > 16 {
-        return Err(bad("too deep"));
-    }
+/// A slot source as it stands in a data pack: written out, an id or several of them (`group`).
+/// (Commands and files are checked before: `loot_format::slot_source`.)
+fn slot_source(v: &Value, depth: u8) -> SlotSrc {
+    let nested = |v: &Value| slot_source(v, depth + 1);
     match v {
-        Value::Array(l) => Ok(SlotSrc::Group(l.iter().map(|x| parse_slot_source(x, depth + 1)).collect::<CResult<_>>()?)),
-        Value::String(id) => match crate::data::items::datapack_json(&format!("slot_source/{}", id.strip_prefix("minecraft:").unwrap_or(id))) {
-            Some(j) => parse_slot_source(&j, depth + 1),
-            None => Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(id), t("minecraft:slot_source")])),
-        },
-        Value::Object(o) => {
-            let ty = o.get("type").and_then(Value::as_str).map(|x| x.strip_prefix("minecraft:").unwrap_or(x)).ok_or_else(|| bad("No key type"))?;
-            let inner = || parse_slot_source(o.get("slot_source").ok_or_else(|| bad("No key slot_source"))?, depth + 1).map(Box::new);
-            Ok(match ty {
-                "slot_range" => {
-                    let name = o.get("slots").and_then(Value::as_str).ok_or_else(|| bad("No key slots"))?;
-                    let slots = crate::command::args::slot_range(name).ok_or_else(|| bad(&format!("Unknown slot '{name}'")))?;
-                    let this = o.get("source").and_then(Value::as_str) == Some("this");
-                    SlotSrc::Range { this, slots }
+        // (One that names itself has no slots.)
+        _ if depth > 64 => SlotSrc::Empty,
+        Value::Array(l) => SlotSrc::Group(l.iter().map(nested).collect()),
+        Value::String(tag) if tag.starts_with('#') => SlotSrc::Group(crate::game::predicate::tag_members("slot_source", &tag[1..]).unwrap_or_default().into_iter().map(|id| nested(&Value::String(id))).collect()),
+        Value::String(id) => loot::file("slot_source", id).map_or(SlotSrc::Empty, |v| nested(&v)),
+        v => {
+            let inner = || Box::new(nested(&v["slot_source"]));
+            match v["type"].as_str().map(|t| t.strip_prefix("minecraft:").unwrap_or(t)) {
+                Some("slot_range") => {
+                    let of = match v["source"].as_str() {
+                        None | Some("container") => SlotsOf::Container,
+                        Some("block_entity") => SlotsOf::Block,
+                        Some(who) => match Target::named(who) {
+                            Some(who) => SlotsOf::Entity(who),
+                            None => return SlotSrc::Empty,
+                        },
+                    };
+                    SlotSrc::Range(of, v["slots"].as_str().and_then(crate::command::args::slot_range).unwrap_or_default())
                 }
-                "group" => match o.get("terms") {
-                    Some(terms) => match parse_slot_source(terms, depth + 1)? {
-                        g @ SlotSrc::Group(_) => g,
-                        one => SlotSrc::Group(vec![one]),
-                    },
-                    None => return Err(bad("No key terms")),
+                Some("group") => match nested(&v["terms"]) {
+                    g @ SlotSrc::Group(_) => g,
+                    one => SlotSrc::Group(vec![one]),
                 },
-                "filtered" => SlotSrc::Filtered(inner()?, o.get("item_filter").cloned().ok_or_else(|| bad("No key item_filter"))?),
-                "limit_slots" => {
-                    let n = o.get("limit").and_then(Value::as_i64).filter(|&n| n > 0).ok_or_else(|| bad("No key limit"))?;
-                    SlotSrc::Limit(inner()?, n as i32)
-                }
-                // Items inside items (bundles, shulker boxes held as items) are not read yet.
-                "contents" => {
-                    inner()?;
-                    SlotSrc::Empty
-                }
-                "empty" => SlotSrc::Empty,
-                other => return Err(bad(&format!("Unknown slot source type {other}"))),
-            })
+                Some("filtered") => SlotSrc::Filtered(inner(), v["item_filter"].clone()),
+                Some("limit_slots") => SlotSrc::Limit(inner(), v["limit"].as_i64().unwrap_or(0) as i32),
+                Some("contents") => match v["component"].as_str().and_then(Holds::named) {
+                    Some(holds) => SlotSrc::Contents(inner(), holds),
+                    None => SlotSrc::Empty,
+                },
+                _ => SlotSrc::Empty,
+            }
         }
-        _ => Err(bad("Not a slot source")),
     }
 }
 

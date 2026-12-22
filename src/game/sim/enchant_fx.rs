@@ -192,7 +192,7 @@ impl Sim {
     }
 
     /// What an entity holds and wears, in the order of `SLOTS`.
-    fn equipment_of(&self, id: i32) -> [Option<&ItemStack>; 8] {
+    pub(super) fn equipment_of(&self, id: i32) -> [Option<&ItemStack>; 8] {
         if let Some(p) = self.players.get(&id) {
             let s = |i: usize| Some(&p.inv.slots[i]);
             return [s(p.inv.selected), s(inventory::OFFHAND), s(inventory::FEET), s(inventory::LEGS), s(inventory::CHEST), s(inventory::HEAD), None, None];

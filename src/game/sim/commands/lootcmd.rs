@@ -7,8 +7,10 @@ use crate::command::args::IdOrInline;
 use crate::data::{blocks, items};
 use crate::game::item::ItemStack;
 use crate::game::loot;
-use crate::game::mob::kinds::raider;
-use crate::game::mob::{MobType, combat};
+use crate::game::mob::MobType;
+use crate::game::predicate::tag_json;
+use super::predicate::LootCtx;
+use serde_json::Value;
 
 /// Vanilla `CommandResponseTracker<ItemStack>`: the drops used, counted each time.
 #[derive(Default)]
@@ -132,23 +134,19 @@ impl Sim {
         } else {
             src.pos
         };
-        let given = if fishing { super::lootctx::FISHING } else { super::lootctx::CHEST };
-        match a.get("loot_table") {
-            Some(Arg::Inline(IdOrInline::Inline(tag))) => super::lootctx::check("loot_table", &super::packs::tag_to_json(tag), given)?,
-            Some(Arg::Inline(IdOrInline::Id(id))) => super::lootctx::check("loot_table", &serde_json::Value::String(id.clone()), given)?,
-            _ => {}
-        }
-        // Explorer maps (`exploration_map`) search for structures and make map data.
-        let random = self.sequences.dice();
-        let sim = std::cell::RefCell::new(&mut *self);
-        let explore = |req: &loot::ExploreMap| sim.borrow_mut().explore_map(req);
-        let ctx = loot::Ctx { tool: tool.as_ref(), origin: Some(origin), explore: Some(&explore), random, keep_empty: true, ..Default::default() };
-        match a.get("loot_table") {
-            Some(Arg::Inline(IdOrInline::Inline(tag))) => Ok(loot::roll_json(&super::packs::tag_to_json(tag), &ctx)),
-            Some(Arg::Inline(IdOrInline::Id(id))) if loot::exists("loot_table", id) => Ok(loot::roll(id, &ctx)),
-            Some(Arg::Inline(IdOrInline::Id(id))) => Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(id), t("minecraft:loot_table")])),
-            _ => Ok(Vec::new()),
-        }
+        let table = match a.get("loot_table") {
+            Some(Arg::Inline(IdOrInline::Inline(tag))) => tag_json(tag),
+            Some(Arg::Inline(IdOrInline::Id(id))) => Value::String(id.clone()),
+            _ => return Ok(Vec::new()),
+        };
+        let at = LootCtx { tool, origin: Some(origin), ..self.command_loot(src) };
+        Ok(self.with_loot(at, |ctx| {
+            let ctx = &loot::Ctx { keep_empty: true, ..ctx.clone() };
+            match &table {
+                Value::String(id) => loot::roll(id, ctx),
+                table => loot::roll_json(table, ctx),
+            }
+        }))
     }
 
     /// The tool a `fish`/`mine` source uses: an item, the source's main or off hand, or none.
@@ -183,29 +181,17 @@ impl Sim {
         let Some(table) = self.mob(target).and_then(|m| m.loot_table()).map(|t| t.strip_prefix("minecraft:").unwrap_or(t).to_string()) else {
             return Err(CmdError::tr("commands.drop.no_loot_table.entity", vec![self.display_name(target)]));
         };
-        let killer = src.entity.and_then(|id| match self.players.get(&id) {
-            Some(p) => Some(crate::game::sim::mobs::player_ent(p, self.world.game_time())),
-            None => self.mob(id).map(crate::game::sim::mobs::mob_ent),
-        });
-        let by = killer.as_ref().map(combat::attacker_view);
-        let this = self.mob(target).map(|m| {
-            let raided = m.raider.is_some() && (raider::in_raid(m) || crate::game::mob::raid::raid_at(&self.raid_infos(), m.block_pos()).is_some());
-            combat::loot_view(m, m.vehicle.and_then(|v| self.mob(v)).map(|v| v.ty), raided)
-        });
-        let ctx = loot::Ctx {
-            killed_by_player: killer.as_ref().is_some_and(|k| k.player),
-            looting: killer.as_ref().map_or(0, |k| k.looting),
-            origin: Some(src.pos),
-            this: this.as_ref(),
-            attacker: by.as_ref(),
-            direct: by.as_ref(),
-            damage: Some(crate::game::DamageKind::Magic),
-            random: self.sequences.dice(),
-            keep_empty: true,
-            ..Default::default()
+        let at = LootCtx {
+            this: Some(target),
+            attacker: src.entity,
+            direct: src.entity,
+            killer: src.entity.filter(|id| self.players.contains_key(id)),
+            damage: Some(crate::game::mob::Damage::of(crate::game::DamageKind::Magic)),
+            ..self.command_loot(src)
         };
-        let name = if table.contains(':') { table.clone() } else { format!("minecraft:{table}") };
-        Ok((loot::roll(&table, &ctx), Some(name)))
+        let drops = self.with_loot(at, |ctx| loot::roll(&table, &loot::Ctx { keep_empty: true, ..ctx.clone() }));
+        let name = if table.contains(':') { table } else { format!("minecraft:{table}") };
+        Ok((drops, Some(name)))
     }
 
     /// `mine <pos> [tool]`: what the block would drop.
@@ -220,11 +206,9 @@ impl Sim {
             let name = Text::tr(&format!("block.minecraft.{}", reg.block_of(state).name), vec![]);
             return Err(CmdError::tr("commands.drop.no_loot_table.block", vec![name]));
         }
-        if self.containers.contains_key(&pos) {
-            self.store_container(pos, false);
-        }
-        let be = self.world.block_entity(x, y, z);
-        let drops = loot::roll(table, &loot::Ctx { tool: Some(&tool).filter(|t| !t.is_empty()), block_state: Some(state), block_entity: be.as_ref(), random: self.sequences.dice(), keep_empty: true, ..Default::default() });
+        let origin = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
+        let at = LootCtx { origin: Some(origin), block: Some((state, pos)), tool: Some(tool), ..self.command_loot(src) };
+        let drops = self.with_loot(at, |ctx| loot::roll(table, &loot::Ctx { keep_empty: true, ..ctx.clone() }));
         Ok((drops, Some(format!("minecraft:{table}"))))
     }
 

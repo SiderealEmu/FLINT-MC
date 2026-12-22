@@ -173,8 +173,7 @@ impl Sim {
             } else {
                 Some(name.to_string())
             };
-            let v = holder.and_then(|h| self.score_of(&h, obj));
-            body = Some(Text::plain(v.map(|v| v.to_string()).unwrap_or_default()));
+            body = Some(holder.map_or(Text::empty(), |h| self.cmd.scores.shown(&h, obj)));
             c.remove("score");
         } else if let Some(path) = c.str("nbt").map(str::to_string) {
             body = Some(self.nbt_contents(&c, &path, src, target, depth)?);

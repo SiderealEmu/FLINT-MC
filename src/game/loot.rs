@@ -4,8 +4,9 @@
 //! else a server does, so evaluating the JSON tree directly is cheap enough and keeps the
 //! exact vanilla semantics in one readable place.
 
-use super::predicate::json_tag;
-use super::{component_format, enchant};
+use super::enchant;
+use super::enchant_fx::PerLevel;
+use super::predicate::{json_tag, tag_members as registry_tag};
 use super::item::ItemStack;
 use super::sequences::{Sequence, Sequences};
 use crate::data::{blocks, items};
@@ -14,10 +15,15 @@ use parking_lot::Mutex;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
+mod modify;
+pub use modify::set_horn;
+use modify::modify;
+
 /// What a loot roll knows about its situation.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Ctx<'a> {
     pub tool: Option<&'a ItemStack>,
     pub block_state: Option<u16>,
@@ -54,16 +60,54 @@ pub struct Ctx<'a> {
     pub keep_empty: bool,
     /// Where the chances come from (`LootContext.getRandom`).
     pub random: Rand,
+    /// Whom to ask what the roll does not know by itself. Without it conditions about the world
+    /// fail, like in vanilla those about an entity that is not there.
+    pub world: Option<&'a dyn World>,
+    /// The files being read, from the outermost in: one that names itself is passed over
+    /// (`LootContext.pushVisitedElement`). Starts out empty.
+    pub inside: RefCell<Vec<(&'static str, String)>>,
+}
+
+/// What a roll asks of the world it happens in, for the tables and item modifiers of data packs
+/// (vanilla's own get by with what `Ctx` holds): sim/commands/lootworld.rs. An entity is named
+/// by its part in the roll: "this", "attacker"...
+pub trait World {
+    /// A condition about more than a roll knows by itself.
+    fn holds(&self, condition: &Value) -> bool;
+    fn int(&self, provider: &Value) -> i32;
+    fn float(&self, provider: &Value) -> f32;
+    /// The level of an enchantment on what the attacker holds and wears.
+    fn attackers_level(&self, enchantment: &str) -> i32;
+    /// The items in the slots a slot source names.
+    fn slots(&self, source: &Value) -> Vec<ItemStack>;
+    /// The name given to an entity, or to the block (`"block_entity"`); None where there is
+    /// nothing that can have one.
+    fn name_of(&self, of: &str) -> Option<Option<Tag>>;
+    /// The profile of a player.
+    fn profile_of(&self, of: &str) -> Option<Tag>;
+    /// The data of an entity, the block entity or a command storage (`NbtProvider`).
+    fn data(&self, source: &Value) -> Option<Tag>;
+    /// The item components an entity has values for.
+    fn components(&self, of: &str) -> Option<Vec<(String, Tag)>>;
+    /// A text with its selectors, scores and data filled in, as the entity sees them.
+    fn fill_in(&self, text: Tag, of: &str) -> Tag;
 }
 
 /// A roll's dice: a chest's own seed (`LootTableSeed`), the world's random sequence for the
 /// table, or plain chance. The first two give the same loot as vanilla for the same seed: the
-/// draws are made in vanilla's order.
-#[derive(Default)]
+/// draws are made in vanilla's order. A copy goes on with the same dice.
+#[derive(Clone, Default)]
 pub struct Rand {
     /// Each table rolled takes the sequence it names from here.
     world: Option<Arc<Sequences>>,
-    from: RefCell<Source>,
+    /// None: always plain chance.
+    from: Option<Rc<RefCell<Source>>>,
+}
+
+impl std::fmt::Debug for Rand {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Rand")
+    }
 }
 
 #[derive(Default)]
@@ -77,25 +121,25 @@ enum Source {
 impl Rand {
     /// `withOptionalRandomSeed`: 0 means no seed.
     pub fn seeded(seed: i64) -> Rand {
-        Rand { world: None, from: RefCell::new(if seed == 0 { Source::Chance } else { Source::Seed(enchant::JavaRandom::new(seed)) }) }
+        Rand { world: None, from: (seed != 0).then(|| Rc::new(RefCell::new(Source::Seed(enchant::JavaRandom::new(seed))))) }
     }
 
     /// The world's random sequences.
     pub fn world(world: Arc<Sequences>) -> Rand {
-        Rand { world: Some(world), from: RefCell::default() }
+        Rand { world: Some(world), from: Some(Rc::default()) }
     }
 
     /// `LootContext.Builder.create(randomSequence)`: a new roll of a table (or a trade set)
     /// draws from the sequence it names, or from plain chance if it names none.
     pub fn begin(&self, table: &Value) {
-        if let Some(w) = &self.world {
-            *self.from.borrow_mut() = table["random_sequence"].as_str().map_or(Source::Chance, |id| Source::Sequence(w.get(id)));
+        if let (Some(w), Some(from)) = (&self.world, &self.from) {
+            *from.borrow_mut() = table["random_sequence"].as_str().map_or(Source::Chance, |id| Source::Sequence(w.get(id)));
         }
     }
 
     /// Draw from whatever generator there is, None for plain chance.
     fn draw<T>(&self, f: impl FnOnce(&mut dyn enchant::Draw) -> T) -> Option<T> {
-        match &mut *self.from.borrow_mut() {
+        match &mut *self.from.as_ref()?.borrow_mut() {
             Source::Chance => None,
             Source::Seed(r) => Some(f(r)),
             Source::Sequence(s) => Some(f(&mut *s.lock())),
@@ -104,15 +148,15 @@ impl Rand {
 
     /// 0 to `bound` - 1.
     pub fn below(&self, bound: usize) -> usize {
-        self.draw(|r| r.below(bound as i32) as usize).unwrap_or_else(|| fastrand::usize(..bound.max(1)))
+        self.draw(|r| r.below(bound.min(i32::MAX as usize) as i32) as usize).unwrap_or_else(|| fastrand::usize(..bound.max(1)))
     }
 
     /// `Mth.nextInt`: both ends included.
-    fn between(&self, lo: i32, hi: i32) -> i32 {
-        if lo >= hi { lo } else { lo + self.below((hi as i64 - lo as i64 + 1) as usize) as i32 }
+    pub fn between(&self, lo: i32, hi: i32) -> i32 {
+        if lo >= hi { lo } else { (lo as i64 + self.below((hi as i64 - lo as i64 + 1) as usize) as i64) as i32 }
     }
 
-    fn f32(&self) -> f32 {
+    pub fn f32(&self) -> f32 {
         self.draw(|r| r.float()).unwrap_or_else(fastrand::f32)
     }
 
@@ -130,8 +174,8 @@ impl Rand {
 
 /// What an `exploration_map` function asks for (vanilla `ExplorationMapFunction`).
 pub struct ExploreMap<'a> {
-    /// A structure tag ("#minecraft:on_treasure_maps") or one structure.
-    pub destination: &'a str,
+    /// A structure tag ("#minecraft:on_treasure_maps"), one structure or a list of them.
+    pub destination: &'a Value,
     pub zoom: u8,
     /// In chunks (spread placements: rings of the placement's spacing).
     pub radius: i32,
@@ -229,7 +273,7 @@ fn cache() -> &'static Mutex<HashMap<String, Option<Arc<Value>>>> {
 }
 
 /// The data-pack folders whose files are kept here.
-pub const PACK_DIRS: [&str; 2] = ["loot_table", "item_modifier"];
+pub const PACK_DIRS: [&str; 3] = ["loot_table", "item_modifier", "slot_source"];
 
 /// What the enabled data packs hold in those folders (checked by the commands' pack loader,
 /// which installs nothing when a file is broken). A pack's table replaces vanilla's.
@@ -238,7 +282,7 @@ fn packs() -> &'static parking_lot::RwLock<PackFiles> {
     P.get_or_init(Default::default)
 }
 
-/// The data packs' loot tables and item modifiers: "loot_table/ns:name" -> JSON.
+/// The data packs' loot tables, item modifiers and slot sources: "loot_table/ns:name" -> JSON.
 pub type PackFiles = HashMap<String, Option<Arc<Value>>>;
 
 /// Replace the data packs' loot tables and item modifiers (at startup and on `/reload`),
@@ -315,14 +359,16 @@ fn load_file(kind: &str, name: &str) -> Option<Arc<Value>> {
 
 /// Roll a loot table ("blocks/stone", "entities/zombie"...). Unknown tables drop nothing.
 pub fn roll(table: &str, ctx: &Ctx) -> Vec<ItemStack> {
-    load("loot_table", table).map(|t| roll_json(&t, ctx)).unwrap_or_default()
+    let mut out = Vec::new();
+    named("loot_table", table, ctx, &mut |t| out = roll_json(t, ctx));
+    out
 }
 
 /// Roll a loot table given in its data-pack form (an inline table in a command).
 pub fn roll_json(table: &Value, ctx: &Ctx) -> Vec<ItemStack> {
     let mut out = Vec::new();
     ctx.random.begin(table);
-    roll_table(table, ctx, &mut |s| split_stack(s, ctx.keep_empty, &mut out), 0);
+    roll_table(table, ctx, &mut |s| split_stack(s, ctx.keep_empty, &mut out));
     out
 }
 
@@ -396,12 +442,6 @@ pub fn fill(slots: &mut [ItemStack], rolled: Vec<ItemStack>, ctx: &Ctx) {
     }
 }
 
-/// An item component as a block entity holds it (vanilla `collectImplicitComponents`).
-fn block_entity_component(be: &Compound, state: Option<u16>, name: &str) -> Option<Tag> {
-    let ty = crate::data::block_entities::of_block(blocks::registry().block_of(state?).name)?;
-    super::block_data::component(ty, be, name)
-}
-
 /// Where a table, a pool or an entry puts its items, one at a time: each goes through all the
 /// modifiers around it before the next is drawn (`LootItemFunction.decorate`).
 type Out<'o> = &'o mut dyn FnMut(Rolled);
@@ -437,10 +477,39 @@ impl Rolled {
     }
 }
 
-fn roll_table(t: &Value, ctx: &Ctx, out: Out, depth: u8) {
-    if depth > 8 {
+/// Go on with a file by its id, or with all that a #tag names. One that names itself is passed
+/// over ("Detected infinite loop in loot tables").
+fn named(kind: &'static str, name: &str, ctx: &Ctx, f: &mut dyn FnMut(&Value)) {
+    if let Some(tag) = name.strip_prefix('#') {
+        for id in registry_tag(kind, tag).unwrap_or_default() {
+            named(kind, &id, ctx, f);
+        }
         return;
     }
+    let key = (kind, strip(name).to_string());
+    if ctx.inside.borrow().contains(&key) {
+        log::warn!("Detected infinite loop in {} {name}", kind.replace('_', " "));
+        return;
+    }
+    let Some(v) = load(kind, name) else { return };
+    ctx.inside.borrow_mut().push(key);
+    f(&v);
+    ctx.inside.borrow_mut().pop();
+}
+
+/// Several of something (`HolderSet`): a #tag, one, or a list of them, each written out or
+/// named.
+fn each<'a>(kind: &str, v: &'a Value) -> Vec<std::borrow::Cow<'a, Value>> {
+    use std::borrow::Cow::{Borrowed, Owned};
+    match v {
+        Value::Null => Vec::new(),
+        Value::Array(l) => l.iter().map(Borrowed).collect(),
+        Value::String(s) if s.starts_with('#') => registry_tag(kind, &s[1..]).unwrap_or_default().into_iter().map(|id| Owned(Value::String(id))).collect(),
+        one => vec![Borrowed(one)],
+    }
+}
+
+fn roll_table(t: &Value, ctx: &Ctx, out: Out) {
     for pool in arr(&t["pools"]) {
         if !conditions(pool, ctx) {
             continue;
@@ -448,17 +517,47 @@ fn roll_table(t: &Value, ctx: &Ctx, out: Out, depth: u8) {
         // `rolls.getInt`: a uniform count is a whole number in [min, max] (a float draw
         // rounded down would never reach max: a 0-1 pool would never roll).
         let rolls = int_range(&pool["rolls"], ctx) + (number(&pool["bonus_rolls"], ctx) * ctx.luck).floor() as i32;
-        for _ in 0..rolls.clamp(0, 64) {
-            roll_pool(pool, ctx, &mut |s| decorated(pool, ctx, s, &mut |s| decorated(t, ctx, s, out)), depth);
+        for _ in 0..rolls {
+            roll_pool(pool, ctx, &mut |s| decorated(pool, ctx, s, &mut |s| decorated(t, ctx, s, out)));
         }
     }
 }
 
-/// An entry that can be picked, with its one item when it is a tag's.
-type Cand<'a> = (&'a Value, Option<u16>);
+/// One loot table, by its id or written out.
+fn nested(t: &Value, ctx: &Ctx, out: Out) {
+    match t {
+        Value::String(name) => named("loot_table", name, ctx, &mut |t| roll_table(t, ctx, out)),
+        t => roll_table(t, ctx, out),
+    }
+}
+
+/// An entry that can be picked; of one that is `expand`ed, one of its items or tables.
+#[derive(Clone)]
+struct Cand<'a> {
+    entry: &'a Value,
+    one: Option<One>,
+}
+
+#[derive(Clone)]
+enum One {
+    Item(u16),
+    Table(Value),
+}
+
+impl Cand<'_> {
+    /// `LootPoolEntry.createItemStack`.
+    fn give(&self, ctx: &Ctx, out: Out) {
+        let out = &mut |r: Rolled| decorated(self.entry, ctx, r, out);
+        match &self.one {
+            Some(One::Item(id)) => out(Rolled::of(*id)),
+            Some(One::Table(t)) => nested(t, ctx, out),
+            None => produce(self.entry, ctx, out),
+        }
+    }
+}
 
 /// One roll of a pool: expand composite entries, then pick one by weight.
-fn roll_pool(pool: &Value, ctx: &Ctx, out: Out, depth: u8) {
+fn roll_pool(pool: &Value, ctx: &Ctx, out: Out) {
     let mut cands: Vec<Cand> = Vec::new();
     for e in arr(&pool["entries"]) {
         expand(e, ctx, &mut cands);
@@ -466,15 +565,15 @@ fn roll_pool(pool: &Value, ctx: &Ctx, out: Out, depth: u8) {
     // `LootPoolSingletonContainer.getWeight`: floor(weight + quality * luck); entries that
     // weigh nothing drop out.
     let weight = |e: &Value| (e["weight"].as_f64().unwrap_or(1.0) as i32 as f32 + e["quality"].as_f64().unwrap_or(0.0) as i32 as f32 * ctx.luck).floor().max(0.0) as usize;
-    cands.retain(|c| weight(c.0) > 0);
-    let pick = match cands[..] {
+    cands.retain(|c| weight(c.entry) > 0);
+    let pick = match &cands[..] {
         [] => return,
         [one] => one,
         _ => {
-            let mut r = ctx.random.below(cands.iter().map(|c| weight(c.0)).sum());
-            let mut chosen = cands[0];
-            for &c in &cands {
-                let w = weight(c.0);
+            let mut r = ctx.random.below(cands.iter().map(|c| weight(c.entry)).sum());
+            let mut chosen = &cands[0];
+            for c in &cands {
+                let w = weight(c.entry);
                 if r < w {
                     chosen = c;
                     break;
@@ -484,12 +583,7 @@ fn roll_pool(pool: &Value, ctx: &Ctx, out: Out, depth: u8) {
             chosen
         }
     };
-    let e = pick.0;
-    let out = &mut |r: Rolled| decorated(e, ctx, r, out);
-    match pick.1 {
-        Some(item) => out(Rolled::of(item)),
-        None => produce(e, ctx, out, depth),
-    }
+    pick.give(ctx, out);
 }
 
 /// Vanilla `LootPoolEntryContainer.expand`: returns false when the entry's conditions fail.
@@ -522,45 +616,47 @@ fn expand<'a>(e: &'a Value, ctx: &Ctx, cands: &mut Vec<Cand<'a>>) -> bool {
         }
         "tag" if e["expand"].as_bool() == Some(true) => {
             // Each item in the tag is a candidate of its own, with the entry's weight.
-            cands.extend(tag_members(e).into_iter().map(|i| (e, Some(i))));
+            cands.extend(tag_members(e).into_iter().map(|i| Cand { entry: e, one: Some(One::Item(i)) }));
+            true
+        }
+        "loot_table" if e["expand"].as_bool() == Some(true) => {
+            cands.extend(each("loot_table", &e["value"]).into_iter().map(|t| Cand { entry: e, one: Some(One::Table(t.into_owned())) }));
             true
         }
         _ => {
-            cands.push((e, None));
+            cands.push(Cand { entry: e, one: None });
             true
         }
     }
 }
 
 /// The items of a tag entry. 26.x names the tag under "items"
-/// ("#minecraft:creeper_drop_music_discs").
+/// ("#minecraft:creeper_drop_music_discs"), which can also be an item or a list of them.
 fn tag_members(e: &Value) -> Vec<u16> {
+    match &e["items"] {
+        Value::Array(l) => return l.iter().filter_map(|i| items::item_id(i.as_str()?)).collect(),
+        Value::String(i) if !i.starts_with('#') => return items::item_id(i).into_iter().collect(),
+        _ => {}
+    }
     let tag = e["name"].as_str().or_else(|| e["items"].as_str()).unwrap_or("");
     let tag = tag.strip_prefix('#').unwrap_or(tag);
     (0..items::ITEMS.len() as u16).filter(|&i| item_in_tag(i, tag)).collect()
 }
 
-fn produce(e: &Value, ctx: &Ctx, out: Out, depth: u8) {
+fn produce(e: &Value, ctx: &Ctx, out: Out) {
     match strip(e["type"].as_str().unwrap_or("")) {
         "item" => {
             if let Some(id) = e["name"].as_str().and_then(items::item_id) {
                 out(Rolled::of(id));
             }
         }
-        // `value` is a holder set: one table (an id or inline), or a list of them, each rolled.
-        "loot_table" => {
-            let one = |v: &Value, out: Out| match v {
-                Value::String(name) => {
-                    if let Some(t) = load("loot_table", name) {
-                        roll_table(&t, ctx, out, depth + 1);
-                    }
+        // Each of the tables is rolled.
+        "loot_table" => each("loot_table", &e["value"]).iter().for_each(|t| nested(t, ctx, out)),
+        "slots" => {
+            for s in ctx.world.map(|w| w.slots(&e["slot_source"])).unwrap_or_default() {
+                if !s.is_empty() {
+                    out(Rolled::new(s));
                 }
-                inline @ Value::Object(_) => roll_table(inline, ctx, out, depth + 1),
-                _ => {}
-            };
-            match &e["value"] {
-                Value::Array(list) => list.iter().for_each(|v| one(v, out)),
-                v => one(v, out),
             }
         }
         "tag" => tag_members(e).into_iter().for_each(|i| out(Rolled::of(i))),
@@ -587,15 +683,23 @@ fn produce(e: &Value, ctx: &Ctx, out: Out, depth: u8) {
 fn conditions(v: &Value, ctx: &Ctx) -> bool {
     [&v["condition"], &v["conditions"]].into_iter().all(|c| match c {
         Value::Null => true,
-        Value::Array(l) => l.iter().all(|c| condition(c, ctx)),
         c => condition(c, ctx),
     })
+}
+
+/// What only the world can tell.
+fn asked(c: &Value, ctx: &Ctx) -> bool {
+    ctx.world.is_some_and(|w| w.holds(c))
 }
 
 fn condition(c: &Value, ctx: &Ctx) -> bool {
     let c = match c {
         // A reference to a predicate file, e.g. "minecraft:tool/can_silk_touch".
-        Value::String(name) => return load("predicate", name).is_some_and(|p| condition(&p, ctx)),
+        Value::String(name) => {
+            let mut holds = false;
+            named("predicate", name, ctx, &mut |p| holds = condition(p, ctx));
+            return holds;
+        }
         Value::Array(l) => return l.iter().all(|c| condition(c, ctx)),
         c => c,
     };
@@ -613,14 +717,15 @@ fn condition(c: &Value, ctx: &Ctx) -> bool {
                 Value::Array(l) => l.iter().filter_map(|b| b.as_str()).any(|b| block_is(block, b)),
                 _ => false,
             };
-            name_ok && state_matches(state, &c["state"]) && state_matches(state, &c["properties"])
+            let data = ["nbt", "components", "predicates"].iter().any(|k| c.get(k).is_some());
+            name_ok && state_matches(state, &c["state"]) && state_matches(state, &c["properties"]) && (!data || asked(c, ctx))
         }
         "match_tool" => tool_matches(ctx.tool, &c["predicate"]),
-        "any_of" | "alternative" => arr(&c["terms"]).iter().any(|t| condition(t, ctx)),
-        "all_of" => arr(&c["terms"]).iter().all(|t| condition(t, ctx)),
+        "any_of" | "alternative" => each("predicate", &c["terms"]).iter().any(|t| condition(t, ctx)),
+        "all_of" => each("predicate", &c["terms"]).iter().all(|t| condition(t, ctx)),
         "inverted" => !condition(&c["term"], ctx),
         "table_bonus" => {
-            let lvl = ctx.tool.map_or(0, |t| t.enchantment(strip(c["enchantment"].as_str().unwrap_or("")))) as usize;
+            let lvl = level_on(ctx.tool, &c["enchantment"]) as usize;
             let ch = arr(&c["chances"]);
             let p = ch.get(lvl.min(ch.len().saturating_sub(1))).and_then(|v| v.as_f64()).unwrap_or(0.0);
             ctx.random.f32() < p as f32
@@ -631,11 +736,13 @@ fn condition(c: &Value, ctx: &Ctx) -> bool {
             ctx.random.f32() < p
         }
         "random_chance_with_enchanted_bonus" => {
-            let lvl = ctx.looting as f32;
-            let p = if lvl > 0.0 { level_based(&c["enchanted_chance"], lvl) } else { number(&c["unenchanted_chance"], ctx) };
+            let lvl = attackers_level(&c["enchantment"], ctx);
+            let p = if lvl > 0 { level_based(&c["enchanted_chance"], lvl) } else { number(&c["unenchanted_chance"], ctx) };
             ctx.random.f32() < p
         }
         "killed_by_player" => ctx.killed_by_player,
+        // Whoever rolls knows the world, or has looked up all that vanilla's tables ask.
+        "location_check" | "entity_properties" | "damage_source_properties" if ctx.world.is_some() => asked(c, ctx),
         // Only a biome test is known here (fishing's bamboo in jungles); other parts fail.
         "location_check" => {
             let p = &c["predicate"];
@@ -670,13 +777,41 @@ fn condition(c: &Value, ctx: &Ctx) -> bool {
                 })
             })
         }
-        "value_check" => {
-            let v = number(&c["value"], ctx);
-            range_ok(v as f64, &c["range"])
+        "int_value_check" => {
+            let v = int_range(&c["value"], ctx) as i64;
+            let limit = |k: &str| c["test"].get(k).map(|p| int_range(p, ctx) as i64);
+            // (A provider written out has a `type`, the bounds have not.)
+            if c["test"].is_object() && c["test"]["type"].is_null() {
+                limit("min").is_none_or(|lo| v >= lo) && limit("max").is_none_or(|hi| v <= hi)
+            } else {
+                int_range(&c["test"], ctx) as i64 == v
+            }
         }
-        // Entity, damage, location, weather and time checks need a world context the block
-        // and entity drop paths do not provide yet; they fail closed like a missing entity.
-        _ => false,
+        "float_value_check" => {
+            let v = number(&c["value"], ctx);
+            let limit = |k: &str| c["test"].get(k).map(|p| number(p, ctx));
+            if c["test"].is_object() && c["test"]["type"].is_null() {
+                limit("min").is_none_or(|lo| v >= lo) && limit("max").is_none_or(|hi| v <= hi)
+            } else {
+                number(&c["test"], ctx) == v
+            }
+        }
+        // Scores, weather, time and the like.
+        _ => asked(c, ctx),
+    }
+}
+
+fn level_on(s: Option<&ItemStack>, enchantment: &Value) -> i32 {
+    s.map_or(0, |s| enchant::level(s, enchantment.as_str().unwrap_or("")))
+}
+
+/// `EnchantmentHelper.getEnchantmentLevel` of who killed or attacked.
+fn attackers_level(enchantment: &Value, ctx: &Ctx) -> i32 {
+    let name = enchantment.as_str().unwrap_or("looting");
+    match ctx.world {
+        Some(w) => w.attackers_level(name),
+        None if strip(name) == "looting" => ctx.looting as i32,
+        None => 0,
     }
 }
 
@@ -775,55 +910,70 @@ fn range_ok(v: f64, r: &Value) -> bool {
 
 // ---------- numbers ----------
 
+// Vanilla's tables ask for little more than numbers between two others: those are worked out
+// here. The rest goes to the evaluator of `/compute` (sim/commands/predicate.rs).
+
+/// Whether a number provider can be worked out here: made of the plain kinds alone, which
+/// cannot go wrong.
+fn plain(v: &Value) -> bool {
+    match v {
+        Value::Number(_) | Value::Null => true,
+        Value::Object(m) => match m.get("type").and_then(|t| t.as_str()).map(strip) {
+            Some("constant") => true,
+            Some("uniform") | None => plain(&v["min"]) && plain(&v["max"]),
+            Some("binomial") => plain(&v["n"]) && plain(&v["p"]),
+            Some("add") | Some("sum") => v["inputs"].is_array() && arr(&v["inputs"]).iter().all(plain),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// A float provider (`ContextFloatProvider.getFloat`).
 fn number(v: &Value, ctx: &Ctx) -> f32 {
     match v {
         Value::Number(n) => n.as_f64().unwrap_or(0.0) as f32,
-        Value::Object(m) => {
-            let ty = m.get("type").and_then(|t| t.as_str()).map(strip);
-            match ty {
-                Some("constant") => number(&v["value"], ctx),
-                Some("binomial") => {
-                    let n = number(&v["n"], ctx).max(0.0) as u32;
-                    let p = number(&v["p"], ctx);
-                    (0..n.min(1024)).filter(|_| ctx.random.f32() < p).count() as f32
-                }
-                Some("uniform") | None => {
-                    let (lo, hi) = (number(&v["min"], ctx), number(&v["max"], ctx));
-                    if hi <= lo { lo } else { ctx.random.f32() * (hi - lo) + lo }
-                }
-                // `Sum`: the inputs added up (each drawn on its own).
-                Some("add") | Some("sum") => arr(&v["inputs"]).iter().map(|i| number(i, ctx)).sum(),
-                _ => 0.0,
+        Value::Null => 0.0,
+        v if !plain(v) => ctx.world.map_or_else(|| super::sim::loot_float(v, ctx), |w| w.float(v)),
+        v => match v["type"].as_str().map(strip) {
+            Some("constant") => number(&v["value"], ctx),
+            // `Sum`: the inputs added up (each drawn on its own).
+            Some("add") | Some("sum") => arr(&v["inputs"]).iter().map(|i| number(i, ctx)).sum(),
+            Some("binomial") => int_range(v, ctx) as f32,
+            _ => {
+                let (lo, hi) = (number(&v["min"], ctx), number(&v["max"], ctx));
+                if hi <= lo { lo } else { ctx.random.f32() * (hi - lo) + lo }
             }
-        }
-        _ => 0.0,
-    }
-}
-
-fn int_range(v: &Value, ctx: &Ctx) -> i32 {
-    // Integer providers round uniform draws down to whole numbers within [min, max].
-    match v {
-        Value::Object(m) if m.get("type").and_then(|t| t.as_str()).map(strip).is_none_or(|t| t == "uniform") && m.contains_key("min") => {
-            let (lo, hi) = (number(&v["min"], ctx).round() as i32, number(&v["max"], ctx).round() as i32);
-            ctx.random.between(lo, hi)
-        }
-        _ => number(v, ctx).round() as i32,
-    }
-}
-
-/// Enchantment level-based value: `{"type":"linear","base":..,"per_level_above_first":..}`.
-pub(crate) fn level_based(v: &Value, lvl: f32) -> f32 {
-    match v {
-        Value::Number(n) => n.as_f64().unwrap_or(0.0) as f32,
-        Value::Object(m) => match m.get("type").and_then(|t| t.as_str()).map(strip) {
-            Some("linear") => {
-                let base = v["base"].as_f64().unwrap_or(0.0) as f32;
-                base + v["per_level_above_first"].as_f64().unwrap_or(0.0) as f32 * (lvl - 1.0)
-            }
-            _ => 0.0,
         },
-        _ => 0.0,
     }
+}
+
+/// An int provider (`ContextIntProvider.getInt`): uniform draws are of whole numbers in
+/// [min, max].
+fn int_range(v: &Value, ctx: &Ctx) -> i32 {
+    match v {
+        Value::Number(n) => n.as_i64().unwrap_or_else(|| n.as_f64().unwrap_or(0.0) as i64) as i32,
+        Value::Null => 0,
+        v if !plain(v) => ctx.world.map_or_else(|| super::sim::loot_int(v, ctx), |w| w.int(v)),
+        v => match v["type"].as_str().map(strip) {
+            Some("constant") => int_range(&v["value"], ctx),
+            Some("add") | Some("sum") => i32::try_from(arr(&v["inputs"]).iter().map(|i| int_range(i, ctx) as i64).sum::<i64>()).unwrap_or(0),
+            Some("binomial") => {
+                let n = int_range(&v["n"], ctx);
+                let p = number(&v["p"], ctx);
+                (0..n).filter(|_| ctx.random.f32() < p).count() as i32
+            }
+            _ => {
+                let (lo, hi) = (int_range(&v["min"], ctx), int_range(&v["max"], ctx));
+                ctx.random.between(lo, hi)
+            }
+        },
+    }
+}
+
+/// A value by an enchantment's level: `{"type":"linear","base":..,"per_level_above_first":..}`.
+fn level_based(v: &Value, lvl: i32) -> f32 {
+    PerLevel::parse(v).map_or(0.0, |p| p.at(lvl))
 }
 
 // ---------- modifiers (loot functions) ----------
@@ -834,10 +984,10 @@ fn apply_modifiers(m: &Value, ctx: &Ctx, mut r: Rolled) -> Rolled {
     match m {
         Value::Null => r,
         Value::Array(l) => l.iter().fold(r, |r, f| apply_modifiers(f, ctx, r)),
-        Value::String(name) => match load("item_modifier", name) {
-            Some(f) => apply_modifiers(&f, ctx, r),
-            None => r,
-        },
+        Value::String(name) => {
+            named("item_modifier", name, ctx, &mut |f| r = apply_modifiers(f, ctx, r.clone()));
+            r
+        }
         f => {
             if !conditions(f, ctx) {
                 return r;
@@ -865,15 +1015,6 @@ fn apply_modifiers(m: &Value, ctx: &Ctx, mut r: Rolled) -> Rolled {
     }
 }
 
-/// The sound a goat horn makes; "ponder" is what a horn has by itself.
-pub fn set_horn(s: &mut ItemStack, instrument: &str) {
-    if instrument == "ponder_goat_horn" {
-        s.remove_component("instrument");
-    } else {
-        s.set_component("instrument", Tag::String(format!("minecraft:{instrument}")));
-    }
-}
-
 /// How many there are after a function that only counts; None for the other functions.
 fn recount(ty: &str, f: &Value, ctx: &Ctx, r: &Rolled) -> Option<i32> {
     let c = r.count;
@@ -890,7 +1031,7 @@ fn recount(ty: &str, f: &Value, ctx: &Ctx, r: &Rolled) -> Option<i32> {
             None => c,
         },
         "apply_bonus" => {
-            let lvl = ctx.tool.map_or(0, |t| t.enchantment(strip(f["enchantment"].as_str().unwrap_or("")))) as i32;
+            let lvl = level_on(ctx.tool, &f["enchantment"]);
             match strip(f["formula"].as_str().unwrap_or("")) {
                 "ore_drops" => {
                     if lvl > 0 {
@@ -913,282 +1054,27 @@ fn recount(ty: &str, f: &Value, ctx: &Ctx, r: &Rolled) -> Option<i32> {
         }
         "limit_count" => {
             let l = &f["limit"];
-            let (lo, hi) = match l {
-                Value::Number(n) => (0, n.as_i64().unwrap_or(64) as i32),
-                _ => (l["min"].as_i64().map_or(0, |v| v as i32), l["max"].as_i64().map_or(i32::MAX, |v| v as i32)),
-            };
-            c.min(hi).max(lo)
+            if l.is_number() {
+                return Some(c.min(int_range(l, ctx)));
+            }
+            let lo = l.get("min").map(|v| int_range(v, ctx));
+            let hi = l.get("max").map(|v| int_range(v, ctx));
+            // (Between two that are the wrong way round, the lower limit counts.)
+            hi.map_or(c, |hi| c.min(hi)).max(lo.unwrap_or(i32::MIN))
         }
         "enchanted_count_increase" | "looting_enchant" => {
-            if ctx.looting == 0 {
+            let level = attackers_level(&f["enchantment"], ctx);
+            if level == 0 {
                 return Some(c);
             }
-            let n = c + (number(&f["count"], ctx) * ctx.looting as f32 + 0.5).floor() as i32;
+            let n = c + (number(&f["count"], ctx) * level as f32 + 0.5).floor() as i32;
             match f["limit"].as_i64().unwrap_or(0) as i32 {
-                0 => n,
-                limit => n.min(limit),
+                limit if limit > 0 => n.min(limit),
+                _ => n,
             }
         }
         _ => return None,
     })
-}
-
-/// Apply one of the other functions to one stack. False drops the stack.
-fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
-    match ty {
-        "set_damage" => {
-            let max = s.max_damage();
-            if max > 0 {
-                let frac = number(&f["damage"], ctx);
-                let cur = 1.0 - s.damage() as f32 / max as f32;
-                let left = if f["add"].as_bool() == Some(true) { cur + frac } else { frac }.clamp(0.0, 1.0);
-                s.set_damage(((1.0 - left) * max as f32).floor() as u16);
-            }
-        }
-        "copy_state" => {
-            if let Some(state) = ctx.block_state {
-                let reg = blocks::registry();
-                let mut c = Compound::new();
-                for p in arr(&f["properties"]) {
-                    if let Some(k) = p.as_str() {
-                        if let Some(v) = reg.prop(state, k) {
-                            c.insert(k, Tag::String(v.to_string()));
-                        }
-                    }
-                }
-                // The statue items stand by themselves: only another pose is noted.
-                if c.str("copper_golem_pose") == Some("standing") {
-                    c.remove("copper_golem_pose");
-                }
-                if !c.0.is_empty() {
-                    s.set_component("block_state", Tag::Compound(c));
-                }
-            }
-        }
-        "copy_components" => {
-            if let (Some(be), Some("block_entity")) = (ctx.block_entity, f["source"].as_str()) {
-                for n in arr(&f["include"]) {
-                    let Some(n) = n.as_str().map(strip) else { continue };
-                    if let Some(v) = block_entity_component(be, ctx.block_state, n) {
-                        s.set_component(n, v);
-                    }
-                }
-            }
-        }
-        "enchant_randomly" => enchant_randomly(f, ctx, s),
-        "enchant_with_levels" => {
-            // `EnchantmentHelper.enchantItem` with the options (all enchantments if none).
-            let cost = int_range(&f["levels"], ctx);
-            let cost_component = f["include_additional_cost_component"].as_bool() == Some(true) && ctx.additional_cost;
-            let pool = enchantment_set(&f["options"]);
-            let drawn = ctx.random.draw(|rng| enchant::select(rng, s, cost, &pool));
-            let chosen = drawn.unwrap_or_else(|| enchant::select(&mut enchant::JavaRandom::new(fastrand::i64(..)), s, cost, &pool));
-            book_to_enchanted(s);
-            let comp = enchant::component_of(s);
-            let mut list = enchant::read(s, comp);
-            for (id, lvl) in chosen {
-                enchant::upgrade(&mut list, id, lvl);
-            }
-            enchant::write(s, comp, &list);
-            if cost_component && !s.is_empty() && cost > 0 {
-                s.set_component("additional_trade_cost", Tag::Int(cost));
-            }
-        }
-        "set_random_dyes" => {
-            // `DyedItemColor.applyDyes` with random colours (a leatherworker's dyed armour).
-            let n = int_range(&f["number_of_dyes"], ctx);
-            if n > 0 {
-                let dyes: Vec<u8> = (0..n.min(64)).map(|_| ctx.random.below(16) as u8).collect();
-                let current = match s.component("dyed_color") {
-                    Some(Tag::Int(c)) => Some(*c as u32),
-                    Some(Tag::Compound(c)) => c.int("rgb").map(|c| c as u32),
-                    _ => None,
-                };
-                s.count = s.count.min(1);
-                s.set_component("dyed_color", Tag::Int(super::recipe::apply_dyes(current, &dyes) as i32));
-            }
-        }
-        "set_random_potion" => {
-            let options = registry_set("potion", f["options"].as_str().unwrap_or(""));
-            if !options.is_empty() {
-                let id = format!("minecraft:{}", options[ctx.random.below(options.len())]);
-                match s.component("potion_contents") {
-                    Some(Tag::Compound(c)) => {
-                        let mut c = c.clone();
-                        c.insert("potion", Tag::String(id));
-                        s.set_component("potion_contents", Tag::Compound(c));
-                    }
-                    _ => s.set_component("potion_contents", Tag::String(id)),
-                }
-            }
-        }
-        "set_enchantments" => {
-            book_to_enchanted(s);
-            let comp = enchant::component_of(s);
-            let mut list = enchant::read(s, comp);
-            let add = f["add"].as_bool() == Some(true);
-            for (k, v) in f["enchantments"].as_object().into_iter().flatten() {
-                let Some(e) = enchant::by_key(k) else { continue };
-                let cur = list.iter().find(|x| x.0 == e.id).map_or(0, |x| x.1);
-                let lvl = (if add { cur + int_range(v, ctx) } else { int_range(v, ctx) }).clamp(0, 255);
-                list.retain(|x| x.0 != e.id);
-                if lvl > 0 {
-                    list.push((e.id, lvl));
-                }
-            }
-            enchant::write(s, comp, &list);
-        }
-        "set_potion" => {
-            // `PotionContents.withPotion`: other contents (colour, custom effects) stay.
-            let Some(id) = f["id"].as_str() else { return true };
-            let id = format!("minecraft:{}", strip(id));
-            match s.component("potion_contents") {
-                Some(Tag::Compound(c)) => {
-                    let mut c = c.clone();
-                    c.insert("potion", Tag::String(id));
-                    s.set_component("potion_contents", Tag::Compound(c));
-                }
-                _ => s.set_component("potion_contents", Tag::String(id)),
-            }
-        }
-        "set_name" => {
-            if !f["name"].is_null() {
-                let target = if f["target"].as_str() == Some("item_name") { "item_name" } else { "custom_name" };
-                let name = json_tag(&f["name"]);
-                s.set_component(target, component_format::text(&name).val.unwrap_or(name));
-            }
-        }
-        "set_components" => {
-            s.apply_patch(component_format::patch_of(&f["components"]));
-        }
-        "set_stew_effect" => {
-            let effects = arr(&f["effects"]);
-            if items::item(s.id).name == "suspicious_stew" && !effects.is_empty() {
-                let e = &effects[ctx.random.below(effects.len())];
-                let id = format!("minecraft:{}", strip(e["type"].as_str().unwrap_or("")));
-                let mut duration = int_range(&e["duration"], ctx);
-                if !matches!(strip(&id), "instant_health" | "instant_damage" | "saturation") {
-                    duration *= 20;
-                }
-                let mut list = match s.component("suspicious_stew_effects") {
-                    Some(Tag::List(_, l)) => l.clone(),
-                    _ => Vec::new(),
-                };
-                let mut c = Compound::new();
-                c.insert("id", Tag::String(id));
-                // The usual 160 ticks are not written down.
-                if duration != 160 {
-                    c.insert("duration", Tag::Int(duration));
-                }
-                list.push(Tag::Compound(c));
-                s.set_component("suspicious_stew_effects", Tag::List(10, list));
-            }
-        }
-        "set_ominous_bottle_amplifier" => {
-            let amplifier = int_range(&f["amplifier"], ctx).clamp(0, 4);
-            // An ominous bottle has 0 anyway.
-            if amplifier > 0 || items::item(s.id).name != "ominous_bottle" {
-                s.set_component("ominous_bottle_amplifier", Tag::Int(amplifier));
-            }
-        }
-        "set_instrument" => {
-            let options = registry_set("instrument", f["options"].as_str().unwrap_or(""));
-            if !options.is_empty() {
-                let pick = &options[ctx.random.below(options.len())];
-                set_horn(s, pick);
-            }
-        }
-        "furnace_smelt" => {
-            // `SmeltItemFunction`: the smelting result, as many as went in (unless told not to).
-            // Nothing stays raw, also where Looting makes something of it afterwards.
-            if s.is_empty() {
-                return true;
-            }
-            let Some(r) = super::recipe::recipes().cooking(super::recipe::Station::Furnace, s) else { return true };
-            if let super::recipe::Kind::Cooking { result, .. } = &super::recipe::recipes().get(r).kind {
-                let per = if f["use_input_count"].as_bool() == Some(false) { 1 } else { s.count as u32 };
-                let n = (per * result.count as u32).min(result.max_stack() as u32);
-                *s = result.with_count(n as u8);
-            }
-        }
-        "discard" => return false,
-        // A new map centred on the nearest structure of the destination, with its marker
-        // (`MapItemSavedData.addTargetDecoration`). When nothing is found the item stays as
-        // it is, and chest tables drop it through `filtered`.
-        "exploration_map" => {
-            let (Some(origin), Some(explore)) = (ctx.origin, ctx.explore) else { return true };
-            let req = ExploreMap {
-                destination: f["destination"].as_str().unwrap_or("#minecraft:on_treasure_maps"),
-                zoom: f["zoom"].as_u64().unwrap_or(2).min(4) as u8,
-                radius: f["search_radius"].as_i64().unwrap_or(50) as i32,
-                skip_known: f["skip_existing_chunks"].as_bool().unwrap_or(true),
-                origin,
-            };
-            if let Some((map, at)) = explore(&req) {
-                s.set_component("map_id", Tag::Int(map));
-                let deco = f["decoration"].as_str().unwrap_or("minecraft:mansion");
-                let mut entry = Compound::new();
-                entry.insert("type", Tag::String(format!("minecraft:{}", strip(deco))));
-                entry.insert("x", Tag::Double(at[0] as f64));
-                entry.insert("z", Tag::Double(at[2] as f64));
-                entry.insert("rotation", Tag::Float(180.0));
-                let mut decos = match s.component("map_decorations") {
-                    Some(Tag::Compound(c)) => c.clone(),
-                    _ => Compound::new(),
-                };
-                decos.insert("+", Tag::Compound(entry));
-                s.set_component("map_decorations", Tag::Compound(decos));
-            }
-        }
-        _ => {}
-    }
-    true
-}
-
-/// `EnchantRandomlyFunction`: one enchantment from the options (only ones the item takes,
-/// unless it is a book), at a random level.
-fn enchant_randomly(f: &Value, ctx: &Ctx, s: &mut ItemStack) {
-    let book = items::item(s.id).name == "book";
-    let check = !book && f["only_compatible"].as_bool() != Some(false);
-    let all = enchant::all();
-    let pool: Vec<u16> = enchantment_set(&f["options"]).into_iter().filter(|&e| !check || all[e as usize].supports(s.id)).collect();
-    if pool.is_empty() {
-        return;
-    }
-    let e = &all[pool[ctx.random.below(pool.len())] as usize];
-    let level = ctx.random.between(1, e.max_level as i32);
-    book_to_enchanted(s);
-    let comp = enchant::component_of(s);
-    let mut list = enchant::read(s, comp);
-    enchant::upgrade(&mut list, e.id, level);
-    enchant::write(s, comp, &list);
-    if f["include_additional_cost_component"].as_bool() == Some(true) && ctx.additional_cost {
-        s.set_component("additional_trade_cost", Tag::Int(2 + ctx.random.below((5 + level * 10) as usize) as i32 + 3 * level));
-    }
-}
-
-/// A book about to be enchanted becomes an enchanted book.
-fn book_to_enchanted(s: &mut ItemStack) {
-    if items::item(s.id).name == "book" {
-        if let Some(b) = items::item_id("enchanted_book") {
-            s.id = b;
-        }
-    }
-}
-
-/// An enchantment holder set ("#tag", one id, or a list), or every enchantment.
-fn enchantment_set(v: &Value) -> Vec<u16> {
-    let one = |x: &str| -> Vec<u16> {
-        match x.strip_prefix('#') {
-            Some(t) => enchant::tag(strip(t)).to_vec(),
-            None => enchant::by_key(x).map(|e| vec![e.id]).unwrap_or_default(),
-        }
-    };
-    match v {
-        Value::String(x) => one(x),
-        Value::Array(l) => l.iter().filter_map(|x| x.as_str()).flat_map(one).collect(),
-        _ => (0..enchant::all().len() as u16).collect(),
-    }
 }
 
 /// Entries of a data-pack registry tag (`#minecraft:regular_goat_horns`) or one entry, as
