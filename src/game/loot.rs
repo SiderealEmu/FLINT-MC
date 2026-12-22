@@ -535,6 +535,10 @@ fn condition(c: &Value, ctx: &Ctx) -> bool {
             "attacker" => ctx.attacker.is_some_and(|t| this_matches(t, &c["predicate"])),
             _ => false,
         },
+        // `DamageSourcePredicate`: only who did it is known here; other parts fail.
+        "damage_source_properties" => c["predicate"]
+            .as_object()
+            .is_none_or(|p| p.iter().all(|(k, v)| strip(k) == "source_entity" && ctx.attacker.is_some_and(|t| this_matches(t, v)))),
         "value_check" => {
             let v = number(&c["value"], ctx);
             range_ok(v as f64, &c["range"])

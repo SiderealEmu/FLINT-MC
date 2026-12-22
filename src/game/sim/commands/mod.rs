@@ -44,6 +44,7 @@ mod rules;
 mod scoreboard;
 mod scores;
 mod select;
+pub(in crate::game::sim) use select::mob_name;
 mod spectate;
 mod tick;
 pub(in crate::game::sim) mod triggers;

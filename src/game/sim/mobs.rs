@@ -9,6 +9,7 @@ mod spells;
 mod sulfur;
 mod spawner;
 mod traders;
+mod withers;
 #[cfg(test)]
 pub(super) use traders::TraderData;
 pub(super) use spawner::spawn_box;
@@ -19,6 +20,8 @@ use crate::game::mob::scene::Ent;
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene, SpawnReason, combat};
+use near::ChunkSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 
 /// Every mob in the world and who sees which.
@@ -36,7 +39,7 @@ pub(super) struct Mobs {
     /// Item frames by the block they hang in (`sim/decor.rs`: comparators look them up).
     pub frames: BTreeMap<[i32; 3], Vec<i32>>,
     /// The mobs each player has been shown.
-    pub seen: HashMap<i32, HashSet<i32>>,
+    pub seen: FxHashMap<i32, FxHashSet<i32>>,
     /// The items, orbs, falling blocks and lit TNT each player has been shown
     /// (`Sim::track_entities`). Kept here so that it goes with the level.
     pub seen_entities: HashMap<i32, HashSet<i32>>,
@@ -47,7 +50,7 @@ pub(super) struct Mobs {
     /// Entity region files (opened on first use).
     store: Option<mob::store::Store>,
     /// Chunks whose saved entities are being read or are in the world.
-    chunks: HashMap<(i32, i32), Saved>,
+    chunks: FxHashMap<(i32, i32), Saved>,
     /// The level's random for spawning.
     rng: mob::Rng,
     /// Points of interest (job blocks, beds, bells...) of the chunks whose entities are in
@@ -59,6 +62,8 @@ pub(super) struct Mobs {
     patrols: patrols::PatrolSpawner,
     /// The level's raids (`mobs/raids.rs`).
     pub(super) raids: raids::Raids,
+    /// The boss bars of the level's withers, by mob (`mobs/withers.rs`).
+    pub(super) bars: BTreeMap<i32, withers::Bar>,
 }
 
 impl Mobs {
@@ -451,6 +456,7 @@ impl Sim {
             self.start_riding(r, id, false);
         }
         self.raider_entered(id);
+        self.boss_entered(id);
         self.plugin_mob_spawn(id);
         id
     }
@@ -641,9 +647,8 @@ impl Sim {
         }
         let arena_on = self.arena_active();
         let held: HashSet<(i32, i32)> = forced.iter().copied().collect();
-        let near = |c: (i32, i32), r: i32| {
-            centers.iter().any(|&(x, z)| (c.0 - x).abs() <= r && (c.1 - z).abs() <= r) || held.contains(&c) || (arena_on && c.0.abs() <= arena && c.1.abs() <= arena)
-        };
+        let around = ChunkSet::around(centers.iter().copied(), view + 2);
+        let near = |c: (i32, i32)| around.contains(c) || held.contains(&c) || (arena_on && c.0.abs() <= arena && c.1.abs() <= arena);
         // Load.
         let mut want = Vec::new();
         for &c in &forced {
@@ -651,21 +656,16 @@ impl Sim {
                 want.push(c);
             }
         }
-        for &(px, pz) in &centers {
-            for dz in -(view + 1)..=view + 1 {
-                for dx in -(view + 1)..=view + 1 {
-                    let c = (px + dx, pz + dz);
-                    if !self.mobs.chunks.contains_key(&c) && self.world.is_loaded(ChunkPos { x: c.0, z: c.1 }) {
-                        want.push(c);
-                    }
-                }
+        for c in ChunkSet::around(centers, view + 1).iter() {
+            if !self.mobs.chunks.contains_key(&c) && self.world.is_loaded(ChunkPos { x: c.0, z: c.1 }) {
+                want.push(c);
             }
         }
         // A mob that walked into a chunk whose entities are not in the world brings them in,
         // so the chunk is saved whole later.
         for m in self.mobs.list.values() {
             let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-            if !m.removed && !self.mobs.chunks.contains_key(&c) && near(c, view + 2) {
+            if !m.removed && !self.mobs.chunks.contains_key(&c) && near(c) {
                 want.push(c);
             }
         }
@@ -677,14 +677,14 @@ impl Sim {
             self.mob_store().read(c.0, c.1);
         }
         // Unload.
-        let far: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().filter(|(c, _)| !near(**c, view + 2)).map(|(c, s)| (*c, *s)).collect();
+        let far: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().filter(|(c, _)| !near(**c)).map(|(c, s)| (*c, *s)).collect();
         let mut by_chunk: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
         for (id, m) in &self.mobs.list {
             if m.removed {
                 continue;
             }
             let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-            if !near(c, view + 2) {
+            if !near(c) {
                 by_chunk.entry(c).or_default().push(*id);
             }
         }
@@ -944,7 +944,7 @@ impl Sim {
         let world = self.world.clone();
         let region = Region::new(&world);
         let dist = self.s.simulation_distance;
-        let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
+        let near = ChunkSet::around(self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)), dist);
         let mut out = Vec::new();
         self.players_touch_mobs(&env, &region, &scene, &mut out);
         let forced = &*self.cmd.forced;
@@ -961,7 +961,7 @@ impl Sim {
             let (cx_, cz_) = (bx >> 4, bz >> 4);
             // Vanilla ticks entities in chunks within simulation distance of a player, in
             // force-loaded chunks, and on the End's arena during the dragon fight.
-            let ticking = near.iter().any(|&(px, pz)| (cx_ - px).abs() <= dist && (cz_ - pz).abs() <= dist)
+            let ticking = near.contains((cx_, cz_))
                 || forced.entities_tick((cx_, cz_))
                 || (arena && cx_.abs() <= super::dragon_fight::ARENA_RADIUS - 2 && cz_.abs() <= super::dragon_fight::ARENA_RADIUS - 2);
             if !ticking || !region.loaded(bx, bz) {
@@ -1240,6 +1240,13 @@ impl Sim {
                 }
                 Action::EffectsEnd(who, effects) => self.effects_end(who, &effects),
                 Action::Infested(l) => self.infested_out(l.into_iter().map(|m| *m.0).collect()),
+                Action::DropLasting { pos, stack } => {
+                    let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
+                    let id = self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
+                    if let Some(e) = self.entities.get_mut(&id) {
+                        e.age = -DESPAWN_AGE;
+                    }
+                }
                 Action::PopResource { pos: [x, y, z], stack } => self.pop_resource(x, y, z, stack),
                 Action::EnterHive { bee, pos } => self.bee_enters_hive(bee, pos),
                 Action::BeeGrow { bee, pos } => self.bee_grows(bee, pos),
@@ -1276,6 +1283,7 @@ impl Sim {
                 Action::Decor(note) => self.decor_note(note),
                 Action::Leash(note) => self.leash_note(note),
                 Action::LevelEvent { pos: [x, y, z], java, bedrock, data } => self.broadcast(Event::LevelEvent { x, y, z, java, bedrock, data }),
+                Action::GlobalEvent { pos, java, bedrock } => self.global_level_event(java, pos, 0, bedrock),
                 Action::Remove(id) => {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
                         m.removed = true;
@@ -1460,6 +1468,7 @@ impl Sim {
                     }
                 }
                 Action::ElderCurse { pos, silent } => self.elder_curse(pos, silent),
+                Action::AxolotlSupport { id, target } => self.axolotl_support(id, target),
                 Action::FindTreasure { id } => self.dolphin_treasure(id),
                 Action::SitOnShoulder { parrot, player } => self.land_on_shoulder(player, parrot),
                 Action::Ignite { target, ticks } => {
@@ -1607,8 +1616,11 @@ impl Sim {
                 Action::StopTrading { villager } => self.stop_trading(villager),
                 Action::TradesChanged { id } => self.trades_changed(id),
                 Action::DrawOffers { id } => self.ensure_offers(id),
-                Action::Pickup { .. }
-                | Action::WitherRose { .. } => {}
+                Action::Pickup { .. } => {}
+                Action::WitherRose { pos, .. } => {
+                    self.wither_rose(pos);
+                    region.invalidate(pos[0].floor() as i32, pos[2].floor() as i32);
+                }
             }
             queue.extend(more);
         }
@@ -1974,6 +1986,7 @@ impl Sim {
         if !updates.is_empty() {
             self.broadcast(Event::MobUpdates(updates));
         }
+        self.track_boss_bars();
     }
 }
 

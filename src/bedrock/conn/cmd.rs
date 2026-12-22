@@ -30,15 +30,23 @@ const ARG_RAW_TEXT: u32 = 70;
 /// A command with more literal paths than this gets one raw-text overload.
 const MAX_OVERLOADS: usize = 64;
 
-/// Java boss bar colours (white is 6) to Bedrock's (white is 7, 6 is rebecca purple).
 /// A normal random number (mean 0, deviation 1), like Java's `nextGaussian`.
 fn gaussian() -> f32 {
     let (u, v) = (fastrand::f32().max(f32::MIN_POSITIVE), fastrand::f32());
     (-2.0 * u.ln()).sqrt() * (std::f32::consts::TAU * v).cos()
 }
 
+/// Bedrock's "rebecca purple", the wither's; Java has no bar of that colour, so the view keeps
+/// it as a number of its own.
+const WITHER_PURPLE: u8 = 0x80;
+
+/// Java boss bar colours (white is 6) to Bedrock's (white is 7, 6 is rebecca purple).
 fn boss_color(c: u8) -> u8 {
-    if c == 6 { 7 } else { c.min(7) }
+    match c {
+        WITHER_PURPLE => 6,
+        6 => 7,
+        c => c.min(7),
+    }
 }
 
 #[derive(Default)]
@@ -77,9 +85,15 @@ struct Bar {
     style: u8,
 }
 
-/// A boss bar's title: a raid's in the game's own words, any other as text.
+/// A boss bar's title: a raid's and an unnamed boss's in the game's own words, which each
+/// client reads in its own language, any other as text.
 fn bar_title(name: &Text) -> String {
-    raid_title(name).unwrap_or_else(|| name.to_legacy())
+    let boss = || match name.0.as_compound()?.str("translate")? {
+        "entity.minecraft.wither" => Some("entity.wither.name".to_string()),
+        "entity.minecraft.ender_dragon" => Some("entity.ender_dragon.name".to_string()),
+        _ => None,
+    };
+    raid_title(name).or_else(boss).unwrap_or_else(|| name.to_legacy())
 }
 
 /// A raid's title as Mojang's server writes it, which each client reads in its own
@@ -539,7 +553,7 @@ impl Conn {
             // Bedrock has no dialogs or post-processing shaders.
             CmdEvent::ShowDialog(_) | CmdEvent::ClearDialog | CmdEvent::PostEffects(_) => {}
             // Bedrock has its own locator bar, driven by the client.
-            CmdEvent::Waypoint { .. } => {}
+            CmdEvent::Waypoints { .. } => {}
             // Bedrock's Animate only has the plain arm swing.
             CmdEvent::SwingArm { id, hand, .. } => {
                 if *id == self.id || self.others.contains_key(id) || self.mobs.contains_key(id) {
@@ -678,11 +692,14 @@ impl Conn {
             CmdEvent::Team { .. } | CmdEvent::Border(_) => {}
             CmdEvent::BossBar { uuid, op } => {
                 match op {
-                    BossOp::Add { name, progress, color, style, .. } => {
+                    BossOp::Add { name, progress, color, style, flags } => {
                         self.view.bars.retain(|(u, _)| u != uuid);
                         // Bedrock's raid bar has no notches.
                         let style = if raid_title(name).is_some() { 0 } else { *style };
-                        self.view.bars.push((*uuid, Bar { name: bar_title(name), progress: *progress, color: *color, style }));
+                        // The purple that darkens the sky is a wither's, which Bedrock has a
+                        // purple of its own for.
+                        let color = if *color == 5 && flags & 1 != 0 { WITHER_PURPLE } else { *color };
+                        self.view.bars.push((*uuid, Bar { name: bar_title(name), progress: *progress, color, style }));
                     }
                     BossOp::Remove => self.view.bars.retain(|(u, _)| u != uuid),
                     BossOp::Progress(p) => {
@@ -724,6 +741,7 @@ mod tests {
         assert_eq!(bar_title(&raid().append(Text::plain(" - ")).append(left)), "%raid.name - %raid.progress 2");
         assert_eq!(bar_title(&Text::key("event.minecraft.raid.victory.full")), "%raid.name - %raid.victory");
         assert_eq!(bar_title(&Text::key("event.minecraft.raid.defeat.full")), "%raid.name - %raid.defeat");
+        assert_eq!(bar_title(&Text::key("entity.minecraft.wither")), "entity.wither.name");
         assert_eq!(bar_title(&Text::plain("Ender Dragon")), "Ender Dragon");
     }
 

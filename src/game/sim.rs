@@ -42,6 +42,7 @@ mod lectern;
 mod interact;
 mod equip;
 mod mace;
+mod near;
 pub(super) mod spear;
 mod ice;
 pub(in crate::game) mod special_items;
@@ -107,6 +108,7 @@ mod scaffolding_tests;
 mod trample;
 mod turtle_egg;
 mod dried_ghast;
+mod frogspawn;
 #[cfg(test)]
 mod dried_ghast_tests;
 #[cfg(test)]
@@ -251,6 +253,8 @@ mod sulfur_cube_tests;
 #[cfg(test)]
 mod shulker_tests;
 #[cfg(test)]
+mod wither_tests;
+#[cfg(test)]
 mod raid_tests;
 #[cfg(test)]
 mod door_goal_tests;
@@ -262,6 +266,8 @@ mod nether_tests;
 mod bee_tests;
 #[cfg(test)]
 mod land_animal_tests;
+#[cfg(test)]
+mod amphibian_tests;
 #[cfg(test)]
 mod water_mob_tests;
 mod redstone;
@@ -358,7 +364,7 @@ const PLAYER_WIDTH: f64 = 0.6;
 const PLAYER_HEIGHT: f64 = 1.8;
 const ITEM_SIZE: f64 = 0.25;
 const ORB_SIZE: f64 = 0.5;
-const DESPAWN_AGE: u32 = 6000;
+const DESPAWN_AGE: i32 = 6000;
 const SAVE_INTERVAL: u64 = 6000;
 
 #[derive(Clone)]
@@ -379,7 +385,8 @@ struct Entity {
     /// Yaw and pitch: only commands and data packs ever see them.
     rot: [f32; 2],
     on_ground: bool,
-    age: u32,
+    /// Items and orbs go at 6000; a nether star starts at -6000.
+    age: i32,
     body: Body,
     sent_pos: [f64; 3],
     sent_vel: [f64; 3],
@@ -3209,36 +3216,21 @@ impl Sim {
             return;
         }
         if info.class == "PlaceOnFluidBlockItem" {
-            // Lily pads and frogspawn go on the water in view (`use_item`), never on the
-            // block behind it. Bedrock clients send the water itself as the clicked block.
-            if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) && crate::game::fluid::of(clicked).source {
-                self.place_held_block(id, hand, slot, stack, &Ctx { y: y + 1, ..c });
+            // Lily pads and frogspawn go on the water in view: Java clients follow up with a
+            // use-item packet, Bedrock clients send the water they aimed at.
+            if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
+                self.place_on_water(id, hand, Some(([x, y, z], face)));
             }
             return;
         }
-        self.place_held_block(id, hand, slot, stack, &c);
+        self.place_block_item(id, hand, slot, c, stack);
     }
 
-    /// `PlaceOnFluidBlockItem.use`: the view stops at still water; the block goes on top.
-    fn place_on_fluid(&mut self, id: i32, hand: u8) {
-        let Some(p) = self.players.get(&id) else { return };
-        let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
-        let stack = p.inv.slots[slot].clone();
-        let (yaw, pitch) = (p.snap.pos.yaw, p.snap.pos.pitch);
-        let range = if p.gamemode == 1 { 5.0 } else { 4.5 };
-        let sneaking = p.env.sneaking;
-        let Some(([x, y, z], face)) = self.clip_view(p.eye(), yaw, pitch, range, true) else { return };
-        if !self.may_interact(id, [x, y, z]) {
-            return;
-        }
-        self.place_held_block(id, hand, slot, stack, &Ctx { x, y: y + 1, z, face, cursor: [0.5; 3], yaw, pitch, sneaking });
-    }
-
-    /// `BlockItem.useOn`: puts the block of the stack in `slot` where the click says.
-    fn place_held_block(&mut self, id: i32, hand: u8, slot: usize, stack: ItemStack, c: &Ctx) {
+    /// `BlockItem.useOn`: the block in inventory slot `slot` goes where `c` says.
+    fn place_block_item(&mut self, id: i32, hand: u8, slot: usize, c: Ctx, stack: ItemStack) {
         let world = self.world.clone();
         let info = stack.info();
-        let face = c.face;
+        let [x, y, z] = [c.x, c.y, c.z];
         // A plugin block's item places its block (the item itself is a plain carrier).
         let plugin_block = crate::plugin::content::get().and_then(|c| c.placed_by(&stack));
         let (block, wall_block) = plugin_block.map_or((info.block, info.wall_block), |s| (s, items::NONE));
@@ -3250,7 +3242,7 @@ impl Sim {
         if info.class == "GameMasterBlockItem" && !self.game_master(id) {
             return;
         }
-        let Some(mut changes) = place::place(&world, c, block, wall_block, info.name) else { return };
+        let Some(mut changes) = place::place(&world, &c, block, wall_block, info.name) else { return };
         // Placement states that depend on redstone (vanilla `getStateForPlacement`).
         if let Some(first) = changes.first_mut() {
             first.3 = self.redstone_placement_state([first.0, first.1, first.2], first.3);
@@ -3260,7 +3252,7 @@ impl Sim {
             return;
         }
         let main = changes[0];
-        if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, face, slot) {
+        if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, c.face, slot) {
             return;
         }
         for (cx, cy, cz, s) in changes {
@@ -3271,6 +3263,7 @@ impl Sim {
         // Vanilla `setPlacedBy`.
         self.diode_placed([main.0, main.1, main.2]);
         self.block_placed_by(id, [main.0, main.1, main.2], &stack);
+        self.wither_skull_placed([main.0, main.1, main.2]);
         self.command_block_placed([main.0, main.1, main.2], &stack);
         self.structure_block_placed(id, [main.0, main.1, main.2]);
         self.place_sound(id, [main.0, main.1, main.2], main.3);
@@ -3341,7 +3334,7 @@ impl Sim {
             return self.use_bucket(id, hand, None);
         }
         if info.class == "PlaceOnFluidBlockItem" {
-            return self.place_on_fluid(id, hand);
+            return self.place_on_water(id, hand, None);
         }
         if info.name.ends_with("_spawn_egg") {
             return self.use_spawn_egg_on_water(id, hand);
@@ -3735,6 +3728,9 @@ impl Sim {
         }
         for s in drops {
             self.throw_from(id, s, true);
+        }
+        if killer_type == Some(mob::types_gen::id::WITHER as i32) {
+            self.wither_rose(pos);
         }
         // `LivingEntity.die`: the death is heard (a sculk catalyst nearby takes the experience).
         self.entity_died(id, pos, xp, true);

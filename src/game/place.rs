@@ -248,6 +248,7 @@ fn plant_support_tag(cls: &str, block: &str) -> Option<&'static str> {
         "CropBlock" | "CarrotBlock" | "PotatoBlock" | "BeetrootBlock" | "TorchflowerCropBlock" | "PitcherCropBlock" => "supports_crops",
         "StemBlock" => "supports_stem_crops",
         "NetherWartBlock" => "supports_nether_wart",
+        "WitherRoseBlock" => "supports_wither_rose",
         _ => return None,
     })
 }

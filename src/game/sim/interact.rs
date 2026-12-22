@@ -60,7 +60,6 @@ pub(super) enum Ib {
     /// Coral, coral fans on floors and on walls.
     Coral,
     SnifferEgg,
-    Frogspawn,
     // block_touch.rs
     Statue,
     DragonEgg,
@@ -119,7 +118,6 @@ fn table() -> &'static [Ib] {
                 "CoralBlock" => Ib::CoralBlock,
                 "CoralPlantBlock" | "CoralFanBlock" | "CoralWallFanBlock" => Ib::Coral,
                 "SnifferEggBlock" => Ib::SnifferEgg,
-                "FrogspawnBlock" => Ib::Frogspawn,
                 "CopperGolemStatueBlock" | "WeatheringCopperGolemStatueBlock" => Ib::Statue,
                 "DragonEggBlock" => Ib::DragonEgg,
                 "MossyCarpetBlock" => Ib::MossCarpet,
@@ -206,7 +204,7 @@ impl Sim {
             Ib::Shelf => self.shelf_use(id, hand, slot, pos, state, face, cursor),
             Ib::Lectern => self.lectern_use(id, hand, slot, pos, state),
             // A suspicious block has no click of its own: the brush does the work.
-            Ib::Brushable | Ib::Conduit | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce | Ib::CoralBlock | Ib::Coral | Ib::SnifferEgg | Ib::Frogspawn | Ib::Spring | Ib::MossCarpet | Ib::DriedGhast | Ib::Skull => Use::Pass,
+            Ib::Brushable | Ib::Conduit | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce | Ib::CoralBlock | Ib::Coral | Ib::SnifferEgg | Ib::Spring | Ib::MossCarpet | Ib::DriedGhast | Ib::Skull => Use::Pass,
             Ib::Cauldron => self.cauldron_use(id, slot, pos, state),
             Ib::Statue => self.statue_use(id, slot, pos, state),
             // One left behind without its block entity goes at a touch.
@@ -249,10 +247,6 @@ impl Sim {
                 self.coral_tick(state, pos);
                 true
             }
-            Ib::Frogspawn => {
-                self.frogspawn_tick(state, pos);
-                true
-            }
             Ib::SnifferEgg => {
                 self.sniffer_egg_tick(state, pos);
                 true
@@ -287,7 +281,6 @@ impl Sim {
             Ib::FrostedIce => self.frosted_ice_on_place(state, pos),
             Ib::Coral => self.coral_dries(state, pos),
             Ib::SnifferEgg => self.sniffer_egg_on_place(state, pos),
-            Ib::Frogspawn => self.frogspawn_on_place(state, pos),
             Ib::Spring => self.spring_on_place(state, pos),
             _ => {}
         }

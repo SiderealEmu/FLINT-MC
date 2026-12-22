@@ -1,5 +1,5 @@
 //! Coral, which dies out of water (`CoralBlock`, `CoralPlantBlock`, `CoralFanBlock`,
-//! `CoralWallFanBlock`), sniffer eggs (`SnifferEggBlock`) and frogspawn (`FrogspawnBlock`).
+//! `CoralWallFanBlock`) and sniffer eggs (`SnifferEggBlock`).
 
 use super::gameevent::GameCtx;
 use super::interact::{Ib, ib};
@@ -84,34 +84,6 @@ impl Sim {
         let state = self.bs(p);
         if ib(state) == Ib::CoralBlock {
             self.coral_dries(state, p);
-        }
-    }
-}
-
-impl Sim {
-    /// `FrogspawnBlock.onPlace`: tadpoles come out after three to ten minutes.
-    pub(super) fn frogspawn_on_place(&mut self, state: u16, p: P) {
-        self.schedule_block(p, kind::block(state), fastrand::u32(3600..12000), 0);
-    }
-
-    /// `FrogspawnBlock.tick`: without water below it breaks, else two to five tadpoles hatch.
-    pub(super) fn frogspawn_tick(&mut self, state: u16, p: P) {
-        let alive = place::can_survive(&self.world, p[0], p[1], p[2], state);
-        self.destroy_block_world(p, false, 512);
-        if !alive {
-            return;
-        }
-        self.play(p, "block.frogspawn.hatch", "block.frog_spawn.hatch", 1.0, 1.0);
-        let Some(ty) = mob::types::by_name("tadpole") else { return };
-        for _ in 0..fastrand::u32(2..6) {
-            let at = || fastrand::f64().clamp(0.2, 0.8);
-            let pos = [p[0] as f64 + at(), p[1] as f64 - 0.5, p[2] as f64 + at()];
-            let id = self.alloc_id();
-            let mut m = mob::Mob::new(ty, id, pos, mob::SpawnReason::Breeding);
-            let yaw = fastrand::u32(1..361) as f32;
-            m.yaw = if yaw >= 180.0 { yaw - 360.0 } else { yaw };
-            m.persistent = true;
-            self.add_mob(m);
         }
     }
 }

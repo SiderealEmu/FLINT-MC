@@ -98,6 +98,7 @@ fn may_place_on(l: &impl View, cls: &str, plant: u16, below: P) -> bool {
         "NetherRootsBlock" | "NetherFungusBlock" => in_tag(s, tag(&format!("supports_{}", block_name(plant)))),
         "MangrovePropaguleBlock" => in_tag(s, tg.propagule),
         "AzaleaBlock" => in_tag(s, tg.azalea),
+        "WitherRoseBlock" => in_tag(s, tag("supports_wither_rose")),
         "SeagrassBlock" | "TallSeagrassBlock" => facts().sturdy(s, Dir::Up) && !in_tag(s, tg.no_seagrass),
         "SeaPickleBlock" => facts().collision_face_any(s, Dir::Up) || facts().sturdy(s, Dir::Up),
         "SmallDripleafBlock" => in_tag(s, tg.small_dripleaf) || (l.fluid(below.above()).is_source_of(FLUID_WATER) && in_tag(s, tg.vegetation)),

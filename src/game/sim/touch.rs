@@ -235,6 +235,7 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
         ty::SNOW_GOLEM => {
             return if animal::is_shears(item.id) && mob::kinds::snow_golem::has_pumpkin(m) && m.alive() { SHEAR } else { "" };
         }
+        ty::TADPOLE => return if mob::kinds::tadpole::eats(m, item) || animal::golden_dandelion_works(m, item) { FEED } else { "" },
         // Flowers that harm a bee, which it takes all the same.
         ty::BEE if mob::kinds::bee::flower_effect(item).is_some() => return FEED,
         // Mojang's server shows no button for a fish and a water bucket.
@@ -302,5 +303,5 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
         }
         _ => {}
     }
-    if m.t.is_a(base::ANIMAL) && feeds { FEED } else { "" }
+    if m.t.is_a(base::ANIMAL) && (feeds || animal::golden_dandelion_works(m, item)) { FEED } else { "" }
 }

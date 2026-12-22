@@ -353,13 +353,13 @@ impl Sim {
         }
         match &e.body {
             Body::Item { stack, pickup_delay } => {
-                c.insert("Age", Tag::Short(e.age.min(i16::MAX as u32) as i16));
+                c.insert("Age", Tag::Short(e.age.clamp(i16::MIN as i32, i16::MAX as i32) as i16));
                 c.insert("Health", Tag::Short(e.health));
                 c.insert("PickupDelay", Tag::Short(*pickup_delay as i16));
                 c.insert("Item", Tag::Compound(stack.to_nbt()));
             }
             Body::Xp { value, count } => {
-                c.insert("Age", Tag::Short(e.age.min(i16::MAX as u32) as i16));
+                c.insert("Age", Tag::Short(e.age.clamp(i16::MIN as i32, i16::MAX as i32) as i16));
                 c.insert("Health", Tag::Short(e.health));
                 c.insert("Value", Tag::Short(*value as i16));
                 c.insert("Count", Tag::Int(*count as i32));
@@ -747,7 +747,7 @@ fn world_limited(sel: &Selector) -> bool {
 }
 
 /// A mob's name (vanilla `getName()`): its custom name, else its type's.
-fn mob_name(m: &mob::Mob) -> Text {
+pub(in crate::game::sim) fn mob_name(m: &mob::Mob) -> Text {
     match &m.custom_name {
         Some(n) => Text((**n).clone()),
         // `Villager.getTypeName`: the profession's name.
