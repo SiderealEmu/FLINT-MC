@@ -179,6 +179,7 @@ impl Sim {
             _ => return false,
         };
         self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
+        self.swing_java(id);
         if !written {
             return true;
         }
@@ -211,7 +212,7 @@ impl Sim {
             let Some(src) = src else { return Some(t.clone()) };
             match self.resolve_text(&crate::text::Text(t.clone()), src, src.entity, 0) {
                 Ok(text) if json_len(&text.0) > RESOLVED_PAGE => None,
-                Ok(text) => Some(text.0),
+                Ok(text) => Some(crate::game::component_format::text(&text.0).val.unwrap_or(text.0)),
                 // A page that cannot be resolved stays as written.
                 Err(_) => Some(t.clone()),
             }

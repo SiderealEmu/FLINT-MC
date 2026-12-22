@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.43.0";
+pub const API_VERSION: &str = "0.45.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -194,7 +194,7 @@ struct Loaded {
     store: Store<State>,
     bindings: Bindings,
     /// Events this plugin handles (bits of `Ev`); cleared as it answers `unhandled`.
-    wanted: u64,
+    wanted: u128,
     enabled: bool,
     /// It trapped and is not called again.
     failed: bool,
@@ -642,7 +642,7 @@ impl Runtime {
         }
     }
 
-    pub fn wanted(&self) -> u64 {
+    pub fn wanted(&self) -> u128 {
         self.plugins.iter().filter(|p| p.enabled && !p.failed).fold(0, |m, p| m | p.wanted)
     }
 
@@ -1267,6 +1267,78 @@ impl Runtime {
         self.ask(host, Ev::BlockChange, |b, s| b.flint_plugin_events().call_on_block_change(s, pos, old, new, cause))
     }
 
+    pub fn on_sleep(&mut self, host: &mut (dyn Host + 'static), player: &Player, bed: BlockPos) -> bool {
+        self.ask(host, Ev::Sleep, |b, s| b.flint_plugin_events().call_on_sleep(s, player, bed))
+    }
+
+    pub fn on_wake(&mut self, host: &mut (dyn Host + 'static), player: &Player, bed: BlockPos) {
+        self.tell(host, Ev::Wake, |b, s| b.flint_plugin_events().call_on_wake(s, player, bed));
+    }
+
+    pub fn on_teleport(&mut self, host: &mut (dyn Host + 'static), player: &Player, to: Location, cause: TeleportCause) -> bool {
+        self.ask(host, Ev::Teleport, |b, s| b.flint_plugin_events().call_on_teleport(s, player, to, cause))
+    }
+
+    pub fn on_hold_slot(&mut self, host: &mut (dyn Host + 'static), player: &Player, slot: u32, was: u32) {
+        self.tell(host, Ev::HoldSlot, |b, s| b.flint_plugin_events().call_on_hold_slot(s, player, slot, was));
+    }
+
+    pub fn on_level_change(&mut self, host: &mut (dyn Host + 'static), player: &Player, level: u32, was: u32) {
+        self.tell(host, Ev::LevelChange, |b, s| b.flint_plugin_events().call_on_level_change(s, player, level, was));
+    }
+
+    pub fn on_hunger(&mut self, host: &mut (dyn Host + 'static), player: &Player, food: u32) -> bool {
+        self.ask(host, Ev::Hunger, |b, s| b.flint_plugin_events().call_on_hunger(s, player, food))
+    }
+
+    pub fn on_craft(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack, recipe: &str) {
+        self.tell(host, Ev::Craft, |b, s| b.flint_plugin_events().call_on_craft(s, player, item, recipe));
+    }
+
+    pub fn on_enchant(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack, levels: u32) {
+        self.tell(host, Ev::Enchant, |b, s| b.flint_plugin_events().call_on_enchant(s, player, item, levels));
+    }
+
+    pub fn on_trade(&mut self, host: &mut (dyn Host + 'static), player: &Player, trader: &Entity, item: &ItemStack) {
+        self.tell(host, Ev::Trade, |b, s| b.flint_plugin_events().call_on_trade(s, player, trader, item));
+    }
+
+    pub fn on_advancement(&mut self, host: &mut (dyn Host + 'static), player: &Player, advancement: &str, title: Option<&str>) {
+        self.tell(host, Ev::Advancement, |b, s| b.flint_plugin_events().call_on_advancement(s, player, advancement, title));
+    }
+
+    pub fn on_open_container(&mut self, host: &mut (dyn Host + 'static), player: &Player, screen: &str, block: Option<BlockPos>, entity: Option<i32>) -> bool {
+        self.ask(host, Ev::OpenContainer, |b, s| b.flint_plugin_events().call_on_open_container(s, player, screen, block, entity))
+    }
+
+    pub fn on_close_container(&mut self, host: &mut (dyn Host + 'static), player: &Player, screen: &str, block: Option<BlockPos>, entity: Option<i32>) {
+        self.tell(host, Ev::CloseContainer, |b, s| b.flint_plugin_events().call_on_close_container(s, player, screen, block, entity));
+    }
+
+    pub fn on_tame(&mut self, host: &mut (dyn Host + 'static), player: &Player, entity: &Entity) {
+        self.tell(host, Ev::Tame, |b, s| b.flint_plugin_events().call_on_tame(s, player, entity));
+    }
+
+    pub fn on_breed(&mut self, host: &mut (dyn Host + 'static), player: Option<&Player>, parent: &Entity, other: &Entity, child: Option<&Entity>) {
+        self.tell(host, Ev::Breed, |b, s| b.flint_plugin_events().call_on_breed(s, player, parent, other, child));
+    }
+
+    pub fn on_mount(&mut self, host: &mut (dyn Host + 'static), rider: &Entity, vehicle: &Entity) -> bool {
+        self.ask(host, Ev::Mount, |b, s| b.flint_plugin_events().call_on_mount(s, rider, vehicle))
+    }
+
+    pub fn on_dismount(&mut self, host: &mut (dyn Host + 'static), rider: &Entity, vehicle: Option<&Entity>) {
+        self.tell(host, Ev::Dismount, |b, s| b.flint_plugin_events().call_on_dismount(s, rider, vehicle));
+    }
+
+    pub fn on_target(&mut self, host: &mut (dyn Host + 'static), mob: &Entity, target: &Entity) -> bool {
+        self.ask(host, Ev::Target, |b, s| b.flint_plugin_events().call_on_target(s, mob, target))
+    }
+
+    pub fn on_weather_change(&mut self, host: &mut (dyn Host + 'static), weather: Weather) -> bool {
+        self.ask(host, Ev::WeatherChange, |b, s| b.flint_plugin_events().call_on_weather_change(s, weather))
+    }
+
     /// Run the timers that are due.
     pub fn tick(&mut self, host: &mut (dyn Host + 'static)) {
         let now = now_tick();
@@ -1492,6 +1564,17 @@ impl server::Host for State {
         self.host().send_message(player, &message)
     }
 
+    fn send_parts(&mut self, player: i32, parts: Vec<MessagePart>) -> Result<(), String> {
+        super::words::check(&parts)?;
+        self.host().send_parts(player, &parts)
+    }
+
+    fn broadcast_parts(&mut self, parts: Vec<MessagePart>) -> Result<(), String> {
+        super::words::check(&parts)?;
+        self.host().broadcast_parts(&parts);
+        Ok(())
+    }
+
     fn send_action_bar(&mut self, player: i32, message: String) {
         self.host().send_action_bar(player, &message)
     }
@@ -1583,6 +1666,27 @@ impl server::Host for State {
 
     fn set_list_name(&mut self, player: i32, name: Option<String>) {
         self.host().set_list_name(player, name.as_deref())
+    }
+
+    fn set_list_order(&mut self, player: i32, order: i32) {
+        self.host().set_list_order(player, order)
+    }
+
+    fn set_name_tag(&mut self, player: i32, tag: Option<NameTag>) -> Result<(), String> {
+        if let Some(t) = &tag {
+            super::words::check_tag(t)?;
+        }
+        self.host().set_name_tag(player, tag)
+    }
+
+    fn name_tag(&mut self, player: i32) -> Option<NameTag> {
+        self.host().name_tag(player)
+    }
+
+    fn set_server_list(&mut self, entry: Option<ServerList>) -> Result<(), String> {
+        let listing = entry.map(super::words::listing).transpose()?;
+        self.host().set_server_list(listing);
+        Ok(())
     }
 
     fn open_workstation(&mut self, player: i32, station: Workstation) -> Result<(), String> {

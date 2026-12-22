@@ -545,6 +545,8 @@ impl Sim {
         pa.changed.insert(i);
         if !was_done && pa.progress.is_done(i) {
             pa.roots.insert(tree.root(i));
+            let title = tree.list[i].display.as_ref().map(|d| d.title.to_plain());
+            self.plugin_advancement(id, &tree.list[i].id, title);
             self.grant_rewards(id, i);
             if let Some(d) = &tree.list[i].display {
                 if d.announce && self.rules.bool("show_advancement_messages") {
@@ -589,8 +591,7 @@ impl Sim {
                 let Some(p) = self.players.get_mut(&id) else { return };
                 let left = p.inv.add(stack);
                 if left.is_empty() {
-                    let pitch = ((fastrand::f32() - fastrand::f32()) * 0.7 + 1.0) * 2.0;
-                    self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.item.pickup", bedrock: "pop", pos, volume: 0.2, pitch });
+                    self.gift_sound(id);
                 } else {
                     self.drop_gift(id, left);
                 }

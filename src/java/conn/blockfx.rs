@@ -18,16 +18,6 @@ impl Play {
                     b.var(*front as i32);
                 });
             }
-            Fx::Swing { id, offhand } => {
-                if *id == self.id || self.entities.contains(id) {
-                    self.c.send(cb::SWING_ANIMATION, |b| {
-                        b.var(*id);
-                        b.var(*offhand as i32);
-                        b.var(1); // SwingAnimationType.WHACK
-                        b.var(6); // duration
-                    });
-                }
-            }
             Fx::OpenBook { offhand } => self.c.send(cb::OPEN_BOOK, |b| b.var(*offhand as i32)),
             // Vanilla's `LecternMenu`: menu type 18, one slot (the book) and no player
             // slots, one data value (the page).

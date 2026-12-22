@@ -98,7 +98,7 @@ impl Sim {
                 self.jukebox_set(pos, stack.with_count(1));
                 self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(Some(id), state));
                 self.award_custom(id, crate::game::stats::custom::PLAY_RECORD, 1);
-                self.broadcast(Event::Swing { id });
+                self.swing(id);
                 return Use::Done;
             }
         }
@@ -106,7 +106,7 @@ impl Sim {
             return Use::Pass;
         }
         self.jukebox_pop(pos);
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         Use::Bare
     }
 

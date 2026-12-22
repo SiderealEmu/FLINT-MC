@@ -42,10 +42,11 @@ impl Sim {
         if self.s.difficulty == 0 && !info.has(MobType::PEACEFUL) {
             return Err(CmdError::key("commands.summon.failed.peaceful"));
         }
-        let data = match a.get("nbt") {
+        let mut data = match a.get("nbt") {
             Some(Arg::Compound(c)) => c.clone(),
             _ => crate::nbt::Compound::new(),
         };
+        crate::game::container::settle_entity(&mut data);
         // `tryAddFreshEntityWithPassengers` refuses a UUID already in the level.
         if let Some(Tag::IntArray(u)) = data.get("UUID")
             && super::select::ints_uuid(u).is_some_and(|u| self.ent_by_uuid(u).is_some())
@@ -96,12 +97,22 @@ impl Sim {
 
     // ---------------------------------------------------------------- teams
 
+    /// The team a player who joins the game is on. (Their client hears of it with the rest of
+    /// the scoreboard.)
+    pub(in crate::game::sim) fn join_with_team(&mut self, id: i32) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.team = self.cmd.scores.team_of(&p.snap.name).map(|t| Arc::from(t.name.as_str()));
+    }
+
     /// Keep the team of a player or a mob (allies, pushes) in step with the scoreboard after
-    /// its name or UUID joins or leaves a team, or a player joins the game.
+    /// its name or UUID joins or leaves a team.
     pub(in crate::game::sim) fn sync_team(&mut self, holder: &str) {
         let team: Option<Arc<str>> = self.cmd.scores.team_of(holder).map(|t| Arc::from(t.name.as_str()));
         if let Some(p) = self.players.all_mut().find(|p| &*p.snap.name == holder) {
-            p.team = team;
+            if p.team != team {
+                p.team = team;
+                self.tags_follow_teams(&[holder.to_string()]);
+            }
             return;
         }
         let Ok(u) = Uuid::parse_str(holder) else { return };

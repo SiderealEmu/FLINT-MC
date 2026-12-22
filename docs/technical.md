@@ -787,7 +787,19 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   effect vanilla knows, with its conditions and level formulas. An item that carries one goes
   through these tables for all its enchantments; everything else keeps the built-in fast
   path, and a world without such packs never looks. `tools/enchantfx_bot.py` plays some
-  thirty-five scenes with them on vanilla and on Flint, to compare.
+  thirty-five scenes with them on vanilla and on Flint, to compare. Damage types are an open
+  list in the same way (`game/damage.rs`): vanilla's come first, a pack's own follow, and what
+  a blow does is decided by the damage type tags, which packs may change
+  (`tools/damage_bot.py` plays nineteen scenes on both servers).
+- What an item component, a text or a dialog has to look like is written down once, as tables
+  (`game/component_format.rs`, `game/dialog_format.rs`) for a small reader that works like
+  vanilla's codecs (`game/codec.rs`): it gives the value as vanilla would store it, or what
+  vanilla says is wrong with it. Commands, data typed into `/summon`, `/data` and `/setblock`,
+  loot tables, trades and recipes all go through it. The components every item comes with are
+  in `assets/item_components.z` (made by `tools/gen_item_components.py` from vanilla's
+  reports), so item tests see them too (`game/component_tests.rs`).
+  `tools/parity/item_values.py` types thousands of right and wrong values on vanilla and on
+  Flint and compares every answer.
 - Plugins bring data pack files too (`game/plugin_packs.rs`): each plugin's are a pack
   `plugin/<id>` right above the vanilla one, and may be merge patches that change a part of
   a file. They are collected before the packs are read, so world generation can come from a
@@ -1527,6 +1539,19 @@ identity, so a login naming a player who is already on the console is taken as a
   that are not alive (`lightning`, 2 seconds). Damage and lightning give the same for every
   type; the saved data differs only in timers and random values, and in one known detail: a
   mob that never moved does not burn from a bolt on vanilla, whose fire counter starts at -1.
+- **A whole session.** [`tools/parity/java_diff.py`](../tools/parity/java_diff.py) plays the
+  same script on a vanilla server and on Flint, about 180 actions by one Java client with a
+  second one watching (commands, screens, clicks on blocks and mobs, items, fights, dying,
+  other dimensions), and compares what both clients are sent, packet by packet. What is left
+  differs by chance (drops, variants), in order or in how much is said; the session's own
+  findings are held by `sim/session_tests.rs`.
+- **What is typed for items, names and data.**
+  [`tools/parity/item_components.py`](../tools/parity/item_components.py) types thousands of
+  values, right and wrong, on a vanilla server and on Flint and compares what is answered and
+  what is stored: 13,500 values of the 120 item components, 14,900 item filters
+  (`--filters`), 3,100 text components (`--texts`) and 2,550 pieces of data with characters
+  missing or changed (`--snbt`). It takes a few seconds and finds two known differences, both
+  because vanilla remembers how it last wrote an equal value.
 - **Spawn eggs.** [`tools/parity/egg_sweep.py`](../tools/parity/egg_sweep.py) shoots 32 eggs with
   components out of a dispenser on both servers in half a minute: names, variants, colours,
   custom data, entity data of the egg's own type and of others (TNT, an armour stand, a cart),
@@ -1841,15 +1866,16 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (424 checks) and `bplugin.js` (188 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (448 checks) and `bplugin.js` (202 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
   [`menus`](../plugin-sdk/examples/menus/src/lib.rs),
   [`bank`](../plugin-sdk/examples/bank/src/lib.rs),
   [`bakery`](../plugin-sdk/examples/bakery/src/lib.rs),
-  [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) and
-  [`staff`](../plugin-sdk/examples/staff/src/lib.rs) plugins from a Java and a Bedrock
+  [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs),
+  [`staff`](../plugin-sdk/examples/staff/src/lib.rs) and
+  [`herald`](../plugin-sdk/examples/herald/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and
@@ -1930,7 +1956,17 @@ identity, so a login naming a player who is already on the console is taken as a
   joins, quits and deaths in its own words, opens another player's inventory, where a move
   reaches its owner and a view-only screen moves nothing, opens all seven workstations
   without a block (on Bedrock on a block only that player is shown) and a chest that
-  forgets, and gives one player a midnight and a storm while the other keeps their day.
+  forgets, and gives one player a midnight and a storm while the other keeps their day. It
+  gives players a rank to wear above their heads: a made-up team on Java, which the test
+  follows as a client does (nobody is taken off a team they are not on, a real team's rules
+  stay, whoever joins later sees it), the finished name on Bedrock, where a real team's
+  colour and suffix show as well. Its call for help can be clicked on in Java and spells out
+  the commands on Bedrock, and it has the server list of both say something else.
+  With the herald plugin a player teleports, throws an ender pearl, changes the slot in the
+  hand, gains levels and an advancement, crafts, enchants, trades, looks into a chest, sleeps,
+  rides a boat, tames a wolf, breeds cows, starves, is hunted by a zombie and sees rain come:
+  the plugin tells of each once, and what it forbids does not happen (on Bedrock: teleports,
+  slots, a chest, a bed, a boat and crafting).
   The gems plugin's recipes craft a wand
   and nine rubies in the inventory grid (on Bedrock from the recipe in CraftingData, with
   an empty grid refused), a real recovery compass does not stand in for a ruby, a blast

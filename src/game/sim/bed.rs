@@ -457,7 +457,7 @@ impl Sim {
         } else if let Err(Some(msg)) = self.start_sleep_in_bed(id, pos, state, rule) {
             self.overlay(id, msg);
         }
-        self.broadcast(Event::Swing { id });
+        self.swing_server(id);
         true
     }
 
@@ -496,6 +496,7 @@ impl Sim {
                 p.inv.set(slot, s);
             }
             self.anchor_charge(at, state);
+            self.swing_java(id);
             return Use::Done;
         }
         // Glowstone in the offhand: the main hand's item first, then the offhand charges it.
@@ -508,7 +509,7 @@ impl Sim {
         let dim = self.dim();
         if !dim_rules(dim).anchor_works {
             self.anchor_explode(at);
-            self.broadcast(Event::Swing { id });
+            self.swing_server(id);
             return Use::Bare;
         }
         let spawn = Spawn { dim, pos: at, yaw: 0.0, pitch: 0.0, forced: false };
@@ -516,7 +517,7 @@ impl Sim {
         if old.is_none_or(|o| !o.same_place(&spawn)) {
             self.set_respawn(id, Some(spawn), true);
             self.sound_at(center(at), "block.respawn_anchor.set_spawn", "respawn_anchor.set_spawn", 1.0, 1.0);
-            self.broadcast(Event::Swing { id });
+            self.swing_server(id);
         }
         Use::Bare
     }
@@ -572,6 +573,9 @@ impl Sim {
         }
         if !creative && self.monster_prevents_rest(pos, uuid) {
             return Err(Some(Text::key("block.minecraft.bed.not_safe")));
+        }
+        if !self.plugin_sleep(id, pos) {
+            return Err(None);
         }
         let slept = self.start_sleeping(id, pos);
         if slept {
@@ -653,6 +657,7 @@ impl Sim {
             p.melee.server_vel = [0.0; 3];
             p.send(Event::Teleport(p.snap.pos));
         }
+        self.plugin_wake(id, bed);
         self.enter(back);
     }
 
@@ -872,7 +877,9 @@ impl Sim {
             self.stop_sleep_in_bed(id, false, false);
         }
         if self.rules.bool("advance_weather") && self.is_raining() {
+            let was = self.time.weather;
             self.time.reset_weather_cycle();
+            self.plugin_weather(was);
         }
     }
 

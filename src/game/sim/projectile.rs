@@ -1406,7 +1406,8 @@ impl Sim {
         let Some(b) = self.mobs.list.get(&t.id) else { return };
         let (source, entity) = (b.b.sound_source(b), b.t.bedrock);
         let (java, bedrock) = ("entity.breeze.deflect", "reflect");
-        self.broadcast(Event::MobSound { java, bedrock, pos: b.pos, volume: 1.0, pitch: 1.0, source, entity, baby: false, block: 0 });
+        self.sound_from(None, b.id, b.pos, java, 1.0, 1.0, source);
+        self.broadcast(Event::MobSound { java: "", bedrock, pos: b.pos, volume: 1.0, pitch: 1.0, source, entity, baby: false, block: 0 });
     }
 
     /// `ProjectileDeflection.REVERSE`: back the other way at half of `power`, turned around.
@@ -2524,7 +2525,7 @@ impl Sim {
         if name == "ender_pearl" {
             self.start_cooldown(id, stack.id, 20);
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         true
     }
 
@@ -2647,7 +2648,7 @@ impl Sim {
             p.inv.set(slot, st);
         }
         self.start_cooldown(id, stack.id, 10);
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         true
     }
 
@@ -2880,9 +2881,12 @@ impl Sim {
             2 => "item.trident.riptide_2",
             _ => "item.trident.riptide_3",
         };
-        let play = |sim: &mut Sim, pos: [f64; 3]| match own {
+        let play = |sim: &mut Sim, from: i32, pos: [f64; 3]| match own {
             Some(h) => sim.fx_sound(&h.id, 7, pos, 1.0, 1.0),
-            None => sim.broadcast_near(pos, 16.0, Event::Sound { java: sound, bedrock: bedrock_sound(sound), pos, volume: 1.0, pitch: 1.0 }),
+            None => {
+                sim.sound_from(None, from, pos, sound, 1.0, 1.0, 7);
+                sim.broadcast_near(pos, 16.0, Event::Sound { java: "", bedrock: bedrock_sound(sound), pos, volume: 1.0, pitch: 1.0 });
+            }
         };
         // `hurtWithoutBreaking(1)`.
         let mut thrown = trident.clone();
@@ -2903,7 +2907,7 @@ impl Sim {
             let look = mob::motion::view_vector(s.pitch, s.yaw);
             p.pushed(look.map(|c| c * riptide as f64));
             self.start_spin_attack(id, 20, 8.0, thrown);
-            play(self, s.pos);
+            play(self, id, s.pos);
             return;
         }
         let mut m = pj::from_shooter(ty::TRIDENT, &s, thrown.clone(), None);
@@ -2925,7 +2929,7 @@ impl Sim {
             let p = self.players.get_mut(&id).unwrap();
             p.inv.set(slot, ItemStack::EMPTY);
         }
-        play(self, at);
+        play(self, flying, at);
     }
 
     // ---------- crossbows ----------
@@ -2938,7 +2942,6 @@ impl Sim {
         let cb = p.inv.slots[slot].clone();
         if !charged(&cb).is_empty() {
             self.shoot_crossbow(id, slot, cb);
-            self.broadcast(Event::Swing { id });
             return true;
         }
         if p.gamemode != 1 && find_ammo(p, true).is_none() {

@@ -1,0 +1,654 @@
+//! Reading NBT the way vanilla's codecs do (Mojang's DataFixerUpper and `ExtraCodecs`): what
+//! a value has to look like is a tree of `C`s, and `read` gives the value as vanilla would
+//! store it, with vanilla's words for what is wrong with it.
+//!
+//! The words matter: players see them ("Malformed 'minecraft:max_stack_size' component:
+//! 'Value must be within range [1;99]: 500'"). So does what is left of a value that is wrong
+//! in one place (a partial result): vanilla goes on with it, and only sometimes has a second
+//! complaint about that.
+
+use super::predicate::{element_exists, show, tag_members};
+use crate::command::snbt::java_float;
+use crate::nbt::{Compound, Tag};
+use std::borrow::Cow;
+
+/// What reading gives (`DataResult`): the value, what is wrong, or both.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Read<T = Tag> {
+    pub val: Option<T>,
+    pub err: Option<String>,
+}
+
+impl<T> Read<T> {
+    pub fn ok(v: T) -> Self {
+        Read { val: Some(v), err: None }
+    }
+
+    pub fn fail(e: impl Into<String>) -> Self {
+        Read { val: None, err: Some(e.into()) }
+    }
+
+    pub fn partial(v: Option<T>, e: impl Into<String>) -> Self {
+        Read { val: v, err: Some(e.into()) }
+    }
+
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Read<U> {
+        Read { val: self.val.map(f), err: self.err }
+    }
+
+    /// `flatMap`: go on with what there is; a second error follows the first.
+    pub fn then<U>(self, f: impl FnOnce(T) -> Read<U>) -> Read<U> {
+        let Some(v) = self.val else { return Read { val: None, err: self.err } };
+        let next = f(v);
+        let err = match (self.err, next.err) {
+            (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+            (a, b) => a.or(b),
+        };
+        Read { val: next.val, err }
+    }
+
+    pub fn result(self) -> Result<T, String> {
+        match (self.val, self.err) {
+            (Some(v), None) => Ok(v),
+            (_, e) => Err(e.unwrap_or_default()),
+        }
+    }
+}
+
+/// `apply2`: the errors of things read side by side come last first.
+fn also(errors: &mut Option<String>, more: Option<String>) {
+    if let Some(e) = more {
+        *errors = Some(match errors.take() {
+            Some(have) => format!("{e}; {have}"),
+            None => e,
+        });
+    }
+}
+
+/// What a value has to be.
+pub enum C {
+    Bool,
+    Int,
+    Long,
+    Float,
+    Double,
+    Str,
+    /// `ExtraCodecs.intRange` and `floatRange`.
+    IntIn(i32, i32),
+    FloatIn(f32, f32),
+    /// `Codec.intRange` and `floatRange`, which have other words for the same.
+    IntOf(i32, i32),
+    FloatOf(f32, f32),
+    /// `NON_NEGATIVE_…` and `POSITIVE_…`.
+    NotNegative,
+    Positive,
+    NotNegativeF,
+    PositiveF,
+    UnsignedByte,
+    /// A string that long.
+    StrOf(usize, usize),
+    /// `Identifier`, `ResourceKey`.
+    Id,
+    Enum(&'static [&'static str]),
+    /// An entry of a registry: `RegistryFixedCodec`, and `byNameCodec` with its other words.
+    Reg(&'static str),
+    Named(&'static str),
+    /// Such an entry, or one written out (`RegistryFileCodec`).
+    Holder(&'static str, &'static C),
+    /// `HolderSet`: a tag, an entry or a list of them.
+    Set(&'static str),
+    SetOf(&'static str, &'static C),
+    List(&'static C),
+    ListOf(&'static C, usize, usize),
+    /// `compactListCodec`: a list, or what it would hold one of.
+    Compact(&'static C, &'static C),
+    NonEmpty(&'static C),
+    Map(&'static C, &'static C),
+    Rec(&'static [F]),
+    /// Records told apart by the value of a field: which (of the names a `C` allows), and the
+    /// fields of each.
+    By(&'static str, &'static C, fn(&str) -> &'static [F]),
+    /// The first that fits. (`Codec.either`, `withAlternative`.)
+    Either(&'static C, &'static C),
+    /// Something else is made of a value, or it is looked at again (`flatXmap`).
+    Then(&'static C, fn(Tag) -> Read),
+    Own(fn(&Tag) -> Read),
+    /// `Unit`: an object, of which nothing is kept.
+    Unit,
+}
+
+/// A field of a record.
+pub enum F {
+    Must(&'static str, C),
+    /// May be missing.
+    May(&'static str, C),
+    /// A value that need not be there; what stands for it is not stored.
+    Or(&'static str, C, D),
+    /// The same, but always stored.
+    Always(&'static str, C, D),
+    /// Missing if it cannot be read (`lenientOptionalFieldOf`).
+    Lenient(&'static str, C),
+    LenientOr(&'static str, C, D),
+    /// Fields of another record that stand in this one, and ones with rules of their own.
+    All(&'static [F]),
+    Own(fn(&Compound) -> Read<Compound>),
+}
+
+/// What stands for a missing field.
+pub enum D {
+    Bool(bool),
+    Byte(i8),
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Str(&'static str),
+    /// An empty list.
+    Nothing,
+    /// An empty object.
+    Empty,
+    Tag(fn() -> Tag),
+}
+
+impl D {
+    fn tag(&self) -> Tag {
+        match self {
+            D::Bool(b) => Tag::Byte(*b as i8),
+            D::Byte(v) => Tag::Byte(*v),
+            D::Int(v) => Tag::Int(*v),
+            D::Long(v) => Tag::Long(*v),
+            D::Float(v) => Tag::Float(*v),
+            D::Str(s) => Tag::String((*s).into()),
+            D::Nothing => Tag::List(0, Vec::new()),
+            D::Empty => Tag::Compound(Compound::new()),
+            D::Tag(f) => f(),
+        }
+    }
+}
+
+fn number(t: &Tag) -> Read<f64> {
+    t.as_f64().map_or_else(|| Read::fail("Not a number"), Read::ok)
+}
+
+/// Java's `Number.intValue` of any number (fractions are cut, floats held to the range).
+pub fn int(t: &Tag) -> Read<i32> {
+    match t {
+        Tag::Float(v) => Read::ok(*v as i32),
+        Tag::Double(v) => Read::ok(*v as i32),
+        _ => t.as_i64().map_or_else(|| Read::fail("Not a number"), |v| Read::ok(v as i32)),
+    }
+}
+
+fn long(t: &Tag) -> Read<i64> {
+    match t {
+        Tag::Float(v) => Read::ok(*v as i64),
+        Tag::Double(v) => Read::ok(*v as i64),
+        _ => t.as_i64().map_or_else(|| Read::fail("Not a number"), Read::ok),
+    }
+}
+
+fn float(t: &Tag) -> Read<f32> {
+    match t {
+        Tag::Float(v) => Read::ok(*v),
+        Tag::Double(v) => Read::ok(*v as f32),
+        _ => t.as_i64().map_or_else(|| Read::fail("Not a number"), |v| Read::ok(v as f32)),
+    }
+}
+
+pub fn string(t: &Tag) -> Read<String> {
+    t.as_str().map_or_else(|| Read::fail("Not a string"), |s| Read::ok(s.to_string()))
+}
+
+/// Java's `Float.toString`.
+fn jf(v: f32) -> String {
+    java_float(v as f64, true)
+}
+
+fn int_if(t: &Tag, fits: impl Fn(i32) -> bool, wrong: impl Fn(i32) -> String) -> Read {
+    int(t).then(|v| if fits(v) { Read::ok(Tag::Int(v)) } else { Read::fail(wrong(v)) })
+}
+
+/// (Java's `compareTo` puts -0 below 0 and NaN above all.)
+fn float_if(t: &Tag, fits: impl Fn(f32) -> bool, wrong: impl Fn(String) -> String) -> Read {
+    float(t).then(|v| if fits(v) { Read::ok(Tag::Float(v)) } else { Read::fail(wrong(jf(v))) })
+}
+
+fn within(v: f32, lo: f32, hi: f32) -> bool {
+    v.total_cmp(&lo).is_ge() && v.total_cmp(&hi).is_le()
+}
+
+/// `Identifier.read`.
+pub fn identifier(s: &str) -> Result<String, String> {
+    let (ns, path) = match s.split_once(':') {
+        Some((n, p)) if !n.is_empty() => (n, p),
+        Some((_, p)) => ("minecraft", p),
+        None => ("minecraft", s),
+    };
+    let plain = |c: char| c.is_ascii_digit() || c.is_ascii_lowercase() || matches!(c, '_' | '.' | '-');
+    if ns == ".." || !ns.chars().all(plain) {
+        return Err(format!("Not a valid resource location: {s} Non [a-z0-9_.-] character in namespace of identifier: {}", java_escape(&format!("{ns}:{path}"))));
+    }
+    if !path.chars().all(|c| plain(c) || c == '/') {
+        return Err(format!("Not a valid resource location: {s} Non [a-z0-9/._-] character in path of location: {}", java_escape(&format!("{ns}:{path}"))));
+    }
+    Ok(format!("{ns}:{path}"))
+}
+
+/// `StringEscapeUtils.escapeJava`.
+fn java_escape(s: &str) -> String {
+    let mut out = String::new();
+    for u in s.encode_utf16() {
+        match u {
+            0x22 => out.push_str("\\\""),
+            0x5c => out.push_str("\\\\"),
+            0x08 => out.push_str("\\b"),
+            0x0a => out.push_str("\\n"),
+            0x09 => out.push_str("\\t"),
+            0x0c => out.push_str("\\f"),
+            0x0d => out.push_str("\\r"),
+            0x20..=0x7f => out.push(u as u8 as char),
+            _ => out.push_str(&format!("\\u{u:04X}")),
+        }
+    }
+    out
+}
+
+pub fn id(t: &Tag) -> Read<String> {
+    string(t).then(|s| identifier(&s).map_or_else(Read::fail, Read::ok))
+}
+
+const DIALOG_ACTIONS: [&str; 9] = [
+    "change_page",
+    "copy_to_clipboard",
+    "custom",
+    "dynamic/custom",
+    "dynamic/run_command",
+    "open_url",
+    "run_command",
+    "show_dialog",
+    "suggest_command",
+];
+const COMPONENT_TESTS: [&str; 15] = [
+    "attribute_modifiers",
+    "bundle_contents",
+    "container",
+    "custom_data",
+    "damage",
+    "enchantments",
+    "firework_explosion",
+    "fireworks",
+    "jukebox_playable",
+    "potion_contents",
+    "stored_enchantments",
+    "trim",
+    "villager/variant",
+    "writable_book_content",
+    "written_book_content",
+];
+const DISPENSE_KINDS: [&str; 24] = [
+    "brush_armadillo",
+    "charge_respawn_anchor",
+    "convert_to_mud",
+    "drop_item",
+    "empty_bucket",
+    "equip",
+    "equip_chest",
+    "equip_sulfur_cube",
+    "fill_bottle",
+    "fill_bucket",
+    "grow_plant",
+    "ignite",
+    "insert_into_container",
+    "place_armor_stand",
+    "place_block",
+    "place_boat",
+    "place_minecart",
+    "shear",
+    "shoot_projectile",
+    "spawn_golem_from_carved_pumpkin",
+    "spawn_mob",
+    "spawn_tnt",
+    "spawn_wither_from_wither_skeleton_skull",
+    "transform_block",
+];
+
+/// Whether a registry has an entry.
+pub fn known(reg: &str, id: &str) -> bool {
+    let short = id.strip_prefix("minecraft:");
+    match (reg, short) {
+        ("data_component_type", s) => s.is_some_and(|s| crate::data::items::COMPONENT_TYPES.contains(&s)),
+        ("data_component_predicate_type", s) => s.is_some_and(|s| COMPONENT_TESTS.contains(&s)),
+        ("consume_effect_type", s) => s.is_some_and(|s| ["apply_effects", "clear_all_effects", "play_sound", "remove_effects", "teleport_randomly"].contains(&s)),
+        ("dialog_type", s) => s.is_some_and(|s| ["confirmation", "dialog_list", "multi_action", "notice", "server_links"].contains(&s)),
+        ("dialog_body_type", s) => matches!(s, Some("item" | "plain_message")),
+        ("input_control_type", s) => matches!(s, Some("boolean" | "number_range" | "single_option" | "text")),
+        ("dialog_action_type", s) => s.is_some_and(|s| DIALOG_ACTIONS.contains(&s)),
+        ("float_provider_type", s) => matches!(s, Some("constant" | "uniform" | "clamped_normal" | "trapezoid")),
+        ("dispense_behavior_type", s) => s.is_some_and(|s| DISPENSE_KINDS.contains(&s)),
+        ("potion", s) => s.is_some_and(|s| crate::data::items::POTION_TYPES.contains(&s)),
+        _ => super::wire::has_entry(reg, id) || element_exists(reg, id),
+    }
+}
+
+fn no_element(reg: &str, id: &str) -> String {
+    format!("Failed to get element {id} from registry minecraft:{reg}")
+}
+
+fn elements(t: &Tag) -> Option<Cow<'_, [Tag]>> {
+    Some(match t {
+        // (A mixed list's plain values stand in objects of their own.)
+        Tag::List(10, l) => l.iter().map(|e| super::wire::unwrapped(e).clone()).collect(),
+        Tag::List(_, l) => Cow::Borrowed(l.as_slice()),
+        Tag::IntArray(v) => Cow::Owned(v.iter().map(|&i| Tag::Int(i)).collect()),
+        Tag::LongArray(v) => Cow::Owned(v.iter().map(|&i| Tag::Long(i)).collect()),
+        Tag::ByteArray(v) => Cow::Owned(v.iter().map(|&i| Tag::Byte(i as i8)).collect()),
+        _ => return None,
+    })
+}
+
+/// A list of values, of whatever kinds they are.
+pub fn list_of(items: Vec<Tag>) -> Tag {
+    let ty = match items.first() {
+        None => 0,
+        Some(f) if items.iter().all(|t| t.id() == f.id()) => f.id(),
+        // (The NBT writer wraps the others.)
+        Some(_) => 10,
+    };
+    Tag::List(ty, items)
+}
+
+/// `ListCodec`.
+fn list(of: &C, t: &Tag, min: usize, max: usize) -> Read {
+    let Some(items) = elements(t) else { return Read::fail(format!("Not a list: {}", show(t))) };
+    let (mut out, mut err) = (Vec::new(), None);
+    for e in items.iter() {
+        if out.len() >= max {
+            continue;
+        }
+        let r = read(of, e);
+        also(&mut err, r.err);
+        out.extend(r.val);
+    }
+    if out.len() < min {
+        return Read::fail(format!("List is too short: {}, expected range [{min}-{max}]", out.len()));
+    }
+    if items.len() > max {
+        err = Some(format!("List is too long: {}, expected range [{min}-{max}]", items.len()));
+    }
+    Read { val: Some(list_of(out)), err }
+}
+
+/// The ints of a list or an int array (`Codec.INT_STREAM`), so many of them.
+pub fn ints(t: &Tag, n: usize) -> Read {
+    let Some(items) = elements(t) else { return Read::fail("Not a list") };
+    let Some(v) = items.iter().map(|e| int(e).val).collect::<Option<Vec<i32>>>() else {
+        return Read::fail(format!("Some elements are not ints: {}", show(t)));
+    };
+    match v.len().cmp(&n) {
+        std::cmp::Ordering::Equal => Read::ok(Tag::IntArray(v)),
+        std::cmp::Ordering::Less => Read::fail(format!("Input is not a list of {n} ints")),
+        std::cmp::Ordering::Greater => Read::partial(Some(Tag::IntArray(v[..n].to_vec())), format!("Input is not a list of {n} ints")),
+    }
+}
+
+/// So many floats (`VECTOR3F` and the like).
+pub fn floats(t: &Tag, n: usize) -> Read<Vec<f32>> {
+    list(&C::Float, t, 0, usize::MAX).then(|l| {
+        let v: Vec<f32> = l.as_list().unwrap_or_default().iter().filter_map(|t| float(t).val).collect();
+        match v.len().cmp(&n) {
+            std::cmp::Ordering::Equal => Read::ok(v),
+            std::cmp::Ordering::Less => Read::fail(format!("Input is not a list of {n} elements")),
+            std::cmp::Ordering::Greater => Read::partial(Some(v[..n].to_vec()), format!("Input is not a list of {n} elements")),
+        }
+    })
+}
+
+/// The entries of an object in the order vanilla's `HashMap` has them.
+fn entries(c: &Compound) -> Vec<(String, Tag)> {
+    let mut t = Tag::Compound(Compound(c.0.iter().map(|(k, v)| (k.clone(), v.clone())).collect()));
+    crate::nbt::java_map_order(&mut t);
+    match t {
+        Tag::Compound(c) => c.0,
+        _ => Vec::new(),
+    }
+}
+
+/// `unboundedMap` and, when what a value has to be depends on the key, `dispatchedMap`: each
+/// entry's key (as it is stored) and value. `same` prints a key that is there twice.
+pub fn map(t: &Tag, key: impl Fn(&str) -> Read<String>, value: impl Fn(&str, &Tag) -> Read, dispatched: bool, same: impl Fn(&str) -> String) -> Read {
+    let Tag::Compound(c) = t else { return Read::fail(format!("Not a map: {}", show(t))) };
+    let (mut out, mut failed, mut err) = (Compound::new(), Compound::new(), None);
+    for (k, v) in entries(c) {
+        let key = key(&k);
+        let val = match &key.val {
+            Some(name) => value(name, &v),
+            // (Without its key a dispatched value has no format, and the same goes for it.)
+            None if dispatched => Read { val: None, err: key.err.clone() },
+            None => value("", &v),
+        };
+        let mut wrong = key.err;
+        also(&mut wrong, val.err);
+        let bad = wrong.is_some();
+        if let (Some(name), Some(val)) = (key.val, val.val) {
+            if out.get(&name).is_some() {
+                failed.insert(k, v);
+                also(&mut err, Some(format!("Duplicate entry for key: '{}'", same(&name))));
+                continue;
+            }
+            out.insert(name, val);
+        }
+        if bad {
+            failed.insert(k, v);
+        }
+        also(&mut err, wrong);
+    }
+    Read { val: Some(Tag::Compound(out)), err: err.map(|e| format!("{e} missed input: {}", show(&Tag::Compound(failed)))) }
+}
+
+/// `HolderSetCodec`.
+fn set(reg: &str, t: &Tag, of: &C) -> Read {
+    let tag = string(t).then(|s| match s.strip_prefix('#') {
+        Some(name) => identifier(name).map_or_else(Read::fail, Read::ok),
+        None => Read::fail("Not a tag id"),
+    });
+    if let (Some(id), None) = (&tag.val, &tag.err) {
+        return if tag_members(reg, id).is_some() { Read::ok(Tag::String(format!("#{id}"))) } else { Read::fail(format!("Missing tag: '{id}' in 'minecraft:{reg}'")) };
+    }
+    let one = |t: &Tag| read(of, t);
+    let many = match elements(t) {
+        None => Read::fail(format!("Not a list: {}", show(t))),
+        Some(items) => {
+            let (mut out, mut err) = (Vec::new(), None);
+            for e in items.iter() {
+                let r = one(e);
+                also(&mut err, r.err);
+                out.extend(r.val);
+            }
+            Read { val: Some(list_of(out)), err }
+        }
+    };
+    either(tag.map(Tag::String), || either(many, || one(t)).map(compact))
+}
+
+/// A list of one is stored as the one.
+fn compact(t: Tag) -> Tag {
+    match t {
+        Tag::List(_, mut l) if l.len() == 1 => l.remove(0),
+        t => t,
+    }
+}
+
+/// `EitherCodec`.
+pub fn either(first: Read, second: impl FnOnce() -> Read) -> Read {
+    if first.err.is_none() {
+        return first;
+    }
+    let second = second();
+    if second.err.is_none() {
+        return second;
+    }
+    if first.val.is_some() {
+        return first;
+    }
+    if second.val.is_some() {
+        return second;
+    }
+    Read::fail(format!("Failed to parse either. First: {}; Second: {}", first.err.unwrap_or_default(), second.err.unwrap_or_default()))
+}
+
+/// Read a value.
+pub fn read(c: &C, t: &Tag) -> Read {
+    match c {
+        C::Bool => number(t).map(|v| Tag::Byte((v != 0.0) as i8)),
+        C::Int => int(t).map(Tag::Int),
+        C::Long => long(t).map(Tag::Long),
+        C::Float => float(t).map(Tag::Float),
+        C::Double => number(t).map(Tag::Double),
+        C::Str => string(t).map(Tag::String),
+        C::IntIn(lo, hi) => int_if(t, |v| (*lo..=*hi).contains(&v), |v| format!("Value must be within range [{lo};{hi}]: {v}")),
+        C::IntOf(lo, hi) => int_if(t, |v| (*lo..=*hi).contains(&v), |v| format!("Value {v} outside of range [{lo}:{hi}]")),
+        C::NotNegative => int_if(t, |v| v >= 0, |v| format!("Value must be non-negative: {v}")),
+        C::Positive => int_if(t, |v| v > 0, |v| format!("Value must be positive: {v}")),
+        C::FloatIn(lo, hi) => float_if(t, |v| within(v, *lo, *hi), |v| format!("Value must be within range [{};{}]: {v}", jf(*lo), jf(*hi))),
+        C::FloatOf(lo, hi) => float_if(t, |v| within(v, *lo, *hi), |v| format!("Value {v} outside of range [{}:{}]", jf(*lo), jf(*hi))),
+        C::NotNegativeF => float_if(t, |v| within(v, 0.0, f32::MAX), |v| format!("Value must be non-negative: {v}")),
+        C::PositiveF => float_if(t, |v| v > 0.0 && v <= f32::MAX, |v| format!("Value must be positive: {v}")),
+        C::UnsignedByte => int(t).map(|v| Tag::Byte(v as i8)),
+        C::StrOf(min, max) => string(t).then(|s| {
+            let n = s.encode_utf16().count();
+            if n < *min {
+                Read::fail(format!("String \"{s}\" is too short: {n}, expected range [{min}-{max}]"))
+            } else if n > *max {
+                Read::fail(format!("String \"{s}\" is too long: {n}, expected range [{min}-{max}]"))
+            } else {
+                Read::ok(Tag::String(s))
+            }
+        }),
+        C::Id => id(t).map(Tag::String),
+        C::Enum(names) => string(t).then(|s| if names.contains(&s.as_str()) { Read::ok(Tag::String(s)) } else { Read::fail(format!("Unknown element name: {s}")) }),
+        C::Reg(reg) => id(t).then(|id| if known(reg, &id) { Read::ok(Tag::String(id)) } else { Read::fail(no_element(reg, &id)) }),
+        C::Named(reg) => id(t).then(|id| {
+            if known(reg, &id) { Read::ok(Tag::String(id)) } else { Read::fail(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:{reg}]: {id}")) }
+        }),
+        C::Holder(reg, direct) => match id(t) {
+            Read { val: Some(_), err: None } => read(&C::Reg(reg), t),
+            _ => read(direct, t),
+        },
+        C::Set(reg) => set(reg, t, &C::Reg(reg)),
+        C::SetOf(reg, of) => set(reg, t, of),
+        C::List(of) => list(of, t, 0, i32::MAX as usize),
+        C::ListOf(of, min, max) => list(of, t, *min, *max),
+        C::Compact(l, one) => either(read(l, t), || read(one, t)).map(compact),
+        C::NonEmpty(l) => read(l, t).then(|v| if v.as_list().is_some_and(|l| l.is_empty()) { Read::fail("List must have contents") } else { Read::ok(v) }),
+        C::Map(k, v) => {
+            let key = |name: &str| read(k, &Tag::String(name.into())).map(|t| t.as_str().unwrap_or_default().to_string());
+            map(t, key, |_, t| read(v, t), false, |name| holder_text(k, name))
+        }
+        C::Rec(fields) => match t {
+            Tag::Compound(c) => read_fields(fields, c).map(Tag::Compound),
+            _ => Read::fail(format!("Not a map: {}", show(t))),
+        },
+        C::By(key, kinds, fields) => match t {
+            Tag::Compound(c) => by(key, kinds, *fields, c).map(Tag::Compound),
+            _ => Read::fail(format!("Not a map: {}", show(t))),
+        },
+        C::Either(a, b) => either(read(a, t), || read(b, t)),
+        C::Then(of, f) => read(of, t).then(f),
+        C::Own(f) => f(t),
+        C::Unit => match t {
+            Tag::Compound(_) => Read::ok(Tag::Compound(Compound::new())),
+            _ => Read::fail(format!("Not a map: {}", show(t))),
+        },
+    }
+}
+
+/// How vanilla prints the key of a map that is there twice.
+fn holder_text(k: &C, name: &str) -> String {
+    let C::Reg(reg) = k else { return name.to_string() };
+    // (Only enchantments are the keys of a map.)
+    let title = super::predicate::registry_entry(reg, name).and_then(|t| Some(crate::text::Text(t.as_compound()?.get("description")?.clone()).to_plain()));
+    format!("Reference{{ResourceKey[minecraft:{reg} / {name}]=Enchantment {}}}", title.unwrap_or_default())
+}
+
+/// `KeyDispatchCodec`.
+pub fn by(key: &'static str, kinds: &C, fields: impl Fn(&str) -> &'static [F], c: &Compound) -> Read<Compound> {
+    field(key, kinds, c).then(|kind| {
+        let name = kind.as_str().unwrap_or_default().to_string();
+        read_fields(fields(name.strip_prefix("minecraft:").unwrap_or(&name)), c).map(|mut out| {
+            out.insert(key, kind);
+            out
+        })
+    })
+}
+
+pub fn no_key(k: &str, c: &Compound) -> String {
+    format!("No key {k} in MapLike[{}]", show(&Tag::Compound(c.clone())))
+}
+
+/// A field that has to be there.
+pub fn field(k: &str, of: &C, c: &Compound) -> Read {
+    c.get(k).map_or_else(|| Read::fail(no_key(k, c)), |v| read(of, v))
+}
+
+/// Read a record's fields.
+pub fn read_fields(fields: &[F], c: &Compound) -> Read<Compound> {
+    let mut out = Compound::new();
+    let (mut whole, mut err) = (true, None);
+    for f in fields {
+        match f {
+            F::Must(k, of) => {
+                let r = field(k, of, c);
+                also(&mut err, r.err);
+                match r.val {
+                    Some(v) => out.insert(*k, v),
+                    None => whole = false,
+                }
+            }
+            F::May(k, of) | F::Or(k, of, _) | F::Always(k, of, _) => {
+                let got = c.get(k).and_then(|v| {
+                    let r = read(of, v);
+                    also(&mut err, r.err);
+                    r.val
+                });
+                put(&mut out, f, k, got);
+            }
+            F::Lenient(k, of) | F::LenientOr(k, of, _) => {
+                let got = c.get(k).map(|v| read(of, v)).filter(|r| r.err.is_none()).and_then(|r| r.val);
+                put(&mut out, f, k, got);
+            }
+            F::All(more) => {
+                let r = read_fields(more, c);
+                also(&mut err, r.err);
+                match r.val {
+                    Some(v) => out.0.extend(v.0),
+                    None => whole = false,
+                }
+            }
+            F::Own(read) => {
+                let r = read(c);
+                also(&mut err, r.err);
+                match r.val {
+                    Some(v) => out.0.extend(v.0),
+                    None => whole = false,
+                }
+            }
+        }
+    }
+    Read { val: whole.then_some(out), err }
+}
+
+/// Store a field, or what stands for it.
+fn put(out: &mut Compound, f: &F, k: &str, got: Option<Tag>) {
+    match f {
+        F::Or(_, _, d) | F::LenientOr(_, _, d) => {
+            if let Some(v) = got.filter(|v| *v != d.tag() && !matches!((v, d), (Tag::List(_, l), D::Nothing) if l.is_empty())) {
+                out.insert(k, v);
+            }
+        }
+        F::Always(_, _, d) => out.insert(k, got.unwrap_or_else(|| d.tag())),
+        _ => {
+            if let Some(v) = got {
+                out.insert(k, v);
+            }
+        }
+    }
+}

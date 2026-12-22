@@ -401,16 +401,6 @@ pub fn interact(world: &World, x: i32, y: i32, z: i32, state: u16, c: &Ctx) -> O
             let p = if r.prop(state, "powered") == Some("true") { "false" } else { "true" };
             Some(vec![(x, y, z, r.with_prop(state, "powered", p))])
         }
-        // Blocks with screens or other uses that later milestones fill in: clicking them
-        // never places the held block against them.
-        c if c.ends_with("ChestBlock")
-            || matches!(
-                c,
-                "FurnaceBlock" | "SmokerBlock" | "BlastFurnaceBlock" | "CraftingTableBlock" | "AnvilBlock" | "EnchantingTableBlock" | "BarrelBlock" | "ShulkerBoxBlock" | "HopperBlock" | "DispenserBlock" | "DropperBlock" | "BrewingStandBlock" | "GrindstoneBlock" | "StonecutterBlock" | "LoomBlock" | "CartographyTableBlock" | "SmithingTableBlock" | "BeaconBlock" | "CrafterBlock" | "BedBlock" | "StrawBedBlock" | "NoteBlock" | "RepeaterBlock" | "ComparatorBlock" | "DaylightDetectorBlock" | "ButtonBlock" | "EnderChestBlock" | "RespawnAnchorBlock" | "VaultBlock" | "BellBlock"
-            ) =>
-        {
-            Some(Vec::new())
-        }
         _ => None,
     }
 }

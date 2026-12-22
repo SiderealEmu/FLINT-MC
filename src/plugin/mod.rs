@@ -33,6 +33,7 @@ pub mod recipes;
 mod runtime;
 pub mod sounds;
 pub mod web;
+pub mod words;
 mod zip;
 pub use runtime::{Ready, Runtime, Standing};
 #[cfg(test)]
@@ -52,6 +53,12 @@ impl PartialEq for Dimension {
             (Dimension::Other(a), Dimension::Other(b)) => a == b,
             _ => std::mem::discriminant(self) == std::mem::discriminant(o),
         }
+    }
+}
+
+impl PartialEq for NameTag {
+    fn eq(&self, o: &NameTag) -> bool {
+        (&self.prefix, &self.suffix, self.colour, self.hidden) == (&o.prefix, &o.suffix, o.colour, o.hidden)
     }
 }
 
@@ -269,12 +276,30 @@ pub enum Ev {
     Announce,
     BlockHit,
     ItemRelease,
+    Sleep,
+    Wake,
+    Teleport,
+    HoldSlot,
+    LevelChange,
+    Hunger,
+    Craft,
+    Enchant,
+    Trade,
+    Advancement,
+    OpenContainer,
+    CloseContainer,
+    Tame,
+    Breed,
+    Mount,
+    Dismount,
+    Target,
+    WeatherChange,
 }
 
-pub const ALL_EVENTS: u64 = (1 << 43) - 1;
+pub const ALL_EVENTS: u128 = (1 << 61) - 1;
 
 impl Ev {
-    pub fn bit(self) -> u64 {
+    pub fn bit(self) -> u128 {
         1 << self as u32
     }
 }
@@ -348,6 +373,20 @@ pub trait Host {
     fn set_player_weather(&mut self, id: i32, weather: Option<Weather>) {}
     fn set_frozen_ticks(&mut self, id: i32, ticks: u32) {}
     fn set_list_name(&mut self, id: i32, name: Option<&str>) {}
+    fn set_list_order(&mut self, id: i32, order: i32) {}
+    fn set_name_tag(&mut self, id: i32, tag: Option<NameTag>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn name_tag(&self, id: i32) -> Option<NameTag> {
+        None
+    }
+    /// What the server list says; None: what the owner set.
+    fn set_server_list(&mut self, listing: Option<crate::game::Listing>) {}
+    /// A chat line of pieces that were checked (`words::check`).
+    fn send_parts(&mut self, id: i32, parts: &[MessagePart]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn broadcast_parts(&mut self, parts: &[MessagePart]) {}
     fn open_workstation(&mut self, id: i32, station: Workstation) -> Result<(), String> {
         Err("not supported".into())
     }
@@ -716,6 +755,40 @@ pub trait Host {
     }
 }
 
+/// Something that happened and that plugins only hear of, kept until their turn in the tick
+/// (`sim/plugin_news.rs`). Players and entities are as they were when it happened.
+#[derive(Debug)]
+pub enum News {
+    Wake(Player, BlockPos),
+    /// The slot they turned to, and the one before.
+    HoldSlot(Player, u32, u32),
+    /// Their new level, and the one before.
+    Level(Player, u32, u32),
+    /// What they made, and the recipe's id.
+    Craft(Player, ItemStack, String),
+    Enchant(Player, ItemStack, u32),
+    /// The trader and what was bought.
+    Trade(Player, Entity, ItemStack),
+    /// Its id and title.
+    Advancement(Player, String, Option<String>),
+    /// The kind of screen, and the block or entity it showed.
+    Close(Player, &'static str, Option<BlockPos>, Option<i32>),
+    Tame(Player, Entity),
+    Breed { by: Option<Player>, parent: Entity, other: Entity, child: Option<i32> },
+    Dismount(Entity, Option<Entity>),
+}
+
+impl News {
+    /// Whose doing it was: nobody hears of someone who is gone.
+    pub fn player(&self) -> Option<i32> {
+        match self {
+            News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) => Some(p.id),
+            News::Trade(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
+            News::Breed { .. } | News::Dismount(..) => None,
+        }
+    }
+}
+
 /// An event that happened while plugins were busy, delivered once they return.
 #[derive(Debug)]
 pub enum Queued {
@@ -817,7 +890,7 @@ pub struct Plugins {
     rt: Option<Box<Runtime>>,
     busy: bool,
     /// Events some plugin wants (bits of `Ev`).
-    wanted: u64,
+    wanted: u128,
     /// Why blocks are changing right now (the tick phase the game is in; None: a player's
     /// action or a command), for `on-block-change`.
     pub cause: Option<BlockCause>,
@@ -842,6 +915,8 @@ pub struct Plugins {
     pub reloading: Option<Reloading>,
     /// Events that happened while plugins were busy.
     pub queue: Vec<Queued>,
+    /// What plugins hear of at their next turn.
+    pub news: Vec<News>,
     /// The `/plugins` command exists (plugins are switched on).
     pub enabled: bool,
     /// Forms, boss bars and sidebars plugins are showing.

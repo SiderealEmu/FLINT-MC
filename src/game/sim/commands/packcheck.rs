@@ -4,6 +4,7 @@
 //! not know are ignored. The loot code also reads the older names (`functions`,
 //! `conditions`, which plugin tables still use), so the checks take those out of pack files.
 
+use crate::game::component_format;
 use crate::game::predicate::{self, json_tag};
 use serde_json::{Map, Value};
 
@@ -247,6 +248,9 @@ pub(super) fn function(v: &mut Value) -> DR<()> {
         "set_count" => int_provider(&o["count"]),
         "set_damage" => float_provider(&o["damage"]),
         "set_item" => item(&o["item"]),
+        "set_components" => component_format::patch(&json_tag(&o["components"])).result().map(|_| ()),
+        "set_name" => o.get("name").map_or(Ok(()), |name| component_format::text(&json_tag(name)).result().map(|_| ())),
+        "set_lore" => component_format::component("lore", &json_tag(&o["lore"])).result().map(|_| ()),
         "apply_bonus" => enchantment(&o["enchantment"]),
         "enchanted_count_increase" => enchantment(&o["enchantment"]).and_then(|_| int_provider(&o["count"])),
         "copy_state" => reference(&o["block"], "block", |id| predicate::element_exists("block", id)),
@@ -255,7 +259,7 @@ pub(super) fn function(v: &mut Value) -> DR<()> {
             Some(other) => Err(format!("Not a list: {other}")),
             None => Ok(()),
         },
-        "filtered" => ["on_pass", "on_fail"].iter().try_for_each(|k| o.get_mut(*k).map(modifier).transpose().map(|_| ())),
+        "filtered" => predicate::item_pred(&json_tag(&o["item_filter"])).map(|_| ()).and_then(|_| ["on_pass", "on_fail"].iter().try_for_each(|k| o.get_mut(*k).map(modifier).transpose().map(|_| ()))),
         "modify_contents" => modifier(o.get_mut("modifier").expect("checked above")),
         _ => Ok(()),
     }

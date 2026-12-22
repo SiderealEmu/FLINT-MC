@@ -9,7 +9,7 @@ use std::time::Duration;
 
 fn wasm_dir() -> Option<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/wasm32-wasip2/release");
-    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas", "staff", "flood"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
+    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas", "staff", "flood", "herald"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
         return Some(d);
     }
     let how = "build the example plugins: cd plugin-sdk && cargo build --release --target wasm32-wasip2 --workspace";
@@ -125,6 +125,7 @@ struct Mock {
     log: Vec<String>,
     blocks: HashMap<(i32, i32, i32), String>,
     inv: HashMap<i32, Vec<Option<ItemStack>>>,
+    tag: Option<NameTag>,
     /// The forms shown, in order (a form's number is its place here, from 1).
     forms: Vec<(String, i32, Form)>,
     menus: Vec<(String, i32, ItemMenu)>,
@@ -249,6 +250,23 @@ impl Host for Mock {
     }
     fn set_list_name(&mut self, id: i32, name: Option<&str>) {
         self.log.push(format!("list name {id} {name:?}"));
+    }
+    fn set_list_order(&mut self, id: i32, order: i32) {
+        self.log.push(format!("list order {id} {order}"));
+    }
+    fn set_name_tag(&mut self, id: i32, tag: Option<NameTag>) -> Result<(), String> {
+        self.log.push(format!("name tag {id} {:?}", tag.as_ref().map(|t| (&*t.prefix, t.colour, t.hidden))));
+        self.tag = tag;
+        Ok(())
+    }
+    fn name_tag(&self, _id: i32) -> Option<NameTag> {
+        self.tag.clone()
+    }
+    fn set_server_list(&mut self, listing: Option<crate::game::Listing>) {
+        self.log.push(format!("server list {:?}", listing.map(|l| (l.motd, l.hover))));
+    }
+    fn broadcast_parts(&mut self, parts: &[MessagePart]) {
+        self.log.push(format!("broadcast {}", words::plain(parts)));
     }
     fn open_workstation(&mut self, id: i32, station: Workstation) -> Result<(), String> {
         self.log.push(format!("open {id} {station:?}"));
@@ -1300,6 +1318,24 @@ fn plugins_look_after_single_players() {
     assert_eq!(run(&mut rt, &mut g, "chill", &["Alex", "999999"]), ["frost 2 72000", "msg 1 Alex shivers."]);
     assert_eq!(run(&mut rt, &mut g, "far", &[]), ["msg 1 42 ms"]);
     assert_eq!(run(&mut rt, &mut g, "tag", &["&6Boss"]), ["list name 1 Some(\"§6Boss\")", "msg 1 Changed."]);
+    assert_eq!(
+        run(&mut rt, &mut g, "rank", &["Alex", "red", "[Mod]"]),
+        ["name tag 2 Some((\"[Mod] \", Some(TextColour::Red), false))", "list order 2 1", "msg 1 Alex is [Mod] Alex now."]
+    );
+    assert_eq!(run(&mut rt, &mut g, "rank", &["Alex", "pink", "[Mod]"]), ["msg 1 §cpink is not a colour"]);
+    let long = "x".repeat(200);
+    assert_eq!(run(&mut rt, &mut g, "rank", &["Alex", "red", &long]), ["msg 1 §cwhat stands before a name is at most 128 characters long, not 201"]);
+    assert_eq!(run(&mut rt, &mut g, "rank", &["Alex", "off"]), ["name tag 2 None", "list order 2 0", "msg 1 Alex has no rank."]);
+    assert_eq!(
+        run(&mut rt, &mut g, "call", &["over", "here"]),
+        ["broadcast §eSteve needs help: §fover here §r§a[Go there]§r §7(/tp Steve)§r §r§b[Answer]§r §7(/msg Steve)§r"]
+    );
+    assert_eq!(
+        run(&mut rt, &mut g, "listing", &["&6Tonight|at", "eight"]),
+        ["server list Some((Some(\"§6Tonight\\nat eight\"), [\"§6Steve\", \"§6Alex\"]))", "msg 1 The server list says so."]
+    );
+    assert_eq!(run(&mut rt, &mut g, "listing", &["a|b|c"]), ["msg 1 §cthe text in the server list is at most two lines long"]);
+    assert_eq!(run(&mut rt, &mut g, "listing", &["reset"])[0], "server list None");
 
     // The lines about players: the plugin's words, and nothing at all about the vanished.
     let say = |t: &str| Announce::Say(t.into());
@@ -1788,7 +1824,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.43.0", b"flint:plugin/server@0.43.9");
+    let (from, to) = (b"flint:plugin/server@0.45.0", b"flint:plugin/server@0.45.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1807,7 +1843,7 @@ fn bad_plugin_files_are_refused() {
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.43.9, but this server has 0.43.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.45.9, but this server has 0.45.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.

@@ -187,9 +187,9 @@ impl Sim {
         if p.snap.list_name == name {
             return;
         }
-        p.snap.list_name = name.clone();
-        let uuid = p.snap.uuid;
-        self.broadcast_all(Event::ListName { uuid, name });
+        p.snap.list_name = name;
+        let snap = p.snap.clone();
+        self.broadcast_all(Event::ListName(snap));
     }
 
     // ---------- screens ----------
@@ -312,6 +312,7 @@ impl Sim {
 
     /// The plugins stop: everyone is themselves again.
     pub(super) fn plugin_players_clear(&mut self) {
+        self.plugin_names_clear();
         let ids: Vec<i32> = self.players.all_ids().copied().collect();
         for id in ids {
             let Some(p) = self.players.get(&id) else { continue };

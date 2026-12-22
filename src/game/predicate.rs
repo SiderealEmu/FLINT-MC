@@ -6,6 +6,7 @@
 //! Decoding follows vanilla's codecs closely enough to give the same error messages for
 //! the usual mistakes ("No key type in MapLike[{}]", unknown types and registry elements).
 
+use super::component_format;
 use crate::command::snbt;
 use crate::nbt::{Compound, Tag};
 use parking_lot::RwLock;
@@ -422,11 +423,10 @@ pub struct CompPred {
 // ---------------------------------------------------------------------------------------
 // Decoding helpers with vanilla's DataFixerUpper messages.
 
-/// SNBT as vanilla prints a tag in codec errors (HashMap key order).
+/// SNBT as vanilla prints a tag in codec errors (`StringTagVisitor`: keys in alphabetical
+/// order).
 pub fn show(t: &Tag) -> String {
-    let mut t = t.clone();
-    crate::nbt::java_map_order(&mut t);
-    snbt::to_snbt(&t)
+    snbt::to_snbt(t)
 }
 
 fn map(t: &Tag) -> DR<&Compound> {
@@ -457,10 +457,7 @@ fn int(t: &Tag) -> DR<i32> {
 fn boolean(t: &Tag) -> DR<bool> {
     match t {
         Tag::Byte(b) => Ok(*b != 0),
-        Tag::Short(_) | Tag::Int(_) | Tag::Long(_) => Ok(t.as_i64().unwrap_or(0) as i8 != 0),
-        Tag::Float(f) => Ok(*f as i32 as i8 != 0),
-        Tag::Double(f) => Ok(*f as i32 as i8 != 0),
-        _ => Err("Not a number".to_string()),
+        _ => num(t).map(|v| v != 0.0),
     }
 }
 
@@ -1040,7 +1037,7 @@ fn stored(c: &Compound) -> DR<Stored> {
     let storage = ident(req(c, "storage")?)?;
     let p = string(req(c, "path")?)?;
     let mut r = crate::command::reader::Reader::new(p);
-    let path = crate::command::args::nbt_path(&mut r).map_err(|e| format!("Failed to parse path {p}: {}", e.msg.to_plain()))?;
+    let path = crate::command::args::stored_path(&mut r).map_err(|e| format!("Failed to parse path {p}: {}", e.msg.to_plain()))?;
     Ok(Stored { storage, path })
 }
 
@@ -1466,13 +1463,15 @@ pub fn block_pred(c: &Compound) -> DR<BlockPred> {
         blocks: opt(c, "blocks").map(|x| holders(x, "block")).transpose()?,
         state: state_props(c)?,
         nbt: opt(c, "nbt").map(nbt_compound).transpose()?,
-        components: opt(c, "components").map(|x| map(x).cloned()).transpose()?,
-        partial: opt(c, "predicates").map(comp_preds).transpose()?.unwrap_or_default(),
+        components: opt(c, "components").map(|x| map(&component_format::exact(x).result()?).cloned()).transpose()?,
+        partial: opt(c, "predicates").map(|x| comp_preds(&component_format::predicates(x).result()?)).transpose()?.unwrap_or_default(),
     })
 }
 
+/// `ItemPredicate`.
 pub fn item_pred(t: &Tag) -> DR<ItemPred> {
-    let c = map(t)?;
+    let t = component_format::item_like(t).result()?;
+    let c = map(&t)?;
     Ok(ItemPred {
         items: opt(c, "items").map(|x| holders(x, "item")).transpose()?,
         count: opt_bounds(c, "count")?,
@@ -1481,35 +1480,9 @@ pub fn item_pred(t: &Tag) -> DR<ItemPred> {
     })
 }
 
-const COMPONENT_PREDICATES: [&str; 15] = [
-    "attribute_modifiers",
-    "bundle_contents",
-    "container",
-    "custom_data",
-    "damage",
-    "enchantments",
-    "firework_explosion",
-    "fireworks",
-    "jukebox_playable",
-    "potion_contents",
-    "stored_enchantments",
-    "trim",
-    "villager/variant",
-    "writable_book_content",
-    "written_book_content",
-];
-
+/// The tests of a `predicates` object that `component_format` has read.
 fn comp_preds(t: &Tag) -> DR<Vec<CompPred>> {
-    let c = map(t)?;
-    c.0.iter()
-        .map(|(k, v)| {
-            let id = crate::command::reader::valid_id(k).unwrap_or_default();
-            match id.strip_prefix("minecraft:").filter(|s| COMPONENT_PREDICATES.contains(s)) {
-                Some(s) => Ok(CompPred { ty: s.to_string(), value: v.clone() }),
-                None => Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:data_component_predicate_type]: {id}")),
-            }
-        })
-        .collect()
+    Ok(map(t)?.0.iter().map(|(k, v)| CompPred { ty: k.strip_prefix("minecraft:").unwrap_or(k).to_string(), value: v.clone() }).collect())
 }
 
 #[cfg(test)]

@@ -122,6 +122,9 @@ impl Sim {
                 return false;
             }
         }
+        if heard && !self.plugin_mount(passenger, vehicle) {
+            return false;
+        }
         if self.vehicle_of(passenger).is_some() {
             self.stop_riding(passenger);
         }
@@ -240,6 +243,7 @@ impl Sim {
     /// that is out of the world already.
     pub(super) fn get_off(&mut self, id: i32, gone: Option<[f64; 3]>) {
         let Some(vehicle) = self.vehicle_of(id) else { return };
+        self.plugin_dismount(id, vehicle);
         // removeVehicle / removePassenger.
         let removed = if let Some(p) = self.players.get_mut(&id) {
             // Player.removeVehicle: players have no boarding cooldown.
@@ -375,7 +379,7 @@ impl Sim {
                 p.inv.set(slot, rod);
             }
         }
-        self.broadcast(Event::Swing { id });
+        self.swing_server(id);
         true
     }
 

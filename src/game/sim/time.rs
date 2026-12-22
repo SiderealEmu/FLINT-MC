@@ -15,7 +15,9 @@ impl Sim {
 
     pub(super) fn tick_time(&mut self) {
         let (advance_time, advance_weather) = (self.advance_time(), self.rules.bool("advance_weather"));
+        let was = self.time.weather;
         let changes = self.time.tick(self.tick, advance_time, advance_weather);
+        self.plugin_weather(was);
         if let Some(clocks) = changes.sync {
             self.send_time(clocks);
         }
@@ -111,7 +113,9 @@ impl Sim {
     /// THUNDER_DURATION)` gives vanilla's default durations. Clients see the rain fade in or
     /// out over the next ticks.
     pub(crate) fn set_weather(&mut self, clear_time: i32, rain_time: i32, raining: bool, thundering: bool) {
+        let was = self.time.weather;
         self.time.set_weather(clear_time, rain_time, raining, thundering);
+        self.plugin_weather(was);
     }
 
     /// `Level.isRaining`: it does only where there is weather at all.

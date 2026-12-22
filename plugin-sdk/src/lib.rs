@@ -63,7 +63,8 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{
-    BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, HeldStage, ItemUse, Shot, TagKind,
+    BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, HeldStage, ItemUse, MessagePart, NameTag, ServerList, Shot,
+    TagKind, TeleportCause, TextColour,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -94,7 +95,10 @@ pub mod prelude {
         Player, PlayerItems, PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome,
         SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
-    pub use crate::{BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, Shot, TagKind};
+    pub use crate::{
+        BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MessagePart, NameTag, ServerList, Shot,
+        TagKind, TeleportCause, TextColour,
+    };
     pub use crate::{block_property, db, http, permission};
 }
 
@@ -266,6 +270,56 @@ pub trait Plugin: 'static {
     fn on_change_dimension(&mut self, player: Player, from: Dimension) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player is lying down in a bed (cancellable: they stay up).
+    fn on_sleep(&mut self, player: Player, bed: BlockPos) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player got up from a bed.
+    fn on_wake(&mut self, player: Player, bed: BlockPos) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is about to be teleported by a command, an ender pearl or a chorus fruit
+    /// (cancellable: they stay).
+    fn on_teleport(&mut self, player: Player, to: Location, cause: TeleportCause) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player turned to another slot of their hotbar (0 to 8).
+    fn on_hold_slot(&mut self, player: Player, slot: u32, was: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player's experience level changed.
+    fn on_level_change(&mut self, player: Player, level: u32, was: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is about to get hungrier, with `food` left (cancellable).
+    fn on_hunger(&mut self, player: Player, food: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player crafted something with the recipe `recipe` (once for each time it was used).
+    fn on_craft(&mut self, player: Player, item: ItemStack, recipe: String) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player enchanted an item at an enchanting table for `levels` levels.
+    fn on_enchant(&mut self, player: Player, item: ItemStack, levels: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player bought something from a villager or a wandering trader.
+    fn on_trade(&mut self, player: Player, trader: Entity, item: ItemStack) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player finished an advancement. `title`: what the screen calls it, if it is there.
+    fn on_advancement(&mut self, player: Player, advancement: String, title: Option<String>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is about to open the screen of a block or an entity: a chest, a furnace, a
+    /// villager's trades (cancellable: it stays shut).
+    fn on_open_container(&mut self, player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player closed the screen of a block or an entity.
+    fn on_close_container(&mut self, player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A player finished writing on a sign (`front` or back; the four lines). Cancel to
     /// keep the sign's text, or rewrite the lines.
     fn on_sign_change(&mut self, player: Player, pos: BlockPos, front: bool, lines: Vec<String>) -> SignOutcome {
@@ -311,6 +365,26 @@ pub trait Plugin: 'static {
     fn on_entity_death(&mut self, entity: Entity, killer: Option<i32>) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player tamed an animal.
+    fn on_tame(&mut self, player: Player, entity: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Two animals had a young one (or laid eggs: no `child`).
+    fn on_breed(&mut self, player: Option<Player>, parent: Entity, other: Entity, child: Option<Entity>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Someone is about to get on something (cancellable).
+    fn on_mount(&mut self, rider: Entity, vehicle: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Someone got off what they sat on (none: that is gone).
+    fn on_dismount(&mut self, rider: Entity, vehicle: Option<Entity>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A mob goes after someone (cancellable: it leaves them alone for five seconds).
+    fn on_target(&mut self, mob: Entity, target: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A projectile hit a block or an entity (`shooter`: who shot or threw it). Plugins
     /// only hear of it.
     fn on_projectile_hit(&mut self, projectile: Entity, shooter: Option<i32>, hit: ProjectileHit) -> Outcome {
@@ -324,6 +398,10 @@ pub trait Plugin: 'static {
     /// Something is about to explode: allow it, cancel it, or keep it from breaking blocks.
     fn on_explode(&mut self, at: Location, power: f32, source: Option<Entity>) -> ExplodeOutcome {
         ExplodeOutcome::Unhandled
+    }
+    /// The weather is about to turn (cancellable).
+    fn on_weather_change(&mut self, weather: Weather) -> Outcome {
+        Outcome::Unhandled
     }
     /// A block is about to change without a player placing or breaking it (cancellable
     /// unless the cause is a piston or `Other`). Called very often in busy worlds.
@@ -545,6 +623,139 @@ impl Toast {
     }
 }
 
+impl MessagePart {
+    /// A piece of a message: words that are only read, unless [`MessagePart::hover`] and the
+    /// others say more. Send several with [`Player::send_parts`].
+    pub fn new(text: &str) -> MessagePart {
+        MessagePart { text: text.to_string(), hover: None, click: None }
+    }
+    /// What Java shows while the mouse is on it.
+    pub fn hover(mut self, text: &str) -> MessagePart {
+        self.hover = Some(text.to_string());
+        self
+    }
+    /// A click on it runs this command as the player who clicks. Bedrock, whose chat cannot
+    /// be clicked on, shows the command behind the text.
+    pub fn runs(mut self, command: &str) -> MessagePart {
+        self.click = Some(Click::RunCommand(command.to_string()));
+        self
+    }
+    /// A click on it puts this into the player's chat line, for them to finish.
+    pub fn suggests(mut self, command: &str) -> MessagePart {
+        self.click = Some(Click::SuggestCommand(command.to_string()));
+        self
+    }
+    /// A click on it offers to open this page (`https://...`).
+    pub fn opens(mut self, url: &str) -> MessagePart {
+        self.click = Some(Click::OpenUrl(url.to_string()));
+        self
+    }
+    /// A click on it copies this.
+    pub fn copies(mut self, text: &str) -> MessagePart {
+        self.click = Some(Click::Copy(text.to_string()));
+        self
+    }
+}
+
+impl TextColour {
+    /// The colour of this name, as commands write it (`dark_red`).
+    pub fn named(name: &str) -> Option<TextColour> {
+        use TextColour::*;
+        Some(match name {
+            "black" => Black,
+            "dark_blue" => DarkBlue,
+            "dark_green" => DarkGreen,
+            "dark_aqua" => DarkAqua,
+            "dark_red" => DarkRed,
+            "dark_purple" => DarkPurple,
+            "gold" => Gold,
+            "gray" => Gray,
+            "dark_gray" => DarkGray,
+            "blue" => Blue,
+            "green" => Green,
+            "aqua" => Aqua,
+            "red" => Red,
+            "light_purple" => LightPurple,
+            "yellow" => Yellow,
+            "white" => White,
+            _ => return None,
+        })
+    }
+}
+
+impl NameTag {
+    /// The name as it is; say what is different with the others, and give it to somebody
+    /// with [`Player::set_name_tag`].
+    pub fn new() -> NameTag {
+        NameTag { prefix: String::new(), suffix: String::new(), colour: None, hidden: false }
+    }
+    /// What stands before the name, with the space between them.
+    pub fn prefix(mut self, text: &str) -> NameTag {
+        self.prefix = text.to_string();
+        self
+    }
+    /// What stands behind it.
+    pub fn suffix(mut self, text: &str) -> NameTag {
+        self.suffix = text.to_string();
+        self
+    }
+    /// The colour of the name.
+    pub fn colour(mut self, colour: TextColour) -> NameTag {
+        self.colour = Some(colour);
+        self
+    }
+    /// Nothing at all above the head.
+    pub fn hidden(mut self) -> NameTag {
+        self.hidden = true;
+        self
+    }
+}
+
+impl Default for NameTag {
+    fn default() -> NameTag {
+        NameTag::new()
+    }
+}
+
+impl ServerList {
+    /// The entry as the owner set it; say what is different with the others, and show it
+    /// with [`server::set_server_list`].
+    pub fn new() -> ServerList {
+        ServerList { motd: None, online: None, max_players: None, hover: Vec::new(), icon: None }
+    }
+    /// The text below the server's name, up to two lines (`\n` between them).
+    pub fn motd(mut self, text: &str) -> ServerList {
+        self.motd = Some(text.to_string());
+        self
+    }
+    /// How many are said to be online.
+    pub fn online(mut self, players: u32) -> ServerList {
+        self.online = Some(players);
+        self
+    }
+    /// How many are said to have room.
+    pub fn max_players(mut self, players: u32) -> ServerList {
+        self.max_players = Some(players);
+        self
+    }
+    /// Add a line that Java shows while the mouse is on the number of players.
+    pub fn line(mut self, text: &str) -> ServerList {
+        self.hover.push(text.to_string());
+        self
+    }
+    /// The picture Java shows beside it: a PNG of 64 by 64 pixels.
+    pub fn icon(mut self, png: &[u8]) -> ServerList {
+        self.icon = Some(png.to_vec());
+        self
+    }
+}
+
+impl Default for ServerList {
+    fn default() -> ServerList {
+        ServerList::new()
+    }
+}
+
 impl Book {
     /// A book to read. Add pages with [`Book::page`] and open it for a player with
     /// [`Player::show_book`].
@@ -629,9 +840,21 @@ impl Player {
     pub fn set_tab_list(&self, header: &str, footer: &str) {
         server::set_tab_list(self.id, header, footer)
     }
-    /// The name the player list shows for them (Java only); none: their own.
+    /// The name the player list shows for them; none: their own.
     pub fn set_list_name(&self, name: Option<&str>) {
         server::set_list_name(self.id, name)
+    }
+    /// Where they stand in Java's player list: higher numbers come first (0 at first).
+    pub fn set_list_order(&self, order: i32) {
+        server::set_list_order(self.id, order)
+    }
+    /// How the name above their head looks to everyone else; none: as it was.
+    pub fn set_name_tag(&self, tag: Option<&NameTag>) -> Result<(), String> {
+        server::set_name_tag(self.id, tag)
+    }
+    /// The name tag a plugin gave them.
+    pub fn name_tag(&self) -> Option<NameTag> {
+        server::name_tag(self.id)
     }
     /// Let them fly in any game mode, or take it back.
     pub fn allow_flight(&self, allowed: bool) {
@@ -669,6 +892,10 @@ impl Player {
     }
     pub fn send_message(&self, message: &str) {
         server::send_message(self.id, message)
+    }
+    /// Send them a chat line of several pieces, some of which can be clicked on.
+    pub fn send_parts(&self, parts: &[MessagePart]) -> Result<(), String> {
+        server::send_parts(self.id, parts)
     }
     pub fn send_action_bar(&self, message: &str) {
         server::send_action_bar(self.id, message)
@@ -2829,6 +3056,60 @@ pub mod rt {
         }
         fn on_block_change(pos: BlockPos, old: String, new: String, cause: BlockCause) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_block_change(pos, old, new, cause))
+        }
+        fn on_sleep(player: Player, bed: BlockPos) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_sleep(player, bed))
+        }
+        fn on_wake(player: Player, bed: BlockPos) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_wake(player, bed))
+        }
+        fn on_teleport(player: Player, to: Location, cause: TeleportCause) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_teleport(player, to, cause))
+        }
+        fn on_hold_slot(player: Player, slot: u32, was: u32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_hold_slot(player, slot, was))
+        }
+        fn on_level_change(player: Player, level: u32, was: u32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_level_change(player, level, was))
+        }
+        fn on_hunger(player: Player, food: u32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_hunger(player, food))
+        }
+        fn on_craft(player: Player, item: ItemStack, recipe: String) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_craft(player, item, recipe))
+        }
+        fn on_enchant(player: Player, item: ItemStack, levels: u32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_enchant(player, item, levels))
+        }
+        fn on_trade(player: Player, trader: Entity, item: ItemStack) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_trade(player, trader, item))
+        }
+        fn on_advancement(player: Player, advancement: String, title: Option<String>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_advancement(player, advancement, title))
+        }
+        fn on_open_container(player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_open_container(player, screen, block, entity))
+        }
+        fn on_close_container(player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_close_container(player, screen, block, entity))
+        }
+        fn on_tame(player: Player, entity: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_tame(player, entity))
+        }
+        fn on_breed(player: Option<Player>, parent: Entity, other: Entity, child: Option<Entity>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_breed(player, parent, other, child))
+        }
+        fn on_mount(rider: Entity, vehicle: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_mount(rider, vehicle))
+        }
+        fn on_dismount(rider: Entity, vehicle: Option<Entity>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_dismount(rider, vehicle))
+        }
+        fn on_target(mob: Entity, target: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_target(mob, target))
+        }
+        fn on_weather_change(weather: Weather) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_weather_change(weather))
         }
         fn on_message(from: String, topic: String, payload: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_message(from, topic, payload))

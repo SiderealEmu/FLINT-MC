@@ -121,6 +121,37 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     }
 }
 
+/// Whom a mob went after when plugins last heard (`on-target`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hunt {
+    pub target: i32,
+    /// A plugin called it off: until this game time the mob leaves them alone.
+    pub until: Option<u64>,
+}
+
+impl Hunt {
+    /// It is to leave `target` alone now.
+    pub fn off(&self, target: i32, now: u64) -> bool {
+        self.target == target && self.until.is_some_and(|u| now < u)
+    }
+    /// Plugins know that it is after `target`, and let it.
+    pub fn on(&self, target: i32) -> bool {
+        self.target == target && self.until.is_none()
+    }
+}
+
+/// Between finding somebody and going at them, while a plugin listens: a mob lets go at once
+/// of whom it is to leave alone, and stands by for a tick if nobody was asked yet. (It could
+/// hit whom it finds next to it in the same tick.)
+pub fn waits(m: &mut Mob, cx: &mut Cx) -> bool {
+    let Some(target) = m.target else { return false };
+    if m.hunt.is_some_and(|h| h.off(target, cx.tick)) {
+        let _ = set_target(m, cx, None);
+        return false;
+    }
+    !m.hunt.is_some_and(|h| h.on(target))
+}
+
 /// Set a mob on somebody, or have it let go.
 pub fn set_target(m: &mut Mob, cx: &mut Cx, target: Option<i32>) -> Result<(), String> {
     let target = match target {

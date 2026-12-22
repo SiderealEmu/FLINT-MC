@@ -336,7 +336,7 @@ impl Sim {
         let hurt = self.hurt(target, h.sw.total, h.kind, Some(id), 0.0);
         if hurt {
             // The statistic counts the health the hit cost (`Player.attack`).
-            self.dealt_stats(id, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));
+            self.dealt_stats(id, target, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));
             match self.s.combat.knockback {
                 Flavor::Java => self.knock_player_on(target, h.knock_extra() as f64 * 0.5, h.look, old),
                 Flavor::Bedrock => self.knock_player_bedrock(target, h.apos, h.look, h.sw.sprint_knock, h.knock_level, old),

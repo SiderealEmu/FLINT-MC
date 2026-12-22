@@ -666,7 +666,7 @@ impl Pretty {
         }
     }
     fn quoted(&mut self, s: &str, color: &str) {
-        let q = quote_and_escape(s);
+        let q = crate::command::snbt::quote_and_escape(s);
         let (open, rest) = q.split_at(1);
         self.lit(open);
         self.styled(&rest[..rest.len() - 1], color);
@@ -763,36 +763,6 @@ impl Pretty {
             }
         }
     }
-}
-
-/// Vanilla `StringTag.quoteAndEscape`.
-fn quote_and_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    let mut q = None;
-    out.push(' ');
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' | '\'' => {
-                let q = *q.get_or_insert(if c == '"' { '\'' } else { '"' });
-                if q == c {
-                    out.push('\\');
-                }
-                out.push(c);
-            }
-            '\u{8}' => out.push_str("\\b"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\u{c}' => out.push_str("\\f"),
-            '\r' => out.push_str("\\r"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\x{:02x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    let q = q.unwrap_or('"');
-    out.replace_range(0..1, &q.to_string());
-    out.push(q);
-    out
 }
 
 /// `NbtUtils.toPrettyComponent`: the colored NBT text chat shows.
@@ -1045,6 +1015,9 @@ impl Sim {
                 }
                 let was_auto = self.command_block_auto(*pos, state);
                 crate::game::container::settle_items(ty, &mut c);
+                if ty == "lectern" {
+                    self.lectern_loaded(*pos, &mut c);
+                }
                 // A sculk block reads its data anew.
                 self.forget_listener(*pos);
                 self.world.set_block_entity(x, y, z, ty, c.clone());
@@ -1074,6 +1047,7 @@ impl Sim {
                 if self.players.contains_key(id) {
                     return Err(CmdError::key("commands.data.entity.invalid"));
                 }
+                crate::game::container::settle_entity(&mut c);
                 // In the entity's own level.
                 let id = *id;
                 self.in_ent_level(id, |s| {
@@ -1326,7 +1300,7 @@ mod tests {
         assert_eq!(path_set(&path("x"), &mut root, Tag::Int(1)).unwrap(), 0);
         assert_eq!(path_set(&path("list"), &mut root, snbt("[1,2,3]")).unwrap(), 1);
         assert_eq!(path_insert(&path("list"), &mut root, -1, &[Tag::String("a".into())]).unwrap(), 1);
-        assert_eq!(show(&root), r#"{x:1,list:[{"":1},{"":2},{"":3},{"":"a"}]}"#);
+        assert_eq!(show(&root), r#"{list:[1,2,3,"a"],x:1}"#);
         assert_eq!(path_get(&path("list[3]"), &root), vec![Tag::String("a".into())]);
         assert_eq!(path_set(&path("a.b.c"), &mut root, Tag::Byte(1)).unwrap(), 1);
         assert_eq!(path_get(&path("a.b.c"), &root), vec![Tag::Byte(1)]);
@@ -1347,8 +1321,8 @@ mod tests {
         let tag = snbt(r#"{y:{a:1b,"b c":"str",d:[I;1,2],e:1.5f,f:2.0d,g:3L,h:[{k:1},{k:2}]}}"#);
         assert_eq!(pretty(&tag).to_plain(), r#"{y: {a: 1b, "b c": "str", d: [I; 1, 2], e: 1.5f, f: 2.0d, g: 3L, h: [{k: 1}, {k: 2}]}}"#);
         assert_eq!(pretty(&snbt(r#"[1,2,3,"a"]"#)).to_plain(), r#"[1, 2, 3, "a"]"#);
-        assert_eq!(quote_and_escape("it's"), r#""it's""#);
-        assert_eq!(quote_and_escape(r#"say "hi""#), r#"'say "hi"'"#);
+        assert_eq!(crate::command::snbt::quote_and_escape("it's"), r#""it's""#);
+        assert_eq!(crate::command::snbt::quote_and_escape(r#"say "hi""#), r#"'say "hi"'"#);
     }
 
     #[test]

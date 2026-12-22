@@ -397,7 +397,7 @@ fn toasts_and_books_reach_each_edition_its_own_way() {
         .collect();
     assert_eq!(
         shown,
-        ["hand written_bookx1 {raw:\"Rules\"} by Flint resolved 1 pages {raw:\"One\"} {raw:\"§lTwo§r\nlines\"}", "open book offhand false", "hand stonex3"]
+        ["hand written_bookx1 {raw:\"Rules\"} by Flint resolved 1 pages {raw:\"One\"} {raw:\"§lTwo§r\\nlines\"}", "open book offhand false", "hand stonex3"]
     );
     assert!(s.players[&java].inv.slots[selected].stacks_with(&stone) && s.players[&java].inv.slots[selected].count == 3);
 

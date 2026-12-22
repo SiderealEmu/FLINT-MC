@@ -121,38 +121,63 @@ impl BlockInv {
     }
 }
 
+/// The components of an item somebody typed as data, the way they are after vanilla has read
+/// them: in full, without what the item has anyway, and without what cannot be read.
+pub fn settle_item(t: &mut Tag) {
+    let Tag::Compound(c) = t else { return };
+    let Some(given) = c.get("components") else { return };
+    let id = c.str("id").and_then(|id| crate::data::items::item_id(id.strip_prefix("minecraft:").unwrap_or(id)));
+    let read = super::component_format::patch(given).val.and_then(|t| if let Tag::Compound(c) = t { Some(c) } else { None });
+    let kept = id.and_then(|id| ItemStack::with_patch(id, 1, read).components).map(|c| *c).unwrap_or_default();
+    c.insert("components", Tag::Compound(kept));
+}
+
+/// `ItemCost`: components a paid item has to have, those that every such item has as well.
+fn settle_cost(t: &mut Tag) {
+    let Tag::Compound(c) = t else { return };
+    let Some(given) = c.get("components") else { return };
+    let read = super::component_format::exact(given).val;
+    c.insert("components", read.unwrap_or_else(|| Tag::Compound(Compound::new())));
+}
+
+/// The items in an entity's data as somebody typed them, and in that of its passengers.
+pub fn settle_entity(c: &mut Compound) {
+    for (k, v) in &mut c.0 {
+        match (k.as_str(), v) {
+            ("Item" | "item" | "weapon" | "FireworksItem", v) => settle_item(v),
+            ("Items" | "Inventory", Tag::List(_, l)) => l.iter_mut().for_each(settle_item),
+            ("equipment", Tag::Compound(e)) => e.0.iter_mut().for_each(|(_, v)| settle_item(v)),
+            ("Offers", Tag::Compound(offers)) => {
+                for (_, v) in offers.0.iter_mut().filter(|(k, _)| k == "Recipes") {
+                    let Tag::List(_, trades) = v else { continue };
+                    for (k, v) in trades.iter_mut().filter_map(|t| if let Tag::Compound(c) = t { Some(c) } else { None }).flat_map(|c| &mut c.0) {
+                        match k.as_str() {
+                            "sell" => settle_item(v),
+                            "buy" | "buyB" => settle_cost(v),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            ("Passengers", Tag::List(_, l)) => {
+                for p in l {
+                    if let Tag::Compound(p) = p {
+                        settle_entity(p);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The items in a block entity's data as somebody typed them (`/setblock`, `/data`), the
 /// way they are after vanilla has read them: full ids, a count and a slot each, components
 /// in full, and nothing that is no item or has no place.
 pub fn settle_items(ty: &'static str, c: &mut Compound) {
-    use crate::command::reader::short_id;
-    /// Of the values only those that matter most are looked at.
-    fn readable(k: &str, v: &Tag) -> bool {
-        let name = short_id(k.strip_prefix('!').unwrap_or(k));
-        let within = |lo: i64, hi: i64| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).is_some_and(|n| (lo..=hi).contains(&n));
-        crate::data::items::COMPONENT_TYPES.contains(&name)
-            && match name {
-                _ if k.starts_with('!') => true,
-                "damage" => within(0, i32::MAX as i64),
-                "max_damage" => within(1, i32::MAX as i64),
-                "max_stack_size" => within(1, 99),
-                "enchantments" | "stored_enchantments" => {
-                    v.as_compound().is_some_and(|c| c.0.iter().all(|(id, n)| crate::game::enchant::by_key(short_id(id)).is_some() && n.as_i64().is_some_and(|n| (1..=255).contains(&n))))
-                }
-                _ => true,
-            }
-    }
-    fn item(t: Tag) -> Option<Compound> {
-        let Tag::Compound(mut c) = t else { return None };
-        if let Some((_, Tag::Compound(comps))) = c.0.iter_mut().find(|(k, _)| k == "components") {
-            // One component that cannot be read, and none of them are.
-            if comps.0.iter().all(|(k, v)| readable(k, v)) {
-                *comps = crate::command::args::full_components(std::mem::take(comps));
-            } else {
-                comps.0.clear();
-            }
-        }
-        Some(c)
+    fn item(mut t: Tag) -> Option<Compound> {
+        settle_item(&mut t);
+        if let Tag::Compound(c) = t { Some(c) } else { None }
     }
     let one = match ty {
         "jukebox" => "RecordItem",
@@ -318,8 +343,9 @@ mod tests {
             ("chest", r#"{Items:[{id:"dirt"}],LootTable:"chests/igloo_chest"}"#, r#"{LootTable: "minecraft:chests/igloo_chest"}"#),
             ("hopper", r#"{Items:[{Slot:4b,id:"dirt"},{Slot:5b,id:"dirt"}],TransferCooldown:5b}"#, r#"{Items: [{Slot: 4b, count: 1, id: "minecraft:dirt"}], TransferCooldown: 5}"#),
             ("chest", r#"{Items:[{id:"iron_sword",components:{damage:3,"!lore":{},enchantments:{sharpness:2}}}]}"#, r#"{Items: [{Slot: 0b, components: {"!minecraft:lore": {}, "minecraft:damage": 3, "minecraft:enchantments": {"minecraft:sharpness": 2}}, count: 1, id: "minecraft:iron_sword"}]}"#),
-            ("chest", r#"{Items:[{id:"iron_sword",components:{damage:3,max_stack_size:200}},{Slot:1b,id:"stone",components:{nope:1}}]}"#, r#"{Items: [{Slot: 0b, count: 1, id: "minecraft:iron_sword"}, {Slot: 1b, count: 1, id: "minecraft:stone"}]}"#),
-            ("lectern", r#"{Book:{id:"written_book",components:{written_book_content:{pages:["a","b"]}}},Page:9}"#, r#"{Book: {components: {"minecraft:written_book_content": {pages: [{raw: "a"}, {raw: "b"}]}}, count: 1, id: "minecraft:written_book"}, Page: 1}"#),
+            ("chest", r#"{Items:[{id:"iron_sword",components:{damage:3,max_stack_size:200}},{Slot:1b,id:"stone",components:{nope:1}}]}"#, r#"{Items: [{Slot: 0b, components: {"minecraft:damage": 3}, count: 1, id: "minecraft:iron_sword"}, {Slot: 1b, count: 1, id: "minecraft:stone"}]}"#),
+            ("lectern", r#"{Book:{id:"written_book",components:{written_book_content:{title:t,author:x,pages:["a","b"]}}},Page:9}"#, r#"{Book: {components: {"minecraft:written_book_content": {author: "x", pages: [{raw: "a"}, {raw: "b"}], title: {raw: "t"}}}, count: 1, id: "minecraft:written_book"}, Page: 1}"#),
+            ("chest", r#"{Items:[{id:"stone",components:{damage:3,enchantments:{sharpness:3,smite:300},lore:["a",{nope:1}],food:{nutrition:1}}}]}"#, r#"{Items: [{Slot: 0b, components: {"minecraft:damage": 3, "minecraft:enchantments": {"minecraft:sharpness": 3}, "minecraft:lore": ["a"]}, count: 1, id: "minecraft:stone"}]}"#),
             ("lectern", r#"{Book:{id:"nope"},Page:3}"#, "{}"),
             ("jukebox", r#"{RecordItem:{id:"music_disc_cat"}}"#, r#"{RecordItem: {count: 1, id: "minecraft:music_disc_cat"}}"#),
             ("decorated_pot", r#"{item:{id:"stone"}}"#, r#"{item: {count: 1, id: "minecraft:stone"}}"#),

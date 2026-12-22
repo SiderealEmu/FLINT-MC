@@ -219,6 +219,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Bedrock: blocks a piston moves are shown on their way, with the arm
 - [x] Item components Java clients were never sent (fireworks, player heads, container
   contents, custom model data, attributes, foods, tools, mob variants and the rest)
+- [x] A session of about 180 actions by two Java players on Flint and on vanilla, compared
+  packet by packet (`tools/parity/java_diff.py`): arm swings, the outer layer of skins,
+  creative reach, damage hearts, the sounds of a player's own death and of whoever moves
+  while making them, `/data` on a mob in sight
 - [x] Every vanilla block and item tried on Flint and on vanilla side by side, about 40,000
   cases: placed, clicked, dug, powered, wetted, shot at, covered, stacked, and clicked with
   every tool (`tools/sweep_bot.py`)
@@ -289,7 +293,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   tridents, fishing, wear, experience and drops
 - [x] Data packs: damage types of their own, changes to vanilla's and to the tags that say how
   damage is applied, and the `damage_type` of an item in the hand
-- [ ] Values typed for item components are checked as vanilla does, with its messages
+- [x] Values typed for item components, item tests, texts and dialogs are checked as vanilla
+  does, with its messages, and stored in the form vanilla gives them
+- [ ] Item modifiers for data packs and `/item modify`: Flint runs 24 of vanilla's 42 kinds
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
@@ -500,10 +506,13 @@ side ([guide](plugin-sdk/README.md)).
 - [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
   players (also from everyone without a permission), other players' inventories and ender
   chests open for changes, workstations and a trash chest without a block, a time and
-  weather of their own, fire and frost, ping, names in Java's player list, the lines for
+  weather of their own, fire and frost, ping, names in the player list, the lines for
   joining, leaving and dying, loading a far chunk. Tested with scripted clients.
-- [ ] Names in Bedrock's player list and above heads, scoreboard teams and the server list
-  entry through the API (today plugins use the vanilla commands)
+- [x] Words in the chat to click on (Bedrock, whose chat cannot be clicked on, reads what a
+  click would do), names in both editions' player lists, text and colours for the names above
+  heads, the server list entry. The prefix, colour and suffix of a real team show above heads
+  on Bedrock too. Tested with scripted clients.
+- [ ] The scoreboard and its teams through the API (today plugins use the vanilla commands)
 - [x] Recipes of a plugin's own: crafting (shaped and shapeless), furnaces, blast furnaces,
   smokers, campfires and the stonecutter, with plugin items as ingredients and results, on
   both editions. Tested with scripted clients.
@@ -529,6 +538,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunks coming into play.
   Tested with scripted clients.
+- [x] More of what players and their animals do as events: beds, teleports, hotbar slots,
+  hunger, levels, crafting, enchanting, trades, advancements, containers opened and
+  closed, taming, breeding, riding, whom mobs go after, and the weather. Tested in unit
+  tests and with scripted clients
 - [x] Plugins change how much a hit hurts (not only cancel it), what comes up on a fishing
   rod, and how long a fish takes to bite.
 - [x] Moving mobs and other entities between dimensions

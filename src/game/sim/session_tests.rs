@@ -1,0 +1,203 @@
+//! What the clients around are told of ordinary actions, where a side by side run with
+//! Mojang's server (tools/parity/java_diff.py) once found Flint silent or too loud. On the
+//! flat test world (grass top at y = -61).
+
+use super::environment_tests::join;
+use super::interact_tests::{Rx, block, click, drain, give, held, sounds, survival};
+use super::redstone_tests::{TestSim, sim};
+use super::update::P;
+use super::*;
+use crate::nbt::Tag;
+
+const AT: P = [0, -60, 2];
+
+/// Somebody at 0.5 0.5 and an onlooker, both in Survival.
+fn pair(name: &str) -> (TestSim, (i32, Rx), (i32, Rx)) {
+    let mut s = sim(name);
+    let (a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (b, mut rb) = join(&mut s, [3.5, -60.0, 0.5]);
+    survival(&mut s, a);
+    survival(&mut s, b);
+    s.track_players();
+    s.flush();
+    drain(&mut ra);
+    drain(&mut rb);
+    (s, (a, ra), (b, rb))
+}
+
+fn cmd(s: &mut Sim, c: &str) -> String {
+    s.console_command(c, false).join("\n")
+}
+
+/// Each swing of `id` in what was heard: whether its own client is told as well.
+fn swings(l: &[Arc<Event>], who: i32) -> Vec<bool> {
+    l.iter()
+        .filter_map(|e| match &**e {
+            Event::Swing { id, own, .. } if *id == who => Some(*own),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_right_click_that_does_something_swings_the_arm() {
+    let (mut s, (a, _ra), (_, mut rb)) = pair("session_swing");
+    s.command_setblock(AT, "lever[face=floor]");
+    click(&mut s, a, AT);
+    assert_eq!(swings(&drain(&mut rb), a), [false], "the player's own client saw it coming");
+    // A swing under way goes on for its first half.
+    s.tick += 1;
+    click(&mut s, a, AT);
+    assert_eq!(swings(&drain(&mut rb), a), [false; 0]);
+    s.tick += 10;
+    s.command_setblock(AT, "stone");
+    give(&mut s, a, "stick", 1);
+    click(&mut s, a, AT);
+    assert_eq!(swings(&drain(&mut rb), a), [false; 0], "nothing happened");
+    give(&mut s, a, "dirt", 1);
+    s.use_item_on(a, 0, AT[0], AT[1], AT[2], 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(block(&s, [AT[0], AT[1] + 1, AT[2]]), "dirt");
+    assert_eq!(swings(&drain(&mut rb), a), [false]);
+}
+
+#[test]
+fn others_see_the_outer_layer_of_a_skin() {
+    let (mut s, (a, mut ra), (_, mut rb)) = pair("session_skin");
+    s.handle(ToGame::SkinLayers { id: a, parts: 0x7f, left_handed: true });
+    s.flush();
+    for heard in [drain(&mut ra), drain(&mut rb)] {
+        assert!(heard.iter().any(|e| matches!(&**e, Event::Look { id, look } if *id == a && look.skin_parts == 0x7f && look.left_handed)));
+        assert!(heard.iter().any(|e| matches!(&**e, Event::HatShown { on: true, .. })));
+    }
+}
+
+#[test]
+fn others_are_told_a_players_attributes() {
+    let (mut s, (a, _ra), (_, mut rb)) = pair("session_attributes");
+    cmd(&mut s, &format!("attribute p{a} scale base set 2"));
+    s.flush();
+    assert!(drain(&mut rb).iter().any(|e| matches!(&**e, Event::Attributes { id, list, .. } if *id == a && !list.is_empty())));
+}
+
+/// Only what changed of a player's equipment is sent, and hands swapped as just that.
+#[test]
+fn worn_items_are_told_slot_by_slot() {
+    let (mut s, (a, _ra), (_, mut rb)) = pair("session_equipment");
+    let mut told = |s: &mut Sim| {
+        s.flush();
+        let l = drain(&mut rb);
+        l.iter()
+            .filter_map(|e| match &**e {
+                Event::Equipment { id, changed, swapped, .. } if *id == a => Some((*changed, *swapped)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    give(&mut s, a, "torch", 1);
+    assert_eq!(told(&mut s), [(1, false)]);
+    cmd(&mut s, &format!("item replace entity p{a} armor.head with iron_helmet"));
+    assert_eq!(told(&mut s), [(1 << 5, false)]);
+    s.handle(ToGame::SwapHands { id: a });
+    assert_eq!(told(&mut s), [(3, true)]);
+    assert_eq!(told(&mut s), []);
+}
+
+/// Blocks with a click of their own that says nothing to the item in the hand.
+#[test]
+fn blocks_go_up_against_bells_and_vaults() {
+    let (mut s, (a, _ra), _) = pair("session_against");
+    for b in ["bell[attachment=floor,facing=north]", "vault"] {
+        s.command_setblock(AT, b);
+        let above = [AT[0], AT[1] + 1, AT[2]];
+        s.command_setblock(above, "air");
+        give(&mut s, a, "stone", 1);
+        s.use_item_on(a, 0, AT[0], AT[1], AT[2], 1, [0.5, 1.0, 0.5], false);
+        assert_eq!(block(&s, above), "stone", "on a {b}");
+        assert_eq!(held(&s, a).1, 0);
+    }
+}
+
+#[test]
+fn a_beacon_taken_away_powers_down() {
+    let (mut s, _, (_, mut rb)) = pair("session_beacon");
+    s.command_setblock(AT, "beacon");
+    assert!(!sounds(&drain(&mut rb)).contains(&"block.beacon.deactivate"));
+    s.command_setblock(AT, "air");
+    let heard = sounds(&drain(&mut rb));
+    assert_eq!(heard.iter().filter(|n| **n == "block.beacon.deactivate").count(), 1, "{heard:?}");
+}
+
+/// A blow of more than two points shows a dark heart for each two; the one who dies hears it.
+#[test]
+fn hearts_fly_and_the_dying_hear_it() {
+    let (mut s, (a, _ra), (b, mut rb)) = pair("session_hearts");
+    give(&mut s, a, "netherite_sword", 1);
+    let p = s.players.get_mut(&a).unwrap();
+    p.refresh_attrs();
+    p.attack_ticker = 1000;
+    s.handle(ToGame::Attack { id: a, target: b });
+    let heard = drain(&mut rb);
+    let hearts = heard.iter().any(|e| matches!(&**e, Event::Cmd(c) if matches!(&**c, crate::game::command_out::CmdEvent::Particle { count, .. } if *count >= 1)));
+    assert!(hearts, "{heard:?}");
+    cmd(&mut s, &format!("kill p{b}"));
+    assert!(drain(&mut rb).iter().any(|e| matches!(&**e, Event::Died { id } if *id == b)));
+}
+
+/// `/data merge` changes a mob where it stands: nobody loses sight of it.
+#[test]
+fn a_mob_changed_by_a_command_stays_in_sight() {
+    let (mut s, _, (_, mut rb)) = pair("session_data");
+    cmd(&mut s, "summon cow 0.5 -60 3.5 {NoAI:1b,active_effects:[{id:\"speed\",amplifier:1b,duration:-1}]}");
+    s.track_mobs();
+    assert!(drain(&mut rb).iter().any(|e| matches!(&**e, Event::MobsShown(_))));
+    let cow = *s.mobs.list.keys().next().unwrap();
+    let speed = |s: &Sim| s.mobs.list[&cow].attrs.get(crate::game::attribute::MOVEMENT_SPEED);
+    let was = speed(&s);
+    cmd(&mut s, "data merge entity @e[type=cow,limit=1] {CustomName:\"Moo\",Health:4f}");
+    s.track_mobs();
+    let heard = drain(&mut rb);
+    assert!(!heard.iter().any(|e| matches!(&**e, Event::MobsHidden(_) | Event::MobsShown(_))), "{heard:?}");
+    assert_eq!(s.mobs.list[&cow].health, 4.0);
+    assert_eq!(speed(&s), was, "still quick from its potion");
+}
+
+/// A summoned mob that says nothing of its health has all that its attributes allow.
+#[test]
+fn a_mob_begins_with_all_its_health() {
+    let mut s = sim("session_health");
+    cmd(&mut s, "summon horse 0.5 -60 3.5 {attributes:[{id:\"max_health\",base:20}]}");
+    assert_eq!(s.mobs.list.values().map(|m| m.health).collect::<Vec<_>>(), [20.0]);
+}
+
+/// Items go by the name their data gives them.
+#[test]
+fn items_are_named_in_messages() {
+    use super::commands::item_name;
+    let key = |item: &str, component: &str, value: Tag| {
+        let mut st = ItemStack::new(items::item_id(item).unwrap(), 1);
+        st.set_component(component, value);
+        format!("{:?}", item_name(&st))
+    };
+    let text = |s: &str| Tag::String(s.into());
+    let mut potion = crate::nbt::Compound::new();
+    potion.insert("potion", text("minecraft:long_swiftness"));
+    assert!(key("potion", "potion_contents", Tag::Compound(potion)).contains("item.minecraft.potion.effect.swiftness"));
+    assert!(key("shield", "base_color", text("red")).contains("item.minecraft.shield.red"));
+    let mut book = crate::nbt::Compound::new();
+    book.insert("title", text("My days"));
+    assert!(key("written_book", "written_book_content", Tag::Compound(book)).contains("My days"));
+}
+
+/// Sounds at a place reach Java players as far as they carry, and no farther.
+#[test]
+fn far_sounds_are_not_sent() {
+    let (mut s, _, (b, mut rb)) = pair("session_far");
+    let sound = |volume| Event::Sound { java: "block.stone.break", bedrock: "", pos: [23.5, -60.0, 0.5], volume, pitch: 1.0 };
+    s.broadcast(sound(1.0));
+    assert!(sounds(&drain(&mut rb)).is_empty(), "20 blocks away");
+    s.broadcast(sound(2.0));
+    assert_eq!(sounds(&drain(&mut rb)).len(), 1);
+    s.players.get_mut(&b).unwrap().snap.pos.x = 8.5;
+    s.broadcast(sound(1.0));
+    assert_eq!(sounds(&drain(&mut rb)).len(), 1);
+}

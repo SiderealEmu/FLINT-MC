@@ -346,6 +346,16 @@ fn render(t: &Tag, out: &mut String, legacy: bool, stack: &mut Vec<Style>) {
                 out.push_str(sc.str("value").unwrap_or(""));
             } else if let Some(sel) = c.str("selector") {
                 out.push_str(sel);
+            } else if let Some(sprite) = c.str("sprite") {
+                // A picture from an atlas: its fallback, or its name in brackets.
+                match c.get("fallback") {
+                    Some(f) => render(f, out, legacy, stack),
+                    None => {
+                        let short = |s: &str| s.strip_prefix("minecraft:").unwrap_or(s).to_string();
+                        let atlas = c.str("atlas").map(short).filter(|a| a != "blocks").map_or(String::new(), |a| format!("@{a}"));
+                        out.push_str(&format!("[{}{atlas}]", short(sprite)));
+                    }
+                }
             } else if c.get("player").is_some() || c.str("object") == Some("player") {
                 // An object component (a player head): its fallback, or vanilla's default.
                 match c.get("fallback") {

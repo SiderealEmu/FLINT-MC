@@ -249,6 +249,8 @@ impl Play {
     }
 
     pub(super) fn send_suggestions(&mut self, transaction: i32, start: u32, len: u32, list: &[(String, Option<Text>)]) {
+        // (`Suggestions.EMPTY`.)
+        let (start, len) = if list.is_empty() { (0, 0) } else { (start, len) };
         self.c.send(cb::COMMAND_SUGGESTIONS, |b| {
             b.var(transaction);
             b.var(start as i32);

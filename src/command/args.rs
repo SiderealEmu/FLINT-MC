@@ -1,10 +1,13 @@
 //! Parsing command arguments, one function per vanilla argument type. The parsed values
 //! are resolved against the world when the command runs.
 
+use super::grammar::Grammar;
 use super::reader::{CResult, CmdError, Reader, short_id, t};
 use super::selector::{self, Range, Selector};
 use super::snbt;
 use super::tree::Parser;
+use crate::game::item::ItemStack;
+use crate::game::{codec, component_format};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use uuid::Uuid;
@@ -78,6 +81,18 @@ pub struct BlockPredicate {
 pub struct ItemInput {
     pub id: u16,
     pub components: Option<Compound>,
+}
+
+impl ItemInput {
+    /// So many of the item, if there can be such a stack (`ItemInput.createItemStack`).
+    pub fn stack(&self, count: i32) -> CResult<ItemStack> {
+        let stack = ItemStack::with_patch(self.id, count.clamp(1, 99) as u8, self.components.clone());
+        let max = stack.max_stack() as i32;
+        if count > max {
+            return Err(CmdError::tr("arguments.item.overstacked", vec![t(format!("minecraft:{}", crate::data::items::item(self.id).name)), t(max)]));
+        }
+        stack.wrong().map_or(Ok(stack), |e| Err(CmdError::tr("arguments.item.malformed", vec![t(e)])))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -336,17 +351,17 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         Parser::Component => {
             let start = r.pos;
             let tag = snbt::parse_tag(r)?;
-            check_component(&tag).map_err(|m| {
-                let e = CmdError::tr("argument.component.invalid", vec![t(m)]);
-                e.at_pos(r, start)
-            })?;
-            Arg::Text(Text(tag))
+            match crate::game::component_format::text(&tag).result() {
+                Ok(text) => Arg::Text(Text(text)),
+                Err(e) => return Err(CmdError::tr("argument.component.invalid", vec![t(e)]).at_pos(r, start)),
+            }
         }
         Parser::Style => {
             let start = r.pos;
-            match snbt::parse_tag(r)? {
-                Tag::Compound(c) => Arg::Compound(c),
-                _ => return Err(CmdError::tr("argument.style.invalid", vec![t("not a compound")]).at_pos(r, start)),
+            let tag = snbt::parse_tag(r)?;
+            match crate::game::component_format::style(&tag).result() {
+                Ok(Tag::Compound(style)) => Arg::Compound(style),
+                e => return Err(CmdError::tr("argument.style.invalid", vec![t(e.err().unwrap_or_default())]).at_pos(r, start)),
             }
         }
         Parser::Message => Arg::Message(message(r, ctx)?),
@@ -570,10 +585,10 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         Parser::Dialog => {
             if r.can_read() && matches!(r.peek(), '{' | '[' | '"' | '\'') {
                 let tag = snbt::parse_tag(r)?;
-                if let Err(e) = check_dialog(&tag) {
-                    return Err(CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(&e)]).at(r));
+                match crate::game::dialog_format::dialog(&tag).result() {
+                    Ok(dialog) => Arg::Inline(IdOrInline::Inline(dialog)),
+                    Err(e) => return Err(CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(&e)]).at(r)),
                 }
-                Arg::Inline(IdOrInline::Inline(tag))
             } else {
                 if !(r.can_read() && super::reader::is_id_char(r.peek())) {
                     return Err(CmdError::key("snbt.parser.expected_unquoted_string").at(r));
@@ -654,24 +669,6 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             }
         }
     })
-}
-
-/// The first checks vanilla's `Dialog.DIRECT_CODEC` makes on an inline dialog, with its
-/// error text (the client decodes the rest itself).
-fn check_dialog(tag: &crate::nbt::Tag) -> Result<(), String> {
-    use crate::nbt::Tag;
-    let Tag::Compound(c) = tag else { return Err(format!("Not a map: {}", snbt::to_snbt(tag))) };
-    let map = || format!("MapLike[{}]", snbt::to_snbt(tag));
-    let Some(ty) = c.get("type") else { return Err(format!("No key type in {}", map())) };
-    let ty = ty.as_str().map(full_id).unwrap_or_default();
-    const TYPES: [&str; 5] = ["minecraft:notice", "minecraft:confirmation", "minecraft:multi_action", "minecraft:server_links", "minecraft:dialog_list"];
-    if !TYPES.contains(&ty.as_str()) {
-        return Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:dialog_type]: {ty}"));
-    }
-    if c.get("title").is_none() {
-        return Err(format!("No key title in {}", map()));
-    }
-    Ok(())
 }
 
 /// Whether a registry holds an id, for the registries checked while parsing (vanilla's
@@ -1004,6 +1001,20 @@ fn block_predicate(r: &mut Reader) -> CResult<BlockPredicate> {
     Ok(BlockPredicate { id: name, tag, props, nbt })
 }
 
+/// The name of a component an item can be given (`ItemParser.readComponentType`).
+fn component_type(r: &mut Reader) -> CResult<String> {
+    if !r.can_read() {
+        return Err(CmdError::key("arguments.item.component.expected").at(r));
+    }
+    let start = r.pos;
+    let id = component_key(r)?;
+    if id.strip_prefix("minecraft:").is_some_and(component_format::is_stored) {
+        return Ok(id);
+    }
+    r.pos = start;
+    Err(CmdError::tr("arguments.item.component.unknown", vec![t(&id)]).at(r))
+}
+
 fn component_key(r: &mut Reader) -> CResult<String> {
     let start = r.pos;
     while r.can_read() && super::reader::is_id_char(r.peek()) {
@@ -1033,35 +1044,37 @@ fn item_input(r: &mut Reader) -> CResult<ItemInput> {
         r.skip_ws();
         while r.can_read() && r.peek() != ']' {
             r.skip_ws();
-            let ks = r.pos;
             let neg = r.can_read() && r.peek() == '!';
             if neg {
                 r.skip();
             }
-            let key = component_key(r)?;
-            if !crate::data::items::COMPONENT_TYPES.contains(&short_id(&key)) {
-                r.pos = ks;
-                return Err(CmdError::tr("arguments.item.component.unknown", vec![t(&key)]).at(r));
+            let key = component_type(r)?;
+            let no = format!("!{key}");
+            if c.get(&key).is_some() || c.get(&no).is_some() {
+                return Err(CmdError::tr("arguments.item.component.repeated", vec![t(&key)]));
             }
-            let stored = if neg { format!("!{key}") } else { key.clone() };
-            if c.get(&stored).is_some() || c.get(&if neg { key.clone() } else { format!("!{key}") }).is_some() {
-                r.pos = ks;
-                return Err(CmdError::tr("arguments.item.component.repeated", vec![t(&key)]).at(r));
-            }
-            r.skip_ws();
             if neg {
-                c.insert(stored, Tag::Compound(Compound::new()));
+                c.insert(no, Tag::Compound(Compound::new()));
             } else {
+                r.skip_ws();
                 r.expect('=')?;
                 r.skip_ws();
-                let v = normalize_component(short_id(&key), snbt::parse_tag(r)?);
-                c.insert(stored, v);
+                let start = r.pos;
+                let v = snbt::parse_tag(r)?;
+                let v = component_format::component(short_id(&key), &v).result().map_err(|e| {
+                    r.pos = start;
+                    CmdError::tr("arguments.item.component.malformed", vec![t(&key), t(e)]).at(r)
+                })?;
+                c.insert(key, v);
             }
             r.skip_ws();
-            if r.can_read() && r.peek() == ',' {
-                r.skip();
-            } else if !(r.can_read() && r.peek() == ']') {
-                return Err(CmdError::tr("parsing.expected", vec![t(']')]).at(r));
+            if !(r.can_read() && r.peek() == ',') {
+                break;
+            }
+            r.skip();
+            r.skip_ws();
+            if !r.can_read() {
+                return Err(CmdError::key("arguments.item.component.expected").at(r));
             }
         }
         r.expect(']')?;
@@ -1091,193 +1104,122 @@ fn item_input(r: &mut Reader) -> CResult<ItemInput> {
     Ok(ItemInput { id: item, components: comps })
 }
 
-/// An item's components with their full ids, each as vanilla's codec would store it.
-pub(crate) fn full_components(c: Compound) -> Compound {
-    let mut out = Compound::new();
-    for (k, v) in c.0 {
-        let (no, id) = k.strip_prefix('!').map_or(("", k.as_str()), |id| ("!", id));
-        let v = normalize_component(short_id(id), v);
-        out.insert(if id.contains(':') { k } else { format!("{no}minecraft:{id}") }, v);
-    }
-    out
-}
-
-/// A component value as vanilla's codec would store it: enchantment maps keyed by full ids
-/// (`{silk_touch:1}` becomes `{"minecraft:silk_touch":1}`).
-fn normalize_component(name: &str, v: Tag) -> Tag {
-    match (name, v) {
-        ("enchantments" | "stored_enchantments", Tag::Compound(c)) => {
-            let mut out = Compound::new();
-            for (k, val) in c.0 {
-                let k = if k.contains(':') { k } else { format!("minecraft:{k}") };
-                out.insert(k, val);
-            }
-            Tag::Compound(out)
-        }
-        ("note_block_sound", Tag::String(s)) => Tag::String(namespaced(s)),
-        ("banner_patterns", Tag::List(t, mut l)) => {
-            for e in &mut l {
-                if let Tag::Compound(c) = e {
-                    full_id_at(c, "pattern");
-                }
-            }
-            Tag::List(t, l)
-        }
-        ("container_loot", Tag::Compound(mut c)) => {
-            full_id_at(&mut c, "loot_table");
-            if let Some(seed) = c.int("seed") {
-                c.insert("seed", Tag::Long(seed));
-            }
-            Tag::Compound(c)
-        }
-        ("lock", Tag::Compound(mut c)) => {
-            full_id_at(&mut c, "items");
-            Tag::Compound(c)
-        }
-        ("container", Tag::List(t, mut l)) => {
-            for e in &mut l {
-                if let Tag::Compound(c) = e
-                    && let Some(Tag::Compound(item)) = c.0.iter_mut().find(|(k, _)| k == "item").map(|(_, v)| v)
-                {
-                    full_template(item);
-                }
-            }
-            Tag::List(t, l)
-        }
-        ("bundle_contents" | "charged_projectiles", Tag::List(t, mut l)) => {
-            for e in &mut l {
-                if let Tag::Compound(item) = e {
-                    full_template(item);
-                }
-            }
-            Tag::List(t, l)
-        }
-        ("use_remainder" | "sulfur_cube_content", Tag::Compound(mut item)) => {
-            full_template(&mut item);
-            Tag::Compound(item)
-        }
-        // Book text is "filterable": a bare page or title is stored as `{raw: ...}`.
-        ("writable_book_content" | "written_book_content", Tag::Compound(mut c)) => {
-            let wrap = |v: Tag| match v {
-                Tag::Compound(x) if x.get("raw").is_some() => Tag::Compound(x),
-                v => {
-                    // In a list of mixed kinds the parser wraps a bare value as `{"": value}`.
-                    let v = match v {
-                        Tag::Compound(mut x) if x.0.len() == 1 && x.0[0].0.is_empty() => x.0.remove(0).1,
-                        v => v,
-                    };
-                    let mut o = Compound::new();
-                    o.insert("raw", v);
-                    Tag::Compound(o)
-                }
-            };
-            for (k, val) in c.0.iter_mut() {
-                match (k.as_str(), std::mem::replace(val, Tag::Byte(0))) {
-                    ("pages", Tag::List(_, l)) if !l.is_empty() => *val = Tag::List(10, l.into_iter().map(wrap).collect()),
-                    ("title", v) => *val = wrap(v),
-                    (_, v) => *val = v,
-                }
-            }
-            Tag::Compound(c)
-        }
-        (_, v) => crate::game::item::full_form(name, v),
-    }
-}
-
-/// An `ItemStackTemplate`: the item's full id, no count of one, its components in full.
-fn full_template(item: &mut Compound) {
-    full_id_at(item, "id");
-    if item.int("count") == Some(1) {
-        item.remove("count");
-    }
-    if let Some(Tag::Compound(c)) = item.0.iter_mut().find(|(k, _)| k == "components").map(|(_, v)| v) {
-        *c = full_components(std::mem::take(c));
-    }
-}
-
-/// An id with its namespace (`#` tags too).
-fn namespaced(s: String) -> String {
-    match s.strip_prefix('#') {
-        _ if s.contains(':') => s,
-        Some(tag) => format!("#minecraft:{tag}"),
-        None => format!("minecraft:{s}"),
-    }
-}
-
-fn full_id_at(c: &mut Compound, key: &str) {
-    if let Some(Tag::String(s)) = c.0.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v) {
-        *s = namespaced(std::mem::take(s));
-    }
-}
+const COUNT: &str = "minecraft:count";
 
 fn item_predicate(r: &mut Reader) -> CResult<ItemPredicate> {
-    let start = r.pos;
-    let mut p = ItemPredicate { any: false, item: None, tag: None, tests: Vec::new() };
-    if r.can_read() && r.peek() == '*' {
-        r.skip();
-        p.any = true;
-    } else if r.can_read() && r.peek() == '#' {
-        r.skip();
-        let id = r.read_id()?;
-        if crate::data::items::tags().item(short_id(&id)).is_none() {
-            // `ItemPredicateArgument` reports it after the id (block tags go back to the `#`).
-            return Err(CmdError::tr("arguments.item.tag.unknown", vec![t(&id)]).at(r));
+    Grammar::new(r).parse(Grammar::item_filter)
+}
+
+/// The rules of `ComponentPredicateParser`, with the types of `ItemPredicateArgument`.
+impl Grammar<'_> {
+    fn item_filter(&mut self) -> Option<ItemPredicate> {
+        let mut p = self.filter_type()?;
+        if self.attempt(|g| g.one("[")).is_some() {
+            if let Some(tests) = self.attempt(Self::filter_tests) {
+                p.tests.extend(tests);
+            }
+            self.one("]")?;
         }
-        p.tag = Some(id);
-    } else {
-        let id = r.read_id()?;
-        // An item a plugin added (`gems:ruby`): the item that carries it, with its mark.
-        let plugin = crate::plugin::content::get().and_then(|c| c.item(&id).map(|it| c.stack(it, 1).id));
-        let Some(item) = plugin.or_else(|| id.strip_prefix("minecraft:").and_then(crate::data::items::item_id)) else {
-            r.pos = start;
-            return Err(CmdError::tr("argument.item.id.invalid", vec![t(&id)]).at(r));
+        Some(p)
+    }
+
+    /// `ResourceLookupRule`: an id, and what `find` makes of it.
+    fn looked_up<T>(&mut self, find: impl FnOnce(&str) -> Result<T, &'static str>) -> Option<T> {
+        self.r.skip_ws();
+        let start = self.r.pos;
+        let id = match self.r.read_id() {
+            Ok(id) if self.r.pos > start => id,
+            _ => {
+                self.complain(start, CmdError::key("argument.id.invalid"));
+                return None;
+            }
         };
-        p.item = Some(item);
-        if plugin.is_some() {
-            let mut mark = Compound::new();
-            mark.insert(crate::plugin::content::MARK, Tag::String(id));
-            p.tests.push(vec![ItemTest::Predicate { name: "minecraft:custom_data".into(), value: Tag::Compound(mark), negate: false }]);
-        }
+        find(&id).map_err(|key| self.complain(start, CmdError::tr(key, vec![t(&id)]).at(self.r))).ok()
     }
-    if r.can_read() && r.peek() == '[' {
-        r.skip();
-        r.skip_ws();
-        let mut group: Vec<ItemTest> = Vec::new();
-        while r.can_read() && r.peek() != ']' {
-            r.skip_ws();
-            let neg = r.can_read() && r.peek() == '!';
-            if neg {
-                r.skip();
-            }
-            let key = component_key(r)?;
-            r.skip_ws();
-            let test = if r.can_read() && r.peek() == '=' {
-                r.skip();
-                r.skip_ws();
-                ItemTest::Component { name: key, value: Some(snbt::parse_tag(r)?), negate: neg }
-            } else if r.can_read() && r.peek() == '~' {
-                r.skip();
-                r.skip_ws();
-                ItemTest::Predicate { name: key, value: snbt::parse_tag(r)?, negate: neg }
-            } else {
-                ItemTest::Component { name: key, value: None, negate: neg }
-            };
-            group.push(test);
-            r.skip_ws();
-            if r.can_read() && r.peek() == '|' {
-                r.skip();
-                continue;
-            }
-            p.tests.push(std::mem::take(&mut group));
-            if r.can_read() && r.peek() == ',' {
-                r.skip();
-            } else if !(r.can_read() && r.peek() == ']') {
-                return Err(CmdError::tr("parsing.expected", vec![t(']')]).at(r));
-            }
+
+    fn filter_type(&mut self) -> Option<ItemPredicate> {
+        let none = ItemPredicate { any: false, item: None, tag: None, tests: Vec::new() };
+        let item = self.attempt(|g| {
+            g.looked_up(|id| {
+                // An item a plugin added (`gems:ruby`): the item that carries it, with its mark.
+                if let Some(carrier) = crate::plugin::content::get().and_then(|c| c.item(id).map(|it| c.stack(it, 1).id)) {
+                    let mut mark = Compound::new();
+                    mark.insert(crate::plugin::content::MARK, Tag::String(id.into()));
+                    return Ok((carrier, vec![vec![ItemTest::Predicate { name: "minecraft:custom_data".into(), value: Tag::Compound(mark), negate: false }]]));
+                }
+                let item = id.strip_prefix("minecraft:").and_then(crate::data::items::item_id);
+                item.map(|i| (i, Vec::new())).ok_or("argument.item.id.invalid")
+            })
+        });
+        if let Some((item, tests)) = item {
+            return Some(ItemPredicate { item: Some(item), tests, ..none });
         }
-        r.expect(']')?;
+        if self.attempt(|g| g.one("#")).is_some() {
+            let known = |id: &str| crate::data::items::tags().item(short_id(id)).map(|_| id.to_string()).ok_or("arguments.item.tag.unknown");
+            return Some(ItemPredicate { tag: Some(self.looked_up(known)?), ..none });
+        }
+        self.one("*")?;
+        Some(ItemPredicate { any: true, ..none })
     }
-    Ok(p)
+
+    /// All of these have to hold, and one of each group.
+    fn filter_tests(&mut self) -> Option<Vec<Vec<ItemTest>>> {
+        let mut all = vec![self.filter_group()?];
+        while let Some(more) = self.attempt(|g| g.one(",").and_then(|_| g.filter_group())) {
+            all.push(more);
+        }
+        Some(all)
+    }
+
+    fn filter_group(&mut self) -> Option<Vec<ItemTest>> {
+        let mut any = vec![self.filter_term()?];
+        while let Some(more) = self.attempt(|g| g.one("|").and_then(|_| g.filter_term())) {
+            any.push(more);
+        }
+        Some(any)
+    }
+
+    fn filter_term(&mut self) -> Option<ItemTest> {
+        if let Some(test) = self.attempt(|g| g.filter_test(false)) {
+            return Some(test);
+        }
+        self.one("!")?;
+        self.filter_test(true)
+    }
+
+    fn filter_test(&mut self, negate: bool) -> Option<ItemTest> {
+        let component = |id: &str| {
+            let known = id == COUNT || id.strip_prefix("minecraft:").is_some_and(component_format::is_stored);
+            known.then(|| id.to_string()).ok_or("arguments.item.component.unknown")
+        };
+        let predicate = |id: &str| {
+            let known = id == COUNT || codec::known("data_component_predicate_type", id) || codec::known("data_component_type", id);
+            known.then(|| id.to_string()).ok_or("arguments.item.predicate.unknown")
+        };
+        if let Some(name) = self.attempt(|g| g.looked_up(component).filter(|_| g.one("=").is_some())) {
+            let tag = self.filter_value()?;
+            let read = if name == COUNT { component_format::test("count", &tag) } else { component_format::component(short_id(&name), &tag) };
+            let value = self.checked(&name, "arguments.item.component.malformed", read)?;
+            return Some(ItemTest::Component { name, value: Some(value), negate });
+        }
+        if let Some(name) = self.attempt(|g| g.looked_up(predicate).filter(|_| g.one("~").is_some())) {
+            let tag = self.filter_value()?;
+            let value = self.checked(&name, "arguments.item.predicate.malformed", component_format::test(short_id(&name), &tag))?;
+            return Some(ItemTest::Predicate { name, value, negate });
+        }
+        Some(ItemTest::Component { name: self.looked_up(component)?, value: None, negate })
+    }
+
+    /// `TagParseRule`: data by its own grammar, whose complaints count as ones about its start.
+    fn filter_value(&mut self) -> Option<Tag> {
+        self.r.skip_ws();
+        let start = self.r.pos;
+        snbt::parse_tag(self.r).map_err(|e| self.complain(start, e)).ok()
+    }
+
+    fn checked(&mut self, name: &str, key: &str, read: codec::Read) -> Option<Tag> {
+        read.result().map_err(|m| self.complain(self.r.pos, CmdError::tr(key, vec![t(name), t(m)]))).ok()
+    }
 }
 
 /// A message: text with `@` selectors that are replaced by names (when allowed).
@@ -1319,31 +1261,6 @@ fn message(r: &mut Reader, ctx: &ParseCtx) -> CResult<Vec<MessagePart>> {
     Ok(parts)
 }
 
-/// Check a parsed tag is a plausible text component (vanilla validates through its codec).
-pub fn check_component(t: &Tag) -> Result<(), String> {
-    match t {
-        Tag::String(_) => Ok(()),
-        Tag::List(_, v) => {
-            if v.is_empty() {
-                return Err("empty list".into());
-            }
-            v.iter().try_for_each(check_component)
-        }
-        Tag::Compound(c) => {
-            let has = ["text", "translate", "score", "selector", "keybind", "nbt", "object", "type", ""].iter().any(|k| c.get(k).is_some());
-            if !has {
-                return Err("No key text, translate, score, selector, keybind, nbt or object in compound".into());
-            }
-            if let Some(extra) = c.get("extra") {
-                check_component(extra)?;
-            }
-            Ok(())
-        }
-        Tag::Byte(_) | Tag::Short(_) | Tag::Int(_) | Tag::Long(_) | Tag::Float(_) | Tag::Double(_) => Ok(()),
-        _ => Err("not a text component".into()),
-    }
-}
-
 fn path_name(r: &mut Reader) -> CResult<String> {
     if r.can_read() && Reader::is_quote(r.peek()) {
         return r.read_quoted();
@@ -1356,6 +1273,11 @@ fn path_name(r: &mut Reader) -> CResult<String> {
         return Err(CmdError::key("arguments.nbtpath.node.invalid").at(r));
     }
     Ok(r.slice(start, r.pos))
+}
+
+/// An NBT path in a text or a file, where it may also be empty: all there is.
+pub fn stored_path(r: &mut Reader) -> CResult<NbtPath> {
+    if r.can_read() { nbt_path(r) } else { Ok(NbtPath { text: String::new(), nodes: Vec::new(), ends: Vec::new() }) }
 }
 
 /// An NBT path (vanilla `NbtPathArgument`).
@@ -1414,9 +1336,6 @@ pub fn nbt_path(r: &mut Reader) -> CResult<NbtPath> {
             r.expect('.')?;
         }
     }
-    if nodes.is_empty() {
-        return Err(CmdError::key("arguments.nbtpath.node.invalid").at(r));
-    }
     Ok(NbtPath { text: r.slice(start, r.pos), nodes, ends })
 }
 
@@ -1448,5 +1367,28 @@ mod tests {
         assert_eq!(p(Parser::IntRange, "1..").unwrap(), Arg::IntRange((Some(1), None)));
         assert!(matches!(p(Parser::Component, "{text:\"hi\",color:red}").unwrap(), Arg::Text(_)));
         assert!(matches!(p(Parser::Message, "hello @a").unwrap(), Arg::Message(v) if v.len() == 2));
+    }
+
+    /// What vanilla 26.4.1 says to values that cannot be (tools/parity/item_values.py tries
+    /// thousands of them).
+    #[test]
+    fn wrong_values_are_refused_in_vanillas_words() {
+        let said = |parser: Parser, s: &str| p(parser, s).unwrap_err().msg.to_plain();
+        for (given, want) in [
+            ("max_stack_size=500", "Malformed 'minecraft:max_stack_size' component: 'Value must be within range [1;99]: 500'"),
+            ("food={nutrition:-1}", "Malformed 'minecraft:food' component: 'No key saturation in MapLike[{nutrition:-1}]; Value must be non-negative: -1'"),
+            ("enchantments={nope:1}", "Malformed 'minecraft:enchantments' component: 'Failed to get element minecraft:nope from registry minecraft:enchantment missed input: {nope:1}'"),
+            ("trim={material:iron}", "Malformed 'minecraft:trim' component: 'No key pattern in MapLike[{material:\"iron\"}]'"),
+            ("dyed_color=x,damage=3", "Malformed 'minecraft:dyed_color' component: 'Failed to parse either. First: Not a number; Second: Not a list: \"x\"'"),
+            ("container=[{slot:300,item:{id:dirt}}]", "Malformed 'minecraft:container' component: 'Value 300 outside of range [0:255]'"),
+            ("nope=1", "Unknown item component 'minecraft:nope'"),
+        ] {
+            assert_eq!(said(Parser::ItemStack, &format!("stone[{given}]")), want);
+        }
+        let Arg::Item(both) = p(Parser::ItemStack, "stone[max_damage=5,max_stack_size=5]").unwrap() else { panic!() };
+        assert_eq!(both.stack(1).unwrap_err().msg.to_plain(), "Malformed item: 'Item cannot be both damageable and stackable'");
+        assert_eq!(said(Parser::Component, "{text:a,click_event:{action:open_url,url:'ftp://a.b'}}"), "Invalid chat component 'Unsupported protocol in URI: ftp://a.b: ftp://a.b'");
+        assert_eq!(said(Parser::Component, "{text:a,click_event:{action:open_url,url:'https://a b/c'}}"), "Invalid chat component 'Illegal character in authority at index 9: https://a b/c'");
+        assert_eq!(said(Parser::Style, "{color:nope}"), "Invalid style 'Invalid color name: nope'");
     }
 }

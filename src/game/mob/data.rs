@@ -112,7 +112,7 @@ impl Value {
 
 /// One entity's data values by Java data id, and which of them were ever set (those are
 /// what a client gets when the entity appears).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Synced {
     pub ty: u16,
     pub vals: Vec<Value>,
@@ -507,6 +507,23 @@ impl Data {
     }
 
     /// A snapshot to hand to connections.
+    /// Take the values of `new`, a fresh copy of the same entity: what differs is dirty.
+    pub fn become_like(&mut self, new: &Data) {
+        for (i, v) in new.cur.vals.iter().enumerate() {
+            self.set(i as u8, v.clone());
+        }
+        // What only Bedrock hears of.
+        let mut own = (*self.cur).clone();
+        own.vals.clone_from(&new.cur.vals);
+        own.set = new.cur.set;
+        if own != *new.cur {
+            let set = self.cur.set;
+            self.cur = new.cur.clone();
+            Arc::make_mut(&mut self.cur).set = set;
+            self.riding_dirty = true;
+        }
+    }
+
     pub fn snapshot(&self) -> Arc<Synced> {
         self.cur.clone()
     }

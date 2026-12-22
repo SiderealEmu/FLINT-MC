@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.43.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.45.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -198,10 +198,25 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_item_release` | a player lets go of an item they held in use for `ticks` ticks: one of your own that is held, or a bow, a trident, a shield, a meal they did not finish (see [items held in use](#items-held-in-use)) | |
 | `on_game_mode_change` | a player's game mode is about to change | yes |
 | `on_change_dimension` | a player arrived in another dimension | |
+| `on_teleport` | a command, an ender pearl or a chorus fruit is about to put a player somewhere else (`TeleportCause`; portals: `on_portal`) | yes (they stay) |
+| `on_sleep`, `on_wake` | a player lies down in a bed, or got up from it | sleeping: yes (they stay up) |
+| `on_hold_slot` | a player turned to another slot of the hotbar | |
+| `on_hunger` | a player is about to lose a point of food | yes |
+| `on_level_change` | a player's experience level changed | |
+| `on_craft` | a player crafted something, at any table that makes things from a recipe (`item` with how many; `recipe` is its id) | |
+| `on_enchant` | a player enchanted an item at an enchanting table | |
+| `on_trade` | a player bought something from a villager or a wandering trader | |
+| `on_advancement` | a player finished an advancement (its id, and its title when it has a place on the screen) | |
+| `on_open_container`, `on_close_container` | a player looks into a block or an entity: a chest, a furnace, a cart, a villager's trades (`screen` is the game's name for it, `minecraft:generic_9x3`); or closed that screen | opening: yes (it stays shut) |
 | `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type, `amount` is before armor) | `DamageOutcome::Cancel`, or another amount (`Change`) |
 | `on_death`, `on_respawn` | a player died or came back | |
 | `on_entity_spawn` | a mob, dropped item, projectile or other entity appears | yes |
 | `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: `Cancel`, or another amount (`Change`) |
+| `on_target` | a mob goes after someone now | yes (it leaves them alone, and asks again after five seconds at the earliest) |
+| `on_mount`, `on_dismount` | a player or a mob is about to get on something, or got off | getting on: yes |
+| `on_tame` | a player tamed an animal | |
+| `on_breed` | two animals had a young one, or laid eggs (`player` fed them) | (cancel the young one's `on_entity_spawn`) |
+| `on_weather_change` | the weather is about to turn: by itself, by a command, or after a night's sleep | yes (it stays as it is) |
 | `on_fish` | a player reels in a catch | `FishOutcome::Cancel` (an empty hook), or another item (`Replace`) |
 | `on_fish_wait` | a bobber starts to wait for a fish (`ticks`, with Lure counted) | another wait (`FishWaitOutcome::Change`) |
 | `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | |
@@ -224,6 +239,11 @@ sending an event that no plugin handles, so unused events cost nothing.
 Return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
 plugins handle the same event, they are asked in file-name order and the first `Cancel`
 wins.
+
+What cannot be cancelled is told a moment later, when the plugins have their turn in the
+same tick or the next: the player or the entity is as it was when it happened, and the
+world as it is by then. What a plugin does itself (its teleports, `set_weather`, seats it
+puts someone on) does not ask any plugin.
 
 `on_block_change` is how a plugin controls what the world does on its own. It carries the
 block before and after and a `BlockCause`:
@@ -300,11 +320,15 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   at.
 - **One player at a time:** `set_flight` and `get_flight`, `hide_player`, `show_player` and
   `can_see`, `set_player_time` and `set_player_weather`, `set_list_name`,
+  `set_list_order`, `set_name_tag`,
   `open_inventory`, `open_workstation`, `open_disposal`: see
   "Looking after players" below.
 - **Text:** `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
   answer whoever ran the current command (a player or the console). Text is a plain string
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
+  `send_parts` and `broadcast_parts` send words that can be clicked on: see "Words to click
+  on".
+- **The server list:** `set_server_list` has it say something else than `flint.toml` does.
 - **The screen:** `show_form` and `close_form`, `show_menu`, `set_menu_item` and
   `close_menu`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
   `set_tab_list`, `show_toast`, `show_book`: see "Menus and the screen" below.
@@ -463,6 +487,48 @@ player below level 2 cannot use entity selectors such as `@p`, so they give name
 coordinates. A `*` entry covers vanilla's commands as well. The console, RCON, command
 blocks and functions keep their own levels.
 
+### Words to click on
+
+A message can be made of pieces, and a piece can do something when a player clicks on it or
+say more while the mouse is on it.
+
+```rust
+p.send_parts(&[
+    MessagePart::new("§eAda wants to trade. "),
+    MessagePart::new("§a[Accept]").hover("Opens the trade").runs("trade accept"),
+    MessagePart::new(" "),
+    MessagePart::new("§b[Write back]").suggests("/msg Ada "),
+    MessagePart::new(" "),
+    MessagePart::new("§n§9the rules").opens("https://example.org/rules"),
+])?;
+```
+
+A click runs the command as the player, with their permissions: anyone can type it too, so
+check in the command whether they may. Other clicks put text into the chat line
+(`suggests`), offer to open a web page (`opens`) or copy something (`copies`).
+
+Bedrock's chat cannot be clicked on. Its players read what a click would do behind the words
+(`[Accept] (/trade accept)`), unless the words say it already; `hover` is for Java alone. For
+a question that has to be answered on both, use a form ("Menus and the screen").
+
+A piece starts without a colour, whatever the one before it had. Nothing is sent when a piece
+is wrong, and the error says why: web addresses in particular have to be written the way Java
+wants them (only plain letters, the rest as `%20` and so on).
+
+### The server list
+
+```rust
+server::set_server_list(Some(&ServerList::new()
+    .motd("§6Build contest tonight\n§7Doors open at eight")
+    .line("§eAda leads with 12 points")))?;
+```
+
+What the entry leaves out stays as the owner set it: the text (`motd`, up to two lines; Bedrock
+shows the first as the server's name), the numbers of players (only what is said: more than
+`max_players` never get in), the lines Java shows at the mouse and Java's picture (`icon`, a
+PNG of 64 by 64). It is asked for by people who are not on the server, so the plugin is not
+called: set it again when it should say something else. It ends when the plugins stop.
+
 ### Looking after players
 
 What a server's staff needs is about one player at a time. All of it works for Java and
@@ -479,6 +545,8 @@ server::open_disposal(p.id, "Trash", 3)?;                // a chest that forgets
 server::set_player_time(p.id, Some(PlayerTime { ticks: 18000, moving: false }));
 server::set_player_weather(p.id, Some(Weather::Clear));
 p.set_list_name(Some("§c[Admin] §fSteve"));
+p.set_list_order(10);                                    // near the top of Java's list
+p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))?;
 ```
 
 - **Flying:** a player who may fly takes no fall damage. `speed` is a multiple of creative
@@ -500,8 +568,16 @@ p.set_list_name(Some("§c[Admin] §fSteve"));
   this way never wears down.
 - **A sky of their own:** `ticks` is the time of day it starts at. It goes on from there as
   the world's time does when `moving` is true, and stands still when it is false.
-- **The player list:** names set with `set_list_name` show in Java's list (Tab). Bedrock's
-  list keeps the player's own name, since the game ties it to who they are.
+- **The player list:** `set_list_name` has it show another name (Java's Tab key, Bedrock's
+  pause screen). A Bedrock player is sent the renamed player's skin again with it, so do not
+  use it for something that changes every second. `set_list_order` moves a player up or down
+  in Java's list; Bedrock sorts its own.
+- **The name above a player's head:** `set_name_tag` puts text before and after it, gives it
+  a colour, or shows none at all (`NameTag::new().hidden()`). Everyone else sees it, on both
+  editions; the name itself stays, for commands and in the chat. Java's list shows the same
+  unless `set_list_name` says otherwise. Java knows such names from teams alone, so for its
+  clients the player is on a team of their own: the rules of the team they really are on
+  (`/team`) stay, but teammates no longer see them while they are invisible.
 - **Lines about players:** answer `on_announce` with other words or with silence.
 
 ### Items of your own
@@ -2061,8 +2137,10 @@ The [`examples/`](examples) folder shows all of this.
   look at (all of that kind that hang together) five blocks up, and `/gems swing`, which tips
   them over, away from you. It has a ruby rose that glows, and ruby wheat that grows on
   farmland and gives rubies. New land has its ruby ore in it, and `/gems ore` tells where
-  the nearest is. Its wand rings with a chime of its own (`/gems chime`, `/gems hush`). Its ruby knights live in forests: `/gems knight` calls one to you, `/gems duel` sets it on the nearest other mob. `/gems note` leaves words on the pedestal, chest or mob you look at and reads
-  them again. The grate, the rod and the pedestal can stand in water. Who may hand out
+  the nearest is. Its wand rings with a chime of its own (`/gems chime`, `/gems hush`). Its
+  ruby knights live in forests: `/gems knight` calls one to you, `/gems duel` sets it on the
+  nearest other mob. `/gems note` leaves words on the pedestal, chest or mob you look at and
+  reads them again. The grate, the rod and the pedestal can stand in water. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
   from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic.
@@ -2081,8 +2159,12 @@ The [`examples/`](examples) folder shows all of this.
   on a Java player's screen, on a map in anyone's hand and on a web page.
 - [`staff`](examples/staff/src/lib.rs) looks after players: flying, vanishing (and staying
   so after coming back), other players' inventories, workstations and a trash chest
-  anywhere, a sky of one's own, fire and frost, names in the player list, and its own
-  lines for joining, leaving and dying.
+  anywhere, a sky of one's own, fire and frost, names in the player list, ranks above
+  heads, a call for help with words to click on, another text in the server list, and its
+  own lines for joining, leaving and dying.
+- [`herald`](examples/herald/src/lib.rs) tells whoever listens (`/herald listen`) what
+  players and their animals get up to, from a bed to a storm, and `/herald forbid containers` (or `sleeping`, `riding`,
+  `hunting`...) keeps it from happening: a short example of each of those events.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
   plugin that changes world generation.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
@@ -2100,9 +2182,8 @@ cargo build --release --target wasm32-wasip2 --workspace
 Shields of a plugin's own, other pictures of a held item for Bedrock players, fluids of a
 plugin's own, item menus players can put items into, pictures on a Bedrock player's
 screen or in the lower half of a Java one's, the
-names in the player list and scoreboard teams (plugins can use the vanilla commands
-for these through `run_command`), brewing in a
-bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`), and
+scoreboard and its teams (plugins can use the vanilla commands for these through
+`run_command`), brewing in a bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`), and
 network connections other than web
 requests (WebSockets, raw TCP), events for the blocks of a chunk being loaded (only its
 entities coming into play are reported), and cancelling a projectile's hit itself

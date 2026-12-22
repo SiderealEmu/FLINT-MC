@@ -12,9 +12,6 @@ pub enum Fx {
     /// click). Bedrock takes a block update as a fresh block and would show a blank sign;
     /// Java keeps the block entity it has, and vanilla sends it nothing here.
     BlockActor { pos: [i32; 3], state: u16, data: std::sync::Arc<crate::nbt::Compound> },
-    /// An arm swing the server decided on (vanilla `SUCCESS_SERVER`): the player's own
-    /// client did not predict it, so it is told too.
-    Swing { id: i32, offhand: bool },
     /// A sound Bedrock only has by its resource pack name (PlaySound). Java players get
     /// `Event::Sound`.
     BedrockSound { name: &'static str, pos: [f64; 3], volume: f32, pitch: f32 },

@@ -8,7 +8,7 @@ use super::*;
 impl Sim {
     pub(super) fn dragon_egg_use(&mut self, id: i32, p: P, state: u16) -> Use {
         self.dragon_egg_teleport(p, state);
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         Use::Bare
     }
 

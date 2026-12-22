@@ -506,6 +506,19 @@ pub enum Action {
         id: i32,
         partner: i32,
     },
+    /// A sound that goes along with the mob on Java (vanilla's `playSound` with an entity);
+    /// Bedrock hears it where the mob is, as `Sound`. `except` made it on its own already.
+    SoundFrom {
+        id: i32,
+        java: &'static str,
+        bedrock: &'static str,
+        pos: [f64; 3],
+        volume: f32,
+        pitch: f32,
+        source: u8,
+        mob: Option<(u16, bool)>,
+        except: Option<i32>,
+    },
     /// A sound for everyone but the player who caused it, who played it already (vanilla
     /// `Player.playSound` on the server; Java clients predict these, Bedrock ones do not).
     SoundExcept {
@@ -1013,6 +1026,9 @@ pub struct Cx<'a> {
     /// hands damage to the simulation as an `Action::Hurt`, which asks first. False where
     /// the simulation already asked.
     pub ask_damage: bool,
+    /// A plugin wants to hear of (and may call off) whom mobs go after: that is asked after
+    /// their turn, and until then nobody new is gone at (`errand::waits`).
+    pub ask_targets: bool,
     /// What data packs' enchantments make of the damage being dealt; without it `combat::hurt`
     /// hands damage to a mob that wears any to the simulation (`Sim::fx_guard`).
     pub guard: Option<crate::game::enchant_fx::Guard>,
@@ -1249,6 +1265,8 @@ pub struct Mob {
     pub missing_own: Option<Box<str>>,
     /// Where a plugin sent it.
     pub errand: Option<Box<errand::Errand>>,
+    /// Whom it was after when plugins last heard, while one listens (`Cx::ask_targets`).
+    pub hunt: Option<errand::Hunt>,
     pub rng: Rng,
 
     // ----- position and motion (Entity) -----
@@ -1549,6 +1567,7 @@ impl Mob {
             own: None,
             missing_own: None,
             errand: None,
+            hunt: None,
             rng: Rng::new(),
             pos,
             old_pos: pos,
