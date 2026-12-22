@@ -125,8 +125,6 @@ pub(crate) struct SpearState {
     jab: Option<Jab>,
     /// What the running charge touched, and when (`recentKineticEnemies`).
     touched: Vec<(i32, u64)>,
-    /// Where the vehicle was a tick ago.
-    vehicle_at: Option<(i32, [f64; 3])>,
 }
 
 /// A jab, kept for the tick after it: Bedrock's client tells of one in several packets.
@@ -343,19 +341,35 @@ impl Sim {
             .collect()
     }
 
-    /// `getKnownMovement`: how far an entity last moved in a tick.
+    /// `getKnownMovement`: how a player's client last moved it or what it steers; for anything
+    /// else its motion.
     pub(super) fn known_motion(&self, id: i32) -> [f64; 3] {
-        if let Some(p) = self.players.get(&id) {
-            if p.vehicle.is_none() {
-                return if self.tick.saturating_sub(p.melee.known_tick) <= 1 { p.melee.known } else { [0.0; 3] };
-            }
-            let root = self.root_vehicle(id);
-            return match (p.spear.vehicle_at, self.mobs.list.get(&root)) {
-                (Some((v, at)), Some(m)) if v == root => [0, 1, 2].map(|i| m.pos[i] - at[i]),
-                _ => [0.0; 3],
+        self.moved_by_client(id).unwrap_or_else(|at| match self.mobs.list.get(&at) {
+            Some(m) => mob::vehicle::minecart::known_motion(m),
+            None => self.entities.get(&at).map_or([0.0; 3], |e| e.vel),
+        })
+    }
+
+    /// `getKnownSpeed`: the same, but how far anything else came in its last tick.
+    pub(super) fn known_speed(&self, id: i32) -> [f64; 3] {
+        self.moved_by_client(id).unwrap_or_else(|at| self.mobs.list.get(&at).map_or([0.0; 3], |m| m.known_speed))
+    }
+
+    /// How a player's client last moved `id`, or else the entity whose own motion counts.
+    fn moved_by_client(&self, mut id: i32) -> Result<[f64; 3], i32> {
+        loop {
+            let Some(p) = self.players.get(&id) else {
+                let steered_by = self.mobs.list.get(&id).filter(|m| m.alive()).and_then(|m| m.controller);
+                id = steered_by.filter(|c| self.players.contains_key(c)).ok_or(id)?;
+                continue;
             };
+            match p.vehicle.and_then(|v| self.mobs.list.get(&v)) {
+                Some(m) if m.controller != Some(id) => id = m.id,
+                // The server moves what a Bedrock player steers.
+                Some(m) if p.server_steers => return Ok([0, 1, 2].map(|a| m.pos[a] - m.old_pos[a])),
+                _ => return Ok(if self.tick.saturating_sub(p.melee.known_tick) <= 1 { p.melee.known } else { [0.0; 3] }),
+            }
         }
-        self.mobs.list.get(&self.root_vehicle(id)).map_or([0.0; 3], |m| [0, 1, 2].map(|i| m.pos[i] - m.old_pos[i]))
     }
 
     /// `Player.stabAttack`. Whether it did anything.
@@ -500,7 +514,6 @@ impl Sim {
         let (item, name, java) = (stack.id, stack.info().name, sound_of(stack, "kinetic_weapon", "sound"));
         p.using = Some(Using { hand, start: tick, item });
         p.spear.touched.clear();
-        p.spear.vehicle_at = None;
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let bedrock = bedrock_sounds(name);
         self.broadcast(Event::Using { id, hand: Some(hand) });
@@ -519,11 +532,6 @@ impl Sim {
         let (hand, held_for) = (u.hand, tick - u.start);
         let Some(k) = kinetic_of(if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }) else { return };
         self.spear_charge(id, hand, held_for, &k);
-        let root = self.root_vehicle(id);
-        let at = self.mobs.list.get(&root).map(|m| (root, m.pos));
-        if let Some(p) = self.players.get_mut(&id) {
-            p.spear.vehicle_at = at;
-        }
     }
 
     /// The same for a mob, at the end of its tick (`Action::SpearCharge`).
@@ -557,7 +565,7 @@ impl Sim {
             return;
         };
         // Blocks a second along the view.
-        let speed = |s: &Sim, e: i32| dot(s.known_motion(e), look) * 20.0;
+        let speed = |s: &Sim, e: i32| dot(s.known_speed(e), look) * 20.0;
         let own = speed(self, id);
         let mut affected = false;
         for target in self.along_spear(id, hand) {

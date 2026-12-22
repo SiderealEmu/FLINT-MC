@@ -315,6 +315,7 @@ fn a_java_client_moves_its_horse() {
     let h = horse_at(&mut t, "horse", "Tame:1b,equipment:{saddle:{id:\"minecraft:saddle\",count:1}}");
     assert!(t.start_riding(p, h, true));
     ticks(&mut t, 1);
+    t.count_floating(p);
     let at = m(&t, h).pos;
     t.move_vehicle(p, [at[0], at[1], at[2] + 0.4], 0.0, 0.0, Some(true));
     ticks(&mut t, 1);

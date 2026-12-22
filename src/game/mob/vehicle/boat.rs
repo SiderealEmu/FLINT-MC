@@ -7,8 +7,6 @@
 
 use super::super::kinds::{Behavior, Interact, Kind};
 use super::super::scene::Ent;
-pub use super::super::steer::ClientMove;
-use super::super::steer;
 use super::super::types_gen::{base, meta};
 use super::super::view::{self, BlockView};
 use super::super::way::Move;
@@ -36,7 +34,7 @@ const BUBBLE_TIME: i32 = 60;
 const PADDLE_SPEED: f32 = std::f32::consts::PI / 8.0;
 const PADDLE_SOUND_TIME: f32 = std::f32::consts::PI / 4.0;
 /// `getDefaultGravity`.
-const GRAVITY: f64 = 0.04;
+pub const GRAVITY: f64 = 0.04;
 /// Slots of a chest boat.
 pub const CHEST_SLOTS: usize = 27;
 
@@ -66,8 +64,6 @@ pub struct Boat {
     paddle: [f32; 2],
     /// Chest boats: their slots.
     pub chest: Option<Box<Chest>>,
-    /// Moves from the steering client since the last tick, oldest first.
-    pub moves: Vec<ClientMove>,
     /// The keys a player holds whose client leaves the boat to the server (a Bedrock client
     /// that does not predict its vehicle): the server then runs vanilla's client-side
     /// `controlBoat` itself. `None` while the steering client moves the boat.
@@ -88,7 +84,6 @@ impl Boat {
             bubble_down: false,
             paddle: [0.0; 2],
             chest: chest.then(|| Box::new(Chest::new(CHEST_SLOTS))),
-            moves: Vec::new(),
             steer: None,
             delta_rotation: 0.0,
         }
@@ -134,7 +129,7 @@ pub fn max_passengers(m: &Mob) -> usize {
 
 /// A player steers and their client moves the boat (`isClientAuthoritative`): the first
 /// passenger is a player (`getControllingPassenger`) whose client predicts its vehicle.
-fn client_driven(m: &Mob, b: &Boat) -> bool {
+pub fn client_driven(m: &Mob, b: &Boat) -> bool {
     m.controller.is_some() && !m.controlled_by_mob && b.steer.is_none()
 }
 
@@ -402,35 +397,6 @@ fn tick_bubble_column(m: &mut Mob, b: &mut Boat, cx: &mut Cx) {
     }
 }
 
-/// The steering client's moves, checked as `ServerGamePacketListenerImpl.handleMoveVehicle`
-/// does: the boat is moved through the world by each step, and a client that ends up more
-/// than a quarter block from where the server gets, or inside something it was not inside
-/// before, is put back and told where the boat is.
-fn client_moves(m: &mut Mob, b: &mut Boat, cx: &mut Cx, moves: Vec<ClientMove>) {
-    let first_good = m.pos;
-    for mv in moves {
-        if m.controller != Some(mv.player) {
-            continue;
-        }
-        let old = m.pos;
-        if !steer::follow(m, cx, &mv, first_good) {
-            continue;
-        }
-        // updateFallDistanceAndCheckFallDamageForClientControlledEntity -> checkFallDamage.
-        b.last_yd = m.vel[1];
-        let dy = m.pos[1] - old[1];
-        if dy < 0.0 {
-            m.fall_distance -= dy;
-        }
-        if m.on_ground {
-            m.fall_distance = 0.0;
-        }
-    }
-    // absSnapTo: where the client put it is where the tick starts.
-    m.old_pos = m.pos;
-    m.old_yaw = m.yaw;
-}
-
 /// `AbstractBoat.push`: boats shove only what floats at their height (other boats below
 /// their top, anything else no higher than their bottom).
 fn pushes(m: &Mob, e: &Ent, there: &Aabb) -> bool {
@@ -573,19 +539,14 @@ impl Behavior for BoatBehavior {
 
     // ----- ticking -----
 
-    /// The part of `AbstractBoat.tick` before `super.tick()`, after the moves the steering
-    /// client made since the last tick (vanilla handles those packets before entities tick).
+    /// The part of `AbstractBoat.tick` before `super.tick()`.
     fn pre_tick(&self, m: &mut Mob, cx: &mut Cx) {
         let Kind::Boat(mut b) = std::mem::take(&mut m.kind) else { return };
-        let moves = std::mem::take(&mut b.moves);
         if b.steer.is_some_and(|(player, _)| m.controller != Some(player) || m.controlled_by_mob) {
             b.steer = None;
         }
         if m.controller.is_none() {
             b.delta_rotation = 0.0;
-        }
-        if client_driven(m, &b) && !moves.is_empty() {
-            client_moves(m, &mut b, cx, moves);
         }
         b.old_status = b.status;
         let st = status(m, &mut b, cx.view);

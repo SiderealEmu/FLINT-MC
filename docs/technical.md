@@ -1955,6 +1955,15 @@ identity, so a login naming a player who is already on the console is taken as a
   health, fire, cold and the blocks around them are compared with vanilla's
   (`tools/parity/player_ways.txt`, 3,855 ticks): no number differs. On a fresh flat world:
   `python3 tools/through_bot.py <host> <port> <out-dir> <rcon-port> <password>`.
+- **Vehicles moved by their riders' clients.** 192 more scenes of the same script (horses, pigs,
+  striders, camels, boats, rafts, happy ghasts and nautiluses that fall, run through blocks,
+  into walls and into water; the mount and its rider are both compared, tick by tick). What
+  differs is chance (a hurt horse rears one time in three, which lifts its rider), and that
+  Flint puts a rider thrown off under water where it belongs one tick sooner.
+  [`tools/hover_bot.py`](../tools/hover_bot.py) (30 players who hang, sink, climb and ride in
+  the air) counts after how many moves the server sends them away for flying: as on vanilla.
+  Unit tests in `sim/steer_tests.rs` (3). How players and mobs that touch shove each other:
+  [`tools/parity/push_sweep.py`](../tools/parity/push_sweep.py), 31 cases, none differs.
 - **Redstone ore.** Unit tests in `sim/redstone_ore_tests.rs` (5), one scenario
   (`redstone_ore.txt`: an item, an orb, a pig, a boat, an armour stand, a minecart, falling
   sand, primed TNT and a cushion over ore, and one left alone; 464 values, tick by tick)

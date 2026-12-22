@@ -360,7 +360,7 @@ impl Behavior for Camel {
         m.passengers.len() <= 2
     }
     fn player_controlled(&self, m: &Mob, _hands: [u16; 2]) -> bool {
-        !m.equipment[slot::SADDLE].is_empty()
+        super::super::gear::wears(m, slot::SADDLE)
     }
     fn dismount_to(&self, m: &Mob, v: &dyn BlockView, _yaw: f32, width: f64, poses: &[(f64, f64, i32)]) -> Option<([f64; 3], Option<i32>)> {
         Some(horse::dismount(m, v, width, poses))
@@ -395,7 +395,7 @@ impl Behavior for Camel {
         }
     }
     fn can_ride_jump(&self, m: &Mob) -> bool {
-        !refuses_to_move(m) && !m.equipment[slot::SADDLE].is_empty()
+        !refuses_to_move(m) && super::super::gear::wears(m, slot::SADDLE)
     }
     fn jump_cooldown(&self, m: &Mob) -> i32 {
         state(m).map_or(0, |s| s.dash_cooldown)
@@ -420,7 +420,7 @@ impl Behavior for Camel {
         Some(false)
     }
     fn immobile(&self, m: &Mob) -> bool {
-        (m.health <= 0.0 && !m.passengers.is_empty() && !m.equipment[slot::SADDLE].is_empty()) || horse::is_eating(m)
+        (m.health <= 0.0 && !m.passengers.is_empty() && super::super::gear::wears(m, slot::SADDLE)) || horse::is_eating(m)
     }
     fn max_head_y_rot(&self, _m: &Mob) -> i32 {
         30
