@@ -47,6 +47,8 @@ mod ride;
 mod rules;
 mod scoreboard;
 mod scores;
+pub(in crate::game::sim) use scoreboard::{Objective, Team};
+pub(in crate::game::sim) use scores::{READ_ONLY, valid_criteria};
 mod select;
 pub(in crate::game::sim) use select::{item_name, mob_name};
 pub(in crate::game) use functions::template as macro_template;

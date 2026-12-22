@@ -392,6 +392,52 @@ pub trait Host {
     }
     /// What the server list says; None: what the owner set.
     fn set_server_list(&mut self, listing: Option<crate::game::Listing>) {}
+    fn objectives(&self) -> Vec<Objective> {
+        Vec::new()
+    }
+    fn set_objective(&mut self, objective: &Objective) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn remove_objective(&mut self, name: &str) -> bool {
+        false
+    }
+    fn show_objective(&mut self, place: ScorePlace, objective: Option<&str>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn score(&self, holder: &str, objective: &str) -> Option<i32> {
+        None
+    }
+    /// Set a score, or with `add` add to it: what it is then.
+    fn set_score(&mut self, holder: &str, objective: &str, value: i32, add: bool) -> Result<i32, String> {
+        Err("not supported".into())
+    }
+    fn reset_score(&mut self, holder: &str, objective: &str) -> bool {
+        false
+    }
+    fn scores(&self, objective: &str) -> Vec<(String, i32)> {
+        Vec::new()
+    }
+    fn teams(&self) -> Vec<Team> {
+        Vec::new()
+    }
+    fn set_team(&mut self, team: &Team) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn remove_team(&mut self, name: &str) -> bool {
+        false
+    }
+    fn team_members(&self, name: &str) -> Vec<String> {
+        Vec::new()
+    }
+    fn join_team(&mut self, holder: &str, team: &str) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn leave_team(&mut self, holder: &str) -> bool {
+        false
+    }
+    fn team_of(&self, holder: &str) -> Option<String> {
+        None
+    }
     /// A chat line of pieces that were checked (`words::check`).
     fn send_parts(&mut self, id: i32, parts: &[MessagePart]) -> Result<(), String> {
         Err("not supported".into())
@@ -959,6 +1005,8 @@ pub struct Plugins {
     pub awaited: Vec<Awaited>,
     /// Worlds plugins want gone: they go with this tick.
     pub doomed: Vec<crate::world::dim::Dim>,
+    /// Worlds that are being made as copies of others.
+    pub copies: Vec<crate::world::dim::Dim>,
 }
 
 /// Chunks a plugin waits for, each with its dimension.
