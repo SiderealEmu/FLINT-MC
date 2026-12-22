@@ -17,6 +17,7 @@
 //! allowed it ([`net`]) and show a web site where the owner lets it ([`web`]); none of
 //! these goes through the simulation.
 
+mod compiled;
 pub mod content;
 pub mod db;
 pub mod item_uses;
@@ -30,7 +31,7 @@ pub mod recipes;
 mod runtime;
 pub mod web;
 mod zip;
-pub use runtime::Runtime;
+pub use runtime::{Ready, Runtime};
 #[cfg(test)]
 pub(crate) use runtime::tests as runtime_tests;
 
@@ -47,6 +48,8 @@ pub struct Settings {
     pub enabled: bool,
     /// Folder holding `*.wasm` plugins and their data folders.
     pub folder: std::path::PathBuf,
+    /// Folder of the server's own for the plugins' machine code (see `compiled`).
+    pub code_folder: std::path::PathBuf,
     pub max_memory_mb: u32,
     pub timeout_ms: u32,
     /// How big a plugin's database may grow (MB).
@@ -62,6 +65,7 @@ impl Default for Settings {
         Settings {
             enabled: true,
             folder: "plugins".into(),
+            code_folder: "cache/plugins".into(),
             max_memory_mb: 64,
             timeout_ms: 1000,
             database_max_mb: 256,
@@ -92,6 +96,7 @@ pub fn preload(s: &Settings) {
     }
     // Done, whatever comes of it: the game does not load the same files a second time.
     s.preloaded.1.store(true, std::sync::atomic::Ordering::Release);
+    runtime::tidy_code(s);
     let Some(mut rt) = Runtime::load(s) else { return };
     let mut declared = rt.content();
     let declared_recipes = std::mem::take(&mut declared.recipes);
@@ -381,6 +386,10 @@ pub trait Host {
         None
     }
     fn set_velocity(&mut self, id: i32, velocity: Vec3) {}
+    fn add_velocity(&mut self, id: i32, by: Vec3) {}
+    fn on_ground(&mut self, id: i32) -> bool {
+        false
+    }
     fn set_item_entity(&mut self, id: i32, item: &ItemStack) -> Result<(), String> {
         Err("not supported".into())
     }
@@ -693,6 +702,12 @@ pub struct CommandInfo {
     pub permission: Option<String>,
 }
 
+/// A reload under way (see `Plugins::start_reload`).
+pub struct Reloading {
+    ready: std::sync::mpsc::Receiver<Option<Ready>>,
+    player: Option<i32>,
+}
+
 /// The game's handle on its plugins.
 #[derive(Default)]
 pub struct Plugins {
@@ -722,6 +737,8 @@ pub struct Plugins {
     /// Set when the commands changed: players get their command lists again.
     pub commands_changed: bool,
     pub timers: bool,
+    /// Plugins being made ready to take the place of these, and who asked for it.
+    pub reloading: Option<Reloading>,
     /// Events that happened while plugins were busy.
     pub queue: Vec<Queued>,
     /// The `/plugins` command exists (plugins are switched on).
@@ -853,6 +870,45 @@ impl Plugins {
         self.refresh();
     }
 
+    /// Make the plugins in the folder ready on a thread of its own, for a reload that
+    /// `player` asked for (None: someone else, such as the console). The ones there are go
+    /// on meanwhile. False when one is under way already.
+    pub fn start_reload(&mut self, s: &Settings, player: Option<i32>) -> bool {
+        if self.reloading.is_some() {
+            return false;
+        }
+        let (tx, ready) = std::sync::mpsc::channel();
+        let s = s.clone();
+        let made = std::thread::Builder::new().name("flint-plugin-code".into()).spawn(move || {
+            let ready = Ready::make(&s);
+            crate::release_free_memory();
+            let _ = tx.send(ready);
+        });
+        if let Err(e) = made {
+            log::error!("cannot reload the plugins: {e}");
+            return false;
+        }
+        self.reloading = Some(Reloading { ready, player });
+        self.timers = true;
+        true
+    }
+
+    /// The plugins `start_reload` made ready and who asked for them, once they are.
+    pub fn reload_ready(&mut self) -> Option<(Option<Ready>, Option<i32>)> {
+        if self.busy {
+            return None;
+        }
+        let r = self.reloading.as_ref()?;
+        let ready = match r.ready.try_recv() {
+            Ok(ready) => ready,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+        };
+        let player = r.player;
+        self.reloading = None;
+        Some((ready, player))
+    }
+
     /// Replace the runtime (reload). The old one must have been disabled.
     pub fn replace(&mut self, rt: Option<Box<Runtime>>) {
         self.rt = rt;
@@ -866,7 +922,7 @@ impl Plugins {
         match &mut self.rt {
             Some(rt) => {
                 self.wanted = rt.wanted();
-                self.timers = rt.has_timers();
+                self.timers = rt.has_timers() || self.reloading.is_some();
                 if let Some(list) = rt.take_commands() {
                     self.perms.set_declared(rt.declared_permissions());
                     self.set_commands(list);
@@ -874,7 +930,7 @@ impl Plugins {
             }
             None => {
                 self.wanted = 0;
-                self.timers = false;
+                self.timers = self.reloading.is_some();
             }
         }
     }

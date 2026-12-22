@@ -199,6 +199,7 @@ impl Dig {
 const GEM_CUTTER: &str = "gems:gem_cutter";
 const DRIVE_SHAFT: &str = "gems:drive_shaft";
 const CRUSHER: &str = "gems:crusher";
+const WIND_ROSE: &str = "gems:wind_rose";
 /// Ticks a gem crusher takes for an ore, and the rubies in it.
 const CRUSH: u32 = 20;
 const CRUSHED: u8 = 3;
@@ -380,6 +381,22 @@ fn set_off(p: &Player, swing: bool) -> Result<(i32, Vec3), String> {
     Ok((id, from))
 }
 
+/// A click on a wind rose: its arrow turns to the side that was clicked, and a click on the
+/// top lights it or puts it out. False when the block is something else.
+fn turn_wind_rose(click: BlockClick) -> bool {
+    let block = server::get_block(click.pos);
+    if !block.starts_with(WIND_ROSE) {
+        return false;
+    }
+    let (name, value) = match click.face {
+        Direction::Up | Direction::Down => ("lit", if block_property(&block, "lit") == Some("true") { "false" } else { "true" }),
+        side => ("points", side.name()),
+    };
+    let _ = server::set_block_property(click.pos, name, value);
+    server::play_sound("minecraft:block.grindstone.use", click.pos.center(), 0.5, 1.6, None);
+    true
+}
+
 impl Plugin for Gems {
     fn content() -> Content {
         Content::new()
@@ -524,6 +541,25 @@ impl Plugin for Gems {
                                 .light(7),
                         ],
                     ),
+            )
+            // A letter on each of its sides, which stand still, and an arrow on the top. It has
+            // two properties: which way the arrow points, and whether it glows.
+            .block(
+                CustomBlock::new("wind_rose", "Wind Rose", include_bytes!("../assets/wind_rose.png"))
+                    .front(include_bytes!("../assets/wind_rose_n.png"))
+                    .back(include_bytes!("../assets/wind_rose_s.png"))
+                    .left(include_bytes!("../assets/wind_rose_e.png"))
+                    .right(include_bytes!("../assets/wind_rose_w.png"))
+                    .property(
+                        "points",
+                        [
+                            BlockValue::new("north").top(include_bytes!("../assets/wind_rose_to_n.png")),
+                            BlockValue::new("east").top(include_bytes!("../assets/wind_rose_to_e.png")),
+                            BlockValue::new("south").top(include_bytes!("../assets/wind_rose_to_s.png")),
+                            BlockValue::new("west").top(include_bytes!("../assets/wind_rose_to_w.png")),
+                        ],
+                    )
+                    .property("lit", [BlockValue::new("false"), BlockValue::new("true").light(10)]),
             )
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
@@ -893,6 +929,9 @@ impl Plugin for Gems {
 
     /// The wand turns a ruby into a burst of speed.
     fn on_interact(&mut self, player: Player, hand: Hand, item: Option<ItemStack>, _block: Option<BlockPos>) -> Outcome {
+        if hand == Hand::MainHand && !player.sneaking && server::clicked().is_some_and(turn_wind_rose) {
+            return Outcome::Cancel;
+        }
         if hand != Hand::MainHand || item.is_none_or(|i| i.id != WAND) {
             return Outcome::Allow;
         }
