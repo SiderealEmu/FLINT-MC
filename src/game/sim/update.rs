@@ -672,7 +672,10 @@ impl Sim {
         match kind::of(state) {
             Kind::Air | Kind::Liquid => state,
             Kind::BubbleColumn => self.bubble_column_shape(state, p, dir, nstate),
-            Kind::Other => copper_chest_shape(place::shape_from(&self.world, p[0], p[1], p[2], state, dir), dir, nstate),
+            Kind::Other => {
+                let s = copper_chest_shape(place::shape_from(&self.world, p[0], p[1], p[2], state, dir), dir, nstate);
+                self.block_shape(s, p)
+            }
             k => self.redstone_update_shape(k, state, p, dir, npos, nstate),
         }
     }
@@ -738,6 +741,8 @@ impl Sim {
             _ if registry().block_of(state).name == "end_gateway" => self.gateway_trigger_event(p, a),
             // `BaseSpawner.onEventTriggered`: clients restart their countdown.
             _ if registry().block_of(state).name == "spawner" => a == 1,
+            // An eruption: clients time the plume from here.
+            _ if registry().block_of(state).name == "potent_sulfur" => true,
             _ => false,
         }
     }

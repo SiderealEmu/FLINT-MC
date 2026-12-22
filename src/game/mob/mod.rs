@@ -246,6 +246,10 @@ pub enum Action {
     Damaged { id: i32, damage: Damage, amount: f32, fall: f32, in_water: bool },
     /// A mob that wears Thorns was struck (sim/enchant_effects.rs).
     Struck { id: i32, kind: crate::game::DamageKind, attacker: i32 },
+    /// A dead mob's body is gone: what its effects leave behind (sim/effect_ends.rs).
+    EffectsEnd(crate::game::sim::effect_ends::Fallen, Vec<u8>),
+    /// Silverfish out of an infested mob.
+    Infested(Vec<Spawned>),
     /// Hurt another entity (player or mob); knockback is applied as vanilla does for a
     /// melee hit when `knockback` is set: (strength, x, z).
     Hurt {

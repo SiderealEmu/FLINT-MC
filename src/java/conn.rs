@@ -24,6 +24,7 @@ mod blockfx;
 mod cmd;
 mod plugin_blocks;
 mod plugin_screen;
+mod sounds;
 mod tune;
 
 /// Data shared by all Java connections, built once at startup.
@@ -2180,16 +2181,16 @@ impl Play {
             sb::PLAYER_ACTION => {
                 let action = r.var()?;
                 let (x, y, z) = unpack_block_pos(r.i64_be()?);
-                let _face = r.u8()?;
+                let face = r.u8()? % 6;
                 let seq = r.var()?;
-                let dig = |a| ToGame::Dig { id: me, action: a, x, y, z, seq };
+                let dig = |a| ToGame::Dig { id: me, action: a, x, y, z, face, seq };
                 match action {
                     0 => {
                         self.game.send(dig(Dig::Start));
                         // A plugin's block is dug by the server (`plugin_blocks`): the
                         // dig is to finish by itself, the client never says it has.
                         if self.begin_slow_dig([x, y, z]) {
-                            self.game.send(ToGame::Dig { id: me, action: Dig::Finish, x, y, z, seq: 0 });
+                            self.game.send(ToGame::Dig { id: me, action: Dig::Finish, x, y, z, face, seq: 0 });
                         }
                     }
                     2 => {
@@ -2577,14 +2578,14 @@ impl Play {
                 });
             }
             // Bedrock-only sounds and block events.
-            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::BedrockItemBreak { .. } | Event::BedrockLevelEventNbt { .. } | Event::PistonArm { .. } | Event::DragonParts { .. } => {}
+            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::BedrockItemBreak { .. } | Event::BedrockLevelEventNbt { .. } | Event::PistonArm { .. } | Event::BedrockMovingBlock { .. } | Event::BedrockPistonHead { .. } | Event::DragonParts { .. } => {}
             Event::Sound { java, pos, volume, pitch, .. } => {
                 if !java.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.c.send(cb::SOUND, |b| {
                         b.var(0); // direct sound event: identifier, no fixed range
                         b.str(&format!("minecraft:{java}"));
                         b.bool(false);
-                        b.var(4); // SoundSource.BLOCKS
+                        b.var(sounds::sound_source(java));
                         b.i32_be((pos[0] * 8.0) as i32);
                         b.i32_be((pos[1] * 8.0) as i32);
                         b.i32_be((pos[2] * 8.0) as i32);
