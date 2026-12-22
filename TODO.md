@@ -358,9 +358,13 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugin blocks with a property of their own (lit or not, growth stages): each value
   has its own pictures, model and light, and the block keeps the items it holds when it
   changes. Tested with scripted clients of both editions.
-- [ ] Plugin entities that hoppers can feed, plugin fluids, moving structures
+- [x] Plugin blocks that stand in water: water stays where they are placed, flows into and
+  out of the ones that leave room for it, and buckets fill and empty them, on both editions.
+  Plugins read what water or lava is somewhere and which way it flows, and take and pour it
+  as a bucket does. Tested with scripted clients of both editions.
+- [ ] Plugin entities that hoppers can feed, fluids of a plugin's own, moving structures
 - [ ] More shapes for plugin blocks (upper slabs, posts, panels), more than one property
-  of a block's own, blocks that stand in water, blocks that keep data other than items
+  of a block's own, blocks that keep data other than items
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.

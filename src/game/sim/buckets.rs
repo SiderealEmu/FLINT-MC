@@ -151,7 +151,7 @@ impl Sim {
 
     /// A bucket sound at a block: Java players other than `user` (whose client played it
     /// already) and every Bedrock player nearby.
-    fn bucket_sound(&self, user: Option<i32>, at: [f64; 3], java: &'static str, bedrock: &'static str) {
+    pub(super) fn bucket_sound(&self, user: Option<i32>, at: [f64; 3], java: &'static str, bedrock: &'static str) {
         let ev_j = std::sync::Arc::new(Event::Sound { java, bedrock: "", pos: at, volume: 1.0, pitch: 1.0 });
         let ev_b = std::sync::Arc::new(Event::Sound { java: "", bedrock, pos: at, volume: 1.0, pitch: 1.0 });
         for p in self.players.values() {
