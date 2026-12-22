@@ -13,19 +13,32 @@
 //! - `/shop` opens an item menu, a chest-like screen whose items are buttons: a click
 //!   takes one, a shift-click takes sixteen, and a clock counts the clicks. `/shop 6`
 //!   opens it six rows high.
+//! - `/backpack` opens 27 slots of a player's own to put things into: they are there again the
+//!   next time, whatever happens to the player;
+//! - `/gild` opens a workbench: a sword on the left, gold ingots in the middle, and the gilded
+//!   sword to take on the right (it costs four ingots);
+//! - `/donate` opens a box: what is in it when it closes goes to the donations, and
+//!   `/donations` shows them to anyone who wants to take something;
 //! - `/toast` slides a notice in at the top of the screen (`/toast minecraft:cake`
 //!   pictures another item beside it);
 //! - `/rules` opens a book of three pages to read. Nobody is given a book.
 
 use flint_plugin::prelude::*;
 use flint_plugin::{color, storage};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const KITS: [(&str, &str, u8); 3] = [("Miner", "minecraft:iron_pickaxe", 1), ("Farmer", "minecraft:wheat_seeds", 16), ("Builder", "minecraft:oak_planks", 32)];
 const COLOURS: [&str; 3] = ["Red", "Green", "Blue"];
 /// The shop's goods: the menu slot, the item and what the shop calls it.
 const GOODS: [(u32, &str, &str); 2] = [(11, "minecraft:bread", "bread"), (13, "minecraft:torch", "torches")];
 const CLICKS_SLOT: u32 = 15;
+/// The slots of the gilding bench: a sword, gold ingots, what comes out.
+const SWORD: u32 = 11;
+const GOLD: u32 = 13;
+const GILDED: u32 = 15;
+const GILDING_COSTS: u8 = 4;
+/// The stash that keeps the donations.
+const DONATIONS: &str = "donations";
 
 /// What a form a player has open was about.
 enum Asked {
@@ -41,6 +54,10 @@ struct Menus {
     /// The shops that are open, by the number `show_menu` gave them: the clicks each
     /// has seen and the slot of its close button.
     shops: HashMap<u32, (u32, u32)>,
+    /// The gilding benches that are open, by the same number.
+    benches: HashSet<u32>,
+    /// The donation boxes that are open.
+    donating: HashSet<u32>,
     /// Who has the HUD on, and how full their bar is (in tenths).
     hud: HashMap<i32, u32>,
     ticker: Option<u32>,
@@ -60,6 +77,19 @@ impl Menus {
         ItemStack::new("minecraft:clock", 1).named(&format!("{}Clicks: {clicks}", color::AQUA))
     }
 
+    /// What the bench makes of what lies on it.
+    fn gild(p: &Player) -> Option<ItemStack> {
+        let sword = p.menu_item(SWORD)?;
+        let paid = p.menu_item(GOLD).is_some_and(|g| g.count >= GILDING_COSTS);
+        let name = sword.id.split(':').next_back().unwrap_or_default().replace('_', " ");
+        paid.then(|| sword.named(&format!("{}Gilded {name}", color::GOLD)))
+    }
+
+    /// Show a menu; its number if that went well.
+    fn show(p: &Player, menu: ItemMenu) -> Option<u32> {
+        p.show_menu(&menu).inspect_err(|e| p.send_message(&format!("{}{e}", color::RED))).ok()
+    }
+
     fn draw_hud(p: &Player, tenths: u32) {
         let bar = BossBar::new(&format!("{}Charging: {}0%", color::AQUA, tenths), tenths as f32 / 10.0).color(BarColor::Blue).style(BarStyle::Notched10);
         p.set_boss_bar("charge", &bar);
@@ -77,6 +107,10 @@ impl Plugin for Menus {
         Command::new("profile").description("Fill in your profile").usage("/profile").register()?;
         Command::new("hud").description("Show or hide the example HUD").usage("/hud [off]").register()?;
         Command::new("shop").description("Open the example shop").usage("/shop [rows]").register()?;
+        Command::new("backpack").description("Open your backpack").usage("/backpack").register()?;
+        Command::new("gild").description("Open the gilding bench").usage("/gild").register()?;
+        Command::new("donate").description("Give something to everybody").usage("/donate").register()?;
+        Command::new("donations").description("See what was donated").usage("/donations").register()?;
         Command::new("toast").description("Show yourself a toast").usage("/toast [item]").register()?;
         Command::new("rules").description("Read the server rules").usage("/rules").register()?;
         Ok(Menus::default())
@@ -128,6 +162,22 @@ impl Plugin for Menus {
                     }
                     Err(e) => p.send_message(&format!("{}{e}", color::RED)),
                 }
+            }
+            "backpack" => {
+                Self::show(&p, ItemMenu::new("Backpack", 3).open(0..27).stash(&p.uuid));
+            }
+            "gild" => {
+                let pane = ItemStack::new("minecraft:gray_stained_glass_pane", 1).named(" ");
+                let menu = ItemMenu::new("Gilding bench", 3)
+                    .open_for([SWORD], &["#minecraft:swords"], 1)
+                    .open_for([GOLD], &["minecraft:gold_ingot"], 0)
+                    .take_only([GILDED])
+                    .fill(pane);
+                self.benches.extend(Self::show(&p, menu));
+            }
+            "donate" => self.donating.extend(Self::show(&p, ItemMenu::new("Donate", 1).open(0..9).hand_over())),
+            "donations" => {
+                Self::show(&p, ItemMenu::new("Donations", 6).take_only(0..54).stash(DONATIONS));
             }
             "toast" => {
                 let item = args.first().map_or("minecraft:chest", String::as_str);
@@ -215,7 +265,39 @@ impl Plugin for Menus {
         Outcome::Allow
     }
 
-    fn on_menu_close(&mut self, player: Player, menu: u32) -> Outcome {
+    fn on_menu_change(&mut self, player: Player, menu: u32, _slots: Vec<u32>) -> Outcome {
+        if self.benches.contains(&menu) {
+            player.set_menu_item(GILDED, Self::gild(&player).as_ref());
+        }
+        Outcome::Allow
+    }
+
+    fn on_menu_take(&mut self, player: Player, menu: u32, _slot: u32, item: ItemStack) -> Outcome {
+        if self.benches.contains(&menu) {
+            // What lies on the bench may have changed since the sword was put out.
+            if Self::gild(&player) != Some(item) {
+                return Outcome::Cancel;
+            }
+            let gold = player.menu_item(GOLD).map(|g| ItemStack { count: g.count - GILDING_COSTS, ..g }).filter(|g| g.count > 0);
+            player.set_menu_item(GOLD, gold.as_ref());
+            player.set_menu_item(SWORD, None);
+        }
+        Outcome::Allow
+    }
+
+    fn on_menu_close(&mut self, player: Player, menu: u32, items: Vec<MenuItem>) -> Outcome {
+        // (What lies on the gilding bench goes back to the player by itself.)
+        self.benches.remove(&menu);
+        if self.donating.remove(&menu) && !items.is_empty() {
+            let count: u32 = items.iter().map(|i| i.item.count as u32).sum();
+            for i in items {
+                // What finds no place goes back.
+                if let Ok(Some(rest)) = stash::add(DONATIONS, 54, &i.item) {
+                    let _ = player.give_stack(&rest);
+                }
+            }
+            player.send_message(&format!("{}Thank you for {count} items", color::GREEN));
+        }
         if let Some((clicks, _)) = self.shops.remove(&menu) {
             player.send_message(&format!("{}Come again ({clicks} clicks)", color::GRAY));
         }

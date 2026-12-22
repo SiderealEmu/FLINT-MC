@@ -54,7 +54,7 @@ pub mod recipe_book;
 pub mod recipe_net;
 pub mod rules;
 pub mod sequences;
-mod player;
+pub(crate) mod player;
 mod sim;
 pub mod command_out;
 pub mod time;

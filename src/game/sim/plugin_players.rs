@@ -254,9 +254,14 @@ impl Sim {
         self.plug_screen(viewer, title, |window| Menu::guest(window, source, change))
     }
 
-    /// What a player's open screen shows of another player (nothing for other screens).
+    /// What a player's open screen shows of another player or of a plugin's stash (nothing for
+    /// other screens).
     pub(super) fn guest_items(&self, viewer: i32) -> Vec<ItemStack> {
-        let Some(Store::Player { id, ender }) = self.players.get(&viewer).and_then(|p| p.menu.sources.first()) else { return Vec::new() };
+        let (id, ender) = match self.players.get(&viewer).and_then(|p| p.menu.sources.first()) {
+            Some(Store::Player { id, ender }) => (id, ender),
+            Some(Store::Stash(s)) => return self.plugins.stashes.items(*s).to_vec(),
+            _ => return Vec::new(),
+        };
         let Some(o) = self.players.get(id) else { return Vec::new() };
         if *ender { o.ender.clone() } else { (0..menu::GUEST_SLOTS).map(|i| o.inv.slots[menu::guest_slot(i)].clone()).collect() }
     }

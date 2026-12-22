@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.47.0";
+pub const API_VERSION: &str = "0.48.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -927,14 +927,33 @@ impl Runtime {
         call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_click(s, player, menu, slot, click));
     }
 
-    /// An item menu went from a player's screen.
-    pub fn on_menu_close(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32) {
+    /// A plugin that is running, by its id.
+    fn running(&mut self, id: &str) -> Option<&mut Loaded> {
+        self.plugins.iter_mut().find(|p| p.info.id == id).filter(|p| p.enabled && !p.failed)
+    }
+
+    /// Whether a player may take what is in a slot of an item menu: the plugin that showed it says.
+    pub fn on_menu_take(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, slot: u32, item: &ItemStack) -> bool {
         let deadline = self.deadline;
-        let Some(p) = self.plugins.iter_mut().find(|p| p.info.id == plugin) else { return };
-        if !p.enabled || p.failed {
-            return;
+        let Some(p) = self.running(plugin) else { return false };
+        // (Nothing is given out by a plugin that stopped over it.)
+        call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_take(s, player, menu, slot, item)).is_some_and(|o| o != Outcome::Cancel)
+    }
+
+    /// A player changed what is in these slots of an item menu.
+    pub fn on_menu_change(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, slots: &[u32]) {
+        let deadline = self.deadline;
+        if let Some(p) = self.running(plugin) {
+            call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_change(s, player, menu, slots));
         }
-        call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_close(s, player, menu));
+    }
+
+    /// An item menu went from a player's screen, with these items in its open slots. False when
+    /// the plugin is not there to hear it.
+    pub fn on_menu_close(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, items: &[MenuItem]) -> bool {
+        let deadline = self.deadline;
+        let Some(p) = self.running(plugin) else { return false };
+        call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_close(s, player, menu, items)).is_some()
     }
 
     /// Tab completion candidates for a plugin command.
@@ -2475,6 +2494,36 @@ impl server::Host for State {
     fn close_menu(&mut self, player: i32) {
         let plugin = self.id.clone();
         self.host().close_menu(&plugin, player)
+    }
+
+    fn menu_items(&mut self, player: i32) -> Vec<MenuItem> {
+        let plugin = self.id.clone();
+        self.host().menu_items(&plugin, player)
+    }
+
+    fn stash_items(&mut self, name: String) -> Result<Vec<MenuItem>, String> {
+        let plugin = self.id.clone();
+        self.host().stash_items(&plugin, &name)
+    }
+
+    fn set_stash_item(&mut self, name: String, slot: u32, item: Option<ItemStack>) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().set_stash_item(&plugin, &name, slot, item)
+    }
+
+    fn add_to_stash(&mut self, name: String, slots: u32, item: ItemStack) -> Result<Option<ItemStack>, String> {
+        let plugin = self.id.clone();
+        self.host().add_to_stash(&plugin, &name, slots, item)
+    }
+
+    fn remove_stash(&mut self, name: String) -> Result<bool, String> {
+        let plugin = self.id.clone();
+        self.host().remove_stash(&plugin, &name)
+    }
+
+    fn stashes(&mut self) -> Vec<String> {
+        let plugin = self.id.clone();
+        self.host().stashes(&plugin)
     }
 
     fn set_boss_bar(&mut self, player: i32, id: String, bar: BossBar) {

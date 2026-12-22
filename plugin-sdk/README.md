@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.47.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.48.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -234,6 +234,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
 | `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
+| `on_menu_take`, `on_menu_change` | a player is about to take what is in a `take_only` slot of such a menu; they changed what is in its open slots | `on_menu_take` |
 | `on_timer` | a task from `server::schedule` is due | |
 | `on_message` | another plugin published a message | |
 
@@ -1939,7 +1940,8 @@ fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse
   that says what is wrong with a form.
 
 An item menu is a screen like a chest's whose items are buttons: a shop, a kit
-selector, a list of warps. Nobody can take what it shows or put anything in.
+selector, a list of warps. Nobody can take what it shows or put anything in, except in
+slots the plugin [opens for that](#menus-to-put-things-into).
 
 ```rust
 let menu = ItemMenu::new("§8Shop", 3)                       // title, rows (1 to 6)
@@ -1959,7 +1961,7 @@ fn on_menu_click(&mut self, player: Player, menu: u32, slot: u32, click: MenuCli
     Outcome::Allow
 }
 
-fn on_menu_close(&mut self, player: Player, menu: u32) -> Outcome { Outcome::Allow }
+fn on_menu_close(&mut self, player: Player, menu: u32, items: Vec<MenuItem>) -> Outcome { Outcome::Allow }
 ```
 
 - Slots count from 0 at the top left, nine to a row. Any item works, a plugin's own
@@ -1981,6 +1983,57 @@ fn on_menu_close(&mut self, player: Player, menu: u32) -> Outcome { Outcome::All
   arrives as `Shift`; a menu that treats every kind of click alike works everywhere.
   For a plain list of choices a form (`Form::menu`) is the more comfortable screen on
   a phone.
+
+#### Menus to put things into
+
+A menu can have *open* slots, which players use as they do a chest's: a backpack, a trade
+window, a workbench, a bin. All its other slots stay buttons.
+
+```rust
+// A backpack: 27 slots that keep what is in them, one for each player.
+player.show_menu(&ItemMenu::new("Backpack", 3).open(0..27).stash(&player.uuid))?;
+
+// A workbench: a sword here, gold there, and what comes out of it.
+let bench = ItemMenu::new("Gilding bench", 3)
+    .open_for([11], &["#minecraft:swords"], 1)            // which items, and how many at most
+    .open_for([13], &["minecraft:gold_ingot"], 0)         // (0: a whole stack)
+    .take_only([15])                                      // to take from, not to put into
+    .fill(ItemStack::new("minecraft:gray_stained_glass_pane", 1).named(" "));
+player.show_menu(&bench)?;
+
+/// Something was put in or taken out: work out what the bench makes now.
+fn on_menu_change(&mut self, player: Player, menu: u32, slots: Vec<u32>) -> Outcome {
+    player.set_menu_item(15, gilded(&player).as_ref());   // reads player.menu_item(11) and (13)
+    Outcome::Allow
+}
+
+/// The player is about to take the result: take what it costs, or say no.
+fn on_menu_take(&mut self, player: Player, menu: u32, slot: u32, item: ItemStack) -> Outcome {
+    if gilded(&player) != Some(item) { return Outcome::Cancel; }
+    player.set_menu_item(11, None);
+    /* four ingots less in slot 13 */
+    Outcome::Allow
+}
+```
+
+- `.open(slots)` takes every item; `.open_for(slots, only, most)` those with an id or a
+  `#tag` of the list, a plugin's own items and tags too. Everything players know from
+  chests works: shift-clicks, dragging, number keys, a tap on a phone.
+- What a `.take_only(slots)` slot holds is always taken as a whole (what a shift-click finds
+  no room for falls at the player's feet), after the plugin said yes in `on_menu_take`. What lies on the bench can have changed since `on_menu_change`
+  last came (that comes once a tick), so look again there, as above.
+- What is in the open slots when the menu closes goes back to the player, and what has no
+  room is dropped at their feet, as from a crafting table. With `.hand_over()` it is the
+  plugin's instead: `on_menu_close` brings the `items` (a sale, an offering, a mail). If
+  the plugin stops while the menu is open they go back to the player.
+- With `.stash(name)` the slots show a *stash*: 54 slots under a name that the server keeps
+  for the plugin and saves with the world. The same slots can be on any number of screens
+  at once, and everybody sees what the others move, so one stash is a guild's vault. A
+  player's `uuid` is a good name for one of their own.
+- `stash::items(name)`, `stash::set(name, slot, item)`, `stash::add(name, slots, item)`,
+  `stash::remove(name)` and `stash::names()` reach stashes without a menu: hand out a
+  reward to somebody who is not there, empty a vault. Whoever looks at it sees it change.
+- Bedrock's bigger chest screens (see above) take nothing in the rows the menu does not have.
 
 A toast is a short notice that slides in at the top of the screen and leaves by
 itself; a book is pages of text to read:
@@ -2281,8 +2334,9 @@ The [`examples/`](examples) folder shows all of this.
   rotten flesh.
 - [`menus`](examples/menus/src/lib.rs) puts things on the screen: a menu of kits, a
   yes-or-no question, a profile form that remembers what was filled in, a shop made of
-  items to click, a toast, a book of rules, and a boss bar, a sidebar and player list
-  text that a timer keeps moving.
+  items to click, a backpack, a gilding bench and a donation box to put things into, a
+  toast, a book of rules, and a boss bar, a sidebar and player list text that a timer
+  keeps moving.
 - [`bank`](examples/bank/src/lib.rs) keeps coins in its database (accounts, payments
   in a transaction, the richest players, each player's history) and posts every payment
   to a web address, such as a Discord webhook, once the owner allows its host.
@@ -2317,7 +2371,7 @@ cargo build --release --target wasm32-wasip2 --workspace
 ### Not in the API yet
 
 Shields of a plugin's own, other pictures of a held item for Bedrock players, fluids of a
-plugin's own, item menus players can put items into, pictures on a Bedrock player's
+plugin's own, pictures on a Bedrock player's
 screen or in the lower half of a Java one's, brewing in a bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`), and
 network connections other than web
 requests (WebSockets, raw TCP), events for the blocks of a chunk being loaded (only its
