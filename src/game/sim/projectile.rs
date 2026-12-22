@@ -536,11 +536,7 @@ impl Sim {
             if !m.removed && m.pos != m.old_pos && !pj::proj(&m).is_some_and(|p| p.in_ground) {
                 flights.push(MobUpdate::Flight { id, pos: m.pos, yaw: m.yaw, pitch: m.pitch });
             }
-            if shot_to_hit(&m) {
-                self.mobs.list.insert(id, m);
-            } else {
-                self.mobs.list.put_back(id, m);
-            }
+            self.mobs.list.insert(id, m);
             // Advancements that test the projectile wait until it is back in the list.
             if !self.cmd.adv.later.is_empty() {
                 self.adv_fire_later();

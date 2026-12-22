@@ -194,6 +194,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   3,000 mobs cost 1.6 ms a tick instead of 285. Nothing has to tell that grid of what moves:
   the lists of mobs and players (src/game/sim/moblist.rs) log whom any code borrows to change,
   and whoever keeps something worked out about them reads that log from its own mark on.
+  The picture mobs have of everybody around them (src/game/sim/picture.rs) is kept through the
+  tick the same way and only put right: among 3,000 mobs a hit, an effect or a summoning costs
+  0.03 ms where it took 1.5, so a blast that reaches 300 of them no longer holds the game up.
+  In tests every kept picture is compared with a new one.
   A player's way is made of the moves its client sent since the last tick and of the step the
   server makes with its own copy of the player (src/game/sim/player_blocks.rs), so somebody
   who runs or falls fast sets off every tripwire on the way and is caught by a cobweb between

@@ -872,7 +872,7 @@ impl Sim {
         let (odds, groups) = (raid::enchant_odds(r.omen_level), r.groups);
         let world = self.world.clone();
         let region = Region::new(&world);
-        let scene = self.mob_scene();
+        let scene = self.scene_now();
         let mut out = Vec::new();
         let mut leader_set = false;
         for (t, counts) in RAIDER_TYPES {

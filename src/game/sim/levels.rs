@@ -53,6 +53,7 @@ impl Players {
         self.map.insert(id, p)
     }
     pub fn remove(&mut self, id: &i32) -> Option<Player> {
+        self.touched.one(*id);
         self.map.remove(id)
     }
     /// Everyone online, in every dimension.
@@ -166,7 +167,7 @@ impl<'a> IntoIterator for &'a Players {
 /// A level that is not the active one: the `Sim` fields it swaps with.
 pub(super) struct Level {
     world: Arc<World>,
-    entities: rustc_hash::FxHashMap<i32, Entity>,
+    entities: super::moblist::LightList,
     containers: HashMap<[i32; 3], BlockInv>,
     openers: HashMap<[i32; 3], u16>,
     tickers: Vec<[i32; 3]>,

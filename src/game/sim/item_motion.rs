@@ -898,7 +898,7 @@ impl Sim {
         if riders.is_empty() {
             return;
         }
-        let (env, scene, world) = (self.mob_env(), self.mob_scene(), self.world.clone());
+        let (env, scene, world) = (self.mob_env(), self.scene_now(), self.world.clone());
         let region = view::Region::new(&world);
         self.run_mob_actions(&env, &scene, &region, vec![crate::game::mob::Action::PassengersFall { riders, distance, modifier, kind }]);
     }

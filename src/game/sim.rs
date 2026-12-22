@@ -175,6 +175,7 @@ mod mob_fall_tests;
 mod melee_tests;
 mod aims;
 mod moblist;
+mod picture;
 mod mobs;
 mod time;
 mod around;
@@ -632,7 +633,7 @@ struct Sim {
     /// Every dimension's world, and the levels that are not active.
     worlds: Arc<crate::world::Worlds>,
     levels: Vec<Option<Box<levels::Level>>>,
-    entities: rustc_hash::FxHashMap<i32, Entity>,
+    entities: moblist::LightList,
     next_id: i32,
     tick: u64,
     online: Arc<AtomicUsize>,
@@ -2458,6 +2459,7 @@ impl Sim {
         // Points of interest follow this tick's block changes (vanilla queues them as
         // server tasks, run once the tick is over).
         self.mobs.poi.apply_changes();
+        self.forget_scene();
         self.flush();
     }
 

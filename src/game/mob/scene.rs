@@ -196,10 +196,13 @@ impl ItemEnt {
 }
 
 /// Every entity of the tick, with a grid for area queries.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Scene {
-    pub ents: Vec<Ent>,
+    /// The players, then the mobs by id; also those that went since (`Scene::take_out`), which
+    /// `index` no longer has.
+    ents: Vec<Ent>,
     index: FxHashMap<i32, u32>,
+    gone: FxHashMap<i32, u32>,
     grid: FxHashMap<(i32, i32), Vec<u32>>,
     players: Vec<u32>,
     /// The entities others collide with (few, so movers just walk this list).
@@ -333,6 +336,22 @@ pub struct VillagerEnt {
 const CELL: i32 = 16;
 const REACH: f64 = 2.0;
 
+fn cell(pos: [f64; 3]) -> (i32, i32) {
+    ((pos[0].floor() as i32).div_euclid(CELL), (pos[2].floor() as i32).div_euclid(CELL))
+}
+
+/// Into a rising list, or out of it.
+fn join(list: &mut Vec<u32>, i: u32) {
+    if let Err(at) = list.binary_search(&i) {
+        list.insert(at, i);
+    }
+}
+fn leave(list: &mut Vec<u32>, i: u32) {
+    if let Ok(at) = list.binary_search(&i) {
+        list.remove(at);
+    }
+}
+
 impl Scene {
     /// Dice for a loot roll (`seed` 0: none of its own, so the world's sequences).
     pub fn loot_dice(&self, seed: i64) -> crate::game::loot::Rand {
@@ -347,10 +366,31 @@ impl Scene {
         items.sort_unstable_by_key(|i| i.id);
         self.item_grid.clear();
         for (i, it) in items.iter().enumerate() {
-            let k = ((it.pos[0].floor() as i32).div_euclid(CELL), (it.pos[2].floor() as i32).div_euclid(CELL));
-            self.item_grid.entry(k).or_default().push(i as u32);
+            self.item_grid.entry(cell(it.pos)).or_default().push(i as u32);
         }
         self.items = items;
+    }
+
+    /// A dropped item as it is now, changed or new; false if it would have to go between others.
+    pub fn put_item(&mut self, it: ItemEnt) -> bool {
+        let now = cell(it.pos);
+        let i = match self.items.binary_search_by_key(&it.id, |i| i.id) {
+            Ok(i) => {
+                let before = cell(self.items[i].pos);
+                if before != now {
+                    leave(self.item_grid.entry(before).or_default(), i as u32);
+                }
+                self.items[i] = it;
+                i
+            }
+            Err(i) if i == self.items.len() => {
+                self.items.push(it);
+                i
+            }
+            Err(_) => return false,
+        };
+        join(self.item_grid.entry(now).or_default(), i as u32);
+        true
     }
 
     /// A dropped item by its id.
@@ -381,8 +421,7 @@ impl Scene {
         s.index.reserve(s.ents.len());
         for (i, e) in s.ents.iter().enumerate() {
             s.index.insert(e.id, i as u32);
-            let k = ((e.pos[0].floor() as i32).div_euclid(CELL), (e.pos[2].floor() as i32).div_euclid(CELL));
-            s.grid.entry(k).or_default().push(i as u32);
+            s.grid.entry(cell(e.pos)).or_default().push(i as u32);
             if e.player {
                 s.players.push(i as u32);
             }
@@ -406,31 +445,63 @@ impl Scene {
     /// Replace an entity's entry with how it is now (the minecart pass moves carts one by
     /// one and each sees where the ones before it went). An entity the scene does not have
     /// is added.
-    pub fn update(&mut self, e: Ent) {
-        let key = |e: &Ent| ((e.pos[0].floor() as i32).div_euclid(CELL), (e.pos[2].floor() as i32).div_euclid(CELL));
-        let Some(&i) = self.index.get(&e.id) else {
-            let i = self.ents.len() as u32;
-            self.index.insert(e.id, i);
-            self.grid.entry(key(&e)).or_default().push(i);
-            if e.has(Ent::SOLID) {
-                self.solids.push(i);
-            }
-            self.ents.push(e);
-            return;
-        };
-        let mut e = e;
+    pub fn update(&mut self, mut e: Ent) {
         if e.team.is_none() && e.has(Ent::TAME) {
             // The team its owner lent it (`mob_scene`).
-            e.team = self.ents[i as usize].team.clone();
+            e.team = self.get(e.id).and_then(|old| old.team.clone());
         }
-        let (old, new) = (key(&self.ents[i as usize]), key(&e));
-        if old != new {
-            if let Some(cell) = self.grid.get_mut(&old) {
-                cell.retain(|&j| j != i);
+        self.put(e);
+    }
+
+    /// An entity as it is now: changed, new or back. The scene is then as if it had been made
+    /// anew, down to the order in which it tells of entities.
+    pub fn put(&mut self, e: Ent) {
+        let (id, now) = (e.id, cell(e.pos));
+        let i = match self.index.get(&id).copied().or_else(|| self.gone.get(&id).copied()) {
+            Some(i) => i,
+            None => {
+                self.ents.push(e.clone());
+                self.ents.len() as u32 - 1
             }
-            self.grid.entry(new).or_default().push(i);
+        };
+        let old = &self.ents[i as usize];
+        let (before, was_solid) = (cell(old.pos), old.has(Ent::SOLID));
+        let there = self.index.insert(id, i).is_some();
+        self.gone.remove(&id);
+        if there && before != now {
+            leave(self.grid.entry(before).or_default(), i);
+        }
+        if !there || before != now {
+            join(self.grid.entry(now).or_default(), i);
+        }
+        if there && was_solid && !e.has(Ent::SOLID) {
+            leave(&mut self.solids, i);
+        } else if e.has(Ent::SOLID) {
+            join(&mut self.solids, i);
+        }
+        if e.player {
+            join(&mut self.players, i);
         }
         self.ents[i as usize] = e;
+    }
+
+    /// Whether an entity has or had an entry, so that `put` finds its place.
+    pub fn knows(&self, id: i32) -> bool {
+        self.index.contains_key(&id) || self.gone.contains_key(&id)
+    }
+
+    /// The highest id of a mob in it, now or before.
+    pub fn newest_mob(&self) -> Option<i32> {
+        self.ents.last().filter(|e| !e.player).map(|e| e.id)
+    }
+
+    /// An entity is no longer there. Its place is kept, should it come back.
+    pub fn take_out(&mut self, id: i32) {
+        let Some(i) = self.index.remove(&id) else { return };
+        self.gone.insert(id, i);
+        leave(self.grid.entry(cell(self.ents[i as usize].pos)).or_default(), i);
+        leave(&mut self.solids, i);
+        leave(&mut self.players, i);
     }
 
     /// The entities others collide with.
@@ -507,7 +578,7 @@ impl Scene {
     }
 
     pub fn by_uuid(&self, u: Uuid) -> Option<&Ent> {
-        self.ents.iter().find(|e| e.uuid == u)
+        self.ents.iter().find(|e| e.uuid == u && self.index.contains_key(&e.id))
     }
 
     pub fn players(&self) -> impl Iterator<Item = &Ent> {
@@ -532,6 +603,24 @@ impl Scene {
     /// Entities whose box overlaps `area`.
     pub fn touching<'a>(&'a self, area: &'a Aabb) -> impl Iterator<Item = &'a Ent> + 'a {
         self.near(area).filter(move |e| e.bb.intersects(area))
+    }
+
+    /// All that a query can tell, in the order it tells it (tests compare scenes by it).
+    #[cfg(test)]
+    pub fn told(&self) -> Vec<String> {
+        let ids = |list: &[u32]| list.iter().map(|&i| self.ents[i as usize].id).collect::<Vec<_>>();
+        let mut out: Vec<String> = self.ents.iter().filter(|e| self.index.contains_key(&e.id)).map(|e| format!("{e:?}")).collect();
+        out.push(format!("players {:?} solids {:?}", ids(&self.players), ids(&self.solids)));
+        let mut grid: Vec<_> = self.grid.iter().filter(|c| !c.1.is_empty()).map(|(k, v)| format!("{k:?} {:?}", ids(v))).collect();
+        let items = self.item_grid.iter().filter(|c| !c.1.is_empty());
+        grid.extend(items.map(|(k, v)| format!("items {k:?} {:?}", v.iter().map(|&i| self.items[i as usize].id).collect::<Vec<_>>())));
+        grid.sort_unstable();
+        out.extend(grid);
+        out.extend(self.items.iter().map(|i| format!("{i:?}")));
+        out.push(format!("open {:?} hives {:?} moves {:?}", self.open, self.full_hives, self.moves));
+        out.push(format!("holders {:?} traders {:?} llamas {:?}", self.lead_holders, self.traders, self.llamas));
+        out.push(format!("villagers {:?}", self.villagers));
+        out
     }
 
     /// The nearest player within `max` blocks (any distance if `max` < 0) that passes `ok`

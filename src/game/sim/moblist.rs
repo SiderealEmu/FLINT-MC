@@ -1,10 +1,12 @@
-//! The mobs of a level by id, and a log of those lent out to be changed. Whoever keeps
+//! The entities of a level by id, and a log of those lent out to be changed. Whoever keeps
 //! something worked out about all of them (where they are, say) marks where the log stands:
-//! nobody can change a mob without its id going in, so nothing has to tell of it, and only
-//! those in the log have to be looked at again.
+//! nobody can change one without its id going in, so nothing has to tell of it, and only those
+//! in the log have to be looked at again.
 
+use super::Entity;
 use crate::game::mob::Mob;
-use std::collections::BTreeMap;
+use rustc_hash::FxHashMap;
+use std::collections::{BTreeMap, btree_map, hash_map};
 use std::ops::Deref;
 
 /// A log this long is not worth keeping: better to look at everything again.
@@ -67,73 +69,91 @@ impl Touched {
     }
 }
 
-/// By id; ids grow, so this is also the order mobs joined (vanilla ticks entities in the order
-/// they were added). Reading goes to the map itself.
-#[derive(Default)]
-pub struct MobList {
-    map: BTreeMap<i32, Box<Mob>>,
-    pub touched: Touched,
+/// A map by id that keeps such a log. Reading goes to the map itself.
+macro_rules! logged {
+    ($(#[$doc:meta])* $list:ident, $map:ty, $of:ty, $kind:ident) => {
+        $(#[$doc])*
+        #[derive(Default)]
+        pub(super) struct $list {
+            map: $map,
+            pub touched: Touched,
+        }
+
+        impl Deref for $list {
+            type Target = $map;
+            #[inline]
+            fn deref(&self) -> &$map {
+                &self.map
+            }
+        }
+
+        impl $list {
+            #[inline]
+            pub fn get_mut(&mut self, id: &i32) -> Option<&mut $of> {
+                self.touched.one(*id);
+                self.map.get_mut(id)
+            }
+            pub fn insert(&mut self, id: i32, e: $of) -> Option<$of> {
+                self.touched.one(id);
+                self.map.insert(id, e)
+            }
+            pub fn remove(&mut self, id: &i32) -> Option<$of> {
+                self.touched.one(*id);
+                self.map.remove(id)
+            }
+            pub fn clear(&mut self) {
+                self.touched.all();
+                self.map.clear();
+            }
+            #[allow(dead_code)]
+            pub fn values_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
+                self.touched.all();
+                self.map.values_mut()
+            }
+            pub fn iter_mut(&mut self) -> $kind::IterMut<'_, i32, $of> {
+                self.touched.all();
+                self.map.iter_mut()
+            }
+            #[allow(dead_code)]
+            pub fn retain(&mut self, f: impl FnMut(&i32, &mut $of) -> bool) {
+                self.touched.all();
+                self.map.retain(f);
+            }
+        }
+
+        impl<'a> IntoIterator for &'a $list {
+            type Item = (&'a i32, &'a $of);
+            type IntoIter = $kind::Iter<'a, i32, $of>;
+            fn into_iter(self) -> Self::IntoIter {
+                self.map.iter()
+            }
+        }
+
+        impl<'a> IntoIterator for &'a mut $list {
+            type Item = (&'a i32, &'a mut $of);
+            type IntoIter = $kind::IterMut<'a, i32, $of>;
+            fn into_iter(self) -> Self::IntoIter {
+                self.iter_mut()
+            }
+        }
+    };
 }
 
-impl Deref for MobList {
-    type Target = BTreeMap<i32, Box<Mob>>;
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.map
-    }
-}
-
-impl MobList {
-    #[inline]
-    pub fn get_mut(&mut self, id: &i32) -> Option<&mut Box<Mob>> {
-        self.touched.one(*id);
-        self.map.get_mut(id)
-    }
-    pub fn insert(&mut self, id: i32, m: Box<Mob>) -> Option<Box<Mob>> {
-        self.touched.one(id);
-        self.map.insert(id, m)
-    }
-    /// Back in the list after a turn outside it, in which nothing changed that has to be in the
-    /// log.
-    pub fn put_back(&mut self, id: i32, m: Box<Mob>) {
-        self.map.insert(id, m);
-    }
-    /// One that is gone is not in the log: whoever looks for it no longer finds it.
-    pub fn remove(&mut self, id: &i32) -> Option<Box<Mob>> {
-        self.map.remove(id)
-    }
-    pub fn clear(&mut self) {
-        self.map.clear();
-    }
-    pub fn values_mut(&mut self) -> std::collections::btree_map::ValuesMut<'_, i32, Box<Mob>> {
-        self.touched.all();
-        self.map.values_mut()
-    }
-    pub fn iter_mut(&mut self) -> std::collections::btree_map::IterMut<'_, i32, Box<Mob>> {
-        self.touched.all();
-        self.map.iter_mut()
-    }
-    pub fn retain(&mut self, f: impl FnMut(&i32, &mut Box<Mob>) -> bool) {
-        self.touched.all();
-        self.map.retain(f);
-    }
-}
-
-impl<'a> IntoIterator for &'a MobList {
-    type Item = (&'a i32, &'a Box<Mob>);
-    type IntoIter = std::collections::btree_map::Iter<'a, i32, Box<Mob>>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.map.iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a mut MobList {
-    type Item = (&'a i32, &'a mut Box<Mob>);
-    type IntoIter = std::collections::btree_map::IterMut<'a, i32, Box<Mob>>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter_mut()
-    }
-}
+logged!(
+    /// The mobs by id; ids grow, so this is also the order they joined (vanilla ticks entities
+    /// in the order they were added).
+    MobList,
+    BTreeMap<i32, Box<Mob>>,
+    Box<Mob>,
+    btree_map
+);
+logged!(
+    /// Dropped items, experience orbs, falling blocks and lit TNT, in no order.
+    LightList,
+    FxHashMap<i32, Entity>,
+    Entity,
+    hash_map
+);
 
 #[cfg(test)]
 mod tests {
