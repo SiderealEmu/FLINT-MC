@@ -165,7 +165,7 @@ pub fn matchers(exact: Option<&Compound>, tests: &[predicate::CompPred], get: Ge
 
 /// `ItemPredicate.matches`.
 pub fn item(p: &ItemPred, s: &ItemStack) -> bool {
-    let (name, count) = if s.is_empty() { ("air", 0) } else { (s.info().name, s.count) };
+    let (name, count) = if s.is_empty() { ("air", 0) } else { (crate::plugin::content::item_id_of(s).unwrap_or(s.info().name), s.count) };
     p.items.as_ref().is_none_or(|h| h.has(name)) && p.count.matches(count as f64) && matchers(p.components.as_ref(), &p.partial, &|k| s.whole(k))
 }
 

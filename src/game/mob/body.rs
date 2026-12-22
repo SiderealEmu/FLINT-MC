@@ -588,6 +588,7 @@ impl Body {
                 self.yaw = yaw;
                 out.extend((0..self.bones.len()).map(|k| MobUpdate::Move {
                     id: first + k as i32,
+                    ty: super::types_gen::id::ITEM_DISPLAY,
                     from: m.pos,
                     to: m.pos,
                     pos: false,

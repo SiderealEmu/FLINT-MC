@@ -143,7 +143,7 @@ pub fn take_flower(m: &mut Mob) {
 }
 
 pub fn is_axe(item: &ItemStack) -> bool {
-    !item.is_empty() && AXES.has(item.id)
+    !item.is_empty() && AXES.has(item.acts_as())
 }
 
 pub fn is_honeycomb(item: &ItemStack) -> bool {

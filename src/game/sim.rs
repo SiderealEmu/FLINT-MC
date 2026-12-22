@@ -102,6 +102,8 @@ mod plugin_cut_tests;
 #[cfg(test)]
 mod plugin_door_tests;
 #[cfg(test)]
+mod plugin_tool_tests;
+#[cfg(test)]
 mod plugin_host_tests;
 #[cfg(test)]
 mod plugin_name_tests;
@@ -356,6 +358,8 @@ mod gossip_tests;
 mod trader_tests;
 #[cfg(test)]
 mod golem_tests;
+#[cfg(test)]
+mod customs_tests;
 #[cfg(test)]
 mod illager_tests;
 #[cfg(test)]

@@ -5,11 +5,15 @@ use crate::data::blocks::registry;
 use crate::data::generated as ids;
 use crate::game::collide::{self, Who};
 use crate::game::physics::Aabb;
+use super::blocks::PathType;
+use super::path;
 use crate::world::border::Edges;
 use crate::world::chunk::Chunk;
+use crate::world::walks::Walks;
 use crate::world::{ChunkPos, World};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// Read access to blocks for mobs. Unloaded chunks read as air and are reported by `loaded`.
@@ -39,6 +43,24 @@ pub trait BlockView {
     fn border(&self) -> Edges {
         Edges::NONE
     }
+    /// Whether a piece of one of these structures (places in the structure registry) holds the
+    /// block (never in views without structures).
+    fn structure_piece_at(&self, _p: [i32; 3], _defs: &[usize]) -> bool {
+        false
+    }
+    /// For how many ticks players have been near the chunk (`getInhabitedTime`).
+    fn inhabited(&self, _x: i32, _z: i32) -> i64 {
+        0
+    }
+    /// `WalkNodeEvaluator.getPathTypeStatic`: what a place is to a mob on foot.
+    fn walk_type(&self, x: i32, y: i32, z: i32, min_y: i32) -> PathType {
+        path::walk_type_of(self, x, y, z, min_y)
+    }
+    /// `WalkNodeEvaluator.checkNeighbourBlocks`: what the blocks around a place make of it, if
+    /// one of them burns, hurts or is wet.
+    fn danger_around(&self, x: i32, y: i32, z: i32) -> Option<PathType> {
+        path::danger_around_of(self, x, y, z)
+    }
 }
 
 /// Heightmap indices (as chunks store them).
@@ -50,42 +72,89 @@ pub const HM_OCEAN_FLOOR: usize = 3;
 /// Chunk snapshots for one tick.
 pub struct Region<'w> {
     world: &'w World,
-    chunks: RefCell<rustc_hash::FxHashMap<(i32, i32), Option<Arc<Chunk>>>>,
-    last: RefCell<Option<((i32, i32), Option<Arc<Chunk>>)>>,
+    chunks: RefCell<rustc_hash::FxHashMap<(i32, i32), Option<Rc<Seen>>>>,
+    /// The chunk read last of every other row and column, so that what walks along the border
+    /// of two or four finds them all here.
+    last: [RefCell<Option<Last>>; 4],
+}
+
+type Last = ((i32, i32), Option<Rc<Seen>>);
+
+struct Seen {
+    chunk: Arc<Chunk>,
+    /// What path finding knows of its places (`World::walks`), once some mob looks for a way.
+    walks: OnceCell<Option<Arc<Walks>>>,
 }
 
 impl<'w> Region<'w> {
     pub fn new(world: &'w World) -> Self {
-        Region { world, chunks: RefCell::new(Default::default()), last: RefCell::new(None) }
+        Region { world, chunks: RefCell::new(Default::default()), last: [const { RefCell::new(None) }; 4] }
     }
 
     #[inline]
-    fn with<R>(&self, cx: i32, cz: i32, f: impl FnOnce(Option<&Chunk>) -> R) -> R {
+    fn last(&self, cx: i32, cz: i32) -> &RefCell<Option<Last>> {
+        &self.last[((cx & 1) << 1 | cz & 1) as usize]
+    }
+
+    #[inline]
+    fn seen<R>(&self, cx: i32, cz: i32, f: impl FnOnce(Option<&Seen>) -> R) -> R {
         {
-            let last = self.last.borrow();
+            let last = self.last(cx, cz).borrow();
             if let Some((k, c)) = last.as_ref() {
                 if *k == (cx, cz) {
                     return f(c.as_deref());
                 }
             }
         }
-        let c = self.chunks.borrow_mut().entry((cx, cz)).or_insert_with(|| self.world.chunk_if_loaded(ChunkPos { x: cx, z: cz })).clone();
+        let c = self.look_up(cx, cz);
         let r = f(c.as_deref());
-        *self.last.borrow_mut() = Some(((cx, cz), c));
+        *self.last(cx, cz).borrow_mut() = Some(((cx, cz), c));
         r
+    }
+
+    fn look_up(&self, cx: i32, cz: i32) -> Option<Rc<Seen>> {
+        let load = || self.world.chunk_if_loaded(ChunkPos { x: cx, z: cz }).map(|chunk| Rc::new(Seen { chunk, walks: OnceCell::new() }));
+        self.chunks.borrow_mut().entry((cx, cz)).or_insert_with(load).clone()
+    }
+
+    #[inline]
+    fn with<R>(&self, cx: i32, cz: i32, f: impl FnOnce(Option<&Chunk>) -> R) -> R {
+        self.seen(cx, cz, |s| f(s.map(|s| &*s.chunk)))
+    }
+
+    /// Calls `f` with the answers path finding keeps of the chunk of a place, and how high the
+    /// place is above the world's floor; None outside the world and in chunks not loaded.
+    #[inline]
+    fn walks<R>(&self, x: i32, y: i32, z: i32, f: impl FnOnce(&Walks, i32) -> R) -> Option<R> {
+        let up = y - self.world.dim.min_y();
+        if !(0..self.world.dim.height()).contains(&up) {
+            return None;
+        }
+        let (cx, cz) = (x >> 4, z >> 4);
+        self.seen(cx, cz, |s| s?.walks.get_or_init(|| self.world.walks(ChunkPos { x: cx, z: cz })).as_ref().map(|w| f(w, up)))
+    }
+
+    /// Keep an answer about a place for the next searches, if the chunks it was read from are
+    /// still what the world has.
+    fn keep(&self, x: i32, y: i32, z: i32, bits: u8) {
+        self.walks(x, y, z, |w, up| w.put(x, up, z, bits));
+        let same = |cx, cz| self.seen(cx, cz, |s| s.is_some_and(|s| self.world.is_now(ChunkPos { x: cx, z: cz }, &s.chunk)));
+        if !((x - 1) >> 4..=(x + 1) >> 4).all(|cx| ((z - 1) >> 4..=(z + 1) >> 4).all(|cz| same(cx, cz))) {
+            self.world.forget_walk(x, y, z);
+        }
     }
 
     /// Forget everything: blocks anywhere may have changed.
     pub fn forget(&self) {
         self.chunks.borrow_mut().clear();
-        *self.last.borrow_mut() = None;
+        self.last.iter().for_each(|l| *l.borrow_mut() = None);
     }
 
     /// Forget a chunk's snapshot (after a mob changed a block in it).
     pub fn invalidate(&self, x: i32, z: i32) {
         let k = (x >> 4, z >> 4);
         self.chunks.borrow_mut().remove(&k);
-        let mut last = self.last.borrow_mut();
+        let mut last = self.last(k.0, k.1).borrow_mut();
         if last.as_ref().is_some_and(|(lk, _)| *lk == k) {
             *last = None;
         }
@@ -143,6 +212,37 @@ impl BlockView for Region<'_> {
     }
     fn border(&self) -> Edges {
         self.world.border()
+    }
+    fn structure_piece_at(&self, p: [i32; 3], defs: &[usize]) -> bool {
+        self.world.structure_piece_at(p, |d| defs.contains(&d))
+    }
+    fn inhabited(&self, x: i32, z: i32) -> i64 {
+        self.world.inhabited(ChunkPos::of_block(x, z))
+    }
+    // The two answers kept of a place: the walk type in the low five bits, the danger around
+    // in the high three, each one more than its number.
+    fn walk_type(&self, x: i32, y: i32, z: i32, min_y: i32) -> PathType {
+        let known = self.walks(x, y, z, |w, up| w.get(x, up, z) & 31);
+        if let Some(t @ 1..) = known {
+            return PathType::from_u8(t - 1);
+        }
+        let t = path::walk_type_of(self, x, y, z, min_y);
+        if known.is_some() {
+            self.keep(x, y, z, t as u8 + 1);
+        }
+        t
+    }
+    fn danger_around(&self, x: i32, y: i32, z: i32) -> Option<PathType> {
+        let known = self.walks(x, y, z, |w, up| w.get(x, up, z) >> 5);
+        if let Some(d @ 1..) = known {
+            return path::DANGERS[d as usize - 1];
+        }
+        let d = path::danger_around_of(self, x, y, z);
+        if known.is_some() {
+            let n = path::DANGERS.iter().position(|&o| o == d).unwrap();
+            self.keep(x, y, z, (n as u8 + 1) << 5);
+        }
+        d
     }
 }
 

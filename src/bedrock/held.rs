@@ -254,7 +254,14 @@ pub fn drawn(d: &Synced) -> Option<Drawn> {
 
 fn look_of(item: &ItemStack) -> (&'static Look, Option<&'static str>) {
     let l = looks();
-    let (i, facing) = l.of.get(item.id as usize).copied().unwrap_or((0, None));
+    // A plugin's: its block, a tool in the hand or a flat picture, as its models say it is
+    // (`plugin::content`).
+    let like = match crate::plugin::content::get().and_then(|c| c.of(item)) {
+        Some(own) if own.block.is_some() && own.icon.is_empty() => items::item_id("stone"),
+        Some(own) if own.handheld => items::item_id("stick"),
+        _ => None,
+    };
+    let (i, facing) = l.of.get(like.unwrap_or(item.id) as usize).copied().unwrap_or((0, None));
     (&l.all[i as usize], facing)
 }
 
@@ -548,7 +555,7 @@ impl Told {
         self.live |= glides || pose.eye != [false; 2];
         self.from = std::mem::replace(&mut self.pose, pose);
         // (Gliding for no time is being there.)
-        self.glide = if glides { Some(Glide { nth, wait, time }) } else { self.glide.map(|g| Glide { nth, time: 0.001, wait: -1.0, ..g }) };
+        self.glide = if glides { Some(Glide { nth, wait, time }) } else { self.glide.map(|_| Glide { nth, time: 0.001, wait: -1.0 }) };
     }
 
     /// The packet that sets the pose.
@@ -1030,5 +1037,26 @@ mod tests {
         let (l, r) = (middle("diamond", "firstperson_lefthand").0, middle("diamond", "firstperson_righthand").0);
         near(l, [-r[0], r[1], r[2]], 1e-6);
         assert_eq!(middle("diamond", "gui"), ([0.0; 3], middle("diamond", "none").1));
+    }
+
+    /// A plugin's items are one vanilla item underneath, but its blocks are drawn as blocks.
+    #[test]
+    fn a_plugins_blocks_are_drawn_as_blocks() {
+        let _plugin = crate::plugin::content::tests::with_test_blocks();
+        let c = crate::plugin::content::get().unwrap();
+        let on_the_ground = |id: &str| {
+            let mut d = display(ty::ITEM_DISPLAY);
+            d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(c.stack(c.item(id).unwrap(), 1));
+            let i = crate::game::mob::decor::display::ITEM_CONTEXTS.iter().position(|c| *c == "ground").unwrap();
+            d.vals[m::ITEM_DISPLAY_ITEM_DISPLAY as usize] = Value::Byte(i as u8);
+            let shown = drawn(&d).unwrap();
+            (shown.solid, shown.middle)
+        };
+        assert_eq!(on_the_ground("flint_test:glow_stone"), (true, [0.0, 0.1875, 0.0]));
+        assert_eq!(on_the_ground("flint_test:shard"), (false, [0.0, 0.125, 0.0]));
+        // One in the world, turned: held up as well, as a falling block cannot be.
+        let mut d = display(ty::BLOCK_DISPLAY);
+        d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(crate::data::blocks::registry().block("flint_test:glow_stone").unwrap().default);
+        assert!(drawn(&d).is_some_and(|shown| shown.solid && crate::plugin::content::item_id_of(&shown.item) == Some("flint_test:glow_stone")));
     }
 }

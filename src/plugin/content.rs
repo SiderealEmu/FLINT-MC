@@ -377,6 +377,7 @@ fn problem(it: &CustomItem) -> Option<String> {
         .or_else(|| display_problem(&it.display_name))
         .or_else(|| texture_problem("texture", &it.texture))
         .or_else(|| super::item_uses::problem(&it.behaviour))
+        .or_else(|| super::item_uses::care_problem(it))
 }
 
 /// What is wrong with a block a plugin declared, if anything.
@@ -1096,9 +1097,9 @@ impl Registry {
                             icon: icons[i].clone(),
                             plant: false,
                             block: None,
-                            uses: super::item_uses::build(id, &it.behaviour, carrier),
+                            uses: super::item_uses::build(id, it, carrier),
                             java_cooldown: super::item_uses::java_cooldown(id),
-                            behaviour: super::item_uses::describe(&it.behaviour),
+                            behaviour: super::item_uses::describe(it),
                         }
                     }
                     Src::Block(k) => {
@@ -2466,6 +2467,8 @@ pub mod tests {
             handheld: false,
             glint: false,
             behaviour: crate::plugin::ItemBehaviour::Plain,
+            repaired_by: None,
+            enchanting: None,
         }
     }
 
@@ -2601,7 +2604,7 @@ pub mod tests {
         let uses = |id: &str| reg.item(id).unwrap().uses.as_ref().unwrap();
         // The item names its own equipment asset, where a leather cap names leather.
         let equippable = crate::game::item::component_id("equippable").unwrap();
-        let body = &uses("gems:mask").java.iter().find(|(id, _)| *id == equippable).unwrap().1;
+        let body = &uses("gems:mask").java().iter().find(|(id, _)| *id == equippable).unwrap().1;
         assert!(body.windows(10).any(|w| w == b"\x09gems:mask") && !body.windows(17).any(|w| w == b"minecraft:leather"));
 
         let java = super::super::zip::read(&reg.java.zip);

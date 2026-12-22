@@ -251,7 +251,9 @@ impl Sim {
                 let (id, from) = (had.id, had.pos);
                 // (Java's short way of saying it goes no further than 8 blocks.)
                 let sync = long(minus(pos, from)) > 7.0;
-                updates.push(MobUpdate::Move { id, from, to: pos, pos: true, rot: false, sync, yaw: 0.0, pitch: 0.0, head_yaw: 0.0, on_ground: false });
+                let ty = mob::types_gen::id::INTERACTION;
+                let (yaw, pitch, head_yaw) = (0.0, 0.0, 0.0);
+                updates.push(MobUpdate::Move { id, ty, from, to: pos, pos: true, rot: false, sync, yaw, pitch, head_yaw, on_ground: false });
                 had.pos = pos;
             }
             if (0..2).any(|i| (had.size[i] - size[i]).abs() > 0.04) {

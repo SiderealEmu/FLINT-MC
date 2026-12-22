@@ -1295,7 +1295,7 @@ pub fn can_freeze(m: &Mob) -> bool {
     let Some(t) = tags.item("freeze_immune_wearables") else {
         return true;
     };
-    ![super::slot::FEET, super::slot::LEGS, super::slot::CHEST, super::slot::HEAD].iter().any(|&s| !m.equipment[s].is_empty() && t.contains(m.equipment[s].id))
+    ![super::slot::FEET, super::slot::LEGS, super::slot::CHEST, super::slot::HEAD].iter().any(|&s| !m.equipment[s].is_empty() && t.contains(m.equipment[s].acts_as()))
 }
 
 pub const TICKS_TO_FREEZE: i32 = 140;

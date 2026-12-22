@@ -363,7 +363,7 @@ impl Conn {
         let playing = self.stage == Stage::Playing;
         let mut actors: Vec<i64> = self.entities.iter().chain(self.tnt.iter()).map(|&i| i as i64).collect();
         actors.extend(self.decor.actors());
-        for (&i, m) in &self.mobs {
+        for (i, m) in self.mobs.iter() {
             if m.form != super::Form::Hidden {
                 actors.push(i as i64);
             }

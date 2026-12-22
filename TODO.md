@@ -112,6 +112,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   spurring them on with it
 - [x] Camels and camel husks: sitting down and getting up, two riders, saddles, dashing,
   galloping, calves, panic, and camel husks that come with a husk and a parched on their back
+- [x] Mobs that come by rules of their own: phantoms over the sleepless, cats in villages and
+  swamp huts, zombie sieges; and the mobs of fortresses, monuments, outposts and swamp huts
+- [x] Regional difficulty that grows where people live (`InhabitedTime`, saved with the chunk)
 - [x] Mobs charging with spears (zombies, zombified piglins, piglins, camel husk and zombie horse riders)
 - [x] Happy ghasts: harnesses, four riders, flying on both editions, holding still for whoever
   stands on them, boats hanging from them, staying near home, mending in clouds; ghastlings that
@@ -516,8 +519,12 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Armour of a plugin's own with its own picture when worn, by players and mobs, on both
   editions; plugins see and change what mobs hold and wear, and why a mob is in the world.
   Tested with scripted clients; the official games still to be tried.
-- [ ] Shields of a plugin's own, and plugin tools the enchanting table, anvil and grindstone
-  know
+- [x] Plugin tools and armour that are enchanted at the table and with books, repaired at an
+  anvil with a material the plugin names, and used on blocks as vanilla's are (an axe strips
+  logs, a hoe tills), and enchantments for any item, on both editions (API 0.53). Tested with
+  scripted clients.
+- [ ] Shields of a plugin's own
+- [ ] Trims on a plugin's armour
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1
@@ -608,9 +615,10 @@ side ([guide](plugin-sdk/README.md)).
 Ideas planned but not built yet (see [technical details](docs/technical.md#why-it-is-cheap)
 for what Flint already does):
 
-- [ ] Encode each mob's movement once for all players watching it, as chunks already are
-- [ ] Skip repeated work: per-section counts of ticking blocks, cached pathfinding grids,
-  incremental heightmaps and light
+- [x] Encode each mob's movement once for all players watching it, as chunks already are
+  (both editions; for Bedrock a farm or crowd is also compressed once)
+- [x] Path finding remembers what the ground is between searches (a path costs about half)
+- [ ] Skip repeated work: per-section counts of ticking blocks, incremental heightmaps and light
 - [ ] SIMD noise for world generation
 - [ ] Faster encryption: hardware AES and pipelined decryption
 - [ ] Compressed storage for idle chunks and zero-copy region file reads

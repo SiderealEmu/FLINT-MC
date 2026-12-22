@@ -330,6 +330,7 @@ frame@*/*/SetActorData[mob*] (never-sent)  # Mojang updates a dropped item's dat
 lead@*/*/SetActorData[mob*] (never-sent)  # as above
 frame@*/*/RemoveActor[mob*] (*)  # dropped items are picked up or removed a moment earlier or later
 lead@*/*/RemoveActor[mob*] (*)  # as above
+lead@*/*/ActorEvent[mob* event 69] (*)  # leads on the ground that join, which depends on how they fly
 stand@*/*/RemoveActor[mob*] (*)  # as above
 lead@*/*/AddItemActor[mob*] (*)  # as above
 lead@*/*/LevelSoundEvent[lead.*]:Position[*] (value)  # heard at the pig, which walks about on Mojang's server

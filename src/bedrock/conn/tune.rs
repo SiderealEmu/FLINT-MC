@@ -3,8 +3,7 @@
 //! connection carries them, and far-away mobs move in fewer packets on weak devices.
 
 use super::*;
-use crate::game::mob::track::MobUpdate;
-use crate::net::tune::{Pass, Throttle, Tuner};
+use crate::net::tune::{Throttle, Tuner};
 
 /// Chunks stop being queued once the transport holds this much back. Game packets share
 /// the ordered stream with chunks, so this is also the most that a movement or a hit can
@@ -40,6 +39,11 @@ impl Tune {
     /// Whether a latency probe is out that the client has not answered yet.
     pub fn probe_out(&self) -> bool {
         self.probe.is_some()
+    }
+
+    /// Whether this client gets every movement as it comes.
+    pub fn full_detail(&self) -> bool {
+        self.tuner.profile().entity_every <= 1 && self.throttle.is_empty()
     }
 
     pub fn new(cfg: &Config, peer: std::net::IpAddr) -> Self {
@@ -240,24 +244,6 @@ impl Conn {
         }
         for v in reseat {
             self.sync_links(v);
-        }
-    }
-
-    /// A movement update for a mob this client shows: now, or later merged with the next
-    /// ones when the mob is far away and this device gets fewer updates.
-    pub(super) fn throttled_mob_update(&mut self, u: &MobUpdate, out: &mut Vec<(u32, Vec<u8>)>, reseat: &mut Vec<i32>) {
-        let dist2 = match u {
-            MobUpdate::Move { to, .. } => Some((to[0] - self.pos.x).powi(2) + (to[1] - self.pos.y).powi(2) + (to[2] - self.pos.z).powi(2)),
-            _ => None,
-        };
-        let profile = self.tune.tuner.profile();
-        let mut first = Vec::new();
-        let pass = self.tune.throttle.offer(u, dist2, &profile, Instant::now(), &mut first);
-        for f in &first {
-            self.apply_mob_update(f, out, reseat);
-        }
-        if pass == Pass::Send {
-            self.apply_mob_update(u, out, reseat);
         }
     }
 }
