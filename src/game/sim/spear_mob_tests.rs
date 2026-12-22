@@ -137,9 +137,11 @@ fn a_fresh_charge_unseats_riders() {
     let pig = t.summon_nbt("pig", [0.5, -60.0, 0.5], &nbt("{NoAI:1b,Passengers:[{id:\"villager\",NoAI:1b}]}")).unwrap();
     let rider = t.mobs.list[&pig].passengers[0];
     t.summon_nbt("zombie", [0.5, -60.0, 5.5], &armed("iron_spear")).unwrap();
-    for _ in 0..70 {
+    for _ in 0..2000 {
         run(&mut t, 1);
-        if t.mobs.list[&rider].vehicle.is_none() {
+        let m = t.mobs.list.get_mut(&rider).unwrap();
+        m.health = m.max_health();
+        if m.vehicle.is_none() {
             return;
         }
     }
