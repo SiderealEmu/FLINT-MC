@@ -179,6 +179,44 @@ fn plugin_blocks_give_and_read_redstone() {
     assert!(s.plugins.redstone.given.is_empty() && s.plugins.redstone.heard.is_empty());
 }
 
+/// One side of a plugin block gives power to the block on that side only, strongly (as a
+/// repeater's front): a lamp there lights, one on another side does not, a stone in front
+/// passes it on to dust behind it, and the power coming in from each side can be read.
+#[test]
+fn plugin_blocks_give_redstone_from_one_side() {
+    use crate::plugin::{BlockPos, Dimension, Direction, Host};
+    let _content = with_test_blocks();
+    let mut s = sim("plugin_block_side_redstone");
+    let (_id, _rx) = join(&mut s, [8.5, -60.0, 8.5]);
+    let pos = |p: [i32; 3]| BlockPos { dimension: Dimension::Overworld, x: p[0], y: p[1], z: p[2] };
+    let prop = |s: &Sim, p: [i32; 3], k: &str| registry().prop(s.bs(p), k).map(str::to_string);
+    let at = [0, -60, 0];
+    s.console_command(&format!("setblock 0 -60 0 {TEST_CRATE}"), false);
+    s.console_command("setblock 1 -60 0 minecraft:redstone_lamp", false);
+    s.console_command("setblock -1 -60 0 minecraft:redstone_lamp", false);
+    s.console_command("setblock 0 -60 1 minecraft:stone", false);
+    s.console_command("setblock 0 -60 2 minecraft:redstone_wire", false);
+
+    Host::set_side_redstone_output(&mut *s, pos(at), Direction::East, 15).unwrap();
+    assert_eq!(prop(&s, [1, -60, 0], "lit").as_deref(), Some("true"), "the lamp on the east lights");
+    assert_eq!(prop(&s, [-1, -60, 0], "lit").as_deref(), Some("false"), "the lamp on the west does not");
+    assert_eq!(Host::side_redstone_power(&mut *s, pos([1, -60, 0]), Direction::West), 15);
+    assert_eq!(Host::side_redstone_power(&mut *s, pos([-1, -60, 0]), Direction::East), 0);
+
+    Host::set_side_redstone_output(&mut *s, pos(at), Direction::South, 12).unwrap();
+    assert_eq!(prop(&s, [0, -60, 2], "power").as_deref(), Some("12"), "the stone it powers strongly passes its 12 to the dust behind it");
+
+    Host::set_side_redstone_output(&mut *s, pos(at), Direction::East, 0).unwrap();
+    s.run(6);
+    assert_eq!(prop(&s, [1, -60, 0], "lit").as_deref(), Some("false"));
+    // Power coming in from one side only.
+    s.console_command("setblock 0 -60 -1 minecraft:lever[face=floor,powered=true]", false);
+    assert_eq!(Host::side_redstone_power(&mut *s, pos(at), Direction::North), 15);
+    assert_eq!(Host::side_redstone_power(&mut *s, pos(at), Direction::West), 0);
+    s.console_command("setblock 0 -60 0 minecraft:air", false);
+    assert!(s.plugins.redstone.sides.is_empty());
+}
+
 #[test]
 fn it_is_dug_at_its_own_speed_with_its_own_tool() {
     let _content = with_test_blocks();

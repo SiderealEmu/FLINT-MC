@@ -363,7 +363,7 @@ mod tests {
             found("chat.wasm", "1", |i| i.needs = vec![need("names", "*")]),
             found("names.wasm", "1", |_| ()),
         ];
-        let broken = [("scores-1.2.wasm".to_string(), "built for Flint plugin API 0.36.0, but this server has 0.38.0".to_string())];
+        let broken = [("scores-1.2.wasm".to_string(), "built for Flint plugin API 0.36.0, but this server has 0.40.0".to_string())];
         let (ids, held, _) = told(&list, &broken, &["names"]);
         assert_eq!(ids, ["bank"]);
         assert_eq!(held["create.wasm"], "it needs physics 0.5 or newer. Put it into the plugins folder");
@@ -372,7 +372,7 @@ mod tests {
             "it needs create 2 or newer (before 3), and create does not run itself: it needs physics 0.5 or newer. Put it into the plugins folder"
         );
         assert_eq!(held["shop.wasm"], "it needs bank 2 or newer (before 3), and bank 1.3 is here. Get another version of bank");
-        assert_eq!(held["arcade.wasm"], "it needs scores, and scores-1.2.wasm cannot be loaded: built for Flint plugin API 0.36.0, but this server has 0.38.0");
+        assert_eq!(held["arcade.wasm"], "it needs scores, and scores-1.2.wasm cannot be loaded: built for Flint plugin API 0.36.0, but this server has 0.40.0");
         assert_eq!(held["chat.wasm"], "it needs names, and names is switched off. Switch it on with /plugins on names");
         assert_eq!(held["names.wasm"], "off");
     }
