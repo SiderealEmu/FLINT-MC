@@ -188,9 +188,10 @@ pub enum Ev {
     ChunkUnload,
     Redstone,
     ContentsChange,
+    StructureArrive,
 }
 
-pub const ALL_EVENTS: u64 = (1 << 37) - 1;
+pub const ALL_EVENTS: u64 = (1 << 38) - 1;
 
 impl Ev {
     pub fn bit(self) -> u64 {
@@ -312,6 +313,39 @@ pub trait Host {
     fn get_block(&mut self, pos: BlockPos) -> String;
     fn set_block(&mut self, pos: BlockPos, block: &str) -> Result<(), String>;
     fn set_block_property(&mut self, pos: BlockPos, name: &str, value: &str) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn spawn_structure(&mut self, blocks: &[StructureBlock], at: Location) -> Result<i32, String> {
+        Err("not supported".into())
+    }
+    fn lift_structure(&mut self, blocks: &[BlockPos], middle: BlockPos) -> Result<i32, String> {
+        Err("not supported".into())
+    }
+    fn drive_structure(&mut self, id: i32, motion: StructureMotion) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn move_structure(&mut self, id: i32, to: Vec3, turn: Turn, ticks: u32) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn land_structure(&mut self, id: i32) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn structure(&mut self, id: i32) -> Option<Structure> {
+        None
+    }
+    fn structure_blocks(&mut self, id: i32) -> Vec<StructureBlock> {
+        Vec::new()
+    }
+    fn structures(&mut self) -> Vec<i32> {
+        Vec::new()
+    }
+    fn fluid(&mut self, pos: BlockPos) -> Option<Fluid> {
+        None
+    }
+    fn take_fluid(&mut self, pos: BlockPos) -> Option<String> {
+        None
+    }
+    fn place_fluid(&mut self, pos: BlockPos, fluid: &str) -> Result<bool, String> {
         Err("not supported".into())
     }
     fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
@@ -541,6 +575,8 @@ pub struct Plugins {
     pub contents: std::collections::BTreeSet<(crate::world::dim::Dim, [i32; 3])>,
     /// Models that spin, by entity id (ticked in id order).
     pub spinning: std::collections::BTreeMap<i32, Spin>,
+    /// Moving structures that got to where they were sent, for `on-structure-arrive`.
+    pub arrived: Vec<(crate::world::dim::Dim, i32)>,
     /// Cracks plugins show on blocks their machines dig, the oldest first.
     pub cracks: Vec<Cracks>,
     /// Counts cracks, for their numbers.

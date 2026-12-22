@@ -121,7 +121,8 @@ pub struct Synced {
     pub riding: bool,
     /// Holds the ranged weapon its kind shoots with (Bedrock shows skeletons aiming).
     pub ranged: bool,
-    /// Wears or holds something (Bedrock draws a hidden, named armor stand by it).
+    /// Wears or holds something (Bedrock draws a hidden, named armor stand by it, and lets a
+    /// happy ghast's rider fly it once it has a harness).
     pub dressed: bool,
     /// Wears a saddle (Java shows it from the equipment; Bedrock from an actor flag).
     pub saddled: bool,
@@ -147,6 +148,8 @@ pub struct Synced {
     pub charge: u8,
     /// Bedrock's delayed attack pose (a ravager's bite: Java shows it from entity event 4).
     pub delayed_attack: bool,
+    /// A camel or nautilus that cannot dash again yet (Java clients count it themselves).
+    pub dash_wait: bool,
     /// The entity it attacks, 0 for none (Java has no data for it; Bedrock shows it as the
     /// Target actor data).
     pub target: i32,
@@ -168,6 +171,9 @@ pub struct Synced {
     /// How far a panda has sat down and leant back, in seven steps (Java clients run this
     /// themselves; Bedrock ones get it as SittingAmount and LayingAmount).
     pub recline: [u8; 2],
+    /// Part of a moving structure (Java clients draw it from the display's own data; Bedrock
+    /// has no way to turn a block and is told how each stands).
+    pub piece: Option<super::decor::moving::Piece>,
 }
 
 impl Synced {
@@ -190,6 +196,7 @@ impl Synced {
             trade_target: 0,
             charge: 0,
             delayed_attack: false,
+            dash_wait: false,
             target: 0,
             lifetime: 0,
             client_event: 0,
@@ -197,6 +204,7 @@ impl Synced {
             anchor: [0; 3],
             tilt: 0,
             recline: [0; 2],
+            piece: None,
         }
     }
 
@@ -251,6 +259,13 @@ impl Data {
     pub fn set_saddled(&mut self, on: bool) {
         if self.cur.saddled != on {
             Arc::make_mut(&mut self.cur).saddled = on;
+            self.riding_dirty = true;
+        }
+    }
+    /// Mark the mob as waiting to dash again or not (`Synced.dash_wait`).
+    pub fn set_dash_wait(&mut self, on: bool) {
+        if self.cur.dash_wait != on {
+            Arc::make_mut(&mut self.cur).dash_wait = on;
             self.riding_dirty = true;
         }
     }
@@ -327,6 +342,13 @@ impl Data {
     pub fn set_client_event(&mut self, v: u8) {
         if self.cur.client_event != v {
             Arc::make_mut(&mut self.cur).client_event = v;
+            self.riding_dirty = true;
+        }
+    }
+    /// Set `Synced.piece`.
+    pub fn set_piece(&mut self, piece: super::decor::moving::Piece) {
+        if self.cur.piece != Some(piece) {
+            Arc::make_mut(&mut self.cur).piece = Some(piece);
             self.riding_dirty = true;
         }
     }

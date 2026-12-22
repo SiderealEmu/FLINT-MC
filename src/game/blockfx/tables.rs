@@ -189,7 +189,7 @@ pub fn song_of(stack: &ItemStack) -> Option<u16> {
 }
 
 /// The block state version of the Bedrock 1.26.70 block table these states come from.
-const BEDROCK_BLOCK_VERSION: i32 = 18_168_865;
+const BEDROCK_BLOCK_VERSION: i32 = crate::data::bedrock_states::VERSION;
 
 #[cfg(test)]
 mod tests {

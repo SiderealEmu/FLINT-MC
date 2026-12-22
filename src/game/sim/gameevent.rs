@@ -262,6 +262,9 @@ impl Sim {
             self.block_hears(p, ev, ctx, pos);
         }
         for id in mobs {
+            if matches!(ev, GameEvent::JukeboxPlay | GameEvent::JukeboxStopPlay) {
+                self.mob_hears_music(id, ev == GameEvent::JukeboxPlay, c);
+            }
             self.mob_hears(id, ev, ctx, pos);
         }
         if !by_distance.is_empty() {
@@ -673,6 +676,17 @@ impl Sim {
         }
     }
 
+    /// `Allay.JukeboxListener`: straight away, through walls.
+    fn mob_hears_music(&mut self, id: i32, playing: bool, p: P) {
+        let Some(m) = self.mobs.list.get_mut(&id) else { return };
+        let ears = block_of_pos([m.pos[0], m.pos[1] + m.eye_height(), m.pos[2]]);
+        let r = GameEvent::JukeboxPlay.radius() as i64;
+        if dist_sq(ears, p) <= r * r {
+            let b = m.b;
+            b.on_jukebox(m, p, playing);
+        }
+    }
+
     fn mob_hears(&mut self, id: i32, ev: GameEvent, ctx: GameCtx, pos: [f64; 3]) {
         let Some(m) = self.mobs.list.get(&id) else { return };
         let Some(user) = m.b.vibration_user() else { return };
@@ -1004,7 +1018,7 @@ impl Sim {
     }
 
     /// Write a changed listener into its chunk, if its block is still there.
-    fn store_listener(&mut self, p: P) {
+    pub(super) fn store_listener(&mut self, p: P) {
         let Some(l) = self.eng.listeners.blocks.get_mut(&p) else { return };
         if !l.dirty {
             return;

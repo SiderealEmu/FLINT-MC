@@ -221,7 +221,7 @@ pub fn ageable_interact(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack
     if golden_dandelion_works(m, item) {
         let locked = !age_locked(m);
         m.data.set_bool(meta::AGEABLE_MOB_AGE_LOCKED, locked);
-        m.set_baby_age(BABY_START_AGE);
+        m.set_baby_age(m.b.baby_start_age());
         return age_lock_changed(m, cx, player, item, locked);
     }
     Interact::Pass
@@ -310,7 +310,7 @@ pub fn spawn_child_from_breeding(a: &mut Mob, b: &mut Mob, cx: &mut Cx) {
         return;
     }
     let Some(mut child) = beh.offspring(a, Some(b), cx) else { return };
-    child.set_baby_age(BABY_START_AGE);
+    child.set_baby_age(child.b.baby_start_age());
     child.pos = a.pos;
     child.old_pos = a.pos;
     child.yaw = 0.0;

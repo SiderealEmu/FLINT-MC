@@ -214,11 +214,8 @@ impl Sim {
             return Text((**n).clone());
         }
         match self.entities.get(&id).map(|e| &e.body) {
-            // `ItemEntity.getName`: the stack's item name (not the name an anvil gave it).
-            Some(Body::Item { stack, .. }) => match stack.components.as_ref().and_then(|c| c.get("minecraft:item_name")) {
-                Some(n) => Text(n.clone()),
-                None => Text::key(&item_key(stack.id)),
-            },
+            // `ItemEntity.getName`: the stack's item name, which a custom name does not change.
+            Some(Body::Item { stack, .. }) => plain_item_name(stack),
             Some(Body::Xp { .. }) => Text::key("entity.minecraft.experience_orb"),
             // `FallingBlockEntity.getTypeName`: "Falling <block>".
             Some(Body::Falling(f)) => {
@@ -616,8 +613,26 @@ pub(in crate::game::sim) fn item_name(stack: &ItemStack) -> Text {
         if let Some(n) = c.get("minecraft:custom_name") {
             return Text(n.clone());
         }
+    }
+    plain_item_name(stack)
+}
+
+/// `ItemStack.getItemName`: the name without a custom one.
+fn plain_item_name(stack: &ItemStack) -> Text {
+    if let Some(c) = &stack.components {
         if let Some(n) = c.get("minecraft:item_name") {
             return Text(n.clone());
+        }
+        // `PlayerHeadItem.getName`: "Steve's Head".
+        if crate::data::items::item(stack.id).name == "player_head" {
+            let name = match c.get("minecraft:profile") {
+                Some(Tag::Compound(p)) => p.str("name"),
+                Some(Tag::String(s)) => Some(s.as_str()),
+                _ => None,
+            };
+            if let Some(name) = name {
+                return Text::tr("block.minecraft.player_head.named", vec![Text::plain(name)]);
+            }
         }
     }
     Text::key(&item_key(stack.id))
@@ -627,7 +642,9 @@ pub(in crate::game::sim) fn item_name(stack: &ItemStack) -> Text {
 pub(in crate::game::sim) fn item_key(id: u16) -> String {
     let name = crate::data::items::item(id).name;
     let block = format!("block.minecraft.{name}");
-    if crate::text::lang().contains_key(&block) && !crate::text::lang().contains_key(&format!("item.minecraft.{name}")) {
+    // Three blocks whose item goes by its own name (`useItemDescriptionPrefix`); for the
+    // others with both keys the block's is the one in use.
+    if crate::text::lang().contains_key(&block) && !matches!(name, "wheat" | "nether_wart" | "resin_clump") {
         block
     } else {
         format!("item.minecraft.{name}")

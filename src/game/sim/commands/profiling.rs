@@ -424,19 +424,36 @@ impl Sim {
             _ => {
                 let id = self.arg_entity(a, "entity", src)?;
                 self.enter_ent(id);
-                let name = self.display_name(id);
-                let profile = if let Some(pl) = self.players.get(&id) {
-                    profile_tag(pl.snap.uuid, &pl.snap.name, &pl.snap.properties)
-                } else if self.ent(id).is_some_and(|e| e.ty == "minecraft:mannequin") {
-                    // A mannequin's profile as stored (an empty one shows an unknown head).
-                    self.ent_nbt(id).and_then(|n| n.get("profile").cloned()).unwrap_or_else(|| Tag::Compound(Compound::new()))
-                } else {
-                    return Err(CmdError::tr("commands.fetchprofile.no_profile", vec![name]));
-                };
-                let msg = resolved_message("commands.fetchprofile.entity.success", name, &profile);
+                let msg = self.profile_message(id).map_err(|name| CmdError::tr("commands.fetchprofile.no_profile", vec![name]))?;
                 self.ok(src, msg, false);
                 Ok(1)
             }
+        }
+    }
+}
+
+impl Sim {
+    /// The profile of a player or mannequin with its buttons, or the name of what has none.
+    fn profile_message(&mut self, id: i32) -> Result<Text, Text> {
+        let name = self.display_name(id);
+        let profile = if let Some(pl) = self.players.get(&id) {
+            profile_tag(pl.snap.uuid, &pl.snap.name, &pl.snap.properties)
+        } else if self.ent(id).is_some_and(|e| e.ty == "minecraft:mannequin") {
+            // A mannequin's profile as stored (an empty one shows an unknown head).
+            self.ent_nbt(id).and_then(|n| n.get("profile").cloned()).unwrap_or_else(|| Tag::Compound(Compound::new()))
+        } else {
+            return Err(name);
+        };
+        Ok(resolved_message("commands.fetchprofile.entity.success", name, &profile))
+    }
+
+    /// `FetchProfileCommand.printForAvatar`: `target`'s profile in player `id`'s chat, if it
+    /// has one.
+    pub(in crate::game::sim) fn show_profile(&mut self, id: i32, target: i32) {
+        if let Ok(msg) = self.profile_message(target)
+            && let Some(p) = self.players.get(&id)
+        {
+            p.send(Event::Message { text: Arc::new(msg), overlay: false });
         }
     }
 }

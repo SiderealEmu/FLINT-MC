@@ -2,7 +2,7 @@
 //! item side, `ItemStack.interactLivingEntity`).
 
 use super::kinds::Interact;
-use super::kinds::animal::{BABY_START_AGE, ItemRef};
+use super::kinds::animal::ItemRef;
 use super::scene::Ent;
 use super::types_gen::base;
 use super::{Action, Cx, Mob, MobType, Spawned, combat, slot};
@@ -113,7 +113,7 @@ fn spawn_egg(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack, egg: &str
     }
     let b = m.b;
     let Some(mut child) = b.offspring(m, None, cx) else { return Interact::Pass };
-    child.set_baby_age(BABY_START_AGE);
+    child.set_baby_age(child.b.baby_start_age());
     child.pos = m.pos;
     child.old_pos = m.pos;
     if let Some(name) = item.component("custom_name") {

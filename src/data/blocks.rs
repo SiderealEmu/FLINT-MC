@@ -83,6 +83,9 @@ pub struct Custom {
     pub holds: Option<Holds>,
     /// The property of its own it has, if it has one.
     pub own: Option<OwnProperty>,
+    /// Water can fill the rest of its place, as it does with a vanilla slab (never of a
+    /// solid cube).
+    pub waterlogs: bool,
 }
 
 /// A property of a plugin block's own, beside the way it is turned: `lit`, `age`.
@@ -138,6 +141,7 @@ impl Custom {
             shape: if self.look.open() { self.shape } else { Shape::Cube },
             turn: self.turn,
             values: self.own.map_or(0, |p| p.values.len() as u8),
+            wet: self.waterlogs && self.look.open(),
         }
     }
 }
@@ -151,22 +155,38 @@ pub struct Body {
     pub turn: Turn,
     /// How many values the property of its own has (0: it has none).
     pub values: u8,
+    /// Whether it can stand in water.
+    pub wet: bool,
+}
+
+/// What one state of a plugin block says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Stand {
+    /// The way the block is turned (an index into its turn's values).
+    pub way: usize,
+    /// The value its own property has (0 without one).
+    pub value: usize,
+    /// Whether it stands in water.
+    pub wet: bool,
 }
 
 impl Body {
-    /// How many states a block has that stands so: one for each way and value.
+    /// How many states a block has that stands so: one for each way and value, and each of
+    /// those in water too if it can stand in it.
     pub fn states(self) -> usize {
-        self.turn.states() * self.per_way()
+        self.turn.states() * self.values.max(1) as usize * self.waters()
     }
 
-    /// The way the block stands in one of its states, and the value its own property has
-    /// (0 without one). The states of a way follow each other.
-    pub fn way_and_value(self, state: usize) -> (usize, usize) {
-        (state / self.per_way(), state % self.per_way())
+    /// What one of its states says. The states of a way follow each other, and in them
+    /// those of a value: dry, then in water.
+    pub fn stand(self, state: usize) -> Stand {
+        let (rest, water) = (state / self.waters(), state % self.waters());
+        let values = self.values.max(1) as usize;
+        Stand { way: rest / values, value: rest % values, wet: water == 1 }
     }
 
-    fn per_way(self) -> usize {
-        self.values.max(1) as usize
+    fn waters(self) -> usize {
+        1 + self.wet as usize
     }
 
     /// The axis (0 x, 1 y, 2 z) a block runs along in one of its ways: a log's, or the line
@@ -180,20 +200,15 @@ impl Body {
     }
 
     /// The vanilla block, and the properties of its state, with the form a block that light
-    /// goes through has in one of its ways. A smaller shape has the form of the very block
+    /// goes through has in one of its states. A smaller shape has the form of the very block
     /// a Java client is shown for it, so that both ends agree on every edge of it.
-    fn form(self, way: usize) -> (&'static str, &'static [(&'static str, &'static str)]) {
+    fn form(self, stand: Stand) -> (&'static str, Vec<(&'static str, &'static str)>) {
+        let wet = ("waterlogged", if stand.wet { "true" } else { "false" });
         match self.shape {
-            Shape::Cube => (WINDOW, &[]),
-            Shape::Slab => ("sculk_sensor", &[("sculk_sensor_phase", "inactive"), ("power", "0"), ("waterlogged", "false")]),
-            Shape::Rod => (
-                "lightning_rod",
-                [
-                    &[("facing", "east"), ("powered", "false"), ("waterlogged", "false")],
-                    &[("facing", "up"), ("powered", "false"), ("waterlogged", "false")],
-                    &[("facing", "south"), ("powered", "false"), ("waterlogged", "false")],
-                ][self.axis(way)],
-            ),
+            // (Glass cannot stand in water: `registry` and the tables of fluids add it.)
+            Shape::Cube => (WINDOW, Vec::new()),
+            Shape::Slab => ("sculk_sensor", vec![("sculk_sensor_phase", "inactive"), ("power", "0"), wet]),
+            Shape::Rod => ("lightning_rod", vec![("facing", ["east", "up", "south"][self.axis(stand.way)]), ("powered", "false"), wet]),
         }
     }
 }
@@ -301,6 +316,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Rod,
                 holds: None,
                 own: None,
+                waterlogs: true,
             },
             Custom {
                 name: TEST_CRATE,
@@ -317,6 +333,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Cube,
                 holds: None,
                 own: None,
+                waterlogs: false,
             },
             Custom {
                 name: TEST_STONE,
@@ -333,6 +350,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Cube,
                 holds: None,
                 own: None,
+                waterlogs: false,
             },
             Custom {
                 name: TEST_PLANKS,
@@ -349,6 +367,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Cube,
                 holds: None,
                 own: None,
+                waterlogs: false,
             },
             Custom {
                 name: TEST_SHAFT,
@@ -365,6 +384,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Cube,
                 holds: None,
                 own: None,
+                waterlogs: false,
             },
             Custom {
                 name: TEST_STEP,
@@ -381,6 +401,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Slab,
                 holds: None,
                 own: None,
+                waterlogs: false,
             },
             Custom {
                 name: TEST_WINDOW,
@@ -397,6 +418,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Cube,
                 holds: None,
                 own: None,
+                waterlogs: true,
             },
             Custom {
                 name: TEST_BIN,
@@ -414,6 +436,7 @@ fn custom_list() -> &'static [Custom] {
                 // Two rows: hoppers fill the upper one and empty the lower one.
                 holds: Some(Holds { slots: 18, opens: true, takes: 0x1ff, gives: 0x1ff << 9 }),
                 own: Some(OwnProperty { name: "lit", values: &[("false", None), ("true", Some(9))] }),
+                waterlogs: false,
             },
         ];
         &TEST
@@ -434,13 +457,13 @@ pub const TEST_CRATE: &str = "flint_test:crate";
 /// One that lies along an axis and is not drawn itself.
 #[cfg(test)]
 pub const TEST_SHAFT: &str = "flint_test:shaft";
-/// And a metal one that can be seen through.
+/// And a metal one that can be seen through, and stand in water.
 #[cfg(test)]
 pub const TEST_WINDOW: &str = "flint_test:window";
 /// One that holds items.
 #[cfg(test)]
 pub const TEST_BIN: &str = "flint_test:wood_bin";
-/// One as thin as a rod, drawn with a model, along an axis.
+/// One as thin as a rod, drawn with a model, along an axis. It can stand in water.
 #[cfg(test)]
 pub const TEST_AXLE: &str = "flint_test:axle";
 /// And one half a block high.
@@ -595,14 +618,14 @@ pub fn registry() -> &'static Registry {
             facts.emission = c.emission.unwrap_or(facts.emission).min(15);
             let body = c.body();
             for state in 0..body.states() {
-                let (way, value) = body.way_and_value(state);
+                let stand = body.stand(state);
                 let mut form = t_state;
                 let mut facts = facts;
-                if let Some(light) = c.own.and_then(|p| p.values[value].1) {
+                if let Some(light) = c.own.and_then(|p| p.values[stand.value].1) {
                     facts.emission = light.min(15);
                 }
                 if c.look.open() {
-                    let (name, props) = body.form(way);
+                    let (name, props) = body.form(stand);
                     form = blocks[by_name[name] as usize].state(|k| props.iter().find(|p| p.0 == k).map(|p| p.1));
                     let f = info[form as usize];
                     let own = facts.flags & flag::FLAMMABLE_LAVA;
@@ -612,6 +635,9 @@ pub fn registry() -> &'static Registry {
                     if body.shape == Shape::Cube {
                         // As leaves, which a Java client is shown.
                         (facts.flags, facts.dampening) = (facts.flags & !flag::SKYLIGHT_DOWN, 1);
+                    }
+                    if stand.wet {
+                        facts.flags |= flag::HAS_FLUID;
                     }
                 }
                 facts.flags = if c.requires_tool { facts.flags | flag::REQUIRES_TOOL } else { facts.flags & !flag::REQUIRES_TOOL };
@@ -630,6 +656,10 @@ pub fn registry() -> &'static Registry {
             if let Some(own) = c.own {
                 default *= own.values.len() as u16;
                 props.push(Property { name: own.name, values: own.values.iter().map(|(value, _)| *value).collect() });
+            }
+            if body.wet {
+                default *= 2;
+                props.push(Property { name: "waterlogged", values: vec!["false", "true"] });
             }
             by_name.insert(c.name, blocks.len() as u16);
             blocks.push(BlockDef { name: c.name, base, default: base + default, props });
@@ -857,18 +887,18 @@ mod tests {
         let west = r.with_prop(bin.default, "facing", "west");
         assert_eq!(props(r.with_prop(west, "lit", "true")), "facing=west,lit=true");
         let body = r.custom().find(|(c, _, _)| c.name == TEST_BIN).unwrap().0.body();
-        assert_eq!((body.states(), body.way_and_value(5)), (8, (2, 1)));
+        assert_eq!((body.states(), body.stand(5)), (8, Stand { way: 2, value: 1, wet: false }));
     }
 
     #[test]
     fn plugin_blocks_come_after_vanilla_as_copies_of_their_template() {
         let r = registry();
-        // The axle lies three ways and the crate turns six: nine states, before the others'
-        // (ids in order).
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 27));
+        // The axle lies three ways, dry or in water, and the crate turns six: twelve states,
+        // before the others' (ids in order).
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 31));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
-        assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 9, ids::JAVA_STATE_COUNT + 10));
+        assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 12, ids::JAVA_STATE_COUNT + 13));
         assert!(r.is_custom(glow) && !r.is_custom(ids::STONE));
         assert_eq!(r.template_of(glow), Some(ids::STONE));
         assert_eq!(r.template_of(ids::STONE), None);
@@ -902,7 +932,7 @@ mod tests {
         assert_eq!(Turn::Horizontal.property().unwrap().1, values("furnace", "facing"));
         assert_eq!(Turn::Axis.property().unwrap().1, values("oak_log", "axis"));
         let krate = r.block(TEST_CRATE).unwrap();
-        assert_eq!((krate.base as usize, krate.state_count(), krate.default), (ids::JAVA_STATE_COUNT + 3, 6, krate.base));
+        assert_eq!((krate.base as usize, krate.state_count(), krate.default), (ids::JAVA_STATE_COUNT + 6, 6, krate.base));
         assert_eq!(r.prop(krate.default, "facing"), Some("north"));
         let up = r.state(TEST_CRATE, |k| (k == "facing").then_some("up")).unwrap();
         assert_eq!((up - krate.base, r.block_of(up).name, r.template_of(up)), (4, TEST_CRATE, Some(oak)));
@@ -919,12 +949,25 @@ mod tests {
         // A smaller one has the form of the vanilla block of its shape that a Java client is
         // shown, each way it lies.
         let axle = r.block(TEST_AXLE).unwrap();
-        let rod = |facing| r.block("lightning_rod").unwrap().state(|k| Some(if k == "facing" { facing } else { "false" }));
-        for (way, facing) in ["east", "up", "south"].into_iter().enumerate() {
-            let s = axle.base + way as u16;
-            assert_eq!((r.form_of(s), r.info(s).shape, r.info(s).dampening), (Some(rod(facing)), r.info(rod(facing)).shape, 0), "{facing}");
+        let rod = |facing, wet| {
+            r.block("lightning_rod").unwrap().state(|k| {
+                Some(match k {
+                    "facing" => facing,
+                    "waterlogged" => wet,
+                    _ => "false",
+                })
+            })
+        };
+        for (i, (facing, wet)) in ["east", "up", "south"].into_iter().flat_map(|f| [(f, "false"), (f, "true")]).enumerate() {
+            let (s, rod) = (axle.base + i as u16, rod(facing, wet));
+            // (Water takes a level of light, as it does anywhere.)
+            let water = wet == "true";
+            assert_eq!((r.form_of(s), r.info(s).shape, r.info(s).dampening), (Some(rod), r.info(rod).shape, water as u8), "{facing} {wet}");
+            assert_eq!((r.prop(s, "waterlogged"), r.info(s).has(flag::HAS_FLUID)), (Some(wet), water));
         }
         assert_eq!((r.info(axle.default).hardness, r.prop(axle.default, "axis")), (2.0, Some("y")));
+        assert_eq!(r.prop(axle.default, "waterlogged"), Some("false"), "dry unless it is put into water");
+        assert_eq!(r.prop(r.block(TEST_STEP).unwrap().default, "waterlogged"), None, "a block has to ask for it");
         let step = r.info(r.block(TEST_STEP).unwrap().default);
         assert_eq!((step.dampening, step.emission), (0, 1), "as bright as the sculk sensor it is shown as");
         assert!(step.has(flag::FLAMMABLE_LAVA) && !step.has(flag::BLOCK_ENTITY));

@@ -440,7 +440,8 @@ impl Sim {
             return false;
         }
         let wet = kind::set_bool(state, "waterlogged", true);
-        let lit = r.prop(state, "lit") == Some("true");
+        // (Water puts nothing out in a plugin's block that has a `lit` of its own.)
+        let lit = !r.is_custom(state) && r.prop(state, "lit") == Some("true");
         let name = r.block_of(state).name;
         if super::campfire::is_campfire(name) {
             if lit {
@@ -540,8 +541,11 @@ impl Sim {
 
     /// A fluid inside a block hears that a neighbour changed. Liquid blocks tick when they or
     /// the neighbour are a source (`LiquidBlock.updateShape`); waterlogged blocks, kelp,
-    /// seagrass and bubble columns always do.
+    /// seagrass and bubble columns always do, tall seagrass never (it has no `updateShape`).
     pub(super) fn fluid_shape_update(&mut self, state: u16, p: P, fluid: u8, dir: u8, nstate: u16) {
+        if kind::block(state) == names().tall_seagrass {
+            return;
+        }
         let liquid = kind::of(state) == Kind::Liquid;
         if !liquid || fluid::of(state).source || fluid::of(nstate).source {
             let d = self.fluid_tick_delay(fluid);

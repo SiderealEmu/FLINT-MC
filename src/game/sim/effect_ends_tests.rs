@@ -1,0 +1,110 @@
+//! What Infested, Oozing, Weaving and Wind Charged leave behind (effect_ends.rs).
+
+use super::environment_tests::join;
+use super::interact_tests::{drain, level_events, sounds, survival};
+use super::redstone_tests::{TestSim, sim};
+use super::*;
+use crate::game::effect::{self, Effect};
+use crate::game::mob::types_gen::id as ty;
+
+fn count(s: &Sim, kind: u16) -> usize {
+    s.mobs.list.values().filter(|m| m.ty == kind && !m.removed && !m.dead).count()
+}
+
+fn webs(s: &Sim) -> usize {
+    let web = registry().block("cobweb").unwrap().default;
+    let near = -2..=2;
+    near.clone().flat_map(|x| near.clone().flat_map(move |z| (-61..-57).map(move |y| [x, y, z]))).filter(|&p| s.bs(p) == web).count()
+}
+
+/// A pig with an effect, killed; the body is gone 20 ticks later.
+fn kill_pig(s: &mut TestSim, e: u8) {
+    s.rules.set("spawn_mobs", 0); // no wild slimes of the flat world
+    let pig = s.summon("pig", [0.5, -60.0, 0.5]).unwrap();
+    s.mobs.list.get_mut(&pig).unwrap().effects.push(Effect::new(e, 1000, 0));
+    s.hurt_mob(pig, 100.0, DamageKind::Generic, None);
+    let before = (count(s, ty::SLIME), webs(s));
+    for _ in 0..19 {
+        s.tick += 1;
+        s.tick_mobs();
+    }
+    assert_eq!((count(s, ty::SLIME), webs(s)), before, "not while the body lies there");
+    for _ in 0..3 {
+        s.tick += 1;
+        s.tick_mobs();
+    }
+}
+
+#[test]
+fn killed_mobs_leave_slimes_and_cobwebs() {
+    let mut s = sim("killed_mobs_leave_slimes_and_cobwebs");
+    let (_, mut rx) = join(&mut s, [8.5, -60.0, 0.5]);
+    kill_pig(&mut s, effect::OOZING);
+    assert_eq!(count(&s, ty::SLIME), 2);
+    assert!(s.mobs.list.values().filter(|m| m.ty == ty::SLIME).all(|m| crate::game::mob::kinds::cube::size(m) == 2));
+    // With as many slimes around as may cram together, none.
+    s.mobs.list.values_mut().filter(|m| m.ty == ty::SLIME).for_each(|m| m.no_ai = true);
+    s.rules.set("max_entity_cramming", 2);
+    kill_pig(&mut s, effect::OOZING);
+    assert_eq!(count(&s, ty::SLIME), 2);
+    drain(&mut rx);
+    kill_pig(&mut s, effect::WEAVING);
+    let n = webs(&s);
+    assert!((1..=3).contains(&n), "{n}");
+    assert_eq!(level_events(&drain(&mut rx)).iter().filter(|e| e.0 == 3018).count(), n);
+    s.rules.set("mob_griefing", 0);
+    kill_pig(&mut s, effect::WEAVING);
+    assert_eq!(webs(&s), n, "mob griefing is off");
+}
+
+#[test]
+fn wind_charged_mobs_burst() {
+    let mut s = sim("wind_charged_mobs_burst");
+    let (id, mut rx) = join(&mut s, [2.5, -60.0, 0.5]);
+    survival(&mut s, id);
+    let health = s.players[&id].health;
+    drain(&mut rx);
+    kill_pig(&mut s, effect::WIND_CHARGED);
+    let evs = drain(&mut rx);
+    assert!(evs.iter().any(|e| matches!(&**e, Event::Explosion { blast: Blast::WindCharged, .. })));
+    assert_eq!(s.players[&id].health, health, "a push, no damage");
+}
+
+#[test]
+fn hits_bring_silverfish_out_of_the_infested() {
+    let mut s = sim("hits_bring_silverfish_out_of_the_infested");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    survival(&mut s, id);
+    s.players.get_mut(&id).unwrap().effects.push(Effect::new(effect::INFESTED, 100000, 0));
+    let mut hits = 0;
+    for _ in 0..400 {
+        let p = s.players.get_mut(&id).unwrap();
+        (p.health, p.invulnerable) = (20.0, 0);
+        hits += s.hurt(id, 1.0, DamageKind::Generic, None, 0.0) as i32;
+    }
+    assert_eq!(hits, 400);
+    let n = count(&s, ty::SILVERFISH);
+    // A tenth of the hits, one or two each: 60 on average.
+    assert!((25..=110).contains(&n), "{n}");
+    assert_eq!(sounds(&drain(&mut rx)).iter().filter(|n| **n == "entity.silverfish.hurt").count(), n);
+}
+
+#[test]
+fn a_dead_players_effects_end_with_the_body_or_the_respawn() {
+    let mut s = sim("a_dead_players_effects_end_with_the_body_or_the_respawn");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    survival(&mut s, id);
+    for wait in [21, 5] {
+        let before = count(&s, ty::SLIME);
+        s.rules.set("max_entity_cramming", 0);
+        s.players.get_mut(&id).unwrap().effects.push(Effect::new(effect::OOZING, 1000, 0));
+        s.hurt(id, 1000.0, DamageKind::Kill, None, 0.0);
+        for _ in 0..wait {
+            s.tick += 1;
+            s.tick_player(id);
+        }
+        assert_eq!(count(&s, ty::SLIME) - before, if wait == 21 { 2 } else { 0 });
+        s.respawn(id);
+        assert_eq!(count(&s, ty::SLIME) - before, 2);
+    }
+}

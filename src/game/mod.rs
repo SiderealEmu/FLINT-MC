@@ -11,6 +11,7 @@
 
 pub mod advancement;
 pub mod banner;
+pub mod block_data;
 pub mod blockfx;
 pub mod chat;
 pub mod collide;
@@ -48,10 +49,12 @@ pub mod command_out;
 pub mod time;
 pub mod trade;
 pub mod transform;
+pub mod turn;
 pub mod spawner;
 pub mod stats;
 pub mod trial;
 pub mod vibration;
+mod wire;
 
 pub use item::ItemStack;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
@@ -207,6 +210,8 @@ pub enum Blast {
     WindCharge,
     /// `BreezeWindCharge`: no damage, knockback x1, triggers blocks only with mob griefing.
     BreezeWindCharge,
+    /// Someone wind charged died: a breeze's blast that always triggers blocks.
+    WindCharged,
     /// Wind Burst (its level): like a wind charge's with more push.
     WindBurst(u8),
 }
@@ -236,7 +241,7 @@ impl Blast {
         match self {
             Blast::Normal => ("minecraft:explosion", "minecraft:explosion_emitter", "minecraft:entity.generic.explode", true),
             Blast::WindCharge | Blast::WindBurst(_) => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.wind_charge.wind_burst", false),
-            Blast::BreezeWindCharge => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.breeze.wind_burst", false),
+            Blast::BreezeWindCharge | Blast::WindCharged => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.breeze.wind_burst", false),
         }
     }
 }
@@ -383,7 +388,13 @@ pub enum Event {
     /// `state` 0 retracted, 1 extending, 2 extended, 3 retracting; `progress` and `last`
     /// say how far out the arm is now and was a tick ago. Java clients move pistons
     /// themselves from the block event.
-    PistonArm { x: i32, y: i32, z: i32, sticky: bool, state: u8, progress: f32, last: f32 },
+    PistonArm { x: i32, y: i32, z: i32, sticky: bool, state: u8, progress: f32, attached: Vec<[i32; 3]> },
+    /// A block on the move for Bedrock players: `moved` on its way to `pos`, pushed (or
+    /// pulled) by the piston at `piston`. The client draws it along with the piston's arm.
+    BedrockMovingBlock { pos: [i32; 3], moved: u16, piston: [i32; 3], expanding: bool },
+    /// The arm of a piston that begins to push, for Bedrock players: its spot is the arm's
+    /// at once, and nothing of the block that was there.
+    BedrockPistonHead { pos: [i32; 3], state: u16 },
     /// A player lay down in the bed at `bed`, or got up (`None`): the sleeping pose, and the
     /// wake-up animation.
     Sleeping { id: i32, bed: Option<[i32; 3]> },
@@ -608,7 +619,8 @@ pub enum ToGame {
     /// A spear's jab.
     Stab { id: i32 },
     /// Mine a block. `seq` is echoed back in `Event::BlockAck` (Java; 0 for Bedrock).
-    Dig { id: i32, action: Dig, x: i32, y: i32, z: i32, seq: i32 },
+    /// `face` is the side that is dug at.
+    Dig { id: i32, action: Dig, x: i32, y: i32, z: i32, face: u8, seq: i32 },
     /// Right-click on a block face with `hand` (0 main, 1 off). Cursor is within the block.
     UseItemOn { id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool, seq: i32 },
     /// The player pressed or let go of sneak (spectators stop spectating).
@@ -674,7 +686,9 @@ pub enum ToGame {
     CreativeSet { id: i32, slot: Option<u8>, item: ItemStack },
     /// A Bedrock item stack request (applied whole or not at all).
     StackRequest { id: i32, req: i32, actions: Vec<inventory::StackAction> },
-    PickBlock { id: i32, x: i32, y: i32, z: i32 },
+    /// The middle mouse button on a block or an entity; `data` asks for all it holds.
+    PickBlock { id: i32, x: i32, y: i32, z: i32, data: bool },
+    PickEntity { id: i32, target: i32, data: bool },
     Attack { id: i32, target: i32 },
     /// Right-click on an entity with `hand` (0 main, 1 off). `at` is the point clicked,
     /// relative to the entity's position (armor stands tell their parts apart by it).
@@ -746,7 +760,7 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),

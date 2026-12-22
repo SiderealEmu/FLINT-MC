@@ -4,7 +4,7 @@
 //! By day they only go for targets in the water. They spawn with tridents or fishing rods
 //! (rarely) and sometimes a nautilus shell, and freeze back into zombies (see `zombie.rs`).
 //!
-//! Not yet: zombie nautilus jockeys (no zombie nautiluses yet) and picking up items.
+//! Not yet: picking up items.
 
 use super::super::blocks::PathType;
 use super::super::goal::{Goal, flag};
@@ -98,11 +98,12 @@ pub fn populate_equipment(m: &mut Mob) {
 }
 
 /// The rest of `finalizeSpawn`: 3% carry a nautilus shell in the off hand, always dropped.
-pub fn finalize_spawn(m: &mut Mob, _cx: &mut Cx) {
+pub fn finalize_spawn(m: &mut Mob, cx: &mut Cx) {
     if m.equipment[slot::OFFHAND].is_empty() && m.rng.float() < 0.03 {
         difficulty::equip(m, slot::OFFHAND, "nautilus_shell");
         m.drop_chances[slot::OFFHAND] = 2.0;
     }
+    super::nautilus::bring_mount(m, cx);
 }
 
 /// `updateSwimming`: swimming (the swim pose) while under water and wanting to swim.

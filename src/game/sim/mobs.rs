@@ -34,6 +34,9 @@ pub(super) struct Mobs {
     /// The vehicles with a chest among them (chest and hopper minecarts, chest boats), for
     /// hoppers looking for one; kept like `carts`.
     pub chests: std::collections::BTreeSet<i32>,
+    /// The moving structures among them, and how many client entities each has beside its
+    /// own (`mob::decor::moving`).
+    pub moving: BTreeMap<i32, i32>,
     /// Item frames by the block they hang in (`sim/decor.rs`: comparators look them up).
     pub frames: BTreeMap<[i32; 3], Vec<i32>>,
     /// The mobs each player has been shown.
@@ -164,7 +167,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::CROUCHING, m.crouching);
     set(Ent::NOT_TARGETABLE, m.invulnerable);
     set(Ent::IN_LOVE, m.in_love > 0);
-    set(Ent::PANICKING, m.ai.goals.running::<mob::goals::basic::Panic>());
+    set(Ent::PANICKING, m.ai.goals.running::<mob::goals::basic::Panic>() || m.ai.mind.has(mob::brain::Mem::IsPanicking));
     set(Ent::SITTING, m.in_sitting_pose());
     set(Ent::SLEEPING, mob::sleep::sleeping(m));
     set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
@@ -392,10 +395,14 @@ impl Sim {
     /// Put a new mob into the world. Players in range see it at the end of the tick.
     pub(super) fn add_mob(&mut self, mut m: Mob) -> i32 {
         // A jockey chosen in finalizeSpawn: vanilla adds a new mount before its rider.
-        let mut rider = None;
+        let (mut rider, mut second) = (None, None);
         let mount = match m.jockey.take() {
             Some(mob::Jockey::Ride(v)) => Some(v),
             Some(mob::Jockey::RideNew(v)) => Some(self.add_mob(*v)),
+            Some(mob::Jockey::Share(v, r)) => {
+                second = Some(r);
+                Some(self.add_mob(*v))
+            }
             Some(mob::Jockey::Carry(r)) => {
                 rider = Some(r);
                 None
@@ -414,6 +421,17 @@ impl Sim {
             for _ in 0..mob::dragon::part::COUNT {
                 self.alloc_id();
             }
+        }
+        let parts = mob::decor::moving::parts(&m);
+        if parts > 0 {
+            // A structure's blocks are numbered after it on clients: the same goes for them.
+            if m.id.wrapping_add(1) != self.next_id {
+                m.id = self.alloc_id();
+            }
+            for _ in 0..parts {
+                self.alloc_id();
+            }
+            self.mobs.moving.insert(m.id, parts);
         }
         mob::kinds::shulker::placed(&mut m);
         m.tracker = track::Tracker::start(&m);
@@ -445,6 +463,10 @@ impl Sim {
                 mob::kinds::animal::set_chicken_jockey(c, true);
             }
             self.start_riding(id, v, false);
+            if let Some(r) = second {
+                let r = self.add_mob(*r);
+                self.start_riding(r, v, false);
+            }
         }
         if let Some(r) = rider {
             // A rider chosen in finalizeSpawn (spider jockeys): `addFreshEntityWithPassengers`
@@ -543,6 +565,28 @@ impl Sim {
         self.game_event_at(GameEvent::EntityPlace, pos, GameCtx::by(id));
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode != 1 {
+            let mut s = p.inv.slots[slot].clone();
+            s.shrink(1);
+            p.inv.set(slot, s);
+        }
+        self.broadcast(Event::Swing { id });
+    }
+
+    /// `SpawnEggItem.use`: on still water (or lava) in view the mob comes out in it.
+    pub(super) fn use_spawn_egg_on_water(&mut self, id: i32, hand: u8) {
+        let Some(p) = self.players.get(&id) else { return };
+        let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let stack = p.inv.slots[slot].clone();
+        let Some(ty) = stack.info().name.strip_suffix("_spawn_egg").and_then(mob::types::by_name) else { return };
+        let (at, creative) = (p.snap.pos, p.gamemode == 1);
+        let Some((pos, _)) = self.clip_view(p.eye(), at.yaw, at.pitch, if creative { 5.0 } else { 4.5 }, true) else { return };
+        if !matches!(registry().block_of(self.bs(pos)).name, "water" | "lava") || !self.may_interact(id, pos) {
+            return;
+        }
+        self.used_stat(id, slot);
+        self.spawn_mob(ty, [pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5], SpawnReason::SpawnItemUse, Some(fastrand::f32() * 360.0));
+        self.game_event_at(GameEvent::EntityPlace, pos, GameCtx::by(id));
+        if let Some(p) = self.players.get_mut(&id).filter(|_| !creative) {
             let mut s = p.inv.slots[slot].clone();
             s.shrink(1);
             p.inv.set(slot, s);
@@ -1033,6 +1077,7 @@ impl Sim {
         if self.tick % 10 == 0 {
             self.tick_framed_maps();
         }
+        self.structures_tick();
         self.track_mobs();
     }
 
@@ -1078,7 +1123,7 @@ impl Sim {
             return;
         }
         let Some(m) = self.mobs.list.get_mut(&id) else { return };
-        if m.removed || !m.alive() || !m.can_pick_up_loot {
+        if m.removed || !m.alive() || !m.b.can_pick_up_loot(m) {
             return;
         }
         let mut cx = env.cx(region, scene, more);
@@ -1208,6 +1253,10 @@ impl Sim {
                         }
                     }
                 }
+                Action::RamKnockback { id, target, amount, power, direction } => {
+                    let blow = scene.get(id).map(|e| combat::Blow::by(e, amount, false));
+                    self.ram_knockback(id, target, blow, amount, power, direction);
+                }
                 Action::AddEffect { target, effect, source } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
                         let mut cx = env.cx(region, scene, &mut more);
@@ -1246,6 +1295,8 @@ impl Sim {
                         self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
                     }
                 }
+                Action::EffectsEnd(who, effects) => self.effects_end(who, &effects),
+                Action::Infested(l) => self.infested_out(l.into_iter().map(|m| *m.0).collect()),
                 Action::DropLasting { pos, stack } => {
                     let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
                     let id = self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
@@ -1254,6 +1305,7 @@ impl Sim {
                     }
                 }
                 Action::PopResource { pos: [x, y, z], stack } => self.pop_resource(x, y, z, stack),
+                Action::AllayDrop { player, pos, stack } => self.adv_block_used(player, super::commands::triggers::kind::ALLAY_DROP_ITEM_ON_BLOCK, pos, &stack),
                 Action::EnterHive { bee, pos } => self.bee_enters_hive(bee, pos),
                 Action::BeeGrow { bee, pos } => self.bee_grows(bee, pos),
                 Action::PickBerries { pos, by } => self.pick_glow_berries(pos, by),
@@ -1561,15 +1613,9 @@ impl Sim {
                 }
                 Action::Eject { vehicle } => self.eject_passengers(vehicle),
                 Action::Spill { pos, mut items, loot } => {
-                    if let Some(table) = loot {
-                        let rolled = {
-                            let sim = std::cell::RefCell::new(&mut *self);
-                            let explore = |req: &crate::game::loot::ExploreMap| sim.borrow_mut().explore_map(req);
-                            let ctx = crate::game::loot::Ctx { origin: Some([pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5]), explore: Some(&explore), ..Default::default() };
-                            crate::game::loot::roll(&table, &ctx)
-                        };
+                    if let Some((table, seed)) = loot {
                         let mut slots = vec![ItemStack::EMPTY; 27];
-                        crate::game::loot::fill(&mut slots, rolled);
+                        self.fill_loot(&mut slots, &table, seed, [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5], None);
                         items.extend(slots.into_iter().filter(|s| !s.is_empty()));
                     }
                     self.drop_contents(pos, items)
@@ -1589,6 +1635,18 @@ impl Sim {
                 Action::Plant { by, pos, state } => {
                     self.mob_plant(by, pos, state);
                     region.invalidate(pos[0], pos[2]);
+                }
+                Action::GolemSeeksChest { id } => self.golem_seeks_chest(id),
+                Action::GolemAtChest { id, pos, tick } => self.golem_at_chest(id, pos, tick),
+                Action::GolemGift { to } => {
+                    if let Some(m) = self.mobs.list.get_mut(&to).filter(|m| !m.removed) {
+                        mob::kinds::copper_golem::take_flower(m);
+                    }
+                }
+                Action::GolemBecomesStatue { id } => {
+                    if let Some([x, _, z]) = self.golem_becomes_statue(id) {
+                        region.invalidate(x, z);
+                    }
                 }
                 Action::GrowCrop { pos } => {
                     if self.grow_crop(pos) {
@@ -1769,6 +1827,10 @@ impl Sim {
                 }
             }
             Interact::Swap(now) => p.inv.set(slot, now),
+            // `Player.addItem`.
+            Interact::Give(stack) => {
+                let _ = p.inv.add(stack);
+            }
         }
         if !extra.is_empty() {
             self.throw_from(id, extra, false);
@@ -1818,6 +1880,16 @@ impl Sim {
         };
         if let Some(vel) = at.and_then(|(pos, resistance)| t.push(pos, resistance)) {
             self.push_entity(target, vel);
+        }
+    }
+
+    /// The knockback of `RamTarget.tick`.
+    fn ram_knockback(&mut self, id: i32, target: i32, blow: Option<mob::combat::Blow>, amount: f32, power: f64, [x, z]: [f64; 2]) {
+        if let Some(m) = self.mobs.list.get_mut(&target) {
+            mob::combat::knockback(m, power, x, z, blow);
+        } else if self.players.contains_key(&target) {
+            let blocked = self.apply_item_blocking(target, amount, DamageKind::MobAttack, Some(id), None).is_some();
+            self.knock_player(target, if blocked { power * 0.5 } else { power }, x, z);
         }
     }
 
@@ -1969,7 +2041,12 @@ impl Sim {
                 }
             }
         }
-        for (pid, list) in hidden {
+        for (pid, mut list) in hidden {
+            // A moving structure goes with the blocks clients have of it.
+            if !self.mobs.moving.is_empty() {
+                let parts: Vec<i32> = list.iter().filter_map(|id| Some((*id, *self.mobs.moving.get(id)?))).flat_map(|(id, n)| id + 1..id + 1 + n).collect();
+                list.extend(parts);
+            }
             if let Some(p) = self.players.get(&pid) {
                 p.send(Event::MobsHidden(list));
             }
@@ -1980,10 +2057,19 @@ impl Sim {
                     self.fill_riding(Some(s), None);
                 }
             }
+            if !self.mobs.moving.is_empty() {
+                let mut parts = Vec::new();
+                for m in list.iter().filter_map(|s| self.mobs.list.get(&s.id)) {
+                    mob::decor::moving::show_parts(m, &mut parts);
+                }
+                list.append(&mut parts);
+            }
             if let Some(p) = self.players.get(&pid) {
                 p.send(Event::MobsShown(list));
             }
         }
+        let list = &self.mobs.list;
+        self.mobs.moving.retain(|id, _| list.contains_key(id));
         let mut updates = Vec::new();
         for m in self.mobs.list.values_mut() {
             track::changes(m, &mut updates);

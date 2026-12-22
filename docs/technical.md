@@ -124,6 +124,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   every batch.
 - World generation: new worlds get vanilla's terrain, biomes, caves and structures from the
   seed (or superflat with `level_type = "flat"`), generated on background threads.
+  Chunks nearest to a player are made first, and work on chunks every player has moved away
+  from is called off about once a second (`world::view`, `Pipeline::tidy`). Chunks that
+  features already wrote into are kept half-made, so the terrain is the same whether or not
+  someone turned back.
 - Superflat worlds generate what vanilla's flat generator does: the default preset gets
   villages and strongholds, custom layers without `structure_overrides` get every structure
   set, and generator-settings can turn on lakes and the biome's features. Stronghold rings
@@ -341,6 +345,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   tap is one try at a stroke, the block's ten-tick pause decides, the sound plays at most
   every nine ticks, the BrushableBlock actor tells the stage and the face) and was compared
   with it packet by packet.
+- Sulfur springs (both editions), ported from vanilla's potent sulfur block entity
+  ([`src/game/sim/springs.rs`](../src/game/sim/springs.rs)): the gas over the water, the wait
+  between two eruptions (from the seed, so it is vanilla's), and the push of a geyser. A Java
+  client pushes its own player. Coral that dries out and sniffer eggs are in
+  [`src/game/sim/coral.rs`](../src/game/sim/coral.rs).
 - Conduits (both editions), ported from vanilla's conduit block entity
   ([`src/game/sim/conduit.rs`](../src/game/sim/conduit.rs)). Every two seconds a conduit
   whose three-by-three around it is all water (its own block waterlogged) counts the
@@ -408,6 +417,34 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   small slimes and magma cubes with their tongue (a magma cube becomes the froglight of the
   frog's climate). A pair lays frogspawn on water, which hatches into tadpoles; those grow
   into the frog of the climate around them. Lily pads and frogspawn go on water by hand.
+- Allays (both editions), ported from vanilla 26.4.1: an allay collects what it was given an
+  example of and throws it to the player who gave it, or to a note block it heard in the
+  last half minute; it dances near a playing jukebox, where an amethyst shard makes a second
+  one, and its friend cannot hurt it.
+- Sniffers (both editions), ported from vanilla 26.4.1: they scent and sniff about, walk to a
+  block they can dig that they have not dug lately, and dig up a torchflower seed or a
+  pitcher pod, then rest for eight minutes. A pair lays an egg.
+- Goats (both editions), ported from vanilla 26.4.1: they line up with whatever stands still
+  four to seven blocks away, lower their head and ram it, losing a horn when they hit stone,
+  a log or ore instead; they leap up to five blocks, give milk and take ten points less from
+  a fall. One in fifty screams, and rams far more often.
+- Armadillos (both editions), ported from vanilla 26.4.1: they roll up from the undead,
+  sprinting or riding players and whoever hit them, peek out now and then, and come out four
+  seconds after the danger has gone; the shell takes more than half of a blow. They shed
+  scutes, and give one to a brush in a hand or a dispenser.
+- Copper golems (both editions), ported from vanilla 26.4.1: they take up to 16 items from
+  the nearest copper chest and look for a chest or trapped chest that is empty or holds the
+  same item, remembering where they were (ten chests) and what they could not reach; the
+  chest's lid goes up for a second or two, and comes down also when the golem dies or is
+  startled. They queue at a chest someone has open and leave locked and blocked ones alone.
+  They rust over 7 hours a stage and in the end stand still as a statue; honeycomb stops
+  that, an axe takes off wax and rust, lightning rust. A pumpkin on any copper block builds
+  one (also from a dispenser) and turns the copper into a copper chest. Statues are posed by
+  hand, read by comparators and woken with an axe. An iron golem sometimes gives one a poppy,
+  which shears take off again. Code: `src/game/mob/kinds/copper_golem.rs`,
+  `src/game/sim/copper_golem.rs`.
+- Copper chests keep their contents when they rust, are waxed or scraped, and join copper
+  chests of another age, both becoming the less rusted one (`src/game/place.rs`).
 - Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
   voice, a bee's nectar and the like, defined and sent as Mojang's server does
   (src/bedrock/properties.rs).
@@ -730,6 +767,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   have one property of its own (`lit`, `age`) beside the way it is turned, with pictures, a
   model and light for each value: they are states like any other in the block tables, each
   with a carrier of its own on Java and a permutation of the block's definition on Bedrock.
+  A block that can stand in water has each state twice, as vanilla's do: in water it borrows
+  a carrier that is in water itself, so the Java game draws the water, while Bedrock gets the
+  same block with water as the second block in its place.
   A plugin also says what it wants on a player's screen without knowing the edition. A
   form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
   choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
@@ -1343,7 +1383,7 @@ identity, so a login naming a player who is already on the console is taken as a
   paddles, seats, breaking, the chest, a dispenser) passes against Flint and against the
   vanilla server alike, and `bboat.js` (30 checks) covers what Bedrock is shown and both
   ways a Bedrock client steers.
-- **Horses and llamas.** [`tools/horse_bot.py`](../tools/horse_bot.py) (38 checks: taming,
+- **Horses, llamas and camels.** [`tools/horse_bot.py`](../tools/horse_bot.py) (38 checks: taming,
   saddles and armour on and off, steering and refused moves, rearing up, the horse's screen
   and its shift-clicks, getting off, a donkey's chest, food, foals, dispensers, the skeleton
   trap, a llama's chest and carpet, caravans, spitting back) passes against Flint and against
@@ -1351,8 +1391,17 @@ identity, so a login naming a player who is already on the console is taken as a
   of `tools/bedrock_diff` play the same against Mojang's Bedrock server: the screen, the gear
   moved in it, the speed and the jump. 18 unit tests hold the numbers.
   [`tools/mount_bot.py`](../tools/mount_bot.py) does the same for pigs and striders steered
-  with something on a stick (`mount_pig`, `mount_strider`). Java clients move their own mount; for Bedrock riders the server moves it by the
-  stick and the jump key, as Mojang's server does (`mob/steer.rs`).
+  with something on a stick (`mount_pig`, `mount_strider`) and for camels and camel husks:
+  sitting, both seats, the dash and its wait, calves (`mount_camel`).
+  [`tools/ghast_bot.py`](../tools/ghast_bot.py) (24 checks) does it for happy ghasts: the
+  harness, four seats, flying, holding still under a player, clouds, food, a hanging boat,
+  ghastlings (`mount_happy_ghast`, where the scripted client stands on the solid ghast).
+  [`tools/nautilus_bot.py`](../tools/nautilus_bot.py) (20 checks) does it for nautiluses:
+  taming, gear, swimming, the dash, the breath they lend, feeding, drying out, charging back
+  (`mount_nautilus`, in a tank of water).
+  Java clients move their
+  own mount; for Bedrock riders the server moves it by the stick and the jump key, as Mojang's
+  server does (`mob/steer.rs`).
 - **Minecarts.** The same tool runs three minecart scenarios (`carts.txt`, `carts2.txt`,
   `carts3.txt`, about 14,300 recorded values): flat, powered, sloped, curved and underwater
   rails, trains of carts, head-on crashes, furnace carts pushing, loaded chest carts, each
@@ -1508,6 +1557,18 @@ identity, so a login naming a player who is already on the console is taken as a
   sleep) runs with `btrial.js` (19 checks) watching from a Bedrock client, and passes all
   47 checks against a real vanilla 26.4.1 server too. Vanilla's codecs decoded all 45,903
   packets of the two Java players.
+- Item components: [`tools/item_bot.py`](../tools/item_bot.py) gives an operator one item per
+  case with `/give` and records the bytes it arrives as; its `diff` holds Flint's against a
+  real vanilla server's. The layouts are in `src/game/wire.rs`, one table for both ways.
+- Every block and item: [`tools/sweep_bot.py`](../tools/sweep_bot.py) has sixteen robot
+  players place every item and click, dig, power, wet, shoot at, cover and stack every block,
+  bare-handed and with every tool, and records the blocks, sounds, level events and entities
+  that come of it; its `diff` holds Flint's file against vanilla's. A full run is about 40,000
+  cases. [`tools/data_bot.py`](../tools/data_bot.py) does the like for items that carry data
+  (placed, picked, broken) and for loot: 70 loot tables with five seeds each fill a barrel
+  with the same items in the same slots on both. `src/game/block_data.rs` holds what a block
+  entity and its item share. Middle clicks (`src/game/sim/pick.rs`) are compared with BDS by
+  the `pick` script of `tools/bedrock_diff`.
 - **Statistics.** Unit tests cover the counters and their save file, the four clocks and
   what a death resets, each way of moving, scores following a statistic, the answer to a
   request, and clicks, kills and sleep counted by the game itself.
@@ -1566,7 +1627,9 @@ identity, so a login naming a player who is already on the console is taken as a
   states the pack gives their models, real leaves never are, and a rod turns in the
   shaft's place until it is broken; a gem crusher opens as a chest with its name, crushes
   the ore put into it while its screen is open and glows meanwhile, is filled and emptied by hoppers and goes on
-  with its work after a reload; on Bedrock the blocks are in StartGame's block list
+  with its work after a reload; logs picked up as one go up and tip over, as block displays
+  riding one entity on Java and falling blocks on Bedrock, and are blocks again where they
+  end, turned, or back where they were when something is in the way; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For

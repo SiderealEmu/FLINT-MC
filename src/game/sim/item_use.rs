@@ -518,6 +518,13 @@ impl Sim {
         match ib(state) {
             Ib::Sponge => self.sponge_absorb(p),
             Ib::FrostedIce => self.frosted_ice_neighbor_changed(state, p, block),
+            Ib::Skull => {
+                // `AbstractSkullBlock.neighborChanged`: dragon and piglin heads move.
+                let signal = self.has_neighbor_signal(p);
+                if signal != kind::get_bool(state, "powered") {
+                    self.set_block_flags(p, kind::set_bool(state, "powered", signal), fl::CLIENTS);
+                }
+            }
             _ => {}
         }
     }

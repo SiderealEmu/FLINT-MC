@@ -378,6 +378,7 @@ impl Sim {
             "respawn_anchor" => return ((int("charges") as f32 / 4.0) * 15.0).floor() as i32,
             "beehive" | "bee_nest" => return int("honey_level"),
             n if n.ends_with("candle_cake") => return 14,
+            n if n.ends_with("copper_golem_statue") => return super::copper_golem::statue_signal(state),
             _ => {}
         }
         if let Some(ty) = crate::data::block_entities::of_block(name) {
@@ -660,6 +661,7 @@ impl Sim {
             }
             Kind::Piston | Kind::MovingPiston => state,
             Kind::Jukebox => self.jukebox_shape(state, p),
+            Kind::Bell => place::bell_shape(&self.world, p, state, dir, nstate),
             _ => {
                 let _ = npos;
                 place::shape(&self.world, p[0], p[1], p[2], state)
@@ -1339,7 +1341,7 @@ impl Sim {
         self.attached_update(state, p);
         self.schedule_block(p, kind::block(state), Self::button_ticks(state), prio::NORMAL);
         let name = registry().block_of(state).name;
-        self.play_block(p, Self::set_sound(name, "button", true), "button.click_on", kind::set_bool(state, "powered", true), 1.0, 0.6);
+        self.play_block_by(self.eng.actor, p, Self::set_sound(name, "button", true), "button.click_on", kind::set_bool(state, "powered", true), 1.0, 0.6);
         self.game_event_at(GameEvent::BlockActivate, p, GameCtx::maybe(self.eng.actor));
         true
     }
@@ -1635,8 +1637,14 @@ impl Sim {
         const IMITATE: [&str; 6] = ["imitate.zombie", "imitate.skeleton", "imitate.creeper", "imitate.ender_dragon", "imitate.wither_skeleton", ""];
         let inst = kind::get(state, "instrument").unwrap_or(0);
         if inst >= 26 {
-            // Custom heads play the head's `note_block_sound` (not simulated yet).
-            return false;
+            // A player's head plays the sound its `note_block_sound` names, or nothing.
+            let head = self.world.block_entity(p[0], p[1] + 1, p[2]);
+            let Some(id) = head.as_ref().and_then(|h| h.str("note_block_sound")) else { return false };
+            let id = if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") };
+            let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+            let ev = crate::game::command_out::CmdEvent::Sound { id, category: 2, pos: at, volume: 3.0, pitch: 1.0, seed: fastrand::i64(..) };
+            self.broadcast_near(at, 48.0, Event::Cmd(Arc::new(ev)));
+            return true;
         }
         let pitch = if inst < 20 { 2f32.powf((kind::get_int(state, "note") - 12) as f32 / 12.0) } else { 1.0 };
         let java = if inst < 20 { format!("block.note_block.{}", NAMES[inst]) } else { format!("block.note_block.imitate.{}", NAMES[inst]) };
@@ -1894,7 +1902,7 @@ impl Sim {
         }
     }
 
-    fn crafter_set_triggered(&mut self, p: P, on: bool) {
+    pub(super) fn crafter_set_triggered(&mut self, p: P, on: bool) {
         if let Some(c) = self.containers.get_mut(&p) {
             if let Some(super::super::machine::Machine::Crafter(m)) = &mut c.machine {
                 m.triggered = on;
@@ -1933,6 +1941,13 @@ impl Sim {
     pub(super) fn play(&self, p: P, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) {
         let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
         self.broadcast_near(at, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock, pos: at, volume, pitch });
+    }
+
+    /// `play` for something player `by` did: that player's Java client made the sound itself.
+    fn play_by(&self, by: Option<i32>, p: P, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) {
+        let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+        let java_player = by.filter(|id| self.players.get(id).is_some_and(|p| p.snap.edition == Edition::Java));
+        self.broadcast_near_except(java_player, at, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock, pos: at, volume, pitch });
     }
 
     /// `play` whose Bedrock sound carries the block's runtime id (door, button and pressure
@@ -1978,7 +1993,7 @@ impl Sim {
                 }
                 let sub = kind::value(state, "mode") == Some("compare");
                 let s = kind::set_str(state, "mode", if sub { "subtract" } else { "compare" });
-                self.play(p, "block.comparator.click", if sub { "power.on" } else { "power.off" }, 0.3, if sub { 0.55 } else { 0.5 });
+                self.play_by(self.eng.actor, p, "block.comparator.click", if sub { "power.on" } else { "power.off" }, 0.3, if sub { 0.55 } else { 0.5 });
                 self.set_block_flags(p, s, fl::CLIENTS);
                 if kind::of(self.bs(p)) == Kind::Comparator {
                     self.comparator_refresh(s, p);
@@ -2013,6 +2028,15 @@ impl Sim {
             Kind::NoteBlock => self.note_placement(state, p),
             Kind::Tripwire => super::tripwire::wire_connections(state, |d| self.bs(rel(p, d))),
             Kind::Shelf => self.shelf_placement_state(state, p),
+            // Beside power a door, trapdoor or gate is open from the start, without a sound.
+            Kind::Door => {
+                let other = if kind::value(state, "half") == Some("upper") { DOWN } else { UP };
+                let signal = self.has_neighbor_signal(p) || self.has_neighbor_signal(rel(p, other));
+                kind::set_bool(kind::set_bool(state, "powered", signal), "open", signal)
+            }
+            Kind::TrapDoor | Kind::FenceGate if self.has_neighbor_signal(p) => kind::set_bool(kind::set_bool(state, "powered", true), "open", true),
+            Kind::Crafter => kind::set_bool(state, "triggered", self.has_neighbor_signal(p)),
+            Kind::Other if super::interact::ib(state) == super::interact::Ib::Skull => kind::set_bool(state, "powered", self.has_neighbor_signal(p)),
             _ => state,
         }
     }
