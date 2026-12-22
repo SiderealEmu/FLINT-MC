@@ -2,6 +2,7 @@
 //! equipment), the `BaseSpawner` settings of a mob spawner, weighted lists of them, and what
 //! a Bedrock client is told about a spawner. The ticking is in `sim/spawners.rs`.
 
+use crate::game::mob::own;
 use crate::nbt::{Compound, Tag};
 
 /// `SpawnData.CustomSpawnRules`: the light a spawn position may have, inclusive.
@@ -112,7 +113,8 @@ impl SpawnData {
     /// `hasNoConfiguration`: only the type is given, so the new mob is set up as a fresh
     /// spawn (`finalizeSpawn`).
     pub fn only_id(&self) -> bool {
-        self.entity.0.len() == 1 && self.entity.str("id").is_some()
+        // (Which mob of a plugin's own it is counts as part of the type.)
+        self.entity.str("id").is_some() && self.entity.0.iter().all(|(k, _)| k == "id" || k == own::KEY)
     }
 }
 
@@ -258,6 +260,7 @@ impl MobSpawner {
         self.ensure_next(roll);
         let before = self.next.clone().unwrap_or_default();
         let next = self.next.as_mut().unwrap();
+        next.entity.remove(own::KEY);
         next.entity.insert("id", Tag::String(namespaced(entity)));
         if let Some(d) = data {
             merge(&mut next.entity, d);
@@ -307,7 +310,7 @@ pub fn bedrock_mob_spawner(x: i32, y: i32, z: i32, be: Option<&Compound>) -> Com
 
 /// The mob a Bedrock spawner shows: `EntityIdentifier` and its display size.
 pub fn bedrock_display(c: &mut Compound, data: Option<&SpawnData>) {
-    let Some(ty) = data.and_then(|d| d.entity_name()).and_then(crate::game::mob::types::by_name) else { return };
+    let Some(ty) = data.and_then(|d| d.entity_name()).and_then(own::type_named) else { return };
     let t = crate::game::mob::types::get(ty);
     if t.bedrock.is_empty() {
         return;

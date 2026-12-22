@@ -1259,6 +1259,58 @@ def gem_crown(op, host, port):
            f'a zombie shows the ruby crown on its head ({r}, {worn})')
     op.run('kill @e[type=zombie]')
 
+def gem_knight(op, host, port):
+    """A mob of the plugin's own, a zombie underneath: the client is shown a mannequin with the
+    skin out of the pack. /gems knight calls one that walks to the player, /gems duel sets
+    it on another mob with twice its strength."""
+    KNIGHT, MANNEQUIN = 'gems:ruby_knight', 86
+    status, body, _ = http(op.pack['url']) if op.pack else (0, b'', {})
+    skin = b''
+    try: skin = zipfile.ZipFile(io.BytesIO(body)).read('assets/gems/textures/entity/ruby_knight.png')
+    except (zipfile.BadZipFile, KeyError): pass
+    expect(skin[:4] == b'\x89PNG' and struct.unpack('>II', skin[16:24]) == (64, 64), f"the Java pack holds the knight's skin ({len(skin)} bytes)")
+    op.pk.clear()
+    r = op.run('gems knight', 0.8)
+    m = [re.search(r'entity (\d+)\) is on the way', t) for t in r]
+    eid = next((int(k.group(1)) for k in m if k), None)
+    spawned = [rvi(d, rvi(d, 0)[1] + 16)[0] for d in op.got(1) if rvi(d, 0)[0] == eid]
+    told = [d for p, d in op.pk if b'gems:entity/ruby_knight' in d and rvi(d, 0)[0] == eid]
+    expect(spawned == [MANNEQUIN] and told, f'the ruby knight is a person with the skin of the pack ({r}, {spawned}, {len(told)})')
+    worn = {}
+    for d in op.got(105):
+        e, j = rvi(d, 0)
+        while e == eid:
+            at = d[j]; one, j = stack_at(d, j + 1)
+            worn[at & 0x7f] = one
+            if not at & 0x80: break
+    expect(worn.get(0, (0, 0, {}))[2].get('custom_data', {}).get('flint:item') == 'gems:ruby_sword', f'and holds the ruby sword its plugin gives it ({worn})')
+    for _ in range(24):
+        if passed(op, f'if entity @e[type={KNIGHT},distance=..1.2]'): break
+        op.pump(0.5)
+    expect(passed(op, f'if entity @e[type={KNIGHT},distance=..1.2]') and passed(op, 'unless entity @e[type=zombie]'), 'it walks to the player, and is no plain zombie to commands')
+    health = op.run(f'attribute @e[type={KNIGHT},limit=1] max_health get')
+    expect(any('Ruby Knight is 40' in t for t in health), f'its name and strength are its own ({health})')
+    op.run('summon pig ~5 ~ ~ {PersistenceRequired:1b}', 0.5)
+    r = op.run('gems duel', 0.3)
+    for _ in range(24):
+        if passed(op, 'unless entity @e[type=pig]'): break
+        op.pump(0.5)
+    expect(any('goes after minecraft:pig' in t for t in r) and passed(op, 'unless entity @e[type=pig]'), f'set on a pig, it strikes it down ({r})')
+    op.sounds.clear()
+    op.run(f'damage @e[type={KNIGHT},limit=1] 1', 0.4)
+    expect(any(n.endswith('entity.iron_golem.hurt') for n, *_ in op.sounds), f'it sounds as its plugin says ({op.sounds})')
+    op.run('kill @e[type=item]', 0.3)
+    r = op.run(f'kill @e[type={KNIGHT}]', 1.5)
+    expect(any('Ruby Knight' in t for t in r) and lying(op, 'gems:ruby') and passed(op, 'unless entity @e[type=item,nbt={Item:{id:"minecraft:rotten_flesh"}}]'), f'it leaves rubies and no rotten flesh ({r})')
+    op.run('kill @e[type=item]', 0.3)
+    r = op.run(f'summon {KNIGHT} ~3 ~ ~', 0.4)
+    listed = suggestions(op, 'summon gems:')
+    expect(any('Summoned new Ruby Knight' in t for t in r) and KNIGHT in str(listed), f'/summon knows it ({r}, {listed})')
+    op.run('give @s gems:ruby_knight_spawn_egg', 0.3)
+    expect(holds(op, 'gems:ruby_knight_spawn_egg'), 'it has a spawn egg')
+    op.run('clear @s gems:ruby_knight_spawn_egg', 0.2)
+    op.run(f'kill @e[type={KNIGHT}]', 0.3); op.run('kill @e[type=item]', 0.2)
+
 SET_PASSENGERS, MOVE_POS, POSITION_SYNC, BLOCK_DISPLAY = 110, 55, 36, 15
 
 def notes(op):
@@ -3287,6 +3339,7 @@ def main():
         gem_cog(op, host, port)
         gem_ride(op)
         gem_crown(op, host, port)
+        gem_knight(op, host, port)
     if 'permissions' in parts:
         permissions(op, user, folder)
         vanilla_permissions(op, user, folder)

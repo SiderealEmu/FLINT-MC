@@ -13,7 +13,7 @@ use super::super::brain::{Activity, Mem, Val, sense, tasks};
 use super::super::convert::{self, Params};
 use super::super::scene::Ent;
 use super::super::types_gen::{id as ty, meta};
-use super::super::{Action, Cx, Difficulty, Mob, combat};
+use super::super::{Action, Cx, Difficulty, Mob, combat, own};
 use super::Kind;
 use crate::game::effect::{self, Effect};
 use crate::nbt::{Compound, Tag};
@@ -67,7 +67,7 @@ pub fn immune_to_zombification(m: &Mob) -> bool {
 
 /// `isConverting`: not immune, thinking, and somewhere piglins zombify.
 pub fn is_converting(m: &Mob, cx: &Cx) -> bool {
-    !immune_to_zombification(m) && !m.no_ai && cx.dim.piglins_zombify
+    own::turns(m) && !immune_to_zombification(m) && !m.no_ai && cx.dim.piglins_zombify
 }
 
 /// `isConverting` as of the mob's last AI tick (for code that has no `Cx`).

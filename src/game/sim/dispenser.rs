@@ -18,6 +18,7 @@ use super::update::*;
 use super::*;
 use crate::data::items::slot as eslot;
 use crate::game::fluid;
+use crate::game::mob::own;
 use crate::game::kind::{self, Kind};
 use crate::game::machine::Machine;
 use crate::nbt::{Compound, Tag};
@@ -104,6 +105,10 @@ pub(super) fn behaviors(id: &str) -> &'static [Behavior] {
 fn item_behaviors(s: &ItemStack) -> &'static [Behavior] {
     if let Some(Tag::String(id)) = s.component("dispense_behavior") {
         return behaviors(id);
+    }
+    // (The egg of a plugin's own mob does as the game's eggs do.)
+    if let Some((_, Some(_))) = own::hatched_by(s) {
+        return behaviors("spawn_egg");
     }
     static BY_ITEM: OnceLock<HashMap<u16, &'static str>> = OnceLock::new();
     let by_item = BY_ITEM.get_or_init(|| crate::data::dispense_gen::DISPENSE.iter().filter_map(|&(item, b)| Some((items::item_id(item)?, b))).collect());
@@ -537,8 +542,8 @@ impl Sim {
     /// (`EntityType.spawn` with the Y offset unless facing up).
     fn dispense_spawn_egg(&mut self, src: &Src, stack: &mut ItemStack) -> Res {
         let typed = stack.component("entity_data").and_then(|t| t.as_compound()).and_then(|c| c.str("id")).map(|s| s.to_string());
-        let name = typed.unwrap_or_else(|| stack.info().name.strip_suffix("_spawn_egg").unwrap_or("").to_string());
-        let Some(ty) = crate::game::mob::types::by_name(&name) else { return Res::Failure };
+        let (hatched, typed) = (own::hatched_by(stack), typed.map(|name| own::named(&name)));
+        let Some((ty, kind)) = typed.unwrap_or(hatched) else { return Res::Failure };
         let pos = rel(src.p, src.facing);
         let mut y = pos[1] as f64;
         if src.facing != UP {
@@ -549,7 +554,7 @@ impl Sim {
             let fall = physics::move_box(&self.world, &bb, [0.0, -1.0, 0.0]);
             y = pos[1] as f64 + 1.0 + fall.delta[1];
         }
-        self.spawn_mob(ty, [pos[0] as f64 + 0.5, y, pos[2] as f64 + 0.5], crate::game::mob::SpawnReason::Dispenser, Some(fastrand::f32() * 360.0));
+        self.spawn_mob_of(ty, kind, [pos[0] as f64 + 0.5, y, pos[2] as f64 + 0.5], crate::game::mob::SpawnReason::Dispenser, Some(fastrand::f32() * 360.0));
         stack.shrink(1);
         Res::Success(stack.clone())
     }

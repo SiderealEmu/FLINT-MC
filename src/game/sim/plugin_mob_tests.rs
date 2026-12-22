@@ -1,0 +1,289 @@
+//! Mobs of a plugin's own in a world (`mob::own`), and what plugins tell mobs to do
+//! (`mob::errand`). On the flat test world (grass top at y = -61).
+
+use super::brain_tests::{calm, run};
+use super::environment_tests::join;
+use super::redstone_tests::{TestSim, sim, st};
+use super::update::*;
+use super::*;
+use crate::game::mob::types_gen::{attr, id as ty};
+use crate::game::mob::{self, own, save, spawn, track};
+use crate::nbt::Tag;
+use crate::plugin::content::{self, tests::png};
+use crate::plugin::{self as pl, Host};
+
+fn mob_like(name: &str, shown: &str, like: &str) -> pl::CustomMob {
+    pl::CustomMob {
+        name: name.into(),
+        display_name: shown.into(),
+        made_like: like.into(),
+        look: pl::MobLook::Same,
+        attributes: Vec::new(),
+        data: None,
+        drops: None,
+        experience: None,
+        fireproof: false,
+        burns_in_daylight: None,
+        sounds: pl::MobSounds { ambient: None, hurt: None, death: None },
+        spawns: Vec::new(),
+        egg: None,
+    }
+}
+
+/// A guard (a zombie with a skin), a doe (a cow) and a blob (a slime).
+fn declared() -> Vec<(String, pl::CustomMob)> {
+    let guard = pl::CustomMob {
+        look: pl::MobLook::Person(png(64, [90, 90, 110, 255])),
+        attributes: vec![("minecraft:max_health".into(), 40.0), ("attack_damage".into(), 7.0)],
+        data: Some(r#"{IsBaby:0b,equipment:{mainhand:{id:"minecraft:iron_sword",count:1}},drop_chances:{mainhand:0.0f}}"#.into()),
+        drops: Some(vec![pl::BlockDrop { item: "minecraft:emerald".into(), min: 2, max: 2 }]),
+        experience: Some(12),
+        burns_in_daylight: Some(false),
+        sounds: pl::MobSounds { ambient: Some(String::new()), hurt: Some("entity.iron_golem.hurt".into()), death: None },
+        spawns: vec![pl::MobSpawn { biomes: vec!["minecraft:plains".into()], weight: 40, min: 1, max: 2 }],
+        egg: Some(png(16, [90, 90, 110, 255])),
+        ..mob_like("guard", "Town Guard", "minecraft:zombie")
+    };
+    let all = [guard, mob_like("doe", "Doe", "cow"), mob_like("blob", "Blob", "minecraft:slime")];
+    all.into_iter().map(|m| ("town".to_string(), m)).collect()
+}
+
+/// A world with the three, with nothing else in it.
+fn town(name: &str) -> (TestSim, impl Drop) {
+    let mut s = sim(name);
+    calm(&mut s);
+    let registry = content::Registry::build(content::check(content::Declared { mobs: declared(), ..Default::default() }), 900).unwrap();
+    (s, content::tests::with_content(registry))
+}
+
+fn at(x: f64, z: f64) -> pl::Location {
+    pl::Location { dimension: pl::Dimension::Overworld, x, y: -60.0, z, yaw: 0.0, pitch: 0.0 }
+}
+
+fn to(x: f64, z: f64) -> pl::Vec3 {
+    pl::Vec3 { x, y: -60.0, z }
+}
+
+fn new(s: &mut Sim, kind: &str, x: f64, z: f64, data: Option<&str>) -> i32 {
+    Host::spawn_entity(s, kind, at(x, z), data).unwrap()
+}
+
+fn drops(s: &Sim) -> Vec<(&'static str, u8)> {
+    let mut out: Vec<_> = s.entities.values().filter_map(|e| if let Body::Item { stack, .. } = &e.body { Some((stack.info().name, stack.count)) } else { None }).collect();
+    out.sort();
+    out
+}
+
+/// It has its plugin's name, strengths and gear, events and calls know it by its id, and it
+/// drops what its plugin says, with that much experience.
+#[test]
+fn a_plugins_mob_is_what_its_plugin_says() {
+    let (mut s, _content) = town("own_mob");
+    let id = new(&mut s, "town:guard", 0.5, 0.5, None);
+    let seen = Host::entity(&mut *s, id).unwrap();
+    assert_eq!((seen.kind.as_str(), seen.health, seen.max_health, seen.name), ("town:guard", 40.0, 40.0, None));
+    assert_eq!(s.display_name(id).to_plain(), "Town Guard");
+    let m = &s.mobs.list[&id];
+    assert_eq!((m.ty, m.is_baby(), m.attrs.base(attr::ATTACK_DAMAGE)), (ty::ZOMBIE, false, 7.0));
+    assert_eq!(m.equipment[mob::slot::MAINHAND].info().name, "iron_sword");
+    // What the one who summons it says goes before what its plugin gives all of them.
+    let special = new(&mut s, "town:guard", 3.5, 0.5, Some(r#"{equipment:{mainhand:{id:"minecraft:stone_axe",count:1}},Health:5.0f}"#));
+    let m = &s.mobs.list[&special];
+    assert_eq!((m.equipment[mob::slot::MAINHAND].info().name, m.health), ("stone_axe", 5.0));
+
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 3.5]);
+    s.players.get_mut(&p).unwrap().gamemode = 1;
+    assert!(s.hurt_mob(id, 1000.0, DamageKind::PlayerAttack, Some(p)));
+    run(&mut s, 25);
+    assert!(!s.mobs.list.contains_key(&id));
+    assert_eq!(drops(&s), [("emerald", 2)]);
+    let points: i32 = s.entities.values().filter_map(|e| if let Body::Xp { value, count } = e.body { Some(value as i32 * count as i32) } else { None }).sum();
+    assert_eq!(points, 12);
+}
+
+/// Clients see one with a skin as a mannequin that wears it, with nothing in it that a
+/// mannequin does not have; one without is the mob it is made like.
+#[test]
+fn a_person_is_shown_as_a_mannequin() {
+    use crate::game::mob::data::Value;
+    use crate::game::mob::types_gen::meta;
+    let (mut s, _content) = town("own_mob_shown");
+    let (guard, doe) = (new(&mut s, "town:guard", 0.5, 0.5, None), new(&mut s, "town:doe", 4.5, 0.5, None));
+    let shown = track::spawn(&s.mobs.list[&guard]);
+    assert_eq!((shown.ty, shown.health, shown.max_health), (ty::MANNEQUIN, 40.0, 40.0));
+    let Value::Profile(profile) = shown.data.get(meta::MANNEQUIN_PROFILE) else { panic!("no profile") };
+    let profile = profile.as_compound().unwrap();
+    assert_eq!((profile.str("texture"), profile.str("model")), (Some("town:entity/guard"), Some("wide")));
+    let known = mob::types::get(ty::MANNEQUIN);
+    assert!(shown.attrs.iter().all(|(a, ..)| known.attr(*a).is_some()));
+    assert_eq!(shown.equipment[mob::slot::MAINHAND].info().name, "iron_sword");
+    assert_eq!(track::spawn(&s.mobs.list[&doe]).ty, ty::COW);
+}
+
+/// A saved one is a saved mob of the base type with the plugin's id beside it. A world without
+/// the plugin has a plain mob, that is saved as the plugin's again.
+#[test]
+fn a_plugins_mob_is_kept_with_the_world() {
+    let (mut s, content) = town("own_mob_saved");
+    let id = new(&mut s, "town:guard", 0.5, 0.5, None);
+    let saved = save::save(&s.mobs.list[&id]);
+    assert_eq!((saved.str("id"), saved.str(own::KEY)), (Some("minecraft:zombie"), Some("town:guard")));
+    let back = save::load(&saved, id).unwrap();
+    assert_eq!((back.kind_id(), back.max_health(), back.missing_own.is_none()), ("town:guard", 40.0, true));
+    drop(content);
+    let plain = save::load(&saved, id).unwrap();
+    assert_eq!((plain.kind_id(), plain.own.is_none()), ("minecraft:zombie", true));
+    assert_eq!(save::save(&plain).str(own::KEY), Some("town:guard"));
+}
+
+/// `/summon`, `type=` and the spawn egg know it.
+#[test]
+fn commands_and_its_egg_know_a_plugins_mob() {
+    let (mut s, _content) = town("own_mob_egg");
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&p).unwrap().gamemode = 1;
+    let mut say = |line: &str| Host::run_command(&mut *s, line).join(" ");
+    assert_eq!(say("summon town:guard 4 -60 0"), "Summoned new Town Guard");
+    say("summon minecraft:zombie 6 -60 0");
+    assert_eq!([say("execute if entity @e[type=town:guard]"), say("execute if entity @e[type=zombie]")], ["Test passed. Count: 1"; 2]);
+    assert!(!say("summon town:nobody 4 -60 0").contains("Summoned"));
+
+    let reg = content::get().unwrap();
+    s.players.get_mut(&p).unwrap().inv.slots[0] = reg.stack(reg.item("town:guard_spawn_egg").unwrap(), 1);
+    let before: Vec<i32> = s.mobs.list.keys().copied().collect();
+    s.use_spawn_egg(p, 0, [0, -61, 2], st("grass_block", &[]), 1);
+    let hatched: Vec<_> = s.mobs.list.values().filter(|m| !before.contains(&m.id)).map(|m| (m.kind_id(), m.spawn_reason.name())).collect();
+    assert_eq!(hatched, [("town:guard", "spawn_item_use")]);
+}
+
+/// It is picked among the mobs of the biomes its plugin names, and nowhere else.
+#[test]
+fn a_plugins_mob_turns_up_where_it_says() {
+    let (_s, _content) = town("own_mob_spawns");
+    let biome = |name: &str| crate::data::blocks::registry().biomes.iter().position(|b| b.0 == name).unwrap() as u8;
+    let has = |name: &str| spawn::biome_settings(biome(name)).mobs(mob::types::Category::Monster).entries.iter().filter(|e| e.own.is_some_and(|o| o.id == "town:guard")).count();
+    assert_eq!((has("plains"), has("desert")), (1, 0));
+}
+
+/// Two of a kind have a young one of their kind.
+#[test]
+fn the_young_are_of_the_same_kind() {
+    let (mut s, _content) = town("own_mob_young");
+    let (a, b) = (new(&mut s, "town:doe", 0.5, 0.5, Some("{InLove:600}")), new(&mut s, "town:doe", 2.5, 0.5, Some("{InLove:600}")));
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 5.5]);
+    s.players.get_mut(&p).unwrap().gamemode = 1;
+    for _ in 0..40 {
+        run(&mut s, 10);
+        if s.mobs.list.len() > 2 {
+            break;
+        }
+    }
+    let young: Vec<_> = s.mobs.list.values().filter(|m| m.id != a && m.id != b).map(|m| (m.kind_id(), m.is_baby())).collect();
+    assert_eq!(young, [("town:doe", true)]);
+}
+
+/// A mob sent somewhere goes there, round a wall, and then does as it likes again. So does one
+/// that thinks with a brain. Slimes find no ways.
+#[test]
+fn mobs_go_where_they_are_sent() {
+    let (mut s, _content) = town("own_mob_sent");
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 20.5]);
+    s.players.get_mut(&p).unwrap().gamemode = 3;
+    for z in -3..=3 {
+        for y in -60..-57 {
+            s.set_block_flags([5, y, z], st("stone", &[]), fl::ALL);
+        }
+    }
+    for kind in ["town:guard", "town:doe", "minecraft:villager", "minecraft:goat"] {
+        let id = new(&mut s, kind, 0.5, 0.5, None);
+        assert_eq!(Host::walk_to(&mut *s, id, to(10.5, 0.5), 1.0), Ok(true), "{kind}");
+        assert!(Host::is_walking(&mut *s, id));
+        let mut ticks = 0;
+        while Host::is_walking(&mut *s, id) && ticks < 1200 {
+            run(&mut s, 1);
+            ticks += 1;
+        }
+        let pos = s.mobs.list[&id].pos;
+        assert!((pos[0] - 10.5).hypot(pos[2] - 0.5) < 1.0, "{kind} is at {pos:?} after {ticks} ticks");
+        s.mobs.list.remove(&id);
+    }
+    let blob = new(&mut s, "town:blob", 0.5, 0.5, None);
+    assert!(Host::walk_to(&mut *s, blob, to(3.5, 0.5), 1.0).is_err());
+    assert!(Host::walk_to(&mut *s, p, to(3.5, 0.5), 1.0).is_err());
+    let still = new(&mut s, "town:guard", 0.5, 0.5, Some("{NoAI:1b}"));
+    assert!(Host::walk_to(&mut *s, still, to(3.5, 0.5), 1.0).is_err());
+}
+
+/// It gives up on a place there is no way to, and stops when it is told to.
+#[test]
+fn errands_end() {
+    let (mut s, _content) = town("own_mob_gives_up");
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 20.5]);
+    s.players.get_mut(&p).unwrap().gamemode = 3;
+    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))).filter(|c| *c != (0, 0)) {
+        for y in -60..-57 {
+            s.set_block_flags([10 + x, y, z], st("stone", &[]), fl::ALL);
+        }
+    }
+    let id = new(&mut s, "town:guard", 0.5, 0.5, None);
+    assert_eq!(Host::walk_to(&mut *s, id, to(10.5, 0.5), 1.0), Ok(false));
+    run(&mut s, 700);
+    assert!(!Host::is_walking(&mut *s, id));
+    let pos = s.mobs.list[&id].pos;
+    assert!(pos[0] > 6.0, "it went as near as it could: {pos:?}");
+    assert_eq!(Host::walk_to(&mut *s, id, to(-10.5, 0.5), 1.0), Ok(true));
+    run(&mut s, 20);
+    assert!(Host::is_walking(&mut *s, id));
+    Host::stop_walking(&mut *s, id);
+    assert!(!Host::is_walking(&mut *s, id));
+}
+
+/// A mob set on another goes after it, and lets go when told to.
+#[test]
+fn mobs_go_after_whom_they_are_set_on() {
+    let (mut s, _content) = town("own_mob_target");
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 20.5]);
+    s.players.get_mut(&p).unwrap().gamemode = 3;
+    for kind in ["town:guard", "minecraft:hoglin", "minecraft:piglin", "minecraft:warden"] {
+        let id = new(&mut s, kind, 0.5, 0.5, Some("{IsImmuneToZombification:1b,PersistenceRequired:1b}"));
+        let pig = new(&mut s, "minecraft:pig", 6.5, 0.5, Some("{NoAI:1b}"));
+        assert_eq!(Host::attack_target(&mut *s, id), None, "{kind}");
+        assert_eq!(Host::set_attack_target(&mut *s, id, Some(pig)), Ok(()), "{kind}");
+        assert_eq!(Host::attack_target(&mut *s, id), Some(pig), "{kind}");
+        for _ in 0..40 {
+            run(&mut s, 10);
+            if s.mobs.list.get(&pig).is_none_or(|m| m.health < 10.0) {
+                break;
+            }
+        }
+        assert!(s.mobs.list.get(&pig).is_none_or(|m| m.health < 10.0), "{kind} did not touch the pig");
+        assert_eq!(Host::set_attack_target(&mut *s, id, None), Ok(()));
+        assert_eq!(Host::attack_target(&mut *s, id), None, "{kind}");
+        s.mobs.list.clear();
+    }
+    let id = new(&mut s, "town:guard", 0.5, 0.5, None);
+    assert!(Host::set_attack_target(&mut *s, id, Some(12345)).is_err());
+    assert!(Host::set_attack_target(&mut *s, id, Some(id)).is_err());
+}
+
+/// Attributes of mobs and players, by name, with and without `minecraft:`; the world keeps
+/// what is set.
+#[test]
+fn plugins_read_and_set_attributes() {
+    let (mut s, _content) = town("own_mob_attributes");
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let id = new(&mut s, "town:guard", 3.5, 0.5, None);
+    assert_eq!(Host::attribute(&mut *s, id, "max_health"), Some(40.0));
+    // The sword counts too, once it is in the hand.
+    run(&mut s, 1);
+    assert_eq!(Host::attribute(&mut *s, id, "minecraft:attack_damage"), Some(7.0 + 5.0));
+    Host::set_attribute(&mut *s, id, "minecraft:max_health", 10.0).unwrap();
+    assert_eq!((s.mobs.list[&id].health, s.mobs.list[&id].max_health()), (10.0, 10.0));
+    let saved = save::save(&s.mobs.list[&id]);
+    assert_eq!(save::load(&saved, id).unwrap().max_health(), 10.0);
+    Host::set_attribute(&mut *s, p, "minecraft:scale", 2.0).unwrap();
+    assert_eq!(Host::attribute(&mut *s, p, "scale"), Some(2.0));
+    assert!(Host::set_attribute(&mut *s, id, "minecraft:charm", 1.0).is_err());
+    assert_eq!(Host::attribute(&mut *s, id, "minecraft:charm"), None);
+    assert!(s.players[&p].extra.list("attributes").is_some_and(|l| l.iter().any(|t| matches!(t, Tag::Compound(_)))));
+}

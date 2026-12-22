@@ -214,7 +214,7 @@ pub const TEAM_COLORS: [&str; 17] = [
 ];
 
 pub fn entity_type_exists(id: &str) -> bool {
-    crate::data::items::ENTITY_TYPES.contains(&short_id(id))
+    crate::data::items::ENTITY_TYPES.contains(&short_id(id)) || crate::game::mob::own::find(id).is_some()
 }
 
 /// Parse one argument. The reader is at the argument's first character.
@@ -682,7 +682,8 @@ fn registry_has(reg: &str, id: &str) -> Option<bool> {
         return match reg {
             "worldgen/biome" => Some(crate::data::blocks::registry().biome(id).is_some()),
             _ if DATA_REGISTRIES.contains(&reg) => Some(crate::data::items::datapack_json(&format!("{reg}/{id}")).is_some()),
-            "attribute" | "entity_type" | "mob_effect" | "point_of_interest_type" => Some(false),
+            "entity_type" => Some(crate::game::mob::own::find(id).is_some()),
+            "attribute" | "mob_effect" | "point_of_interest_type" => Some(false),
             _ => None,
         };
     };

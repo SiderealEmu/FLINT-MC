@@ -16,6 +16,15 @@ pub fn mob_sound(m: &Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str
     cx.push(Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: 0 });
 }
 
+/// A sound a plugin gave its mob, by its full id; "" is silence.
+pub fn own_sound(m: &mut Mob, cx: &mut Cx, id: &'static str) {
+    if m.silent || id.is_empty() {
+        return;
+    }
+    let (volume, pitch) = (m.b.sound_volume(m), voice_pitch(m));
+    cx.push(Action::Sound { java: id, bedrock: "", pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: None, block: 0 });
+}
+
 /// `LivingEntity.makeSound`: a mob's sound at its own volume and voice pitch.
 pub fn make_sound(m: &mut Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str) {
     let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
@@ -161,18 +170,26 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
     }
     if m.health <= 0.0 {
         if !try_totem(m, cx) {
-            if full {
-                let (j, b) = m.b.death_sound(m);
-                let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
-                mob_sound(m, cx, j, b, v, p);
+            match m.own.and_then(|o| o.death.as_deref()) {
+                Some(sound) if full => own_sound(m, cx, sound),
+                None if full => {
+                    let (j, b) = m.b.death_sound(m);
+                    let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
+                    mob_sound(m, cx, j, b, v, p);
+                }
+                _ => {}
             }
             die(m, cx, d);
         }
     } else if full {
         m.ambient_sound_time = -m.b.ambient_sound_interval(m);
-        let (j, b) = m.b.hurt_sound(m, &d);
-        let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
-        mob_sound(m, cx, j, b, v, p);
+        if let Some(sound) = m.own.and_then(|o| o.hurt.as_deref()) {
+            own_sound(m, cx, sound);
+        } else {
+            let (j, b) = m.b.hurt_sound(m, &d);
+            let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
+            mob_sound(m, cx, j, b, v, p);
+        }
     }
     m.last_damage = Some(d);
     m.last_damage_tick = cx.tick;
@@ -516,7 +533,11 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
     b.drop_belongings(m, cx);
     // The death is heard (`GameEvent.ENTITY_DIE`): a sculk catalyst nearby takes the
     // experience, whoever did the killing; else it drops when a player had a hand in it.
-    let xp = if m.b.drops_experience(m) { m.b.xp_reward(m, cx) } else { 0 };
+    let xp = match m.own.and_then(|o| o.experience) {
+        Some(xp) => xp,
+        None if m.b.drops_experience(m) => m.b.xp_reward(m, cx),
+        None => 0,
+    };
     cx.push(Action::Died { id: m.id, pos: m.pos, xp, drop: by_player && cx.mob_drops });
 }
 

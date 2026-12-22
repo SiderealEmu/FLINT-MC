@@ -13,6 +13,8 @@ pub(in crate::game::sim) struct Ent {
     pub uuid: Uuid,
     /// Entity type id with namespace.
     pub ty: &'static str,
+    /// The id its kind goes by: `ty`, or that of a plugin's own mob (`gems:ruby_knight`).
+    pub kind: &'static str,
     pub pos: [f64; 3],
     /// Yaw then pitch.
     pub rot: [f32; 2],
@@ -73,12 +75,7 @@ fn type_in_tag(tag: &str, ty: &str, depth: u8) -> bool {
     })
 }
 
-/// An entity type's namespaced id ("minecraft:pig") from the mob registry.
-pub(in crate::game::sim) fn mob_type_id(ty: u16) -> &'static str {
-    static IDS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-    let ids = IDS.get_or_init(|| crate::game::mob::types_gen::TYPES.iter().map(|t| &*Box::leak(format!("minecraft:{}", t.name).into_boxed_str())).collect());
-    ids.get(ty as usize).copied().unwrap_or("minecraft:pig")
-}
+pub(in crate::game::sim) use crate::game::mob::own::type_id as mob_type_id;
 
 impl Sim {
     /// A live mob (not removed) by id.
@@ -109,6 +106,7 @@ impl Sim {
                 id,
                 uuid: p.snap.uuid,
                 ty: "minecraft:player",
+                kind: "minecraft:player",
                 pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z],
                 rot: [p.snap.pos.yaw, p.snap.pos.pitch],
                 width: 0.6,
@@ -124,6 +122,7 @@ impl Sim {
                 id,
                 uuid: m.uuid,
                 ty: mob_type_id(m.ty),
+                kind: m.kind_id(),
                 pos: m.pos,
                 rot: [m.yaw, m.pitch],
                 width: m.width(),
@@ -134,7 +133,7 @@ impl Sim {
         }
         let e = self.entities.get(&id)?;
         let size = e.size();
-        Some(Ent { id, uuid: e.uuid, ty: e.type_id(), pos: e.pos, rot: e.rot, width: size, height: size, eye: size * 0.85, alive: true })
+        Some(Ent { id, uuid: e.uuid, ty: e.type_id(), kind: e.type_id(), pos: e.pos, rot: e.rot, width: size, height: size, eye: size * 0.85, alive: true })
     }
 
     /// `ent` for an entity in any level (selectors may name entities in other levels).
@@ -421,7 +420,7 @@ impl Sim {
             return false;
         }
         if let Some(ty) = &sel.only_type {
-            if crate::command::reader::short_id(ty) != crate::command::reader::short_id(e.ty) {
+            if crate::command::reader::short_id(ty) != crate::command::reader::short_id(e.kind) {
                 return false;
             }
         }
@@ -465,7 +464,7 @@ impl Sim {
                     let hit = if team.is_empty() { t.is_none() } else { t.as_deref() == Some(team.as_str()) };
                     hit != *inv
                 }
-                Filter::Type(ty, inv) => (crate::command::reader::short_id(ty) == crate::command::reader::short_id(e.ty)) != *inv,
+                Filter::Type(ty, inv) => (crate::command::reader::short_id(ty) == crate::command::reader::short_id(e.kind)) != *inv,
                 Filter::TypeTag(tag, inv) => type_in_tag(tag, e.ty, 0) != *inv,
                 Filter::Tag(tag, inv) => {
                     let tags = self.ent_tags(e.id);
@@ -687,6 +686,7 @@ fn world_limited(sel: &Selector) -> bool {
 pub(in crate::game::sim) fn mob_name(m: &mob::Mob) -> Text {
     match &m.custom_name {
         Some(n) => Text((**n).clone()),
+        None if m.own.is_some() => Text::plain(m.own.map_or("", |o| o.display.as_str())),
         // `Villager.getTypeName`: the profession's name.
         None if m.ty == mob::types_gen::id::VILLAGER => {
             let prof = mob::kinds::villager::get(m).profession as usize;

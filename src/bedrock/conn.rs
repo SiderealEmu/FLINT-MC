@@ -1717,7 +1717,8 @@ impl Conn {
                 let _ = tx.send((id, profile, skin));
             });
         } else {
-            self.delayed_skins.push((Instant::now() + super::mannequin::SKIN_DELAY, (id, profile, None)));
+            let skin = if let super::mannequin::Lookup::Own(skin) = lookup { Some(skin) } else { None };
+            self.delayed_skins.push((Instant::now() + super::mannequin::SKIN_DELAY, (id, profile, skin)));
         }
     }
 

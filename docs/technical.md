@@ -1796,6 +1796,8 @@ identity, so a login naming a player who is already on the console is taken as a
   own is drawn, its arrow flies and is known by its mark where it hits, and the bow wears,
   rests, and shoots nothing when it is only tugged; a wind rose has another picture on each
   side, turns its arrow to the side that is clicked and is lit from above, each by itself;
+  a ruby knight, a zombie underneath, is a person with the skin of the pack, comes when it is
+  called, strikes down the pig it is set on and leaves rubies;
   a bakery takes its coins from the bank, stays off while the bank is switched off, with the
   reason in `/plugins`, and comes back with it; the server is stopped and started without the
   gems plugin, whose blocks then stand as bedrock, and once more with it, and they are what

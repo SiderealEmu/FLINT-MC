@@ -41,6 +41,9 @@ const crypto = require('crypto')
 const port = +process.argv[2]
 const consoleFile = process.argv[3]
 const results = []
+// Player list packets that hold a skin, as they came.
+const skins = []
+
 function check(name, ok, detail) { results.push([name, !!ok, detail || '']) }
 function slot(type, s, id) { return { slot_type: { container_id: type, dynamic_container_id: undefined }, slot: s, stack_id: id || 0 } }
 function short(v) { return String(JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x.toString() : x)).slice(0, 300) }
@@ -287,6 +290,21 @@ async function gemUses(c, run, reg, files, use, rid) {
   const armour = (c.got.mob_armor_equipment || []).filter(p => String(p.runtime_entity_id) === king).pop()
   check('a Bedrock player sees the crown on the zombie', crown && armour && armour.helmet && armour.helmet.network_id === crown.runtime_id, short(called) + ' ' + short(armour) + ' ' + short(crown && crown.runtime_id))
   await run('/kill @e[type=zombie]')
+  // A mob of the plugin's own that looks like a person: to Bedrock it is a player, whose skin
+  // comes on a player list entry. It walks to whoever called it.
+  c.got.add_player = []; skins.length = 0
+  const knight = await run('/gems knight', 900)
+  const who = (knight.join(' ').match(/entity (\d+)\) is on the way/) || [])[1]
+  const body = (c.got.add_player || []).find(p => String(p.runtime_id) === who)
+  check('a mob with a skin of its own is a person to a Bedrock player', body && body.username === '' && skins.some(b => b.includes(Buffer.from('gems:ruby_knight'))),
+    short(knight) + ' ' + short(body) + ' ' + skins.length)
+  let near = false
+  for (let i = 0; i < 24 && !near; i++) {
+    near = (await run('/execute if entity @e[type=gems:ruby_knight,distance=..1.2]', 400)).some(t => t.includes('passed'))
+  }
+  check('and comes when it is called', near)
+  await run('/kill @e[type=gems:ruby_knight]')
+  await run('/kill @e[type=item]')
   // Eating it at full hunger (it is always edible): one fewer, and Speed.
   await run('/clear')
   const mode = await run('/gamemode survival BedPlug')
@@ -1570,6 +1588,11 @@ async function main() {
   await sleep(300)
   const c = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'BedPlug', raknetBackend: 'jsp-raknet', version: '1.26.70' })
   c.got = {}
+  const readPacket = c.readPacket.bind(c)
+  c.readPacket = buf => {
+    if ((buf[0] & 0x7f) === 63 && buf.length > 1000) skins.push(Buffer.from(buf))
+    return readPacket(buf)
+  }
   c.on('packet', (des) => {
     const n = des.data.name, p = des.data.params
     ;(c.got[n] = c.got[n] || []).push(p)

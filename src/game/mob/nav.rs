@@ -59,6 +59,8 @@ pub struct Navigation {
     pub paused: bool,
     /// Spiders' target when no path was found.
     climb_to: Option<[i32; 3]>,
+    /// It is looking for the way of an errand (`way_to`).
+    sent: bool,
 }
 
 impl Navigation {
@@ -141,7 +143,7 @@ impl Navigation {
 
     /// `createPath(Set<BlockPos>, radiusOffset, above, reachRange)`.
     fn create(&mut self, m: &Mob, cx: &Cx, targets: &[[i32; 3]], reach: i32, max_len: Option<f32>) -> Option<Path> {
-        if targets.is_empty() || m.pos[1] < cx.dim.min_y as f64 || !self.can_update_path(m) {
+        if targets.is_empty() || m.pos[1] < cx.dim.min_y as f64 || !(self.sent || self.can_update_path(m)) {
             return None;
         }
         if let (Some(p), Some(t)) = (&self.path, self.target) {
@@ -175,6 +177,20 @@ impl Navigation {
             }
         }
         self.create(m, cx, &[pos], reach, None)
+    }
+
+    /// The way to a block a plugin sends the mob to: looked for as `create_path` does, but
+    /// also while the mob is still falling, and as far as the block is (at most
+    /// `FAR` blocks), not only as far as the mob would look by itself.
+    pub fn way_to(&mut self, m: &Mob, cx: &Cx, pos: [i32; 3]) -> Option<Path> {
+        const FAR: f64 = 96.0;
+        let away = (0..3).map(|i| (pos[i] as f64 + 0.5 - m.pos[i]).powi(2)).sum::<f64>().sqrt();
+        let usual = self.required_len;
+        self.required_len = usual.max((away * 1.5 + 16.0).min(FAR) as f32);
+        self.sent = true;
+        let way = self.create_path(m, cx, pos, 0);
+        (self.required_len, self.sent) = (usual, false);
+        way
     }
 
     /// `createPath(BlockPos, reachRange, maxPathLength)`: a path no longer than that. Like the

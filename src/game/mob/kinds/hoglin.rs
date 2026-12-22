@@ -20,7 +20,7 @@ use super::super::goals::manhattan_find;
 use super::super::scene::Ent;
 use super::super::spawn::{Group, finalize_base};
 use super::super::types_gen::{attr, id as ty, meta};
-use super::super::{Action, Cx, Damage, Mob, SpawnReason, combat, ride};
+use super::super::{Action, Cx, Damage, Mob, SpawnReason, combat, own, ride};
 use super::animal::{BlockTag, ItemTag, animal_interact, baby_dims};
 use super::{Behavior, Interact, Kind, hoglin_base};
 use crate::data::blocks::registry;
@@ -72,7 +72,7 @@ pub fn immune_to_zombification(m: &Mob) -> bool {
 
 /// `isConverting`: not immune, thinking, and somewhere piglins zombify.
 pub fn is_converting(m: &Mob, cx: &Cx) -> bool {
-    !immune_to_zombification(m) && !m.no_ai && cx.dim.piglins_zombify
+    own::turns(m) && !immune_to_zombification(m) && !m.no_ai && cx.dim.piglins_zombify
 }
 
 /// `canBeHunted`: grown, and not told otherwise.

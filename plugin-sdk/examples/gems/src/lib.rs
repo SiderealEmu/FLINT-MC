@@ -100,6 +100,7 @@ const RUBY_UPGRADE: &str = "gems:ruby_upgrade";
 const RUBY_TONIC: &str = "gems:ruby_tonic";
 const COG: &str = "gems:cog";
 const CHIME: &str = "gems:chime";
+const RUBY_KNIGHT: &str = "gems:ruby_knight";
 /// A full turn a second.
 const COG_SPIN: f32 = 18.0;
 /// The model that stands in a drive shaft's place, turning once in three seconds.
@@ -585,6 +586,22 @@ impl Plugin for Gems {
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
             .sound(CustomSound::new("chime", include_bytes!("../assets/chime.ogg")).subtitle("A gem rings").range(24).category(SoundCategory::Player))
+            // A mob: a grown zombie underneath, but it looks like a knight in armour, walks
+            // about by day, hits hard with a ruby sword and gives rubies. Forests have some.
+            .mob(
+                CustomMob::new("ruby_knight", "Ruby Knight", "minecraft:zombie")
+                    .person(include_bytes!("../assets/ruby_knight.png"))
+                    .health(40.0)
+                    .damage(4.0)
+                    .speed(0.26)
+                    .burns_in_daylight(false)
+                    .data(r#"{IsBaby:0b,CanPickUpLoot:0b,equipment:{mainhand:{id:"gems:ruby_sword"}},drop_chances:{mainhand:0.0f}}"#)
+                    .drops(RUBY, 1, 3)
+                    .experience(12)
+                    .sounds(CHIME, "minecraft:entity.iron_golem.hurt", "minecraft:entity.iron_golem.death")
+                    .spawns(&["#minecraft:is_forest"], 15, 1, 2)
+                    .egg(include_bytes!("../assets/ruby_knight_egg.png")),
+            )
             // A model: a ruby cog on an iron axle, as a Java block model (Blockbench's
             // export), with the pictures its faces name.
             .model(
@@ -673,8 +690,8 @@ impl Plugin for Gems {
 
     fn enable() -> Result<Self, String> {
         Command::new("gems")
-            .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a zombie with a crown")
-            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|note|bow|lift|swing|ride|keys|crown|chime|hush]")
+            .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a knight")
+            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|note|bow|lift|swing|ride|keys|crown|knight|duel|chime|hush]")
             .register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
@@ -796,6 +813,35 @@ impl Plugin for Gems {
                     Err(e) => server::reply(&format!("§c{e}")),
                 }
             }
+            // A ruby knight eight blocks east, who comes to where the player stands.
+            Some("knight") if p.has_permission("gems.give") => {
+                let knight = server::spawn_entity(RUBY_KNIGHT, p.location.offset(8.0, 0.0, 0.0), None);
+                let sent = knight.and_then(|id| server::walk_to(id, p.location.point(), 1.2).map(|there| (id, there)));
+                match sent {
+                    Ok((id, true)) => server::reply(&format!("§dA ruby knight (entity {id}) is on the way to you")),
+                    Ok((id, false)) => server::reply(&format!("§dA ruby knight (entity {id}) comes as near as it can")),
+                    Err(e) => server::reply(&format!("§c{e}")),
+                }
+            }
+            // The nearest knight goes after the nearest other mob, twice as strong.
+            Some("duel") if p.has_permission("gems.give") => {
+                let near = server::entities_near(p.location, 24.0);
+                let far = |e: &Entity| (e.location.x - p.location.x).hypot(e.location.z - p.location.z);
+                let nearest = |wanted: &dyn Fn(&str) -> bool| {
+                    let of = near.iter().filter(|e| e.health > 0.0 && e.kind != "minecraft:player" && wanted(&e.kind));
+                    of.min_by(|a, b| far(a).total_cmp(&far(b)))
+                };
+                let (Some(knight), Some(foe)) = (nearest(&|kind| kind == RUBY_KNIGHT), nearest(&|kind| kind != RUBY_KNIGHT)) else {
+                    server::reply("§cThat takes a ruby knight and another mob near you");
+                    return Outcome::Allow;
+                };
+                let strength = server::attribute(knight.id, "minecraft:attack_damage").unwrap_or(4.0);
+                let set = server::set_attribute(knight.id, "minecraft:attack_damage", strength * 2.0).and_then(|_| server::set_attack_target(knight.id, Some(foe.id)));
+                match set {
+                    Ok(()) => server::reply(&format!("§dThe knight goes after {} (entity {})", foe.kind, foe.id)),
+                    Err(e) => server::reply(&format!("§c{e}")),
+                }
+            }
             None if p.has_permission("gems.give") => {
                 let given = p.give(WAND, 1).and_then(|_| p.give(RUBY, 8)).and_then(|_| p.give(RUBY_ORE, 4)).and_then(|_| p.give(RUBY_BLOCK, 4));
                 match given {
@@ -825,8 +871,8 @@ impl Plugin for Gems {
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
         Some(if args.len() == 1 {
             [
-                "count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "bow", "lift", "swing", "ride", "keys", "crown", "chime",
-                "hush",
+                "count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "bow", "lift", "swing", "ride", "keys", "crown", "knight",
+                "duel", "chime", "hush",
             ]
             .map(String::from)
             .to_vec()

@@ -1,0 +1,352 @@
+//! Mobs of a plugin's own: one of the game's mobs underneath (how it moves, thinks and is
+//! hit), with a name, a look, strengths, drops, sounds and places to turn up of its own.
+//!
+//! In the world such a mob is a mob of its base type that carries a reference to what is
+//! declared here (`Mob::own`, see `game::mob::own`). Clients are never told of a new kind of
+//! entity: they see the base type, or, for one that looks like a person, a mannequin with its
+//! skin (`game::mob::track`). The skin of a Java client comes out of the pack, a Bedrock
+//! client is sent it as it is sent any player's.
+
+use super::content::{Drops, JavaFiles, display_problem, name_problem, some_of, split, texture_problem};
+use super::{CustomItem, CustomMob, ItemBehaviour, MobLook};
+use crate::command::reader::Reader;
+use crate::command::snbt;
+use crate::game::mob::types::{self, Category, MobType};
+use crate::game::mob::types_gen::{attr, id};
+use crate::nbt::Compound;
+use crate::skin::image::{self, Image};
+use std::sync::Arc;
+
+const MAX_MOBS: usize = 1024;
+/// The largest side an egg's picture may have.
+const MAX_EGG_SIDE: u32 = 64;
+/// What the item of a mob's egg is called after the mob.
+const EGG: &str = "_spawn_egg";
+
+/// The skin of one that looks like a person.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Skin {
+    /// 64x64, as the game's own client makes of what it is given.
+    pub png: Vec<u8>,
+    pub slim: bool,
+    /// Where the Java pack has it: `gems:entity/ruby_knight`.
+    pub texture: String,
+    /// As Bedrock clients are sent it.
+    pub bedrock: Arc<[u8]>,
+}
+
+/// Where it turns up by itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spawn {
+    /// Biome ids and `#tags`.
+    pub biomes: Vec<String>,
+    pub weight: i32,
+    pub min: i32,
+    pub max: i32,
+}
+
+/// One mob of a plugin's own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnMob {
+    /// `gems:ruby_knight`.
+    pub id: String,
+    pub display: String,
+    /// The type it is made like.
+    pub ty: u16,
+    pub skin: Option<Skin>,
+    /// Attribute and base value.
+    pub attrs: Vec<(u8, f64)>,
+    /// Saved data that every new one gets.
+    pub data: Compound,
+    /// None: what the type it is made like drops.
+    pub drops: Option<Vec<Drops>>,
+    /// Its loot table's name, when it has drops of its own.
+    pub loot: String,
+    pub experience: Option<i32>,
+    pub fireproof: bool,
+    pub burns: Option<bool>,
+    /// Sound ids with their namespace; "" is silence.
+    pub ambient: Option<String>,
+    pub hurt: Option<String>,
+    pub death: Option<String>,
+    pub spawns: Vec<Spawn>,
+    /// Whether it has a spawn egg.
+    pub egg: bool,
+}
+
+impl OwnMob {
+    /// The base value it has of an attribute, when it is not its type's.
+    pub fn attr(&self, a: u8) -> Option<f64> {
+        self.attrs.iter().find(|(i, _)| *i == a).map(|(_, v)| *v)
+    }
+    pub fn base(&self) -> &'static MobType {
+        types::get(self.ty)
+    }
+}
+
+/// The mob whose egg an item is, by the item's id (`gems:ruby_knight_spawn_egg`).
+pub fn hatches(item: &str) -> Option<&str> {
+    item.strip_suffix(EGG)
+}
+
+/// The type a mob may be made like, by name.
+fn base_type(name: &str) -> Result<u16, String> {
+    let short = name.strip_prefix("minecraft:").unwrap_or(name);
+    let ty = types::by_name(short).ok_or_else(|| format!("there is no mob {name} to make it like"))?;
+    let t = types::get(ty);
+    let fits = t.has(MobType::SUMMON) && t.has(MobType::LIVING) && !matches!(ty, id::PLAYER | id::ARMOR_STAND | id::MANNEQUIN | id::ENDER_DRAGON);
+    if fits { Ok(ty) } else { Err(format!("a mob cannot be made like {name}")) }
+}
+
+fn attribute(name: &str) -> Option<u8> {
+    let short = name.strip_prefix("minecraft:").unwrap_or(name);
+    attr::INFO.iter().position(|i| i.0 == short).map(|i| i as u8)
+}
+
+fn skin(id: &str, png: &[u8], slim: bool) -> Result<Skin, String> {
+    if let Some(why) = texture_problem("skin", png).filter(|why| !why.contains("must be square")) {
+        return Err(why);
+    }
+    let img = Image::decode_png(png).map_err(|e| format!("its skin cannot be read: {e}"))?;
+    let shown = image::java_skin(&img).ok_or_else(|| format!("its skin is {}x{}: a player's skin is 64x64", img.w, img.h))?;
+    let (ns, name) = split(id);
+    let bedrock = crate::bedrock::skin::Skin::from_java(&shown, slim, None, id).encode().into();
+    Ok(Skin { png: shown.encode_png(), slim, texture: format!("{ns}:entity/{name}"), bedrock })
+}
+
+/// What is wrong with a sound id, if anything.
+fn sound_id(id: Option<String>) -> Result<Option<String>, String> {
+    let id = match id {
+        Some(id) if !id.is_empty() => id,
+        silent_or_usual => return Ok(silent_or_usual),
+    };
+    let full = if id.contains(':') { id } else { format!("minecraft:{id}") };
+    let fine = full.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-' | b'.' | b'/' | b':'));
+    if fine && full.matches(':').count() == 1 { Ok(Some(full)) } else { Err(format!("\"{full}\" is not the id of a sound")) }
+}
+
+/// Read one. What is only partly wrong is put right and told (`log`).
+fn read(plugin: &str, m: CustomMob) -> Result<(OwnMob, Option<Vec<u8>>), String> {
+    let id = format!("{plugin}:{}", m.name);
+    if let Some(why) = name_problem(&m.name) {
+        return Err(why);
+    }
+    if let Some(why) = display_problem(&m.display_name) {
+        return Err(why);
+    }
+    let ty = base_type(&m.made_like)?;
+    let t = types::get(ty);
+    let skin = match &m.look {
+        MobLook::Same => None,
+        MobLook::Person(png) => Some(skin(&id, png, false)?),
+        MobLook::SlimPerson(png) => Some(skin(&id, png, true)?),
+    };
+    let mut attrs: Vec<(u8, f64)> = Vec::new();
+    for (name, v) in &m.attributes {
+        let a = attribute(name).ok_or_else(|| format!("there is no attribute {name}"))?;
+        if t.attr(a).is_none() {
+            return Err(format!("a {} has no {name}, so neither has what is made like it", t.name));
+        }
+        if !v.is_finite() {
+            return Err(format!("its {name} is not a number"));
+        }
+        let (_, _, least, most) = attr::INFO[a as usize];
+        attrs.retain(|(o, _)| *o != a);
+        attrs.push((a, v.clamp(least, most)));
+    }
+    let mut data = match &m.data {
+        Some(s) if !s.trim().is_empty() => snbt::parse_compound(&mut Reader::new(s.trim())).map_err(|e| format!("its data cannot be read: {}", e.msg.to_plain()))?,
+        _ => Compound::new(),
+    };
+    // Which one it is and where, and what rides it, is not for all of them to share.
+    for key in ["id", "UUID", "Pos", "Passengers", KEY] {
+        data.remove(key);
+    }
+    let drops = m.drops.map(|all| all.iter().map(some_of).collect());
+    let mut spawns = Vec::new();
+    for s in m.spawns {
+        if s.biomes.is_empty() || s.weight == 0 || s.min == 0 || s.min > s.max || s.max > 64 {
+            log::error!("plugin {plugin}: mob \"{}\" has a place to turn up that is left out: it needs a biome, a weight and a number of 1 to 64, least first", m.name);
+        } else if !Category::SPAWNING.contains(&t.category) {
+            log::error!("plugin {plugin}: mob \"{}\" does not turn up by itself, because no {} does", m.name, t.name);
+        } else {
+            spawns.push(Spawn { biomes: s.biomes, weight: s.weight as i32, min: s.min as i32, max: s.max as i32 });
+        }
+    }
+    let (ns, name) = split(&id);
+    let own = OwnMob {
+        display: m.display_name.trim().to_string(),
+        ty,
+        skin,
+        attrs,
+        data,
+        drops,
+        loot: format!("{ns}:entities/{name}"),
+        experience: m.experience.map(|x| x.min(i32::MAX as u32) as i32),
+        fireproof: m.fireproof,
+        burns: m.burns_in_daylight,
+        ambient: sound_id(m.sounds.ambient)?,
+        hurt: sound_id(m.sounds.hurt)?,
+        death: sound_id(m.sounds.death)?,
+        spawns,
+        egg: m.egg.is_some(),
+        id,
+    };
+    Ok((own, m.egg))
+}
+
+/// The key a saved mob names its kind under, next to the base type's `id`: a server that does
+/// not know it still has the base type.
+pub const KEY: &str = "flint:mob";
+
+/// The mobs with nothing wrong, by id, and their eggs, which are items like any other the
+/// plugins declare.
+pub fn check(declared: Vec<(String, CustomMob)>, left_out: &mut Vec<String>) -> (Vec<OwnMob>, Vec<(String, CustomItem)>) {
+    let mut good: Vec<OwnMob> = Vec::new();
+    let mut eggs = Vec::new();
+    for (plugin, m) in declared {
+        let id = format!("{plugin}:{}", m.name);
+        if good.iter().any(|o| o.id == id) {
+            log::error!("plugin {plugin}: mob \"{}\" is declared twice; the first one counts", m.name);
+            continue;
+        }
+        if good.len() >= MAX_MOBS {
+            left_out.push(format!("the mob {id} is left out: the server holds at most {MAX_MOBS} plugin mobs"));
+            continue;
+        }
+        let name = m.name.clone();
+        let (mut own, egg) = match read(&plugin, m) {
+            Ok(read) => read,
+            Err(why) => {
+                log::error!("plugin {plugin}: mob \"{name}\" is left out: {why}");
+                continue;
+            }
+        };
+        if let Some(png) = egg {
+            let large = super::content::png_size(&png).is_some_and(|(w, _)| w > MAX_EGG_SIDE);
+            match texture_problem("egg's picture", &png).or(large.then(|| format!("its egg's picture is larger than {MAX_EGG_SIDE}x{MAX_EGG_SIDE}"))) {
+                Some(why) => {
+                    log::error!("plugin {plugin}: mob \"{name}\" has no spawn egg: {why}");
+                    own.egg = false;
+                }
+                None => eggs.push((
+                    plugin.clone(),
+                    CustomItem {
+                        name: format!("{name}{EGG}"),
+                        display_name: format!("{} Spawn Egg", own.display),
+                        texture: png,
+                        max_stack: 64,
+                        handheld: false,
+                        glint: false,
+                        behaviour: ItemBehaviour::Plain,
+                    },
+                )),
+            }
+        }
+        good.push(own);
+    }
+    good.sort_by(|a, b| a.id.cmp(&b.id));
+    (good, eggs)
+}
+
+/// Take out the drops there is something wrong with (`wrong`), once all items are known.
+pub fn check_drops(mobs: &mut [OwnMob], wrong: impl Fn(&Drops) -> Option<String>) {
+    for m in mobs {
+        let Some(drops) = &mut m.drops else { continue };
+        drops.retain(|d| {
+            let why = wrong(d);
+            if let Some(why) = &why {
+                log::error!("mob {} {why}; it does not drop that", m.id);
+            }
+            why.is_none()
+        });
+    }
+}
+
+/// The mobs' part of the Java pack: the skins of those that look like people.
+pub fn java_files(mobs: &[OwnMob], out: &mut impl JavaFiles) {
+    for skin in mobs.iter().filter_map(|m| m.skin.as_ref()) {
+        let (ns, path) = split(&skin.texture);
+        out.file(&format!("assets/{ns}/textures/{path}.png"), &skin.png);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::content::tests::png;
+    use super::super::{MobSounds, MobSpawn};
+    use super::*;
+
+    fn declare(name: &str, like: &str) -> CustomMob {
+        CustomMob {
+            name: name.into(),
+            display_name: "Some Mob".into(),
+            made_like: like.into(),
+            look: MobLook::Same,
+            attributes: Vec::new(),
+            data: None,
+            drops: None,
+            experience: None,
+            fireproof: false,
+            burns_in_daylight: None,
+            sounds: MobSounds { ambient: None, hurt: None, death: None },
+            spawns: Vec::new(),
+            egg: None,
+        }
+    }
+
+    fn checked(m: CustomMob) -> Option<(OwnMob, Vec<(String, CustomItem)>)> {
+        let (mut mobs, eggs) = check(vec![("zoo".into(), m)], &mut Vec::new());
+        mobs.pop().map(|m| (m, eggs))
+    }
+
+    #[test]
+    fn a_mob_is_made_like_something_that_lives() {
+        assert_eq!(checked(declare("ape", "minecraft:zombie")).unwrap().0.ty, id::ZOMBIE);
+        assert_eq!(checked(declare("ape", "cow")).unwrap().0.id, "zoo:ape");
+        for like in ["minecraft:player", "minecraft:armor_stand", "minecraft:mannequin", "minecraft:ender_dragon", "minecraft:arrow", "minecraft:boat", "zoo:ape", ""] {
+            assert!(checked(declare("ape", like)).is_none(), "{like}");
+        }
+        assert!(checked(declare("Ape", "cow")).is_none());
+        let twice = check(vec![("zoo".into(), declare("ape", "cow")), ("zoo".into(), declare("ape", "pig"))], &mut Vec::new()).0;
+        assert_eq!(twice.iter().map(|m| m.ty).collect::<Vec<_>>(), [id::COW]);
+    }
+
+    /// An attribute the game's mob does not have, a skin that is none and data that cannot be
+    /// read leave the mob out; a value out of bounds is put right.
+    #[test]
+    fn what_makes_no_sense_leaves_a_mob_out() {
+        let with = |name: &str, v: f64| checked(CustomMob { attributes: vec![(name.into(), v)], ..declare("ape", "cow") }).map(|(m, _)| m.attrs);
+        assert_eq!(with("minecraft:max_health", 60.0), Some(vec![(attr::MAX_HEALTH, 60.0)]));
+        assert_eq!(with("max_health", 1e9), Some(vec![(attr::MAX_HEALTH, 1024.0)]));
+        assert_eq!([with("minecraft:attack_damage", 3.0), with("minecraft:charm", 1.0), with("max_health", f64::NAN)], [None, None, None]);
+
+        let looks = |look: MobLook| checked(CustomMob { look, ..declare("ape", "cow") }).map(|(m, _)| m.skin.map(|s| (s.texture, s.slim)));
+        assert_eq!(looks(MobLook::Person(png(64, [1, 2, 3, 255]))), Some(Some(("zoo:entity/ape".to_string(), false))));
+        assert_eq!(looks(MobLook::SlimPerson(png(64, [1, 2, 3, 255]))), Some(Some(("zoo:entity/ape".to_string(), true))));
+        assert_eq!([looks(MobLook::Person(png(16, [1, 2, 3, 255]))), looks(MobLook::Person(b"GIF89a".to_vec()))], [None, None]);
+
+        let data = |s: &str| checked(CustomMob { data: Some(s.into()), ..declare("ape", "cow") }).map(|(m, _)| m.data.0.into_iter().map(|e| e.0).collect::<Vec<_>>());
+        assert_eq!(data("{Tags:[\"a\"],Pos:[0d,0d,0d],id:\"pig\",Glowing:1b}"), Some(vec!["Tags".to_string(), "Glowing".to_string()]));
+        assert_eq!([data("{Tags:["), data("7")], [None, None]);
+    }
+
+    #[test]
+    fn eggs_sounds_and_places() {
+        let egg = |side: u32| checked(CustomMob { egg: Some(png(side, [9, 9, 9, 255])), ..declare("ape", "cow") }).map(|(m, eggs)| (m.egg, eggs));
+        let (has, eggs) = egg(16).unwrap();
+        assert!(has);
+        assert_eq!((eggs[0].1.name.as_str(), eggs[0].1.display_name.as_str(), hatches("zoo:ape_spawn_egg")), ("ape_spawn_egg", "Some Mob Spawn Egg", Some("zoo:ape")));
+        assert!(egg(128).is_some_and(|(has, eggs)| !has && eggs.is_empty()));
+
+        let sounds = |id: &str| checked(CustomMob { sounds: MobSounds { ambient: Some(id.into()), hurt: None, death: None }, ..declare("ape", "cow") }).map(|(m, _)| m.ambient.unwrap());
+        assert_eq!([sounds("entity.cow.ambient"), sounds("zoo:hoo"), sounds("")], [Some("minecraft:entity.cow.ambient".into()), Some("zoo:hoo".into()), Some(String::new())]);
+        assert_eq!([sounds("a:b:c"), sounds("Hoo Hoo")], [None, None]);
+
+        let place = |weight: u16, min: u8, max: u8| MobSpawn { biomes: vec!["minecraft:plains".into()], weight, min, max };
+        let places = |like: &str, spawns: Vec<MobSpawn>| checked(CustomMob { spawns, ..declare("ape", like) }).unwrap().0.spawns.len();
+        assert_eq!(places("cow", vec![place(10, 1, 4), place(0, 1, 4), place(10, 0, 4), place(10, 3, 2)]), 1);
+        // Golems and villagers belong to no group that turns up by itself.
+        assert_eq!([places("iron_golem", vec![place(10, 1, 4)]), places("villager", vec![place(10, 1, 4)])], [0, 0]);
+    }
+}

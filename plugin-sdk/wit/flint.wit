@@ -1251,7 +1251,8 @@ interface types {
 
     /// A mob of the plugin's own. It is one of the game's mobs in how it moves, thinks and is
     /// hit, with a name, a look, strengths, drops and sounds of its own. Commands and
-    /// `server.spawn-entity` know it by its id, events name it, and the world keeps it.
+    /// `server.spawn-entity` know it by its id, events name it, and the world keeps it. It
+    /// does not turn into another mob, as a zombie does in water; its young are of its kind.
     record custom-mob {
         /// Its name within the plugin: lowercase letters, digits and `_`. The plugin `gems`
         /// with a mob `ruby_knight` makes `gems:ruby_knight`.

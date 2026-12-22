@@ -869,6 +869,12 @@ impl Sim {
             P::ResourceLocation if name == "sequence" => self.sequences.names(),
             P::ResourceLocation if name == "timemarker" => Self::time_markers(crate::game::time::OVERWORLD),
             P::Function => self.cmd.fns.suggestions(),
+            // What `/summon` takes: clients list the game's own by themselves, and ask when there
+            // are plugins' mobs among it.
+            P::Resource(reg) if name == "entity" && reg.ends_with("entity_type") => {
+                let games = crate::game::mob::types_gen::TYPES.iter().filter(|t| t.has(crate::game::mob::MobType::SUMMON)).map(|t| format!("minecraft:{}", t.name));
+                games.chain(crate::plugin::content::get().into_iter().flat_map(|c| c.mobs()).map(|m| m.id.clone())).collect()
+            }
             P::LootTable(_) => crate::game::loot::ids("loot_table"),
             P::LootModifier(_) => crate::game::loot::ids("item_modifier"),
             _ => Vec::new(),
