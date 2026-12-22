@@ -109,7 +109,6 @@ pub(super) struct Env {
     universal_anger: bool,
     forgive_dead_players: bool,
     spawn_monsters: bool,
-    border: [f64; 4],
     /// The active level's dimension type.
     dim: &'static Dim,
     sea_level: i32,
@@ -140,7 +139,6 @@ impl Env {
             universal_anger: self.universal_anger,
             forgive_dead_players: self.forgive_dead_players,
             spawn_monsters: self.spawn_monsters,
-            border: self.border,
             fight: self.fight,
             poi: &mob::poi::NONE,
             out,
@@ -332,7 +330,6 @@ impl Sim {
             forgive_dead_players: self.rules.bool("forgive_dead_players"),
             // ServerLevel.isSpawningMonsters.
             spawn_monsters: self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters"),
-            border: self.border_bounds(self.dim()),
             dim,
             sea_level: self.world.sea_level(),
             fight: self.fight_info(),
@@ -2271,7 +2268,7 @@ impl Sim {
     pub(super) fn nudge_entity(&mut self, id: i32, mv: [f64; 3]) {
         if let Some(e) = self.entities.get_mut(&id) {
             let s = e.size();
-            let m = physics::move_box_for(&self.world, &crate::game::collide::Who::thing(e.pos[1]), &Aabb::at(e.pos, s, s), mv);
+            let m = physics::move_box_for(&self.world, &crate::game::collide::Who::thing_at(e.pos), &Aabb::at(e.pos, s, s), mv);
             for a in 0..3 {
                 e.pos[a] += m.delta[a];
             }

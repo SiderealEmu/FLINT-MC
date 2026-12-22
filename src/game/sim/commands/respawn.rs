@@ -19,7 +19,16 @@ impl Sim {
     /// `PlayerSpawnFinder.findSpawn` on the world spawn: the bottom centre of the block a
     /// player with no spawn point of their own appears in (in the Overworld).
     pub(in crate::game::sim) fn shared_spawn_pos(&mut self) -> [f64; 3] {
-        let (sx, sy, sz) = self.worlds.overworld.spawn();
+        self.spawn_pos_near(self.worlds.overworld.spawn())
+    }
+
+    /// Where a player who comes for the first time appears (`PrepareSpawnTask`): vanilla
+    /// looks around the spawn that was chosen, also when the world border leaves it outside.
+    pub(in crate::game::sim) fn first_spawn_pos(&mut self) -> [f64; 3] {
+        self.spawn_pos_near(self.worlds.overworld.chosen_spawn())
+    }
+
+    fn spawn_pos_near(&mut self, (sx, sy, sz): (f64, f64, f64)) -> [f64; 3] {
         let spawn = [sx.floor() as i32, sy.floor() as i32, sz.floor() as i32];
         let here = self.world.dim();
         if here != Dim::Overworld {
@@ -42,7 +51,7 @@ impl Sim {
             _ => {}
         }
         let mut radius = self.rules.int("respawn_radius").max(0);
-        let to_border = self.cmd.border.distance(spawn[0] as f64, spawn[2] as f64).floor().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
+        let to_border = self.world.border().distance(spawn[0] as f64, spawn[2] as f64).floor().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
         if to_border < radius {
             radius = to_border;
         }

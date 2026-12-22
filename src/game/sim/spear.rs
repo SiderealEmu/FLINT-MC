@@ -11,7 +11,7 @@
 //! counts for a target the jab did not find.
 
 use super::melee::enchant_bonus;
-use super::projectile::{clip_aabb, clip_blocks};
+use super::projectile::{clip_aabb, clip_flight};
 use super::*;
 use crate::game::attribute as attr;
 use crate::game::combat::{self, Flavor};
@@ -270,7 +270,7 @@ impl Sim {
         // Someone moving forward reaches as far as they will be.
         let mut to = at(max + dot(motion, look).max(0.0));
         let d2 = |p: [f64; 3]| (0..3).map(|i| (p[i] - eye[i]).powi(2)).sum::<f64>();
-        if let Some(h) = clip_blocks(&self.world, eye, to) {
+        if let Some(h) = clip_flight(&self.world, eye, to) {
             to = h.pos;
             if d2(to) < d2(from) {
                 return Vec::new();
@@ -287,7 +287,7 @@ impl Sim {
                 // A near miss counts when no block is between it and the target.
                 let Some(near) = clip_aabb(&b.inflate(MARGIN, MARGIN, MARGIN), from, to) else { return false };
                 let center = [0, 1, 2].map(|i| (b.min[i] + b.max[i]) / 2.0);
-                let towards = clip_blocks(&self.world, near, center).map_or(center, |h| h.pos);
+                let towards = clip_flight(&self.world, near, center).map_or(center, |h| h.pos);
                 clip_aabb(b, near, towards).is_some()
             })
             .map(|(target, _)| target)

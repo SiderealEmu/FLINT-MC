@@ -866,8 +866,14 @@ impl Sim {
         if !self.eng.listeners.active.is_empty() {
             let active = std::mem::take(&mut self.eng.listeners.active);
             let mut keep = Vec::with_capacity(active.len());
+            let border = self.world.border();
             for p in active {
                 let Some(l) = self.eng.listeners.blocks.get(&p) else { continue };
+                // `LevelChunk.isTicking`: they wait while they are outside the world border.
+                if !border.contains_block(p) {
+                    keep.push(p);
+                    continue;
+                }
                 if l.kind == BlockListener::Catalyst {
                     self.catalyst_tick(p);
                 } else {

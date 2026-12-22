@@ -35,6 +35,13 @@ pub struct Moving {
     pub last_ticked: u64,
 }
 
+impl Moving {
+    /// `getPushDirection`.
+    fn push_dir(&self) -> u8 {
+        if self.extending { self.dir } else { opposite(self.dir) }
+    }
+}
+
 /// Moving piston block entities and their tick order.
 #[derive(Default)]
 pub struct Pistons {
@@ -261,7 +268,7 @@ impl Sim {
     pub(super) fn is_pushable(&self, state: u16, p: P, dir: u8, allow_destroy: bool, conn_dir: u8) -> bool {
         use crate::world::{HEIGHT, MIN_Y};
         let max_y = MIN_Y + HEIGHT - 1;
-        if p[1] < MIN_Y || p[1] > max_y {
+        if p[1] < MIN_Y || p[1] > max_y || !self.world.border().contains_block(p) {
             return false;
         }
         let info = registry().info(state);
@@ -459,6 +466,7 @@ impl Sim {
             self.update_neighbour_shapes(air, p, fl::CLIENTS, UPDATE_LIMIT);
             self.update_indirect_neighbour_shapes(air, p, fl::CLIENTS, UPDATE_LIMIT);
         }
+        let way = self.set_out(Some(push_dir), None);
         let mut idx = 0;
         for i in (0..r.to_destroy.len()).rev() {
             let s = to_update[idx];
@@ -466,15 +474,15 @@ impl Sim {
             let p = r.to_destroy[i];
             self.affect_neighbors_after_removal(s, p, false);
             self.update_indirect_neighbour_shapes(s, p, fl::CLIENTS, UPDATE_LIMIT);
-            self.update_neighbors_at(p, kind::block(s));
+            self.update_neighbors_way(p, kind::block(s), 6, way);
         }
         for i in (0..r.to_push.len()).rev() {
             let s = to_update[idx];
             idx += 1;
-            self.update_neighbors_at(r.to_push[i], kind::block(s));
+            self.update_neighbors_way(r.to_push[i], kind::block(s), 6, way);
         }
         if extending {
-            self.update_neighbors_at(arm, kind::block(ids().head));
+            self.update_neighbors_way(arm, kind::block(ids().head), 6, way);
         }
         true
     }
@@ -528,7 +536,8 @@ impl Sim {
         if is(self.bs(p), ids().moving) {
             let new = if m.source { crate::data::generated::AIR } else { self.update_from_neighbour_shapes(m.moved, p) };
             self.set_and_update(p, new);
-            self.neighbor_changed(p, kind::block(new));
+            let way = self.set_out(Some(m.push_dir()), None);
+            self.neighbor_changed_way(p, kind::block(new), way);
         }
     }
 
@@ -549,6 +558,7 @@ impl Sim {
         }
         let mut cache: HashMap<ChunkPos, bool> = HashMap::new();
         let mut dead = Vec::new();
+        let border = self.world.border();
         for i in 0..n {
             let (p, slot) = self.eng.pistons.order[i];
             match self.eng.pistons.map.get(&p) {
@@ -560,7 +570,7 @@ impl Sim {
             }
             let cp = ChunkPos::of_block(p[0], p[2]);
             let ticks = *cache.entry(cp).or_insert_with(|| self.chunk_ticks(cp));
-            if !ticks {
+            if !ticks || !border.contains_block(p) {
                 continue;
             }
             self.tick_moving(p);
@@ -589,7 +599,8 @@ impl Sim {
                         new = kind::set_bool(new, "waterlogged", false);
                     }
                     self.set_block_flags(p, new, fl::MOVE_BY_PISTON | fl::CLIENTS | fl::NEIGHBORS);
-                    self.neighbor_changed(p, kind::block(new));
+                    let way = self.set_out(Some(m.push_dir()), None);
+                    self.neighbor_changed_way(p, kind::block(new), way);
                 }
             }
         } else {
@@ -776,9 +787,10 @@ impl Sim {
     }
 
     /// `PistonHeadBlock.neighborChanged`: passes the update on to the base.
-    pub(super) fn head_neighbor_changed(&mut self, state: u16, p: P, block: u16) {
+    pub(super) fn head_neighbor_changed(&mut self, state: u16, p: P, block: u16, way: Way) {
         if self.head_can_survive(state, p) {
-            self.neighbor_changed(rel(p, opposite(facing(state))), block);
+            let back = opposite(facing(state));
+            self.neighbor_changed_way(rel(p, back), block, way.map(|o| o.with_front(back)));
         }
     }
 
@@ -819,10 +831,10 @@ impl Sim {
     }
 
     /// Dispatch for the piston kinds from the redstone/neighbour hooks.
-    pub(super) fn piston_neighbor_changed(&mut self, k: Kind, state: u16, p: P, block: u16) {
+    pub(super) fn piston_neighbor_changed(&mut self, k: Kind, state: u16, p: P, block: u16, way: Way) {
         match k {
             Kind::Piston => self.piston_check_if_extend(state, p),
-            Kind::PistonHead => self.head_neighbor_changed(state, p, block),
+            Kind::PistonHead => self.head_neighbor_changed(state, p, block, way),
             _ => {}
         }
     }

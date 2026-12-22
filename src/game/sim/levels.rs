@@ -357,9 +357,11 @@ impl Sim {
         self.enter(to);
         let Some(p) = self.players.get(&id) else { return };
         let (time, weather) = (Self::time_for(p, self.full_time_sync()), self.weather_for(p));
+        let border = self.border_event(to);
         let Some(p) = self.players.get_mut(&id) else { return };
         let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, portal_cooldown: p.portal.cooldown, respawn, time, weather };
         p.send(Event::ChangeDimension(Box::new(change)));
+        p.send(border);
         // The client starts the new dimension with nothing: everything about the player goes
         // out again (vanilla resends abilities, experience, health and effects).
         p.inv.all_dirty();

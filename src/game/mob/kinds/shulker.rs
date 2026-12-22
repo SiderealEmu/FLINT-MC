@@ -238,6 +238,9 @@ pub fn teleport(m: &mut Mob, cx: &mut Cx) -> bool {
         if to[1] <= cx.dim.min_y || !cx.view.loaded(to[0], to[2]) || !registry().info(cx.view.block(to[0], to[1], to[2])).has(bflag::AIR) {
             continue;
         }
+        if !cx.view.border().contains_block(to) {
+            continue;
+        }
         let cell = Aabb { min: to.map(|c| c as f64), max: to.map(|c| c as f64 + 1.0) };
         if !free(cx, m, &cell.inflate(-1.0e-6, -1.0e-6, -1.0e-6)) {
             continue;

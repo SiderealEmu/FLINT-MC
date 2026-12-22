@@ -70,6 +70,11 @@ pub fn floor_valid(h: f64) -> bool {
     h.is_finite() && h < 1.0
 }
 
+/// `DismountHelper.canDismountTo`: the box is free of blocks and inside the world border.
+pub fn can_dismount_to<V: BlockView + ?Sized>(v: &V, body: &Aabb) -> bool {
+    !has_collision(v, &body.inflate(-1.0e-7, -1.0e-7, -1.0e-7)) && v.border().contains_box(body)
+}
+
 /// `DismountHelper.offsetsForDirection`: the cells around a vehicle facing `yaw` in the
 /// order a passenger tries them (right, left, back corners, front corners, back, front).
 pub fn offsets_for(yaw: f32) -> [[i32; 2]; 8] {
@@ -102,7 +107,7 @@ pub fn dismount_beside<V: BlockView + ?Sized>(v: &V, vehicle: &Mob, poses: &[(f6
                 continue;
             }
             let at = [x as f64 + 0.5, by as f64 + floor, z as f64 + 0.5];
-            if !has_collision(v, &Aabb::at(at, w, h).inflate(-1.0e-7, -1.0e-7, -1.0e-7)) {
+            if can_dismount_to(v, &Aabb::at(at, w, h)) {
                 return (at, Some(pose));
             }
         }

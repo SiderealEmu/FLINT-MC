@@ -139,8 +139,9 @@ impl Sim {
 
     /// `notifyNeighbors`: the hook and the block it hangs on.
     fn hook_notify(&mut self, block: u16, p: P, dir: u8) {
-        self.update_neighbors_at(p, block);
-        self.update_neighbors_at(rel(p, opposite(dir)), block);
+        let way = self.set_out(Some(opposite(dir)), Some(UP));
+        self.update_neighbors_way(p, block, 6, way);
+        self.update_neighbors_way(rel(p, opposite(dir)), block, 6, way);
     }
 
     /// `onRemoved`.

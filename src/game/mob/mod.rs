@@ -986,8 +986,6 @@ pub struct Cx<'a> {
     pub forgive_dead_players: bool,
     /// `ServerLevel.isSpawningMonsters`: the spawn_mobs and spawn_monsters rules.
     pub spawn_monsters: bool,
-    /// The level's world border: its lowest x and z, its highest x and z.
-    pub border: [f64; 4],
     /// The End's dragon fight, when the mob is in the End.
     pub fight: Option<dragon::FightInfo>,
     /// The level's points of interest (job blocks, beds, bells...): read here, changed
@@ -1001,12 +999,6 @@ pub struct Cx<'a> {
 }
 
 impl Cx<'_> {
-    /// `WorldBorder.isWithinBounds(box)`.
-    pub fn within_border(&self, b: &Aabb) -> bool {
-        let [x0, z0, x1, z1] = self.border;
-        let e = 1.0e-5_f32 as f64;
-        b.min[0] >= x0 && b.min[2] >= z0 && b.max[0] - e < x1 && b.max[2] - e < z1
-    }
     #[inline]
     pub fn push(&mut self, a: Action) {
         self.out.push(a);

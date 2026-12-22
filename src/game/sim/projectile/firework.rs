@@ -55,7 +55,7 @@ impl Sim {
             let region = mob::view::Region::new(&world);
             let done = mob::motion::collide(m, &region, movement);
             m.pos = add(m.pos, done);
-            m.h_collision = done[0] != movement[0] || done[2] != movement[2];
+            m.h_collision = [0, 2].iter().any(|&i| !mob::motion::mth_equal(done[i], movement[i]));
             m.v_collision = done[1] != movement[1];
             m.on_ground = m.v_collision && movement[1] < 0.0;
             self.projectile_inside_blocks(m, from);
@@ -93,7 +93,7 @@ impl Sim {
     fn move_vector_hit(&self, m: &Mob, owner: Option<Owner>) -> Option<Hit> {
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_blocks(&self.world, from, to).map(Hit::Block);
+        let mut hit = clip_flight(&self.world, from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }

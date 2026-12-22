@@ -546,11 +546,17 @@ impl Sim {
                 if let Some(yaw) = turned {
                     let m = self.mobs.list.get_mut(&passenger).unwrap();
                     m.body_yaw = yaw;
-                    m.yaw = yaw;
-                    // Mob.clampHeadRotationToBody
-                    let max = m.b.max_head_y_rot(m) as f32;
-                    let delta = mob::wrap_degrees(m.body_yaw - m.head_yaw);
-                    m.head_yaw = m.head_yaw + delta - delta.clamp(-max, max);
+                    if m.t.is_a(mob::types_gen::base::MOB) {
+                        m.yaw = yaw;
+                        // Mob.clampHeadRotationToBody
+                        let max = m.b.max_head_y_rot(m) as f32;
+                        let delta = mob::wrap_degrees(m.body_yaw - m.head_yaw);
+                        m.head_yaw = m.head_yaw + delta - delta.clamp(-max, max);
+                    } else {
+                        // Armor stands and mannequins look where they like, but not behind.
+                        let delta = mob::wrap_degrees(m.yaw - yaw);
+                        m.yaw += delta.clamp(-105.0, 105.0) - delta;
+                    }
                 }
             }
         }
