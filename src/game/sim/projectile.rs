@@ -12,10 +12,12 @@ use super::update::*;
 use super::*;
 use crate::game::collide::{self, Who};
 use crate::game::mob::cloud as cl;
+use crate::game::mob::free_spot::{around, free_spot};
 use crate::game::mob::projectile::{self as pj, Class, Pickup, Shooter};
 use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types_gen::{id as ty, meta};
 use crate::game::mob::vehicle::minecart::angle_of;
+use crate::game::mob::view::Region;
 use crate::game::mob::{self, Damage, Mob, MobType, combat};
 use crate::game::player::PortalKind;
 use crate::nbt::Tag;
@@ -2222,7 +2224,7 @@ impl Sim {
     }
 
     /// `ExperienceOrb.awardWithDirection`: orbs sent off roughly away from what was hit.
-    fn award_xp_towards(&mut self, pos: [f64; 3], dir: [f64; 3], mut amount: i32) {
+    pub(super) fn award_xp_towards(&mut self, pos: [f64; 3], dir: [f64; 3], mut amount: i32) {
         const SIZES: [i32; 11] = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1];
         let l = length(dir);
         while amount > 0 {
@@ -2236,8 +2238,18 @@ impl Sim {
                 vel = [-vel[0], -vel[1], -vel[2]];
             }
             let off = if l > 0.0 { [dir[0] / l * 0.25, dir[1] / l * 0.25, dir[2] / l * 0.25] } else { [0.0; 3] };
-            self.spawn_entity(add(pos, off), vel, Body::Xp { value: v as u16, count: 1 });
+            let at = self.orb_spot(add(pos, off));
+            self.spawn_entity(at, vel, Body::Xp { value: v as u16, count: 1 });
         }
+    }
+
+    /// `ExperienceOrb.unstuckIfPossible`: a new orb that would be inside a block starts at the
+    /// nearest place up to half its size away where it is not, if there is one.
+    fn orb_spot(&self, pos: [f64; 3]) -> [f64; 3] {
+        const SIZE: [f64; 3] = [0.5; 3];
+        let center = [pos[0], pos[1] + 0.25, pos[2]];
+        let spot = free_spot(&Region::new(&self.world), &Who::thing_at(pos), &around(center, SIZE), center, SIZE);
+        spot.map_or(pos, |c| [c[0], c[1] - 0.25, c[2]])
     }
 
     // ---------- pickup ----------

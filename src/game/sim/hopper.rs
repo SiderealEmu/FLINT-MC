@@ -519,7 +519,7 @@ impl Sim {
         let stack = stack.clone();
         let rest = self.inv_add(None, me, stack.clone(), None);
         if rest.is_empty() {
-            self.entities.remove(&id);
+            self.remove_light(id);
             self.broadcast(Event::EntitiesRemoved(vec![id]));
             return true;
         }

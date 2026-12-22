@@ -9,7 +9,6 @@ use crate::data::blocks::{flag as bflag, registry};
 use crate::game::fluid;
 use crate::game::mob::blocks::{self as mblocks, Special};
 use crate::game::mob::motion;
-use crate::game::mob::vehicle::boat;
 
 /// `Player.getFireImmuneTicks`: ticks of standing in fire before catching it.
 const FIRE_IMMUNE_TICKS: i32 = 20;
@@ -111,11 +110,14 @@ impl Sim {
     /// `getFluidInteractionBox`: the player's box shrunk by 0.001; in a boat only what is
     /// above its sides.
     fn player_fluid_box(&self, p: &Player) -> Option<Aabb> {
-        let b = p.bb().inflate(-0.001, -0.001, -0.001);
-        match p.vehicle.and_then(|v| self.mobs.list.get(&v)).filter(|v| boat::is_boat(v.ty)) {
-            Some(v) => boat::rider_box(&v.bb(), &super::bed::Live(&self.world), b),
-            None => Some(b),
+        let mut b = p.bb().inflate(-0.001, -0.001, -0.001);
+        if let Some(top) = p.vehicle.and_then(|v| self.dry_below(v)) {
+            if top >= b.max[1] {
+                return None;
+            }
+            b.min[1] = b.min[1].max(top);
         }
+        Some(b)
     }
 
     /// The player's box touches a fluid of this kind: vanilla `EntityFluidInteraction.update`
@@ -142,7 +144,7 @@ impl Sim {
         let (x, y, z) = (p.snap.pos.x.floor() as i32, ey.floor() as i32, p.snap.pos.z.floor() as i32);
         let (f, h) = self.fluid_height_at(x, y, z);
         f.kind == crate::data::behavior::WATER
-            && ey <= motion::camera_top(&super::bed::Live(&self.world), f.source, y, y as f64 + h, [x, z])
+            && ey <= motion::camera_top(&super::bed::Live(&self.world, &Near::default()), f.source, y, y as f64 + h, [x, z])
             && self.player_fluid_box(p).is_some_and(|b| b.min[1] <= y as f64 + h && b.min[1].floor() <= y as f64)
     }
 

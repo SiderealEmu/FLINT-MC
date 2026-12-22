@@ -165,6 +165,20 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   the same letter for letter (tools/parity/entity_saves.py compares both servers before and
   after a restart). Reads and writes run on a thread of their own; each read has a number, so
   a chunk left and wanted again before the disk caught up gets the newest answer.
+- Those four can ride and be ridden like any other entity: on each other, on mobs, vehicles
+  and players, and with mobs and players on them (`/ride`, `/summon` with `Passengers`),
+  saved as one stack. They keep how far they fell: water and lava, ladders, cobwebs and
+  honey change it as for a mob, a rider is hurt by the fall of what it sits on, and sculk
+  hears them land. All four move by one piece of code (src/game/sim/item_motion.rs), with
+  the blocks they are in and stand on (src/game/sim/stacks.rs has the stacks). While a run
+  of them ticks, the chunks they are in are kept at hand, so reading a block takes no search
+  for its chunk: 5,000 falling blocks take 11.5 ms a tick instead of 17, resting items 11
+  instead of 17.5.
+- When a mount goes away (a boat broken, a mob dead, a landed falling block), its riders are
+  set down as in vanilla: at the height of the mount, at the nearest place where they fit.
+  The same search (src/game/mob/free_spot.rs) finds the spot for whoever leaves a portal and
+  for new experience orbs. Passengers of a boat stay dry up to its
+  rim until it goes under.
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
   under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two
@@ -1477,6 +1491,10 @@ identity, so a login naming a player who is already on the console is taken as a
   mounts, small and large players, teams with each collision rule) and reads what each mob is
   given in a tick: the same to the fourth decimal and further. Two of the cases, where a player
   is shoved out of reach and slides back again, can be one tick apart and are listed then.
+- **Drops.** [`tools/parity/loot_sweep.py`](../tools/parity/loot_sweep.py) kills every kind of mob
+  a few hundred times in eight ways (by hand, with Looting, with Fire Aspect, on fire, by
+  lightning, by nobody, armed and armoured, as babies), counts what lies there and adds up the
+  experience, on both servers in a frozen game, and names the averages that differ.
 - **Boats.** [`tools/parity/entity_run.py`](../tools/parity/entity_run.py) plays the same
   scenario on a vanilla 26.4.1 server and on Flint over RCON, stepping the game one tick at
   a time and reading every entity's position and velocity
@@ -1652,6 +1670,16 @@ identity, so a login naming a player who is already on the console is taken as a
   pool, powder snow, honey's top and side, netherite in flowing lava, two orbs, stacks that
   merge and stacks that cannot, an item and an orb dropped on boats and an item slid into
   one; about 5,000 values, tick by tick) match vanilla on every value.
+- **Stacks and falls of items, orbs, falling blocks and TNT.** Unit tests in
+  `sim/stacks_tests.rs` (12) and three scenarios: `passengers.txt` (16 scenes: stacks of
+  the four with each other, mobs, carts and boats, `/ride`, teleports, blasts, saving),
+  `loose_falls.txt` (40 scenes: each of them falling onto and into every block that does
+  something about it) and `gone_mounts.txt` (41 scenes: mounts that break, die, land or are
+  killed under their riders in the open, in water, in portals, beside walls and under
+  ceilings, and boats in water and lava). Together 86,500 lines, tick by tick, and no line
+  differs from vanilla. [`tools/stack_bot.py`](../tools/stack_bot.py) (17 checks: what a Java
+  client is told when a stack is made, comes into sight, moves and falls apart) passes
+  against Flint and against the vanilla server alike.
 - **Redstone ore.** Unit tests in `sim/redstone_ore_tests.rs` (5), one scenario
   (`redstone_ore.txt`: an item, an orb, a pig, a boat, an armour stand, a minecart, falling
   sand, primed TNT and a cushion over ore, and one left alone; 464 values, tick by tick)

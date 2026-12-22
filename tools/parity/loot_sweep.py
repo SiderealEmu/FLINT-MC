@@ -9,7 +9,8 @@ Both servers: a flat world, RCON on, offline mode, nobody online.
 
 Scenes: `player` (killed by a player's bare hand), `looting` (by a player with a Looting III
 sword), `alone` (by nobody), `burning` (by a player while on fire), `gear` (a golden sword and an
-iron helmet put on them first), `baby` (babies, where there are any).
+iron helmet put on them first), `baby` (babies, where there are any), `fire_aspect` (by a player
+with a Fire Aspect sword), `lightning` (by nobody, of lightning).
 """
 import collections, json, os, re, select, sys, time
 
@@ -31,7 +32,10 @@ SCENES = {
     "burning": (["execute as @e[tag=m] run data merge entity @s {Fire:200s}"], BY_PLAYER),
     "gear": (["item replace entity @e[tag=m] weapon.mainhand with golden_sword", "item replace entity @e[tag=m] armor.head with iron_helmet"], BY_PLAYER),
     "baby": (["execute as @e[tag=m] run data merge entity @s {Age:-24000,IsBaby:1b}"], BY_PLAYER),
+    "fire_aspect": ([], BY_PLAYER),
+    "lightning": ([], "execute as @e[tag=m] run damage @s 100000 minecraft:lightning_bolt"),
 }
+SWORDS = {"looting": "iron_sword[enchantments={looting:3}]", "fire_aspect": "iron_sword[enchantments={fire_aspect:2}]"}
 # The dragon dies in its own way.
 SKIP = ("player", "armor_stand", "mannequin", "ender_dragon")
 CROWD = 100
@@ -93,8 +97,7 @@ def run(out, game, rcon, password, scenes, runs, only):
     found = json.load(open(out)) if os.path.exists(out) else {}
     started = time.time()
     for scene in scenes:
-        sword = "iron_sword[enchantments={looting:3}]" if scene == "looting" else "air"
-        r.cmd(f"item replace entity {ME} weapon.mainhand with {sword}")
+        r.cmd(f"item replace entity {ME} weapon.mainhand with {SWORDS.get(scene, 'air')}")
         rows = found.setdefault(scene, {})
         for t in kinds:
             while len(rows.setdefault(t, [])) < runs:

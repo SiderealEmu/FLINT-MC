@@ -219,6 +219,7 @@ impl Dim {
     }
 
     /// Whether `y` is inside the build range.
+    #[inline]
     pub fn contains_y(self, y: i32) -> bool {
         (self.min_y()..self.max_y()).contains(&y)
     }

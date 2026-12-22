@@ -14,6 +14,9 @@
 use super::update::*;
 use super::*;
 use crate::data::behavior;
+use crate::game::collide::Who;
+use crate::game::mob::free_spot;
+use crate::game::mob::view::Region;
 use crate::game::player::{PortalKind, PortalTimer};
 use crate::world::dim::Dim;
 use crate::world::is_nether_portal;
@@ -471,7 +474,7 @@ impl Sim {
         let forward = 0.5 + offset[2];
         let target =
             [rect.min[0] as f64 + if exit_x { right } else { forward }, rect.min[1] as f64 + up, rect.min[2] as f64 + if exit_x { forward } else { right }];
-        let pos = self.collision_free(target, t.width, t.height);
+        let pos = self.collision_free(&Who::thing(t.pos[1]), target, t.width, t.height);
         self.enter(from);
         Some(Exit { dim: to, pos, rot: Rot::Add(turn), sound: true, portal: found })
     }
@@ -632,27 +635,17 @@ impl Sim {
     }
 
     /// `PortalShape.findCollisionFreePosition`: the spot nearest `bottom` (within half a width
-    /// sideways and a block up) where the box fits, else `bottom`.
-    fn collision_free(&self, bottom: [f64; 3], width: f64, height: f64) -> [f64; 3] {
+    /// sideways and a block up) where the box fits, else `bottom`. `who` is still where it was.
+    fn collision_free(&self, who: &Who, bottom: [f64; 3], width: f64, height: f64) -> [f64; 3] {
         if width > 4.0 || height > 4.0 {
             return bottom;
         }
-        let view = crate::game::mob::view::Region::new(&self.world);
-        let fits = |p: [f64; 3]| !crate::game::mob::view::has_collision(&view, &Aabb::at(p, width, height));
-        if fits(bottom) {
-            return bottom;
-        }
-        let mut spots: Vec<[f64; 3]> = Vec::new();
-        for i in -2..=2 {
-            for k in -2..=2 {
-                for j in 0..=8 {
-                    spots.push([bottom[0] + i as f64 * width / 4.0, bottom[1] + j as f64 / 8.0, bottom[2] + k as f64 * width / 4.0]);
-                }
-            }
-        }
-        let d2 = |p: &[f64; 3]| (p[0] - bottom[0]).powi(2) + (p[1] - bottom[1]).powi(2) + (p[2] - bottom[2]).powi(2);
-        spots.sort_by(|a, b| d2(a).total_cmp(&d2(b)));
-        spots.into_iter().find(|&p| fits(p)).unwrap_or(bottom)
+        let center = [bottom[0], bottom[1] + height / 2.0, bottom[2]];
+        let mut centers = free_spot::around(center, [width, 0.0, width]);
+        centers.max[1] += 1.0;
+        let centers = centers.inflate(1.0e-6, 1.0e-6, 1.0e-6);
+        let spot = free_spot::free_spot(&Region::new(&self.world), who, &centers, center, [width, height, width]);
+        spot.map_or(bottom, |c| [c[0], c[1] - height / 2.0, c[2]])
     }
 
     /// Start reading and generating the far side of a nether portal while the player waits in

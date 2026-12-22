@@ -632,7 +632,7 @@ impl Sim {
         let id = self.add_mob(m);
         for rider in data.entity.list("Passengers").unwrap_or(&[]).to_vec() {
             let Some(rc) = rider.as_compound() else { continue };
-            let r = self.load_tree(rc, 1, &mut |m, saved| {
+            let r = self.load_tree(rc, 1, Some(pos), &mut |m, saved| {
                 m.pos = pos;
                 m.old_pos = pos;
                 m.spawn_reason = SpawnReason::TrialSpawner;
