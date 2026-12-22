@@ -208,7 +208,7 @@ pub(in crate::game) fn equip_sound(stack: &ItemStack) -> Option<(&'static str, &
     let java = match stack.own_equippable() {
         Ok(c) => kept_sound(sound_name(c.get("equip_sound")?)?)?,
         Err(false) => return None,
-        Err(true) => usual_equip_sound(stack.info().name),
+        Err(true) => usual_equip_sound(crate::data::items::item(stack.acts_as()).name),
     };
     Some((java, bedrock_equip_sound(java)))
 }

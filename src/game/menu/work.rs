@@ -307,7 +307,7 @@ pub fn grindstone(input: &ItemStack, extra: &ItemStack) -> ItemStack {
         return if enchant::has_any(item) { remove_non_curses(item.clone()) } else { ItemStack::EMPTY };
     }
     // mergeItems
-    if input.id != extra.id {
+    if !input.same_item(extra) {
         return ItemStack::EMPTY;
     }
     let durability = input.max_damage().max(extra.max_damage()) as i32;
@@ -397,7 +397,7 @@ pub fn anvil(input: &ItemStack, addition: &ItemStack, name: Option<&str>, creati
             }
             repair_count = count;
         } else {
-            if !using_book && (result.id != addition.id || !result.is_damageable()) {
+            if !using_book && (!result.same_item(addition) || !result.is_damageable()) {
                 return fail;
             }
             if result.is_damageable() && !using_book {
@@ -416,7 +416,7 @@ pub fn anvil(input: &ItemStack, addition: &ItemStack, name: Option<&str>, creati
                 let current = ench.iter().find(|&&(e, _)| e == id).map_or(0, |&(_, l)| l);
                 let mut level = if current == lvl { lvl + 1 } else { lvl.max(current) };
                 let e = &all[id as usize];
-                let mut ok = e.supports(input.id) || creative || input.info().name == "enchanted_book";
+                let mut ok = e.supports(input.enchants_as()) || creative || input.info().name == "enchanted_book";
                 for &(other, _) in &ench {
                     if other != id && !enchant::compatible(id, other) {
                         ok = false;

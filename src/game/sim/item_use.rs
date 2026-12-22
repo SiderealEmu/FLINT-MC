@@ -50,7 +50,7 @@ fn transformer_of(s: &ItemStack) -> Option<&str> {
     if let Some(crate::nbt::Tag::String(id)) = s.component("block_transformer") {
         return Some(id);
     }
-    let info = s.info();
+    let info = items::item(s.acts_as());
     match place::tool_class(info.name, info.class) {
         "AxeItem" => Some("axe"),
         "ShovelItem" => Some("shovel"),

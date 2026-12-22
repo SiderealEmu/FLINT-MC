@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.52.0";
+pub const API_VERSION: &str = "0.53.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -2412,7 +2412,9 @@ impl server::Host for State {
     fn has_tag(&mut self, kind: TagKind, id: String, tag: String) -> bool {
         // (A block's state names its block first.)
         let id = recipes::full_id(id.split('[').next().unwrap_or(""));
-        crate::game::predicate::in_tag(tag_folder(kind), &recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag)), &id)
+        let tag = recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag));
+        let own = matches!(kind, TagKind::Item).then(|| super::content::get().and_then(|c| Some(c.stack(c.item(&id)?, 1)))).flatten();
+        own.map_or_else(|| crate::game::predicate::in_tag(tag_folder(kind), &tag, &id), |s| s.in_tag(&tag))
     }
 
     fn clicked(&mut self) -> Option<BlockClick> {

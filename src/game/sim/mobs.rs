@@ -285,7 +285,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         health: m.health,
         max_health: m.max_health(),
         hands: [id(slot::MAINHAND), id(slot::OFFHAND)],
-        armor: [id(slot::FEET), id(slot::LEGS), id(slot::CHEST), id(slot::HEAD)],
+        armor: [slot::FEET, slot::LEGS, slot::CHEST, slot::HEAD].map(|s| m.equipment[s].acts_as()),
         // A vex's summoner counts as its owner for ally checks (it is not tamed).
         owner: m.owner.or_else(|| mob::kinds::vex::owner_uuid(m)),
         target: m.target,
@@ -379,7 +379,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         health: p.health,
         max_health: p.attr(super::attribute::MAX_HEALTH) as f32,
         hands: [held.id, p.inv.slots[inventory::OFFHAND].id],
-        armor: [p.inv.slots[inventory::FEET].id, p.inv.slots[inventory::LEGS].id, p.inv.slots[inventory::CHEST].id, p.inv.slots[inventory::HEAD].id],
+        armor: [inventory::FEET, inventory::LEGS, inventory::CHEST, inventory::HEAD].map(|s| p.inv.slots[s].acts_as()),
         owner: None,
         target: None,
         looting: held.enchantment_level("looting") as u8,

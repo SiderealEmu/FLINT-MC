@@ -6,15 +6,19 @@
 //! `ItemStack::info` hands it out for the item's stacks, so eating, digging, fighting,
 //! wearing armour and wearing items down work through the same code as vanilla's items.
 //! Its name, class and Bedrock ids stay the carrier's: a plugin item is never mistaken
-//! for the vanilla item its numbers came from (in a save, a recipe or a mob's eyes).
+//! for the vanilla item its numbers came from (in a save, a recipe or in the eyes of a mob
+//! that picks things up). Where vanilla goes by what an item is, though, a tool or armour
+//! piece counts as that vanilla one (`ItemStack::acts_as`): an axe strips logs and disables
+//! shields, a sword sweeps, leather keeps the cold out. Which enchantments it takes has an
+//! answer of its own (`ItemStack::enchants_as`), as a plugin can say that for any item.
 //!
 //! Clients learn what the item does as part of the item:
 //!
 //! - **Java**: the components vanilla's own items carry for the same thing (`food` and
 //!   `consumable`, `tool` and `weapon`, `equippable`, `attribute_modifiers`,
-//!   `max_damage`, `enchantable`, `use_effects`), added to every stack Flint sends. They are made once,
-//!   from the item, and are not saved with the stack, so a stack always does what the
-//!   plugin says now.
+//!   `max_damage`, `enchantable`, `repairable`, `block_transformer`, `use_effects`), added to
+//!   every stack Flint sends. They are made once, from the item, and are not saved with the
+//!   stack, so a stack always does what the plugin says now.
 //! - **Bedrock**: components in the item's entry in the item registry, laid out as
 //!   Mojang's server lays out its own data-driven items (`minecraft:apple` for food), and
 //!   for armour an attachable in the resource pack that draws it with the vanilla
@@ -29,11 +33,12 @@
 //! its own be held. To the server it is never food: `Sim::hold_item` starts the use, and it
 //! ends when the player lets go or after `lasts`.
 
-use super::{ArmourLook, ArmourPiece, ArmourSpec, FoodSpec, HeldPose, HeldSpec, HeldStage, ItemBehaviour, ToolKind, ToolSpec, ToolTier, WornLook, content};
+use super::{ArmourLook, ArmourPiece, ArmourSpec, CustomItem, FoodSpec, HeldPose, HeldSpec, HeldStage, ItemBehaviour, ToolKind, ToolSpec, ToolTier, WornLook, content};
 use crate::data::items::{self, Food, ItemInfo};
 use crate::game::attribute;
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::Put;
+use std::sync::OnceLock;
 
 /// The most effects one food may give.
 const MAX_EFFECTS: usize = 16;
@@ -41,18 +46,24 @@ const MAX_EFFECTS: usize = 16;
 const MAX_STAGES: usize = 8;
 /// The longest an item is held in use, as vanilla's bow (an hour).
 const MAX_HELD: u32 = 72000;
+/// The most items and tags that repair one item.
+const MAX_REPAIRS: usize = 32;
 
 /// What a plugin item does, made once at start-up.
 pub struct Uses {
     pub kind: Kind,
     /// What the server knows about the item, for `ItemStack::info`.
     pub info: &'static ItemInfo,
-    /// The components a Java client needs to know about it: (component id, encoded value).
-    pub java: Vec<(u16, Vec<u8>)>,
-    /// Whether armour has a worn look of its own rather than a vanilla one.
-    pub own_look: bool,
+    java: OnceLock<Vec<(u16, Vec<u8>)>>,
+    /// Armour with a worn look of its own rather than a vanilla one: the look's name, which is
+    /// the item's.
+    pub own_look: Option<String>,
     /// Whether it keeps the sun off an undead mob that wears it on its head.
     pub shades: bool,
+    /// The vanilla tool or armour piece it works like (0: it is neither).
+    pub acts_as: u16,
+    /// The vanilla item whose enchantments it takes (0: it takes none).
+    pub enchants_as: u16,
 }
 
 impl std::fmt::Debug for Uses {
@@ -63,6 +74,8 @@ impl std::fmt::Debug for Uses {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
+    /// Nothing by itself, but it takes enchantments.
+    Plain,
     Food { drink: bool },
     Tool(ToolKind, ToolTier),
     Armour(ArmourPiece, ArmourLook),
@@ -151,6 +164,37 @@ pub fn problem(b: &ItemBehaviour) -> Option<String> {
     }
 }
 
+/// What is wrong with how an item is repaired and enchanted, if anything.
+pub fn care_problem(it: &CustomItem) -> Option<String> {
+    if let Some(l) = &it.repaired_by {
+        if !l.is_empty() && !wears(&it.behaviour) {
+            return Some("it says what repairs it, but it does not wear down".into());
+        }
+        if l.len() > MAX_REPAIRS {
+            return Some(format!("it names more than {MAX_REPAIRS} things that repair it"));
+        }
+        if let Some(bad) = l.iter().find(|n| !names_an_item(n)) {
+            return Some(format!("\"{bad}\", which repairs it, is no item (minecraft:diamond, gems:ruby) or item tag (#minecraft:planks)"));
+        }
+    }
+    let like = &it.enchanting.as_ref()?.like;
+    vanilla_item(like).is_none().then(|| format!("\"{like}\", whose enchantments it takes, is no item of vanilla's (minecraft:bow)"))
+}
+
+/// Whether this can be the name of an item or an item tag. (Whether a plugin has an item of
+/// that name, or a data pack such a tag, is not known this early.)
+fn names_an_item(name: &str) -> bool {
+    let part = |s: &str, more: &[u8]| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b) || more.contains(&b));
+    let (tag, id) = name.strip_prefix('#').map_or((false, name), |id| (true, id));
+    let Some((space, path)) = id.split_once(':') else { return false };
+    part(space, b"") && part(path, b"/") && (tag || space != "minecraft" || vanilla_item(id).is_some())
+}
+
+/// The vanilla item of an id.
+fn vanilla_item(id: &str) -> Option<u16> {
+    items::item_id(id.strip_prefix("minecraft:")?).filter(|&i| i != 0)
+}
+
 /// What is wrong with a worn look, if anything.
 fn worn_problem(w: &WornLook) -> Option<String> {
     let shape = |what: &str, png: &[u8], wide: u32| {
@@ -168,9 +212,13 @@ fn worn_problem(w: &WornLook) -> Option<String> {
     shape("worn picture", &w.texture, 2).or_else(|| w.baby.as_deref().and_then(|b| shape("worn picture for babies", b, 1)))
 }
 
-/// The behaviour as text, to see whether a reload changed it. The pictures are left out:
+/// What the item does as text, to see whether a reload changed it. The pictures are left out:
 /// they are in the packs, which are compared too.
-pub fn describe(b: &ItemBehaviour) -> String {
+pub fn describe(it: &CustomItem) -> String {
+    format!("{}, repaired by {:?}, enchanted as {:?}", behaviour_text(&it.behaviour), it.repaired_by, it.enchanting)
+}
+
+fn behaviour_text(b: &ItemBehaviour) -> String {
     match b {
         ItemBehaviour::Armour(a) if a.worn.is_some() => format!("{:?}, a look of its own", ArmourSpec { worn: None, ..a.clone() }),
         ItemBehaviour::Held(h) => {
@@ -257,13 +305,15 @@ fn template(b: &ItemBehaviour) -> Option<&'static str> {
     items::item_id(&name).map(|id| items::item(id).name)
 }
 
-/// What the plugin item `id` does, from its behaviour; None for a plain item. `carrier` is
-/// the vanilla item its stacks are made of.
-pub fn build(id: &str, b: &ItemBehaviour, carrier: u16) -> Option<Uses> {
+/// What the plugin item `id` does; None for a plain one. `carrier` is the vanilla item its
+/// stacks are made of.
+pub fn build(id: &str, it: &CustomItem, carrier: u16) -> Option<Uses> {
+    let b = &it.behaviour;
     let base = items::item(carrier);
     let mut info = base.clone();
     let kind = match b {
-        ItemBehaviour::Plain => return None,
+        ItemBehaviour::Plain if it.enchanting.is_none() => return None,
+        ItemBehaviour::Plain => Kind::Plain,
         ItemBehaviour::Food(f) => {
             food_info(&mut info, f);
             Kind::Food { drink: f.drink }
@@ -286,13 +336,35 @@ pub fn build(id: &str, b: &ItemBehaviour, carrier: u16) -> Option<Uses> {
     if wears(b) {
         info.max_stack = 1;
     }
+    let acts_as = template(b).and_then(items::item_id).unwrap_or(0);
+    let enchants_as = match &it.enchanting {
+        Some(e) => {
+            info.enchantable = e.value;
+            vanilla_item(&e.like).unwrap_or(0)
+        }
+        None if acts_as != 0 => acts_as,
+        // It only wears down, as a brush does.
+        None if info.max_damage > 0 => items::item_id("brush").unwrap_or(0),
+        None => 0,
+    };
+    if let Some(l) = &it.repaired_by {
+        info.repairable = Box::leak(l.join(" ").into_boxed_str());
+    }
     let info: &'static ItemInfo = Box::leak(Box::new(info));
     let (own_look, shades) = match b {
-        ItemBehaviour::Armour(a) => (a.worn.is_some(), a.shades),
-        _ => (false, true),
+        ItemBehaviour::Armour(a) => (a.worn.is_some().then(|| id.to_string()), a.shades),
+        _ => (None, true),
     };
-    let java = java_components(kind, info, own_look.then_some(id));
-    Some(Uses { kind, info, java, own_look, shades })
+    Some(Uses { kind, info, java: OnceLock::new(), own_look, shades, acts_as, enchants_as })
+}
+
+impl Uses {
+    /// The components a Java client needs to know about it: (component id, encoded value). Made
+    /// when the first is sent: some name things of registries that data packs add to, and those
+    /// are read after the plugins.
+    pub fn java(&self) -> &[(u16, Vec<u8>)] {
+        self.java.get_or_init(|| java_components(self.kind, self.info, self.own_look.as_deref()))
+    }
 }
 
 fn food_info(info: &mut ItemInfo, f: &FoodSpec) {
@@ -322,6 +394,7 @@ fn effects_json(f: &FoodSpec) -> String {
 
 fn tool_info(info: &mut ItemInfo, from: &ItemInfo, t: &ToolSpec) {
     info.max_damage = t.durability.unwrap_or(from.max_damage);
+    info.repairable = from.repairable;
     info.tool = from.tool;
     info.weapon_damage = from.weapon_damage;
     info.enchantable = from.enchantable;
@@ -333,6 +406,7 @@ fn tool_info(info: &mut ItemInfo, from: &ItemInfo, t: &ToolSpec) {
 
 fn armour_info(info: &mut ItemInfo, from: &ItemInfo, a: &ArmourSpec) {
     info.max_damage = a.durability.unwrap_or(from.max_damage);
+    info.repairable = from.repairable;
     info.armor = a.protection.map_or(from.armor, f32::from);
     info.toughness = a.toughness.unwrap_or(from.toughness);
     info.knockback_resistance = a.knockback_resistance.unwrap_or(from.knockback_resistance);
@@ -394,7 +468,14 @@ const GROUP_FEET: i32 = 4;
 /// `own_look`: the equipment asset of armour with a worn look of its own.
 fn java_components(kind: Kind, info: &ItemInfo, own_look: Option<&str>) -> Vec<(u16, Vec<u8>)> {
     let mut out = Vec::new();
+    if info.enchantable > 0 {
+        out.push((component("enchantable"), var_body(info.enchantable as i32)));
+    }
+    if let Some(b) = java_repairable(info.repairable) {
+        out.push((component("repairable"), b));
+    }
     match kind {
+        Kind::Plain => {}
         Kind::Food { drink } => {
             let f = info.food.as_ref().expect("food has food");
             let mut b = Vec::new();
@@ -422,7 +503,9 @@ fn java_components(kind: Kind, info: &ItemInfo, own_look: Option<&str>) -> Vec<(
             put_modifier(&mut b, attribute::ATTACK_DAMAGE, "minecraft:base_attack_damage", info.attack_damage as f64, GROUP_MAINHAND);
             put_modifier(&mut b, attribute::ATTACK_SPEED, "minecraft:base_attack_speed", info.attack_speed as f64, GROUP_MAINHAND);
             out.push((component("attribute_modifiers"), b));
-            out.push((component("enchantable"), var_body(info.enchantable as i32)));
+            if let Some(b) = transformer(k).and_then(|t| coded("block_transformer", &Tag::String(format!("minecraft:{t}")))) {
+                out.push((component("block_transformer"), b));
+            }
         }
         Kind::Armour(piece, look) => {
             out.push((component("max_damage"), var_body(info.max_damage as i32)));
@@ -457,7 +540,6 @@ fn java_components(kind: Kind, info: &ItemInfo, own_look: Option<&str>) -> Vec<(
             b.bool(false); // can be sheared
             put_sound(&mut b, "minecraft:item.shears.snip");
             out.push((component("equippable"), b));
-            out.push((component("enchantable"), var_body(info.enchantable as i32)));
         }
         Kind::Held(h) => {
             if info.max_damage > 0 {
@@ -478,6 +560,47 @@ fn java_components(kind: Kind, info: &ItemInfo, own_look: Option<&str>) -> Vec<(
         }
     }
     out
+}
+
+/// A component as Flint's own codec writes it.
+fn coded(name: &str, v: &Tag) -> Option<Vec<u8>> {
+    let mut b = Vec::new();
+    crate::game::item::encode_component(name, v, &mut b).then_some(b)
+}
+
+/// What a tool does to the blocks it is used on (`block_transformer`): an axe strips and
+/// scrapes, a shovel makes paths, a hoe tills.
+fn transformer(k: ToolKind) -> Option<&'static str> {
+    matches!(k, ToolKind::Axe | ToolKind::Shovel | ToolKind::Hoe).then(|| kind_name(k))
+}
+
+/// The vanilla items among those an item is repaired with, of the items and tags it names.
+fn materials(repairable: &str) -> impl Iterator<Item = u16> + '_ {
+    repairable.split(' ').filter(|x| !x.is_empty()).flat_map(|x| match x.strip_prefix('#') {
+        Some(t) => {
+            let tag = items::tags().item(t);
+            (1..items::ITEMS.len() as u16).filter(|&i| tag.is_some_and(|t| t.contains(i))).collect()
+        }
+        None => vanilla_item(x).into_iter().collect::<Vec<u16>>(),
+    })
+}
+
+/// `repairable`, by which a Java client works out what an anvil makes of two items, before the
+/// server says so: a tag, or vanilla's items of a list. (Plugins' own are left out: they are one
+/// item to it, and which of them it is only the server can say.)
+fn java_repairable(repairable: &str) -> Option<Vec<u8>> {
+    let set = if repairable.starts_with('#') && !repairable.contains(' ') {
+        Tag::String(repairable.into())
+    } else {
+        let list: Vec<Tag> = materials(repairable).map(|i| Tag::String(format!("minecraft:{}", items::item(i).name))).collect();
+        if list.is_empty() {
+            return None;
+        }
+        Tag::List(8, list)
+    };
+    let mut c = Compound::new();
+    c.insert("items", set);
+    coded("repairable", &Tag::Compound(c))
 }
 
 /// `ItemUseAnimation` ids.
@@ -564,7 +687,7 @@ fn tool_body(k: ToolKind, tier: ToolTier, info: &ItemInfo) -> Vec<u8> {
 
 /// The item registry components and item properties that make a Bedrock client treat
 /// the item as this food, tool or armour piece.
-pub fn bedrock(u: &Uses, comps: &mut Compound, props: &mut Compound, tags: &mut Vec<String>) {
+pub fn bedrock(id: &str, u: &Uses, comps: &mut Compound, props: &mut Compound, tags: &mut Vec<String>) {
     let flag = |v: bool| Tag::Byte(v as i8);
     let value = |v: Tag| {
         let mut c = Compound::new();
@@ -572,7 +695,15 @@ pub fn bedrock(u: &Uses, comps: &mut Compound, props: &mut Compound, tags: &mut 
         Tag::Compound(c)
     };
     let info = u.info;
+    if u.enchants_as != 0 {
+        enchantable(comps, props, bedrock_slot(items::item(u.enchants_as).name), info.enchantable);
+    }
+    if info.max_damage > 0 {
+        durability(comps, info.max_damage);
+        comps.insert("minecraft:repairable", bedrock_repairable(id, info.repairable));
+    }
     match u.kind {
+        Kind::Plain => {}
         Kind::Food { drink } => {
             let f = info.food.as_ref().expect("food has food");
             let mut food = Compound::new();
@@ -595,13 +726,10 @@ pub fn bedrock(u: &Uses, comps: &mut Compound, props: &mut Compound, tags: &mut 
             tags.push("minecraft:is_food".into());
         }
         Kind::Tool(k, tier) => {
-            durability(comps, info.max_damage);
             // (A short, as in Mojang's own spears.)
             let damage = (info.attack_damage + 1.0).round().max(0.0) as i16;
             comps.insert("minecraft:damage", value(Tag::Short(damage)));
             props.insert("damage", Tag::Int(damage as i32));
-            let slot = if k == ToolKind::Sword { "sword" } else { kind_name(k) };
-            enchantable(comps, props, slot, info.enchantable);
             comps.insert("minecraft:hand_equipped", value(flag(true)));
             props.insert("hand_equipped", flag(true));
             let speed = info.tool.and_then(|t| t.rules.iter().find(|r| r.speed >= 0.0)).map_or(1.0, |r| r.speed);
@@ -634,12 +762,11 @@ pub fn bedrock(u: &Uses, comps: &mut Compound, props: &mut Compound, tags: &mut 
             tags.push(format!("minecraft:{}_tier", tier_prefix(tier)));
         }
         Kind::Armour(piece, look) => {
-            durability(comps, info.max_damage);
-            let (slot, enchant) = match piece {
-                ArmourPiece::Helmet => ("slot.armor.head", "armor_head"),
-                ArmourPiece::Chestplate => ("slot.armor.chest", "armor_torso"),
-                ArmourPiece::Leggings => ("slot.armor.legs", "armor_legs"),
-                ArmourPiece::Boots => ("slot.armor.feet", "armor_feet"),
+            let slot = match piece {
+                ArmourPiece::Helmet => "slot.armor.head",
+                ArmourPiece::Chestplate => "slot.armor.chest",
+                ArmourPiece::Leggings => "slot.armor.legs",
+                ArmourPiece::Boots => "slot.armor.feet",
             };
             let protection = info.armor.round() as i32;
             let mut wearable = Compound::new();
@@ -647,7 +774,6 @@ pub fn bedrock(u: &Uses, comps: &mut Compound, props: &mut Compound, tags: &mut 
             wearable.insert("protection", Tag::Int(protection));
             wearable.insert("slot", Tag::String(slot.into()));
             comps.insert("minecraft:wearable", Tag::Compound(wearable));
-            enchantable(comps, props, enchant, info.enchantable);
             tags.push("minecraft:is_armor".into());
             let tier = match look {
                 ArmourLook::Leather => "leather",
@@ -657,9 +783,6 @@ pub fn bedrock(u: &Uses, comps: &mut Compound, props: &mut Compound, tags: &mut 
             tags.push(format!("minecraft:{tier}_tier"));
         }
         Kind::Held(h) => {
-            if info.max_damage > 0 {
-                durability(comps, info.max_damage);
-            }
             let ticks = h.lasts.unwrap_or(MAX_HELD);
             // The animation's name and number in Mojang's own registry.
             let (name, number) = match h.pose {
@@ -695,11 +818,70 @@ pub fn bedrock_cooldown(id: &str) -> Tag {
 fn durability(comps: &mut Compound, max: u16) {
     let mut chance = Compound::new();
     chance.insert("max", Tag::Int(100));
-    chance.insert("min", Tag::Int(0));
+    chance.insert("min", Tag::Int(100));
     let mut d = Compound::new();
     d.insert("damage_chance", Tag::Compound(chance));
     d.insert("max_durability", Tag::Int(max as i32));
     comps.insert("minecraft:durability", Tag::Compound(d));
+}
+
+/// The slot by which a Bedrock client knows which enchantments an item takes, from the vanilla
+/// item whose it takes. (Asked from Mojang's server, which has none for a mace or a brush: a
+/// mace gets them all, and the server says no to those that do not fit.)
+fn bedrock_slot(like: &str) -> &'static str {
+    const BY_END: [(&str, &str); 11] = [
+        ("_sword", "sword"),
+        ("_pickaxe", "pickaxe"),
+        ("_axe", "axe"),
+        ("_shovel", "shovel"),
+        ("_hoe", "hoe"),
+        ("_spear", "melee_spear"),
+        ("_helmet", "armor_head"),
+        ("_chestplate", "armor_torso"),
+        ("_leggings", "armor_legs"),
+        ("_boots", "armor_feet"),
+        ("_on_a_stick", "carrot_stick"),
+    ];
+    match like {
+        "bow" => "bow",
+        "crossbow" => "crossbow",
+        "trident" => "spear",
+        "fishing_rod" => "fishing_rod",
+        "shears" => "shears",
+        "flint_and_steel" => "flintsteel",
+        "shield" => "shield",
+        "elytra" => "elytra",
+        // Unbreaking, Mending and the curse, like those.
+        "brush" => "carrot_stick",
+        _ => BY_END.iter().find(|(end, _)| like.ends_with(end)).map_or("all", |(_, slot)| slot),
+    }
+}
+
+/// `minecraft:repairable`, as Mojang's server writes it for the spears: another one of the item
+/// gives what is left of it, a material a quarter.
+fn bedrock_repairable(id: &str, repairable: &str) -> Tag {
+    let entry = |names: Vec<String>, amount: &str| {
+        let names = names.into_iter().map(|n| {
+            let mut c = Compound::new();
+            c.insert("name", Tag::String(n));
+            Tag::Compound(c)
+        });
+        let mut c = Compound::new();
+        c.insert("items", Tag::List(10, names.collect()));
+        c.insert("repair_amount", Tag::String(amount.into()));
+        Tag::Compound(c)
+    };
+    let mut list = vec![entry(vec![id.to_string()], "context.other->query.remaining_durability")];
+    let own = repairable.split(' ').filter(|x| !x.is_empty() && !x.starts_with('#') && !x.starts_with("minecraft:")).map(str::to_string);
+    let mut names: Vec<String> = materials(repairable).filter_map(|i| crate::bedrock::item_name(i)).map(str::to_string).chain(own).collect();
+    names.sort();
+    names.dedup();
+    if !names.is_empty() {
+        list.push(entry(names, "query.max_durability * 0.25"));
+    }
+    let mut c = Compound::new();
+    c.insert("repair_items", Tag::List(10, list));
+    Tag::Compound(c)
 }
 
 fn enchantable(comps: &mut Compound, props: &mut Compound, slot: &str, value: u8) {
@@ -775,14 +957,32 @@ fn equip_slot_of(p: ArmourPiece) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugin::Effect;
+    use crate::plugin::{Effect, Enchanting};
 
     fn hex(b: &[u8]) -> String {
         b.iter().map(|x| format!("{x:02x}")).collect()
     }
 
     fn java(u: &Uses, name: &str) -> String {
-        hex(&u.java.iter().find(|(id, _)| *id == component(name)).unwrap().1)
+        hex(&u.java().iter().find(|(id, _)| *id == component(name)).unwrap().1)
+    }
+
+    fn custom(b: &ItemBehaviour) -> CustomItem {
+        CustomItem {
+            name: "thing".into(),
+            display_name: "Thing".into(),
+            texture: Vec::new(),
+            max_stack: 64,
+            handheld: false,
+            glint: false,
+            behaviour: b.clone(),
+            repaired_by: None,
+            enchanting: None,
+        }
+    }
+
+    fn made(id: &str, b: &ItemBehaviour, carrier: u16) -> Option<Uses> {
+        build(id, &custom(b), carrier)
     }
 
     /// The bytes vanilla's own codecs write for the same components (dumped from the 26.4.1
@@ -790,7 +990,7 @@ mod tests {
     #[test]
     fn plugin_items_carry_vanilla_components() {
         let carrier = items::item_id("recovery_compass").unwrap();
-        let pick = build(
+        let pick = made(
             "gems:thing",
             &ItemBehaviour::Tool(ToolSpec { kind: ToolKind::Pickaxe, tier: ToolTier::Iron, durability: None, attack_damage: None, attack_speed: None }),
             carrier,
@@ -811,7 +1011,7 @@ mod tests {
             java(&pick, "attribute_modifiers"),
             "02031c6d696e6563726166743a626173655f61747461636b5f64616d6167654008000000000000000100051b6d696e6563726166743a626173655f61747461636b5f7370656564c006666660000000000100"
         );
-        let sword = build(
+        let sword = made(
             "gems:thing",
             &ItemBehaviour::Tool(ToolSpec {
                 kind: ToolKind::Sword,
@@ -830,7 +1030,7 @@ mod tests {
         );
         assert_eq!(java(&sword, "weapon"), "0100000000");
 
-        let helmet = build(
+        let helmet = made(
             "gems:thing",
             &ItemBehaviour::Armour(ArmourSpec {
                 piece: ArmourPiece::Helmet,
@@ -851,7 +1051,7 @@ mod tests {
             "0201166d696e6563726166743a61726d6f722e68656c6d6574400000000000000000070002166d696e6563726166743a61726d6f722e68656c6d65740000000000000000000700"
         );
         assert_eq!(java(&helmet, "enchantable"), "09");
-        let boots = build(
+        let boots = made(
             "gems:thing",
             &ItemBehaviour::Armour(ArmourSpec {
                 piece: ArmourPiece::Boots,
@@ -873,7 +1073,7 @@ mod tests {
         assert!(boots.info.fire_resistant);
 
         let food = |drink| {
-            build(
+            made(
                 "gems:thing",
                 &ItemBehaviour::Food(FoodSpec {
                     nutrition: 5,
@@ -912,7 +1112,7 @@ mod tests {
             assert!(crate::game::item::encode_component(name, &Tag::Compound(c), &mut b), "{name}");
             hex(&b)
         };
-        let bow = build("gems:bow", &ItemBehaviour::Held(HeldSpec { durability: Some(384), ..held_as(HeldPose::Bow) }), carrier).unwrap();
+        let bow = made("gems:bow", &ItemBehaviour::Held(HeldSpec { durability: Some(384), ..held_as(HeldPose::Bow) }), carrier).unwrap();
         assert_eq!(java(&bow, "use_effects"), coded("use_effects", &[("can_sprint", Tag::Byte(0)), ("interact_vibrations", Tag::Byte(1)), ("speed_multiplier", Tag::Float(0.2))]));
         assert_eq!((java(&bow, "max_damage").as_str(), bow.info.max_damage, bow.info.max_stack), ("8003", 384, 1));
         assert_eq!((bow.info.consume_ticks, bow.info.food.is_none()), (0, true), "the server never has it eaten");
@@ -924,14 +1124,14 @@ mod tests {
         want.extend([0, 0]);
         assert_eq!(java(&bow, "consumable"), hex(&want));
 
-        let wand = build("gems:wand", &ItemBehaviour::Held(HeldSpec { lasts: Some(50), speed: 1.0, ..held_as(HeldPose::Spear) }), carrier).unwrap();
+        let wand = made("gems:wand", &ItemBehaviour::Held(HeldSpec { lasts: Some(50), speed: 1.0, ..held_as(HeldPose::Spear) }), carrier).unwrap();
         assert!(java(&wand, "consumable").starts_with("4020000005"), "2.5 seconds, as a trident");
         assert_eq!(java(&wand, "use_effects"), "01013f800000", "may run");
-        assert!(wand.info.max_damage == 0 && !wand.java.iter().any(|(id, _)| *id == component("max_damage")));
+        assert!(wand.info.max_damage == 0 && !wand.java().iter().any(|(id, _)| *id == component("max_damage")));
         assert_eq!(hex(&java_cooldown("gems:wand").1), coded("use_cooldown", &[("seconds", Tag::Float(0.05)), ("cooldown_group", Tag::String("gems:wand".into()))]));
 
         let (mut comps, mut props, mut tags) = (Compound::new(), Compound::new(), Vec::new());
-        bedrock(&bow, &mut comps, &mut props, &mut tags);
+        bedrock("gems:bow", &bow, &mut comps, &mut props, &mut tags);
         assert_eq!((props.int("use_animation"), props.int("use_duration")), (Some(4), Some(72000)));
         let using = comps.compound("minecraft:use_modifiers").unwrap();
         assert_eq!((using.float("use_duration"), using.str("start_using")), (Some(3600.0), Some("always")));
@@ -987,5 +1187,99 @@ mod tests {
                 assert!(template(&b).is_some(), "{piece:?} {look:?}");
             }
         }
+    }
+
+    fn tool(kind: ToolKind, tier: ToolTier) -> ItemBehaviour {
+        ItemBehaviour::Tool(ToolSpec { kind, tier, durability: None, attack_damage: None, attack_speed: None })
+    }
+
+    /// Repairing, enchanting and turning blocks: a Java client is told what vanilla's own item
+    /// carries, unless the plugin says something else.
+    #[test]
+    fn tools_carry_what_vanillas_do() {
+        let carrier = items::item_id("recovery_compass").unwrap();
+        for (kind, tier, like) in [
+            (ToolKind::Axe, ToolTier::Iron, "iron_axe"),
+            (ToolKind::Shovel, ToolTier::Gold, "golden_shovel"),
+            (ToolKind::Hoe, ToolTier::Wood, "wooden_hoe"),
+            (ToolKind::Pickaxe, ToolTier::Netherite, "netherite_pickaxe"),
+            (ToolKind::Sword, ToolTier::Copper, "copper_sword"),
+        ] {
+            let mine = made("gems:thing", &tool(kind, tier), carrier).unwrap();
+            let id = items::item_id(like).unwrap();
+            assert_eq!((mine.acts_as, mine.enchants_as), (id, id));
+            for name in ["enchantable", "repairable", "block_transformer"] {
+                let theirs = crate::game::item_defaults::get(id, name).map(|t| hex(&coded(name, &t).unwrap()));
+                let have = mine.java().iter().find(|(c, _)| *c == component(name)).map(|(_, b)| hex(b));
+                assert_eq!(have, theirs, "{like} {name}");
+            }
+        }
+        // Named by the plugin: vanilla's of a list, without its own.
+        let by = |l: &[&str]| {
+            let it = CustomItem { repaired_by: Some(l.iter().map(|s| s.to_string()).collect()), ..custom(&tool(ToolKind::Axe, ToolTier::Iron)) };
+            build("gems:thing", &it, carrier).unwrap()
+        };
+        let want = |set: Tag| {
+            let mut c = Compound::new();
+            c.insert("items", set);
+            hex(&coded("repairable", &Tag::Compound(c)).unwrap())
+        };
+        assert_eq!(java(&by(&["minecraft:stick", "gems:ruby"]), "repairable"), want(Tag::List(8, vec![Tag::String("minecraft:stick".into())])));
+        assert_eq!(java(&by(&["#minecraft:planks"]), "repairable"), want(Tag::String("#minecraft:planks".into())));
+        for l in [&["gems:ruby"][..], &[]] {
+            assert!(!by(l).java().iter().any(|(c, _)| *c == component("repairable")));
+        }
+    }
+
+    /// The same for Bedrock clients, laid out as Mojang's server does it for its spears and for
+    /// items of add-ons.
+    #[test]
+    fn bedrock_is_told_what_repairs_an_item() {
+        let carrier = items::item_id("recovery_compass").unwrap();
+        let told = |it: &CustomItem| {
+            let (mut comps, mut props, mut tags) = (Compound::new(), Compound::new(), Vec::new());
+            bedrock("gems:thing", &build("gems:thing", it, carrier).unwrap(), &mut comps, &mut props, &mut tags);
+            (comps, props)
+        };
+        let repairs = |comps: &Compound| -> Vec<(Vec<String>, String)> {
+            let Some(Tag::List(_, l)) = comps.compound("minecraft:repairable").and_then(|c| c.get("repair_items")) else { return Vec::new() };
+            l.iter()
+                .filter_map(|e| e.as_compound())
+                .map(|e| {
+                    let Some(Tag::List(_, names)) = e.get("items") else { panic!("no items") };
+                    let names = names.iter().filter_map(|n| n.as_compound()?.str("name")).map(str::to_string).collect();
+                    (names, e.str("repair_amount").unwrap().to_string())
+                })
+                .collect()
+        };
+        let another = (vec!["gems:thing".to_string()], "context.other->query.remaining_durability".to_string());
+        let (comps, props) = told(&custom(&tool(ToolKind::Axe, ToolTier::Iron)));
+        assert_eq!(repairs(&comps), [another.clone(), (vec!["minecraft:iron_ingot".into()], "query.max_durability * 0.25".into())]);
+        assert_eq!((props.str("enchantable_slot"), props.int("enchantable_value")), (Some("axe"), Some(14)));
+        let named = CustomItem { repaired_by: Some(vec!["minecraft:stick".into(), "gems:ruby".into()]), ..custom(&tool(ToolKind::Axe, ToolTier::Iron)) };
+        assert_eq!(repairs(&told(&named).0)[1].0, ["gems:ruby", "minecraft:stick"]);
+        // What wears down can always be put together; what does not says nothing.
+        let wand = custom(&ItemBehaviour::Held(HeldSpec { durability: Some(9), ..held_as(HeldPose::Bow) }));
+        let (comps, props) = told(&wand);
+        assert_eq!((repairs(&comps), props.str("enchantable_slot")), (vec![another], Some("carrot_stick")));
+        let charm = CustomItem { enchanting: Some(Enchanting { like: "minecraft:bow".into(), value: 3 }), ..custom(&ItemBehaviour::Plain) };
+        let (comps, props) = told(&charm);
+        assert_eq!((comps.get("minecraft:repairable"), props.str("enchantable_slot"), props.int("enchantable_value")), (None, Some("bow"), Some(3)));
+        assert!(build("gems:thing", &custom(&ItemBehaviour::Plain), carrier).is_none());
+    }
+
+    #[test]
+    fn repairs_and_enchantments_are_checked() {
+        let axe = custom(&tool(ToolKind::Axe, ToolTier::Iron));
+        let by = |l: &[&str]| care_problem(&CustomItem { repaired_by: Some(l.iter().map(|s| s.to_string()).collect()), ..axe.clone() });
+        assert!(care_problem(&axe).is_none() && by(&[]).is_none() && by(&["minecraft:stick", "gems:ruby", "#minecraft:planks", "#my.pack:gems/red"]).is_none());
+        for bad in ["stick", "minecraft:no_such_thing", "minecraft:air", "gems:Ruby", "", "#", "#planks", "a b:c", "gems:two words"] {
+            assert!(by(&[bad]).is_some_and(|w| w.contains(bad)), "{bad:?}");
+        }
+        assert!(by(&["minecraft:stick"; 33]).is_some());
+        let plain = custom(&ItemBehaviour::Plain);
+        assert!(care_problem(&CustomItem { repaired_by: Some(vec!["minecraft:stick".into()]), ..plain.clone() }).unwrap().contains("wear"));
+        let like = |id: &str| care_problem(&CustomItem { enchanting: Some(Enchanting { like: id.into(), value: 1 }), ..plain.clone() });
+        assert!(like("minecraft:bow").is_none() && like("bow").is_some() && like("gems:bow").is_some());
     }
 }

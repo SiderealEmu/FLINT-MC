@@ -718,6 +718,9 @@ fn carried(d: &Synced) -> u16 {
 
 /// The item of a carried block.
 pub(super) fn block_item(state: u16) -> ItemStack {
+    if let Some(own) = crate::plugin::content::get().and_then(|c| Some(c.block_item(c.block_at(state)?))) {
+        return own;
+    }
     let block = crate::data::blocks::registry().block_index(state);
     crate::data::items::item_for_block(block).map_or(ItemStack::EMPTY, |id| ItemStack::new(id, 1))
 }

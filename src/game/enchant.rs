@@ -70,7 +70,7 @@ impl Ench {
         self.max_cost.0 + self.max_cost.1 * (level - 1)
     }
 
-    /// `Enchantment.canEnchant` / `isSupportedItem`.
+    /// `Enchantment.canEnchant` / `isSupportedItem`, of a stack's `enchants_as`.
     pub fn supports(&self, item: u16) -> bool {
         self.supported.contains(item)
     }
@@ -343,7 +343,7 @@ pub fn available(value: i32, item: &ItemStack, pool: &[u16]) -> Vec<(u16, i32)> 
     let mut out = Vec::new();
     for &id in pool {
         let en = &e[id as usize];
-        if !book && !en.primary(item.id) {
+        if !book && !en.primary(item.enchants_as()) {
             continue;
         }
         for level in (1..=en.max_level as i32).rev() {
