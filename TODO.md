@@ -14,7 +14,7 @@ Last updated: 21 December 2026.
 - [x] **4. Crafting and containers:** crafting, chests, furnaces, brewing, hoppers, work
   blocks, enchanting, effects, beacons, crafters, maps
 - [x] **5. World generation:** vanilla terrain, biomes, caves and every structure, from the seed
-- [ ] **6. Mobs** (in progress, see [Mobs](#mobs))
+- [x] **6. Mobs:** every kind, and each compared with vanilla in bulk (see [Mobs](#mobs))
 - [ ] **7. Redstone, fluids, crops and block mechanics** (in progress, see
   [Blocks and items](#blocks-and-items))
 - [x] **8. The Nether and the End:** portals, end gateways, beds, respawn anchors, the
