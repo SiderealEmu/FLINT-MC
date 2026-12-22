@@ -166,6 +166,12 @@ impl Sim {
                 self.plugins.doomed.push(d);
                 continue;
             }
+            if self.levels[d.index()].is_some() {
+                self.enter(d);
+                self.level_bars_go();
+                self.mobs.close_store();
+                self.enter(Dim::Overworld);
+            }
             self.levels[d.index()] = None;
             match self.worlds.unmake(d) {
                 Ok(()) => log::info!("The world {} is gone", d.key()),

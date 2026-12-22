@@ -87,6 +87,13 @@ impl Mobs {
         self.chunks.keys().copied().collect()
     }
 
+    /// Finish with the entity files: the dimension goes for good.
+    pub(super) fn close_store(&mut self) {
+        if let Some(s) = self.store.take() {
+            s.close();
+        }
+    }
+
     /// No mob and no chunk's entities in the world.
     pub fn is_settled(&self) -> bool {
         self.chunks.is_empty() && self.list.is_empty()

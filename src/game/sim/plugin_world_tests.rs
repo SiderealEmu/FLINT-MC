@@ -103,6 +103,35 @@ fn a_plugins_world_comes_and_goes() {
 }
 
 #[test]
+fn boss_bars_go_with_the_world() {
+    use crate::game::command_out::{BossOp, CmdEvent};
+    let Some(dir) = own_process(module_path!(), "boss_bars_go_with_the_world") else { return };
+    let mut s = game(&dir);
+    let d = s.create_world("pit", &new("arena", WorldGround::Empty)).unwrap();
+    let (p, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.teleport(p, crate::plugin::Location { dimension: d, x: 5.5, y: 65.0, z: 2.5, yaw: 0.0, pitch: 0.0 });
+    let mut bars = |s: &mut Sim| {
+        s.run_tick();
+        let mut seen = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            if let Event::Cmd(c) = &*e
+                && let CmdEvent::BossBar { uuid, op } = &**c
+                && matches!(op, BossOp::Add { .. } | BossOp::Remove)
+            {
+                seen.push((*uuid, matches!(op, BossOp::Remove)));
+            }
+        }
+        seen
+    };
+    (0..5).for_each(|_| drop(bars(&mut s)));
+    s.console_command("execute in pit:arena run summon wither 5 66 8 {NoAI:1b}", false);
+    let shown: Vec<_> = (0..5).flat_map(|_| bars(&mut s)).collect();
+    assert!(matches!(shown[..], [(_, false)]), "{shown:?}");
+    s.remove_world("pit", d).unwrap();
+    assert_eq!(bars(&mut s), [(shown[0].0, true)]);
+}
+
+#[test]
 fn worlds_of_every_kind_are_kept() {
     let Some(dir) = own_process(module_path!(), "worlds_of_every_kind_are_kept") else { return };
     let mut s = game(&dir);

@@ -62,6 +62,14 @@ impl Sim {
         self.mobs.bars.insert(id, bar);
     }
 
+    /// The active level goes for good: its bars go from every screen.
+    pub(in crate::game::sim) fn level_bars_go(&mut self) {
+        for bar in std::mem::take(&mut self.mobs.bars).into_values() {
+            bar.tell(&self.players, BossOp::Remove);
+        }
+        self.raid_bars_go();
+    }
+
     /// Bring every bar up to date with its mob and with who is shown the mob. A bar whose
     /// mob is gone goes too. Runs at the end of `track_mobs`.
     pub(super) fn track_boss_bars(&mut self) {

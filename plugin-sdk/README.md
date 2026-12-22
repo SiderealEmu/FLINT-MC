@@ -2262,8 +2262,7 @@ scoreboard and its teams (plugins can use the vanilla commands for these through
 network connections other than web
 requests (WebSockets, raw TCP), events for the blocks of a chunk being loaded (only its
 entities coming into play are reported), and cancelling a projectile's hit itself
-(cancel the damage it does instead). Entities other than players cannot be teleported
-between dimensions by a plugin.
+(cancel the damage it does instead).
 
 ## Limits and the sandbox
 
