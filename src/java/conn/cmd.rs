@@ -438,39 +438,22 @@ impl Play {
                     b.str(id);
                 }
             }),
-            // `ClientboundTrackedWaypointPacket`: operation, then `TrackedWaypoint` (the UUID
-            // side of an either, the icon, the type and its contents).
-            CmdEvent::Waypoint { op, uuid, body } => self.c.send(cb::WAYPOINT, |b| {
-                use crate::game::command_out::WaypointKind;
-                b.var(*op as i32);
-                b.bool(true);
-                b.extend_from_slice(uuid.as_bytes());
-                let style = body.as_ref().map_or("minecraft:default", |(i, _)| i.style.as_str());
-                b.str(style);
-                let color = body.as_ref().and_then(|(i, _)| i.color);
-                b.bool(color.is_some());
-                if let Some(c) = color {
-                    b.extend_from_slice(&[(c >> 16) as u8, (c >> 8) as u8, c as u8]);
-                }
-                match body.as_ref().map(|(_, k)| *k) {
-                    None => b.var(0),
-                    Some(WaypointKind::Block(p)) => {
-                        b.var(1);
-                        b.var(p[0]);
-                        b.var(p[1]);
-                        b.var(p[2]);
+            CmdEvent::Waypoints { batch, picks } => {
+                let wire = batch.wire.get_or_init(|| {
+                    let mut w = crate::game::Wire { bytes: Vec::with_capacity(batch.msgs.len() * 56), spans: Vec::with_capacity(batch.msgs.len()) };
+                    for m in &batch.msgs {
+                        let a = w.bytes.len() as u32;
+                        write_waypoint(&mut w.bytes, m);
+                        w.spans.push((a, w.bytes.len() as u32));
                     }
-                    Some(WaypointKind::Chunk(x, z)) => {
-                        b.var(2);
-                        b.var(x);
-                        b.var(z);
-                    }
-                    Some(WaypointKind::Azimuth(a)) => {
-                        b.var(3);
-                        b.f32_be(a);
+                    w
+                });
+                for &i in picks {
+                    if let Some(body) = wire.get(i as usize) {
+                        self.c.wr.frame(body);
                     }
                 }
-            }),
+            }
             CmdEvent::SwingArm { id, hand, kind, duration } => {
                 if *id == self.id || self.entities.contains_key(id) {
                     self.c.send(cb::SWING_ANIMATION, |b| {
@@ -713,6 +696,41 @@ impl Play {
                     }
                 });
             }
+        }
+    }
+}
+
+/// `ClientboundTrackedWaypointPacket`: operation, then `TrackedWaypoint` (the UUID side of an
+/// either, the icon, the type and its contents).
+fn write_waypoint(b: &mut Vec<u8>, m: &crate::game::command_out::WaypointMsg) {
+    use crate::game::command_out::WaypointKind;
+    b.var(cb::WAYPOINT);
+    b.var(m.op as i32);
+    b.bool(true);
+    b.extend_from_slice(m.uuid.as_bytes());
+    let icon = m.body.as_ref().map(|(i, _)| i);
+    b.str(icon.map_or("minecraft:default", |i| i.style.as_str()));
+    let color = icon.and_then(|i| i.color);
+    b.bool(color.is_some());
+    if let Some(c) = color {
+        b.extend_from_slice(&[(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+    }
+    match m.body.as_ref().map(|(_, k)| *k) {
+        None => b.var(0),
+        Some(WaypointKind::Block(p)) => {
+            b.var(1);
+            b.var(p[0]);
+            b.var(p[1]);
+            b.var(p[2]);
+        }
+        Some(WaypointKind::Chunk(x, z)) => {
+            b.var(2);
+            b.var(x);
+            b.var(z);
+        }
+        Some(WaypointKind::Azimuth(a)) => {
+            b.var(3);
+            b.f32_be(a);
         }
     }
 }

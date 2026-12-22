@@ -12,7 +12,7 @@ use std::collections::hash_map::{Iter, Keys, Values, ValuesMut};
 
 /// Every online player, iterated by level (see the module comment).
 pub(super) struct Players {
-    map: HashMap<i32, Player>,
+    map: rustc_hash::FxHashMap<i32, Player>,
     /// The active level.
     pub dim: Dim,
     /// Each level's sleep status (bed.rs).
@@ -28,7 +28,7 @@ impl std::ops::Index<&i32> for Players {
 
 impl Players {
     pub fn new() -> Self {
-        Players { map: HashMap::new(), dim: Dim::Overworld, sleep: Default::default() }
+        Players { map: Default::default(), dim: Dim::Overworld, sleep: Default::default() }
     }
 
     // ----- any player, whatever their dimension -----
