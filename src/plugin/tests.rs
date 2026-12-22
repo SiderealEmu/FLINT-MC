@@ -301,6 +301,22 @@ impl Host for Mock {
         self.lying.retain(|i| i.0 != id || item.count > 0);
         Ok(())
     }
+    fn lift_structure(&mut self, blocks: &[BlockPos], middle: BlockPos) -> Result<i32, String> {
+        self.log.push(format!("lift {} round {} {} {}", blocks.len(), middle.x, middle.y, middle.z));
+        Ok(600)
+    }
+    fn move_structure(&mut self, id: i32, to: Vec3, turn: Turn, ticks: u32) -> Result<(), String> {
+        self.log.push(format!("send {id} to {} {} {} turned {:.2} {:.2} {:.2} {:.2} in {ticks}", to.x, to.y, to.z, turn.x, turn.y, turn.z, turn.w));
+        Ok(())
+    }
+    fn land_structure(&mut self, id: i32) -> Result<(), String> {
+        self.log.push(format!("land {id}"));
+        if self.blocks.contains_key(&(0, 0, 0)) { Err("no room".into()) } else { Ok(()) }
+    }
+    fn structure(&mut self, id: i32) -> Option<Structure> {
+        let at = Location { dimension: Dimension::Overworld, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0 };
+        (id == 600).then_some(Structure { at, turn: Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, moving: true, blocks: 3 })
+    }
     fn fluid(&mut self, pos: BlockPos) -> Option<Fluid> {
         let id = self.blocks.get(&(pos.x, pos.y, pos.z)).filter(|b| ["minecraft:water", "minecraft:lava"].contains(&b.as_str()))?;
         Some(Fluid { id: id.clone(), source: true, falling: false, height: 8.0 / 9.0, flow: Vec3 { x: 0.0, y: 0.0, z: -1.0 } })
@@ -1019,6 +1035,31 @@ fn plugins_bring_their_own_items() {
     let back = ["take 0 -59 4", "pour minecraft:water 0 -60 0", "pour minecraft:water 0 -59 4", "msg 1 §dThere is no room for it here"];
     assert_eq!(run(&mut rt, &mut g, "pump")[1..], back);
     g.blocks.remove(&(0, -60, 0));
+
+    // The blocks of one kind they look at, on their way as one: up, or over (they look south,
+    // so round the line from west to east), and back when there is no room.
+    g.blocks.extend([(4, 0, 4), (4, 1, 4), (5, 1, 4), (7, 0, 4)].map(|p| (p, "minecraft:oak_log[axis=y]".to_string())));
+    g.blocks.insert((4, 2, 4), "minecraft:oak_planks".into());
+    g.ahead = Some(RayHit {
+        target: RayTarget::Block(RayBlock { pos: block(4, 1, 4), block: "minecraft:oak_log[axis=y]".into(), face: Direction::Up }),
+        x: 4.5,
+        y: 1.5,
+        z: 4.0,
+        distance: 3.5,
+    });
+    let on_way = "msg 1 §d3 blocks are on their way";
+    assert_eq!(run(&mut rt, &mut g, "lift")[1..], ["lift 3 round 4 1 4", "send 600 to 4.5 6.5 4.5 turned 0.00 0.00 0.00 1.00 in 40", on_way]);
+    rt.on_structure_arrive(&mut g, 601);
+    assert!(g.take().is_empty(), "not one it sent");
+    rt.on_structure_arrive(&mut g, 600);
+    rt.on_structure_arrive(&mut g, 600);
+    assert_eq!(g.take(), ["land 600"], "once");
+    assert_eq!(run(&mut rt, &mut g, "swing")[1..], ["lift 3 round 4 1 4", "send 600 to 4.5 1.5 4.5 turned 0.71 0.00 0.00 0.71 in 40", on_way]);
+    g.blocks.insert((0, 0, 0), "minecraft:stone".into());
+    rt.on_structure_arrive(&mut g, 600);
+    g.blocks.remove(&(0, 0, 0));
+    rt.on_structure_arrive(&mut g, 600);
+    assert_eq!(g.take(), ["land 600", "send 600 to 4.5 1.5 4.5 turned 0.00 0.00 0.00 1.00 in 40", "land 600"]);
     // A drive shaft is not drawn itself: a rod that lies along it turns in its place, and
     // goes with it.
     let shaft = block(12, -60, 8);
@@ -1401,7 +1442,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.23.0", b"flint:plugin/server@0.23.9");
+    let (from, to) = (b"flint:plugin/server@0.24.0", b"flint:plugin/server@0.24.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1417,7 +1458,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.23.9, but this server has 0.23.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.24.9, but this server has 0.24.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

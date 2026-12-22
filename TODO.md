@@ -368,7 +368,12 @@ side ([guide](plugin-sdk/README.md)).
   out of the ones that leave room for it, and buckets fill and empty them, on both editions.
   Plugins read what water or lava is somewhere and which way it flows, and take and pour it
   as a bucket does. Tested with scripted clients of both editions.
-- [ ] Plugin entities that hoppers can feed, fluids of a plugin's own, moving structures
+- [x] Blocks that move and turn as one: a plugin picks blocks up from the world with what
+  they hold, moves and turns them smoothly, and puts them down again, turned (lifts,
+  drawbridges, doors, sails), on both editions. Bedrock shows each block at the nearest
+  quarter turn. Tested with scripted clients; the official games still to be tried.
+- [ ] Moving structures one can stand on, ride and bump into
+- [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
 - [ ] More shapes for plugin blocks (upper slabs, posts, panels), more than one property
   of a block's own, blocks that keep data other than items
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the

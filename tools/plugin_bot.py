@@ -655,6 +655,7 @@ def gems(op, user, out, host, port):
     machines(op)
     crusher(op)
     wet_blocks(op, states[2], shaped)
+    structure(op)
 
     # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
@@ -928,6 +929,72 @@ def wet_blocks(op, grate, shaped):
         op.run('fill %d %d %d %d %d %d minecraft:air replace %s' % (x - 9, fy, z - 9, x + 9, fy + 3, z + 9, kind))
     op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+
+SET_PASSENGERS, MOVE_POS, POSITION_SYNC, BLOCK_DISPLAY = 110, 55, 36, 15
+
+def structure(op):
+    """Blocks that move as one (API 0.23): /gems lift takes three logs five blocks up, /gems
+    swing tips them over, and back when something is in the way. Java gets an entity that
+    shows nothing with a block display riding it for each log: one packet moves them all."""
+    op.run('tp PlugOp 72.5 ~ 126.5 -90 0', 0.8)
+    x, fy, z = 72, int(round(op.pos[1])), 126
+    logs = [(x + 4, fy + k, z) for k in range(3)]
+    op.run('fill %d %d %d %d %d %d minecraft:oak_log' % (logs[0] + logs[2]))
+    op.pk.clear(); op.events.clear()
+    r = list(op.run('gems lift', 3.0))
+    expect(any('3 blocks are on their way' in t for t in r), f'/gems lift picks up the logs that hang together ({r})')
+    added = {}
+    for p, d in op.pk:
+        if p == 1:
+            eid, j = rvi(d, 0); ty, j = rvi(d, j + 16)
+            if ty == BLOCK_DISPLAY: added[eid] = (ty, struct.unpack('>ddd', d[j:j+24])) # slimes come and go here too
+    lists = [(rvi(d, 0)[0], d) for p, d in op.pk if p == SET_PASSENGERS]
+    root = next((e for e, _ in lists if e in added), None)
+    riders = []
+    for e, d in lists:
+        if e == root:
+            n, j = rvi(d, rvi(d, 0)[1]); riders = []
+            for _ in range(n): v, j = rvi(d, j); riders.append(v)
+    values = {e: v for e, v in reversed([display_values(d) for p, d in op.pk if p == SET_ENTITY_DATA]) if e in added}
+    offsets = sorted(tuple(round(c, 3) for c in values.get(e, {}).get(11, ())) for e in riders)
+    expect(len(added) == 4 and riders == [root + k for k in (1, 2, 3)] and values.get(root, {}).get(10) == 5 and offsets == [(-0.5, h, -0.5) for h in (-1.5, -0.5, 0.5)],
+           f'the logs are block displays riding one entity that glides ({added}, {root}: {riders}, {values.get(root)}, {offsets})')
+    moves = [rvi(d, 0)[0] for p, d in op.pk if p == MOVE_POS]
+    synced = [e for p, d in op.pk if p == POSITION_SYNC for e in [rvi(d, 0)[0]] if e in added]
+    expect(set(moves) & set(added) == {root} and 6 <= moves.count(root) <= 10 and not synced, f'one packet every five ticks moves them all ({[m for m in moves if m in added]}, {synced})')
+    gone = set()
+    for d in op.got(REMOVE_ENTITIES):
+        n, j = rvi(d, 0)
+        for _ in range(n): v, j = rvi(d, j); gone.add(v)
+    up = [passed(op, 'if block %d %d %d minecraft:oak_log[axis=y]' % (a, b + 5, c)) for a, b, c in logs]
+    left = [passed(op, 'if block %d %d %d minecraft:air' % at) for at in logs]
+    expect(set(added) <= gone and all(up) and all(left), f'five blocks up they are blocks again, and the entities are gone ({up}, {left}, {sorted(gone)})')
+    op.run('fill %d %d %d %d %d %d minecraft:air' % (x + 4, fy, z, x + 4, fy + 9, z))
+    # Over, away from the player: the top log ends up farthest from them.
+    def swing(wait):
+        op.run('fill %d %d %d %d %d %d minecraft:oak_log' % (logs[0] + logs[2]))
+        op.pk.clear()
+        r = list(op.run('gems swing', wait))
+        turns = {}
+        for p, d in op.pk:
+            if p == SET_ENTITY_DATA:
+                e, v = display_values(d)
+                if 13 in v: turns.setdefault(e, []).append(v[13])
+        lying = [passed(op, 'if block %d %d %d minecraft:oak_log[axis=x]' % (x + 3 + k, fy + 1, z)) for k in range(3)]
+        standing = [passed(op, 'if block %d %d %d minecraft:oak_log[axis=y]' % at) for at in logs]
+        return r, turns, lying, standing
+    r, turns, lying, standing = swing(3.0)
+    ends = [t[-1] for t in turns.values()]
+    half = math.sqrt(0.5)
+    steps = [2 * math.degrees(math.acos(min(1, abs(sum(a * b for a, b in zip(t[k], t[k + 1])))))) for t in turns.values() for k in range(len(t) - 1)]
+    expect(len(turns) == 3 and all(max(abs(a - b) for a, b in zip(q, (0, 0, -half, half))) < 1e-4 for q in ends) and steps and max(steps) < 15.1,
+           f'the logs tip over a quarter turn in small steps ({ends}, {[round(s, 1) for s in steps]})')
+    expect(all(lying) and not any(standing), f'and lie there as logs that lie that way ({lying}, {standing}, {r})')
+    op.run('fill %d %d %d %d %d %d minecraft:air' % (x + 3, fy, z, x + 5, fy + 2, z))
+    op.run('setblock %d %d %d minecraft:gold_block' % (x + 5, fy + 1, z))
+    r, turns, lying, standing = swing(5.2)
+    expect(all(standing) and passed(op, 'if block %d %d %d minecraft:gold_block' % (x + 5, fy + 1, z)), f'with something in the way they go back to where they came from ({lying}, {standing}, {r})')
+    op.run('fill %d %d %d %d %d %d minecraft:air' % (x + 3, fy, z, x + 5, fy + 2, z))
 
 def machines(op):
     """A machine of a plugin (API 0.19): a powered gem cutter digs the block in front of it,

@@ -167,6 +167,7 @@ mod plants_tests;
 mod growth_tests;
 mod plugin_machines;
 mod plugin_perms;
+mod plugin_structures;
 mod plugins;
 mod rails;
 mod shoulders;
