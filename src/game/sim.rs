@@ -741,7 +741,7 @@ fn broadcast_to(players: &Players, ev: Event) {
 fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
-        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
+        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
         Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. }),
         _ => false,
     }
@@ -1346,7 +1346,10 @@ impl Sim {
         match msg {
             ToGame::Join { uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply } => self.join(uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply),
             ToGame::SetSkin { id, bedrock, java } => self.set_skin(id, bedrock, java),
-            ToGame::Command { id, line } => self.player_command(id, &line),
+            ToGame::Command { id, line, signed } => {
+                self.cmd.signed = signed;
+                self.player_command(id, &line);
+            }
             ToGame::ServerCommand { line, rcon, reply } => {
                 let out = self.console_command(&line, rcon);
                 let _ = reply.send(out);
@@ -1441,9 +1444,16 @@ impl Sim {
                 self.update_sleeping_list();
             }
             ToGame::Move { id, pos } => self.moved(id, pos),
-            ToGame::Chat { id, msg, sent } => {
+            ToGame::Chat { id, msg, signed } => {
                 if let Some(msg) = self.plugin_chat(id, msg) {
-                    self.player_chat(id, msg, sent);
+                    self.player_chat(id, msg, signed);
+                }
+            }
+            ToGame::ChatKey { id, key } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.snap.chat_key = Some(key.clone());
+                    let uuid = p.snap.uuid;
+                    self.broadcast(Event::ChatKey { uuid, key });
                 }
             }
             ToGame::Stab { id } => self.spear_jab(id),
@@ -1843,7 +1853,7 @@ impl Sim {
             self.world.spawn()
         };
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2], list_name: None };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2], list_name: None, chat_key: None };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -1861,7 +1871,9 @@ impl Sim {
         p.snap.shoulders = self.shoulder_state(&tags, [None; 2]);
         p.effects_dirty = false;
         p.cannot_see = self.hidden_from(id, uuid, &name);
-        let others = self.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id)).map(|o| o.snap.clone()).collect();
+        // In the order they joined, as vanilla lists them.
+        let mut others: Vec<PlayerSnapshot> = self.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id)).map(|o| o.snap.clone()).collect();
+        others.sort_unstable_by_key(|o| o.id);
         let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, time: self.full_time_sync(), weather: self.join_weather() };
         if let Some(r) = resume {
             p.sprinting = r.sprinting;

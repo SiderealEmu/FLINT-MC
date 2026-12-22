@@ -6,6 +6,8 @@ mod conn;
 mod http;
 mod mobs;
 pub mod packets;
+mod services;
+pub mod signed;
 
 use crate::config::Config;
 use crate::game::GameHandle;
@@ -23,6 +25,7 @@ pub use conn::{Parked, resume_relayed};
 pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<SocketAddr> {
     let listener = crate::upgrade::tcp_listener("java", &cfg.java.bind).await?;
     let addr = listener.local_addr()?;
+    services::start(&cfg);
     let shared = Arc::new(conn::Shared::new(&cfg));
     tokio::spawn(async move {
         let mut gate = crate::upgrade::gate();

@@ -105,6 +105,8 @@ pub struct PlayerSnapshot {
     pub shoulders: [Option<Shoulder>; 2],
     /// The name Java's player list shows instead of the player's own (`§` codes).
     pub list_name: Option<Arc<str>>,
+    /// The key a Java player's chat messages are signed with.
+    pub chat_key: Option<Arc<crate::java::signed::ChatKey>>,
 }
 
 /// How a plugin lets a player fly; creative and spectator players may fly anyway.
@@ -549,6 +551,8 @@ pub enum Event {
     Message { text: Arc<crate::text::Text>, overlay: bool },
     /// A chat message: a player's, or what /say, /me, /msg and /teammsg say (chat.rs).
     ChatLine(Arc<chat::Line>),
+    /// The key this player's messages are signed with from now on (Java clients).
+    ChatKey { uuid: Uuid, key: Arc<crate::java::signed::ChatKey> },
     /// The commands this player may use: send the command tree for this permission level.
     /// `tree` is vanilla's with plugin commands added (None: vanilla's).
     Commands { level: u8, tree: Option<Arc<crate::command::tree::Tree>> },
@@ -639,8 +643,10 @@ pub enum ToGame {
     /// properties Java viewers get.
     SetSkin { id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>> },
     Move { id: i32, pos: Pos },
-    /// A chat message, with the client's timestamp (milliseconds) and salt.
-    Chat { id: i32, msg: String, sent: (i64, i64) },
+    /// A chat message (`signed`: as the player's client signed it).
+    Chat { id: i32, msg: String, signed: Option<Box<chat::Signed>> },
+    /// The player's client announced the key it signs chat with (checked already).
+    ChatKey { id: i32, key: Arc<crate::java::signed::ChatKey> },
     /// An arm swing. `reset` restarts the attack cooldown: Java's punch packet does (as in
     /// vanilla), and a Bedrock swing that hit nothing; a Bedrock swing that comes with an
     /// attack arrives before it and must not, or every Bedrock hit would count as a spam hit.
@@ -768,8 +774,9 @@ pub enum ToGame {
     Thaw,
     /// The next process owns the world now: end the game loop without saving anything.
     Discard { reply: oneshot::Sender<()> },
-    /// A player ran a command (the line without its leading `/`).
-    Command { id: i32, line: String },
+    /// A player ran a command (the line without its leading `/`), with the message
+    /// arguments their client signed.
+    Command { id: i32, line: String, signed: chat::SignedArgs },
     /// The console or RCON ran a command; the output lines come back.
     ServerCommand { line: String, rcon: bool, reply: oneshot::Sender<Vec<String>> },
     /// Java tab completion for `text` (the chat box contents, with the `/`).
@@ -788,7 +795,7 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::Ping { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::Ping { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),

@@ -2276,8 +2276,13 @@ def staff(op, user, out):
     fresh(user)
     op.run('tp PlugOp ~3 ~ ~'); op.run('gamemode survival'); op.run('gamemode creative'); user.pump(0.3)
     moved = dots(user)
+    fresh(user); op.say('still listening'); op.pump(0.4); user.pump(0.3)
+    said = [p for p, d in user.pk if p in (34, 67) and b'still listening' in d]
     expect(r == ['You are gone. 0 still see you.'] and left and unlisted and not came(user, op.id) and not user.got(72),
            f'/vanish takes a player out of the world and the player list of others ({r}, {left}, {unlisted}, {came(user, op.id)})')
+    # Player chat (67) of someone who is not in its list is an error to a client; the
+    # disguised kind (34) is not.
+    expect(said == [34] and any('still listening' in c for c in user.chat), f'what they say still reaches the others, as chat that needs no player ({said}, {user.chat})')
     third = join('PlugLate', out)
     expect(not came(third, op.id) and came(third, user.id), f'who joins later does not see them either')
     fresh(user); fresh(third)
