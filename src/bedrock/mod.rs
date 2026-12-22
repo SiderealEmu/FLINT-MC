@@ -23,6 +23,7 @@ mod raknet;
 mod recipes;
 pub mod skin;
 mod sounds;
+mod structure;
 
 pub use conn::{Parked, frame_block, resume_relayed};
 pub(crate) use item::disk_nbt as item_disk_nbt;

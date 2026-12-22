@@ -1523,6 +1523,7 @@ impl Sim {
             ToGame::Act { id, act } => self.block_act(id, act),
             ToGame::SetCommandBlock { id, pos, command, mode, track_output, conditional, automatic } => self.set_command_block(id, pos, command, mode, track_output, conditional, automatic),
             ToGame::SetStructureBlock { id, pos, request } => self.set_structure_block(id, pos, *request),
+            ToGame::ExportStructure { id, pos, name, offset, size, entities } => self.export_structure(id, pos, name, offset, size, entities),
             ToGame::SetJigsawBlock { id, pos, request } => self.set_jigsaw_block(id, pos, *request),
             ToGame::JigsawGenerate { id, pos, levels, keep_jigsaws } => self.jigsaw_generate(id, pos, levels, keep_jigsaws),
             ToGame::SetTestBlock { id, pos, mode, message } => self.set_test_block(id, pos, mode, message),

@@ -52,6 +52,9 @@ pub struct Record {
     chunks_asked: bool,
     radius: i32,
     dim: String,
+    /// Bedrock's number of the dimension it is in (None: a record from before the client was
+    /// told of data packs' own dimensions).
+    dim_shown: Option<i32>,
     gamemode: u8,
     sneaking: bool,
     loading_screen: u32,
@@ -386,6 +389,7 @@ impl Conn {
             chunks_asked: self.center.is_some(),
             radius: self.radius,
             dim: self.dim.key().to_string(),
+            dim_shown: Some(self.dim.bedrock_id()),
             gamemode: self.gamemode,
             sneaking: self.sneaking,
             loading_screen: self.loading_screen,
@@ -454,6 +458,15 @@ impl Conn {
             self.player_list_remove(&uuid);
         }
         self.forget_commands(&rec.objectives, rec.boss);
+
+        // From before the client was told of data packs' own dimensions: it is in what one of
+        // them looked like then.
+        if rec.dim_shown.is_none() {
+            self.own_dimensions();
+            if self.dim.bedrock_custom().is_some() {
+                self.show_dimension(self.dim.bedrock_id(), self.pos, false);
+            }
+        }
 
         // The player's own state, as after a join.
         self.game_mode_event(join.gamemode);

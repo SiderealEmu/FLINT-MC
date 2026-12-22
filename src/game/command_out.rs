@@ -53,6 +53,10 @@ pub enum CmdEvent {
     /// A game master clicked a structure block or jigsaw. Java clients open the editor
     /// from their own copy of the block's data; Bedrock is shown its structure block screen.
     StructureEditor { pos: [i32; 3], jigsaw: bool },
+    /// What a structure block's box holds, for a Bedrock client that exports it to a file:
+    /// the structure and its lowest corner in the world. None: it may not, or there is no
+    /// box.
+    StructureExport { name: String, made: Option<(std::sync::Arc<crate::world::worldgen::structure::template::Template>, [i32; 3])> },
     /// A tick's locator bar changes (`waypoint`): the ones of `batch` meant for this player,
     /// in order.
     Waypoints { batch: std::sync::Arc<WaypointBatch>, picks: Vec<u32> },

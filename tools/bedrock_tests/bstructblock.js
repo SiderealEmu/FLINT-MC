@@ -8,6 +8,8 @@
 // The server runs in creative mode with ops.json naming CmdOp:
 //   [{"uuid":"00000000-0000-0000-0000-000000000000","name":"CmdOp","level":4,"bypassesPlayerLimit":false}]
 // usage: node bstructblock.js <port>
+// (prismarine-nbt reads an array of ints as four bytes each; the game writes varints there too.)
+require('prismarine-nbt/nbt-varint.json').intArray[1].type = 'zigzag32'
 const bedrock = require('bedrock-protocol')
 const port = +process.argv[2]
 const results = []
@@ -114,6 +116,53 @@ async function main() {
   op.got.text = []
   update(op, L, 2, 'bot:nothing', {}, true); await sleep(600)
   check('Load says when there is no such structure', said(op, /is not available/), short(op.got.text))
+
+  // ---- Export: what the box holds now, in Bedrock's own format ----
+  const E = { x: x + 1, y, z: z + 3 }
+  for (const c of [`setblock ${x} ${y} ${z} structure_block[mode=save]`, `fill ${E.x} ${y} ${E.z} ${E.x + 2} ${y + 1} ${E.z + 2} air`, `setblock ${E.x} ${y} ${E.z} oak_stairs[facing=south,half=top]`,
+    `setblock ${E.x} ${y} ${E.z + 1} chest{Items:[{Slot:3b,id:"minecraft:apple",count:5},{Slot:7b,id:"minecraft:diamond_sword",count:1,components:{"minecraft:enchantments":{"minecraft:sharpness":3}}}]}`,
+    `setblock ${E.x + 1} ${y} ${E.z} oak_slab[waterlogged=true]`, `setblock ${E.x + 1} ${y} ${E.z + 1} structure_void`, `setblock ${E.x + 2} ${y} ${E.z} oak_sign{front_text:{messages:["one","two","",""]}}`,
+    `setblock ${E.x + 2} ${y} ${E.z + 1} brewing_stand{Items:[{Slot:0b,id:"minecraft:glass_bottle",count:1},{Slot:3b,id:"minecraft:nether_wart",count:2}]}`,
+    `setblock ${E.x + 2} ${y} ${E.z + 2} command_block{Command:"say hi",auto:1b}`, `setblock ${E.x + 1} ${y} ${E.z + 2} potted_poppy`, `setblock ${E.x} ${y} ${E.z + 2} red_bed[part=head,facing=south]`,
+    `summon cow ${E.x + 1.5} ${y + 1} ${E.z + 1.5} {NoAI:1b,Age:-24000,CustomName:"Bessie",Rotation:[90f,0f]}`, `summon sheep ${E.x + 0.5} ${y + 1} ${E.z + 1.5} {NoAI:1b,Color:14b}`]) await run('/' + c, 120)
+  const want = settings({ size: { x: 3, y: 2, z: 3 }, structure_offset: { x: 1, y: 0, z: 3 }, ignore_entities: false })
+  const exported = async (c, kind, name) => {
+    const n = count(c, 'structure_template_data_export_response')
+    c.queue('structure_template_data_export_request', { name, position: S, settings: want, request_type: kind }); await sleep(700)
+    return since(c, 'structure_template_data_export_response', n).pop()
+  }
+  resp = await exported(guest, 'export_from_save', 'bot:file')
+  check('a player who is no operator exports nothing', resp && resp.success === false, short(resp))
+  resp = await exported(op, 'export_from_save', 'bot:file')
+  const file = resp && resp.success && require('prismarine-nbt').simplify(resp.nbt)
+  const palette = file && file.structure.palette.default
+  const block = i => (palette.block_palette[file.structure.block_indices[0][i]] || {}).name
+  check('Export answers with the box in the format of a .mcstructure file', file && resp.response_type === 'export' && file.format_version === 2 && short([file.size, file.structure_world_origin]) === short([[3, 2, 3], [E.x, y, E.z]]), short(resp))
+  if (file) {
+    check('  its blocks', short([0, 1, 6, 7, 12, 3].map(block)) === short(['minecraft:oak_stairs', 'minecraft:chest', 'minecraft:oak_slab', undefined, 'minecraft:standing_sign', 'minecraft:air']), short(file.structure))
+    check('  the water a slab stands in', short(file.structure.block_indices[1].map(i => i < 0 ? 0 : palette.block_palette[i].name)) === short([...Array(18)].map((_, i) => i === 6 ? 'minecraft:water' : 0)), short(file.structure.block_indices[1]))
+    const about = i => (palette.block_position_data[i] || {}).block_entity_data || {}
+    check('  what lies in a chest', short((about(1).Items || []).map(i => [i.Slot, i.Name, i.Count])) === short([[3, 'minecraft:apple', 5], [7, 'minecraft:diamond_sword', 1]]), short(about(1)))
+    check('  what is brewed, by Bedrock\'s slots', short((about(13).Items || []).map(i => [i.Slot, i.Name])) === short([[1, 'minecraft:glass_bottle'], [0, 'minecraft:nether_wart']]), short(about(13)))
+    check('  a sign and a command', about(12).FrontText && about(12).FrontText.Text.startsWith('one\ntwo') && about(14).Command === 'say hi', short([about(12), about(14)]))
+    check('  its animals', short(file.structure.entities.map(e => [e.identifier, e.IsBaby || 0, e.CustomName || '', e.Color || 0])) === short([['minecraft:cow', 1, 'Bessie', 0], ['minecraft:sheep', 0, '', 14]]), short(file.structure.entities))
+    if (process.env.MCSTRUCTURE) require('fs').writeFileSync(process.env.MCSTRUCTURE, require('prismarine-nbt').writeUncompressed(resp.nbt, 'little'))
+  }
+  resp = await exported(op, 'export_from_load', 'bot:bhut')
+  check('a saved structure is exported from the Load mode', resp && resp.success && resp.response_type === 'export' && resp.nbt.value.size.value.value[0] === 2, short(resp))
+  // The 3D Export mode is the screen's own: it stays in it.
+  be = count(op, 'block_entity_data')
+  update(op, S, 5, 'bot:model', { size: { x: 2, y: 2, z: 2 } }, false); await sleep(500)
+  a = actor(op, S, be)
+  check('the 3D Export mode is kept', val(a, 'data') === 5 && val(a, 'structureName') === 'bot:model', short(a))
+  // The Detect button is the client's: it looks for the corner blocks among its block actors,
+  // so they have to come with the chunks.
+  await run(`/setblock ${x + 3} ${y + 2} ${z + 3} structure_block[mode=corner]{mode:"CORNER",name:"bot:model"}`)
+  const late = await join('CmdLate')
+  await sleep(1500)
+  check('structure blocks and their names come with the chunks', (late.got.level_chunk || []).some(k => { const t = k.payload.toString('latin1'); return t.includes('StructureBlock') && t.split('bot:model').length === 3 }), count(late, 'level_chunk'))
+  late.disconnect()
+  await run('/kill @e[type=!player]')
 
   // ---- jigsaw blocks ----
   be = count(op, 'block_entity_data')
