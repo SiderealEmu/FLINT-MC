@@ -1735,7 +1735,7 @@ impl Mob {
 
     /// Scale from the `scale` attribute and babies (vanilla `getScale` × age scale).
     pub fn scale(&self) -> f64 {
-        let s = if self.t.has(MobType::LIVING) { self.attrs.get(attr::SCALE) } else { 1.0 };
+        let s = if self.t.has(MobType::LIVING) { self.attrs.get(attr::SCALE) as f32 as f64 } else { 1.0 };
         // HappyGhast.sanitizeScale
         let s = if self.ty == types_gen::id::HAPPY_GHAST { s.min(1.0) } else { s };
         s * self.b.age_scale(self)
@@ -1748,7 +1748,7 @@ impl Mob {
         }
         let (w, h, e) = self.b.dimensions(self);
         let s = self.scale();
-        (w as f64 * s, h as f64 * s, e as f64 * s)
+        [w, h, e].map(|v| (v as f64 * s) as f32 as f64).into()
     }
     /// `Entity.refreshDimensions`: one that has grown moves to where it has room, if there is any.
     pub fn refit(&mut self, v: &dyn BlockView) {

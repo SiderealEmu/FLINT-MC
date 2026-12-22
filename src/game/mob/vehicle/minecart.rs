@@ -1025,12 +1025,6 @@ impl Behavior for CartBehavior {
         if matches!(who, id::VILLAGER | id::WANDERING_TRADER) { [0.0; 3] } else { ride::default_seat(m, index) }
     }
     /// Only the plain minecart takes a passenger, and one at most.
-    fn can_add_passenger(&self, m: &Mob) -> bool {
-        rideable(m) && m.passengers.is_empty()
-    }
-    fn could_accept_passenger(&self, m: &Mob) -> bool {
-        rideable(m)
-    }
     /// `getDismountLocationForPassenger`: a free spot beside the cart (to the right of the
     /// way it rolls first), on its level, a block up or a block down.
     fn dismount_to(&self, m: &Mob, v: &dyn BlockView, _yaw: f32, _width: f64, poses: &[(f64, f64, i32)]) -> Option<([f64; 3], Option<i32>)> {

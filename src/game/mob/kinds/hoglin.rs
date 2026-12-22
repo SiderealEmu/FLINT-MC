@@ -20,7 +20,7 @@ use super::super::goals::manhattan_find;
 use super::super::scene::Ent;
 use super::super::spawn::{Group, finalize_base};
 use super::super::types_gen::{attr, id as ty, meta};
-use super::super::{Action, Cx, Damage, Mob, SpawnReason, combat, own, ride};
+use super::super::{Action, Cx, Damage, Mob, SpawnReason, combat, own};
 use super::animal::{BlockTag, ItemTag, animal_interact, baby_dims};
 use super::{Behavior, Interact, Kind, hoglin_base};
 use crate::data::blocks::registry;
@@ -333,9 +333,6 @@ impl Behavior for Hoglin {
     }
     fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
         baby_dims(m, (0.75, 0.85, 0.625))
-    }
-    fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
-        if m.is_baby() { ride::rotate([0.0, 0.875 * m.scale(), 0.0], m.yaw) } else { ride::default_seat(m, index) }
     }
     /// `customServerAiStep`: the brain, then the time outside the Nether.
     fn custom_ai(&self, m: &mut Mob, cx: &mut Cx) {

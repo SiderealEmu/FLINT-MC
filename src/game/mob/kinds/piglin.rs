@@ -26,7 +26,7 @@ use super::super::goals::{self, manhattan_find, pos};
 use super::super::scene::Ent;
 use super::super::spawn::{Group, finalize_base};
 use super::super::types_gen::{attr, id as ty, meta};
-use super::super::{Action, Cx, Damage, Mob, SpawnReason, combat, crossbow, difficulty, pickup, ride, slot};
+use super::super::{Action, Cx, Damage, Mob, SpawnReason, combat, crossbow, difficulty, pickup, slot};
 use super::animal::{BlockTag, ItemTag};
 use super::{Behavior, Interact, Kind, piglin_base};
 use crate::data::blocks::registry;
@@ -1035,12 +1035,6 @@ impl Behavior for Piglin {
     }
     fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
         if m.is_baby() { (0.49, 0.98, 0.78) } else { (m.t.width, m.t.height, m.t.eye) }
-    }
-    fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
-        if m.is_baby() { ride::rotate([0.0, 0.98 * m.scale(), 0.0], m.yaw) } else { ride::default_seat(m, index) }
-    }
-    fn vehicle_point(&self, m: &Mob, _vehicle_width: f64) -> [f64; 3] {
-        if m.is_baby() { ride::rotate([0.0, 0.1875 * m.scale(), 0.0], m.yaw) } else { ride::default_vehicle_point(m) }
     }
     /// `startRiding`: a baby getting on a hoglin sits on top of whoever rides it already,
     /// at most three high.

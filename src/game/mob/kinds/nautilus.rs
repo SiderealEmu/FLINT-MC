@@ -389,9 +389,6 @@ impl Behavior for Nautilus {
 
     // ----- riding -----
 
-    fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
-        if m.is_baby() { [0.0, 0.5 * m.scale(), 0.0] } else { crate::game::mob::ride::default_seat(m, index) }
-    }
     fn can_add_passenger(&self, m: &Mob) -> bool {
         m.passengers.is_empty()
     }

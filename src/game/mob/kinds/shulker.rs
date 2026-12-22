@@ -417,6 +417,10 @@ fn yaw_to(m: &Mob, at: [f64; 3]) -> Option<f32> {
 }
 
 impl Behavior for Shulker {
+    /// `setDeltaMovement` does nothing.
+    fn takes_knockback(&self, _m: &Mob) -> bool {
+        false
+    }
     fn create(&self, m: &mut Mob) {
         st(m);
         m.solid = true;

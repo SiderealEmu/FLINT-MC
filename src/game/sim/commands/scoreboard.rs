@@ -332,7 +332,7 @@ impl Sim {
         self.entity_team(id).map(|t| t.name.clone())
     }
 
-    fn entity_team(&self, id: i32) -> Option<&Team> {
+    pub(in crate::game::sim) fn entity_team(&self, id: i32) -> Option<&Team> {
         if self.cmd.scores.teams.is_empty() {
             return None;
         }

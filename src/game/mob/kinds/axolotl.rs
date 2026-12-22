@@ -204,6 +204,12 @@ fn steer(m: &mut Mob) {
     m.ai.look.kind = if dead { LookKind::Custom } else { LookKind::SmoothSwimming(20) };
 }
 
+/// `rehydrate`: a water bottle breaking near by gives it air for a minute and a half.
+pub fn rehydrate(m: &mut Mob) {
+    let air = (m.air + 1800).min(m.b.max_air(m));
+    crate::game::mob::motion::set_air(m, air);
+}
+
 impl Behavior for Axolotl {
     fn create(&self, m: &mut Mob) {
         m.ai.set_malus(PathType::Water, 0.0);

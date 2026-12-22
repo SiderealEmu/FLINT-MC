@@ -1786,6 +1786,11 @@ impl Sim {
                 Action::PlaceCarried { by, pos, state } => self.place_carried(by, pos, state, &region),
                 Action::Fight(ev) => self.fight_event(ev),
                 Action::Mount { passenger, vehicle, force } => {
+                    // Two boats may both have seen it standing there: the first one has it.
+                    let boat = self.mobs.list.get(&vehicle).is_some_and(|v| mob::vehicle::boat::is_boat(v.ty));
+                    if boat && !self.players.contains_key(&passenger) && self.vehicle_of(passenger).is_some() {
+                        continue;
+                    }
                     self.start_riding(passenger, vehicle, force);
                 }
                 Action::Dismount { id } => self.stop_riding(id),
@@ -2564,7 +2569,8 @@ impl Sim {
         if let Some(e) = self.entities.get_mut(&id) {
             e.vel = vel;
             e.sent_vel = [f64::INFINITY; 3];
-        } else if let Some(m) = self.mobs.list.get_mut(&id) {
+        } else if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| m.ty != mob::types_gen::id::SHULKER) {
+            // (`Shulker.setDeltaMovement` does nothing.)
             m.vel = vel;
             m.tracker.sync_velocity = true;
         }

@@ -20,20 +20,83 @@ pub fn rotate(p: [f64; 3], yaw: f32) -> [f64; 3] {
     [p[0] * c + p[2] * s, p[1], p[2] * c - p[0] * s]
 }
 
-/// `getDefaultPassengerAttachmentPoint`: seat `index` of the type's passenger points (the last
-/// one for higher indices), scaled with the mob and turned with it.
-pub fn default_seat(m: &Mob, index: usize) -> [f64; 3] {
+/// The seat of the young of these kinds (`BABY_DIMENSIONS`' attachments), before the `scale`
+/// attribute. The others' is the grown one's made smaller, or the top of their head.
+fn young_seat(m: &Mob) -> Option<[f64; 3]> {
+    use super::types_gen::id as ty;
+    let h = m.t.height as f64;
+    let (y, z) = match m.ty {
+        ty::CAT | ty::OCELOT | ty::DOLPHIN => (0.3125, 0.0),
+        ty::CHICKEN | ty::FOX => (0.375, 0.0),
+        ty::COW | ty::MOOSHROOM => (0.75, 0.0),
+        ty::HOGLIN | ty::ZOGLIN => (0.875, 0.0),
+        ty::PANDA | ty::SHEEP => (0.5625, 0.0),
+        ty::PIG | ty::NAUTILUS => (0.5, 0.0),
+        ty::AXOLOTL => (0.1875, 0.0),
+        ty::GOAT => (0.53125, 0.0),
+        ty::POLAR_BEAR => (0.625, 0.0),
+        ty::STRIDER => (0.65625, 0.0),
+        ty::WOLF => (0.4375, 0.0),
+        ty::TURTLE => (h * 0.3, -0.25 * 0.3),
+        ty::HORSE => ((h - 0.125) * 0.7, 0.0),
+        ty::SKELETON_HORSE | ty::ZOMBIE_HORSE => ((h - 0.25) * 0.7, 0.0),
+        ty::DONKEY | ty::MULE => ((h + 0.03125) * 0.5, -0.3125 * 0.5),
+        ty::LLAMA | ty::TRADER_LLAMA => ((h - 0.25) * 0.5, -0.3 * 0.5),
+        _ => return None,
+    };
+    Some([0.0, y, z])
+}
+
+/// Whether the size a mob has now is its type's made larger or smaller, points and all
+/// (`EntityDimensions.scale`), and not one of its own.
+fn resized(m: &Mob) -> bool {
+    use super::types_gen::id as ty;
+    matches!(m.ty, ty::PHANTOM | ty::SALMON | ty::PUFFERFISH | ty::HAPPY_GHAST | ty::ARMADILLO)
+}
+
+/// How many seats `getAttachments()` has for a mob the way it is now.
+pub fn seat_count(m: &Mob) -> usize {
+    if m.is_baby() && young_seat(m).is_some() { 1 } else { m.t.passenger.len().max(1) }
+}
+
+/// Seat `index` of a mob the way it is now (the last one for higher indices), scaled but not
+/// turned.
+pub fn seat_at(m: &Mob, index: usize) -> [f64; 3] {
+    let scale = m.scale();
+    if let Some(p) = m.is_baby().then(|| young_seat(m)).flatten() {
+        // (These sizes leave out the usual half of the young.)
+        return p.map(|v| v * scale / m.b.age_scale(m));
+    }
     let seats = m.t.passenger;
-    let p = if seats.is_empty() { [0.0, m.t.height, 0.0] } else { seats[index.min(seats.len() - 1)] };
-    let s = m.scale();
-    rotate([p[0] as f64 * s, p[1] as f64 * s, p[2] as f64 * s], m.yaw)
+    let grown = if seats.is_empty() { [0.0, m.t.height, 0.0] } else { seats[index.min(seats.len() - 1)] }.map(|v| v as f64);
+    // (A shulker's lid is no part of its size.)
+    let h = m.b.dimensions(m).1;
+    if h == m.t.height || m.ty == super::types_gen::id::SHULKER {
+        grown.map(|v| v * scale)
+    } else if resized(m) {
+        grown.map(|v| v * scale * (h / m.t.height) as f64)
+    } else {
+        [0.0, h as f64 * scale, 0.0]
+    }
+}
+
+/// `getDefaultPassengerAttachmentPoint`: seat `index`, scaled with the mob and turned with it.
+pub fn default_seat(m: &Mob, index: usize) -> [f64; 3] {
+    rotate(seat_at(m, index), m.yaw)
 }
 
 /// `getVehicleAttachmentPoint`: where on itself a mob sits on a seat (scaled, turned).
 pub fn default_vehicle_point(m: &Mob) -> [f64; 3] {
-    let p = m.t.vehicle;
-    let s = m.scale();
-    rotate([p[0] as f64 * s, p[1] as f64 * s, p[2] as f64 * s], m.yaw)
+    use super::types_gen::id as ty;
+    let h = m.b.dimensions(m).1;
+    let y = match m.ty {
+        _ if h == m.t.height || matches!(m.ty, ty::SHULKER | ty::MANNEQUIN) => m.t.vehicle[1] as f64,
+        _ if resized(m) => (m.t.vehicle[1] * (h / m.t.height)) as f64,
+        ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::FROSTBITE | ty::ZOMBIFIED_PIGLIN | ty::PIGLIN => 0.1875,
+        ty::ZOMBIE_VILLAGER => 0.125,
+        _ => 0.0,
+    };
+    [0.0, y * m.scale(), 0.0]
 }
 
 /// Animals have seats of their own in boats and on camels.

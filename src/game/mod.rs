@@ -519,6 +519,8 @@ pub enum Event {
     Cooldown { item: u16, ticks: i32 },
     /// A push added to the player's own motion (explosion knockback).
     Impulse([f64; 3]),
+    /// The same for the vehicle or mount the player steers; `vel` is its motion with the push.
+    MountImpulse { id: i32, push: [f64; 3], vel: [f64; 3] },
     /// A Bedrock level sound event (registry name, such as "power.on") with its extra data.
     /// When `state` is not air its Bedrock block runtime id is sent as the extra data (door
     /// and button sounds pick the block's own sound set). `entity` names the entity type

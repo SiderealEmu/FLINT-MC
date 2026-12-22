@@ -8,7 +8,7 @@
 
 use super::super::brain::{self, Activity, Brain, Mem, Val, sense, tasks};
 use super::super::types_gen::{attr, id as ty, meta};
-use super::super::{Cx, Damage, Mob, combat, ride};
+use super::super::{Cx, Damage, Mob, combat};
 use super::{Behavior, hoglin_base};
 use crate::nbt::{Compound, Tag};
 
@@ -94,9 +94,6 @@ impl Behavior for Zoglin {
     }
     fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
         if m.is_baby() { (0.75, 0.85, 0.625) } else { (m.t.width, m.t.height, m.t.eye) }
-    }
-    fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
-        if m.is_baby() { ride::rotate([0.0, 0.875 * m.scale(), 0.0], m.yaw) } else { ride::default_seat(m, index) }
     }
     /// The brain runs where goals would (`customServerAiStep`); what the rest of the server
     /// calls the mob's target is its ATTACK_TARGET memory.

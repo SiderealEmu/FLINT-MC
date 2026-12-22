@@ -114,7 +114,8 @@ def run(out, port, password, opts):
         for i in range(0, len(pairs), SIDE * SIDE):
             some = pairs[i : i + SIDE * SIDE]
             rows.update({f"{a} at {b}": row for (a, b), row in zip(some, batch(r, scene, some))})
-            r.cmd(f"fill -8 -60 -8 {side} -58 {side} air")
+            for y in (-60, -59, -58):
+                r.cmd(f"fill -8 {y} -8 {side} {y} {side} air")
         json.dump(found, open(out, "w"))
         print(f"{scene}: {len(pairs)} pairs, {time.time() - started:.0f} s", flush=True)
     r.cmd("tick unfreeze")

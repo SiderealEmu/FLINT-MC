@@ -1601,6 +1601,11 @@ identity, so a login naming a player who is already on the console is taken as a
   lives, boats and carts on everything else (14,641 pairs), grown, young, small and large, and
   compares who may ride whom, where each of the two is and which way it looks. A scene takes a
   minute and a half.
+- **Being shot at.** [`tools/parity/shot_sweep.py`](../tools/parity/shot_sweep.py) lets 38 kinds
+  of arrows, potions, fireballs, wind charges, rockets, fangs, clouds and falling things go at
+  everything that lives, boats and carts, shot by nobody, by another of their kind, by a zombie
+  and by a pet of the same owner: 4,800 pairs a scene in half a minute. It reads health, speed,
+  place, fire and effects of the target, the shooter and what is left of the shot.
 - **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
   one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
   dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those

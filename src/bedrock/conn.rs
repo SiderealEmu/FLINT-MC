@@ -3096,7 +3096,7 @@ impl Conn {
                     b.zz32(0); // start
                 });
             }
-            Event::Velocity(v) => self.velocity_event(*v),
+            Event::Velocity(v) => self.velocity_event(self.id, *v),
             Event::GameMode(gm) => self.game_mode_event(*gm),
             Event::Flight(f) => {
                 self.flight = *f;
@@ -3177,7 +3177,8 @@ impl Conn {
             Event::Riders { .. } => {} // `SeatsMoved` is what this edition gets
             Event::MountEffect { .. } => {} // for Java
             Event::Explosion { center, radius: _, blocks: _, small, blast } => self.explosion(*center, *small, *blast),
-            Event::Impulse(v) => self.velocity_event(*v),
+            Event::Impulse(v) => self.velocity_event(self.id, *v),
+            Event::MountImpulse { id, push: _, vel } => self.velocity_event(*id, *vel),
             Event::GameEvent { event, value: _ } => self.game_event(*event),
             Event::Cooldown { item, ticks } => {
                 let (item, ticks) = (crate::plugin::content::cooldown_item(*item), *ticks);

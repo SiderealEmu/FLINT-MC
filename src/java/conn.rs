@@ -3480,6 +3480,12 @@ impl Play {
                     b.lp_vec3(v);
                 });
             }
+            Event::MountImpulse { id, push, vel: _ } => {
+                self.c.send(cb::ADD_ENTITY_MOTION, |b| {
+                    b.var(*id);
+                    b.lp_vec3(*push);
+                });
+            }
             Event::Velocity(v) => {
                 let (id, v) = (self.id, *v);
                 self.c.send(cb::SET_ENTITY_MOTION, |b| {

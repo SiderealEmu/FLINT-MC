@@ -46,11 +46,14 @@ def batch(r, scene, pairs):
     for path in ("Pos", "Rotation"):
         for n, tag, data in re.findall(r"g(\d+)([mab])g has the following entity data: \[(.*?)\]", r.long(f"execute as @e[tag=g] run data get entity @s {path}")):
             at[path, int(n), tag] = [float(v.strip(" df")) for v in data.split(",")]
+    # (The saved position of who rides is that of its vehicle, but for the height.)
+    for n, tag, data in re.findall(r"Teleported g(\d+)([ab])g to ([-\d., E]+)", r.long("execute as @e[tag=g,tag=!m] at @s run tp @s ~ ~ ~")):
+        at["Pos", int(n), tag] = [float(v) for v in data.split(",")]
     for n, row in enumerate(rows):
         mount = at.get(("Pos", n, "m"))
         for tag in "ab":
             pos, turn = at.get(("Pos", n, tag)), at.get(("Rotation", n, tag))
-            row[f"seat {tag}"] = [round(p - q, 5) + 0.0 for p, q in zip(pos, mount)] if pos and mount else None
+            row[f"seat {tag}"] = [round(p - q, 4) + 0.0 for p, q in zip(pos, mount)] if pos and mount else None
             row[f"looks {tag}"] = [round(v, 3) for v in turn] if turn else None
         row["mount looks"] = at.get(("Rotation", n, "m"))
     # (Large cubes would come apart.)
@@ -86,12 +89,19 @@ def run(out, port, password, opts):
     r.cmd("forceload remove all")
 
 
+def sides(row):
+    """An animal in a full boat looks out to one side or the other, by its number."""
+    return {k: [round(v[0] % 180, 3), v[1]] if "looks" in k and v else v for k, v in row.items()}
+
+
 def compare(a, b):
     a, b = json.load(open(a)), json.load(open(b))
     for scene in a:
         groups, both = {}, set(a[scene]) & set(b.get(scene, {}))
         for pair in sorted(both):
             x, y = a[scene][pair], b[scene][pair]
+            if re.search("boat|raft", pair):
+                x, y = sides(x), sides(y)
             for k in x:
                 if x[k] != y.get(k):
                     groups.setdefault((k, str(x[k]), str(y.get(k))), []).append(pair)

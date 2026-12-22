@@ -24,7 +24,7 @@ use crate::game::mob::scene::{Ent, LlamaEnt};
 use crate::game::mob::spawn::{Group, finalize_base};
 use crate::game::mob::types::get;
 use crate::game::mob::types_gen::{base, id as ty, meta};
-use crate::game::mob::{Action, Cx, Damage, Leash, Mob, SpawnReason, Spawned, combat, leash, motion, projectile as pj, ride};
+use crate::game::mob::{Action, Cx, Damage, Leash, Mob, SpawnReason, Spawned, combat, leash, motion, projectile as pj};
 use crate::game::{DamageKind, ItemStack};
 use crate::goal_any;
 use crate::nbt::{Compound, Tag};
@@ -358,10 +358,6 @@ impl Behavior for Llama {
 
     // ----- riding -----
 
-    fn seat(&self, m: &Mob, _index: usize) -> [f64; 3] {
-        let p = if m.is_baby() { [0.0, (m.t.height - 0.25) as f64 * 0.5, -0.3_f32 as f64 * 0.5] } else { m.t.passenger[0].map(|v| v as f64) };
-        ride::rotate(p.map(|v| v * m.scale()), m.yaw)
-    }
     fn dismount_to(&self, m: &Mob, v: &dyn super::super::BlockView, _yaw: f32, width: f64, poses: &[(f64, f64, i32)]) -> Option<([f64; 3], Option<i32>)> {
         Some(horse::dismount(m, v, width, poses))
     }

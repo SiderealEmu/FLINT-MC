@@ -10,7 +10,7 @@ use super::super::poi;
 use super::super::scene::VillagerEnt;
 use super::super::spawn::{self, Group};
 use super::super::types_gen::{id as ty, meta};
-use super::super::{Action, Cx, Damage, Mob, SpawnReason, ride};
+use super::super::{Action, Cx, Damage, Mob, SpawnReason};
 use super::animal::ItemTag;
 use super::{Behavior, Kind, own_sound};
 use crate::game::item::ItemStack;
@@ -1020,9 +1020,6 @@ impl Behavior for Villager {
     }
     fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
         if m.is_baby() { (0.49, 0.98, 0.63) } else { (m.t.width, m.t.height, m.t.eye) }
-    }
-    fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
-        ride::default_seat(m, index)
     }
     /// `ageBoundaryReached`: a new brain (babies play instead of working).
     fn age_boundary_reached(&self, m: &mut Mob) {
