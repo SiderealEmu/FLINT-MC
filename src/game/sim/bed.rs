@@ -363,7 +363,7 @@ impl Sim {
         }
     }
 
-    fn overlay(&self, id: i32, text: Text) {
+    pub(super) fn overlay(&self, id: i32, text: Text) {
         if let Some(p) = self.players.get(&id) {
             p.send(Event::Message { text: Arc::new(text), overlay: true });
         }

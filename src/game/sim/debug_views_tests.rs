@@ -37,7 +37,7 @@ fn operators_are_told_what_mobs_are_up_to() {
                     assert!(s[0] >= s[1] + s[2] && s[3] == s[0] - s[1] - s[2], "{s:?}");
                     samples += 1;
                 }
-                Event::DebugValue { id, what: 4, value } if *id == pig => goals.push(read(value)),
+                Event::DebugValue { id, what: 4, value: Some(value) } if *id == pig => goals.push(read(value)),
                 _ => {}
             }
         }
@@ -75,7 +75,7 @@ fn operators_are_told_what_is_in_a_brain() {
     (0..200).for_each(|_| t.run_tick());
     let mut ran = Vec::new();
     while let Ok(e) = rx.try_recv() {
-        let Event::DebugValue { id, what: 2, value } = &*e else { continue };
+        let Event::DebugValue { id, what: 2, value: Some(value) } = &*e else { continue };
         assert_eq!(*id, goat);
         let mut r = Reader::new(value);
         assert_eq!((r.str(255).unwrap(), r.str(255).unwrap(), r.i32_be().unwrap()), ("goat", "", 0));
@@ -92,4 +92,51 @@ fn operators_are_told_what_is_in_a_brain() {
     ran.sort();
     ran.dedup();
     assert!(ran.iter().any(|t| t == "MoveToTargetSink"), "{ran:?}");
+}
+
+/// Reads a way as a client does: nodes of the way and what was looked at, open and closed.
+fn read_path(value: &[u8]) -> (bool, i32, [Vec<[i32; 3]>; 4]) {
+    let mut r = Reader::new(value);
+    let (reached, next, _target) = (r.bool().unwrap(), r.i32_be().unwrap(), r.i64_be().unwrap());
+    let nodes = [(); 4].map(|_| {
+        let n = r.var().unwrap();
+        (0..n)
+            .map(|_| {
+                let at = [(); 3].map(|_| r.i32_be().unwrap());
+                let (_walked, malus) = (r.f32_be().unwrap(), r.f32_be().unwrap());
+                let (_closed, ty, _f) = (r.bool().unwrap(), r.var().unwrap(), r.f32_be().unwrap());
+                assert!((malus, ty) == (0.0, 2) || (malus, ty) == (0.0, 0), "walkable, or a target: {malus} {ty}");
+                at
+            })
+            .collect()
+    });
+    assert_eq!((r.f32_be().unwrap(), r.var().unwrap() > 90, r.remaining()), (0.9 / 2.0, true, 0));
+    (reached, next, nodes)
+}
+
+#[test]
+fn operators_are_told_the_ways_of_mobs() {
+    let mut t = sim("debug_paths");
+    calm(&mut t);
+    let (id, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    let name = t.players.get(&id).unwrap().snap.name.to_string();
+    t.console_command(&format!("op {name}"), false);
+    let pig = t.summon("pig", [6.5, -60.0, 0.5]).unwrap();
+    t.console_command(&format!("item replace entity {name} weapon.mainhand with carrot"), false);
+    t.handle(ToGame::DebugSubscriptions { id, asked: 1 << 5 });
+    while rx.try_recv().is_ok() {}
+    let mut ways = Vec::new();
+    for _ in 0..200 {
+        t.run_tick();
+        while let Ok(e) = rx.try_recv() {
+            let Event::DebugValue { id, what: 5, value } = &*e else { continue };
+            assert_eq!(*id, pig);
+            ways.push(value.as_deref().map(read_path));
+        }
+    }
+    let (reached, next, [way, open, closed, targets]) = ways[0].as_ref().expect("a way first");
+    assert_eq!((*reached, *next, way[0], targets[0]), (true, 1, [6, -60, 0], [0, -60, 0]));
+    // (Pigs who follow food come within a block.)
+    assert!(way.len() == 6 && open.len() > 5 && way[..5].iter().all(|n| closed.contains(n)), "{way:?} {open:?} {closed:?}");
+    assert!(ways.last().unwrap().is_none(), "it stands beside the player");
 }

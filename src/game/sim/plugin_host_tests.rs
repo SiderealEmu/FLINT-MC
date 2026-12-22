@@ -735,7 +735,7 @@ fn blocks_are_lifted_moved_and_put_down() {
         "{blocks:?}"
     );
     assert_eq!(s.structures(), [id]);
-    assert_eq!(s.mobs.moving[&id], 4);
+    assert_eq!(s.mobs.moving[&id].len(), 4);
     assert!(s.alloc_id() > id + 4, "its blocks have the ids after its own");
 
     // A quarter turn (seen from above, anticlockwise) and up, in ten ticks.

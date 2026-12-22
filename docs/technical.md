@@ -1694,6 +1694,17 @@ identity, so a login naming a player who is already on the console is taken as a
   berries, a chest, a bed, a hive, turtle eggs, soul fire, doors, water, lava... It compares what
   they break, eat or change, how near they stay, how high they stand and what they lose, by day,
   by night and as young ones. `pair_sweep.py kin=1` does the same for a calf with its cow.
+- **What goes on in their heads.**
+  [`tools/parity/mind_sweep.py`](../tools/parity/mind_sweep.py) asks both servers, as an
+  operator's client with debug renderers would, what every mob is up to: which goals each kind
+  has and at which priority, how often each goal starts and for what share of the time it runs,
+  and for mobs with brains the same of their activities, tasks and memories. Nothing else shows
+  as early that an animal strolls a little too often or that a villager forgets something.
+- **The ways they find.** [`tools/parity/path_sweep.py`](../tools/parity/path_sweep.py) puts
+  every kind of mob into places full of random blocks, out of all the game has, and has it look
+  for a way to a player. Both servers tell the way and every spot the search looked at: what
+  kind of ground it is, what it costs, in which order it is up next. Path finding rolls no
+  dice, so all of it has to be the same.
 - **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
   one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
   dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those
@@ -1977,7 +1988,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (512 checks) and `bplugin.js` (219 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (518 checks) and `bplugin.js` (223 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

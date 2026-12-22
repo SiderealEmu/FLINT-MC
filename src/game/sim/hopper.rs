@@ -56,7 +56,7 @@ pub(super) struct Inv {
 const VEHICLE: &str = "vehicle";
 
 impl Inv {
-    fn one(pos: [i32; 3], ty: &'static str) -> Inv {
+    pub(super) fn one(pos: [i32; 3], ty: &'static str) -> Inv {
         Inv { parts: [pos, pos], double: false, ty, vehicle: None }
     }
 
@@ -106,7 +106,7 @@ impl Inv {
 }
 
 /// Block entity types hoppers move items in and out of.
-fn reachable(ty: &str) -> bool {
+pub(super) fn reachable(ty: &str) -> bool {
     crate::data::block_entities::plugin_container(ty) || matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter" | "jukebox" | "decorated_pot" | "chiseled_bookshelf" | "shelf")
 }
 
@@ -120,6 +120,39 @@ fn full_block(state: u16) -> bool {
     let r = registry();
     let boxes = &r.shapes[r.info(state).shape as usize];
     boxes.len() == 1 && boxes[0] == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+}
+
+/// Whether an item may go into a slot of a block (`canPlaceItem`).
+pub(super) fn takes(c: &BlockInv, slot: usize, s: &ItemStack) -> bool {
+    match c.ty {
+        "furnace" | "blast_furnace" | "smoker" => match slot {
+            2 => false,
+            1 => {
+                let bucket = items::item_id("bucket");
+                machine::is_fuel(s) || (Some(s.id) == bucket && c.items.get(1).is_none_or(|i| Some(i.id) != bucket))
+            }
+            _ => true,
+        },
+        "brewing_stand" => match slot {
+            4 => machine::is_brewing_fuel(s),
+            3 => machine::is_reagent(s),
+            _ => machine::is_potion_input(s) && c.items.get(slot).is_none_or(|i| i.is_empty()),
+        },
+        "shulker_box" => !s.info().name.ends_with("shulker_box"),
+        "jukebox" => crate::game::blockfx::tables::song_of(s).is_some() && c.items[0].is_empty(),
+        "chiseled_bookshelf" => super::bookshelf::is_book(s) && c.items.get(slot).is_some_and(|i| i.is_empty()),
+        "crafter" => match &c.machine {
+            Some(Machine::Crafter(m)) => m.accepts(&c.items, slot),
+            _ => true,
+        },
+        // A plugin says which slots of its block are filled and which are emptied.
+        ty => crate::data::blocks::holds(ty).is_none_or(|(_, h)| h.takes_in(slot)),
+    }
+}
+
+/// The most of an item that goes into one slot of a block.
+pub(super) fn most(ty: &str, s: &ItemStack) -> u8 {
+    if ty == "chiseled_bookshelf" { 1 } else { s.max_stack().min(99) }
 }
 
 impl Sim {
@@ -259,34 +292,14 @@ impl Sim {
 
     /// Vanilla `canPlaceItem`, and `canPlaceItemThroughFace` for sided inventories.
     fn inv_accepts(&self, inv: &Inv, slot: usize, s: &ItemStack) -> bool {
-        match inv.ty {
-            "furnace" | "blast_furnace" | "smoker" => match slot {
-                2 => false,
-                1 => {
-                    let bucket = items::item_id("bucket");
-                    machine::is_fuel(s) || (Some(s.id) == bucket && Some(self.inv_get(inv, 1).id) != bucket)
-                }
-                _ => true,
-            },
-            "brewing_stand" => match slot {
-                4 => machine::is_brewing_fuel(s),
-                3 => machine::is_reagent(s),
-                _ => machine::is_potion_input(s) && self.inv_get(inv, slot).is_empty(),
-            },
-            "shulker_box" => !s.info().name.ends_with("shulker_box"),
-            "composter_in" | "composter_out" | "composter_full" => self.composter_accepts(inv.parts[0], inv.ty, s),
-            "jukebox" => self.jukebox_accepts(inv.parts[0], s),
-            "chiseled_bookshelf" => self.bookshelf_accepts(inv.parts[0], slot, s),
-            "crafter" => match self.containers.get(&inv.parts[0]) {
-                Some(c) => match &c.machine {
-                    Some(Machine::Crafter(m)) => m.accepts(&c.items, slot),
-                    _ => true,
-                },
-                None => false,
-            },
-            // A plugin says which slots of its block are filled and which are emptied.
-            ty => crate::data::blocks::holds(ty).is_none_or(|(_, h)| h.takes_in(slot)),
+        if inv.vehicle.is_some() {
+            return true;
         }
+        if inv.ty.starts_with("composter") {
+            return self.composter_accepts(inv.parts[0], inv.ty, s);
+        }
+        let (p, i) = inv.cell(slot);
+        self.containers.get(&p).is_some_and(|c| takes(c, i, s))
     }
 
     /// Vanilla `canTakeItemThroughFace`.
@@ -324,10 +337,9 @@ impl Sim {
         let was_empty = self.inv_empty(inv);
         let mut moved = false;
         if current.is_empty() {
-            let max = stack.max_stack().min(99);
-            let n = stack.count.min(max);
+            let n = stack.count.min(most(inv.ty, &stack));
             self.inv_put(inv, slot, stack.with_count(n));
-            stack = ItemStack::EMPTY;
+            stack.shrink(n);
             moved = true;
         } else if current.count <= current.max_stack() && current.stacks_with(&stack) {
             let n = stack.count.min(stack.max_stack().saturating_sub(current.count));
