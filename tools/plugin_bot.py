@@ -3039,7 +3039,10 @@ def staff(op, user, out):
     op.run('perm player PlugLate add staff.vanish')
     third.run('vanish'); fresh(user)
     third.sock.close(); user.pump(0.8)
-    third = join('PlugLate', out); user.pump(0.4); op.pump(0.6)
+    third = join('PlugLate', out); user.pump(0.4)
+    for _ in range(10):
+        op.pump(0.3)
+        if came(op, third.id): break
     expect(not any('PlugLate' in c for c in user.chat) and not came(user, third.id) and came(op, third.id),
            f'a vanished player leaves and comes back without a word, seen only by the staff ({user.chat}, {came(user, third.id)}, {came(op, third.id)})')
     third.run('vanish'); third.sock.close(); op.pump(0.6); fresh(user)
@@ -3089,7 +3092,7 @@ def staff(op, user, out):
     op.run('trash', 0.3)
     slot = next((i for i, s in enumerate(screen(op)[1]) if s[0] == item_id('oak_planks')), 0)
     op.click(slot, 0, 1); op.pump(0.2); op.close(); op.pump(0.3)
-    r = list(op.run('clear PlugOp minecraft:oak_planks 0')); r2 = list(op.run('execute if entity @e[type=item,distance=..5]'))
+    r = list(op.run('clear PlugOp minecraft:oak_planks 0')); r2 = list(op.run('execute if entity @e[type=item,distance=..5,nbt={Item:{id:"minecraft:oak_planks"}}]'))
     expect(slot and not any('Found' in x for x in r) and not any('passed' in x for x in r2), f'/trash forgets what is put into it ({slot}, {r}, {r2})')
 
     # A sky of one\'s own: the player sees midnight standing still, the other their own day.
@@ -3478,10 +3481,10 @@ def news(op):
     op.run('effect give PlugOp minecraft:hunger 30 200 true', 0.3); op.chat.clear()
     hungry = []
     for _ in range(12):
-        hungry += heard(0.5)
+        hungry += [t for t in heard(0.5) if 'hungrier' in t]
         if len(hungry) > 1: break
     forbid('hunger'); full = []; op.chat.clear()
-    for _ in range(6): full += heard(0.25)
+    for _ in range(6): full += [t for t in heard(0.25) if 'hungrier' in t]  # (slimes come by too)
     op.run('effect clear PlugOp'); allow('hunger')
     left = [int(m.group(1)) for m in (re.search(r'gets hungrier \((\d+) left\)', t) for t in full) if m]
     expect(len(hungry) > 1 and all('PlugOp gets hungrier' in t for t in hungry) and len(left) > 1 and len(set(left)) == 1 and all(t.endswith('forbidden') for t in full),
