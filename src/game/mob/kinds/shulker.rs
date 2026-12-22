@@ -144,7 +144,7 @@ pub fn bb(m: &Mob, pos: [f64; 3]) -> Aabb {
 }
 
 /// `setPos`: a shulker is always in the middle of a block, unless something carries it.
-fn settle(m: &mut Mob) {
+pub fn settle(m: &mut Mob) {
     if m.ty == ty::SHULKER && m.vehicle.is_none() {
         m.pos = [m.pos[0].floor() + 0.5, (m.pos[1] + 0.5).floor(), m.pos[2].floor() + 0.5];
         m.old_pos = m.pos;

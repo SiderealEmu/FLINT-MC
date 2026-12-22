@@ -27,6 +27,9 @@ pub trait BlockView {
     }
     /// Calls `f` with the box of every open shulker box (`World::lids`).
     fn lids(&self, _f: &mut dyn FnMut(Aabb)) {}
+    /// Calls `f` with the boxes of the blocks around `area` that pistons are moving, and where
+    /// they will be (`World::movers`).
+    fn movers(&self, _area: &Aabb, _f: &mut dyn FnMut([i32; 3], Aabb)) {}
     /// Whether a block in the box (corners included) may pass the test: false only when
     /// none does. Chunks answer from their sections' palettes, without reading blocks.
     fn may_have(&self, _min: [i32; 3], _max: [i32; 3], _f: &dyn Fn(u16) -> bool) -> bool {
@@ -122,6 +125,9 @@ impl BlockView for Region<'_> {
     fn lids(&self, f: &mut dyn FnMut(Aabb)) {
         self.world.lids.each(|min, max| f(Aabb { min, max }));
     }
+    fn movers(&self, area: &Aabb, f: &mut dyn FnMut([i32; 3], Aabb)) {
+        self.world.movers.near(area.min, area.max, |p, min, max| f(p, Aabb { min, max }));
+    }
     fn may_have(&self, min: [i32; 3], max: [i32; 3], f: &dyn Fn(u16) -> bool) -> bool {
         let low = crate::world::min_y();
         let (y0, y1) = ((min[1] - low).max(0) >> 4, (max[1] - low).min(crate::world::height() - 1) >> 4);
@@ -163,6 +169,7 @@ pub fn block_boxes_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb, out
         }
     }
     v.lids(&mut |b| out.extend(Some(b).filter(|b| b.intersects(area))));
+    v.movers(area, &mut |_, b| out.extend(Some(b).filter(|b| b.intersects(area))));
 }
 
 /// Whether a box overlaps any block's collision shape (vanilla `noCollision`, blocks only).
@@ -196,6 +203,7 @@ pub fn has_collision_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb) -
     }
     let mut hit = false;
     v.lids(&mut |b| hit |= b.intersects(area));
+    v.movers(area, &mut |_, b| hit |= b.intersects(area));
     hit
 }
 

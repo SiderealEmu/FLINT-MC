@@ -151,6 +151,7 @@ mod hit_push_tests;
 mod melee_tests;
 mod mobs;
 mod time;
+mod around;
 mod pistons;
 mod pearl;
 mod projectile;
@@ -222,6 +223,8 @@ mod item_motion;
 mod item_motion_tests;
 #[cfg(test)]
 mod stacks_tests;
+#[cfg(test)]
+mod pistons_tests;
 mod leash;
 #[cfg(test)]
 mod boat_tests;

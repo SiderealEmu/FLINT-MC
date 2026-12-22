@@ -151,10 +151,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   with `Invulnerable`, `invulnerable_time` and `HasVisualFire` kept and obeyed
 - [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
   bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
-  honey, stuck items working free, stacks and orbs merging on vanilla's schedule
-  - [ ] Item motion gaps: items and orbs collide with boats, shulkers and happy ghasts that
-    hold still (every mob marked `solid`) and with the world border; a piston pushing an item
-    does not count as a move for its block effects
+  honey, stuck items working free, stacks and orbs merging on vanilla's schedule, boats,
+  shulkers, happy ghasts and the world border in their way
+- [x] Entities around pistons as in vanilla: blocks are solid on their way, what they push
+  meets cobwebs, fire, water and the like at once, and honey takes along what stands on it
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
 - [x] Riding for them too, on each other and with mobs and players (`/ride`, `Passengers`),
