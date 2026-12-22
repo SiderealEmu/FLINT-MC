@@ -294,7 +294,8 @@ pub enum Event {
     /// `collector` picked up `count` from entity `item` (the pickup animation).
     TakeItem { collector: i32, item: i32, count: u8 },
     Equipment { id: i32, equipment: Arc<[ItemStack; 6]> },
-    Hurt { id: i32, kind: DamageKind, attacker: Option<i32> },
+    /// Player `id`, now at `pos`, was hurt.
+    Hurt { id: i32, kind: DamageKind, attacker: Option<i32>, pos: Pos },
     /// A critical hit landed on `id` (sparkles); `magic`: the blue ones of a damage
     /// enchantment (Sharpness...) instead.
     Crit { id: i32, magic: bool },
@@ -340,6 +341,8 @@ pub enum Event {
     /// A lowered spear hit something: its carrier `id` is jolted (Java entity event 2,
     /// Bedrock's actor event 80).
     KineticHit { id: i32 },
+    /// Player `id` landed on a honey block: drops of honey (Java entity event 54).
+    HoneyDrops { id: i32 },
     /// An explosion's effects: its sound and particles, and how many blocks it hit.
     Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool, blast: Blast },
     /// A game state change for this player (`ClientboundGameEventPacket`), such as 6, an
@@ -358,6 +361,9 @@ pub enum Event {
     /// hit): sent with the player's entity type and id, as Mojang's server does. Java
     /// players get nothing (they get `Sound`).
     PlayerSound { id: i32, pos: [f64; 3], name: &'static str },
+    /// A Bedrock level sound that player `id` makes on the block `block` (0: on none), such as
+    /// "land". Java players get nothing.
+    PlayerBlockSound { id: i32, pos: [f64; 3], name: &'static str, block: u16 },
     /// A Bedrock level sound tied to an entity's actor (`id`, of type `entity`), as Mojang's
     /// server sends a cushion's. Java players get nothing (they get `MobSound`).
     ActorSound { id: i32, pos: [f64; 3], name: &'static str, entity: &'static str },

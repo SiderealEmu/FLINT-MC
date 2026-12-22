@@ -117,8 +117,6 @@ falldamage/fall/UpdateAttributes[self]:Attributes.@*.Value (value)  # fall damag
 */SetActorData[player:*] (count)  # as above
 */UpdateAttributes[player:*] (never-sent)  # other players' attributes are not needed to draw them
 */ActorEvent[player:* event 2] (never-sent)  # see the join protection note above
-*/LevelSoundEvent[player:* fall*] (never-sent)  # TODO: other players' landing sounds
-*/LevelSoundEvent[player:* land] (never-sent)  # TODO: as above
 */LevelSoundEvent[player:* disappeared] (never-sent)  # no sound is heard for it
 */PlayerLocation[player:*] (never-sent)  # TODO: the Bedrock locator bar does not show other players yet
 */LocatorBar (never-sent)  # TODO: as above
@@ -371,3 +369,18 @@ trade/*/ContainerClose:WindowID (value)  # as above
 trade/pay/ItemStackResponse:Responses[*].ContainerInfo[*].SlotInfo[*].Count (value)  # the first offer's price differs with the trades each server drew
 trade/*/ItemStackResponse:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
 trade/*/LevelSoundEvent[*haggle*] (*)  # TODO: Flint plays mob sounds at the mob's feet without tying them to the actor (Mojang names the villager), so the two servers' haggles do not pair up; Flint also follows Java and says yes when the payment covers an offer (notifyTradeUpdated), Mojang only after the trade
+
+# landing: falls from different heights
+landing@*/hay_block */* (only-flint)  # Mojang's hay takes the harm out of an eight block fall; Flint follows Java, where a fifth of it is left
+landing@*/hay_block */LevelSoundEvent[player:* land] (never-sent)  # as above
+landing@*/*/LevelSoundEvent[mob*] (never-sent)  # mob sounds: Flint plays them itself and tells the client not to (see the summon script)
+landing@*/*/LevelSoundEvent[fall*] (only-flint)  # as above
+landing@*/*/LevelSoundEvent[ambient] (only-flint)  # as above
+landing@*/*/LevelSoundEvent[death] (only-flint)  # as above
+landing@*/*/LevelSoundEvent[hurt] (only-flint)  # as above
+landing@*/*/LevelSoundEvent[step] (only-flint)  # as above
+landing@*/*/ActorEvent[mob* event 69] (*)  # dropped items that join
+landing@*/*/ActorEvent[mob* event 61] (only-flint)  # the puff of smoke where a mob died; Mojang's /kill removes it without one
+landing@*/*/LevelSoundEvent[player:* *]:Position[*] (value)  # where the fall was a tick before it ended, which depends on when the teleport came
+landing@*/clear/LevelSoundEvent[player:*] (*)  # Mojang's server makes the player bounce on slime by itself, so it falls further when the block goes
+move@Watcher/*/LevelSoundEvent[player:Mover *]* (*)  # the same landings, but Mojang sends them two ticks later, which can be in the next step (see the landing script)

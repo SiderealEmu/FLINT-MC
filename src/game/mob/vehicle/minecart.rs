@@ -1055,11 +1055,6 @@ impl Behavior for CartBehavior {
 
     // ----- ticking: the simulation's cart pass does it all -----
 
-    /// `Entity.causeFallDamage`: a fall hurts only who rides the cart.
-    fn causes_fall_damage(&self, _m: &Mob) -> bool {
-        false
-    }
-
     /// A TNT cart that lands after a fall of three blocks or more explodes
     /// (`MinecartTNT.causeFallDamage`).
     fn check_fall_damage(&self, m: &mut Mob, _cx: &mut Cx) -> bool {

@@ -1122,7 +1122,8 @@ impl Sim {
                     let source = damage.attacker;
                     let mut hit = false;
                     if event_only {
-                        updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos });
+                        let at = self.mobs.list.get(&target).map(|m| m.pos);
+                        updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos, at });
                     } else if self.mobs.list.contains_key(&target) && !self.plugin_entity_damage(target, amount, damage.kind, damage.attacker) {
                         // A plugin cancelled the damage.
                     } else if self.breaking_denied_at(target, damage.attacker) {
@@ -1420,6 +1421,10 @@ impl Sim {
                 }
                 // Particle packets come with the commands branch's particle support.
                 Action::Particle { .. } => {}
+                Action::LandingDust { id, state, pos, count } => {
+                    self.landing_dust(state, pos, count);
+                    updates.push(MobUpdate::LandingDust { id });
+                }
                 Action::Particles { name, item, pos, spread, speed, count } => self.mob_particles(name, item, pos, spread, speed, count),
                 Action::CrackBlock { by, pos: [x, y, z], stage, ticks } => {
                     let at = [x as f64, y as f64, z as f64];
@@ -1502,9 +1507,9 @@ impl Sim {
                 Action::Tamed { id, player } => self.adv_entity(player, super::commands::triggers::kind::TAME_ANIMAL, id),
                 Action::PassengersFall { riders, distance, modifier, kind } => {
                     for r in riders {
-                        if self.players.contains_key(&r) {
+                        if let Some(at) = self.players.get(&r).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]) {
                             // (A rider's own fall distance is 0, so it "hit the ground too hard".)
-                            self.player_fell(r, distance, modifier as f64, 0.0, kind);
+                            self.player_fell(r, distance, modifier as f64, 0.0, kind, at);
                         } else if let Some(m) = self.mobs.list.get_mut(&r).filter(|m| !m.removed) {
                             let mut cx = env.cx(region, scene, &mut more);
                             mob::motion::fall_with_mount(m, &mut cx, distance, modifier, kind);

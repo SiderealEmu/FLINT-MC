@@ -200,6 +200,8 @@ pub mod ev {
     pub const FIREWORKS_EXPLODE: u8 = 25;
     pub const DRINK_POTION: u8 = 29;
     pub const DRAGON_START_DEATH_ANIM: u8 = 37;
+    /// A mob or an armour stand landed hard.
+    pub const GROUND_DUST: u8 = 38;
     pub const DEATH_SMOKE_CLOUD: u8 = 61;
     /// The lead came off (the client stops drawing it).
     pub const REMOVE_LEASH: u8 = 63;
@@ -1952,11 +1954,12 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
         MobUpdate::Drank { id, milk } => out.push(actor_event_packet(*id, if *milk { ev::DRINK_MILK } else { ev::DRINK_POTION })),
         MobUpdate::Shrugged { id, kind } => out.push(actor_event_data(*id, ev::HURT_WITHOUT_DAMAGE, hurt_cause(*kind), None)),
         MobUpdate::BedrockAttack { id } => out.push(actor_event_packet(*id, ev::START_ATTACKING)),
+        MobUpdate::LandingDust { id } => out.push(actor_event_packet(*id, ev::GROUND_DUST)),
         // /kill has no hurt animation on Bedrock, only the death.
         MobUpdate::Damage { kind: DamageKind::Kill, .. } => {}
-        MobUpdate::Damage { id, kind, .. } => {
+        MobUpdate::Damage { id, kind, at, .. } => {
             let cause = hurt_cause(*kind);
-            out.push(actor_event_data(*id, ev::HURT, cause, (cause == HURT_BY_FALL).then_some(shown.pos)));
+            out.push(actor_event_data(*id, ev::HURT, cause, (cause == HURT_BY_FALL).then_some(at.unwrap_or(shown.pos))));
         }
         // BDS 1.26.71: a vindicator's or frostbite's blow (and its throw) is an attack event,
         // not a swing; a ravager's comes from its Java entity event 4 alone.

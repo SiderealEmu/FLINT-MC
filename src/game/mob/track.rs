@@ -98,6 +98,10 @@ pub enum MobUpdate {
     BedrockAttack {
         id: i32,
     },
+    /// Came down hard (Bedrock only: Java is sent the particles).
+    LandingDust {
+        id: i32,
+    },
     /// Shrugged off a hit (a sulfur cube with a block inside; Bedrock only, see
     /// `Action::Shrugged`).
     Shrugged {
@@ -111,6 +115,8 @@ pub enum MobUpdate {
         attacker: Option<i32>,
         direct: Option<i32>,
         pos: Option<[f64; 3]>,
+        /// Where the mob is now (its move is sent later).
+        at: Option<[f64; 3]>,
     },
     /// Swung an arm (0 main hand, 3 off hand as Java `ANIMATE` actions).
     Swing {
@@ -158,6 +164,7 @@ impl MobUpdate {
             | MobUpdate::Event { id, .. }
             | MobUpdate::Drank { id, .. }
             | MobUpdate::BedrockAttack { id }
+            | MobUpdate::LandingDust { id }
             | MobUpdate::Shrugged { id, .. }
             | MobUpdate::Damage { id, .. }
             | MobUpdate::Swing { id, .. }

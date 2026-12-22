@@ -321,7 +321,7 @@ impl Sim {
     /// box if that has a shape, else the nearest block under the box that has. Fences and
     /// walls hold a player up from the block below. In the air it is whatever is right
     /// under the feet (`getOnPos`).
-    fn player_support(&self, pos: [f64; 3], on_ground: bool) -> (P, u16) {
+    pub(super) fn player_support(&self, pos: [f64; 3], on_ground: bool) -> (P, u16) {
         let y = (pos[1] - 1.0e-5_f32 as f64).floor() as i32;
         let mid = [pos[0].floor() as i32, y, pos[2].floor() as i32];
         if !on_ground {

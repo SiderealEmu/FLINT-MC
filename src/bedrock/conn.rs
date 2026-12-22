@@ -2694,6 +2694,13 @@ impl Conn {
                     });
                 }
             }
+            Event::PlayerBlockSound { id, pos, name, block } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    let extra = if *block != 0 { data::java_to_bedrock()[*block as usize] as i32 } else { -1 };
+                    let (pid, body) = super::mobs::actor_sound(name, *pos, extra, "minecraft:player", false, *id as i64);
+                    self.send(pid, |b| b.extend_from_slice(&body));
+                }
+            }
             Event::PistonArm { x, y, z, sticky, state, progress, last } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     let a = crate::world::encode::bedrock_piston_arm(*x, *y, *z, *sticky, *state, *progress, *last);
@@ -2834,7 +2841,7 @@ impl Conn {
             Event::Air { air } => self.air_event(*air),
             Event::Totem { id } => self.totem_event(*id),
             Event::MapData(u) => self.map_event(u),
-            Event::Teleported { .. } => {}
+            Event::Teleported { .. } | Event::HoneyDrops { .. } => {}
             Event::Teleport(pos) | Event::TeleportBy { pos, .. } | Event::Turned { pos, .. } | Event::LookAt { pos, .. } => {
                 self.pos = *pos;
                 self.teleport(*pos);
@@ -3006,7 +3013,7 @@ impl Conn {
             }
             // /kill has no hurt animation on Bedrock, only the death.
             Event::Hurt { kind: crate::game::DamageKind::Kill, .. } => {}
-            Event::Hurt { id, kind, .. } => self.hurt_event(*id, super::mobs::hurt_cause(*kind)),
+            Event::Hurt { id, kind, pos, .. } => self.hurt_event(*id, super::mobs::hurt_cause(*kind), pos),
             Event::Crit { id, magic } => self.crit(*id, *magic),
             Event::KineticHit { id } => self.actor_event(*id, ACTOR_EVENT_KINETIC_DAMAGE_DEALT, 2),
             Event::Died { id } => {

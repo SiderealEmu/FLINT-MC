@@ -495,6 +495,7 @@ pub trait Behavior: Sync + Send {
     fn sensitive_to_water(&self, m: &Mob) -> bool {
         false
     }
+    /// False for types whose `checkFallDamage` does nothing: landing means nothing to them.
     fn causes_fall_damage(&self, m: &Mob) -> bool {
         true
     }

@@ -1911,9 +1911,8 @@ impl Conn {
     }
 
     /// The hurt animation. A fall says where, as Mojang's server does.
-    pub(super) fn hurt_event(&mut self, id: i32, cause: i32) {
-        let at = if id == self.id { Some(self.pos) } else { self.others.get(&id).map(|o| o.pos) };
-        let at = at.filter(|_| cause == crate::bedrock::mobs::HURT_BY_FALL).map(|p| [p.x, p.y + EYE, p.z]);
+    pub(super) fn hurt_event(&mut self, id: i32, cause: i32, pos: &Pos) {
+        let at = (cause == crate::bedrock::mobs::HURT_BY_FALL).then_some([pos.x, pos.y + EYE, pos.z]);
         self.actor_event_at(id, ACTOR_EVENT_HURT, cause, at);
     }
 

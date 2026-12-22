@@ -369,6 +369,13 @@ pub enum Action {
         speed: f32,
         count: i32,
     },
+    /// The dust of a hard landing on the block `state` (`LivingEntity.checkFallDamage`).
+    LandingDust {
+        id: i32,
+        state: u16,
+        pos: [f64; 3],
+        count: i32,
+    },
     /// `Level.destroyBlockProgress`: cracks in a block a mob beats on (stage 0 to 10, -1
     /// for none; breaking it takes `ticks` in all).
     CrackBlock {

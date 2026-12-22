@@ -806,9 +806,6 @@ impl Behavior for Chicken {
     fn offspring(&self, a: &mut Mob, b: Option<&Mob>, _cx: &mut Cx) -> Option<Mob> {
         Some(self.0.offspring(a, b))
     }
-    fn causes_fall_damage(&self, _m: &Mob) -> bool {
-        false
-    }
     fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
         (self.0.sounds(m).ambient, "ambient")
     }

@@ -199,6 +199,6 @@ fn a_player_takes_the_fall_of_a_mount() {
     // Whoever cannot be hurt does not mind.
     let c = join(&mut t, [2.5, GROUND, 40.5]).0;
     t.players.get_mut(&c).unwrap().gamemode = 1;
-    t.player_fell(c, 20.0, 1.0, 20.0, DamageKind::Fall);
+    t.player_fell(c, 20.0, 1.0, 20.0, DamageKind::Fall, [2.5, GROUND, 40.5]);
     assert_eq!(t.players[&c].health, 20.0);
 }
