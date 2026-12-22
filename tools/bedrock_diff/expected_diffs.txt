@@ -207,7 +207,14 @@ sky/*/LevelEvent[event 3004] (only-flint)  # Flint says "thunder stopped" whenev
 # ---------------------------------------------------------------- mobs
 # Flint's mobs are Java mobs translated for Bedrock clients, so their data is built differently.
 summon/*/AddActor[mob*]:EntityMetadata.<keys not sent> (missing)  # Mojang sends its whole entity data table
-summon/*/AddActor[mob*]:EntityMetadata.* (*)  # TODO: sizes, variants and flags are translated from Java and not yet compared mob by mob
+summon/*/AddActor[mob*]:EntityMetadata.Flag.Silent (extra)  # Flint plays mob sounds itself and tells the client not to
+summon/*/AddActor[mob*]:EntityMetadata.Flag.Breathing (extra)  # Mojang says so a tick later
+summon/*/AddActor[mob*]:EntityMetadata.Flag.Walk (*)  # Mojang's mob falls the last bit to the ground as it appears
+summon/*/AddActor[mob zombie]:EntityMetadata.Flag.DoorBreaker (missing)  # chance: one zombie in ten breaks doors
+summon/*/AddActor[mob villager]:EntityMetadata.Variant (value)  # Mojang's villager is summoned with a random profession
+summon/*/AddActor[mob slime]:EntityMetadata.* (value)  # slimes come in three sizes by chance
+summon/*/AddActor[mob*]:EntityMetadata.Flag.Baby (*)  # one in ten or so comes as a baby, with a baby's scale (the bodies of all kinds, grown and young, are compared by Flint's own tests with src/bedrock/mob_table.txt)
+summon/*/AddActor[mob*]:EntityMetadata.Scale (value)  # as above
 summon/*/AddActor[mob*]:Attributes.* (*)  # Flint sends health and the attributes a client shows
 summon/*/AddActor[mob*]:EntityProperties.* (value)  # an animal's voice (sound variant) is picked at random
 summon/*/AddActor[mob*]:*Yaw (value)  # a summoned mob faces a random way

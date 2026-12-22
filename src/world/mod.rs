@@ -1486,6 +1486,13 @@ impl World {
         self.live(ChunkPos::of_block(x, z)).chunk.read().get(x & 15, y - min_y(), z & 15)
     }
 
+    /// The block to ask what can lean on it and whether it carries redstone power: the one
+    /// there, but for an open shulker box one with just its back (`getBlockSupportShape`).
+    #[inline]
+    pub fn support(&self, x: i32, y: i32, z: i32) -> u16 {
+        self.lids.stand_in([x, y, z]).unwrap_or_else(|| self.get_block(x, y, z))
+    }
+
     /// `get_block` for many reads close together.
     #[inline]
     pub fn block_near(&self, near: &Near, x: i32, y: i32, z: i32) -> u16 {
@@ -1511,13 +1518,6 @@ impl World {
             _ => &place.insert((pos, find(pos)?)).1,
         };
         Some(l.chunk.read().get(x & 15, y - min_y(), z & 15))
-    }
-
-    /// The block to ask what can lean on it and whether it carries redstone power: the one
-    /// there, but for an open shulker box one with just its back (`getBlockSupportShape`).
-    #[inline]
-    pub fn support(&self, x: i32, y: i32, z: i32) -> u16 {
-        self.lids.stand_in([x, y, z]).unwrap_or_else(|| self.get_block(x, y, z))
     }
 
     /// Sky light at a block (15 above the world, 0 below it; always 0 in the Nether).

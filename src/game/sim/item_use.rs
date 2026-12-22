@@ -429,7 +429,7 @@ impl Sim {
             self.set_block_flags(p, kind::set_int(state, "level", (kind::get_int(state, "level") + 1) % 16), fl::CLIENTS);
             self.swing_server(id, hand);
         }
-        Use::Done
+        Use::Bare
     }
 
     /// The puff of water boiling away in the Nether (`BucketItem.emptyContents`).

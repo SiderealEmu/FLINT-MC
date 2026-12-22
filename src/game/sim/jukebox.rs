@@ -107,7 +107,7 @@ impl Sim {
         }
         self.jukebox_pop(pos);
         self.broadcast(Event::Swing { id });
-        Use::Done
+        Use::Bare
     }
 
     /// `setPlacedBy`: a jukebox item that carries a disc in its block entity data is placed

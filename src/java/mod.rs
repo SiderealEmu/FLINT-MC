@@ -4,6 +4,7 @@ pub mod auth;
 mod codec;
 mod conn;
 mod http;
+mod keys;
 mod mobs;
 pub mod packets;
 mod services;
