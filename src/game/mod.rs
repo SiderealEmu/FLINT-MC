@@ -39,6 +39,7 @@ pub mod gameevent;
 pub mod inventory;
 pub mod item;
 pub mod item_defaults;
+pub mod item_ways;
 pub mod kind;
 pub mod loot;
 pub mod loot_context;
@@ -57,7 +58,7 @@ pub mod recipe_book;
 pub mod recipe_net;
 pub mod rules;
 pub mod sequences;
-mod player;
+pub(crate) mod player;
 mod sim;
 pub mod command_out;
 pub mod time;
@@ -518,17 +519,25 @@ pub enum Event {
     /// `id` landed on a honey block, or slides down its side: drops of honey (Java entity
     /// events 54 and 53).
     HoneyDrops { id: i32, landed: bool },
+    /// This player is out of breath: bubbles (Java entity event 67).
+    Drowning { id: i32 },
     /// An explosion's effects: its sound and particles, and how many blocks it hit.
     Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool, blast: Blast },
     /// A game state change for this player (`ClientboundGameEventPacket`), such as 6, an
     /// arrow of theirs hitting a player.
     GameEvent { event: u8, value: f32 },
     /// An item this player can't use for `ticks` (ender pearls, wind charges).
-    Cooldown { item: u16, ticks: i32 },
+    /// (`ItemStack::cooldown_group`.)
+    Cooldown { group: std::borrow::Cow<'static, str>, ticks: i32 },
     /// A push added to the player's own motion (explosion knockback).
     Impulse([f64; 3]),
     /// The same for the vehicle or mount the player steers; `vel` is its motion with the push.
     MountImpulse { id: i32, push: [f64; 3], vel: [f64; 3] },
+    /// What an operator's Java client asked to be told (sim/debug_views.rs): how long a tick
+    /// took, in nanoseconds (all of it, the tick, what came after it, the rest)...
+    DebugSample([i64; 4]),
+    /// ...and something about an entity, by debug subscription id, as the client reads it.
+    DebugValue { id: i32, what: u8, value: Arc<[u8]> },
     /// A Bedrock level sound event (registry name, such as "power.on") with its extra data.
     /// When `state` is not air its Bedrock block runtime id is sent as the extra data (door
     /// and button sounds pick the block's own sound set). `entity` names the entity type
@@ -725,6 +734,12 @@ pub enum Event {
 }
 
 impl Event {
+    /// What Bedrock players hear when something breaks in someone's hands or on their body,
+    /// the one it belonged to included (Java clients know from `ItemBroke`).
+    pub fn break_sound(pos: [f64; 3]) -> Event {
+        Event::LevelSound { pos, name: "break", extra: -1, state: 0, entity: "" }
+    }
+
     /// The player is put somewhere else: what its client said before it knew no longer counts.
     pub fn places(&self) -> bool {
         matches!(self, Event::Teleport(_) | Event::TeleportBy { .. } | Event::ChangeDimension(_) | Event::YouRespawned { .. })
@@ -838,6 +853,8 @@ pub enum ToGame {
     /// What a Java player's settings say of its skin: the layers that show (a bit each) and
     /// whether it is left-handed.
     SkinLayers { id: i32, parts: u8, left_handed: bool },
+    /// Which debug subscriptions a Java client wants, a bit each (sim/debug_views.rs).
+    DebugSubscriptions { id: i32, asked: u16 },
     /// A Java client loaded the resource pack built from what plugins add.
     HasPack { id: i32 },
     /// The chunk radius the connection keeps sent to the client now (its tuned view
@@ -979,7 +996,7 @@ impl ToGame {
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
             ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } => None,
-            ToGame::HasPack { id } => Some(*id),
+            ToGame::HasPack { id } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
         }
     }
 }

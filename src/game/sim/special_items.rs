@@ -54,9 +54,9 @@ impl Sim {
         if stack.info().name != "goat_horn" {
             return false;
         }
-        let item = stack.id;
+        let (item, held) = (stack.id, stack.clone());
         let horn = stack.component("instrument").and_then(Tag::as_str).map(strip).map_or(HORNS.first(), |i| HORNS.iter().find(|h| h.0 == i));
-        let Some(&(_, java, bedrock)) = horn.filter(|_| !self.on_cooldown(id, item)) else { return true };
+        let Some(&(_, java, bedrock)) = horn.filter(|_| !self.on_cooldown(id, stack)) else { return true };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let start = self.tick;
         if let Some(p) = self.players.get_mut(&id) {
@@ -68,7 +68,7 @@ impl Sim {
         self.sound_from(Some(id), id, pos, java, volume, 1.0, 2);
         self.broadcast_near(pos, HORN_RANGE, Event::PlayerSound { id, pos: [pos[0], pos[1] + 1.52, pos[2]], name: bedrock, extra: -1 });
         self.game_event(GameEvent::InstrumentPlay, pos, GameCtx::by(id));
-        self.start_cooldown(id, item, HORN_TICKS as i32);
+        self.start_cooldown(id, &held, HORN_TICKS as i32);
         self.award_item_stat(id, stats::USED, item, 1);
         true
     }

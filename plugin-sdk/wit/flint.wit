@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.47.0;
+package flint:plugin@0.48.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1613,15 +1613,55 @@ interface types {
         item: item-stack,
     }
 
+    /// What players may do with an open slot of an item menu.
+    enum slot-use {
+        /// Put items in and take them out, as in a chest.
+        put-and-take,
+        /// Take what is in it, always the whole stack, and put nothing in: the result of a
+        /// workbench, a reward. The plugin is asked first (`on-menu-take`).
+        take,
+    }
+
+    /// A slot of an item menu that is no button: players use it as they do a chest's.
+    record open-slot {
+        /// Counted from 0 at the top left, as in `menu-item`.
+        slot: u32,
+        what: slot-use,
+        /// Which items go in: ids (`minecraft:emerald`, a plugin's `gems:ruby`) and item
+        /// tags with a `#` (`#minecraft:swords`). Empty: every item.
+        only: list<string>,
+        /// The most items that go in (0: as many as make a stack).
+        most: u8,
+    }
+
+    /// What becomes of the items in the open slots of an item menu.
+    variant menu-keeping {
+        /// What is left in the slots to put things into goes back to the player when the menu
+        /// closes, as from a crafting table; what does not fit is dropped at their feet.
+        give-back,
+        /// They are the plugin's: `on-menu-close` brings them, and the player has them no
+        /// more. (If the plugin is stopped while the menu is open they go back.)
+        hand-over,
+        /// They are in the stash of this name (see `stash-items`), before, while and after
+        /// the menu is open: each open slot shows the stash's slot of the same number.
+        /// Everybody who has a menu with that stash open sees and moves the same items.
+        stash(string),
+    }
+
     /// A screen like a chest's that shows items to click: `rows` rows of nine slots
-    /// above the player's own inventory. Nobody can take its items or put any in.
+    /// above the player's own inventory. Nobody can take its items or put any in, except
+    /// where it says so (`open`).
     record item-menu {
         title: string,
         /// 1 to 6. A Bedrock chest has 3 or 6 rows, so a Bedrock player sees a menu of
         /// up to 3 rows as 3 and a bigger one as 6, with the extra slots empty.
         rows: u8,
-        /// The slots that hold something; the others are empty.
+        /// The slots that hold something; the others are empty. (Not for open slots that show
+        /// a stash.)
         items: list<menu-item>,
+        /// The slots players can put items into or take them out of. All others are buttons.
+        open: list<open-slot>,
+        keeping: menu-keeping,
     }
 
     /// How a player clicked a slot of an item menu.
@@ -1968,7 +2008,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team};
+    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -2051,8 +2091,29 @@ interface server {
     /// Change what one slot of the menu this plugin is showing the player holds (none:
     /// nothing). The menu stays open.
     set-menu-item: func(player: s32, slot: u32, item: option<item-stack>);
+    /// What is in the open slots of the menu this plugin is showing the player.
+    menu-items: func(player: s32) -> list<menu-item>;
     /// Close the menu this plugin is showing the player.
     close-menu: func(player: s32);
+
+    // ----- stashes -----
+
+    /// What is in one of this plugin's stashes: 54 slots the server keeps items in, saved
+    /// with the world and shown by item menus (`menu-keeping`). A backpack, a guild's vault,
+    /// a mailbox. A name is up to 64 of a to z, 0 to 9, `_` and `-` (a player's `uuid` is one).
+    /// A stash nobody has put anything into is empty.
+    stash-items: func(name: string) -> result<list<menu-item>, string>;
+    /// Put an item into one slot (0 to 53) of a stash, in place of what is there; none
+    /// empties it. Whoever looks at it sees the change.
+    set-stash-item: func(name: string, slot: u32, item: option<item-stack>) -> result<_, string>;
+    /// Put an item into the first `slots` slots of a stash as a hopper would: onto stacks of
+    /// the same item, then into empty slots. Returns what found no place.
+    add-to-stash: func(name: string, slots: u32, item: item-stack) -> result<option<item-stack>, string>;
+    /// Throw a stash away with everything in it. Menus that show it close. False when there
+    /// was nothing in it.
+    remove-stash: func(name: string) -> result<bool, string>;
+    /// The names of this plugin's stashes that hold something, in order.
+    stashes: func() -> list<string>;
     /// Show a player a boss bar, or change one that is shown. `id` is the plugin's own
     /// name for the bar; a plugin can show a player several.
     set-boss-bar: func(player: s32, id: string, bar: boss-bar);
@@ -2766,7 +2827,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, announcement, teleport-cause, weather};
+    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, announcement, teleport-cause, weather};
 
     // ----- players coming and going -----
 
@@ -2994,10 +3055,20 @@ interface events {
     /// number `show-menu` returned; `slot` counts from 0 at the top left). Nothing moves:
     /// what the click does is up to the plugin.
     on-menu-click: func(player: player, menu: u32, slot: u32, click: menu-click) -> outcome;
+    /// A player is about to take what is in a slot of the kind `take` of an item menu this
+    /// plugin showed them. Use up what it costs here, with `set-menu-item`: the item is the
+    /// player's as this returns, unless the outcome is `cancel`. (Work out the next result in
+    /// `on-menu-change`, which comes after.)
+    on-menu-take: func(player: player, menu: u32, slot: u32, item: item-stack) -> outcome;
+    /// A player changed what is in open slots of an item menu this plugin showed them:
+    /// these. It comes with the plugins' next turn, once for all that was done until then;
+    /// `menu-items` says what is there now. What the plugin itself changes is not told.
+    on-menu-change: func(player: player, menu: u32, slots: list<u32>) -> outcome;
     /// An item menu this plugin showed is gone from the player's screen: they closed
     /// it, another screen took its place, the plugin closed it, or they left the server
-    /// (then this comes before `on-quit`).
-    on-menu-close: func(player: player, menu: u32) -> outcome;
+    /// (then this comes before `on-quit`). `items` is what its open slots held; whose they
+    /// are now, the menu's `keeping` says.
+    on-menu-close: func(player: player, menu: u32, items: list<menu-item>) -> outcome;
 
     // ----- plugins -----
 

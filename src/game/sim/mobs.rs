@@ -29,7 +29,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Mobs {
     /// By id; ids grow, so this is also the order mobs joined (vanilla ticks entities in
     /// the order they were added).
-    pub list: BTreeMap<i32, Box<Mob>>,
+    pub list: super::moblist::MobList,
+    /// The last picture made of them this tick (`picture.rs`).
+    pub kept: Option<super::picture::Kept>,
     /// Those nobody walks through, and the tick and next id they were looked for at
     /// (`Sim::find_solids`).
     pub solids: ((u64, i32), Vec<i32>),
@@ -261,6 +263,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         hurt_mob: m.last_hurt_mob.map(|id| (id, m.last_hurt_mob_time as u64)),
         vehicle: m.vehicle,
         effects: m.effects.iter().fold(0, |a, e| a | 1 << e.id),
+        hides: crate::game::item_ways::hides([slot::MAINHAND, slot::OFFHAND, slot::FEET, slot::LEGS, slot::CHEST, slot::HEAD].map(|s| &m.equipment[s])),
     }
 }
 
@@ -353,6 +356,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         hurt_mob: p.hurt_mob,
         vehicle: p.vehicle,
         effects: p.effects.iter().fold(0, |a, e| a | 1 << e.id),
+        hides: crate::game::item_ways::hides([p.inv.selected, inventory::OFFHAND, inventory::FEET, inventory::LEGS, inventory::CHEST, inventory::HEAD].map(|s| &p.inv.slots[s])),
     }
 }
 
@@ -388,90 +392,6 @@ impl Sim {
             ask_targets: self.plugins.wants(crate::plugin::Ev::Target),
             now,
         }
-    }
-
-    pub(super) fn mob_scene(&self) -> Scene {
-        let mut ents: Vec<Ent> = Vec::with_capacity(self.players.len() + self.mobs.list.len());
-        let now = self.world.game_time();
-        ents.extend(self.players.values().map(|p| player_ent(p, now)));
-        let mut lead_holders = Vec::new();
-        // Leads that still look for their holder (for a tick after a load, as a rule).
-        let mut waiting = Vec::new();
-        // The list is by id, so these come sorted. (All in one pass: this picture is taken for
-        // every hit and every new mob outside the mobs' own turn too.)
-        let (mut villagers, mut traders, mut llamas) = (Vec::new(), Vec::new(), Vec::new());
-        let teams = !self.cmd.scores.teams.is_empty();
-        for m in self.mobs.list.values().filter(|m| !m.removed) {
-            ents.push(mob_ent(m));
-            if teams {
-                self.lend_team(m, ents.last_mut().expect("just added"));
-            }
-            match m.leash {
-                Some(mob::Leash::Entity(h, _)) if h < m.id && self.mobs.list.contains_key(&h) => lead_holders.push(h),
-                Some(mob::Leash::Uuid(u)) => waiting.push((m.id, u)),
-                _ => {}
-            }
-            match m.ty {
-                mob::types_gen::id::VILLAGER => villagers.push(mob::kinds::villager::scene_ent(m, now as i64)),
-                mob::types_gen::id::WANDERING_TRADER => traders.push((m.id, mob::kinds::wandering_trader::despawn_delay(m))),
-                _ if m.t.is_a(mob::types_gen::base::LLAMA) => {
-                    llamas.push(mob::kinds::llama::scene_ent(m));
-                    // A llama walks to where the older llama it follows is by now.
-                    if let Some(h) = mob::kinds::horse::state(m).and_then(|s| s.caravan).filter(|&h| h < m.id) {
-                        lead_holders.push(h);
-                    }
-                }
-                _ => {}
-            }
-        }
-        let mut s = Scene::new(ents);
-        (s.villagers, s.traders, s.llamas) = (villagers, traders, llamas);
-        lead_holders.extend(waiting.into_iter().filter_map(|(id, u)| s.by_uuid(u).filter(|e| !e.player && e.id < id).map(|e| e.id)));
-        lead_holders.sort_unstable();
-        lead_holders.dedup();
-        s.lead_holders = lead_holders;
-        s.teams = self.scene_teams();
-        s.sequences = Some(self.sequences.clone());
-        s.open = self.openers.keys().copied().collect();
-        s.full_hives = self.eng.spawners.hive.iter().filter(|(_, h)| h.full()).map(|(p, _)| *p).collect();
-        // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
-        s.moves = self.players.values().filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3]).map(|p| (p.snap.id, p.melee.known)).collect();
-        s.moves.sort_unstable_by_key(|m| m.0);
-        s.riders = self.players.values().filter(|p| p.vehicle.is_some()).map(|p| mob::steer::RideInput { player: p.snap.id, keys: p.ride_keys, stick: p.ride_stick, server: p.server_steers }).collect();
-        s.raids = self.raid_infos();
-        // Dropped items, for the mobs that pick things up.
-        let items: Vec<mob::scene::ItemEnt> = self
-            .entities
-            .iter()
-            .filter_map(|(&id, e)| match &e.body {
-                Body::Item { stack, pickup_delay } if !stack.is_empty() => Some(mob::scene::ItemEnt { id, pos: e.pos, stack: stack.clone(), delayed: *pickup_delay > 0 }),
-                _ => None,
-            })
-            .collect();
-        if !items.is_empty() {
-            s.set_items(items);
-        }
-        s
-    }
-
-    /// `TamableAnimal.getTeam`: a tamed animal on no team counts for its owner's.
-    fn lend_team(&self, m: &Mob, e: &mut Ent) {
-        if e.team.is_none() && m.owner.is_some() && m.t.is_a(mob::types_gen::base::TAMABLEANIMAL) {
-            e.team = self.players.all().find(|p| Some(p.snap.uuid) == m.owner).and_then(|p| p.team.clone());
-        }
-    }
-
-    /// What the teams of the scoreboard say about shoving and harming.
-    fn scene_teams(&self) -> Teams {
-        let rules = self
-            .cmd
-            .scores
-            .teams
-            .iter()
-            .map(|t| TeamRule { name: Arc::from(t.name.as_str()), collision: Collision::by_name(&t.collision), friendly_fire: t.friendly_fire })
-            .filter(|r| r.collision != Collision::Always || !r.friendly_fire)
-            .collect();
-        Teams { pvp: self.s.pvp, rules }
     }
 
     /// `ServerPlayer.pushEntities`: each player shoves the mobs and players it touches, and
@@ -652,7 +572,7 @@ impl Sim {
     /// `finalizeSpawn` for a mob as it comes from its constructor, then `last`, then the world.
     fn finish_spawn(&mut self, mut m: Mob, reason: SpawnReason, last: impl FnOnce(Mob) -> Mob) -> i32 {
         let env = self.mob_env();
-        let scene = self.mob_scene();
+        let scene = self.scene_now();
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
@@ -958,7 +878,7 @@ impl Sim {
             return false;
         }
         let env = self.mob_env();
-        let scene = self.mob_scene();
+        let scene = self.scene_now();
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
@@ -1081,7 +1001,7 @@ impl Sim {
             return None;
         }
         let env = self.mob_env();
-        let scene = self.mob_scene();
+        let scene = self.scene_now();
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
@@ -1121,7 +1041,7 @@ impl Sim {
         for id in riding {
             self.refresh_steering(id);
         }
-        let mut scene = self.mob_scene();
+        let mut scene = self.take_scene();
         self.tick_minecarts(&env, &mut scene);
         let world = self.world.clone();
         let region = Region::new(&world);
@@ -1300,7 +1220,7 @@ impl Sim {
             return;
         }
         let env = self.mob_env();
-        let scene = self.mob_scene();
+        let scene = self.scene_now();
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
@@ -1955,7 +1875,7 @@ impl Sim {
         let owner_before = self.mobs.list.get(&target).and_then(|m| m.owner);
         let before = self.mobs.list.get(&target).map_or((false, 0), |m| (m.tame(), m.in_love));
         let env = self.mob_env();
-        let scene = self.mob_scene();
+        let scene = self.scene_now();
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
@@ -2214,7 +2134,7 @@ impl Sim {
         let weapon = self.players.get(&id).map(|p| p.inv.held()).or_else(|| Some(&self.mobs.list.get(&id)?.equipment[mob::slot::MAINHAND]));
         let bane = weapon.map_or(0, |w| w.enchantment("bane_of_arthropods"));
         let env = self.mob_env();
-        let scene = self.mob_scene();
+        let scene = self.scene_now();
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
@@ -2330,6 +2250,7 @@ impl Sim {
         if !updates.is_empty() {
             self.broadcast(Event::MobUpdates(updates.into()));
         }
+        self.tell_minds();
         self.track_boss_bars();
     }
 }

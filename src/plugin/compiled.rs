@@ -217,6 +217,6 @@ mod tests {
         assert!(component(&engine, &file, &folder).is_err());
         assert_eq!(names().len(), 1);
         assert!(component(&engine, &more, &more.join("no folder")).is_ok());
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

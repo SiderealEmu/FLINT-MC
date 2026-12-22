@@ -140,7 +140,32 @@ pub enum Mem {
     UnreachableTransportBlockPositions,
 }
 
+/// A Rust name as Minecraft's registries spell theirs.
+fn snake(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_uppercase() && !out.is_empty() {
+            out.push('_');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
 impl Mem {
+    /// Its registry name without the namespace, saved or not.
+    pub fn path(self) -> String {
+        match self {
+            Mem::NearestLivingEntities => "mobs".to_string(),
+            Mem::NearestVisibleLivingEntities => "visible_mobs".to_string(),
+            Mem::NearestVisibleAttackablePlayer => "nearest_visible_targetable_player".to_string(),
+            Mem::NearestVisibleAttackablePlayers => "nearest_visible_targetable_players".to_string(),
+            Mem::LongJumpCooldownTicks => "long_jump_cooling_down".to_string(),
+            Mem::BreezeShootRecovering => "breeze_shoot_recover".to_string(),
+            _ => snake(&format!("{self:?}")),
+        }
+    }
+
     /// The registry name of a memory that has a codec (the ones vanilla saves).
     pub fn name(self) -> Option<&'static str> {
         Some(match self {
@@ -393,6 +418,28 @@ impl Mind {
     }
     fn slot_mut(&mut self, k: Mem) -> Option<&mut Slot> {
         self.slots.binary_search_by_key(&k, |s| s.mem).ok().map(|i| &mut self.slots[i])
+    }
+
+    /// The active activities by name (`DebugBrainDump`).
+    pub fn activities(&self) -> Vec<String> {
+        self.active.iter().map(|a| snake(&format!("{a:?}"))).collect()
+    }
+
+    /// Every registered memory, what is in it and how long it stays, sorted by name
+    /// (`DebugBrainDump.getMemoryDescriptions`).
+    pub fn describe(&self) -> Vec<String> {
+        let mut all: Vec<String> = self
+            .slots
+            .iter()
+            .map(|s| match &s.val {
+                None => format!("{}: -", s.mem.path()),
+                Some(v) if s.ttl == NEVER => format!("{}: {v:?}", s.mem.path()),
+                Some(v) => format!("{}: {v:?} (ttl: {})", s.mem.path(), s.ttl),
+            })
+            .map(|text| if text.chars().count() > 255 { text.chars().take(252).chain("...".chars()).collect() } else { text })
+            .collect();
+        all.sort();
+        all
     }
 
     /// Whether the mob has a brain at all.

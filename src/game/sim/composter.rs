@@ -5,7 +5,9 @@
 use super::interact::Use;
 use super::update::P;
 use super::*;
-use crate::game::blockfx::tables::compost_chance;
+use crate::game::item_ways::Compost;
+use crate::game::predicate::int_provider;
+use super::commands::predicate::LootCtx;
 
 const LEVELS: [&str; 9] = ["0", "1", "2", "3", "4", "5", "6", "7", "8"];
 
@@ -43,10 +45,9 @@ impl Sim {
         let Some(p) = self.players.get(&id) else { return Use::Pass };
         let stack = p.inv.slots[slot].clone();
         let fill = level(state);
-        let chance = if stack.is_empty() { 0 } else { compost_chance(stack.id) };
-        if fill < 8 && chance > 0 {
+        if fill < 8 && let Some(compost) = stack.compost() {
             if fill < 7 {
-                self.composter_add(pos, state, chance, Some(id));
+                self.composter_add(pos, state, compost, Some(id));
                 self.consume_one(id, slot);
             }
             self.swing(id);
@@ -62,20 +63,27 @@ impl Sim {
 
     /// `addLayer` and the level event that follows it everywhere: an empty composter always
     /// takes a layer, otherwise the item's chance decides. The composter's new state.
-    fn composter_add(&mut self, pos: P, state: u16, chance: u8, by: Option<i32>) -> u16 {
-        let new = self.composter_layer(pos, state, chance, by);
+    fn composter_add(&mut self, pos: P, state: u16, compost: Compost, by: Option<i32>) -> u16 {
+        let new = self.composter_layer(pos, state, compost, by);
         self.composter_fill_effects(pos, new != state);
         new
     }
 
     /// `ComposterBlock.addLayer` alone: an empty composter always takes a layer, otherwise
     /// the item's chance decides. The composter's new state.
-    pub(super) fn composter_layer(&mut self, pos: P, state: u16, chance: u8, by: Option<i32>) -> u16 {
+    pub(super) fn composter_layer(&mut self, pos: P, state: u16, compost: Compost, by: Option<i32>) -> u16 {
         let fill = level(state);
-        if !(fill == 0 || fastrand::u8(..100) < chance) {
+        let layers = match compost {
+            Compost::Chance(chance) => (fill == 0 || fastrand::u8(..100) < chance) as i32,
+            Compost::Layers(t) => int_provider(t).map_or(0, |p| {
+                let origin = Some(pos.map(|c| c as f64 + 0.5));
+                self.get_int(&p, &LootCtx { origin, block: Some((state, pos)), interacting: by, ..Default::default() }, 0)
+            }),
+        };
+        if layers <= 0 {
             return state;
         }
-        let to = (fill + 1).min(7);
+        let to = (fill as i32).saturating_add(layers).min(7) as usize;
         let new = registry().with_prop(state, "level", LEVELS[to]);
         self.set_block(pos[0], pos[1], pos[2], new, true);
         self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(by, new));
@@ -140,7 +148,7 @@ impl Sim {
 
     /// `InputContainer.canPlaceItemThroughFace`: a compostable item, while there is room.
     pub(super) fn composter_accepts(&self, pos: P, ty: &str, s: &ItemStack) -> bool {
-        ty == "composter_in" && compost_chance(s.id) > 0 && container_of(self.bs(pos)) == Some("composter_in")
+        ty == "composter_in" && s.compost().is_some() && container_of(self.bs(pos)) == Some("composter_in")
     }
 
     /// A hopper put a stack into the slot (it composts at once) or took the bone meal out
@@ -149,7 +157,9 @@ impl Sim {
         let state = self.bs(pos);
         match ty {
             "composter_in" if !new.is_empty() && container_of(state) == Some("composter_in") => {
-                self.composter_add(pos, state, compost_chance(new.id), None);
+                if let Some(compost) = new.compost() {
+                    self.composter_add(pos, state, compost, None);
+                }
             }
             "composter_out" if new.is_empty() && level(state) == 8 => self.composter_empty(pos, state, None),
             _ => {}

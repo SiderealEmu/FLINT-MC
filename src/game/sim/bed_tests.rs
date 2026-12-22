@@ -158,6 +158,21 @@ fn sleeping_through_the_night() {
     assert_eq!(s.players[&a].sleep.counter, 0);
 }
 
+/// `LivingEntity.startSleeping`: whoever sits in a cart gets out of it into the bed.
+#[test]
+fn getting_into_bed_from_a_cart() {
+    let mut s = sim("bed-cart");
+    let head = bed(&mut s, "red_bed", [0, -60, 0], "south");
+    let (a, _ra) = join(&mut s, [2.5, -60.0, 0.5]);
+    night(&mut s);
+    let cart = s.summon("minecart", [2.5, -60.0, 0.5]).unwrap();
+    assert!(s.start_riding(a, cart, true));
+    right_click(&mut s, a, head);
+    let p = &s.players[&a];
+    assert_eq!((p.sleep.bed, p.vehicle.is_some(), p.snap.pos.x, p.snap.pos.z), (Some(head), false, 0.5, 1.5));
+    assert!(s.mobs.list[&cart].passengers.is_empty());
+}
+
 #[test]
 fn half_the_players_asleep_is_not_enough() {
     let mut s = sim("bed-two");

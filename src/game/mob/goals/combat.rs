@@ -13,8 +13,8 @@ pub const DEFAULT_ATTACK_REACH: f64 = 0.8282842712474619; // sqrt(2.04f) - 0.6f
 /// `Mob.isWithinMeleeAttackRange`: close enough, and with a spear not too close.
 pub fn within_melee_range(m: &Mob, t: &Ent) -> bool {
     let b = m.attack_box();
-    if super::spear::held_spear(m).is_some() {
-        let (near, far) = crate::game::sim::spear::MOB_RANGE;
+    if let Some(range) = m.equipment[super::super::slot::MAINHAND].attack_range() {
+        let (near, far) = range.of_mob();
         return b.inflate(far, 0.0, far).intersects(&t.bb) && !b.inflate(near, 0.0, near).intersects(&t.bb);
     }
     let attack = super::super::super::physics::Aabb { min: [b.min[0] - DEFAULT_ATTACK_REACH, b.min[1], b.min[2] - DEFAULT_ATTACK_REACH], max: [b.max[0] + DEFAULT_ATTACK_REACH, b.max[1], b.max[2] + DEFAULT_ATTACK_REACH] };

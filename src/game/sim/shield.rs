@@ -90,8 +90,7 @@ impl BlocksAttacks {
     fn of(stack: &ItemStack) -> Option<BlocksAttacks> {
         match stack.component("blocks_attacks") {
             Some(Tag::Compound(c)) => Some(Self::parse(c)),
-            Some(_) => None,
-            None => stack.info().blocks_attacks.then(Self::shield),
+            _ => stack.is_shield().then(Self::shield),
         }
     }
 
@@ -275,7 +274,7 @@ impl Sim {
         if ticks <= 0 {
             return;
         }
-        self.start_cooldown(id, stack.id, ticks);
+        self.start_cooldown(id, &stack, ticks);
         self.stop_using(id);
         if let Some(s) = ba.disabled_sound.as_deref() {
             self.shield_sound(me, s, 0.8);
@@ -309,21 +308,23 @@ impl Sim {
     }
 
     /// Bedrock players raise a shield by sneaking with it in either hand (main hand first)
-    /// and lower it when they stand up, as Geyser turns it into Java's use and release.
+    /// and lower it when they stand up, as Geyser turns it into Java's use and release. One
+    /// who sits on something holds it up all the time (Mojang's Bedrock server, the
+    /// `seatshield` script of tools/bedrock_diff).
     pub(super) fn bedrock_shield_sneak(&mut self, id: i32, sneaking: bool) {
         let Some(p) = self.players.get(&id) else { return };
         if !matches!(p.snap.edition, Edition::Bedrock) || p.dead || p.gamemode == 3 {
             return;
         }
-        if sneaking {
+        if sneaking || p.vehicle.is_some() {
             if p.using.is_some() {
                 return;
             }
             let main = p.inv.held();
             let off = &p.inv.slots[inventory::OFFHAND];
-            let hand = if BlocksAttacks::of(main).is_some() && !self.on_cooldown(id, main.id) {
+            let hand = if BlocksAttacks::of(main).is_some() && !self.on_cooldown(id, main) {
                 0
-            } else if BlocksAttacks::of(off).is_some() && !self.on_cooldown(id, off.id) {
+            } else if BlocksAttacks::of(off).is_some() && !self.on_cooldown(id, off) {
                 1
             } else {
                 return;

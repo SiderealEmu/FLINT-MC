@@ -76,8 +76,11 @@ pub fn set(m: &mut Mob, cx: &mut Cx, s: usize, stack: ItemStack) {
     }
     let made = stand::made_for(&new);
     if made == Some(s) {
-        let (java, bedrock) = if s == slot::SADDLE { (saddle_sound(m), "saddle") } else { stand::equip_sound(&new) };
-        combat::mob_sound(m, cx, java, bedrock, 1.0, 1.0);
+        match stand::equip_sound(&new) {
+            Some(("entity.horse.saddle", _)) if s == slot::SADDLE => combat::mob_sound(m, cx, saddle_sound(m), "saddle", 1.0, 1.0),
+            Some((java, bedrock)) => combat::mob_sound(m, cx, java, bedrock, 1.0, 1.0),
+            None => {}
+        }
     }
     let event = if made.is_some() { GameEvent::Equip } else { GameEvent::Unequip };
     cx.push(Action::GameEvent { event, pos: m.pos, by: Some(m.id), state: None });

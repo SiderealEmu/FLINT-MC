@@ -1433,7 +1433,7 @@ fn a_plugin_has_worlds_of_its_own() {
         ["no team arena.red", "no team arena.blue", "no objective arena.kills", "tp 1 0.5 -60 0.5", "arena removes arena:match-1", "msg 1 Blue wins, 0 to 3."]
     );
     assert_eq!(run(&mut rt, &mut g, "match", &["end"]), ["msg 1 §cThere is no match"]);
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// What a plugin does to one player: flying, hiding, screens over others' items, a sky of
@@ -1596,9 +1596,9 @@ fn plugins_put_forms_and_bars_on_screens() {
     assert!(g.take().is_empty());
     rt.on_menu_click(&mut g, "menus", &steve, 101, 26, MenuClick::Primary);
     assert_eq!(g.take(), ["menu item menus 1 15: minecraft:clock §bClicks: 4", "close menu menus 1"]);
-    rt.on_menu_close(&mut g, "menus", &steve, 101);
+    rt.on_menu_close(&mut g, "menus", &steve, 101, &[]);
     assert_eq!(g.take(), ["msg 1 §7Come again (4 clicks)"]);
-    rt.on_menu_close(&mut g, "menus", &steve, 101);
+    rt.on_menu_close(&mut g, "menus", &steve, 101, &[]);
     assert!(g.take().is_empty());
 
     // A toast, with the item the plugin wants pictured; what the server says is wrong
@@ -1973,7 +1973,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.47.0", b"flint:plugin/server@0.47.9");
+    let (from, to) = (b"flint:plugin/server@0.48.0", b"flint:plugin/server@0.48.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1992,7 +1992,7 @@ fn bad_plugin_files_are_refused() {
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.47.9, but this server has 0.47.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.48.9, but this server has 0.48.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.

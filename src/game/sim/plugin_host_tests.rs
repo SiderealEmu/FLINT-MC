@@ -1222,8 +1222,8 @@ fn a_plugins_bow_is_drawn_and_let_go() {
     assert_eq!(s.get_data("gems", pl::DataHolder::Entity(arrow), "burst").as_deref(), Some("yes"));
     assert_eq!((bow(&s).damage(), s.item_cooldown(id, "gems:ruby_bow"), s.item_cooldown(id, "gems:wand")), (1, 20, 0));
     let told: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
-    assert!(told.iter().any(|e| matches!(&**e, Event::Cooldown { item, ticks: 20 } if content::cooldown_item(*item) == "gems:ruby_bow")));
-    assert!(!s.on_cooldown(id, content::carrier().unwrap()), "the item it is made of does not rest");
+    assert!(told.iter().any(|e| matches!(&**e, Event::Cooldown { group, ticks: 20 } if group == "gems:ruby_bow")));
+    assert!(!s.on_cooldown(id, &ItemStack::new(content::carrier().unwrap(), 1)), "the item it is made of does not rest");
 
     // It cannot be drawn while it rests, and can after.
     s.use_item(id, 0);

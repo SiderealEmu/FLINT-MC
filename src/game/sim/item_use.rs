@@ -281,7 +281,7 @@ impl Sim {
             // `playerHasBlockingItemUseIntent`: with a shield in the other hand the tool
             // waits for a sneaking click.
             let off = &pl.inv.slots[inventory::OFFHAND];
-            if hand == 0 && !sneaking && (off.info().blocks_attacks || off.component("blocks_attacks").is_some()) {
+            if hand == 0 && !sneaking && off.is_shield() {
                 return false;
             }
             let t = t.to_string();

@@ -26,6 +26,7 @@ pub mod mode {
     pub const PICKUP_ALL: u8 = 6;
 }
 
+#[derive(Clone)]
 pub struct Inventory {
     pub slots: Vec<ItemStack>,
     /// The stack held by the mouse (Java) while a screen is open.

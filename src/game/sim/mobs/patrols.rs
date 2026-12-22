@@ -75,7 +75,7 @@ impl Sim {
         if !(c0..=c1).all(|cx| (d0..=d1).all(|cz| region.loaded(cx * 16, cz * 16))) {
             return Vec::new();
         }
-        let scene = self.mob_scene();
+        let scene = self.scene_now();
         let lv = self.spawn_level();
         let mut out = Vec::new();
         let mut spawned = Vec::new();

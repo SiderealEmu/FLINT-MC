@@ -220,6 +220,15 @@ pub(in crate::game::sim) fn get_int(s: Option<&Sim>, p: &IntP, ctx: &LootCtx, d:
     eval_int(s, p, ctx, d).unwrap_or(0)
 }
 
+/// What a number provider comes to in a block of this state, without a world around it.
+pub(in crate::game) fn provided_int(p: &IntP, state: Option<u16>) -> i32 {
+    get_int(None, p, &LootCtx { block: state.map(|s| (s, [0; 3])), ..Default::default() }, 0)
+}
+
+pub(in crate::game) fn provided_float(p: &FloatP, state: Option<u16>) -> f32 {
+    get_float(None, p, &LootCtx { block: state.map(|s| (s, [0; 3])), ..Default::default() }, 0)
+}
+
 /// `getFloatUnsafe`: errors carry the `ArithmeticException` message.
 pub(in crate::game::sim) fn eval_float(s: Option<&Sim>, p: &FloatP, ctx: &LootCtx, depth: u8) -> Result<f32, String> {
     if depth > MAX_DEPTH {

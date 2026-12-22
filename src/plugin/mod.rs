@@ -32,6 +32,7 @@ pub mod pictures;
 pub mod recipes;
 mod runtime;
 pub mod sounds;
+pub mod stash;
 pub mod web;
 pub mod words;
 mod zip;
@@ -799,6 +800,24 @@ pub trait Host {
     }
     fn set_menu_item(&mut self, plugin: &str, id: i32, slot: u32, item: Option<ItemStack>) {}
     fn close_menu(&mut self, plugin: &str, id: i32) {}
+    fn menu_items(&self, plugin: &str, id: i32) -> Vec<MenuItem> {
+        Vec::new()
+    }
+    fn stash_items(&mut self, plugin: &str, name: &str) -> Result<Vec<MenuItem>, String> {
+        Err("no server".into())
+    }
+    fn set_stash_item(&mut self, plugin: &str, name: &str, slot: u32, item: Option<ItemStack>) -> Result<(), String> {
+        Err("no server".into())
+    }
+    fn add_to_stash(&mut self, plugin: &str, name: &str, slots: u32, item: ItemStack) -> Result<Option<ItemStack>, String> {
+        Err("no server".into())
+    }
+    fn remove_stash(&mut self, plugin: &str, name: &str) -> Result<bool, String> {
+        Err("no server".into())
+    }
+    fn stashes(&self, plugin: &str) -> Vec<String> {
+        Vec::new()
+    }
     fn set_boss_bar(&mut self, plugin: &str, id: i32, bar: &str, look: &BossBar) {}
     fn remove_boss_bar(&mut self, plugin: &str, id: i32, bar: &str) {}
     fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {}
@@ -835,13 +854,15 @@ pub enum News {
     Tame(Player, Entity),
     Breed { by: Option<Player>, parent: Entity, other: Entity, child: Option<i32> },
     Dismount(Entity, Option<Entity>),
+    /// Slots of an item menu that changed: the plugin that showed it and the menu's number.
+    Menu(Player, String, u32, Vec<u32>),
 }
 
 impl News {
     /// Whose doing it was: nobody hears of someone who is gone.
     pub fn player(&self) -> Option<i32> {
         match self {
-            News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) => Some(p.id),
+            News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) | News::Menu(p, ..) => Some(p.id),
             News::Trade(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
             News::Breed { .. } | News::Dismount(..) => None,
         }
@@ -866,8 +887,9 @@ pub enum Queued {
     /// that showed it, the form's number and the answer.
     FormAnswer(i32, String, u32, FormResponse),
     /// An item menu went from a player's screen by something a plugin did: the player,
-    /// the plugin that showed it and the menu's number.
-    MenuClosed(i32, String, u32),
+    /// the plugin that showed it, the menu's number, what its open slots held, and whether
+    /// that is the plugin's now.
+    MenuClosed(i32, String, u32, Vec<MenuItem>, bool),
 }
 
 /// A form a player has open.
@@ -885,6 +907,8 @@ pub struct OpenMenu {
     pub plugin: String,
     /// The screen's window id: the menu is on screen while the player's screen has it.
     pub window: u8,
+    /// What is in its open slots when it closes is the plugin's.
+    pub hand_over: bool,
 }
 
 /// A sidebar a plugin shows a player.
@@ -958,6 +982,8 @@ pub struct Plugins {
     pub approved: Option<[i32; 3]>,
     /// Where a player clicked on a block, while the server handles that click.
     pub clicked: Option<BlockClick>,
+    /// The items the server keeps for plugins.
+    pub stashes: stash::Stashes,
     /// The projectile that is hitting something and what plugins keep on it: it is in no
     /// list of entities while it flies.
     pub hitting: Option<(i32, crate::nbt::Compound)>,

@@ -56,6 +56,31 @@ pub enum Rule {
     Worn { mob: u16, slot: u8 },
     /// The crafter's result preview (vanilla `NonInteractiveResultSlot`): look, don't touch.
     Preview,
+    /// An open slot of a plugin's item menu: what this one of the menu's `filters` lets in.
+    Open(u8),
+    /// A slot of a plugin's item menu to take things out of: the whole stack, nothing goes in.
+    Take,
+}
+
+/// What an open slot of a plugin's item menu lets in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Filter {
+    /// Item ids and `#tags`; empty: everything.
+    pub only: Vec<String>,
+    pub most: u8,
+}
+
+impl Filter {
+    fn takes(&self, s: &ItemStack) -> bool {
+        if self.only.is_empty() {
+            return true;
+        }
+        let id = crate::plugin::content::item_id_of(s).map_or_else(|| format!("minecraft:{}", s.info().name), str::to_string);
+        self.only.iter().any(|o| match o.strip_prefix('#') {
+            Some(tag) => super::predicate::in_tag("item", tag, &id),
+            None => *o == id,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -117,6 +142,8 @@ pub enum Store {
     Player { id: i32, ender: bool },
     /// What a mount wears and carries (`mob::gear::items`): the mob's id.
     Mount(i32),
+    /// Items the server keeps for a plugin (`plugin::stash`).
+    Stash(u32),
 }
 
 /// The screen a block opens when used, if any (a chest's double form is decided by the
@@ -361,6 +388,7 @@ struct Drag {
     slots: Vec<usize>,
 }
 
+#[derive(Clone)]
 pub struct Menu {
     pub kind: MenuKind,
     /// Java container id / Bedrock window id.
@@ -382,6 +410,8 @@ pub struct Menu {
     /// The stack a Java player scrolled to inside a bundle: (screen slot, index in the
     /// bundle). See `bundle.rs`.
     pub bundle_sel: Option<(u16, u16)>,
+    /// What the `Rule::Open` slots let in.
+    filters: Vec<Filter>,
     drag: Drag,
 }
 
@@ -405,6 +435,7 @@ impl Menu {
             data_sent: [i32::MIN; 10],
             work: Work::default(),
             bundle_sel: None,
+            filters: Vec::new(),
             drag: Drag::default(),
         }
     }
@@ -448,6 +479,34 @@ impl Menu {
             *slot = item;
         }
         m
+    }
+
+    /// Let players use these slots of a `display`: put in what a filter lets in, or (None)
+    /// only take. With a `stash` they show the slots of the same numbers there.
+    pub fn with_open(mut self, open: Vec<(usize, Option<Filter>)>, stash: Option<u32>) -> Menu {
+        for (i, f) in open {
+            let rule = match f {
+                Some(f) => {
+                    let k = self.filters.iter().position(|x| *x == f).unwrap_or_else(|| {
+                        self.filters.push(f);
+                        self.filters.len() - 1
+                    });
+                    Rule::Open(k as u8)
+                }
+                None => Rule::Take,
+            };
+            self.slots[i] = Slot { at: if stash.is_some() { At::Cont(i) } else { At::Own(i) }, rule };
+        }
+        if let Some(s) = stash {
+            self.seen = vec![u32::MAX];
+            self.sources = vec![Store::Stash(s)];
+        }
+        self
+    }
+
+    /// The open slots of a plugin's item menu, in order.
+    pub fn open_slots(&self) -> impl Iterator<Item = usize> + '_ {
+        self.slots.iter().enumerate().filter(|(_, s)| matches!(s.rule, Rule::Open(_) | Rule::Take)).map(|(i, _)| i)
     }
 
     /// A screen of `rows` rows to throw things away in: the items are the screen's own and
@@ -809,7 +868,8 @@ impl View<'_> {
             Rule::BrewIngredient => machine::is_reagent(s),
             Rule::BrewFuel => machine::is_brewing_fuel(s),
             Rule::In(c) => work::accepts(c, s),
-            Rule::Out | Rule::Preview => false,
+            Rule::Out | Rule::Preview | Rule::Take => false,
+            Rule::Open(f) => self.menu.filters[f as usize].takes(s),
             Rule::CrafterGrid => self.menu.work.crafter[i] == 0,
         }
     }
@@ -832,6 +892,7 @@ impl View<'_> {
             Rule::Armor(_) | Rule::Worn { .. } | Rule::Potion => 1,
             Rule::FurnaceFuel if s.info().name == "bucket" => 1,
             Rule::In(c) => work::max_in(c),
+            Rule::Open(f) => self.menu.filters[f as usize].most,
             _ => 99,
         };
         slot_max.min(s.max_stack())
@@ -841,7 +902,7 @@ impl View<'_> {
     fn remove(&mut self, i: usize, n: u8) -> ItemStack {
         let mut s = self.get(i);
         // Result slots hand out the whole stack whatever was asked (`ResultContainer.removeItem`).
-        let out = if matches!(self.rule(i), Rule::CraftResult | Rule::Out) { std::mem::take(&mut s) } else { s.split(n) };
+        let out = if matches!(self.rule(i), Rule::CraftResult | Rule::Out | Rule::Take) { std::mem::take(&mut s) } else { s.split(n) };
         // Taking the result must not recompute it before `on_take` uses the grid up.
         let at = self.menu.slots[i].at;
         self.put(at, s);
@@ -991,7 +1052,9 @@ impl View<'_> {
                     break;
                 }
                 let target = self.get(d);
-                if !target.is_empty() && target.stacks_with(stack) {
+                // (Buttons of a plugin's menu may look like the item that is put away.)
+                let shut = matches!(self.rule(d), Rule::Preview | Rule::Take | Rule::Open(_)) && !self.may_place(d, stack);
+                if !target.is_empty() && !shut && target.stacks_with(stack) {
                     let max = self.max_size(d, &target);
                     let total = target.count as u16 + stack.count as u16;
                     if total <= max as u16 {
@@ -1222,7 +1285,7 @@ impl View<'_> {
             return ItemStack::EMPTY;
         }
         let clicked = stack.clone();
-        let is_result = matches!(self.rule(i), Rule::CraftResult | Rule::Out);
+        let is_result = matches!(self.rule(i), Rule::CraftResult | Rule::Out | Rule::Take);
         if is_result {
             // The result is about to be taken: take it out first so the grid stays as is
             // until `on_take`.
@@ -1258,9 +1321,9 @@ impl View<'_> {
             return ItemStack::EMPTY;
         }
         self.on_take(i, &clicked, drops);
-        // What did not fit: thrown for the crafting grid and the stonecutter, lost for the
-        // other work blocks (their result is recomputed over it).
-        if is_result && !stack.is_empty() && (self.rule(i) == Rule::CraftResult || self.menu.kind == MenuKind::Stonecutter) {
+        // What did not fit: thrown for the crafting grid, the stonecutter and a plugin's menu,
+        // lost for the other work blocks (their result is recomputed over it).
+        if is_result && !stack.is_empty() && (matches!(self.rule(i), Rule::CraftResult | Rule::Take) || self.menu.kind == MenuKind::Stonecutter) {
             drops.push(stack);
         }
         clicked
@@ -1438,7 +1501,7 @@ impl View<'_> {
                         let s = self.get(t);
                         // `canTakeItemForPickAll`: never from a crafting, stonecutter, smithing or
                         // cartography result.
-                        let result = self.rule(t) == Rule::CraftResult || (self.rule(t) == Rule::Out && matches!(self.menu.kind, MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Cartography));
+                        let result = matches!(self.rule(t), Rule::CraftResult | Rule::Take) || (self.rule(t) == Rule::Out && matches!(self.menu.kind, MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Cartography));
                         if s.is_empty() || !s.stacks_with(&carried) || !self.may_pickup(t) || result {
                             continue;
                         }
@@ -1568,6 +1631,12 @@ impl View<'_> {
                 } else {
                     back.push(s);
                 }
+            }
+        }
+        // What was put into a plugin's menu goes back, unless something keeps it.
+        for s in &self.menu.slots {
+            if let (At::Own(o), Rule::Open(_)) = (s.at, s.rule) {
+                back.push(std::mem::take(&mut self.menu.own[o]));
             }
         }
         for s in back {
@@ -1868,7 +1937,7 @@ impl View<'_> {
                         }
                         if from != ReqSlot::Created && from != ReqSlot::Cursor {
                             if let Some(i) = v.req_index(from) {
-                                if !v.may_pickup(i) {
+                                if !v.may_pickup(i) || (v.rule(i) == Rule::Take && count != src.count) {
                                     return Err("slot does not give that item");
                                 }
                                 if v.rule(i) == Rule::FurnaceResult {
@@ -1917,7 +1986,8 @@ impl View<'_> {
                     }
                     StackAction::Drop { count, from } => {
                         let mut src = v.req_get(from, &created);
-                        if count == 0 || src.count < count {
+                        let whole = v.req_index(from).is_some_and(|i| v.rule(i) == Rule::Take);
+                        if count == 0 || src.count < count || (whole && src.count != count) {
                             return Err("bad drop count");
                         }
                         drops.push(src.split(count));

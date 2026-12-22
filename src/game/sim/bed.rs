@@ -534,7 +534,9 @@ impl Sim {
             if let Some(p) = self.players.get_mut(&id) {
                 p.sleep.counter = 0;
             }
-            self.adv_player(id, super::commands::triggers::kind::SLEPT_IN_BED);
+            if can_set_spawn {
+                self.adv_player(id, super::commands::triggers::kind::SLEPT_IN_BED);
+            }
         }
         if self.rules.int("players_sleeping_percentage") > 100 {
             self.overlay(id, Text::key("sleep.not_possible"));
@@ -574,6 +576,9 @@ impl Sim {
             return false;
         }
         let Some(height) = self.sleep_height(bed, state) else { return false };
+        if self.players.get(&id).is_some_and(|p| p.vehicle.is_some()) {
+            self.stop_riding(id);
+        }
         let Some(p) = self.players.get_mut(&id) else { return false };
         let mut np = p.snap.pos;
         (np.x, np.y, np.z) = (bed[0] as f64 + 0.5, bed[1] as f64 + height + 0.125, bed[2] as f64 + 0.5);

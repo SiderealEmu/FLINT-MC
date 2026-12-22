@@ -189,7 +189,7 @@ impl Sim {
         for i in (1..chunks.len()).rev() {
             chunks.swap(i, rng.int(i as i32 + 1) as usize);
         }
-        let scene = self.mob_scene();
+        let scene = self.scene_now();
         let lv = self.spawn_level();
         let mut out = Vec::new();
         let mut fresh = Vec::new();
@@ -355,7 +355,7 @@ impl Sim {
         if list.is_empty() {
             return 0;
         }
-        let scene = self.mob_scene();
+        let scene = self.scene_now();
         let lv = Level { worldgen: true, ..self.spawn_level() };
         let mut r = Random::legacy(0);
         r.set_decoration_seed(world.seed(), xo, zo);

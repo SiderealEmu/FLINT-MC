@@ -172,6 +172,8 @@ def main():
         if a.pos and a.id: break
     a.pump(3.2)   # spawn protection
     x, y, z = int(a.pos[0] // 1), int(a.pos[1]), int(a.pos[2] // 1)
+    a.run('gamerule spawn_mobs false')   # slimes would kill the shooter
+    a.run('kill @e[type=!player]')
     a.run('gamerule natural_health_regeneration false')
     a.run('difficulty normal')
     a.run(f'fill {x-4} {y} {z-2} {x+4} {y+5} {z+16} air')
