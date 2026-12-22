@@ -1082,8 +1082,8 @@ being worked on now.
 
 ## Running and configuration
 
-Download a build for your platform from the latest CI run (Actions, then Artifacts), or
-build it yourself:
+Download the [development build](https://github.com/SiderealEmu/FLINT-MC/releases/tag/dev-build)
+for your platform (the newest commit of `main` that passed every CI check), or build it yourself:
 
 ```sh
 cargo build --release
