@@ -646,7 +646,7 @@ def gems(op, user, out, host, port):
     expect({b: sorted(v) for b, v in WET.items()} == wet, f'those that can stand in water are on as many states that are in water, and look the same ({WET})')
     expect({b: sorted(v) for b, v in SPARE.items()} == want and sizes == {'sugar_cane': 16, 'spruce_leaves': 28, 'waxed_lightning_rod': 24, 'sculk_sensor': 96} and others == game
            and grate == {'parent': 'minecraft:block/cube_all', 'textures': {'all': 'gems:block/ruby_grate'}}
-           and sorted(n for n in names if n.startswith('assets/minecraft/blockstates/') and n.endswith('.json')) == sorted(f'assets/minecraft/blockstates/{n}.json' for n in ('note_block', *game, *CUTS, *SWINGS.values(), *BARRIERS, BARS)),
+           and sorted(n for n in names if n.startswith('assets/minecraft/blockstates/') and n.endswith('.json')) == sorted(f'assets/minecraft/blockstates/{n}.json' for n in ('note_block', *game, *CUTS, *SWINGS.values(), *BARRIERS, BARS, 'light_weighted_pressure_plate', 'heavy_weighted_pressure_plate', 'kelp')),
            f'blocks light goes through are on spare states of vanilla blocks of their shape ({SPARE}, {sizes}, {others}, {grate})')
     expect(nothing == {'textures': {'particle': 'gems:block/drive_shaft'}} and item == {'model': {'type': 'minecraft:model', 'model': 'gems:block/drive_shaft'}}
            and drawn == {'parent': 'gems:model/shaft', 'textures': {'particle': 'gems:block/drive_shaft'}},
@@ -2673,7 +2673,8 @@ def item_uses(op):
     op.run('setblock %d %d %d minecraft:stone' % stone)
     if sword[0] is not None: hold(sword[0])
     op.events.clear(); op.dig(*stone); op.pump(0.4)
-    spared = updates(op, stone) == [] and passed(op, 'if block %d %d %d minecraft:stone' % stone)
+    # (The client, which took it for gone, is told that it is there.)
+    spared = set(updates(op, stone)) <= {1} and passed(op, 'if block %d %d %d minecraft:stone' % stone)
     if pick[0] is not None: hold(pick[0])
     op.events.clear(); op.dig(*stone); op.pump(0.4)
     expect(spared and updates(op, stone) == [0], f'in creative mode the sword spares a block and the pickaxe breaks it ({spared}, {updates(op, stone)})')
@@ -2683,21 +2684,20 @@ def item_uses(op):
     # digs at hand speed (over 100 ticks), so the server waits.
     op.run('effect give PlugOp minecraft:resistance 60 4 true')
     op.run('gamemode survival'); op.pump(0.3); op.move(*op.pos)
-    def dig_for(secs):
+    def dig_for(secs, end):
         op.events.clear()
         op.dig_seq += 1; op.send(41, vi(0) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq))
         op.pump(secs)
-        op.dig_seq += 1; op.send(41, vi(3) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq))
+        op.dig_seq += 1; op.send(41, vi(end) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq))
         op.pump(0.3)
         return updates(op, stone)
     op.run('setblock %d %d %d minecraft:stone' % stone)
     op.run('give PlugOp gems:ruby 1', 0.3)
     ruby = next((k for k in range(36, 45) if item_at(op, 0, k)[2].get('custom_data', {}).get('flint:item') == 'gems:ruby'), None)
     if ruby is not None: hold(ruby)
-    slow = dig_for(0.5)
-    op.dig_seq += 1; op.send(41, vi(2) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq)); op.pump(0.2)
+    slow = dig_for(0.5, 2) # (Its client is not through by then, and lets go.)
     if pick[0] is not None: hold(pick[0])
-    fast = dig_for(0.5)
+    fast = dig_for(0.5, 3)
     worn = item_at(op, 0, pick[0])[2].get('damage') if pick[0] is not None else None
     expect(slow == [] and fast == [0] and worn == 1, f'the pickaxe digs stone at an iron pickaxe\'s speed and loses a use; a ruby does not ({slow}, {fast}, {worn})')
 
@@ -3264,7 +3264,11 @@ def gem_blocks(op, carrier, own, pack_states):
     expect(speeds == [0.0, 1.0] and stages == sorted(stages) and len(set(stages)) >= 5 and shown[-1][1] == 255, f'the cracks grow, then the client digs by itself again ({speeds}, {shown})')
     # The game's own break effect would sound like a note block (wood), so the server
     # sends the block's particles (drawn from the state's model) and its own sound.
+    # While it is dug, bits fly off (2019), with the block's own sound of a blow every fourth tick.
     effects = [(ev, data) for kind, ev, pos, data in (e for e in op.events if e[0] == 'level_event') if pos == ore_at]
+    bits, effects = effects.count((2019, 1)), [e for e in effects if e != (2019, 1)]
+    blows = [n for n, *_ in op.sounds if n.endswith('.hit')]
+    expect(12 <= bits <= 16 and blows and set(blows) == {'minecraft:block.stone.hit'} and len(blows) in (3, 4), f'bits fly off the block while it is dug, and the blows sound like its own ({bits}, {blows})')
     dust = [rvi(d, rvi(d, 0)[1])[0] for d in op.got(49)]
     broke = [n for n, *_ in op.sounds if n.endswith('.break')]
     expect(not effects and dust == [ore_state] and broke == ['minecraft:block.stone.break'], f'the digger sees the block\'s own particles and hears its own break sound ({effects}, {dust}, {broke})')
