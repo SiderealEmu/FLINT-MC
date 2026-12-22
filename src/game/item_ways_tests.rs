@@ -10,10 +10,15 @@ fn items_do_what_their_components_say() {
         let of = |c: &str| super::super::item_defaults::get(id, c);
         // The same stack that says all of it itself.
         let mut own = s.clone();
-        for c in ["food", "consumable", "use_remainder", "use_cooldown", "tool", "weapon", "cooking_fuel", "brewing_fuel", "enchantable", "repairable", "provides_trim_material"] {
+        for c in ["food", "consumable", "use_remainder", "use_cooldown", "tool", "weapon", "cooking_fuel", "brewing_fuel", "enchantable", "repairable", "provides_trim_material", "equippable"] {
             if let Some(t) = of(c) {
                 own.set_component(c, t.into_owned());
             }
+        }
+        {
+            use crate::game::mob::decor::stand::{equip_sound, made_for};
+            let worn = |s: &ItemStack| (made_for(s), equip_sound(s).filter(|_| made_for(s).is_some()));
+            assert_eq!(worn(&s), worn(&own), "{name}");
         }
         let food = |s: &ItemStack| s.food().map(|f| (f.nutrition, f.saturation, f.always));
         assert_eq!(food(&s), food(&own), "{name}");

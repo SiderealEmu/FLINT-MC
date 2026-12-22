@@ -2634,9 +2634,11 @@ impl Sim {
     fn tick_player(&mut self, id: i32) {
         let Some(p) = self.players.get_mut(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        let eye = p.eye();
         for slot in std::mem::take(&mut p.broke_later) {
             // `LivingEntity.onEquippedItemBroken`: the player was told at once.
             self.broadcast_near_except(Some(id), pos, 512.0, Event::ItemBroke { id, slot });
+            self.broadcast_near_except(Some(id), pos, 64.0, Event::break_sound(eye));
         }
         self.tick_effects(id);
         // A sneaking or seated Bedrock player holds its shield up whenever it can: again once an axe's
@@ -4836,6 +4838,7 @@ fn wear_item(p: &mut Player, slot: usize, amount: i32) {
             _ => 0,
         };
         p.send(Event::ItemBroke { id: p.snap.id, slot: which });
+        p.send(Event::break_sound(p.eye()));
         p.broke_later.push(which);
     } else {
         s.set_damage(d);

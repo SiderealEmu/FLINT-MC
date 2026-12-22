@@ -589,7 +589,12 @@ impl Sim {
             if !matches!(e, ms::HEAD | ms::MAINHAND | ms::OFFHAND) && !stack.is_empty() && equip_slot_of(&stack) != e as u8 + 1 {
                 return false;
             }
-            m.set_item(e, stack);
+            // `setItemSlot`: what goes on is heard, except on a mob that was only just made.
+            if m.age == 0 {
+                m.set_item(e, stack);
+            } else {
+                self.with_mob(id, |m, cx| crate::game::mob::gear::set(m, cx, e, stack));
+            }
             return true;
         }
         if n != 0 {

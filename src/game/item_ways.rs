@@ -202,6 +202,12 @@ impl ItemStack {
         }
     }
 
+    /// Where and how it is worn, if the stack says so itself (`equippable`); Err(true): as
+    /// the item has it, Err(false): it is not worn.
+    pub fn own_equippable(&self) -> Result<&Compound, bool> {
+        self.own_object("equippable")
+    }
+
     // ---------- eating and drinking ----------
 
     /// `food`.

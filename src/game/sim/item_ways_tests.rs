@@ -208,6 +208,26 @@ fn others_hear_a_tool_break() {
     damage_item(s.players.get_mut(&id).unwrap(), slot, 1);
     s.tick_player(id);
     for rx in [&mut rx, &mut heard] {
-        assert_eq!(drain(rx).iter().filter(|e| matches!(***e, Event::ItemBroke { slot: 0, .. })).count(), 1);
+        let evs = drain(rx);
+        assert_eq!(evs.iter().filter(|e| matches!(***e, Event::ItemBroke { slot: 0, .. })).count(), 1);
+        assert_eq!(evs.iter().filter(|e| matches!(***e, Event::LevelSound { name: "break", .. })).count(), 1);
     }
+}
+
+/// `LivingEntity.setItemSlot`: what `/item` puts on a mob is heard, as the item says.
+#[test]
+fn what_a_command_puts_on_a_mob_is_heard() {
+    let (mut s, _id, mut rx) = with("ways_equip", "stick", 1);
+    let zombie = s.summon("zombie", [2.5, -60.0, 0.5]).unwrap();
+    s.mobs.list.get_mut(&zombie).unwrap().age = 5;
+    let mut put = |item: &str| {
+        s.console_command(&format!("item replace entity @e[type=zombie] armor.head with {item}"), false);
+        s.flush();
+        drain(&mut rx).iter().filter_map(|e| if let Event::MobSound { java, .. } = &**e { Some(*java) } else { None }).filter(|j| !j.starts_with("entity.zombie")).collect::<Vec<_>>()
+    };
+    assert_eq!(put("golden_helmet"), ["item.armor.equip_gold"]);
+    assert!(put("golden_helmet").is_empty(), "the same again");
+    assert_eq!(put(r#"stick[equippable={slot:"head",equip_sound:"block.anvil.land"}]"#), ["block.anvil.land"]);
+    assert!(put(r#"stick[equippable={slot:"head"}]"#).is_empty(), "one without a sound");
+    assert!(put("stick").is_empty(), "nothing to wear");
 }

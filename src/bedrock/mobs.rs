@@ -2360,6 +2360,10 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             if let Some(e) = actor_event(*event) {
                 out.push(actor_event_packet(*id, e));
             }
+            // Something it held or wore broke (`entityEventForEquipmentBreak`; BDS 1.26.71).
+            if matches!(event, 47..=52 | 65 | 68) && types::get(shown.ty).has(types::MobType::LIVING) {
+                out.push(sound("break", shown.pos, -1, "", false));
+            }
             // Java clients play evoker fangs' bite themselves (BDS 1.26.71 sends "throw" from a little above them, then
             // "fang").
             if *event == 4 && shown.ty == ty::EVOKER_FANGS {

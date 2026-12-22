@@ -164,19 +164,7 @@ pub fn can_replace_current_item(m: &Mob, new: &ItemStack, current: &ItemStack, s
 /// `setItemSlot` with `onEquipItem`: an item put where it is made for is heard, and sculk
 /// hears every change.
 pub fn set_slot(m: &mut Mob, cx: &mut Cx, s: usize, stack: ItemStack) {
-    let old = std::mem::replace(&mut m.equipment[s], stack);
-    m.equipment_dirty = true;
-    let new = &m.equipment[s];
-    if old.id == new.id && old.components == new.components {
-        return;
-    }
-    let wearable = stand::made_for(new);
-    if wearable == Some(s) {
-        let (java, bedrock) = stand::equip_sound(new);
-        combat::mob_sound(m, cx, java, bedrock, 1.0, 1.0);
-    }
-    let event = if wearable.is_some() { GameEvent::Equip } else { GameEvent::Unequip };
-    cx.push(Action::GameEvent { event, pos: m.pos, by: None, state: None });
+    super::gear::set(m, cx, s, stack);
 }
 
 /// `Mob.setItemSlotAndDropWhenKilled`.

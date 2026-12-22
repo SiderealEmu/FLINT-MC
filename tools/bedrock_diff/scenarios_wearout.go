@@ -18,7 +18,8 @@ func init() {
 				if e.Srv.Kind == "flint" {
 					e.Console("give %s %s[damage=%d]", c.Name, name, damage)
 				} else {
-					e.Console("give %s %s 1 %d", c.Name, name, damage)
+					// Mojang's tools last one use longer than Java's (a damage of 250 is still whole).
+					e.Console("give %s %s 1 %d", c.Name, name, damage+1)
 				}
 				c.WaitFor(40, func() bool { return c.has("minecraft:"+name) >= 0 })
 				slot := -1
@@ -49,7 +50,7 @@ func init() {
 			}
 			e.Console("summon pig %d.5 -60 %d.5", x, z+2)
 			c.Ticks(20)
-			pig := e.entity(c, "minecraft:pig")
+			pig := e.entity(c, "pig")
 			c.Attack(pig)
 			c.Ticks(20)
 			gone("iron_sword")

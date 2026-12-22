@@ -726,6 +726,12 @@ pub enum Event {
 }
 
 impl Event {
+    /// What Bedrock players hear when something breaks in someone's hands or on their body,
+    /// the one it belonged to included (Java clients know from `ItemBroke`).
+    pub fn break_sound(pos: [f64; 3]) -> Event {
+        Event::LevelSound { pos, name: "break", extra: -1, state: 0, entity: "" }
+    }
+
     /// The player is put somewhere else: what its client said before it knew no longer counts.
     pub fn places(&self) -> bool {
         matches!(self, Event::Teleport(_) | Event::TeleportBy { .. } | Event::ChangeDimension(_) | Event::YouRespawned { .. })
