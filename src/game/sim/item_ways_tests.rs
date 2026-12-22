@@ -48,7 +48,7 @@ fn a_stick_can_be_food() {
     assert!(s.players[&id].using.is_none());
     assert_eq!((s.players[&id].food, held(&s, id)), (13, ("stick", 1)));
     assert!(s.players[&id].inv.slots.iter().any(|i| i.info().name == "diamond" && i.count == 2), "what is left of one");
-    assert!(sounds(&drain(&mut heard)).contains(&"block.anvil.land"));
+    assert!(drain(&mut heard).iter().any(|e| matches!(&**e, Event::MobSound { java: "block.anvil.land", source: 7, .. })));
     let told = drain(&mut rx);
     assert!(told.iter().any(|e| matches!(&**e, Event::Cooldown { group, ticks: 60 } if group == "test:sticks")));
     // The rest of the stack rests, and whatever else is of the group.
@@ -61,6 +61,29 @@ fn a_stick_can_be_food() {
     s.use_item(id, 0);
     assert!(s.players[&id].using.is_some());
     let _ = other;
+}
+
+/// `LivingEntity.startUsingItem`, `Consumable.shouldEmitParticlesAndSounds`.
+#[test]
+fn a_meal_goes_on_under_more_clicks() {
+    let (mut s, id, _rx) = with("ways_meal", "bread", 2);
+    s.players.get_mut(&id).unwrap().food = 10;
+    s.players.get_mut(&id).unwrap().inv.slots[inventory::OFFHAND] = super::redstone_tests::stack("shield", 1);
+    let (_other, mut heard) = join(&mut s, [2.5, -60.0, 0.5]);
+    s.use_item(id, 0);
+    drain(&mut heard);
+    let mut bites = Vec::new();
+    for t in 1..32 {
+        s.use_item(id, (t % 2) as u8);
+        wait(&mut s, id, 1);
+        if drain(&mut heard).iter().any(|e| matches!(&**e, Event::Bite { .. })) {
+            bites.push(t);
+        }
+    }
+    assert_eq!(bites, [9, 13, 17, 21, 25, 29]);
+    assert_eq!(s.players[&id].food, 10);
+    wait(&mut s, id, 1);
+    assert_eq!((s.players[&id].food, held(&s, id)), (15, ("bread", 1)));
 }
 
 #[test]

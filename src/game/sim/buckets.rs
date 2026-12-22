@@ -334,6 +334,7 @@ impl Sim {
         if let Some(p) = self.players.get_mut(&id) {
             p.inv.set(slot, result);
         }
+        self.swing_java(id);
     }
 
     /// Vanilla `ItemUtils.createFilledResult`: creative players keep their item (and get the
