@@ -57,10 +57,10 @@ pub use bindings::flint::plugin::types::{
     CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchantment, Entity,
     EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse,
     InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool,
-    MapMarker, MenuClick, MenuItem, MobLook, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec, PlantSpec, Player,
-    PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner,
-    ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField,
-    Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
+    MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec,
+    PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput,
+    ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion,
+    TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
@@ -92,9 +92,10 @@ pub mod prelude {
         BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation,
         CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition,
         Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest,
-        HttpResponse, ItemMenu, ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome,
-        Player, PlayerItems, PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome,
-        SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
+        HttpResponse, ItemMenu, ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, ModelAxis, ModelPose,
+        Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture,
+        SignOutcome, SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation,
+        WornLook,
     };
     pub use crate::{
         BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
@@ -1202,6 +1203,15 @@ impl Entity {
     pub fn remove(&self) -> bool {
         server::remove_entity(self.id)
     }
+    /// Have a mob with a shape of its own ([`CustomMob::shape`]) play one of its animations
+    /// from the start: `"roar"` for `animation.beetle.roar`.
+    pub fn play(&self, animation: &str) -> Result<(), String> {
+        server::play_animation(self.id, animation)
+    }
+    /// Stop what [`Entity::play`] began.
+    pub fn stop_playing(&self) -> Result<(), String> {
+        server::stop_animation(self.id)
+    }
     pub fn damage(&self, amount: f32) -> bool {
         server::damage(self.id, amount, None)
     }
@@ -1374,6 +1384,11 @@ impl CustomMob {
         self.look = MobLook::SlimPerson(skin.to_vec());
         self
     }
+    /// It has a shape and movements of its own ([`MobShape::new`]).
+    pub fn shape(mut self, shape: MobShape) -> CustomMob {
+        self.look = MobLook::Shape(shape);
+        self
+    }
     /// The base value of any attribute (`"minecraft:follow_range"`).
     pub fn attribute(mut self, name: &str, base: f64) -> CustomMob {
         self.attributes.push((name.to_string(), base));
@@ -1444,6 +1459,26 @@ impl CustomMob {
     /// `<plugin id>:<name>_spawn_egg`.
     pub fn egg(mut self, texture: &[u8]) -> CustomMob {
         self.egg = Some(texture.to_vec());
+        self
+    }
+}
+
+impl MobShape {
+    /// A shape for a mob, as Blockbench exports a "Bedrock Entity": its geometry
+    /// (`include_str!("beetle.geo.json")`) and its picture (`include_bytes!("beetle.png")`,
+    /// each side 16 to 512 pixels).
+    pub fn new(geometry_json: &str, png: &[u8]) -> MobShape {
+        MobShape { geometry: geometry_json.to_string(), texture: png.to_vec(), animations: None, head: None }
+    }
+    /// Its movements (`include_str!("beetle.animation.json")`). `idle`, `walk`, `attack`,
+    /// `hurt` and `death` play by themselves, others with [`Entity::play`].
+    pub fn animations(mut self, animations_json: &str) -> MobShape {
+        self.animations = Some(animations_json.to_string());
+        self
+    }
+    /// The bone that turns to where the mob looks.
+    pub fn head(mut self, bone: &str) -> MobShape {
+        self.head = Some(bone.to_string());
         self
     }
 }

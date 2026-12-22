@@ -311,6 +311,7 @@ async function gemUses(c, run, reg, files, eye, use, rid) {
   check('and comes when it is called', near)
   await run('/kill @e[type=gems:ruby_knight]')
   await run('/kill @e[type=item]')
+  await gemBeetle(c, run, files, reg)
   // Eating it at full hunger (it is always edible): one fewer, and Speed.
   await run('/clear')
   const mode = await run('/gamemode survival BedPlug')
@@ -737,6 +738,50 @@ async function gemCrusher(c, run, reg, eye) {
   check('its rubies can be taken out, and closing it shows the real block again', took === 'ok' && short(back) === short([air]) && have.some(t => t.includes('6')), took + ' ' + short(back) + ' ' + short(have))
   await run(`/setblock ${spot.x} ${spot.y} ${spot.z} minecraft:air`)
   await run('/clear')
+}
+
+// A mob with a shape and movements of its own (API 0.49): an entity type of its own, drawn and
+// moved by the pack; the server only says by two properties what it plays and that it walks.
+async function gemBeetle(c, run, files, reg) {
+  const TYPE = 'gems:mob_ruby_beetle'
+  const list = (((((c.got.available_entity_identifiers || [])[0] || {}).nbt || {}).value || {}).idlist || {}).value || {}
+  const listed = (list.value || []).find(e => e.id && e.id.value === TYPE)
+  const props = (c.got.sync_entity_property || []).map(p => p.nbt.value).find(v => v.type && v.type.value === TYPE)
+  const names = props ? props.properties.value.value.map(p => p.name.value + ':' + p.type.value) : []
+  const json = f => { try { return JSON.parse(files[f]) } catch (e) { return {} } }
+  const desc = (json('entity/flint_mob_gems_ruby_beetle.entity.json')['minecraft:client_entity'] || {}).description || {}
+  const geo = (json('models/entity/flint_mob_gems_ruby_beetle.geo.json')['minecraft:geometry'] || [{}])[0]
+  const moves = json('animations/flint_mob_gems_ruby_beetle.animation.json').animations || {}
+  const ways = json('animation_controllers/flint_mob_gems_ruby_beetle.animation_controllers.json').animation_controllers || {}
+  const missing = Object.values(desc.animations || { none: 'none' }).filter(a => !moves[a] && !ways[a])
+  check('the pack draws a mob with a shape of its own: its type, its bones, its picture and its movements',
+    listed && short(names) === '["flint:plays:0","flint:walks:0"]' && desc.identifier === TYPE && desc.geometry.default === geo.description.identifier &&
+    geo.bones.length === 14 && missing.length === 0 && files['textures/entity/flint/mob_gems_ruby_beetle.png'],
+    short(listed) + ' ' + short(names) + ' ' + short(desc) + ' ' + short(missing))
+  const ints = p => p && p.properties ? p.properties.ints.map(x => x.value) : null
+  await run('/kill @e[type=gems:ruby_beetle]')
+  c.got.add_entity = []; c.got.set_entity_data = []; c.got.remove_entity = []; c.got.add_item_entity = []
+  let r = await run('/gems beetle', 700)
+  const id = (r.join(' ').match(/entity (\d+)/) || [])[1]
+  const here = (c.got.add_entity || []).filter(p => p.entity_type !== 'minecraft:slime')
+  const beetle = here.find(p => String(p.runtime_id) === id)
+  check('a Bedrock player sees the beetle as one entity', beetle && beetle.entity_type === TYPE && here.length === 1 && ints(beetle) && ints(beetle)[0] === 0, short(r) + ' ' + short(here.map(p => p.entity_type)) + ' ' + short(ints(beetle)))
+  const told = () => (c.got.set_entity_data || []).filter(p => String(p.runtime_entity_id) === id).map(ints).filter(p => p && p.length === 2).map(p => p[0])
+  c.got.set_entity_data = []
+  r = await run('/gems beetle', 700)
+  const first = told().pop()
+  c.got.set_entity_data = []
+  await run('/gems beetle', 700)
+  const again = told().pop()
+  await sleep(2600)
+  // Two numbers for each movement, taken in turn, or the client would not begin it anew.
+  check('its plugin has it flutter, and flutter again', r.some(t => t.includes('spreads its wings')) && first > 0 && again > 0 && first !== again && Math.ceil(first / 2) === Math.ceil(again / 2) && told().pop() === 0,
+    short(r) + ' ' + first + ' ' + again + ' ' + short(told()))
+  c.got.set_entity_data = []
+  await run('/kill @e[type=gems:ruby_beetle]', 1600)
+  const last = told()
+  check('it dies by its own movement and is gone', last.some(v => v > 0) && (c.got.remove_entity || []).some(p => String(p.entity_id_self) === id), short(last) + ' ' + short(c.got.remove_entity))
+  await run('/kill @e[type=item]')
 }
 
 async function gemCog(c, run, files, eye) {
@@ -1367,6 +1412,8 @@ async function openMenus(c, run) {
   }
   const close = async () => { c.queue('container_close', { window_id: win, window_type: 'container', server: false }); await sleep(400) }
   const look = i => [(box[i] || {}).network_id, (box[i] || {}).count, nameOf(box[i])]
+  // (Slimes come up in the flat world, and strike whoever is not creative.)
+  await run('/gamerule spawn_mobs false'); await run('/kill @e[type=slime]')
   await run('/gamemode survival'); await run('/clear')
   c.got.inventory_slot = []
   for (const [i, what] of ['diamond 5', 'stone 8', 'iron_sword', 'gold_ingot 9'].entries()) await run(`/item replace entity BedPlug hotbar.${i} with ${what}`, 250)
@@ -1414,6 +1461,7 @@ async function openMenus(c, run) {
     && short(thanks) === short(['§aThank you for 8 items']) && there >= 0 && box.length === 54, short([r.status, beyond.status, part.status, whole.status]) + ' ' + short(thanks) + ' ' + there + ' ' + box.length)
   await close()
   await run('/clear'); await run('/gamemode creative')
+  await run('/gamerule spawn_mobs true')
 }
 
 // The staff plugin: what a plugin does to one player, as Bedrock clients get it.

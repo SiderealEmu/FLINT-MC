@@ -373,6 +373,13 @@ cushion@Watcher/getup/LevelSoundEvent[player:Sitter land]:Position[*] (value)  #
 cushion@Watcher/break/LevelSoundEvent[player:Sitter attack.strong]:Position[*] (value)  # the sitter stands on the cushion's block on Mojang's server and beside it on Flint
 
 # ---------------------------------------------------------------- things that break in the hand
+watchdig@*/*/LevelEvent[event 3602] (never-sent)  # Mojang repeats the crack speed every tick; the client animates from the first
+wearout@*/*/LevelEvent[event 3602] (never-sent)  # as above
+watchdig@*/*/LevelEvent[event 3604] (count)  # one punch more or less by timing
+watchdig@*/*/LevelSoundEvent[hit] (count)  # as above
+wearout@*/shovel/LevelEvent[event 3604] (count)  # as above
+watchdig@Digger/*/LevelSoundEvent[hit] (only-flint)  # Flint plays the hit sound to the digger; with server sounds on, Mojang leaves it out
+wearout@Worker/shovel/LevelSoundEvent[hit] (only-flint)  # as above
 wearout@*/sword/LevelSoundEvent[ambient] (only-flint)  # the pig grunts: mob sounds are played by Flint itself (see the summon script)
 wearout@*/sword/LevelSoundEvent[hurt] (only-flint)  # as above
 wearout@*/sword/LevelSoundEvent[step] (only-flint)  # as above

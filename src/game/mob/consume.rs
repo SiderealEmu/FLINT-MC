@@ -104,7 +104,7 @@ pub fn run_effects(m: &mut Mob, cx: &mut Cx, list: Vec<Consume>) {
             Consume::ClearAll => {
                 combat::remove_all_effects(m);
             }
-            Consume::Teleport { diameter } => teleport_randomly(m, cx, diameter as f64),
+            Consume::Teleport { diameter, directional } => teleport_randomly(m, cx, diameter as f64, directional),
             Consume::Sound(s) => {
                 if let Some(java) = crate::game::item_ways::kept_sound(s.strip_prefix("minecraft:").unwrap_or(&s)) {
                     combat::mob_sound(m, cx, java, "", 1.0, 1.0);
@@ -115,7 +115,7 @@ pub fn run_effects(m: &mut Mob, cx: &mut Cx, list: Vec<Consume>) {
 }
 
 /// `TeleportRandomlyConsumeEffect` (chorus fruit): up to 16 tries somewhere around.
-fn teleport_randomly(m: &mut Mob, cx: &mut Cx, diameter: f64) {
+fn teleport_randomly(m: &mut Mob, cx: &mut Cx, diameter: f64, directional: bool) {
     for _ in 0..16 {
         let x = m.pos[0] + (m.rng.double() - 0.5) * diameter;
         let (lo, hi) = (cx.dim.min_y as f64, (cx.dim.min_y + cx.dim.height) as f64 - 1.0);
@@ -129,6 +129,11 @@ fn teleport_randomly(m: &mut Mob, cx: &mut Cx, diameter: f64) {
             cx.push(Action::GameEvent { event: GameEvent::Teleport, pos: from, by: Some(m.id), state: None });
             let java = if m.ty == super::types_gen::id::FOX { "entity.fox.teleport" } else { "item.chorus_fruit.teleport" };
             combat::mob_sound(m, cx, java, "teleport", 1.0, 1.0);
+            if directional {
+                let block = |v: [f64; 3]| v.map(|c| c.floor() as i32);
+                let origin = block(from);
+                cx.push(Action::LevelEvent { pos: origin, java: 2017, bedrock: 0, data: crate::game::effect::pack_difference(origin, block(m.pos)) });
+            }
             m.fall_distance = 0.0;
             return;
         }

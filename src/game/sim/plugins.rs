@@ -2700,7 +2700,7 @@ impl pl::Host for Sim {
             return false;
         }
         match self.players.get(&id) {
-            Some(p) => p.snap.pos.on_ground,
+            Some(p) => p.on_ground(),
             None => self.mobs.list.get(&id).map(|m| m.on_ground).or_else(|| self.entities.get(&id).map(|e| e.on_ground)).unwrap_or(false),
         }
     }
@@ -2951,6 +2951,15 @@ impl pl::Host for Sim {
             (s.dim, s.due) = (dim, 0);
         }
         Ok(())
+    }
+
+    fn play_animation(&mut self, id: i32, name: Option<&str>) -> Result<(), String> {
+        let there = self.plug_find(id);
+        let m = self.mobs.list.get_mut(&id).filter(|_| there).ok_or_else(|| format!("entity {id} is not a mob"))?;
+        match name {
+            Some(name) => m.play(name),
+            None => m.stop_playing(),
+        }
     }
 
     // ---------- blocks ----------

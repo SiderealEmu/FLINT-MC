@@ -9,6 +9,7 @@
 
 pub mod attrs;
 pub mod blocks;
+pub mod body;
 pub mod brain;
 pub mod combat;
 pub mod consume;
@@ -1182,6 +1183,8 @@ pub struct Mob {
     pub t: &'static MobType,
     /// What a plugin declared of it, if it is a mob of a plugin's own.
     pub own: Option<&'static own::OwnMob>,
+    /// What it does with the shape its plugin gave it, if it has one of its own.
+    pub body: Option<Box<body::Body>>,
     /// The id of a mob of a plugin's own that no plugin declares now (saved again as it was).
     pub missing_own: Option<Box<str>>,
     /// Where a plugin sent it.
@@ -1493,6 +1496,7 @@ impl Mob {
             ty,
             t,
             own: None,
+            body: None,
             missing_own: None,
             errand: None,
             hunt: None,

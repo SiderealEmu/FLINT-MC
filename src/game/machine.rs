@@ -237,11 +237,13 @@ impl Machine {
             return Some(Machine::Jukebox(Jukebox { song: None, ticks: 0, playlist, saved_ticks }));
         }
         if ty == "brewing_stand" {
+            // (One just placed has done nothing yet; an old save lacks only the totals.)
+            let (whole, full) = if be.get("BrewTime").is_some() { (400, 20) } else { (0, 0) };
             return Some(Machine::Brewing(Brewing {
                 brew_time: int(be, "BrewTime", 0),
-                total_brew_time: int(be, "total_brew_time", 400),
+                total_brew_time: int(be, "total_brew_time", whole),
                 fuel: int(be, "Fuel", 0),
-                total_fuel: int(be, "total_fuel", 20),
+                total_fuel: int(be, "total_fuel", full),
                 speed: float(be, "speed_multiplier", 1.0),
                 ingredient: 0,
                 bottles: None,

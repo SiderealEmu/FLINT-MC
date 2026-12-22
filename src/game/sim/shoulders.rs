@@ -59,7 +59,7 @@ impl Sim {
             return;
         }
         let Some(p) = self.players.get(&player) else { return };
-        if p.dead || !p.snap.pos.on_ground || p.env.in_water || p.env.in_powder_snow {
+        if p.dead || !p.on_ground() || p.env.in_water || p.env.in_powder_snow {
             return;
         }
         let Some(side) = p.shoulder.iter().position(|c| c.0.is_empty()) else { return };

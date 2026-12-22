@@ -32,7 +32,7 @@ impl Sim {
     pub(super) fn mace_smash(&mut self, id: i32, h: &super::melee::Hit, fall: f64, target: i32, bb: &Aabb) {
         let at = [(bb.min[0] + bb.max[0]) / 2.0, bb.min[1], (bb.min[2] + bb.max[2]) / 2.0];
         let grounded = match self.players.get(&target) {
-            Some(p) => p.snap.pos.on_ground,
+            Some(p) => p.on_ground(),
             None => self.mobs.list.get(&target).is_some_and(|m| m.on_ground),
         };
         let Some(a) = self.players.get_mut(&id) else { return };

@@ -2,10 +2,10 @@
 //! the changes `ServerEntity.sendChanges` sends, written from `game::mob::track`.
 
 use super::packets::{JavaPut, angle};
-use crate::game::mob::data::{Synced, Value};
+use crate::game::mob::data::{Synced, Value, flag};
 use crate::game::mob::track::{MobSpawn, MobUpdate, pack_degrees};
-use crate::game::mob::types_gen::ser;
-use crate::game::mob::{attrs, types};
+use crate::game::mob::types_gen::{meta, ser};
+use crate::game::mob::{attrs, body, own, types};
 use crate::net::buf::Put;
 
 /// Clientbound play packet ids (26.4.1) used only here.
@@ -32,11 +32,16 @@ pub fn entity_type(ty: u16) -> i32 {
     crate::data::items::entity_type(types::get(ty).name)
 }
 
+/// What a mob with a shape of its own is shown as where its kind cannot be made unseen.
+fn stand_in(d: &Synced) -> Option<u16> {
+    d.shape.and_then(|_| body::stand_in(d.ty)).map(|(ty, _)| ty)
+}
+
 /// ADD_ENTITY for a mob.
 pub fn add_entity(b: &mut Vec<u8>, s: &MobSpawn) {
     b.var(s.id);
     b.uuid(&s.uuid);
-    b.var(entity_type(s.ty));
+    b.var(entity_type(stand_in(&s.data).unwrap_or(s.ty)));
     b.f64_be(s.pos[0]);
     b.f64_be(s.pos[1]);
     b.f64_be(s.pos[2]);
@@ -48,7 +53,10 @@ pub fn add_entity(b: &mut Vec<u8>, s: &MobSpawn) {
 }
 
 /// SET_ENTITY_DATA with the values in `mask` (bit = data id). False if there is nothing to send.
-pub fn entity_data(b: &mut Vec<u8>, id: i32, data: &Synced, mask: u64) -> bool {
+pub fn entity_data(b: &mut Vec<u8>, id: i32, data: &Synced, mut mask: u64) -> bool {
+    if stand_in(data).is_some() {
+        mask &= own::SHARED;
+    }
     if mask == 0 {
         return false;
     }
@@ -63,6 +71,11 @@ pub fn entity_data(b: &mut Vec<u8>, id: i32, data: &Synced, mask: u64) -> bool {
         let s = data.serializer(i);
         b.u8(i);
         b.var(s as i32);
+        if i == meta::ENTITY_SHARED_FLAGS && data.shape.is_some() {
+            // Its bones are what players see (`mob::body`).
+            b.u8(data.get(i).as_byte() & !flag::GLOWING | flag::INVISIBLE);
+            continue;
+        }
         write_value(b, s, data.get(i));
     }
     b.u8(0xff);
@@ -406,7 +419,8 @@ pub fn passengers(b: &mut Vec<u8>, vehicle: i32, list: &[i32]) {
 pub fn pairing(s: &MobSpawn) -> Vec<(i32, Vec<u8>)> {
     let mut out = Vec::new();
     let mut b = Vec::new();
-    if entity_data(&mut b, s.id, &s.data, s.data.set) {
+    let unseen = if s.data.shape.is_some() { 1 << meta::ENTITY_SHARED_FLAGS } else { 0 };
+    if entity_data(&mut b, s.id, &s.data, s.data.set | unseen) {
         out.push((super::packets::cb::SET_ENTITY_DATA, std::mem::take(&mut b)));
     }
     if attributes(&mut b, s.id, &s.attrs) {

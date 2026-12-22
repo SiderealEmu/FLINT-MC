@@ -101,6 +101,7 @@ const RUBY_TONIC: &str = "gems:ruby_tonic";
 const COG: &str = "gems:cog";
 const CHIME: &str = "gems:chime";
 const RUBY_KNIGHT: &str = "gems:ruby_knight";
+const RUBY_BEETLE: &str = "gems:ruby_beetle";
 /// A full turn a second.
 const COG_SPIN: f32 = 18.0;
 /// The model that stands in a drive shaft's place, turning once in three seconds.
@@ -602,6 +603,21 @@ impl Plugin for Gems {
                     .spawns(&["#minecraft:is_forest"], 15, 1, 2)
                     .egg(include_bytes!("../assets/ruby_knight_egg.png")),
             )
+            // A mob with a shape of its own, made in Blockbench: a spider underneath, but it
+            // looks and moves like a beetle. It stands, walks, strikes, is hurt and dies by
+            // the animations of these names; it spreads its wings when it is given a ruby.
+            .mob(
+                CustomMob::new("ruby_beetle", "Ruby Beetle", "minecraft:spider")
+                    .shape(
+                        MobShape::new(include_str!("../assets/ruby_beetle.geo.json"), include_bytes!("../assets/ruby_beetle.png"))
+                            .animations(include_str!("../assets/ruby_beetle.animation.json"))
+                            .head("head"),
+                    )
+                    .health(24.0)
+                    .drops(RUBY, 0, 2)
+                    .sounds("minecraft:entity.silverfish.ambient", "minecraft:entity.turtle.hurt", "minecraft:entity.turtle.death")
+                    .egg(include_bytes!("../assets/ruby_beetle_egg.png")),
+            )
             // A model: a ruby cog on an iron axle, as a Java block model (Blockbench's
             // export), with the pictures its faces name.
             .model(
@@ -690,8 +706,8 @@ impl Plugin for Gems {
 
     fn enable() -> Result<Self, String> {
         Command::new("gems")
-            .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a knight")
-            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|note|bow|lift|swing|ride|keys|crown|knight|duel|chime|hush]")
+            .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a knight or a beetle")
+            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|note|bow|lift|swing|ride|keys|crown|knight|beetle|duel|chime|hush]")
             .register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
@@ -823,6 +839,15 @@ impl Plugin for Gems {
                     Err(e) => server::reply(&format!("§c{e}")),
                 }
             }
+            // A ruby beetle four blocks east; one that is near already spreads its wings.
+            Some("beetle") if p.has_permission("gems.give") => {
+                let near = server::entities_near(p.location, 16.0).into_iter().find(|e| e.kind == RUBY_BEETLE);
+                let done = match near {
+                    Some(beetle) => beetle.play("flutter").map(|_| format!("§dThe ruby beetle (entity {}) spreads its wings", beetle.id)),
+                    None => server::spawn_entity(RUBY_BEETLE, p.location.offset(4.0, 0.0, 0.0), None).map(|id| format!("§dA ruby beetle (entity {id})")),
+                };
+                server::reply(&done.unwrap_or_else(|e| format!("§c{e}")));
+            }
             // The nearest knight goes after the nearest other mob, twice as strong.
             Some("duel") if p.has_permission("gems.give") => {
                 let near = server::entities_near(p.location, 24.0);
@@ -856,6 +881,15 @@ impl Plugin for Gems {
         Outcome::Allow
     }
 
+    /// A ruby beetle that is given a ruby spreads its wings.
+    fn on_interact_entity(&mut self, player: Player, entity: Entity, hand: Hand) -> Outcome {
+        if entity.kind == RUBY_BEETLE && hand == Hand::MainHand && player.held_item.as_ref().is_some_and(|i| i.id == RUBY) && entity.play("flutter").is_ok() {
+            server::take_item(player.id, RUBY, 1);
+            return Outcome::Cancel;
+        }
+        Outcome::Allow
+    }
+
     /// Blocks on their way are there: down they go, or back when something is in the way.
     /// (Not this plugin's own, or from before a restart: it does not know where from.)
     fn on_structure_arrive(&mut self, id: i32) -> Outcome {
@@ -873,7 +907,7 @@ impl Plugin for Gems {
         Some(if args.len() == 1 {
             [
                 "count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "bow", "lift", "swing", "ride", "keys", "crown", "knight",
-                "duel", "chime", "hush",
+                "beetle", "duel", "chime", "hush",
             ]
             .map(String::from)
             .to_vec()

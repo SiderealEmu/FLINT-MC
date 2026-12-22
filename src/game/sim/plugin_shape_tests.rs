@@ -1,0 +1,385 @@
+//! Mobs of a plugin's own with a shape and movements of their own (`mob::body`): what
+//! players of each edition are shown of them. On the flat test world (grass top at y = -61).
+
+use super::brain_tests::{calm, run};
+use super::environment_tests::join;
+use super::plugin_mob_tests::{mob_like, new};
+use super::redstone_tests::{TestSim, sim, st};
+use super::update::*;
+use super::*;
+use crate::game::mob::data::Value;
+use crate::game::mob::track::{MobSpawn, MobUpdate};
+use crate::game::mob::types_gen::{attr, id as ty, meta};
+use crate::game::mob::{body, save};
+use crate::nbt::Tag;
+use crate::plugin::content;
+use crate::plugin::shapes::{Placed, tests as shapes};
+use crate::plugin::{self as pl, Host};
+use std::collections::BTreeMap;
+
+type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+
+const BONES: i32 = 13;
+
+/// A world that knows a beetle (a spider underneath) and a crab (a zombie) of the same
+/// shape, and a cow that has none.
+fn zoo(name: &str) -> (TestSim, impl Drop) {
+    let mut s = sim(name);
+    calm(&mut s);
+    let look = || pl::MobLook::Shape(shapes::beetle());
+    let beetle = pl::CustomMob { look: look(), ..mob_like("beetle", "Beetle", "minecraft:spider") };
+    let crab = pl::CustomMob { look: look(), ..mob_like("crab", "Crab", "minecraft:zombie") };
+    let mobs = [beetle, crab, mob_like("doe", "Doe", "cow")].map(|m| ("zoo".to_string(), m)).into();
+    let registry = content::Registry::build(content::check(content::Declared { mobs, ..Default::default() }), 900).unwrap();
+    (s, content::tests::with_content(registry))
+}
+
+/// A player of Bedrock.
+fn join_bedrock(s: &mut Sim, at: [f64; 3]) -> (i32, Rx) {
+    let (p, rx) = join(s, at);
+    let profile = BedrockProfile { xuid: String::new(), skin: Box::new([]), platform: 1, device_id: String::new(), sub: 0 };
+    let snap = &mut s.players.get_mut(&p).unwrap().snap;
+    (snap.edition, snap.bedrock) = (Edition::Bedrock, Some(Arc::new(profile)));
+    (p, rx)
+}
+
+/// What a Java client has of the bones: each glides from one place to another.
+struct Client {
+    rx: Rx,
+    now: u32,
+    shown: Vec<MobSpawn>,
+    hidden: Vec<i32>,
+    bones: BTreeMap<i32, (Placed, Placed, u32, u32)>,
+    /// How many times a bone was moved.
+    sent: usize,
+    events: Vec<Arc<Event>>,
+}
+
+impl Client {
+    fn new(rx: Rx) -> Client {
+        Client { rx, now: 0, shown: Vec::new(), hidden: Vec::new(), bones: BTreeMap::new(), sent: 0, events: Vec::new() }
+    }
+
+    fn bone(&self, id: i32) -> Placed {
+        let (from, to, start, ticks) = self.bones[&id];
+        if self.now >= start + ticks { to } else { body::between(&from, &to, (self.now - start) as f32 / ticks as f32) }
+    }
+
+    /// One tick: what the server tells comes in, as `Display` takes it.
+    fn tick(&mut self) {
+        self.now += 1;
+        (self.shown, self.hidden, self.events) = Default::default();
+        let placed = |d: &mob::data::Synced| match (d.get(meta::DISPLAY_TRANSLATION), d.get(meta::DISPLAY_LEFT_ROTATION), d.get(meta::DISPLAY_SCALE)) {
+            (Value::Vec3(at), Value::Quat(turn), Value::Vec3(size)) => Placed { at: *at, turn: *turn, size: *size },
+            _ => panic!("no transformation"),
+        };
+        while let Ok(ev) = self.rx.try_recv() {
+            match &*ev {
+                Event::MobsShown(list) => {
+                    for m in list.iter().filter(|m| m.ty == ty::ITEM_DISPLAY) {
+                        let to = placed(&m.data);
+                        self.bones.insert(m.id, (to, to, self.now, 0));
+                    }
+                    self.shown.extend(list.iter().cloned());
+                }
+                Event::MobsHidden(list) => {
+                    self.bones.retain(|id, _| !list.contains(id));
+                    self.hidden.extend(list);
+                }
+                Event::MobUpdates(list) => {
+                    for u in list.iter() {
+                        if let MobUpdate::Data { id, data, dirty, .. } = u
+                            && self.bones.contains_key(id)
+                        {
+                            assert!(dirty & 1 << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS != 0, "it would jump");
+                            let from = self.bone(*id);
+                            let ticks = int(data, meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION) as u32;
+                            self.bones.insert(*id, (from, placed(data), self.now, ticks));
+                            self.sent += 1;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            self.events.push(ev);
+        }
+    }
+
+    /// What it was told this tick of mobs it has.
+    fn updates(&self) -> impl Iterator<Item = &MobUpdate> {
+        self.events.iter().flat_map(|e| if let Event::MobUpdates(list) = &**e { &list[..] } else { &[] })
+    }
+
+    /// The farthest a bone of this mob is from where it should be (blocks).
+    fn off(&self, m: &mob::Mob) -> f32 {
+        let reach = |k: usize| m.own.unwrap().shape.as_ref().unwrap().reach(k as u16) / 16.0;
+        body::stands(m).iter().enumerate().map(|(k, p)| body::apart(p, &self.bone(m.id + 1 + k as i32), reach(k))).fold(0.0, f32::max)
+    }
+}
+
+fn int(d: &mob::data::Synced, id: u8) -> i32 {
+    if let Value::Int(v) = d.get(id) { *v } else { panic!("not a number") }
+}
+
+/// What Bedrock players are told of its shape.
+fn shape(s: &Sim, id: i32) -> body::Shown {
+    s.mobs.list[&id].data.snapshot().shape.unwrap()
+}
+
+fn step(s: &mut Sim, c: &mut Client, n: u32) {
+    for _ in 0..n {
+        run(s, 1);
+        c.tick();
+    }
+}
+
+/// Java players have a mob nobody sees with a display on it for every bone; Bedrock players
+/// have one entity of a type of its own.
+#[test]
+fn a_shape_is_bones_on_java_and_a_type_on_bedrock() {
+    let (mut s, _content) = zoo("shape_shown");
+    let (_, rx) = join(&mut s, [0.5, -60.0, 3.5]);
+    let (_, rx_b) = join_bedrock(&mut s, [1.5, -60.0, 3.5]);
+    let (mut java, mut bedrock) = (Client::new(rx), Client::new(rx_b));
+    let doe = new(&mut s, "zoo:doe", 6.5, 0.5, Some("{NoAI:1b}"));
+    let id = new(&mut s, "zoo:beetle", 0.5, 0.5, Some("{NoAI:1b}"));
+    // The next one is numbered after its bones.
+    let after = new(&mut s, "zoo:doe", 9.5, 0.5, Some("{NoAI:1b}"));
+    assert_eq!((doe < id, after), (true, id + BONES + 1));
+    step(&mut s, &mut java, 1);
+    bedrock.tick();
+
+    let of = |c: &Client, id: i32| c.shown.iter().find(|m| m.id == id).cloned();
+    let bones: Vec<i32> = (id + 1..=id + BONES).collect();
+    assert_eq!(java.bones.keys().copied().collect::<Vec<_>>(), bones);
+    let first = of(&java, id + 1).unwrap();
+    assert_eq!((first.vehicle, first.passengers.is_empty()), (Some(id), true));
+    // They ride it from the moment the last one is there.
+    assert_eq!(of(&java, id + BONES).unwrap().vehicle_passengers, bones);
+    let Value::Item(item) = first.data.get(meta::ITEM_DISPLAY_ITEM_STACK) else { panic!("no item") };
+    assert_eq!(item.component("item_model").and_then(Tag::as_str), Some("zoo:mob/beetle/0"));
+    let mob = of(&java, id).unwrap();
+    assert!(mob.data.shape.is_some_and(|b| b.own.id == "zoo:beetle" && b.size == 1.0));
+    let off = java.off(&s.mobs.list[&id]);
+    assert!(off < 0.03, "{off}");
+
+    assert!(bedrock.bones.is_empty());
+    assert_eq!(bedrock.shown.len(), 3);
+    assert!(of(&bedrock, id).unwrap().data.shape.is_some() && of(&bedrock, doe).unwrap().data.shape.is_none());
+
+    // A rider comes before the bones.
+    let rider = new(&mut s, "zoo:doe", 0.5, 0.5, Some("{NoAI:1b}"));
+    assert!(s.start_riding(rider, id, true));
+    step(&mut s, &mut java, 1);
+    let list = java.updates().find_map(|u| if let MobUpdate::Passengers { id: i, list, .. } = u { (*i == id).then(|| list.clone()) } else { None });
+    let all: Vec<i32> = [rider].into_iter().chain(bones.iter().copied()).collect();
+    assert_eq!(list, Some(all));
+    // Where they sit changes nothing about where they are.
+    step(&mut s, &mut java, 8);
+    let off = java.off(&s.mobs.list[&id]);
+    assert!(off < 0.03, "{off}");
+
+    // It goes with all of them.
+    assert!(s.hurt_mob(id, 1000.0, DamageKind::Kill, None));
+    let mut gone = Vec::new();
+    for _ in 0..30 {
+        step(&mut s, &mut java, 1);
+        gone.append(&mut java.hidden);
+    }
+    gone.sort();
+    assert_eq!(gone, (id..=id + BONES).collect::<Vec<_>>());
+    assert!(s.mobs.bodies.is_empty() && java.bones.is_empty());
+}
+
+/// Clients let bones glide in straight lines: those stay close to the real movement, and
+/// most ticks nothing has to be said about most bones.
+#[test]
+fn bones_follow_the_movement() {
+    let (mut s, _content) = zoo("shape_glides");
+    let (_, rx) = join(&mut s, [0.5, -60.0, 8.5]);
+    let mut c = Client::new(rx);
+    let id = new(&mut s, "zoo:beetle", 0.5, 0.5, Some("{NoAI:1b}"));
+    let go = |s: &mut Sim, c: &mut Client, ticks: u32, by: f64| {
+        let (mut worst, sent) = (0.0f32, c.sent);
+        for k in 0..ticks {
+            s.mobs.list.get_mut(&id).unwrap().pos[2] += by;
+            step(s, c, 1);
+            // (It takes a few ticks to come from one movement to another.)
+            if k >= 10 {
+                worst = worst.max(c.off(&s.mobs.list[&id]));
+            }
+        }
+        (worst, (c.sent - sent) as f32 / ticks as f32)
+    };
+    let (off, a_tick) = go(&mut s, &mut c, 200, 0.0);
+    assert!(off < 0.03 && a_tick < 1.0, "standing: {off} blocks off, {a_tick} bones a tick");
+    let (off, a_tick) = go(&mut s, &mut c, 100, 0.12);
+    assert!(shape(&s, id).walks);
+    assert!(off < 0.05 && a_tick < 4.0, "walking: {off} blocks off, {a_tick} bones a tick");
+    // It is put down somewhere else: that is no walk.
+    go(&mut s, &mut c, 10, 0.0);
+    s.mobs.list.get_mut(&id).unwrap().pos[2] = 0.5;
+    step(&mut s, &mut c, 1);
+    assert!(!shape(&s, id).walks);
+}
+
+/// What it does is played over standing and walking, the more important first, and Bedrock
+/// clients are told by a number that is another one each time.
+#[test]
+fn what_it_does_is_played() {
+    let (mut s, _content) = zoo("shape_plays");
+    let (p, rx) = join(&mut s, [0.5, -60.0, 3.5]);
+    let mut c = Client::new(rx);
+    let id = new(&mut s, "zoo:beetle", 0.5, 0.5, Some("{NoAI:1b,Health:16.0f}"));
+    let doe = new(&mut s, "zoo:doe", 5.5, 0.5, Some("{NoAI:1b}"));
+    step(&mut s, &mut c, 2);
+    // Which of its animations, or none.
+    let plays = |s: &Sim| {
+        let shown = shape(s, id);
+        (shown.plays > 0).then(|| shown.own.shape.as_ref().unwrap().animations[(shown.plays as usize - 1) / 2].name.clone())
+    };
+    let number = |s: &Sim| shape(s, id).plays;
+    assert_eq!(plays(&s), None);
+
+    assert!(s.hurt_mob(id, 1.0, DamageKind::PlayerAttack, Some(p)));
+    step(&mut s, &mut c, 1);
+    assert_eq!(plays(&s).as_deref(), Some("hurt"));
+    // Java clients see it in red.
+    let red = |c: &Client| {
+        c.updates().find_map(|u| match u {
+            MobUpdate::Data { id: i, data, dirty, .. } if *i == id + 1 && dirty & 1 << meta::ITEM_DISPLAY_ITEM_STACK != 0 => {
+                match data.get(meta::ITEM_DISPLAY_ITEM_STACK) {
+                    Value::Item(i) => Some(i.component("custom_model_data").is_some()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+    };
+    assert_eq!(red(&c), Some(true));
+    // A blow goes before being hurt, not the other way round.
+    body::swung(s.mobs.list.get_mut(&id).unwrap());
+    step(&mut s, &mut c, 1);
+    assert_eq!(plays(&s).as_deref(), Some("attack"));
+    let mut pale = None;
+    for _ in 0..12 {
+        step(&mut s, &mut c, 1);
+        pale = pale.or(red(&c));
+    }
+    assert_eq!(pale, Some(false));
+    step(&mut s, &mut c, 20);
+    assert_eq!(plays(&s), None);
+
+    // What its plugin wants goes before both, starts again when asked again, and ends.
+    Host::play_animation(&mut *s, id, Some("flutter")).unwrap();
+    step(&mut s, &mut c, 1);
+    let once = number(&s);
+    assert_eq!(plays(&s).as_deref(), Some("flutter"));
+    body::swung(s.mobs.list.get_mut(&id).unwrap());
+    step(&mut s, &mut c, 1);
+    assert_eq!(number(&s), once);
+    Host::play_animation(&mut *s, id, Some("flutter")).unwrap();
+    step(&mut s, &mut c, 1);
+    assert_eq!((plays(&s).as_deref(), number(&s) != once), (Some("flutter"), true));
+    Host::play_animation(&mut *s, id, None).unwrap();
+    step(&mut s, &mut c, 1);
+    assert_eq!(plays(&s), None);
+    Host::play_animation(&mut *s, id, Some("flutter")).unwrap();
+    step(&mut s, &mut c, 60);
+    assert_eq!(plays(&s), None);
+
+    let why = |r: Result<(), String>| r.unwrap_err();
+    assert!(why(Host::play_animation(&mut *s, id, Some("sing"))).contains("no animation \"sing\""));
+    assert!(why(Host::play_animation(&mut *s, doe, Some("walk"))).contains("no shape"));
+    assert!(why(Host::play_animation(&mut *s, p, Some("walk"))).contains("not a mob"));
+    assert!(Host::play_animation(&mut *s, 99999, None).is_err());
+
+    // Nothing goes before death.
+    Host::play_animation(&mut *s, id, Some("flutter")).unwrap();
+    assert!(s.hurt_mob(id, 1000.0, DamageKind::PlayerAttack, Some(p)));
+    step(&mut s, &mut c, 1);
+    assert_eq!(plays(&s).as_deref(), Some("death"));
+    let _ = Host::play_animation(&mut *s, id, Some("flutter"));
+    step(&mut s, &mut c, 1);
+    assert_eq!(plays(&s).as_deref(), Some("death"));
+}
+
+/// A mob whose client draws or sounds something even when it is unseen is another one for
+/// Java clients, as large; and a size of its own makes the bones larger.
+#[test]
+fn a_shape_has_the_size_of_its_mob() {
+    let (mut s, _content) = zoo("shape_size");
+    let (_, rx) = join(&mut s, [0.5, -60.0, 6.5]);
+    let mut c = Client::new(rx);
+    let big = Some(r#"{NoAI:1b,attributes:[{id:"minecraft:scale",base:2.0d}]}"#);
+    let (beetle, crab) = (new(&mut s, "zoo:beetle", 0.5, 0.5, big), new(&mut s, "zoo:crab", 6.5, 0.5, Some("{NoAI:1b,IsBaby:1b}")));
+    step(&mut s, &mut c, 1);
+    let shown = |id: i32| shape(&s, id).size;
+    assert_eq!(shown(beetle), 2.0);
+    assert!((shown(crab) - 0.5).abs() < 0.02, "{}", shown(crab));
+    assert_eq!(c.bone(beetle + 1).size, [2.0; 3]);
+    let scale = |id: i32| c.shown.iter().find(|m| m.id == id).unwrap().attrs.iter().find(|a| a.0 == attr::SCALE).map(|a| a.1);
+    let (_, larger) = body::stand_in(ty::SPIDER).unwrap();
+    assert!((scale(beetle).unwrap() - 2.0 * larger).abs() < 1e-6);
+    assert_eq!(body::stand_in(ty::ZOMBIE), None);
+    // Bedrock is told of the attribute by the entity's data.
+    assert_eq!(c.shown.iter().find(|m| m.id == beetle).unwrap().data.grown, 2.0);
+
+    // It is seen as it grows.
+    Host::set_attribute(&mut *s, beetle, "scale", 1.0).unwrap();
+    step(&mut s, &mut c, 6);
+    assert_eq!((c.bone(beetle + 1).size, s.mobs.list[&beetle].data.snapshot().grown), ([1.0; 3], 1.0));
+}
+
+/// Displays take their light from where they sit: a mob under a low ceiling is lit as it
+/// itself would be, not as the inside of the ceiling.
+#[test]
+fn a_shape_under_a_ceiling_is_not_dark() {
+    let (mut s, _content) = zoo("shape_light");
+    let (_, rx) = join(&mut s, [0.5, -60.0, 6.5]);
+    let mut c = Client::new(rx);
+    let id = new(&mut s, "zoo:beetle", 0.5, 0.5, Some("{NoAI:1b,attributes:[{id:\"minecraft:scale\",base:1.3d}]}"));
+    step(&mut s, &mut c, 1);
+    let light = |c: &Client| {
+        c.updates()
+            .filter_map(|u| match u {
+                MobUpdate::Data { id: i, data, dirty, .. } if *i == id + 1 && dirty & 1 << meta::DISPLAY_BRIGHTNESS_OVERRIDE != 0 => {
+                    Some(int(data, meta::DISPLAY_BRIGHTNESS_OVERRIDE))
+                }
+                _ => None,
+            })
+            .last()
+    };
+    assert_eq!(int(&c.shown.iter().find(|m| m.id == id + 1).unwrap().data, meta::DISPLAY_BRIGHTNESS_OVERRIDE), -1);
+    s.set_block_flags([0, -59, 0], st("stone", &[]), fl::ALL);
+    s.set_block_flags([2, -60, 0], st("glowstone", &[]), fl::ALL);
+    let mut found = None;
+    for _ in 0..40 {
+        step(&mut s, &mut c, 1);
+        found = light(&c).or(found);
+    }
+    assert!(found.is_some_and(|l| l > 0 && l >> 4 & 15 >= 12), "{found:?}");
+    s.set_block_flags([0, -59, 0], st("air", &[]), fl::ALL);
+    for _ in 0..40 {
+        step(&mut s, &mut c, 1);
+        found = light(&c).or(found);
+    }
+    assert_eq!(found, Some(-1));
+}
+
+/// It keeps its shape over a save, and `/data merge` makes it no other mob.
+#[test]
+fn a_shape_is_kept() {
+    let (mut s, _content) = zoo("shape_kept");
+    let id = new(&mut s, "zoo:beetle", 0.5, 0.5, Some("{NoAI:1b}"));
+    let back = save::load(&save::save(&s.mobs.list[&id]), id).unwrap();
+    assert!(back.body.is_some() && back.data.snapshot().shape.is_some());
+    let (_, rx) = join(&mut s, [0.5, -60.0, 3.5]);
+    let mut c = Client::new(rx);
+    step(&mut s, &mut c, 1);
+    let said = Host::run_command(&mut *s, r#"data merge entity @e[type=zoo:beetle,limit=1] {Glowing:1b,"flint:mob":"zoo:doe"}"#).join(" ");
+    assert!(said.contains("Modified"), "{said}");
+    step(&mut s, &mut c, 4);
+    let m = &s.mobs.list[&id];
+    assert_eq!((m.kind_id(), m.body.is_some(), c.bones.len()), ("zoo:beetle", true, BONES as usize));
+}
