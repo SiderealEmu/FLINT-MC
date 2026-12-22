@@ -262,8 +262,12 @@ riding and jockeys.
   biome features; the flat world's Nether and End follow `generate_structures`
 - [x] Light stopped by block shapes: sky and block light do not pass a face a block covers
   whole (a snow layer's or bottom slab's underside, stairs, dirt paths), as in vanilla
-- [ ] server.properties settings Flint still lacks: enforce-secure-profile. Done:
-  generator-settings (layers, biome and structure overrides of a new superflat world, with
+- [x] Signed chat (enforce-secure-profile): players' chat keys, message signatures and the
+  messages each player had seen are checked and passed on as vanilla does, for chat and for
+  /msg, /me, /say and /teammsg. Compared with vanilla in about 65 situations
+- [ ] server.properties settings Flint still lacks: text-filtering-config (it needs an
+  outside filter service). Done:
+  enforce-secure-profile, generator-settings (layers, biome and structure overrides of a new superflat world, with
   vanilla's error lines and half-read settings), the management server (vanilla's JSON-RPC API over
   WebSocket with every method and notification, TLS from a PKCS12 keystore made by keytool or
   OpenSSL 3, status-heartbeat-interval), entity-broadcast-range-percentage,

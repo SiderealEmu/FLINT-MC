@@ -1107,8 +1107,7 @@ impl Conn {
                     let msg = r.str(512).map_err(derr)?;
                     let msg = msg.trim();
                     if !msg.is_empty() {
-                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
-                        self.game.send(ToGame::Chat { id: self.id, msg: msg.chars().take(256).collect(), sent: (now, 0) });
+                        self.game.send(ToGame::Chat { id: self.id, msg: msg.chars().take(256).collect(), signed: None });
                     }
                 }
             }
@@ -1117,7 +1116,7 @@ impl Conn {
                 let line = r.str(32767).map_err(derr)?;
                 let line = line.trim().trim_start_matches('/').to_string();
                 if !line.is_empty() {
-                    self.game.send(ToGame::Command { id: self.id, line });
+                    self.game.send(ToGame::Command { id: self.id, line, signed: None });
                 }
             }
             // The answer to a form: its number, then the answer as JSON if there is one,
@@ -1456,6 +1455,7 @@ impl Conn {
             look: Default::default(),
             dim: self.dim,
             shoulders: [None; 2],
+            chat_key: None,
         };
         let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
         self.player_list_add(std::iter::once(&me).chain(others.iter()));
