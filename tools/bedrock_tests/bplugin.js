@@ -221,6 +221,7 @@ async function gems(c, run, pack, eye, start) {
   await gemCrusher(c, run, reg, eye)
   await gemWater(c, run, eye, defs)
   await gemStructure(c, run, eye)
+  await gemHolders(c, run, eye)
   await gemCog(c, run, files, eye)
   await gemRide(c, run, eye, BigInt(start.runtime_entity_id))
   await run('/clear')
@@ -845,6 +846,32 @@ async function gemWater(c, run, eye, defs) {
 // Blocks that move as one (API 0.23): a Bedrock player gets a falling block that does not fall
 // for each, moved one by one. They cannot be turned, so halfway through a quarter turn each
 // becomes the log that lies the other way.
+// A plugin fills blocks that hold items without being chests: food on a campfire reaches a
+// Bedrock player in the block's own data, and a disc in a jukebox plays.
+async function gemHolders(c, run, eye) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const spot = [fx + 2, fy, fz].join(' ')
+  const data = () => (c.got.block_entity_data || []).filter(p => p.position.x === fx + 2 && p.position.y === fy && p.position.z === fz).map(p => JSON.stringify(p.nbt))
+  await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5} -90 37`, 500)
+  await run(`/setblock ${spot} minecraft:campfire`)
+  await run('/item replace entity BedPlug weapon.mainhand with minecraft:beef 2')
+  c.got.block_entity_data = []
+  const put = await run('/gems serve'), shown = data()
+  c.got.block_entity_data = []
+  const took = await run('/gems take'), after = data()
+  check('food a plugin puts on a campfire is shown there until it takes it off', put.some(t => t.includes('Put 2 minecraft:beef')) && shown.some(d => d.includes('minecraft:beef')) &&
+    took.some(t => t.includes('Took 2 minecraft:beef')) && after.length > 0 && !after[after.length - 1].includes('minecraft:beef'), short([put, shown, took, after]))
+  await run(`/setblock ${spot} minecraft:jukebox`)
+  await run('/item replace entity BedPlug weapon.mainhand with minecraft:music_disc_cat')
+  c.got.level_sound_event = []
+  await run('/gems serve')
+  await run('/gems take')
+  const heard = (c.got.level_sound_event || []).map(p => String(p.sound_id)).filter(n => /record/i.test(n))
+  check('a disc a plugin puts into a jukebox plays until it takes it out', heard.length === 2 && /cat/i.test(heard[0]) && /null|stop/i.test(heard[1]), short(heard))
+  await run(`/setblock ${spot} minecraft:air`)
+  await run('/clear')
+}
+
 async function gemStructure(c, run, eye) {
   const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), x = fx + 4
   await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5} -90 0`)
@@ -1492,11 +1519,14 @@ async function main() {
   if ((await run('/plugins')).some(t => t.includes('atlas'))) await atlas(c, run)
   if ((await run('/plugins')).some(t => t.includes('staff'))) await staff(c, run)
 
-  let pass = 0
-  for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }
-  console.log(`${pass}/${results.length} passed`)
+  report()
   c.close()
   process.exit(0)
 }
+function report () {
+  let pass = 0
+  for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }
+  console.log(`${pass}/${results.length} passed`)
+}
 main()
-setTimeout(() => { console.log('TIMEOUT'); process.exit(1) }, 180000)
+setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 300000)

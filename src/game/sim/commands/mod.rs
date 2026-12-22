@@ -23,7 +23,7 @@ mod fillbiome;
 mod forceload;
 mod functions;
 pub(in crate::game::sim) mod gametest;
-mod itemcmd;
+pub(super) mod itemcmd;
 mod living;
 mod locate;
 mod management;

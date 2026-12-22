@@ -798,3 +798,75 @@ fn structures_are_driven_and_shown() {
     assert!(s.drive_structure(pig, pl::StructureMotion { velocity: zero, axis: zero, degrees: 0.0 }).is_err());
     assert!(Host::land_structure(&mut *s, pig).is_err());
 }
+
+/// Blocks that hold something without being chests are read, filled and emptied too, each by
+/// its own rules: food cooks, a disc plays, a shelf shows its books, a lectern its book.
+#[test]
+fn campfires_jukeboxes_shelves_and_lecterns_hold_items_too() {
+    use pl::Direction::{Down, Up};
+    let mut s = sim("plugin_holders");
+    let said = |i: Option<pl::ItemStack>| i.map(|i| (i.id, i.count));
+    let mc = |id: &str, n: u8| Some((format!("minecraft:{id}"), n));
+    let held = |s: &mut Sim, p: pl::BlockPos| s.container(p).unwrap().into_iter().map(said).collect::<Vec<_>>();
+    let on = |s: &Sim, x: i32, prop: &str| registry().prop(s.bs([x, -60, 2]), prop) == Some("true");
+
+    // A campfire takes one food in each of its four places, from a hand and not a hopper.
+    let fire = at(2, -60, 2);
+    s.set_block_flags([2, -60, 2], st("campfire", &[("lit", "true")]), fl::ALL);
+    assert_eq!(held(&mut s, fire), [None, None, None, None]);
+    assert!(s.insert_item(fire, &item("beef", 1), Some(Up)).is_err());
+    assert_eq!(said(s.insert_item(fire, &item("stone", 1), None).unwrap()), mc("stone", 1), "that does not cook");
+    assert_eq!(said(s.insert_item(fire, &item("beef", 6), None).unwrap()), mc("beef", 2));
+    assert_eq!(held(&mut s, fire), vec![mc("beef", 1); 4]);
+    assert_eq!(said(s.extract_item(fire, Some("beef"), 2, None).unwrap()), mc("beef", 2));
+    s.set_container_slot(fire, 0, Some(&item("potato", 1))).unwrap();
+    assert!(s.set_container_slot(fire, 1, Some(&item("stone", 1))).is_err() && s.set_container_slot(fire, 1, Some(&item("beef", 2))).is_err());
+    assert!(s.set_container_slot(fire, 4, None).is_err());
+    assert_eq!(held(&mut s, fire), [mc("potato", 1), None, mc("beef", 1), mc("beef", 1)]);
+    for _ in 0..600 {
+        s.tick_campfire([2, -60, 2]);
+    }
+    assert_eq!(held(&mut s, fire), [None, None, None, None], "all of it is cooked");
+    let mut cooked: Vec<_> = s.entities.values().filter_map(|e| if let Body::Item { stack, .. } = &e.body { Some(stack.info().name) } else { None }).collect();
+    cooked.sort_unstable();
+    assert_eq!(cooked, ["baked_potato", "cooked_beef", "cooked_beef"]);
+
+    // A jukebox: one disc, which plays; nothing else.
+    let juke = at(5, -60, 2);
+    s.set_block_flags([5, -60, 2], st("jukebox", &[]), fl::ALL);
+    assert!(s.set_container_slot(juke, 0, Some(&item("stone", 1))).is_err());
+    s.set_container_slot(juke, 0, Some(&item("music_disc_cat", 1))).unwrap();
+    assert!(on(&s, 5, "has_record") && s.jukebox_signal([5, -60, 2]) == 15, "it plays");
+    assert_eq!(said(s.insert_item(juke, &item("music_disc_13", 1), None).unwrap()), mc("music_disc_13", 1), "taken");
+    assert_eq!(said(s.extract_item(juke, None, 1, None).unwrap()), mc("music_disc_cat", 1));
+    assert!(!on(&s, 5, "has_record") && s.jukebox_signal([5, -60, 2]) == 0);
+
+    // A chiseled bookshelf shows which places are filled.
+    let books = at(8, -60, 2);
+    s.set_block_flags([8, -60, 2], st("chiseled_bookshelf", &[]), fl::ALL);
+    s.set_container_slot(books, 3, Some(&item("enchanted_book", 1))).unwrap();
+    assert!(on(&s, 8, "slot_3_occupied") && !on(&s, 8, "slot_0_occupied"));
+    assert!(s.set_container_slot(books, 0, Some(&item("stone", 1))).is_err());
+    s.set_container_slot(books, 3, None).unwrap();
+    assert!(!on(&s, 8, "slot_3_occupied"));
+
+    // A lectern takes a book from a hand, and gives it back.
+    let lectern = at(11, -60, 2);
+    s.set_block_flags([11, -60, 2], st("lectern", &[]), fl::ALL);
+    assert_eq!(said(s.insert_item(lectern, &item("book", 1), None).unwrap()), mc("book", 1), "nothing to read in it");
+    assert_eq!(said(s.insert_item(lectern, &item("writable_book", 1), None).unwrap()), None);
+    assert!(on(&s, 11, "has_book"));
+    assert_eq!(held(&mut s, lectern), [mc("writable_book", 1)]);
+    assert!(s.extract_item(lectern, None, 1, Some(Down)).is_err(), "no hopper reaches it");
+    assert_eq!(said(s.extract_item(lectern, None, 1, None).unwrap()), mc("writable_book", 1));
+    assert!(!on(&s, 11, "has_book"));
+
+    // A decorated pot and a shelf hold stacks.
+    s.set_block_flags([14, -60, 2], st("decorated_pot", &[]), fl::ALL);
+    s.set_block_flags([17, -60, 2], st("oak_shelf", &[]), fl::ALL);
+    s.set_container_slot(at(14, -60, 2), 0, Some(&item("stick", 20))).unwrap();
+    s.set_container_slot(at(17, -60, 2), 1, Some(&item("stick", 20))).unwrap();
+    assert_eq!(held(&mut s, at(14, -60, 2)), [mc("stick", 20)]);
+    assert_eq!(held(&mut s, at(17, -60, 2)), [None, mc("stick", 20), None]);
+    assert!(s.container(at(0, -61, 0)).is_none());
+}

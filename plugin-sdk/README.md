@@ -247,8 +247,9 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
 - **Blocks:** `get_block`, `set_block`, `set_block_property`, `break_block` (with or without drops),
   `block_data` and `merge_block_data` (signs, spawners and other block entities),
-  `container` and `set_container_slot` (chests, barrels, hoppers, furnaces, and blocks of
-  your own that hold items),
+  `container` and `set_container_slot` (chests, barrels, hoppers, furnaces, jukeboxes,
+  campfires, bookshelves, shelves, pots and lecterns, and blocks of your own that hold
+  items),
   `insert_item` and `extract_item` (as a hopper does; see [machines](#machines)),
   `highest_block`, `biome`, `is_loaded`, `load_chunk` (asks for a chunk nobody is near; it
   is there a moment later), `redstone_power` (the power a block there would receive, 0 to
@@ -994,7 +995,9 @@ if self.progress < 1.0 {
   item out and returns it. `side` is the side of the block they go through, which matters
   for furnaces (ore from above, fuel from the sides, results out below), brewing stands and
   the like; `None` uses any slot. Double chests, and chest and hopper minecarts that stand
-  there, work as well. Both fail where nothing holds items.
+  there, work as well. With `None` a machine also does what a hand does and a hopper cannot:
+  it puts food on a campfire and a book on a lectern, and takes them off again. A disc put
+  into a jukebox plays. Both fail where nothing holds items.
 - **Water and lava:** `get_fluid(pos)` tells which of the two is there, whether it is a
   source, how high it stands and which way it pushes: a water wheel turns with
   `fluid.flow`, which has length 1 and is all 0 in still water. `take_fluid(pos)` takes a

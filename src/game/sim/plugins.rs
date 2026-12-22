@@ -635,23 +635,7 @@ impl Sim {
     fn plug_container(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
         let at = self.plug_block(pos)?;
         let ty = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(at[0], at[1], at[2])).name);
-        if !ty.is_some_and(|t| {
-            crate::data::block_entities::of_plugin(t) || matches!(
-                t,
-                "chest"
-                    | "trapped_chest"
-                    | "barrel"
-                    | "shulker_box"
-                    | "dispenser"
-                    | "dropper"
-                    | "crafter"
-                    | "hopper"
-                    | "furnace"
-                    | "blast_furnace"
-                    | "smoker"
-                    | "brewing_stand"
-            )
-        }) {
+        if !ty.is_some_and(|t| commands::itemcmd::is_container(t) || matches!(t, "campfire" | "lectern")) {
             return Err("that block holds no items".into());
         }
         self.load_container(at);
@@ -2076,12 +2060,7 @@ impl pl::Host for Sim {
     fn set_container_slot(&mut self, pos: pl::BlockPos, slot: u32, item: Option<&pl::ItemStack>) -> Result<(), String> {
         let stack = slot_stack(item)?;
         let at = self.plug_container(pos)?;
-        let c = self.containers.get_mut(&at).ok_or("that block holds no items")?;
-        let n = c.items.len();
-        *c.items.get_mut(slot as usize).ok_or_else(|| format!("slot {slot} is not 0..{n}"))? = stack;
-        c.version = c.version.wrapping_add(1);
-        // Comparators read containers.
-        self.contents_changed(at);
+        self.fill_slot(at, slot as usize, stack)?;
         self.send_block_changes();
         Ok(())
     }

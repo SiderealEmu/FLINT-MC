@@ -389,6 +389,9 @@ side ([guide](plugin-sdk/README.md)).
   slots the plugin says, comparators, `/item` and `/data` read them, the world keeps them
   and they spill when the block breaks, on both editions; the plugin hears when what they
   hold changes. Tested with scripted clients.
+- [x] Everything in the world that holds items, for plugins: jukeboxes, campfires,
+  bookshelves, shelves, pots and lecterns are read, filled and emptied as chests are, and
+  do what they do for a player (the disc plays, the food cooks).
 - [x] Plugin blocks with a property of their own (lit or not, growth stages): each value
   has its own pictures, model and light, and the block keeps the items it holds when it
   changes. Tested with scripted clients of both editions.

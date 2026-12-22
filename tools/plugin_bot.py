@@ -704,6 +704,7 @@ def gems(op, user, out, host, port):
     crusher(op)
     wet_blocks(op, states[2], shaped)
     structure(op)
+    holders(op)
 
     # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
@@ -1021,6 +1022,34 @@ def wet_blocks(op, grate, shaped):
         op.run('fill %d %d %d %d %d %d minecraft:air replace %s' % (x - 9, fy, z - 9, x + 9, fy + 3, z + 9, kind))
     op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+
+def holders(op):
+    """What holds items without being a chest: /gems serve puts what PlugOp holds into the block
+    they look at, as a machine would, and /gems take takes it out again."""
+    x, fy, z = 90, int(round(op.pos[1])), 114
+    at = (x + 2, fy, z)
+    op.run('tp PlugOp %d.5 %d %d.5 -90 37' % (x, fy, z), 0.6)
+    def turn(block, item, count, reads):
+        op.run('setblock %d %d %d %s' % (*at, block))
+        op.run(f'item replace entity PlugOp weapon.mainhand with minecraft:{item} {count}')
+        op.events.clear()
+        put = list(op.run('gems serve')); events = [e[1] for e in op.events if e[0] == 'level_event' and e[2] == at]
+        there = passed(op, 'if %s' % (reads % at)); op.events.clear()
+        out = list(op.run('gems take')); events += [e[1] for e in op.events if e[0] == 'level_event' and e[2] == at]
+        gone = not passed(op, 'if %s' % (reads % at))
+        op.run('clear PlugOp')
+        return put, there, out, gone, events
+    r = turn('minecraft:campfire', 'beef', 5, 'data block %d %d %d Items[{Slot:3b,id:"minecraft:beef"}]')
+    expect(any('Put 4 minecraft:beef into minecraft:campfire' in t for t in r[0]) and r[1] and any('Took 4 minecraft:beef out' in t for t in r[2]) and r[3],
+           f'a plugin puts food on a campfire, one in each place, and takes it off ({r})')
+    r = turn('minecraft:jukebox', 'music_disc_cat', 1, 'block %d %d %d minecraft:jukebox[has_record=true]')
+    expect(any('Put 1 minecraft:music_disc_cat' in t for t in r[0]) and r[1] and any('Took 1 minecraft:music_disc_cat' in t for t in r[2]) and r[3] and r[4] == [1010, 1011],
+           f'a disc a plugin puts into a jukebox plays until it is taken out ({r})')
+    r = turn('minecraft:lectern', 'writable_book', 1, 'block %d %d %d minecraft:lectern[has_book=true]')
+    expect(any('Put 1 minecraft:writable_book' in t for t in r[0]) and r[1] and any('Took 1 minecraft:writable_book' in t for t in r[2]) and r[3], f'and a book goes on a lectern ({r})')
+    r = turn('minecraft:jukebox', 'stick', 1, 'block %d %d %d minecraft:jukebox[has_record=true]')
+    expect(any('Put 0 minecraft:stick' in t for t in r[0]) and not r[1] and any('nothing in minecraft:jukebox' in t for t in r[2]), f'what does not belong stays in the hand ({r})')
+    op.run('setblock %d %d %d minecraft:air' % at)
 
 def gem_crown(op, host, port):
     """Armour with a look of its own on a mob: /gems crown calls a zombie that wears the ruby

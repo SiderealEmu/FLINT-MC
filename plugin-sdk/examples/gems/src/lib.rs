@@ -294,6 +294,22 @@ fn pump(p: &Player) -> String {
     }
 }
 
+/// Put what a player holds into the block they look at, as a mechanical arm would, or take
+/// something out of it; what to tell them.
+fn serve(p: &Player, take: bool) -> Result<String, String> {
+    let Some(RayHit { target: RayTarget::Block(b), .. }) = p.looking_at(20.0) else { return Err("Nothing within 20 blocks".into()) };
+    if take {
+        let Some(item) = server::extract_item(b.pos, None, 64, None)? else { return Ok(format!("There is nothing in {}", b.block)) };
+        let told = format!("Took {} {} out of {}", item.count, item.id, b.block);
+        return server::give_item(p.id, &item).map(|_| told);
+    }
+    let held = p.held_item.clone().ok_or("Your hand is empty")?;
+    let left = server::insert_item(b.pos, &held, None)?;
+    let put = held.count - left.as_ref().map_or(0, |l| l.count);
+    server::take_item(p.id, &held.id, put as u32);
+    Ok(format!("Put {put} {} into {}", held.id, b.block))
+}
+
 /// The blocks of one kind that hang together with the one at `start`, 64 at most.
 fn same_kind(start: BlockPos) -> Vec<BlockPos> {
     let kind = |p: BlockPos| server::get_block(p).split('[').next().unwrap_or("").to_string();
@@ -541,7 +557,7 @@ impl Plugin for Gems {
     fn enable() -> Result<Self, String> {
         Command::new("gems")
             .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a zombie with a crown")
-            .usage("/gems [count|cog|look|water|pump|lift|swing|ride|keys|crown]")
+            .usage("/gems [count|cog|look|water|pump|serve|take|lift|swing|ride|keys|crown]")
             .register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
@@ -581,6 +597,10 @@ impl Plugin for Gems {
             }),
             // Bring the water or lava the player looks at to where they stand.
             Some("pump") if p.has_permission("gems.give") => server::reply(&pump(&p)),
+            // Food onto a campfire, a disc into a jukebox, a book onto a lectern, or out.
+            Some(how @ ("serve" | "take")) if p.has_permission("gems.give") => {
+                server::reply(&serve(&p, how == "take").map_or_else(|e| format!("§c{e}"), |done| format!("§d{done}")))
+            }
             // Move the blocks the player looks at as one.
             Some(how @ ("lift" | "swing")) if p.has_permission("gems.give") => match set_off(&p, how == "swing") {
                 Ok((id, from)) => {
@@ -656,7 +676,7 @@ impl Plugin for Gems {
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
         Some(if args.len() == 1 {
-            ["count", "cog", "look", "water", "pump", "lift", "swing", "ride", "keys", "crown"].map(String::from).to_vec()
+            ["count", "cog", "look", "water", "pump", "serve", "take", "lift", "swing", "ride", "keys", "crown"].map(String::from).to_vec()
         } else {
             Vec::new()
         })

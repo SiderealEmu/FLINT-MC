@@ -1546,15 +1546,20 @@ interface server {
     ender-chest: func(player: s32) -> list<option<item-stack>>;
     set-ender-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, string>;
     /// The slots of a chest, barrel, hopper, furnace or other block that holds items
-    /// (one half of a double chest). None when the block holds none.
+    /// (one half of a double chest). Jukeboxes, decorated pots and lecterns have one, shelves
+    /// three, campfires four and chiseled bookshelves six. None when the block holds none.
     container: func(pos: block-pos) -> option<list<option<item-stack>>>;
+    /// Set one of those slots; none empties it. It works as if someone did it in the game: a
+    /// disc plays, food on a campfire starts to cook, a bookshelf shows its books, a furnace
+    /// starts over with something new to smelt. Fails for what does not go in there.
     set-container-slot: func(pos: block-pos, slot: u32, item: option<item-stack>) -> result<_, string>;
     /// Put items into the block at `pos` the way a hopper does: only where they belong
     /// (fuel under a furnace's fire, nothing into its result), joining stacks that are
     /// there, into both halves of a double chest. `side` is the side of that block they
     /// go in through (`up` for a hopper above it; none: any slot that takes them). Returns
     /// what did not fit, none when all of it went in. A chest or hopper minecart that
-    /// stands there takes them too. Fails when nothing there holds items.
+    /// stands there takes them too, and so do campfires and lecterns, but only without a
+    /// side: hoppers do not reach those. Fails when nothing there holds items.
     insert-item: func(pos: block-pos, item: item-stack, side: option<direction>) -> result<option<item-stack>, string>;
     /// Take up to `count` items of one kind out of the block at `pos` the way a hopper
     /// below it does (`side`: `down`, the results of a furnace and not what it is
