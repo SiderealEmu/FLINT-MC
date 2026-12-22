@@ -210,6 +210,9 @@ pub struct EntitySnapshot {
     pub vel: [f64; 3],
     /// Vanilla's NoGravity flag (Java entity data 5, Bedrock's HasGravity flag cleared).
     pub no_gravity: bool,
+    /// It rides something, so its own weight does not move it. (Java clients know; for
+    /// Bedrock's the HasGravity flag is cleared.)
+    pub held: bool,
     /// Shown burning (vanilla's shared flag 0, set from `remainingFireTicks` each tick).
     pub on_fire: bool,
     /// Its name, outline and silence, if it has any of them. In an `EntityChanged`: what
@@ -373,6 +376,12 @@ pub enum Event {
     EntitySpawned(EntitySnapshot),
     /// Entities whose motion changed: position and velocity (clients simulate in between).
     EntitiesMoved(Vec<(i32, [f64; 3], [f64; 3])>),
+    /// Everyone who rides an item, orb, falling block or lit TNT, or what carries one: in
+    /// place of who rode it before.
+    Riders { vehicle: i32, riders: Vec<i32> },
+    /// Where riders sit now that Bedrock clients cannot seat themselves (nothing rides an
+    /// item there). Java clients seat everyone by `Riders`.
+    SeatsMoved(Vec<(i32, [f64; 3])>),
     /// An entity's contents changed (stacks merged).
     EntityChanged(EntitySnapshot),
     /// An entity started or stopped being shown burning (`EntitySnapshot::on_fire`).

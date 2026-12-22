@@ -15,7 +15,7 @@ use crate::game::kind::{self, Kind};
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::items::{self, block_extra, tags};
-use crate::world::{ChunkPos, World};
+use crate::world::{ChunkPos, Near, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
@@ -103,6 +103,7 @@ mod signs;
 mod signs_tests;
 mod environment;
 mod entity_save;
+mod stacks;
 #[cfg(test)]
 mod entity_save_tests;
 mod stance;
@@ -220,6 +221,8 @@ mod entity_fire_tests;
 mod item_motion;
 #[cfg(test)]
 mod item_motion_tests;
+#[cfg(test)]
+mod stacks_tests;
 mod leash;
 #[cfg(test)]
 mod boat_tests;
@@ -476,6 +479,8 @@ struct Entity {
     no_blocks: bool,
     /// `stuckSpeedMultiplier` (cobwebs, powder snow).
     stuck: [f64; 3],
+    /// `fallDistance`.
+    fall: f64,
     /// `noPhysics`: an item stuck inside blocks moves out without colliding.
     no_physics: bool,
     /// The player an orb flies to (`followingPlayer`).
@@ -491,6 +496,8 @@ struct Entity {
     visual_fire: bool,
     /// Its tags, name, owner and the like, if it has any (sim/entity_save.rs).
     more: Option<Box<entity_save::More>>,
+    /// What it rides and what rides it, if anything (sim/stacks.rs).
+    ride: Option<Box<stacks::Ride>>,
 }
 
 impl Entity {
@@ -517,6 +524,7 @@ impl Entity {
             support: None,
             no_blocks: false,
             stuck: [0.0; 3],
+            fall: 0.0,
             no_physics: false,
             following: None,
             extinguish_cooldown: 0,
@@ -524,6 +532,7 @@ impl Entity {
             invulnerable_time: 0,
             visual_fire: false,
             more: None,
+            ride: None,
         }
     }
 
@@ -548,7 +557,7 @@ impl Entity {
             Body::Tnt(t) => EntityKind::Tnt { fuse: t.fuse, state: t.state },
         };
         let look = self.more.as_ref().filter(|m| m.look != EntityLook::default()).map(|m| Box::new(m.look.clone()));
-        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, no_gravity: self.no_gravity, on_fire: self.on_fire, look, kind }
+        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, no_gravity: self.no_gravity, held: self.rides(), on_fire: self.on_fire, look, kind }
     }
     fn size(&self) -> f64 {
         match self.body {
@@ -569,7 +578,7 @@ struct Sim {
     /// Every dimension's world, and the levels that are not active.
     worlds: Arc<crate::world::Worlds>,
     levels: Vec<Option<Box<levels::Level>>>,
-    entities: HashMap<i32, Entity>,
+    entities: rustc_hash::FxHashMap<i32, Entity>,
     next_id: i32,
     tick: u64,
     online: Arc<AtomicUsize>,
@@ -767,7 +776,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
+        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
         Dim::every().for_each(|d| sim.border_moved(d));
@@ -2100,7 +2109,13 @@ impl Sim {
         }
         // A passenger's position comes from its seat (vanilla handleMovePlayer only takes
         // the rotation while riding).
-        if p.vehicle.is_some() {
+        if let Some(v) = p.vehicle {
+            // A Bedrock client cannot sit on an item or falling block: put back, it stays on.
+            let o = p.snap.pos;
+            let strayed = (pos.x - o.x).powi(2) + (pos.y - o.y).powi(2) + (pos.z - o.z).powi(2) > 0.04;
+            if strayed && p.snap.bedrock.is_some() && self.tick % 4 == 0 && self.entities.contains_key(&v) {
+                p.send(Event::Teleport(Pos { yaw: pos.yaw, pitch: pos.pitch, ..o }));
+            }
             if (p.snap.pos.yaw, p.snap.pos.pitch) != (pos.yaw, pos.pitch) {
                 (p.snap.pos.yaw, p.snap.pos.pitch) = (pos.yaw, pos.pitch);
                 p.moved = true;
@@ -4091,6 +4106,7 @@ impl Sim {
     /// sent only what is near enough, as vanilla does. Their movement, changes and removal go
     /// out to everyone, and each connection passes on only what it was shown.
     fn track_entities(&mut self) {
+        self.tell_stacks();
         if self.entities.is_empty() && self.mobs.seen_entities.values().all(|s| s.is_empty()) {
             return;
         }
@@ -4114,7 +4130,11 @@ impl Sim {
             // In id order (the order they were made), whatever order the map holds them in.
             shown.sort_by_key(|s| s.id);
             for snap in shown {
+                let id = snap.id;
                 p.send(Event::EntitySpawned(snap));
+                for ev in self.stack_events(id) {
+                    p.send(ev);
+                }
             }
             if !hidden.is_empty() {
                 hidden.sort_unstable();
@@ -4187,17 +4207,8 @@ impl Sim {
     }
 
     /// Experience orbs worth `amount` in total (vanilla `ExperienceOrb.award`).
-    fn award_xp(&mut self, pos: [f64; 3], mut amount: i32) {
-        const SIZES: [i32; 11] = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1];
-        while amount > 0 {
-            let v = *SIZES.iter().find(|&&s| amount >= s).unwrap_or(&1);
-            amount -= v;
-            if self.xp_merge_to_existing(pos, v as u16) {
-                continue;
-            }
-            let vel = [(fastrand::f64() * 0.2 - 0.1) * 2.0, fastrand::f64() * 0.2 * 2.0, (fastrand::f64() * 0.2 - 0.1) * 2.0];
-            self.spawn_entity(pos, vel, Body::Xp { value: v as u16, count: 1 });
-        }
+    fn award_xp(&mut self, pos: [f64; 3], amount: i32) {
+        self.award_xp_towards(pos, [0.0; 3], amount);
     }
 
     fn tick_entities(&mut self) {
@@ -4206,16 +4217,12 @@ impl Sim {
         }
         // One list for all: what comes into the world meanwhile ticks from the next tick on.
         let ids = self.ticking_entities();
-        self.simple_portals(&ids);
-        self.tick_falling(&ids);
-        self.tick_primed_tnt(&ids);
+        let removed = self.tick_lights(ids);
         let tick = self.tick;
-        // Items and orbs move, burn and merge (sim/item_motion.rs).
-        let mut removed = Vec::new();
-        self.tick_items(&ids, &mut removed);
         let mut moved = Vec::new();
         for (&id, e) in self.entities.iter_mut() {
-            if matches!(e.body, Body::Falling(_) | Body::Tnt(_)) {
+            // (Riders go where their mount goes.)
+            if matches!(e.body, Body::Falling(_) | Body::Tnt(_)) || e.rides() {
                 continue;
             }
             // Clients simulate entity motion themselves; send corrections once a second
@@ -4238,6 +4245,7 @@ impl Sim {
             self.broadcast(Event::EntitiesMoved(moved));
         }
         self.pickups();
+        self.settle_stacks();
     }
 
     fn pickups(&mut self) {
@@ -4251,7 +4259,19 @@ impl Sim {
             if p.dead || p.gamemode == 3 {
                 continue;
             }
-            let reach = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).inflate(1.0, 0.5, 1.0);
+            let body = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
+            // `Player.aiStep`: a rider reaches around the mount too.
+            let mount = p.vehicle.and_then(|v| match self.mobs.list.get(&v) {
+                Some(m) => (!m.removed).then(|| m.bb()),
+                None => self.entities.get(&v).map(|e| Aabb::at(e.pos, e.size(), e.size())),
+            });
+            let reach = match mount {
+                Some(m) => {
+                    let (a, b): ([f64; 3], [f64; 3]) = (std::array::from_fn(|i| body.min[i].min(m.min[i])), std::array::from_fn(|i| body.max[i].max(m.max[i])));
+                    Aabb { min: a, max: b }.inflate(1.0, 0.0, 1.0)
+                }
+                None => body.inflate(1.0, 0.5, 1.0),
+            };
             let mut near: Vec<i32> = self.entities.iter().filter(|(_, e)| Aabb::at(e.pos, e.size(), e.size()).intersects(&reach)).map(|(&id, _)| id).collect();
             near.sort_unstable();
             for eid in near {
@@ -4300,8 +4320,8 @@ impl Sim {
                 }
             }
         }
-        for id in &removed {
-            self.entities.remove(id);
+        for &id in &removed {
+            self.remove_light(id);
         }
         for ev in events {
             self.broadcast(ev);

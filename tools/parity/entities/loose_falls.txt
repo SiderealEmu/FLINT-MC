@@ -1,0 +1,688 @@
+# Items, orbs, falling blocks and TNT falling and moving through blocks: how far they fell,
+# what the fall does to who sits on them, bounces, honey, webs, water, lava, bubbles, boats.
+area 7000 0 7095 79
+# f1: a long fall
+cmd summon item 7002.5 -46 5.5 {Tags:["f1a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon experience_orb 7004.5 -46 5.5 {Tags:["f1b"],Value:3s,Motion:[0.0,0.0,0.0]}
+cmd summon tnt 7006.5 -46 5.5 {Tags:["f1c"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon falling_block 7008.5 -46 5.5 {Tags:["f1d"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.0,0.0]}
+probe f1a.pos data get entity @e[tag=f1a,limit=1] Pos
+probe f1a.motion data get entity @e[tag=f1a,limit=1] Motion
+probe f1a.ground data get entity @e[tag=f1a,limit=1] OnGround
+probe f1a.fall data get entity @e[tag=f1a,limit=1] fall_distance
+probe f1b.pos data get entity @e[tag=f1b,limit=1] Pos
+probe f1b.motion data get entity @e[tag=f1b,limit=1] Motion
+probe f1b.ground data get entity @e[tag=f1b,limit=1] OnGround
+probe f1b.fall data get entity @e[tag=f1b,limit=1] fall_distance
+probe f1c.pos data get entity @e[tag=f1c,limit=1] Pos
+probe f1c.motion data get entity @e[tag=f1c,limit=1] Motion
+probe f1c.ground data get entity @e[tag=f1c,limit=1] OnGround
+probe f1c.fall data get entity @e[tag=f1c,limit=1] fall_distance
+probe f1d.pos data get entity @e[tag=f1d,limit=1] Pos
+probe f1d.motion data get entity @e[tag=f1d,limit=1] Motion
+probe f1d.ground data get entity @e[tag=f1d,limit=1] OnGround
+probe f1d.fall data get entity @e[tag=f1d,limit=1] fall_distance
+# f2: a pig on an item that falls
+cmd summon item 7015.5 -48 5.5 {Tags:["f2a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:pig",Tags:["f2p"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}]}
+probe f2a.pos data get entity @e[tag=f2a,limit=1] Pos
+probe f2a.motion data get entity @e[tag=f2a,limit=1] Motion
+probe f2a.ground data get entity @e[tag=f2a,limit=1] OnGround
+probe f2a.fall data get entity @e[tag=f2a,limit=1] fall_distance
+probe f2p.pos data get entity @e[tag=f2p,limit=1] Pos
+probe f2p.motion data get entity @e[tag=f2p,limit=1] Motion
+probe f2p.ground data get entity @e[tag=f2p,limit=1] OnGround
+probe f2p.fall data get entity @e[tag=f2p,limit=1] fall_distance
+probe f2.x0 data get entity @e[tag=f2p,limit=1] Health
+# f3: a pig on TNT that falls on hay
+cmd setblock 7025 -60 5 hay_block
+cmd summon tnt 7025.5 -46 5.5 {Tags:["f3a"],fuse:900s,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:pig",Tags:["f3p"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}]}
+probe f3a.pos data get entity @e[tag=f3a,limit=1] Pos
+probe f3a.motion data get entity @e[tag=f3a,limit=1] Motion
+probe f3a.ground data get entity @e[tag=f3a,limit=1] OnGround
+probe f3a.fall data get entity @e[tag=f3a,limit=1] fall_distance
+probe f3p.pos data get entity @e[tag=f3p,limit=1] Pos
+probe f3p.motion data get entity @e[tag=f3p,limit=1] Motion
+probe f3p.ground data get entity @e[tag=f3p,limit=1] OnGround
+probe f3p.fall data get entity @e[tag=f3p,limit=1] fall_distance
+probe f3.x0 data get entity @e[tag=f3p,limit=1] Health
+# f4: a pig on an orb that falls on slime
+cmd setblock 7035 -60 5 slime_block
+cmd summon experience_orb 7035.5 -46 5.5 {Tags:["f4a"],Value:3s,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:pig",Tags:["f4p"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}]}
+probe f4a.pos data get entity @e[tag=f4a,limit=1] Pos
+probe f4a.motion data get entity @e[tag=f4a,limit=1] Motion
+probe f4a.ground data get entity @e[tag=f4a,limit=1] OnGround
+probe f4a.fall data get entity @e[tag=f4a,limit=1] fall_distance
+probe f4p.pos data get entity @e[tag=f4p,limit=1] Pos
+probe f4p.motion data get entity @e[tag=f4p,limit=1] Motion
+probe f4p.ground data get entity @e[tag=f4p,limit=1] OnGround
+probe f4p.fall data get entity @e[tag=f4p,limit=1] fall_distance
+probe f4.x0 data get entity @e[tag=f4p,limit=1] Health
+# f5: a pig on an item that falls on honey
+cmd setblock 7045 -60 5 honey_block
+cmd summon item 7045.5 -46 5.5 {Tags:["f5a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:pig",Tags:["f5p"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}]}
+probe f5a.pos data get entity @e[tag=f5a,limit=1] Pos
+probe f5a.motion data get entity @e[tag=f5a,limit=1] Motion
+probe f5a.ground data get entity @e[tag=f5a,limit=1] OnGround
+probe f5a.fall data get entity @e[tag=f5a,limit=1] fall_distance
+probe f5p.pos data get entity @e[tag=f5p,limit=1] Pos
+probe f5p.motion data get entity @e[tag=f5p,limit=1] Motion
+probe f5p.ground data get entity @e[tag=f5p,limit=1] OnGround
+probe f5p.fall data get entity @e[tag=f5p,limit=1] fall_distance
+probe f5.x0 data get entity @e[tag=f5p,limit=1] Health
+# f6: a pig on TNT that falls on a bed
+cmd setblock 7055 -60 5 red_bed[part=foot,facing=south]
+cmd setblock 7055 -60 6 red_bed[part=head,facing=south]
+cmd summon tnt 7055.5 -46 5.5 {Tags:["f6a"],fuse:900s,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:pig",Tags:["f6p"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}]}
+probe f6a.pos data get entity @e[tag=f6a,limit=1] Pos
+probe f6a.motion data get entity @e[tag=f6a,limit=1] Motion
+probe f6a.ground data get entity @e[tag=f6a,limit=1] OnGround
+probe f6a.fall data get entity @e[tag=f6a,limit=1] fall_distance
+probe f6p.pos data get entity @e[tag=f6p,limit=1] Pos
+probe f6p.motion data get entity @e[tag=f6p,limit=1] Motion
+probe f6p.ground data get entity @e[tag=f6p,limit=1] OnGround
+probe f6p.fall data get entity @e[tag=f6p,limit=1] fall_distance
+probe f6.x0 data get entity @e[tag=f6p,limit=1] Health
+# f7: a pig on an item that falls on a point
+cmd setblock 7065 -60 5 pointed_dripstone[vertical_direction=up,thickness=tip]
+cmd summon item 7065.5 -50 5.5 {Tags:["f7a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:pig",Tags:["f7p"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}]}
+probe f7a.pos data get entity @e[tag=f7a,limit=1] Pos
+probe f7a.motion data get entity @e[tag=f7a,limit=1] Motion
+probe f7a.ground data get entity @e[tag=f7a,limit=1] OnGround
+probe f7a.fall data get entity @e[tag=f7a,limit=1] fall_distance
+probe f7p.pos data get entity @e[tag=f7p,limit=1] Pos
+probe f7p.motion data get entity @e[tag=f7p,limit=1] Motion
+probe f7p.ground data get entity @e[tag=f7p,limit=1] OnGround
+probe f7p.fall data get entity @e[tag=f7p,limit=1] fall_distance
+probe f7.x0 data get entity @e[tag=f7p,limit=1] Health
+# f8: an item summoned with a long fall behind it
+cmd summon item 7075.5 -59 5.5 {Tags:["f8a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0],fall_distance:12.5d,Passengers:[{id:"minecraft:pig",Tags:["f8p"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}]}
+probe f8a.pos data get entity @e[tag=f8a,limit=1] Pos
+probe f8a.motion data get entity @e[tag=f8a,limit=1] Motion
+probe f8a.ground data get entity @e[tag=f8a,limit=1] OnGround
+probe f8a.fall data get entity @e[tag=f8a,limit=1] fall_distance
+probe f8p.pos data get entity @e[tag=f8p,limit=1] Pos
+probe f8p.motion data get entity @e[tag=f8p,limit=1] Motion
+probe f8p.ground data get entity @e[tag=f8p,limit=1] OnGround
+probe f8p.fall data get entity @e[tag=f8p,limit=1] fall_distance
+probe f8.x0 data get entity @e[tag=f8p,limit=1] Health
+# f9: a pig on a cart on an item
+cmd summon item 7085.5 -48 5.5 {Tags:["f9a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:minecart",Tags:["f9b"],Passengers:[{id:"minecraft:pig",Tags:["f9p"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}]}]}
+probe f9a.pos data get entity @e[tag=f9a,limit=1] Pos
+probe f9a.motion data get entity @e[tag=f9a,limit=1] Motion
+probe f9a.ground data get entity @e[tag=f9a,limit=1] OnGround
+probe f9a.fall data get entity @e[tag=f9a,limit=1] fall_distance
+probe f9b.pos data get entity @e[tag=f9b,limit=1] Pos
+probe f9b.motion data get entity @e[tag=f9b,limit=1] Motion
+probe f9b.ground data get entity @e[tag=f9b,limit=1] OnGround
+probe f9b.fall data get entity @e[tag=f9b,limit=1] fall_distance
+probe f9p.pos data get entity @e[tag=f9p,limit=1] Pos
+probe f9p.motion data get entity @e[tag=f9p,limit=1] Motion
+probe f9p.ground data get entity @e[tag=f9p,limit=1] OnGround
+probe f9p.fall data get entity @e[tag=f9p,limit=1] fall_distance
+probe f9.x0 data get entity @e[tag=f9p,limit=1] Health
+# f10: powder snow from high up
+cmd fill 7001 -60 14 7009 -59 16 powder_snow
+cmd summon item 7002.5 -50 15.5 {Tags:["f10a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon experience_orb 7004.5 -50 15.5 {Tags:["f10b"],Value:3s,Motion:[0.0,0.0,0.0]}
+cmd summon tnt 7006.5 -50 15.5 {Tags:["f10c"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon falling_block 7008.5 -50 15.5 {Tags:["f10d"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.0,0.0]}
+probe f10a.pos data get entity @e[tag=f10a,limit=1] Pos
+probe f10a.motion data get entity @e[tag=f10a,limit=1] Motion
+probe f10a.ground data get entity @e[tag=f10a,limit=1] OnGround
+probe f10a.fall data get entity @e[tag=f10a,limit=1] fall_distance
+probe f10b.pos data get entity @e[tag=f10b,limit=1] Pos
+probe f10b.motion data get entity @e[tag=f10b,limit=1] Motion
+probe f10b.ground data get entity @e[tag=f10b,limit=1] OnGround
+probe f10b.fall data get entity @e[tag=f10b,limit=1] fall_distance
+probe f10c.pos data get entity @e[tag=f10c,limit=1] Pos
+probe f10c.motion data get entity @e[tag=f10c,limit=1] Motion
+probe f10c.ground data get entity @e[tag=f10c,limit=1] OnGround
+probe f10c.fall data get entity @e[tag=f10c,limit=1] fall_distance
+probe f10d.pos data get entity @e[tag=f10d,limit=1] Pos
+probe f10d.motion data get entity @e[tag=f10d,limit=1] Motion
+probe f10d.ground data get entity @e[tag=f10d,limit=1] OnGround
+probe f10d.fall data get entity @e[tag=f10d,limit=1] fall_distance
+# f11: powder snow from close by
+cmd fill 7011 -60 14 7019 -59 16 powder_snow
+cmd summon item 7012.5 -56 15.5 {Tags:["f11a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon experience_orb 7014.5 -56 15.5 {Tags:["f11b"],Value:3s,Motion:[0.0,0.0,0.0]}
+cmd summon tnt 7016.5 -56 15.5 {Tags:["f11c"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon falling_block 7018.5 -56 15.5 {Tags:["f11d"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.0,0.0]}
+probe f11a.pos data get entity @e[tag=f11a,limit=1] Pos
+probe f11a.motion data get entity @e[tag=f11a,limit=1] Motion
+probe f11a.ground data get entity @e[tag=f11a,limit=1] OnGround
+probe f11a.fall data get entity @e[tag=f11a,limit=1] fall_distance
+probe f11b.pos data get entity @e[tag=f11b,limit=1] Pos
+probe f11b.motion data get entity @e[tag=f11b,limit=1] Motion
+probe f11b.ground data get entity @e[tag=f11b,limit=1] OnGround
+probe f11b.fall data get entity @e[tag=f11b,limit=1] fall_distance
+probe f11c.pos data get entity @e[tag=f11c,limit=1] Pos
+probe f11c.motion data get entity @e[tag=f11c,limit=1] Motion
+probe f11c.ground data get entity @e[tag=f11c,limit=1] OnGround
+probe f11c.fall data get entity @e[tag=f11c,limit=1] fall_distance
+probe f11d.pos data get entity @e[tag=f11d,limit=1] Pos
+probe f11d.motion data get entity @e[tag=f11d,limit=1] Motion
+probe f11d.ground data get entity @e[tag=f11d,limit=1] OnGround
+probe f11d.fall data get entity @e[tag=f11d,limit=1] fall_distance
+# f12: slime
+cmd fill 7021 -60 14 7029 -60 16 slime_block
+cmd summon item 7022.5 -54 15.5 {Tags:["f12a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.02,0.0,0.05]}
+cmd summon experience_orb 7024.5 -54 15.5 {Tags:["f12b"],Value:3s,Motion:[0.02,0.0,0.05]}
+cmd summon tnt 7026.5 -54 15.5 {Tags:["f12c"],fuse:900s,Motion:[0.02,0.0,0.05]}
+cmd summon falling_block 7028.5 -54 15.5 {Tags:["f12d"],BlockState:"minecraft:sand",Time:1,Motion:[0.02,0.0,0.05]}
+probe f12a.pos data get entity @e[tag=f12a,limit=1] Pos
+probe f12a.motion data get entity @e[tag=f12a,limit=1] Motion
+probe f12a.ground data get entity @e[tag=f12a,limit=1] OnGround
+probe f12a.fall data get entity @e[tag=f12a,limit=1] fall_distance
+probe f12b.pos data get entity @e[tag=f12b,limit=1] Pos
+probe f12b.motion data get entity @e[tag=f12b,limit=1] Motion
+probe f12b.ground data get entity @e[tag=f12b,limit=1] OnGround
+probe f12b.fall data get entity @e[tag=f12b,limit=1] fall_distance
+probe f12c.pos data get entity @e[tag=f12c,limit=1] Pos
+probe f12c.motion data get entity @e[tag=f12c,limit=1] Motion
+probe f12c.ground data get entity @e[tag=f12c,limit=1] OnGround
+probe f12c.fall data get entity @e[tag=f12c,limit=1] fall_distance
+probe f12d.pos data get entity @e[tag=f12d,limit=1] Pos
+probe f12d.motion data get entity @e[tag=f12d,limit=1] Motion
+probe f12d.ground data get entity @e[tag=f12d,limit=1] OnGround
+probe f12d.fall data get entity @e[tag=f12d,limit=1] fall_distance
+# f13: cobwebs
+cmd fill 7031 -58 15 7039 -57 15 cobweb
+cmd summon item 7032.5 -54 15.5 {Tags:["f13a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon experience_orb 7034.5 -54 15.5 {Tags:["f13b"],Value:3s,Motion:[0.0,0.0,0.0]}
+cmd summon tnt 7036.5 -54 15.5 {Tags:["f13c"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon falling_block 7038.5 -54 15.5 {Tags:["f13d"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.0,0.0]}
+probe f13a.pos data get entity @e[tag=f13a,limit=1] Pos
+probe f13a.motion data get entity @e[tag=f13a,limit=1] Motion
+probe f13a.ground data get entity @e[tag=f13a,limit=1] OnGround
+probe f13a.fall data get entity @e[tag=f13a,limit=1] fall_distance
+probe f13b.pos data get entity @e[tag=f13b,limit=1] Pos
+probe f13b.motion data get entity @e[tag=f13b,limit=1] Motion
+probe f13b.ground data get entity @e[tag=f13b,limit=1] OnGround
+probe f13b.fall data get entity @e[tag=f13b,limit=1] fall_distance
+probe f13c.pos data get entity @e[tag=f13c,limit=1] Pos
+probe f13c.motion data get entity @e[tag=f13c,limit=1] Motion
+probe f13c.ground data get entity @e[tag=f13c,limit=1] OnGround
+probe f13c.fall data get entity @e[tag=f13c,limit=1] fall_distance
+probe f13d.pos data get entity @e[tag=f13d,limit=1] Pos
+probe f13d.motion data get entity @e[tag=f13d,limit=1] Motion
+probe f13d.ground data get entity @e[tag=f13d,limit=1] OnGround
+probe f13d.fall data get entity @e[tag=f13d,limit=1] fall_distance
+# f14: honey walls
+cmd fill 7041 -60 15 7049 -52 15 honey_block
+cmd fill 7042 -61 16 7048 -61 16 stone
+cmd summon item 7042.5 -52 16.13 {Tags:["f14a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon experience_orb 7044.5 -52 16.26 {Tags:["f14b"],Value:3s,Motion:[0.0,0.0,0.0]}
+cmd summon tnt 7046.5 -52 16.5 {Tags:["f14c"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon falling_block 7048.5 -52 16.5 {Tags:["f14d"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.0,0.0]}
+probe f14a.pos data get entity @e[tag=f14a,limit=1] Pos
+probe f14a.motion data get entity @e[tag=f14a,limit=1] Motion
+probe f14a.ground data get entity @e[tag=f14a,limit=1] OnGround
+probe f14a.fall data get entity @e[tag=f14a,limit=1] fall_distance
+probe f14b.pos data get entity @e[tag=f14b,limit=1] Pos
+probe f14b.motion data get entity @e[tag=f14b,limit=1] Motion
+probe f14b.ground data get entity @e[tag=f14b,limit=1] OnGround
+probe f14b.fall data get entity @e[tag=f14b,limit=1] fall_distance
+probe f14c.pos data get entity @e[tag=f14c,limit=1] Pos
+probe f14c.motion data get entity @e[tag=f14c,limit=1] Motion
+probe f14c.ground data get entity @e[tag=f14c,limit=1] OnGround
+probe f14c.fall data get entity @e[tag=f14c,limit=1] fall_distance
+probe f14d.pos data get entity @e[tag=f14d,limit=1] Pos
+probe f14d.motion data get entity @e[tag=f14d,limit=1] Motion
+probe f14d.ground data get entity @e[tag=f14d,limit=1] OnGround
+probe f14d.fall data get entity @e[tag=f14d,limit=1] fall_distance
+# f15: along honey walls, pressed to them
+cmd fill 7051 -60 15 7059 -52 15 honey_block
+cmd summon item 7052.5 -52 16.5 {Tags:["f15a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,-0.2]}
+cmd summon experience_orb 7054.5 -52 16.5 {Tags:["f15b"],Value:3s,Motion:[0.0,0.0,-0.2]}
+cmd summon tnt 7056.5 -52 16.5 {Tags:["f15c"],fuse:900s,Motion:[0.0,0.0,-0.2]}
+cmd summon falling_block 7058.5 -52 16.5 {Tags:["f15d"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.0,-0.2]}
+probe f15a.pos data get entity @e[tag=f15a,limit=1] Pos
+probe f15a.motion data get entity @e[tag=f15a,limit=1] Motion
+probe f15a.ground data get entity @e[tag=f15a,limit=1] OnGround
+probe f15a.fall data get entity @e[tag=f15a,limit=1] fall_distance
+probe f15b.pos data get entity @e[tag=f15b,limit=1] Pos
+probe f15b.motion data get entity @e[tag=f15b,limit=1] Motion
+probe f15b.ground data get entity @e[tag=f15b,limit=1] OnGround
+probe f15b.fall data get entity @e[tag=f15b,limit=1] fall_distance
+probe f15c.pos data get entity @e[tag=f15c,limit=1] Pos
+probe f15c.motion data get entity @e[tag=f15c,limit=1] Motion
+probe f15c.ground data get entity @e[tag=f15c,limit=1] OnGround
+probe f15c.fall data get entity @e[tag=f15c,limit=1] fall_distance
+probe f15d.pos data get entity @e[tag=f15d,limit=1] Pos
+probe f15d.motion data get entity @e[tag=f15d,limit=1] Motion
+probe f15d.ground data get entity @e[tag=f15d,limit=1] OnGround
+probe f15d.fall data get entity @e[tag=f15d,limit=1] fall_distance
+# f16: flowing water
+cmd fill 7061 -60 13 7069 -56 17 glass hollow
+cmd fill 7062 -56 14 7068 -56 16 air
+cmd setblock 7062 -59 15 water
+cmd summon item 7063.5 -57 15.5 {Tags:["f16a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon experience_orb 7064.5 -57 15.5 {Tags:["f16b"],Value:3s,Motion:[0.0,0.0,0.0]}
+cmd summon tnt 7065.5 -57 15.5 {Tags:["f16c"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon falling_block 7067.5 -55 15.5 {Tags:["f16d"],BlockState:"minecraft:gravel",Time:1,Motion:[0.0,0.0,0.0],NoGravity:1b}
+probe f16a.pos data get entity @e[tag=f16a,limit=1] Pos
+probe f16a.motion data get entity @e[tag=f16a,limit=1] Motion
+probe f16a.ground data get entity @e[tag=f16a,limit=1] OnGround
+probe f16a.fall data get entity @e[tag=f16a,limit=1] fall_distance
+probe f16b.pos data get entity @e[tag=f16b,limit=1] Pos
+probe f16b.motion data get entity @e[tag=f16b,limit=1] Motion
+probe f16b.ground data get entity @e[tag=f16b,limit=1] OnGround
+probe f16b.fall data get entity @e[tag=f16b,limit=1] fall_distance
+probe f16c.pos data get entity @e[tag=f16c,limit=1] Pos
+probe f16c.motion data get entity @e[tag=f16c,limit=1] Motion
+probe f16c.ground data get entity @e[tag=f16c,limit=1] OnGround
+probe f16c.fall data get entity @e[tag=f16c,limit=1] fall_distance
+probe f16d.pos data get entity @e[tag=f16d,limit=1] Pos
+probe f16d.motion data get entity @e[tag=f16d,limit=1] Motion
+probe f16d.ground data get entity @e[tag=f16d,limit=1] OnGround
+probe f16d.fall data get entity @e[tag=f16d,limit=1] fall_distance
+# f17: still water after a long fall
+cmd fill 7071 -60 13 7079 -56 17 glass hollow
+cmd fill 7072 -56 14 7078 -56 16 air
+cmd fill 7072 -59 14 7078 -58 16 water
+cmd summon item 7072.5 -48 15.5 {Tags:["f17a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon experience_orb 7074.5 -48 15.5 {Tags:["f17b"],Value:3s,Motion:[0.0,0.0,0.0]}
+cmd summon tnt 7076.5 -48 15.5 {Tags:["f17c"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon falling_block 7078.5 -48 15.5 {Tags:["f17d"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.0,0.0]}
+probe f17a.pos data get entity @e[tag=f17a,limit=1] Pos
+probe f17a.motion data get entity @e[tag=f17a,limit=1] Motion
+probe f17a.ground data get entity @e[tag=f17a,limit=1] OnGround
+probe f17a.fall data get entity @e[tag=f17a,limit=1] fall_distance
+probe f17b.pos data get entity @e[tag=f17b,limit=1] Pos
+probe f17b.motion data get entity @e[tag=f17b,limit=1] Motion
+probe f17b.ground data get entity @e[tag=f17b,limit=1] OnGround
+probe f17b.fall data get entity @e[tag=f17b,limit=1] fall_distance
+probe f17c.pos data get entity @e[tag=f17c,limit=1] Pos
+probe f17c.motion data get entity @e[tag=f17c,limit=1] Motion
+probe f17c.ground data get entity @e[tag=f17c,limit=1] OnGround
+probe f17c.fall data get entity @e[tag=f17c,limit=1] fall_distance
+probe f17d.pos data get entity @e[tag=f17d,limit=1] Pos
+probe f17d.motion data get entity @e[tag=f17d,limit=1] Motion
+probe f17d.ground data get entity @e[tag=f17d,limit=1] OnGround
+probe f17d.fall data get entity @e[tag=f17d,limit=1] fall_distance
+# f18: an anvil through water, then through air, onto a pig
+cmd fill 7084 -56 14 7086 -54 16 glass hollow
+cmd setblock 7085 -55 15 water
+cmd setblock 7085 -54 15 air
+cmd setblock 7085 -56 15 air
+cmd summon pig 7085.5 -60 15.5 {Tags:["f18p"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd summon falling_block 7085.5 -52 15.5 {Tags:["f18a"],BlockState:"minecraft:anvil",Time:1,Motion:[0.0,0.0,0.0],HurtEntities:1b,FallHurtAmount:2.0f,FallHurtMax:40}
+probe f18a.pos data get entity @e[tag=f18a,limit=1] Pos
+probe f18a.motion data get entity @e[tag=f18a,limit=1] Motion
+probe f18a.ground data get entity @e[tag=f18a,limit=1] OnGround
+probe f18a.fall data get entity @e[tag=f18a,limit=1] fall_distance
+probe f18p.pos data get entity @e[tag=f18p,limit=1] Pos
+probe f18p.motion data get entity @e[tag=f18p,limit=1] Motion
+probe f18p.ground data get entity @e[tag=f18p,limit=1] OnGround
+probe f18p.fall data get entity @e[tag=f18p,limit=1] fall_distance
+probe f18.x0 data get entity @e[tag=f18p,limit=1] Health
+# f19: an anvil through air onto a pig
+cmd summon pig 7005.5 -60 25.5 {Tags:["f19p"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd summon falling_block 7005.5 -54 25.5 {Tags:["f19a"],BlockState:"minecraft:anvil",Time:1,Motion:[0.0,0.0,0.0],HurtEntities:1b,FallHurtAmount:2.0f,FallHurtMax:40}
+probe f19a.pos data get entity @e[tag=f19a,limit=1] Pos
+probe f19a.motion data get entity @e[tag=f19a,limit=1] Motion
+probe f19a.ground data get entity @e[tag=f19a,limit=1] OnGround
+probe f19a.fall data get entity @e[tag=f19a,limit=1] fall_distance
+probe f19p.pos data get entity @e[tag=f19p,limit=1] Pos
+probe f19p.motion data get entity @e[tag=f19p,limit=1] Motion
+probe f19p.ground data get entity @e[tag=f19p,limit=1] OnGround
+probe f19p.fall data get entity @e[tag=f19p,limit=1] fall_distance
+probe f19.x0 data get entity @e[tag=f19p,limit=1] Health
+# f20: an anvil that rides an item down on a pig
+cmd summon pig 7015.5 -60 25.5 {Tags:["f20p"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd summon item 7015.5 -54 25.5 {Tags:["f20a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:falling_block",Tags:["f20b"],BlockState:"minecraft:anvil",Time:1,HurtEntities:1b,FallHurtAmount:2.0f,FallHurtMax:40}]}
+probe f20a.pos data get entity @e[tag=f20a,limit=1] Pos
+probe f20a.motion data get entity @e[tag=f20a,limit=1] Motion
+probe f20a.ground data get entity @e[tag=f20a,limit=1] OnGround
+probe f20a.fall data get entity @e[tag=f20a,limit=1] fall_distance
+probe f20b.pos data get entity @e[tag=f20b,limit=1] Pos
+probe f20b.motion data get entity @e[tag=f20b,limit=1] Motion
+probe f20b.ground data get entity @e[tag=f20b,limit=1] OnGround
+probe f20b.fall data get entity @e[tag=f20b,limit=1] fall_distance
+probe f20p.pos data get entity @e[tag=f20p,limit=1] Pos
+probe f20p.motion data get entity @e[tag=f20p,limit=1] Motion
+probe f20p.ground data get entity @e[tag=f20p,limit=1] OnGround
+probe f20p.fall data get entity @e[tag=f20p,limit=1] fall_distance
+probe f20.x0 data get entity @e[tag=f20p,limit=1] Health
+# f21: bubbles going up
+cmd fill 7021 -60 23 7029 -56 27 glass hollow
+cmd fill 7022 -56 24 7028 -56 26 air
+cmd fill 7022 -60 25 7028 -60 25 soul_sand
+cmd fill 7022 -59 24 7028 -57 26 water
+cmd summon item 7022.5 -55 25.5 {Tags:["f21a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon experience_orb 7024.5 -55 25.5 {Tags:["f21b"],Value:3s,Motion:[0.0,0.0,0.0]}
+cmd summon tnt 7026.5 -55 25.5 {Tags:["f21c"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon falling_block 7028.5 -55 25.5 {Tags:["f21d"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.0,0.0]}
+probe f21a.pos data get entity @e[tag=f21a,limit=1] Pos
+probe f21a.motion data get entity @e[tag=f21a,limit=1] Motion
+probe f21a.ground data get entity @e[tag=f21a,limit=1] OnGround
+probe f21a.fall data get entity @e[tag=f21a,limit=1] fall_distance
+probe f21b.pos data get entity @e[tag=f21b,limit=1] Pos
+probe f21b.motion data get entity @e[tag=f21b,limit=1] Motion
+probe f21b.ground data get entity @e[tag=f21b,limit=1] OnGround
+probe f21b.fall data get entity @e[tag=f21b,limit=1] fall_distance
+probe f21c.pos data get entity @e[tag=f21c,limit=1] Pos
+probe f21c.motion data get entity @e[tag=f21c,limit=1] Motion
+probe f21c.ground data get entity @e[tag=f21c,limit=1] OnGround
+probe f21c.fall data get entity @e[tag=f21c,limit=1] fall_distance
+probe f21d.pos data get entity @e[tag=f21d,limit=1] Pos
+probe f21d.motion data get entity @e[tag=f21d,limit=1] Motion
+probe f21d.ground data get entity @e[tag=f21d,limit=1] OnGround
+probe f21d.fall data get entity @e[tag=f21d,limit=1] fall_distance
+probe f21.x0 execute if block 7025 -58 25 bubble_column
+# f22: bubbles going down
+cmd fill 7031 -60 23 7039 -56 27 glass hollow
+cmd fill 7032 -56 24 7038 -56 26 air
+cmd fill 7032 -60 25 7038 -60 25 magma_block
+cmd fill 7032 -59 24 7038 -57 26 water
+cmd summon item 7032.5 -54 25.5 {Tags:["f22a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon experience_orb 7034.5 -54 25.5 {Tags:["f22b"],Value:3s,Motion:[0.0,0.0,0.0]}
+cmd summon tnt 7036.5 -54 25.5 {Tags:["f22c"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon falling_block 7038.5 -54 25.5 {Tags:["f22d"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.0,0.0]}
+probe f22a.pos data get entity @e[tag=f22a,limit=1] Pos
+probe f22a.motion data get entity @e[tag=f22a,limit=1] Motion
+probe f22a.ground data get entity @e[tag=f22a,limit=1] OnGround
+probe f22a.fall data get entity @e[tag=f22a,limit=1] fall_distance
+probe f22b.pos data get entity @e[tag=f22b,limit=1] Pos
+probe f22b.motion data get entity @e[tag=f22b,limit=1] Motion
+probe f22b.ground data get entity @e[tag=f22b,limit=1] OnGround
+probe f22b.fall data get entity @e[tag=f22b,limit=1] fall_distance
+probe f22c.pos data get entity @e[tag=f22c,limit=1] Pos
+probe f22c.motion data get entity @e[tag=f22c,limit=1] Motion
+probe f22c.ground data get entity @e[tag=f22c,limit=1] OnGround
+probe f22c.fall data get entity @e[tag=f22c,limit=1] fall_distance
+probe f22d.pos data get entity @e[tag=f22d,limit=1] Pos
+probe f22d.motion data get entity @e[tag=f22d,limit=1] Motion
+probe f22d.ground data get entity @e[tag=f22d,limit=1] OnGround
+probe f22d.fall data get entity @e[tag=f22d,limit=1] fall_distance
+# f23: onto a boat
+cmd summon oak_boat 7045.5 -60 25.5 {Tags:["f23e"],Rotation:[0f,0f]}
+cmd summon falling_block 7045.5 -54 25.5 {Tags:["f23a"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.0,0.0]}
+cmd summon oak_boat 7042.5 -60 25.5 {Tags:["f23f"],Rotation:[0f,0f]}
+cmd summon tnt 7042.5 -54 25.5 {Tags:["f23b"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon oak_boat 7048.5 -60 25.5 {Tags:["f23g"],Rotation:[0f,0f]}
+cmd summon item 7048.5 -54 25.5 {Tags:["f23c"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe f23a.pos data get entity @e[tag=f23a,limit=1] Pos
+probe f23a.motion data get entity @e[tag=f23a,limit=1] Motion
+probe f23a.ground data get entity @e[tag=f23a,limit=1] OnGround
+probe f23a.fall data get entity @e[tag=f23a,limit=1] fall_distance
+probe f23b.pos data get entity @e[tag=f23b,limit=1] Pos
+probe f23b.motion data get entity @e[tag=f23b,limit=1] Motion
+probe f23b.ground data get entity @e[tag=f23b,limit=1] OnGround
+probe f23b.fall data get entity @e[tag=f23b,limit=1] fall_distance
+probe f23c.pos data get entity @e[tag=f23c,limit=1] Pos
+probe f23c.motion data get entity @e[tag=f23c,limit=1] Motion
+probe f23c.ground data get entity @e[tag=f23c,limit=1] OnGround
+probe f23c.fall data get entity @e[tag=f23c,limit=1] fall_distance
+probe f23.x0 execute if entity @e[type=item,x=7045,y=-61,z=25,dx=1,dy=4,dz=1]
+# f24: ladders
+cmd fill 7052 -60 25 7058 -53 25 stone
+cmd fill 7052 -57 26 7058 -56 26 ladder[facing=south]
+cmd summon item 7052.5 -52 26.5 {Tags:["f24a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon experience_orb 7054.5 -52 26.5 {Tags:["f24b"],Value:3s,Motion:[0.0,0.0,0.0]}
+cmd summon tnt 7056.5 -52 26.5 {Tags:["f24c"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon falling_block 7058.5 -52 26.5 {Tags:["f24d"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.0,0.0]}
+probe f24a.pos data get entity @e[tag=f24a,limit=1] Pos
+probe f24a.motion data get entity @e[tag=f24a,limit=1] Motion
+probe f24a.ground data get entity @e[tag=f24a,limit=1] OnGround
+probe f24a.fall data get entity @e[tag=f24a,limit=1] fall_distance
+probe f24b.pos data get entity @e[tag=f24b,limit=1] Pos
+probe f24b.motion data get entity @e[tag=f24b,limit=1] Motion
+probe f24b.ground data get entity @e[tag=f24b,limit=1] OnGround
+probe f24b.fall data get entity @e[tag=f24b,limit=1] fall_distance
+probe f24c.pos data get entity @e[tag=f24c,limit=1] Pos
+probe f24c.motion data get entity @e[tag=f24c,limit=1] Motion
+probe f24c.ground data get entity @e[tag=f24c,limit=1] OnGround
+probe f24c.fall data get entity @e[tag=f24c,limit=1] fall_distance
+probe f24d.pos data get entity @e[tag=f24d,limit=1] Pos
+probe f24d.motion data get entity @e[tag=f24d,limit=1] Motion
+probe f24d.ground data get entity @e[tag=f24d,limit=1] OnGround
+probe f24d.fall data get entity @e[tag=f24d,limit=1] fall_distance
+# f25: big dripleaves
+cmd fill 7061 -61 25 7069 -61 25 clay
+cmd setblock 7062 -60 25 big_dripleaf
+cmd setblock 7064 -60 25 big_dripleaf
+cmd setblock 7066 -60 25 big_dripleaf
+cmd setblock 7068 -60 25 big_dripleaf
+cmd summon item 7062.5 -56 25.5 {Tags:["f25a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon experience_orb 7064.5 -56 25.5 {Tags:["f25b"],Value:3s,Motion:[0.0,0.0,0.0]}
+cmd summon tnt 7066.5 -56 25.5 {Tags:["f25c"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon falling_block 7068.5 -56 25.5 {Tags:["f25d"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.0,0.0]}
+probe f25a.pos data get entity @e[tag=f25a,limit=1] Pos
+probe f25a.motion data get entity @e[tag=f25a,limit=1] Motion
+probe f25a.ground data get entity @e[tag=f25a,limit=1] OnGround
+probe f25a.fall data get entity @e[tag=f25a,limit=1] fall_distance
+probe f25b.pos data get entity @e[tag=f25b,limit=1] Pos
+probe f25b.motion data get entity @e[tag=f25b,limit=1] Motion
+probe f25b.ground data get entity @e[tag=f25b,limit=1] OnGround
+probe f25b.fall data get entity @e[tag=f25b,limit=1] fall_distance
+probe f25c.pos data get entity @e[tag=f25c,limit=1] Pos
+probe f25c.motion data get entity @e[tag=f25c,limit=1] Motion
+probe f25c.ground data get entity @e[tag=f25c,limit=1] OnGround
+probe f25c.fall data get entity @e[tag=f25c,limit=1] fall_distance
+probe f25d.pos data get entity @e[tag=f25d,limit=1] Pos
+probe f25d.motion data get entity @e[tag=f25d,limit=1] Motion
+probe f25d.ground data get entity @e[tag=f25d,limit=1] OnGround
+probe f25d.fall data get entity @e[tag=f25d,limit=1] fall_distance
+probe f25.x0 execute if block 7062 -60 25 big_dripleaf[tilt=none]
+probe f25.x1 execute if block 7062 -60 25 big_dripleaf[tilt=unstable]
+probe f25.x2 execute if block 7064 -60 25 big_dripleaf[tilt=none]
+probe f25.x3 execute if block 7064 -60 25 big_dripleaf[tilt=unstable]
+probe f25.x4 execute if block 7066 -60 25 big_dripleaf[tilt=none]
+probe f25.x5 execute if block 7066 -60 25 big_dripleaf[tilt=unstable]
+probe f25.x6 execute if block 7068 -60 25 big_dripleaf[tilt=none]
+probe f25.x7 execute if block 7068 -60 25 big_dripleaf[tilt=unstable]
+# f26: fire
+cmd fill 7071 -61 25 7079 -61 25 netherrack
+cmd fill 7071 -60 24 7079 -60 24 stone
+cmd fill 7074 -60 25 7078 -60 25 fire
+cmd summon tnt 7076.5 -56 25.5 {Tags:["f26a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon falling_block 7078.5 -56 25.5 {Tags:["f26b"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.2,0.0]}
+cmd summon falling_block 7074.5 -56 25.5 {Tags:["f26c"],BlockState:"minecraft:stone",Time:1,Motion:[0.0,0.0,0.0]}
+probe f26a.pos data get entity @e[tag=f26a,limit=1] Pos
+probe f26a.motion data get entity @e[tag=f26a,limit=1] Motion
+probe f26a.ground data get entity @e[tag=f26a,limit=1] OnGround
+probe f26a.fall data get entity @e[tag=f26a,limit=1] fall_distance
+probe f26b.pos data get entity @e[tag=f26b,limit=1] Pos
+probe f26b.motion data get entity @e[tag=f26b,limit=1] Motion
+probe f26b.ground data get entity @e[tag=f26b,limit=1] OnGround
+probe f26b.fall data get entity @e[tag=f26b,limit=1] fall_distance
+probe f26c.pos data get entity @e[tag=f26c,limit=1] Pos
+probe f26c.motion data get entity @e[tag=f26c,limit=1] Motion
+probe f26c.ground data get entity @e[tag=f26c,limit=1] OnGround
+probe f26c.fall data get entity @e[tag=f26c,limit=1] fall_distance
+probe f26.x0 data get entity @e[tag=f26a,limit=1] Fire
+probe f26.x1 data get entity @e[tag=f26b,limit=1] Fire
+probe f26.x2 data get entity @e[tag=f26c,limit=1] Fire
+# f27: lava
+cmd fill 7081 -60 23 7089 -56 27 stone hollow
+cmd fill 7082 -56 24 7088 -56 26 air
+cmd fill 7082 -59 24 7088 -58 26 lava
+cmd summon tnt 7083.5 -52 25.5 {Tags:["f27a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon falling_block 7085.5 -52 25.5 {Tags:["f27b"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.0,0.0]}
+cmd summon item 7087.5 -52 25.5 {Tags:["f27c"],Item:{id:"minecraft:netherite_ingot",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe f27a.pos data get entity @e[tag=f27a,limit=1] Pos
+probe f27a.motion data get entity @e[tag=f27a,limit=1] Motion
+probe f27a.ground data get entity @e[tag=f27a,limit=1] OnGround
+probe f27a.fall data get entity @e[tag=f27a,limit=1] fall_distance
+probe f27b.pos data get entity @e[tag=f27b,limit=1] Pos
+probe f27b.motion data get entity @e[tag=f27b,limit=1] Motion
+probe f27b.ground data get entity @e[tag=f27b,limit=1] OnGround
+probe f27b.fall data get entity @e[tag=f27b,limit=1] fall_distance
+probe f27c.pos data get entity @e[tag=f27c,limit=1] Pos
+probe f27c.motion data get entity @e[tag=f27c,limit=1] Motion
+probe f27c.ground data get entity @e[tag=f27c,limit=1] OnGround
+probe f27c.fall data get entity @e[tag=f27c,limit=1] fall_distance
+probe f27.x0 data get entity @e[tag=f27a,limit=1] Fire
+probe f27.x1 data get entity @e[tag=f27b,limit=1] Fire
+probe f27.x2 data get entity @e[tag=f27c,limit=1] Fire
+# f28: soul sand and honey underfoot
+cmd fill 7001 -61 31 7005 -61 39 soul_sand
+cmd fill 7006 -61 31 7009 -61 39 honey_block
+cmd summon item 7002.5 -59 35.5 {Tags:["f28a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.1,0.25]}
+cmd summon experience_orb 7004.5 -59 35.5 {Tags:["f28b"],Value:3s,Motion:[0.0,0.1,0.25]}
+cmd summon tnt 7006.5 -59 35.5 {Tags:["f28c"],fuse:900s,Motion:[0.0,0.1,0.25]}
+cmd summon falling_block 7008.5 -59 35.5 {Tags:["f28d"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.1,0.25]}
+probe f28a.pos data get entity @e[tag=f28a,limit=1] Pos
+probe f28a.motion data get entity @e[tag=f28a,limit=1] Motion
+probe f28a.ground data get entity @e[tag=f28a,limit=1] OnGround
+probe f28a.fall data get entity @e[tag=f28a,limit=1] fall_distance
+probe f28b.pos data get entity @e[tag=f28b,limit=1] Pos
+probe f28b.motion data get entity @e[tag=f28b,limit=1] Motion
+probe f28b.ground data get entity @e[tag=f28b,limit=1] OnGround
+probe f28b.fall data get entity @e[tag=f28b,limit=1] fall_distance
+probe f28c.pos data get entity @e[tag=f28c,limit=1] Pos
+probe f28c.motion data get entity @e[tag=f28c,limit=1] Motion
+probe f28c.ground data get entity @e[tag=f28c,limit=1] OnGround
+probe f28c.fall data get entity @e[tag=f28c,limit=1] fall_distance
+probe f28d.pos data get entity @e[tag=f28d,limit=1] Pos
+probe f28d.motion data get entity @e[tag=f28d,limit=1] Motion
+probe f28d.ground data get entity @e[tag=f28d,limit=1] OnGround
+probe f28d.fall data get entity @e[tag=f28d,limit=1] fall_distance
+# f29: against a wall
+cmd fill 7011 -60 37 7019 -55 37 stone
+cmd summon item 7012.5 -57 35.5 {Tags:["f29a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.05,0.2,0.4]}
+cmd summon experience_orb 7014.5 -57 35.5 {Tags:["f29b"],Value:3s,Motion:[0.05,0.2,0.4]}
+cmd summon tnt 7016.5 -57 35.5 {Tags:["f29c"],fuse:900s,Motion:[0.05,0.2,0.4]}
+cmd summon falling_block 7018.5 -57 35.5 {Tags:["f29d"],BlockState:"minecraft:sand",Time:1,Motion:[0.05,0.2,0.4]}
+probe f29a.pos data get entity @e[tag=f29a,limit=1] Pos
+probe f29a.motion data get entity @e[tag=f29a,limit=1] Motion
+probe f29a.ground data get entity @e[tag=f29a,limit=1] OnGround
+probe f29a.fall data get entity @e[tag=f29a,limit=1] fall_distance
+probe f29b.pos data get entity @e[tag=f29b,limit=1] Pos
+probe f29b.motion data get entity @e[tag=f29b,limit=1] Motion
+probe f29b.ground data get entity @e[tag=f29b,limit=1] OnGround
+probe f29b.fall data get entity @e[tag=f29b,limit=1] fall_distance
+probe f29c.pos data get entity @e[tag=f29c,limit=1] Pos
+probe f29c.motion data get entity @e[tag=f29c,limit=1] Motion
+probe f29c.ground data get entity @e[tag=f29c,limit=1] OnGround
+probe f29c.fall data get entity @e[tag=f29c,limit=1] fall_distance
+probe f29d.pos data get entity @e[tag=f29d,limit=1] Pos
+probe f29d.motion data get entity @e[tag=f29d,limit=1] Motion
+probe f29d.ground data get entity @e[tag=f29d,limit=1] OnGround
+probe f29d.fall data get entity @e[tag=f29d,limit=1] fall_distance
+# f30: frogspawn and lily pads
+cmd fill 7021 -61 34 7029 -61 36 water
+cmd fill 7021 -60 35 7029 -60 35 frogspawn
+cmd summon item 7022.5 -56 35.5 {Tags:["f30a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon experience_orb 7024.5 -56 35.5 {Tags:["f30b"],Value:3s,Motion:[0.0,0.0,0.0]}
+cmd summon tnt 7026.5 -56 35.5 {Tags:["f30c"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon falling_block 7028.5 -56 35.5 {Tags:["f30d"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.0,0.0]}
+probe f30a.pos data get entity @e[tag=f30a,limit=1] Pos
+probe f30a.motion data get entity @e[tag=f30a,limit=1] Motion
+probe f30a.ground data get entity @e[tag=f30a,limit=1] OnGround
+probe f30a.fall data get entity @e[tag=f30a,limit=1] fall_distance
+probe f30b.pos data get entity @e[tag=f30b,limit=1] Pos
+probe f30b.motion data get entity @e[tag=f30b,limit=1] Motion
+probe f30b.ground data get entity @e[tag=f30b,limit=1] OnGround
+probe f30b.fall data get entity @e[tag=f30b,limit=1] fall_distance
+probe f30c.pos data get entity @e[tag=f30c,limit=1] Pos
+probe f30c.motion data get entity @e[tag=f30c,limit=1] Motion
+probe f30c.ground data get entity @e[tag=f30c,limit=1] OnGround
+probe f30c.fall data get entity @e[tag=f30c,limit=1] fall_distance
+probe f30d.pos data get entity @e[tag=f30d,limit=1] Pos
+probe f30d.motion data get entity @e[tag=f30d,limit=1] Motion
+probe f30d.ground data get entity @e[tag=f30d,limit=1] OnGround
+probe f30d.fall data get entity @e[tag=f30d,limit=1] fall_distance
+probe f30.x0 execute if block 7022 -60 35 frogspawn
+probe f30.x1 execute if block 7024 -60 35 frogspawn
+probe f30.x2 execute if block 7026 -60 35 frogspawn
+probe f30.x3 execute if block 7028 -60 35 frogspawn
+# f31: without gravity
+cmd summon tnt 7035.5 -57 35.5 {Tags:["f31a"],fuse:900s,Motion:[0.05,0.0,0.0],NoGravity:1b}
+cmd summon falling_block 7035.5 -55 35.5 {Tags:["f31b"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,-0.1,0.0],NoGravity:1b}
+probe f31a.pos data get entity @e[tag=f31a,limit=1] Pos
+probe f31a.motion data get entity @e[tag=f31a,limit=1] Motion
+probe f31a.ground data get entity @e[tag=f31a,limit=1] OnGround
+probe f31a.fall data get entity @e[tag=f31a,limit=1] fall_distance
+probe f31b.pos data get entity @e[tag=f31b,limit=1] Pos
+probe f31b.motion data get entity @e[tag=f31b,limit=1] Motion
+probe f31b.ground data get entity @e[tag=f31b,limit=1] OnGround
+probe f31b.fall data get entity @e[tag=f31b,limit=1] fall_distance
+step 60
+cmd fill 7000 -60 40 7095 -60 79 air
+# f37: a sensor and a falling stick
+cmd setblock 7005 -60 45 sculk_sensor
+cmd summon item 7008.5 -56 45.5 {Tags:["f37a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe f37a.pos data get entity @e[tag=f37a,limit=1] Pos
+probe f37a.motion data get entity @e[tag=f37a,limit=1] Motion
+probe f37a.ground data get entity @e[tag=f37a,limit=1] OnGround
+probe f37a.fall data get entity @e[tag=f37a,limit=1] fall_distance
+probe f37.x0 execute if block 7005 -60 45 sculk_sensor[sculk_sensor_phase=active]
+probe f37.x1 data get block 7005 -60 45 last_vibration_frequency
+# f39: a sensor and falling wool
+cmd setblock 7025 -60 45 sculk_sensor
+cmd summon item 7028.5 -56 45.5 {Tags:["f39a"],Item:{id:"minecraft:white_wool",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe f39a.pos data get entity @e[tag=f39a,limit=1] Pos
+probe f39a.motion data get entity @e[tag=f39a,limit=1] Motion
+probe f39a.ground data get entity @e[tag=f39a,limit=1] OnGround
+probe f39a.fall data get entity @e[tag=f39a,limit=1] fall_distance
+probe f39.x0 execute if block 7025 -60 45 sculk_sensor[sculk_sensor_phase=active]
+probe f39.x1 data get block 7025 -60 45 last_vibration_frequency
+# f41: a sensor and falling TNT
+cmd setblock 7045 -60 45 sculk_sensor
+cmd summon tnt 7048.5 -56 45.5 {Tags:["f41a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+probe f41a.pos data get entity @e[tag=f41a,limit=1] Pos
+probe f41a.motion data get entity @e[tag=f41a,limit=1] Motion
+probe f41a.ground data get entity @e[tag=f41a,limit=1] OnGround
+probe f41a.fall data get entity @e[tag=f41a,limit=1] fall_distance
+probe f41.x0 execute if block 7045 -60 45 sculk_sensor[sculk_sensor_phase=active]
+probe f41.x1 data get block 7045 -60 45 last_vibration_frequency
+# f43: a sensor and a falling orb
+cmd setblock 7065 -60 45 sculk_sensor
+cmd summon experience_orb 7068.5 -56 45.5 {Tags:["f43a"],Value:3s,Motion:[0.0,0.0,0.0]}
+probe f43a.pos data get entity @e[tag=f43a,limit=1] Pos
+probe f43a.motion data get entity @e[tag=f43a,limit=1] Motion
+probe f43a.ground data get entity @e[tag=f43a,limit=1] OnGround
+probe f43a.fall data get entity @e[tag=f43a,limit=1] fall_distance
+probe f43.x0 execute if block 7065 -60 45 sculk_sensor[sculk_sensor_phase=active]
+probe f43.x1 data get block 7065 -60 45 last_vibration_frequency
+# f45: a sensor and TNT on slime
+cmd setblock 7085 -60 45 sculk_sensor
+cmd setblock 7088 -60 45 slime_block
+cmd summon tnt 7088.5 -56 45.5 {Tags:["f45a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+probe f45a.pos data get entity @e[tag=f45a,limit=1] Pos
+probe f45a.motion data get entity @e[tag=f45a,limit=1] Motion
+probe f45a.ground data get entity @e[tag=f45a,limit=1] OnGround
+probe f45a.fall data get entity @e[tag=f45a,limit=1] fall_distance
+probe f45.x0 execute if block 7085 -60 45 sculk_sensor[sculk_sensor_phase=active]
+probe f45.x1 data get block 7085 -60 45 last_vibration_frequency
+# f55: a sensor and an item resting on slab
+cmd setblock 7005 -60 65 sculk_sensor
+cmd setblock 7008 -60 65 stone_slab
+cmd summon item 7008.5 -56 65.5 {Tags:["f55a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe f55a.pos data get entity @e[tag=f55a,limit=1] Pos
+probe f55a.motion data get entity @e[tag=f55a,limit=1] Motion
+probe f55a.ground data get entity @e[tag=f55a,limit=1] OnGround
+probe f55a.fall data get entity @e[tag=f55a,limit=1] fall_distance
+probe f55.x0 execute if block 7005 -60 65 sculk_sensor[sculk_sensor_phase=active]
+probe f55.x1 data get block 7005 -60 65 last_vibration_frequency
+# f57: a sensor and a falling block
+cmd setblock 7025 -60 65 sculk_sensor
+cmd summon falling_block 7028.5 -55 65.5 {Tags:["f57a"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,0.0,0.0]}
+probe f57a.pos data get entity @e[tag=f57a,limit=1] Pos
+probe f57a.motion data get entity @e[tag=f57a,limit=1] Motion
+probe f57a.ground data get entity @e[tag=f57a,limit=1] OnGround
+probe f57a.fall data get entity @e[tag=f57a,limit=1] fall_distance
+probe f57.x0 execute if block 7025 -60 65 sculk_sensor[sculk_sensor_phase=active]
+probe f57.x1 data get block 7025 -60 65 last_vibration_frequency
+# f59: a sensor and an item on top
+cmd setblock 7045 -60 65 sculk_sensor
+cmd summon item 7045.5 -56 65.5 {Tags:["f59a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe f59a.pos data get entity @e[tag=f59a,limit=1] Pos
+probe f59a.motion data get entity @e[tag=f59a,limit=1] Motion
+probe f59a.ground data get entity @e[tag=f59a,limit=1] OnGround
+probe f59a.fall data get entity @e[tag=f59a,limit=1] fall_distance
+probe f59.x0 execute if block 7045 -60 65 sculk_sensor[sculk_sensor_phase=active]
+probe f59.x1 data get block 7045 -60 65 last_vibration_frequency
+# f61: a sensor and TNT on top
+cmd setblock 7065 -60 65 sculk_sensor
+cmd summon tnt 7065.5 -56 65.5 {Tags:["f61a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+probe f61a.pos data get entity @e[tag=f61a,limit=1] Pos
+probe f61a.motion data get entity @e[tag=f61a,limit=1] Motion
+probe f61a.ground data get entity @e[tag=f61a,limit=1] OnGround
+probe f61a.fall data get entity @e[tag=f61a,limit=1] fall_distance
+probe f61.x0 execute if block 7065 -60 65 sculk_sensor[sculk_sensor_phase=active]
+probe f61.x1 data get block 7065 -60 65 last_vibration_frequency
+step 80

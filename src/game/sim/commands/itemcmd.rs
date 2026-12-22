@@ -513,7 +513,7 @@ impl Sim {
         let Body::Item { stack: s, .. } = &mut e.body else { return false };
         if stack.is_empty() {
             // An empty item entity goes away (vanilla discards it on its next tick).
-            self.entities.remove(&id);
+            self.remove_light(id);
             self.broadcast(Event::EntitiesRemoved(vec![id]));
             return true;
         }

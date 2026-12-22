@@ -15,8 +15,8 @@ pub const PLAYER_POSES: [(f64, f64, i32); 3] = [(0.6, 1.8, 0), (0.6, 1.5, 5), (0
 /// `EntityAttachments.transformPoint`: an attachment point turned with the entity
 /// (`Vec3.yRot(-yRot)`).
 pub fn rotate(p: [f64; 3], yaw: f32) -> [f64; 3] {
-    let a = -(yaw as f64) * (std::f64::consts::PI / 180.0);
-    let (s, c) = (a.sin() as f32 as f64, a.cos() as f32 as f64);
+    let a = -yaw * super::DEG;
+    let (s, c) = (super::sin(a) as f64, super::cos(a) as f64);
     [p[0] * c + p[2] * s, p[1], p[2] * c - p[0] * s]
 }
 
