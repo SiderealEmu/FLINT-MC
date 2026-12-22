@@ -789,6 +789,22 @@ impl Player {
         self.snap.edition == super::Edition::Java && self.body_gone()
     }
 
+    /// The slots that changed since the last look (`Inventory::take_changed`). New items may teach
+    /// recipes.
+    pub fn inventory_news(&mut self) -> u64 {
+        let screen = if self.menu.kind == super::menu::MenuKind::Inventory { 0 } else { self.menu.window };
+        let shown = screen == 0 || self.menu.slots.last().is_some_and(|s| matches!(s.at, super::menu::At::Inv(_)));
+        let news = self.inv.take_changed(screen, shown);
+        let changed: Vec<u16> = (0..41).filter(|&i| news & (1u64 << i) != 0 && !self.inv.slots[i].is_empty()).map(|i| self.inv.slots[i].id).collect();
+        if !changed.is_empty() {
+            let new = self.book.check_inventory(&self.inv, &changed);
+            if !new.is_empty() {
+                self.send(super::Event::RecipesUnlocked(new));
+            }
+        }
+        news
+    }
+
     /// What others see the player holding and wearing: main hand, offhand, feet..head.
     pub fn equipment(&self) -> [ItemStack; 6] {
         let s = &self.inv.slots;

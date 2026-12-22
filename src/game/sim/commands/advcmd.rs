@@ -580,6 +580,7 @@ impl Sim {
                 serde_json::Value::String(id) => self.roll_loot(id, at),
                 written => self.with_loot(at, |ctx| crate::game::loot::roll_json(written, ctx)),
             };
+            let gifts = !got.is_empty();
             for stack in got {
                 let Some(p) = self.players.get_mut(&id) else { return };
                 let left = p.inv.add(stack);
@@ -588,6 +589,9 @@ impl Sim {
                 } else {
                     self.drop_gift(id, left);
                 }
+            }
+            if gifts {
+                self.tell_inventory(id);
             }
         }
         if !r.recipes.is_empty() {
