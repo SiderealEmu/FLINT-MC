@@ -546,7 +546,7 @@ impl Sim {
             let count = touched.iter().filter(|t| self.players.contains_key(t) || self.mobs.list.get(t).is_some_and(|m| m.t.has(MobType::LIVING))).count();
             self.adv_spear_mobs(id, count as i32);
         } else {
-            self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id, event: 2 }]));
+            self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id, event: 2 }].into()));
         }
     }
 

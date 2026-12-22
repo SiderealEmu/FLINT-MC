@@ -329,6 +329,9 @@ pub struct Section {
     pub fluids: u16,
     /// Blocks (and lava) that take random ticks (vanilla `isRandomlyTicking`).
     pub ticking: u16,
+    /// A bit for each of the 16 layers that may have one of those (never one too few), so
+    /// that most random draws need not look at the blocks.
+    pub ticking_layers: u16,
 }
 
 /// Whether a state takes random ticks: the block itself or its fluid (lava).
@@ -339,7 +342,7 @@ pub fn random_ticks(state: u16) -> bool {
 
 impl Section {
     pub fn empty(biome: u8) -> Self {
-        Self { blocks: Blocks::Single(ids::AIR), biomes: Blocks::Single(biome as u16), non_air: 0, fluids: 0, ticking: 0 }
+        Self { blocks: Blocks::Single(ids::AIR), biomes: Blocks::Single(biome as u16), non_air: 0, fluids: 0, ticking: 0, ticking_layers: 0 }
     }
     pub fn recount(&mut self) {
         let r = registry();
@@ -352,10 +355,12 @@ impl Section {
         self.non_air = 0;
         self.fluids = 0;
         self.ticking = 0;
-        for (p, c) in pal.iter().zip(counts) {
+        let mut ticks = vec![false; pal.len()];
+        for (n, (p, c)) in pal.iter().zip(counts).enumerate() {
             let i = r.info(*p);
             if random_ticks(*p) {
                 self.ticking += c;
+                ticks[n] = true;
             }
             if !i.has(flag::AIR) {
                 self.non_air += c;
@@ -364,6 +369,11 @@ impl Section {
                 self.fluids += c;
             }
         }
+        self.ticking_layers = match &idx {
+            _ if self.ticking == 0 => 0,
+            None => u16::MAX,
+            Some(v) => (0..16).filter(|y| v[y << 8..(y + 1) << 8].iter().any(|&i| ticks[i as usize])).fold(0, |l, y| l | 1 << y),
+        };
     }
     pub fn is_empty(&self) -> bool {
         self.non_air == 0
@@ -465,6 +475,7 @@ impl Chunk {
         }
         if random_ticks(v) {
             s.ticking += 1;
+            s.ticking_layers |= 1 << (y & 15);
         }
         let col = (z * 16 + x) as usize;
         for kind in 0..4 {
@@ -833,4 +844,39 @@ pub fn flat_template() -> Chunk {
     c.recompute_heightmaps();
     super::light::relight_chunk_standalone(&mut c);
     c
+}
+
+#[cfg(test)]
+mod ticking_tests {
+    use super::*;
+
+    /// No layer with a block that takes random ticks may be missing from `ticking_layers`,
+    /// or that block would stop growing.
+    #[test]
+    fn ticking_layers_miss_nothing() {
+        let r = registry();
+        let by = |n: &str| r.state(n, |_| None).unwrap();
+        let states = [ids::AIR, by("stone"), by("grass_block"), by("wheat"), by("lava"), by("water"), by("dirt")];
+        let mut rng = fastrand::Rng::with_seed(3);
+        for _ in 0..20 {
+            let mut c = Chunk::empty(0);
+            for step in 0..600 {
+                c.set(rng.i32(0..16), 32 + rng.i32(0..16), rng.i32(0..16), states[rng.usize(..states.len())]);
+                if step % 150 == 0 {
+                    c.sections[2].recount();
+                }
+                if step % 50 != 0 {
+                    continue;
+                }
+                let s = &c.sections[2];
+                let ticks: Vec<bool> = (0..4096).map(|i| random_ticks(s.blocks.get(i))).collect();
+                assert_eq!(s.ticking as usize, ticks.iter().filter(|t| **t).count());
+                let layers = (0..16).filter(|y| ticks[y * 256..(y + 1) * 256].contains(&true)).fold(0u16, |l, y| l | 1 << y);
+                assert_eq!(layers & !s.ticking_layers, 0);
+                if step % 150 == 0 {
+                    assert_eq!(layers, s.ticking_layers, "exact right after a recount");
+                }
+            }
+        }
+    }
 }

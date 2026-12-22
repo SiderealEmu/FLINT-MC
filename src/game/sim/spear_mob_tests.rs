@@ -77,7 +77,7 @@ fn zombies_charge_turn_and_come_again() {
     assert!(after.iter().any(|d| *d > 5.0), "it turned off");
     let hits = drain(&mut rx)
         .iter()
-        .filter_map(|e| if let Event::MobUpdates(u) = &**e { Some(u) } else { None })
+        .filter_map(|e| if let Event::MobUpdates(u) = &**e { Some(u.iter()) } else { None })
         .flatten()
         .filter(|u| matches!(u, MobUpdate::Event { id, event: 2 } if *id == z))
         .count();
