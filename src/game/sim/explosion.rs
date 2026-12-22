@@ -6,6 +6,7 @@
 //! cube's faces) pick the blocks, a block cache keeps the ray walk cheap, entities are hurt
 //! by how much of them the blast can see, and the blocks break with explosion loot.
 
+use super::item_motion::{AIR_DRAG, Room};
 use super::update::*;
 use super::*;
 use crate::game::mob::Damage;
@@ -349,7 +350,7 @@ impl Sim {
                             Body::Item { stack, .. } if Self::item_spills(stack) => Some((e.pos, stack.clone())),
                             _ => None,
                         };
-                        self.entities.remove(&id);
+                        self.remove_light(id);
                         self.broadcast(Event::EntitiesRemoved(vec![id]));
                         if let Some((pos, stack)) = spill {
                             self.item_destroyed(pos, &stack);
@@ -451,56 +452,32 @@ impl Sim {
         self.spawn_entity(pos, vel, Body::Tnt(Box::new(t)))
     }
 
-    /// Primed TNT entities tick in the order they were made.
-    pub(super) fn tick_primed_tnt(&mut self, ids: &[i32]) {
-        for &id in ids {
-            self.tick_tnt(id);
-        }
-    }
-
     /// `PrimedTnt.tick`.
-    fn tick_tnt(&mut self, id: i32) {
-        let world = self.world.clone();
-        let tick = self.tick;
+    pub(super) fn tick_tnt(&mut self, id: i32, room: &mut Room) {
+        let (tick, fast_lava) = (self.tick, self.fast_lava());
         let Some(e) = self.entities.get_mut(&id) else { return };
-        let Body::Tnt(t) = &mut e.body else { return };
-        // `isInWater` as its last tick left it, for the blast (item frames and paintings
-        // sit out the blast of TNT in water).
-        let in_water = t.fuse <= 1 && super::projectile::touching_fluid(&world, &physics::Aabb::at(e.pos, TNT_SIZE, TNT_SIZE), true);
-        if !e.no_gravity {
-            e.vel[1] -= 0.04;
+        e.vel[1] -= e.gravity();
+        let old = e.pos;
+        if self.light_move(id, old, room).is_none() {
+            return;
         }
-        let from = e.pos;
-        let who = crate::game::collide::Who::thing_at(e.pos);
-        let m = physics::move_box_for(&world, &who, &physics::Aabb::at(e.pos, TNT_SIZE, TNT_SIZE), e.vel);
-        for a in 0..3 {
-            e.pos[a] += m.delta[a];
-            if m.hit[a] {
-                e.vel[a] = 0.0;
-            }
-        }
-        e.on_ground = m.on_ground;
-        // `applyEffectsFromBlocks`: so far only portals and the `stepOn` of redstone ore,
-        // which lights up (sim/redstone_ore.rs).
-        if e.on_ground {
-            let p = [e.pos[0].floor() as i32, (e.pos[1] - 0.2_f32 as f64).floor() as i32, e.pos[2].floor() as i32];
-            self.redstone_ore_interact(p);
-        }
-        self.simple_portals_on_way(id, from, TNT_SIZE);
         let Some(e) = self.entities.get_mut(&id) else { return };
-        let Body::Tnt(t) = &mut e.body else { return };
         for v in &mut e.vel {
-            *v *= 0.98;
+            *v *= AIR_DRAG as f64;
         }
         if e.on_ground {
             e.vel = [e.vel[0] * 0.7, e.vel[1] * -0.5, e.vel[2] * 0.7];
         }
+        // `isInWater` as its last tick left it, for the blast (item frames and paintings
+        // sit out the blast of TNT in water).
+        let in_water = e.wet.in_water();
+        let Body::Tnt(t) = &mut e.body else { return };
         t.fuse -= 1;
         if t.fuse <= 0 {
             let (pos, power, portals_safe) = (e.pos, t.power, t.used_portal);
             let owner = self.tnt_owner(id);
             self.plugin_fuse_out(id);
-            self.entities.remove(&id);
+            self.remove_light(id);
             self.broadcast(Event::EntitiesRemoved(vec![id]));
             if self.rules.bool("tnt_explodes") {
                 // `getY(0.0625)`: a sixteenth of the way up the box.
@@ -508,7 +485,9 @@ impl Sim {
             }
             return;
         }
-        let corrected = (tick as i64 + id as i64) % 10 == 0 || e.sent_vel[0].is_nan();
+        // Currents push it. (It never splashes: its `firstTick` does not end.)
+        e.update_fluids(&room.v, true, fast_lava);
+        let corrected = !e.rides() && ((tick as i64 + id as i64) % 10 == 0 || e.sent_vel[0].is_nan());
         if corrected {
             let dp = (0..3).map(|a| (e.pos[a] - e.sent_pos[a]).abs()).fold(0.0, f64::max);
             let dv = (0..3).map(|a| (e.vel[a] - e.sent_vel[a]).abs()).fold(0.0, f64::max);

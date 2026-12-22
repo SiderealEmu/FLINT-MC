@@ -40,15 +40,17 @@ Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
   game asks for (a phone, a Switch, an Xbox Series X and a gaming PC each have their own
   maximum), without the world running any farther than usual. Flint also watches how each
   connection is coping and sends lighter updates while someone is lagging.
-- **Plugins for both editions.** Drop a plugin into the `plugins` folder and it works for
-  Java and Bedrock players alike, with nothing to install on their side. Plugins can react
-  to and change players, mobs, blocks, items and the world, add items and blocks of their
-  own (Flint builds and sends the resource pack for each edition), show menus, forms, boss
-  bars, a sidebar, toasts and books that each edition draws its own way, put their own
-  icons into text, draw on maps and on Java players' screens, keep data in a database of
-  their own, and call web services and show web pages where the owner allows it. They run in a sandbox, so a broken one can't take the server down. Java
-  players who like can add the optional [companion mod](companion), which makes plugin
-  blocks dig, sound and light like real blocks in their own game.
+- **Plugins for both editions.** Drop a plugin into the `plugins` folder and it works for Java
+  and Bedrock players alike, with nothing to install on their side. There is no load order to
+  work out: Flint sorts out what each plugin needs and says plainly when two do not go
+  together. Plugins can react to and change players, mobs, blocks, items and the world, add
+  items and blocks of their own (Flint builds and sends the resource pack for each edition),
+  show menus, forms, boss bars, a sidebar, toasts and books that each edition draws its own
+  way, put their own icons into text, draw on maps and on Java players' screens, keep data in a
+  database of their own, and call web services and show web pages where the owner allows it.
+  They run in a sandbox, so a broken one can't take the server down. Java players who like can
+  add the optional [companion mod](companion), which makes plugin blocks dig, sound and light
+  like real blocks in their own game.
 - **Updates without kicking anyone.** Put a new Flint in place and type `upgrade`: the new
   version takes over the running server, and players of both editions stay connected. If
   the new version fails to start, the old one just carries on. See

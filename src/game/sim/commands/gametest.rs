@@ -923,7 +923,7 @@ impl Sim {
         for id in gone {
             if let Some(m) = self.mobs.list.get_mut(&id) {
                 m.removed = true;
-            } else if self.entities.remove(&id).is_some() {
+            } else if self.remove_light(id).is_some() {
                 removed.push(id);
             }
         }

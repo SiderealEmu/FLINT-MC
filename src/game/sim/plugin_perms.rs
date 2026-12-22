@@ -154,6 +154,16 @@ impl Sim {
         self.plugins.own_tree(uuid, src.level)
     }
 
+    /// Whether a command's source may use `@` selectors: from level 2, or as a player's
+    /// permissions say (`minecraft.command.selector`).
+    pub(super) fn may_select(&self, src: &super::commands::Source) -> bool {
+        let uuid = if let Origin::Player(id) = src.origin { self.players.get(&id).map(|p| p.snap.uuid) } else { None };
+        match uuid {
+            Some(uuid) => self.plugins.perms.has(uuid, src.level, crate::plugin::perms::SELECTOR),
+            None => src.level >= 2,
+        }
+    }
+
     fn perms_changed(&mut self, save: bool) {
         if save {
             self.plugins.perms.save();

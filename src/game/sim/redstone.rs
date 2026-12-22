@@ -1577,8 +1577,9 @@ impl Sim {
         if cells.is_empty() {
             return;
         }
+        let near = Near::default();
         for c in cells {
-            let Some(state) = self.world.loaded_block(c[0], c[1], c[2]) else { continue };
+            let Some(state) = self.world.loaded_block_near(&near, c[0], c[1], c[2]) else { continue };
             self.entity_inside_block(c, state);
         }
     }

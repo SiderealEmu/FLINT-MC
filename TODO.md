@@ -157,7 +157,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
     does not count as a move for its block effects
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
-  - [ ] Riding for them (`/ride`, `Passengers`), and the fall distance of items, orbs and TNT
+- [x] Riding for them too, on each other and with mobs and players (`/ride`, `Passengers`),
+  and their falls, which count for what rides them and for the ground they land on
 - [x] The world border as part of the world, one for each dimension: a wall for players, mobs,
   items and vehicles, arrows bouncing off it, pistons, hoppers, furnaces, beds, spawning and
   teleports staying inside; Bedrock players, whose game has none, get an unseen wall,
@@ -224,8 +225,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Loot without a seed (mobs, blocks, trades) follows the world's random sequences
   (`random_sequence`, `/random`): the same seed gives the same drops in the same order as in
   vanilla
-- [ ] `/loot ... loot <table>` turns down tables made for another place (a block's table that
-  asks for the block's data): "Argument validation failed"; Flint rolls them
+- [x] `/loot ... loot <table>` turns down tables made for another place (a block's table that
+  asks for the block's data): "Argument validation failed", and so does `/item`
 
 ## Players
 
@@ -250,7 +251,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
   fishing, beacons, lightning, arrows and the rest)
 - [x] Advancement triggers for items somebody else threw, equipment sheared off mobs, and allays
-- [ ] The advancement triggers `any_block_use` and `default_block_use`, which only data packs use
+- [x] The advancement triggers `any_block_use` and `default_block_use`, which only data packs use
 - [x] Death messages like vanilla's: who or what was behind each hit, falls started by a hit
   or off ladders, vines and scaffolding, kill credit ("while fighting"), named weapons,
   the show_death_messages rule and each team's death message visibility; Java players also
@@ -376,6 +377,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugin format, sandbox, Rust SDK, `/plugins`, reload
 - [x] Plugins start in milliseconds: their machine code is kept in `cache/plugins`, and a
   reload is made ready beside the running game.
+- [x] Plugins that fit together by themselves: they say what they need, can use and clash
+  with, and Flint orders them; one that does not fit stays off with the reason; clashes of
+  commands and recipes are found; `/plugins check`, `on`, `off`, `stopped`; the world keeps
+  the blocks of a plugin that is missing. Tested with scripted clients.
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
 - [x] Item events and calls: dropping, picking up, eating, swapping hands; inventories,
@@ -504,13 +509,15 @@ side ([guide](plugin-sdk/README.md)).
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.
 - [x] Permission nodes for vanilla commands (`minecraft.command.*`)
-- [ ] Entity selectors for players below level 2 (`minecraft.command.selector`)
+- [x] Entity selectors for players below level 2 (`minecraft.command.selector`)
 - [x] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunks coming into play.
   Tested with scripted clients.
 - [x] Plugins change how much a hit hurts (not only cancel it), what comes up on a fishing
   rod, and how long a fish takes to bite.
 - [x] Moving mobs and other entities between dimensions
+- [x] Data packs' own dimensions for plugins: listed by id with their heights, blocks and
+  entities in them, teleports there, plugin ores in their land. Tested in unit tests.
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance
