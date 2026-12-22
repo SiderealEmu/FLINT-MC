@@ -4180,17 +4180,8 @@ impl Sim {
     }
 
     /// Experience orbs worth `amount` in total (vanilla `ExperienceOrb.award`).
-    fn award_xp(&mut self, pos: [f64; 3], mut amount: i32) {
-        const SIZES: [i32; 11] = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1];
-        while amount > 0 {
-            let v = *SIZES.iter().find(|&&s| amount >= s).unwrap_or(&1);
-            amount -= v;
-            if self.xp_merge_to_existing(pos, v as u16) {
-                continue;
-            }
-            let vel = [(fastrand::f64() * 0.2 - 0.1) * 2.0, fastrand::f64() * 0.2 * 2.0, (fastrand::f64() * 0.2 - 0.1) * 2.0];
-            self.spawn_entity(pos, vel, Body::Xp { value: v as u16, count: 1 });
-        }
+    fn award_xp(&mut self, pos: [f64; 3], amount: i32) {
+        self.award_xp_towards(pos, [0.0; 3], amount);
     }
 
     fn tick_entities(&mut self) {

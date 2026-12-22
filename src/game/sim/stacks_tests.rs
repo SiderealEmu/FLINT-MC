@@ -291,3 +291,24 @@ fn long_falls_land_on_powder_snow() {
         assert!(at(&s, item)[1] < -58.2, "it sinks in: {:?}", at(&s, item));
     }
 }
+
+/// A new orb that would be inside a block starts beside it, if that is no more than a quarter
+/// of a block away.
+#[test]
+fn new_orbs_start_outside_of_blocks() {
+    let mut s = level("stacks-orbs");
+    put(&mut s, [1, -60, 0], block("stone"));
+    let mut orb = |from: [f64; 3], dir: [f64; 3]| {
+        s.award_xp_towards(from, dir, 1);
+        let id = *s.entities.keys().next().unwrap();
+        let e = s.entities.remove(&id).unwrap();
+        assert!(matches!(e.body, Body::Xp { value: 1, .. }));
+        e.pos
+    };
+    assert_eq!(orb([0.5, -59.5, 0.5], [0.0; 3]), [0.5, -59.5, 0.5]);
+    assert_eq!(orb([0.875, -60.0, 0.5], [0.0; 3]), [0.75, -60.0, 0.5], "beside the block");
+    assert_eq!(orb([0.5, -60.125, 0.5], [0.0; 3]), [0.5, -60.0, 0.5], "on the ground");
+    assert_eq!(orb([0.5, -60.0, 0.5], [3.0, 0.0, 0.0]), [0.75, -60.0, 0.5], "a quarter of a block along");
+    assert_eq!(orb([0.625, -60.0, 0.5], [3.0, 0.0, 0.0]), [0.75, -60.0, 0.5], "and back out of the block");
+    assert_eq!(orb([1.5, -61.0, 0.5], [0.0; 3]), [1.5, -61.0, 0.5], "nowhere to go");
+}
