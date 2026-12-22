@@ -608,7 +608,7 @@ pub fn piston_move(m: &mut Mob, cx: &mut Cx, d: Option<[f64; 3]>, after: impl Fn
     super::vehicle::minecart::piston_moved(m, cx, m.pos[1] - from[1]);
     after(m);
     let to = m.pos;
-    block_effects_with(m, cx, Some(vec![(from, to)]), true);
+    block_effects_with(m, cx, Some(vec![Move { from, to, asked: None }]), true);
     m.moves.pop();
 }
 

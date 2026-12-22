@@ -7,7 +7,7 @@ usage: pair_sweep.py run OUT_JSON RCON_PORT PASSWORD [runs=N] [mobs=a,b] [with=a
        pair_sweep.py again OUT_JSON RCON_PORT PASSWORD pairs=VANILLA_JSON,FLINT_JSON [runs=N]   (only those that differ)
        pair_sweep.py compare VANILLA_JSON FLINT_JSON
 
-Both servers: a flat world, RCON on, nobody online. A run of all 3,900 pairs takes two minutes.
+Both servers: a flat world, RCON on, nobody online. A run of all 3,403 pairs takes half a minute on Flint, a minute on vanilla.
 """
 import collections, itertools, json, os, re, sys, time
 
