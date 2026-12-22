@@ -23,6 +23,7 @@ mod packets;
 mod properties;
 mod raknet;
 mod recipes;
+pub mod shared;
 pub mod skin;
 mod sounds;
 mod structure;
@@ -32,6 +33,11 @@ pub(crate) use item::disk_nbt as item_disk_nbt;
 #[cfg(test)]
 pub(crate) use item::tests::plugin_items_are_written_as_vanillas;
 pub use link::Datagram;
+
+/// What Bedrock calls a vanilla item (`minecraft:diamond`).
+pub fn item_name(item: u16) -> Option<&'static str> {
+    recipes::bedrock_name(crate::data::items::item(item).bedrock_id)
+}
 
 /// The first Bedrock item network id no vanilla item uses: plugin items are numbered
 /// from there.

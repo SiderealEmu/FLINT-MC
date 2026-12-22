@@ -41,10 +41,12 @@ impl Sim {
         if !waterlogged(state) {
             if level > 0 {
                 self.set_block_flags(p, kind::set_str(state, "hydration", &(level - 1).to_string()), fl::CLIENTS);
+                self.game_event_at(GameEvent::BlockChange, p, GameCtx::block(state));
             }
         } else if level < 3 {
             self.play(p, "block.dried_ghast.transition", "", 1.0, 1.0);
             self.set_block_flags(p, kind::set_str(state, "hydration", &(level + 1).to_string()), fl::CLIENTS);
+            self.game_event_at(GameEvent::BlockChange, p, GameCtx::block(state));
         } else {
             self.spawn_ghastling(p, state);
         }

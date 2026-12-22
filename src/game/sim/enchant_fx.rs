@@ -114,7 +114,7 @@ pub(crate) fn wear(s: &ItemStack, n: i32, rng: &mut dyn FnMut() -> f32) -> i32 {
     if level == 0.0 {
         return n;
     }
-    let armor = tags().item("enchantable/armor").is_some_and(|t| t.contains(s.id));
+    let armor = tags().item("enchantable/armor").is_some_and(|t| t.contains(s.enchants_as()));
     let spared = if armor { 2.0 * level / (5.0 * level + 5.0) } else { level / (level + 1.0) };
     (0..n).filter(|_| rng() >= spared).count() as i32
 }

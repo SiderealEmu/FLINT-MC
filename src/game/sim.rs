@@ -43,7 +43,7 @@ mod flower_pot;
 mod jukebox;
 mod lectern;
 mod interact;
-mod equip;
+pub(super) mod equip;
 mod mace;
 mod mob_loot;
 mod near;
@@ -101,6 +101,8 @@ mod plugin_block_tests;
 mod plugin_cut_tests;
 #[cfg(test)]
 mod plugin_door_tests;
+#[cfg(test)]
+mod plugin_tool_tests;
 #[cfg(test)]
 mod plugin_host_tests;
 #[cfg(test)]
@@ -288,6 +290,8 @@ mod stacks_tests;
 #[cfg(test)]
 mod pistons_tests;
 #[cfg(test)]
+mod shape_tests;
+#[cfg(test)]
 mod growing_tests;
 #[cfg(test)]
 mod way_tests;
@@ -356,6 +360,8 @@ mod gossip_tests;
 mod trader_tests;
 #[cfg(test)]
 mod golem_tests;
+#[cfg(test)]
+mod customs_tests;
 #[cfg(test)]
 mod illager_tests;
 #[cfg(test)]
@@ -2332,7 +2338,6 @@ impl Sim {
     // ---------- movement, falling, hunger from movement ----------
 
     fn moved(&mut self, id: i32, pos: Pos) {
-        let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
         // The client is in the new dimension once it moves there (vanilla
         // `hasChangedDimension` on the teleport confirmation that comes first).
@@ -3361,7 +3366,7 @@ impl Sim {
         }
         // Shears disarm string before it breaks (`TripWireBlock.playerWillDestroy`).
         if kind::of(state) == Kind::Tripwire {
-            self.wire_player_will_destroy([x, y, z], state, tool.info().name == "shears");
+            self.wire_player_will_destroy(id, [x, y, z], state, tool.info().name == "shears");
         }
         // `DoublePlantBlock.playerWillDestroy`: a tall plant drops its loot while both halves
         // still stand.
@@ -3883,6 +3888,10 @@ impl Sim {
                         s.shrink(1);
                         p.inv.set(slot, s);
                     }
+                }
+                // Even in creative the last one is used up for a moment.
+                if stack.count > 1 {
+                    self.use_vibration(GameEvent::ItemInteractFinish, id, slot);
                 }
                 self.swing_server(id);
             }
@@ -4463,6 +4472,7 @@ impl Sim {
                 if !p.inv.slots[i].is_empty() {
                     let s = std::mem::take(&mut p.inv.slots[i]);
                     p.inv.set(i, ItemStack::EMPTY);
+                    p.forget_worn(i);
                     if !super::enchant_fx::prevents_drop(&s) {
                         drops.push(s);
                     }
@@ -5093,6 +5103,7 @@ fn wear_item(p: &mut Player, slot: usize, amount: i32) {
     p.wear_later.push((s.clone(), d));
     if d >= s.max_damage() {
         p.inv.set(slot, ItemStack::EMPTY);
+        p.forget_worn(slot);
         p.stat_later(super::stats::Stat::item(super::stats::BROKEN, s.id), 1);
         let which = match slot {
             inventory::OFFHAND => 1,

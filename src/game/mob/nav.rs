@@ -159,7 +159,7 @@ impl Navigation {
         let pm = self.path_mob(m, cx);
         let visited = ((self.max_path_len(m) * 16.0).floor() * self.visited_multiplier) as i32;
         self.waded |= self.kind == NavKind::Amphibious;
-        let p = Finder::new(cx.view, &pm, self.eval(m)).telling(cx.tell_paths).find(targets, max_len, reach, visited);
+        let p = Finder::new(cx.view, &pm, self.eval(m)).of(m).telling(cx.tell_paths).find(targets, max_len, reach, visited);
         if let Some(p) = &p {
             self.target = Some(p.target);
             self.reach = reach;
@@ -237,7 +237,7 @@ impl Navigation {
         pm.on_ground = on_ground;
         pm.in_water = liquid;
         let visited = ((self.max_path_len(m) * 16.0).floor() * self.visited_multiplier) as i32;
-        Finder::new(cx.view, &pm, self.eval(m)).find(&[pos], self.max_path_len(m), reach, visited).is_some_and(|p| p.reached)
+        Finder::new(cx.view, &pm, self.eval(m)).of(m).find(&[pos], self.max_path_len(m), reach, visited).is_some_and(|p| p.reached)
     }
 
     pub fn create_path_to_entity(&mut self, m: &Mob, cx: &Cx, pos: [f64; 3], reach: i32) -> Option<Path> {
@@ -581,7 +581,7 @@ impl Navigation {
     /// The path type at a position for this mob (`NodeEvaluator.getPathType`).
     pub fn path_type(&self, m: &Mob, cx: &Cx, p: [i32; 3]) -> PathType {
         let pm = self.path_mob(m, cx);
-        Finder::new(cx.view, &pm, self.eval(m)).type_at(p[0], p[1], p[2])
+        Finder::new(cx.view, &pm, self.eval(m)).of(m).type_at(p[0], p[1], p[2])
     }
 }
 

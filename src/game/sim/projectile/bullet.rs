@@ -226,6 +226,7 @@ impl Sim {
             }
         }
         m.removed = true;
+        self.game_event(GameEvent::EntityDamage, m.pos, GameCtx::by(m.id));
     }
 
     /// `ShulkerBullet.hurtServer`: any hit breaks it, with a sound and sparks. Always true.
@@ -234,6 +235,7 @@ impl Sim {
         o.removed = true;
         let pos = o.pos;
         self.bullet_breaks(pos);
+        self.game_event(GameEvent::EntityDamage, pos, GameCtx::by(id));
         true
     }
 

@@ -2,6 +2,7 @@
 //! world and to other entities, and telling each player about the mobs in tracking range
 //! (vanilla `ChunkMap.TrackedEntity` and `ServerEntity`).
 
+mod customs;
 mod patrols;
 mod raids;
 mod shulkers;
@@ -82,6 +83,7 @@ pub(super) struct Mobs {
     traders: traders::TraderSpawner,
     /// The pillager patrol spawner (the overworld's; `mobs/patrols.rs`).
     patrols: patrols::PatrolSpawner,
+    pub(in crate::game::sim) customs: customs::Customs,
     /// The level's raids (`mobs/raids.rs`).
     pub(super) raids: raids::Raids,
     /// The boss bars of the level's withers, by mob (`mobs/withers.rs`).
@@ -281,7 +283,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         health: m.health,
         max_health: m.max_health(),
         hands: [id(slot::MAINHAND), id(slot::OFFHAND)],
-        armor: [id(slot::FEET), id(slot::LEGS), id(slot::CHEST), id(slot::HEAD)],
+        armor: [slot::FEET, slot::LEGS, slot::CHEST, slot::HEAD].map(|s| m.equipment[s].acts_as()),
         // A vex's summoner counts as its owner for ally checks (it is not tamed).
         owner: m.owner.or_else(|| mob::kinds::vex::owner_uuid(m)),
         target: m.target,
@@ -375,7 +377,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         health: p.health,
         max_health: p.attr(super::attribute::MAX_HEALTH) as f32,
         hands: [held.id, p.inv.slots[inventory::OFFHAND].id],
-        armor: [p.inv.slots[inventory::FEET].id, p.inv.slots[inventory::LEGS].id, p.inv.slots[inventory::CHEST].id, p.inv.slots[inventory::HEAD].id],
+        armor: [inventory::FEET, inventory::LEGS, inventory::CHEST, inventory::HEAD].map(|s| p.inv.slots[s].acts_as()),
         owner: None,
         target: None,
         looting: held.enchantment_level("looting") as u8,
@@ -1035,9 +1037,13 @@ impl Sim {
     fn entities_come_and_go(&mut self) {
         let env = self.mob_env();
         self.update_entity_chunks(&env);
+        self.count_inhabited(env.tick);
         self.tick_spawning(&env);
-        self.tick_trader_spawner();
+        self.tick_phantom_spawner(&env);
         self.tick_patrol_spawner(&env);
+        self.tick_cat_spawner(&env);
+        self.tick_village_siege(&env);
+        self.tick_trader_spawner();
         self.eject_from_removed();
         for p in self.players.values_mut() {
             p.boarding_cooldown = (p.boarding_cooldown - 1).max(0);
@@ -1710,6 +1716,7 @@ impl Sim {
                         // Only a block that is gone is carried off (a plugin may have kept it).
                         if let Some(m) = self.mobs.list.get_mut(&by).filter(|_| self.world.get_block(pos[0], pos[1], pos[2]) != state) {
                             mob::kinds::enderman::set_carried(m, held);
+                            self.game_event_at(GameEvent::BlockDestroy, pos, GameCtx::by_block(Some(by), state));
                         }
                     }
                 }
@@ -2463,6 +2470,7 @@ impl Sim {
         }
         self.set_block(x, y, z, state, true);
         region.invalidate(x, z);
+        self.game_event_at(GameEvent::BlockPlace, pos, GameCtx::by_block(Some(by), state));
         if let Some(m) = self.mobs.list.get_mut(&by) {
             mob::kinds::enderman::set_carried(m, 0);
         }

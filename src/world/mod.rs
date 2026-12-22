@@ -21,8 +21,10 @@ pub mod far;
 pub mod flat;
 pub mod pipeline;
 pub mod region;
+pub mod sites;
 pub mod ticks;
 pub mod view;
+pub mod walks;
 pub mod worldgen;
 
 use crate::data::blocks::{flag, registry};
@@ -99,6 +101,13 @@ pub struct LiveChunk {
     /// The worldgen heightmaps (WORLD_SURFACE_WG, OCEAN_FLOOR_WG) as vanilla's live chunk
     /// has them: made when first asked for and never updated, gone when the chunk unloads.
     wg_heights: Mutex<WgHeights>,
+    /// The structures that reach into it (`sites`), found when first asked for.
+    sites: std::sync::OnceLock<Box<[sites::Site]>>,
+    /// For how many ticks players have been near (`getInhabitedTime`). It is saved when the
+    /// chunk is for another reason, as in vanilla.
+    inhabited: AtomicU64,
+    /// What its blocks are to mobs that look for a way (`walks`), while some do.
+    walks: RwLock<Option<Arc<walks::Walks>>>,
 }
 
 impl LiveChunk {
@@ -1055,7 +1064,9 @@ impl World {
         }
         let found = if generated { Vec::new() } else { find_tickers(&chunk) };
         let portals = if generated { Vec::new() } else { find_portals(pos, &chunk) };
+        let inhabited = chunk.extra.int("InhabitedTime").unwrap_or(0).max(0) as u64;
         let live = Arc::new(LiveChunk {
+            inhabited: AtomicU64::new(inhabited),
             chunk: RwLock::new(chunk),
             java: RwLock::new(None),
             bedrock: RwLock::new(None),
@@ -1063,6 +1074,8 @@ impl World {
             dirty: AtomicBool::new(dirty),
             last_used: AtomicU32::new(self.now()),
             wg_heights: Mutex::new([None, None]),
+            sites: Default::default(),
+            walks: RwLock::new(None),
         });
         w.insert(pos, live.clone());
         if generated || dirty {
@@ -1242,6 +1255,18 @@ impl World {
     /// through these so a tick takes no locks per block.
     pub fn chunk_if_loaded(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
         self.shards[pos.shard()].read().get(&pos).map(|l| l.chunk.read().clone())
+    }
+
+    /// `ChunkAccess.incrementInhabitedTime`, for so many ticks at once.
+    pub fn inhabit(&self, pos: ChunkPos, ticks: u64) {
+        if let Some(l) = self.shards[pos.shard()].read().get(&pos) {
+            l.inhabited.fetch_add(ticks, Ordering::Relaxed);
+        }
+    }
+
+    /// `ChunkAccess.getInhabitedTime` (0 for a chunk not loaded).
+    pub fn inhabited(&self, pos: ChunkPos) -> i64 {
+        self.shards[pos.shard()].read().get(&pos).map_or(0, |l| l.inhabited.load(Ordering::Relaxed) as i64)
     }
 
     /// Java chunk packet tail for `pos` (shared, cheap to clone), waiting for generation.
@@ -1571,11 +1596,18 @@ impl World {
         self.live(ChunkPos::of_block(x, z)).chunk.read().get(x & 15, y - min_y(), z & 15)
     }
 
-    /// The block to ask what can lean on it and whether it carries redstone power: the one
-    /// there, but for an open shulker box one with just its back (`getBlockSupportShape`).
+    /// The block to ask whether it carries redstone power: the one there, but for an open shulker
+    /// box one with just its back.
+    #[inline]
+    pub fn unlidded(&self, x: i32, y: i32, z: i32) -> u16 {
+        self.lids.stand_in([x, y, z]).unwrap_or_else(|| self.get_block(x, y, z))
+    }
+
+    /// The block to ask what can lean on it (`getBlockSupportShape`): as above, and for one that
+    /// a piston moves a block of that shape.
     #[inline]
     pub fn support(&self, x: i32, y: i32, z: i32) -> u16 {
-        self.lids.stand_in([x, y, z]).unwrap_or_else(|| self.get_block(x, y, z))
+        self.lids.stand_in([x, y, z]).or_else(|| self.movers.holds([x, y, z])).unwrap_or_else(|| self.get_block(x, y, z))
     }
 
     /// `get_block` for many reads close together.
@@ -1710,6 +1742,7 @@ impl World {
 
     fn after_set(&self, x: i32, y: i32, z: i32, prev: u16, state: u16) {
         let r = registry();
+        self.walks_changed(x, y, z, prev, state);
         let (was, is) = (works(prev), works(state));
         // Another block has a turn of its own, after everyone else's.
         let other = was && is && r.block_of(prev).name != r.block_of(state).name;
@@ -1901,6 +1934,7 @@ impl World {
         let chunk = l.chunk.read().clone();
         let mut buf = Vec::with_capacity(16 * 1024);
         let mut c = chunk.to_nbt(pos.x, pos.z);
+        c.insert("InhabitedTime", Tag::Long(l.inhabited.load(Ordering::Relaxed) as i64));
         self.ticks.lock().save_chunk(pos, &mut c, self.game_time());
         nbt::write_root(&c, &mut buf);
         if let Err(e) = self.store.lock().write(pos.x, pos.z, &buf) {
@@ -1945,6 +1979,7 @@ impl World {
             let idle: Vec<(ChunkPos, Arc<LiveChunk>)> = shard
                 .read()
                 .iter()
+                .inspect(|(_, l)| l.tidy_walks(now))
                 .filter(|(_, l)| now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs)
                 .map(|(p, l)| (*p, l.clone()))
                 .collect();

@@ -12,6 +12,8 @@ use crate::data::items::slot;
 
 pub mod bundle;
 mod work;
+#[cfg(test)]
+pub(crate) use work::{anvil, grindstone};
 pub use work::{Check, Fx, Trade, Work, WorkReq};
 
 /// Where a slot's item is stored.
@@ -75,11 +77,7 @@ impl Filter {
         if self.only.is_empty() {
             return true;
         }
-        let id = crate::plugin::content::item_id_of(s).map_or_else(|| format!("minecraft:{}", s.info().name), str::to_string);
-        self.only.iter().any(|o| match o.strip_prefix('#') {
-            Some(tag) => super::predicate::in_tag("item", tag, &id),
-            None => *o == id,
-        })
+        self.only.iter().any(|o| s.is_named(o))
     }
 }
 

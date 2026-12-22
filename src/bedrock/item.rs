@@ -701,7 +701,7 @@ fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
     // Food, tools and armour (plugin::item_uses).
     let mut tags = Vec::new();
     if let Some(u) = &it.uses {
-        crate::plugin::item_uses::bedrock(u, &mut comps, &mut props, &mut tags);
+        crate::plugin::item_uses::bedrock(&it.id, u, &mut comps, &mut props, &mut tags);
         let mut list = Compound::new();
         list.insert("tags", Tag::List(8, tags.iter().cloned().map(Tag::String).collect()));
         comps.insert("minecraft:tags", Tag::Compound(list));

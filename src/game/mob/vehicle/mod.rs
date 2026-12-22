@@ -10,6 +10,7 @@ use super::scene::Ent;
 use super::types_gen::meta;
 use super::{Action, Cx, Damage, Mob};
 use crate::game::ItemStack;
+use crate::game::gameevent::GameEvent;
 use crate::nbt::{Compound, Tag};
 
 /// What `hurt` did to a vehicle.
@@ -46,6 +47,7 @@ pub fn hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32, source_destroys: 
     m.tracker.sync_velocity = true;
     let damage = m.data.float(meta::VEHICLE_ENTITY_ID_DAMAGE) + amount * 10.0;
     m.data.set_float(meta::VEHICLE_ENTITY_ID_DAMAGE, damage);
+    heard(m, cx, GameEvent::EntityDamage, d.attacker);
     if (creative || !(damage > 40.0)) && !source_destroys {
         if creative { Hurt::Broke { drop: false } } else { Hurt::Wobble }
     } else {
@@ -81,6 +83,11 @@ pub fn tick_hurt(m: &mut Mob) {
     if d > 0.0 {
         m.data.set_float(meta::VEHICLE_ENTITY_ID_DAMAGE, d - 1.0);
     }
+}
+
+/// Sculk hears `event` at the vehicle, as something that `by` did (`Entity.gameEvent`).
+pub fn heard(m: &Mob, cx: &mut Cx, event: GameEvent, by: Option<i32>) {
+    cx.push(Action::GameEvent { event, pos: m.pos, by, state: None });
 }
 
 /// `VehicleEntity.destroy(level, dropItem)`: the vehicle's item falls where it was, keeping

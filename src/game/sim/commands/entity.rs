@@ -486,6 +486,9 @@ impl Sim {
                 removed += take;
                 if !counting {
                     p.inv.remove(i, take as u8);
+                    if p.inv.slots[i].is_empty() {
+                        p.forget_worn(i);
+                    }
                 }
             }
             let cursor = p.inv.cursor.clone();
@@ -523,7 +526,8 @@ impl Sim {
                 self.hurt(id, f32::MAX, DamageKind::Kill, None, 0.0);
             } else if self.mob(id).is_some() {
                 self.hurt_mob(id, f32::MAX, DamageKind::Kill, None);
-            } else if self.remove_light(id).is_some() {
+            } else if let Some(e) = self.remove_light(id) {
+                self.game_event(GameEvent::EntityDie, e.pos, GameCtx::by(id));
                 gone[self.dim().index()].push(id);
             }
             tr.track(id, 1);
@@ -771,8 +775,7 @@ pub(in crate::game::sim) fn item_matches(p: &ItemPredicate, s: &ItemStack) -> bo
             }
         }
         if let Some(tag) = &p.tag {
-            let hit = crate::data::items::tags().item(crate::command::reader::short_id(tag)).is_some_and(|b| b.contains(s.id));
-            if !hit {
+            if !s.in_tag(crate::command::reader::short_id(tag)) {
                 return false;
             }
         }

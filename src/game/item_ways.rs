@@ -152,12 +152,9 @@ fn names_block(set: &Tag, block: u16) -> bool {
 }
 
 /// The same for items.
-fn names_item(set: &Tag, item: u16) -> bool {
+fn names_item(set: &Tag, item: &ItemStack) -> bool {
     match set {
-        Tag::String(s) => match s.strip_prefix('#') {
-            Some(tag) => items::tags().item(strip(tag)).is_some_and(|t| t.contains(item)),
-            None => items::item_id(strip(s)) == Some(item),
-        },
+        Tag::String(s) => item.is_named(s),
         Tag::List(_, l) => l.iter().any(|t| names_item(t, item)),
         _ => false,
     }
@@ -171,6 +168,18 @@ fn item_with(component: &str, field: &str, value: &Tag) -> Option<u16> {
 }
 
 impl ItemStack {
+    /// Whether an item id (`minecraft:diamond`, a plugin's `gems:ruby`) or a tag
+    /// (`#minecraft:planks`) names it.
+    pub fn is_named(&self, name: &str) -> bool {
+        if let Some(tag) = name.strip_prefix('#') {
+            return self.in_tag(tag);
+        }
+        match crate::plugin::content::item_id_of(self) {
+            Some(own) => own == name,
+            None => items::item_id(strip(name)) == Some(self.id),
+        }
+    }
+
     fn own(&self, name: &str) -> Own<'_> {
         for (k, v) in self.components.iter().flat_map(|c| &c.0) {
             if strip(k) == name {
@@ -206,6 +215,14 @@ impl ItemStack {
     /// the item has it, Err(false): it is not worn.
     pub fn own_equippable(&self) -> Result<&Compound, bool> {
         self.own_object("equippable")
+    }
+
+    /// Whether sculk hears it being used (`use_effects.interact_vibrations`: all but spears).
+    pub fn vibrates(&self) -> bool {
+        match self.own_object("use_effects") {
+            Ok(c) => c.int("interact_vibrations").unwrap_or(1) != 0,
+            Err(own) => own && !self.info().name.ends_with("_spear"),
+        }
     }
 
     // ---------- eating and drinking ----------
@@ -403,11 +420,8 @@ impl ItemStack {
     /// `ItemStack.isValidRepairItem` (`repairable`).
     pub fn repaired_by(&self, with: &ItemStack) -> bool {
         match self.own_object("repairable") {
-            Ok(c) => c.get("items").is_some_and(|set| names_item(set, with.id)),
-            Err(true) => self.info().repairable.split(' ').filter(|x| !x.is_empty()).any(|x| match x.strip_prefix('#') {
-                Some(t) => items::tags().item(t).is_some_and(|b| b.contains(with.id)),
-                None => items::item_id(strip(x)) == Some(with.id),
-            }),
+            Ok(c) => c.get("items").is_some_and(|set| names_item(set, with)),
+            Err(true) => self.info().repairable.split(' ').filter(|x| !x.is_empty()).any(|x| with.is_named(x)),
             Err(false) => false,
         }
     }

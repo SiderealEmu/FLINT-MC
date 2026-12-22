@@ -196,6 +196,7 @@ impl Behavior for Witch {
                         }
                     }
                 }
+                cx.push(Action::GameEvent { event: crate::game::gameevent::GameEvent::Drink, pos: m.pos, by: Some(m.id), state: None });
                 m.attrs.remove_modifier(attr::MOVEMENT_SPEED, DRINKING);
             }
         } else if let Some(potion) = pick_potion(m, cx) {

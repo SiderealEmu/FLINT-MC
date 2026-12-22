@@ -780,7 +780,9 @@ impl Sim {
     /// What a bounce off a block does besides the bounce (`bounceOn`, `GameEvent.BOUNCE`).
     fn item_bounced(&mut self, id: i32, bounced: Option<(u16, [i32; 3])>) {
         let Some((state, p)) = bounced else { return };
-        if registry().block_of(state).name == "shelf_mushroom" {
+        // `ShelfMushroomBlock.bounceOn`: items and lit TNT make no sound on it.
+        let quiet = self.entities.get(&id).is_some_and(|e| matches!(e.body, Body::Item { .. } | Body::Tnt(_)));
+        if !quiet && registry().block_of(state).name == "shelf_mushroom" {
             let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
             self.broadcast(Event::MobSound {
                 java: "block.shelf_mushroom.bounce",

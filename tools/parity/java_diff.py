@@ -13,6 +13,7 @@ the chapters each makes it one.
 Left out: what depends on the tick something is seen in (positions, time, keep-alives), chunks and
 light (chunk_compare.py), the seeds and pitches of sounds, how often the same thing is said within
 a step and what is said in one packet or in several. Entities are named by their kind.
+JAVA_DIFF_EARS=1 compares the game events as well: every noise that sculk could hear.
 """
 import json
 import os
@@ -189,6 +190,11 @@ class Bot(javabot.Client):
             src, j = rvi(d, j)
             e, j = rvi(d, j)
             return f'{s} source {src} from {self.ent(e)} volume {struct.unpack_from(">f", d, j)[0]:.3f}'
+        if name == 'debug/event':
+            # (Of what an entity does only the kind: it can stand a little elsewhere.)
+            e, j = rvi(d, 1)
+            at = struct.unpack_from('>ddd', d, j)
+            return self.one_of('game_event', e).removeprefix('minecraft:') + (f' at {at}' if all(c % 1 == 0.5 for c in at) else '')
         if name == 'add_entity':
             i, j = rvi(d, 0)
             kind, k = rvi(d, j + 16)
@@ -442,6 +448,11 @@ import java_diff_steps  # noqa: E402  (fills STEPS)
 java_diff_steps.fill(step, commands, lambda name: CHAPTER.__setitem__(0, name))
 
 
+# Compares the game events too (what sculk hears). They are told to operators who ask for them,
+# where something listens: shriekers in the ground, which never stir.
+EARS = bool(os.environ.get('JAVA_DIFF_EARS'))
+
+
 def play(s, wanted):
     try:
         s.cmd('gamerule advance_time false', 'gamerule advance_weather false', 'gamerule spawn_mobs false', 'gamerule random_tick_speed 0',
@@ -452,7 +463,11 @@ def play(s, wanted):
             for c in (s.a, s.b):
                 if c:
                     c.step = name
+            if EARS and s.a:
+                s.a.send(23, vi(1) + vi(15))
             f(s)
+            if EARS and name == 'ready':
+                s.cmd('op Actor', *(f'fill {x} -63 -38 {x} -63 40 sculk_shrieker' for x in range(-38, 41, 6)))
             if s.b:
                 s.wait(wait)
     except Exception:

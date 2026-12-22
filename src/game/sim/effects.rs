@@ -429,7 +429,9 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return false };
         p.health = 1.0;
         p.health_dirty = true;
-        self.entity_game_event(crate::game::gameevent::GameEvent::ItemInteractFinish, id);
+        if totem.vibrates() {
+            self.entity_game_event(crate::game::gameevent::GameEvent::ItemInteractFinish, id);
+        }
         self.run_consume(id, &list);
         self.broadcast(Event::Totem { id });
         true
