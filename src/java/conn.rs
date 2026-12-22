@@ -3662,23 +3662,24 @@ impl Play {
                 }
             }
             Event::MobUpdates(list) => {
-                if self.tune.full_detail() {
-                    let threshold = self.c.wr.threshold();
-                    let wire = list.wire.get_or_init(|| super::mobs::updates(list, threshold));
-                    let (mut run, mut shown) = (0..0, self.mobs.walk());
-                    for (i, u) in list.iter().enumerate() {
-                        if shown(u.id()) {
-                            self.c.wr.shared(wire, i, &mut run);
-                        }
+                let (full, threshold) = (self.tune.full_detail(), self.c.wr.threshold());
+                let wire = list.wire.get_or_init(|| super::mobs::updates(list, threshold));
+                let (mut run, mut shown) = (0..0, self.mobs.walk());
+                let (now, mut first) = (std::time::Instant::now(), Vec::new());
+                for (i, u) in list.iter().enumerate() {
+                    if !shown(u.id()) {
+                        continue;
                     }
-                    self.c.wr.end_shared(wire, &mut run);
-                } else {
-                    for u in list.iter() {
-                        if self.mobs.contains(&u.id()) {
-                            self.mob_update(u);
-                        }
+                    let passes = full || self.tune.passes(u, self.pos, now, &mut first);
+                    for (pid, body) in first.drain(..).filter_map(|f| super::mobs::update(&f)) {
+                        self.c.wr.end_shared(wire, &mut run);
+                        self.c.send(pid, |b| b.extend_from_slice(&body));
+                    }
+                    if passes {
+                        self.c.wr.shared(wire, i, &mut run);
                     }
                 }
+                self.c.wr.end_shared(wire, &mut run);
             }
             Event::SoundFrom { id, pos, java, volume, pitch, source } if *id != self.id && !self.entities.contains(id) && !self.mobs.contains(id) => {
                 self.event(&Event::MobSound { java, bedrock: "", pos: *pos, volume: *volume, pitch: *pitch, source: *source, entity: "", baby: false, block: 0 })

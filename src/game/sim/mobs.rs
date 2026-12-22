@@ -2,6 +2,7 @@
 //! world and to other entities, and telling each player about the mobs in tracking range
 //! (vanilla `ChunkMap.TrackedEntity` and `ServerEntity`).
 
+mod customs;
 mod patrols;
 mod raids;
 mod shulkers;
@@ -85,6 +86,7 @@ pub(super) struct Mobs {
     traders: traders::TraderSpawner,
     /// The pillager patrol spawner (the overworld's; `mobs/patrols.rs`).
     patrols: patrols::PatrolSpawner,
+    pub(in crate::game::sim) customs: customs::Customs,
     /// The level's raids (`mobs/raids.rs`).
     pub(super) raids: raids::Raids,
     /// The boss bars of the level's withers, by mob (`mobs/withers.rs`).
@@ -1025,9 +1027,13 @@ impl Sim {
     pub(super) fn tick_mobs(&mut self) {
         let env = self.mob_env();
         self.update_entity_chunks(&env);
+        self.count_inhabited(env.tick);
         self.tick_spawning(&env);
-        self.tick_trader_spawner();
+        self.tick_phantom_spawner(&env);
         self.tick_patrol_spawner(&env);
+        self.tick_cat_spawner(&env);
+        self.tick_village_siege(&env);
+        self.tick_trader_spawner();
         if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) && self.mobs.stacked.is_empty() && self.mobs.grips.is_empty() {
             self.mobs.had_turn.clear();
             #[cfg(test)]

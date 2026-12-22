@@ -64,6 +64,22 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   compresses the shared part a single time, then puts each header in front as an
   uncompressed deflate block. For Java it computes the zlib checksum by combining the two
   halves. Sending a chunk to a player costs a memory copy, not a compression pass.
+- **Mob movement is encoded once.** All mob updates of a tick are one shared message. The first
+  connection of each edition that needs it writes the packets, and every other one copies the
+  ranges its player sees. Clients that are slowed down (far mobs, weak devices) take theirs
+  from the same bytes. On Bedrock, where everything is compressed, mobs are grouped by the
+  64 by 64 block place they stand in: a place with enough to say is compressed once, into deflate
+  blocks that can stand anywhere in a stream, and that piece goes into the batch of every player
+  watching, also when the players see different mobs around it. With 20 Bedrock players
+  among 200 mobs the connections cost about a quarter of what they did before.
+- **Path finding remembers the ground.** What a spot is to a walking mob follows from up to 26
+  blocks (its own, the one below, and whatever burns, hurts or is wet around it). Each chunk
+  keeps the answers, a byte a spot, in slabs of 16 x 8 x 16 blocks made where some mob first
+  looks for a way, so the next search, by any mob, reads one byte instead. A block that becomes
+  something else to walk on wipes the 27 spots around it, and chunks no search has come to for a
+  minute drop theirs. The searches themselves work in room the thread keeps from one to the
+  next. In a crowd of 200 to 400 mobs that all look for ways, path finding takes about half the
+  time it did, and every way is the same as before, node by node.
 - **Compression state lives per thread, not per player.** zlib state takes hundreds of KB.
   Each worker thread keeps one copy that every connection borrows.
 - **The game loop sleeps when nothing happens.** It wakes on events, and runs at 20 Hz only
@@ -898,7 +914,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   gates go the same way: whether one has redstone power changes nothing in its look, so each
   is sent as the powered states of a vanilla door that opens by the same hand and with the same
   sound (eight kinds of wood, four of waxed copper with power and without, one of iron), and
-  the real ones as the unpowered. On Bedrock they are all blocks
+  the real ones as the unpowered. Fences and walls are sent as states of vanilla walls that
+  their own rules never give (joined to one side, round a corner or three ways without a post,
+  straight on with one side low and the other tall), which the pack draws as the plugin's, and
+  one that joins nothing as a waxed lightning rod that stands: room for 16 of both together. Panes
+  are sent as waxed copper bars, of which there are four kinds. On Bedrock they are all blocks
   with a box, a geometry and a list of collision boxes for each state. The pack gives
   that state the plugin's model, and the server does the digging for the player with the
   block's real hardness. A Java game also lights its world itself and knows no light for a
@@ -1693,6 +1713,12 @@ identity, so a login naming a player who is already on the console is taken as a
   and those that may not) and compares when a young one is born, its looks, genes, owner, collar and
   attributes, how long the parents rest, the experience, eggs and spawn. A run takes half a minute;
   what is rolled needs dozens of runs, and shows as how often each value comes up.
+- **Who comes by itself, and where.**
+  [`tools/parity/structure_spawns.py`](../tools/parity/structure_spawns.py) counts the monsters that
+  come in and around a fortress, a monument, an outpost, a swamp hut, an ancient city and trial
+  chambers of the same world on both servers;
+  [`tools/parity/custom_spawners.py`](../tools/parity/custom_spawners.py) those that come by rules
+  of their own: phantoms, village cats and zombie sieges.
 - **Appearing.** [`tools/parity/spawn_sweep.py`](../tools/parity/spawn_sweep.py) summons 200 of
   each kind with nothing said about them in 27 biomes and difficulties, in a frozen game, and
   compares how often each variant, size, piece of gear, enchantment, health, rider and left hand
@@ -1940,6 +1966,12 @@ identity, so a login naming a player who is already on the console is taken as a
   in holes and under roofs, tadpoles, scaled mobs, puffers, salmon, phantoms, slimes and
   armour stands).
   1,872 lines, and no line differs from vanilla.
+- **Fast flight.** [`tools/fly_bot.py`](../tools/fly_bot.py) flies Java players over new ground at any
+  speed and render distance and reports who was put back and how long the game took to answer.
+  `FLY_HITCH=0.6` makes their game stand still now and then and catch up with ten moves at
+  once, as Minecraft does after a slow frame. Vanilla takes those for one jump ("moved too
+  quickly!") and puts the player back; Flint looks at each by itself as long as there was time
+  for it. Unit tests in `sim/player_moves_tests.rs`.
 - **Blocks on the way.** Unit tests in `sim/way_tests.rs` (6), and two scenarios:
   `blocks_across.txt` (258 scenes: mobs, armour stands, items, orbs, TNT, falling blocks,
   arrows, tridents, snowballs, pearls, fireballs, shulker bullets, rockets and llama spit going
@@ -2237,6 +2269,7 @@ tools/
   nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
   tune_bot.py        scripted Java players for the device-aware tuning checks
   far_bot.py         scripted Java player for the far terrain checks
+  fly_bot.py         fast flight at large render distances, with slow frames
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```

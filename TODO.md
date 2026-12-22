@@ -112,6 +112,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   spurring them on with it
 - [x] Camels and camel husks: sitting down and getting up, two riders, saddles, dashing,
   galloping, calves, panic, and camel husks that come with a husk and a parched on their back
+- [x] Mobs that come by rules of their own: phantoms over the sleepless, cats in villages and
+  swamp huts, zombie sieges; and the mobs of fortresses, monuments, outposts and swamp huts
+- [x] Regional difficulty that grows where people live (`InhabitedTime`, saved with the chunk)
 - [x] Mobs charging with spears (zombies, zombified piglins, piglins, camel husk and zombie horse riders)
 - [x] Happy ghasts: harnesses, four riders, flying on both editions, holding still for whoever
   stands on them, boats hanging from them, staying near home, mending in clouds; ghastlings that
@@ -165,7 +168,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   are: through fire and then powder snow, over plates and tripwires, bubble columns, cauldrons
 - [x] The same for players, however fast they run or fall, and vanilla's checks of where Java
   players say they are: too far in one move, into a block or a boat, over an edge while
-  sneaking (put back)
+  sneaking (put back). Moves a client makes up for after a slow frame are not held against it
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
 - [x] Riding for them too, on each other and with mobs and players (`/ride`, `Passengers`),
@@ -403,6 +406,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Bedrock's creative inventory and recipe list as on Mojang's server: all 2,015 items in
   its order; smelting, tipped arrows, stews and fireworks in the recipe book; mending,
   fireworks, decorated pots, banners on shields and copies in the crafting grid
+- [x] Every plugin has a category with its name in Bedrock's creative inventory. Tested with
+  scripted clients; still to be seen in the official game. (Java's tabs are made by the game
+  itself: a server cannot add one.)
 - [x] Recovery compasses point to where the player died last, on both editions
 - [x] Players are sent to others only within range and, as spectators, only to spectators,
   on both editions; everything is seen as far as the view reaches (it was a chunk less)
@@ -506,10 +512,13 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Doors, trapdoors and fence gates of a plugin's own, opened by hand or by redstone alone, on
   both editions (API 0.52; Java has room for 17 doors, 17 trapdoors and eight gates with a look
   of their own). Tested with scripted clients.
+- [x] Fences, walls and panes of a plugin's own, which join what is beside them as vanilla's do, on
+  both editions (API 0.54; Java has room for 16 fences and walls and four panes with a look of
+  their own). Tested with scripted clients.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
 - [ ] Moving structures one can stand on, ride and bump into
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
-- [ ] More shapes for plugin blocks (fences, walls, panes)
+- [ ] More shapes for plugin blocks (buttons, pressure plates, rails, torches, beds)
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
@@ -612,9 +621,10 @@ side ([guide](plugin-sdk/README.md)).
 Ideas planned but not built yet (see [technical details](docs/technical.md#why-it-is-cheap)
 for what Flint already does):
 
-- [ ] Encode each mob's movement once for all players watching it, as chunks already are
-- [ ] Skip repeated work: per-section counts of ticking blocks, cached pathfinding grids,
-  incremental heightmaps and light
+- [x] Encode each mob's movement once for all players watching it, as chunks already are
+  (both editions; for Bedrock a farm or crowd is also compressed once)
+- [x] Path finding remembers what the ground is between searches (a path costs about half)
+- [ ] Skip repeated work: per-section counts of ticking blocks, incremental heightmaps and light
 - [ ] SIMD noise for world generation
 - [ ] Faster encryption: hardware AES and pipelined decryption
 - [ ] Compressed storage for idle chunks and zero-copy region file reads

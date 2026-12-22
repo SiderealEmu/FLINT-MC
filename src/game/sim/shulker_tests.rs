@@ -198,13 +198,15 @@ fn it_opens_and_shoots_bullets_that_make_players_float() {
     // (Within 8 blocks it now and then closes just to look at the player.)
     let (p, _rx) = join(&mut t, [0.5, -60.0, 12.5]);
     let s = t.summon("shulker", [0.5, -60.0, 0.5]).unwrap();
+    // Only its own: a bullet that turns round and hits it makes a second shulker, which shoots too.
+    let shooter = at(&t, s).uuid;
     let (mut shots, mut opened) = (Vec::new(), 0);
     for tick in 1..=400 {
         run(&mut t, 1);
         if raw_peek(at(&t, s)) == 100 && opened == 0 {
             opened = tick;
         }
-        for m in t.mobs.list.values().filter(|m| m.ty == ty::SHULKER_BULLET) {
+        for m in t.mobs.list.values().filter(|m| m.ty == ty::SHULKER_BULLET && pj::proj(m).unwrap().owner == Some(shooter)) {
             if !shots.iter().any(|&(id, _)| id == m.id) {
                 shots.push((m.id, tick));
             }
