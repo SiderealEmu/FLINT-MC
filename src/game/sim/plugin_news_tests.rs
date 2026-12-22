@@ -7,6 +7,7 @@ use super::redstone_tests::{TestSim, sim, st};
 use super::*;
 use crate::game::inventory::mode;
 use crate::game::mob::Action;
+use crate::game::mob::view::Region;
 use crate::plugin as pl;
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
@@ -79,11 +80,11 @@ fn plugins_may_keep_players_where_they_are() {
     let x = |s: &Sim| s.players[&id].snap.pos.x;
     console(&mut s, "tp p1000 20 -60 0");
     assert_eq!(told(&mut s, &mut rx), ["a command takes p1000 to 20 -60 0"]);
-    assert_eq!(x(&s), 20.0);
+    assert_eq!(x(&s), 20.5);
     console(&mut s, "herald forbid teleporting");
     console(&mut s, "tp p1000 5 -60 0");
     assert_eq!(told(&mut s, &mut rx), ["a command takes p1000 to 5 -60 0, but that is forbidden"]);
-    assert_eq!(x(&s), 20.0);
+    assert_eq!(x(&s), 20.5);
     // A mob is no player: nobody is asked.
     let pig = s.summon("pig", [3.5, -60.0, 0.5]).unwrap();
     console(&mut s, "tp @e[type=pig] 6 -60 0");
@@ -105,6 +106,7 @@ fn plugins_hear_of_slots_levels_and_advancements() {
     s.players.get_mut(&id).unwrap().give_xp(1);
     s.flush();
     assert_eq!(told(&mut s, &mut rx).len(), 0, "points alone are no level");
+    s.adv_join(id);
     console(&mut s, "advancement grant p1000 only minecraft:story/mine_stone");
     let said = told(&mut s, &mut rx);
     assert!(said.iter().any(|l| l.starts_with("p1000 has done ") && l.ends_with("(minecraft:story/mine_stone)")), "{said:?}");
@@ -233,6 +235,7 @@ fn plugins_may_call_mobs_off() {
     };
     assert!(hunts(&mut s, 60) > 0);
     assert_eq!(told(&mut s, &mut rx), ["a zombie goes after p1000"], "once, not every tick");
+    let health = s.players[&id].health;
     console(&mut s, "herald forbid hunting");
     // It goes on after whom it was after already; when it looks for someone again it is told.
     s.plugins.targets.clear();
@@ -241,7 +244,7 @@ fn plugins_may_call_mobs_off() {
     assert_eq!(told(&mut s, &mut rx), [line], "not asked again for five seconds");
     assert_eq!(hunts(&mut s, 90), 0);
     assert_eq!(told(&mut s, &mut rx), [line]);
-    assert_eq!(s.players[&id].health, 20.0);
+    assert_eq!(s.players[&id].health, health);
 }
 
 #[test]

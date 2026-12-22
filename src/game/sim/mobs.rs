@@ -1613,7 +1613,7 @@ impl Sim {
                 Action::VillagerBirth { id, partner, bed, ty, pos } => self.villager_birth(id, partner, bed, ty, pos, &mut more),
                 Action::Breed { id, partner } => {
                     if let Some(mut a) = self.mobs.list.remove(&id) {
-                        let (mut cause, mut bred) = (None, false);
+                        let (mut cause, mut bred, before) = (None, false, more.len());
                         if let Some(b) = self.mobs.list.get_mut(&partner) {
                             let in_love = a.in_love > 0 && b.in_love > 0;
                             let by = a.love_cause.or(b.love_cause);
@@ -1624,10 +1624,14 @@ impl Sim {
                             bred = in_love && a.in_love == 0;
                         }
                         self.mobs.list.insert(id, a);
-                        let child = match more.last() {
-                            Some(Action::Spawn(s)) => Some(s.0.id),
-                            _ => None,
-                        };
+                        // The young one gets its number here already: what is told of it below
+                        // names it.
+                        let child = more[before..].iter_mut().find_map(|a| if let Action::Spawn(s) = a { Some(&mut s.0) } else { None }).map(|young| {
+                            if young.id == 0 {
+                                young.id = self.alloc_id();
+                            }
+                            young.id
+                        });
                         let by = cause.and_then(|u| self.players.values().find(|q| q.snap.uuid == u)).map(|q| q.snap.id);
                         if bred {
                             self.plugin_breed(by, id, partner, child);

@@ -34,6 +34,8 @@
 # player: flying in survival, hiding from everyone but the staff, another player's inventory
 # open and editable, workstations and a trash chest with no block, a sky of one's own, fire
 # and frost, names in the player list, and its own words for joining, leaving and dying.
+# With the herald plugin (plugin-sdk/examples/herald) too, it does what players do (sleep,
+# craft, trade, ride, tame, starve...) and checks that the plugin hears of it and can stop it.
 # With the bakery plugin (plugin-sdk/examples/bakery) too, it looks after the plugins as an
 # owner does: what needs what, /plugins check, off and on, and, when FLINT_RESTART holds a
 # command that starts the server again with the same world, a plugin that is away for a while.
@@ -44,7 +46,7 @@
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
-# The parts are warden, gems, permissions, items, menus, bank, staff and care; all of them when
+# The parts are warden, gems, permissions, items, menus, bank, staff, news and care; all of them when
 # none is named. Each needs only what it names, so with a server each they can run at the same time.
 import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
@@ -3220,6 +3222,180 @@ def care(op, user, out, folder):
     expect(had == has and any('Found' in c for c in had), f'its items stayed with the player ({had}, {has})')
     op.sock.close(); user.sock.close()
 
+def news(op):
+    """What players and their animals do, as events (API 0.44): the herald plugin tells whoever
+    listens of each, and stops what is forbidden. Walked through as a player does it."""
+    SHIFT, PLAYER_INPUT = 32, 43
+    x, y, z = 130, -60, 100
+    def told(lines):
+        return [c[4:] for c in lines if c.startswith('§e* ')]
+    def heard(secs=0.4):
+        """What the herald has told since the last command or look."""
+        op.pump(secs)
+        out = told(op.chat); op.chat.clear()
+        return out
+    def do(cmd, secs=0.4):
+        return told(list(op.run(cmd, secs)))
+    def forbid(what): return op.run('herald forbid ' + what, 0.2)
+    def allow(what): return op.run('herald allow ' + what, 0.2)
+    def interact(eid):
+        op.send(26, vi(eid) + vi(0) + b'\0' + b'\0')
+    def summon(what, at, data=''):
+        """Summons it and finds its number among the entities the client is shown."""
+        op.pk.clear()
+        op.run('summon %s %s %s %s %s' % ((what,) + tuple(at) + (data,)), 0.4)
+        return ([rvi(d, 0)[0] for d in op.got(1)] or [None])[0]
+    op.run('gamemode creative'); op.run('clear'); op.run('time set noon', 0.2); op.run('weather clear', 0.2)
+    op.run('tp PlugOp %d.5 %d %d.5 0 0' % (x, y, z), 0.5)
+    op.run('fill %d %d %d %d %d %d air' % (x - 4, y, z - 4, x + 4, y + 3, z + 4), 0.2)
+    op.send(54, struct.pack('>h', 0)); op.pump(0.3)
+    r = op.run('herald listen')
+    expect(any('PlugOp hears of everything now' in t for t in r), f'/herald listen ({r})')
+
+    # Commands and pearls that move a player.
+    went = do('tp PlugOp %d.5 %d %d.5 0 0' % (x + 3, y, z))
+    forbid('teleporting'); before = list(op.pos)
+    kept = do('tp PlugOp %d.5 %d %d.5 0 0' % (x, y, z))
+    stayed = op.pos == before
+    allow('teleporting')
+    expect(len(went) == 1 and went[0].startswith('a command takes PlugOp to 13') and kept and kept[0].endswith('but that is forbidden') and stayed and abs(op.pos[0] - x - 3.5) < 0.01,
+           f'a plugin hears of /tp and may keep the player where they are ({went}, {kept}, {op.pos})')
+    op.run('tp PlugOp %d.5 %d %d.5 0 0' % (x, y, z), 0.4)
+    op.run('item replace entity @s weapon.mainhand with minecraft:ender_pearl 2', 0.3); op.chat.clear()
+    op.use_item(0, 60); landed = heard(1.0)
+    expect(any(t.startswith('an ender pearl takes PlugOp to') for t in landed), f'and of an ender pearl ({landed})')
+    op.run('clear'); op.run('tp PlugOp %d.5 %d %d.5 0 0' % (x, y, z), 0.4)
+
+    # The slot in the hand, levels, advancements.
+    op.chat.clear(); op.send(54, struct.pack('>h', 5)); slot = heard()
+    op.send(54, struct.pack('>h', 0)); slot += heard()
+    expect(slot == ['PlugOp turns from slot 0 to 5', 'PlugOp turns from slot 5 to 0'], f'the slot in the hand ({slot})')
+    op.run('experience set PlugOp 0 levels', 0.3)
+    levels = do('experience add PlugOp 30 levels')
+    expect(levels == ['PlugOp goes from level 0 to 30'], f'levels ({levels})')
+    op.run('advancement revoke PlugOp only minecraft:story/mine_stone', 0.2)
+    done = do('advancement grant PlugOp only minecraft:story/mine_stone')
+    expect(len(done) == 1 and done[0].startswith('PlugOp has done ') and done[0].endswith('(minecraft:story/mine_stone)'), f'advancements ({done})')
+
+    # Sticks out of the inventory's grid, a sword at the enchanting table, a farmer's emerald.
+    op.close(); op.run('clear'); op.run('give PlugOp minecraft:oak_planks 2', 0.4); op.chat.clear()
+    op.click(36); op.click(1, 1); op.click(3, 1); op.pump(0.3)
+    op.click(0, 0, 1); made = heard()
+    expect(made == ['PlugOp makes 4 stick (minecraft:stick)'], f'what is crafted ({made})')
+    op.run('clear'); op.run('setblock %d %d %d minecraft:enchanting_table' % (x + 1, y, z), 0.2)
+    op.run('item replace entity @s hotbar.0 with minecraft:lapis_lazuli 3', 0.2)
+    op.run('item replace entity @s hotbar.1 with minecraft:wooden_sword', 0.4); op.chat.clear()
+    op.use_on(x + 1, y, z, 1); op.pump(0.5)
+    op.click(29); op.click(1); op.click(30); op.click(0); op.pump(0.4)
+    op.send(17, vi(op.window) + vi(0)); spells = heard(0.5)
+    op.close(); spells += heard()
+    expect(len(spells) == 3 and spells[0].startswith('PlugOp looks into the enchanting table') and re.fullmatch(r'PlugOp puts .+ on a wooden sword for 1 levels', spells[1])
+           and spells[2] == 'PlugOp closes it (minecraft:enchantment)', f'what is enchanted ({spells})')
+    op.run('setblock %d %d %d air' % (x + 1, y, z), 0.2); op.run('clear')
+    otto = summon('villager', (x + 2, y, z), '{NoAI:1b,PersistenceRequired:1b,Tags:["news"],CustomName:"Otto",VillagerData:{profession:"minecraft:farmer",level:1,type:"minecraft:plains"},Xp:1,'
+                  'Offers:{Recipes:[{buy:{id:"minecraft:wheat",count:20},sell:{id:"minecraft:emerald",count:1},maxUses:16,xp:2,priceMultiplier:0.05f}]}}')
+    op.run('item replace entity @s hotbar.1 with minecraft:wheat 20', 0.4); op.chat.clear()
+    interact(otto); op.pump(0.5)
+    op.click(31); op.click(0); op.pump(0.2); op.click(2); op.pump(0.2); op.click(30); op.pump(0.2); op.close()
+    trade = heard()
+    expect(trade == ['PlugOp looks into Otto (minecraft:merchant)', 'PlugOp buys 1 emerald from Otto', 'PlugOp closes it (minecraft:merchant)'], f'what is traded ({trade})')
+    op.run('kill @e[tag=news]', 0.3); op.run('kill @e[type=item]', 0.2); op.run('clear')
+
+    # A chest that stays shut.
+    op.run('setblock %d %d %d minecraft:chest' % (x + 1, y, z), 0.2)
+    forbid('containers'); op.pk.clear(); op.chat.clear()
+    op.use_on(x + 1, y, z, 1); shut = heard(0.5); screens = len(op.got(61))
+    allow('containers'); op.pk.clear(); op.chat.clear()
+    op.use_on(x + 1, y, z, 1); opened = heard(0.5); screens = (screens, len(op.got(61)))
+    op.close(); opened += heard()
+    expect(len(shut) == 1 and shut[0].endswith('but that is forbidden') and screens == (0, 1) and len(opened) == 2 and opened[1] == 'PlugOp closes it (minecraft:generic_9x3)',
+           f'a plugin keeps a chest shut, or hears who looks into it ({shut}, {opened}, {screens})')
+    op.run('setblock %d %d %d air' % (x + 1, y, z), 0.2)
+
+    # To bed.
+    for part, dz in (('foot', 1), ('head', 2)):
+        op.run('setblock %d %d %d minecraft:red_bed[facing=south,part=%s]' % (x + 1, y, z + dz, part), 0.2)
+    op.run('time set midnight', 0.3)
+    forbid('sleeping'); op.chat.clear()
+    op.use_on(x + 1, y, z + 1, 1); awake = heard()
+    allow('sleeping'); op.chat.clear()
+    op.use_on(x + 1, y, z + 1, 1); night = heard(0.6)
+    op.send(42, vi(op.id) + vi(0) + vi(0)); night += heard()
+    bed = '%d %d %d' % (x + 1, y, z + 2)
+    expect(awake == [f'PlugOp lies down at {bed}, but that is forbidden'] and night == [f'PlugOp lies down at {bed}', f'PlugOp gets up from {bed}'], f'who sleeps, and who may not ({awake}, {night})')
+    op.run('time set noon', 0.3); op.run('fill %d %d %d %d %d %d air' % (x + 1, y, z + 1, x + 1, y, z + 2), 0.2)
+    op.run('tp PlugOp %d.5 %d %d.5 0 0' % (x, y, z), 0.4)
+
+    # A boat, a wolf and two cows.
+    boat = summon('oak_boat', (x + 2, y, z), '{Tags:["news"]}')
+    forbid('riding'); op.chat.clear()
+    interact(boat); off = heard()
+    allow('riding'); op.chat.clear()
+    interact(boat); ride = heard()
+    op.send(PLAYER_INPUT, bytes([SHIFT])); op.pump(0.3); op.send(PLAYER_INPUT, b'\0'); ride += heard()
+    expect(off == ['PlugOp gets on an oak boat, but that is forbidden'] and ride == ['PlugOp gets on an oak boat', 'PlugOp gets off an oak boat'], f'who rides, and who may not ({off}, {ride})')
+    op.run('kill @e[tag=news]', 0.3)
+    op.run('tp PlugOp %d.5 %d %d.5 0 0' % (x, y, z), 0.4)
+    wolf = summon('wolf', (x + 2, y, z), '{NoAI:1b,Tags:["news"]}')
+    op.run('item replace entity @s weapon.mainhand with minecraft:bone 64', 0.3); op.chat.clear()
+    tamed = []
+    for _ in range(60):   # each bone does it one time in three
+        interact(wolf); tamed += heard(0.15)
+        if tamed: break
+    expect(tamed == ['a wolf is a friend of PlugOp now'], f'who is tamed ({tamed})')
+    op.run('kill @e[tag=news]', 0.3)
+    cows = [summon('cow', (x + 2, y, z + dz), '{PersistenceRequired:1b,Tags:["news"]}') for dz in (0, 1)]
+    op.run('item replace entity @s weapon.mainhand with minecraft:wheat 64', 0.3); op.chat.clear()
+    for c in cows: interact(c); op.pump(0.1)
+    young = []
+    for _ in range(20):
+        young += heard(0.5)
+        if young: break
+    expect(young == ['a cow and a cow have a young one, thanks to PlugOp'], f'who has young ({young})')
+    op.run('kill @e[type=cow,distance=..20]', 0.3); op.run('clear')
+
+    # Hunger, and mobs that leave a player alone.
+    op.run('time set midnight', 0.2); op.run('difficulty normal', 0.2)
+    op.run('gamemode survival', 0.3)
+    op.run('effect give PlugOp minecraft:hunger 30 200 true', 0.3); op.chat.clear()
+    hungry = []
+    for _ in range(12):
+        hungry += heard(0.5)
+        if len(hungry) > 1: break
+    forbid('hunger'); full = []; op.chat.clear()
+    for _ in range(6): full += heard(0.25)
+    op.run('effect clear PlugOp'); allow('hunger')
+    left = [int(m.group(1)) for m in (re.search(r'gets hungrier \((\d+) left\)', t) for t in full) if m]
+    expect(len(hungry) > 1 and all('PlugOp gets hungrier' in t for t in hungry) and len(left) > 1 and len(set(left)) == 1 and all(t.endswith('forbidden') for t in full),
+           f'a player gets hungrier, and no more when a plugin says so ({hungry}, {full})')
+    op.run('effect give PlugOp minecraft:saturation 1 20 true', 0.3)
+    forbid('hunting'); op.chat.clear()
+    summon('zombie', (x + 4, y, z), '{IsBaby:0b,PersistenceRequired:1b,Tags:["news"]}')
+    life = op.health if hasattr(op, 'health') else 20.0
+    alone = heard(5.0); unhurt = getattr(op, 'health', 20.0) >= life
+    allow('hunting'); op.chat.clear()
+    after = []
+    for _ in range(24):
+        after += heard(0.5)
+        if after: break
+    op.run('gamemode creative', 0.3); op.run('kill @e[tag=news]', 0.3)
+    mine = lambda lines: [t for t in lines if t.startswith('a zombie goes after')]
+    expect(mine(alone) and all(t.endswith('but that is forbidden') for t in mine(alone)) and len(mine(alone)) <= 2 and unhurt and mine(after) == ['a zombie goes after PlugOp'],
+           f'a zombie leaves a player alone, or goes after them ({alone}, {after}, health {life} -> {getattr(op, "health", None)})')
+
+    # The sky.
+    op.run('time set noon', 0.2)
+    rain = do('weather rain') + do('weather clear')
+    forbid('weather'); op.pk.clear()
+    dry = do('weather thunder')
+    allow('weather')
+    expect(rain == ['rain is coming', 'the sky clears'] and dry == ['a storm is coming, but that is forbidden'], f'the weather ({rain}, {dry})')
+    op.run('weather clear', 0.2)
+    r = op.run('herald listen')
+    quiet = do('tp PlugOp %d.5 %d %d.5 0 0' % (x + 3, y, z))
+    expect(any('PlugOp hears no more' in t for t in r) and quiet == [], f'/herald listen again ends it ({r}, {quiet})')
+    op.run('clear')
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -3324,7 +3500,8 @@ def main():
     has_atlas = any('atlas' in x for x in r)
     has_staff = any('staff' in x for x in r)
     has_bakery = any('bakery' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery
+    has_herald = any('herald' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -3332,7 +3509,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'staff', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'staff', 'news', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -3361,6 +3538,8 @@ def main():
         atlas(op, out)
     if has_staff and 'staff' in parts:
         staff(op, user, out)
+    if has_herald and 'news' in parts:
+        news(op)
 
     fishing(op)
 
