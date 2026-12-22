@@ -111,8 +111,11 @@ fn values(d: &Synced) -> Vec<i32> {
     let climate = |registry, i| variant(registry, d.get(i).as_int(), CLIMATES);
     let sound = |registry, i, names| variant(registry, d.get(i).as_int(), names);
     match d.ty {
-        // (Java's idle, rolling, scared and unrolling.)
-        ty::ARMADILLO => vec![[0, 1, 1, 4][d.get(m::ARMADILLO_ARMADILLO_STATE).as_int().clamp(0, 3) as usize]],
+        // Java's idle, rolling, scared (peeking out, or not) and unrolling.
+        ty::ARMADILLO => {
+            let peeks = if d.charge != 0 { 2 } else { 1 };
+            vec![[0, 1, peeks, 4][d.get(m::ARMADILLO_ARMADILLO_STATE).as_int().clamp(0, 3) as usize]]
+        }
         ty::BEE => vec![(d.get(m::BEE_FLAGS).as_byte() & crate::game::mob::kinds::bee::FLAG_NECTAR != 0) as i32],
         ty::CAT => vec![sound("cat_sound_variant", m::CAT_SOUND_VARIANT, CAT_SOUNDS)],
         ty::CHICKEN => vec![climate("chicken_variant", m::CHICKEN_VARIANT), sound("chicken_sound_variant", m::CHICKEN_SOUND_VARIANT, CHICKEN_SOUNDS)],

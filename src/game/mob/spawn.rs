@@ -698,7 +698,7 @@ pub fn finalize_base(m: &mut Mob, cx: &mut Cx, group: &mut Group) {
             *group = Group::ageable(true, 0.05);
         }
         if group.ageable && group.baby && group.size > 0 && m.rng.float() <= group.baby_chance {
-            m.set_baby_age(-24000);
+            m.set_baby_age(m.b.baby_start_age());
         }
         group.size += 1;
     }

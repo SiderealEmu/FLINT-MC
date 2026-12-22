@@ -128,12 +128,14 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
             return false;
         }
         actually_hurt(m, cx, &d, dmg - m.last_hurt);
+        m.b.took_damage(m, cx, &d);
         m.last_hurt = dmg;
         full = false;
     } else {
         m.last_hurt = dmg;
         m.invulnerable_time = 20;
         actually_hurt(m, cx, &d, dmg);
+        m.b.took_damage(m, cx, &d);
         m.hurt_duration = 10;
         m.hurt_time = 10;
         full = true;
@@ -467,7 +469,12 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
                 this.raider = Some(super::kinds::raider::loot_view(m, cx));
             }
             m.b.loot_this(m, &mut this);
-            let attacker = d.attacker.and_then(|a| cx.scene.get(a)).map(|e| crate::game::loot::This { on_fire: e.has(super::scene::Ent::ON_FIRE), entity_type: Some(e.ty), ..Default::default() });
+            let attacker = d.attacker.and_then(|a| cx.scene.get(a)).map(|e| crate::game::loot::This {
+                on_fire: e.has(super::scene::Ent::ON_FIRE),
+                entity_type: Some(e.ty),
+                components: super::kinds::frog::loot_components(e),
+                ..Default::default()
+            });
             let ctx = crate::game::loot::Ctx {
                 killed_by_player: by_player,
                 looting,

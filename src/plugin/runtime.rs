@@ -22,7 +22,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.22.0";
+pub const API_VERSION: &str = "0.23.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -1267,6 +1267,18 @@ impl server::Host for State {
 
     fn set_block_property(&mut self, pos: BlockPos, name: String, value: String) -> Result<(), String> {
         self.host().set_block_property(pos, &name, &value)
+    }
+
+    fn get_fluid(&mut self, pos: BlockPos) -> Option<Fluid> {
+        self.host().fluid(pos)
+    }
+
+    fn take_fluid(&mut self, pos: BlockPos) -> Option<String> {
+        self.host().take_fluid(pos)
+    }
+
+    fn place_fluid(&mut self, pos: BlockPos, fluid: String) -> Result<bool, String> {
+        self.host().place_fluid(pos, &fluid)
     }
 
     fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {

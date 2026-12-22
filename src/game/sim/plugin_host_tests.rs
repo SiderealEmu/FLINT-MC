@@ -390,3 +390,54 @@ fn a_machine_shows_cracks_on_the_block_it_digs() {
     assert_eq!(heard(&mut near).iter().map(|h| h.1).collect::<Vec<_>>(), [-1]);
     assert!(s.plugins.cracks.is_empty() && heard(&mut far).is_empty());
 }
+
+/// What fluid is somewhere and which way it pushes, and taking and pouring it as a bucket
+/// does.
+#[test]
+fn fluids_are_read_taken_and_poured() {
+    use crate::data::generated::{AIR, WATER};
+    let mut s = sim("plugin_fluids");
+    assert_eq!(s.fluid(at(0, -60, 0)).map(|f| f.id), None);
+    assert_eq!(s.place_fluid(at(0, -60, 0), "minecraft:water"), Ok(true));
+    let f = s.fluid(at(0, -60, 0)).unwrap();
+    assert_eq!((f.id.as_str(), f.source, f.falling), ("minecraft:water", true, false));
+    assert!((f.height - 8.0 / 9.0).abs() < 1e-3, "{}", f.height);
+    assert_eq!([f.flow.x, f.flow.y, f.flow.z], [0.0; 3], "a lone source pushes no way");
+    // It flows away from the source, lower with every block.
+    s.run(30);
+    let (one, two) = (s.fluid(at(1, -60, 0)).unwrap(), s.fluid(at(2, -60, 0)).unwrap());
+    assert!(!one.source && one.height > two.height, "{one:?} {two:?}");
+    assert!((one.flow.x - 1.0).abs() < 1e-6 && one.flow.z.abs() < 1e-6, "{one:?}");
+    // Only a source can be taken.
+    assert_eq!((s.take_fluid(at(1, -60, 0)), s.take_fluid(at(0, -60, 0)).as_deref()), (None, Some("minecraft:water")));
+    assert_eq!((s.bs([0, -60, 0]), s.take_fluid(at(0, -60, 0))), (AIR, None));
+    s.run(80);
+
+    // Off a ledge: what falls says so, and pushes down.
+    s.set_block_flags([20, -58, 0], WATER, fl::ALL);
+    s.run(20);
+    let falling = s.fluid(at(20, -59, 0)).unwrap();
+    assert!(falling.falling && !falling.source && falling.height == 1.0, "{falling:?}");
+    assert_eq!(s.take_fluid(at(20, -58, 0)).as_deref(), Some("minecraft:water"));
+
+    // Lava, by its short name too; into a block that can stand in water, and out of it.
+    assert_eq!(s.place_fluid(at(-20, -60, 0), "lava"), Ok(true));
+    assert_eq!(s.fluid(at(-20, -60, 0)).unwrap().id, "minecraft:lava");
+    assert_eq!(s.take_fluid(at(-20, -60, 0)).as_deref(), Some("minecraft:lava"));
+    let slab = |wet| st("oak_slab", &[("type", "bottom"), ("waterlogged", wet)]);
+    s.set_block_flags([0, -60, 20], slab("false"), fl::ALL);
+    assert_eq!(s.place_fluid(at(0, -60, 20), "minecraft:lava"), Ok(false), "a slab takes no lava");
+    assert_eq!(s.place_fluid(at(0, -60, 20), "minecraft:water"), Ok(true));
+    assert_eq!(s.bs([0, -60, 20]), slab("true"));
+    assert!(s.fluid(at(0, -60, 20)).unwrap().source);
+    assert_eq!(s.place_fluid(at(0, -60, 20), "minecraft:water"), Ok(false), "it is full");
+    assert_eq!(s.take_fluid(at(0, -60, 20)).as_deref(), Some("minecraft:water"));
+    assert_eq!(s.bs([0, -60, 20]), slab("false"));
+
+    // No room, no such fluid, nothing there. Powder snow is no fluid.
+    assert_eq!(s.place_fluid(at(0, -61, 0), "minecraft:water"), Ok(false));
+    assert!(s.place_fluid(at(0, -60, 0), "minecraft:milk").unwrap_err().contains("minecraft:milk"));
+    assert!(s.place_fluid(at(0, 10_000, 0), "minecraft:water").is_err());
+    s.set_block_flags([0, -60, 0], st("powder_snow", &[]), fl::ALL);
+    assert_eq!((s.fluid(at(0, -60, 0)).is_none(), s.take_fluid(at(0, -60, 0))), (true, None));
+}
