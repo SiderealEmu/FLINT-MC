@@ -83,7 +83,11 @@ cargo build --release --target wasm32-wasip2
 cp target/wasm32-wasip2/release/my_plugin.wasm /path/to/server/plugins/
 ```
 
-Then restart the server, or type `/plugins reload` (operator level 4, or the console).
+Then restart the server, or type `/plugins reload` (operator level 4, or the console). A new
+or changed plugin takes about a second to be made ready for the server's processor; the game
+and the plugins it has go on meanwhile. The result is kept in `cache/plugins`, so the next
+start takes no such time. (That folder holds code the server runs as it is: never put a file
+from somebody else there. The `plugins` folder is the one for those.)
 `/plugins` lists what is loaded. The plugin's name, version, description and authors come
 from `Cargo.toml`.
 

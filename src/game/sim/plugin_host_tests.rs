@@ -967,6 +967,50 @@ fn blocks_and_entities_keep_what_plugins_put_there() {
     assert!(s.set_data("gems", Entity(987_654), "name", Some("x")).is_err() && s.get_data("gems", Entity(987_654), "name").is_none());
 }
 
+/// `/plugins reload` makes the plugins ready on a thread of its own: the game and the
+/// plugins there are go on until then.
+#[test]
+fn a_reload_does_not_hold_up_the_game() {
+    let mut s = sim("plugin_reload");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let Some(mut settings) = pl::runtime_tests::settings_with("sim-reload", &["warden"]) else { return };
+    // (Nothing is kept there: the code is made for this.)
+    settings.code_folder = settings.folder.join("code");
+    s.start_plugins(&settings);
+    let warden = |s: &Sim| s.plugins.list().iter().any(|(name, _, runs)| name == "warden" && *runs);
+    assert!(warden(&s), "{:?}", s.plugins.list());
+    std::fs::remove_dir_all(&settings.folder).unwrap();
+    assert!(pl::runtime_tests::settings_with("sim-reload", &["hello"]).is_some());
+
+    // Not everyone may; the console is told where to look, and that one at a time is enough.
+    s.player_command(id, "plugins reload");
+    assert!(s.plugins.reloading.is_none());
+    let (uuid, name) = (s.players[&id].snap.uuid, s.players[&id].snap.name.clone());
+    s.cmd.admin.ops.push(commands::admin::OpEntry { uuid, name: name.to_string(), level: 4, bypasses_limit: false });
+    s.player_command(id, "plugins reload");
+    assert!(s.plugins.reloading.is_some());
+    let answer = s.console_command("plugins reload", false).join("\n");
+    assert!(answer.contains("being reloaded already"), "{answer}");
+    assert!(warden(&s), "the ones there are go on");
+    let mut told = Vec::new();
+    for _ in 0..6000 {
+        s.plugin_tick();
+        told.extend(std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| match &*e {
+            Event::Message { text, .. } => Some(text.to_plain()),
+            _ => None,
+        }));
+        if s.plugins.reloading.is_none() {
+            break;
+        }
+        assert!(warden(&s));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(told.iter().any(|t| t.contains("Reloaded 1 plugin(s)")), "{told:?}");
+    assert!(!warden(&s) && s.plugins.list().len() == 1, "{:?}", s.plugins.list());
+    assert!(std::fs::read_dir(&settings.code_folder).unwrap().count() >= 1);
+    let _ = std::fs::remove_dir_all(&settings.folder);
+}
+
 /// The example plugin's bow in the game: drawn, let go, worn and resting, and its arrow is
 /// known by what the plugin keeps on it when it hits.
 #[test]

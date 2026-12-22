@@ -354,6 +354,8 @@ WebAssembly plugins that work for Java and Bedrock players with nothing installe
 side ([guide](plugin-sdk/README.md)).
 
 - [x] Plugin format, sandbox, Rust SDK, `/plugins`, reload
+- [x] Plugins start in milliseconds: their machine code is kept in `cache/plugins`, and a
+  reload is made ready beside the running game.
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
 - [x] Item events and calls: dropping, picking up, eating, swapping hands; inventories,

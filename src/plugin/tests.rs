@@ -33,8 +33,18 @@ fn folder(test: &str, plugins: &[&str]) -> Option<PathBuf> {
     Some(dir)
 }
 
+/// Where the tests keep the plugins' machine code: each is made once for all of them.
+fn code_folder() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/compiled-for-tests")
+}
+
 fn settings(folder: &Path) -> Settings {
-    Settings { enabled: true, folder: folder.to_path_buf(), max_memory_mb: 32, timeout_ms: 300, ..Default::default() }
+    Settings { enabled: true, folder: folder.to_path_buf(), code_folder: code_folder(), max_memory_mb: 32, timeout_ms: 300, ..Default::default() }
+}
+
+/// Settings for the real game with the named example plugins (None: they are not built).
+pub(crate) fn settings_with(test: &str, plugins: &[&str]) -> Option<Settings> {
+    Some(settings(&folder(test, plugins)?))
 }
 
 /// The named example plugins, loaded but not yet enabled, for tests of the real game (None:
@@ -1621,7 +1631,10 @@ fn bad_plugin_files_are_refused() {
 
     let engine = engine().unwrap();
     let linker = linker(&engine).unwrap();
-    let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
+    let load = |name: &str| {
+        let code = compiled::component(&engine, &dir.join(name), &code_folder())?;
+        load_one(&engine, &linker, &dir, &code, 10, &settings(&dir)).map(|p| p.info.id)
+    };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.35.9, but this server has 0.35.0");

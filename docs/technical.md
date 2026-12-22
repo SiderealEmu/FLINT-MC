@@ -863,6 +863,15 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
+  Turning a plugin's WebAssembly into code for the processor takes about 0.7 s, so the result
+  is kept in `cache/plugins` (`src/plugin/compiled.rs`): a plugin that has not changed is
+  ready in milliseconds, and its code is mapped from the file, so what it never runs takes no
+  memory. A kept file's name holds a sum of what it was made from (the plugin, wasmtime's
+  version and settings, the processor's features) and one of what is in it, and it is used
+  only when both are right. It runs outside the sandbox, so the folder is not the one plugins
+  are put into or can write to. A reload makes the plugins ready on a thread of its own
+  while the game and the old ones go on; only the change from the old to the new ones
+  happens between two ticks.
 
 ## Not done yet
 
