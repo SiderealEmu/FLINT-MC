@@ -38,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON((github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && '[{"name":"linux-x86_64","os":"ubuntu-latest"},{"name":"linux-arm64","os":"ubuntu-24.04-arm"},{"name":"windows-x86_64","os":"windows-latest"},{"name":"macos-arm64","os":"macos-latest"}]' || '[{"name":"linux-x86_64","os":"ubuntu-latest"}]') }}
+        include: ${{ fromJSON((github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && '[{"name":"linux-x86_64","os":"ubuntu-latest"},{"name":"linux-arm64","os":"ubuntu-24.04-arm"},{"name":"windows-x86_64","os":"windows-latest"}]' || '[{"name":"linux-x86_64","os":"ubuntu-latest"}]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -204,9 +204,11 @@ jobs:
             tools/bedrock_diff/out/*/server-output.txt
           if-no-files-found: ignore
 
-  # The release server for everywhere else, on main only.
+  # The release server for everywhere else, on main only. macOS runs its tests here too:
+  # GitHub is short of macOS machines and drops a job that found none after 15 minutes, so
+  # one job there fails less often than two.
   build:
-    name: ${{ matrix.name }} server
+    name: ${{ matrix.name }} server${{ matrix.tests && ' and tests' || '' }}
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -216,7 +218,7 @@ jobs:
         include:
           - { name: linux-arm64, os: ubuntu-24.04-arm, bin: flint }
           - { name: windows-x86_64, os: windows-latest, bin: flint.exe }
-          - { name: macos-arm64, os: macos-latest, bin: flint }
+          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -224,7 +226,7 @@ jobs:
           targets: wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: release
+          shared-key: ${{ matrix.tests && 'release-and-ci' || 'release' }}
           workspaces: |
             .
             tools/bench
@@ -235,9 +237,14 @@ jobs:
         with:
           path: cache
           key: vanilla-26.4.1-v2
-      - name: Build the hello plugin
-        run: cargo build --release --locked --target wasm32-wasip2 -p hello
+      - name: Build example plugins (only hello without the tests)
+        run: cargo build --release --locked --target wasm32-wasip2 ${{ matrix.tests && '--workspace' || '-p hello' }}
         working-directory: plugin-sdk
+      - name: Test
+        if: matrix.tests
+        run: cargo test --profile ci --locked
+        env:
+          FLINT_REQUIRE_PLUGIN_TESTS: 1
       - name: Build
         run: cargo build --release --locked
       - name: Build bench bot
