@@ -177,15 +177,17 @@ riding and jockeys.
   items do nothing yet)
 - [x] Thorns, Frost Walker, Soul Speed and Bane of Arthropods' slowness, for players and mobs;
   frosted ice melting, brittle ice cracking under who stands on it
-- [ ] Effects without their effect yet: Infested, Oozing, Weaving, Wind Charged
+- [x] Infested, Oozing, Weaving and Wind Charged: what comes out of who is hurt or dies
 - [x] Goat horns, lodestone compasses, the debug stick, the knowledge book
 - [x] Adventure mode: `can_break` and `can_place_on`
-- [ ] Coral dying out of water, sniffer eggs, potent sulfur
+- [x] Coral dying out of water, sniffer eggs, potent sulfur (gas and eruptions)
 - [x] Blocks cannot be placed inside a mob, a boat, a minecart or an end crystal
 - [x] Bedrock: the shape of redstone wire, fences, panes, bars, stair corners, tripwire, fire,
   chorus plants and piston arms, and the states of the blocks new in 26.4 (poplar, calcite,
   wool and concrete stairs and slabs, snow and ice bricks, straw beds, icicles, ice crystals)
-- [ ] Bedrock: show piston-moved blocks during the push (they appear at the end today)
+- [x] Bedrock: blocks a piston moves are shown on their way, with the arm
+- [x] Item components Java clients were never sent (fireworks, player heads, container
+  contents, custom model data, attributes, foods, tools, mob variants and the rest)
 - [ ] Go through every vanilla block and item and list anything still missing here
 
 ## Players
@@ -194,7 +196,7 @@ riding and jockeys.
   weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
   Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
   get a cooldown meter, since their game has none.
-- [ ] Bedrock players see other players' raised shields
+- [x] Bedrock players see other players' raised shields, and what an arriving player wears
 - [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
   rules: crouching or crawling where there is no room to stand, the box and eyes follow)
 - [x] Statistics (the Statistics screen, the saved file, scoreboard criteria; "time since last rest" is there for phantoms)

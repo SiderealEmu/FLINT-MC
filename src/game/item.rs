@@ -109,6 +109,12 @@ impl ItemStack {
         }
     }
 
+    /// Whether it blocks attacks while it is used (`blocks_attacks`): a shield, or whatever
+    /// a command made one.
+    pub fn is_shield(&self) -> bool {
+        !self.is_empty() && (self.info().blocks_attacks || self.component("blocks_attacks").is_some())
+    }
+
     pub fn component(&self, name: &str) -> Option<&Tag> {
         self.components.as_ref()?.get(&format!("minecraft:{name}"))
     }
@@ -346,7 +352,7 @@ pub(crate) fn component_id(name: &str) -> Option<u16> {
     items::COMPONENT_TYPES.iter().position(|&n| n == name).map(|i| i as u16)
 }
 
-fn component_name(id: i32) -> Option<&'static str> {
+pub(super) fn component_name(id: i32) -> Option<&'static str> {
     items::COMPONENT_TYPES.get(usize::try_from(id).ok()?).copied()
 }
 
@@ -382,7 +388,7 @@ fn registry_id(table: &[&str], name: &str) -> Option<i32> {
 }
 
 /// `MobEffectInstance.Details` (everything but the effect itself), from its saved form.
-fn write_effect_details(b: &mut Vec<u8>, c: &Compound, depth: u8) {
+pub(super) fn write_effect_details(b: &mut Vec<u8>, c: &Compound, depth: u8) {
     let particles = c.int("show_particles").map_or(true, |v| v != 0);
     b.var(c.int("amplifier").unwrap_or(0).clamp(0, 255) as i32);
     b.var(c.int("duration").unwrap_or(0) as i32);
@@ -398,7 +404,7 @@ fn write_effect_details(b: &mut Vec<u8>, c: &Compound, depth: u8) {
     }
 }
 
-fn read_effect_details(r: &mut Reader, c: &mut Compound, depth: u8) -> DResult<()> {
+pub(super) fn read_effect_details(r: &mut Reader, c: &mut Compound, depth: u8) -> DResult<()> {
     c.insert("amplifier", Tag::Byte(r.var()?.clamp(0, 255) as u8 as i8));
     c.insert("duration", Tag::Int(r.var()?));
     c.insert("ambient", Tag::Byte(r.bool()? as i8));
@@ -500,10 +506,8 @@ fn read_potion_contents(r: &mut Reader) -> DResult<Tag> {
     Ok(Tag::Compound(c))
 }
 
-/// Encode one component's network value from its saved form. False when Flint does not
-/// encode this component (it is then left out of the packet, not the item).
 /// An item template inside a component: an item compound, or only the item's name.
-fn template_stack(t: &Tag) -> ItemStack {
+pub(super) fn template_stack(t: &Tag) -> ItemStack {
     match t {
         Tag::Compound(c) => ItemStack::from_nbt(c),
         Tag::String(id) => {
@@ -515,19 +519,21 @@ fn template_stack(t: &Tag) -> ItemStack {
     }
 }
 
-const SALMON_SIZES: [&str; 3] = ["small", "medium", "large"];
-const AXOLOTLS: [&str; 5] = ["lucy", "wild", "gold", "cyan", "blue"];
-
-/// The number a mob's look has on the wire, for the components of a mob in a bucket.
-fn bucket_look_id(component: &str, value: &str) -> Option<i32> {
-    match component {
-        "salmon/size" => SALMON_SIZES.iter().position(|n| *n == value).map(|i| i as i32),
-        "axolotl/variant" => AXOLOTLS.iter().position(|n| *n == value).map(|i| i as i32),
-        _ => super::mob::kinds::fish::pattern_id(value),
+/// An item template off the wire, as components save it.
+pub(super) fn read_template(r: &mut Reader) -> DResult<Tag> {
+    let id = r.var()?;
+    let count = r.var()?;
+    let stack = ItemStack::read_java_rest(r, false, id, count)?;
+    let mut t = stack.to_nbt();
+    if stack.count == 1 {
+        t.remove("count");
     }
+    Ok(Tag::Compound(t))
 }
 
-fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
+/// Encode one component's network value from its saved form. False when Flint does not
+/// encode this component (it is then left out of the packet, not the item).
+pub(super) fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
     match name {
         "damage" | "max_damage" | "max_stack_size" | "repair_cost" => {
             b.var(v.as_i64().unwrap_or(0).clamp(0, i32::MAX as i64) as i32);
@@ -551,7 +557,7 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             let Tag::List(_, l) = v else { return false };
             b.var(l.len() as i32);
             for t in l {
-                write_text(b, t);
+                write_text(b, super::wire::unwrapped(t));
             }
             true
         }
@@ -567,29 +573,6 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
         "custom_data" | "bucket_entity_data" => {
             let Tag::Compound(_) = v else { return false };
             crate::nbt::write_network(v, b);
-            true
-        }
-        // The bees of a hive: each one's type and data, how long it has been inside and how
-        // long it stays (`BeehiveBlockEntity.Occupant`).
-        "bees" => {
-            let Tag::List(_, l) = v else { return false };
-            let bees: Vec<_> = l
-                .iter()
-                .filter_map(|t| {
-                    let c = t.as_compound()?;
-                    let data = c.compound("entity_data")?;
-                    Some((c, data, registry_id(items::ENTITY_TYPES, data.str("id")?)?))
-                })
-                .collect();
-            b.var(bees.len() as i32);
-            for (c, data, ty) in bees {
-                b.var(ty as i32);
-                let mut data = data.clone();
-                data.remove("id");
-                crate::nbt::write_network(&Tag::Compound(data), b);
-                b.var(c.int("ticks_in_hive").unwrap_or(0) as i32);
-                b.var(c.int("min_ticks_in_hive").unwrap_or(0) as i32);
-            }
             true
         }
         // The block state properties the item places its block with.
@@ -700,18 +683,7 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             }
             true
         }
-        // What a mob in a bucket looks like.
-        "salmon/size" | "tropical_fish/pattern" | "axolotl/variant" => match v {
-            Tag::String(s) => match bucket_look_id(name, s) {
-                Some(id) => {
-                    b.var(id);
-                    true
-                }
-                None => false,
-            },
-            _ => false,
-        },
-        "base_color" | "tropical_fish/base_color" | "tropical_fish/pattern_color" => match v {
+        "base_color" => match v {
             Tag::String(c) => match super::banner::dye_id(c) {
                 Some(d) => {
                     b.var(d as i32);
@@ -741,12 +713,13 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             }
             true
         }
-        // The block-interaction features' components (sign text...).
-        _ => super::blockfx::components::encode(name, v, b),
+        // The block-interaction features' components (sign text...), then the ones with a
+        // fixed layout.
+        _ => super::blockfx::components::encode(name, v, b) || super::wire::encode(name, v, b),
     }
 }
 
-fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
+pub(super) fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
     Ok(match name {
         "tooltip_display" => {
             let mut c = Compound::new();
@@ -779,14 +752,7 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
             }
             let mut l = Vec::new();
             for _ in 0..n {
-                let id = r.var()?;
-                let count = r.var()?;
-                let stack = ItemStack::read_java_rest(r, false, id, count)?;
-                let mut t = stack.to_nbt();
-                if stack.count == 1 {
-                    t.remove("count");
-                }
-                l.push(Tag::Compound(t));
+                l.push(read_template(r)?);
             }
             Tag::List(if l.is_empty() { 0 } else { 10 }, l)
         }
@@ -794,14 +760,7 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
             let mut c = Compound::new();
             for side in ["back", "left", "right", "front"] {
                 if r.bool()? {
-                    let id = r.var()?;
-                    let count = r.var()?;
-                    let stack = ItemStack::read_java_rest(r, false, id, count)?;
-                    let mut t = stack.to_nbt();
-                    if stack.count == 1 {
-                        t.remove("count");
-                    }
-                    c.insert(side, Tag::Compound(t));
+                    c.insert(side, read_template(r)?);
                 }
             }
             Tag::Compound(c)
@@ -812,25 +771,6 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
         "enchantment_glint_override" => Tag::Byte(r.bool()? as i8),
         "custom_name" | "item_name" | "custom_data" | "bucket_entity_data" => read_nbt(r)?,
         "item_model" => Tag::String(r.str(32767)?.to_string()),
-        "bees" => {
-            let n = r.var()?;
-            if !(0..=256).contains(&n) {
-                return Err(DecodeError("too many bees"));
-            }
-            let mut l = Vec::new();
-            for _ in 0..n {
-                let ty = r.var()?;
-                let Tag::Compound(mut data) = read_nbt(r)? else { return Err(DecodeError("bad bee")) };
-                let name = items::ENTITY_TYPES.get(ty as usize).ok_or(DecodeError("bad entity type"))?;
-                data.insert("id", Tag::String(format!("minecraft:{name}")));
-                let mut c = Compound::new();
-                c.insert("entity_data", Tag::Compound(data));
-                c.insert("ticks_in_hive", Tag::Int(r.var()?));
-                c.insert("min_ticks_in_hive", Tag::Int(r.var()?));
-                l.push(Tag::Compound(c));
-            }
-            Tag::List(if l.is_empty() { 0 } else { 10 }, l)
-        }
         "block_state" => {
             let n = r.var()?;
             if !(0..=256).contains(&n) {
@@ -903,10 +843,7 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
             }
             super::banner::layers_tag(&layers)
         }
-        "salmon/size" => Tag::String(SALMON_SIZES[r.var()?.clamp(0, 2) as usize].into()),
-        "axolotl/variant" => Tag::String(AXOLOTLS.get(r.var()? as usize).unwrap_or(&AXOLOTLS[0]).to_string()),
-        "tropical_fish/pattern" => Tag::String(super::mob::kinds::fish::pattern_name(r.var()?).into()),
-        "base_color" | "tropical_fish/base_color" | "tropical_fish/pattern_color" => Tag::String(super::banner::DYES.get(r.var()? as usize).ok_or(DecodeError("bad dye"))?.to_string()),
+        "base_color" => Tag::String(super::banner::DYES.get(r.var()? as usize).ok_or(DecodeError("bad dye"))?.to_string()),
         "ominous_bottle_amplifier" => Tag::Int(r.var()?.clamp(0, 4)),
         "suspicious_stew_effects" => {
             let n = r.var()?;
@@ -924,11 +861,12 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
             }
             Tag::List(10, l)
         }
+        _ if super::wire::knows(name) => super::wire::decode(name, r)?,
         _ => return super::blockfx::components::decode(name, r),
     })
 }
 
-fn read_nbt(r: &mut Reader) -> DResult<Tag> {
+pub(super) fn read_nbt(r: &mut Reader) -> DResult<Tag> {
     let rest = r.buf;
     let (t, used) = crate::nbt::read_network(rest).map_err(|_| DecodeError("bad nbt"))?;
     r.skip(used)?;
@@ -981,8 +919,8 @@ mod tests {
         // A hive with a bee inside.
         let mut hive = ItemStack::new(items::item_id("beehive").unwrap(), 1);
         let mut data = Compound::new();
-        data.insert("Health", Tag::Float(7.0));
         data.insert("id", Tag::String("minecraft:bee".into()));
+        data.insert("Health", Tag::Float(7.0));
         let mut bee = Compound::new();
         bee.insert("entity_data", Tag::Compound(data));
         bee.insert("ticks_in_hive", Tag::Int(40));

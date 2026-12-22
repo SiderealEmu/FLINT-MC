@@ -315,6 +315,8 @@ struct Conn {
     my_shoulders: [Option<crate::game::Shoulder>; 2],
     /// Seat links held back a moment (due time, rider actor, SetActorLink body).
     delayed_links: Vec<(Instant, i32, Vec<u8>)>,
+    /// Other players whose shield just moved: when TransitionBlocking changes, and to what.
+    shield_turns: Vec<(Instant, i32, bool)>,
     /// Mannequins shown here (Bedrock players see them as players): their uuid and the
     /// profile their skin was last asked for.
     mannequins: HashMap<i32, (Uuid, Arc<crate::nbt::Tag>)>,
@@ -485,6 +487,7 @@ impl Conn {
             shoulders: HashMap::new(),
             my_shoulders: [None; 2],
             delayed_links: Vec::new(),
+            shield_turns: Vec::new(),
             mannequins: HashMap::new(),
             skins_found: mpsc::unbounded_channel(),
             delayed_skins: Vec::new(),
@@ -1562,9 +1565,10 @@ impl Conn {
             return;
         }
         let gm = game_type(self.gamemode);
-        let body = survival::other_body(&p.look, 0, p.edition == crate::game::Edition::Bedrock, false);
-        let blocked = body.flags2 & 1 << survival::FLAG2_BLOCKING != 0;
-        self.bodies.insert(p.id, survival::Shown { acting: 0, blocked, sent: Some(body.key(p.look.bedrock)) });
+        let bedrock = p.edition == crate::game::Edition::Bedrock;
+        let turning = survival::blocks(&p.look, 0, bedrock);
+        let body = survival::other_body(&p.look, 0, bedrock, turning);
+        self.bodies.insert(p.id, survival::Shown { acting: 0, shields: [false; 2], equipment: None, turning, sent: Some(body.key(p.look.bedrock)) });
         // The body of a split-screen sub-client is sent "from" that sub-client, as Mojang's
         // server does, so the console it plays on knows it for one of its own players.
         self.send(ADD_PLAYER | split::from_sub(p.bedrock.as_ref().map_or(0, |b| b.sub)), |b| {
@@ -2113,6 +2117,7 @@ impl Conn {
 
     fn auth_input(&mut self, r: &mut Reader) -> DResult<()> {
         self.flush_delayed_links();
+        self.flush_shield_turns();
         self.flush_mannequin_skins();
         let pitch = r.f32_le()?;
         let yaw = r.f32_le()?;
@@ -2249,7 +2254,7 @@ impl Conn {
                 };
                 if let Some(action) = dig {
                     if self.stage == Stage::Playing {
-                        self.game.send(ToGame::Dig { id: self.id, action, x: bx, y: by, z: bz, seq: 0 });
+                        self.game.send(ToGame::Dig { id: self.id, action, x: bx, y: by, z: bz, face: (face as u8).min(5), seq: 0 });
                     }
                 }
             }
@@ -2657,13 +2662,28 @@ impl Conn {
                     });
                 }
             }
-            Event::PistonArm { x, y, z, sticky, state, progress, last } => {
+            Event::PistonArm { x, y, z, sticky, state, progress, attached } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
-                    let a = crate::world::encode::bedrock_piston_arm(*x, *y, *z, *sticky, *state, *progress, *last);
+                    let a = crate::world::encode::bedrock_piston_arm(*x, *y, *z, *sticky, *state, *progress, attached);
                     self.send(BLOCK_ACTOR_DATA, |b| {
                         b.block_pos(*x, *y, *z);
                         crate::nbt::write_bedrock_network(&a, b);
                     });
+                }
+            }
+            Event::BedrockMovingBlock { pos: at @ [x, y, z], moved, piston, expanding } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.update_block(*x, *y, *z, crate::game::kind::default_state("moving_piston"), false);
+                    let a = crate::world::encode::bedrock_moving_block(*at, *moved, *piston, *expanding);
+                    self.send(BLOCK_ACTOR_DATA, |b| {
+                        b.block_pos(*x, *y, *z);
+                        crate::nbt::write_bedrock_network(&a, b);
+                    });
+                }
+            }
+            Event::BedrockPistonHead { pos: [x, y, z], state } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.update_block(*x, *y, *z, *state, false);
                 }
             }
             Event::BedrockLevelEvent { pos, id, data } => {
@@ -2723,10 +2743,11 @@ impl Conn {
                     return;
                 }
                 self.player_list_add(std::iter::once(p));
+                // Known first: what it wears is only sent for a player this client knows.
+                self.others.insert(p.id, p.clone());
                 if self.stage == Stage::Playing {
                     self.add_player(p);
                 }
-                self.others.insert(p.id, p.clone());
                 self.seat_player(p.id);
             }
             // A player's skin arrived late or changed: the client takes a listed player's
@@ -2975,7 +2996,7 @@ impl Conn {
                     self.actor_event(*id, ACTOR_EVENT_DEATH, 0);
                 }
             }
-            Event::Using { id, hand } => self.using(*id, hand.is_some()),
+            Event::Using { id, hand } => self.using(*id, *hand),
             Event::Bite { id, stack } => {
                 // The crumbs and the crunch of eating: the item's id and data value.
                 let (item, meta, _) = super::item::ids(stack);

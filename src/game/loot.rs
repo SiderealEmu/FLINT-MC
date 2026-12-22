@@ -793,6 +793,10 @@ fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
                         }
                     }
                 }
+                // The statue items stand by themselves: only another pose is noted.
+                if c.str("copper_golem_pose") == Some("standing") {
+                    c.remove("copper_golem_pose");
+                }
                 if !c.0.is_empty() {
                     s.set_component("block_state", Tag::Compound(c));
                 }

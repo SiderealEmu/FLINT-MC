@@ -350,7 +350,6 @@ impl Sim {
             }
             self.set_block_flags(p, extended_state, fl::MOVE_BY_PISTON | fl::CLIENTS | fl::NEIGHBORS);
             self.play(p, "block.piston.extend", "piston.out", 0.5, fastrand::f32() * 0.25 + 0.6);
-            self.piston_arm(p, sticky, 1, 0.5, 0.0);
         } else if a == 1 || a == 2 {
             let front = rel(p, dir);
             if self.eng.pistons.map.contains_key(&front) {
@@ -362,6 +361,7 @@ impl Sim {
             self.new_moving(p, base, dir, false, true);
             self.update_neighbors_at(p, kind::block(ms));
             self.update_neighbour_shapes(ms, p, fl::CLIENTS, UPDATE_LIMIT);
+            let mut pulled = false;
             if sticky {
                 let two = rel_n(p, dir, 2);
                 let moving = self.bs(two);
@@ -379,14 +379,16 @@ impl Sim {
                     if a != 1 || air || !self.is_pushable(moving, two, opposite(dir), false, dir) || behavior::push(moving) != Push::Normal && !is_piston_base(moving) {
                         self.remove_block(front, false);
                     } else {
-                        self.move_blocks(p, dir, false, sticky);
+                        pulled = self.move_blocks(p, dir, false, sticky);
                     }
                 }
             } else {
                 self.remove_block(front, false);
             }
             self.play(p, "block.piston.contract", "piston.in", 0.5, fastrand::f32() * 0.15 + 0.6);
-            self.piston_arm(p, sticky, 3, 0.5, 1.0);
+            if !pulled {
+                self.piston_arm(p, sticky, 3, 1.0, Vec::new());
+            }
         }
         true
     }
@@ -416,6 +418,9 @@ impl Sim {
         }
         let mut to_update: Vec<u16> = Vec::with_capacity(r.to_push.len() + r.to_destroy.len());
         let push_dir = if extending { dir } else { opposite(dir) };
+        // Bedrock draws the move from the arm and the blocks it takes along.
+        let attached: Vec<P> = r.to_push.iter().rev().copied().collect();
+        self.piston_arm(piston, sticky, if extending { 1 } else { 3 }, if extending { 0.0 } else { 1.0 }, attached);
         for i in (0..r.to_destroy.len()).rev() {
             let p = r.to_destroy[i];
             let s = self.bs(p);
@@ -431,6 +436,7 @@ impl Sim {
             let ms = kind::set_dir(ids().moving, "facing", dir);
             self.set_block_flags(to, ms, fl::SKIP_BE_SIDE_EFFECTS | fl::MOVE_BY_PISTON | fl::INVISIBLE);
             self.new_moving(to, shapes[i], dir, extending, false);
+            self.broadcast_near(pos_f(to), 64.0, Event::BedrockMovingBlock { pos: to, moved: shapes[i], piston, expanding: extending });
             to_update.push(s);
         }
         if extending {
@@ -439,6 +445,7 @@ impl Sim {
             delete_after.retain(|(q, _)| *q != arm);
             self.set_block_flags(arm, ms, fl::SKIP_BE_SIDE_EFFECTS | fl::MOVE_BY_PISTON | fl::INVISIBLE);
             self.new_moving(arm, head, dir, true, true);
+            self.broadcast_near(pos_f(arm), 64.0, Event::BedrockPistonHead { pos: arm, state: head });
         }
         let air = crate::data::generated::AIR;
         let mut keys: Vec<P> = delete_after.iter().map(|(p, _)| *p).collect();
@@ -517,7 +524,7 @@ impl Sim {
             return;
         }
         self.eng.pistons.remove(p);
-        self.piston_arm_progress(p, &m, true);
+        self.piston_arm_done(p, &m);
         if is(self.bs(p), ids().moving) {
             let new = if m.source { crate::data::generated::AIR } else { self.update_from_neighbour_shapes(m.moved, p) };
             self.set_and_update(p, new);
@@ -571,7 +578,7 @@ impl Sim {
         m.progress_o = m.progress;
         if m.progress_o >= 1.0 {
             let m = self.eng.pistons.remove(p).unwrap();
-            self.piston_arm_progress(p, &m, true);
+            self.piston_arm_done(p, &m);
             if is(self.bs(p), ids().moving) {
                 let mut new = self.update_from_neighbour_shapes(m.moved, p);
                 if registry().info(new).has(flag::AIR) {
@@ -592,8 +599,6 @@ impl Sim {
             self.move_stuck_entities(p, &before, new_progress);
             let Some(m) = self.eng.pistons.map.get_mut(&p) else { return };
             m.progress = new_progress.min(1.0);
-            let m = m.clone();
-            self.piston_arm_progress(p, &m, false);
         }
     }
 
@@ -795,25 +800,22 @@ impl Sim {
     }
 
     /// Bedrock draws the piston arm from the piston's block actor (state 0 retracted,
-    /// 1 extending, 2 extended, 3 retracting; progress is how far out the arm is).
-    fn piston_arm(&mut self, p: P, sticky: bool, state: u8, progress: f32, last: f32) {
-        self.broadcast_near(pos_f(p), 64.0, Event::PistonArm { x: p[0], y: p[1], z: p[2], sticky, state, progress, last });
+    /// 1 extending, 2 extended, 3 retracting; progress is how far out the arm is). As
+    /// Mojang's server does, it says when a move begins, with the blocks that go along
+    /// (`attached`, the farthest first), and when it is done: the client moves the arm.
+    fn piston_arm(&mut self, p: P, sticky: bool, state: u8, progress: f32, attached: Vec<P>) {
+        self.broadcast_near(pos_f(p), 64.0, Event::PistonArm { x: p[0], y: p[1], z: p[2], sticky, state, progress, attached });
     }
 
-    /// Bedrock arm progress while a piston's own moving block (the arm or the base) moves.
-    fn piston_arm_progress(&mut self, p: P, m: &Moving, done: bool) {
+    /// A piston's own moving block (the arm or the base) has arrived.
+    fn piston_arm_done(&mut self, p: P, m: &Moving) {
         if !m.source {
             return;
         }
         let base = if m.extending { rel(p, opposite(m.dir)) } else { p };
         let sticky = if m.extending { kind::value(m.moved, "type") == Some("sticky") } else { is(m.moved, ids().sticky) };
-        let (state, progress, last) = match (m.extending, done) {
-            (true, false) => (1, m.progress, m.progress_o),
-            (true, true) => (2, 1.0, 1.0),
-            (false, false) => (3, 1.0 - m.progress, 1.0 - m.progress_o),
-            (false, true) => (0, 0.0, 0.0),
-        };
-        self.piston_arm(base, sticky, state, progress, last);
+        let (state, progress) = if m.extending { (2, 1.0) } else { (0, 0.0) };
+        self.piston_arm(base, sticky, state, progress, Vec::new());
     }
 
     /// Dispatch for the piston kinds from the redstone/neighbour hooks.

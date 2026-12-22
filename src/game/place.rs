@@ -10,6 +10,8 @@ use crate::data::generated as ids;
 use crate::data::items::{block_extra, tags};
 use crate::world::World;
 
+mod plants;
+
 /// Directions in vanilla order: down, up, north, south, west, east.
 pub const DIRS: [(i32, i32, i32); 6] = [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)];
 pub const DIR_NAMES: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
@@ -245,8 +247,6 @@ fn plant_support_tag(cls: &str, block: &str) -> Option<&'static str> {
         }
         "CropBlock" | "CarrotBlock" | "PotatoBlock" | "BeetrootBlock" | "TorchflowerCropBlock" | "PitcherCropBlock" => "supports_crops",
         "StemBlock" => "supports_stem_crops",
-        "SugarCaneBlock" => "supports_sugar_cane",
-        "CactusBlock" => "supports_cactus",
         "NetherWartBlock" => "supports_nether_wart",
         _ => return None,
     })
@@ -258,7 +258,7 @@ fn support_dir(state: u16) -> Option<u8> {
     let cls = class(state);
     let facing = || r.prop(state, "facing").and_then(dir_by_name);
     match cls {
-        "TorchBlock" | "RedstoneTorchBlock" | "CarpetBlock" | "WoolCarpetBlock" | "PressurePlateBlock" | "WeightedPressurePlateBlock" | "RailBlock" | "PoweredRailBlock" | "DetectorRailBlock" | "RedstoneWireBlock" | "RepeaterBlock" | "ComparatorBlock" | "StandingSignBlock" | "BannerBlock" | "SnowLayerBlock" => Some(DOWN),
+        "TorchBlock" | "RedstoneTorchBlock" | "CarpetBlock" | "WoolCarpetBlock" | "PressurePlateBlock" | "WeightedPressurePlateBlock" | "RailBlock" | "PoweredRailBlock" | "DetectorRailBlock" | "RedstoneWireBlock" | "RepeaterBlock" | "ComparatorBlock" | "StandingSignBlock" | "BannerBlock" | "SnowLayerBlock" | "CoralPlantBlock" | "CoralFanBlock" | "BaseCoralPlantBlock" | "BaseCoralFanBlock" => Some(DOWN),
         "DoorBlock" | "WeatheringCopperDoorBlock" => (r.prop(state, "half") == Some("lower")).then_some(DOWN),
         "WallTorchBlock" | "RedstoneWallTorchBlock" | "LadderBlock" | "WallSignBlock" | "WallBannerBlock" | "TripWireHookBlock" | "CocoaBlock" | "BaseCoralWallFanBlock" | "CoralWallFanBlock" => facing().map(opposite),
         "ButtonBlock" | "LeverBlock" => match r.prop(state, "face") {
@@ -268,20 +268,43 @@ fn support_dir(state: u16) -> Option<u8> {
         },
         "LanternBlock" | "WeatheringLanternBlock" => Some(if r.prop(state, "hanging") == Some("true") { UP } else { DOWN }),
         "CeilingHangingSignBlock" => Some(UP),
+        "BellBlock" => match r.prop(state, "attachment") {
+            Some("floor") => Some(DOWN),
+            Some("ceiling") => Some(UP),
+            _ => facing(),
+        },
         "CakeBlock" | "CandleCakeBlock" => Some(DOWN),
         _ => plant_support_tag(cls, name(state)).map(|_| DOWN).filter(|_| !(matches!(cls, "DoublePlantBlock" | "TallFlowerBlock" | "PitcherCropBlock") && r.prop(state, "half") == Some("upper"))),
     }
 }
 
+/// Blocks whose `canSurvive` world generation has in full (worldgen/feature/survive.rs).
+fn survive_as_generated(cls: &str) -> bool {
+    matches!(
+        cls,
+        "VegetationBlock" | "BushBlock" | "FlowerBlock" | "TallGrassBlock" | "SaplingBlock" | "FireflyBushBlock" | "SweetBerryBushBlock" | "FlowerBedBlock" | "EyeblossomBlock" | "DryVegetationBlock"
+            | "ShortDryGrassBlock" | "TallDryGrassBlock" | "NetherSproutsBlock" | "NetherRootsBlock" | "NetherFungusBlock" | "AzaleaBlock" | "SeagrassBlock" | "SeaPickleBlock" | "LilyPadBlock" | "FrogspawnBlock"
+            | "WitherRoseBlock" | "CactusFlowerBlock" | "MangrovePropaguleBlock" | "DoublePlantBlock" | "TallFlowerBlock" | "TallSeagrassBlock" | "SmallDripleafBlock" | "MushroomBlock" | "SporeBlossomBlock"
+            | "HangingRootsBlock" | "LeafLitterBlock" | "SnowLayerBlock" | "AmethystClusterBlock" | "IceCrystalBlock" | "AbstractCrystalClusterBlock" | "ShelfMushroomBlock" | "CocoaBlock" | "CarpetBlock"
+            | "WoolCarpetBlock" | "BigDripleafBlock" | "MossyCarpetBlock" | "SugarCaneBlock" | "CactusBlock"
+    )
+}
+
 /// Vanilla `canSurvive`, for the blocks that depend on a neighbour.
 pub fn can_survive(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
+    use crate::world::worldgen::feature::{level::P, survive};
+    if survive_as_generated(class(state)) {
+        return survive::can_survive(world, P { x, y, z }, state);
+    }
+    if let Some(ok) = plants::can_survive(world, P { x, y, z }, state) {
+        return ok;
+    }
     let Some(d) = support_dir(state) else { return true };
     let (sx, sy, sz) = step(x, y, z, d);
     let below = world.get_block(sx, sy, sz);
     let cls = class(state);
     if let Some(tag) = plant_support_tag(cls, name(state)) {
-        // Sugar cane and cactus also stack on themselves.
-        return in_tag(tag, below) || (matches!(cls, "SugarCaneBlock" | "CactusBlock") && class(below) == cls);
+        return in_tag(tag, below);
     }
     match cls {
         "CarpetBlock" | "WoolCarpetBlock" => !registry().info(below).has(flag::AIR),
@@ -298,7 +321,8 @@ pub fn can_survive(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
             let f = crate::world::worldgen::feature::level::facts();
             f.sturdy_rigid(below, crate::world::worldgen::feature::level::Dir::Up) || f.sturdy_center(below, crate::world::worldgen::feature::level::Dir::Up)
         }
-        "CocoaBlock" => in_tag("supports_cocoa", below),
+        // `Block.canSupportCenter` from above, a full face on the other sides.
+        "BellBlock" if d == UP => crate::world::worldgen::feature::level::facts().sturdy_center(below, crate::world::worldgen::feature::level::Dir::Down),
         // Cake stands on anything solid (vanilla `isSolid`).
         "CakeBlock" | "CandleCakeBlock" => registry().info(below).has(flag::SOLID),
         _ => sturdy(below, opposite(d)),
@@ -511,7 +535,9 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 if hanging {
                     st = ceiling_hanging_sign(world, c, st, [px, py, pz]);
                 } else if r.prop(st, "rotation").is_some() {
-                    st = set(st, "rotation", &rotation16(c.yaw).to_string());
+                    // A head looks the way the player does, a sign or banner back at them.
+                    let yaw = if r.prop(st, "powered").is_some() { c.yaw + 180.0 } else { c.yaw };
+                    st = set(st, "rotation", &rotation16(yaw).to_string());
                 }
                 st
             } else if hanging {
@@ -528,6 +554,8 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             }
         }
         s = chosen?;
+    } else if let Some(plant) = plants::placed(world, &look, crate::world::worldgen::feature::level::P { x: px, y: py, z: pz }, target, block) {
+        s = plant?;
     } else {
         match cls {
             _ if r.prop(s, "axis").is_some() && cls != "NetherPortalBlock" => s = set(s, "axis", axis_name(face)),
@@ -536,6 +564,17 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             _ if r.is_custom(s) && r.prop(s, "facing").is_some() => {
                 let six = r.block_of(s).props.iter().any(|p| p.values.len() == 6);
                 s = set(s, "facing", DIR_NAMES[opposite(if six { look_any(c) } else { h }) as usize]);
+            }
+            "PotentSulfurBlock" => s = super::sim::springs::placed(world, s, [px, py, pz]),
+            // `LeavesBlock.getStateForPlacement`: leaves put there by a player never decay.
+            _ if r.prop(s, "persistent").is_some() && r.prop(s, "distance").is_some() => {
+                let near = (0..6u8).map(|d| {
+                    let (ax, ay, az) = step(px, py, pz, d);
+                    let n = world.get_block(ax, ay, az);
+                    if in_tag("prevents_nearby_leaf_decay", n) { 0 } else { r.prop(n, "distance").filter(|_| r.prop(n, "persistent").is_some()).and_then(|v| v.parse().ok()).unwrap_or(7) }
+                });
+                let distance: i32 = near.min().map_or(7, |n| (n + 1).min(7));
+                s = set(set(s, "persistent", "true"), "distance", &distance.to_string());
             }
             "SlabBlock" | "WeatheringCopperSlabBlock" => {
                 let top = face == DOWN || (face != UP && c.cursor[1] > 0.5);
@@ -661,7 +700,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 s = super::sim::speleothem::placement(&|q| world.get_block(q[0], q[1], q[2]), [px, py, pz], s, c.pitch >= 0.0, c.sneaking)?;
             }
             "RailBlock" | "PoweredRailBlock" | "DetectorRailBlock" => s = set(s, "shape", if h == 4 || h == 5 { "east_west" } else { "north_south" }),
-            "StandingSignBlock" | "BannerBlock" | "SkullBlock" | "PlayerHeadBlock" | "WitherSkullBlock" | "PiglinHeadBlock" | "CeilingHangingSignBlock" => {
+            "StandingSignBlock" | "BannerBlock" | "CeilingHangingSignBlock" => {
                 s = set(s, "rotation", &rotation16(c.yaw).to_string());
             }
             "ChestBlock" | "TrappedChestBlock" | "CopperChestBlock" | "WeatheringCopperChestBlock" => {
@@ -705,7 +744,16 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             "BellBlock" => {
                 s = match face {
                     UP | DOWN => set(set(s, "attachment", if face == UP { "floor" } else { "ceiling" }), "facing", DIR_NAMES[h as usize]),
-                    f => set(set(s, "attachment", "single_wall"), "facing", DIR_NAMES[opposite(f) as usize]),
+                    f => {
+                        let holds = |d: u8| {
+                            let (ax, ay, az) = step(px, py, pz, d);
+                            sturdy(world.get_block(ax, ay, az), opposite(d))
+                        };
+                        let both = holds(f) && holds(opposite(f));
+                        let wall = set(set(s, "attachment", if both { "double_wall" } else { "single_wall" }), "facing", DIR_NAMES[opposite(f) as usize]);
+                        // No wall to hang on: it stands or hangs from the ceiling.
+                        if can_survive(world, px, py, pz, wall) { wall } else { set(wall, "attachment", if holds(DOWN) { "floor" } else { "ceiling" }) }
+                    }
                 };
             }
             _ if r.prop(s, "facing").is_some() => {
@@ -716,9 +764,10 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             _ => {}
         }
     }
-    if water && r.prop(s, "waterlogged").is_some() {
-        s = set(s, "waterlogged", "true");
-        if cls == "CampfireBlock" {
+    if r.prop(s, "waterlogged").is_some() {
+        // Coral, sea pickles and conduits are wet by default: not on dry land.
+        s = set(s, "waterlogged", if water { "true" } else { "false" });
+        if water && cls == "CampfireBlock" {
             s = set(s, "lit", "false");
         }
     }
@@ -874,11 +923,11 @@ pub fn shape(world: &World, x: i32, y: i32, z: i32, state: u16) -> u16 {
                 _ => true,
             };
         if !paired {
-            return if r.prop(state, "waterlogged") == Some("true") { ids::WATER } else { ids::AIR };
+            return ids::AIR;
         }
     }
     if !can_survive(world, x, y, z, state) {
-        return if r.prop(state, "waterlogged") == Some("true") { ids::WATER } else { ids::AIR };
+        return ids::AIR;
     }
     let nb = |d: u8| {
         let (ax, ay, az) = step(x, y, z, d);
@@ -892,6 +941,13 @@ pub fn shape(world: &World, x: i32, y: i32, z: i32, state: u16) -> u16 {
                 if let Some(v) = r.prop(world.get_block(ox, oy, oz), "occupied") {
                     s = r.with_prop(s, "occupied", v);
                 }
+            }
+        }
+        "MossyCarpetBlock" => {
+            use crate::world::worldgen::feature::{basic, level::P};
+            s = basic::carpet_updated(s, world, P { x, y, z }, false);
+            if !basic::carpet_has_faces(s) {
+                return ids::AIR;
             }
         }
         // A hay bale under a campfire makes its smoke rise high (signal fire).
@@ -985,6 +1041,14 @@ pub fn shape_from(world: &World, x: i32, y: i32, z: i32, state: u16, d: u8) -> u
             }
         }
         "TorchBlock" | "RedstoneTorchBlock" if d != DOWN => state,
+        // `CeilingHangingSignBlock`: only what it hangs from matters.
+        "CeilingHangingSignBlock" if d != UP => state,
+        // `BedBlock`: only its other half matters.
+        "BedBlock" | "StrawBedBlock" if other_half(0, 0, 0, state) != Some(step(0, 0, 0, d)) => state,
+        // `DoublePlantBlock`: a lower half looks for its upper half only above it.
+        "DoublePlantBlock" | "TallFlowerBlock" | "TallSeagrassBlock" if d != UP && r.prop(state, "half") == Some("lower") => {
+            if can_survive(world, x, y, z, state) { state } else { ids::AIR }
+        }
         _ => shape(world, x, y, z, state),
     }
 }
@@ -1077,4 +1141,24 @@ mod tests {
         assert_eq!(tool_class("diamond_pickaxe", "Item"), "Item");
         assert_eq!(tool_class("shears", "ShearsItem"), "ShearsItem");
     }
+}
+
+/// `BellBlock.updateShape`: what holds a bell went, or a second wall came or went.
+pub fn bell_shape(world: &World, [x, y, z]: [i32; 3], state: u16, d: u8, neighbour: u16) -> u16 {
+    let r = registry();
+    let attachment = r.prop(state, "attachment").unwrap_or("floor");
+    let facing = r.prop(state, "facing").and_then(dir_by_name).unwrap_or(2);
+    if attachment != "double_wall" && support_dir(state) == Some(d) && !can_survive(world, x, y, z, state) {
+        return ids::AIR;
+    }
+    if d >> 1 == facing >> 1 {
+        if attachment == "double_wall" && !sturdy(neighbour, opposite(d)) {
+            // It hangs on from the wall that is left.
+            return r.with_prop(r.with_prop(state, "attachment", "single_wall"), "facing", DIR_NAMES[opposite(d) as usize]);
+        }
+        if attachment == "single_wall" && d == opposite(facing) && sturdy(neighbour, facing) {
+            return r.with_prop(state, "attachment", "double_wall");
+        }
+    }
+    state
 }

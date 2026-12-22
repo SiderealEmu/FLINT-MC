@@ -333,6 +333,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   tap is one try at a stroke, the block's ten-tick pause decides, the sound plays at most
   every nine ticks, the BrushableBlock actor tells the stage and the face) and was compared
   with it packet by packet.
+- Sulfur springs (both editions), ported from vanilla's potent sulfur block entity
+  ([`src/game/sim/springs.rs`](../src/game/sim/springs.rs)): the gas over the water, the wait
+  between two eruptions (from the seed, so it is vanilla's), and the push of a geyser. A Java
+  client pushes its own player. Coral that dries out and sniffer eggs are in
+  [`src/game/sim/coral.rs`](../src/game/sim/coral.rs).
 - Conduits (both editions), ported from vanilla's conduit block entity
   ([`src/game/sim/conduit.rs`](../src/game/sim/conduit.rs)). Every two seconds a conduit
   whose three-by-three around it is all water (its own block waterlogged) counts the
@@ -1464,6 +1469,9 @@ identity, so a login naming a player who is already on the console is taken as a
   sleep) runs with `btrial.js` (19 checks) watching from a Bedrock client, and passes all
   47 checks against a real vanilla 26.4.1 server too. Vanilla's codecs decoded all 45,903
   packets of the two Java players.
+- Item components: [`tools/item_bot.py`](../tools/item_bot.py) gives an operator one item per
+  case with `/give` and records the bytes it arrives as; its `diff` holds Flint's against a
+  real vanilla server's. The layouts are in `src/game/wire.rs`, one table for both ways.
 - **Statistics.** Unit tests cover the counters and their save file, the four clocks and
   what a death resets, each way of moving, scores following a statistic, the answer to a
   request, and clicks, kills and sleep counted by the game itself.
