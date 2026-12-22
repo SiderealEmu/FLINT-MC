@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.46.0;
+package flint:plugin@0.47.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -89,6 +89,11 @@ interface types {
         /// Terrain like that of a dimension there is, by the seed that one has unless another
         /// is given. With a `biome` it is that biome everywhere.
         like(dimension),
+        /// Everything that is in another world now: its blocks and what is in them, its mobs
+        /// and what else lies or stands about, its world border. From then on each goes its
+        /// own way. (Players, raids and what only plugins remember stay where they are.)
+        /// `structures`, the seed, the dimension type and the biome are the other world's.
+        copy(dimension),
         /// What a data pack's `dimension/<id>.json` says as its `generator`, as JSON. It can
         /// name noise settings and biomes of data packs, this plugin's own too.
         generator(string),
@@ -1429,6 +1434,58 @@ interface types {
         hidden: bool,
     }
 
+    /// A score the game keeps for players (`/scoreboard objectives`).
+    record objective {
+        /// What commands and data packs know it by: up to 64 of a to z, A to Z, 0 to 9, `_`,
+        /// `-`, `.` and `+`. It is one list for all plugins, packs and the owner.
+        name: string,
+        /// What players see above it, with `§` codes and icons.
+        display: string,
+        /// What counts by itself: `dummy` (nothing: only plugins and commands), `deathCount`,
+        /// `playerKillCount`, `totalKillCount`, `health`, `food`, `level`,
+        /// `minecraft.mined:minecraft.stone` and the others `/scoreboard` knows.
+        criteria: string,
+        /// Java: in the player list as hearts, not as a number.
+        hearts: bool,
+    }
+
+    /// Where players see the scores of an objective (`server.show-objective`).
+    enum score-place {
+        /// At the right edge of the screen, the 15 highest. A sidebar a plugin sets for a
+        /// player (`set-sidebar`) is in front of it.
+        sidebar,
+        /// Behind the names in the player list.
+        player-list,
+        /// Below the names above the players' heads.
+        below-name,
+    }
+
+    /// Whom something about a team is for.
+    enum team-side { everyone, nobody, own-team, other-teams }
+
+    /// A team (`/team`).
+    record team {
+        /// What commands know it by, like an objective's name.
+        name: string,
+        /// What players see, with `§` codes and icons.
+        display: string,
+        /// The colour of its players' names, also of the glow around them.
+        colour: option<text-colour>,
+        /// Before and after its players' names (the space between them too).
+        prefix: string,
+        suffix: string,
+        /// Its players can hurt each other.
+        friendly-fire: bool,
+        /// Its players see each other as shadows while they are invisible (Java).
+        see-invisible: bool,
+        /// Who sees the names above its players' heads.
+        name-tags: team-side,
+        /// Who is told when one of them dies.
+        death-messages: team-side,
+        /// Whom they push when they walk into each other.
+        pushes: team-side,
+    }
+
     /// What a server says of itself in the lists of the players' games
     /// (`server.set-server-list`); what is none or empty stays as the owner set it.
     record server-list {
@@ -1911,7 +1968,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list};
+    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -2073,6 +2130,50 @@ interface server {
     /// What the server says of itself in the players' server lists; none: what the owner
     /// set (`flint.toml`). An error says what is wrong with it.
     set-server-list: func(entry: option<server-list>) -> result<_, string>;
+
+    // ----- scores and teams -----
+    //
+    // The scoreboard is the game's own: what is here is what `/scoreboard` and `/team` show
+    // and change, it is saved with the world, and both editions' players see it. Whoever has
+    // a score or is on a team is named by a string: a player's name (also while they are
+    // away), an entity's `uuid`, or any other word (a line of the sidebar that is nobody).
+
+    /// The objectives there are.
+    objectives: func() -> list<objective>;
+    /// Make an objective, or change what is shown of the one with this name (what it counts
+    /// stays: remove it first to count something else). An error says what is wrong.
+    set-objective: func(objective: objective) -> result<_, string>;
+    /// Remove an objective and all its scores: whether there was one.
+    remove-objective: func(name: string) -> bool;
+    /// Show an objective's scores to everybody, in place of the one that was there; none:
+    /// nothing any more.
+    show-objective: func(place: score-place, objective: option<string>) -> result<_, string>;
+    /// Somebody's score; none where they have none.
+    score: func(holder: string, objective: string) -> option<s32>;
+    /// Set somebody's score. An error says that there is no such objective, or that only the
+    /// game counts it (`health`).
+    set-score: func(holder: string, objective: string, value: s32) -> result<_, string>;
+    /// Add to somebody's score (from 0 if they have none), or take away: what it is then.
+    add-score: func(holder: string, objective: string, by: s32) -> result<s32, string>;
+    /// Take somebody's score away: whether they had one.
+    reset-score: func(holder: string, objective: string) -> bool;
+    /// Everybody's scores in an objective, the highest first.
+    scores: func(objective: string) -> list<tuple<string, s32>>;
+
+    /// The teams there are.
+    teams: func() -> list<team>;
+    /// Make a team, or change the one with this name: its members stay.
+    set-team: func(team: team) -> result<_, string>;
+    /// Remove a team, its members are on none then: whether there was one.
+    remove-team: func(name: string) -> bool;
+    /// Who is on a team, in the order they joined.
+    team-members: func(name: string) -> list<string>;
+    /// Put somebody on a team, off the one they were on.
+    join-team: func(holder: string, team: string) -> result<_, string>;
+    /// Take somebody off their team: whether they were on one.
+    leave-team: func(holder: string) -> bool;
+    /// The team somebody is on.
+    team-of: func(holder: string) -> option<string>;
 
     /// Open a work block's screen for a player as if they had clicked one. What is left
     /// in it goes back to them when it closes; an anvil opened this way never wears. An

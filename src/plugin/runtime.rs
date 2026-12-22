@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.46.0";
+pub const API_VERSION: &str = "0.47.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -1717,6 +1717,75 @@ impl server::Host for State {
         let listing = entry.map(super::words::listing).transpose()?;
         self.host().set_server_list(listing);
         Ok(())
+    }
+
+    fn objectives(&mut self) -> Vec<Objective> {
+        self.host().objectives()
+    }
+
+    fn set_objective(&mut self, o: Objective) -> Result<(), String> {
+        super::words::check_board("an objective", &o.name, &[&o.display])?;
+        self.host().set_objective(&o)
+    }
+
+    fn remove_objective(&mut self, name: String) -> bool {
+        self.host().remove_objective(&name)
+    }
+
+    fn show_objective(&mut self, place: ScorePlace, objective: Option<String>) -> Result<(), String> {
+        self.host().show_objective(place, objective.as_deref())
+    }
+
+    fn score(&mut self, holder: String, objective: String) -> Option<i32> {
+        self.host().score(&holder, &objective)
+    }
+
+    fn set_score(&mut self, holder: String, objective: String, value: i32) -> Result<(), String> {
+        super::words::check_holder(&holder)?;
+        self.host().set_score(&holder, &objective, value, false).map(drop)
+    }
+
+    fn add_score(&mut self, holder: String, objective: String, by: i32) -> Result<i32, String> {
+        super::words::check_holder(&holder)?;
+        self.host().set_score(&holder, &objective, by, true)
+    }
+
+    fn reset_score(&mut self, holder: String, objective: String) -> bool {
+        self.host().reset_score(&holder, &objective)
+    }
+
+    fn scores(&mut self, objective: String) -> Vec<(String, i32)> {
+        self.host().scores(&objective)
+    }
+
+    fn teams(&mut self) -> Vec<Team> {
+        self.host().teams()
+    }
+
+    fn set_team(&mut self, t: Team) -> Result<(), String> {
+        super::words::check_board("a team", &t.name, &[&t.display, &t.prefix, &t.suffix])?;
+        self.host().set_team(&t)
+    }
+
+    fn remove_team(&mut self, name: String) -> bool {
+        self.host().remove_team(&name)
+    }
+
+    fn team_members(&mut self, name: String) -> Vec<String> {
+        self.host().team_members(&name)
+    }
+
+    fn join_team(&mut self, holder: String, team: String) -> Result<(), String> {
+        super::words::check_holder(&holder)?;
+        self.host().join_team(&holder, &team)
+    }
+
+    fn leave_team(&mut self, holder: String) -> bool {
+        self.host().leave_team(&holder)
+    }
+
+    fn team_of(&mut self, holder: String) -> Option<String> {
+        self.host().team_of(&holder)
     }
 
     fn open_workstation(&mut self, player: i32, station: Workstation) -> Result<(), String> {

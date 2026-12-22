@@ -860,10 +860,19 @@ impl Sim {
     /// still being read, adding them to what the file holds, and takes them out of the world
     /// so a second shutdown save does not write them twice.
     pub(super) fn save_mobs(&mut self, shutdown: bool) {
+        let _ = self.write_mobs(shutdown);
+        if let Some(s) = &self.mobs.store {
+            s.flush();
+        }
+    }
+
+    /// `save_mobs`, without waiting for the disk. Returns those that are not saved, since they
+    /// stand in chunks still being read.
+    pub(super) fn write_mobs(&mut self, shutdown: bool) -> Vec<((i32, i32), Vec<crate::nbt::Compound>)> {
         self.save_trader_data();
         self.save_raids();
         if self.mobs.chunks.is_empty() && self.mobs.list.is_empty() && self.entities.is_empty() {
-            return;
+            return Vec::new();
         }
         let mut by_chunk: HashMap<(i32, i32), Vec<crate::nbt::Compound>> = HashMap::new();
         let mut roots: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
@@ -909,13 +918,13 @@ impl Sim {
                     self.remove_with_passengers(id);
                 }
             }
-            for (c, list) in by_chunk {
+            for (c, list) in by_chunk.drain() {
                 self.mob_store().append(c.0, c.1, list);
             }
         }
-        if let Some(s) = &self.mobs.store {
-            s.flush();
-        }
+        let mut rest: Vec<_> = by_chunk.into_iter().collect();
+        rest.sort_unstable_by_key(|r| r.0);
+        rest
     }
 
     /// Hurt a mob from outside a mob tick (/damage, /kill): vanilla `hurtServer` with its
