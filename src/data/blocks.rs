@@ -83,6 +83,8 @@ pub struct Custom {
     pub fireproof: bool,
     /// The items it holds, if it holds any.
     pub holds: Option<Holds>,
+    /// It has a block entity though it holds no items: plugins keep data on it.
+    pub keeps_data: bool,
     /// The property of its own it has, if it has one.
     pub own: Option<OwnProperty>,
     /// Water can fill the rest of its place, as it does with a vanilla slab (never of a
@@ -128,12 +130,21 @@ impl Holds {
 /// The items the plugin block of this name holds, with its name for as long as the server
 /// runs. None for vanilla's blocks, whose names here have no namespace.
 pub fn holds(name: &str) -> Option<(&'static str, &'static Holds)> {
+    let c = custom(name)?;
+    Some((c.name, c.holds.as_ref()?))
+}
+
+/// The type of the block entity the plugin block of this name has (its own id), if it has one.
+pub fn block_entity_of(name: &str) -> Option<&'static str> {
+    custom(name).filter(|c| c.holds.is_some() || c.keeps_data).map(|c| c.name)
+}
+
+fn custom(name: &str) -> Option<&'static Custom> {
     if !name.contains(':') {
         return None;
     }
     let list = custom_list();
-    let c = &list[list.binary_search_by(|c| c.name.cmp(name)).ok()?];
-    Some((c.name, c.holds.as_ref()?))
+    Some(&list[list.binary_search_by(|c| c.name.cmp(name)).ok()?])
 }
 
 impl Custom {
@@ -318,6 +329,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Rod,
                 fireproof: false,
                 holds: None,
+                keeps_data: false,
                 own: None,
                 waterlogs: true,
             },
@@ -336,6 +348,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Cube,
                 fireproof: false,
                 holds: None,
+                keeps_data: false,
                 own: None,
                 waterlogs: false,
             },
@@ -354,6 +367,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Cube,
                 fireproof: false,
                 holds: None,
+                keeps_data: false,
                 own: None,
                 waterlogs: false,
             },
@@ -372,6 +386,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Cube,
                 fireproof: false,
                 holds: None,
+                keeps_data: false,
                 own: None,
                 waterlogs: false,
             },
@@ -390,6 +405,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Cube,
                 fireproof: true,
                 holds: None,
+                keeps_data: true,
                 own: None,
                 waterlogs: false,
             },
@@ -408,6 +424,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Slab,
                 fireproof: false,
                 holds: None,
+                keeps_data: false,
                 own: None,
                 waterlogs: false,
             },
@@ -426,6 +443,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Cube,
                 fireproof: false,
                 holds: None,
+                keeps_data: false,
                 own: None,
                 waterlogs: true,
             },
@@ -444,6 +462,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Cube,
                 // Two rows: hoppers fill the upper one and empty the lower one.
                 holds: Some(Holds { slots: 18, opens: true, takes: 0x1ff, gives: 0x1ff << 9 }),
+                keeps_data: false,
                 own: Some(OwnProperty { name: "lit", values: &[("false", None), ("true", Some(9))] }),
                 waterlogs: false,
                 fireproof: false,
@@ -655,7 +674,7 @@ pub fn registry() -> &'static Registry {
                     }
                 }
                 facts.flags = if c.requires_tool { facts.flags | flag::REQUIRES_TOOL } else { facts.flags & !flag::REQUIRES_TOOL };
-                if c.holds.is_some() {
+                if c.holds.is_some() || c.keeps_data {
                     facts.flags |= flag::BLOCK_ENTITY;
                 }
                 info.push(facts);
@@ -953,12 +972,13 @@ mod tests {
         assert_eq!(r.info(up).hardness, 2.5);
         // A block light goes through has glass's form, and takes from light what leaves do.
         let glass = r.block("glass").unwrap().default;
-        // (The shaft copies oak planks, but it is fireproof, so lava does not light it.)
-        for (name, burns) in [(TEST_SHAFT, false), (TEST_WINDOW, false)] {
+        // (The shaft copies oak planks, but it is fireproof, so lava does not light it, and it
+        // keeps data.)
+        for (name, more) in [(TEST_SHAFT, flag::BLOCK_ENTITY), (TEST_WINDOW, 0)] {
             let s = r.block(name).unwrap().default;
             let i = r.info(s);
             assert_eq!((r.form_of(s), i.dampening, i.shape), (Some(glass), 1, stone.shape), "{name}");
-            assert_eq!(i.flags, flag::SOLID | if burns { flag::FLAMMABLE_LAVA } else { 0 }, "{name}");
+            assert_eq!(i.flags, flag::SOLID | more, "{name}");
         }
         assert_eq!((r.form_of(glow), r.form_of(glass)), (Some(ids::STONE), None));
         // A smaller one has the form of the vanilla block of its shape that a Java client is
@@ -998,6 +1018,10 @@ mod tests {
             [(true, false), (true, false), (false, true), (false, true), (false, false), (false, false)]
         );
         assert!([TEST_CRATE, "flint_test:nothing", "chest", "oak_planks"].iter().all(|b| holds(b).is_none()));
+        // One that only keeps data has a block entity too, but no items.
+        let shaft = r.block(TEST_SHAFT).unwrap().default;
+        assert!(r.info(shaft).has(flag::BLOCK_ENTITY) && holds(TEST_SHAFT).is_none());
+        assert_eq!((block_entity_of(TEST_SHAFT), block_entity_of(TEST_BIN), block_entity_of(TEST_CRATE)), (Some(TEST_SHAFT), Some(TEST_BIN), None));
         // Tables grow by a copy of the template's row.
         let mut rows: Vec<u32> = (0..r.vanilla_states as u32).collect();
         r.extend_states(&mut rows);

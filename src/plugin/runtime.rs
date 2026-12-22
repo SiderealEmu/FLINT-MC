@@ -23,7 +23,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.32.0";
+pub const API_VERSION: &str = "0.33.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -1545,6 +1545,21 @@ impl server::Host for State {
 
     fn block_data(&mut self, pos: BlockPos) -> Option<String> {
         self.host().block_data(pos)
+    }
+
+    fn get_data(&mut self, on: DataHolder, key: String) -> Option<String> {
+        let id = self.id.clone();
+        self.host().get_data(&id, on, &key)
+    }
+
+    fn set_data(&mut self, on: DataHolder, key: String, value: Option<String>) -> Result<(), String> {
+        let id = self.id.clone();
+        self.host().set_data(&id, on, &key, value.as_deref())
+    }
+
+    fn data_keys(&mut self, on: DataHolder) -> Vec<String> {
+        let id = self.id.clone();
+        self.host().data_keys(&id, on)
     }
 
     fn merge_block_data(&mut self, pos: BlockPos, data: String) -> Result<(), String> {

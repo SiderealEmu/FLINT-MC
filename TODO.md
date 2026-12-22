@@ -403,6 +403,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Everything in the world that holds items, for plugins: jukeboxes, campfires,
   bookshelves, shelves, pots and lecterns are read, filled and emptied as chests are, and
   do what they do for a player (the disc plays, the food cooks).
+- [x] Blocks and entities keep data of a plugin's own (how fast a machine runs, whose it
+  is): saved with the world, moved with the block, gone with it. Tested with scripted
+  clients.
 - [x] Plugin blocks with a property of their own (lit or not, growth stages): each value
   has its own pictures, model and light, and the block keeps the items it holds when it
   changes. Tested with scripted clients of both editions.
@@ -417,7 +420,7 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Moving structures one can stand on, ride and bump into
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
 - [ ] More shapes for plugin blocks (upper slabs, posts, panels), more than one property
-  of a block's own, blocks that keep data other than items
+  of a block's own
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.

@@ -383,7 +383,7 @@ impl Sim {
             _ => {}
         }
         if let Some(ty) = crate::data::block_entities::of_block(name) {
-            if crate::data::block_entities::of_plugin(ty) || matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand") {
+            if crate::data::block_entities::plugin_container(ty) || matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand") {
                 let mut cells = vec![p];
                 if ty == "chest" || ty == "trapped_chest" {
                     if let Some(other) = super::hopper::double_chest_partner(&self.world, p, state) {

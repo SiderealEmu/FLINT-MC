@@ -329,7 +329,8 @@ pub fn java_update_tag(ty: &str, be: &crate::nbt::Compound) -> crate::nbt::Compo
         "banner" | "beacon" | "creaking_heart" | "decorated_pot" | "sign" | "hanging_sign" | "skull" | "end_gateway" | "mob_spawner" | "structure_block" | "jigsaw"
         | "test_block" | "test_instance_block" => {
             out = be.clone();
-            for k in ["id", "x", "y", "z", "keepPacked", "SpawnPotentials"] {
+            // (Vanilla sends no `components` either: custom data, where plugins keep theirs.)
+            for k in ["id", "x", "y", "z", "keepPacked", "SpawnPotentials", "components"] {
                 out.remove(k);
             }
         }
