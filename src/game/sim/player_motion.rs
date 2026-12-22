@@ -362,7 +362,7 @@ impl Sim {
             // (a happy ghast) may be a hair inside it, where nothing would hold them up.
             let hair = if p.snap.edition == Edition::Bedrock { 2.0e-4 } else { 0.0 };
             bb.min[1] += hair;
-            moved = motion::collide_stepping(&bb, asked, p.attr(attr::STEP_HEIGHT) as f32, was_grounded, |area, out| walls.boxes(area, out));
+            moved = motion::collide_stepping(&bb, asked, p.attr(attr::STEP_HEIGHT) as f32, was_grounded, |area, out| walls.boxes(&bb, area, out));
             if hair != 0.0 && asked[1] < 0.0 && moved[1] != asked[1] {
                 moved[1] = (moved[1] + hair).min(0.0);
             }

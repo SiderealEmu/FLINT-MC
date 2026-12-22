@@ -153,40 +153,26 @@ impl Sim {
         true
     }
 
-    /// `Block.pushEntitiesUp`: players, mobs, items and orbs in the space the new state adds
-    /// (the eye on top of the frame, the last sixteenth of trampled farmland) are lifted
-    /// onto it.
+    /// `Block.pushEntitiesUp`: whoever is in the space the new state adds (the eye on top of the
+    /// frame, the last sixteenth of trampled farmland) is lifted onto it.
     pub(in crate::game::sim) fn push_entities_up(&mut self, p: P, old: u16, new: u16) {
-        let reg = registry();
-        let before = &reg.shapes[reg.info(old).shape as usize];
-        let added: Vec<Aabb> = reg.shapes[reg.info(new).shape as usize]
-            .iter()
-            .filter(|b| !before.contains(b))
-            .map(|b| Aabb {
-                min: [p[0] as f64 + b[0] as f64, p[1] as f64 + b[1] as f64, p[2] as f64 + b[2] as f64],
-                max: [p[0] as f64 + b[3] as f64, p[1] as f64 + b[4] as f64, p[2] as f64 + b[5] as f64],
-            })
-            .collect();
-        if added.is_empty() {
-            return;
-        }
-        let mut lift = Vec::new();
-        for pl in self.players.values() {
-            if let Some(t) = self.target_of(pl.snap.id) {
-                lift.push((t.id, t.pos, t.bb));
-            }
-        }
-        let mut all = added[0];
-        for a in &added[1..] {
-            all = Aabb { min: std::array::from_fn(|i| all.min[i].min(a.min[i])), max: std::array::from_fn(|i| all.max[i].max(a.max[i])) };
-        }
-        lift.extend(self.mobs.list.near(&all).into_iter().filter(|m| !pj::sim_ticked(m.ty)).map(|m| (m.id, m.pos, m.bb())));
+        let added = collide::added(old, new, p);
+        let Some(first) = added.first().copied() else { return };
+        let all = added.iter().fold(first, |a, b| Aabb { min: std::array::from_fn(|i| a.min[i].min(b.min[i])), max: std::array::from_fn(|i| a.max[i].max(b.max[i])) });
+        let mut lift: Vec<(i32, [f64; 3], Aabb)> = self.players.values().filter_map(|pl| self.target_of(pl.snap.id)).map(|t| (t.id, t.pos, t.bb)).collect();
+        lift.extend(self.mobs.list.near(&all).into_iter().map(|m| (m.id, m.pos, m.bb())));
         lift.extend(self.entities.near(&all).into_iter().map(|e| (e.listed.id, e.pos, e.bb())));
-        for (id, pos, bb) in lift {
+        for (id, pos, bb) in lift.into_iter().filter(|l| all.intersects(&l.2)) {
             // Where its feet land, coming down from a block higher.
-            let top = added.iter().filter(|a| a.intersects(&bb)).map(|a| a.max[1]).fold(f64::NEG_INFINITY, f64::max);
-            if top > bb.min[1] {
-                self.teleport_ent(id, [pos[0], pos[1] + (top - bb.min[1]), pos[2]], None);
+            let from = Aabb { min: [bb.min[0], bb.min[1] + 1.0, bb.min[2]], max: [bb.max[0], bb.max[1] + 1.0, bb.max[2]] };
+            let up = 1.0 + mob::motion::collide_with([0.0, -1.0, 0.0], &from, &added)[1];
+            let to = [pos[0], pos[1] + up, pos[2]];
+            if up == 0.0 {
+                continue;
+            }
+            match self.entities.get_mut(&id) {
+                Some(e) => e.pos = to,
+                None => self.teleport_ent(id, to, None),
             }
         }
     }

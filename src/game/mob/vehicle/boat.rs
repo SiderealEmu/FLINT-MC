@@ -224,8 +224,7 @@ fn ground_friction(bb: &Aabb, v: &dyn BlockView) -> f32 {
                     continue;
                 }
                 let s = v.block(x, y, z);
-                let info = reg.info(s);
-                let shape = &reg.shapes[info.shape as usize];
+                let shape = crate::game::collide::shape_at(s, [x, y, z]);
                 if shape.is_empty() || reg.block_of(s).name == "lily_pad" {
                     continue;
                 }
@@ -242,6 +241,18 @@ fn ground_friction(bb: &Aabb, v: &dyn BlockView) -> f32 {
                 }
             }
         }
+    }
+    // Blocks a piston moves count too (`MovingPistonBlock`).
+    let mut moved = Vec::new();
+    v.movers(&probe, &mut |p, b| {
+        if b.intersects(&probe) && !moved.contains(&p) {
+            moved.push(p);
+        }
+    });
+    if !moved.is_empty() {
+        let piston = crate::data::items::block_extra(reg.block_index(crate::game::kind::default_state("moving_piston"))).friction;
+        friction += piston * moved.len() as f32;
+        count += moved.len() as i32;
     }
     friction / count as f32
 }

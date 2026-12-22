@@ -68,16 +68,26 @@ fn outlines() -> &'static Outlines {
 
 /// `BlockState.getOffset(pos)`: how far the outline of `state` at `pos` is moved.
 pub fn offset(state: u16, pos: [i32; 3]) -> [f64; 3] {
+    offset_of(state, parts(pos))
+}
+
+/// The three numbers from 0 to 15 that `getOffset` draws for a position.
+pub fn parts(pos: [i32; 3]) -> [usize; 3] {
+    let seed = crate::world::worldgen::rand::pos_seed(pos[0], 0, pos[2]);
+    [0, 4, 8].map(|bits| ((seed >> bits) & 15) as usize)
+}
+
+/// How far the outline of `state` is moved where `parts` are what its position draws.
+pub fn offset_of(state: u16, parts: [usize; 3]) -> [f64; 3] {
     let (max_h, max_v) = match outlines().state.get(state as usize).map_or(Offset::None, |s| s.1) {
         Offset::None => return [0.0; 3],
         Offset::Xz { max_h } => (max_h, None),
         Offset::Xyz { max_h, max_v } => (max_h, Some(max_v)),
     };
-    let seed = crate::world::worldgen::rand::pos_seed(pos[0], 0, pos[2]);
+    let [x, y, z] = parts.map(|p| (p as f32 / 15.0) as f64);
     let h = max_h as f64;
-    let side = |bits: i64| ((((seed >> bits) & 15) as f32 / 15.0) as f64 - 0.5) * 0.5;
-    let y = max_v.map_or(0.0, |v| ((((seed >> 4) & 15) as f32 / 15.0) as f64 - 1.0) * v as f64);
-    [side(0).clamp(-h, h), y, side(8).clamp(-h, h)]
+    let side = |part: f64| ((part - 0.5) * 0.5).clamp(-h, h);
+    [side(x), max_v.map_or(0.0, |v| (y - 1.0) * v as f64), side(z)]
 }
 
 /// The boxes of the outline of `state` at `pos`, relative to the block's low corner

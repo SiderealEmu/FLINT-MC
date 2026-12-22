@@ -4222,6 +4222,13 @@ impl Sim {
         if self.mobs.list.contains_key(&target) || self.dragon_part(target).is_some() {
             return self.attack_mob(id, target);
         }
+        // A blow at a falling block or lit TNT does nothing, but it is heard.
+        if let Some(bb) = self.entities.get(&target).filter(|e| matches!(e.body, Body::Falling(_) | Body::Tnt(_))).map(|e| e.bb()) {
+            if let Some(h) = self.melee_begin(id, target, &bb, None, false) {
+                self.melee_end(id, &h, false, target, &bb);
+            }
+            return self.post_piercing(id);
+        }
         self.attack_player(id, target)
     }
 

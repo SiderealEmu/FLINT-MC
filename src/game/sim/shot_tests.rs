@@ -128,3 +128,29 @@ fn rockets_stop_at_boats() {
     let health = t.mobs.list[&cow].health as f64;
     assert!((10.0 - harm - health).abs() < 0.01, "{harm} {health}");
 }
+
+/// Falling blocks and lit TNT are in the way of what flies, though nothing hurts them.
+#[test]
+fn shots_meet_falling_blocks_and_tnt() {
+    let mut t = scene("shot-falling");
+    let sand = t.summon_nbt("falling_block", AT, &nbt("{NoGravity:1b,Time:1,BlockState:{Name:sand}}")).unwrap();
+    let arrow = shoot(&mut t, "arrow", "");
+    run(&mut t, 1);
+    let a = &t.mobs.list[&arrow];
+    assert!(!a.removed && a.vel[0] < 0.0, "it flew back: {:?}", a.vel);
+    let egg = shoot(&mut t, "snowball", "");
+    run(&mut t, 1);
+    assert!(!t.mobs.list.contains_key(&egg), "the snowball broke on it");
+    assert!(t.entities.contains_key(&sand));
+    t.entities.remove(&sand);
+    let tnt = t.summon_nbt("tnt", AT, &nbt("{NoGravity:1b,fuse:80s}")).unwrap();
+    let arrow = shoot(&mut t, "arrow", ",Fire:100s");
+    run(&mut t, 1);
+    assert!(t.mobs.list[&arrow].vel[0] < 0.0 && t.entities.contains_key(&tnt));
+    // An item lying there is not.
+    t.entities.remove(&tnt);
+    t.summon_nbt("item", AT, &nbt("{NoGravity:1b,Item:{id:\"minecraft:stone\",count:1}}")).unwrap();
+    let arrow = shoot(&mut t, "arrow", "");
+    run(&mut t, 1);
+    assert!(t.mobs.list[&arrow].vel[0] > 0.0);
+}

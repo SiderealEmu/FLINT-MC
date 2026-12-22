@@ -258,7 +258,7 @@ pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64
     let diff = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let test = |p: P| -> Option<BlockHit> {
         let s = world.get_block(p[0], p[1], p[2]);
-        let mut boxes = collide::boxes(s, p[1], who);
+        let mut boxes = collide::boxes(s, p, who);
         let moving;
         if boxes.is_empty() {
             moving = world.movers.boxes_at(p);
@@ -620,7 +620,22 @@ impl Sim {
     /// that can be hit, which a hurting projectile only hits while they have physics.
     pub(super) fn hit_targets_in(&self, m: &Mob, area: &Aabb) -> Vec<Target> {
         let hurting = pj::class(m.ty) == Some(Class::Hurting);
-        self.targets_with(area, |o| if shot_to_hit(o.ty) { !(o.no_physics && hurting) } else { false })
+        let mut out = self.targets_with(area, |o| if shot_to_hit(o.ty) { !(o.no_physics && hurting) } else { false });
+        // Falling blocks and lit TNT are in the way too, though nothing hurts them.
+        let mut more = false;
+        for e in self.entities.near(area) {
+            if matches!(e.body, Body::Falling(_) | Body::Tnt(_)) {
+                out.push(Target { id: e.listed.id, player: false, bb: e.bb(), pos: e.pos });
+                more = true;
+            }
+        }
+        if more {
+            out.sort_by_cached_key(|t| {
+                let at = self.players.get(&t.id).map(|p| &p.listed).or_else(|| self.mobs.list.get(&t.id).map(|m| &m.listed)).or_else(|| self.entities.get(&t.id).map(|e| &e.listed));
+                at.map_or((1, (0, 0)), |l| (0, turn(l, t.pos)))
+            });
+        }
+        out
     }
 
     /// Whether an entity is a living one (a player or a living mob).
@@ -863,10 +878,9 @@ impl Sim {
         let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
         let state = self.world.get_block(bp[0], bp[1], bp[2]);
         if !crate::data::behavior::air(state) && physics {
-            let reg = registry();
             let o = [bp[0] as f64, bp[1] as f64, bp[2] as f64];
             let within = |b: &[f32; 6]| (0..3).all(|a| m.pos[a] >= o[a] + b[a] as f64 && m.pos[a] < o[a] + b[a + 3] as f64);
-            if reg.shapes[reg.info(state).shape as usize].iter().any(within) || self.world.movers.boxes_at(bp).iter().any(within) {
+            if collide::shape_at(state, bp).iter().any(within) || self.world.movers.boxes_at(bp).iter().any(within) {
                 m.vel = [0.0; 3];
                 pj::set_in_ground(m, true);
             }

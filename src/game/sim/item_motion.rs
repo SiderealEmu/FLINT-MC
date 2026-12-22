@@ -385,7 +385,7 @@ impl Entity {
             boxes.extend(entity_boxes(solids, &area));
             let who = self.who();
             boxes.extend(who.walls(v.border(), &area));
-            view::block_boxes_for(v, &who, &area, boxes);
+            view::boxes_in_way(v, &who, &bb, &area, boxes);
             motion::collide_with(delta, &bb, boxes)
         };
         let ml = len2(mv);

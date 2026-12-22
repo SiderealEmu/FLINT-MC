@@ -126,7 +126,6 @@ impl Sim {
             return None;
         }
         let state = self.bs(c);
-        let r = registry();
         let off = |b: [f64; 6]| [b[0] + c[0] as f64, b[1] + c[1] as f64, b[2] + c[2] as f64, b[3] + c[0] as f64, b[4] + c[1] as f64, b[5] + c[2] as f64];
         let mut best: Option<(f64, u8)> = None;
         let mut try_box = |b: [f64; 6]| {
@@ -136,14 +135,7 @@ impl Sim {
                 }
             }
         };
-        let boxes = &r.shapes[r.info(state).shape as usize];
-        if !boxes.is_empty() {
-            for b in boxes {
-                try_box(b.map(|v| v as f64));
-            }
-        } else if !behavior::air(state) && !matches!(kind::of(state), Kind::Liquid | Kind::BubbleColumn) {
-            try_box([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
-        }
+        crate::data::outlines::boxes(state, c).for_each(&mut try_box);
         let f = fluid::of(state);
         if sources && f.source {
             let h = if fluid::of(self.bs(rel(c, UP))).kind == f.kind { 1.0 } else { f.own_height() as f64 };
