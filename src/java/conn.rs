@@ -1287,7 +1287,7 @@ impl Play {
             loaded: Default::default(),
             far_sent: HashSet::new(),
             viewer: Default::default(),
-            chunks_rx: join.world.chunks_ready(),
+            chunks_rx: Some(join.world.chunks_ready()),
             dim: join.dim,
             own: join.own.clone(),
             world: join.world.clone(),
@@ -1523,7 +1523,7 @@ impl Play {
         self.end_slow_dig();
         self.dim = c.dim;
         self.world = c.world.clone();
-        self.chunks_rx = c.world.chunks_ready();
+        self.chunks_rx = Some(c.world.chunks_ready());
         self.loaded.clear();
         self.far_sent.clear();
         self.view_for_world();
@@ -2133,12 +2133,12 @@ impl Play {
         }
     }
 
-    /// Send the chunks of `list` that are ready (the rest follow as they are generated).
+    /// Send the chunks of `list` that are ready (`chunks_ready` tells of the rest).
     fn send_chunks(&mut self, list: &[ChunkPos]) {
         let world = self.world.clone();
         // No more at once than the client has shown it takes in: the rest follow when it
         // confirms these (nearest first, so a player on the move gets what matters).
-        let room = self.chunk_room();
+        let room = self.chunk_room().min(self.tune.at_once());
         let real = self.real_chunks();
         let mut ready = Vec::new();
         for p in list {

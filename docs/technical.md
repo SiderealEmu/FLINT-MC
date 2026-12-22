@@ -58,8 +58,25 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   plus packed indices, so a typical section takes about 2 KB instead of 8 KB, and the Java
   encoding is mostly a copy. Chunks load lazily from the region files and unload once no
   player is near. Terrain that does not exist on disk is one shared, copy-on-write template.
+- **Chunks nobody looks at are packed.** Most chunks around a player are only there to be
+  seen: nothing reads them once they have been sent. Every 5 seconds Flint writes each chunk
+  that was not read since the last round down in one piece and compresses it with LZ4: 80 KB
+  become about 12. That takes 0.08 ms. Whatever reads the chunk next unpacks it in 0.04 ms
+  without knowing about it, and saving, encoding and the generator look at a packed chunk
+  without unpacking it for good. The generator packs what it keeps for later neighbours the
+  same way, network forms nobody was sent for a minute go, and what comes free is given back
+  to the system. One player who sees 32 chunks far (3,725 chunks) in a new world: 830 MB
+  before, 350 MB now ([`src/world/stow.rs`](../src/world/stow.rs)).
 - **Chunks are encoded once.** The network form of a chunk is built once per edition, only
   when a player of that edition needs it, and reused for every player until it changes.
+- **Connections do not prepare chunks.** Reading a chunk from the world's files and building its
+  network form takes a millisecond or so, and a player who joins sees thousands. A connection
+  asks for them and is told when they are ready; the work waits in one queue for each world,
+  nearest chunks first, and as many tasks as there are threads but one take it from there,
+  one chunk at a time, so that every connection has its turn in between. What has left every
+  view meanwhile is called off. A client that sees 32 chunks far has its whole view of a saved
+  world after 1.6 seconds on 4 cores, and the game answers it within 8 ms all the while
+  (measured without whole-program optimisation; [`src/world/packing.rs`](../src/world/packing.rs)).
 - **Chunks are compressed once.** Chunk packets differ only in their X/Z header. Flint
   compresses the shared part a single time, then puts each header in front as an
   uncompressed deflate block. For Java it computes the zlib checksum by combining the two

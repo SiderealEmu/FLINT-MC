@@ -277,7 +277,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         let control = game.control.clone();
         tokio::spawn(async move {
             let notify = control.notify().clone();
-            let mut t = tokio::time::interval(std::time::Duration::from_secs(10));
+            let mut t = tokio::time::interval(std::time::Duration::from_secs(5));
             t.tick().await;
             let mut n = 0u32;
             loop {
@@ -285,7 +285,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
                 let _io = io.lock().await;
                 n += 1;
                 let open = worlds.open();
-                let autosave = n % 30 == 0 && !control.no_autosave.load(std::sync::atomic::Ordering::Relaxed);
+                let autosave = n % 60 == 0 && !control.no_autosave.load(std::sync::atomic::Ordering::Relaxed);
                 let notify = notify.clone();
                 let _ = tokio::task::spawn_blocking(move || {
                     // Vanilla's autosave goes through `saveAllChunks`, which tells management
@@ -300,7 +300,10 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
                                 log::info!("Autosaved {saved} chunk(s) of {}", w.dim().key());
                             }
                         }
-                        w.unload_idle(20);
+                        let unloaded = if n % 2 == 0 { w.unload_idle(20) } else { 0 };
+                        if unloaded + w.stow_idle() > 0 {
+                            w.release_memory();
+                        }
                     }
                     if autosave {
                         notify.send_bare("server/saved");
