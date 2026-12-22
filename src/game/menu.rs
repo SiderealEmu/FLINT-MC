@@ -119,6 +119,11 @@ pub enum Store {
 /// The screen a block opens when used, if any (a chest's double form is decided by the
 /// caller, which can see the neighbour).
 pub fn screen_of(block: &str) -> Option<MenuKind> {
+    if block.contains(':') {
+        // A plugin's block that holds items, if it is one to look into.
+        let (_, holds) = crate::data::blocks::holds(block)?;
+        return holds.opens.then_some(MenuKind::Chest(holds.slots / 9));
+    }
     Some(match block {
         "crafting_table" => MenuKind::Crafting,
         "chest" | "trapped_chest" => MenuKind::Chest(3),
