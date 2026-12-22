@@ -330,8 +330,15 @@ impl Sim {
         let asked = if held { [v[0] * by[0], v[1] * by[1], v[2] * by[2]] } else { v };
         let mut moved = asked;
         if p.gamemode != 3 && asked != [0.0; 3] {
-            let (bb, walls) = (p.bb(), self.walls_for(p));
+            let (mut bb, walls) = (p.bb(), self.walls_for(p));
+            // Bedrock's places are single floats: who stands on what does not end at a whole block
+            // (a happy ghast) may be a hair inside it, where nothing would hold them up.
+            let hair = if p.snap.edition == Edition::Bedrock { 2.0e-4 } else { 0.0 };
+            bb.min[1] += hair;
             moved = motion::collide_stepping(&bb, asked, p.attr(attr::STEP_HEIGHT) as f32, was_grounded, |area, out| walls.boxes(area, out));
+            if hair != 0.0 && asked[1] < 0.0 && moved[1] != asked[1] {
+                moved[1] = (moved[1] + hair).min(0.0);
+            }
         }
         let hit = [!motion::mth_equal(asked[0], moved[0]), asked[1] != moved[1], !motion::mth_equal(asked[2], moved[2])];
         let mut grounded = was_grounded;

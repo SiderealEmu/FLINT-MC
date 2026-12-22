@@ -110,3 +110,41 @@ fn most_mounts_leave_their_riders_under_water() {
         assert_eq!(m(&t, zombie).vehicle.is_some(), stays);
     }
 }
+
+/// A Bedrock client's connection passes on only where it moves, not that it stays: who came to
+/// rest on something since then does not hover.
+#[test]
+fn a_bedrock_player_who_got_ground_under_the_feet_stays() {
+    for ground in [false, true] {
+        let (mut t, p, mut rx) = world(&format!("hover-bedrock-{ground}"));
+        let pl = t.players.get_mut(&p).unwrap();
+        pl.snap.edition = Edition::Bedrock;
+        pl.snap.pos.y = G + 6.0;
+        t.note_floating(p, 0.0, false);
+        if ground {
+            t.set_block(8, G as i32 + 5, 8, st("stone", &[]), false);
+        }
+        for _ in 0..81 {
+            t.count_floating(p);
+        }
+        assert_eq!(thrown_out(&mut rx), !ground);
+    }
+}
+
+/// It stands on the back of a happy ghast, though the place it can name is a hair inside.
+#[test]
+fn a_bedrock_player_stands_on_a_happy_ghast() {
+    let (mut t, p, _rx) = world("ghast-bedrock");
+    let g = t.summon_nbt("happy_ghast", [8.5, G + 10.3, 8.5], &nbt("{}")).unwrap();
+    for _ in 0..30 {
+        let top = m(&t, g).bb().max[1];
+        let pl = t.players.get_mut(&p).unwrap();
+        pl.snap.edition = Edition::Bedrock;
+        pl.snap.pos.y = top - 3.0e-6;
+        super::horse_tests::ticks(&mut t, 1);
+        t.whole_player_tick(p);
+    }
+    let on = &t.players[&p].melee;
+    assert!(m(&t, g).solid && on.stopped_below, "{} {}", m(&t, g).solid, on.stopped_below);
+    assert_eq!(on.slid[1], 0.0);
+}

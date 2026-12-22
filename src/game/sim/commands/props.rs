@@ -152,6 +152,12 @@ impl Sim {
     pub(in crate::game::sim) fn count_floating(&mut self, id: i32) {
         // `getMaximumFlyingTicks`.
         let most = |g: f64| if g < 1.0e-5_f32 as f64 { u32::MAX } else { (80.0 * (0.08 / g).max(1.0)).ceil() as u32 };
+        // A Bedrock client says where it is in every tick, but only news gets here: who stays where
+        // it is may have come to stand on something since. (Java clients repeat themselves.)
+        let hangs = self.cmd.conns.get(&id).is_some_and(|c| c.floating);
+        if let Some(p) = self.players.get(&id).filter(|p| hangs && p.snap.edition == crate::game::Edition::Bedrock) {
+            self.note_floating(id, 0.0, p.melee.stopped_below);
+        }
         let Some(p) = self.players.get(&id) else { return };
         let on_foot = p.sleep.bed.is_none() && !p.dead && p.vehicle.is_none();
         let own = on_foot.then(|| most(p.attr(crate::game::mob::types_gen::attr::GRAVITY)));
