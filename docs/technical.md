@@ -1649,6 +1649,15 @@ identity, so a login naming a player who is already on the console is taken as a
   every enchantment that counts, strength, weakness, blindness and the like): standing,
   sprinting, falling and with a tired arm, and mobs that are young, burning or tame. It compares
   what each mob saves afterwards, its push, the sounds and what became of the player.
+- **Hitting a player.** [`tools/parity/hurt_sweep.py`](../tools/parity/hurt_sweep.py) shuts
+  every kind of mob in with a player who hit it once and then stands still: on easy, normal and
+  hard, bare, in iron, with Protection, with Thorns, behind a shield, and with young mobs. It
+  compares each blow's damage, the push, effects, fire and sounds the player is told of.
+- **Left alone beside something.** [`tools/parity/beside_sweep.py`](../tools/parity/beside_sweep.py)
+  gives every kind of mob half a minute in a room with one of 45 things it may care about: crops,
+  berries, a chest, a bed, a hive, turtle eggs, soul fire, doors, water, lava... It compares what
+  they break, eat or change, how near they stay, how high they stand and what they lose, by day,
+  by night and as young ones. `pair_sweep.py kin=1` does the same for a calf with its cow.
 - **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
   one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
   dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those
