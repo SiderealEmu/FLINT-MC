@@ -252,6 +252,8 @@ mod plugin_plants;
 #[cfg(test)]
 mod plugin_mob_tests;
 #[cfg(test)]
+mod place_tests;
+#[cfg(test)]
 mod plugin_shape_tests;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
@@ -3299,10 +3301,7 @@ impl Sim {
                 if p.gamemode == 1 {
                     let held = p.inv.held();
                     let spares = !held.breaks_in_creative() || crate::plugin::item_uses::spares_blocks_in_creative(held);
-                    if held.info().name == "debug_stick" {
-                        let slot = p.inv.selected;
-                        self.debug_stick(id, slot, [x, y, z], false);
-                    } else if !spares {
+                    if !spares {
                         self.destroy_block(id, x, y, z);
                     }
                     return;
@@ -3362,6 +3361,14 @@ impl Sim {
         let world = self.world.clone();
         let reg = registry();
         let state = world.get_block(x, y, z);
+        // `DebugStickItem.canDestroyBlock`: never, whoever holds it.
+        if let Some(p) = self.players.get_mut(&id).filter(|p| p.inv.held().info().name == "debug_stick") {
+            let slot = p.inv.selected;
+            if let Some(d) = p.dig.take() {
+                self.broadcast(Event::BreakProgress { by: id, x: d.x, y: d.y, z: d.z, stage: -1, ticks: 0 });
+            }
+            return self.debug_stick(id, slot, [x, y, z], false);
+        }
         if !self.may_break(id, [x, y, z]) || !self.plugin_block_break(id, [x, y, z], state) {
             return;
         }
@@ -3389,7 +3396,9 @@ impl Sim {
         let hardness = reg.info(state).hardness;
         if survival {
             p.add_exhaustion(0.005);
-            if hardness != 0.0 {
+            // (`ShearsItem.mineBlock`: shears wear on flowers and vines too.)
+            let blunts = if tool.info().class == "ShearsItem" { !items::tags().block("fire").is_some_and(|t| t.contains(block)) } else { hardness != 0.0 };
+            if blunts {
                 let wear = tool.tool().map_or(0, |t| t.damage_per_block());
                 if wear > 0 {
                     let sel = p.inv.selected;

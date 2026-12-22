@@ -1717,6 +1717,11 @@ identity, so a login naming a player who is already on the console is taken as a
   of its own in it and any block in any state in front, and compares what became of the block, of
   what is in the dispenser and what came into being. A box that differs is played again a few
   times: what rolls dice comes out alike sooner or later.
+- **Right clicks and broken blocks.** [`tools/parity/use_fuzz.py`](../tools/parity/use_fuzz.py)
+  lets one player with a long arm click once in each of 756 closed boxes: any item on any block in
+  any state, on any face and spot, looking anywhere, sneaking or not. It compares the blocks, both
+  hands and what came into being. `STEPS=3` clicks three times in a box, `DIG=1` breaks the block
+  with tools of all kinds. A round takes about 20 seconds.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often
