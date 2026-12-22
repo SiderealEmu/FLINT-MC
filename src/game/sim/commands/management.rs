@@ -856,7 +856,7 @@ impl Sim {
         self.save_all_blocking();
         self.cmd.save();
         self.cmd.control.notify().send_bare("server/saving");
-        self.world.save_all();
+        self.worlds.open().iter().for_each(|w| drop(w.save_all()));
         self.cmd.control.notify().send_bare("server/saved");
     }
 
