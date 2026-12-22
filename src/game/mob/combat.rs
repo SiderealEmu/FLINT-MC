@@ -193,14 +193,14 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
         }
     } else if full {
         m.ambient_sound_time = -m.b.ambient_sound_interval(m);
-        let own = m.own.and_then(|o| o.hurt.as_deref());
-        if d.kind.no_hurt_sound() {
-        } else if let Some(sound) = own {
-            own_sound(m, cx, sound);
-        } else {
-            let (j, b) = m.b.hurt_sound(m, &d);
-            let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
-            mob_sound(m, cx, j, b, v, p);
+        match m.own.and_then(|o| o.hurt.as_deref()) {
+            _ if d.kind.no_hurt_sound() => {}
+            Some(sound) => own_sound(m, cx, sound),
+            None => {
+                let (j, b) = m.b.hurt_sound(m, &d);
+                let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
+                mob_sound(m, cx, j, b, v, p);
+            }
         }
         thorns_sound(m, cx, d.kind);
     }
