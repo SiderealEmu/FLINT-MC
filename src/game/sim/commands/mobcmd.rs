@@ -59,6 +59,16 @@ impl Sim {
         Ok(1)
     }
 
+    /// `EntityType.spawn` with `EntitySpawnReason.TRIGGERED`: anything but a player, by its
+    /// name without `minecraft:`.
+    pub(in crate::game::sim) fn fx_spawn(&mut self, name: &str, pos: [f64; 3]) -> Option<i32> {
+        if matches!(name, "item" | "experience_orb" | "tnt" | "falling_block") {
+            return self.summon_simple(name, pos, &crate::nbt::Compound::new());
+        }
+        let ty = mob::types::by_name(name).filter(|ty| mob::types::get(*ty).has(MobType::SUMMON))?;
+        Some(self.spawn_mob(ty, pos, mob::SpawnReason::Triggered, Some(fastrand::f32() * 360.0)))
+    }
+
     // ---------------------------------------------------------------- movement
 
     /// `Entity.teleportTo` without a level, for a mob: moved on the spot, its passengers

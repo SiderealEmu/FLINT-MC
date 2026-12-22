@@ -54,7 +54,7 @@ impl Sim {
         let creative = p.gamemode == 1;
         let worn = p.inv.slots[to].clone();
         // `PREVENT_ARMOR_CHANGE` (Curse of Binding); the same piece again does nothing.
-        if to == from || !creative && worn.enchantment("binding_curse") > 0 || worn.with_count(1) == held.with_count(1) {
+        if to == from || !creative && crate::game::enchant_fx::prevents_change(&worn) || worn.with_count(1) == held.with_count(1) {
             return true;
         }
         let item = held.id;

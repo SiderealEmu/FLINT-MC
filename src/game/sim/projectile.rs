@@ -1314,7 +1314,7 @@ impl Sim {
     }
 
     /// An effect on a player or a mob.
-    fn give_effect(&mut self, t: Target, e: crate::game::effect::Effect, source: Option<i32>) {
+    pub(super) fn give_effect(&mut self, t: Target, e: crate::game::effect::Effect, source: Option<i32>) {
         if t.player {
             self.apply_now_or_add(t.id, e);
         } else {

@@ -7,7 +7,8 @@
 //! nothing of the kind is there `any()` is false and nobody looks any further.
 //!
 //! An enchantment that a pack writes anew counts as the pack's when its effects or the slots
-//! it works in differ from vanilla's; `ItemStack::enchantment` then says 0 for it.
+//! it works in differ from vanilla's. An item with one of the packs' enchantments does
+//! everything by the tables: `ItemStack::enchantment` says 0 for vanilla's on it.
 
 use super::item::ItemStack;
 use super::predicate::{self, Cond};
@@ -173,6 +174,13 @@ pub struct AttrFx {
     pub op: u8,
 }
 
+impl AttrFx {
+    /// `idForSlot`.
+    fn id_in(&self, slot: usize) -> String {
+        format!("{}/{}", self.id, SLOTS[slot])
+    }
+}
+
 /// `ExplodeEffect`.
 #[derive(Debug)]
 pub struct ExplodeFx {
@@ -229,6 +237,21 @@ pub enum Act {
 }
 
 impl Act {
+    /// The attribute changes among an effect of a place.
+    fn attributes(&self, f: &mut dyn FnMut(&AttrFx)) {
+        match self {
+            Act::Attribute(a) => f(a),
+            Act::AllOf(l) => l.iter().for_each(|a| a.attributes(f)),
+            _ => {}
+        }
+    }
+
+    pub fn has_attribute(&self) -> bool {
+        let mut any = false;
+        self.attributes(&mut |_| any = true);
+        any
+    }
+
     /// `here`: read as an effect of a place, which may be an attribute.
     fn parse(v: &Value, here: bool) -> R<Act> {
         let reg = if here { "enchantment_location_based_effect_type" } else { "enchantment_entity_effect_type" };
@@ -529,15 +552,16 @@ impl Fx {
 
 // ---------- the table ----------
 
-/// The packs' enchantments, read once per set of data packs.
+/// What every enchantment does, read once per set of data packs (empty without the packs').
 #[derive(Default)]
 struct Table {
-    /// By id, `minecraft:` written out.
-    by_id: HashMap<String, Fx>,
-    /// Vanilla enchantments that now do something else (without `minecraft:`).
-    replaced: Vec<&'static str>,
+    /// In registry order, vanilla's own too: an item with one of the packs' enchantments does
+    /// everything it does by these tables, so that the effects run in vanilla's order.
+    all: Vec<Fx>,
+    by_id: HashMap<String, u16>,
+    /// The enchantments a pack brought or gave other effects.
+    packs: Vec<bool>,
     ticks: bool,
-    places: bool,
 }
 
 static TABLE: AtomicPtr<Table> = AtomicPtr::new(std::ptr::null_mut());
@@ -553,23 +577,26 @@ fn table() -> &'static Table {
 #[cold]
 fn build() -> &'static Table {
     let mut t = Table::default();
+    let list = super::enchant::all();
+    let vanilla = |key: &str| crate::vanilla::datapack().get(&format!("enchantment/{key}")).and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let mut packs = vec![false; list.len()];
     for (key, j) in start_files::entries("enchantment") {
         let Some(e) = super::enchant::by_key(key) else { continue };
-        let vanilla = crate::vanilla::datapack().get(&format!("enchantment/{key}")).and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-        if let Some(v) = &vanilla {
-            if v.get("effects") == j.get("effects") && slots_of(v) == slots_of(j) {
-                continue;
-            }
-            t.replaced.push(e.key);
+        // A pack's copy of a vanilla file that does the same stays vanilla's.
+        packs[e.id as usize] = vanilla(key).is_none_or(|v| v.get("effects") != j.get("effects") || slots_of(&v) != slots_of(j));
+    }
+    if packs.contains(&true) {
+        for e in list {
+            let j = crate::data::items::datapack_json(&format!("enchantment/{}", e.key)).unwrap_or_default();
+            let fx = Fx::parse(e.id, &j).unwrap_or_else(|err| {
+                log::error!("Enchantment {}: {err}", start_files::full(e.key));
+                Fx { id: e.id, ..Fx::default() }
+            });
+            t.ticks |= !fx.tick.is_empty();
+            t.by_id.insert(start_files::full(e.key), e.id);
+            t.all.push(fx);
         }
-        match Fx::parse(e.id, j) {
-            Ok(fx) => {
-                t.ticks |= !fx.tick.is_empty();
-                t.places |= !fx.location.is_empty();
-                t.by_id.insert(start_files::full(key), fx);
-            }
-            Err(err) => log::error!("Enchantment {}: {err}", start_files::full(key)),
-        }
+        t.packs = packs;
     }
     let t = Box::into_raw(Box::new(t));
     match TABLE.compare_exchange(std::ptr::null_mut(), t, Ordering::AcqRel, Ordering::Acquire) {
@@ -591,26 +618,16 @@ pub fn reload() {
 /// Whether a data pack brings any enchantment with effects of its own.
 #[inline]
 pub fn any() -> bool {
-    !table().by_id.is_empty()
+    !table().all.is_empty()
 }
 
-/// Whether one of them does something every tick, and whether one depends on the place.
+/// Whether one of the enchantments may do something every tick.
 pub fn any_ticking() -> bool {
     table().ticks
 }
 
-pub fn any_places() -> bool {
-    table().places
-}
-
-/// Whether a pack gave this vanilla enchantment other effects.
-#[inline]
-pub fn replaced(name: &str) -> bool {
-    let t = table();
-    !t.replaced.is_empty() && t.replaced.contains(&name)
-}
-
-/// The packs' enchantments on an item with their levels, in the item's own order.
+/// The enchantments on an item with their levels, in the item's own order, when one of them
+/// is a pack's; else nothing, and the engine's own rules say what the item does.
 pub fn on(s: &ItemStack) -> Vec<(&'static Fx, i32)> {
     if !any() || s.is_empty() {
         return Vec::new();
@@ -618,12 +635,25 @@ pub fn on(s: &ItemStack) -> Vec<(&'static Fx, i32)> {
     let Some(Tag::Compound(c)) = s.component("enchantments") else { return Vec::new() };
     let levels = c.compound("levels").unwrap_or(c);
     let t = table();
-    levels.0.iter().filter_map(|(k, v)| Some((t.by_id.get(&start_files::full(k))?, v.as_i64()?.clamp(1, 255) as i32))).collect()
+    let list: Vec<_> = levels
+        .0
+        .iter()
+        .filter_map(|(k, v)| {
+            let id = *t.by_id.get(k).or_else(|| t.by_id.get(&start_files::full(k)))?;
+            Some((&t.all[id as usize], v.as_i64()?.clamp(1, 255) as i32))
+        })
+        .collect();
+    if list.iter().any(|(fx, _)| t.packs[fx.id as usize]) { list } else { Vec::new() }
 }
 
-/// Whether an item carries any of them.
+/// Whether an item carries any of the packs' enchantments.
 pub fn has_any(s: &ItemStack) -> bool {
-    any() && !s.is_empty() && !on(s).is_empty()
+    if !any() || s.is_empty() {
+        return false;
+    }
+    let Some(Tag::Compound(c)) = s.component("enchantments") else { return false };
+    let t = table();
+    c.compound("levels").unwrap_or(c).0.iter().any(|(k, _)| t.by_id.get(k).or_else(|| t.by_id.get(&start_files::full(k))).is_some_and(|id| t.packs[*id as usize]))
 }
 
 /// `EnchantmentHelper.has(PREVENT_EQUIPMENT_DROP)`: gone with whoever wore it.
@@ -666,6 +696,81 @@ pub fn plain(s: &ItemStack, what: What, mut v: f32, rng: &mut dyn FnMut() -> f32
         }
     }
     v
+}
+
+/// What the packs' enchantments of victim and weapon make of a blow, worked out before it
+/// lands (`Sim::fx_guard`).
+#[derive(Default)]
+pub struct Guard {
+    /// `isImmuneToDamage`.
+    pub immune: bool,
+    /// `getDamageProtection` of everything worn, in place of the engine's own count.
+    pub protection: Option<f32>,
+    /// `modifyArmorEffectiveness`: what the weapon makes of the share armour takes.
+    pub armor: Vec<(&'static Change, i32)>,
+}
+
+impl Guard {
+    pub fn armor(&self, share: f32, rng: &mut dyn FnMut() -> f32) -> f32 {
+        self.armor.iter().fold(share, |v, (c, level)| c.apply(*level, v, rng))
+    }
+}
+
+/// What the packs' enchantments of a living entity are at (`LivingEntity`'s `lastPos`,
+/// `lastEquipmentItems` and `activeLocationDependentEnchantments`).
+#[derive(Clone, Debug)]
+pub struct Worn {
+    /// The block the entity was last looked at in.
+    pub at: Option<[i32; 3]>,
+    pub spectator: bool,
+    /// A mob's age when it was last looked at: one that stands still in time is left alone.
+    pub age: u32,
+    /// By slot, what of the packs' was last there.
+    pub seen: [ItemStack; 8],
+    pub active: Vec<Active>,
+}
+
+impl Default for Worn {
+    fn default() -> Worn {
+        Worn { at: None, spectator: false, age: 0, seen: std::array::from_fn(|_| ItemStack::EMPTY), active: Vec::new() }
+    }
+}
+
+/// An effect of the place that is at work.
+#[derive(Clone, Copy, Debug)]
+pub struct Active {
+    pub slot: u8,
+    /// The enchantment, and the effect's place in its list.
+    pub id: u16,
+    pub index: u16,
+    pub level: i32,
+}
+
+impl Worn {
+    pub fn is_active(&self, slot: usize, id: u16, index: usize) -> bool {
+        self.active.iter().any(|a| (a.slot as usize, a.id, a.index as usize) == (slot, id, index))
+    }
+
+    /// The attributes the place's effects change: attribute, modifier id, amount, operation.
+    pub fn modifiers(&self, out: &mut impl FnMut(u8, String, f64, u8)) {
+        let t = table();
+        for a in &self.active {
+            if let Some(w) = t.all.get(a.id as usize).and_then(|f| f.location.get(a.index as usize)) {
+                w.fx.attributes(&mut |x| out(x.attribute, x.id_in(a.slot as usize), x.amount.at(a.level) as f64, x.op));
+            }
+        }
+    }
+}
+
+/// The attributes the enchantments on an item change in a slot, by its place in `SLOTS`.
+pub fn item_attributes(s: &ItemStack, slot: usize, out: &mut impl FnMut(u8, String, f64, u8)) {
+    for (fx, level) in on(s) {
+        if fx.works_in(slot) {
+            for a in &fx.attributes {
+                out(a.attribute, a.id_in(slot), a.amount.at(level) as f64, a.op);
+            }
+        }
+    }
 }
 
 /// What is wrong with the effects of the packs' enchantments: (id, reason).

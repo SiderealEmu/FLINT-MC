@@ -416,7 +416,7 @@ impl Sim {
     /// their home, unless silk touch kept them in. The number of bees still inside.
     pub(super) fn hive_player_destroyed(&mut self, id: i32, p: P, state: u16, tool: &ItemStack, be: Option<&Compound>) -> i32 {
         let Some(be) = be else { return 0 };
-        if tool.enchantment("silk_touch") > 0 {
+        if tool.enchanted_with("prevents_bee_spawns_when_mining") {
             return be.list("bees").map_or(0, |l| l.len() as i32);
         }
         let left = self.empty_broken_hive(p, state, be, Some(id));

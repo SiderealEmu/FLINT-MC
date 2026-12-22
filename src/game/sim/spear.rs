@@ -272,7 +272,7 @@ impl Sim {
     }
 
     /// `getKnownMovement`: how far an entity last moved in a tick.
-    fn known_motion(&self, id: i32) -> [f64; 3] {
+    pub(super) fn known_motion(&self, id: i32) -> [f64; 3] {
         if let Some(p) = self.players.get(&id) {
             if p.vehicle.is_none() {
                 return if self.tick.saturating_sub(p.melee.known_tick) <= 1 { p.melee.known } else { [0.0; 3] };

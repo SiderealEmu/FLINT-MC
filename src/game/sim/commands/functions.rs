@@ -833,6 +833,19 @@ impl Sim {
         self.cmd.ret = None;
     }
 
+    /// `RunFunction` of an enchantment: by an entity, where the effect takes place.
+    pub(in crate::game::sim) fn fx_function(&mut self, id: &str, by: i32, pos: [f64; 3]) {
+        if !self.cmd.fns.fns.contains_key(id) {
+            log::error!("Enchantment run_function effect failed for non-existent function {id}");
+            return;
+        }
+        let Some(e) = self.ent(by) else { return };
+        let dim = self.dim();
+        let src = Source { entity: Some(by), level: 2, silent: true, pos, rot: e.rot, dim, ..self.server_source(Origin::Quiet) };
+        self.run_function_as(id, &src);
+        self.enter(dim);
+    }
+
     /// Vanilla `TimerQueue.tick`: run every scheduled call that is due.
     pub(in crate::game::sim) fn tick_schedule(&mut self) {
         let now = self.game_time() as i64;

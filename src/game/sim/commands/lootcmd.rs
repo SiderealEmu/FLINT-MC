@@ -174,7 +174,7 @@ impl Sim {
             return Err(CmdError::tr("commands.drop.no_loot_table.entity", vec![self.display_name(target)]));
         };
         let killer = src.entity.and_then(|id| self.players.get(&id));
-        let looting = killer.map_or(0, |p| p.inv.held().enchantment("looting"));
+        let looting = killer.map_or(0, |p| p.inv.held().enchantment_level("looting"));
         let pos = self.mob(target).map(|m| m.pos).unwrap_or(src.pos);
         let ctx = loot::Ctx { killed_by_player: killer.is_some(), looting, origin: Some(pos), ..Default::default() };
         let name = if table.contains(':') { table.clone() } else { format!("minecraft:{table}") };

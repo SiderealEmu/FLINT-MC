@@ -788,7 +788,7 @@ impl View<'_> {
         match self.rule(i) {
             Rule::Armor(_) | Rule::Worn { .. } => {
                 let s = self.get(i);
-                self.creative || s.is_empty() || s.enchantment("binding_curse") == 0
+                self.creative || s.is_empty() || !super::enchant_fx::prevents_change(&s)
             }
             Rule::Out => self.work_may_take(),
             Rule::Preview => false,

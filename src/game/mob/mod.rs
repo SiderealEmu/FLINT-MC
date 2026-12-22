@@ -985,6 +985,9 @@ pub struct Cx<'a> {
     /// hands damage to the simulation as an `Action::Hurt`, which asks first. False where
     /// the simulation already asked.
     pub ask_damage: bool,
+    /// What data packs' enchantments make of the damage being dealt; without it `combat::hurt`
+    /// hands damage to a mob that wears any to the simulation (`Sim::fx_guard`).
+    pub guard: Option<crate::game::enchant_fx::Guard>,
 }
 
 impl Cx<'_> {
@@ -1286,6 +1289,8 @@ pub struct Mob {
     pub last_damage_tick: u64,
     /// The block its boots' enchantments last ran in (sim/enchant_effects.rs).
     pub boots_at: Option<[i32; 3]>,
+    /// What the data packs' enchantments on it are at (sim/enchant_fx.rs).
+    pub fx: Option<Box<crate::game::enchant_fx::Worn>>,
     pub fire_ticks: i32,
     /// Ticks before the next extinguish sound may play.
     pub extinguish_cooldown: i32,
@@ -1560,6 +1565,7 @@ impl Mob {
             last_damage: None,
             last_damage_tick: 0,
             boots_at: None,
+            fx: None,
             fire_ticks: 0,
             extinguish_cooldown: 0,
             air: 300,

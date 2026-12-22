@@ -143,6 +143,7 @@ impl Env {
             poi: &mob::poi::NONE,
             out,
             ask_damage: self.ask_damage,
+            guard: None,
         }
     }
 }
@@ -218,7 +219,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         // A vex's summoner counts as its owner for ally checks (it is not tamed).
         owner: m.owner.or_else(|| mob::kinds::vex::owner_uuid(m)),
         target: m.target,
-        looting: m.equipment[slot::MAINHAND].enchantment("looting") as u8,
+        looting: m.equipment[slot::MAINHAND].enchantment_level("looting") as u8,
         team: m.team.clone(),
         hurt_by: m.last_hurt_by_mob.map(|id| (id, m.last_hurt_by_mob_time as u64)),
         hurt_mob: m.last_hurt_mob.map(|id| (id, m.last_hurt_mob_time as u64)),
@@ -294,7 +295,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         armor: [p.inv.slots[inventory::FEET].id, p.inv.slots[inventory::LEGS].id, p.inv.slots[inventory::CHEST].id, p.inv.slots[inventory::HEAD].id],
         owner: None,
         target: None,
-        looting: held.enchantment("looting") as u8,
+        looting: held.enchantment_level("looting") as u8,
         team: None,
         // LivingEntity.baseTick forgets an attacker after 100 ticks.
         hurt_by: p.hurt_by.filter(|&(_, t)| now.saturating_sub(t) <= 100),
@@ -489,7 +490,7 @@ impl Sim {
         if !mob::kinds::silverfish::is_infested(state) || !self.rules.bool("block_drops") {
             return;
         }
-        if tool.is_some_and(|t| t.enchantment("silk_touch") > 0) {
+        if tool.is_some_and(|t| t.enchanted_with("prevents_infested_spawns")) {
             return;
         }
         let m = Mob::new(mob::types_gen::id::SILVERFISH, 0, [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5], SpawnReason::Triggered);
@@ -1336,7 +1337,11 @@ impl Sim {
                     self.sculk_step_on(pos, state, by);
                     self.brittle_ice_step(pos, by);
                 }
-                Action::Died { id, pos, xp, drop } => self.entity_died(id, pos, xp, drop),
+                Action::Died { id, pos, xp, drop } => {
+                    let killer = self.mobs.list.get(&id).and_then(|m| m.last_damage).and_then(|d| d.attacker);
+                    let xp = killer.map_or(xp, |k| self.fx_mob_xp(k, id, xp));
+                    self.entity_died(id, pos, xp, drop)
+                }
                 Action::Damaged { id, damage, amount, fall, in_water } => self.record_mob_damage(id, damage, amount, fall, in_water),
                 Action::Stat { player, stat, n } => self.award_stat(player, stat, n),
                 Action::SetBlock { pos: [x, y, z], state } => {

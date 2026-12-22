@@ -169,7 +169,7 @@ fn finish_conversion(m: &mut Mob, cx: &mut Cx) {
     let mut v = convert::single(m, ty::VILLAGER, Params { keep_equipment: false, preserve_loot: false });
     // dropPreservedEquipment: what would always drop falls (binding-cursed items stay).
     for s in 0..slot::COUNT {
-        if m.equipment[s].is_empty() || m.equipment[s].enchantment("binding_curse") > 0 {
+        if m.equipment[s].is_empty() || crate::game::enchant_fx::prevents_change(&m.equipment[s]) {
             continue;
         }
         if m.drop_chances[s] > 1.0 {

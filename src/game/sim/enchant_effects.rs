@@ -191,7 +191,7 @@ impl Sim {
     }
 
     /// Wear on something a mob holds or wears.
-    fn wear_mob_item(&mut self, id: i32, slot: usize, amount: i32) {
+    pub(super) fn wear_mob_item(&mut self, id: i32, slot: usize, amount: i32) {
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();

@@ -836,7 +836,7 @@ pub fn dismount(m: &Mob, v: &dyn BlockView, width: f64, poses: &[(f64, f64, i32)
 pub fn drop_chest(m: &mut Mob, cx: &mut Cx) {
     let Some(c) = state_mut(m).chest.take() else { return };
     for s in c.items {
-        if s.enchantment("vanishing_curse") == 0 {
+        if !crate::game::enchant_fx::prevents_drop(&s) {
             combat::drop_item(m, cx, s);
         }
     }
