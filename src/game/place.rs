@@ -356,6 +356,10 @@ fn is_stairs(state: u16) -> bool {
 /// The other half of a two-block block, if `state` is one.
 pub fn other_half(x: i32, y: i32, z: i32, state: u16) -> Option<(i32, i32, i32)> {
     let r = registry();
+    // (What a plugin calls the properties of its own blocks says nothing of the kind.)
+    if r.is_custom(state) && r.kin_of(r.block_index(state)).is_none() {
+        return None;
+    }
     match r.prop(state, "half") {
         Some("upper") if !is_stairs(state) && !class(state).contains("TrapDoor") => return Some((x, y - 1, z)),
         Some("lower") => return Some((x, y + 1, z)),
@@ -375,7 +379,7 @@ pub fn interact(world: &World, x: i32, y: i32, z: i32, state: u16, c: &Ctx) -> O
     let r = registry();
     let n = name(state);
     match class(state) {
-        "DoorBlock" | "WeatheringCopperDoorBlock" if n != "iron_door" => {
+        "DoorBlock" | "WeatheringCopperDoorBlock" if r.acts_as(state) != "iron_door" => {
             let open = if r.prop(state, "open") == Some("true") { "false" } else { "true" };
             let mut out = vec![(x, y, z, r.with_prop(state, "open", open))];
             if let Some((ox, oy, oz)) = other_half(x, y, z, state) {
@@ -386,7 +390,7 @@ pub fn interact(world: &World, x: i32, y: i32, z: i32, state: u16, c: &Ctx) -> O
             }
             Some(out)
         }
-        "TrapDoorBlock" | "WeatheringCopperTrapDoorBlock" if n != "iron_trapdoor" => {
+        "TrapDoorBlock" | "WeatheringCopperTrapDoorBlock" if r.acts_as(state) != "iron_trapdoor" => {
             let open = if r.prop(state, "open") == Some("true") { "false" } else { "true" };
             Some(vec![(x, y, z, r.with_prop(state, "open", open))])
         }
@@ -614,8 +618,9 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
         match cls {
             _ if r.prop(s, "axis").is_some() && cls != "NetherPortalBlock" => s = set(s, "axis", axis_name(face)),
             // A plugin block that turns faces the player: six ways as a dispenser does, or
-            // four as a furnace does (`plugin::content`). Its stairs go by vanilla's rule.
-            _ if r.is_custom(s) && r.prop(s, "facing").is_some() && !is_stairs(s) => {
+            // four as a furnace does (`plugin::content`). Its stairs, doors and the like go by
+            // vanilla's rules.
+            _ if r.is_custom(s) && r.prop(s, "facing").is_some() && r.kin_of(r.block_index(s)).is_none() => {
                 let six = r.block_of(s).props.iter().any(|p| p.values.len() == 6);
                 s = set(s, "facing", DIR_NAMES[opposite(if six { look_any(c) } else { h }) as usize]);
             }
@@ -1059,6 +1064,13 @@ pub fn shape(world: &World, x: i32, y: i32, z: i32, state: u16) -> u16 {
             s = wall_sides(s, conn, nb(UP));
         }
         "StairBlock" | "WeatheringCopperStairBlock" => s = r.with_prop(s, "shape", stair_shape(world, x, y, z, s)),
+        // A gate beside a wall sits a little lower.
+        "FenceGateBlock" => {
+            if let Some(f) = r.prop(s, "facing").and_then(dir_by_name) {
+                let walls = [clockwise(f), opposite(clockwise(f))].into_iter().any(|d| in_tag("walls", nb(d)));
+                s = r.with_prop(s, "in_wall", if walls { "true" } else { "false" });
+            }
+        }
         "GrassBlock" | "MyceliumBlock" | "SnowyBlock" => {
             let snowy = in_tag("snow", nb(UP));
             s = r.with_prop(s, "snowy", if snowy { "true" } else { "false" });

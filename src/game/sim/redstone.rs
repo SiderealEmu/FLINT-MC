@@ -1676,7 +1676,6 @@ impl Sim {
     /// the player who did it by hand: its own Java client has made the sound already
     /// (`playSound(player, ..)`), a Bedrock client has not.
     pub(in crate::game) fn swing_sound(&mut self, by: Option<i32>, state: u16, p: P, open: bool) {
-        let n = registry().block_of(state).name;
         let (what, bedrock) = match (kind::of(state), open) {
             (Kind::Door, true) => ("door", "door.open"),
             (Kind::Door, false) => ("door", "door.close"),
@@ -1686,7 +1685,7 @@ impl Sim {
             (Kind::FenceGate, false) => ("fence_gate", "fence_gate.close"),
             _ => return,
         };
-        let java = Self::door_sound_name(n, what, open);
+        let java = Self::door_sound_name(registry().acts_as(state), what, open);
         // Bedrock picks the block's own sound from the state that goes with it: Mojang's
         // server sends a trapdoor or gate as it is now, and a door as it was.
         let sent = kind::set_bool(state, "open", open != (kind::of(state) == Kind::Door));
@@ -1762,12 +1761,13 @@ impl Sim {
     pub(super) fn trigger_block(&mut self, p: P) {
         let state = self.bs(p);
         let name = registry().block_of(state).name;
+        let iron = registry().acts_as(state).starts_with("iron_");
         match kind::of(state) {
             Kind::Button => {
                 self.button_press(state, p);
             }
             Kind::Lever => self.lever_pull(state, p),
-            Kind::Door if kind::value(state, "half") == Some("lower") && !name.starts_with("iron_") && !powered(state) => {
+            Kind::Door if kind::value(state, "half") == Some("lower") && !iron && !powered(state) => {
                 let open = !kind::get_bool(state, "open");
                 let flags = fl::CLIENTS | fl::IMMEDIATE;
                 self.set_block_flags(p, kind::set_bool(state, "open", open), flags);
@@ -1779,7 +1779,7 @@ impl Sim {
                 self.door_sound(state, p, open);
                 self.game_event_at(open_event(open), p, GameCtx::maybe(self.eng.actor));
             }
-            Kind::TrapDoor if !name.starts_with("iron_") && !powered(state) => {
+            Kind::TrapDoor if !iron && !powered(state) => {
                 let open = !kind::get_bool(state, "open");
                 self.set_block_flags(p, kind::set_bool(state, "open", open), fl::CLIENTS);
                 if kind::get_bool(state, "waterlogged") {

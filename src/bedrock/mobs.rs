@@ -2,6 +2,8 @@
 //! values the server keeps (Geyser's entity translators are the reference), movement,
 //! attributes, equipment, actor events and mob sounds.
 
+use super::display::Form;
+use super::held::Told;
 use super::item;
 use super::packets::*;
 use crate::game::{DamageKind, ItemStack};
@@ -124,6 +126,8 @@ mod key {
     pub const HEARTBEAT_INTERVAL_TICKS: u32 = 125;
     pub const HEARTBEAT_SOUND_EVENT: u32 = 126;
     pub const LIFETIME_TICKS: u32 = 78;
+    /// An armor stand's pose (`STAND_POSES`).
+    pub const POSE_INDEX: u32 = 79;
     pub const CLOUD_DURATION: u32 = 95;
     pub const CLOUD_CHANGE_RATE: u32 = 97;
     pub const CLOUD_CHANGE_ON_PICKUP: u32 = 98;
@@ -384,6 +388,15 @@ pub struct Shown {
     pub shift: [f64; 3],
     pub display: Option<std::sync::Arc<Synced>>,
     pub dim: i32,
+    /// How a display is shown, and what a fox that holds it was told.
+    pub form: Form,
+    pub held: Option<Box<Told>>,
+    /// The actor was taken away and came anew: who rides it, or it, has to be told again.
+    pub anew: bool,
+    /// The name an actor of its own shows over this one (`display::name_tag`).
+    pub tag: Option<(std::sync::Arc<crate::nbt::Tag>, f64)>,
+    /// How much an armor stand's head is turned over its pose (`stand_pose`).
+    head: [f32; 3],
     /// The actor data, properties and health the client has: only what differs is sent again.
     sent: Sent,
     props: Box<[u8]>,
@@ -393,6 +406,7 @@ pub struct Shown {
 impl Shown {
     pub fn of(s: &MobSpawn) -> Shown {
         let display = super::display::bedrock_type(s.ty).map(|_| s.data.clone());
+        let form = super::display::form(&s.data, s.yaw, s.pitch);
         let mut shift = super::display::shift(&s.data, s.yaw, s.pitch);
         let mut pos = shown_pos(s.ty, s.pos);
         // A block of a moving structure is told where it is itself, from here on.
@@ -418,6 +432,11 @@ impl Shown {
             shift,
             display,
             dim: 0,
+            form,
+            held: held(&s.data, form, s.yaw, s.pitch, shift),
+            anew: false,
+            tag: super::display::name_tag(&s.data, form),
+            head: stand_pose(&s.data).map_or([0.0; 3], |p| p.1),
             sent: {
                 let mut meta = metadata(&s.data, s.id, [s.yaw, s.pitch]);
                 lie_down(&mut meta, &s.data, s.pos);
@@ -436,6 +455,15 @@ impl Shown {
     pub fn origin(&self) -> [f64; 3] {
         [self.pos[0], self.pos[1] + y_offset(self.ty) + self.lift, self.pos[2]]
     }
+}
+
+/// What a fox that holds a display is told, standing `shift` from the display's place.
+fn held(d: &Synced, form: Form, yaw: f32, pitch: f32, shift: [f64; 3]) -> Option<Box<Told>> {
+    if form != Form::Held {
+        return None;
+    }
+    let drawn = super::held::drawn(d)?;
+    Some(Box::new(Told::new(&drawn, drawn.pose(d, yaw, pitch, shift, None))))
 }
 
 /// Where Bedrock has an entity for the position Java clients get: a leash knot comes as
@@ -477,9 +505,64 @@ fn lift(d: &Synced) -> f64 {
         return 0.5 - 0.0625 - y_offset(d.ty);
     }
     match stand_look(d) {
-        Some(l) if l.text_only && !l.marker => types::get(d.ty).height as f64 * if l.small { 0.5 } else { 1.0 },
+        Some(l) if l.text_only => stand_height(d),
         _ => 0.0,
     }
+}
+
+/// How tall an armor stand is, over which its name is.
+pub(super) fn stand_height(d: &Synced) -> f64 {
+    match stand_look(d) {
+        Some(l) if !l.marker => types::get(d.ty).height as f64 * if l.small { 0.5 } else { 1.0 },
+        _ => 0.0,
+    }
+}
+
+/// Bedrock's armor stand poses, by their number: the head, the body, the left and the right
+/// arm, the left and the right leg, in the angles Java's poses have too.
+const STAND_POSES: [[[f32; 3]; 6]; 13] = [
+    [[0.0; 3], [0.0; 3], [-10.0, 0.0, -10.0], [-15.0, 0.0, 10.0], [-1.0, 0.0, -1.0], [1.0, 0.0, 1.0]],
+    [[0.0; 3]; 6],
+    [[15.0, 0.0, 0.0], [0.0, 0.0, 2.0], [-30.0, 15.0, 15.0], [-60.0, -20.0, -10.0], [-1.0, 0.0, -1.0], [1.0, 0.0, 1.0]],
+    [[-5.0, 0.0, 0.0], [0.0, 0.0, 2.0], [10.0, 0.0, -5.0], [-60.0, 20.0, -10.0], [-3.0, -3.0, -3.0], [3.0, 3.0, 3.0]],
+    [[-15.0, 0.0, 0.0], [0.0, 0.0, -2.0], [20.0, 0.0, -10.0], [-110.0, 50.0, 0.0], [5.0, -3.0, -3.0], [-5.0, 3.0, 3.0]],
+    [[-15.0, 0.0, 0.0], [0.0; 3], [-110.0, 35.0, 0.0], [-110.0, -35.0, 0.0], [5.0, -3.0, -3.0], [-5.0, 3.0, 3.0]],
+    [[-15.0, 0.0, 0.0], [0.0; 3], [-110.0, -35.0, 0.0], [-110.0, 35.0, 0.0], [5.0, -3.0, -3.0], [-5.0, 3.0, 3.0]],
+    [[0.0; 3], [0.0; 3], [10.0, 0.0, -5.0], [-70.0, -40.0, 0.0], [-1.0, 0.0, -1.0], [1.0, 0.0, 1.0]],
+    [[16.0, 20.0, 0.0], [0.0; 3], [4.0, 8.0, 237.0], [246.0, 0.0, 89.0], [-14.0, -18.0, -16.0], [8.0, 20.0, 4.0]],
+    [[-10.0, 0.0, -5.0], [0.0; 3], [-105.0, 0.0, 0.0], [-100.0, 0.0, 0.0], [7.0, 0.0, 0.0], [-46.0, 0.0, 0.0]],
+    [[-5.0, 18.0, 0.0], [0.0, 22.0, 0.0], [8.0, 0.0, -114.0], [0.0, 84.0, 111.0], [-111.0, 55.0, 0.0], [0.0, 23.0, -13.0]],
+    [[-10.0, -20.0, 0.0], [0.0, -18.0, 0.0], [0.0, 0.0, -112.0], [8.0, 90.0, 111.0], [0.0, 0.0, 13.0], [-119.0, -42.0, 0.0]],
+    [[-4.0, 67.0, 0.0], [0.0, 8.0, 0.0], [16.0, 32.0, -8.0], [-99.0, 63.0, 0.0], [0.0, -75.0, -8.0], [4.0, 63.0, 8.0]],
+];
+
+/// How an armor stand holds itself on Bedrock, which knows only its thirteen poses: the one
+/// whose limbs come nearest, and how much the head has to turn from there (an animation does
+/// that: `held::turn_head`).
+fn stand_pose(d: &Synced) -> Option<(i32, [f32; 3])> {
+    if d.ty != ty::ARMOR_STAND {
+        return None;
+    }
+    let part = |id: u8| match d.get(id) {
+        Value::Rotations(r) => *r,
+        _ => [0.0; 3],
+    };
+    let (arms, legs) = ([m::ARMOR_STAND_LEFT_ARM_POSE, m::ARMOR_STAND_RIGHT_ARM_POSE], [m::ARMOR_STAND_LEFT_LEG_POSE, m::ARMOR_STAND_RIGHT_LEG_POSE]);
+    let limbs = [m::ARMOR_STAND_BODY_POSE, arms[0], arms[1], legs[0], legs[1]].map(part);
+    // Java draws no arms unless told to; Bedrock's stand always has them.
+    let arms = if d.get(m::ARMOR_STAND_CLIENT_FLAGS).as_byte() & 4 != 0 { 1.0 } else { 0.1 };
+    let off = |p: &[[f32; 3]; 6]| -> f64 {
+        [0.7, arms, arms, 0.7, 0.7].iter().enumerate().map(|(i, w)| w * super::held::turned_apart(limbs[i], p[i + 1])).sum()
+    };
+    let mut best = (0, off(&STAND_POSES[0]));
+    for (i, p) in STAND_POSES.iter().enumerate().skip(1) {
+        let o = off(p);
+        if o < best.1 - 1e-3 {
+            best = (i, o);
+        }
+    }
+    let (head, has) = (part(m::ARMOR_STAND_HEAD_POSE), STAND_POSES[best.0][0]);
+    Some((best.0 as i32, std::array::from_fn(|i| head[i] - has[i])))
 }
 
 /// Whether a type is a boat, chest boat or raft.
@@ -614,7 +697,7 @@ fn carried(d: &Synced) -> u16 {
 }
 
 /// The item of a carried block.
-fn block_item(state: u16) -> ItemStack {
+pub(super) fn block_item(state: u16) -> ItemStack {
     let block = crate::data::blocks::registry().block_index(state);
     crate::data::items::item_for_block(block).map_or(ItemStack::EMPTY, |id| ItemStack::new(id, 1))
 }
@@ -826,7 +909,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     set(bf::SPRINTING, shared & flag::SPRINTING != 0);
     set(bf::SWIMMING, shared & flag::SWIMMING != 0);
     let stand = stand_look(d);
-    let display = super::display::look(d, rot[1]);
+    let display = super::display::look(d, rot[0], rot[1]);
     set(bf::INVISIBLE, shared & flag::INVISIBLE != 0 && !stand.as_ref().is_some_and(|l| l.text_only) || display.as_ref().is_some_and(|l| l.invisible));
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
     // Fish and happy ghasts float (Geyser, BDS).
@@ -1639,6 +1722,9 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         });
         (width, height) = (0.2, 0.2);
     }
+    if let Some((pose, _)) = stand_pose(d) {
+        out.put(key::POSE_INDEX, META_T_I32, |b| b.zz32(pose));
+    }
     if let Some(l) = &display {
         (s, width, height) = (l.scale, l.width, l.height);
         if let Some(v) = l.variant {
@@ -1833,7 +1919,9 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     let blue = s.ty == ty::WITHER_SKULL && s.data.get(m::WITHER_SKULL_DANGEROUS).as_bool();
     let kind = if blue { "minecraft:wither_skull_dangerous" } else { t.bedrock };
     let shape = s.data.shape.and_then(|x| x.own.shape.as_ref());
-    b.str(model.as_ref().map(|(m, _)| m.id.as_str()).or(shape.map(|x| x.actor.as_str())).or(super::display::bedrock_type(s.ty).flatten()).unwrap_or(kind));
+    let held = super::display::form(&s.data, s.yaw, s.pitch) == Form::Held;
+    let display = if held { Some("minecraft:fox") } else { super::display::bedrock_type(s.ty) };
+    b.str(model.as_ref().map(|(m, _)| m.id.as_str()).or(shape.map(|x| x.actor.as_str())).or(display).unwrap_or(kind));
     let turn = yaw_offset(s.ty);
     let sleep = sleep_of(&s.data);
     let (dx, dz) = sleep.map_or((0.0, 0.0), |o| (o.0, o.1));
@@ -1849,6 +1937,9 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
         (0.0, s.yaw + turn, s.yaw + turn)
     } else if is_boat(s.ty) {
         (s.pitch, s.yaw + turn, 0.0)
+    } else if held {
+        // (Its animations turn what it holds.)
+        (0.0, 0.0, 0.0)
     } else {
         (shown_pitch(&s.data, s.pitch), s.yaw + turn, s.head_yaw + turn)
     };
@@ -2154,6 +2245,8 @@ fn move_absolute(id: i32, s: &Shown, teleport: bool) -> (u32, Vec<u8>) {
         (0.0, 0.0, o.2)
     } else if s.ty == ty::ARMOR_STAND {
         (0.0, s.yaw + turn, s.yaw + turn)
+    } else if s.held.is_some() {
+        (0.0, 0.0, 0.0)
     } else {
         (s.pitch, s.yaw + turn, s.head_yaw + turn)
     };
@@ -2203,6 +2296,226 @@ fn byte_angle(deg: f32) -> u8 {
 /// The Bedrock packets for one tracked change. `shown` is the client's picture of the mob,
 /// kept up to date here.
 pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
+    let was = shown.pos;
+    if shown.display.as_ref().is_none_or(|d| d.piece.is_some()) {
+        update_actor(u, shown, out);
+    } else {
+        update_display(u, shown, out);
+    }
+    match u {
+        MobUpdate::Data { id, data, .. } => {
+            if let Some((_, head)) = stand_pose(data)
+                && head != shown.head
+            {
+                shown.head = head;
+                out.extend(super::held::turn_head(*id, head));
+            }
+            let tag = super::display::name_tag(data, shown.form);
+            if tag != shown.tag {
+                if shown.tag.is_some() {
+                    out.push(remove(tag_actor(*id)));
+                }
+                shown.tag = tag;
+                out.extend(add_tag(*id, shown));
+            }
+        }
+        _ if shown.tag.is_some() && shown.pos != was => out.extend(move_tag(u.id(), shown)),
+        _ => {}
+    }
+}
+
+/// The actor that shows the name over entity `id`.
+pub fn tag_actor(id: i32) -> i32 {
+    id ^ 0x4000_0000
+}
+
+pub fn remove(id: i32) -> (u32, Vec<u8>) {
+    let mut b = Vec::new();
+    b.zz64(id as i64);
+    (REMOVE_ACTOR, b)
+}
+
+/// An armor stand at no size that shows a name (`Shown.tag`).
+fn add_tag(id: i32, shown: &Shown) -> Option<(u32, Vec<u8>)> {
+    let (name, up) = shown.tag.as_ref()?;
+    let mut data = Synced::new(ty::ARMOR_STAND);
+    data.vals[m::ENTITY_SHARED_FLAGS as usize] = Value::Byte(flag::INVISIBLE);
+    data.vals[m::ENTITY_NO_GRAVITY as usize] = Value::Bool(true);
+    data.vals[m::ENTITY_CUSTOM_NAME as usize] = Value::Text(Some(name.clone()));
+    data.vals[m::ENTITY_CUSTOM_NAME_VISIBLE as usize] = Value::Bool(true);
+    data.vals[m::ARMOR_STAND_CLIENT_FLAGS as usize] = Value::Byte(16);
+    let p = shown.pos;
+    add_actor(&spawned(tag_actor(id), data.into(), [p[0], p[1] + up, p[2]], [0.0; 2])).into_iter().next()
+}
+
+fn move_tag(id: i32, shown: &Shown) -> Option<(u32, Vec<u8>)> {
+    let (_, up) = shown.tag.as_ref()?;
+    let mut b = Vec::with_capacity(24);
+    b.uvar64(tag_actor(id) as u64);
+    b.u8(0);
+    b.vec3(shown.pos[0] as f32, (shown.pos[1] + up) as f32, shown.pos[2] as f32);
+    b.extend([0; 3]);
+    Some((MOVE_ACTOR_ABSOLUTE, b))
+}
+
+/// An entity as `add_actor` wants it, with nothing but its data and place.
+fn spawned(id: i32, data: std::sync::Arc<Synced>, pos: [f64; 3], [yaw, pitch]: [f32; 2]) -> MobSpawn {
+    MobSpawn {
+        id,
+        uuid: uuid::Uuid::nil(),
+        ty: data.ty,
+        pos,
+        vel: [0.0; 3],
+        yaw,
+        pitch,
+        head_yaw: yaw,
+        body_yaw: yaw,
+        on_ground: false,
+        data,
+        attrs: Vec::new(),
+        equipment: Box::new([ItemStack::EMPTY; slot::COUNT]),
+        vehicle: None,
+        passengers: Vec::new(),
+        seats: Vec::new(),
+        vehicle_passengers: Vec::new(),
+        vehicle_seats: Vec::new(),
+        health: 0.0,
+        max_health: 0.0,
+        baby: false,
+        spawn_data: 0,
+        leash: None,
+    }
+}
+
+/// What a client gets with an actor that was just added, besides its equipment: a display's
+/// text or the item its fox holds, the turn of an armor stand's head, and the name shown by
+/// an actor of its own.
+pub fn dress(id: i32, data: &Synced, shown: &Shown) -> Vec<(u32, Vec<u8>)> {
+    let mut out = Vec::new();
+    if data.ty == ty::TEXT_DISPLAY {
+        out.push((super::display::PRIMITIVE_SHAPES, super::display::text_shape(id, data, shown.yaw, shown.pitch, shown.dim)));
+    }
+    if let Some(told) = &shown.held {
+        out.push(hold(id, &told.item));
+        out.extend(told.play(id));
+    }
+    if shown.head != [0.0; 3] {
+        out.extend(super::held::turn_head(id, shown.head));
+    }
+    out.extend(add_tag(id, shown));
+    out
+}
+
+/// MobEquipment: an item in a fox's mouth.
+fn hold(id: i32, stack: &ItemStack) -> (u32, Vec<u8>) {
+    let mut eq = [ItemStack::EMPTY; slot::COUNT];
+    eq[slot::MAINHAND] = stack.clone();
+    hand(id, &eq, 0, slot::MAINHAND, false)
+}
+
+/// A display moved, turned or changed.
+fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
+    let Some(old) = shown.display.clone() else { return };
+    let turned = (shown.yaw, shown.pitch);
+    let (id, data, dirty) = match u {
+        MobUpdate::Data { id, data, dirty, .. } => (*id, data.clone(), *dirty),
+        MobUpdate::Move { id, to, pos, rot, sync, yaw, pitch, on_ground, .. } => {
+            if *pos || *sync {
+                shown.pos = *to;
+            }
+            if *rot || *sync {
+                (shown.yaw, shown.pitch) = (*yaw, *pitch);
+            }
+            shown.on_ground = *on_ground;
+            (*id, old, 0)
+        }
+        MobUpdate::Head { head_yaw, .. } => {
+            shown.head_yaw = *head_yaw;
+            return;
+        }
+        // (An interaction that is hit or used has no animation.)
+        _ => return,
+    };
+    let data_came = matches!(u, MobUpdate::Data { .. });
+    let turned = turned != (shown.yaw, shown.pitch);
+    shown.display = Some(data.clone());
+    let form = super::display::form(&data, shown.yaw, shown.pitch);
+    if form != shown.form {
+        if shown.form != Form::Hidden {
+            out.push(remove(id));
+        }
+        shown.form = form;
+        shown.anew = true;
+        shown.shift = super::display::shift(&data, shown.yaw, shown.pitch);
+        shown.held = held(&data, form, shown.yaw, shown.pitch, shown.shift);
+        if form != Form::Hidden {
+            shown.sent = metadata(&data, id, [shown.yaw, shown.pitch]).prints();
+            out.extend(add_actor(&spawned(id, data.clone(), shown.pos, [shown.yaw, shown.pitch])));
+            // (The name follows: it may have changed as well.)
+            let tag = shown.tag.take();
+            out.extend(dress(id, &data, shown));
+            shown.tag = tag;
+        }
+        return;
+    }
+    if form == Form::Hidden {
+        return;
+    }
+    let mut moved = !data_came;
+    if data_came || turned {
+        out.extend(changed_data(id, &data, shown));
+        match form {
+            Form::Held => moved |= pose_held(id, &data, dirty, data_came, shown, out),
+            _ => {
+                let shift = super::display::shift(&data, shown.yaw, shown.pitch);
+                moved |= shift != shown.shift;
+                shown.shift = shift;
+                if data.ty == ty::TEXT_DISPLAY && (data_came || super::display::billboard(&data) == 0) {
+                    out.push((super::display::PRIMITIVE_SHAPES, super::display::text_shape(id, &data, shown.yaw, shown.pitch, shown.dim)));
+                }
+            }
+        }
+    }
+    if moved {
+        out.push(move_absolute(id, shown, matches!(u, MobUpdate::Move { sync: true, .. })));
+    }
+}
+
+/// Have the fox hold what a display shows now, the way it is shown now. Says whether the fox
+/// has to be moved for that.
+fn pose_held(id: i32, data: &Synced, dirty: u64, data_came: bool, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) -> bool {
+    let Some(drawn) = super::held::drawn(data) else { return false };
+    let Some(told) = shown.held.as_mut() else { return false };
+    if told.item != drawn.item {
+        told.item = drawn.item.clone();
+        out.push(hold(id, &told.item));
+    }
+    // The fox stays where it is while its animations can do the rest (they glide as Java's
+    // displays do), and follows what it holds when that goes far.
+    let at = drawn.at(data, shown.yaw, shown.pitch);
+    let far = (0..3).any(|i| (at[i] - shown.shift[i]).abs() > 4.0) || super::display::billboard(data) != 0 && shown.shift != at;
+    if far {
+        shown.shift = at;
+    }
+    let pose = drawn.pose(data, shown.yaw, shown.pitch, shown.shift, Some(&told.pose));
+    if pose.is_like(&told.pose) {
+        return far;
+    }
+    let ticks = |id: u8| data.get(id).as_int() as f64 / 20.0;
+    let (wait, time) = if !data_came {
+        (0.0, ticks(m::DISPLAY_POS_ROT_INTERPOLATION_DURATION))
+    } else if dirty & 1 << m::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS != 0 {
+        (ticks(m::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS), ticks(m::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION))
+    } else {
+        // (The time runs from when a display was last told to start: long ago.)
+        (0.0, 0.0)
+    };
+    told.go(pose, wait, if far { 0.0 } else { time });
+    out.push(told.set(id));
+    far
+}
+
+fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
     match u {
         MobUpdate::Move { id, to, pos, rot, sync, yaw, pitch, head_yaw, on_ground, .. } => {
             if *pos || *sync {
@@ -2218,9 +2531,6 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
                 shown.head_yaw = *head_yaw;
             }
             shown.on_ground = *on_ground;
-            if shown.display.is_some() {
-                display_turned(*id, shown, out);
-            }
             out.push(move_absolute(*id, shown, *sync));
         }
         MobUpdate::Head { id, head_yaw } => {
@@ -2292,17 +2602,6 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
                 shown.lift = lift;
                 shown.sleep = sleep;
                 out.push(move_absolute(*id, shown, !is_minecart(data.ty)));
-            }
-            if shown.display.is_some() {
-                shown.display = Some(data.clone());
-                let shift = super::display::shift(data, shown.yaw, shown.pitch);
-                if shift != shown.shift {
-                    shown.shift = shift;
-                    out.push(move_absolute(*id, shown, false));
-                }
-                if data.ty == ty::TEXT_DISPLAY {
-                    out.push((super::display::PRIMITIVE_SHAPES, super::display::text_shape(*id, data, shown.yaw, shown.pitch, shown.dim)));
-                }
             }
             // A creaking whose heart broke twitches before it goes: BDS keeps its health up.
             let twitches = data.ty == ty::CREAKING && data.get(m::CREAKING_IS_TEARING_DOWN).as_bool();
@@ -2455,37 +2754,25 @@ fn changed_data(id: i32, data: &Synced, shown: &mut Shown) -> Option<(u32, Vec<u
     Some((SET_ACTOR_DATA, b))
 }
 
-/// A display turned: a fixed text turns with it, and a block display may become drawable or
-/// not (Bedrock cannot turn the block).
-fn display_turned(id: i32, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
-    let Some(data) = shown.display.clone() else { return };
-    match data.ty {
-        ty::TEXT_DISPLAY if data.get(m::DISPLAY_BILLBOARD_RENDER_CONSTRAINTS).as_byte() == 0 => {
-            out.push((super::display::PRIMITIVE_SHAPES, super::display::text_shape(id, &data, shown.yaw, shown.pitch, shown.dim)));
-        }
-        ty::BLOCK_DISPLAY => {
-            let shift = super::display::shift(&data, shown.yaw, shown.pitch);
-            if shift != shown.shift {
-                shown.shift = shift;
-            }
-            out.extend(changed_data(id, &data, shown));
-        }
-        _ => {}
+/// What takes an actor off a client, with what goes with it.
+pub fn gone(id: i32, shown: &Shown) -> Vec<(u32, Vec<u8>)> {
+    let mut out = Vec::new();
+    if shown.ty == ty::TEXT_DISPLAY {
+        out.push((super::display::PRIMITIVE_SHAPES, super::display::clear_shape(id)));
     }
+    if shown.tag.is_some() {
+        out.push(remove(tag_actor(id)));
+    }
+    if shown.form != Form::Hidden {
+        out.push(remove(id));
+    }
+    if shown.ty == ty::ENDER_DRAGON {
+        out.extend((1..=8).map(|i| remove(id + i)));
+    }
+    out
 }
 
-/// The text shape of a text display, for a client in Bedrock dimension `dim`.
-pub fn display_shape(s: &MobSpawn, dim: i32) -> Option<(u32, Vec<u8>)> {
-    (s.ty == ty::TEXT_DISPLAY).then(|| (super::display::PRIMITIVE_SHAPES, super::display::text_shape(s.id, &s.data, s.yaw, s.pitch, dim)))
-}
-
-/// What takes a display's extra parts off a client when its actor goes.
-pub fn display_gone(id: i32, ty: u16) -> Option<(u32, Vec<u8>)> {
-    (ty == ty::TEXT_DISPLAY).then(|| (super::display::PRIMITIVE_SHAPES, super::display::clear_shape(id)))
-}
-
-/// Whether Bedrock gets no actor for an entity (markers, and item displays that show no
-/// plugin model).
+/// Whether Bedrock clients never hear of an entity.
 pub fn not_shown(s: &MobSpawn) -> bool {
     super::display::not_shown(&s.data)
 }
@@ -2767,5 +3054,109 @@ mod tests {
         }
         assert!(kinds > 120, "{kinds}");
         assert!(wrong.is_empty(), "{} differences:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    #[test]
+    fn armor_stands_take_the_nearest_pose_and_turn_their_heads() {
+        let parts = [m::ARMOR_STAND_HEAD_POSE, m::ARMOR_STAND_BODY_POSE, m::ARMOR_STAND_LEFT_ARM_POSE, m::ARMOR_STAND_RIGHT_ARM_POSE];
+        let parts: Vec<u8> = parts.into_iter().chain([m::ARMOR_STAND_LEFT_LEG_POSE, m::ARMOR_STAND_RIGHT_LEG_POSE]).collect();
+        let stand = |pose: &[[f32; 3]; 6], arms: bool| {
+            let mut d = Synced::new(ty::ARMOR_STAND);
+            d.vals[m::ARMOR_STAND_CLIENT_FLAGS as usize] = Value::Byte(if arms { 4 } else { 0 });
+            for (id, r) in parts.iter().zip(pose) {
+                d.vals[*id as usize] = Value::Rotations(*r);
+            }
+            d
+        };
+        for (i, pose) in STAND_POSES.iter().enumerate() {
+            assert_eq!(stand_pose(&stand(pose, true)), Some((i as i32, [0.0; 3])), "{i}");
+        }
+        // Java's own pose with the head turned, and near a pose Bedrock has.
+        let mut own = STAND_POSES[0];
+        own[0] = [0.0, 45.0, -10.0];
+        assert_eq!(stand_pose(&stand(&own, false)), Some((0, [0.0, 45.0, -10.0])));
+        let mut zombie = STAND_POSES[9];
+        (zombie[2][0], zombie[3][0], zombie[0]) = (-90.0, -90.0, [0.0; 3]);
+        assert_eq!(stand_pose(&stand(&zombie, true)), Some((9, [10.0, 0.0, 5.0])));
+        // The actor data says which, and the head is turned only where it has to.
+        let shown = |d: Synced| {
+            let s = spawn(d);
+            dress(s.id, &s.data, &Shown::of(&s)).len()
+        };
+        assert_eq!((shown(stand(&own, false)), shown(stand(&STAND_POSES[4], true))), (1, 0));
+        assert_eq!(stand_pose(&Synced::new(ty::PIG)), None);
+    }
+
+    fn named(t: u16, name: &str) -> Synced {
+        let mut d = Synced::new(t);
+        d.vals[m::ENTITY_CUSTOM_NAME as usize] = Value::Text(Some(std::sync::Arc::new(crate::nbt::Tag::String(name.into()))));
+        d.vals[m::ENTITY_CUSTOM_NAME_VISIBLE as usize] = Value::Bool(true);
+        d
+    }
+
+    fn kinds(out: &[(u32, Vec<u8>)]) -> Vec<u32> {
+        out.iter().map(|p| p.0).collect()
+    }
+
+    #[test]
+    fn names_bedrock_would_not_show_have_an_actor_of_their_own() {
+        // A hidden stand that wears something; one that wears nothing is its name itself.
+        let mut d = named(ty::ARMOR_STAND, "Guard");
+        d.vals[m::ENTITY_SHARED_FLAGS as usize] = Value::Byte(flag::INVISIBLE);
+        assert!(Shown::of(&spawn(d.clone())).tag.is_none());
+        d.dressed = true;
+        let s = spawn(d.clone());
+        let mut shown = Shown::of(&s);
+        assert_eq!(shown.tag.as_ref().map(|t| t.1), Some(types::get(ty::ARMOR_STAND).height as f64));
+        assert_eq!(kinds(&dress(s.id, &s.data, &shown)), [ADD_ACTOR]);
+        // It moves along, and goes with its armor or with the stand.
+        let mut out = Vec::new();
+        let to = [9.0, 65.0, 8.5];
+        let u = MobUpdate::Move { id: 9, from: s.pos, to, pos: true, rot: false, sync: false, yaw: 0.0, pitch: 0.0, head_yaw: 0.0, on_ground: true };
+        update(&u, &mut shown, &mut out);
+        assert_eq!(kinds(&out), [MOVE_ACTOR_ABSOLUTE; 2]);
+        assert_eq!(kinds(&gone(9, &shown)), [REMOVE_ACTOR; 2]);
+        d.dressed = false;
+        out.clear();
+        update(&MobUpdate::Data { id: 9, data: d.into(), dirty: 0, health: 6.0, max_health: 6.0 }, &mut shown, &mut out);
+        assert!(shown.tag.is_none() && kinds(&out).contains(&REMOVE_ACTOR), "{:?}", kinds(&out));
+        // An interaction's is over its box.
+        let mut d = named(ty::INTERACTION, "Press");
+        d.vals[m::INTERACTION_HEIGHT as usize] = Value::Float(2.5);
+        assert_eq!(Shown::of(&spawn(d)).tag.map(|t| t.1), Some(2.5));
+    }
+
+    #[test]
+    fn an_item_display_comes_changes_and_goes_with_its_item() {
+        let item = |name: &str| Value::Item(ItemStack::new(crate::data::items::item_id(name).unwrap(), 1));
+        let mut d = Synced::new(ty::ITEM_DISPLAY);
+        d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([1.0; 3]);
+        d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
+        d.vals[m::DISPLAY_RIGHT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
+        let s = spawn(d.clone());
+        let mut shown = Shown::of(&s);
+        assert!(!not_shown(&s) && shown.form == Form::Hidden && dress(9, &s.data, &shown).is_empty());
+        let mut change = |shown: &mut Shown, d: &Synced, dirty: u64| {
+            let mut out = Vec::new();
+            update(&MobUpdate::Data { id: 9, data: std::sync::Arc::new(d.clone()), dirty, health: 0.0, max_health: 0.0 }, shown, &mut out);
+            kinds(&out)
+        };
+        let mut all = vec![ADD_ACTOR, MOB_EQUIPMENT];
+        all.extend([ANIMATE_ENTITY; 6]);
+        d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = item("apple");
+        assert_eq!(change(&mut shown, &d, 0), all);
+        assert!(std::mem::take(&mut shown.anew));
+        // The same again says nothing; another flat item is only put in its mouth.
+        assert!(change(&mut shown, &d, 0).is_empty());
+        d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = item("paper");
+        assert_eq!(change(&mut shown, &d, 0), [MOB_EQUIPMENT]);
+        // Moved a little it stays where it is and holds the item elsewhere; far off it goes too.
+        d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([0.0, 1.0, 0.0]);
+        assert_eq!((change(&mut shown, &d, 0), shown.shift), (vec![ANIMATE_ENTITY], [0.0; 3]));
+        d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([0.0, 9.0, 0.0]);
+        assert_eq!((change(&mut shown, &d, 0), shown.shift), (vec![ANIMATE_ENTITY, MOVE_ACTOR_ABSOLUTE], [0.0, 9.0, 0.0]));
+        d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(ItemStack::EMPTY);
+        assert_eq!(change(&mut shown, &d, 0), [REMOVE_ACTOR]);
+        assert!(gone(9, &shown).is_empty());
     }
 }

@@ -753,8 +753,7 @@ pub fn standard_move(m: &mut Mob, cx: &mut Cx) {
             let s = cx.view.block(bp[0], bp[1], bp[2]);
             let shape = view::has_shape(s);
             let reg = registry();
-            let name = reg.block_of(s).name;
-            let door_or_fence = name.ends_with("_door") || crate::data::items::block_extra(reg.block_index(s)).class == "FenceBlock";
+            let door_or_fence = reg.acts_as(s).ends_with("_door") || crate::data::items::block_extra(reg.block_index(s)).class == "FenceBlock";
             let step = m.attrs.get(attr::STEP_HEIGHT);
             if (yd > step && xd * xd + zd * zd < m.width().max(1.0)) || (shape && m.pos[1] < view::shape_top(s) + bp[1] as f64 && !door_or_fence) {
                 m.ai.jump.jump();

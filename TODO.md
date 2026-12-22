@@ -132,14 +132,20 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Item frames and glow item frames (including maps on walls) and paintings
 - [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and
   marker stands, breaking, dispensers placing and dressing them)
-- [ ] Armour stands on Bedrock: Java's free poses (Bedrock only has its 13 fixed ones), and the
-  name of a hidden stand that also wears something
+- [x] Armour stands on Bedrock: Java's free poses as the nearest of Bedrock's 13 with the head
+  turned exactly (Bedrock has no way to turn the limbs freely), and the name of a hidden stand
+  that also wears something
 - [x] Leads and leash knots (on mobs and boats, tied to fences and to other mobs, shears,
   the pull and the snap of a stretched lead, four leads under a happy ghast)
 - [x] Display entities (text, block, item), interaction entities and markers
-- [ ] Display entities on Bedrock: item displays (not shown yet), names on displays and
-  interactions, the exact line gap of text, displays that are turned or stretched (a
-  resource pack could draw them); none of it has been seen on a real Bedrock client yet
+- [x] Display entities on Bedrock: item displays, turned and stretched block displays, displays
+  that turn to the viewer, gliding from one transformation to the next, and names on displays
+  and interactions, without a resource pack
+  - [ ] See them on a real Bedrock client (none of it has been yet), and the exact line gap of
+    text
+  - [ ] Displays no item or falling block can stand for: turned blocks with a flat item (doors,
+    flowers, rails), blocks with three different sizes (shown with the nearest shape), mirrored
+    ones, brightness and glow
 - [x] Mannequins (26.x player figures: profile, hidden skin layers, main hand, pose,
   immovable, description; posed with `/data merge`)
   - [x] On Bedrock (shown as players with the profile's skin) the description line, the
@@ -497,10 +503,13 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Stairs and slabs of a plugin's own, which are placed, make corners and are laid two in one
   place as vanilla's are, on both editions (API 0.51; Java has room for four of each with a look
   of their own). Tested with scripted clients.
+- [x] Doors, trapdoors and fence gates of a plugin's own, opened by hand or by redstone alone, on
+  both editions (API 0.52; Java has room for 17 doors, 17 trapdoors and eight gates with a look
+  of their own). Tested with scripted clients.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
 - [ ] Moving structures one can stand on, ride and bump into
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
-- [ ] More shapes for plugin blocks (doors, trapdoors, fences and gates, panels)
+- [ ] More shapes for plugin blocks (fences, walls, panes)
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.

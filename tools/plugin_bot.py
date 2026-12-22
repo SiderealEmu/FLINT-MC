@@ -63,6 +63,9 @@ RESULTS = []
 SPARE, WET = {}, {}
 # The blocks whose looks the stairs and the slab of the example plugin have.
 CUTS = ('waxed_cut_copper_stairs', 'waxed_cut_copper_slab')
+# And what is told apart by its redstone power only: a door that opens like copper, a trapdoor
+# that opens like iron and a gate. Those with power carry the plugin's.
+SWINGS = {'gems:ruby_door': 'waxed_copper_door', 'gems:ruby_gate': 'oak_fence_gate', 'gems:ruby_trapdoor': 'iron_trapdoor'}
 # Joins the showcase plugin counts beyond PlugOp and PlugUser.
 EXTRA_JOINS = 0
 
@@ -630,7 +633,7 @@ def gems(op, user, out, host, port):
     expect({b: sorted(v) for b, v in WET.items()} == wet, f'those that can stand in water are on as many states that are in water, and look the same ({WET})')
     expect({b: sorted(v) for b, v in SPARE.items()} == want and sizes == {'sugar_cane': 16, 'spruce_leaves': 28, 'waxed_lightning_rod': 24, 'sculk_sensor': 96} and others == game
            and grate == {'parent': 'minecraft:block/cube_all', 'textures': {'all': 'gems:block/ruby_grate'}}
-           and sorted(n for n in names if n.startswith('assets/minecraft/blockstates/') and n.endswith('.json')) == sorted(f'assets/minecraft/blockstates/{n}.json' for n in ('note_block', *game, *CUTS)),
+           and sorted(n for n in names if n.startswith('assets/minecraft/blockstates/') and n.endswith('.json')) == sorted(f'assets/minecraft/blockstates/{n}.json' for n in ('note_block', *game, *CUTS, *SWINGS.values())),
            f'blocks light goes through are on spare states of vanilla blocks of their shape ({SPARE}, {sizes}, {others}, {grate})')
     expect(nothing == {'textures': {'particle': 'gems:block/drive_shaft'}} and item == {'model': {'type': 'minecraft:model', 'model': 'gems:block/drive_shaft'}}
            and drawn == {'parent': 'gems:model/shaft', 'textures': {'particle': 'gems:block/drive_shaft'}},
@@ -662,6 +665,33 @@ def gems(op, user, out, host, port):
     expect(isinstance(forms, dict) and {n: m['parent'] for n, m in forms.items()} == {n: f'minecraft:block/{m}' for n, m in parents.items()}
            and all(set(m['textures'].values()) <= {t for t in m['textures'].values() if f"assets/gems/textures/{t.split(':')[1]}.png" in names} for m in forms.values()),
            f'their models are the game\'s with the plugin\'s pictures ({forms})')
+    # Doors and the like are on the states with redstone power of vanilla ones; the states
+    # without look as the game has them.
+    try:
+        swings = {n: json.loads(z.read(f'assets/minecraft/blockstates/{b}.json'))['variants'] for n, b in SWINGS.items()}
+        forms = {n: model(f'models/block/{n}') for n in ('door_bottom_left/ruby_door', 'door_top_right_open/ruby_door', 'ruby_trapdoor', 'trapdoor_open/ruby_trapdoor', 'ruby_gate', 'gate_wall_open/ruby_gate')}
+        icons = {n: (model(f'items/{n}'), f'assets/gems/textures/item/{n}.png' in names) for n in ('ruby_door', 'ruby_trapdoor', 'ruby_gate')}
+    except Exception as e:
+        swings, forms, icons = {n: {} for n in SWINGS}, repr(e), None
+    ours = {n: {k for k, v in s.items() if v['model'].startswith('gems:')} for n, s in swings.items()}
+    expect(ours == {n: {k for k in states_of(b) if 'powered=true' in k} for n, b in SWINGS.items()} and all(set(swings[n]) == set(states_of(b)) for n, b in SWINGS.items()),
+           f'a door, a trapdoor and a gate are on the states with redstone power of vanilla ones ({ {n: len(k) for n, k in ours.items()} })')
+    known = {('gems:ruby_door', 'facing=east,half=lower,hinge=left,open=false,powered=true'): {'model': 'gems:block/door_bottom_left/ruby_door'},
+             ('gems:ruby_door', 'facing=north,half=upper,hinge=right,open=true,powered=true'): {'model': 'gems:block/door_top_right_open/ruby_door', 'y': 180},
+             ('gems:ruby_door', 'facing=north,half=upper,hinge=right,open=true,powered=false'): {'model': 'minecraft:block/copper_door_top_right_open', 'y': 180},
+             ('gems:ruby_trapdoor', 'facing=south,half=bottom,open=true,powered=true,waterlogged=true'): {'model': 'gems:block/trapdoor_open/ruby_trapdoor', 'y': 180},
+             ('gems:ruby_trapdoor', 'facing=south,half=bottom,open=true,powered=false,waterlogged=true'): {'model': 'minecraft:block/iron_trapdoor_open', 'y': 180},
+             ('gems:ruby_gate', 'facing=west,in_wall=true,open=true,powered=true'): {'model': 'gems:block/gate_wall_open/ruby_gate', 'y': 90, 'uvlock': True},
+             ('gems:ruby_gate', 'facing=west,in_wall=false,open=false,powered=false'): {'model': 'minecraft:block/oak_fence_gate', 'y': 90, 'uvlock': True}}
+    got = {k: swings[k[0]].get(k[1]) for k in known}
+    expect(got == known, f'each state has the model and the turn the game gives its own ({ {k: v for k, v in got.items() if v != known[k]} })')
+    parents = {'door_bottom_left/ruby_door': 'door_bottom_left', 'door_top_right_open/ruby_door': 'door_top_right_open', 'ruby_trapdoor': 'template_orientable_trapdoor_bottom',
+               'trapdoor_open/ruby_trapdoor': 'template_orientable_trapdoor_open', 'ruby_gate': 'template_fence_gate', 'gate_wall_open/ruby_gate': 'template_fence_gate_wall_open'}
+    expect(isinstance(forms, dict) and {n: m['parent'] for n, m in forms.items()} == {n: f'minecraft:block/{m}' for n, m in parents.items()}
+           and all({f"assets/gems/textures/{t.split(':')[1]}.png" for t in m['textures'].values()} <= names for m in forms.values()),
+           f'their models are the game\'s with the plugin\'s pictures ({forms})')
+    expect(icons and icons['ruby_door'][1] and [i['model']['model'] for i, _ in icons.values()] == ['gems:item/ruby_door', 'gems:block/ruby_trapdoor', 'gems:block/ruby_gate'],
+           f'the door\'s item is a flat picture, the others look like the block ({icons})')
     status, body, headers = http(p.get('url', ''), 'HEAD') if p else (0, b'', {})
     expect(status == 200 and body == b'' and headers.get('Content-Length') == str(size), f'a HEAD request gets the size without the file ({status}, {headers})')
     status, _, _ = http(f'http://{host}:{port}/flint-pack/{"0" * 40}.zip')
@@ -780,7 +810,7 @@ def gems(op, user, out, host, port):
     expect(any('You hold 22 rubies' in x for x in r) and any('You hold 20 rubies' in x for x in left), f'/give and /clear know the plugin\'s items by id ({r}, {left})')
 
     states = gem_blocks(op, carrier, own, states) + see_through(op)
-    shaped = {**shapes(op), **cuts(op)}
+    shaped = {**shapes(op), **cuts(op), **swinging(op)}
     companion(op, out, *states, shaped)
     machines(op)
     crusher(op)
@@ -922,7 +952,17 @@ PROPS = {
     'sculk_sensor': [('power', [str(i) for i in range(16)]), ('sculk_sensor_phase', ['inactive', 'active', 'cooldown']), ('waterlogged', FLAG)],
     'waxed_cut_copper_stairs': [('facing', ['north', 'south', 'west', 'east']), ('half', ['top', 'bottom']), ('shape', ['straight', 'inner_left', 'inner_right', 'outer_left', 'outer_right']), ('waterlogged', FLAG)],
     'waxed_cut_copper_slab': [('type', ['top', 'bottom', 'double']), ('waterlogged', FLAG)],
+    'waxed_copper_door': [('facing', ['north', 'south', 'west', 'east']), ('half', ['upper', 'lower']), ('hinge', ['left', 'right']), ('open', FLAG), ('powered', FLAG)],
+    'iron_trapdoor': [('facing', ['north', 'south', 'west', 'east']), ('half', ['top', 'bottom']), ('open', FLAG), ('powered', FLAG), ('waterlogged', FLAG)],
+    'oak_fence_gate': [('facing', ['north', 'south', 'west', 'east']), ('in_wall', FLAG), ('open', FLAG), ('powered', FLAG)],
 }
+
+def states_of(block):
+    """Every state of a block, as commands and packs write it, in the game's order."""
+    out = ['']
+    for name, values in PROPS[block]:
+        out = [f'{s},{name}={v}'.strip(',') for s in out for v in values]
+    return out
 
 def offset(block, state):
     """A state's place among its block's states."""
@@ -1117,9 +1157,10 @@ def cuts(op):
     op.use_on(*at, 1); op.pump(0.4)
     sent, want = list(updates(op, at)), first[CUTS[1]] + offset(CUTS[1], 'type=double,waterlogged=false')
     expect(one and sent and sent[-1] == want and passed(op, 'if block %d %d %d #minecraft:slabs[type=double]' % at), f'a second slab in the same place fills it ({one}, {sent}, {want})')
+    before = lying_or_held(op, 'gems:ruby_brick_slab')
     op.run('setblock %d %d %d minecraft:air destroy' % at, 0.6)
-    r = list(op.run('execute positioned %d.5 %d.5 %d.5 run data get entity @e[type=item,distance=..2,limit=1] Item.count' % at))
-    expect(any(re.search(r'\b2$', t.strip()) for t in r), f'and both drop when it breaks ({r})')
+    drops = lying_or_held(op, 'gems:ruby_brick_slab') - before
+    expect(drops == 2, f'and both drop when it breaks ({drops} besides {before})')
     op.run('kill @e[type=item]')
     r = list(op.run('recipe give PlugOp gems:ruby_brick_stairs')) + list(op.run('recipe give PlugOp gems:ruby_brick_slab'))
     expect(not any('nknown' in t for t in r), f'they have recipes ({r})')
@@ -1127,6 +1168,107 @@ def cuts(op):
     op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
     held(0)
     return {own: list(range(first[c], first[c] + n)) for c, own, n in ((CUTS[0], 'gems:ruby_brick_stairs', 80), (CUTS[1], 'gems:ruby_brick_slab', 6))}
+
+def swinging(op):
+    """A door, a trapdoor and a fence gate of a plugin (API 0.52), sent as the states with redstone
+    power of vanilla ones, whose models the pack replaced; real ones are sent as those without,
+    which look the same. They are placed, opened by hand or by redstone and dug as vanilla's
+    are. Returns the states each is sent as."""
+    op.run('tp PlugOp 72.5 ~ 88.5 180 20', 0.6)
+    x, fy, z = 72, int(round(op.pos[1])), 88
+    at, over, ground = (x, fy, z - 2), (x, fy + 1, z - 2), (x, fy - 1, z - 2)
+    clear = lambda: op.run('fill %d %d %d %d %d %d minecraft:air' % (x - 1, fy, z - 3, x + 1, fy + 2, z - 2), 0.3)
+    def put(block):
+        op.run('setblock %d %d %d minecraft:air' % at, 0.1)
+        op.events.clear()
+        op.run('setblock %d %d %d %s' % (at + (block,)))
+        got = list(updates(op, at))
+        return got[-1] if got else -100000
+    is_ = lambda pos, state: passed(op, 'if block %d %d %d %s' % (pos + (state,)))
+    turn = lambda slot: (op.send(54, struct.pack('>h', slot)), op.pump(0.2))
+    asked = {'gems:ruby_door': ['facing=north,half=lower,hinge=right,open=false', 'facing=east,half=upper,hinge=left,open=true'],
+             'gems:ruby_trapdoor': ['facing=south,half=top,waterlogged=false,open=true', 'facing=west,half=bottom,waterlogged=true,open=false'],
+             'gems:ruby_gate': ['facing=west,in_wall=false,open=true', 'facing=north,in_wall=false,open=false']}
+    first = {}
+    clear()
+    for own, carrier in SWINGS.items():
+        starts, real, bare = {}, {}, {}
+        for k in asked[own]:
+            for power in ('true', 'false'):
+                # (Whether it has power is not to be seen, so both are sent as the one that has.)
+                starts[k, power] = put(f'{own}[{k},powered={power}]') - offset(carrier, f'{k},powered=true')
+                real[k, power] = put(f'minecraft:{carrier}[{k},powered={power}]')
+            # (Copper with wax is sent as copper without, which has all its states to itself.)
+            bare[k] = put(f'minecraft:{carrier.replace("waxed_", "")}[{k},powered=false]')
+        first[own] = base = min(starts.values())
+        taken = {base + i for i, s in enumerate(states_of(carrier)) if 'powered=true' in s}
+        expect(set(starts.values()) == {base} and base > 0 and all(real[k, 'false'] == bare[k] > 0 and real[k, 'true'] == bare[k] - (carrier != carrier.replace('waxed_', '')) for k in asked[own]) and not taken & set(real.values()),
+               f'{own} is sent as the states of {carrier} with redstone power, and the real ones as those without ({starts}, {real}, {bare})')
+    state = lambda own, k: first[own] + offset(SWINGS[own], f'{k},powered=true')
+
+    # The door: placed in two blocks by its item, opened by a click on either half. (The water
+    # that stood in a trapdoor has to run off first.)
+    clear(); op.pump(2.0)
+    for slot, own in ((6, 'gems:ruby_door'), (7, 'gems:ruby_trapdoor'), (8, 'gems:ruby_gate')):
+        op.run(f'item replace entity PlugOp hotbar.{slot} with {own} 4')
+    turn(6)
+    op.events.clear(); op.sounds.clear()
+    op.use_on(*ground, 1); op.pump(0.4)
+    halves, placed = [list(updates(op, p)) for p in (at, over)], [n for n, *_ in op.sounds if n.endswith('.place')]
+    hinge = 'left' if is_(at, 'gems:ruby_door[hinge=left]') else 'right'
+    want = [state('gems:ruby_door', f'facing=north,half={h},hinge={hinge},open=false') for h in ('lower', 'upper')]
+    expect([set(h) for h in halves] == [{w} for w in want] and placed == ['minecraft:block.iron.place'] and is_(over, 'gems:ruby_door[facing=north,half=upper,open=false]') and is_(at, '#minecraft:doors'),
+           f'a door is placed in two blocks with its item ({halves}, {want}, {placed})')
+    turn(0)
+    op.run('item replace entity PlugOp hotbar.5 with minecraft:air'); turn(5)
+    for pos, open_, what in ((over, 'true', 'opens'), (at, 'false', 'shuts')):
+        op.events.clear(); op.sounds.clear()
+        op.use_on(*pos, 3); op.pump(0.4)
+        halves = [list(updates(op, p)) for p in (at, over)]
+        want = [state('gems:ruby_door', f'facing=north,half={h},hinge={hinge},open={open_}') for h in ('lower', 'upper')]
+        heard = [n for n, *_ in op.sounds if 'door' in n]
+        expect([h[-1:] for h in halves] == [[w] for w in want] and heard == [], f'a click {what} both halves; the player\'s own game plays the sound ({halves}, {want}, {heard})')
+    op.sounds.clear()
+    op.run('setblock %d %d %d minecraft:redstone_block' % (x + 1, fy, z - 2), 0.5)
+    heard = [n for n, *_ in op.sounds if 'door' in n]
+    expect(is_(at, 'gems:ruby_door[open=true,powered=true]') and is_(over, 'gems:ruby_door[open=true]') and heard == ['minecraft:block.copper_door.open'], f'redstone opens it, with the sound of a copper door ({heard})')
+    before = lying_or_held(op, 'gems:ruby_door')
+    op.run('setblock %d %d %d minecraft:air destroy' % over, 0.6)
+    drops = lying_or_held(op, 'gems:ruby_door') - before
+    expect(drops == 1 and is_(at, 'minecraft:air'), f'both halves go, and drop one door ({drops} besides {before})')
+    op.run('kill @e[type=item]')
+
+    # The trapdoor opens by redstone only.
+    clear(); turn(7)
+    op.use_on(*ground, 1); op.pump(0.4)
+    shut = is_(at, 'gems:ruby_trapdoor[facing=south,half=bottom,open=false]')
+    turn(5); op.events.clear()
+    op.use_on(*at, 1); op.pump(0.4)
+    still = list(updates(op, at))
+    op.events.clear(); op.sounds.clear()
+    op.run('setblock %d %d %d minecraft:redstone_block' % (x + 1, fy, z - 2), 0.5)
+    got, want = list(updates(op, at)), state('gems:ruby_trapdoor', 'facing=south,half=bottom,open=true,waterlogged=false')
+    heard = [n for n, *_ in op.sounds if 'door' in n]
+    expect(shut and is_(at, 'gems:ruby_trapdoor[open=true]') and set(still) <= {state('gems:ruby_trapdoor', 'facing=south,half=bottom,open=false,waterlogged=false')} and got[-1:] == [want] and heard == ['minecraft:block.iron_trapdoor.open'],
+           f'a trapdoor of the kind only redstone opens stays shut for a hand ({shut}, {still}, {got}, {want}, {heard})')
+
+    # The gate joins a fence, and opens away from the player.
+    clear(); turn(8)
+    op.use_on(*ground, 1); op.pump(0.4)
+    op.run('setblock %d %d %d minecraft:oak_fence' % (x + 1, fy, z - 2), 0.3)
+    joined = passed(op, 'if block %d %d %d minecraft:oak_fence[west=true]' % (x + 1, fy, z - 2))
+    turn(5); op.events.clear()
+    op.use_on(*at, 3); op.pump(0.4)
+    got, want = list(updates(op, at)), state('gems:ruby_gate', 'facing=north,in_wall=false,open=true')
+    expect(joined and got[-1:] == [want] and is_(at, '#minecraft:fence_gates[open=true]'), f'a gate joins a fence and opens by hand ({joined}, {got}, {want})')
+    op.run('setblock %d %d %d minecraft:cobblestone_wall' % (x + 1, fy, z - 2), 0.4)
+    expect(is_(at, 'gems:ruby_gate[in_wall=true]'), 'and sits lower beside a wall')
+    r = [t for own in SWINGS for t in op.run(f'recipe give PlugOp {own}')]
+    expect(not any('nknown' in t for t in r), f'they have recipes ({r})')
+    clear()
+    for slot in (6, 7, 8): op.run(f'item replace entity PlugOp hotbar.{slot} with minecraft:air')
+    turn(0)
+    return {own: [first[own] + i for i, s in enumerate(states_of(c)) if 'powered=true' in s] for own, c in SWINGS.items()}
 
 def wet_blocks(op, grate, shaped):
     """Plugin blocks in water, and what a plugin does with water (API 0.22). PlugOp stands on a
@@ -1495,7 +1637,7 @@ def gem_beetle(op, host, port):
         n, j = rvi(d, 0)
         for _ in range(n): v, j = rvi(d, j); gone.add(v)
     expect(any('Ruby Beetle' in t for t in r) and {eid, *bones} <= gone, f'it dies with all its bones ({r}, {sorted(gone)})')
-    op.run('kill @e[type=item]', 0.2); op.run('clear', 0.2)
+    op.run('kill @e[type=item]', 0.2); op.run('clear', 0.2); op.run('effect clear PlugOp', 0.2)
 
 SET_PASSENGERS, MOVE_POS, POSITION_SYNC, BLOCK_DISPLAY = 110, 55, 36, 15
 
@@ -2607,14 +2749,14 @@ def companion(op, out, ore_state, block_state, grate_state, shaft_states, shaped
     t = op.table
     rows = {b['id']: b for b in t['blocks']} if t else {}
     ore, blk = rows.get('gems:ruby_ore'), rows.get('gems:ruby_block')
-    expect(t and t['version'] == 5 and t['rest'] == 0 and ore and blk and (ore['carrier'], blk['carrier']) == (ore_state, block_state),
+    expect(t and t['version'] == 6 and t['rest'] == 0 and ore and blk and (ore['carrier'], blk['carrier']) == (ore_state, block_state),
            f'every Java client is sent a table of the plugin blocks and the note block states that carry them ({t}, {ore_state}, {block_state})')
     # Stone (state 1) and a block of iron; an iron pickaxe for the ore (its tool material is
     # diamond ore's), a stone one for the block (iron ore's).
     cutters = [b['carrier'] for b in (t['blocks'] if t else []) if b['id'] == 'gems:gem_cutter']
     expect(len(cutters) == 6 and len(set(cutters)) == 6, f'a block that turns has a row for each way it stands ({cutters})')
-    # Version 5 of the table: leaves, lightning rods, sculk sensors, plants and waxed copper
-    # carry blocks too.
+    # Version 6 of the table: leaves, lightning rods, sculk sensors, plants, waxed copper, doors,
+    # trapdoors and gates carry blocks too.
     rows_of = lambda n: sorted(b['carrier'] for b in (t['blocks'] if t else []) if b['id'] == n)
     others = {n: rows_of(n) for n in ('gems:ruby_grate', 'gems:drive_shaft', *shaped)}
     expect(others['gems:ruby_grate'] == sorted(grate_state) and len(others['gems:drive_shaft']) == 3 and set(shaft_states) <= set(others['gems:drive_shaft']) and all(others[n] == v for n, v in shaped.items()) and len(rows_of('gems:ruby_rose')) == 1 and len(set(rows_of('gems:ruby_wheat'))) == 3,
@@ -4112,6 +4254,16 @@ def main():
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
+    # (Flat worlds are full of slimes, which stand where a block is to go and hurt whoever is in
+    # survival: none come while the gems plugin is played.)
+    of_gems = has_gems and any(p in parts for p in ('gems', 'beetle', 'cart'))
+    if of_gems:
+        op.run('gamerule spawn_mobs false', 0.2)
+        # (One that is killed leaves small ones. Peace takes them all.)
+        was = ''.join(op.run('difficulty')).split()[-1].strip('.§r').lower()
+        op.run('difficulty peaceful', 0.4); op.run(f'difficulty {was}', 0.2)
+        left = passed(op, 'if entity @e[type=slime]')
+        expect(not left and any(was in t.lower() for t in op.run('difficulty')), f'the slimes are gone, and it is as hard as before ({left}, {was})')
     if has_gems and 'gems' in parts:
         gems(op, user, out, host, port)
         gem_cog(op, host, port)
@@ -4122,6 +4274,8 @@ def main():
         gem_beetle(op, host, port)
     if has_gems and ('gems' in parts or 'cart' in parts):
         cart(op)
+    if of_gems:
+        op.run('gamerule spawn_mobs true', 0.2)
     if 'permissions' in parts:
         permissions(op, user, folder)
         vanilla_permissions(op, user, folder)

@@ -31,7 +31,7 @@ enum W {
     Named(&'static [(&'static str, i32)]),
     /// `ByteBufCodecs.holderRegistry`: an entry's number.
     Reg(&'static str),
-    /// `ByteBufCodecs.holder`: the number + 1 (0 would be one written out in full).
+    /// `ByteBufCodecs.holder`: the number + 1, or 0 and an entry written out in full (`in_full`).
     Holder(&'static str),
     Sound,
     /// `ByteBufCodecs.holderSet`: `"#tag"`, an id or a list of ids.
@@ -120,6 +120,29 @@ fn all_from_the_front() -> Tag {
 /// `BlocksAttacks.ItemDamageFunction.DEFAULT`.
 fn one_for_one() -> Tag {
     floats(&[("threshold", 1.0), ("base", 0.0), ("factor", 1.0)])
+}
+
+/// What a registry's entry looks like where one is written out instead of named
+/// (`DIRECT_STREAM_CODEC`).
+fn in_full(reg: &str) -> Option<&'static W> {
+    Some(match reg {
+        "trim_material" => &Rec(&[("palette_id", Id, Must), ("description", Nbt, Must)]),
+        "trim_pattern" => &Rec(&[("asset_id", Id, Must), ("description", Nbt, Must), ("decal", Bool, D::Bool(false))]),
+        "instrument" => &Rec(&[("sound_event", Sound, Must), ("use_duration", Float, Must), ("range", Float, Must), ("durability_damage", Var, D::Int(0)), ("description", Nbt, Must)]),
+        _ => return None,
+    })
+}
+
+/// One entry of a registry, by its number or in full. None when it cannot be written.
+pub fn holder(reg: &str, v: &Tag, b: &mut Vec<u8>) -> Option<()> {
+    match v {
+        Tag::Compound(_) => {
+            b.var(0);
+            write(in_full(reg)?, v, b)?;
+        }
+        _ => b.var(number(reg, v.as_str()?)? + 1),
+    }
+    Some(())
 }
 
 fn layout(name: &str) -> Option<&'static W> {
@@ -213,6 +236,8 @@ fn layout(name: &str) -> Option<&'static W> {
         "entity_data" => &Entity("entity_type"),
         "block_entity_data" => &Entity("block_entity_type"),
         "provides_trim_material" => &Holder("trim_material"),
+        "trim" => &Rec(&[("material", Holder("trim_material"), Must), ("pattern", Holder("trim_pattern"), Must)]),
+        "instrument" => &Holder("instrument"),
         "provides_banner_patterns" => &Set("banner_pattern"),
         "provides_pottery_pattern" => &Reg("decorated_pot_pattern"),
         "lodestone_tracker" => &Rec(&[("target", Rec(&[("dimension", Id, Must), ("pos", Pos, Must)]), May), ("tracked", Bool, D::Bool(true))]),
@@ -400,7 +425,7 @@ fn write(w: &W, v: &Tag, b: &mut Vec<u8>) -> Option<()> {
         Enum(names) => b.var(names.iter().position(|&n| Some(n) == v.as_str())? as i32),
         Named(names) => b.var(names.iter().find(|n| Some(n.0) == v.as_str())?.1),
         Reg(reg) => b.var(number(reg, v.as_str()?)?),
-        Holder(reg) => b.var(number(reg, v.as_str()?)? + 1),
+        Holder(reg) => holder(reg, v, b)?,
         // `ByteBufCodecs.holder`: a registered sound by its number, others in full.
         Sound => {
             let (id, range) = match v {
@@ -627,7 +652,10 @@ fn read(w: &W, r: &mut Reader, depth: u8) -> DResult<Tag> {
             Tag::String(names.iter().find(|x| x.1 == n).ok_or(bad)?.0.to_string())
         }
         Reg(reg) => entry(reg, r.var()?)?,
-        Holder(reg) => entry(reg, r.var()? - 1)?,
+        Holder(reg) => match r.var()? {
+            0 => read(in_full(reg).ok_or(DecodeError("an entry in full"))?, r, depth + 1)?,
+            n => entry(reg, n - 1)?,
+        },
         Sound => match r.var()? {
             0 => {
                 let id = Tag::String(r.str(32767)?.to_string());

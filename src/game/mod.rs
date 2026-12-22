@@ -55,6 +55,7 @@ pub mod particle;
 pub mod physics;
 mod place;
 pub mod recipe;
+pub mod recipe_format;
 pub mod recipe_book;
 pub mod recipe_net;
 pub mod rules;
@@ -1307,9 +1308,14 @@ impl GameHandle {
     }
     /// Run a console or RCON command; returns its output.
     pub async fn server_command(&self, line: String, rcon: bool) -> Vec<String> {
+        self.begin_command(line, rcon).await.unwrap_or_default()
+    }
+    /// The same without waiting: it is on its way to the game when this returns, behind all
+    /// that were given before it.
+    pub fn begin_command(&self, line: String, rcon: bool) -> oneshot::Receiver<Vec<String>> {
         let (reply, rx) = oneshot::channel();
         self.send(ToGame::ServerCommand { line, rcon, reply });
-        rx.await.unwrap_or_default()
+        rx
     }
     /// Run a management server method on the game thread.
     pub async fn management(&self, method: &'static str, param: Option<serde_json::Value>, conn: u32) -> crate::management::RpcResult {

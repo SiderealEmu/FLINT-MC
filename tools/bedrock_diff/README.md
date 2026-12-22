@@ -49,6 +49,7 @@ BDS_EULA=accept ./fetch_bds.sh bds        # Mojang's server 1.26.71, about 330 M
 bedrock_diff run -flint <binary> [-bds <dir>] [-only join,move] [-out dir] [-expected file]
 bedrock_diff report [-out dir] [-expected file]     # report an earlier run again
 bedrock_diff list                                   # the scripts
+bedrock_diff load -flint <binary> -players 30 -mobs 200   # Flint alone: the processor time that many Bedrock players among mobs cost
 ```
 
 - `-shard 2/6` plays the second of six parts of about the same length (CI plays the six
@@ -131,6 +132,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `painting` | a painting hung and taken down |
 | `stand` | an armour stand: placed, dressed piece by piece, undressed, hit, broken, turned by command, dropped from eight blocks |
 | `lead` | a pig on a lead: tied to the player and to a fence, let go, the fence broken |
+| `display` | an item display is shown, turned and given another item: the fox that stands in for it on Bedrock, against a real fox and the `/playanimation` commands on Mojang's server |
 | `landing` | a player jumps off things of different heights onto stone, slime, hay, honey and powder snow, in survival and creative, while another watches; then a pig, a chicken and an armour stand are dropped |
 | `touch` | the player points at boats, minecarts, a cushion, animals, a trader and armour stands holding different things: the text of the touch screens' interact button (checks only) |
 | `itemuse` | axes, honeycomb, shears, hoes, bottles and buckets used on blocks and cauldrons, and a sponge: the block, the item left in hand, sounds and level events |
