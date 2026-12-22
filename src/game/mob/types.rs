@@ -1,5 +1,6 @@
 //! Entity types: the generated vanilla table (`types_gen.rs`) and lookups on it.
 
+use crate::data::reloaded::Reloaded;
 use super::types_gen::{TAGS, TYPES};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -153,11 +154,19 @@ pub fn by_name(name: &str) -> Option<u16> {
     m.get(name.strip_prefix("minecraft:").unwrap_or(name)).copied()
 }
 
-/// Members of an entity type tag ("undead", "skeletons"...); empty if unknown.
+/// Members of one of vanilla's entity type tags ("undead", "skeletons"...) as the data packs
+/// have them now, by id; empty if unknown.
 pub fn tag(name: &str) -> &'static [u16] {
-    static M: OnceLock<HashMap<&'static str, &'static [u16]>> = OnceLock::new();
-    let m = M.get_or_init(|| TAGS.iter().map(|&(n, v)| (n, v)).collect());
-    m.get(name.strip_prefix("minecraft:").unwrap_or(name)).copied().unwrap_or(&[])
+    static M: Reloaded<HashMap<&'static str, Vec<u16>>> = Reloaded::new();
+    let m = M.get_or_init(|| {
+        let ids = |tag: &str| {
+            let mut v: Vec<u16> = crate::data::entity_tags::get(tag).names().iter().filter_map(|n| by_name(n)).collect();
+            v.sort_unstable();
+            v
+        };
+        TAGS.iter().map(|&(n, _)| (n, ids(n))).collect()
+    });
+    m.get(name.strip_prefix("minecraft:").unwrap_or(name)).map_or(&[], |v| v)
 }
 
 #[inline]

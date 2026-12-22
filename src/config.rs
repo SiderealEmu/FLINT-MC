@@ -886,9 +886,10 @@ bedrock_cooldown_indicator = "actionbar"
 
 # Looks across editions: a small resource pack gives one edition's players the other's look,
 # so that what they see fits the rules above. It is made on this server from Mojang's own
-# pictures, which are downloaded once. So far there is Java's look for Bedrock players: the
-# attack indicator (the sword that fills up), sweeping swords, and the hearts and sparkles of
-# strong and enchanted hits.
+# pictures, which are downloaded once. Under Java's rules Bedrock players see Java's attack
+# indicator (the sword that fills up), sweeping swords, the hearts and sparkles of strong and
+# enchanted hits and more; under Bedrock's rules Java players get Bedrock's buttons, tooltips
+# ("+7 Attack Damage") and water.
 [looks]
 # Whose look: "rules" (the edition whose rules [combat] plays by), "java", "bedrock" or "off".
 style = "rules"

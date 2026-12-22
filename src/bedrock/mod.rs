@@ -26,6 +26,7 @@ mod recipes;
 pub mod shared;
 pub mod skin;
 mod sounds;
+mod stand;
 mod structure;
 
 pub use conn::{Parked, frame_block, resume_relayed};

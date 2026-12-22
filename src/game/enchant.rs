@@ -4,10 +4,10 @@
 //! helpers to read and write an item's enchantments.
 
 use super::item::ItemStack;
+use crate::data::reloaded::Reloaded;
 use crate::data::items::{self, tags};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
-use std::sync::OnceLock;
 
 /// Which items an enchantment applies to: an item tag or a list of items.
 enum ItemSet {
@@ -83,7 +83,7 @@ impl Ench {
 
 /// Every enchantment, indexed by Java network id.
 pub fn all() -> &'static [Ench] {
-    static E: OnceLock<Vec<Ench>> = OnceLock::new();
+    static E: Reloaded<Vec<Ench>> = Reloaded::new();
     E.get_or_init(|| {
         let names = crate::data::java_registry("enchantment");
         let mut out: Vec<Ench> = Vec::with_capacity(names.len());
@@ -157,7 +157,7 @@ fn tag_into(name: &str, ids: &[&str], out: &mut Vec<u16>, depth: u8) {
 
 /// An enchantment tag ("in_enchanting_table", "curse"...) as network ids, in tag order.
 pub fn tag(name: &str) -> &'static [u16] {
-    static T: OnceLock<std::sync::Mutex<std::collections::HashMap<String, &'static [u16]>>> = OnceLock::new();
+    static T: Reloaded<std::sync::Mutex<std::collections::HashMap<String, &'static [u16]>>> = Reloaded::new();
     let m = T.get_or_init(Default::default);
     let mut g = m.lock().unwrap();
     if let Some(v) = g.get(name) {

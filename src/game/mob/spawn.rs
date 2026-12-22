@@ -9,6 +9,7 @@ use super::own::OwnMob;
 use super::types_gen::base;
 use super::view::{BlockView, HM_WORLD_SURFACE};
 use super::{Cx, Difficulty, Mob, SpawnReason, attr, fluid};
+use crate::data::reloaded::Reloaded;
 use crate::game::envattr::{self, Attr, Now, Val};
 use crate::data::behavior;
 use crate::data::blocks::{flag, registry};
@@ -365,7 +366,7 @@ fn in_biomes(value: impl Fn(u8) -> Val) -> Biomes {
 }
 
 pub(crate) fn biome_in(biome: u8, tag: &str) -> bool {
-    static T: OnceLock<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>> = OnceLock::new();
+    static T: Reloaded<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>> = Reloaded::new();
     let mut m = T.get_or_init(Default::default).lock().unwrap();
     m.entry(tag.to_string())
         .or_insert_with(|| {
@@ -387,7 +388,7 @@ struct BlockTags {
 }
 
 fn block_tags() -> &'static BlockTags {
-    static T: OnceLock<BlockTags> = OnceLock::new();
+    static T: Reloaded<BlockTags> = Reloaded::new();
     T.get_or_init(|| BlockTags {
         animals: tag("animals_spawnable_on"),
         prevent_inside: tag("prevent_mob_spawning_inside"),

@@ -1077,8 +1077,7 @@ pub fn mount(speed: f32) -> Box<dyn Task> {
         }
         let Some(t) = m.ai.mind.entity(Mem::RideTarget).and_then(|id| cx.scene.get(id)) else { return false };
         if m.dist_sqr(t.pos) < 1.0 {
-            let vehicle = m.b.vehicle_to_ride(m, cx, t.id);
-            cx.push(Action::Mount { passenger: m.id, vehicle, force: false });
+            cx.push(Action::Mount { passenger: m.id, vehicle: t.id, force: false });
         } else {
             look_at_entity(m, t);
             m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(Tracker::entity(t, false), speed, 1)));

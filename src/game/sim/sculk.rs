@@ -9,6 +9,7 @@
 use super::gameevent::{BlockListener, GameCtx};
 use super::update::*;
 use super::*;
+use crate::data::reloaded::Reloaded;
 use crate::game::gameevent::GameEvent;
 use crate::game::vibration::{self, WardenTracker};
 use crate::nbt::{Compound, Tag};
@@ -79,7 +80,7 @@ struct Ids {
 }
 
 fn ids() -> &'static Ids {
-    static X: OnceLock<Ids> = OnceLock::new();
+    static X: Reloaded<Ids> = Reloaded::new();
     X.get_or_init(|| Ids {
         sculk: wl::default_state("sculk"),
         vein: wl::default_state("sculk_vein"),

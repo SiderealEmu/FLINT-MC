@@ -9,6 +9,7 @@
 use super::{component_format, predicate_format};
 use super::enchant_fx::PerLevel;
 use super::envattr::{Attr, Kind, Val};
+use crate::data::reloaded::Reloaded;
 use crate::command::snbt;
 use crate::nbt::{Compound, Tag};
 use parking_lot::RwLock;
@@ -569,13 +570,8 @@ fn opt_bounds(c: &Compound, k: &str) -> DR<Bounds> {
 
 /// Members of a vanilla tag (`tags/<dir>/<name>.json`, nested tags resolved).
 fn tag_cache() -> &'static RwLock<HashMap<String, Option<Vec<String>>>> {
-    static CACHE: OnceLock<RwLock<HashMap<String, Option<Vec<String>>>>> = OnceLock::new();
+    static CACHE: Reloaded<RwLock<HashMap<String, Option<Vec<String>>>>> = Reloaded::new();
     CACHE.get_or_init(|| RwLock::new(HashMap::new()))
-}
-
-/// Forget the tags looked up so far (the data packs changed them).
-pub fn clear_tag_cache() {
-    tag_cache().write().clear();
 }
 
 pub fn tag_members(dir: &str, id: &str) -> Option<Vec<String>> {
@@ -640,7 +636,10 @@ pub fn element_exists(reg: &str, id: &str) -> bool {
         "item" => crate::data::items::item_id(short).is_some(),
         "block" => crate::data::blocks::registry().block(short).is_some(),
         "entity_type" => crate::game::mob::types::by_name(short).is_some() || NON_MOB_ENTITIES.contains(&short),
-        "fluid" => matches!(short, "empty" | "water" | "flowing_water" | "lava" | "flowing_lava"),
+        "fluid" => matches!(short, "empty" | "water" | "lava"),
+        "game_event" => crate::game::gameevent::GameEvent::by_name(short).is_some(),
+        "potion" => crate::game::effect::is_potion(short),
+        "point_of_interest_type" => crate::game::mob::poi::Kind::from_name(short).is_some(),
         "mob_effect" => crate::game::effect::by_name(short).is_some(),
         "worldgen/biome" => crate::data::blocks::registry().biome(short).is_some(),
         "dimension" => true,

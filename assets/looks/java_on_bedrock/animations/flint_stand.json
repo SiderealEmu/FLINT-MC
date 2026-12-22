@@ -1,0 +1,21 @@
+// An armor stand held as Java holds it. The server works out the numbers, for Bedrock's bones hang
+// on each other where Java's stand each on their own, and sets them as variables with the packet
+// that plays this (src/bedrock/stand.rs). "- this" takes back what the stand's own pose did.
+{
+  "format_version": "1.8.0",
+  "animations": {
+    "animation.flint.armor_stand": {
+      "loop": true,
+      "bones": {
+        "baseplate": { "rotation": [ "-this", "-query.body_y_rotation - this", "-this" ] },
+        "waist": { "rotation": [ 0.0, "(variable.armor_stand.hurt_time - query.frame_alpha) > 0 ? math.sin((variable.armor_stand.hurt_time - query.frame_alpha) * 120) * 3 : 0", 0.0 ] },
+        "body": { "rotation": [ "variable.flint_r0x - this", "variable.flint_r0y - this", "variable.flint_r0z - this" ], "position": [ "variable.flint_p0x - this", "variable.flint_p0y - this", "variable.flint_p0z - this" ] },
+        "head": { "rotation": [ "variable.flint_r1x - this", "variable.flint_r1y - this", "variable.flint_r1z - this" ], "position": [ "variable.flint_p1x - this", "variable.flint_p1y - this", "variable.flint_p1z - this" ] },
+        "leftarm": { "rotation": [ "variable.flint_r2x - this", "variable.flint_r2y - this", "variable.flint_r2z - this" ], "position": [ "variable.flint_p2x - this", "variable.flint_p2y - this", "variable.flint_p2z - this" ] },
+        "rightarm": { "rotation": [ "variable.flint_r3x - this", "variable.flint_r3y - this", "variable.flint_r3z - this" ], "position": [ "variable.flint_p3x - this", "variable.flint_p3y - this", "variable.flint_p3z - this" ] },
+        "leftleg": { "rotation": [ "variable.flint_r4x - this", "variable.flint_r4y - this", "variable.flint_r4z - this" ], "position": [ "variable.flint_p4x - this", "variable.flint_p4y - this", "variable.flint_p4z - this" ] },
+        "rightleg": { "rotation": [ "variable.flint_r5x - this", "variable.flint_r5y - this", "variable.flint_r5z - this" ], "position": [ "variable.flint_p5x - this", "variable.flint_p5y - this", "variable.flint_p5z - this" ] }
+      }
+    }
+  }
+}

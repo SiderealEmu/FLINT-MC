@@ -23,7 +23,7 @@ impl Goal for Float {
         flag::JUMP
     }
     fn can_use(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
-        (m.in_water() && m.water.height > m.fluid_jump_threshold()) || m.in_lava()
+        m.floats() || m.in_lava()
     }
     fn every_tick(&self) -> bool {
         true

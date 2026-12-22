@@ -211,7 +211,7 @@ struct LongJump;
 impl LongJump {
     /// `canRun`: on the ground (or in shallow water), with a spot to leap to.
     fn find_spot(m: &mut Mob, cx: &mut Cx) -> bool {
-        if !m.on_ground && !m.in_water() || (m.in_water() && m.water.height > m.fluid_jump_threshold()) || m.in_lava() {
+        if !m.on_ground && !m.in_water() || m.floats() || m.in_lava() {
             return false;
         }
         if m.ai.mind.has(Mem::BreezeJumpTarget) {

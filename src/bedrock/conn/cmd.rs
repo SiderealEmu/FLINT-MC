@@ -655,6 +655,24 @@ impl Conn {
         });
     }
 
+    /// A particle effect named by its id.
+    pub(super) fn spark(&mut self, name: &str, at: [f32; 3]) {
+        self.send(SPAWN_PARTICLE_EFFECT, |b| {
+            b.u8(0);
+            b.zz64(-1);
+            for v in at {
+                b.f32_le(v);
+            }
+            b.str(name);
+            b.bool(false);
+        });
+    }
+
+    /// The sound the pack with Java's look has for this one of Java's.
+    pub(super) fn blow_sound(&self, java: &str) -> Option<String> {
+        if self.java_look && crate::looks::parts().sounds { crate::looks::bedrock::sounds::sound(java) } else { None }
+    }
+
     pub(super) fn cmd_event(&mut self, ev: &CmdEvent) {
         match ev {
             CmdEvent::Title { kind, text } => {
@@ -670,25 +688,14 @@ impl Conn {
             // A sound named by its Java id (`/playsound`, plugins), under Bedrock's name for
             // it. Bedrock has no sound categories.
             CmdEvent::Sound { id, pos, volume, pitch, .. } => {
+                if let Some(name) = self.blow_sound(id) {
+                    return self.play_sound(&name, pos.map(|v| v as f32), *volume, *pitch);
+                }
                 let (name, pitch_by, volume_by) = crate::bedrock::sounds::bedrock(id);
-                self.send(PLAY_SOUND, |b| {
-                    b.str(name);
-                    // The position in eighths of a block.
-                    for v in pos {
-                        b.zz32((v * 8.0) as i32);
-                    }
-                    b.f32_le(*volume * volume_by);
-                    b.f32_le(*pitch * pitch_by);
-                    b.zz32(0); // no looping
-                    b.bool(false); // heard only in range
-                    b.bool(false); // no handle
-                    b.bool(false); // from the start
-                    b.bool(false); // no delay
-                    b.bool(false); // not attached to an entity
-                });
+                self.play_sound(name, pos.map(|v| v as f32), *volume * volume_by, *pitch * pitch_by);
             }
             CmdEvent::StopSound { id, .. } => {
-                let name = id.as_deref().map(|s| crate::bedrock::sounds::bedrock(s).0.to_string());
+                let name = id.as_deref().map(|s| self.blow_sound(s).unwrap_or_else(|| crate::bedrock::sounds::bedrock(s).0.to_string()));
                 self.send(STOP_SOUND, |b| {
                     b.str(name.as_deref().unwrap_or(""));
                     b.bool(name.is_none()); // stop all
@@ -789,15 +796,7 @@ impl Conn {
                             *a += gaussian() * d;
                         }
                     }
-                    self.send(SPAWN_PARTICLE_EFFECT, |b| {
-                        b.u8(0);
-                        b.zz64(-1);
-                        for v in p {
-                            b.f32_le(v);
-                        }
-                        b.str(name);
-                        b.bool(false);
-                    });
+                    self.spark(name, p);
                 }
             }
             CmdEvent::Drifting { .. } => {}

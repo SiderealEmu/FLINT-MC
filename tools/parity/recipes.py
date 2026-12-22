@@ -221,7 +221,9 @@ def tables(p):
         p.both(lambda b: b.use_on(2, -60, 4))
         p.wait(2)
         p.same(f"campfire {what}", "data get block 2 -60 4 CookingTotalTimes")
-        p.wait(14)
+        until = [now(x) + 20 for x in p.s]
+        while any(now(x) < t for x, t in zip(p.s, until)):
+            p.wait(1)
         p.same(f"campfire {what} done", "data get entity @e[type=item,limit=1] Item")
 
 

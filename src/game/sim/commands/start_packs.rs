@@ -58,7 +58,7 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
     crate::world::worldgen::structure::template::set_sources(world.join("generated"), structures);
     start_files::install(files, patches);
     // (A plugin may have asked for a tag before its packs were there.)
-    crate::game::predicate::clear_tag_cache();
+    crate::data::items::tags_changed();
     Ok(notes)
 }
 

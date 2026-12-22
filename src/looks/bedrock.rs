@@ -6,13 +6,39 @@
 //! - The sweep of a sword, the dark hearts of a good hit and the sparkles of an enchanted one,
 //!   which Bedrock does not have: particles of the pack's own with Java's pictures, sizes and
 //!   speeds (`particle` names them).
+//! - Armor stands in any pose, the illusioner, the killer rabbit and the spectral arrow
+//!   (`mobs`), the world border (`border`) and the sounds of a blow (`sounds`).
 //!
 //! `assets/looks/java_on_bedrock` holds the files as they are, without the pictures.
+
+pub mod border;
+mod mobs;
+pub mod sounds;
 
 use crate::game::combat::Meter;
 use crate::plugin::content::BedrockPack;
 use crate::skin::image::Image;
 use serde_json::json;
+
+/// Files of a pack: their names and what is in them.
+type Files = Vec<(String, Vec<u8>)>;
+
+/// Where what is Mojang's comes from: the PNG behind a texture id, a definition of Bedrock's
+/// own pack by its path, and a sound by its name and SHA-1 (`vanilla::client`,
+/// `vanilla::bedrock`).
+pub struct Sources<'a> {
+    pub texture: &'a dyn Fn(&str) -> Result<Vec<u8>, String>,
+    pub sample: &'a dyn Fn(&str) -> Result<serde_json::Value, String>,
+    pub sound: &'a dyn Fn(&str, &str) -> Result<Vec<u8>, String>,
+}
+
+/// What is in the pack that the server has to know of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Parts {
+    pub stands: bool,
+    pub border: bool,
+    pub sounds: bool,
+}
 
 /// Files that go in as they are, but for their lines of comment.
 const FILES: [(&str, &str); 3] = [
@@ -55,13 +81,16 @@ pub fn sword_text(meter: Meter, hotbar: bool) -> String {
     }
 }
 
-/// The pack, from Java's pictures: `texture` gives the PNG behind a texture id.
-pub fn build(texture: impl Fn(&str) -> Result<Vec<u8>, String>) -> Result<BedrockPack, String> {
-    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    for (name, text) in FILES {
-        let bare: String = text.lines().filter(|l| !l.trim_start().starts_with("//")).flat_map(|l| [l, "\n"]).collect();
-        files.push((name.into(), bare.into_bytes()));
-    }
+/// A file of this repository without its lines of comment.
+fn bare(text: &str) -> String {
+    text.lines().filter(|l| !l.trim_start().starts_with("//")).flat_map(|l| [l, "\n"]).collect()
+}
+
+/// The pack, and what is in it. The attack indicator and the particles have to be; of the rest
+/// what cannot be made is left out.
+pub fn build(from: &Sources) -> Result<(BedrockPack, Parts), String> {
+    let texture = from.texture;
+    let mut files: Files = FILES.map(|(name, text)| (name.into(), bare(text).into_bytes())).into();
     for name in SWORD {
         files.push((format!("textures/flint/ui/{name}.png"), plain(&texture(&format!("gui/sprites/hud/{name}"))?)?.encode_png()));
     }
@@ -80,8 +109,24 @@ pub fn build(texture: impl Fn(&str) -> Result<Vec<u8>, String>) -> Result<Bedroc
         files.push((format!("textures/flint/particle/{}.png", s.name), img.encode_png()));
         files.push((format!("particles/flint_{}.json", s.name), text(s.effect(img.w, img.h))));
     }
+    let mut add = |what: &str, made: Result<Files, String>| {
+        let fine = made.is_ok();
+        match made {
+            Ok(more) => files.extend(more),
+            Err(e) => log::warn!("Bedrock players do not get Java's {what} until the next start: {e}"),
+        }
+        fine
+    };
+    let parts = Parts {
+        stands: add("armor stands", mobs::armor_stand(from)),
+        border: add("world border", border::files(from)),
+        sounds: add("sounds of a blow", sounds::files(from)),
+    };
+    add("illusioner", mobs::illusioner(from));
+    add("killer rabbit", mobs::killer_rabbit(from));
+    add("spectral arrow", mobs::spectral_arrow(from));
     files.push(("pack_icon.png".into(), include_bytes!("../../docs/logo/flint-icon-512.png").to_vec()));
-    Ok(BedrockPack::seal("Java's look (Flint)", "Makes the game look as it does on Java Edition, whose rules this server plays by", &files))
+    Ok((BedrockPack::seal("Java's look (Flint)", "Makes the game look as it does on Java Edition, whose rules this server plays by", &files), parts))
 }
 
 /// A picture as plain RGBA (some of Mojang's have a palette).
@@ -197,8 +242,9 @@ pub mod tests {
 
     /// A pack with made-up pictures of the right sizes.
     pub fn pack() -> BedrockPack {
-        build(|id| {
+        let texture = |id: &str| {
             let (w, h) = match id {
+                "misc/forcefield" => (16, 16),
                 _ if id.starts_with("particle/sweep") => (32, 32),
                 _ if id.starts_with("particle/") => (8, 8),
                 _ if id.contains("hotbar") => (18, 18),
@@ -208,8 +254,80 @@ pub mod tests {
             let mut img = Image::new(w, h);
             img.set(0, 0, [id.len() as u8, 9, 9, 255]);
             Ok(img.encode_png())
+        };
+        let (pack, parts) = build(&Sources { texture: &texture, sample: &sample, sound: &|name, _| Ok(name.as_bytes().to_vec()) }).unwrap();
+        assert_eq!(parts, Parts { stands: true, border: true, sounds: true });
+        pack
+    }
+
+    /// As much of Mojang's definitions as is looked at.
+    fn sample(path: &str) -> Result<serde_json::Value, String> {
+        let entity = |id: &str, more: serde_json::Value| {
+            let mut about = json!({ "identifier": id, "textures": {}, "geometry": {}, "animations": {}, "render_controllers": ["controller.render.own"] });
+            for (k, v) in more.as_object().unwrap() {
+                about[k] = v.clone();
+            }
+            json!({ "format_version": "1.10.0", "minecraft:client_entity": { "description": about } })
+        };
+        Ok(match path.strip_prefix("resource_pack/").unwrap() {
+            "entity/arrow.entity.json" => entity("minecraft:arrow", json!({})),
+            "entity/rabbit.entity.json" => entity("minecraft:rabbit", json!({})),
+            "entity/evocation_illager.entity.json" => entity("minecraft:evocation_illager", json!({ "scripts": { "animate": ["controller_general", "controller_move"] } })),
+            "models/entity/evoker.geo.json" => json!({ "format_version": "1.8.0", "geometry.evoker.v1.8": { "bones": [{ "name": "head" }] } }),
+            "models/entity/armor_stand.geo.json" => json!({ "format_version": "1.12.0", "minecraft:geometry": [{ "bones": [{ "name": "baseplate" }, { "name": "waist", "parent": "baseplate" }] }] }),
+            other => return Err(format!("no {other}")),
         })
-        .unwrap()
+    }
+
+    #[test]
+    fn entities_are_mojangs_with_a_second_look() {
+        let files = crate::plugin::zip::read(&pack().zip);
+        for (path, controller) in [("arrow", "spectral_arrow"), ("rabbit", "killer_rabbit"), ("evocation_illager", "illusioner")] {
+            let v = json_of(&files, &format!("entity/{path}.entity.json"));
+            let about = &v["minecraft:client_entity"]["description"];
+            let own = format!("controller.render.flint.{controller}");
+            assert_eq!(about["render_controllers"], json!([{ "controller.render.own": "!query.is_bribed" }, { &own: "query.is_bribed" }]));
+            // Every picture its controller asks for is named by the entity, and in the pack.
+            let drawn = json_of(&files, &format!("render_controllers/flint_{controller}.json"))["render_controllers"][&own].to_string();
+            let textures = about["textures"].as_object().unwrap();
+            assert_eq!(drawn.matches("Texture.").count(), textures.len(), "{drawn}");
+            for (name, picture) in textures {
+                assert!(drawn.contains(&format!("Texture.{name}")), "{name}");
+                file(&files, &format!("{}.png", picture.as_str().unwrap()));
+            }
+        }
+        let evoker = json_of(&files, "entity/evocation_illager.entity.json");
+        assert_eq!(evoker["minecraft:client_entity"]["description"]["scripts"]["animate"], json!([{ "controller_general": "!query.is_bribed" }, "controller_move", { "flint_general": "query.is_bribed" }]));
+        let stand = json_of(&files, "models/entity/armor_stand.geo.json");
+        assert!(stand["minecraft:geometry"][0]["bones"][1].get("parent").is_none());
+    }
+
+    #[test]
+    fn what_cannot_be_fetched_is_left_out() {
+        let png = Image::new(32, 32).encode_png();
+        let texture = |id: &str| if id.starts_with("misc") || id.starts_with("entity") { Err("gone".into()) } else { Ok(png.clone()) };
+        let (pack, parts) = build(&Sources { texture: &texture, sample: &|_| Err("gone".into()), sound: &|_, _| Err("gone".into()) }).unwrap();
+        assert_eq!(parts, Parts::default());
+        assert!(crate::plugin::zip::read(&pack.zip).iter().all(|(n, _)| !n.starts_with("entity") && !n.contains("border") && !n.contains("sound")));
+    }
+
+    #[test]
+    fn the_borders_pieces_and_the_blows_sounds_are_in_it() {
+        let files = crate::plugin::zip::read(&pack().zip);
+        for moves in [border::Moves::Still, border::Moves::Grows, border::Moves::Shrinks] {
+            for (axis, slim) in [(0, false), (2, true)] {
+                let id = border::piece(moves, axis, 3, slim);
+                assert_eq!(json_of(&files, &format!("particles/{}.json", id.replace(':', "_")))["particle_effect"]["description"]["identifier"], id);
+            }
+        }
+        let sounds = json_of(&files, "sounds/sound_definitions.json");
+        let own = sounds::sound("minecraft:entity.player.attack.sweep").unwrap();
+        for s in sounds["sound_definitions"][&own]["sounds"].as_array().unwrap() {
+            file(&files, &format!("{}.ogg", s["name"].as_str().unwrap()));
+        }
+        assert_eq!(sounds["sound_definitions"][&own]["sounds"].as_array().unwrap().len(), 7);
+        assert_eq!(sounds["sound_definitions"]["game.player.attack.strong"]["sounds"][0]["volume"], 0.0);
+        assert_eq!(sounds::sound("entity.player.hurt"), None);
     }
 
     fn file<'a>(files: &'a [(String, Vec<u8>)], name: &str) -> &'a [u8] {
@@ -244,7 +362,7 @@ pub mod tests {
                 }
             }
         }
-        assert_eq!(asked, SWORD.len() + 3);
+        assert_eq!(asked, SWORD.len() + 3 + 3 * 2 * 5 * 2);
         // The files the game's own list must be told of.
         for f in json_of(&files, "ui/_ui_defs.json")["ui_defs"].as_array().unwrap() {
             file(&files, f.as_str().unwrap());

@@ -13,7 +13,7 @@ use super::super::motion::view_vector;
 use super::super::nav::{LookKind, MoveKind, NavKind, look_at, look_tick};
 use super::super::path::Path;
 use super::super::scene::Ent;
-use super::super::types_gen::{attr, id as ty, meta};
+use super::super::types_gen::{attr, meta};
 use super::super::{Action, Cx, Damage, Difficulty, Mob, OnHit, combat};
 use super::animal::{BlockTag, ItemTag, animal_interact, use_item};
 use super::tame::{is_angry, is_angry_at, stop_being_angry, update_anger};
@@ -887,7 +887,7 @@ impl Goal for BecomeAngry {
     goal_any!();
 }
 
-/// Whether bees live in it and it is one (`EntityTypeTags.BEEHIVE_INHABITORS`).
+/// Whether hives let it out again (`EntityTypeTags.BEEHIVE_INHABITORS`).
 pub fn lives_in_hives(t: u16) -> bool {
-    t == ty::BEE
+    super::super::types::is(t, "beehive_inhabitors")
 }

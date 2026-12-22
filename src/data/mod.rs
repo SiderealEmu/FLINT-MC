@@ -12,6 +12,7 @@ pub mod block_entities;
 pub mod sounds;
 pub mod start_files;
 pub mod entity_tags;
+pub mod reloaded;
 pub mod entry_check;
 #[rustfmt::skip]
 mod items_gen;
@@ -31,7 +32,7 @@ pub static JAVA_CONFIG: &[u8] = include_bytes!("../../assets/java_config.bin");
 /// order, spelled out, as clients do not know them (`RegistrySynchronization.packRegistry`).
 pub fn java_config() -> &'static [u8] {
     static C: OnceLock<Vec<u8>> = OnceLock::new();
-    if !start_files::any() {
+    if !start_files::any() && !bedrocks_water() {
         return JAVA_CONFIG;
     }
     C.get_or_init(|| {
@@ -41,7 +42,7 @@ pub fn java_config() -> &'static [u8] {
         while r.remaining() > 0 {
             let n = r.uvar().unwrap() as usize;
             let frame = r.take(n).unwrap();
-            let body = registry_packet(frame).and_then(|(reg, names)| with_pack_entries(reg, names));
+            let body = registry_packet(frame).and_then(|(reg, names)| with_pack_entries(reg, names, bedrocks_water()));
             let frame = body.as_deref().unwrap_or(frame);
             out.uvar(frame.len() as u32);
             out.extend_from_slice(frame);
@@ -70,10 +71,26 @@ fn registry_packet(frame: &'static [u8]) -> Option<(&'static str, Vec<&'static s
     Some((reg.strip_prefix("minecraft:").unwrap_or(reg), names))
 }
 
-/// A registry's packet with the data packs' entries. None: they have none for it.
-fn with_pack_entries(reg: &str, vanilla: Vec<&str>) -> Option<Vec<u8>> {
+/// Whether Java players see water as it is on Bedrock (`looks`).
+fn bedrocks_water() -> bool {
+    crate::looks::is(crate::looks::Style::Bedrock)
+}
+
+/// A registry's packet with the data packs' entries, and with Bedrock's water in the biomes they
+/// leave alone if that is wanted. None: vanilla's packet will do.
+fn with_pack_entries(reg: &str, vanilla: Vec<&str>, water: bool) -> Option<Vec<u8>> {
     use crate::net::buf::Put;
-    let own: std::collections::BTreeMap<String, &serde_json::Value> = start_files::entries(reg).map(|(id, v)| (start_files::full(id), &**v)).collect();
+    use std::borrow::Cow;
+    let mut own: std::collections::BTreeMap<String, Cow<serde_json::Value>> = start_files::entries(reg).map(|(id, v)| (start_files::full(id), Cow::Borrowed(&**v))).collect();
+    if water && reg == "worldgen/biome" {
+        for name in &vanilla {
+            let short = name.strip_prefix("minecraft:").unwrap_or(name);
+            let Some(mut j) = items::datapack_json(&format!("worldgen/biome/{short}")).filter(|_| !own.contains_key(&start_files::full(name))) else { continue };
+            if crate::looks::java::bedrock_water(short, &mut j) {
+                own.insert(start_files::full(name), Cow::Owned(j));
+            }
+        }
+    }
     if own.is_empty() {
         return None;
     }

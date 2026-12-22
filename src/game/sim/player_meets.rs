@@ -62,7 +62,7 @@ impl Sim {
         let teams = if self.cmd.scores.teams.is_empty() { Teams::default() } else { self.scene_teams() };
         let world = self.world.clone();
         let region = Region::new(&world);
-        let moves = p.is_flying() || !motion::climbs_at(&region, at.map(|v| v.floor() as i32));
+        let moves = p.is_flying() || !motion::climbs_at(&region, at.map(|v| v.floor() as i32), p.fall_flying);
         let (mut pushed, mut back) = ([0.0; 3], [0.0; 3]);
         for (_, e) in &touched {
             if !e.pushable() || motion::climbing(e, e.pos, &region) || !teams.may_push(&me.team, &e.team) {

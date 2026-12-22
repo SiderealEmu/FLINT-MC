@@ -13,6 +13,7 @@ use super::way::{self, Deed, Effects, Kind as EffectKind, Met, Move};
 use super::{Cx, DEG, Damage, FluidContact, Mob, combat, cos, sin};
 use crate::data::blocks::{flag as bflag, registry};
 use crate::data::items::block_extra;
+use crate::data::reloaded::BlockTag;
 use crate::game::DamageKind;
 use crate::game::collide::{self, Who};
 use crate::game::gameevent::GameEvent;
@@ -585,7 +586,7 @@ fn restitute(m: &mut Mob, cx: &mut Cx, effect_state: u16, xc: bool, zc: bool, mv
 
 /// `Entity.isStateClimbable`.
 pub fn climbable_state(state: u16) -> bool {
-    tag_has("climbable", state) || block_name(state) == "powder_snow"
+    blocks::climbable(state) || block_name(state) == "powder_snow"
 }
 
 /// `Entity.applyMovementEmissionAndPlaySound`: step sounds while walking, wing flaps in the
@@ -745,25 +746,27 @@ pub fn move_relative(m: &mut Mob, speed: f32, input: [f64; 3]) {
 /// `LivingEntity.onClimbable` (no `lastClimbablePos` bookkeeping: it only feeds death
 /// messages).
 pub fn on_climbable(m: &Mob, v: &dyn BlockView) -> bool {
-    m.b.climbing(m).unwrap_or_else(|| climbs_at(v, m.block_pos()))
+    m.b.climbing(m).unwrap_or_else(|| climbs_at(v, m.block_pos(), false))
 }
 
-/// Whether one can climb with the feet in this block.
-pub fn climbs_at(v: &dyn BlockView, p: [i32; 3]) -> bool {
+/// Whether one can climb with the feet in this block (not while gliding through blocks
+/// that let gliders pass).
+pub fn climbs_at(v: &dyn BlockView, p: [i32; 3], gliding: bool) -> bool {
+    static GLIDE_THROUGH: BlockTag = BlockTag::new("can_glide_through");
     let s = state_at(v, p);
-    match blocks::special(s) {
-        Special::Ladder | Special::Scaffolding | Special::Climbable => true,
-        _ => {
-            // An open trapdoor above a ladder with the same facing.
-            let reg = registry();
-            if reg.acts_as(s).ends_with("_trapdoor") && reg.prop(s, "open") == Some("true") {
-                let below = state_at(v, [p[0], p[1] - 1, p[2]]);
-                blocks::special(below) == Special::Ladder && reg.prop(below, "facing") == reg.prop(s, "facing")
-            } else {
-                false
-            }
-        }
+    let reg = registry();
+    if gliding && GLIDE_THROUGH.has(reg.block_index(s)) {
+        return false;
     }
+    if blocks::climbable(s) {
+        return true;
+    }
+    // An open trapdoor above a ladder with the same facing.
+    if reg.acts_as(s).ends_with("_trapdoor") && reg.prop(s, "open") == Some("true") {
+        let below = state_at(v, [p[0], p[1] - 1, p[2]]);
+        return blocks::special(below) == Special::Ladder && reg.prop(below, "facing") == reg.prop(s, "facing");
+    }
+    false
 }
 
 fn handle_on_climbable(m: &mut Mob, v: &dyn BlockView, d: [f64; 3]) -> [f64; 3] {
@@ -899,7 +902,7 @@ fn travel_in_fluid(m: &mut Mob, cx: &mut Cx, input: [f64; 3]) {
         jump_out_of_fluid(m, cx, old_y);
     }
     // floatInLiquidWhileRidden
-    if !m.passengers.is_empty() && m.tagged("can_float_while_ridden") && m.water.height.max(m.lava.height) > m.fluid_jump_threshold() {
+    if !m.passengers.is_empty() && m.tagged("can_float_while_ridden") && m.floats() {
         m.vel[1] += 0.04_f32 as f64;
     }
 }
@@ -1215,7 +1218,14 @@ fn update_swimming(m: &mut Mob, cx: &Cx) {
     if b.update_swimming(m, cx) {
         return;
     }
-    let swim = if m.swimming { m.sprinting && m.in_water() } else { m.sprinting && m.water.eyes && fluid::of(state_at(cx.view, m.block_pos())).is_water() };
+    let tag = &fluid::SWIMMABLE;
+    let swim = m.sprinting
+        && if m.swimming {
+            m.in_fluid(tag)
+        } else {
+            ((m.water.eyes && tag.has(crate::data::behavior::WATER)) || (m.lava.eyes && tag.has(crate::data::behavior::LAVA)))
+                && fluid::of(state_at(cx.view, m.block_pos())).is_in(tag)
+        };
     if swim != m.swimming {
         m.swimming = swim;
         m.set_shared_flag(super::data::flag::SWIMMING, swim);
@@ -2123,7 +2133,7 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
 /// (Mobs that never climb, and spiders, which do it their own way, have said so already.)
 pub fn climbing(e: &super::scene::Ent, at: [f64; 3], v: &dyn BlockView) -> bool {
     use super::scene::Ent;
-    e.living() && !e.has(Ent::NO_LADDERS | Ent::FLYING) && climbs_at(v, at.map(|c| c.floor() as i32))
+    e.living() && !e.has(Ent::NO_LADDERS | Ent::FLYING) && climbs_at(v, at.map(|c| c.floor() as i32), false)
 }
 
 /// `LivingEntity.isPushable`.
