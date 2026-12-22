@@ -1650,6 +1650,14 @@ identity, so a login naming a player who is already on the console is taken as a
   compares every block after 1, 2, 4, 7, 12, 25 and 50 ticks. `shrink` finds the fewest blocks of a
   pile that still differ. Of the first 256 piles 95 differed, of the last 640 none. The rules it
   taught are held by `sim/shape_tests.rs`.
+  With `THINGS=1` it throws items, orbs, falling blocks, TNT, minecarts, boats, armour stands and
+  arrows into the piles and compares where they are and how fast they go. Each pile stands there
+  twice, so what vanilla rolls dice for is known and left out. It taught that a vanilla shape
+  stops what is caught inside it at the next cell of the grid the shape is cut into, not only at
+  its outside (`game/collide.rs`, `assets/shape_grids.bin` from
+  `tools/extractor/ShapeGridDump.java`), and that bamboo and dripstone stand up to a quarter
+  block beside the middle. What is left (about 1 pile in 40) comes from the order of turns within
+  a tick: falling blocks have theirs before boats and carts here, by their numbers in vanilla.
 - **What is typed for items, names and data.**
   [`tools/parity/item_components.py`](../tools/parity/item_components.py) types thousands of
   values, right and wrong, on a vanilla server and on Flint and compares what is answered and
@@ -2246,7 +2254,7 @@ tools/
   gen_assets.py      regenerates assets/ and src/data/generated.rs
   java_capture.py    minimal Java client that records a server's packets
   chunk_compare.py   compares two servers' chunk packets for the same world
-  extractor/         dumps per-state block properties (light, shapes, outlines) from the vanilla jar
+  extractor/         dumps per-state block properties (light, shapes, outlines, shape grids) from the vanilla jar
   gen_items.py       regenerates the item, loot and Bedrock item tables
   gen_voxel_shapes.py  regenerates the Bedrock block collision shapes (VoxelShapes)
   survival_bot.py    two scripted Java players for the survival checks
