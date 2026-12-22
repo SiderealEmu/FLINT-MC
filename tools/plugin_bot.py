@@ -27,6 +27,9 @@
 # and the boss bar, the sidebar and the text around the player list arrive and change.
 # Toasts arrive as an advancement made and removed, a book as a written book the hand is
 # shown for a moment, and the gems plugin's icon as a character the pack's fonts picture.
+# With the atlas plugin (plugin-sdk/examples/atlas) too, it checks what plugins draw: a map
+# of the land on the screen, in the title of a boss bar that is always the client's first,
+# and the same map as an item in the hand.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
 # table of plugin blocks while it joins, the mod answers it, and then digs them itself.
 #
@@ -272,6 +275,13 @@ def warden(op, user, out, folder):
     line = ''.join(r)
     expect('Excalibur' in line and 'minecraft:sharpness' in line and 'Forged by a plugin' in line and 'warden' in line, f'the game holds the item as vanilla data ({r})')
 
+    # Damage a plugin changes: iron golems take a quarter.
+    op.run(f'summon minecraft:iron_golem {x + 3} {fy} {z} {{NoAI:1b}}', 0.4)
+    op.run('damage @e[type=iron_golem,limit=1] 8 minecraft:generic', 0.4)
+    r = list(op.run('data get entity @e[type=iron_golem,limit=1] Health'))
+    expect(any('98.0f' in c for c in r), f'a plugin changes how much a mob is hurt ({r})')
+    op.run('kill @e[type=!player]')
+
     # Health, food, effects and experience.
     r = list(op.run('heal', 0.8))
     expect(any('Healed to 20 with 1 effect(s), level 1' in c for c in r), f'/heal sets health, effects and experience ({r})')
@@ -353,6 +363,34 @@ def warden(op, user, out, folder):
     expect(passed(op, 'if entity @a[name=PlugOp,gamemode=spectator]'), 'an operator may spectate')
     op.run('gamemode creative PlugOp', 0.4)
     op.run('home', 0.6)
+
+def fishing(op):
+    """The showcase plugin and a fishing rod: cod comes up cooked, two at a time."""
+    back = tuple(op.pos)
+    op.run('tp PlugOp 80.5 ~ 80.5', 0.6)
+    fy = int(round(op.pos[1]))
+    op.run(f'fill 77 {fy - 2} 82 83 {fy - 1} 88 minecraft:water', 0.5)
+    op.run('clear'); op.run('weather clear')
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:fishing_rod[enchantments={lure:5}]', 0.3)
+    count = lambda item: sum(int(n) for c in op.run(f'clear PlugOp minecraft:{item} 0') for n in re.findall(r'Found (\d+)', c))
+    casts = 0
+    # Half of all catches are cod: twenty casts without one are a chance in a million.
+    while casts < 20 and not count('cooked_cod') and not count('cod'):
+        casts += 1
+        yaw, pitch = op.look_at(80.5, fy + 1.0, 85.5)
+        op.events.clear()
+        op.use_item(yaw, pitch)
+        end = time.time() + 20
+        while time.time() < end and not any('fishing_bobber.splash' in str(e[1]) for e in op.events if e[0] == 'sound'):
+            op.pump(0.05)
+        op.use_item(yaw, pitch); op.pump(1.2)
+    cooked, raw = count('cooked_cod'), count('cod')
+    expect(cooked == 2 and raw == 0, f'a plugin changes what is on the hook ({cooked} cooked and {raw} raw cod after {casts} cast(s))')
+    op.run(f'fill 77 {fy - 2} 82 83 {fy - 2} 88 minecraft:dirt')
+    op.run(f'fill 77 {fy - 1} 82 83 {fy - 1} 88 minecraft:grass_block')
+    op.run('clear'); op.run('kill @e[type=item]')
+    op.run(f'tp PlugOp {back[0]} {back[1]} {back[2]}', 0.5)
 
 def server_log(folder):
     p = os.path.join(folder, 'flint.log')
@@ -1934,6 +1972,91 @@ def boss(bot):
             out.append((op,))
     return out
 
+# The boss bar that carries plugins' pictures.
+PICTURES = bytes.fromhex('f117b1c7ba2500000000000000000000')
+
+def picture(bot):
+    """The picture the last title of the pictures' boss bar draws, as the client draws it:
+    {(x from the middle of the screen, y from the top): colour}, and where the pen ends."""
+    line = None
+    for d in bot.got(10):
+        op, j = rvi(d, 16)
+        if d[:16] == PICTURES and op in (0, 3):
+            line = nbt(d, j + 1, d[j])[0]
+    if not line or line.get('font') != 'flint:picture':
+        return None, None
+    out, at = {}, 0
+    for part in line['extra']:
+        for ch in map(ord, part['text']):
+            if ch < 0x4e00:
+                at += ch - 0x180
+                continue
+            row, h, w = (ch - 0x4e00) // 24, (8, 4, 2, 1)[(ch - 0x4e00) % 24 // 6], (32, 16, 8, 4, 2, 1)[(ch - 0x4e00) % 6]
+            out.update({(at + x, row + y): part['color'] for x in range(w) for y in range(h)})
+            at += w + 1
+    return out, at
+
+def atlas(op, out):
+    """The atlas plugin (plugin-sdk/examples/atlas): a map of the land that a plugin draws
+    from whole chunks, on the screen and on a map item."""
+    global EXTRA_JOINS
+    op.run('gamemode creative'); op.run('clear')
+    op.run('bossbar add atlas:other "Other"'); op.run('bossbar set atlas:other players PlugOp')
+    x, y, z = (math.floor(v) for v in op.pos)
+    # One block of gold on the grass, five east and three south of the player.
+    op.run(f'setblock {x + 5} {y - 1} {z + 3} minecraft:gold_block')
+    r = list(op.run('atlas', 1.0))
+    ops = [(d[:16] == PICTURES, rvi(d, 16)[0]) for d in op.got(10)]
+    expect(ops == [(False, 1), (True, 0), (False, 0)] and not r,
+           f'/atlas puts a picture on the screen, in a boss bar that goes above the one that is there ({ops}, {r})')
+    seen, end = picture(op)
+    # 64 by 64 pixels, 4 from the corner, one for each block, the player in the middle.
+    left = 211 - 4 - 64
+    at = lambda dx, dz: (seen or {}).get((left + 32 + dx, 4 + 32 + dz))
+    expect(seen and end == 0 and min(seen) == (left, 4) and max(seen) == (left + 63, 67) and at(0, 0) == at(1, 0) == '#ffffff',
+           f'the picture is in the top right corner with the player in the middle ({end}, {seen and (min(seen), max(seen))}, {at(0, 0)})')
+    expect(at(5, 3) == '#faee4d' and at(5, 5) == '#7fb238', f'its pixels have the colours of the blocks there ({at(5, 3)}, {at(5, 5)})')
+    op.run('bossbar add atlas:third "Third"'); op.run('bossbar set atlas:third players PlugOp')
+    ops = [(d[:16] == PICTURES, rvi(d, 16)[0]) for d in op.got(10)]
+    expect(ops == [(False, 0)], f'a new bar goes below and leaves the picture alone ({ops})')
+    op.run('atlas off')
+    ops = [(d[:16] == PICTURES, rvi(d, 16)[0]) for d in op.got(10)]
+    expect(ops == [(True, 1)], f'/atlas off takes the picture away ({ops})')
+    op.run('bossbar remove atlas:other'); op.run('bossbar remove atlas:third')
+
+    op.run('atlas item', 1.5)
+    drawn = [m for m in map(map_colors, op.got(53)) if m]
+    big = {c >> 2 for m in drawn for c in m}
+    # Two pixels a block: gold is colour 30 of the game's map colours, grass 1.
+    cell = lambda dx, dz: drawn[-1][(64 + dz * 2) * 128 + 64 + dx * 2] >> 2 if drawn and len(drawn[-1]) == 16384 else None
+    expect(cell(5, 3) == 30 and cell(5, 5) == 1, f'/atlas item gives a map with the same land drawn on it ({[len(m) for m in drawn]}, {big}, {cell(5, 3)}, {cell(5, 5)})')
+    r = op.run('clear PlugOp minecraft:filled_map')
+    expect(any('Removed 1 item' in t for t in r), f'the map is an item in the inventory ({r})')
+    loner = Bot('NoAtlas', f'{out}/NoAtlas', decline=True)
+    for _ in range(80):
+        loner.pump(0.05)
+        if loner.pos and loner.id: break
+    EXTRA_JOINS += 1
+    r = list(loner.run('atlas', 1.5))
+    expect(not loner.got(10) and loner.got(53), f'a player without the pack gets the map item instead ({r}, {len(loner.got(10))}, {len(loner.got(53))})')
+    Bot.online.remove(loner); loner.sock.close()
+    op.run(f'setblock {x + 5} {y - 1} {z + 3} minecraft:grass_block')
+
+def map_colors(d):
+    """The pixels a map packet draws, when it draws the whole map."""
+    j = rvi(d, 0)[1] + 2
+    if d[j]:
+        n, j = rvi(d, j + 1)
+        for _ in range(n):
+            j = rvi(d, j)[1] + 3
+            j = text(d, j + 1)[1] if d[j] else j + 1
+    else:
+        j += 1
+    if not d[j]:
+        return None
+    n, j = rvi(d, j + 4)
+    return d[j:j+n]
+
 def scores(bot):
     """The scores the bot got: (holder, objective, value, the text shown for it)."""
     out = []
@@ -2467,7 +2590,8 @@ def main():
     has_gems = any('gems' in x for x in r)
     has_menus = any('menus' in x for x in r)
     has_bank = any('bank' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus + has_bank
+    has_atlas = any('atlas' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -2497,6 +2621,10 @@ def main():
         notices(op)
     if has_bank and 'bank' in parts:
         bank(op, user, folder)
+    if has_atlas:
+        atlas(op, out)
+
+    fishing(op)
 
     # Fall damage is cancelled (after spawn protection runs out): fall ten blocks.
     # Slimes spawn in flat worlds and would hurt a survival player too.
@@ -2512,6 +2640,9 @@ def main():
     op.pump(0.5)
     saved = [c for c in op.chat if 'No fall damage here' in c]
     expect(saved and getattr(op, 'health', 20.0) == 20.0, f'the plugin cancels fall damage ({saved}, health {getattr(op, "health", None)})')
+    # A cactus takes half of what it would.
+    op.run('damage PlugOp 8 minecraft:cactus', 0.4)
+    expect(getattr(op, 'health', 20.0) == 16.0, f'the plugin halves what a cactus does (health {getattr(op, "health", None)})')
     op.run('gamemode creative')
     # Other damage still happens: /kill reaches the plugin's death event.
     op.run('kill PlugUser', 0.6)

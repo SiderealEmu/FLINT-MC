@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.25.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.27.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -115,10 +115,12 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_consume` | a player finishes eating or drinking | yes |
 | `on_game_mode_change` | a player's game mode is about to change | yes |
 | `on_change_dimension` | a player arrived in another dimension | |
-| `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type) | yes |
+| `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type, `amount` is before armor) | `DamageOutcome::Cancel`, or another amount (`Change`) |
 | `on_death`, `on_respawn` | a player died or came back | |
 | `on_entity_spawn` | a mob, dropped item, projectile or other entity appears | yes |
-| `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: yes |
+| `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: `Cancel`, or another amount (`Change`) |
+| `on_fish` | a player reels in a catch | `FishOutcome::Cancel` (an empty hook), or another item (`Replace`) |
+| `on_fish_wait` | a bobber starts to wait for a fish (`ticks`, with Lure counted) | another wait (`FishWaitOutcome::Change`) |
 | `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | |
 | `on_portal` | a player, mob or item is about to go through a portal (`to` is where it leads) | yes (it stays) |
 | `on_sign_change` | a player finished writing on a sign | yes, or other lines (`SignOutcome::Rewrite`) |
@@ -198,7 +200,8 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
 - **The screen:** `show_form` and `close_form`, `show_menu`, `set_menu_item` and
   `close_menu`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
-  `set_tab_list`, `show_toast`, `show_book`: see "Menus and the screen" below. `icon`
+  `set_tab_list`, `show_toast`, `show_book`: see "Menus and the screen" below.
+  `show_picture`, `new_map`, `draw_map`: see "Pictures and maps" below. `icon`
   gives the text that shows a picture of the plugin's own: see "Icons in text".
 - **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
   armor 36-39, offhand 40), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
@@ -244,7 +247,8 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   `highest_block`, `biome`, `is_loaded`, `redstone_power` (the power a block there would
   receive, 0 to 15), `set_redstone_output` (the signal a block of your own gives off),
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
-  state), `show_cracks`.
+  state), `show_cracks`. Many blocks at once:
+  `read_chunk`, `changed_chunks`, `saved_chunks`, see "Whole chunks" below.
 - **Water and lava:** `get_fluid` (what is at a position, how high it stands and which way
   it pushes), `take_fluid` and `place_fluid` (as a bucket does): see [machines](#machines).
 - **Structures that move:** `lift_structure`, `spawn_structure`, `drive_structure`,
@@ -272,7 +276,7 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   the first time. Data with more shape goes into the plugin's own SQL database: see
   "A database" below.
 - **The network:** web requests to the hosts the server's owner allowed the plugin: see
-  "Web requests" below.
+  "Web requests" below. And a web site of the plugin's own: see "A web site" below.
 - **Other plugins:** `publish(topic, payload)` sends a message to every other plugin's
   `on_message`, so plugins can offer each other services without sharing code.
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
@@ -1315,6 +1319,80 @@ player.set_tab_list("§6My server", "§7Have fun");   // "" and "" takes it away
   Java's chest menus), and that a Java game shows a toast for an advancement that is
   taken away again in the next packet (the method plugins for other servers use).
 
+### Pictures and maps
+
+A plugin can draw. On a Java player's screen, over the game like the hotbar:
+
+```rust
+fn content() -> Content {
+    Content::new().pictures()      // the resource pack then carries what draws them
+}
+
+if server::can_show_pictures(p.id) {
+    let picture = ScreenPicture { width: 64, height: 64, pixels, corner: ScreenCorner::TopRight, x: 4, y: 4 };
+    server::show_picture(p.id, "map", &picture)?;      // the same name again changes it
+}
+server::hide_picture(p.id, "map");
+```
+
+and on maps, for everyone:
+
+```rust
+let id = server::new_map()?;       // once: keep the id in `storage`
+server::draw_map(id, 0, 0, 128, 128, &pixels)?;
+server::set_map_markers(id, &[MapMarker { icon: "minecraft:player".into(), x: 64.0, y: 64.0, rotation: p.location.yaw, label: None }])?;
+let item = ItemStack::new("minecraft:filled_map", 1).components(&format!("{{\"minecraft:map_id\":{id}}}"));
+server::give_item(p.id, &item)?;
+```
+
+- A pixel is `0xAARRGGBB`, row by row from the top left, see-through where the alpha is
+  below `0x80` and solid elsewhere.
+- A picture on the screen is at most 96x96 pixels of the game's interface and 128 colours,
+  in the top left, the top middle or the top right, at most 64 pixels down; a player has
+  at most four. It needs the server's resource pack, which a player may refuse:
+  `can_show_pictures` says who has it (from a moment after joining on). The corners are
+  those of a 16:9 window at the GUI scale the game picks by itself; in a wider window the
+  picture stands a little further in.
+- The whole picture travels with every change (a map of 64x64 pixels is some 5 to 15 KB
+  before packing), so change it a few times a second at most, and draw long runs of one
+  colour where you can.
+- It is a Java thing. The game has no such call, so Flint draws the picture as text of a
+  font made of small blocks, in the title of a boss bar whose bar is blank. For that the
+  yellow boss bar is given up: players with such a pack see yellow bars as white ones. The
+  blank bar is always the first, so pictures stay in place whatever bars come and go;
+  while there are pictures, the bars one sees start 19 pixels lower.
+  Bedrock cannot be drawn on from a server this way, so give its players a map.
+- A map's picture is 128x128 pixels in the some 240 colours maps have (each pixel gets the
+  nearest), with up to 64 of the game's own markers on it. Only what changed is sent, to
+  those who carry the map, and the game itself draws nothing on it. The map is kept in the
+  world for good, so make few and use them again.
+- Checked with the code of the Java client that lays out text and boss bars, and with
+  scripted clients; pictures on the screen have not been seen in a real game yet.
+
+### Whole chunks
+
+Asking for blocks one by one is slow when it is thousands of them. `read_chunk` hands
+over a chunk at once: every block (as places in a list of block states, each with the
+colour maps give it), light, the highest block of each column and the biomes there.
+
+```rust
+if let Some(chunk) = server::read_chunk(ChunkPos { dimension: Dimension::Overworld, x: 0, z: 0 }) {
+    let top = chunk.surface[z * 16 + x];
+    info!("{} in {}", chunk.block(x, top, z), chunk.biomes[chunk.surface_biomes[z * 16 + x] as usize]);
+}
+let news = server::changed_chunks(Dimension::Overworld, self.seen);      // since the last call
+self.seen = news.upto;
+```
+
+- A chunk that is not in memory is read from the world's files; one that was never made
+  gives `None` and stays that way.
+- `saved_regions` and `saved_chunks` list what the files hold, to go through a whole
+  world a few chunks at a time (a chunk takes a millisecond or so: mind `timeout_ms`, and
+  do long work in slices from a timer).
+- `changed_chunks` lists the chunks that were made or had a block changed since the last
+  call, whatever changed them. The count begins again when the server starts: do not store
+  it, begin with 0 in `enable`.
+
 ### A database
 
 Every plugin has a SQL database of its own (SQLite), made the first time it is used:
@@ -1408,15 +1486,49 @@ fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, Stri
 - Requests leave with the user agent `Flint-plugin/<id>`, and through the proxy the
   server's environment names (`HTTPS_PROXY`), if any.
 
+### A web site
+
+A plugin can show web pages: a map of the world, a shop, statistics. The server answers
+the browsers itself, away from the game, with pages the plugin set and files from its
+folder; a visitor never makes the plugin run. It listens only where the owner says so:
+
+```toml
+[plugins.web]
+atlas = "0.0.0.0:8123"        # this plugin's site, for everyone who can reach port 8123
+```
+
+```rust
+server::web_page("/", "text/html; charset=utf-8", Some(include_bytes!("index.html")))?;
+server::web_folder("/tiles", "web/tiles")?;       // plugins/atlas/web/tiles/a.png is /tiles/a.png
+server::web_page("/live.json", "application/json", Some(json.as_bytes()))?;      // again whenever it changes
+if server::web_address().is_none() {
+    warn!("give the site an address: [plugins.web] atlas = \"0.0.0.0:8123\" in flint.toml");
+}
+```
+
+- A page comes before a file at the same path. `None` as its text takes it away, and all
+  of it goes when the plugin stops. Pages hold 16 MiB in all (files as much as you like),
+  and text is sent compressed.
+- Paths have letters, digits and `-_.~+@,=` between slashes. Files whose name starts with
+  a dot are not shown, nor anything outside the folder.
+- Browsers ask again each time and are told when nothing changed, so changes show at once
+  and cost little otherwise.
+- `GET` and `HEAD` only: a page cannot send anything to the plugin. There is no
+  encryption either; for `https` the owner puts a web server such as Caddy or nginx in
+  front and gives the plugin `127.0.0.1:8123`.
+- Everyone who can reach the address can read all of it, so leave out what is not theirs
+  to know.
+
 ### Examples
 
 The [`examples/`](examples) folder shows all of this.
 
 - [`hello`](examples/hello/src/lib.rs) is the smallest plugin.
 - [`showcase`](examples/showcase/src/lib.rs) has commands with tab completion, a chat
-  filter, protected blocks, timers, kits and saved files.
+  filter, protected blocks, timers, kits and saved files. Falls do not hurt, cactuses
+  half as much, fish bite twice as fast, and cod comes out of the water cooked.
 - [`warden`](examples/warden/src/lib.rs) works with the world: homes kept in the store,
-  pets that nothing can hurt (falls and fire included), named and enchanted items,
+  pets that nothing can hurt (falls and fire included), tougher iron golems, named and enchanted items,
   containers, refused logins, mobs that may not spawn, TNT that breaks nothing and that
   dispensers will not fire, fire that does not spread, emerald blocks that pistons
   cannot move, items kept out of portals, a sign filter, secret books that stay
@@ -1446,6 +1558,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`bank`](examples/bank/src/lib.rs) keeps coins in its database (accounts, payments
   in a transaction, the richest players, each player's history) and posts every payment
   to a web address, such as a Discord webhook, once the owner allows its host.
+- [`atlas`](examples/atlas/src/lib.rs) draws the land around a player from whole chunks:
+  on a Java player's screen, on a map in anyone's hand and on a web page.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 
@@ -1459,8 +1573,8 @@ cargo build --release --target wasm32-wasip2 --workspace
 ### Not in the API yet
 
 Items with uses beyond food, tools and armour (bows, shields, throwables), fluids of a
-plugin's own, item menus players can put
-items into, pictures placed freely on the HUD (an icon goes where text goes), the
+plugin's own, item menus players can put items into, pictures on a Bedrock player's
+screen or in the lower half of a Java one's, the
 names in the player list and scoreboard teams (plugins can use the vanilla commands
 for these through `run_command`), plugin recipes in Java's recipe book, brewing in a
 bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`), and
@@ -1486,13 +1600,16 @@ database_max_mb = 256  # how big each plugin's database may grow
 
 [plugins.network]      # the hosts each plugin may send web requests to (none by default)
 # bank = ["discord.com"]
+
+[plugins.web]          # where each plugin may show its web site (nowhere by default)
+# atlas = "0.0.0.0:8123"
 ```
 
 - A plugin that panics, runs out of memory or runs longer than `timeout_ms` in one event is
   stopped and disabled. Its commands disappear, the error is logged, and the server and
   other plugins carry on. `/plugins reload` starts it again.
 - Plugins see only their own data folder and their own database. They have no network
-  access beyond the web requests the owner allows them, no environment variables and no
+  access beyond the web requests and the web site the owner allows them, no environment variables and no
   other files.
 - Plugins run on the game thread between ticks and must not wait. `std::thread::sleep`
   returns at once. Use `server::schedule` to do something later.

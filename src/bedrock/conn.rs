@@ -887,7 +887,7 @@ impl Conn {
         self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
         // The resource pack built from what plugins add (their items' icons and names),
         // if they add anything: the client downloads it over this connection.
-        let pack = content::get().map(|c| &c.bedrock);
+        let pack = content::get().and_then(|c| c.bedrock_pack());
         let required = pack.is_some() && self.cfg.plugins.require_pack;
         self.send(RESOURCE_PACKS_INFO, |b| {
             b.bool(required);
@@ -917,7 +917,7 @@ impl Conn {
     /// ResourcePackStack: the packs the client applies, in order (the plugin pack if
     /// there is one), which ends the pack exchange.
     fn pack_stack(&mut self) {
-        let pack = content::get().map(|c| &c.bedrock);
+        let pack = content::get().and_then(|c| c.bedrock_pack());
         let required = pack.is_some() && self.cfg.plugins.require_pack;
         self.send(RESOURCE_PACK_STACK, |b| {
             b.bool(required);
@@ -938,7 +938,7 @@ impl Conn {
     /// how the plugin pack will arrive. The client then asks for it piece by piece.
     /// False when it asked for nothing this server has.
     fn pack_offer(&mut self, wanted: &[String]) -> bool {
-        let Some(p) = content::get().map(|c| &c.bedrock) else { return false };
+        let Some(p) = content::get().and_then(|c| c.bedrock_pack()) else { return false };
         let id = p.id.to_string();
         if !wanted.iter().any(|w| w.split('_').next().is_some_and(|u| u.eq_ignore_ascii_case(&id))) {
             log::debug!("bedrock {}: asked for packs {wanted:?}, not the server's {id}", self.link.peer());
@@ -959,7 +959,7 @@ impl Conn {
 
     /// One piece of the plugin pack, as the client asked for it.
     fn pack_chunk(&mut self, pack_id: &str, index: u32) -> io::Result<()> {
-        let Some(p) = content::get().map(|c| &c.bedrock) else { return Err(err("no pack to send")) };
+        let Some(p) = content::get().and_then(|c| c.bedrock_pack()) else { return Err(err("no pack to send")) };
         let start = index as usize * PACK_CHUNK;
         if start >= p.zip.len() || !pack_id.split('_').next().is_some_and(|u| u.eq_ignore_ascii_case(&p.id.to_string())) {
             return Err(err("bad resource pack chunk request"));

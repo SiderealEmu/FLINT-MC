@@ -22,6 +22,8 @@ use crate::game::time as wt;
 use crate::game::turn;
 use crate::nbt::{Compound, Tag};
 use crate::plugin::models::{self, Look};
+use crate::game::map;
+use crate::plugin::pictures;
 use crate::plugin::{self as pl, Blast, BlockCause, CommandSender, Ev, Queued, content};
 use crate::text::Text;
 use commands::Origin;
@@ -122,6 +124,63 @@ fn state_string(state: u16) -> String {
         s.push(']');
     }
     s
+}
+
+/// A chunk as plugins get it whole (`read-chunk`).
+fn chunk_blocks(c: &crate::world::chunk::Chunk) -> pl::ChunkBlocks {
+    use crate::world::chunk::HM_WORLD_SURFACE;
+    let first = c.dim.first_section();
+    let end = c.highest_non_empty_section().map_or(first, |s| s + 1).max(first);
+    let count = (end - first) * 4096;
+    let mut states: Vec<u16> = Vec::new();
+    let mut place: HashMap<u16, u16> = HashMap::new();
+    let mut number = |s: u16| {
+        *place.entry(s).or_insert_with(|| {
+            states.push(s);
+            (states.len() - 1) as u16
+        })
+    };
+    let mut blocks: Vec<u16> = Vec::with_capacity(count);
+    let mut light: Vec<u8> = Vec::with_capacity(count);
+    for s in first..end {
+        let (pal, idx) = c.sections[s].blocks.compact();
+        let pal: Vec<u16> = pal.into_iter().map(&mut number).collect();
+        match idx {
+            None => blocks.resize(blocks.len() + 4096, pal[0]),
+            Some(idx) => blocks.extend(idx.into_iter().map(|i| pal[i as usize])),
+        }
+        // Light sections start one below the world's.
+        let (sky, glow) = (&c.sky[s + 1], &c.block_light[s + 1]);
+        light.extend((0..4096).map(|i| sky.get(i) << 4 | glow.get(i) & 15));
+    }
+    let bottom = MIN_Y + first as i32 * 16;
+    let tops = &c.heightmaps[HM_WORLD_SURFACE];
+    let surface: Vec<i32> = tops.iter().map(|h| (*h as i32 + MIN_Y - 1).max(bottom - 1)).collect();
+    let mut seen: Vec<u8> = Vec::new();
+    let surface_biomes = (0..256)
+        .map(|i| {
+            let y = (surface[i as usize] - MIN_Y).clamp(0, crate::world::HEIGHT - 1);
+            let b = c.biome_at(i & 15, y, i >> 4);
+            seen.iter().position(|s| *s == b).unwrap_or_else(|| {
+                seen.push(b);
+                seen.len() - 1
+            }) as u8
+        })
+        .collect();
+    pl::ChunkBlocks {
+        min_y: bottom,
+        palette: states.iter().map(|s| state_string(*s)).collect(),
+        map_colors: states.iter().map(|s| map::plain_rgb(*s)).collect(),
+        blocks,
+        light,
+        surface,
+        biomes: seen.iter().map(|b| format!("minecraft:{}", registry().biomes.get(*b as usize).map_or("plains", |b| b.0))).collect(),
+        surface_biomes,
+    }
+}
+
+fn same_picture(a: &pl::ScreenPicture, b: &pl::ScreenPicture) -> bool {
+    (a.width, a.height, a.corner as u8, a.x, a.y) == (b.width, b.height, b.corner as u8, b.x, b.y) && a.pixels == b.pixels
 }
 
 fn api_dim(d: Dim) -> pl::Dimension {
@@ -429,7 +488,7 @@ impl Sim {
     /// Lend the simulation to the plugins for one call (None: no plugins, or they are
     /// busy). Afterwards: command lists go out again if plugin commands changed, and the
     /// events that happened during the call are delivered.
-    fn with_plugins<R>(&mut self, f: impl FnOnce(&mut pl::Runtime, &mut (dyn pl::Host + 'static)) -> R) -> Option<R> {
+    pub(super) fn with_plugins<R>(&mut self, f: impl FnOnce(&mut pl::Runtime, &mut (dyn pl::Host + 'static)) -> R) -> Option<R> {
         let mut rt = self.plugins.begin()?;
         // A plugin may reach into another dimension: the game goes on in this one.
         let level = self.dim();
@@ -564,6 +623,11 @@ impl Sim {
             return Err("that position is not loaded".into());
         }
         Ok([pos.x, pos.y, pos.z])
+    }
+
+    /// A map this plugin made.
+    fn plug_map(&mut self, plugin: &str, id: i32) -> Result<&mut map::MapData, String> {
+        self.maps.get(id).filter(|m| m.plugin.as_deref() == Some(plugin)).ok_or_else(|| format!("map {id} is not one this plugin made"))
     }
 
     /// The live inventory of a container block (its loot unpacked), if it is one.
@@ -826,6 +890,11 @@ impl Sim {
                 }
             }
         }
+        for id in sc.pictures.keys() {
+            if let Some(p) = self.players.get(id) {
+                p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: pictures::BAR, op: BossOp::Remove })));
+            }
+        }
         for id in sc.sidebars.keys() {
             self.sidebar_gone(*id);
         }
@@ -859,11 +928,12 @@ impl Sim {
     pub(super) fn plugin_quit(&mut self, id: i32) {
         // What plugins had on this player's screen went with the connection.
         let sc = &mut self.plugins.screens;
-        if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty()) {
+        if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
             sc.bars.remove(&id);
             sc.sidebars.remove(&id);
+            sc.pictures.remove(&id);
         }
         if !self.plugins.wants(Ev::Quit) || self.plugins.busy() {
             return;
@@ -959,14 +1029,51 @@ impl Sim {
         ok
     }
 
-    /// A player is about to be hurt: false when a plugin cancelled.
-    pub(super) fn plugin_damage(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
+    /// A player is about to be hurt: how much, after plugins had their say (None: a plugin
+    /// cancelled).
+    pub(super) fn plugin_damage(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> Option<f32> {
         if !self.plugins.wants(Ev::Damage) || self.plugins.busy() {
-            return true;
+            return Some(amount);
         }
-        let Some(p) = self.api_player(id) else { return true };
+        let Some(p) = self.api_player(id) else { return Some(amount) };
         let cause = format!("minecraft:{}", kind.name());
-        self.with_plugins(|rt, h| rt.on_damage(h, &p, amount, &cause, attacker)).unwrap_or(true)
+        self.with_plugins(|rt, h| rt.on_damage(h, &p, amount, &cause, attacker)).unwrap_or(Some(amount))
+    }
+
+    /// A player reels in `stack`: what is on the hook after plugins had their say (None:
+    /// nothing).
+    pub(super) fn plugin_fish(&mut self, id: i32, at: [f64; 3], stack: ItemStack) -> Option<ItemStack> {
+        if !self.plugins.wants(Ev::Fish) || self.plugins.busy() {
+            return Some(stack);
+        }
+        let (Some(p), Some(item)) = (self.api_player(id), api_stack(&stack)) else { return Some(stack) };
+        let at = self.bobber_loc(at);
+        let Some(now) = self.with_plugins(|rt, h| rt.on_fish(h, &p, at, &item)) else { return Some(stack) };
+        match now {
+            pl::Catch::Keep => Some(stack),
+            pl::Catch::Nothing => None,
+            pl::Catch::Other(n) => match game_stack(&n) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    log::warn!("a plugin put something impossible on a fishing hook: {e}");
+                    Some(stack)
+                }
+            },
+        }
+    }
+
+    /// How many ticks a player's bobber waits for a fish, after plugins had their say.
+    pub(super) fn plugin_fish_wait(&mut self, id: i32, at: [f64; 3], ticks: i32) -> i32 {
+        if ticks <= 0 || !self.plugins.wants(Ev::FishWait) || self.plugins.busy() {
+            return ticks;
+        }
+        let Some(p) = self.api_player(id) else { return ticks };
+        let at = self.bobber_loc(at);
+        self.with_plugins(|rt, h| rt.on_fish_wait(h, &p, at, ticks as u32)).map_or(ticks, |t| t.min(i32::MAX as u32) as i32)
+    }
+
+    fn bobber_loc(&self, at: [f64; 3]) -> pl::Location {
+        pl::Location { dimension: api_dim(self.dim()), x: snap(at[0]), y: snap(at[1]), z: snap(at[2]), yaw: 0.0, pitch: 0.0 }
     }
 
     pub(super) fn plugin_death(&mut self, id: i32, message: &str) {
@@ -1180,14 +1287,15 @@ impl Sim {
         self.with_plugins(|rt, h| rt.on_entity_spawn(h, &e)).unwrap_or(true)
     }
 
-    /// A mob is about to be hurt: false when a plugin cancelled.
-    pub(super) fn plugin_entity_damage(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
+    /// A mob is about to be hurt: how much, after plugins had their say (None: a plugin
+    /// cancelled).
+    pub(super) fn plugin_entity_damage(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> Option<f32> {
         if !self.plugins.wants(Ev::EntityDamage) {
-            return true;
+            return Some(amount);
         }
-        let Some(e) = self.api_entity(id) else { return true };
+        let Some(e) = self.api_entity(id) else { return Some(amount) };
         let cause = format!("minecraft:{}", kind.name());
-        self.with_plugins(|rt, h| rt.on_entity_damage(h, &e, amount, &cause, attacker)).unwrap_or(true)
+        self.with_plugins(|rt, h| rt.on_entity_damage(h, &e, amount, &cause, attacker)).unwrap_or(Some(amount))
     }
 
     /// A mob's death animation starts (entity event 3, which other entities use for
@@ -2582,6 +2690,95 @@ impl pl::Host for Sim {
             Some(_) if registry().info(self.bs(at)).has(flag::AIR) => return Err("there is no block there".into()),
             Some(p) => self.machine_cracks(at, p),
         }
+        Ok(())
+    }
+
+    // ---------- whole chunks ----------
+
+    fn read_chunk(&mut self, at: pl::ChunkPos) -> Option<pl::ChunkBlocks> {
+        let world = self.worlds.saved(game_dim(at.dimension))?;
+        let c = world.peek_chunk(ChunkPos { x: at.x, z: at.z })?;
+        Some(chunk_blocks(&c))
+    }
+
+    fn saved_regions(&mut self, dimension: pl::Dimension) -> Vec<(i32, i32)> {
+        self.worlds.saved(game_dim(dimension)).map_or_else(Vec::new, |w| w.saved_regions())
+    }
+
+    fn saved_chunks(&mut self, dimension: pl::Dimension, rx: i32, rz: i32) -> Vec<pl::ChunkPos> {
+        let Some(w) = self.worlds.saved(game_dim(dimension)) else { return Vec::new() };
+        w.saved_chunks(rx, rz).into_iter().map(|p| pl::ChunkPos { dimension, x: p.x, z: p.z }).collect()
+    }
+
+    fn changed_chunks(&mut self, dimension: pl::Dimension, since: u64) -> pl::ChunkChanges {
+        let (upto, list) = self.worlds.changed_chunks(game_dim(dimension), since);
+        pl::ChunkChanges { upto, chunks: list.into_iter().map(|p| pl::ChunkPos { dimension, x: p.x, z: p.z }).collect() }
+    }
+
+    // ---------- pictures and maps ----------
+
+    fn show_picture(&mut self, plugin: &str, id: i32, name: &str, picture: &pl::ScreenPicture) -> Result<(), String> {
+        if !self.can_show_pictures(id) {
+            return Err("this player cannot see pictures (Java players who took the server's resource pack can)".into());
+        }
+        let Some(p) = self.players.get(&id) else { return Err("no such player".into()) };
+        let shown = self.plugins.screens.pictures.entry(id).or_default();
+        let (first, full) = (shown.is_empty(), shown.len() >= 4);
+        let key = (plugin.to_string(), name.to_string());
+        match shown.get(&key) {
+            Some(old) if same_picture(old, picture) => return Ok(()),
+            None if full => return Err("a player has at most 4 pictures on the screen".into()),
+            _ => {}
+        }
+        shown.insert(key, picture.clone());
+        let name = pictures::text(shown.values());
+        let op = if first { BossOp::Add { name, progress: 0.0, color: pictures::BLANK_BAR, style: 0, flags: 0 } } else { BossOp::Name(name) };
+        p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: pictures::BAR, op })));
+        Ok(())
+    }
+
+    fn hide_picture(&mut self, plugin: &str, id: i32, name: &str) {
+        let Some(shown) = self.plugins.screens.pictures.get_mut(&id) else { return };
+        if shown.remove(&(plugin.to_string(), name.to_string())).is_none() {
+            return;
+        }
+        let op = if shown.is_empty() { BossOp::Remove } else { BossOp::Name(pictures::text(shown.values())) };
+        if shown.is_empty() {
+            self.plugins.screens.pictures.remove(&id);
+        }
+        if let Some(p) = self.players.get(&id) {
+            p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: pictures::BAR, op })));
+        }
+    }
+
+    fn can_show_pictures(&self, id: i32) -> bool {
+        self.players.get(&id).is_some_and(|p| p.has_pack) && content::get().is_some_and(|c| c.pictures)
+    }
+
+    fn new_map(&mut self, plugin: &str) -> Result<i32, String> {
+        Ok(self.maps.add(map::MapData::of_plugin(plugin)))
+    }
+
+    fn draw_map(&mut self, plugin: &str, id: i32, x: u8, y: u8, width: u8, pixels: &[u32]) -> Result<(), String> {
+        let m = self.plug_map(plugin, id)?;
+        for (i, &c) in pixels.iter().enumerate() {
+            let c = if c >> 31 == 1 { map::nearest(c) } else { 0 };
+            m.update_color(x as usize + i % width as usize, y as usize + i / width as usize, c);
+        }
+        Ok(())
+    }
+
+    fn set_map_markers(&mut self, plugin: &str, id: i32, markers: &[pl::MapMarker]) -> Result<(), String> {
+        let mut list = Vec::with_capacity(markers.len());
+        for k in markers {
+            let ty = map::decoration_id(&k.icon).ok_or_else(|| format!("\"{}\" is not a map marker", k.icon))?;
+            // Half pixels from the middle.
+            let at = |v: f32| ((v - 64.0) * 2.0).round().clamp(-128.0, 127.0) as i8;
+            let rot = ((k.rotation.rem_euclid(360.0) / 22.5).round() as i32 & 15) as u8;
+            let name = k.label.as_ref().filter(|l| !l.is_empty()).map(|l| Text::plain(l.as_str()).0);
+            list.push(map::Deco { ty, x: at(k.x), y: at(k.y), rot, name });
+        }
+        self.plug_map(plugin, id)?.set_markers(list);
         Ok(())
     }
 

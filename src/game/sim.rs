@@ -1401,6 +1401,11 @@ impl Sim {
                 self.bedrock_shield_sneak(id, sneaking);
                 self.player_sneak(id, sneaking)
             }
+            ToGame::HasPack { id } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.has_pack = true;
+                }
+            }
             ToGame::ViewDistance { id, view } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.view = view;
@@ -3568,9 +3573,7 @@ impl Sim {
         if kind.burns_from_stepping() && p.inv.slots[inventory::FEET].enchantment("frost_walker") > 0 {
             return false;
         }
-        if !self.plugin_damage(id, amount, kind, attacker) {
-            return false;
-        }
+        let Some(amount) = self.plugin_damage(id, amount, kind, attacker) else { return false };
         // `Player.hurtServer`: any hurt shakes the parrots off the shoulders.
         self.drop_shoulder_parrots(id);
         self.wake_up(id);

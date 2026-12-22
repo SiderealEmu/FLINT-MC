@@ -51,14 +51,28 @@ pub mod bindings {
 
 pub use bindings::flint::plugin::types::{
     ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos,
-    BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm,
-    Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction,
-    DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode,
-    Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, LootChange, LootEdit,
-    LootEntry, LootPool, MenuClick, MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops,
-    RayTarget, RecipeInput, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, Structure, StructureBlock, StructureMotion, TextField, Toast,
-    ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WornLook,
+    BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandSender,
+    CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue,
+    Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Fluid, FoodSpec, Form, FormField, FormResponse,
+    FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome,
+    LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player, PluginInfo,
+    ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField,
+    SmithingInput, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
+    WornLook,
 };
+
+pub use bindings::flint::plugin::types::{DamageOutcome, FishOutcome, FishWaitOutcome};
+
+/// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
+impl From<Outcome> for DamageOutcome {
+    fn from(o: Outcome) -> DamageOutcome {
+        match o {
+            Outcome::Unhandled => DamageOutcome::Unhandled,
+            Outcome::Allow => DamageOutcome::Allow,
+            Outcome::Cancel => DamageOutcome::Cancel,
+        }
+    }
+}
 
 /// What a plugin can ask of the server.
 pub mod server {
@@ -70,12 +84,13 @@ pub mod prelude {
     pub use crate::server;
     pub use crate::{
         ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockShape,
-        BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem,
-        CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Fluid, FoodSpec,
-        Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, LootChange, LootPool, MenuClick,
-        ModelAxis, ModelPose, Outcome, Player, Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, SignOutcome, StructureBlock, StructureMotion,
-        Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WornLook,
+        BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon,
+        CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome,
+        Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, LootChange,
+        LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player, Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner,
+        ScreenPicture, SignOutcome, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WornLook,
     };
+    pub use crate::{DamageOutcome, FishOutcome, FishWaitOutcome};
     pub use crate::{block_property, db, http, permission};
 }
 
@@ -224,9 +239,20 @@ pub trait Plugin: 'static {
     fn on_book_sign(&mut self, player: Player, title: String, pages: Vec<String>) -> Outcome {
         Outcome::Unhandled
     }
-    /// A player is about to take damage (cancellable).
-    fn on_damage(&mut self, player: Player, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
-        Outcome::Unhandled
+    /// A player is about to take damage (cancellable). `amount` is before armor, shields
+    /// and effects; [`DamageOutcome::Change`] hurts them that much instead.
+    fn on_damage(&mut self, player: Player, amount: f32, cause: String, attacker: Option<i32>) -> DamageOutcome {
+        DamageOutcome::Unhandled
+    }
+    /// A player reels in a catch (`at`: where the bobber floats). Cancel for an empty hook,
+    /// or put something else on it.
+    fn on_fish(&mut self, player: Player, at: Location, item: ItemStack) -> FishOutcome {
+        FishOutcome::Unhandled
+    }
+    /// A player's bobber starts to wait for a fish, which comes near in about `ticks`.
+    /// Answer with fewer for faster fishing.
+    fn on_fish_wait(&mut self, player: Player, at: Location, ticks: u32) -> FishWaitOutcome {
+        FishWaitOutcome::Unhandled
     }
     /// A player died.
     fn on_death(&mut self, player: Player, message: String) -> Outcome {
@@ -241,9 +267,9 @@ pub trait Plugin: 'static {
         Outcome::Unhandled
     }
     /// A mob is about to take damage from anything, falls, fire and drowning included
-    /// (cancellable). Players have [`Plugin::on_damage`].
-    fn on_entity_damage(&mut self, entity: Entity, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
-        Outcome::Unhandled
+    /// (cancellable, and the amount can be changed). Players have [`Plugin::on_damage`].
+    fn on_entity_damage(&mut self, entity: Entity, amount: f32, cause: String, attacker: Option<i32>) -> DamageOutcome {
+        DamageOutcome::Unhandled
     }
     /// A mob died. Players have [`Plugin::on_death`].
     fn on_entity_death(&mut self, entity: Entity, killer: Option<i32>) -> Outcome {
@@ -670,7 +696,12 @@ impl Entity {
 impl Content {
     /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot` and `model`.
     pub fn new() -> Content {
-        Content { items: Vec::new(), blocks: Vec::new(), icons: Vec::new(), recipes: Vec::new(), loot: Vec::new(), models: Vec::new() }
+        Content { items: Vec::new(), blocks: Vec::new(), icons: Vec::new(), recipes: Vec::new(), loot: Vec::new(), models: Vec::new(), pictures: false }
+    }
+    /// The plugin shows pictures on players' screens (`server::show_picture`).
+    pub fn pictures(mut self) -> Content {
+        self.pictures = true;
+        self
     }
     /// A model to put into the world with `server::spawn_model`.
     pub fn model(mut self, model: CustomModel) -> Content {
@@ -697,6 +728,19 @@ impl Content {
     pub fn block(mut self, block: CustomBlock) -> Content {
         self.blocks.push(block);
         self
+    }
+}
+
+impl ChunkBlocks {
+    /// The place in `palette` of the block at `x`, `z` (0 to 15) and height `y`; none above
+    /// and below what the chunk holds, where all is air.
+    pub fn at(&self, x: usize, y: i32, z: usize) -> Option<u16> {
+        let layer = usize::try_from(y - self.min_y).ok()?;
+        self.blocks.get(x + z * 16 + layer * 256).copied()
+    }
+    /// The block state there, as `server::get_block` names it.
+    pub fn block(&self, x: usize, y: i32, z: usize) -> &str {
+        self.at(x, y, z).and_then(|i| self.palette.get(i as usize)).map_or("minecraft:air", String::as_str)
     }
 }
 
@@ -1979,8 +2023,8 @@ pub mod rt {
         fn on_move(player: Player, from: Location, to: Location) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_move(player, from, to))
         }
-        fn on_damage(player: Player, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
-            with(Outcome::Unhandled, |p| p.on_damage(player, amount, cause, attacker))
+        fn on_damage(player: Player, amount: f32, cause: String, attacker: Option<i32>) -> DamageOutcome {
+            with(DamageOutcome::Unhandled, |p| p.on_damage(player, amount, cause, attacker))
         }
         fn on_death(player: Player, message: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_death(player, message))
@@ -2021,6 +2065,12 @@ pub mod rt {
         fn on_sign_change(player: Player, pos: BlockPos, front: bool, lines: Vec<String>) -> SignOutcome {
             with(SignOutcome::Unhandled, |p| p.on_sign_change(player, pos, front, lines))
         }
+        fn on_fish(player: Player, at: Location, item: ItemStack) -> FishOutcome {
+            with(FishOutcome::Unhandled, |p| p.on_fish(player, at, item))
+        }
+        fn on_fish_wait(player: Player, at: Location, ticks: u32) -> FishWaitOutcome {
+            with(FishWaitOutcome::Unhandled, |p| p.on_fish_wait(player, at, ticks))
+        }
         fn on_book_sign(player: Player, title: String, pages: Vec<String>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_book_sign(player, title, pages))
         }
@@ -2054,8 +2104,8 @@ pub mod rt {
         fn on_entity_spawn(entity: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_entity_spawn(entity))
         }
-        fn on_entity_damage(entity: Entity, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
-            with(Outcome::Unhandled, |p| p.on_entity_damage(entity, amount, cause, attacker))
+        fn on_entity_damage(entity: Entity, amount: f32, cause: String, attacker: Option<i32>) -> DamageOutcome {
+            with(DamageOutcome::Unhandled, |p| p.on_entity_damage(entity, amount, cause, attacker))
         }
         fn on_entity_death(entity: Entity, killer: Option<i32>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_entity_death(entity, killer))

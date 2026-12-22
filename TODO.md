@@ -427,7 +427,11 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Toasts, books to read, and icons: pictures of a plugin's own that go wherever
   text goes (chat, titles, boss bars, the sidebar, forms, item names). Tested with
   scripted clients; the official games still to be tried.
-- [ ] Pictures placed freely on the HUD, item menus players can put items into, a true
+- [x] What a map plugin needs: whole chunks read at once and lists of the ones that changed,
+  pictures on a Java player's screen (with the server's pack), maps drawn by plugins for
+  both editions, and a web site of the plugin's own. Tested with scripted clients;
+  pictures on the screen still to be seen in the official game.
+- [ ] Pictures on a Bedrock player's screen, item menus players can put items into, a true
   book screen on Bedrock (today its pages come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
@@ -448,6 +452,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunks coming into play.
   Tested with scripted clients.
+- [x] Plugins change how much a hit hurts (not only cancel it), what comes up on a fishing
+  rod, and how long a fish takes to bite.
 - [x] Moving mobs and other entities between dimensions
 - [ ] SDKs and tested examples for languages other than Rust
 
