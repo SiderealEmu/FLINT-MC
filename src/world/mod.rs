@@ -373,7 +373,7 @@ fn java_load_order(all: &mut Vec<[i32; 3]>) {
         }
         table[at] = Some(p);
     };
-    let mut table = vec![None; 16];
+    let mut table = vec![None; 32];
     for (i, &p) in all.iter().enumerate() {
         put(&mut table, p);
         // Three quarters full: twice the size, filled from the last place to the first.
@@ -2396,6 +2396,31 @@ mod tests {
             java_load_order(&mut v);
             assert_eq!(v, want.iter().map(|&i| all[i]).collect::<Vec<_>>());
         }
+    }
+
+    /// Block entities tick in the order they came to be; a jukebox joins in with its disc.
+    #[test]
+    fn block_entities_take_turns() {
+        let dir = std::env::temp_dir().join(format!("flint-world-turns-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let w = World::open(&dir, 1, 256).unwrap();
+        let of = |name: &str, prop: &str| registry().state(name, |k| (k == prop).then_some("true")).unwrap();
+        let (hopper, furnace, silent, playing) = (of("hopper", ""), of("furnace", ""), of("jukebox", ""), of("jukebox", "has_record"));
+        let turns = |w: &World| {
+            let mut all: Vec<_> = w.tickers().into_iter().flat_map(|(_, l)| l).collect();
+            all.sort_unstable();
+            all.into_iter().map(|(_, p)| p[0]).collect::<Vec<_>>()
+        };
+        for (x, state) in [(40, hopper), (3, hopper), (20, silent), (-9, furnace), (5, hopper)] {
+            w.set_block(x, -60, 0, state);
+        }
+        assert_eq!(turns(&w), [40, 3, -9, 5]);
+        w.set_block(20, -60, 0, playing);
+        // Another block starts anew; the same one in another state does not.
+        w.set_block(40, -60, 0, furnace);
+        w.set_block(3, -60, 0, registry().with_prop(hopper, "enabled", "false"));
+        assert_eq!(turns(&w), [3, -9, 5, 20, 40]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

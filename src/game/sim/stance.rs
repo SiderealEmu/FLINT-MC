@@ -57,7 +57,10 @@ impl Sim {
         // to crawling; with no room even to crawl the pose stays as it was.
         let who = Who::player(p);
         let scale = p.attr(crate::game::attribute::SCALE);
-        let fits = |p: u8| self.player_fits(&who, at, p, scale, slack);
+        // (On Java's server that is asked where the server's own moving of the player took it in
+        // this tick, before it goes back to where the client says it is.)
+        let there = if p.snap.edition == crate::game::Edition::Java { std::array::from_fn(|i| at[i] + p.melee.slid[i]) } else { at };
+        let fits = |p: u8| self.player_fits(&who, there, p, scale, slack);
         let mut new_pose = p.stance.pose;
         if fits(pose::SWIMMING) {
             new_pose = if p.gamemode == 3 || passenger || fits(desired) {

@@ -58,7 +58,7 @@ fn duel(name: &str, rules: Rules, edition: Edition, weapon: ItemStack) -> Duel {
     p.melee.no_cooldown = !rules.cooldown;
     p.inv.set(0, weapon);
     p.last_held = (p.inv.selected, p.inv.held().id);
-    p.refresh_attrs();
+    p.dress();
     p.age = 100;
     let mut d = Duel { t, a, v, rx };
     d.rest(100);
@@ -179,7 +179,7 @@ fn java_knockback_is_the_same_for_both_editions() {
         d.rest(20);
         d.click();
         d.attacker().inv.set(0, stack("iron_sword", 1));
-        d.attacker().refresh_attrs();
+        d.attacker().dress();
         d.attacker().attack_ticker = 100;
         let (dmg, evs) = d.click();
         assert_eq!(dmg, 5.0, "{ed:?}: 6 after 1 does 5 more");
@@ -324,7 +324,7 @@ fn bedrock_rules_match_mojangs_server_for_both_editions() {
         ] {
             d.rest(20);
             d.attacker().inv.set(0, weapon.clone());
-            d.attacker().refresh_attrs();
+            d.attacker().dress();
             assert_eq!(d.click().0, dmg, "{ed:?}: {}", weapon.info().name);
         }
         // Knockback II: 1.12 flat.
@@ -368,12 +368,12 @@ fn reach_is_measured_from_the_eyes_to_the_targets_box() {
         // Creative players reach two blocks further.
         d.rest(20);
         d.attacker().gamemode = 1;
-        d.attacker().refresh_attrs();
+        d.attacker().dress();
         assert_eq!(d.click().0, 1.0, "{ed:?}: creative reach");
         // A strict server can cut the buffer.
         d.rest(20);
         d.attacker().gamemode = 0;
-        d.attacker().refresh_attrs();
+        d.attacker().dress();
         d.t.s.combat.reach_buffer = 0.5;
         d.victim().snap.pos.z = 0.5 + 3.9;
         assert_eq!(d.click().0, 0.0, "{ed:?}: 3.6 with half a block of buffer");
@@ -452,7 +452,7 @@ fn mobs_are_hit_by_the_same_rules() {
                 let cow = d.t.summon("cow", [0.5, -60.0, 2.0]).unwrap();
                 d.t.mobs.list.get_mut(&cow).unwrap().set_no_ai(true);
                 d.attacker().inv.set(0, stack(weapon, 1));
-                d.attacker().refresh_attrs();
+                d.attacker().dress();
                 d.attacker().attack_ticker = 100;
                 match d.t.players[&a].snap.edition {
                     Edition::Java => {
@@ -511,7 +511,7 @@ fn block_reach_is_measured_from_the_eyes_to_the_block() {
         t.set_block(0, -59, z, stone, false);
         let p = t.players.get_mut(&id).unwrap();
         p.gamemode = 1;
-        p.refresh_attrs();
+        p.dress();
         t.handle(ToGame::Dig { id, action: Dig::Start, x: 0, y: -59, z, face: 1, seq: 1 });
         t.world.get_block(0, -59, z) != stone
     };
@@ -541,7 +541,7 @@ fn blows_at_the_dying_are_heard() {
     let (a, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
     let cow = t.summon("cow", [0.5, -60.0, 2.0]).unwrap();
     t.players.get_mut(&a).unwrap().inv.set(0, stack("netherite_axe", 1));
-    t.players.get_mut(&a).unwrap().refresh_attrs();
+    t.players.get_mut(&a).unwrap().dress();
     t.mobs.list.get_mut(&cow).unwrap().health = 1.0;
     let mut blow = |t: &mut TestSim| {
         t.players.get_mut(&a).unwrap().attack_ticker = 100;

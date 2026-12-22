@@ -368,11 +368,11 @@ impl Sim {
         self.post_piercing(id);
     }
 
-    /// Set a player on fire for at least `ticks` (Fire Aspect), unless fire can't hurt it.
+    /// Set a player on fire for at least `ticks` (Fire Aspect), also where the fire will not
+    /// hurt or last.
     pub(super) fn ignite_player(&mut self, id: i32, ticks: i32) {
-        let Some(p) = self.players.get_mut(&id) else { return };
-        if p.survival_like() && p.effect(effect::FIRE_RESISTANCE).is_none() && !p.env.in_water {
-            p.env.fire = p.env.fire.max(ticks);
+        if let Some(p) = self.players.get_mut(&id).filter(|_| ticks > 0) {
+            super::environment::ignite_for(p, ticks);
         }
     }
 

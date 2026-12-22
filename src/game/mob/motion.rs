@@ -1234,8 +1234,9 @@ fn apply_effects(m: &mut Mob, cx: &mut Cx, effects: Effects) {
     }
 }
 
-/// `Entity.igniteForTicks`.
+/// `Entity.igniteForTicks`; for the living the burning time says how long.
 pub fn ignite_for_ticks(m: &mut Mob, ticks: i32) {
+    let ticks = if m.t.has(super::MobType::LIVING) { (ticks as f64 * m.attr(super::types_gen::attr::BURNING_TIME)).ceil() as i32 } else { ticks };
     if m.fire_ticks < ticks {
         m.fire_ticks = ticks;
     }

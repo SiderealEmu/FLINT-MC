@@ -1143,4 +1143,20 @@ mod tests {
         assert!(parse_function("t:c", "notacommand", tree, &ctx).err().unwrap().contains("line 1"));
         assert!(parse_function("t:d", "say hi", tree, &ctx).unwrap().plain.is_some());
     }
+
+    /// A function scheduled for the next tick runs in the next tick, after the game time has
+    /// moved on: a cactus it puts where none can stand is there until the tick after.
+    #[test]
+    fn scheduled_functions_run_inside_the_tick() {
+        let mut s = crate::game::sim::redstone_tests::sim("scheduled");
+        let f = parse_function("t:a", "setblock 0 1 0 cactus\n", tree(), &ParseCtx::new(2)).unwrap();
+        s.cmd.fns.fns.insert("t:a".into(), Arc::new(f));
+        s.console_command("schedule function t:a 1t", false);
+        let there = |s: &Sim| registry().block_of(s.bs([0, 1, 0])).name;
+        assert_eq!(there(&s), "air");
+        s.run(1);
+        assert_eq!(there(&s), "cactus");
+        s.run(1);
+        assert_eq!(there(&s), "air");
+    }
 }

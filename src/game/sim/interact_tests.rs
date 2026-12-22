@@ -319,6 +319,16 @@ fn hoppers_feed_and_empty_a_composter() {
     let bottom = s.hopper_inv([0, -60, 0]).unwrap();
     let got = s.inv_get(&bottom, 0);
     assert_eq!((got.info().name, got.count), ("bone_meal", 1));
+    // A hopper whose slots hold other things empties the composter all the same.
+    for i in 0..5 {
+        s.inv_put(&bottom, i, ItemStack::new(items::item_id("stick").unwrap(), 1));
+    }
+    s.command_setblock([0, -59, 0], "composter[level=8]");
+    for _ in 0..9 {
+        tick_block_entities(&mut s);
+    }
+    assert_eq!(block(&s, [0, -59, 0]), "composter[level=0]");
+    assert!((0..5).all(|i| s.inv_get(&bottom, i).info().name == "stick"));
 }
 
 // ---------- flower pots ----------

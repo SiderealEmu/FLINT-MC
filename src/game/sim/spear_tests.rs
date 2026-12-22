@@ -29,7 +29,7 @@ fn duel(name: &str, item: &str, enchant: &[(&str, i32)], gap: f64) -> Duel {
     let p = s.players.get_mut(&a).unwrap();
     p.inv.set(0, spear);
     p.last_held = (p.inv.selected, p.inv.held().id);
-    p.refresh_attrs();
+    p.dress();
     p.attack_ticker = 1000;
     (p.snap.pos.yaw, p.snap.pos.pitch) = (0.0, 0.0);
     let mut d = Duel { s, a, v, arx, vrx };

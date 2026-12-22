@@ -130,9 +130,11 @@ class Factory:
             s = r.choice(SIDES)
             self.hopper((3 - WAY[s][0], 1, 3 - WAY[s][2]), s, POTION + ['blaze_powder'], most=2)
 
-    def holder(self, at, full=0.4):
+    def holder(self, at, full=0.4, dice=True):
         r = self.r
         kind = r.choice(HOLDERS)
+        if not dice and kind in ('dropper', 'dispenser'):
+            kind = 'barrel'
         n = SLOTS.get(kind, 0)
         if kind == 'hopper':
             return self.hopper(at, r.choice(['down'] + SIDES), THINGS, full)
@@ -193,7 +195,7 @@ class Factory:
         side = f'{to}_{r.choice(SIDES)}' if to in ('down', 'up') else f'{to}_up'
         self.put((3, 2, 3), f'crafter[orientation={side}]' if kind == 'crafter' else f'dropper[facing={to}]', data)
         d = WAY[to]
-        if r.random() < 0.7: self.holder((3 + d[0], 2 + d[1], 3 + d[2]))
+        if r.random() < 0.7: self.holder((3 + d[0], 2 + d[1], 3 + d[2]), dice=False)
         free = [s for s in WAY if (3 + WAY[s][0], 2 + WAY[s][1], 3 + WAY[s][2]) not in self.used and s != to]
         s = WAY[r.choice(free)]
         self.after.append(((3 + s[0], 2 + s[1], 3 + s[2]), 'setblock %s redstone_block'))
@@ -284,17 +286,16 @@ class Side:
                               'chiseled_bookshelf': [f'slot_{v}_occupied=true' for v in range(6)]}.get(name, []):
                     out.append((90, k, block, state + ' ' + c(f'execute if block {where(k, at)} {name}[{state}]')))
         def lying(n):
+            # (Of all factories together: some things are thrown far.)
+            total = {}
+            for i in c('execute as @e[type=item] run data get entity @s Item').split(' has the following entity data: ')[1:]:
+                i = i[:i.rindex('}') + 1]
+                kind = re.sub(r'count: \d+(, )?', '', i)
+                total[kind] = total.get(kind, 0) + int(re.search(r'count: (\d+)', i).group(1))
+            out.extend((n, -1, 'on the ground: ' + k, str(v)) for k, v in sorted(total.items()))
             for k in range(len(plans)):
-                x, z = k % 5 * 12 - 3, k // 5 * 12 - 3
-                box = f'x={x},y=-62,z={z},dx=11,dy=20,dz=11'
-                items = re.findall(r'has the following entity data: (.*?)(?=(?:Item|[A-Z])[^:{}"]* has the following entity data|$)', c(f'execute as @e[type=item,{box}] run data get entity @s Item'), re.S)
-                orbs = re.findall(r'data: (\d+)', c(f'execute as @e[type=experience_orb,{box}] run data get entity @s Value'))
-                counts = re.findall(r'data: (\d+)', c(f'execute as @e[type=experience_orb,{box}] run data get entity @s Count'))
-                total = {}
-                for i in items:
-                    kind = re.sub(r'count: \d+,? ?', '', i.strip())
-                    total[kind] = total.get(kind, 0) + int(re.search(r'count: (\d+)', i).group(1))
-                out.append((n, k, 'on the ground', str(sorted(total.items()))))
+                box = f'x={k % 5 * 12 - 3},y=-62,z={k // 5 * 12 - 3},dx=11,dy=20,dz=11'
+                orbs, counts = (re.findall(r'data: (\d+)', c(f'execute as @e[type=experience_orb,{box}] run data get entity @s {what}')) for what in ('Value', 'Count'))
                 out.append((n, k, 'experience', str(sum(int(a) * int(b) for a, b in zip(orbs, counts)))))
         lying(91)
         for k, f in enumerate(plans):
@@ -321,14 +322,23 @@ def main():
         for t in ts: t.join()
         told = set()
         seen += len(got[0])
-        for v, f in zip(*got):
+        def keyed(answers):
+            out, turn = {}, {}
+            for n, k, block, said in answers:
+                i = turn[n, k, block] = turn.get((n, k, block), -1) + 1
+                out[n, k, i, block] = said
+            return out
+        van, fl = map(keyed, got)
+        for key in list(van) + [k for k in fl if k not in van]:
+            n, k, _, block = key
+            v, f = van.get(key, 'nothing'), fl.get(key, 'nothing')
             # What is left of a fraction of experience is a throw of dice.
-            if v[2] == 'experience' and abs(int(v[3]) - int(f[3])) <= 2: continue
-            if v != f and v[1] not in told:
-                told.add(v[1])
+            if block == 'experience' and abs(int(v) - int(f)) <= 2: continue
+            if v != f and (k < 0 or k not in told):
+                told.add(k)
                 bad += 1
-                print(f'seed {seed} factory {v[1]} step {v[0]} {v[2]}:\n   vanilla {v[3]}\n   flint   {f[3]}\n   built {plans[v[1]].blocks} {plans[v[1]].after}')
-        if len(got[0]) != len(got[1]): print(f'seed {seed}: {len(got[0])} answers from vanilla, {len(got[1])} from Flint')
+                built = f'\n   built {plans[k].blocks} {plans[k].after}' if k >= 0 else ''
+                print(f'seed {seed} factory {k} step {n} {block}:\n   vanilla {v}\n   flint   {f}{built}')
     for s in sides: s.rcon.cmd('tick rate 20')
     print(f'{rounds} rounds, {rounds * 25} factories, {seen} answers in {time.time() - t0:.0f} s: {bad} factories differ')
 

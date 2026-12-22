@@ -222,6 +222,13 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   by redstone, weapons, armour and hazards, arm swings, the outer layer of skins,
   creative reach, damage hearts, the sounds of a player's own death and of whoever moves
   while making them, `/data` on a mob in sight
+- [x] Clicks at random (dragging, shift, number keys, double clicks, throwing, buttons) in all 29
+  screens that hold items, and little factories at random (furnaces, brewing stands, hoppers,
+  crafters, droppers, campfires, comparators), the same on Flint and on vanilla
+  (`tools/parity/click_fuzz.py`, `machine_fuzz.py`)
+- [x] What happens to a player at random: damage of every kind, food and healing, effects,
+  armour and its enchantments, attributes, blocks that burn, freeze or drown, looked at tick by
+  tick on Flint and on vanilla (`tools/parity/player_fuzz.py`)
 - [x] Every vanilla block and item tried on Flint and on vanilla side by side, about 40,000
   cases: placed, clicked, dug, powered, wetted, shot at, covered, stacked, and clicked with
   every tool (`tools/sweep_bot.py`)

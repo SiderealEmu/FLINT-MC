@@ -903,8 +903,6 @@ impl Sim {
     pub(in crate::game::sim) fn tick_commands(&mut self) {
         self.tick_borders();
         self.adjust_world_spawn();
-        // Vanilla runs scheduled functions in the level tick, once the game time moved on.
-        self.tick_schedule();
     }
 
     /// Tell a player's connection which commands it may use (join, /op, /deop).

@@ -942,7 +942,9 @@ impl Recipes {
                 }
                 let mut fw = Compound::new();
                 fw.insert("flight_duration", Tag::Byte(fuels as i8));
-                fw.insert("explosions", Tag::List(if explosions.is_empty() { 0 } else { 10 }, explosions));
+                if !explosions.is_empty() {
+                    fw.insert("explosions", Tag::List(10, explosions));
+                }
                 let mut out = result.clone();
                 out.set_component("fireworks", Tag::Compound(fw));
                 Some(out)
