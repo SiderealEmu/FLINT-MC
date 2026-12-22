@@ -1,4 +1,4 @@
-# What the bots that ride animals share (horse_bot.py, mount_bot.py): a creative-mode player
+# What the bots that ride animals share (horse_bot.py, mount_bot.py, ghast_bot.py): a creative-mode player
 # on a flat 26.4.1 server, RCON to set mobs up and read their data, and the packets of
 # riding. Importing it joins the server named on the command line:
 #   <host> <port> <out-dir> <rcon-port> [rcon-password]
@@ -12,14 +12,17 @@ RPASS = sys.argv[5] if len(sys.argv) > 5 else 'parity'
 NAME = 'Rider'
 ITEM = {'carrot_on_a_stick': 994, 'warped_fungus_on_a_stick': 995, 'fishing_rod': 1210, 'cactus': 429,
         'saddle': 972, 'iron_horse_armor': 1432, 'chest': 416, 'shears': 1279, 'wheat': 1089,
-        'golden_carrot': 1408, 'diamond': 1035, 'white_carpet': 597, 'lead': 1437}
+        'golden_carrot': 1408, 'diamond': 1035, 'white_carpet': 597, 'lead': 1437, 'rabbit_foot': 1428,
+        'snowball': 1155, 'white_harness': 973}
 HORSE, DONKEY, SKELETON_HORSE, SKELETON, ITEM_ENTITY, LLAMA_SPIT = 68, 37, 121, 120, 74, 82
 SET_PASSENGERS, CB_MOVE_VEHICLE, SET_DATA, MOUNT_SCREEN = 110, 59, 102, 43
 SB_MOVE_VEHICLE, SB_INTERACT, SB_PLAYER_COMMAND = 34, 26, 42
-HORSE_FLAGS, TAME, STANDING = 18, 2, 32
+HORSE_FLAGS, DASH, TAME, STANDING = 18, 19, 2, 32
+JUMP, FORWARD = 3, 1  # a player command; a bit of PLAYER_INPUT
 javabot.setup(HOST, PORT, OUT, ITEM)
 REG = os.environ.get('VANILLA_REGISTRIES', '/tmp/gen/generated/reports/registries.json')
-if os.path.exists(REG):
+VANILLA = os.path.exists(REG)
+if VANILLA:
     javabot.SOUNDS.update({v['protocol_id']: k for k, v in json.load(open(REG))['minecraft:sound_event']['entries'].items()})
 
 
@@ -49,6 +52,8 @@ kinds = {}        # entity id -> entity type
 rides = []        # (vehicle, [passengers]) in arrival order
 pushed_back = []  # positions the server sent for our mount
 flags = {}        # entity id -> every value its horse flags had
+dashes = {}       # entity id -> every value a camel's dash flag had
+bools = {}        # (entity id, data index) -> every value it had, for yes-or-no data
 screens = []      # (window, columns, mount)
 orig = javabot.Client.on_packet
 
@@ -76,7 +81,10 @@ def on_packet(self, pid, d):
                 if ty == 0:
                     if idx == HORSE_FLAGS: flags.setdefault(eid, []).append(d[j])
                     j += 1
-                elif ty == 8: j += 1
+                elif ty == 8:
+                    bools.setdefault((eid, idx), []).append(d[j] != 0)
+                    if idx == DASH: dashes.setdefault(eid, []).append(d[j] != 0)
+                    j += 1
                 elif ty == 3: j += 4
                 elif ty == 1 or ty >= 20: _, j = javabot.rvi(d, j)
                 else: break
@@ -128,6 +136,10 @@ def hold(item, n=1):
 
 def interact(eid, sneaking=False):
     a.send(SB_INTERACT, vi(eid) + vi(0) + b'\x00' + (b'\x01' if sneaking else b'\x00')); a.pump(0.4)
+
+
+def keys(bits):
+    a.send(43, bytes([bits])); a.send(13)
 
 
 def get_off():

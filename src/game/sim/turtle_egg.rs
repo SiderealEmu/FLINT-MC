@@ -35,11 +35,11 @@ impl Sim {
         }
         let hatch: u8 = registry().prop(state, "hatch").and_then(|v| v.parse().ok()).unwrap_or(0);
         if hatch < 2 {
-            self.egg_sound(p, "block.turtle_egg.crack", "block.turtle_egg.crack");
+            self.egg_sound(p, "entity.turtle.egg_crack", "block.turtle_egg.crack");
             self.set_block_flags(p, kind::set_str(state, "hatch", &(hatch + 1).to_string()), fl::CLIENTS);
             return true;
         }
-        self.egg_sound(p, "block.turtle_egg.hatch", "block.turtle_egg.hatch");
+        self.egg_sound(p, "entity.turtle.egg_hatch", "block.turtle_egg.hatch");
         self.set_block_flags(p, ids::AIR, fl::ALL);
         let eggs: u8 = registry().prop(state, "eggs").and_then(|v| v.parse().ok()).unwrap_or(1);
         let Some(ty) = crate::game::mob::types::by_name("turtle") else { return true };
@@ -76,7 +76,7 @@ impl Sim {
 
     /// `TurtleEggBlock.decreaseEggs`: one egg goes; the last takes the block with it.
     fn decrease_eggs(&mut self, p: P, state: u16) {
-        self.egg_sound(p, "block.turtle_egg.break", "block.turtle_egg.break");
+        self.egg_sound(p, "entity.turtle.egg_break", "block.turtle_egg.break");
         let eggs: u8 = registry().prop(state, "eggs").and_then(|v| v.parse().ok()).unwrap_or(1);
         if eggs <= 1 {
             self.destroy_block_world(p, false, 512);

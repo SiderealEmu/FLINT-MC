@@ -198,8 +198,8 @@ impl Goal for AttackTurtleEgg {
             if !m.silent {
                 let pitch = 0.9 + m.rng.float() * 0.2;
                 let pos = [at[0], at[1] + 0.5, at[2]];
-                let egg = "block.turtle_egg.break";
-                cx.push(Action::Sound { java: egg, bedrock: egg, pos, volume: 0.7, pitch, source: 4, mob: None, block: 0 });
+                let (java, bedrock) = ("entity.turtle.egg_break", "block.turtle_egg.break");
+                cx.push(Action::Sound { java, bedrock, pos, volume: 0.7, pitch, source: 4, mob: None, block: 0 });
             }
         }
         self.ticks += 1;

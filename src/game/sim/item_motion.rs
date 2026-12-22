@@ -782,9 +782,9 @@ impl Sim {
         self.game_event(GameEvent::Splash, pos, GameCtx::by(id));
     }
 
-    /// A sound from an item or orb (the neutral category).
+    /// A sound from an item or orb (the ambient category).
     pub(super) fn entity_sound(&mut self, java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32) {
-        self.broadcast(Event::MobSound { java, bedrock, pos, volume, pitch, source: 6, entity: "", baby: false, block: 0 });
+        self.broadcast(Event::MobSound { java, bedrock, pos, volume, pitch, source: 8, entity: "", baby: false, block: 0 });
     }
 
     /// What a bounce off a block does besides the bounce (`bounceOn`, `GameEvent.BOUNCE`).
