@@ -507,6 +507,9 @@ side ([guide](plugin-sdk/README.md)).
   Java client; not on Bedrock's.
 - [x] Ores, plants and other features of a plugin's own in newly made land, in every
   dimension. Tested with a scripted client.
+- [x] World generation from plugins: terrain, biomes, structures, dimensions and every other
+  data pack file, whole or as a change to a part of one, so that several plugins shape the
+  same land together. Tested in unit tests and on real servers without players.
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
   click, taught and taken away by plugins. Tested with scripted clients.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need

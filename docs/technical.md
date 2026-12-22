@@ -760,6 +760,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   through these tables for all its enchantments; everything else keeps the built-in fast
   path, and a world without such packs never looks. `tools/enchantfx_bot.py` plays some
   thirty-five scenes with them on vanilla and on Flint, to compare.
+- Plugins bring data pack files too (`game/plugin_packs.rs`): each plugin's are a pack
+  `plugin/<id>` right above the vanilla one, and may be merge patches that change a part of
+  a file. They are collected before the packs are read, so world generation can come from a
+  plugin. A patch for one of the world's own dimensions is applied to the saved entry as the
+  world opens (`world/dimgen.rs`) and not saved. The packs stand in the order the plugins
+  start, and `plugin_packs::clashes` finds the files and keys two of them set differently.
 - Dimensions (`world/dim.rs`) are a list settled as the world opens. Everything that differs
   between them (sky, weather, night, build heights, beds, portals, coordinate scale) goes by
   the dimension's type, and each has its own chunks, border, force-loaded chunks and saves.

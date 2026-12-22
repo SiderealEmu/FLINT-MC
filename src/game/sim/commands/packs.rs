@@ -4,6 +4,7 @@
 //! their files (with `pack.mcmeta` overlays).
 
 use crate::game::features::{Features, Flag};
+use crate::game::plugin_packs;
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use std::collections::BTreeMap;
@@ -37,9 +38,24 @@ enum Src {
     Experiment(Flag),
     Folder(PathBuf),
     Zip(PathBuf),
+    /// What a plugin brings: its place in `plugin_packs::get`.
+    Plugin(usize),
 }
 
 impl Pack {
+    /// A plugin's files: on for as long as the plugin is there.
+    pub fn of_plugin(&self) -> bool {
+        matches!(self.src, Src::Plugin(_))
+    }
+
+    /// The changes to parts of files (JSON merge patches) that come after `data_files`.
+    pub fn merges(&self) -> &'static [(String, Vec<u8>)] {
+        match self.src {
+            Src::Plugin(i) => &plugin_packs::get()[i].merges,
+            _ => &[],
+        }
+    }
+
     /// Vanilla `Pack.getChatLink`: `[id (world)]` in green (enabled) or red, with the title
     /// and description on hover.
     pub fn chat_link(&self, enabled: bool) -> Text {
@@ -62,6 +78,7 @@ impl Pack {
         let roots: Vec<String> = std::iter::once(String::new()).chain(self.overlays.iter().map(|o| format!("{o}/"))).collect();
         match &self.src {
             Src::BuiltIn => {}
+            Src::Plugin(i) => out.clone_from(&plugin_packs::get()[*i].files),
             Src::Experiment(f) => {
                 let all = crate::vanilla::experiments();
                 for name in all.names() {
@@ -120,8 +137,8 @@ pub fn quote_if_needed(s: &str) -> String {
     }
 }
 
-/// The built-in packs and the world's packs: `vanilla` first, the rest sorted by id like
-/// vanilla's repository.
+/// The built-in packs, the plugins' and the world's: `vanilla` first, then the plugins' in
+/// their order, the rest sorted by id like vanilla's repository.
 pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
     let mut packs = vec![Pack {
         id: "vanilla".into(),
@@ -133,6 +150,16 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
         src: Src::BuiltIn,
         overlays: Vec::new(),
     }];
+    packs.extend(plugin_packs::get().iter().enumerate().map(|(i, p)| Pack {
+        id: p.id.clone(),
+        title: Text::plain(p.name.clone()),
+        description: Text::plain(format!("What the plugin {} adds", p.name)),
+        built_in: true,
+        features: Features::VANILLA,
+        feature_pack: false,
+        src: Src::Plugin(i),
+        overlays: Vec::new(),
+    }));
     let mut found: Vec<Pack> = Flag::ALL
         .into_iter()
         .map(|f| Pack {
@@ -282,6 +309,10 @@ pub fn set_safe_mode() {
     let _ = SAFE_MODE.set(());
 }
 
+pub fn safe_mode() -> bool {
+    SAFE_MODE.get().is_some()
+}
+
 /// level.dat `DataPacks`: (enabled, disabled).
 pub(in crate::game::sim) fn read_selection(world: &Path) -> (Vec<String>, Vec<String>) {
     let Ok(root) = crate::world::read_gzip_nbt(&world.join("level.dat")) else { return (vec!["vanilla".into()], Vec::new()) };
@@ -319,22 +350,27 @@ pub(in crate::game::sim) fn write_selection(world: &Path, enabled: &[String], di
 /// Vanilla `MinecraftServer.configurePackRepository` / `ReloadCommand.discoverNewPacks`:
 /// the enabled packs that still exist, then every new pack nobody disabled (never a feature
 /// pack). A pack that needs experiments the world lacks stays off; the feature pack of each
-/// experiment the world has is always on (`enableForcedFeaturePacks`).
+/// experiment the world has is always on (`enableForcedFeaturePacks`). The plugins' packs are
+/// always on too, right above the vanilla one.
 pub(in crate::game::sim) fn select(packs: &[Pack], enabled: &[String], disabled: &[String], world: Features) -> Vec<String> {
     let pack = |id: &str| packs.iter().find(|p| p.id == id);
     let mut out: Vec<String> = Vec::new();
-    let safe = SAFE_MODE.get().is_some();
+    let safe = safe_mode();
     for id in enabled.iter().filter(|_| !safe) {
         match pack(id) {
             Some(p) if !p.features.within(world) => {
                 log::warn!("Pack {id} requires features {} that are not enabled for this world, disabling pack.", world.missing(p.features));
             }
-            Some(_) if !out.contains(id) => out.push(id.clone()),
+            Some(p) if !p.of_plugin() && !out.contains(id) => out.push(id.clone()),
             _ => {}
         }
     }
     if !out.iter().any(|id| id == "vanilla") {
         out.insert(0, "vanilla".into());
+    }
+    if !safe {
+        let at = out.iter().position(|id| id == "vanilla").unwrap_or(0) + 1;
+        out.splice(at..at, packs.iter().filter(|p| p.of_plugin()).map(|p| p.id.clone()));
     }
     for p in packs.iter().filter(|_| !safe) {
         if !out.contains(&p.id) && !disabled.contains(&p.id) && !p.feature_pack && p.features.within(world) {

@@ -677,8 +677,14 @@ fn registry_has(reg: &str, id: &str) -> Option<bool> {
         }
     }
     let Some(short) = id.strip_prefix("minecraft:") else {
-        // What data packs add.
-        return Some(crate::data::start_files::REGISTRIES.contains(&reg) && crate::data::start_files::get(&format!("{reg}/{id}")).is_some());
+        // Another namespace: only what comes from files can have entries there (data packs',
+        // plugins'), and the biomes, which are listed with them.
+        return match reg {
+            "worldgen/biome" => Some(crate::data::blocks::registry().biome(id).is_some()),
+            _ if DATA_REGISTRIES.contains(&reg) => Some(crate::data::items::datapack_json(&format!("{reg}/{id}")).is_some()),
+            "attribute" | "entity_type" | "mob_effect" | "point_of_interest_type" => Some(false),
+            _ => None,
+        };
     };
     let data = |dir: &str| crate::data::items::datapack_json(&format!("{dir}/{short}")).is_some();
     Some(match reg {
@@ -687,10 +693,13 @@ fn registry_has(reg: &str, id: &str) -> Option<bool> {
         "mob_effect" => crate::game::effect::by_name(short).is_some(),
         "point_of_interest_type" => POI_TYPES.contains(&short),
         "worldgen/biome" => crate::data::blocks::registry().biome(short).is_some(),
-        "advancement" | "damage_type" | "enchantment" | "timeline" | "world_clock" | "worldgen/structure" | "worldgen/template_pool" => data(reg),
+        _ if DATA_REGISTRIES.contains(&reg) => data(reg),
         _ => return None,
     })
 }
+
+/// The registries `registry_has` looks up in the data pack's files.
+const DATA_REGISTRIES: [&str; 7] = ["advancement", "damage_type", "enchantment", "timeline", "world_clock", "worldgen/structure", "worldgen/template_pool"];
 
 /// Vanilla's point of interest types.
 pub const POI_TYPES: [&str; 21] = [
