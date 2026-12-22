@@ -38,6 +38,7 @@ pub mod panda;
 pub mod piglin;
 pub mod piglin_base;
 pub mod piglin_brute;
+pub mod copper_golem;
 pub mod creeper;
 pub mod cube;
 pub mod enderman;
@@ -259,6 +260,7 @@ pub enum Kind {
     Guardian(guardian::State),
     Allay(allay::State),
     Armadillo(armadillo::State),
+    CopperGolem(Box<copper_golem::State>),
     /// The wither's heads, its next bout of block breaking and its boss bar.
     Wither(wither::State),
 }
@@ -1126,6 +1128,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::FROG => return &frog::FROG,
         id::SNIFFER => return &sniffer::SNIFFER,
         id::ARMADILLO => return &armadillo::ARMADILLO,
+        id::COPPER_GOLEM => return &copper_golem::COPPER_GOLEM,
         id::GOAT => return &goat::GOAT,
         id::TADPOLE => return &tadpole::TADPOLE,
         id::BEE => return &bee::BEE,

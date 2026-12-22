@@ -432,6 +432,19 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   sprinting or riding players and whoever hit them, peek out now and then, and come out four
   seconds after the danger has gone; the shell takes more than half of a blow. They shed
   scutes, and give one to a brush in a hand or a dispenser.
+- Copper golems (both editions), ported from vanilla 26.4.1: they take up to 16 items from
+  the nearest copper chest and look for a chest or trapped chest that is empty or holds the
+  same item, remembering where they were (ten chests) and what they could not reach; the
+  chest's lid goes up for a second or two, and comes down also when the golem dies or is
+  startled. They queue at a chest someone has open and leave locked and blocked ones alone.
+  They rust over 7 hours a stage and in the end stand still as a statue; honeycomb stops
+  that, an axe takes off wax and rust, lightning rust. A pumpkin on any copper block builds
+  one (also from a dispenser) and turns the copper into a copper chest. Statues are posed by
+  hand, read by comparators and woken with an axe. An iron golem sometimes gives one a poppy,
+  which shears take off again. Code: `src/game/mob/kinds/copper_golem.rs`,
+  `src/game/sim/copper_golem.rs`.
+- Copper chests keep their contents when they rust, are waxed or scraped, and join copper
+  chests of another age, both becoming the less rusted one (`src/game/place.rs`).
 - Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
   voice, a bee's nectar and the like, defined and sent as Mojang's server does
   (src/bedrock/properties.rs).
@@ -1528,6 +1541,15 @@ identity, so a login naming a player who is already on the console is taken as a
 - Item components: [`tools/item_bot.py`](../tools/item_bot.py) gives an operator one item per
   case with `/give` and records the bytes it arrives as; its `diff` holds Flint's against a
   real vanilla server's. The layouts are in `src/game/wire.rs`, one table for both ways.
+- Every block and item: [`tools/sweep_bot.py`](../tools/sweep_bot.py) has sixteen robot
+  players place every item and click, dig, power, wet, shoot at, cover and stack every block,
+  bare-handed and with every tool, and records the blocks, sounds, level events and entities
+  that come of it; its `diff` holds Flint's file against vanilla's. A full run is about 40,000
+  cases. [`tools/data_bot.py`](../tools/data_bot.py) does the like for items that carry data
+  (placed, picked, broken) and for loot: 70 loot tables with five seeds each fill a barrel
+  with the same items in the same slots on both. `src/game/block_data.rs` holds what a block
+  entity and its item share. Middle clicks (`src/game/sim/pick.rs`) are compared with BDS by
+  the `pick` script of `tools/bedrock_diff`.
 - **Statistics.** Unit tests cover the counters and their save file, the four clocks and
   what a death resets, each way of moving, scores following a statistic, the answer to a
   request, and clicks, kills and sleep counted by the game itself.
@@ -1548,7 +1570,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (271 checks) and `bplugin.js` (149 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (279 checks) and `bplugin.js` (153 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

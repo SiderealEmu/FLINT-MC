@@ -153,7 +153,7 @@ fn wall_connects(n: u16, face_solid: bool, d: Dir) -> bool {
 }
 
 /// `WallBlock.updateShape(level, state, topPos, topNeighbour, n, e, s, w)`.
-fn wall_shape(s: u16, top: u16, n: bool, e: bool, so: bool, w: bool) -> u16 {
+pub fn wall_shape(s: u16, top: u16, n: bool, e: bool, so: bool, w: bool) -> u16 {
     // TEST_SHAPE_POST and TEST_SHAPES_WALL, in 1/16 of a block
     const POST: [i32; 6] = [7, 0, 7, 9, 16, 9];
     const SIDES: [(Dir, [i32; 6]); 4] =

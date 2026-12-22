@@ -43,6 +43,7 @@ fn an_allay_brings_more_of_what_it_was_given() {
     let mut t = sim("allay-gather");
     calm(&mut t);
     let (p, mut rp) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.adv_join(p);
     let a = summon(&mut t, [2.5, -59.0, 0.5]);
     run(&mut t, 2);
     hold(&mut t, p, stack("cobblestone", 3));
@@ -75,6 +76,15 @@ fn an_allay_brings_more_of_what_it_was_given() {
     until(&mut t, 60, |t| count(t) == 5);
     let thrown: u32 = lying(&t).iter().filter(|(n, _, at)| *n == "cobblestone" && near(*at, [0.5, -60.0, 0.5], 6.0)).map(|l| l.1 as u32).sum();
     assert_eq!(count(&t) + thrown, 5, "{:?}", lying(&t));
+    // You've Got a Friend in Me: the items know that an allay threw them.
+    if count(&t) == 0 {
+        let at = lying(&t).iter().find(|l| l.0 == "cobblestone").unwrap().2;
+        t.players.get_mut(&p).unwrap().snap.pos.x = at[0];
+        t.players.get_mut(&p).unwrap().snap.pos.z = at[2];
+        assert!(until(&mut t, 40, |t| count(t) > 0));
+    }
+    let friend = t.cmd.adv.tree.get("minecraft:husbandry/allay_deliver_item_to_player").unwrap();
+    assert!(t.cmd.adv.is_done(p, friend));
 }
 
 #[test]

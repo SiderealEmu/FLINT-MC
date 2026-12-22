@@ -1015,6 +1015,23 @@ impl Conn {
         Ok(())
     }
 
+    /// The middle mouse button on a block (with ctrl held, for all its data).
+    pub(super) fn pick_block(&mut self, r: &mut Reader) -> DResult<()> {
+        let (x, y, z) = (r.zz32()?, r.zz32()?, r.zz32()?);
+        let data = r.bool()?;
+        self.game.send(ToGame::PickBlock { id: self.id, x, y, z, data });
+        Ok(())
+    }
+
+    /// The same on an entity.
+    pub(super) fn pick_actor(&mut self, r: &mut Reader) -> DResult<()> {
+        let target = r.i64_le()? as i32;
+        let _slot = r.u8()?;
+        let data = r.bool()?;
+        self.game.send(ToGame::PickEntity { id: self.id, target, data });
+        Ok(())
+    }
+
     pub(super) fn interact(&mut self, r: &mut Reader) -> DResult<()> {
         const LEAVE_VEHICLE: u8 = 3;
         const MOUSE_OVER: u8 = 4;

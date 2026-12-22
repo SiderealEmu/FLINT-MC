@@ -1613,15 +1613,9 @@ impl Sim {
                 }
                 Action::Eject { vehicle } => self.eject_passengers(vehicle),
                 Action::Spill { pos, mut items, loot } => {
-                    if let Some(table) = loot {
-                        let rolled = {
-                            let sim = std::cell::RefCell::new(&mut *self);
-                            let explore = |req: &crate::game::loot::ExploreMap| sim.borrow_mut().explore_map(req);
-                            let ctx = crate::game::loot::Ctx { origin: Some([pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5]), explore: Some(&explore), ..Default::default() };
-                            crate::game::loot::roll(&table, &ctx)
-                        };
+                    if let Some((table, seed)) = loot {
                         let mut slots = vec![ItemStack::EMPTY; 27];
-                        crate::game::loot::fill(&mut slots, rolled);
+                        self.fill_loot(&mut slots, &table, seed, [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5], None);
                         items.extend(slots.into_iter().filter(|s| !s.is_empty()));
                     }
                     self.drop_contents(pos, items)
@@ -1641,6 +1635,18 @@ impl Sim {
                 Action::Plant { by, pos, state } => {
                     self.mob_plant(by, pos, state);
                     region.invalidate(pos[0], pos[2]);
+                }
+                Action::GolemSeeksChest { id } => self.golem_seeks_chest(id),
+                Action::GolemAtChest { id, pos, tick } => self.golem_at_chest(id, pos, tick),
+                Action::GolemGift { to } => {
+                    if let Some(m) = self.mobs.list.get_mut(&to).filter(|m| !m.removed) {
+                        mob::kinds::copper_golem::take_flower(m);
+                    }
+                }
+                Action::GolemBecomesStatue { id } => {
+                    if let Some([x, _, z]) = self.golem_becomes_statue(id) {
+                        region.invalidate(x, z);
+                    }
                 }
                 Action::GrowCrop { pos } => {
                     if self.grow_crop(pos) {

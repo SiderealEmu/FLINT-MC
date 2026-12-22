@@ -55,13 +55,14 @@ pub(super) enum Ib {
     // ice.rs
     FrostedIce,
     BrittleIce,
+    /// Copper golem statues (copper_golem.rs).
+    GolemStatue,
     // coral.rs
     CoralBlock,
     /// Coral, coral fans on floors and on walls.
     Coral,
     SnifferEgg,
     // block_touch.rs
-    Statue,
     DragonEgg,
     MossCarpet,
     DriedGhast,
@@ -115,10 +116,10 @@ fn table() -> &'static [Ib] {
                 "WetSpongeBlock" => Ib::WetSponge,
                 "FrostedIceBlock" => Ib::FrostedIce,
                 "BrittleIceBlock" => Ib::BrittleIce,
+                "CopperGolemStatueBlock" | "WeatheringCopperGolemStatueBlock" => Ib::GolemStatue,
                 "CoralBlock" => Ib::CoralBlock,
                 "CoralPlantBlock" | "CoralFanBlock" | "CoralWallFanBlock" => Ib::Coral,
                 "SnifferEggBlock" => Ib::SnifferEgg,
-                "CopperGolemStatueBlock" | "WeatheringCopperGolemStatueBlock" => Ib::Statue,
                 "DragonEggBlock" => Ib::DragonEgg,
                 "MossyCarpetBlock" => Ib::MossCarpet,
                 "DriedGhastBlock" => Ib::DriedGhast,
@@ -180,6 +181,9 @@ pub(super) struct State {
     pub brushed: HashMap<P, super::brush::Brushed>,
     /// Bedrock players and the tick of their last brushing sound. A handful at most.
     pub brush_sound_of: Vec<(i32, u64)>,
+    /// Chests a copper golem holds open: the golem and the chest (copper_golem.rs). A few
+    /// at most, in the order they were opened.
+    pub golem_lids: Vec<(i32, P)>,
     /// Conduits that were checked (conduit.rs). Only looked up by position.
     pub conduits: HashMap<P, super::conduit::Conduit>,
     /// Springs that wait or erupt (springs.rs). Only looked up by position.
@@ -206,7 +210,6 @@ impl Sim {
             // A suspicious block has no click of its own: the brush does the work.
             Ib::Brushable | Ib::Conduit | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce | Ib::CoralBlock | Ib::Coral | Ib::SnifferEgg | Ib::Spring | Ib::MossCarpet | Ib::DriedGhast | Ib::Skull => Use::Pass,
             Ib::Cauldron => self.cauldron_use(id, slot, pos, state),
-            Ib::Statue => self.statue_use(id, slot, pos, state),
             // One left behind without its block entity goes at a touch.
             Ib::MovingPiston if self.world.block_entity(pos[0], pos[1], pos[2]).is_none() => {
                 self.remove_block(pos, false);
@@ -217,6 +220,7 @@ impl Sim {
             Ib::Hive => self.hive_use(id, slot, pos, state),
             Ib::Pumpkin => self.pumpkin_use(id, slot, pos, state, face),
             Ib::Light => self.light_use(id, hand, pos, state),
+            Ib::GolemStatue => self.statue_use(id, slot, pos, state),
         }
     }
 
@@ -329,7 +333,7 @@ impl Sim {
             }
             self.load_container(pos);
         }
-        self.unpack_loot(pos);
+        self.unpack_loot(pos, None);
         self.hopper_used.insert(pos, self.tick);
         self.containers.get_mut(&pos)
     }

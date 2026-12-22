@@ -642,7 +642,8 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let fish = t.is_a(base::ABSTRACTFISH);
     set(bf::HAS_GRAVITY, !fish && d.ty != ty::HAPPY_GHAST && d.ty != ty::ALLAY && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
     set(bf::RIDING, d.riding);
-    set(bf::SADDLED, d.saddled);
+    // A copper golem's flower is a property of its own (properties.rs).
+    set(bf::SADDLED, d.saddled && d.ty != ty::COPPER_GOLEM);
     set(bf::LEASHED, d.leash != 0);
     // The server sends every mob sound, so the client must not play its own (boats aside:
     // their paddle splashes are the client's; and cushions, which BDS leaves unsilenced

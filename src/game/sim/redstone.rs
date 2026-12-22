@@ -378,6 +378,7 @@ impl Sim {
             "respawn_anchor" => return ((int("charges") as f32 / 4.0) * 15.0).floor() as i32,
             "beehive" | "bee_nest" => return int("honey_level"),
             n if n.ends_with("candle_cake") => return 14,
+            n if n.ends_with("copper_golem_statue") => return super::copper_golem::statue_signal(state),
             _ => {}
         }
         if let Some(ty) = crate::data::block_entities::of_block(name) {
@@ -1636,8 +1637,14 @@ impl Sim {
         const IMITATE: [&str; 6] = ["imitate.zombie", "imitate.skeleton", "imitate.creeper", "imitate.ender_dragon", "imitate.wither_skeleton", ""];
         let inst = kind::get(state, "instrument").unwrap_or(0);
         if inst >= 26 {
-            // Custom heads play the head's `note_block_sound` (not simulated yet).
-            return false;
+            // A player's head plays the sound its `note_block_sound` names, or nothing.
+            let head = self.world.block_entity(p[0], p[1] + 1, p[2]);
+            let Some(id) = head.as_ref().and_then(|h| h.str("note_block_sound")) else { return false };
+            let id = if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") };
+            let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+            let ev = crate::game::command_out::CmdEvent::Sound { id, category: 2, pos: at, volume: 3.0, pitch: 1.0, seed: fastrand::i64(..) };
+            self.broadcast_near(at, 48.0, Event::Cmd(Arc::new(ev)));
+            return true;
         }
         let pitch = if inst < 20 { 2f32.powf((kind::get_int(state, "note") - 12) as f32 / 12.0) } else { 1.0 };
         let java = if inst < 20 { format!("block.note_block.{}", NAMES[inst]) } else { format!("block.note_block.imitate.{}", NAMES[inst]) };
@@ -1895,7 +1902,7 @@ impl Sim {
         }
     }
 
-    fn crafter_set_triggered(&mut self, p: P, on: bool) {
+    pub(super) fn crafter_set_triggered(&mut self, p: P, on: bool) {
         if let Some(c) = self.containers.get_mut(&p) {
             if let Some(super::super::machine::Machine::Crafter(m)) = &mut c.machine {
                 m.triggered = on;
@@ -2021,6 +2028,14 @@ impl Sim {
             Kind::NoteBlock => self.note_placement(state, p),
             Kind::Tripwire => super::tripwire::wire_connections(state, |d| self.bs(rel(p, d))),
             Kind::Shelf => self.shelf_placement_state(state, p),
+            // Beside power a door, trapdoor or gate is open from the start, without a sound.
+            Kind::Door => {
+                let other = if kind::value(state, "half") == Some("upper") { DOWN } else { UP };
+                let signal = self.has_neighbor_signal(p) || self.has_neighbor_signal(rel(p, other));
+                kind::set_bool(kind::set_bool(state, "powered", signal), "open", signal)
+            }
+            Kind::TrapDoor | Kind::FenceGate if self.has_neighbor_signal(p) => kind::set_bool(kind::set_bool(state, "powered", true), "open", true),
+            Kind::Crafter => kind::set_bool(state, "triggered", self.has_neighbor_signal(p)),
             Kind::Other if super::interact::ib(state) == super::interact::Ib::Skull => kind::set_bool(state, "powered", self.has_neighbor_signal(p)),
             _ => state,
         }

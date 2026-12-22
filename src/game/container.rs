@@ -46,6 +46,13 @@ pub struct BlockInv {
     pub machine_dirty: bool,
 }
 
+/// Whether what a block kept stays when it turns into another block
+/// (`shouldChangedStateKeepBlockEntity`): the same block in another state, and copper chests
+/// and golem statues that rust or are waxed or scraped.
+pub fn keeps_block_entity(old: &str, new: &str) -> bool {
+    old == new || ["copper_chest", "copper_golem_statue"].iter().any(|k| old.ends_with(k) && new.ends_with(k))
+}
+
 impl BlockInv {
     /// From a block entity's saved data (None: a new, empty container).
     pub fn load(be: Option<Compound>, ty: &'static str) -> BlockInv {
@@ -153,7 +160,12 @@ pub fn items_to_component(items: &[ItemStack]) -> Option<Tag> {
         .map(|(i, s)| {
             let mut c = Compound::new();
             c.insert("slot", Tag::Int(i as i32));
-            c.insert("item", Tag::Compound(s.to_nbt()));
+            // `ItemStackTemplate` leaves out a count of one.
+            let mut item = s.to_nbt();
+            if s.count == 1 {
+                item.remove("count");
+            }
+            c.insert("item", Tag::Compound(item));
             Tag::Compound(c)
         })
         .collect();

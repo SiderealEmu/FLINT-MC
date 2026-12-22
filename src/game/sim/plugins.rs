@@ -591,7 +591,7 @@ impl Sim {
             return Err("that block holds no items".into());
         }
         self.load_container(at);
-        self.unpack_loot(at);
+        self.unpack_loot(at, None);
         Ok(at)
     }
 

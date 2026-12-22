@@ -84,13 +84,12 @@ stings), axolotls (hunting in packs, playing dead, drying out, buckets, helping 
 who fight beside them), frogs and tadpoles (croaking, long leaps, tongues, frogspawn,
 froglights, growing up, buckets), allays (collecting items, note blocks, dancing,
 duplicating), sniffers (sniffing, digging up seeds, laying eggs), goats (ramming, horns,
-milk, long jumps), armadillos (rolling up, scutes), the ender dragon, natural spawning,
-riding and jockeys.
+milk, long jumps), armadillos (rolling up, scutes), copper golems (sorting chests, rusting,
+waxing, turning into statues, built from a pumpkin on copper), the ender dragon, natural
+spawning, riding and jockeys.
 
-- [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
-- [ ] Allays: the "You've Got a Friend in Me" advancement (dropped items do not remember who threw them)
 - [ ] The warden, breezes, creakings
-- [ ] `DeathLootTableSeed` (kept with a mob, but its loot is always random)
+- [x] `DeathLootTableSeed`: a mob's own loot table and seed decide what it drops
 - [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
 - [ ] A shulker box's lid pushes what is on it when it opens
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
@@ -201,7 +200,18 @@ riding and jockeys.
 - [x] Bedrock: blocks a piston moves are shown on their way, with the arm
 - [x] Item components Java clients were never sent (fireworks, player heads, container
   contents, custom model data, attributes, foods, tools, mob variants and the rest)
-- [ ] Go through every vanilla block and item and list anything still missing here
+- [x] Every vanilla block and item tried on Flint and on vanilla side by side, about 40,000
+  cases: placed, clicked, dug, powered, wetted, shot at, covered, stacked, and clicked with
+  every tool (`tools/sweep_bot.py`)
+- [x] Pick block (middle click) on both editions, on blocks and entities, with the block's data
+  when a creative player asks for it
+- [x] Items that carry data (names, contents, locks, loot, block states) placed, picked and
+  broken as in vanilla
+- [x] Loot chests: a chest's seed gives the same items in the same slots as in vanilla, and
+  luck and biome-only finds count
+- [ ] Loot without a seed (mobs, blocks, trades) follows the world's random sequences
+  (`random_sequence`, `/random`); Flint rolls plain dice, so the odds are right but the
+  order is not vanilla's
 
 ## Players
 
@@ -301,8 +311,7 @@ riding and jockeys.
   boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
   pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with
   Mojang's own texts, kept up to date while the player points and changes what they hold
-  - [ ] Touch button gaps: the mobs Flint does not have yet (copper golems and
-    the like get their buttons with them), dyeing sheep and collars, curing zombie
+  - [ ] Touch button gaps: the mobs Flint does not have yet, dyeing sheep and collars, curing zombie
     villagers, leash knots, furnace and command minecarts
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
   the player, the Nether and the End, vehicles.

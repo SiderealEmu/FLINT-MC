@@ -1,5 +1,6 @@
 //! Which volume slider a sound belongs to on Java clients.
 
+const RECORDS: i32 = 2;
 const BLOCKS: i32 = 4;
 const HOSTILE: i32 = 5;
 const NEUTRAL: i32 = 6;
@@ -14,7 +15,8 @@ pub(super) fn sound_source(name: &str) -> i32 {
     let of = rest.split('.').next().unwrap_or("");
     match (group, of) {
         ("block", "trial_spawner") if rest.ends_with("about_to_spawn_item") => NEUTRAL,
-        ("entity", "tnt") => BLOCKS,
+        ("block", "note_block") => RECORDS,
+        ("entity", "tnt" | "copper_golem_become_statue") => BLOCKS,
         ("entity", "firework_rocket") if rest.ends_with("launch") => AMBIENT,
         ("entity", "silverfish" | "zombie") => HOSTILE,
         ("entity", "arrow") if rest.ends_with("shoot") || rest.ends_with("hit_player") => PLAYERS,
