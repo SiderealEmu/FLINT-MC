@@ -63,11 +63,6 @@ pub(super) fn is_big_dripleaf(state: u16) -> bool {
     kind::block(state) == *LEAF.get_or_init(|| kind::block(def("big_dripleaf")))
 }
 
-/// The overworld's `gameplay/eyeblossom_open` (timeline/day.json: open from 12600 to 23401).
-fn eyeblossoms_open(day_time: i64) -> bool {
-    (12600..23401).contains(&day_time.rem_euclid(24000))
-}
-
 impl Sim {
     // ---------- pitcher crop ----------
 
@@ -118,7 +113,7 @@ impl Sim {
     /// same flowers around it follow over the next ticks.
     pub(super) fn eyeblossom_change(&mut self, state: u16, p: P, long: bool) -> bool {
         let open = name_of(state) == "open_eyeblossom";
-        if eyeblossoms_open(self.time.day_time()) == open {
+        if self.eyeblossom_opens(p, open) == open {
             return false;
         }
         self.set_and_update(p, def(if open { "closed_eyeblossom" } else { "open_eyeblossom" }));
@@ -142,9 +137,17 @@ impl Sim {
     /// `FlowerPotBlock.randomTick` for potted eyeblossoms.
     pub(super) fn potted_eyeblossom_random_tick(&mut self, state: u16, p: P) {
         let open = name_of(state) == "potted_open_eyeblossom";
-        if eyeblossoms_open(self.time.day_time()) != open {
+        if self.eyeblossom_opens(p, open) != open {
             self.set_and_update(p, def(if open { "potted_closed_eyeblossom" } else { "potted_open_eyeblossom" }));
             self.eyeblossom_sound(p, !open, true);
+        }
+    }
+
+    /// The environment attribute `gameplay/eyeblossom_open`: whether one that is `open` should be.
+    fn eyeblossom_opens(&self, p: P, open: bool) -> bool {
+        match self.env(Attr::EYEBLOSSOM_OPEN, p).word() {
+            "default" => open,
+            word => word == "true",
         }
     }
 

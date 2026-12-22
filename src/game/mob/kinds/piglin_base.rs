@@ -16,6 +16,7 @@ use super::super::types_gen::{id as ty, meta};
 use super::super::{Action, Cx, Difficulty, Mob, combat, own};
 use super::Kind;
 use crate::game::effect::{self, Effect};
+use crate::game::envattr::Attr;
 use crate::nbt::{Compound, Tag};
 
 /// `CONVERSION_TIME`: ticks outside the Nether before it becomes a zombified piglin.
@@ -67,7 +68,7 @@ pub fn immune_to_zombification(m: &Mob) -> bool {
 
 /// `isConverting`: not immune, thinking, and somewhere piglins zombify.
 pub fn is_converting(m: &Mob, cx: &Cx) -> bool {
-    own::turns(m) && !immune_to_zombification(m) && !m.no_ai && cx.dim.piglins_zombify
+    own::turns(m) && !immune_to_zombification(m) && !m.no_ai && cx.env(Attr::PIGLINS_ZOMBIFY, m.pos).as_bool()
 }
 
 /// `isConverting` as of the mob's last AI tick (for code that has no `Cx`).

@@ -191,51 +191,67 @@ fn swap_item(m: &mut Mob, cx: &mut Cx, player: &Ent, s: usize, held: &ItemStack)
 
 /// The slot an item is made for (its `equippable` component, or the item's own).
 pub(in crate::game) fn made_for(stack: &ItemStack) -> Option<usize> {
-    match stack.component("equippable") {
-        Some(Tag::Compound(c)) => c.str("slot").and_then(|s| slot::NAMES.iter().position(|n| *n == s.strip_prefix("minecraft:").unwrap_or(s))),
-        Some(_) => None,
-        None => match stack.info().equip_slot {
+    match stack.own_equippable() {
+        Ok(c) => c.str("slot").and_then(|s| slot::NAMES.iter().position(|n| *n == s.strip_prefix("minecraft:").unwrap_or(s))),
+        Err(false) => None,
+        Err(true) => match stack.info().equip_slot {
             crate::data::items::slot::NONE => None,
             e => Some(e as usize - 1),
         },
     }
 }
 
-/// The sound of putting an item on (`Equippable.equipSound`): by the armor's material,
-/// (Java sound, Bedrock sound).
-pub(in crate::game) fn equip_sound(stack: &ItemStack) -> (&'static str, &'static str) {
-    let name = stack.info().name;
-    let of = |prefix: &str| name.starts_with(prefix);
-    if name.ends_with("_horse_armor") {
-        ("entity.horse.armor", "armor")
-    } else if name.ends_with("_nautilus_armor") {
-        ("item.armor.equip_nautilus", "armor.equip_generic")
-    } else if of("leather_") {
-        ("item.armor.equip_leather", "armor.equip_leather")
-    } else if of("chainmail_") {
-        ("item.armor.equip_chain", "armor.equip_chain")
-    } else if of("iron_") {
-        ("item.armor.equip_iron", "armor.equip_iron")
-    } else if of("golden_") {
-        ("item.armor.equip_gold", "armor.equip_gold")
-    } else if of("diamond_") {
-        ("item.armor.equip_diamond", "armor.equip_diamond")
-    } else if of("netherite_") {
-        ("item.armor.equip_netherite", "armor.equip_netherite")
-    } else if of("copper_") {
-        ("item.armor.equip_copper", "armor.equip_copper")
-    } else if name == "turtle_helmet" {
-        ("item.armor.equip_turtle", "armor.equip_leather")
-    } else if name == "elytra" {
-        ("item.armor.equip_elytra", "armor.equip_elytra")
-    } else if name.ends_with("_carpet") {
-        ("entity.llama.swag", "armor")
-    } else if name.ends_with("_harness") {
-        ("entity.happy_ghast.equip", "armor.equip_generic")
-    } else if name == "wolf_armor" {
-        ("item.armor.equip_wolf", "armor.equip_wolf")
-    } else {
-        ("item.armor.equip_generic", "armor.equip_generic")
+/// The sound of putting an item on (`Equippable.equipSound`): (Java sound, Bedrock sound).
+/// None when it makes none.
+pub(in crate::game) fn equip_sound(stack: &ItemStack) -> Option<(&'static str, &'static str)> {
+    use crate::game::item_ways::{kept_sound, sound_name};
+    let java = match stack.own_equippable() {
+        Ok(c) => kept_sound(sound_name(c.get("equip_sound")?)?)?,
+        Err(false) => return None,
+        Err(true) => usual_equip_sound(stack.info().name),
+    };
+    Some((java, bedrock_equip_sound(java)))
+}
+
+/// What the items of the game sound like, by their material.
+pub(in crate::game) fn usual_equip_sound(name: &str) -> &'static str {
+    const BY_START: [(&str, &str); 8] = [
+        ("leather_", "item.armor.equip_leather"),
+        ("chainmail_", "item.armor.equip_chain"),
+        ("iron_", "item.armor.equip_iron"),
+        ("golden_", "item.armor.equip_gold"),
+        ("diamond_", "item.armor.equip_diamond"),
+        ("netherite_", "item.armor.equip_netherite"),
+        ("copper_", "item.armor.equip_copper"),
+        ("turtle_", "item.armor.equip_turtle"),
+    ];
+    match name {
+        "elytra" => "item.armor.equip_elytra",
+        "wolf_armor" => "item.armor.equip_wolf",
+        "saddle" => "entity.horse.saddle",
+        _ if name.ends_with("_horse_armor") => "entity.horse.armor",
+        _ if name.ends_with("_nautilus_armor") => "item.armor.equip_nautilus",
+        _ if name.ends_with("_carpet") => "entity.llama.swag",
+        _ if name.ends_with("_harness") => "entity.happy_ghast.equip",
+        _ => BY_START.iter().find(|(s, _)| name.starts_with(s)).map_or("item.armor.equip_generic", |(_, sound)| sound),
+    }
+}
+
+/// The Bedrock level sound for a Java equip sound.
+fn bedrock_equip_sound(java: &str) -> &'static str {
+    match java {
+        "entity.horse.armor" | "entity.llama.swag" => "armor",
+        "entity.horse.saddle" => "saddle",
+        "item.armor.equip_leather" | "item.armor.equip_turtle" => "armor.equip_leather",
+        "item.armor.equip_chain" => "armor.equip_chain",
+        "item.armor.equip_iron" => "armor.equip_iron",
+        "item.armor.equip_gold" => "armor.equip_gold",
+        "item.armor.equip_diamond" => "armor.equip_diamond",
+        "item.armor.equip_netherite" => "armor.equip_netherite",
+        "item.armor.equip_copper" => "armor.equip_copper",
+        "item.armor.equip_elytra" => "armor.equip_elytra",
+        "item.armor.equip_wolf" => "armor.equip_wolf",
+        _ => "armor.equip_generic",
     }
 }
 
@@ -249,8 +265,7 @@ pub fn set_slot(m: &mut Mob, cx: &mut Cx, s: usize, stack: ItemStack) {
         return;
     }
     let wearable = made_for(new);
-    if !m.silent && wearable == Some(s) {
-        let (java, bedrock) = equip_sound(new);
+    if let Some((java, bedrock)) = equip_sound(new).filter(|_| !m.silent && wearable == Some(s)) {
         cx.push(Action::Sound { java, bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 6, mob: Some((m.ty, false)), block: 0 });
         // Bedrock hears it from where the item is worn.
         let up = match s {

@@ -295,7 +295,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Values typed for item components, item tests, texts and dialogs are checked as vanilla
   does, with its messages, and stored in the form vanilla gives them
 - [x] Item modifiers for data packs and `/item modify`: all 42 kinds, slot sources, and conditions and numbers in vanilla's formats
-- [ ] Loot conditions and numbers that ask for an environment attribute (`environment_attribute_check`, `environment_attribute`), and tests of players' statistics, keys pressed and what they look at
+- [x] Environment attributes: loot conditions and numbers that ask for them, data packs' own world clocks and timelines, and what dimension types and biomes say of them (beds, lava, piglins, raids, spawns, darkness...)
+- [ ] Tests of players' statistics, keys pressed and what they look at in loot conditions
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
@@ -356,10 +357,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] `flint-bench` joins online mode servers with the 26.4 key exchange (X25519 + HKDF-SHA256)
 - [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
-- [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
-  the player's own sounds from the server, a sitter's shield flags, stands posed by a
-  sneaking tap, haggles tied to the villager. (Entity properties, the list of entities and the
-  camera presets are done.)
+- [x] The Bedrock gaps that comparison listed: entity properties, the list of entities, the camera
+  presets, and players who sit with a shield (they block without sneaking).
+- [ ] Try with a real Bedrock game what the "server authoritative sound" setting changes. Mojang's
+  server turns it on, Flint leaves it off, and it is documented nowhere.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
 - [x] Putting armour on by using it from the hand (right click), swapping with what is worn, and
@@ -505,8 +506,11 @@ side ([guide](plugin-sdk/README.md)).
   pictures on a Java player's screen (with the server's pack), maps drawn by plugins for
   both editions, and a web site of the plugin's own. Tested with scripted clients;
   pictures on the screen still to be seen in the official game.
-- [ ] Pictures on a Bedrock player's screen, item menus players can put items into, a true
-  book screen on Bedrock (today its pages come in a window)
+- [x] Item menus players can put items into: backpacks, workbenches of a plugin's own, trade
+  and donation boxes, and stashes that keep the items with the world. Tested with scripted
+  clients.
+- [ ] Pictures on a Bedrock player's screen, a true book screen on Bedrock (today its pages
+  come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
 - [ ] Network connections for plugins other than web requests (WebSockets, raw TCP)

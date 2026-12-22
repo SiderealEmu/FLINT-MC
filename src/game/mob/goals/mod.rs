@@ -113,7 +113,7 @@ impl Targeting {
             return false;
         }
         if self.range > 0.0 {
-            let f = if self.test_invisible { visibility(t) } else { 1.0 };
+            let f = if self.test_invisible { visibility(t, m.ty) } else { 1.0 };
             let r = (self.range * f).max(2.0);
             if m.dist_sqr(t.pos) > r * r {
                 return false;
@@ -187,8 +187,9 @@ pub fn ents_allied(a: &Ent, b: &Ent) -> bool {
     super::kinds::raider::ents_allied(a, b) || tamed(a, b) || tamed(b, a)
 }
 
-/// `getVisibilityPercent` (sneaking and invisibility; mob-specific heads come from items).
-pub fn visibility(t: &Ent) -> f64 {
+/// `getVisibilityPercent` for a mob of type `by`: sneaking, invisibility, and what it wears
+/// (a zombie head hides from zombies).
+pub fn visibility(t: &Ent, by: u16) -> f64 {
     let mut v = 1.0;
     if t.has(Ent::CROUCHING) {
         v *= 0.8;
@@ -196,6 +197,9 @@ pub fn visibility(t: &Ent) -> f64 {
     if t.has(Ent::INVISIBLE) {
         let worn = t.armor.iter().filter(|&&a| a != 0).count() as f32 / 4.0;
         v *= 0.7 * worn.max(0.1) as f64;
+    }
+    for h in t.hides.iter().flat_map(|h| h.iter()).filter(|h| h.by.contains(&by)) {
+        v *= h.visibility as f64;
     }
     v.clamp(0.0, 10.0)
 }

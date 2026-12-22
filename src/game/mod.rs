@@ -26,9 +26,12 @@ pub mod stance;
 pub mod container;
 pub mod contents;
 pub mod damage;
+pub mod ease;
 pub mod effect;
 pub mod enchant;
 pub mod enchant_fx;
+pub mod env_format;
+pub mod envattr;
 pub mod features;
 pub mod fluid;
 pub mod form;
@@ -36,6 +39,7 @@ pub mod gameevent;
 pub mod inventory;
 pub mod item;
 pub mod item_defaults;
+pub mod item_ways;
 pub mod kind;
 pub mod loot;
 pub mod loot_context;
@@ -54,7 +58,7 @@ pub mod recipe_book;
 pub mod recipe_net;
 pub mod rules;
 pub mod sequences;
-mod player;
+pub(crate) mod player;
 mod sim;
 pub mod command_out;
 pub mod time;
@@ -515,13 +519,16 @@ pub enum Event {
     /// `id` landed on a honey block, or slides down its side: drops of honey (Java entity
     /// events 54 and 53).
     HoneyDrops { id: i32, landed: bool },
+    /// This player is out of breath: bubbles (Java entity event 67).
+    Drowning { id: i32 },
     /// An explosion's effects: its sound and particles, and how many blocks it hit.
     Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool, blast: Blast },
     /// A game state change for this player (`ClientboundGameEventPacket`), such as 6, an
     /// arrow of theirs hitting a player.
     GameEvent { event: u8, value: f32 },
     /// An item this player can't use for `ticks` (ender pearls, wind charges).
-    Cooldown { item: u16, ticks: i32 },
+    /// (`ItemStack::cooldown_group`.)
+    Cooldown { group: std::borrow::Cow<'static, str>, ticks: i32 },
     /// A push added to the player's own motion (explosion knockback).
     Impulse([f64; 3]),
     /// The same for the vehicle or mount the player steers; `vel` is its motion with the push.
@@ -727,6 +734,12 @@ pub enum Event {
 }
 
 impl Event {
+    /// What Bedrock players hear when something breaks in someone's hands or on their body,
+    /// the one it belonged to included (Java clients know from `ItemBroke`).
+    pub fn break_sound(pos: [f64; 3]) -> Event {
+        Event::LevelSound { pos, name: "break", extra: -1, state: 0, entity: "" }
+    }
+
     /// The player is put somewhere else: what its client said before it knew no longer counts.
     pub fn places(&self) -> bool {
         matches!(self, Event::Teleport(_) | Event::TeleportBy { .. } | Event::ChangeDimension(_) | Event::YouRespawned { .. })

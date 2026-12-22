@@ -311,6 +311,10 @@ impl Sim {
         self.tell_rider(id, vehicle);
         self.update_controller(vehicle);
         self.passenger_left(vehicle);
+        // A Bedrock player held its shield up because it sat.
+        if let Some(sneaking) = self.players.get(&id).map(|p| p.env.sneaking) {
+            self.bedrock_shield_sneak(id, sneaking);
+        }
         if self.mobs.list.contains_key(&id) || self.players.contains_key(&id) || self.entities.contains_key(&id) {
             if let Some(at) = gone.or_else(|| self.entity_position(vehicle)) {
                 self.game_event(GameEvent::EntityDismount, at, GameCtx::by(id));

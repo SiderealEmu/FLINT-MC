@@ -10,7 +10,7 @@ use crate::data::start_files::{self, Files};
 use crate::game::plugin_packs;
 use crate::game::features::Features;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -53,7 +53,8 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
     if old && packs::safe_mode() && !plugin_packs::get().is_empty() {
         log::warn!("Safe mode leaves out what plugins add to the world too: new land will not have it");
     }
-    let (files, patches, structures) = gather(&found, &selected)?;
+    let (files, patches, structures, block_tags) = gather(&found, &selected)?;
+    start_files::install_block_tags(block_tags);
     crate::world::worldgen::structure::template::set_sources(world.join("generated"), structures);
     start_files::install(files, patches);
     // (A plugin may have asked for a tag before its packs were there.)
@@ -62,8 +63,9 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
 }
 
 /// What the selected packs hold for the start: the files, the patches for dimensions no pack
-/// has a file for (`start_files::patches`) and the structure templates.
-type Gathered = (Files, BTreeMap<String, Vec<Value>>, std::collections::HashMap<String, Vec<u8>>);
+/// has a file for (`start_files::patches`), the structure templates and the names of the
+/// block tags.
+type Gathered = (Files, BTreeMap<String, Vec<Value>>, std::collections::HashMap<String, Vec<u8>>, BTreeSet<String>);
 
 /// The selected packs' files for the start-time registries, later packs replacing earlier
 /// ones, and their structure templates.
@@ -72,6 +74,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
     let mut files = Files::new();
     let mut patches: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut structures = std::collections::HashMap::new();
+    let mut block_tags = BTreeSet::new();
     let mut tags: BTreeMap<(String, String), Vec<(usize, Value)>> = BTreeMap::new();
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let mut after_vanilla = false;
@@ -86,7 +89,9 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
             }
             let Some(rest) = rest.strip_suffix(".json") else { continue };
             if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(packtags::split) {
-                if start_files::REGISTRIES.contains(&reg) {
+                if reg == "block" {
+                    block_tags.insert(format!("{ns}:{name}"));
+                } else if start_files::REGISTRIES.contains(&reg) {
                     match serde_json::from_slice(&bytes) {
                         Ok(v) => tags.entry((reg.to_string(), format!("{ns}:{name}"))).or_default().push((at, v)),
                         Err(e) => log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {id}: {e}"),
@@ -153,7 +158,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
     };
     let merged = packtags::merge_checked(tags, vanilla_at, &exists);
     files.extend(merged);
-    Ok((files, patches, structures))
+    Ok((files, patches, structures, block_tags))
 }
 
 /// A file's registry and its name in it, from its path below the namespace without `.json`.
@@ -769,6 +774,56 @@ mod tests {
         read(&dir, None).unwrap();
         let e = check().unwrap_err();
         assert!(e.contains("minecraft:overworld (data pack plugin/good, plugin/bad): "), "{e}");
+    }
+
+    /// Clocks and timelines of a pack, and what they, its biomes and its dimension types make of
+    /// the environment. (Random packs are compared with a vanilla server by
+    /// tools/parity/environment.py.)
+    #[test]
+    fn packs_change_the_environment() {
+        use crate::game::envattr::{self, Attr, Now};
+        use crate::world::dim::Dim;
+        let Some(dir) = own_process("packs_change_the_environment") else { return };
+        let two = |a: Value, b: Value| json!([{"ticks": 0, "value": a}, {"ticks": 50, "value": b}]);
+        let timeline = json!({
+            "clock": "e:tide", "period_ticks": 100,
+            "time_markers": {"e:high": {"ticks": 50, "show_in_commands": true}, "e:hidden": 7},
+            "tracks": {
+                "gameplay/sky_light_level": {"modifier": "subtract", "keyframes": two(json!(0), json!(10))},
+                "gameplay/piglins_zombify": {"keyframes": two(json!(false), json!(true))},
+                "visual/sky_color": {"modifier": "multiply", "ease": "constant", "keyframes": two(json!("#ffffff"), json!("#000000"))}
+            }
+        });
+        let nether = json!({"attributes": {"gameplay/fast_lava": false, "gameplay/water_evaporates": {"modifier": "nand", "argument": true}}, "timelines": "e:tides", "default_clock": "e:tide"});
+        pack(
+            &dir,
+            &[
+                ("e/world_clock/tide.json", json!({})),
+                ("e/timeline/tides.json", timeline),
+                ("minecraft/dimension_type/the_nether.json", changed("dimension_type/the_nether", nether)),
+                ("minecraft/worldgen/biome/desert.json", changed("worldgen/biome/desert", json!({"attributes": {"gameplay/snow_golem_melts": {"modifier": "xor", "argument": false}}}))),
+            ],
+        );
+        read(&dir, None).unwrap();
+        check().unwrap();
+        assert_eq!(envattr::clocks(), ["minecraft:overworld", "minecraft:the_end", "e:tide"]);
+        let mut s = crate::game::sim::redstone_tests::sim("pack_environment");
+        let run = |s: &mut crate::game::sim::Sim, c: &str| s.console_command(c, false).join("\n");
+        run(&mut s, "gamerule advance_time false");
+        assert_eq!(run(&mut s, "time of e:tide set 125"), "Set e:tide to 125 tick(s)");
+        assert_eq!(run(&mut s, "time of e:tide query e:tides"), "Timeline e:tides is at 25 tick(s)");
+        assert!(run(&mut s, "execute in the_nether run time query e:tides repetition").contains('1'));
+        let nether = Now::of(Dim::Nether, &s.time);
+        assert_eq!((nether.everywhere(Attr::SKY_LIGHT_LEVEL).as_f32(), nether.everywhere(Attr::PIGLINS_ZOMBIFY).as_bool()), (10.0, false));
+        assert_eq!([Attr::FAST_LAVA, Attr::WATER_EVAPORATES].map(|a| envattr::fixed(Dim::Nether, a).unwrap().as_bool()), [false, true]);
+        let melts = |b: &str| Now::on_day(Dim::Overworld, 0).at(Attr::SNOW_GOLEM_MELTS, || data::blocks::registry().biome(b).unwrap()).as_bool();
+        assert_eq!((melts("desert"), melts("badlands")), (false, true));
+        // To the marker, over which it goes on in the next round.
+        assert!(run(&mut s, "time of e:tide set e:high").contains("e:high"));
+        assert_eq!(run(&mut s, "time of e:tide query time"), "Clock e:tide is at 150 tick(s)");
+        assert!(Now::of(Dim::Nether, &s.time).everywhere(Attr::PIGLINS_ZOMBIFY).as_bool());
+        let shown = s.suggestions("time of e:tide set ", 4, super::super::tree(), Dim::Overworld).1;
+        assert_eq!(shown.iter().filter(|(n, _)| n.contains(':')).map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["e:high"]);
     }
 
     /// Two biomes that want the same two features in opposite orders.

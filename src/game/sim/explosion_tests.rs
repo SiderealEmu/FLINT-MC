@@ -204,3 +204,57 @@ fn unstable_tnt_lights_when_broken() {
     assert_eq!(primed(&s).len(), 1);
     assert_eq!(items(&s, "tnt"), 0, "unstable TNT drops nothing");
 }
+
+#[test]
+fn blasts_push_only_what_moves_by_itself() {
+    let mut s = sim("tnt_riders");
+    s.s.difficulty = 0;
+    let (id, mut rx) = join(&mut s, [2.5, -60.0, 0.5]);
+    let boat = s.summon("oak_boat", [2.5, -60.0, 0.5]).unwrap();
+    let blast = |s: &mut Sim| s.explode_as([0.5, -60.0, 0.5], 1.5, false, Interaction::None, None, None, Blast::WindCharge);
+    let pushes = |rx: &mut _| -> (bool, bool) {
+        let evs = drain(rx);
+        (evs.iter().any(|e| matches!(**e, Event::Impulse(_))), evs.iter().any(|e| matches!(**e, Event::MountImpulse { id, push, .. } if id == boat && push[0] > 0.0)))
+    };
+    blast(&mut s);
+    assert_eq!(pushes(&mut rx), (true, false), "who stands is pushed, a boat nobody steers moves itself");
+    assert!(s.mobs.list[&boat].vel[0] > 0.0);
+    s.mobs.list.get_mut(&boat).unwrap().vel = [0.0; 3];
+    assert!(s.start_riding(id, boat, true));
+    s.refresh_steering(id);
+    drain(&mut rx);
+    blast(&mut s);
+    assert_eq!(pushes(&mut rx), (false, true), "the rider's client moves its boat");
+    assert_eq!(s.mobs.list[&boat].vel[0], 0.0);
+
+    // Armour against blasts holds a mob in place, too.
+    let zombies = [s.summon("zombie", [0.5, -60.0, 3.5]).unwrap(), s.summon("zombie", [0.5, -60.0, -2.5]).unwrap()];
+    s.mobs.list.get_mut(&zombies[0]).unwrap().attrs.set_base(super::attribute::EXPLOSION_KNOCKBACK_RESISTANCE, 1.0);
+    for z in zombies {
+        s.mobs.list.get_mut(&z).unwrap().vel = [0.0; 3];
+    }
+    s.explode([0.5, -60.0, 0.5], 4.0, false, Interaction::None, None, None);
+    assert_eq!(s.mobs.list[&zombies[0]].vel[2], 0.0);
+    assert!(s.mobs.list[&zombies[1]].vel[2] < 0.0);
+}
+
+#[test]
+fn blasts_spare_the_team_and_take_over_fireballs() {
+    let mut s = sim("tnt_teams");
+    let creeper = s.summon("creeper", [0.5, -60.0, 0.5]).unwrap();
+    let pigs = [s.summon("pig", [2.5, -60.0, 0.5]).unwrap(), s.summon("pig", [-1.5, -60.0, 0.5]).unwrap()];
+    let ball = s.summon("fireball", [0.5, -58.0, 0.5]).unwrap();
+    let uuid = |s: &Sim, id: i32| s.mobs.list[&id].uuid;
+    for line in [
+        "team add red".to_string(),
+        "team modify red friendlyFire false".to_string(),
+        format!("team join red {}", uuid(&s, creeper)),
+        format!("team join red {}", uuid(&s, pigs[0])),
+    ] {
+        s.console_command(&line, false);
+    }
+    s.explode([0.5, -60.0, 0.5], 2.0, false, Interaction::None, Some(creeper), Some(creeper));
+    assert_eq!(s.mobs.list[&pigs[0]].health, 10.0, "one of the creeper's team");
+    assert!(s.mobs.list[&pigs[1]].health < 10.0);
+    assert_eq!(crate::game::mob::projectile::proj(&s.mobs.list[&ball]).unwrap().owner, Some(uuid(&s, creeper)));
+}

@@ -2822,6 +2822,68 @@ def shop(op):
     expect('§can item menu has 1 to 6 rows, not 9' in r and '§cslot 11 is outside a menu of 1 rows (slots 0 to 8)' in r2 and op.chat == ['§7Come again (0 clicks)'],
            f'a menu with a mistake is refused with the reason, and the open one stays ({r}, {r2}, {op.chat})')
 
+def open_menus(op):
+    """The menus plugin's screens to put items into: a backpack, a workbench, a box whose items
+    are the plugin's once it closes."""
+    diamond, stone, sword, gold = (item_id(n) for n in ('diamond', 'stone', 'iron_sword', 'gold_ingot'))
+    op.run('gamemode survival'); op.run('clear')
+    for i, what in enumerate(('diamond 5', 'stone 8', 'iron_sword', 'gold_ingot 9')):
+        op.run(f'item replace entity PlugOp hotbar.{i} with {what}')
+
+    def click(slot, button=0, mode=0, secs=0.4):
+        op.pk.clear(); op.click(slot, button, mode); op.pump(secs)
+        return screen(op)
+    def full(stacks, a, b):
+        return [(i, s[0], s[1]) for i, s in enumerate(stacks[a:b], a) if s[1]]
+    op.run('backpack', 0.6)
+    _, stacks, _ = screen(op)
+    empty = full(stacks, 0, 27)
+    _, stacks, _ = click(54, 0, 1)
+    moved = full(stacks, 0, 63)
+    click(0, 1); _, stacks, cur = click(26, 0)
+    expect(empty == [] and (0, diamond, 5) in moved and (54, diamond, 5) not in moved and full(stacks, 0, 27) == [(0, diamond, 2), (26, diamond, 3)] and cur == (0, 0, {}),
+           f'/backpack takes what is shift-clicked and what is put down in it ({empty}, {moved}, {full(stacks, 0, 27)}, {cur})')
+    op.close(); op.pump(0.4)
+    op.run('backpack', 0.6)
+    _, stacks, _ = screen(op)
+    expect(full(stacks, 0, 27) == [(0, diamond, 2), (26, diamond, 3)], f'and has it the next time ({full(stacks, 0, 27)})')
+    click(0, 0, 1); click(26, 0, 1); op.close(); op.pump(0.3)
+    have = list(op.run('clear PlugOp minecraft:diamond 0'))
+    expect(any('Found 5 matching' in x for x in have), f'and gives it back ({have})')
+
+    # The gilding bench. (The shift-clicks put the diamonds somewhere else: look for the items.)
+    op.run('gild', 0.6)
+    _, stacks, _ = screen(op)
+    where = {s[0]: i for i, s in enumerate(stacks) if i >= 27 and s[1]}
+    _, stacks, cur = click(where[stone]); _, stacks, cur = click(11)
+    kept = cur[:2]; click(where[stone])
+    _, stacks, _ = click(where[stone], 0, 1)
+    expect(kept == (stone, 8) and not any(s[0] == stone for s in stacks[:27]), f'the gilding bench takes no stone ({kept}, {full(stacks, 0, 27)})')
+    click(where[sword], 0, 1); click(where[gold], 0, 1); op.pump(0.3)
+    seen = [(i, s[:2], s[2].get('custom_name')) for i, s in slot_updates(op, screen(op)[0]) if i == 15]
+    _, stacks, cur = click(15); op.pump(0.3)
+    after = dict((i, s[:2]) for i, s in slot_updates(op, screen(op)[0]) if i in (11, 13, 15))
+    left = [after.get(i, stacks[i][:2]) for i in (11, 13, 15)]
+    expect(seen and seen[-1] == (15, (sword, 1), '§6Gilded iron sword') and cur[:2] == (sword, 1) and cur[2].get('custom_name') == '§6Gilded iron sword' and left == [(0, 0), (gold, 5), (0, 0)],
+           f'a sword and gold make a gilded sword to take, for four ingots ({seen}, {cur}, {left})')
+    op.close(); op.pump(0.4)
+    have = list(op.run('clear PlugOp minecraft:gold_ingot 0')); have += list(op.run('clear PlugOp minecraft:iron_sword 0'))
+    expect(any('Found 5 matching' in x for x in have) and any('Found 1 matching' in x for x in have), f'what is left on the bench goes back to the player, and the sword is theirs ({have})')
+
+    # What is in the box when it closes is the plugin's; everybody may take it.
+    op.run('donate', 0.6)
+    _, stacks, _ = screen(op)
+    at = next(i for i, s in enumerate(stacks) if i >= 9 and s[0] == stone)
+    click(at, 0, 1); op.chat.clear(); op.close(); op.pump(0.5)
+    said = list(op.chat); have = list(op.run('clear PlugOp minecraft:stone 0'))
+    op.run('donations', 0.6)
+    _, stacks, _ = screen(op); there = [i for i, s in enumerate(stacks[:54]) if s[:2] == (stone, 8)]
+    ok = len(there) == 1
+    _, stacks, cur = click(there[0] if ok else 0, 1)
+    expect(said == ['§aThank you for 8 items'] and any('No items' in x for x in have) and ok and cur[:2] == (stone, 8) and stacks[there[0]][:2] == (0, 0),
+           f'/donate keeps what is put into it, and /donations gives it to whoever takes it, a whole stack at a time ({said}, {have}, {there}, {cur})')
+    op.close(); op.pump(0.3); op.run('clear')
+
 def advancements(d):
     """An update_advancements packet as far as a toast uses it: (reset, the advancements
     added, the ids removed, the progress, whether toasts show). An added advancement is
@@ -3793,6 +3855,7 @@ def main():
     if has_menus and 'menus' in parts:
         menus(op)
         shop(op)
+        open_menus(op)
         notices(op)
     if has_bank and 'bank' in parts:
         bank(op, user, folder)

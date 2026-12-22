@@ -8,6 +8,7 @@
 //! a hit applies at once as in vanilla: an arrow learns whether it hurt what it hit (and
 //! bounces off if not), sticks into blocks, and is picked up again.
 
+use super::aims::shot_to_hit;
 use super::enchant_fx::{InUse, of_item, wear};
 use super::update::*;
 use super::*;
@@ -507,8 +508,12 @@ impl Sim {
             return;
         }
         ids.sort_unstable();
+        let stuck = |id: &&i32| self.mobs.list.get(id).and_then(|m| pj::proj(m)).is_some_and(|p| p.in_ground);
+        let flying = ids.len() - ids.iter().filter(stuck).count();
+        self.aims_begin(flying);
         let mut flights = Vec::new();
         for id in ids {
+            self.aims_again();
             // Out of the list while it flies, so it never finds itself.
             let Some(mut m) = self.mobs.list.remove(&id) else { continue };
             m.old_pos = m.pos;
@@ -537,6 +542,7 @@ impl Sim {
                 self.adv_fire_later();
             }
         }
+        self.aims_end();
         if !flights.is_empty() {
             // Only Bedrock clients need these; Java clients fly projectiles themselves.
             let ev = Arc::new(Event::MobUpdates(flights.into()));
@@ -561,11 +567,10 @@ impl Sim {
                 return Some(Owner { id: cached, player: false });
             }
         }
-        let found = if let Some(pl) = self.players.values().find(|pl| pl.snap.uuid == uuid) {
-            Some(Owner { id: pl.snap.id, player: true })
-        } else {
-            self.mobs.list.values().find(|o| o.uuid == uuid && !o.removed).map(|o| Owner { id: o.id, player: false })
-        };
+        let found = self.owner_by_uuid(uuid).and_then(|id| match self.players.get(&id) {
+            Some(pl) => (pl.snap.dim == self.players.dim).then_some(Owner { id, player: true }),
+            None => self.mobs.list.get(&id).filter(|o| !o.removed).map(|_| Owner { id, player: false }),
+        });
         let p = pj::proj_mut(m).unwrap();
         p.owner_id = found.map_or(0, |o| o.id);
         if let Some(o) = found {
@@ -577,10 +582,7 @@ impl Sim {
     /// An entity's box, if it is one projectiles can hit (`canBeHitByProjectile`).
     pub(super) fn target_of(&self, id: i32) -> Option<Target> {
         if let Some(p) = self.players.get(&id) {
-            if p.dead || p.gamemode == 3 || p.snap.dim != self.players.dim {
-                return None;
-            }
-            return Some(Target { id, player: true, bb: p.bb(), pos: p.feet() });
+            return self.player_target(p);
         }
         let Some(m) = self.mobs.list.get(&id) else {
             // One of the dragon's body parts (the dragon itself can't be hit, its parts can).
@@ -589,6 +591,16 @@ impl Sim {
             let part = mob::dragon::dragon(m)?;
             return m.alive().then(|| Target { id, player: false, bb: part.part_box(i), pos: part.parts[i] });
         };
+        Self::mob_target(m)
+    }
+
+    fn player_target(&self, p: &Player) -> Option<Target> {
+        let there = !p.dead && p.gamemode != 3 && p.snap.dim == self.players.dim;
+        there.then(|| Target { id: p.snap.id, player: true, bb: p.bb(), pos: p.feet() })
+    }
+
+    fn mob_target(m: &Mob) -> Option<Target> {
+        let id = m.id;
         if !m.t.has(MobType::LIVING) {
             // Boats, minecarts, end crystals, item frames and paintings can be hit too
             // (`isPickable`); what a hit does to them is theirs to say.
@@ -601,22 +613,25 @@ impl Sim {
     }
 
     /// What a flying projectile can hit in an area: the living entities, and the projectiles
-    /// that can be batted back (`Projectile.isPickable`: `#redirectable_projectile`), which
-    /// a hurting projectile only hits while they have physics.
-    fn hit_targets_in(&self, m: &Mob, area: &Aabb) -> Vec<Target> {
-        let mut out = self.targets_in(area);
-        for (&id, o) in &self.mobs.list {
-            // Shulker bullets can be shot down (`ShulkerBullet.isPickable`).
-            let pickable = o.tagged("redirectable_projectile") || o.ty == ty::SHULKER_BULLET;
-            if o.removed || !pj::is_flown(o.ty) || !pickable || !o.bb().intersects(area) {
-                continue;
+    /// that can be hit, which a hurting projectile only hits while they have physics.
+    pub(super) fn hit_targets_in(&self, m: &Mob, area: &Aabb) -> Vec<Target> {
+        let near = self.aims_in(area);
+        let mut out = self.targets_among(area, near.as_deref());
+        let hurting = pj::class(m.ty) == Some(Class::Hurting);
+        self.each_mob_among(near.as_deref(), |o| {
+            if !o.removed && o.bb().intersects(area) && shot_to_hit(o) && !(o.no_physics && hurting) {
+                out.push(Target { id: o.id, player: false, bb: o.bb(), pos: o.pos });
             }
-            if o.no_physics && pj::class(m.ty) == Some(Class::Hurting) {
-                continue;
-            }
-            out.push(Target { id, player: false, bb: o.bb(), pos: o.pos });
-        }
+        });
         out
+    }
+
+    /// The mobs with these ids, or all of them, the oldest first.
+    fn each_mob_among(&self, ids: Option<&[i32]>, mut f: impl FnMut(&Mob)) {
+        match ids {
+            Some(ids) => ids.iter().filter_map(|id| self.mobs.list.get(id)).for_each(|m| f(m)),
+            None => self.mobs.list.values().for_each(|m| f(m)),
+        }
     }
 
     /// Whether an entity is a living one (a player or a living mob).
@@ -631,42 +646,41 @@ impl Sim {
     /// `getEntitiesOfClass(LivingEntity)`: who lives in an area, which boats, carts and end
     /// crystals don't, and the dragon does as a whole.
     fn living_in(&self, area: &Aabb) -> Vec<Target> {
-        let mut out = self.targets_in(area);
-        out.retain(|t| t.player || self.mobs.list.get(&t.id).is_some_and(|m| m.t.has(MobType::LIVING)));
-        let dragons = self.mobs.list.values().filter(|m| m.ty == ty::ENDER_DRAGON && !m.removed && m.alive() && m.bb().intersects(area));
-        out.extend(dragons.map(|m| Target { id: m.id, player: false, bb: m.bb(), pos: m.pos }));
+        let near = self.aims_in(area);
+        let mut out = self.targets_among(area, near.as_deref());
+        out.retain(|t| self.is_living(t.id, t.player));
+        self.each_mob_among(near.as_deref(), |m| {
+            if m.ty == ty::ENDER_DRAGON && !m.removed && m.alive() && m.bb().intersects(area) {
+                out.push(Target { id: m.id, player: false, bb: m.bb(), pos: m.pos });
+            }
+        });
         out
     }
 
-    /// What projectiles can hit whose boxes touch an area.
+    /// What projectiles can hit whose boxes touch an area: the players, then the mobs, the
+    /// oldest first.
     pub(super) fn targets_in(&self, area: &Aabb) -> Vec<Target> {
-        let mut out = Vec::new();
-        for p in self.players.values() {
-            if let Some(t) = self.target_of(p.snap.id) {
-                if t.bb.intersects(area) {
-                    out.push(t);
-                }
-            }
-        }
-        for (&id, m) in &self.mobs.list {
+        self.targets_among(area, self.aims_in(area).as_deref())
+    }
+
+    /// The same of those with these ids (`Sim::aims_in`), or of everybody.
+    fn targets_among(&self, area: &Aabb, ids: Option<&[i32]>) -> Vec<Target> {
+        let touching = |t: &Target| t.bb.intersects(area);
+        let mut out: Vec<Target> = match ids {
+            Some(ids) => ids.iter().filter_map(|id| self.player_target(self.players.get(id)?)).filter(touching).collect(),
+            None => self.players.values().filter_map(|p| self.player_target(p)).filter(touching).collect(),
+        };
+        out.sort_unstable_by_key(|t| t.id);
+        self.each_mob_among(ids, |m| {
             if let Some(d) = mob::dragon::dragon(m) {
                 if !m.removed && m.alive() {
-                    for i in 0..mob::dragon::part::COUNT {
-                        let bb = d.part_box(i);
-                        if bb.intersects(area) {
-                            out.push(Target { id: id + 1 + i as i32, player: false, bb, pos: d.parts[i] });
-                        }
-                    }
+                    let part = |i: usize| Target { id: m.id + 1 + i as i32, player: false, bb: d.part_box(i), pos: d.parts[i] };
+                    out.extend((0..mob::dragon::part::COUNT).map(part).filter(touching));
                 }
-                continue;
+            } else if m.bb().intersects(area) {
+                out.extend(Self::mob_target(m));
             }
-            if !m.bb().intersects(area) {
-                continue;
-            }
-            if let Some(t) = self.target_of(id) {
-                out.push(t);
-            }
-        }
+        });
         out
     }
 
@@ -2523,7 +2537,7 @@ impl Sim {
             "carrot_on_a_stick" | "warped_fungus_on_a_stick" => return self.use_food_on_a_stick(id, hand),
             _ => return false,
         };
-        if self.on_cooldown(id, stack.id) {
+        if self.on_cooldown(id, &stack) {
             return true;
         }
         let Some(s) = self.shooter(id) else { return true };
@@ -2541,10 +2555,6 @@ impl Sim {
             let mut st = stack.clone();
             st.shrink(1);
             p.inv.set(slot, st);
-        }
-        // `use_cooldown`: ender pearls 1 s, wind charges 0.5 s.
-        if name == "ender_pearl" {
-            self.start_cooldown(id, stack.id, 20);
         }
         self.swing(id);
         true
@@ -2650,9 +2660,9 @@ impl Sim {
         }
     }
 
-    /// `WindChargeItem.use` with its half-second `use_cooldown`.
+    /// `WindChargeItem.use`.
     fn throw_wind_charge(&mut self, id: i32, slot: usize, stack: &ItemStack) -> bool {
-        if self.on_cooldown(id, stack.id) {
+        if self.on_cooldown(id, stack) {
             return true;
         }
         let Some(s) = self.shooter(id) else { return true };
@@ -2668,7 +2678,6 @@ impl Sim {
             st.shrink(1);
             p.inv.set(slot, st);
         }
-        self.start_cooldown(id, stack.id, 10);
         self.swing(id);
         true
     }
@@ -3055,16 +3064,22 @@ impl Sim {
 
     // ---------- item cooldowns ----------
 
-    pub(super) fn on_cooldown(&self, id: i32, item: u16) -> bool {
-        self.item_cooldowns.get(&(id, item)).is_some_and(|&until| until > self.tick)
+    /// Whether the item, or what rests together with it, is still resting.
+    pub(super) fn on_cooldown(&self, id: i32, item: &ItemStack) -> bool {
+        !self.item_cooldowns.is_empty() && self.item_cooldowns.get(&(id, item.cooldown_group())).is_some_and(|&until| until > self.tick)
     }
 
     /// `ItemCooldowns.addCooldown`: the item can't be used for a while; the client greys it.
-    pub(super) fn start_cooldown(&mut self, id: i32, item: u16, ticks: i32) {
+    pub(super) fn start_cooldown(&mut self, id: i32, item: &ItemStack, ticks: i32) {
+        self.start_group_cooldown(id, item.cooldown_group(), ticks);
+    }
+
+    /// The same for a cooldown group by its name (`ItemStack::cooldown_group`).
+    pub(super) fn start_group_cooldown(&mut self, id: i32, group: std::borrow::Cow<'static, str>, ticks: i32) {
         self.item_cooldowns.retain(|_, &mut until| until > self.tick);
-        self.item_cooldowns.insert((id, item), self.tick + ticks as u64);
+        self.item_cooldowns.insert((id, group.clone()), self.tick + ticks as u64);
         if let Some(p) = self.players.get(&id) {
-            p.send(Event::Cooldown { item, ticks });
+            p.send(Event::Cooldown { group, ticks });
         }
     }
 }

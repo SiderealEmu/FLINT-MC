@@ -585,19 +585,58 @@ pub fn java_float(v: f64, single: bool) -> String {
         return if v > 0.0 { "Infinity".into() } else { "-Infinity".into() };
     }
     let a = v.abs();
+    let digits = shortest(v, single);
     if v != 0.0 && !(1e-3..1e7).contains(&a) {
         // Java switches to "computerized scientific notation": 1.0E7, 1.5E-4.
-        let e = if single { format!("{:e}", v as f32) } else { format!("{v:e}") };
+        let e = digits;
         let (m, x) = e.split_once('e').unwrap_or((&e, "0"));
         let m = if m.contains('.') { m.to_string() } else { format!("{m}.0") };
         return format!("{m}E{x}");
     }
-    let s = if single { format!("{}", v as f32) } else { format!("{v}") };
-    if s.contains('.') || s.contains('e') {
-        s
-    } else {
-        format!("{s}.0")
+    // (Java's digits are Rust's but for the last one of a tie.)
+    let s = match digits.split_once('e') {
+        Some((m, x)) => plain_digits(m, x.parse().unwrap_or(0)),
+        None => digits,
+    };
+    if s.contains('.') { s } else { format!("{s}.0") }
+}
+
+/// The fewest digits that tell a number from its neighbours, as `1.25e3`. Rust has the same
+/// ones but for two cases: halfway between two such numbers Java takes the even one
+/// (292808.125 as a float is 292808.12), Rust the higher; and Java looks for two digits
+/// where one would do (the smallest double is 4.9E-324).
+fn shortest(v: f64, single: bool) -> String {
+    let e = if single { format!("{:e}", v as f32) } else { format!("{v:e}") };
+    let same = |s: &str| if single { s.parse::<f32>().is_ok_and(|l| l == v as f32) } else { s.parse::<f64>().is_ok_and(|l| l == v) };
+    let Some((m, x)) = e.split_once('e') else { return e };
+    let n = m.bytes().filter(u8::is_ascii_digit).count();
+    if n == 1 {
+        let two = format!("{v:.1e}");
+        return if same(&two) && !two.contains(".0e") { two } else { e };
     }
+    if m.ends_with(['1', '3', '5', '7', '9']) {
+        let exact = format!("{v:.*e}", n + 40);
+        let digits: String = exact.split('e').next().unwrap_or("").chars().filter(char::is_ascii_digit).collect();
+        if digits[n..].trim_end_matches('0') == "5" {
+            let lower = format!("{}{}e{x}", &m[..m.len() - 1], (m.as_bytes()[m.len() - 1] - 1) as char);
+            if same(&lower) {
+                return lower;
+            }
+        }
+    }
+    e
+}
+
+/// `1.25e3` as `1250`.
+fn plain_digits(m: &str, x: i32) -> String {
+    let (sign, m) = m.strip_prefix('-').map_or(("", m), |m| ("-", m));
+    let digits: String = m.chars().filter(char::is_ascii_digit).collect();
+    let point = x + 1;
+    if point <= 0 {
+        return format!("{sign}0.{}{digits}", "0".repeat(-point as usize));
+    }
+    let point = point as usize;
+    if digits.len() <= point { format!("{sign}{digits}{}", "0".repeat(point - digits.len())) } else { format!("{sign}{}.{}", &digits[..point], &digits[point..]) }
 }
 
 #[cfg(test)]
@@ -625,6 +664,26 @@ mod tests {
         assert_eq!(parse_str("'\\ud83d\\ude00 \\N{Snowman}\\x41'").unwrap(), Tag::String("😀 ☃A".into()));
         assert_eq!(parse_str("[1,\"a\"]").map(|t| to_snbt(&t)).unwrap(), "[1,\"a\"]");
         assert_eq!(to_snbt(&parse_str("{\"true\":1,b:'\"',a:\"\\n\"}").unwrap()), "{a:\"\\n\",b:'\"',\"true\":1}");
+    }
+
+    /// What Java 25 prints.
+    #[test]
+    fn numbers_as_java_prints_them() {
+        for (v, want) in [(292808.125f32, "292808.12"), (1077714.25, "1077714.2"), (0.1, "0.1"), (5.0, "5.0"), (-1000.0, "-1000.0"), (2.0e7, "2.0E7"), (1.4e-45, "1.4E-45"), (0.0, "0.0"), (-0.0, "-0.0"), (0.001, "0.001"), (9999999.0, "9999999.0")] {
+            assert_eq!(java_float(v as f64, true), want);
+        }
+        for (v, want) in [(4.9e-324f64, "4.9E-324"), (2.0e-3, "0.002"), (0.1, "0.1"), (1.0e23, "1.0E23"), (123456.789, "123456.789"), (1.5e-4, "1.5E-4"), (100.0, "100.0")] {
+            assert_eq!(java_float(v, false), want);
+        }
+        // `java F.java` lists of bits and what Java makes of them, if there are any.
+        for l in std::env::var("JAVA_FLOATS").ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default().lines() {
+            let (bits, want) = l.split_once(' ').unwrap();
+            let got = match bits.strip_prefix('d') {
+                Some(b) => java_float(f64::from_bits(b.parse::<i64>().unwrap() as u64), false),
+                None => java_float(f32::from_bits(bits.parse::<i32>().unwrap() as u32) as f64, true),
+            };
+            assert_eq!(got, want, "{l}");
+        }
     }
 
     /// Messages as a vanilla server gives them (tools/parity/item_components.py --snbt).

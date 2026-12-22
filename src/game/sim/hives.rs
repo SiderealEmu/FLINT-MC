@@ -203,7 +203,7 @@ impl Sim {
             }
             b.ticks += 1;
         }
-        if !due.is_empty() && !self.bees_stay_in_hive() {
+        if !due.is_empty() && !self.bees_stay_in_hive(p) {
             let mut hive = std::mem::take(&mut self.hive_mut(p).now);
             let mut left = Vec::with_capacity(hive.bees.len());
             for (i, b) in std::mem::take(&mut hive.bees).into_iter().enumerate() {
@@ -221,13 +221,13 @@ impl Sim {
     }
 
     /// The `gameplay/bees_stay_in_hive` environment attribute.
-    fn bees_stay_in_hive(&self) -> bool {
-        crate::world::dimtype::get(self.dim()).day && bee::bees_stay_in(self.time.day_time(), self.is_raining() || self.is_thundering())
+    fn bees_stay_in_hive(&self, p: P) -> bool {
+        self.env(Attr::BEES_STAY_IN_HIVE, p).as_bool()
     }
 
     /// `BeehiveBlockEntity.releaseOccupant`: the bee it let out, None when it stays in.
     fn release_bee(&mut self, p: P, state: u16, b: &Occupant, flower: Option<P>, how: Release) -> Option<i32> {
-        if how != Release::Emergency && self.bees_stay_in_hive() {
+        if how != Release::Emergency && self.bees_stay_in_hive(p) {
             return None;
         }
         let facing = kind::get_dir(state, "facing").unwrap_or(NORTH);

@@ -234,6 +234,8 @@ fn an_item_menu_shows_items_that_nobody_can_take() {
             pl::MenuItem { slot: 4, item: pl::ItemStack { count: 5, ..stack("minecraft:bread") } },
             pl::MenuItem { slot: 17, item: stack("minecraft:barrier") },
         ],
+        open: Vec::new(),
+        keeping: pl::MenuKeeping::GiveBack,
     };
 
     // It opens as a chest of its rows with no block behind it, and its items follow.
@@ -298,7 +300,13 @@ fn an_item_menu_shows_items_that_nobody_can_take() {
     assert!(s.plugins.screens.menus.is_empty());
 
     // A menu with a mistake is refused with the reason.
-    let with = |rows: u8, slot: u32, item: &str| pl::ItemMenu { title: "t".into(), rows, items: vec![pl::MenuItem { slot, item: stack(item) }] };
+    let with = |rows: u8, slot: u32, item: &str| pl::ItemMenu {
+        title: "t".into(),
+        rows,
+        items: vec![pl::MenuItem { slot, item: stack(item) }],
+        open: Vec::new(),
+        keeping: pl::MenuKeeping::GiveBack,
+    };
     assert_eq!(s.show_menu("menus", id, with(0, 0, "minecraft:bread")), Err("an item menu has 1 to 6 rows, not 0".into()));
     assert_eq!(s.show_menu("menus", id, with(7, 0, "minecraft:bread")), Err("an item menu has 1 to 6 rows, not 7".into()));
     assert_eq!(s.show_menu("menus", id, with(1, 9, "minecraft:bread")), Err("slot 9 is outside a menu of 1 rows (slots 0 to 8)".into()));
@@ -420,7 +428,13 @@ fn toasts_and_books_reach_each_edition_its_own_way() {
     assert_eq!(s.show_book(java, &book(&["One"])), Ok(()));
     assert!(s.plugins.screens.forms.is_empty());
     assert_eq!(forms(&drain(&mut jrx)), ["form 1 Open", "close"]);
-    let shop = pl::ItemMenu { title: "Shop".into(), rows: 1, items: vec![pl::MenuItem { slot: 0, item: stack("minecraft:bread") }] };
+    let shop = pl::ItemMenu {
+        title: "Shop".into(),
+        rows: 1,
+        items: vec![pl::MenuItem { slot: 0, item: stack("minecraft:bread") }],
+        open: Vec::new(),
+        keeping: pl::MenuKeeping::GiveBack,
+    };
     assert_eq!(s.show_menu("menus", bedrock, shop), Ok(2));
     assert!(s.plugin_menu(bedrock).is_some());
     assert_eq!(s.show_book(bedrock, &book(&["One"])), Ok(()));

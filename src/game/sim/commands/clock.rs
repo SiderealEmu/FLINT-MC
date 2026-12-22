@@ -1,15 +1,8 @@
 //! `/time` and `/weather`, on the world clocks and weather of `sim/time.rs`.
 
 use super::*;
-use crate::game::time::{self as wt, Marker, MoveResult};
-
-/// Vanilla timelines: (name, clock, period).
-const TIMELINES: [(&str, usize, Option<i64>); 4] = [
-    ("minecraft:day", wt::OVERWORLD, Some(24000)),
-    ("minecraft:early_game", wt::OVERWORLD, None),
-    ("minecraft:moon", wt::OVERWORLD, Some(192000)),
-    ("minecraft:villager_schedule", wt::OVERWORLD, Some(24000)),
-];
+use crate::game::envattr;
+use crate::game::time::{self as wt, MoveResult};
 
 fn wrap_time(ticks: i64) -> i32 {
     (ticks % i32::MAX as i64) as i32
@@ -21,15 +14,15 @@ impl Sim {
         // `/time of <clock> ...` names a clock; otherwise the dimension's default clock.
         let (clock, rest) = if p.get(1) == Some(&"of") {
             let id = a.str("clock").unwrap_or("");
-            let Some(c) = wt::CLOCKS.iter().position(|n| *n == id) else {
+            let Some(c) = envattr::clock_by_id(id) else {
                 return Err(CmdError::tr("argument.resource.not_found", vec![t(id), t("minecraft:world_clock")]));
             };
-            (c, &p[2..])
+            (c, &p[3..])
         } else {
             let dim = crate::world::dimtype::get(src.dim).clock;
             (dim.ok_or_else(|| CmdError::tr("commands.time.no_default_clock", vec![t(&crate::data::start_files::full(crate::world::dimtype::id(src.dim)))]))?, &p[1..])
         };
-        let name = wt::CLOCKS[clock];
+        let name = envattr::clocks()[clock].as_str();
         match (rest.first().copied(), rest.get(1).copied()) {
             (Some("query"), Some("gametime")) => {
                 let g = self.game_time() as i64;
@@ -43,10 +36,11 @@ impl Sim {
             }
             (Some("query"), _) => {
                 let id = a.str("timeline").unwrap_or("");
-                let Some(&(tl, tclock, period)) = TIMELINES.iter().find(|x| x.0 == id) else {
+                let Some(timeline) = envattr::timelines().iter().find(|x| x.id == id) else {
                     return Err(CmdError::tr("argument.resource.not_found", vec![t(id), t("minecraft:timeline")]));
                 };
-                if tclock != clock {
+                let (tl, period) = (timeline.id.as_str(), timeline.period.map(i64::from));
+                if timeline.clock != clock {
                     return Err(CmdError::tr("commands.time.wrong_timeline_for_clock", vec![t(tl), t(name)]));
                 }
                 let total = self.clock_ticks(clock);
@@ -111,7 +105,12 @@ impl Sim {
 
     /// Time markers `/time set` suggests for a clock.
     pub(super) fn time_markers(clock: usize) -> Vec<String> {
-        wt::MARKERS.iter().filter(|m: &&Marker| m.clock == clock && m.show_in_commands).map(|m| format!("minecraft:{}", m.name)).collect()
+        envattr::markers().iter().filter(|m| m.clock == clock && m.show_in_commands).map(|m| m.name.clone()).collect()
+    }
+
+    /// The timelines `/time query` suggests for a clock.
+    pub(super) fn timelines_of(clock: usize) -> Vec<String> {
+        envattr::timelines().iter().filter(|t| t.clock == clock).map(|t| t.id.clone()).collect()
     }
 
     pub(super) fn cmd_weather(&mut self, a: &Args, src: &Source) -> CResult<i32> {

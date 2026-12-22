@@ -81,7 +81,7 @@ fn can_teleport_to(m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
 /// `TamableAnimal.feed`: use one of the item and heal by its nutrition times a factor.
 pub fn feed(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack, factor: f32, default_heal: f32) -> Interact {
     let left = use_item(item, player);
-    let heal = item.info().food.as_ref().map_or(default_heal, |f| factor * f.nutrition as f32);
+    let heal = item.food().map_or(default_heal, |f| factor * f.nutrition as f32);
     heal_naturally(m, heal);
     let b = m.b;
     b.eating_sound(m, cx);

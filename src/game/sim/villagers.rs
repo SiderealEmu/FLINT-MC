@@ -3,7 +3,6 @@
 
 use super::update::P;
 use super::*;
-use crate::game::blockfx::tables::compost_chance;
 use crate::game::mob::kinds::villager;
 
 /// `WorkAtComposter.COMPOSTABLE_ITEMS`.
@@ -70,7 +69,7 @@ impl Sim {
             m.head_yaw = yaw;
             m.body_yaw = yaw;
             let env = self.mob_env();
-            let scene = self.mob_scene();
+            let scene = self.scene_now();
             let world = self.world.clone();
             let region = crate::game::mob::view::Region::new(&world);
             let mut out = Vec::new();
@@ -193,11 +192,10 @@ impl Sim {
                 continue;
             }
             left -= using;
-            let chance = compost_chance(stack.id);
             for _ in 0..using {
                 // `ComposterBlock.insertItem`.
-                if fill(state) < 7 && chance > 0 {
-                    state = self.composter_layer(pos, state, chance, Some(id));
+                if fill(state) < 7 && let Some(compost) = stack.compost() {
+                    state = self.composter_layer(pos, state, compost, Some(id));
                     stack.shrink(1);
                 }
                 if fill(state) == 7 {

@@ -14,6 +14,7 @@
 //! taking up a lost banner).
 
 use super::Env;
+use crate::game::envattr::Attr;
 use crate::game::command_out::{BossOp, CmdEvent};
 use crate::game::effect::{self, Effect};
 use crate::game::mob::kinds::raider;
@@ -872,7 +873,7 @@ impl Sim {
         let (odds, groups) = (raid::enchant_odds(r.omen_level), r.groups);
         let world = self.world.clone();
         let region = Region::new(&world);
-        let scene = self.mob_scene();
+        let scene = self.scene_now();
         let mut out = Vec::new();
         let mut leader_set = false;
         for (t, counts) in RAIDER_TYPES {
@@ -1008,7 +1009,7 @@ impl Sim {
     /// the raid going on there, takes the omen. Returns the raid.
     pub(in crate::game::sim) fn create_or_extend_raid(&mut self, player: i32, pos: [i32; 3], amp: u8) -> Option<i32> {
         let p = self.players.get(&player)?;
-        if p.gamemode == 3 || !self.rules.bool("raids") || !self.mob_env().dim.can_start_raid {
+        if p.gamemode == 3 || !self.rules.bool("raids") || !self.env(Attr::CAN_START_RAID, pos).as_bool() {
             return None;
         }
         self.load_raids();

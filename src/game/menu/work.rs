@@ -190,7 +190,7 @@ pub fn accepts(c: Check, s: &ItemStack) -> bool {
         Check::Lapis => s.info().name == "lapis_lazuli",
         Check::Banner => s.info().class == "BannerItem",
         Check::Dye => crate::data::items::tags().item("loom_dyes").is_some_and(|t| t.contains(s.id)) && banner::dye_of(s).is_some(),
-        Check::Pattern => crate::data::items::tags().item("loom_patterns").is_some_and(|t| t.contains(s.id)) && !s.info().banner_patterns.is_empty(),
+        Check::Pattern => crate::data::items::tags().item("loom_patterns").is_some_and(|t| t.contains(s.id)) && s.banner_patterns().is_some(),
         Check::Payment => crate::data::items::tags().item("beacon_payment_items").is_some_and(|t| t.contains(s.id)),
         Check::Map => s.component("map_id").is_some(),
         Check::MapExtra => matches!(s.info().name, "paper" | "map" | "glass_pane"),
@@ -260,10 +260,7 @@ fn smithing_assemble(r: u16, b: &ItemStack, a: &ItemStack) -> ItemStack {
             out
         }
         recipe::Kind::SmithingTrim { pattern, .. } => {
-            let mat = a.info().trim_material;
-            if mat.is_empty() {
-                return ItemStack::EMPTY;
-            }
+            let Some(mat) = a.trim_material() else { return ItemStack::EMPTY };
             let mut trim = crate::nbt::Compound::new();
             trim.insert("material", Tag::String(format!("minecraft:{mat}")));
             trim.insert("pattern", Tag::String(pattern.clone()));
@@ -418,14 +415,7 @@ pub fn anvil(input: &ItemStack, addition: &ItemStack, name: Option<&str>, creati
     let mut repair_count = 0u8;
     if !addition.is_empty() {
         let using_book = addition.info().name == "enchanted_book" || addition.component("stored_enchantments").is_some();
-        let repairs = {
-            let r = input.info().repairable;
-            !r.is_empty()
-                && r.split(' ').any(|x| match x.strip_prefix('#') {
-                    Some(t) => crate::data::items::tags().item(t).is_some_and(|b| b.contains(addition.id)),
-                    None => crate::data::items::item_id(x.strip_prefix("minecraft:").unwrap_or(x)) == Some(addition.id),
-                })
-        };
+        let repairs = input.repaired_by(addition);
         if result.is_damageable() && repairs {
             let max = result.max_damage() as i32;
             let mut amount = (result.damage() as i32).min(max / 4);
@@ -714,7 +704,7 @@ impl View<'_> {
         if s.is_empty() {
             banner::tag("no_item_required")
         } else {
-            banner::tag(s.info().banner_patterns)
+            s.banner_patterns().unwrap_or_default()
         }
     }
 

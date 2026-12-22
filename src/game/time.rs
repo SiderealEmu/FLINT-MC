@@ -1,9 +1,10 @@
 //! The day/night cycle and the weather, the way vanilla 26.x runs them.
 //!
-//! - World clocks (`minecraft:overworld`, `minecraft:the_end`, in `world_clock` registry order),
-//!   saved in `data/minecraft/world_clocks.dat`. The overworld clock is the time of day: the day
-//!   timeline repeats every 24000 ticks. A clock advances by its rate each tick unless it is
-//!   paused or the `advance_time` rule is off.
+//! - World clocks (`minecraft:overworld`, `minecraft:the_end` and those data packs bring:
+//!   `envattr::clocks`), saved in `data/minecraft/world_clocks.dat`. The overworld clock is the
+//!   time of day: the day timeline repeats every 24000 ticks. A clock advances by its rate each
+//!   tick unless it is paused or the `advance_time` rule is off. What the sky and the light make
+//!   of the time is in `envattr`.
 //! - Weather timers and flags in `data/minecraft/weather.dat`, plus the rain and thunder
 //!   strengths that fade in and out by 0.01 a tick (not saved: a world that was raining starts
 //!   at full strength, like vanilla's prepareWeather).
@@ -16,9 +17,10 @@
 use std::io;
 use std::path::Path;
 
+use super::envattr;
 use crate::nbt::{Compound, Tag};
 
-/// World clocks in `minecraft:world_clock` registry order.
+/// Vanilla's world clocks, which come first in `envattr::clocks`.
 pub const CLOCKS: [&str; 2] = ["minecraft:overworld", "minecraft:the_end"];
 pub const OVERWORLD: usize = 0;
 #[allow(dead_code)]
@@ -105,61 +107,6 @@ fn java_floor(v: f32) -> i32 {
     if v < i as f32 { i - 1 } else { i }
 }
 
-/// A named point on a clock (timeline time markers); `/time set <marker>` and sleeping use them.
-pub struct Marker {
-    pub name: &'static str,
-    pub clock: usize,
-    pub ticks: i32,
-    pub period: Option<i32>,
-    #[allow(dead_code)] // for /time suggestions
-    pub show_in_commands: bool,
-}
-
-/// The time markers of the vanilla timelines (all on the overworld clock, from timeline/day.json).
-pub static MARKERS: [Marker; 6] = [
-    Marker { name: "day", clock: OVERWORLD, ticks: 1000, period: Some(24000), show_in_commands: true },
-    Marker { name: "midnight", clock: OVERWORLD, ticks: 18000, period: Some(24000), show_in_commands: true },
-    Marker { name: "night", clock: OVERWORLD, ticks: 13000, period: Some(24000), show_in_commands: true },
-    Marker { name: "noon", clock: OVERWORLD, ticks: 6000, period: Some(24000), show_in_commands: true },
-    Marker { name: "roll_village_siege", clock: OVERWORLD, ticks: 18000, period: Some(24000), show_in_commands: false },
-    Marker { name: "wake_up_from_sleep", clock: OVERWORLD, ticks: 0, period: Some(24000), show_in_commands: false },
-];
-
-impl Marker {
-    /// A marker by name, with or without the `minecraft:` namespace.
-    pub fn find(clock: usize, name: &str) -> Option<&'static Marker> {
-        let n = name.strip_prefix("minecraft:").unwrap_or(name);
-        MARKERS.iter().find(|m| m.clock == clock && m.name == n)
-    }
-
-    pub fn occurs_at(&self, total: i64) -> bool {
-        match self.period {
-            None => self.ticks as i64 == total,
-            Some(p) => self.ticks as i64 == total % p as i64,
-        }
-    }
-
-    /// Where a clock at `total` moves to: the next time the marker comes round.
-    pub fn resolve(&self, total: i64) -> i64 {
-        match self.period {
-            None => self.ticks as i64,
-            Some(p) => {
-                let d = self.ticks as i64 - total % p as i64;
-                total + if d > 0 { d } else { p as i64 + d }
-            }
-        }
-    }
-
-    /// How many times the marker has come round by `total`.
-    #[allow(dead_code)]
-    pub fn repetitions(&self, total: i64) -> i64 {
-        match self.period {
-            None => (total >= self.ticks as i64) as i64,
-            Some(p) => total / p as i64 + (total % p as i64 >= self.ticks as i64) as i64,
-        }
-    }
-}
-
 /// What moving a clock to a marker did (ServerClockManager.MoveResult).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MoveResult {
@@ -238,7 +185,8 @@ pub struct Changes {
 /// The world's clocks and weather.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Time {
-    pub clocks: [Clock; 2],
+    /// In the order of `envattr::clocks`.
+    pub clocks: Vec<Clock>,
     pub weather: Weather,
     rain: f32,
     o_rain: f32,
@@ -248,7 +196,7 @@ pub struct Time {
 
 impl Default for Time {
     fn default() -> Self {
-        Time { clocks: [Clock::default(); 2], weather: Weather::default(), rain: 0.0, o_rain: 0.0, thunder: 0.0, o_thunder: 0.0 }
+        Time { clocks: vec![Clock::default(); envattr::clocks().len()], weather: Weather::default(), rain: 0.0, o_rain: 0.0, thunder: 0.0, o_thunder: 0.0 }
     }
 }
 
@@ -263,7 +211,7 @@ impl Time {
         match saved("world_clocks") {
             Some(root) => {
                 let c = root.compound("data").unwrap_or(&root);
-                for (i, name) in CLOCKS.iter().enumerate() {
+                for (i, name) in envattr::clocks().iter().enumerate() {
                     if let Some(clock) = c.compound(name).and_then(Clock::from_nbt) {
                         t.clocks[i] = clock;
                     }
@@ -306,8 +254,8 @@ impl Time {
     /// Save to a world folder (world_clocks.dat, weather.dat, and `game_time` as level.dat `Time`).
     pub fn save(&self, dir: &Path, game_time: i64) -> io::Result<()> {
         let mut clocks = Compound::new();
-        for (i, name) in CLOCKS.iter().enumerate() {
-            clocks.insert(*name, Tag::Compound(self.clocks[i].to_nbt()));
+        for (name, clock) in envattr::clocks().iter().zip(&self.clocks) {
+            clocks.insert(name.as_str(), Tag::Compound(clock.to_nbt()));
         }
         crate::world::write_saved_data(dir, "world_clocks", clocks)?;
         crate::world::write_saved_data(dir, "weather", self.weather.to_nbt())?;
@@ -457,7 +405,7 @@ impl Time {
 
     /// `/time set <marker>` and waking up: move forward to the marker's next occurrence.
     pub fn move_to_marker(&mut self, clock: usize, marker: &str, advance_time: bool) -> (MoveResult, Option<Clocks>) {
-        let Some(m) = Marker::find(clock, marker) else { return (MoveResult::NoMarker, None) };
+        let Some(m) = envattr::marker(clock, marker) else { return (MoveResult::NoMarker, None) };
         let c = &mut self.clocks[clock];
         if m.occurs_at(c.total) {
             return (MoveResult::NotMoved, None);
@@ -533,113 +481,6 @@ impl Time {
         self.weather.thunder_time = 0;
         self.weather.thundering = false;
     }
-
-    /// The overworld's sky darkening (Level.skyDarken, 0 at noon to 11 at night).
-    pub fn sky_darken(&self) -> i32 {
-        sky_darken(self.day_time(), self.rain_level(), self.thunder_level())
-    }
-}
-
-// ---------- the day timeline (timeline/day.json) ----------
-
-/// Linear keyframe track sampling with a period (KeyframeTrackSampler).
-fn sample_linear(keys: &[(i64, f32)], period: i64, ticks: i64) -> f32 {
-    let t = ticks.rem_euclid(period);
-    let (first, last) = (keys[0], keys[keys.len() - 1]);
-    let mut segs = Vec::with_capacity(keys.len() + 1);
-    segs.push((last.0 - period, last.1, first.0, first.1));
-    for w in keys.windows(2) {
-        segs.push((w[0].0, w[0].1, w[1].0, w[1].1));
-    }
-    segs.push((last.0, last.1, first.0 + period, first.1));
-    let s = segs.iter().find(|s| t < s.2).copied().unwrap_or(segs[segs.len() - 1]);
-    if t <= s.0 {
-        s.1
-    } else if t >= s.2 {
-        s.3
-    } else {
-        let a = (t - s.0) as f32 / (s.2 - s.0) as f32;
-        s.1 + a * (s.3 - s.1)
-    }
-}
-
-/// The overworld's `sky_light_level` (15 at day, 4 at night), with rain and thunder pulling it
-/// toward 4 (their alpha 0.3125 and 0.52734375, by rain-only and thunder strength).
-pub fn sky_light_level(day_time: i64, rain: f32, thunder: f32) -> f32 {
-    const K: [(i64, f32); 4] = [(133, 1.0), (11867, 1.0), (13670, 0.26666668), (22330, 0.26666668)];
-    let mut level = 15.0 * sample_linear(&K, DAY, day_time);
-    let rain_only = rain - thunder;
-    if rain_only > 0.0 {
-        let v = level + (4.0 - level) * 0.3125;
-        level += (v - level) * rain_only;
-    }
-    if thunder > 0.0 {
-        let v = level + (4.0 - level) * 0.52734375;
-        level += (v - level) * thunder;
-    }
-    level
-}
-
-/// Level.skyDarken for the overworld: 15 minus the sky light level.
-pub fn sky_darken(day_time: i64, rain: f32, thunder: f32) -> i32 {
-    (15.0 - sky_light_level(day_time, rain, thunder).clamp(0.0, 15.0)) as i32
-}
-
-/// The `monsters_burn` attribute: true from tick 23460 to 12542 of an overworld day.
-#[allow(dead_code)]
-pub fn monsters_burn(day_time: i64) -> bool {
-    !(12542..23460).contains(&day_time.rem_euclid(DAY))
-}
-
-/// The `sun_angle` attribute in degrees (0 at noon, 180 at midnight), eased by the timeline's
-/// cubic bezier. Daylight detectors use it.
-pub fn sun_angle(day_time: i64) -> f32 {
-    let t = day_time.rem_euclid(DAY);
-    // Keyframes (6000, 360) then (6000, 0): one segment from 0 at noon to 360 at the next noon.
-    let from = if t < 6000 { 6000 - DAY } else { 6000 };
-    let a = (t - from) as f32 / DAY as f32;
-    360.0 * cubic_bezier(0.362, 0.241, 0.638, 0.759, a)
-}
-
-/// EasingType.CubicBezier.apply.
-fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, x: f32) -> f32 {
-    let curve = |v1: f32, v2: f32| (3.0 * v1 - 3.0 * v2 + 1.0, -6.0 * v1 + 3.0 * v2, 3.0 * v1);
-    let (xa, xb, xc) = curve(x1, x2);
-    let (ya, yb, yc) = curve(y1, y2);
-    let xs = |t: f32| ((xa * t + xb) * t + xc) * t;
-    let xg = |t: f32| (3.0 * xa * t + 2.0 * xb) * t + xc;
-    let mut t = x;
-    let mut solved = None;
-    for _ in 0..4 {
-        let err = xs(t) - x;
-        if err.abs() < 1.0e-5 {
-            solved = Some(t);
-            break;
-        }
-        let g = xg(t);
-        if g < 1.0e-5 {
-            break;
-        }
-        t -= (err / g).clamp(-0.25, 0.25);
-    }
-    let t = solved.unwrap_or_else(|| {
-        let (mut t0, mut t1) = (0.0f32, 1.0f32);
-        let mut t = t;
-        while t0 < t1 {
-            let err = xs(t) - x;
-            if err.abs() < 1.0e-5 {
-                return t;
-            }
-            if err < 0.0 {
-                t0 = t;
-            } else {
-                t1 = t;
-            }
-            t = (t1 + t0) / 2.0;
-        }
-        t
-    });
-    ((ya * t + yb) * t + yc) * t
 }
 
 /// Bedrock's time (SetTime): the overworld clock, kept within 8 days so every moon phase shows.
@@ -669,7 +510,7 @@ mod tests {
 
     #[test]
     fn markers() {
-        let night = Marker::find(OVERWORLD, "minecraft:night").unwrap();
+        let night = envattr::marker(OVERWORLD, "minecraft:night").unwrap();
         assert_eq!(night.resolve(1000), 13000);
         assert_eq!(night.resolve(14000), 37000);
         assert!(night.occurs_at(37000));
@@ -679,7 +520,7 @@ mod tests {
         assert_eq!(t.day_time(), 49000);
         assert_eq!(t.move_to_marker(OVERWORLD, "day", true).0, MoveResult::NotMoved);
         assert_eq!(t.move_to_marker(OVERWORLD, "teatime", true).0, MoveResult::NoMarker);
-        let wake = Marker::find(OVERWORLD, "wake_up_from_sleep").unwrap();
+        let wake = envattr::marker(OVERWORLD, "wake_up_from_sleep").unwrap();
         assert_eq!(wake.resolve(13500), 24000);
     }
 
@@ -741,15 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn sky() {
-        assert_eq!(sky_darken(6000, 0.0, 0.0), 0);
-        assert_eq!(sky_darken(18000, 0.0, 0.0), 11);
-        assert_eq!(sky_darken(6000, 1.0, 0.0), 3);
-        assert_eq!(sky_darken(6000, 1.0, 1.0), 5);
-        assert!(monsters_burn(6000) && !monsters_burn(18000) && monsters_burn(23460));
-        assert!(sun_angle(6000).abs() < 0.01);
-        assert!((sun_angle(18000) - 180.0).abs() < 0.5);
-        assert!(sun_angle(0) > 270.0 && sun_angle(0) < 360.0);
+    fn bedrocks_time() {
         assert_eq!(bedrock_time(24000 * 8 + 5), 5);
     }
 
@@ -779,7 +612,7 @@ mod tests {
         t.set_rate(THE_END, 0.25, true);
         t.save(&dir, 600).unwrap();
         let u = Time::load(&dir);
-        assert_eq!((u.clocks, u.weather), (t.clocks, t.weather));
+        assert_eq!((&u.clocks, u.weather), (&t.clocks, t.weather));
         let level = crate::world::read_gzip_nbt(&dir.join("level.dat")).unwrap();
         assert!(level.compound("Data").unwrap().get("DayTime").is_none());
         assert_eq!(level.compound("Data").unwrap().int("Time"), Some(600));

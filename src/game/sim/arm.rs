@@ -65,6 +65,10 @@ impl Motion {
 pub(super) struct Click {
     offhand: bool,
     motion: Motion,
+    /// Whether it did something (`InteractionResult.Success`).
+    pub done: bool,
+    /// Whether it was the item that did it, and not the block clicked.
+    pub item: bool,
 }
 
 impl Sim {
@@ -72,7 +76,7 @@ impl Sim {
     pub(super) fn arm_click(&mut self, id: i32, hand: u8) {
         let Some(p) = self.players.get(&id) else { return };
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
-        self.click = Click { offhand: hand != 0, motion: Motion::interact(&p.inv.slots[slot]) };
+        self.click = Click { offhand: hand != 0, motion: Motion::interact(&p.inv.slots[slot]), ..Default::default() };
     }
 
     /// The swing of a click its client foresaw (vanilla `SUCCESS`): the others see it.
@@ -87,6 +91,7 @@ impl Sim {
 
     /// `swing` for a click a Bedrock client swings at by itself anyway.
     pub(super) fn swing_java(&mut self, id: i32) {
+        self.click.done = true;
         if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java) {
             self.swing(id);
         }
@@ -94,6 +99,7 @@ impl Sim {
 
     /// `ServerPlayer.swingAndResetAttackStrength`.
     fn click_swing(&mut self, id: i32, own: bool) {
+        self.click.done = true;
         if self.arm_swing(id, self.click.offhand, self.click.motion, own) {
             if let Some(p) = self.players.get_mut(&id).filter(|p| p.snap.edition == Edition::Java) {
                 p.attack_ticker = 0;
