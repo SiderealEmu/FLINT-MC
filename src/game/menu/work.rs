@@ -5,7 +5,6 @@
 use super::*;
 use crate::game::{banner, enchant};
 use crate::nbt::Tag;
-use std::sync::OnceLock;
 
 /// What a work block's input slot accepts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,9 +185,9 @@ pub fn data(menu: &Menu) -> Option<([i32; 10], usize)> {
 
 pub fn accepts(c: Check, s: &ItemStack) -> bool {
     match c {
-        Check::Template => smithing_sets()[0].binary_search(&s.id).is_ok(),
-        Check::Base => smithing_sets()[1].binary_search(&s.id).is_ok(),
-        Check::Addition => smithing_sets()[2].binary_search(&s.id).is_ok(),
+        Check::Template => recipes().smithing[0].binary_search(&s.id).is_ok(),
+        Check::Base => recipes().smithing[1].binary_search(&s.id).is_ok(),
+        Check::Addition => recipes().smithing[2].binary_search(&s.id).is_ok(),
         Check::Grind => s.is_damageable() || enchant::has_any(s),
         Check::EnchantItem => true,
         Check::Lapis => s.info().name == "lapis_lazuli",
@@ -206,30 +205,6 @@ pub fn max_in(c: Check) -> u8 {
         Check::EnchantItem | Check::Payment => 1,
         _ => 99,
     }
-}
-
-/// Items any smithing recipe takes as template, base and addition (vanilla's
-/// `RecipePropertySet`s), sorted.
-fn smithing_sets() -> &'static [Vec<u16>; 3] {
-    static S: OnceLock<[Vec<u16>; 3]> = OnceLock::new();
-    S.get_or_init(|| {
-        let mut s: [Vec<u16>; 3] = Default::default();
-        for r in &recipes().list {
-            let (t, b, a) = match &r.kind {
-                recipe::Kind::SmithingTransform { template, base, addition, .. } => (template.as_ref(), base, addition.as_ref()),
-                recipe::Kind::SmithingTrim { template, base, addition, .. } => (Some(template), base, Some(addition)),
-                _ => continue,
-            };
-            s[0].extend(t.map_or(&[][..], |i| i.items()));
-            s[1].extend(b.items());
-            s[2].extend(a.map_or(&[][..], |i| i.items()));
-        }
-        for v in &mut s {
-            v.sort_unstable();
-            v.dedup();
-        }
-        s
-    })
 }
 
 /// `Ingredient.testOptionalIngredient`.
@@ -252,28 +227,18 @@ fn smithing_matches(r: u16, t: &ItemStack, b: &ItemStack, a: &ItemStack) -> bool
 /// `SmithingRecipe.assemble`.
 fn smithing_assemble(r: u16, b: &ItemStack, a: &ItemStack) -> ItemStack {
     match &recipes().get(r).kind {
-        recipe::Kind::SmithingTransform { result, .. } => {
-            // `transmuteCopy` keeps the base's components; the result's own go on top.
-            let mut out = ItemStack { id: result.id, count: result.count, components: b.components.clone() };
-            if let Some(c) = &result.components {
-                for (k, v) in &c.0 {
-                    let c = out.components.get_or_insert_with(Default::default);
-                    c.insert(k.clone(), v.clone());
-                }
-            }
-            out
-        }
+        recipe::Kind::SmithingTransform { result, .. } => recipe::keeping(result, b, 0),
         recipe::Kind::SmithingTrim { pattern, .. } => {
-            let Some(mat) = a.trim_material() else { return ItemStack::EMPTY };
+            let Some(mat) = a.whole("provides_trim_material") else { return ItemStack::EMPTY };
             let mut trim = crate::nbt::Compound::new();
-            trim.insert("material", Tag::String(format!("minecraft:{mat}")));
-            trim.insert("pattern", Tag::String(pattern.clone()));
+            trim.insert("material", mat.into_owned());
+            trim.insert("pattern", pattern.clone());
             let trim = Tag::Compound(trim);
-            if b.component("trim") == Some(&trim) {
+            if b.whole("trim").is_some_and(|t| super::super::item_defaults::same(&t, &trim)) {
                 return ItemStack::EMPTY;
             }
             let mut out = b.with_count(1);
-            out.set_component("trim", trim);
+            out.put("trim", trim);
             out
         }
         _ => ItemStack::EMPTY,
@@ -1240,5 +1205,40 @@ mod tests {
         let (_, t) = smithing(&stack("coast_armor_trim_smithing_template", 1), &stack("iron_chestplate", 1), &stack("gold_ingot", 1)).unwrap();
         assert!(t.component("trim").is_some());
         assert!(accepts(Check::Template, &stack("coast_armor_trim_smithing_template", 1)) && !accepts(Check::Template, &stack("dirt", 1)));
+    }
+
+    /// A smithing table goes by the recipes there are, a data pack's too.
+    #[test]
+    fn smithing_with_a_packs_recipes() {
+        let read = |text: &str| {
+            let t = crate::game::predicate::json_tag(&serde_json::from_str(text).unwrap());
+            crate::game::codec::of_json(|| crate::game::recipe_format::recipe(&t)).result().unwrap().as_compound().unwrap().clone()
+        };
+        let pack = [
+            ("g:hilt", r##"{"type":"smithing_transform","base":"diamond_sword","addition":"dirt","result":{"id":"stick","components":{"rarity":"rare"}}}"##),
+            ("g:heap", r##"{"type":"smithing_transform","base":"egg","addition":"dirt","result":{"id":"diamond_sword","count":2}}"##),
+            ("g:own", r##"{"type":"smithing_trim","template":"dirt","base":"iron_helmet","addition":"gold_ingot","pattern":{"asset_id":"g:own","description":"Own"}}"##),
+        ];
+        assert!(!accepts(Check::Addition, &stack("dirt", 1)));
+        recipe::install(Some(pack.iter().map(|(k, r)| (k.to_string(), read(r))).collect()));
+        assert!(accepts(Check::Template, &stack("dirt", 1)) && accepts(Check::Base, &stack("egg", 1)) && accepts(Check::Addition, &stack("dirt", 1)));
+        let (none, dirt) = (ItemStack::EMPTY, stack("dirt", 1));
+        let mut old = stack("diamond_sword", 1);
+        old.put("custom_name", Tag::String("Old".into()));
+        let made = smithing(&none, &old, &dirt).unwrap().1;
+        assert_eq!((made.info().name, made.component("custom_name"), made.component("rarity")), ("stick", old.component("custom_name"), Some(&Tag::String("rare".into()))));
+        assert!(smithing(&dirt, &old, &dirt).is_none(), "no template is asked for");
+        assert!(smithing(&none, &stack("egg", 1), &dirt).unwrap().1.is_empty(), "swords do not stack");
+        // A pattern the recipe writes out: the item has it in full.
+        let trimmed = smithing(&dirt, &stack("iron_helmet", 1), &stack("gold_ingot", 1)).unwrap().1;
+        let trim = trimmed.component("trim").unwrap().as_compound().unwrap();
+        assert_eq!((trim.str("material"), trim.compound("pattern").and_then(|p| p.str("asset_id"))), (Some("minecraft:gold"), Some("g:own")));
+        assert!(smithing(&dirt, &trimmed, &stack("gold_ingot", 1)).unwrap().1.is_empty(), "it has that trim");
+        // Clients are told of it in full too, and what they send back reads the same.
+        let mut b = Vec::new();
+        assert!(crate::game::wire::encode("trim", trimmed.component("trim").unwrap(), &mut b));
+        let back = crate::game::wire::decode("trim", &mut crate::net::buf::Reader::new(&b)).unwrap();
+        assert_eq!(crate::game::component_format::component("trim", &back).val.as_ref(), trimmed.component("trim"));
+        recipe::install(None);
     }
 }

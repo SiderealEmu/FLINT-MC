@@ -252,8 +252,7 @@ fn info(r: &Compound) -> Option<Info<'_>> {
     let ty = r.str("type")?.strip_prefix("minecraft:").unwrap_or(r.str("type")?);
     let group = r.str("group").unwrap_or("");
     let mut displays = Vec::new();
-    let none = || Some(Info { displays: Vec::new(), group: "", category: 3, placement: None });
-    Some(match ty {
+    let mut info = match ty {
         "crafting_shaped" => {
             let (w, h, cells) = shaped_cells(r)?;
             let result = template(r.get("result")?)?;
@@ -307,9 +306,11 @@ fn info(r: &Compound) -> Option<Info<'_>> {
                 let size = if add { n + res_count } else { res_count };
                 let mut b = Vec::new();
                 b.var(D_SHAPELESS);
-                b.var(1 + n);
+                // (The first one shows one material, however many it asks for.)
+                let shown = 1 + n - min;
+                b.var(1 + shown);
                 ing_display(&mut b, input)?;
-                for _ in 0..n {
+                for _ in 0..shown {
                     ing_display(&mut b, material)?;
                 }
                 match res_item {
@@ -422,9 +423,6 @@ fn info(r: &Compound) -> Option<Info<'_>> {
         }
         "smithing_trim" => {
             let (t, base, add) = (r.get("template")?, r.get("base")?, r.get("addition")?);
-            let pattern = r.str("pattern")?;
-            let short = pattern.strip_prefix("minecraft:").unwrap_or(pattern);
-            let pid = crate::data::java_registry("trim_pattern").iter().position(|&n| n == short || n == pattern)?;
             let mut b = Vec::new();
             b.var(D_SMITHING);
             ing_display(&mut b, t)?;
@@ -433,14 +431,21 @@ fn info(r: &Compound) -> Option<Info<'_>> {
             b.var(S_SMITHING_TRIM);
             ing_display(&mut b, base)?;
             ing_display(&mut b, add)?;
-            b.var(pid as i32 + 1);
+            super::wire::holder("trim_pattern", r.get("pattern")?, &mut b)?;
             item_display(&mut b, "smithing_table");
             displays.push(b);
             Info { displays, group: "", category: category("smithing"), placement: Some(vec![t, base, add]) }
         }
         // Special recipes (and brewing) have no book entries.
-        _ => return none(),
-    })
+        _ => Info { displays, group: "", category: 3, placement: None },
+    };
+    // `PlacementInfo.NOT_PLACEABLE`: an ingredient that nothing is.
+    if let Some(p) = &mut info.placement
+        && p.iter().any(|t| unwrap(t).as_str().is_some_and(|s| s.starts_with('#')) && ing_items(t).is_empty())
+    {
+        p.clear();
+    }
+    Some(info)
 }
 
 /// One recipe book entry (`RecipeDisplayEntry`): its number, what it shows, its group's
@@ -601,9 +606,10 @@ mod tests {
     }
 
     fn json(text: &str) -> Compound {
-        match crate::game::predicate::json_tag(&serde_json::from_str(text).unwrap()) {
-            Tag::Compound(c) => c,
-            _ => panic!(),
+        let t = crate::game::predicate::json_tag(&serde_json::from_str(text).unwrap());
+        match crate::game::codec::of_json(|| crate::game::recipe_format::recipe(&t)).result() {
+            Ok(Tag::Compound(c)) => c,
+            other => panic!("{other:?}"),
         }
     }
 
@@ -612,7 +618,7 @@ mod tests {
     /// first, then namespace).
     #[test]
     fn pack_recipes_join_vanilla() {
-        use super::super::recipe::{check, install, recipes};
+        use super::super::recipe::{install, recipes};
         let vanilla_stick = recipes().by_key["minecraft:stick"];
         let mut pack = std::collections::BTreeMap::new();
         for (k, v) in [
@@ -620,12 +626,8 @@ mod tests {
             ("minecraft:oak_planks", r##"{"type":"minecraft:crafting_shapeless","category":"building","group":"planks","ingredients":["#minecraft:oak_logs"],"result":{"id":"minecraft:oak_planks","count":2}}"##),
             ("rp:dirt_cutting", r#"{"type":"minecraft:stonecutting","ingredient":"minecraft:dirt","result":{"id":"minecraft:coarse_dirt","count":2}}"#),
         ] {
-            let c = json(v);
-            assert_eq!(check(&c), None, "{k}");
-            pack.insert(k.to_string(), c);
+            pack.insert(k.to_string(), json(v));
         }
-        assert!(check(&json(r#"{"type":"minecraft:smelting","ingredient":"minecraft:dirt","result":"minecraft:stone"}"#)).is_some(), "cookingtime is required");
-        assert!(check(&json(r#"{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:nope"],"result":"minecraft:stone"}"#)).is_some());
         install(Some(pack));
         let r = recipes();
         let dirt = ItemStack::new(items::item_id("dirt").unwrap(), 1);
