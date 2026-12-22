@@ -210,7 +210,8 @@ fn soul_speed_runs_on_soul_blocks_only() {
 fn mobs_wear_the_boots_too() {
     let mut s = sim("mob_boots");
     fill(&mut s, -50, 4, st("soul_sand", &[]));
-    let z = s.spawn_mob(ty::ZOMBIE, [0.5, -49.0, 0.5], mob::SpawnReason::Command, None);
+    // Not `spawn_mob`: a baby may come riding a chicken.
+    let z = s.summon_nbt("zombie", [0.5, -49.0, 0.5], &crate::nbt::Compound::new()).unwrap();
     let speed = |s: &Sim| s.mobs.list[&z].attrs.get(attr::MOVEMENT_SPEED);
     let plain = speed(&s);
     let m = s.mobs.list.get_mut(&z).unwrap();

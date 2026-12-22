@@ -39,6 +39,7 @@ pub enum Mem {
     NearestVisibleNemesis,
     TemptingPlayer,
     TemptationCooldownTicks,
+    GazeCooldownTicks,
     IsPanicking,
     ItemPickupCooldownTicks,
     AngryAt,
@@ -84,6 +85,30 @@ pub enum Mem {
     GolemDetectedRecently,
     HeardBellTime,
     HidingPlace,
+    // Axolotls, frogs and tadpoles.
+    NearestAttackable,
+    HasHuntingCooldown,
+    PlayDeadTicks,
+    LongJumpCooldownTicks,
+    LongJumpMidJump,
+    IsInWater,
+    IsPregnant,
+    UnreachableTongueTargets,
+    // Allays.
+    LikedPlayer,
+    LikedNoteblock,
+    LikedNoteblockCooldownTicks,
+    // Sniffers.
+    SnifferExploredPositions,
+    SnifferSniffingTarget,
+    SnifferDigging,
+    SnifferHappy,
+    SniffCooldown,
+    // Armadillos.
+    DangerDetectedRecently,
+    // Goats.
+    RamCooldownTicks,
+    RamTarget,
 }
 
 impl Mem {
@@ -96,6 +121,7 @@ impl Mem {
             Mem::AdmiringDisabled => "minecraft:admiring_disabled",
             Mem::HuntedRecently => "minecraft:hunted_recently",
             Mem::TemptationCooldownTicks => "minecraft:temptation_cooldown_ticks",
+            Mem::GazeCooldownTicks => "minecraft:gaze_cooldown_ticks",
             Mem::IsPanicking => "minecraft:is_panicking",
             Mem::ItemPickupCooldownTicks => "minecraft:item_pickup_cooldown_ticks",
             Mem::Home => "minecraft:home",
@@ -106,6 +132,18 @@ impl Mem {
             Mem::LastWoken => "minecraft:last_woken",
             Mem::LastWorkedAtPoi => "minecraft:last_worked_at_poi",
             Mem::GolemDetectedRecently => "minecraft:golem_detected_recently",
+            Mem::HasHuntingCooldown => "minecraft:has_hunting_cooldown",
+            Mem::PlayDeadTicks => "minecraft:play_dead_ticks",
+            Mem::LongJumpCooldownTicks => "minecraft:long_jump_cooling_down",
+            Mem::IsInWater => "minecraft:is_in_water",
+            Mem::IsPregnant => "minecraft:is_pregnant",
+            Mem::LikedPlayer => "minecraft:liked_player",
+            Mem::LikedNoteblock => "minecraft:liked_noteblock",
+            Mem::LikedNoteblockCooldownTicks => "minecraft:liked_noteblock_cooldown_ticks",
+            Mem::SnifferExploredPositions => "minecraft:sniffer_explored_positions",
+            Mem::SniffCooldown => "minecraft:sniff_cooldown",
+            Mem::DangerDetectedRecently => "minecraft:danger_detected_recently",
+            Mem::RamCooldownTicks => "minecraft:ram_cooldown_ticks",
             _ => return None,
         })
     }
@@ -217,6 +255,9 @@ pub struct Visible {
     pub seen: Vec<(i32, bool)>,
 }
 
+/// `GlobalPos`: a dimension's name and a block.
+pub type GlobalPos = (std::sync::Arc<str>, [i32; 3]);
+
 /// A remembered value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Val {
@@ -231,6 +272,8 @@ pub enum Val {
     Vec3([f64; 3]),
     /// `GlobalPos`: a dimension name and a block.
     Global(std::sync::Arc<str>, [i32; 3]),
+    /// `List<GlobalPos>`.
+    Globals(Vec<GlobalPos>),
     /// Blocks in the mob's own dimension (DOORS_TO_CLOSE), in the order they were added.
     Blocks(Vec<[i32; 3]>),
     Walk(WalkTarget),
@@ -240,7 +283,7 @@ pub enum Val {
 
 impl Val {
     fn empty_collection(&self) -> bool {
-        matches!(self, Val::Entities(v) if v.is_empty())
+        matches!(self, Val::Entities(v) if v.is_empty()) || matches!(self, Val::Globals(v) if v.is_empty())
     }
 }
 
@@ -261,6 +304,21 @@ pub(super) struct ActivityRules {
     pub activity: Activity,
     pub requires: Vec<(Mem, Status)>,
     pub erase: Vec<Mem>,
+}
+
+fn global_tag(dim: &str, p: [i32; 3]) -> Tag {
+    let mut c = Compound::new();
+    c.insert("dimension", Tag::String(dim.to_string()));
+    c.insert("pos", Tag::IntArray(p.to_vec()));
+    Tag::Compound(c)
+}
+
+fn global_of(t: &Tag) -> Option<GlobalPos> {
+    let Tag::Compound(g) = t else { return None };
+    match (g.get("dimension"), g.get("pos")) {
+        (Some(Tag::String(d)), Some(Tag::IntArray(p))) if p.len() == 3 => Some((d.as_str().into(), [p[0], p[1], p[2]])),
+        _ => None,
+    }
 }
 
 /// The memories and active activities of a brain (the state half of vanilla `Brain`; the
@@ -428,6 +486,12 @@ impl Mind {
             _ => None,
         }
     }
+    pub fn globals(&self, k: Mem) -> &[GlobalPos] {
+        match self.get(k) {
+            Some(Val::Globals(v)) => v,
+            _ => &[],
+        }
+    }
     pub fn walk_target(&self) -> Option<WalkTarget> {
         match self.get(Mem::WalkTarget) {
             Some(Val::Walk(w)) => Some(*w),
@@ -528,12 +592,8 @@ impl Mind {
                 Val::Int(n) => Tag::Int(*n),
                 Val::Long(n) => Tag::Long(*n),
                 Val::Uuid(u) => crate::game::mob::save::uuid_tag(*u),
-                Val::Global(dim, p) => {
-                    let mut c = Compound::new();
-                    c.insert("dimension", Tag::String(dim.to_string()));
-                    c.insert("pos", Tag::IntArray(p.to_vec()));
-                    Tag::Compound(c)
-                }
+                Val::Global(dim, p) => global_tag(dim, *p),
+                Val::Globals(list) => Tag::List(10, list.iter().map(|(dim, p)| global_tag(dim, *p)).collect()),
                 _ => continue,
             };
             let mut c = Compound::new();
@@ -563,10 +623,8 @@ impl Mind {
                     Some(u) => Val::Uuid(u),
                     None => continue,
                 },
-                Some(Tag::Compound(g)) => match (g.get("dimension"), g.get("pos")) {
-                    (Some(Tag::String(d)), Some(Tag::IntArray(p))) if p.len() == 3 => Val::Global(d.as_str().into(), [p[0], p[1], p[2]]),
-                    _ => Val::Unit,
-                },
+                Some(t @ Tag::Compound(_)) => global_of(t).map_or(Val::Unit, |(d, p)| Val::Global(d, p)),
+                Some(Tag::List(_, l)) => Val::Globals(l.iter().filter_map(global_of).collect()),
                 _ => continue,
             };
             let ttl = match c.get("ttl") {
