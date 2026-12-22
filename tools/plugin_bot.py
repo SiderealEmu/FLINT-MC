@@ -2002,9 +2002,9 @@ def item_uses(op):
     if sweet[0] is not None: hold(sweet[0])
     op.run('effect clear PlugOp minecraft:speed')
     op.use_item(0, 0); op.pump(1.9)
+    left = item_at(op, 0, sweet[0])[1] if sweet[0] is not None else None
     # (The client is told of saturation only along with something it shows, as in vanilla.)
     health = [float(n) for t in op.run('data get entity PlugOp foodSaturationLevel') for n in re.findall(r'(-?[\d.]+)f', t)]
-    left = item_at(op, 0, sweet[0])[1] if sweet[0] is not None else None
     r = list(op.run('effect clear PlugOp minecraft:speed'))
     expect(health and health[-1] >= 9.6 and left == 3 and any('Removed' in c for c in r), f'a full player eats the candied ruby: saturation up, one fewer, speed ({health}, {left}, {r})')
     op.run('gamemode creative'); op.run('clear'); op.run('effect clear PlugOp')
