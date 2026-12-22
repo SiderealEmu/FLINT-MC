@@ -316,8 +316,8 @@ impl Sim {
         if let Some(p) = self.players.get(&id) {
             let mut c = p.to_nbt();
             // `saveWithoutId`: a rider's saved place is its mount's, at its own height.
-            if let Some(v) = p.vehicle.and_then(|v| self.mob(v)) {
-                c.insert("Pos", Tag::List(6, [v.pos[0], p.snap.pos.y, v.pos[2]].iter().map(|&x| Tag::Double(x)).collect()));
+            if let Some(v) = p.vehicle.and_then(|v| self.ent_pos(v)) {
+                c.insert("Pos", Tag::List(6, [v[0], p.snap.pos.y, v[2]].iter().map(|&x| Tag::Double(x)).collect()));
             }
             return Some(c);
         }

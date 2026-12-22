@@ -160,7 +160,7 @@ impl<'a> IntoIterator for &'a Players {
 /// A level that is not the active one: the `Sim` fields it swaps with.
 pub(super) struct Level {
     world: Arc<World>,
-    entities: HashMap<i32, Entity>,
+    entities: rustc_hash::FxHashMap<i32, Entity>,
     containers: HashMap<[i32; 3], BlockInv>,
     openers: HashMap<[i32; 3], u16>,
     tickers: Vec<[i32; 3]>,
@@ -178,7 +178,7 @@ impl Level {
     fn new(world: Arc<World>) -> Level {
         Level {
             world,
-            entities: HashMap::new(),
+            entities: Default::default(),
             containers: HashMap::new(),
             openers: HashMap::new(),
             tickers: Vec::new(),

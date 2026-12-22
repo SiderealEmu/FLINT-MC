@@ -157,7 +157,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
     does not count as a move for its block effects
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
-  - [ ] Riding for them (`/ride`, `Passengers`), and the fall distance of items, orbs and TNT
+- [x] Riding for them too, on each other and with mobs and players (`/ride`, `Passengers`),
+  and their falls, which count for what rides them and for the ground they land on
 - [x] The world border as part of the world, one for each dimension: a wall for players, mobs,
   items and vehicles, arrows bouncing off it, pistons, hoppers, furnaces, beds, spawning and
   teleports staying inside; Bedrock players, whose game has none, get an unseen wall,
