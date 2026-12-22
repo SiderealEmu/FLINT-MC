@@ -131,7 +131,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   spawns mobs as a spawner block does), detector rails noticing them, dispensers placing
   minecarts, hoppers reaching into chest boats and chest minecarts
 - [x] Minecarts: the experimental minecart improvements (the `minecart_improvements` feature
-  flag), for worlds made with it
+  flag), for worlds made with it, also where pistons push the carts
 - [x] Item frames and glow item frames (including maps on walls) and paintings
 - [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and
   marker stands, breaking, dispensers placing and dressing them)
@@ -243,7 +243,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   50 ticks (`tools/parity/block_fuzz.py`): the last 640 piles are the same to the last block
 - [x] Items, orbs, falling blocks, TNT, minecarts, boats, armour stands and arrows thrown into
   such piles, on Flint and on vanilla: they bounce, get stuck, are pushed and swept along the
-  same way. Left is what depends on who has its turn first within a tick
+  same way; and an explosion among them, with mobs of all sizes, does the same to each
 - [x] What sculk hears: every game event of the same session on Flint and on vanilla, from
   pistons, tripwires and dispensers to eating, armour, fishing rods, boats and `/kill`
 - [x] Every vanilla block and item tried on Flint and on vanilla side by side, about 40,000

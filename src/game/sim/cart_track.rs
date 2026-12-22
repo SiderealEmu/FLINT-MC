@@ -36,6 +36,31 @@ impl Sim {
         run.tick();
         run.m.take().expect("the cart is back after its tick")
     }
+
+    /// `moveEntityByPiston` for the experiment's carts: they push or pick up what a piston
+    /// moves them into, as on their own way (`AbstractMinecart.move`), and are off their rail.
+    pub(super) fn piston_moves_cart(&mut self, id: i32, d: V) {
+        let env = self.mob_env();
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let mut out = Vec::new();
+        let first = self.limit_piston_movement(id, d);
+        let Some(m) = self.mobs.list.remove(&id) else { return };
+        let from = m.pos;
+        let mut run = Run { sim: self, env: &env, region: &region, out: &mut out, m: Some(m), intent: None, rule: 0 };
+        run.piston_step(first);
+        if run.push_and_pickup() {
+            let rest = ct::sub(ct::add(from, d), run.m().pos);
+            let rest = run.sim.limit_piston_movement(id, rest);
+            run.piston_step(rest);
+        }
+        with_cart(run.m(), |_, c| c.on_rails = false);
+        run.with_cx(|m, cx| motion::moved_by_piston(m, cx, from));
+        let mut m = run.m.take().expect("the cart");
+        m.mark_moved();
+        self.mobs.list.insert(id, m);
+        self.run_mob_actions(&env, &region, out);
+    }
 }
 
 /// Run `f` on the cart with its cart state taken out alongside.
@@ -70,10 +95,7 @@ impl Run<'_, '_> {
                 ct::adjust_to_rails(m, c, p, state, true);
             }
         });
-        // applyGravity
-        if !m.no_gravity {
-            m.vel[1] += -(if m.in_water() { 0.005 } else { 0.04 });
-        }
+        mc::apply_gravity(m);
         self.move_along_track();
     }
 
@@ -183,6 +205,13 @@ impl Run<'_, '_> {
         if self.push_and_pickup() {
             let rest = ct::sub(to, self.m().pos);
             self.with_cx(|m, cx| motion::do_move(m, cx, rest));
+        }
+    }
+
+    /// A move by a piston; none if pistons have taken it as far as they may this tick.
+    fn piston_step(&mut self, d: Option<V>) {
+        if let Some(d) = d {
+            self.with_cx(|m, cx| motion::piston_step(m, cx, d));
         }
     }
 

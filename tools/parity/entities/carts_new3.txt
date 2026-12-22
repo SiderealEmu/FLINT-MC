@@ -1,0 +1,611 @@
+# The minecart_improvements experiment (start both servers with EXP=minecart_improvements):
+# carts that pistons, slime and honey push, lift, press and carry, off and on rails, into others
+# they pick up, push or stop at. Made by a script (seed 71).
+area 9000 200 9095 271
+cmd fill 9000 -61 200 9095 -61 271 stone
+cmd fill 9000 -60 200 9095 -52 271 air
+cmd setblock 9003 -60 206 sticky_piston[facing=east]
+cmd fill 9004 -60 206 9008 -60 206 rail[shape=east_west]
+cmd setblock 9015 -60 206 sticky_piston[facing=east]
+cmd setblock 9018 -60 206 oak_fence
+cmd setblock 9027 -60 206 sticky_piston[facing=east]
+cmd setblock 9028 -60 206 stone
+cmd fill 9029 -60 206 9033 -60 206 rail[shape=east_west]
+cmd setblock 9039 -60 206 sticky_piston[facing=east]
+cmd setblock 9040 -60 206 slime_block
+cmd fill 9041 -60 206 9045 -60 206 rail[shape=east_west]
+cmd setblock 9051 -60 206 sticky_piston[facing=east]
+cmd setblock 9052 -60 206 honey_block
+cmd fill 9053 -60 206 9057 -60 206 rail[shape=east_west]
+cmd setblock 9055 -60 206 slime_block
+cmd setblock 9063 -60 206 sticky_piston[facing=east]
+cmd setblock 9064 -60 206 honey_block
+cmd setblock 9075 -60 206 sticky_piston[facing=east]
+cmd setblock 9076 -60 206 slime_block
+cmd setblock 9088 -60 206 sticky_piston[facing=up]
+cmd setblock 9004 -60 218 sticky_piston[facing=up]
+cmd setblock 9004 -59 218 slime_block
+cmd setblock 9016 -57 218 sticky_piston[facing=down]
+cmd fill 9015 -60 218 9017 -60 218 rail[shape=north_south]
+cmd setblock 9027 -60 218 sticky_piston[facing=east]
+cmd setblock 9027 -60 219 sticky_piston[facing=east]
+cmd fill 9028 -60 218 9029 -60 218 rail[shape=north_south]
+cmd setblock 9030 -60 218 slime_block
+cmd setblock 9039 -60 218 sticky_piston[facing=east]
+cmd fill 9040 -60 218 9044 -60 218 rail[shape=east_west]
+cmd setblock 9042 -60 218 oak_fence
+cmd setblock 9051 -60 218 sticky_piston[facing=east]
+cmd fill 9052 -60 218 9056 -60 218 rail[shape=east_west]
+cmd setblock 9063 -60 218 sticky_piston[facing=east]
+cmd setblock 9064 -60 218 stone
+cmd fill 9065 -60 218 9069 -60 218 rail[shape=east_west]
+cmd setblock 9067 -60 218 slime_block
+cmd setblock 9075 -60 218 sticky_piston[facing=east]
+cmd setblock 9076 -60 218 slime_block
+cmd fill 9077 -60 218 9078 -60 218 rail[shape=north_south]
+cmd setblock 9079 -60 218 slime_block
+cmd setblock 9087 -60 218 sticky_piston[facing=east]
+cmd setblock 9088 -60 218 honey_block
+cmd fill 9089 -60 218 9093 -60 218 rail[shape=east_west]
+cmd setblock 9003 -60 230 sticky_piston[facing=east]
+cmd setblock 9004 -60 230 honey_block
+cmd setblock 9015 -60 230 sticky_piston[facing=east]
+cmd setblock 9016 -60 230 slime_block
+cmd setblock 9028 -60 230 sticky_piston[facing=up]
+cmd setblock 9040 -60 230 sticky_piston[facing=up]
+cmd setblock 9040 -59 230 slime_block
+cmd setblock 9040 -56 230 stone
+cmd setblock 9052 -57 230 sticky_piston[facing=down]
+cmd fill 9051 -60 230 9053 -60 230 rail[shape=east_west]
+cmd setblock 9063 -60 230 sticky_piston[facing=east]
+cmd setblock 9063 -60 231 sticky_piston[facing=east]
+cmd fill 9064 -60 230 9068 -60 230 rail[shape=east_west]
+cmd setblock 9075 -60 230 sticky_piston[facing=east]
+cmd setblock 9087 -60 230 sticky_piston[facing=east]
+cmd setblock 9003 -60 242 sticky_piston[facing=east]
+cmd setblock 9004 -60 242 stone
+cmd fill 9005 -60 242 9009 -60 242 rail[shape=east_west]
+cmd setblock 9007 -60 242 oak_fence
+cmd setblock 9015 -60 242 sticky_piston[facing=east]
+cmd setblock 9016 -60 242 slime_block
+cmd fill 9017 -60 242 9021 -60 242 rail[shape=east_west]
+cmd setblock 9027 -60 242 sticky_piston[facing=east]
+cmd setblock 9028 -60 242 honey_block
+cmd fill 9029 -60 242 9030 -60 242 rail[shape=north_south]
+cmd setblock 9039 -60 242 sticky_piston[facing=east]
+cmd setblock 9040 -60 242 honey_block
+cmd setblock 9051 -60 242 sticky_piston[facing=east]
+cmd setblock 9052 -60 242 slime_block
+cmd setblock 9064 -60 242 sticky_piston[facing=up]
+cmd setblock 9076 -60 242 sticky_piston[facing=up]
+cmd setblock 9076 -59 242 slime_block
+cmd setblock 9088 -57 242 sticky_piston[facing=down]
+cmd fill 9087 -60 242 9089 -60 242 rail[shape=east_west]
+cmd setblock 9003 -60 254 sticky_piston[facing=east]
+cmd setblock 9003 -60 255 sticky_piston[facing=east]
+cmd fill 9004 -60 254 9008 -60 254 rail[shape=east_west]
+cmd setblock 9015 -60 254 sticky_piston[facing=east]
+cmd fill 9016 -60 254 9017 -60 254 rail[shape=north_south]
+cmd setblock 9027 -60 254 sticky_piston[facing=east]
+cmd fill 9028 -60 254 9032 -60 254 rail[shape=east_west]
+cmd setblock 9030 -60 254 slime_block
+cmd setblock 9039 -60 254 sticky_piston[facing=east]
+cmd setblock 9040 -60 254 stone
+cmd fill 9041 -60 254 9045 -60 254 rail[shape=east_west]
+cmd setblock 9051 -60 254 sticky_piston[facing=east]
+cmd setblock 9052 -60 254 slime_block
+cmd fill 9053 -60 254 9057 -60 254 rail[shape=east_west]
+cmd setblock 9063 -60 254 sticky_piston[facing=east]
+cmd setblock 9064 -60 254 honey_block
+cmd fill 9065 -60 254 9066 -60 254 rail[shape=north_south]
+cmd setblock 9075 -60 254 sticky_piston[facing=east]
+cmd setblock 9076 -60 254 honey_block
+cmd setblock 9087 -60 254 sticky_piston[facing=east]
+cmd setblock 9088 -60 254 slime_block
+cmd setblock 9004 -60 266 sticky_piston[facing=up]
+cmd setblock 9016 -60 266 sticky_piston[facing=up]
+cmd setblock 9016 -59 266 slime_block
+cmd setblock 9028 -57 266 sticky_piston[facing=down]
+cmd fill 9027 -60 266 9029 -60 266 rail[shape=east_west]
+cmd setblock 9039 -60 266 sticky_piston[facing=east]
+cmd setblock 9039 -60 267 sticky_piston[facing=east]
+cmd fill 9040 -60 266 9041 -60 266 rail[shape=north_south]
+cmd setblock 9051 -60 266 sticky_piston[facing=east]
+cmd fill 9052 -60 266 9056 -60 266 rail[shape=east_west]
+cmd setblock 9054 -60 266 oak_fence
+cmd setblock 9063 -60 266 sticky_piston[facing=east]
+cmd fill 9064 -60 266 9068 -60 266 rail[shape=east_west]
+cmd setblock 9066 -60 266 cobweb
+cmd setblock 9075 -60 266 sticky_piston[facing=east]
+cmd setblock 9076 -60 266 stone
+cmd fill 9077 -60 266 9081 -60 266 rail[shape=east_west]
+cmd setblock 9087 -60 266 sticky_piston[facing=east]
+cmd setblock 9088 -60 266 slime_block
+cmd fill 9089 -60 266 9093 -60 266 rail[shape=east_west]
+cmd setblock 9091 -60 266 stone
+step 3
+cmd summon villager 9006.558 -60 206.124 {Tags:["l0"],NoAI:1b,Silent:1b,Rotation:[300f,0f]}
+cmd summon pig 9006.598 -60 207.298 {Tags:["l0"],NoAI:1b,Silent:1b,Rotation:[60f,0f]}
+cmd summon iron_golem 9005.347 -60 206.52 {Tags:["l0"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd summon villager 9005.529 -60 205.739 {Tags:["l0"],NoAI:1b,Silent:1b,Rotation:[150f,0f]}
+cmd summon hopper_minecart 9004.7 -60 206.5 {Tags:["l0"],Motion:[0d,0d,0d]}
+cmd summon minecart 9016.5 -60 206.5 {Tags:["l1"],Motion:[-0.2d,0d,0d]}
+cmd summon item 9018.191 -60 207.245 {Tags:["l1"],Item:{id:"stick"},PickupDelay:32767}
+cmd summon minecart 9018.71 -60 206.399 {Tags:["l1"]}
+cmd summon pig 9018.866 -60 206.762 {Tags:["l1"],NoAI:1b,Silent:1b,Rotation:[120f,0f]}
+cmd summon armor_stand 9030.868 -60 205.811 {Tags:["l2"]}
+cmd summon armor_stand 9030.367 -60 205.923 {Tags:["l2"]}
+cmd summon minecart 9029.7 -60 206.5 {Tags:["l2"],Motion:[0d,0d,0d]}
+cmd summon villager 9042.95 -60 206.574 {Tags:["l3"],NoAI:1b,Silent:1b,Rotation:[150f,0f]}
+cmd summon minecart 9041.7 -60 206.5 {Tags:["l3"],Passengers:[{id:"pig",Tags:["l3"],NoAI:1b,Silent:1b}],Motion:[0d,0d,0.1d]}
+cmd summon pig 9055.871 -60 206.5 {Tags:["l4"],NoAI:1b,Silent:1b,Rotation:[120f,0f]}
+cmd summon hopper_minecart 9053.7 -60 206.5 {Tags:["l4"],Motion:[0.1d,0d,0d]}
+cmd summon chest_minecart 9054.605 -60 207.161 {Tags:["l4"]}
+cmd summon oak_boat 9066.527 -59.062 205.808 {Tags:["l5"],NoGravity:1b}
+cmd summon minecart 9065.681 -59.062 206.703 {Tags:["l5"],NoGravity:1b}
+cmd summon chest_minecart 9064.5 -59.062 206.5 {Tags:["l5"],Motion:[0.1d,0d,0d]}
+cmd summon oak_boat 9066.691 -59.062 206.758 {Tags:["l5"],NoGravity:1b}
+cmd summon villager 9078.489 -59 207.074 {Tags:["l6"],NoGravity:1b,NoAI:1b,Silent:1b,Rotation:[120f,0f]}
+cmd summon item 9078.147 -59 206.63 {Tags:["l6"],NoGravity:1b,Item:{id:"stick"},PickupDelay:32767}
+cmd summon minecart 9076.5 -59 206.5 {Tags:["l6"],Motion:[-0.2d,0d,0d]}
+cmd summon chest_minecart 9088.5 -59 206.5 {Tags:["l7"],Motion:[0d,0d,0.1d]}
+cmd summon tnt_minecart 9004.5 -58 218.5 {Tags:["l8"],Motion:[0.1d,0d,0d]}
+cmd summon chicken 9017.32 -59.7 218.65 {Tags:["l9"],NoGravity:1b,NoAI:1b,Silent:1b,Rotation:[210f,0f]}
+cmd summon chest_minecart 9016.5 -59.6 218.5 {Tags:["l9"],NoGravity:1b,Motion:[0.1d,0d,0d]}
+cmd summon minecart 9028.5 -60 219 {Tags:["l10"],Motion:[0d,0d,0d]}
+cmd summon villager 9030.607 -60 218.299 {Tags:["l10"],NoAI:1b,Silent:1b,Rotation:[210f,0f]}
+cmd summon hopper_minecart 9040.5 -60 218.5 {Tags:["l11"],Motion:[-0.2d,0d,0d]}
+cmd summon pig 9042.019 -60 218.821 {Tags:["l11"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd summon pig 9054.271 -60 219.096 {Tags:["l12"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd summon chicken 9054.841 -60 218.12 {Tags:["l12"],NoAI:1b,Silent:1b,Rotation:[120f,0f]}
+cmd summon minecart 9054.576 -60 218.964 {Tags:["l12"]}
+cmd summon minecart 9052.7 -60 218.5 {Tags:["l12"],Passengers:[{id:"chicken",Tags:["l12"],NoAI:1b,Silent:1b}],Motion:[0d,0d,0d]}
+cmd summon pig 9067.169 -60 219.003 {Tags:["l13"],NoAI:1b,Silent:1b,Rotation:[30f,0f]}
+cmd summon armor_stand 9066.777 -60 218.391 {Tags:["l13"]}
+cmd summon chest_minecart 9065.5 -60 218.5 {Tags:["l13"],Motion:[-0.2d,0d,0d]}
+cmd summon iron_golem 9066.551 -60 218.865 {Tags:["l13"],NoAI:1b,Silent:1b,Rotation:[240f,0f]}
+cmd summon chest_minecart 9067.284 -60 218.122 {Tags:["l13"]}
+cmd summon minecart 9077.5 -60 218.5 {Tags:["l14"],Motion:[0d,0d,0d]}
+cmd summon villager 9079.66 -60 218.701 {Tags:["l14"],NoAI:1b,Silent:1b,Rotation:[90f,0f]}
+cmd summon chest_minecart 9079.133 -60 218.591 {Tags:["l14"]}
+cmd summon chicken 9079.624 -60 219.142 {Tags:["l14"],NoAI:1b,Silent:1b,Rotation:[30f,0f]}
+cmd summon iron_golem 9078.667 -60 218.885 {Tags:["l14"],NoAI:1b,Silent:1b,Rotation:[180f,0f]}
+cmd summon oak_boat 9091.527 -60 217.992 {Tags:["l15"]}
+cmd summon minecart 9089.5 -60 218.5 {Tags:["l15"],Motion:[0d,0d,0d]}
+cmd summon minecart 9004.45 -59.062 230.5 {Tags:["l16"],Motion:[0d,0d,0d]}
+cmd summon minecart 9006.429 -59.062 230.892 {Tags:["l16"],NoGravity:1b}
+cmd summon villager 9017.79 -59 230.266 {Tags:["l17"],NoGravity:1b,NoAI:1b,Silent:1b,Rotation:[300f,0f]}
+cmd summon armor_stand 9018.166 -59 230.752 {Tags:["l17"],NoGravity:1b}
+cmd summon item 9018.456 -59 230.048 {Tags:["l17"],NoGravity:1b,Item:{id:"stick"},PickupDelay:32767}
+cmd summon hopper_minecart 9016.7 -59 230.5 {Tags:["l17"],Motion:[0.1d,0d,0d]}
+cmd summon minecart 9028.5 -59 230.5 {Tags:["l18"],Motion:[0d,0d,0d]}
+cmd summon iron_golem 9041.236 -56.473 229.757 {Tags:["l19"],NoGravity:1b,NoAI:1b,Silent:1b,Rotation:[240f,0f]}
+cmd summon minecart 9040.5 -58 230.5 {Tags:["l19"],Motion:[0d,0d,0.1d]}
+cmd summon oak_boat 9051.533 -60 231.344 {Tags:["l20"],NoGravity:1b}
+cmd summon oak_boat 9053.219 -60 230.64 {Tags:["l20"],NoGravity:1b}
+cmd summon hopper_minecart 9052.5 -60 230.5 {Tags:["l20"],Motion:[-0.2d,0d,0d]}
+cmd summon minecart 9066.375 -60 230.322 {Tags:["l21"]}
+cmd summon minecart 9066.459 -60 230.25 {Tags:["l21"]}
+cmd summon minecart 9064.5 -60 231 {Tags:["l21"],Passengers:[{id:"chicken",Tags:["l21"],NoAI:1b,Silent:1b}],Motion:[0d,0d,0d]}
+cmd summon armor_stand 9066.873 -60 230.364 {Tags:["l21"]}
+cmd summon minecart 9076.5 -60 230.5 {Tags:["l22"],Motion:[0d,0d,0.1d]}
+cmd summon pig 9077.613 -60 229.737 {Tags:["l22"],NoAI:1b,Silent:1b,Rotation:[240f,0f]}
+cmd summon oak_boat 9078.849 -60 229.995 {Tags:["l22"]}
+cmd summon minecart 9078.36 -60 230.097 {Tags:["l22"]}
+cmd summon minecart 9088.5 -60 230.5 {Tags:["l23"],Motion:[0d,0d,0d]}
+cmd summon pig 9090.443 -60 230.68 {Tags:["l23"],NoAI:1b,Silent:1b,Rotation:[210f,0f]}
+cmd summon pig 9006.261 -60 241.804 {Tags:["l24"],NoAI:1b,Silent:1b,Rotation:[150f,0f]}
+cmd summon pig 9006.574 -60 242.306 {Tags:["l24"],NoAI:1b,Silent:1b,Rotation:[300f,0f]}
+cmd summon villager 9007.075 -60 243.179 {Tags:["l24"],NoAI:1b,Silent:1b,Rotation:[120f,0f]}
+cmd summon minecart 9005.5 -60 242.5 {Tags:["l24"],Motion:[-0.2d,0d,0d]}
+cmd summon villager 9019.432 -60 242.011 {Tags:["l25"],NoAI:1b,Silent:1b,Rotation:[300f,0f]}
+cmd summon furnace_minecart 9017.45 -60 242.5 {Tags:["l25"],Fuel:300s,PushX:-1.0d,PushZ:0.0d,Motion:[0d,0d,0.1d]}
+cmd summon minecart 9018.927 -60 242.871 {Tags:["l25"]}
+cmd summon minecart 9029.45 -60 242.5 {Tags:["l26"],Passengers:[{id:"pig",Tags:["l26"],NoAI:1b,Silent:1b}],Motion:[0d,0d,0d]}
+cmd summon pig 9030.256 -60 242.85 {Tags:["l26"],NoAI:1b,Silent:1b,Rotation:[90f,0f]}
+cmd summon minecart 9031.488 -60 242.828 {Tags:["l26"]}
+cmd summon armor_stand 9030.661 -60 243.107 {Tags:["l26"]}
+cmd summon minecart 9042.613 -58.862 242.624 {Tags:["l27"],NoGravity:1b}
+cmd summon furnace_minecart 9040.5 -59.062 242.5 {Tags:["l27"],Motion:[0d,0d,0d]}
+cmd summon chest_minecart 9053.602 -59 242.961 {Tags:["l28"],NoGravity:1b}
+cmd summon chest_minecart 9052.45 -59 242.5 {Tags:["l28"],Motion:[0d,0d,0.1d]}
+cmd summon minecart 9064.5 -59 242.5 {Tags:["l29"],Motion:[-0.2d,0d,0d]}
+cmd summon pig 9064.227 -58.084 242.432 {Tags:["l29"],NoGravity:1b,NoAI:1b,Silent:1b,Rotation:[210f,0f]}
+cmd summon minecart 9064.09 -58.25 242.276 {Tags:["l29"],NoGravity:1b}
+cmd summon minecart 9063.802 -58.178 243.14 {Tags:["l29"],NoGravity:1b}
+cmd summon iron_golem 9076.656 -56.971 242.871 {Tags:["l30"],NoGravity:1b,NoAI:1b,Silent:1b,Rotation:[300f,0f]}
+cmd summon pig 9075.814 -56.525 242.276 {Tags:["l30"],NoGravity:1b,NoAI:1b,Silent:1b,Rotation:[240f,0f]}
+cmd summon furnace_minecart 9076.5 -58 242.5 {Tags:["l30"],Fuel:300s,PushX:1.0d,PushZ:0.0d,Motion:[0d,0d,0.1d]}
+cmd summon minecart 9088.5 -58.7 242.5 {Tags:["l31"],NoGravity:1b,Motion:[0d,0d,0d]}
+cmd summon armor_stand 9005.648 -60 254.449 {Tags:["l32"]}
+cmd summon minecart 9004.45 -60 255 {Tags:["l32"],Passengers:[{id:"pig",Tags:["l32"],NoAI:1b,Silent:1b}],Motion:[0d,0d,0d]}
+cmd summon minecart 9016.5 -60 254.5 {Tags:["l33"],Motion:[0.1d,0d,0.1d]}
+cmd summon minecart 9017.393 -60 253.939 {Tags:["l33"]}
+cmd summon oak_boat 9018.44 -60 254.633 {Tags:["l33"]}
+cmd summon armor_stand 9017.936 -60 254.199 {Tags:["l33"]}
+cmd summon minecart 9017.521 -60 254.726 {Tags:["l33"]}
+cmd summon minecart 9028.5 -60 254.5 {Tags:["l34"],Motion:[0d,0d,0d]}
+cmd summon minecart 9041.7 -60 254.5 {Tags:["l35"],Motion:[0d,0d,0.1d]}
+cmd summon minecart 9042.338 -60 253.788 {Tags:["l35"]}
+cmd summon furnace_minecart 9053.5 -60 254.5 {Tags:["l36"],Fuel:300s,PushX:1.0d,PushZ:0.0d,Motion:[0d,0d,0d]}
+cmd summon chicken 9067.385 -60 254.653 {Tags:["l37"],NoAI:1b,Silent:1b,Rotation:[120f,0f]}
+cmd summon minecart 9065.5 -60 254.5 {Tags:["l37"],Motion:[0d,0d,0.1d]}
+cmd summon minecart 9078.279 -59.062 254.7 {Tags:["l38"],NoGravity:1b}
+cmd summon item 9078.194 -59.062 254.358 {Tags:["l38"],NoGravity:1b,Item:{id:"stick"},PickupDelay:32767}
+cmd summon minecart 9076.5 -59.062 254.5 {Tags:["l38"],Motion:[0.1d,0d,0d]}
+cmd summon minecart 9088.45 -59 254.5 {Tags:["l39"],Motion:[0d,0d,0d]}
+cmd summon villager 9090.458 -59 254.447 {Tags:["l39"],NoGravity:1b,NoAI:1b,Silent:1b,Rotation:[240f,0f]}
+cmd summon minecart 9004.5 -59 266.5 {Tags:["l40"],Motion:[0d,0d,0d]}
+cmd summon minecart 9016.5 -58 266.5 {Tags:["l41"],Motion:[0d,0d,0d]}
+cmd summon minecart 9028.5 -60 266.5 {Tags:["l42"],Motion:[-0.2d,0d,0.1d]}
+cmd summon minecart 9040.7 -60 267 {Tags:["l43"],Motion:[0d,0d,0d]}
+cmd summon iron_golem 9042.669 -60 266.478 {Tags:["l43"],NoAI:1b,Silent:1b,Rotation:[210f,0f]}
+cmd summon minecart 9041.366 -60 267.106 {Tags:["l43"]}
+cmd summon oak_boat 9041.397 -60 267.16 {Tags:["l43"]}
+cmd summon pig 9053.566 -60 267.027 {Tags:["l44"],NoAI:1b,Silent:1b,Rotation:[90f,0f]}
+cmd summon minecart 9052.5 -60 266.5 {Tags:["l44"],Motion:[0.1d,0d,0d]}
+cmd summon furnace_minecart 9064.7 -60 266.5 {Tags:["l45"],Motion:[-0.2d,0d,0d]}
+cmd summon chicken 9079.827 -60 266.918 {Tags:["l46"],NoAI:1b,Silent:1b,Rotation:[240f,0f]}
+cmd summon pig 9078.589 -60 266.992 {Tags:["l46"],NoAI:1b,Silent:1b,Rotation:[90f,0f]}
+cmd summon minecart 9077.5 -60 266.5 {Tags:["l46"],Motion:[-0.2d,0d,0d]}
+cmd summon chicken 9078.231 -60 266.811 {Tags:["l46"],NoAI:1b,Silent:1b,Rotation:[270f,0f]}
+cmd summon tnt_minecart 9089.5 -60 266.5 {Tags:["l47"],Motion:[0.1d,0d,0d]}
+probe l0.pos execute as @e[tag=l0] run data get entity @s Pos
+probe l0.mo execute as @e[tag=l0] run data get entity @s Motion
+probe l0.rot execute as @e[tag=l0] run data get entity @s Rotation
+probe l1.pos execute as @e[tag=l1] run data get entity @s Pos
+probe l1.mo execute as @e[tag=l1] run data get entity @s Motion
+probe l1.rot execute as @e[tag=l1] run data get entity @s Rotation
+probe l2.pos execute as @e[tag=l2] run data get entity @s Pos
+probe l2.mo execute as @e[tag=l2] run data get entity @s Motion
+probe l2.rot execute as @e[tag=l2] run data get entity @s Rotation
+probe l3.pos execute as @e[tag=l3] run data get entity @s Pos
+probe l3.mo execute as @e[tag=l3] run data get entity @s Motion
+probe l3.rot execute as @e[tag=l3] run data get entity @s Rotation
+probe l4.pos execute as @e[tag=l4] run data get entity @s Pos
+probe l4.mo execute as @e[tag=l4] run data get entity @s Motion
+probe l4.rot execute as @e[tag=l4] run data get entity @s Rotation
+probe l5.pos execute as @e[tag=l5] run data get entity @s Pos
+probe l5.mo execute as @e[tag=l5] run data get entity @s Motion
+probe l5.rot execute as @e[tag=l5] run data get entity @s Rotation
+probe l6.pos execute as @e[tag=l6] run data get entity @s Pos
+probe l6.mo execute as @e[tag=l6] run data get entity @s Motion
+probe l6.rot execute as @e[tag=l6] run data get entity @s Rotation
+probe l7.pos execute as @e[tag=l7] run data get entity @s Pos
+probe l7.mo execute as @e[tag=l7] run data get entity @s Motion
+probe l7.rot execute as @e[tag=l7] run data get entity @s Rotation
+probe l8.pos execute as @e[tag=l8] run data get entity @s Pos
+probe l8.mo execute as @e[tag=l8] run data get entity @s Motion
+probe l8.rot execute as @e[tag=l8] run data get entity @s Rotation
+probe l9.pos execute as @e[tag=l9] run data get entity @s Pos
+probe l9.mo execute as @e[tag=l9] run data get entity @s Motion
+probe l9.rot execute as @e[tag=l9] run data get entity @s Rotation
+probe l10.pos execute as @e[tag=l10] run data get entity @s Pos
+probe l10.mo execute as @e[tag=l10] run data get entity @s Motion
+probe l10.rot execute as @e[tag=l10] run data get entity @s Rotation
+probe l11.pos execute as @e[tag=l11] run data get entity @s Pos
+probe l11.mo execute as @e[tag=l11] run data get entity @s Motion
+probe l11.rot execute as @e[tag=l11] run data get entity @s Rotation
+probe l12.pos execute as @e[tag=l12] run data get entity @s Pos
+probe l12.mo execute as @e[tag=l12] run data get entity @s Motion
+probe l12.rot execute as @e[tag=l12] run data get entity @s Rotation
+probe l13.pos execute as @e[tag=l13] run data get entity @s Pos
+probe l13.mo execute as @e[tag=l13] run data get entity @s Motion
+probe l13.rot execute as @e[tag=l13] run data get entity @s Rotation
+probe l14.pos execute as @e[tag=l14] run data get entity @s Pos
+probe l14.mo execute as @e[tag=l14] run data get entity @s Motion
+probe l14.rot execute as @e[tag=l14] run data get entity @s Rotation
+probe l15.pos execute as @e[tag=l15] run data get entity @s Pos
+probe l15.mo execute as @e[tag=l15] run data get entity @s Motion
+probe l15.rot execute as @e[tag=l15] run data get entity @s Rotation
+probe l16.pos execute as @e[tag=l16] run data get entity @s Pos
+probe l16.mo execute as @e[tag=l16] run data get entity @s Motion
+probe l16.rot execute as @e[tag=l16] run data get entity @s Rotation
+probe l17.pos execute as @e[tag=l17] run data get entity @s Pos
+probe l17.mo execute as @e[tag=l17] run data get entity @s Motion
+probe l17.rot execute as @e[tag=l17] run data get entity @s Rotation
+probe l18.pos execute as @e[tag=l18] run data get entity @s Pos
+probe l18.mo execute as @e[tag=l18] run data get entity @s Motion
+probe l18.rot execute as @e[tag=l18] run data get entity @s Rotation
+probe l19.pos execute as @e[tag=l19] run data get entity @s Pos
+probe l19.mo execute as @e[tag=l19] run data get entity @s Motion
+probe l19.rot execute as @e[tag=l19] run data get entity @s Rotation
+probe l20.pos execute as @e[tag=l20] run data get entity @s Pos
+probe l20.mo execute as @e[tag=l20] run data get entity @s Motion
+probe l20.rot execute as @e[tag=l20] run data get entity @s Rotation
+probe l21.pos execute as @e[tag=l21] run data get entity @s Pos
+probe l21.mo execute as @e[tag=l21] run data get entity @s Motion
+probe l21.rot execute as @e[tag=l21] run data get entity @s Rotation
+probe l22.pos execute as @e[tag=l22] run data get entity @s Pos
+probe l22.mo execute as @e[tag=l22] run data get entity @s Motion
+probe l22.rot execute as @e[tag=l22] run data get entity @s Rotation
+probe l23.pos execute as @e[tag=l23] run data get entity @s Pos
+probe l23.mo execute as @e[tag=l23] run data get entity @s Motion
+probe l23.rot execute as @e[tag=l23] run data get entity @s Rotation
+probe l24.pos execute as @e[tag=l24] run data get entity @s Pos
+probe l24.mo execute as @e[tag=l24] run data get entity @s Motion
+probe l24.rot execute as @e[tag=l24] run data get entity @s Rotation
+probe l25.pos execute as @e[tag=l25] run data get entity @s Pos
+probe l25.mo execute as @e[tag=l25] run data get entity @s Motion
+probe l25.rot execute as @e[tag=l25] run data get entity @s Rotation
+probe l26.pos execute as @e[tag=l26] run data get entity @s Pos
+probe l26.mo execute as @e[tag=l26] run data get entity @s Motion
+probe l26.rot execute as @e[tag=l26] run data get entity @s Rotation
+probe l27.pos execute as @e[tag=l27] run data get entity @s Pos
+probe l27.mo execute as @e[tag=l27] run data get entity @s Motion
+probe l27.rot execute as @e[tag=l27] run data get entity @s Rotation
+probe l28.pos execute as @e[tag=l28] run data get entity @s Pos
+probe l28.mo execute as @e[tag=l28] run data get entity @s Motion
+probe l28.rot execute as @e[tag=l28] run data get entity @s Rotation
+probe l29.pos execute as @e[tag=l29] run data get entity @s Pos
+probe l29.mo execute as @e[tag=l29] run data get entity @s Motion
+probe l29.rot execute as @e[tag=l29] run data get entity @s Rotation
+probe l30.pos execute as @e[tag=l30] run data get entity @s Pos
+probe l30.mo execute as @e[tag=l30] run data get entity @s Motion
+probe l30.rot execute as @e[tag=l30] run data get entity @s Rotation
+probe l31.pos execute as @e[tag=l31] run data get entity @s Pos
+probe l31.mo execute as @e[tag=l31] run data get entity @s Motion
+probe l31.rot execute as @e[tag=l31] run data get entity @s Rotation
+probe l32.pos execute as @e[tag=l32] run data get entity @s Pos
+probe l32.mo execute as @e[tag=l32] run data get entity @s Motion
+probe l32.rot execute as @e[tag=l32] run data get entity @s Rotation
+probe l33.pos execute as @e[tag=l33] run data get entity @s Pos
+probe l33.mo execute as @e[tag=l33] run data get entity @s Motion
+probe l33.rot execute as @e[tag=l33] run data get entity @s Rotation
+probe l34.pos execute as @e[tag=l34] run data get entity @s Pos
+probe l34.mo execute as @e[tag=l34] run data get entity @s Motion
+probe l34.rot execute as @e[tag=l34] run data get entity @s Rotation
+probe l35.pos execute as @e[tag=l35] run data get entity @s Pos
+probe l35.mo execute as @e[tag=l35] run data get entity @s Motion
+probe l35.rot execute as @e[tag=l35] run data get entity @s Rotation
+probe l36.pos execute as @e[tag=l36] run data get entity @s Pos
+probe l36.mo execute as @e[tag=l36] run data get entity @s Motion
+probe l36.rot execute as @e[tag=l36] run data get entity @s Rotation
+probe l37.pos execute as @e[tag=l37] run data get entity @s Pos
+probe l37.mo execute as @e[tag=l37] run data get entity @s Motion
+probe l37.rot execute as @e[tag=l37] run data get entity @s Rotation
+probe l38.pos execute as @e[tag=l38] run data get entity @s Pos
+probe l38.mo execute as @e[tag=l38] run data get entity @s Motion
+probe l38.rot execute as @e[tag=l38] run data get entity @s Rotation
+probe l39.pos execute as @e[tag=l39] run data get entity @s Pos
+probe l39.mo execute as @e[tag=l39] run data get entity @s Motion
+probe l39.rot execute as @e[tag=l39] run data get entity @s Rotation
+probe l40.pos execute as @e[tag=l40] run data get entity @s Pos
+probe l40.mo execute as @e[tag=l40] run data get entity @s Motion
+probe l40.rot execute as @e[tag=l40] run data get entity @s Rotation
+probe l41.pos execute as @e[tag=l41] run data get entity @s Pos
+probe l41.mo execute as @e[tag=l41] run data get entity @s Motion
+probe l41.rot execute as @e[tag=l41] run data get entity @s Rotation
+probe l42.pos execute as @e[tag=l42] run data get entity @s Pos
+probe l42.mo execute as @e[tag=l42] run data get entity @s Motion
+probe l42.rot execute as @e[tag=l42] run data get entity @s Rotation
+probe l43.pos execute as @e[tag=l43] run data get entity @s Pos
+probe l43.mo execute as @e[tag=l43] run data get entity @s Motion
+probe l43.rot execute as @e[tag=l43] run data get entity @s Rotation
+probe l44.pos execute as @e[tag=l44] run data get entity @s Pos
+probe l44.mo execute as @e[tag=l44] run data get entity @s Motion
+probe l44.rot execute as @e[tag=l44] run data get entity @s Rotation
+probe l45.pos execute as @e[tag=l45] run data get entity @s Pos
+probe l45.mo execute as @e[tag=l45] run data get entity @s Motion
+probe l45.rot execute as @e[tag=l45] run data get entity @s Rotation
+probe l46.pos execute as @e[tag=l46] run data get entity @s Pos
+probe l46.mo execute as @e[tag=l46] run data get entity @s Motion
+probe l46.rot execute as @e[tag=l46] run data get entity @s Rotation
+probe l47.pos execute as @e[tag=l47] run data get entity @s Pos
+probe l47.mo execute as @e[tag=l47] run data get entity @s Motion
+probe l47.rot execute as @e[tag=l47] run data get entity @s Rotation
+step 3
+cmd setblock 9002 -60 206 redstone_block
+cmd setblock 9014 -60 206 redstone_block
+cmd setblock 9026 -60 206 redstone_block
+cmd setblock 9038 -60 206 redstone_block
+cmd setblock 9050 -60 206 redstone_block
+cmd setblock 9062 -60 206 redstone_block
+cmd setblock 9074 -60 206 redstone_block
+cmd setblock 9087 -60 206 redstone_block
+cmd setblock 9003 -60 218 redstone_block
+cmd setblock 9016 -56 218 redstone_block
+cmd setblock 9026 -60 218 redstone_block
+cmd setblock 9026 -60 219 redstone_block
+cmd setblock 9038 -60 218 redstone_block
+cmd setblock 9050 -60 218 redstone_block
+cmd setblock 9062 -60 218 redstone_block
+cmd setblock 9074 -60 218 redstone_block
+cmd setblock 9086 -60 218 redstone_block
+cmd setblock 9002 -60 230 redstone_block
+cmd setblock 9014 -60 230 redstone_block
+cmd setblock 9027 -60 230 redstone_block
+cmd setblock 9039 -60 230 redstone_block
+cmd setblock 9052 -56 230 redstone_block
+cmd setblock 9062 -60 230 redstone_block
+cmd setblock 9062 -60 231 redstone_block
+cmd setblock 9074 -60 230 redstone_block
+cmd setblock 9086 -60 230 redstone_block
+cmd setblock 9002 -60 242 redstone_block
+cmd setblock 9014 -60 242 redstone_block
+cmd setblock 9026 -60 242 redstone_block
+cmd setblock 9038 -60 242 redstone_block
+cmd setblock 9050 -60 242 redstone_block
+cmd setblock 9063 -60 242 redstone_block
+cmd setblock 9075 -60 242 redstone_block
+cmd setblock 9088 -56 242 redstone_block
+cmd setblock 9002 -60 254 redstone_block
+cmd setblock 9002 -60 255 redstone_block
+cmd setblock 9014 -60 254 redstone_block
+cmd setblock 9026 -60 254 redstone_block
+cmd setblock 9038 -60 254 redstone_block
+cmd setblock 9050 -60 254 redstone_block
+cmd setblock 9062 -60 254 redstone_block
+cmd setblock 9074 -60 254 redstone_block
+cmd setblock 9086 -60 254 redstone_block
+cmd setblock 9003 -60 266 redstone_block
+cmd setblock 9015 -60 266 redstone_block
+cmd setblock 9028 -56 266 redstone_block
+cmd setblock 9038 -60 266 redstone_block
+cmd setblock 9038 -60 267 redstone_block
+cmd setblock 9050 -60 266 redstone_block
+cmd setblock 9062 -60 266 redstone_block
+cmd setblock 9074 -60 266 redstone_block
+cmd setblock 9086 -60 266 redstone_block
+step 9
+cmd setblock 9002 -60 206 air
+cmd setblock 9014 -60 206 air
+cmd setblock 9026 -60 206 air
+cmd setblock 9038 -60 206 air
+cmd setblock 9050 -60 206 air
+cmd setblock 9062 -60 206 air
+cmd setblock 9074 -60 206 air
+cmd setblock 9087 -60 206 air
+cmd setblock 9003 -60 218 air
+cmd setblock 9016 -56 218 air
+cmd setblock 9026 -60 218 air
+cmd setblock 9026 -60 219 air
+cmd setblock 9038 -60 218 air
+cmd setblock 9050 -60 218 air
+cmd setblock 9062 -60 218 air
+cmd setblock 9074 -60 218 air
+cmd setblock 9086 -60 218 air
+cmd setblock 9002 -60 230 air
+cmd setblock 9014 -60 230 air
+cmd setblock 9027 -60 230 air
+cmd setblock 9039 -60 230 air
+cmd setblock 9052 -56 230 air
+cmd setblock 9062 -60 230 air
+cmd setblock 9062 -60 231 air
+cmd setblock 9074 -60 230 air
+cmd setblock 9086 -60 230 air
+cmd setblock 9002 -60 242 air
+cmd setblock 9014 -60 242 air
+cmd setblock 9026 -60 242 air
+cmd setblock 9038 -60 242 air
+cmd setblock 9050 -60 242 air
+cmd setblock 9063 -60 242 air
+cmd setblock 9075 -60 242 air
+cmd setblock 9088 -56 242 air
+cmd setblock 9002 -60 254 air
+cmd setblock 9002 -60 255 air
+cmd setblock 9014 -60 254 air
+cmd setblock 9026 -60 254 air
+cmd setblock 9038 -60 254 air
+cmd setblock 9050 -60 254 air
+cmd setblock 9062 -60 254 air
+cmd setblock 9074 -60 254 air
+cmd setblock 9086 -60 254 air
+cmd setblock 9003 -60 266 air
+cmd setblock 9015 -60 266 air
+cmd setblock 9028 -56 266 air
+cmd setblock 9038 -60 266 air
+cmd setblock 9038 -60 267 air
+cmd setblock 9050 -60 266 air
+cmd setblock 9062 -60 266 air
+cmd setblock 9074 -60 266 air
+cmd setblock 9086 -60 266 air
+step 9
+cmd setblock 9002 -60 206 redstone_block
+cmd setblock 9014 -60 206 redstone_block
+cmd setblock 9026 -60 206 redstone_block
+cmd setblock 9038 -60 206 redstone_block
+cmd setblock 9050 -60 206 redstone_block
+cmd setblock 9062 -60 206 redstone_block
+cmd setblock 9074 -60 206 redstone_block
+cmd setblock 9087 -60 206 redstone_block
+cmd setblock 9003 -60 218 redstone_block
+cmd setblock 9016 -56 218 redstone_block
+cmd setblock 9026 -60 218 redstone_block
+cmd setblock 9026 -60 219 redstone_block
+cmd setblock 9038 -60 218 redstone_block
+cmd setblock 9050 -60 218 redstone_block
+cmd setblock 9062 -60 218 redstone_block
+cmd setblock 9074 -60 218 redstone_block
+cmd setblock 9086 -60 218 redstone_block
+cmd setblock 9002 -60 230 redstone_block
+cmd setblock 9014 -60 230 redstone_block
+cmd setblock 9027 -60 230 redstone_block
+cmd setblock 9039 -60 230 redstone_block
+cmd setblock 9052 -56 230 redstone_block
+cmd setblock 9062 -60 230 redstone_block
+cmd setblock 9062 -60 231 redstone_block
+cmd setblock 9074 -60 230 redstone_block
+cmd setblock 9086 -60 230 redstone_block
+cmd setblock 9002 -60 242 redstone_block
+cmd setblock 9014 -60 242 redstone_block
+cmd setblock 9026 -60 242 redstone_block
+cmd setblock 9038 -60 242 redstone_block
+cmd setblock 9050 -60 242 redstone_block
+cmd setblock 9063 -60 242 redstone_block
+cmd setblock 9075 -60 242 redstone_block
+cmd setblock 9088 -56 242 redstone_block
+cmd setblock 9002 -60 254 redstone_block
+cmd setblock 9002 -60 255 redstone_block
+cmd setblock 9014 -60 254 redstone_block
+cmd setblock 9026 -60 254 redstone_block
+cmd setblock 9038 -60 254 redstone_block
+cmd setblock 9050 -60 254 redstone_block
+cmd setblock 9062 -60 254 redstone_block
+cmd setblock 9074 -60 254 redstone_block
+cmd setblock 9086 -60 254 redstone_block
+cmd setblock 9003 -60 266 redstone_block
+cmd setblock 9015 -60 266 redstone_block
+cmd setblock 9028 -56 266 redstone_block
+cmd setblock 9038 -60 266 redstone_block
+cmd setblock 9038 -60 267 redstone_block
+cmd setblock 9050 -60 266 redstone_block
+cmd setblock 9062 -60 266 redstone_block
+cmd setblock 9074 -60 266 redstone_block
+cmd setblock 9086 -60 266 redstone_block
+step 9
+cmd setblock 9002 -60 206 air
+cmd setblock 9014 -60 206 air
+cmd setblock 9026 -60 206 air
+cmd setblock 9038 -60 206 air
+cmd setblock 9050 -60 206 air
+cmd setblock 9062 -60 206 air
+cmd setblock 9074 -60 206 air
+cmd setblock 9087 -60 206 air
+cmd setblock 9003 -60 218 air
+cmd setblock 9016 -56 218 air
+cmd setblock 9026 -60 218 air
+cmd setblock 9026 -60 219 air
+cmd setblock 9038 -60 218 air
+cmd setblock 9050 -60 218 air
+cmd setblock 9062 -60 218 air
+cmd setblock 9074 -60 218 air
+cmd setblock 9086 -60 218 air
+cmd setblock 9002 -60 230 air
+cmd setblock 9014 -60 230 air
+cmd setblock 9027 -60 230 air
+cmd setblock 9039 -60 230 air
+cmd setblock 9052 -56 230 air
+cmd setblock 9062 -60 230 air
+cmd setblock 9062 -60 231 air
+cmd setblock 9074 -60 230 air
+cmd setblock 9086 -60 230 air
+cmd setblock 9002 -60 242 air
+cmd setblock 9014 -60 242 air
+cmd setblock 9026 -60 242 air
+cmd setblock 9038 -60 242 air
+cmd setblock 9050 -60 242 air
+cmd setblock 9063 -60 242 air
+cmd setblock 9075 -60 242 air
+cmd setblock 9088 -56 242 air
+cmd setblock 9002 -60 254 air
+cmd setblock 9002 -60 255 air
+cmd setblock 9014 -60 254 air
+cmd setblock 9026 -60 254 air
+cmd setblock 9038 -60 254 air
+cmd setblock 9050 -60 254 air
+cmd setblock 9062 -60 254 air
+cmd setblock 9074 -60 254 air
+cmd setblock 9086 -60 254 air
+cmd setblock 9003 -60 266 air
+cmd setblock 9015 -60 266 air
+cmd setblock 9028 -56 266 air
+cmd setblock 9038 -60 266 air
+cmd setblock 9038 -60 267 air
+cmd setblock 9050 -60 266 air
+cmd setblock 9062 -60 266 air
+cmd setblock 9074 -60 266 air
+cmd setblock 9086 -60 266 air
+step 9
+step 6
+cmd kill @e[type=!player]

@@ -14,7 +14,7 @@ use super::super::goals::target::{HurtByTarget, NearestAttackableTarget, follow_
 use super::super::nav::{LookKind, rotate_towards};
 use super::super::scene::Ent;
 use super::super::types_gen::{attr, base, id as ty, meta};
-use super::super::{Action, Cx, Damage, Difficulty, Mob, SpawnReason, Spawned, motion, projectile as pj, sin, types, view};
+use super::super::{Action, Cx, Damage, Difficulty, Mob, SpawnReason, Spawned, motion, projectile as pj, sin, types};
 use super::animal::BlockTag;
 use super::{Behavior, Kind, own_sound};
 use crate::data::blocks::{flag as bflag, registry};
@@ -198,11 +198,7 @@ fn holds(cx: &Cx, m: &Mob, p: [i32; 3], side: u8) -> bool {
 
 /// `level.noCollision(this, box)`: no block and no solid entity in it.
 fn free(cx: &Cx, m: &Mob, area: &Aabb) -> bool {
-    if view::has_collision_for(cx.view, &Who::mob(m), area) {
-        return false;
-    }
-    let root = cx.scene.root(m.id, m.vehicle);
-    !cx.scene.solids().any(|e| e.id != m.id && e.alive() && e.bb.intersects(area) && cx.scene.root(e.id, e.vehicle) != root)
+    motion::no_collision(m, cx, area)
 }
 
 /// `canStayAt`.
@@ -413,7 +409,7 @@ fn yaw_to(m: &Mob, at: [f64; 3]) -> Option<f32> {
     let out = [(at[0] - m.pos[0]) as f32, (at[1] - eye[1]) as f32, (at[2] - m.pos[2]) as f32];
     let dot = |a: [f32; 3]| a[0] * out[0] + a[1] * out[1] + a[2] * out[2];
     let (r, f) = (dot(right), dot(forward));
-    if r.abs() <= 1.0e-5 && f.abs() <= 1.0e-5 { None } else { Some((-r as f64).atan2(f as f64).to_degrees() as f32) }
+    if r.abs() <= 1.0e-5 && f.abs() <= 1.0e-5 { None } else { Some(super::super::angle_of(-r as f64, f as f64)) }
 }
 
 impl Behavior for Shulker {

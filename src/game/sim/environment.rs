@@ -106,13 +106,12 @@ impl Sim {
             for y in eb.min[1].floor() as i32..=eb.max[1].floor() as i32 {
                 for z in eb.min[2].floor() as i32..=eb.max[2].floor() as i32 {
                     let info = reg.info(self.world.get_block(x, y, z));
-                    // `isSuffocating` defaults to full, motion-blocking cubes, as conductors do.
-                    if info.has(bflag::AIR) || !info.has(bflag::CONDUCTOR) {
+                    if !info.has(bflag::SUFFOCATES) {
                         continue;
                     }
                     let hit = reg.shapes[info.shape as usize].iter().any(|s| {
                         let o = Aabb { min: [x as f64 + s[0] as f64, y as f64 + s[1] as f64, z as f64 + s[2] as f64], max: [x as f64 + s[3] as f64, y as f64 + s[4] as f64, z as f64 + s[5] as f64] };
-                        o.intersects(&eb)
+                        o.reaches_into(&eb)
                     });
                     if hit {
                         return true;

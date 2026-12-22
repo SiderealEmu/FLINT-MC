@@ -448,7 +448,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   mid-push; moving blocks push items and mobs, slime launches them and honey drags what
   stands on it. A block is solid on its way (src/world/movers.rs), for what stands on it,
   runs into it, flies at it or is stuck in it, and a push is a move like any other: what is
-  pushed into a cobweb, fire, water or powder snow feels it in the same tick. Dispensers and droppers fire from a random slot as vanilla does, using 26.x's
+  pushed into a cobweb, fire, water or powder snow feels it in the same tick. Something that is
+  inside of a block's shape already (the arm of a piston came through it) stops at the lines of
+  the grid that vanilla keeps the shape on (src/game/collide.rs). Dispensers and droppers fire from a random slot as vanilla does, using 26.x's
   data-driven dispense behaviours: dropping items, passing them into containers, equipping
   players, hatching spawn eggs, placing shulker boxes and carved pumpkins, filling bottles, charging respawn
   anchors, waxing copper, shearing beehives. Rails join, curve and slope as vanilla's do
@@ -1671,8 +1673,8 @@ identity, so a login naming a player who is already on the console is taken as a
   stops what is caught inside it at the next cell of the grid the shape is cut into, not only at
   its outside (`game/collide.rs`, `assets/shape_grids.bin` from
   `tools/extractor/ShapeGridDump.java`), and that bamboo and dripstone stand up to a quarter
-  block beside the middle. What is left (about 1 pile in 40) comes from the order of turns within
-  a tick: falling blocks have theirs before boats and carts here, by their numbers in vanilla.
+  block beside the middle. With `BLASTS=1` an end crystal blows up among mobs, items,
+  carts and boats in such a pile, and their health and speed are compared at once.
 - **What is typed for items, names and data.**
   [`tools/parity/item_components.py`](../tools/parity/item_components.py) types thousands of
   values, right and wrong, on a vanilla server and on Flint and compares what is answered and
@@ -1840,8 +1842,9 @@ identity, so a login naming a player who is already on the console is taken as a
   two servers made with `minecart_improvements`, and `carts_new2.txt` runs carts at 40
   blocks a second over boosters, curves, slopes and cliffs, into walls and other carts, and
   has dispensers place carts on flat, sloped and curved rails (about 18,000 values
-  together); `falls.txt` drops eleven mounts and vehicles with riders. Flint matches
-  vanilla in all of them, digit for digit. 8 unit tests hold the numbers.
+  together); `carts_new3.txt` has pistons, slime and honey push, lift, press and carry carts,
+  into pigs, golems, boats and other carts (48 scenes made at random, 6,936 lines); `falls.txt` drops eleven mounts and vehicles with riders. Flint matches
+  vanilla in all of them, digit for digit. 9 unit tests hold the numbers.
   [`tools/cart_track_bot.py`](../tools/cart_track_bot.py) (16 checks: the client being told
   of the experiment, the ways carts take, riding, placing on a slope) passes against Flint
   and against vanilla, and the ways both servers send for the same cart are identical.
@@ -1981,11 +1984,15 @@ identity, so a login naming a player who is already on the console is taken as a
   groups, and asks 1,500 selectors with distances, boxes, types, tags, limits and sortings for
   names: the same ones in the same order. (Vanilla counts the ender dragon's eight parts as well;
   Flint names the dragon once.) Unit tests in `sim/sections.rs` (2).
-- **Pistons and entities.** Unit tests in `sim/pistons_tests.rs` (8), and one scenario (`pistons.txt`, 101 scenes: items, orbs, TNT, falling
+- **Pistons and entities.** Unit tests in `sim/pistons_tests.rs` (9), and one scenario (`pistons.txt`, 101 scenes: items, orbs, TNT, falling
   blocks, pigs, armour stands, boats, carts, arrows, a shulker, a ravager and a cushion in front of an arm, on, under and beside
   pushed stone, slime and honey, lifted, pressed down, against walls, into cobwebs, powder
   snow, water, lava, fire and cactus, in stacks, and on a flying machine). 15,362 lines, tick
   by tick, and no line differs from vanilla.
+- **Inside of shapes.** `inside.txt` starts 64 things (carts, boats, armour stands, TNT, falling
+  sand, golems, chickens, arrows) inside of 64 odd blocks or right beside them, each with a push
+  of its own: slabs, stairs, piston arms, fences, anvils, hoppers, bells, scaffolding, bamboo,
+  dripstone and more. 4,739 lines, and no line differs from vanilla.
 - **Mobs that change size.** Unit tests in `sim/growing_tests.rs` (3), and one scenario
   (`growing.txt`, 88 scenes: babies of many kinds that come of age against walls, in corners,
   in holes and under roofs, tadpoles, scaled mobs, puffers, salmon, phantoms, slimes and

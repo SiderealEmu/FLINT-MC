@@ -5,7 +5,7 @@ use super::super::travel::{Trip, Turn};
 use super::*;
 use crate::command::args::{Coords, ItemPredicate, ItemTest};
 use crate::game::effect::{self, Effect};
-use crate::game::mob::vehicle::minecart::angle_of;
+use crate::game::mob::angle_of;
 
 /// Vanilla `CommandResponseTracker`: per-target values, reported as `.single` (naming the
 /// one target) or `.multiple` (with the count).

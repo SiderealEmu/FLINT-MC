@@ -214,9 +214,9 @@ impl Behavior for Squid {
             let v = m.vel;
             let along = (v[0] * v[0] + v[2] * v[2]).sqrt();
             let deg = 180.0 / PI;
-            m.body_yaw += (-(v[0].atan2(v[2]) as f32) * deg - m.body_yaw) * 0.1;
+            m.body_yaw += (-(super::super::atan2(v[0], v[2]) as f32) * deg - m.body_yaw) * 0.1;
             m.yaw = m.body_yaw;
-            st(m).tilt += (-(along.atan2(v[1]) as f32) * deg - s.tilt) * 0.1;
+            st(m).tilt += (-(super::super::atan2(along, v[1]) as f32) * deg - s.tilt) * 0.1;
         } else {
             let y = match m.effect(effect::LEVITATION) {
                 Some(e) => 0.05 * (e.amplifier as f64 + 1.0),

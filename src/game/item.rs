@@ -254,7 +254,8 @@ impl ItemStack {
             return matches!(c, Tag::Compound(c) if c.get("types").is_some_and(|t| kind.is_in(&crate::game::DamageKind::holder_set(t))));
         }
         let removed = self.components.as_ref().is_some_and(|c| c.get("!minecraft:damage_resistant").is_some());
-        !removed && self.info().fire_resistant && kind.is_fire()
+        // (A nether star is the only item that resists something else by itself.)
+        !removed && (self.info().fire_resistant && kind.is_fire() || self.info().name == "nether_star" && kind.is_explosion())
     }
 
     /// `EnchantmentHelper.hasTag`: whether one of its enchantments is in a tag.

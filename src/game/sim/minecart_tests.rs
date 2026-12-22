@@ -578,3 +578,25 @@ fn carts_bounce_on_slime() {
     }
     assert_eq!(speeds[8..], [-0.281, 0.2641, 0.1064, 0.0631]);
 }
+
+/// Numbers from vanilla 26.4.1: a cart that lava burns away still bumps the other in that tick,
+/// and a boat that rests on a cart when water comes does not drop into it.
+#[test]
+fn carts_in_the_way_of_boats_and_carts() {
+    let mut s = world("cart-in-the-way");
+    let y = GROUND as i32;
+    s.set_block(2, y + 2, 5, st("lava", &[("level", "10")]), false);
+    let a = s.summon_nbt("minecart", [1.123, GROUND + 1.745, 4.716], &nbt("{Motion:[-0.184d,0.0d,0.0d]}")).unwrap();
+    let b = s.summon_nbt("chest_minecart", [1.603, GROUND + 1.804, 5.014], &nbt("{Motion:[0.26d,0.0d,-0.248d]}")).unwrap();
+    step(&mut s, 1);
+    assert!(s.mobs.list.get(&b).is_none_or(|m| m.removed));
+    assert!(near(vel(&s, a), [-0.0092, -0.038, -0.1827], 1.0e-4), "{:?}", vel(&s, a));
+
+    let cart = s.summon("chest_minecart", [12.367, GROUND, 1.831]).unwrap();
+    let boat = s.summon("oak_boat", [12.943, GROUND + 0.7, 0.915]).unwrap();
+    step(&mut s, 2);
+    s.set_block_flags([12, y, 0], st("water", &[]), 3);
+    step(&mut s, 1);
+    assert!(s.mobs.list.contains_key(&cart));
+    assert_eq!(((pos(&s, boat)[1] - GROUND) * 1000.0).round(), 700.0);
+}
