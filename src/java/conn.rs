@@ -9,7 +9,7 @@ use crate::data::{self, generated as ids};
 use crate::game::{DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
 use crate::plugin::content;
-use crate::world::ChunkPos;
+use crate::world::{ChunkPos, view::View};
 use crate::world::dim::Dim;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, HashSet};
@@ -1423,8 +1423,8 @@ impl Play {
                                     Err(_) => break,
                                 }
                             }
-                            let (cx, cz, r) = (self.center.x, self.center.z, self.view as i32);
-                            ready.retain(|p| (p.x - cx).abs() <= r && (p.z - cz).abs() <= r && self.wants_chunk(*p));
+                            let (cx, cz, view) = (self.center.x, self.center.z, self.chunks_in_view());
+                            ready.retain(|p| view.has(*p, 0) && self.wants_chunk(*p));
                             ready.sort_by_key(|p| (p.x - cx).pow(2) + (p.z - cz).pow(2));
                             self.send_chunks(&ready);
                         }
@@ -1740,10 +1740,9 @@ impl Play {
         // Chunks: every one in view is sent again (the client replaces its copy in place, so
         // whatever this process loaded is what it shows); the rest are dropped.
         if rec.dim == self.dim.key() {
-            let c = ChunkPos::of_block(self.pos.x.floor() as i32, self.pos.z.floor() as i32);
-            let r = self.view as i32;
+            let view = View::java(ChunkPos::of_block(self.pos.x.floor() as i32, self.pos.z.floor() as i32), self.view as i32);
             for [x, z] in &rec.chunks {
-                if (x - c.x).abs() > r || (z - c.z).abs() > r {
+                if !view.has(ChunkPos { x: *x, z: *z }, 0) {
                     self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((*x as u32 as i64) | ((*z as u32 as i64) << 32)));
                 }
             }
@@ -2074,49 +2073,36 @@ impl Play {
         });
     }
 
-    /// Send/unload chunks so the client has exactly the view square around `center`.
+    /// Send/unload chunks so the client has exactly the view around `center`.
     fn update_chunks(&mut self, force: bool) {
         let new_center = ChunkPos::of_block(self.pos.x.floor() as i32, self.pos.z.floor() as i32);
         if !force && new_center == self.center {
             return;
         }
         self.center = new_center;
-        let r = self.view as i32;
         let (cx, cz) = (new_center.x, new_center.z);
         self.c.send(cb::SET_CHUNK_CACHE_CENTER, |b| {
             b.var(cx);
             b.var(cz);
         });
-        // Unload chunks out of range (with a 1-chunk hysteresis like vanilla).
-        let far: Vec<ChunkPos> = self.loaded.iter().copied().filter(|p| (p.x - cx).abs() > r + 1 || (p.z - cz).abs() > r + 1).collect();
+        let view = self.chunks_in_view();
+        let far: Vec<ChunkPos> = self.loaded.iter().copied().filter(|p| !view.has(*p, 0)).collect();
         for p in far {
             self.loaded.remove(&p);
             self.far_sent.remove(&p);
             self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32)));
         }
-        let real = self.real_radius();
-        self.viewer.look(&self.world, new_center, real);
+        self.viewer.see(&self.world, self.real_chunks());
         self.send_missing_chunks();
     }
 
-    /// Send the chunks of the view square the client does not have, nearest first.
+    /// Send the chunks of the view the client does not have, nearest first.
     fn send_missing_chunks(&mut self) {
-        let r = self.view as i32;
-        let (cx, cz) = (self.center.x, self.center.z);
-        let mut want: Vec<ChunkPos> = Vec::new();
-        for dz in -r..=r {
-            for dx in -r..=r {
-                let p = ChunkPos { x: cx + dx, z: cz + dz };
-                if self.wants_chunk(p) {
-                    want.push(p);
-                }
-            }
+        let mut want = self.chunks_in_view().chunks();
+        want.retain(|p| self.wants_chunk(*p));
+        if !want.is_empty() {
+            self.send_chunks(&want);
         }
-        if want.is_empty() {
-            return;
-        }
-        want.sort_by_key(|p| (p.x - cx).pow(2) + (p.z - cz).pow(2));
-        self.send_chunks(&want);
     }
 
     /// Send the chunks of `list` that are ready (the rest follow as they are generated).
@@ -2125,12 +2111,11 @@ impl Play {
         // No more at once than the client has shown it takes in: the rest follow when it
         // confirms these (nearest first, so a player on the move gets what matters).
         let room = self.chunk_room();
-        let real = self.real_radius();
-        let (cx, cz) = (self.center.x, self.center.z);
+        let real = self.real_chunks();
         let mut ready = Vec::new();
         for p in list {
             // Near the player the real chunk; further out what it looks like from afar.
-            let near = (p.x - cx).abs() <= real && (p.z - cz).abs() <= real;
+            let near = real.has(*p, 0);
             let Some(e) = (if near { world.java_chunk_ready(*p) } else { world.java_far_ready(*p) }) else { continue };
             if ready.len() >= room {
                 self.tune.blocked = true;

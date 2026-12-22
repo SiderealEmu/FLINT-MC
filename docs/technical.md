@@ -1312,6 +1312,11 @@ holds back more than 256 KB, so a movement or a hit is never stuck behind megaby
 terrain. Players on the same machine or network get compression level 1 (bandwidth is free
 there, CPU is not); a struggling connection gets two levels more than `compression_level`.
 Split-screen players share the first player's device class and connection measurements.
+A Java player is sent the chunks vanilla sends for a view distance (`world/view.rs`, vanilla's
+`ChunkTrackingView`): one further than the distance, because the client only draws a chunk that
+has its neighbours, with the corners rounded off. At view distance 10 that is 473 chunks, at 32 it
+is 3,725 instead of the 4,225 of a square.
+
 Over a [live update](live-updates.md) a player's device and the view distance their game
 asked for come along; how they cope is measured afresh by the new process.
 

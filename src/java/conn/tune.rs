@@ -165,8 +165,16 @@ impl Play {
         if !self.loaded.contains(&p) {
             return true;
         }
-        let r = self.real_radius();
-        self.far_sent.contains(&p) && (p.x - self.center.x).abs() <= r && (p.z - self.center.z).abs() <= r
+        self.far_sent.contains(&p) && self.real_chunks().has(p, 0)
+    }
+
+    /// The chunks this player gets, and those of them that are the real ones.
+    pub(super) fn chunks_in_view(&self) -> View {
+        View::java(self.center, self.view as i32)
+    }
+
+    pub(super) fn real_chunks(&self) -> View {
+        View::java(self.center, self.real_radius())
     }
 
     /// Use the tuned view distance, telling the client and the game when it changed.

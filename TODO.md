@@ -653,6 +653,8 @@ for what Flint already does):
 - [x] Faster encryption: hardware AES, eight Java players side by side, pipelined decryption
 - [ ] Compressed storage for idle chunks and zero-copy region file reads
 - [ ] A game loop that never waits on chunk generation
+- [x] Java players get the same chunks as from vanilla for a view distance: one further than it,
+  with the corners rounded off
 - [x] Device-aware tuning: each player's view distance, chunk pacing, far-away mob
   movement, particles and compression follow their device (Bedrock tells the server what it
   runs on) and how their connection copes (both editions). Tested with scripted clients;
