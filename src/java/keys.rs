@@ -333,7 +333,7 @@ mod speed {
     #[test]
     #[ignore]
     fn cfb8_throughput() {
-        let mut c = Cfb8::new(&[1u8; 16], &[1u8; 16]);
+        let mut c = super::super::cfb8::Cfb8::new(&[1u8; 16], &[1u8; 16]);
         let mut d = vec![0u8; 64 << 20];
         let t = std::time::Instant::now();
         c.encrypt(&mut d);
