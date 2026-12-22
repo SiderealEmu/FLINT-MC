@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.40.0;
+package flint:plugin@0.41.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -764,6 +764,46 @@ interface types {
         /// Plugins can keep data on it (`set-data`), as they can on every block that holds
         /// items: how fast it runs, whose it is. Pistons cannot push such a block.
         keeps-data: bool,
+        /// It is a plant: a flower, a sapling, a crop.
+        plant: option<plant-spec>,
+        /// It grows by itself, through the values of one of its properties.
+        growth: option<block-growth>,
+    }
+
+    /// What makes a block of a plugin's own a plant. It is drawn as two crossed sheets with
+    /// its picture (or with its model), nobody bumps into it, it breaks at a touch, and it
+    /// comes off when what it stands on is gone, when a piston pushes it or water reaches it.
+    /// Its `material`, `hardness`, `blast-resistance`, `needs`, `look` and `shape` do not
+    /// matter: it sounds like grass and burns like a flower. It cannot turn, hold items or
+    /// stand in water.
+    ///
+    /// Java players see a plant as a state of a vanilla one that their game never uses, and
+    /// there are 72 of those on one server: a plant takes one for each way to combine the
+    /// values of its properties.
+    record plant-spec {
+        /// The blocks it can stand on (`minecraft:sand`, `gems:ruby_soil`), and tags of blocks
+        /// (`#minecraft:dirt`). Empty: what vanilla's flowers stand on, which is grass, dirt
+        /// and farmland.
+        grows-on: list<string>,
+        /// Another block can be put right in its place, as with vanilla's short grass.
+        replaceable: bool,
+        /// The picture of its item: seeds, a bulb. Without one the item looks like the plant.
+        item-texture: option<list<u8>>,
+    }
+
+    /// How a block of a plugin's own grows by itself: one of its properties goes from one of
+    /// its values to the next, in the order they are given, until it has the last. That is
+    /// `age` for a crop, and any block may do it (a crystal, a cheese).
+    record block-growth {
+        /// The property's name.
+        property: string,
+        /// One in this many random ticks makes it grow. A block gets a random tick every 68
+        /// seconds on average (by the game rule `random_tick_speed`).
+        one-in: u32,
+        /// The least light it grows in, 0 to 15 (vanilla's crops want 9).
+        light: u8,
+        /// Bone meal makes it grow too, by as much of the way as it does wheat.
+        bone-meal: bool,
     }
 
     /// A property a block of a plugin's own has beside the way it is turned: `lit` with
@@ -798,6 +838,10 @@ interface types {
         model: option<string>,
         /// The light it gives off then.
         light: option<u8>,
+        /// What it drops then, each of these, in place of the block's own `drops`: a ripe crop
+        /// gives its harvest and seeds. (The block's own id is among the items to name; an
+        /// empty list drops nothing.)
+        drops: option<list<block-drop>>,
     }
 
     /// Items a block of a plugin's own holds, as a chest or a furnace does. The world keeps

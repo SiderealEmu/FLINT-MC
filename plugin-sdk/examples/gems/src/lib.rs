@@ -562,6 +562,26 @@ impl Plugin for Gems {
                     )
                     .property("lit", [BlockValue::new("false"), BlockValue::new("true").light(10)]),
             )
+            // A flower that glows a little, and stands where the game's own flowers do.
+            .block(CustomBlock::plant("ruby_rose", "Ruby Rose", include_bytes!("../assets/ruby_rose.png")).light(3))
+            // A crop: its seeds go on farmland, it ripens in the light or with bone meal, and
+            // what a ripe one gives is rubies and more seeds. Its id is its seeds'.
+            .block(
+                CustomBlock::plant("ruby_wheat", "Ruby Seeds", include_bytes!("../assets/ruby_wheat_0.png"))
+                    .item_texture(include_bytes!("../assets/ruby_seeds.png"))
+                    .grows_on(["minecraft:farmland"])
+                    .property(
+                        "age",
+                        [
+                            BlockValue::new("0"),
+                            BlockValue::new("1").texture(include_bytes!("../assets/ruby_wheat_1.png")),
+                            BlockValue::new("2").texture(include_bytes!("../assets/ruby_wheat_2.png")).drops(RUBY, 1, 2).drops("gems:ruby_wheat", 1, 3),
+                        ],
+                    )
+                    .grows("age", 8)
+                    .least_light(9)
+                    .bone_meal(),
+            )
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
             .sound(CustomSound::new("chime", include_bytes!("../assets/chime.ogg")).subtitle("A gem rings").range(24).category(SoundCategory::Player))
@@ -599,6 +619,8 @@ impl Plugin for Gems {
                     .dimension(Dimension::TheEnd)
                     .biomes(&["minecraft:end_highlands"]),
             )
+            // Ruby roses in the plains, in patches as the game's own flowers grow in.
+            .land(LandAddition::surface("ruby_roses", include_str!("../assets/ruby_roses.json")).biomes(&["minecraft:plains", "minecraft:sunflower_plains"]))
             // Recipes, at the game's own crafting table, furnaces and stonecutter: nine
             // rubies make a block and a block makes nine rubies again; ruby ore smelts
             // into a ruby; a ruby on a stick makes the wand; a block of redstone cuts

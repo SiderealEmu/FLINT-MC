@@ -50,16 +50,16 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockHolds, BlockInfo, BlockLook,
-    BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges,
-    ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe,
-    CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome,
-    Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu,
-    ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, ModelAxis,
-    ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, ProjectileHit,
-    RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput,
-    SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
-    Workstation, WorldFile, WorldFileMode, WornLook,
+    Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockGrowth, BlockHolds, BlockInfo,
+    BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks,
+    ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel,
+    CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot,
+    ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm,
+    ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker,
+    MenuClick, MenuItem, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash,
+    PluginInfo, PluginNeed, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
+    SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel,
+    ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
@@ -1023,6 +1023,7 @@ impl BlockValue {
             right: None,
             model: None,
             light: None,
+            drops: None,
         }
     }
     /// Another picture for the sides then (PNG file bytes).
@@ -1070,6 +1071,17 @@ impl BlockValue {
         self.light = Some(level);
         self
     }
+    /// What the block drops then in place of its own drops: between `min` and `max` of an item
+    /// (the block's own id is its item). Call it again for more items.
+    pub fn drops(mut self, item: &str, min: u8, max: u8) -> BlockValue {
+        self.drops.get_or_insert_default().push(BlockDrop { item: item.to_string(), min, max });
+        self
+    }
+    /// The block drops nothing then.
+    pub fn drops_nothing(mut self) -> BlockValue {
+        self.drops = Some(Vec::new());
+        self
+    }
 }
 
 /// The value one property of a block has, from its id as events and
@@ -1115,7 +1127,81 @@ impl CustomBlock {
             properties: Vec::new(),
             waterlogs: false,
             keeps_data: false,
+            plant: None,
+            growth: None,
         }
+    }
+    /// A plant of this plugin's own: a flower, a sapling, a crop. It is drawn as two crossed
+    /// sheets with the picture, which has holes around the plant. Nobody bumps into it, it
+    /// breaks at a touch and drops itself, and it stands where vanilla's flowers do until
+    /// [`CustomBlock::grows_on`] says otherwise.
+    ///
+    /// A crop has a property `age` with a picture for each value, and grows through them:
+    ///
+    /// ```ignore
+    /// CustomBlock::plant("ruby_wheat", "Ruby Seeds", small)
+    ///     .item_texture(seeds)
+    ///     .grows_on(["minecraft:farmland"])
+    ///     .property("age", [
+    ///         BlockValue::new("0"),
+    ///         BlockValue::new("1").texture(big),
+    ///         BlockValue::new("2").texture(ripe).drops("gems:ruby_wheat", 1, 2).drops("gems:ruby", 1, 1),
+    ///     ])
+    ///     .grows("age", 10)
+    ///     .least_light(9)
+    ///     .bone_meal();
+    /// ```
+    pub fn plant(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock {
+            hardness: 0.0,
+            blast_resistance: 0.0,
+            look: BlockLook::SeeThrough,
+            plant: Some(PlantSpec { grows_on: Vec::new(), replaceable: false, item_texture: None }),
+            ..CustomBlock::new(name, display_name, texture)
+        }
+    }
+    /// The blocks a plant can stand on (`"minecraft:sand"`, `"gems:ruby_soil"`) and tags of
+    /// blocks (`"#minecraft:dirt"`). Only for a [`CustomBlock::plant`].
+    pub fn grows_on<S: Into<String>>(mut self, blocks: impl IntoIterator<Item = S>) -> CustomBlock {
+        if let Some(p) = &mut self.plant {
+            p.grows_on = blocks.into_iter().map(Into::into).collect();
+        }
+        self
+    }
+    /// Another block can be put right in a plant's place, as with vanilla's short grass.
+    pub fn replaceable(mut self) -> CustomBlock {
+        if let Some(p) = &mut self.plant {
+            p.replaceable = true;
+        }
+        self
+    }
+    /// The picture of a plant's item (seeds, a bulb), which otherwise looks like the plant.
+    pub fn item_texture(mut self, texture: &[u8]) -> CustomBlock {
+        if let Some(p) = &mut self.plant {
+            p.item_texture = Some(texture.to_vec());
+        }
+        self
+    }
+    /// It grows by itself: the property ([`CustomBlock::property`]) goes from one of its
+    /// values to the next until it has the last, at one in `one_in` random ticks. A block gets
+    /// a random tick every 68 seconds on average. Any block may grow, not only a plant.
+    pub fn grows(mut self, property: &str, one_in: u32) -> CustomBlock {
+        self.growth = Some(BlockGrowth { property: property.to_string(), one_in, light: 0, bone_meal: false });
+        self
+    }
+    /// The least light it grows in (vanilla's crops want 9). Call it after `grows`.
+    pub fn least_light(mut self, light: u8) -> CustomBlock {
+        if let Some(g) = &mut self.growth {
+            g.light = light;
+        }
+        self
+    }
+    /// Bone meal makes it grow too. Call it after `grows`.
+    pub fn bone_meal(mut self) -> CustomBlock {
+        if let Some(g) = &mut self.growth {
+            g.bone_meal = true;
+        }
+        self
     }
     /// What it is made of, which also sets how hard it is to that material's usual
     /// (stone 1.5, wood 2, metal 5, dirt 0.5, wool 0.8). Call `hardness` after this to

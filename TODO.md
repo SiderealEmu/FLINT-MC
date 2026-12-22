@@ -521,6 +521,10 @@ side ([guide](plugin-sdk/README.md)).
   entities in them, teleports there, plugin ores in their land. Tested in unit tests.
 - [x] Sounds of a plugin's own, sent to both editions with the pack: subtitles, how far they
   carry, their volume slider; stopping sounds. Tested with scripted clients.
+- [x] Plants of a plugin's own: flowers and crops that stand on the ground they need, grow at
+  random ticks in enough light, take bone meal, give something else when ripe, and can be
+  part of newly made land. Tested with scripted clients.
+- [ ] Plugin plants of two blocks, and ones that grow into trees
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance

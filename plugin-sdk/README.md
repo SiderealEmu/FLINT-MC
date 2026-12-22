@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.40.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.41.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -1084,15 +1084,15 @@ declines the pack sees note blocks that dig like the plugin's blocks.
 Good to know:
 
 - Blocks are fixed when the server starts, like items. A world remembers a plugin block
-  by name: start the server without the plugin and its blocks are gone from the chunks
-  that are loaded and saved after that. Keep the plugin if you keep the world.
+  by name: start the server without the plugin and its blocks stay in the world, as [said
+  above](#running-plugins).
 - A block that breaks a rule (the rules for items, and light above 15) is left out with
   an error in the log. A block told to drop an item nobody knows drops itself instead,
   also with an error. Vanilla items are named in full: `minecraft:diamond`.
 - A solid block whose picture has clear places gets a warning in the log: it probably
   wants `see_through()`.
-- Not yet: shapes other than the cube, slab and rod, more than one property of a block's
-  own, slabs in the upper half, and a block's own behaviour beyond the events.
+- Not yet: shapes other than the cube, slab, rod and [plant](#plants-and-crops), slabs in the
+  upper half, and a block's own behaviour beyond the events.
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
   collect the drops, and one plays the
@@ -1100,6 +1100,58 @@ Good to know:
   been seen in a real game yet, the mod has not run in a real game yet, and the Bedrock block definitions follow the form the
   official server uses for its own blocks and, for the ones light goes through, for an
   add-on's blocks, not a custom block seen working in a game.
+
+### Plants and crops
+
+A flower, a sapling, a mushroom, a crop: `CustomBlock::plant` makes a block that is two
+crossed sheets with its picture on them. Nobody bumps into it, it breaks at a touch, and it
+comes off by itself when what it stands on is gone or water reaches it.
+
+```rust
+// A flower: it stands where the game's own do.
+CustomBlock::plant("ruby_rose", "Ruby Rose", include_bytes!("../assets/ruby_rose.png")).light(3)
+
+// A crop: planted with seeds on farmland, ripe after a while, and the seeds come back.
+CustomBlock::plant("ruby_wheat", "Ruby Seeds", include_bytes!("../assets/ruby_wheat_0.png"))
+    .item_texture(include_bytes!("../assets/ruby_seeds.png"))
+    .grows_on(["minecraft:farmland"])
+    .property("age", [
+        BlockValue::new("0"),
+        BlockValue::new("1").texture(include_bytes!("../assets/ruby_wheat_1.png")),
+        BlockValue::new("2").texture(include_bytes!("../assets/ruby_wheat_2.png"))
+            .drops("gems:ruby", 1, 2)
+            .drops("gems:ruby_wheat", 1, 3),
+    ])
+    .grows("age", 8)
+    .least_light(9)
+    .bone_meal()
+```
+
+- `grows_on` names the blocks it can stand on, vanilla's, your own (`gems:ruby_soil`) or all in
+  a `#tag`. Without it that is grass, dirt and farmland. Commands and data packs' features ask
+  the same question, so land you make with `LandAddition` has no flowers on stone.
+  A plant that can stand on farmland keeps it from turning back to dirt.
+- `replaceable()` lets another block be put right in its place, as with short grass.
+- The item is a flat picture: the plant's, or the one `item_texture` gives.
+- `grows(property, one_in)` lets a block go through the values of one of its
+  [properties](#blocks-of-your-own) by itself, from each to the next up to the last. A block
+  gets a random tick every 68 seconds on average (the game rule `random_tick_speed`), and at one in
+  `one_in` of those it takes a step. `least_light` is what it needs for that (vanilla's crops
+  want 9), and `bone_meal()` lets bone meal help. Any block can grow, not only a plant.
+  `server::set_block_property` changes its age as well, and never waits for light.
+- `drops` on a value says what the block drops then, in place of its own drops: say it once for
+  each item (the plant's own id is its seeds). `drops_nothing()` is for one picked too early.
+- A plant can have a [model](#models-that-turn-and-spin), light, tags, redstone and data like any other
+  block. It cannot turn, hold items or stand in water, and its material, hardness and tool do
+  not matter: it sounds like grass and burns like a flower.
+- **Java** players see a plant as a state of a vanilla one that their game does not need:
+  sugar canes of other ages, saplings, then tripwires that hang free. There are 72 of those,
+  and a plant takes one for each way to combine the values of its properties, so 72 flowers or
+  18 crops with four ages fit on one server. More are left out, and `/plugins` says so. The
+  first 24 sound like grass to break, the others like stone; the real canes, saplings and
+  tripwires keep working and look as always. **Bedrock** players get real plants of
+  the plugin's, as many as there are.
+- Checked with unit tests and scripted clients of both editions; not yet seen in a real game.
 
 ### Models that turn and spin
 
@@ -1939,7 +1991,8 @@ The [`examples/`](examples) folder shows all of this.
   you point at, `/gems water`, which tells what you stand in and where it flows, and `/gems
   pump`, which brings the water you look at to you, `/gems lift`, which takes the blocks you
   look at (all of that kind that hang together) five blocks up, and `/gems swing`, which tips
-  them over, away from you. New land has its ruby ore in it, and `/gems ore` tells where
+  them over, away from you. It has a ruby rose that glows, and ruby wheat that grows on
+  farmland and gives rubies. New land has its ruby ore in it, and `/gems ore` tells where
   the nearest is. Its wand rings with a chime of its own (`/gems chime`, `/gems hush`). `/gems note` leaves words on the pedestal, chest or mob you look at and reads
   them again. The grate, the rod and the pedestal can stand in water. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,

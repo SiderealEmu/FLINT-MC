@@ -93,6 +93,83 @@ pub struct Custom {
     /// Water can fill the rest of its place, as it does with a vanilla slab (never of a
     /// solid cube).
     pub waterlogs: bool,
+    /// How it lives, if it is a plant (its shape is then `Shape::Plant`).
+    pub plant: Option<Plant>,
+    /// How it grows by itself, if it does.
+    pub growth: Option<Growth>,
+}
+
+/// The vanilla block a plugin's plants start as copies of: with its class they stand, break
+/// and are washed away as flowers do.
+pub const PLANT_TEMPLATE: &str = "dandelion";
+
+/// What there is to say of a plugin block that is a plant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plant {
+    /// The blocks and `#tags` it can stand on, with their namespaces. Empty: what flowers
+    /// stand on.
+    pub grows_on: &'static [&'static str],
+    /// Another block can be put in its place, as in that of short grass.
+    pub replaceable: bool,
+}
+
+/// How a plugin block grows: at random ticks a property of its own goes from one of its
+/// values to the next, until it has the last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Growth {
+    pub property: &'static str,
+    /// One in this many random ticks lets it grow.
+    pub one_in: u32,
+    /// The least light it grows in.
+    pub light: u8,
+    /// Bone meal helps.
+    pub bone_meal: bool,
+}
+
+/// How the plugin block of this state grows, if it does (None for vanilla's blocks).
+pub fn growth_of(state: u16) -> Option<&'static Growth> {
+    let r = registry();
+    if !r.is_custom(state) {
+        return None;
+    }
+    custom(r.block_of(state).name)?.growth.as_ref()
+}
+
+/// The values a plugin block of this state grows through, and which of them it has. None when
+/// it does not grow by itself.
+fn growing(state: u16) -> Option<(&'static Growth, &'static [&'static str], usize)> {
+    let (g, r) = (growth_of(state)?, registry());
+    let values = &r.block_of(state).props.iter().find(|p| p.name == g.property)?.values[..];
+    let now = r.prop(state, g.property)?;
+    Some((g, values, values.iter().position(|v| *v == now)?))
+}
+
+/// How many steps such a block has to grow in all.
+pub fn steps_to_grow(state: u16) -> Option<usize> {
+    growing(state).map(|(_, values, _)| values.len() - 1)
+}
+
+/// The state it has when it has grown some steps on, at most to its last value. None when it
+/// has that already, or does not grow.
+pub fn grown(state: u16, steps: usize) -> Option<u16> {
+    let (g, values, at) = growing(state)?;
+    let to = (at + steps).min(values.len() - 1);
+    (to != at).then(|| registry().with_prop(state, g.property, values[to]))
+}
+
+/// Whether the plugin plant of this state can stand on `ground`. None for every other block,
+/// and for a plant that stands where flowers do.
+pub fn stands_on(state: u16, ground: u16) -> Option<bool> {
+    let r = registry();
+    if !r.is_custom(state) {
+        return None;
+    }
+    let on = custom(r.block_of(state).name)?.plant.filter(|p| !p.grows_on.is_empty())?.grows_on;
+    let block = r.block_index(ground);
+    Some(on.iter().any(|what| match what.strip_prefix('#') {
+        Some(tag) => super::items::tags().block(tag).is_some_and(|members| members.contains(block)),
+        None => r.blocks[block as usize].name == strip(what),
+    }))
 }
 
 /// A property of a plugin block's own, beside the way it is turned: `lit`, `age`.
@@ -141,7 +218,7 @@ pub fn block_entity_of(name: &str) -> Option<&'static str> {
     custom(name).filter(|c| c.holds.is_some() || c.keeps_data).map(|c| c.name)
 }
 
-fn custom(name: &str) -> Option<&'static Custom> {
+pub fn custom(name: &str) -> Option<&'static Custom> {
     if !name.contains(':') {
         return None;
     }
@@ -150,6 +227,14 @@ fn custom(name: &str) -> Option<&'static Custom> {
 }
 
 impl Custom {
+    /// The way its values are combined (`Stand::value`) once a property of its own has the
+    /// value after the one it has with `value`. None when that is the last one.
+    fn next_value(&self, value: usize, property: &str) -> Option<usize> {
+        let at = self.own.iter().position(|p| p.name == property)?;
+        let follow: usize = self.own[at + 1..].iter().map(|p| p.values.len()).product();
+        (value / follow % self.own[at].values.len() + 1 < self.own[at].values.len()).then_some(value + follow)
+    }
+
     pub fn body(&self) -> Body {
         Body {
             look: self.look,
@@ -225,6 +310,7 @@ impl Body {
             Shape::Cube => (WINDOW, Vec::new()),
             Shape::Slab => ("sculk_sensor", vec![("sculk_sensor_phase", "inactive"), ("power", "0"), wet]),
             Shape::Rod => ("lightning_rod", vec![("facing", ["east", "up", "south"][self.axis(stand.way)]), ("powered", "false"), wet]),
+            Shape::Plant => ("sugar_cane", vec![("age", "0")]),
         }
     }
 }
@@ -238,6 +324,8 @@ pub enum Shape {
     Slab,
     /// A quarter of a block thick, through the middle, along the way the block stands.
     Rod,
+    /// A plant: two crossed sheets that nobody bumps into.
+    Plant,
 }
 
 /// Whether a plugin block lets sight and light through.
@@ -315,7 +403,7 @@ pub fn install_custom(list: Vec<Custom>) -> bool {
 fn custom_list() -> &'static [Custom] {
     #[cfg(test)]
     {
-        static TEST: [Custom; 8] = [
+        static TEST: [Custom; 9] = [
             // In the order of their ids, as plugin content is.
             Custom {
                 name: TEST_AXLE,
@@ -327,6 +415,8 @@ fn custom_list() -> &'static [Custom] {
                 tier: 0,
                 requires_tool: false,
                 loot: "flint_test:blocks/axle",
+                plant: None,
+                growth: None,
                 turn: Turn::Axis,
                 look: Look::SeeThrough,
                 shape: Shape::Rod,
@@ -347,6 +437,8 @@ fn custom_list() -> &'static [Custom] {
                 tier: 0,
                 requires_tool: false,
                 loot: "flint_test:blocks/crate",
+                plant: None,
+                growth: None,
                 turn: Turn::Facing,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -367,6 +459,8 @@ fn custom_list() -> &'static [Custom] {
                 tier: 2,
                 requires_tool: true,
                 loot: "flint_test:blocks/glow_stone",
+                plant: None,
+                growth: None,
                 turn: Turn::Fixed,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -374,6 +468,28 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[],
+                lights: &[],
+                waterlogs: false,
+            },
+            Custom {
+                name: TEST_HERB,
+                template: PLANT_TEMPLATE,
+                hardness: Some(0.0),
+                blast_resistance: None,
+                emission: None,
+                tool: None,
+                tier: 0,
+                requires_tool: false,
+                loot: "flint_test:blocks/herb",
+                plant: Some(Plant { grows_on: &["minecraft:sand", "#minecraft:supports_vegetation"], replaceable: false }),
+                growth: Some(Growth { property: "age", one_in: 2, light: 9, bone_meal: true }),
+                turn: Turn::Fixed,
+                look: Look::SeeThrough,
+                shape: Shape::Plant,
+                fireproof: false,
+                holds: None,
+                keeps_data: false,
+                own: &[OwnProperty { name: "age", values: &["0", "1", "2"] }],
                 lights: &[],
                 waterlogs: false,
             },
@@ -387,6 +503,8 @@ fn custom_list() -> &'static [Custom] {
                 tier: 0,
                 requires_tool: false,
                 loot: "flint_test:blocks/planks",
+                plant: None,
+                growth: None,
                 turn: Turn::Fixed,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -407,6 +525,8 @@ fn custom_list() -> &'static [Custom] {
                 tier: 0,
                 requires_tool: false,
                 loot: "flint_test:blocks/shaft",
+                plant: None,
+                growth: None,
                 turn: Turn::Axis,
                 look: Look::Unseen,
                 shape: Shape::Cube,
@@ -427,6 +547,8 @@ fn custom_list() -> &'static [Custom] {
                 tier: 0,
                 requires_tool: false,
                 loot: "flint_test:blocks/step",
+                plant: None,
+                growth: None,
                 turn: Turn::Horizontal,
                 look: Look::SeeThrough,
                 shape: Shape::Slab,
@@ -447,6 +569,8 @@ fn custom_list() -> &'static [Custom] {
                 tier: 0,
                 requires_tool: false,
                 loot: "flint_test:blocks/window",
+                plant: None,
+                growth: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Cube,
@@ -467,6 +591,8 @@ fn custom_list() -> &'static [Custom] {
                 tier: 0,
                 requires_tool: false,
                 loot: "flint_test:blocks/wood_bin",
+                plant: None,
+                growth: None,
                 turn: Turn::Horizontal,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -506,6 +632,9 @@ pub const TEST_BIN: &str = "flint_test:wood_bin";
 /// One as thin as a rod, drawn with a model, along an axis. It can stand in water.
 #[cfg(test)]
 pub const TEST_AXLE: &str = "flint_test:axle";
+/// A plant that grows, on sand too.
+#[cfg(test)]
+pub const TEST_HERB: &str = "flint_test:herb";
 /// And one half a block high.
 #[cfg(test)]
 pub const TEST_STEP: &str = "flint_test:step";
@@ -687,6 +816,12 @@ pub fn registry() -> &'static Registry {
                 facts.flags = if c.requires_tool { facts.flags | flag::REQUIRES_TOOL } else { facts.flags & !flag::REQUIRES_TOOL };
                 if c.holds.is_some() || c.keeps_data {
                     facts.flags |= flag::BLOCK_ENTITY;
+                }
+                if c.plant.is_some_and(|p| p.replaceable) {
+                    facts.flags |= flag::REPLACEABLE;
+                }
+                if c.growth.is_some_and(|g| c.next_value(stand.value, g.property).is_some()) {
+                    facts.flags |= flag::RANDOM_TICKS;
                 }
                 info.push(facts);
                 state_block.push(blocks.len() as u16);
@@ -939,10 +1074,10 @@ mod tests {
         let r = registry();
         // The axle lies three ways, dry or in water, and the crate turns six: twelve states,
         // before the others' (ids in order).
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 31));
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
-        assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 12, ids::JAVA_STATE_COUNT + 13));
+        assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 12, ids::JAVA_STATE_COUNT + 16));
         assert!(r.is_custom(glow) && !r.is_custom(ids::STONE));
         assert_eq!(r.template_of(glow), Some(ids::STONE));
         assert_eq!(r.template_of(ids::STONE), None);
@@ -960,6 +1095,7 @@ mod tests {
                 (TEST_AXLE, iron),
                 (TEST_CRATE, oak),
                 (TEST_STONE, ids::STONE),
+                (TEST_HERB, r.block("dandelion").unwrap().default),
                 (TEST_PLANKS, oak),
                 (TEST_SHAFT, oak),
                 (TEST_STEP, oak),
@@ -968,7 +1104,7 @@ mod tests {
             ]
         );
         assert_eq!(r.props(glow).count(), 0);
-        assert_eq!(r.block_index(planks) as usize, r.vanilla_blocks + 3);
+        assert_eq!(r.block_index(planks) as usize, r.vanilla_blocks + 4);
         // A block that turns has vanilla's property for it, with vanilla's values in
         // vanilla's order, so commands, saves and the placing code know it.
         let values = |name: &str, prop: &str| r.block(name).unwrap().props.iter().find(|p| p.name == prop).unwrap().values.clone();

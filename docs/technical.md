@@ -805,7 +805,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   that kind are sent as one of them). A smaller block is sent as a state of a vanilla block
   with just that outline, since the player's game walks against the shape it knows: a
   waxed lightning rod's (which looks the same without the wax, so real ones are sent as
-  bare ones) or a sculk sensor's (which looks the same whatever its power). The pack gives
+  bare ones) or a sculk sensor's (which looks the same whatever its power). A plugin's plant
+  is sent as one of 72 states of vanilla plants that all look alike (a sugar cane's age, a
+  sapling's stage, most of a tripwire's), which players walk through and break at a touch, as
+  they do the plant; its item is a flat picture on both editions. The pack gives
   that state the plugin's model, and the server does the digging for the player with the
   block's real hardness. A Java game also lights its world itself and knows no light for a
   note block, so the server sends the light of a glowing plugin block, and sends it

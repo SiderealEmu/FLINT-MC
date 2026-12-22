@@ -818,7 +818,8 @@ fn plugins_bring_their_own_items() {
         [
             ("gems:ruby_ore", "minecraft:overworld", 6, "minecraft:ore"),
             ("gems:nether_ruby_ore", "minecraft:the_nether", 6, "minecraft:ore"),
-            ("gems:ruby_pillar", "minecraft:the_end", 9, "minecraft:block_column")
+            ("gems:ruby_pillar", "minecraft:the_end", 9, "minecraft:block_column"),
+            ("gems:ruby_roses", "minecraft:overworld", 9, "minecraft:simple_block")
         ]
     );
     // and its blocks: an ore that drops rubies to an iron pickaxe, a block that glows
@@ -836,7 +837,9 @@ fn plugins_bring_their_own_items() {
             ("ruby_rod", "Ruby Rod", BlockMaterial::Metal, 0.5, 14, ToolLevel::Hand),
             ("pedestal", "Pedestal", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand),
             ("crusher", "Gem Crusher", BlockMaterial::Stone, 3.5, 0, ToolLevel::Wood),
-            ("wind_rose", "Wind Rose", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand)
+            ("wind_rose", "Wind Rose", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand),
+            ("ruby_rose", "Ruby Rose", BlockMaterial::Wood, 0.0, 3, ToolLevel::Hand),
+            ("ruby_wheat", "Ruby Seeds", BlockMaterial::Wood, 0.0, 0, ToolLevel::Hand)
         ]
     );
     // the pillar lies along an axis as a log does; the cutter faces the player, with a front
@@ -1744,7 +1747,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.40.0", b"flint:plugin/server@0.40.9");
+    let (from, to) = (b"flint:plugin/server@0.41.0", b"flint:plugin/server@0.41.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1763,7 +1766,7 @@ fn bad_plugin_files_are_refused() {
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.40.9, but this server has 0.40.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.41.9, but this server has 0.41.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.

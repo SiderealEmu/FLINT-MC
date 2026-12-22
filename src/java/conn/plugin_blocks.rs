@@ -24,12 +24,13 @@ const COMPANION_TABLE: &str = "flint:blocks";
 const COMPANION_HELLO: &str = "flint:hello";
 
 /// The version of the table this server writes: 1 when note block states carry every
-/// plugin block, 2 when leaves carry some, 3 when blocks of smaller shapes do too (a mod
-/// that only knows an earlier one would skip those and dig them as what carries them). The
-/// mod answers with it only when it can read it.
+/// plugin block, 2 when leaves carry some, 3 when blocks of smaller shapes do too, 4 when
+/// plants do (a mod that only knows an earlier one would skip those and dig them as what
+/// carries them). The mod answers with it only when it can read it.
 pub(super) fn companion_version() -> i32 {
     static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     let version = |c: &crate::data::blocks::Custom| match c.body() {
+        b if b.shape == crate::data::blocks::Shape::Plant => 4,
         b if b.shape != crate::data::blocks::Shape::Cube => 3,
         b if b.look.open() => 2,
         _ => 1,
@@ -112,8 +113,13 @@ impl Play {
     pub(super) fn begin_slow_dig(&mut self, pos: [i32; 3]) -> bool {
         self.end_slow_dig();
         self.slow_broke = None;
+        let state = self.world.get_block(pos[0], pos[1], pos[2]);
         // The companion mod digs plugin blocks at their own speed.
-        if self.companion == companion_version() || self.gamemode != 0 || !registry().is_custom(self.world.get_block(pos[0], pos[1], pos[2])) {
+        if self.companion == companion_version() || self.gamemode != 0 || !registry().is_custom(state) {
+            return false;
+        }
+        // A plant breaks at a touch, as the one the client takes it for does.
+        if registry().info(shown(state)).hardness == 0.0 {
             return false;
         }
         self.slow_dig = Some(pos);
@@ -265,11 +271,11 @@ mod tests {
         let data = companion_table().expect("test builds have plugin blocks");
         let mut rd = Reader::new(&data);
         assert_eq!(rd.str(64).unwrap(), "flint:blocks");
-        assert_eq!(rd.var().unwrap(), 3, "a lightning rod and a sculk sensor carry some of them");
+        assert_eq!(rd.var().unwrap(), 4, "a lightning rod, a sculk sensor and a sugar cane carry some of them");
         let count = rd.var().unwrap() as usize;
         let mut states: Vec<u16> = (r.vanilla_states as u16..r.state_count() as u16).collect();
         states.retain(|&s| r.block_of(s).name != crate::data::blocks::TEST_SHAFT || s == r.block_of(s).base);
-        assert_eq!((count, states.len()), (29, 29));
+        assert_eq!((count, states.len()), (32, 32));
         let mut seen = Vec::new();
         for state in states {
             let id = rd.str(256).unwrap();
@@ -285,6 +291,7 @@ mod tests {
             let carried_by = match (id, r.info(state).dampening) {
                 (crate::data::blocks::TEST_AXLE, _) => "waxed_lightning_rod",
                 (crate::data::blocks::TEST_STEP, _) => "sculk_sensor",
+                (crate::data::blocks::TEST_HERB, _) => "sugar_cane",
                 (_, 1) => "spruce_leaves",
                 _ => "note_block",
             };

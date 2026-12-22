@@ -240,6 +240,7 @@ async function gems(c, run, pack, eye, start) {
   await gemHolders(c, run, eye)
   await gemTaps(c, run, eye)
   await gemRose(c, run, defs, files, eye)
+  await gemPlants(c, run, reg, defs, files, eye, BigInt(start.runtime_entity_id))
   await gemCog(c, run, files, eye)
   await gemRide(c, run, eye, BigInt(start.runtime_entity_id))
   await run('/clear')
@@ -928,6 +929,76 @@ async function gemRose(c, run, defs, files, eye) {
   const want = [['west', 'false'], ['west', 'true'], ['south', 'true']].map(([points, lit]) => blockHashStates('gems:wind_rose', { 'flint:points': points, 'flint:lit': lit }))
   check('a click turns its arrow, another lights it, each by itself', short(seen) === short(want), short(seen) + ' ' + short(want))
   await run(`/setblock ${at.x} ${at.y} ${at.z} minecraft:air`)
+}
+
+// Plants of a plugin's own (API 0.41): their items are items of their own with a flat picture,
+// that put a block down, as Mojang's red shrub is; their blocks are two pictures that cross.
+async function gemPlants(c, run, reg, defs, files, eye, rid) {
+  const full = v => JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x.toString() : x)
+  const items = ['gems:ruby_rose', 'gems:ruby_wheat'].map(n => reg.find(i => i.name === n))
+  if (items.some(i => !i)) { check('the plants are in the item list', false, short(items)); return }
+  const told = items.map(i => full(i.nbt))
+  check('a plant\'s item is one of its own that puts its block down', items.every(i => i.runtime_id > 0 && i.component_based) &&
+    told.every((t, k) => t.includes(`"minecraft:block_placer":{"type":"compound","value":{`) && t.includes(`"block":{"type":"string","value":"${items[k].name}"}`) && t.includes('"replaceBlockItem":{"type":"byte","value":1}') && t.includes('"minecraft:icon"')) &&
+    files['textures/items/gems/ruby_rose.png'] && files['textures/items/gems/ruby_wheat.png'], items.map(i => i.runtime_id) + ' ' + told[0].slice(0, 1500))
+  const looks = ['gems:ruby_rose', 'gems:ruby_wheat'].map(n => full(defs.find(b => b.name === n) || {}))
+  check('and its block two pictures that cross, to walk through', looks.every(t => t.includes('minecraft:geometry.cross') && t.includes('alpha_test_single_sided') && /"minecraft:collision_box":\{"type":"compound","value":\{[^]*?"enabled":\{"type":"byte","value":0\}/.test(t)) &&
+    [0, 1, 2].every(k => looks[1].includes(`"flint_gems_ruby_wheat-${k}"`) && files[`textures/blocks/gems/ruby_wheat-${k}.png`]), looks[1].slice(0, 1800))
+
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const rose = { x: fx + 2, y: fy, z: fz }, crop = { x: fx + 2, y: fy, z: fz + 1 }
+  const under = q => `${q.x} ${q.y - 1} ${q.z}`, there = q => `${q.x} ${q.y} ${q.z}`
+  const updates = q => (c.got.update_block || []).filter(p => p.position.x === q.x && p.position.y === q.y && p.position.z === q.z && p.layer === 0).map(p => p.block_runtime_id >>> 0)
+  const is = async (q, block) => (await run(`/execute if block ${there(q)} ${block}`)).some(t => t.includes('Test passed'))
+  await run('/gamemode creative'); await run('/clear')
+  for (const q of [rose, crop]) { await run(`/setblock ${there(q)} minecraft:air`); await run(`/setblock ${under(q)} minecraft:grass_block`) }
+  const hold = async (name, id) => {
+    await run('/clear')
+    c.got.inventory_slot = []
+    await run(`/give BedPlug ${name} 16`, 500)
+    const slot = (c.got.inventory_slot || []).filter(p => p.item && (id ? p.item.network_id === id : p.item.network_id !== 0)).pop()
+    if (slot) c.queue('mob_equipment', { runtime_entity_id: rid, item: slot.item, slot: slot.slot, selected_slot: slot.slot, window_id: 'inventory' })
+    await sleep(200)
+    return slot
+  }
+  const click = async (slot, on) => {
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+      transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: on, face: 1, hotbar_slot: slot.slot, hand: 'main_hand',
+        held_item: slot.item, player_pos: eye, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    await sleep(400)
+  }
+  const below = q => ({ x: q.x, y: q.y - 1, z: q.z })
+  const age = k => blockHashState('gems:ruby_wheat', 'flint:age', String(k))
+  const flower = await hold('gems:ruby_rose', items[0].runtime_id)
+  if (!flower) { check('the ruby rose is given', false, short(c.got.inventory_slot)); return }
+  c.got.update_block = []
+  await click(flower, below(rose))
+  const placed = updates(rose), own = blockHash('gems:ruby_rose') >>> 0
+  check('a plant is put on the ground under its own id, by an item that names no block', placed.length >= 1 && placed.every(h => h === own) && flower.item.block_runtime_id === 0 && await is(rose, 'gems:ruby_rose'), short(placed) + ' want ' + own + ' ' + short(flower.item))
+  const seeds = await hold('gems:ruby_wheat', items[1].runtime_id)
+  if (!seeds) { check('the ruby seeds are given', false, short(c.got.inventory_slot)); return }
+  await click(seeds, below(crop))
+  const grass = await is(crop, 'minecraft:air')
+  await run(`/setblock ${under(crop)} minecraft:farmland[moisture=7]`)
+  c.got.update_block = []
+  await click(seeds, below(crop))
+  const sown = updates(crop)
+  check('its seeds go on farmland and not on grass', grass && sown.length >= 1 && sown[sown.length - 1] === age(0), grass + ' ' + short(sown) + ' want ' + age(0))
+  const meal = await hold('minecraft:bone_meal')
+  c.got.update_block = []
+  if (meal) for (let i = 0; i < 4; i++) await click(meal, crop)
+  const grew = updates(crop)
+  check('bone meal ripens it', grew.length >= 1 && grew[grew.length - 1] === age(2) && await is(crop, 'gems:ruby_wheat[age=2]'), short(grew) + ' want ' + age(2))
+  await run('/clear'); await run('/kill @e[type=item]'); await run('/gamemode survival')
+  c.got.add_item_entity = []
+  input(c, eye, { block_action: [{ action: 'start_break', position: crop, face: 1 }] })
+  await sleep(100)
+  input(c, eye, { block_action: [{ action: 'predict_break', position: crop, face: 1 }] })
+  await sleep(500)
+  const ruby = reg.find(i => i.name === 'gems:ruby'), got = (c.got.add_item_entity || []).map(p => p.item.network_id)
+  check('a ripe one gives rubies and seeds, at a touch', await is(crop, 'minecraft:air') && ruby && got.length === 2 && got.includes(ruby.runtime_id) && got.includes(items[1].runtime_id), short(got) + ' want ' + ruby.runtime_id + ' ' + items[1].runtime_id)
+  await run('/gamemode creative'); await run('/kill @e[type=item]'); await run('/clear')
+  for (const q of [rose, crop]) { await run(`/setblock ${there(q)} minecraft:air`); await run(`/setblock ${under(q)} minecraft:grass_block`) }
 }
 
 // The ruby bow (API 0.34): the item list says it is held like a bow, and letting go of it

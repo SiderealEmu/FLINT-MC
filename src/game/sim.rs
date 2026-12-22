@@ -194,6 +194,7 @@ mod plugin_care;
 mod plugin_items;
 mod plugin_machines;
 mod plugin_perms;
+mod plugin_plants;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
