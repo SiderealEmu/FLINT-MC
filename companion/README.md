@@ -66,7 +66,7 @@ for each block:
 | field | type | meaning |
 | --- | --- | --- |
 | id | string | the plugin block's id, such as `gems:ruby_ore` |
-| carrier | VarInt | the state the player is shown: a note block's, from version 2 on also a leaf block's, from version 3 on also a lightning rod's or a sculk sensor's, from version 4 on also a sugar cane's, a sapling's or a tripwire's, from version 5 on also waxed cut copper stairs' or a waxed cut copper slab's, from version 6 on also a door's, a trapdoor's or a fence gate's, from version 7 on also a wall's or waxed copper bars' |
+| carrier | VarInt | the state the player is shown: a note block's, from version 2 on also a leaf block's, from version 3 on also a lightning rod's or a sculk sensor's, from version 4 on also a sugar cane's, a sapling's or a tripwire's, from version 5 on also waxed cut copper stairs' or a waxed cut copper slab's, from version 6 on also a door's, a trapdoor's or a fence gate's, from version 7 on also a wall's or waxed copper bars', from version 8 on also a weighted pressure plate's or a kelp's |
 | template | VarInt | the vanilla state the block is made from (its sounds) |
 | hardness | float | how long it takes to dig (below 0: unbreakable) |
 | light | byte | the light it gives off, 0 to 15 |
@@ -80,8 +80,8 @@ server then stops doing the digging for that player and checks the time each dig
 it does for every block. The server writes version 2 only when some of its plugin blocks
 are see-through, version 3 only when some are not full cubes, version 4 only when some are
 plants, version 5 only when some are stairs or slabs, version 6 only when some are doors,
-trapdoors or gates, and version 7 only when some are fences, walls or panes; all seven are laid
-out the same.
+trapdoors or gates, version 7 only when some are fences, walls or panes, and version 8 only when
+some are sheets on the ground, pressure plates or rails; all eight are laid out the same.
 Those of them past what Java has room for look like vanilla's and are not
 in the table: the server does the digging of those for every player. A table of a newer version than the mod
 knows is skipped and not answered, so an old mod on a newer server just leaves the player

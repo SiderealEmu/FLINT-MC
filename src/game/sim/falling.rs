@@ -252,7 +252,7 @@ impl Sim {
             return;
         }
         // (`canBeReplaced`: more than one layer of snow stays.)
-        let may_replace = registry().info(here).has(flag::REPLACEABLE) && kind::value(here, "layers").is_none_or(|l| l == "1");
+        let may_replace = place::gives_way(here);
         let continues = is_free(self.bs(rel(bp, DOWN))) && !(k == Some(Fb::Concrete) && stuck_in_water);
         let survives = self.block_can_survive(state, bp) && !continues;
         let drops = drop_item && self.rules.bool("entity_drops");
@@ -265,6 +265,7 @@ impl Sim {
             }
             if self.set_and_update(bp, state) {
                 self.send_block_changes();
+                self.broadcast_near(pos_f(bp), 160.0, Event::FallLanded { x: bp[0], y: bp[1], z: bp[2], state: self.bs(bp) });
                 let tile = self.entities.get_mut(&id).and_then(|e| e.more.as_mut()).and_then(|m| m.tile.take());
                 self.remove_falling(id, false);
                 self.on_land(state, bp, here);

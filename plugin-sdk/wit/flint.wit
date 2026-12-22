@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.56.0;
+package flint:plugin@0.57.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -964,8 +964,8 @@ interface types {
         /// It grows by itself, through the values of one of its properties.
         growth: option<block-growth>,
         /// The picture of its item: a flat one, in place of the block itself. Of a crop that
-        /// is its seeds. Without one the item of a plant or a pane has its picture, and that of a
-        /// door one made of its halves.
+        /// is its seeds. Without one the item of a plant, a pane or a rail has its picture, and that
+        /// of a door one made of its halves.
         item-texture: option<list<u8>>,
         /// For a `door` or `trapdoor`: only redstone opens it, no hand, as with those of iron.
         redstone-only: bool,
@@ -1140,6 +1140,47 @@ interface types {
         /// `top`. Its item is a flat picture: `item-texture`, or else `texture`. Java players can
         /// see 4 of them, all plugins of a server together. For the rest it is as `fence` is.
         pane,
+        /// A sheet on the ground, a sixteenth of a block high: a pad, a cloth, a carpet. It lies on
+        /// anything but air and drops when that goes or a piston pushes it, and nobody bumps into
+        /// it, so one walks through it, not over it. It may have a `model`, `turns` and properties
+        /// like any other block. No water stands in it.
+        ///
+        /// Java players see it, and the plates and rails below, as a state of a vanilla pressure
+        /// plate or tripwire that looks just like another. There are 76 of those, all plugins of a
+        /// server together: a sheet takes one for each way it turns and its properties can be
+        /// combined, a plate 2, a `rail` 10 and any other rail 12. A sheet past that is a full
+        /// `cube` for everyone, and a plate or rail looks like vanilla's to them. In water there
+        /// are 25 for rails; one that finds no room there looks like vanilla's in water alone.
+        thin,
+        /// A pressure plate, as vanilla's of wood: whatever gets onto it presses it, a dropped item
+        /// and an arrow too, and it gives off redstone while it is pressed. Its state is vanilla's
+        /// (`powered`), so it has no properties of its own, no `turns` and no `model`. It has the
+        /// picture `texture`, and `top` when it is pressed. `on-plate-press` tells of it.
+        plate,
+        /// One as vanilla's of stone: only players and mobs press it. It sounds like stone.
+        mob-plate,
+        /// One as vanilla's of gold: the more there is on it, the stronger its signal is (`power`
+        /// is 0 to 15). It sounds like metal.
+        counting-plate,
+        /// A rail, as vanilla's: it joins the rails beside it, vanilla's too, goes up to one that
+        /// lies a block higher, and carts run on it. Water can stand in it. Its states are
+        /// vanilla's (`shape`, `waterlogged`), so it has no properties of its own, no `turns` and
+        /// no `model`. Its pictures lie on the ground, seen from above with the north at the top:
+        /// `texture` runs from the north to the south, and `top` goes round the corner from the
+        /// south to the east. They may have holes. Its item is a flat picture: `item-texture`, or
+        /// else `texture`.
+        rail,
+        /// A rail that speeds carts up while it has redstone power and stops them while it has
+        /// none, as vanilla's. It hands its power on to others of its own kind only. It goes round
+        /// no corners: `top` is its picture with power (`powered` is `true`). For the rest it is
+        /// as `rail` is.
+        powered-rail,
+        /// A rail that sets carts off while it has power, as vanilla's activator rail, with
+        /// pictures like those of a `powered-rail`.
+        activator-rail,
+        /// A rail that gives off redstone while a cart is on it, as vanilla's detector rail, with
+        /// pictures like those of a `powered-rail`.
+        detector-rail,
     }
 
     /// How a block of a plugin's own is drawn, and with that whether light goes through
@@ -3376,6 +3417,12 @@ interface events {
     /// Something is about to explode: TNT, a creeper (`source` is the entity), a bed in
     /// the Nether. Can be cancelled, or kept from breaking blocks.
     on-explode: func(at: location, power: f32, source: option<entity>) -> explode-outcome;
+    /// Somebody or something is about to press a pressure plate, vanilla's or a plugin's own
+    /// (`block` is its id). A player comes as a `minecraft:player` entity whose id is their
+    /// player id. It comes when the plate goes down, not for whoever else gets onto one that is
+    /// down. Can be cancelled: the plate stays up, and asks about the same one again after a
+    /// second if they are still there.
+    on-plate-press: func(pos: block-pos, block: string, by: entity) -> outcome;
     /// The weather is about to turn: by itself, by a command or after a night's sleep. Can be
     /// cancelled (it stays as it is, and tries again later).
     on-weather-change: func(weather: weather) -> outcome;

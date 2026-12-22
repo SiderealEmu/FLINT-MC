@@ -398,7 +398,7 @@ impl Sim {
                 self.consume_with_remainder(src, stack, item("glass_bottle"))
             }
             Behavior::TransformBlock(id) => {
-                if let Some(cost) = self.transform_block(id, src.front(), opposite(src.facing), stack, None) {
+                if let Some(cost) = self.transform_block(id, src.front(), opposite(src.facing), stack, None, true) {
                     if stack.max_stack() == 1 || stack.damage() > 0 {
                         wear(stack, cost.damage);
                     } else if cost.consume {

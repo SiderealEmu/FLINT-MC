@@ -249,6 +249,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] A player's right clicks: any item on any block in any state, from any side and direction,
   sneaking or not, up to three in a row, and any block broken with any tool, on Flint and on
   vanilla (`tools/parity/use_fuzz.py`): of about 14,000 only throws of dice still differ
+- [x] What the one who clicks and a player beside them see and hear of such clicks, packet by
+  packet, on Flint and on vanilla (`tools/parity/hear_fuzz.py`): doors in water, spawn eggs
+  beside walls, screens over screens, door sounds, what stands on a shulker box that opens
 - [x] What rolls dice, by numbers: crops, trees, vines, copper, ice, dripstone, coral, bone meal,
   rain and snow in 118 scenes, each a few hundred times over on Flint and on vanilla
   (`tools/parity/growth_stats.py`): everything grows, spreads, melts and weathers as often
@@ -548,7 +551,10 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
 - [ ] Mobs that find their way on moving structures, and arrows that hit them
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
-- [ ] More shapes for plugin blocks (buttons, pressure plates, rails, torches, beds)
+- [x] What lies flat, of a plugin's own: rugs and other sheets, pressure plates and rails that work as
+  vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
+  has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.
+- [ ] More shapes for plugin blocks (buttons, torches, beds)
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
@@ -664,7 +670,9 @@ for what Flint already does):
 - [ ] Skip repeated work: per-section counts of ticking blocks, incremental heightmaps and light
 - [ ] SIMD noise for world generation
 - [x] Faster encryption: hardware AES, eight Java players side by side, pipelined decryption
-- [ ] Compressed storage for idle chunks and zero-copy region file reads
+- [x] Compressed storage for idle chunks, and region files read and unpacked on all cores, off
+      the connections (reading the NBT in place, without a tree in between, would save at most
+      8% more of what a join on a saved world costs: not worth a second reader)
 - [x] A game loop that never waits on chunk generation (only commands to new land still do)
 - [x] Java players get the same chunks as from vanilla for a view distance: one further than it,
   with the corners rounded off

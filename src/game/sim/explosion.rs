@@ -540,6 +540,7 @@ impl Sim {
         }
         // `TntBlock.prime`: adventure players light it with what may break it.
         if self.rules.bool("tnt_explodes") && !self.may_light_tnt(id, &stack, p) {
+            self.swing(id);
             return true;
         }
         if !self.prime_tnt(p, Some(id)) {

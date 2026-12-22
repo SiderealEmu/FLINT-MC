@@ -1689,7 +1689,7 @@ impl Sim {
                     let state = self.world.get_block(pos[0], pos[1], pos[2]);
                     if Self::reacts_to_entities(state) {
                         let presses = self.mobs.list.get(&by).is_none_or(|m| !mob::decor::presses_nothing(m));
-                        self.entity_inside_block(pos, state, presses);
+                        self.entity_inside_block(pos, state, presses, super::redstone::By::Entity(by));
                     } else if super::redstone_ore::is_redstone_ore(state) {
                         // `RedStoneOreBlock.stepOn` (mob/motion.rs `step_on`).
                         self.redstone_ore_interact(pos);

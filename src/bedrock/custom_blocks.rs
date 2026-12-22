@@ -20,6 +20,9 @@
 //! fence gates (`flint:facing`, `flint:half`, `flint:open` and so on), but theirs is for each way
 //! one stands facing north, and is turned to the way it faces (`plugin::doors`).
 //!
+//! Pressure plates and rails have a permutation for each form and each way to lie, and one for
+//! their other picture: while pressed, or with redstone power (`plugin::flats`).
+//!
 //! Fences, walls and panes have one geometry with a bone for each of their parts, and say in
 //! which of their states each is seen, as BDS writes it (`bone_visibility`). They have a
 //! permutation for each way to go on to their sides, with the boxes for it (`plugin::fences`).
@@ -35,6 +38,7 @@ use crate::plugin::content::{self, Block, Drawn, FIRST_BLOCK_ID, FULL_CUBE};
 use crate::plugin::cuts::{self, Fills};
 use crate::plugin::doors;
 use crate::plugin::fences;
+use crate::plugin::flats;
 use crate::plugin::{BlockMaterial, ToolLevel};
 
 fn compound(entries: Vec<(&str, Tag)>) -> Tag {
@@ -113,8 +117,18 @@ fn geometry_of_bones(identifier: &str, bones: Vec<(&str, Tag)>) -> Tag {
 
 /// A block's pictures on its faces, in one of the ways it is drawn.
 fn pictures(b: &Block, d: &Drawn) -> Tag {
-    let occlusion = if b.shape == Shape::Plant { 0.0 } else { 1.0 };
-    materials(d.pictures.iter().map(|(name, texture)| (name.as_str(), shaded(texture, d.render, occlusion))).collect())
+    materials(d.pictures.iter().map(|(name, texture)| (name.as_str(), shaded(texture, d.render, occlusion(b)))).collect())
+}
+
+/// A plate's or a rail's other picture: pressed, with power, or round a corner.
+fn other_picture(b: &Block) -> Tag {
+    let d = &b.drawn[0];
+    materials(vec![("*", shaded(&d.textures[1], d.render, occlusion(b)))])
+}
+
+/// How much darker its corners get where blocks meet: nothing for what has no thickness.
+fn occlusion(b: &Block) -> f32 {
+    if matches!(b.shape, Shape::Plant | Shape::Rail(_)) { 0.0 } else { 1.0 }
 }
 
 /// A rule for water at a block: whether it can stand in it, and what becomes of the block when
@@ -135,7 +149,7 @@ fn water(stands: bool, touched: &str) -> Tag {
 fn boxes(b: &Block) -> [Tag; 2] {
     let whole = content::shape_box(b.shape, b.turn);
     match b.shape {
-        Shape::Plant => boxes_of(&[], whole),
+        shape if shape == Shape::Plant || shape.is_flat() => boxes_of(&[], whole),
         Shape::Stairs | Shape::Halves => cut_boxes(cuts::fills(b.shape, cuts::dry_states(b.shape)[0])),
         shape if fences::is_joined(shape) => joined_boxes(shape, fences::ways(shape)[0].0),
         _ => match doors::looks(b.shape).first().and_then(|&s| doors::pose(b.shape, s)) {
@@ -210,7 +224,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     // by itself. (It has no word for fences of wood and others, nor for walls and panes alone.)
     let from = match b.shape {
         Shape::Fence if b.material == BlockMaterial::Wood => Some("only_fences"),
-        Shape::Plant | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Fence => Some("none"),
+        Shape::Plant | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Fence | Shape::Thin | Shape::Plate(_) | Shape::Rail(_) => Some("none"),
         _ => None,
     };
     if let Some(from) = from {
@@ -290,6 +304,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     let states = match b.shape {
         _ if door => doors::looks(b.shape),
         _ if joined => fences::ways(b.shape).into_iter().map(|(state, _)| state).collect(),
+        shape if flats::is_laid(shape) => flats::dry_states(shape),
         shape => cuts::dry_states(shape),
     };
     let says = |state: usize, name: &str| b.shape.says(state, name);
@@ -324,6 +339,36 @@ pub fn definition(b: &Block, k: usize) -> Compound {
                 when.iter().map(either).collect::<Vec<_>>().join(" && ")
             });
         }
+    } else if flats::is_laid(b.shape) {
+        // The states without power each lie some way, and the others lie as those do.
+        for &state in states.iter().filter(|&&s| !b.shape.is_on(s)) {
+            let Some(pose) = flats::pose(b.shape, state).filter(|pose| pose.turns > 0 || pose.other || pose.form != flats::Form::Rail) else { continue };
+            let mut components = Vec::new();
+            if let flats::Form::Slope { .. } = pose.form {
+                components.push(("minecraft:geometry", geometry(&format!("geometry.{}", pose.form.geometry()))));
+            }
+            if pose.other {
+                components.push(("minecraft:material_instances", other_picture(b)));
+            }
+            if let flats::Form::Slope { .. } = pose.form {
+                components.push(("minecraft:selection_box", boxes_of(&[], pose.form.pointed())[1].clone()));
+            }
+            if pose.turns > 0 {
+                components.push(("minecraft:transformation", transformation([0, 4 - pose.turns as i32, 0])));
+            }
+            permutation(components, &|| is("shape", says(state, "shape")));
+        }
+        let mut on = vec![("minecraft:material_instances", other_picture(b))];
+        match b.shape {
+            Shape::Plate(_) => {
+                let form = flats::Form::Plate { pressed: true };
+                on.insert(0, ("minecraft:geometry", geometry(&format!("geometry.{}", form.geometry()))));
+                on.push(("minecraft:selection_box", boxes_of(&[], form.pointed())[1].clone()));
+            }
+            Shape::Rail(crate::data::blocks::Rails::Plain) => on.clear(),
+            _ => {}
+        }
+        permutation(on, &|| if says(0, "power").is_empty() { is("powered", "true") } else { "query.block_state('flint:power') != '0'".into() });
     } else if !vanillas.is_empty() {
         let names: Vec<&str> = vanillas.iter().map(|(name, _)| *name).collect();
         for &state in &states[1..] {
@@ -663,7 +708,7 @@ pub(crate) mod tests {
         let mut b = Vec::new();
         write_definitions(&mut b, VANILLA);
         let list = read_list(&b);
-        assert_eq!(list.len(), 125 + 17);
+        assert_eq!(list.len(), 125 + 23);
         assert_eq!(list[124].0, "minecraft:green_concrete_stairs", "vanilla's come first, untouched");
         let has = |lines: &[String], l: &str| assert!(lines.iter().any(|x| x == l), "no {l} in {lines:#?}");
         // A block that turns: a property of its own with the Java values, and a turn for
@@ -771,8 +816,8 @@ pub(crate) mod tests {
             has(window, want);
         }
         assert!(!window.iter().any(|l| l.contains("waterlogged") || l.contains("/properties/")), "{window:?}");
-        let wet =
-            ["window", "axle", "herb", "yard_fence", "yard_hatch", "yard_pane", "yard_slab", "yard_stairs", "yard_wall"].map(|n| format!("flint_test:{n}"));
+        let wet = ["window", "axle", "herb", "yard_fence", "yard_hatch", "yard_pane", "yard_slab", "yard_stairs", "yard_wall"].into_iter();
+        let wet: Vec<String> = wet.chain(["yard_rail", "yard_rail_booster", "yard_rail_detector"]).map(|n| format!("flint_test:{n}")).collect();
         assert!(list.iter().all(|(n, l)| l.iter().any(|l| l.contains("liquid_detection")) == wet.contains(n) || !n.starts_with("flint_test:")));
 
         // One drawn with a model, and a thin rod to walk against, upright until it is turned
@@ -858,7 +903,7 @@ pub(crate) mod tests {
 
         // Stairs and slabs with vanilla's states: a permutation for each but the first, with the
         // boxes and the geometry of that state.
-        let (name, slab) = &list[139];
+        let (name, slab) = &list[145];
         assert_eq!(name, "flint_test:yard_slab");
         for want in [
             "/properties=[1 of 10]",
@@ -880,7 +925,7 @@ pub(crate) mod tests {
         ] {
             has(slab, want);
         }
-        let (name, stairs) = &list[140];
+        let (name, stairs) = &list[146];
         assert_eq!(name, "flint_test:yard_stairs");
         for want in [
             "/properties=[3 of 10]",
@@ -1000,7 +1045,7 @@ pub(crate) mod tests {
                 .join(" && ")
         };
         has(fence, &format!("/permutations/0/condition={}", when(["false", "true", "false", "false"])));
-        let (name, wall) = &list[141];
+        let (name, wall) = &list[147];
         assert_eq!(name, "flint_test:yard_wall");
         for want in [
             "/properties=[5 of 10]",
@@ -1017,7 +1062,7 @@ pub(crate) mod tests {
         assert!(!wall.iter().any(|l| l.contains("connection_rule")));
         let either = "(query.block_state('flint:north') == 'low' || query.block_state('flint:north') == 'tall')";
         assert!(wall.iter().any(|l| l.starts_with("/permutations/0/condition=") && l.contains(either)), "{wall:#?}");
-        let (name, pane) = &list[138];
+        let (name, pane) = &list[139];
         assert_eq!(name, "flint_test:yard_pane");
         for want in [
             "/components/minecraft:geometry/bone_visibility/no_south=query.block_state('flint:south') == 'false'",
@@ -1086,5 +1131,62 @@ pub(crate) mod tests {
         assert!(!r.bool().unwrap(), "not made of components");
         assert_eq!(r.zz32().unwrap(), 2);
         assert_eq!(r.take(3).unwrap(), [10, 0, 0], "an empty compound");
+    }
+
+    /// Plates and rails: every state looks and turns as it is to, whichever permutations it has.
+    #[test]
+    fn what_lies_flat_is_drawn_in_each_state() {
+        use crate::data::blocks::{TEST_BOOSTER, TEST_DETECTOR, TEST_PAD, TEST_PLATE, TEST_RAIL, TEST_SCALE};
+        let _content = with_test_blocks();
+        let c = test_content();
+        let lines_of = |name: &str| {
+            let mut b = Vec::new();
+            crate::nbt::write_bedrock_network(&definition(c.block(name).unwrap(), 0), &mut b);
+            let mut r = Reader::new(&b);
+            assert_eq!((r.u8().unwrap(), r.str(8).unwrap()), (10, ""));
+            let mut lines = Vec::new();
+            walk(&mut r, 10, "", &mut lines);
+            lines
+        };
+        // A sheet is an ordinary block of another form.
+        let pad = lines_of(TEST_PAD);
+        for want in [
+            "/components/minecraft:geometry/identifier=geometry.flint_sheet",
+            "/components/minecraft:collision_box/enabled=0",
+            "/components/minecraft:selection_box/size/1=1",
+            "/components/minecraft:connection_rule/accepts_connections_from=none",
+            "/components/minecraft:material_instances/materials/*/render_method=opaque",
+            "/properties=[1 of 10]",
+            "/permutations=[3 of 10]",
+        ] {
+            assert!(pad.iter().any(|l| l == want), "{want} in {pad:#?}");
+        }
+        let reg = crate::data::blocks::registry();
+        for (block, permutations) in [(TEST_PLATE, 1), (TEST_SCALE, 1), (TEST_RAIL, 9), (TEST_BOOSTER, 6), (TEST_DETECTOR, 6)] {
+            let lines = lines_of(block);
+            let get = |path: &str| lines.iter().find_map(|l| l.strip_prefix(path)?.strip_prefix('='));
+            assert_eq!(get("/permutations"), Some(&*format!("[{permutations} of 10]")), "{block}");
+            assert_eq!(get("/components/minecraft:collision_box/enabled"), Some("0"));
+            let shape = c.block(block).unwrap().shape;
+            let def = reg.block(block).unwrap();
+            for i in 0..def.state_count() as usize {
+                let state = def.base + i as u16;
+                let is = |property: &str| reg.bedrock_props(state).find(|(k, _)| *k == property).unwrap().1;
+                let holds = |k: &usize| {
+                    let when = get(&format!("/permutations/{k}/condition")).unwrap().strip_prefix("query.block_state('flint:").unwrap();
+                    let (property, value) = when.split_once("') ").unwrap();
+                    let (same, value) = value.split_at(3);
+                    (is(property) == value.trim_matches('\'')) == (same == "== ")
+                };
+                let roots: Vec<String> = (0..permutations).filter(holds).map(|k| format!("/permutations/{k}")).collect();
+                let has = |what: &str| roots.iter().rev().map(String::as_str).chain([""]).find_map(|root| get(&format!("{root}/components/minecraft:{what}")));
+                let pose = flats::pose(shape, i).unwrap();
+                let texture = format!("flint_{}{}", block.replace(':', "_"), if pose.other { "_top" } else { "" });
+                assert_eq!(has("geometry/identifier"), Some(&*format!("geometry.{}", pose.form.geometry())), "{block} {i}");
+                assert_eq!(has("material_instances/materials/*/texture"), Some(&*texture), "{block} {i}");
+                assert_eq!(has("transformation/RY").unwrap_or("0"), ((4 - pose.turns) % 4).to_string(), "{block} {i}");
+                assert_eq!(has("selection_box/size/1"), Some(&*pose.form.pointed().1[1].to_string()), "{block} {i}");
+            }
+        }
     }
 }
