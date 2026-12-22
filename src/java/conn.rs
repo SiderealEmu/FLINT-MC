@@ -2667,7 +2667,7 @@ impl Play {
                     });
                 }
             }
-            Event::Swing { id } => {
+            Event::Swing { id } | Event::SwingFor { id, .. } => {
                 if *id != self.id && self.entities.contains_key(id) {
                     self.c.send(cb::SWING_ANIMATION, |b| {
                         b.var(*id);
@@ -2772,7 +2772,7 @@ impl Play {
                     });
                 }
             }
-            Event::Hurt { id, kind, attacker } => {
+            Event::Hurt { id, kind, attacker, .. } => {
                 if *id == self.id || self.entities.contains_key(id) {
                     let ty = damage_type_id(*kind);
                     let cause = attacker.map_or(0, |a| a + 1);
@@ -2791,6 +2791,11 @@ impl Play {
                         b.var(*id);
                         b.u8(if *magic { 2 } else { 1 }); // (magic) critical hit
                     });
+                }
+            }
+            Event::HoneyDrops { id } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    self.entity_event(*id, 54);
                 }
             }
             Event::KineticHit { id } => {
@@ -3426,7 +3431,7 @@ impl Play {
             }
             Event::UseFinished { .. } => self.entity_event(self.id, 9),
             // Bedrock's crumbs and crunch; Java clients get the eating sound as `Sound`.
-            Event::Bite { .. } | Event::PlayerSound { .. } | Event::ActorSound { .. } => {}
+            Event::Bite { .. } | Event::PlayerSound { .. } | Event::PlayerBlockSound { .. } | Event::ActorSound { .. } => {}
             Event::StackResponse { .. } => {} // Bedrock only
         }
     }

@@ -402,6 +402,13 @@ pub enum Action {
         speed: f32,
         count: i32,
     },
+    /// The dust of a hard landing on the block `state` (`LivingEntity.checkFallDamage`).
+    LandingDust {
+        id: i32,
+        state: u16,
+        pos: [f64; 3],
+        count: i32,
+    },
     /// `Level.destroyBlockProgress`: cracks in a block a mob beats on (stage 0 to 10, -1
     /// for none; breaking it takes `ticks` in all).
     CrackBlock {
@@ -1612,10 +1619,11 @@ impl Mob {
             raider: t.is_a(base::PATROLLINGMONSTER).then(Box::default),
             b,
         };
-        // Mobs start out facing a random way; an armor stand faces where it is put, and so
+        // Mobs start out facing a random way; an armor stand faces where it is put (a leash
+        // knot faces nowhere), and so
         // does anything that is summoned or loaded (its data says where it looks, south
         // when it says nothing).
-        if ty != types_gen::id::ARMOR_STAND {
+        if !matches!(ty, types_gen::id::ARMOR_STAND | types_gen::id::LEASH_KNOT) {
             let yaw = m.rng.float() * 360.0;
             if !matches!(reason, SpawnReason::Command | SpawnReason::Load) {
                 m.yaw = yaw;

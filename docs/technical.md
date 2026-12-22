@@ -1462,6 +1462,11 @@ identity, so a login naming a player who is already on the console is taken as a
   Flint and against the vanilla server alike, and `bstand.js` (24 checks) covers the
   Bedrock side: sizes, floating-text stands, armor shown, taps by height, the shake and
   sounds of a hit, breaking, and placing from the item.
+- **Landings.** [`tools/landing_bot.py`](../tools/landing_bot.py) (18 checks) has one
+  player fall from different heights onto different blocks while another watches: the dust,
+  who hears which sound and how loud, dripstone and icicle tips, sneaking on slime, landing
+  on a block's edge. It passes against Flint and against the vanilla server alike; the
+  Bedrock side is the script `landing` of `tools/bedrock_diff`.
 - **Leads.** One scenario (`leads.txt`: 26 boats and mobs, 59 probes, 200 ticks, about
   9,500 recorded values) covers boats pulled over grass, water and ice and hanging in the
   air, a mob that cannot move being turned, leads that snap, a lead to a standing mob, four

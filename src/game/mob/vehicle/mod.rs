@@ -53,6 +53,23 @@ pub fn hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32, source_destroys: 
     }
 }
 
+/// What Bedrock shows of a boat or minecart that is not Java data (`Synced.moving`,
+/// `on_rails` and `fuse`), once a tick.
+pub fn bedrock_extras(m: &mut Mob) {
+    m.data.set_moving(m.pos != m.tracker.last);
+    m.tracker.last = m.pos;
+    if let super::kinds::Kind::Minecart(c) = &m.kind {
+        let fuse = if let minecart::Cargo::Tnt { fuse, .. } = c.cargo { fuse } else { -1 };
+        m.data.set_cart(c.on_rails, fuse);
+    }
+}
+
+/// What a boat or minecart starts with besides zeros (`VehicleEntity.defineSynchedData`): the
+/// side it rocks to when hit is 1 or -1.
+pub fn define_data(m: &mut Mob) {
+    m.data.define(meta::VEHICLE_ENTITY_ID_HURTDIR, super::data::Value::Int(1));
+}
+
 /// The wobble fades: `hurtTime` and `damage` count down each tick (the start of a boat's
 /// and a minecart's `tick`).
 pub fn tick_hurt(m: &mut Mob) {

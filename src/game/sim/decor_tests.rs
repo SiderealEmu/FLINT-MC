@@ -170,6 +170,64 @@ fn hits_knock_things_off() {
     assert_eq!((items(&t, "stick"), items(&t, "item_frame")), (0, 1));
 }
 
+/// What players hear and see of blocks and things on walls since the last look: Java's
+/// sounds and Bedrock's sounds and level events.
+fn noticed(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<String> {
+    let mut out = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        match &*ev {
+            Event::Sound { java, .. } | Event::MobSound { java, .. } => out.push(java.to_string()),
+            Event::PlayerSound { name, .. } | Event::LevelSound { name, .. } => out.push(format!("bedrock {name}")),
+            Event::BedrockLevelEvent { id, pos, .. } => out.push(format!("bedrock {id} at {pos:?}")),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `skipAttackInteraction`: a player's hit takes a frame's item out and then the frame down,
+/// or a painting, a knot or a cushion, without being an attack: no sound of a blow, no wear
+/// on the sword, no hunger, nobody beside it hurt. A fixed frame shrugs it off with the
+/// sound of a miss.
+#[test]
+fn hitting_things_on_walls_is_no_attack() {
+    let mut t = world("decor_no_attack");
+    let (p, mut rx) = join(&mut t, [2.5, GROUND as f64, 4.5]);
+    let s = &mut *t;
+    s.players.get_mut(&p).unwrap().inv.set(0, ItemStack::new(crate::data::items::item_id("iron_sword").unwrap(), 1));
+    let pig = s.summon_nbt("pig", [3.5, GROUND as f64, 2.5], &nbt("{NoAI:1b}")).unwrap();
+    let frame = hang(s, "item_frame", [2, GROUND, 2], "{Facing:3b,Item:{id:\"minecraft:diamond\",count:1}}");
+    let painting = hang(s, "painting", [1, GROUND, 2], "{facing:0b,variant:\"minecraft:kebab\"}");
+    let cushion = s.summon("cushion", [2.5, GROUND as f64, 6.5]).unwrap();
+    let hunger = s.players[&p].exhaustion;
+    let mut hit = |s: &mut Sim, id: i32| {
+        while rx.try_recv().is_ok() {}
+        s.players.get_mut(&p).unwrap().attack_ticker = 100;
+        s.attack(p, id);
+        noticed(&mut rx)
+    };
+    let seen = hit(s, frame);
+    assert_eq!(seen, ["entity.item_frame.remove_item", "bedrock 1043 at [2.0, -60.0, 2.0]"]);
+    assert!(there(s, frame) && decor::item(&s.mobs.list[&frame]).is_empty());
+    let seen = hit(s, frame);
+    assert_eq!(seen, ["entity.item_frame.break", "bedrock 2001 at [2.5, -59.5, 2.5]"]);
+    assert!(!there(s, frame));
+    let seen = hit(s, painting);
+    assert!(!there(s, painting));
+    assert_eq!(seen[0], "entity.painting.break");
+    assert!(seen[1].starts_with("bedrock 9818 at") && seen[2].starts_with("bedrock 2021 at") && seen.len() == 3, "{seen:?}");
+    hit(s, cushion);
+    assert!(!there(s, cushion));
+    let a = &s.players[&p];
+    assert_eq!(a.inv.held().component("damage"), None, "the sword is as good as new");
+    assert_eq!(a.exhaustion, hunger);
+    assert_eq!(s.mobs.list[&pig].health, 10.0, "no sweep");
+    let fixed = hang(s, "item_frame", [4, GROUND, 2], "{Facing:3b,Fixed:1b}");
+    let seen = hit(s, fixed);
+    assert!(there(s, fixed));
+    assert_eq!(seen, ["entity.player.attack.nodamage"]);
+}
+
 /// An arrow finds a frame as it finds a mob: the hit knocks the item out and the arrow is
 /// used up; the next one takes the frame down.
 #[test]

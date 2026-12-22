@@ -244,7 +244,7 @@ pub fn special(state: u16) -> Special {
                     "SlimeBlock" => Special::Slime,
                     "BedBlock" | "ShelfMushroomBlock" => Special::Bed,
                     "HayBlock" => Special::Hay,
-                    "PointedDripstoneBlock" => Special::PointedDripstone,
+                    "PointedDripstoneBlock" | "IcicleBlock" => Special::PointedDripstone,
                     "FarmlandBlock" => Special::Farmland,
                     "TurtleEggBlock" => Special::TurtleEgg,
                     "BrittleIceBlock" => Special::BrittleIce,

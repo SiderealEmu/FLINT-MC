@@ -299,6 +299,10 @@ pub enum Event {
     /// of their own), with its wing flap and growl sounds (Java clients play those).
     DragonParts { id: i32, parts: [[f32; 3]; 8], flap: bool, growl: bool },
     Swing { id: i32 },
+    /// A swing with what it was for, as Bedrock names it (`packets::swing_source`; Java players
+    /// see a swing). `own`: the player swings on the server's word, so their own Bedrock
+    /// client is told too (a tap on an entity that did something).
+    SwingFor { id: i32, source: &'static str, own: bool },
     /// Block break particles and sound, for everyone but the breaker.
     BlockBroken { by: i32, x: i32, y: i32, z: i32, state: u16 },
     /// Crack overlay (0..=9, or -1 to clear) on a block someone is mining.
@@ -317,7 +321,8 @@ pub enum Event {
     /// `collector` picked up `count` from entity `item` (the pickup animation).
     TakeItem { collector: i32, item: i32, count: u8 },
     Equipment { id: i32, equipment: Arc<[ItemStack; 6]> },
-    Hurt { id: i32, kind: DamageKind, attacker: Option<i32> },
+    /// Player `id`, now at `pos`, was hurt.
+    Hurt { id: i32, kind: DamageKind, attacker: Option<i32>, pos: Pos },
     /// A critical hit landed on `id` (sparkles); `magic`: the blue ones of a damage
     /// enchantment (Sharpness...) instead.
     Crit { id: i32, magic: bool },
@@ -363,6 +368,8 @@ pub enum Event {
     /// A lowered spear hit something: its carrier `id` is jolted (Java entity event 2,
     /// Bedrock's actor event 80).
     KineticHit { id: i32 },
+    /// Player `id` landed on a honey block: drops of honey (Java entity event 54).
+    HoneyDrops { id: i32 },
     /// An explosion's effects: its sound and particles, and how many blocks it hit.
     Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool, blast: Blast },
     /// A game state change for this player (`ClientboundGameEventPacket`), such as 6, an
@@ -381,6 +388,9 @@ pub enum Event {
     /// hit): sent with the player's entity type and id, as Mojang's server does. Java
     /// players get nothing (they get `Sound`).
     PlayerSound { id: i32, pos: [f64; 3], name: &'static str },
+    /// A Bedrock level sound that player `id` makes on the block `block` (0: on none), such as
+    /// "land". Java players get nothing.
+    PlayerBlockSound { id: i32, pos: [f64; 3], name: &'static str, block: u16 },
     /// A Bedrock level sound tied to an entity's actor (`id`, of type `entity`), as Mojang's
     /// server sends a cushion's. Java players get nothing (they get `MobSound`).
     ActorSound { id: i32, pos: [f64; 3], name: &'static str, entity: &'static str },
@@ -616,6 +626,9 @@ pub enum ToGame {
     /// vanilla), and a Bedrock swing that hit nothing; a Bedrock swing that comes with an
     /// attack arrives before it and must not, or every Bedrock hit would count as a spam hit.
     Swing { id: i32, reset: bool },
+    /// A Bedrock player's swing, with what their client says it was for. It does not restart
+    /// the attack cooldown (see `Swing`).
+    SwingFor { id: i32, source: &'static str },
     /// A spear's jab.
     Stab { id: i32 },
     /// Mine a block. `seq` is echoed back in `Event::BlockAck` (Java; 0 for Bedrock).
@@ -762,7 +775,7 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
