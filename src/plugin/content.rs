@@ -283,6 +283,26 @@ pub struct JavaPack {
     pub id: Uuid,
 }
 
+impl JavaPack {
+    /// The pack with these files in it, and the file that says what it is. The same content has
+    /// the same id.
+    pub fn seal(about: &str, files: &[(String, Vec<u8>)]) -> JavaPack {
+        let format = crate::java::RESOURCE_PACK_FORMAT;
+        let mut zip = Zip::new();
+        zip.file("pack.mcmeta", &json(serde_json::json!({ "pack": { "description": about, "min_format": format, "max_format": format } })));
+        for (name, data) in files {
+            zip.file(name, data);
+        }
+        Self::of(zip)
+    }
+
+    fn of(zip: Zip) -> JavaPack {
+        let zip = zip.finish();
+        let hash = Sha1::digest(&zip);
+        JavaPack { sha1: crate::skin::hex(&hash), id: uuid_of(&hash), zip }
+    }
+}
+
 /// The resource pack Bedrock clients download.
 pub struct BedrockPack {
     pub zip: Vec<u8>,
@@ -2178,9 +2198,7 @@ fn java_pack(
     for (path, data) in pack_files::beside("Java", own_files, zip.files()) {
         zip.file(path, data);
     }
-    let zip = zip.finish();
-    let hash = Sha1::digest(&zip);
-    JavaPack { sha1: hash.iter().map(|b| format!("{b:02x}")).collect(), id: uuid_of(&hash), zip }
+    JavaPack::of(zip)
 }
 
 /// The name in Bedrock's block atlas of the picture of nothing, which a block that is not

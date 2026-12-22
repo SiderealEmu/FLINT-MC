@@ -134,8 +134,10 @@ both feel the same:
 
 ## The look that goes with the rules
 
-Everyone fights by one edition's rules, so everyone should see what that edition shows. Under
-Java's rules Bedrock players download a small resource pack when they join (`src/looks`):
+Everyone fights by one edition's rules, so everyone should see what that edition shows. Players of
+the other edition download a small resource pack when they join (`src/looks`).
+
+### Java's rules: Java's look for Bedrock players
 
 - **The attack indicator.** Java's sword fills up under the crosshair, and shows Java's "ready"
   picture once the weapon is ready and something alive is in reach. On touch controls without a crosshair
@@ -161,6 +163,23 @@ The game has no way to draw a new thing by a server's word, so the pack uses a d
 found: the server sends a "tip" text that the pack does not show, but reads. It says which picture
 to draw and how far it is filled. Whatever else would show as a tip comes over the hotbar instead,
 where Java shows it too.
+
+### Bedrock's rules: Bedrock's look for Java players
+
+- **Tooltips** say what an item does the way Bedrock writes it: "+7 Attack Damage" on a diamond
+  sword, "+13" with Sharpness V, "+3 Armor" on a helmet, and nothing of an attack speed. The
+  numbers are those of the server's rules (`weapon_damage`). They travel with the items, not in the
+  pack, and are taken off again when a creative player's game sends an item back. In creative the
+  menu itself, and what was just taken from it, still says Java's.
+- **Buttons, sliders, text fields, the tooltip's box and the experience bar** have Bedrock's
+  pictures. (Hearts, hotbar, slots and nearly all blocks and items look the same in both games.)
+- **Water** has Bedrock's colour in every biome, from above and below. This needs no pack either.
+- No attack indicator, sweeps or dark hearts, since Bedrock has none.
+
+The pack comes from the port the game itself uses, like the one with what plugins add, and lies
+under the server's own resource pack if there is one.
+
+### For both
 
 `require_pack = false` lets players join without the pack. `style = "off"` sends none.
 
@@ -236,9 +255,9 @@ BEDROCK_DIFF_FLINT_CONFIG=$'[combat]\nrules = "bedrock"' \
 
 Things only the client decides, which a server cannot change without a mod:
 
-- **Tooltips.** An item's tooltip shows its own edition's damage. Under Java rules a
-  Bedrock player's iron sword says 7 and does 6; under Bedrock rules a Java player's says 6
-  and does 7.
+- **Tooltips.** A Bedrock player's iron sword says 7 also under Java rules, where it does 6.
+  (Java players are told the right number under both, see above; with `style = "off"` theirs
+  says 6 under Bedrock rules, where it does 7.)
 - **Block reach.** A Bedrock client reaches half a block further than a Java client (5
   instead of 4.5), and 12 blocks in creative.
 - **The sweep and critical animations** are each client's own.
@@ -255,8 +274,9 @@ Things only the client decides, which a server cannot change without a mod:
   sounds, the Bedrock meter.
 - `src/game/sim/player_motion.rs`: the speed the server keeps for each player, what harm and
   hits do to it, and when the client hears of it.
-- `src/looks`: Java's look for Bedrock players: the pack, and the texts that drive it. Its files
-  are in `assets/looks`.
+- `src/looks`: the looks: `bedrock.rs` is Java's for Bedrock players (the pack, and the texts that
+  drive it), `java.rs` Bedrock's for Java players (the pack, tooltips, water). Their files are in
+  `assets/looks`.
 - `src/config.rs`: the `[combat]` and `[looks]` sections.
 - Front ends: `src/java/conn.rs` (punch packet), `src/bedrock/conn.rs` (swing and missed
   swing), which only translate packets.

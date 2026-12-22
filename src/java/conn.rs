@@ -149,6 +149,8 @@ enum CfgTask {
     ResourcePack,
     /// The pack Flint builds from what plugins add (`plugin::content`).
     PluginPack,
+    /// The pack with Bedrock's look (`looks`).
+    LookPack,
 }
 
 impl Shared {
@@ -308,7 +310,8 @@ impl Conn {
 pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
     // Plugin items come with a resource pack, which Java clients fetch over HTTP: Flint
     // serves it on this same port, so a download can arrive here instead of the game.
-    if content::get().is_some() && super::http::is_request(&sock).await {
+    // So does the look of the other edition (`looks`).
+    if (content::get().is_some() || crate::looks::java_pack().is_some()) && super::http::is_request(&sock).await {
         return super::http::serve(sock).await;
     }
     let local = sock.local_addr().ok();
@@ -480,6 +483,11 @@ fn plugin_pack_url(cfg: &Config, at: &Dialled, sha1: &str) -> String {
     if !cfg.plugins.java_pack_url.is_empty() {
         return cfg.plugins.java_pack_url.clone();
     }
+    own_pack_url(at, sha1)
+}
+
+/// A pack's address on this server's own port.
+fn own_pack_url(at: &Dialled, sha1: &str) -> String {
     super::http::pack_url(&at.host, at.port, sha1)
         .or_else(|| at.local.and_then(|a| super::http::pack_url(&a.ip().to_string(), a.port(), sha1)))
         .unwrap_or_default()
@@ -662,6 +670,10 @@ async fn login(
     if !shared.code_of_conduct.is_empty() {
         tasks.push_back(CfgTask::CodeOfConduct);
     }
+    // Bedrock's look comes first: what the server's own pack draws goes over it.
+    if crate::looks::java_pack().is_some() {
+        tasks.push_back(CfgTask::LookPack);
+    }
     if shared.resource_pack.is_some() {
         tasks.push_back(CfgTask::ResourcePack);
     }
@@ -716,10 +728,15 @@ async fn login(
                 let mut r = Reader::new(&data);
                 let pack = Uuid::from_u64_pair(r.i64_be()? as u64, r.i64_be()? as u64);
                 let action = r.var()?;
-                // Which pack the answer is about: the one built from plugin items, or the
-                // server's own.
+                // Which pack the answer is about: the one built from plugin items, Bedrock's look
+                // or the server's own.
                 let plugins = content::get().is_some_and(|c| c.java.id == pack);
-                let required = if plugins { cfg.plugins.require_pack } else { shared.resource_pack.as_ref().is_some_and(|p| p.required) };
+                let look = crate::looks::java_pack().is_some_and(|p| p.id == pack);
+                let (awaited, required) = match (plugins, look) {
+                    (true, _) => (CfgTask::PluginPack, cfg.plugins.require_pack),
+                    (_, true) => (CfgTask::LookPack, cfg.looks.require_pack),
+                    _ => (CfgTask::ResourcePack, shared.resource_pack.as_ref().is_some_and(|p| p.required)),
+                };
                 // 1 = declined; 3 accepted and 4 downloaded are steps on the way.
                 if action == 1 && required {
                     log::info!("Disconnecting {name} due to resource pack {pack} rejection");
@@ -729,10 +746,10 @@ async fn login(
                     c.flush().await?;
                     return Ok(());
                 }
-                let awaited = if plugins { CfgTask::PluginPack } else { CfgTask::ResourcePack };
                 if current == Some(awaited) && action != 3 && action != 4 {
-                    if plugins && action != 0 {
-                        log::debug!("{name} ({peer}) plays without the plugin resource pack (answer {action})");
+                    if (plugins || look) && action != 0 {
+                        let which = if plugins { "the plugin resource pack" } else { "the pack with Bedrock's look" };
+                        log::debug!("{name} ({peer}) plays without {which} (answer {action})");
                     }
                     next_task = true;
                 }
@@ -797,6 +814,19 @@ async fn login(
                     }
                     None => c.send(cb::CFG_FINISH, |_| {}),
                 },
+                Some(CfgTask::LookPack) => {
+                    let p = crate::looks::java_pack().unwrap();
+                    let url = own_pack_url(&dialled, &p.sha1);
+                    let required = cfg.looks.require_pack;
+                    c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
+                        b.uuid(&p.id);
+                        b.str(&url);
+                        b.str(&p.sha1);
+                        b.bool(required);
+                        b.bool(true); // with a line for the question
+                        b.text_nbt("This server plays by Bedrock Edition's rules. The pack gives your game Bedrock's look.");
+                    });
+                }
                 None => c.send(cb::CFG_FINISH, |_| {}),
             }
             c.flush().await?;
@@ -1943,7 +1973,7 @@ impl Play {
             b.var(id);
             for (i, s) in eq.iter().enumerate() {
                 b.u8(i as u8 | if i < 5 { 0x80 } else { 0 });
-                s.write_java(b);
+                s.write_java_plain(b);
             }
         });
     }
@@ -2021,7 +2051,7 @@ impl Play {
             match &e.kind {
                 EntityKind::Item(s) => {
                     b.var(ser::ITEM_STACK);
-                    s.write_java(b);
+                    s.write_java_plain(b);
                 }
                 EntityKind::Xp(v) => {
                     b.var(ser::INT);
@@ -2972,7 +3002,7 @@ impl Play {
                             b.var(*id);
                             for (i, s) in equipment.iter().enumerate().filter(|(i, _)| left >> i & 1 != 0) {
                                 b.u8(i as u8 | if left >> (i + 1) != 0 { 0x80 } else { 0 });
-                                s.write_java(b);
+                                s.write_java_plain(b);
                             }
                         });
                     }
