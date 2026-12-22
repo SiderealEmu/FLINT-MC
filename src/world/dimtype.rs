@@ -2,10 +2,11 @@
 //! by replacing `dimension_type/*.json` or by giving a dimension another type. The build
 //! height, sky light and the dragon fight are in `Dim`, where they are asked for all the time.
 
-use super::dim::Dim;
+use super::dim::{Dim, PerDim};
 use crate::data::items::datapack_json;
+use parking_lot::Mutex;
 use serde_json::Value;
-use std::sync::OnceLock;
+use std::collections::BTreeMap;
 
 pub struct DimType {
     /// The whole file.
@@ -92,26 +93,19 @@ impl DimType {
     }
 }
 
-/// The dimensions' types where they are not vanilla's, as the world opened with them.
-static IDS: OnceLock<Vec<String>> = OnceLock::new();
-
-/// Settle which types the dimensions have (by id, without `minecraft:`), before anything
-/// asks for them.
-pub fn install(ids: Vec<String>) {
-    let _ = IDS.set(ids);
-}
-
 /// The id of a dimension's type, without `minecraft:`.
 pub fn id(d: Dim) -> &'static str {
-    match IDS.get() {
-        Some(ids) => &ids[d.index()],
-        None => d.key().trim_start_matches("minecraft:"),
-    }
+    d.type_id()
 }
 
 pub fn get(d: Dim) -> &'static DimType {
-    static TYPES: OnceLock<Vec<DimType>> = OnceLock::new();
-    &TYPES.get_or_init(|| Dim::every().map(|d| DimType::parse(datapack_json(&format!("dimension_type/{}", id(d))).unwrap_or_default())).collect())[d.index()]
+    static TYPES: PerDim<&'static DimType> = PerDim::new();
+    // One of each type, however many dimensions have it and come and go.
+    static KNOWN: Mutex<BTreeMap<&'static str, &'static DimType>> = Mutex::new(BTreeMap::new());
+    TYPES.get(d, |d| {
+        let read = || &*Box::leak(Box::new(DimType::parse(datapack_json(&format!("dimension_type/{}", id(d))).unwrap_or_default())));
+        KNOWN.lock().entry(id(d)).or_insert_with(read)
+    })
 }
 
 #[cfg(test)]

@@ -1046,13 +1046,11 @@ fn fetch_skin_for_bedrock(game: &GameHandle, id: i32, properties: Arc<[super::au
 /// A dimension's `minecraft:dimension_type` registry id (the order the client received in
 /// configuration).
 pub(super) fn dimension_type_id(d: Dim) -> i32 {
-    use std::sync::OnceLock;
-    static IDS: OnceLock<Vec<i32>> = OnceLock::new();
-    let ids = IDS.get_or_init(|| {
+    static IDS: crate::world::dim::PerDim<i32> = crate::world::dim::PerDim::new();
+    *IDS.get(d, |d| {
         let reg = data::java_registry("minecraft:dimension_type");
-        Dim::every().map(|d| reg.iter().position(|&x| x == crate::world::dimtype::id(d)).unwrap_or(0) as i32).collect()
-    });
-    ids[d.index()]
+        reg.iter().position(|&x| x == crate::world::dimtype::id(d)).unwrap_or(0) as i32
+    })
 }
 
 /// Damage type registry ids (the order the client received in configuration).

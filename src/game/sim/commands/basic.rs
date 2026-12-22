@@ -397,7 +397,8 @@ impl Sim {
     }
 
     pub(super) fn cmd_seed(&mut self, src: &Source) -> CResult<i32> {
-        let seed = self.cmd.seed;
+        // (Worlds plugins make can have one of their own.)
+        let seed = if self.dim().is_spare() { self.world.seed() } else { self.cmd.seed };
         let text = Text::tr("chat.square_brackets", vec![Text::plain(seed.to_string()).color("green").copy_on_click(&seed.to_string()).hover(Text::key("chat.copy.click")).insertion(&seed.to_string())]);
         self.ok(src, Text::tr("commands.seed.success", vec![text]), false);
         Ok(seed as i32)

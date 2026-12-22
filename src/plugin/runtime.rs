@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.45.0";
+pub const API_VERSION: &str = "0.46.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -907,6 +907,16 @@ impl Runtime {
         call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_form_response(s, player, form, response));
     }
 
+    /// Chunks a plugin asked for are there: only that plugin hears.
+    pub fn on_chunks_ready(&mut self, host: &mut (dyn Host + 'static), plugin: &str, chunks: &[ChunkPos]) {
+        let deadline = self.deadline;
+        let Some(p) = self.plugins.iter_mut().find(|p| p.info.id == plugin) else { return };
+        if !p.enabled || p.failed {
+            return;
+        }
+        call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_chunks_ready(s, chunks));
+    }
+
     /// A player clicked a slot of an item menu: only the plugin that showed it hears.
     pub fn on_menu_click(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, slot: u32, click: MenuClick) {
         let deadline = self.deadline;
@@ -1603,6 +1613,26 @@ impl server::Host for State {
         self.host().dimensions()
     }
 
+    fn create_world(&mut self, world: NewWorld) -> Result<Dimension, String> {
+        let id = self.id.clone();
+        self.host().create_world(&id, &world)
+    }
+
+    fn remove_world(&mut self, world: Dimension) -> Result<(), String> {
+        let id = self.id.clone();
+        self.host().remove_world(&id, world)
+    }
+
+    fn hold_chunks(&mut self, chunks: Vec<ChunkPos>) -> Result<(), String> {
+        let id = self.id.clone();
+        self.host().hold_chunks(&id, &chunks)
+    }
+
+    fn release_chunks(&mut self, chunks: Vec<ChunkPos>) {
+        let id = self.id.clone();
+        self.host().release_chunks(&id, &chunks)
+    }
+
     fn plugins(&mut self) -> Vec<PluginInfo> {
         self.peers.as_ref().clone()
     }
@@ -1994,6 +2024,10 @@ impl server::Host for State {
 
     fn set_block(&mut self, pos: BlockPos, block: String) -> Result<(), String> {
         self.host().set_block(pos, &block)
+    }
+
+    fn fill_blocks(&mut self, from: BlockPos, to: BlockPos, block: String) -> Result<u32, String> {
+        self.host().fill_blocks(from, to, &block)
     }
 
     fn set_block_property(&mut self, pos: BlockPos, name: String, value: String) -> Result<(), String> {

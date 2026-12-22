@@ -53,6 +53,8 @@ pub(in crate::game::sim) struct Forced {
     pub chunks: BTreeSet<(i32, i32)>,
     /// Tickets that run out, by kind and chunk, with the ticks each has left.
     timed: BTreeMap<(Ticket, i32, i32), i64>,
+    /// The chunks plugins keep, and which plugins do (`plugin_worlds.rs`). Never saved.
+    plugins: BTreeMap<(i32, i32), BTreeSet<Box<str>>>,
     /// The level of every chunk a ticket reaches (33 and below).
     levels: BTreeMap<(i32, i32), i32>,
     /// Tickets of kinds Flint does not use read from the file, written back unchanged.
@@ -82,21 +84,14 @@ impl std::ops::DerefMut for ForcedLevels {
 }
 
 impl ForcedLevels {
-    /// The world's tickets, each dimension from its own folder. A file Flint wrote before
-    /// at `<world>/data/minecraft/chunk_tickets.dat` is the overworld's.
+    /// The world's tickets.
     pub fn load(world: &Path) -> ForcedLevels {
-        let load = |d: Dim| {
-            let path = d.folder(world).join("data/minecraft/chunk_tickets.dat");
-            let old = world.join("data/minecraft/chunk_tickets.dat");
-            if d == Dim::Overworld && !path.exists() && old.exists() {
-                let mut f = Forced::load(&old);
-                f.path = path;
-                f.dirty = true;
-                return f;
-            }
-            Forced::load(&path)
-        };
-        ForcedLevels { by_dim: Dim::every().map(load).collect(), active: Dim::Overworld.index() }
+        ForcedLevels { by_dim: Dim::every().map(|d| Forced::of(world, d)).collect(), active: Dim::Overworld.index() }
+    }
+
+    /// Another dimension has this one's place: its tickets are its own.
+    pub fn renew(&mut self, world: &Path, d: Dim) {
+        self.by_dim[d.index()] = Forced::of(world, d);
     }
 
     pub fn save(&mut self) {
@@ -112,10 +107,25 @@ impl ForcedLevels {
 }
 
 impl Forced {
+    /// A dimension's tickets, from its own folder. A file Flint wrote before at
+    /// `<world>/data/minecraft/chunk_tickets.dat` is the overworld's.
+    fn of(world: &Path, d: Dim) -> Forced {
+        let path = d.folder(world).join("data/minecraft/chunk_tickets.dat");
+        let old = world.join("data/minecraft/chunk_tickets.dat");
+        if d == Dim::Overworld && !path.exists() && old.exists() {
+            let mut f = Forced::load(&old);
+            f.path = path;
+            f.dirty = true;
+            return f;
+        }
+        Forced::load(&path)
+    }
+
     fn load(path: &Path) -> Forced {
         let mut f = Forced {
             chunks: BTreeSet::new(),
             timed: BTreeMap::new(),
+            plugins: BTreeMap::new(),
             levels: BTreeMap::new(),
             other: Vec::new(),
             path: path.to_path_buf(),
@@ -150,7 +160,8 @@ impl Forced {
         for dx in -2..=2i32 {
             for dz in -2..=2i32 {
                 let d = dx.abs().max(dz.abs());
-                if FORCED_LEVEL + d < best && self.chunks.contains(&(x + dx, z + dz)) {
+                let c = (x + dx, z + dz);
+                if FORCED_LEVEL + d < best && (self.chunks.contains(&c) || self.plugins.contains_key(&c)) {
                     best = FORCED_LEVEL + d;
                 }
             }
@@ -162,18 +173,51 @@ impl Forced {
     }
 
     /// Work out the levels around a chunk again after a ticket came or went there.
-    fn refresh(&mut self, (x, z): (i32, i32)) {
-        for dx in -3..=3 {
-            for dz in -3..=3 {
-                let c = (x + dx, z + dz);
-                let l = self.level_of(c);
-                if l <= LOADED {
-                    self.levels.insert(c, l);
-                } else {
-                    self.levels.remove(&c);
+    fn refresh(&mut self, at: (i32, i32)) {
+        self.refresh_all(&[at]);
+    }
+
+    fn refresh_all(&mut self, at: &[(i32, i32)]) {
+        let around = |&(x, z): &(i32, i32)| (-3..=3).flat_map(move |dx| (-3..=3).map(move |dz| (x + dx, z + dz)));
+        for c in at.iter().flat_map(around).collect::<BTreeSet<_>>() {
+            let l = self.level_of(c);
+            if l <= LOADED {
+                self.levels.insert(c, l);
+            } else {
+                self.levels.remove(&c);
+            }
+        }
+    }
+
+    /// Keep chunks for a plugin as `/forceload` would, or no longer.
+    pub fn hold(&mut self, plugin: &str, chunks: &[(i32, i32)], on: bool) {
+        for c in chunks {
+            if on {
+                self.plugins.entry(*c).or_default().insert(plugin.into());
+            } else if let Some(by) = self.plugins.get_mut(c) {
+                by.remove(plugin);
+                if by.is_empty() {
+                    self.plugins.remove(c);
                 }
             }
         }
+        self.refresh_all(chunks);
+    }
+
+    /// Whether a plugin keeps a chunk.
+    pub fn holds(&self, plugin: &str, c: (i32, i32)) -> bool {
+        self.plugins.get(&c).is_some_and(|by| by.contains(plugin))
+    }
+
+    /// How many chunks a plugin keeps here.
+    pub fn held_by(&self, plugin: &str) -> usize {
+        self.plugins.values().filter(|by| by.contains(plugin)).count()
+    }
+
+    /// No plugin keeps anything any more.
+    pub fn let_go(&mut self) {
+        let chunks: Vec<(i32, i32)> = std::mem::take(&mut self.plugins).into_keys().collect();
+        self.refresh_all(&chunks);
     }
 
     /// Whether tickets make a chunk's entities tick.

@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.45.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.46.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -230,6 +230,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_redstone` | a plugin's block now gets a different redstone power from the blocks around it (`power`, and `was` before; see [blocks](#blocks-of-your-own)) | |
 | `on_contents_change` | the items in a plugin's block that holds some changed: a hopper, a player or a command did it (once a tick; also when its chunk comes into play with items in it; see [blocks](#blocks-of-your-own)) | |
 | `on_structure_arrive` | a moving structure got to where `move_structure` sent it (see [structures](#structures-that-move)) | |
+| `on_chunks_ready` | chunks the plugin asked for with `hold_chunks` are all there (only that plugin hears of it) | |
 | `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
 | `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
@@ -291,7 +292,8 @@ its mobs, items and other entities are in the world.
 
 All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 `Location` and `BlockPos`. Every position names its dimension (`Dimension::Overworld`,
-`Nether`, `TheEnd`, or one that a data pack adds), and calls work in any of them.
+`Nether`, `TheEnd`, one that a data pack adds, or a [world of the plugin's
+own](#worlds-of-your-own)), and calls work in any of them.
 
 - **Dimensions:** `dimensions` lists the ones the world has, each with its id
   (`minecraft:the_nether`, `mypack:moon`), the lowest and highest y a block can have, whether
@@ -383,7 +385,9 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   items),
   `insert_item` and `extract_item` (as a hopper does; see [machines](#machines)),
   `highest_block`, `biome`, `is_loaded`, `load_chunk` (asks for a chunk nobody is near; it
-  is there a moment later), `redstone_power` (the power a block there would receive, 0 to
+  is there a moment later), `hold_chunks` and `release_chunks` (keep them loaded; see
+  [worlds](#chunks-that-stay-loaded)), `fill_blocks` (a whole box at once, up to 32,768
+  blocks), `redstone_power` (the power a block there would receive, 0 to
   15), `set_redstone_output` (the signal a block of your own gives off),
   `set_side_redstone_output` and `side_redstone_power` (the same for one side only, as a
   repeater gives from its front and hears its back),
@@ -1628,6 +1632,74 @@ Content::new()
   would stay for good. The owner can start without the plugin (its id in `plugins/off.txt`),
   or with vanilla's files alone (`--safeMode`).
 
+### Worlds of your own
+
+A plugin can make a world while the server runs and everybody plays on: an arena for each
+match, plots, a lobby, a mine that is new every Monday. It is a dimension like any other,
+for both editions, and it is there at once:
+
+```rust
+let arena = NewWorld::empty("arena").open()?;                       // nothing in it
+let plots = NewWorld::flat("plots", &[("bedrock", 1), ("dirt", 3), ("grass_block", 1)]).open()?;
+let mine = NewWorld::like("mine", Dimension::Overworld).seed(monday).structures().open()?;
+player.teleport(plots.at(0.5, -59.0, 0.5));
+```
+
+- **Its id** is the plugin's and the name: `arenas:plots`. Commands know it too
+  (`/execute in arenas:plots run ...`), and `Dimension::named("arenas:plots")` finds it.
+- **`open` gives back the world the plugin has of that name**, if there is one, and makes it
+  only if there is not. Made worlds are saved with everything built in them and are there
+  again after a restart (without the plugin too: the owner loses nothing by switching it
+  off). So call `open` whenever you need the world, in `enable` for example, and keep no
+  notes about it. What it was made of the first time stays.
+- **What is in it:** `empty`; `flat` with layers from the lowest block up; `like` another
+  dimension (its terrain, by another `seed`; with a `biome`, that one everywhere); or
+  `generator`, the JSON a data pack would write into `dimension/<id>.json`, which can name
+  noise settings and biomes the plugin brings as [files](#world-generation-and-other-data-pack-files).
+  Villages and the like are built only with `structures()`.
+- **`dimension_type`** decides about the sky, the height, beds and water: the overworld's,
+  unless the world is `like` another, `the_nether`, `the_end`, or one of a data pack. A
+  type cannot be new while the server runs, because players' games are told of them when they
+  join.
+- **`world.remove()`** throws the world away for good, at the end of the tick. Whoever is in
+  it is put at the world spawn, and whoever left the server in it comes back there, also
+  when a new world has the name by then. The name is free again a tick later:
+  `server::schedule(1, 0)` and `open` make a fresh one.
+  A plugin can only remove its own worlds, and none that has the world spawn in it.
+- The clock, the weather and the game rules are the server's; the world border is the
+  world's own.
+- Making a world with terrain takes some tenths of a second, in the background: a plugin
+  that sends players there in the same tick makes everybody wait for it. `hold_chunks` and
+  `on_chunks_ready` (below) say when it is ready.
+- Plugins can have 64 worlds in all. An empty one nobody is in costs next to nothing.
+
+#### Chunks that stay loaded
+
+Blocks can only be read and changed where the land is loaded, and nobody is in a new world
+yet. `hold_chunks` brings chunks in, made anew if need be, and keeps them loaded and running
+as `/forceload` does; `on_chunks_ready` gives the same list back when all of them are there:
+
+```rust
+fn enable() -> Result<Self, String> {
+    let arena = NewWorld::empty("arena").open()?;
+    server::hold_chunks(&arena.chunks((-20, -20), (20, 20)))?;      // the chunks of a box of blocks
+    Ok(Arena)
+}
+
+fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) -> Outcome {
+    let arena = chunks[0].dimension;
+    server::fill_blocks(arena.block(-20, 64, -20), arena.block(20, 64, 20), "glass").ok();
+    server::release_chunks(&chunks);                                // built: they may go
+    Outcome::Allow
+}
+```
+
+- It works in every dimension: for a machine that has to run while its owner is away, hold
+  its chunk and do not release it. Up to 1,024 chunks for each plugin.
+- Chunks stay held until `release_chunks` or until the plugin stops: ask again in
+  `enable`. Two plugins, or a plugin and `/forceload`, can hold the same chunk; it goes
+  when the last of them lets go.
+
 ### Icons in text
 
 An icon is a small picture that goes wherever text goes: a chat line, a title, a boss
@@ -2165,6 +2237,9 @@ The [`examples/`](examples) folder shows all of this.
 - [`herald`](examples/herald/src/lib.rs) tells whoever listens (`/herald listen`) what
   players and their animals get up to, from a bed to a storm, and `/herald forbid containers` (or `sleeping`, `riding`,
   `hunting`...) keeps it from happening: a short example of each of those events.
+- [`arena`](examples/arena/src/lib.rs) makes worlds while the server runs: an arena with a
+  floor of glass that `/arena new` throws away and makes afresh, and `/wild <seed>`, a
+  world like the overworld with another seed.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
   plugin that changes world generation.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
