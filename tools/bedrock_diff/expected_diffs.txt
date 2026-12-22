@@ -286,7 +286,12 @@ chestboat@*/*/Container*:WindowID (value)  # each server numbers its screens its
 minecart@*/*/Container*:WindowID (value)  # as above
 chestboat@*/*/ContainerClose:ContainerType (value)  # Mojang confirms a close with "none" (247), Flint with the type of the screen; the client goes by the window
 minecart@*/*/ContainerClose:ContainerType (value)  # as above
+minecart@*/off/LevelSoundEvent[player:Miner land] (never-sent)  # Mojang leaves a rider in the seat's place, a little above the ground; Flint puts it on the ground beside the cart
+chestboat@*/off */LevelSoundEvent[player:Captain land] (never-sent)  # as above
+minecart@*/*/SetActorData[mob tnt_minecart]:EntityMetadata.FuseTime (value)  # it counts down every tick: which step pairs up depends on each server's own ticks (the script measures it)
 minecart@*/*/LevelSoundEvent[player:Miner attack.strong]:Position[*] (value)  # follows from how far the rider moved the cart
+boat@*/break/SetActorData[mob]:EntityMetadata.Hurt* (*)  # how many steps of the shaking fit between two hits is a matter of which tick they land on (the script measures the steps)
+boat@*/break/SetActorData[mob]:EntityMetadata.StructuralIntegrity (value)  # as above: it goes with the shaking
 minecart@*/*/SetActorData[mob minecart]:EntityMetadata.StructuralIntegrity (*)  # damage wears off a point a tick as in Java; a Bedrock cart keeps it unless it was just hit
 minecart@*/*/SetActorData[mob minecart]:EntityMetadata.Hurt* (*)  # which steps of the shaking pair up depends on each server's own ticks (the script measures it)
 minecart@*/*/SetActorData[mob minecart]:EntityMetadata.Flag.* (*)  # as above
@@ -323,6 +328,7 @@ lead@*/break the knot/Animate[player:* action 1] (count)  # as above
 *@*/*/MobEquipment[player:*] (never-sent)  # as above
 *@*/*/MobEquipment[player:*]:* (*)  # as above: so other updates pair up
 stand@*/*/*:*.Damage (missing)  # Mojang writes "Damage 0" on armour that is not worn, Flint leaves it out
+stand@*/break/SetActorData[mob] (count)  # the wobble goes down one a tick: how many steps fit between the two hits is a matter of which tick they land on
 stand@*/break/AddItemActor[mob]:Item.Stack.NetworkID (value)  # the order in which a broken stand's things are thrown out
 stand@*/*/AddActor[mob]:EntityMetadata.<keys not sent> (missing)  # Mojang sends its whole entity data table
 stand@*/*/SetActorData[mob]:EntityMetadata.<keys not sent> (missing)  # as above
@@ -337,7 +343,6 @@ stand@*/stick/* (*)  # the stand takes no stick, as above
 stand@*/pose/* (*)  # TODO: a sneaking tap changes a Bedrock stand's pose; on Flint it takes a piece of armour, as in Java
 stand@*/undress/*MobArmourEquipment* (*)  # as above: the pose tap changed what is left on
 stand@*/undress/*LevelSoundEvent[*] (*)  # as above
-stand@*/fall/ActorEvent[mob event 38] (never-sent)  # TODO: the dust under somebody who lands from high up (Java has it too)
 stand@*/fall/LevelSoundEvent[mob fall*] (never-sent)  # Mojang ties the thud to the stand, Flint does not
 stand@*/fall/LevelSoundEvent[fall*] (only-flint)  # as above
 lead@*/kill/AddItemActor[mob]:Item.Stack.Count (value)  # one to three pork chops
@@ -349,6 +354,7 @@ lead@*/*/UpdateBlock[*] (only-flint)  # as above
 lead@*/*/LevelSoundEvent[ambient] (only-flint)  # the pig grunts: mob sounds are played by Flint itself (see the summon script)
 lead@*/*/LevelSoundEvent[death] (only-flint)  # as above
 lead@*/*/LevelSoundEvent[mob ambient] (*)  # as above
+cushion@Watcher/getup/LevelSoundEvent[player:Sitter land]:Position[*] (value)  # where the fall was a tick before it ended, as in the landing script
 cushion@Watcher/break/LevelSoundEvent[player:Sitter attack.strong]:Position[*] (value)  # the sitter stands on the cushion's block on Mojang's server and beside it on Flint
 
 # ---------------------------------------------------------------- conduits
@@ -382,5 +388,6 @@ landing@*/*/LevelSoundEvent[step] (only-flint)  # as above
 landing@*/*/ActorEvent[mob* event 69] (*)  # dropped items that join
 landing@*/*/ActorEvent[mob* event 61] (only-flint)  # the puff of smoke where a mob died; Mojang's /kill removes it without one
 landing@*/*/LevelSoundEvent[player:* *]:Position[*] (value)  # where the fall was a tick before it ended, which depends on when the teleport came
-landing@*/clear/LevelSoundEvent[player:*] (*)  # Mojang's server makes the player bounce on slime by itself, so it falls further when the block goes
+landing@*/powder_snow */LevelSoundEvent[player:* land]:ExtraData (value)  # Mojang's says it landed on air when the last step onto the snow was a short one, which depends on the tick of the teleport
+landing@*/clear/LevelSoundEvent[player:*]* (*)  # Mojang's server makes the player bounce on slime by itself, so it falls further when the block goes
 move@Watcher/*/LevelSoundEvent[player:Mover *]* (*)  # the same landings, but Mojang sends them two ticks later, which can be in the next step (see the landing script)

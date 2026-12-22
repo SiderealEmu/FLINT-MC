@@ -408,6 +408,11 @@ func (c *Client) handle(p packet.Packet) {
 			c.Vel = [3]float64{}
 			c.Yaw, c.Pitch = pk.Yaw, pk.Pitch
 			c.teleported = true
+			// Getting off can put the player somewhere before the seat's link is cut, up to a
+			// tick later: the seat holds it no longer.
+			if pk.RiddenEntityRuntimeID == 0 {
+				c.Riding = 0
+			}
 			if c.spawned {
 				c.Teleports++
 			}
