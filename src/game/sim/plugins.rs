@@ -302,22 +302,8 @@ pub(super) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
         }
     };
     if let Some(c) = &s.components {
-        for (k, v) in parse_snbt(c)?.0 {
-            let k = if k.starts_with('!') { k } else { namespaced(&k) };
-            match (&mut stack.components, v) {
-                // A plugin's data joins what marks the stack as a plugin item.
-                (Some(have), Tag::Compound(data)) if custom.is_some() && k == "minecraft:custom_data" => {
-                    if let Some(Tag::Compound(marked)) = have.get_mut(&k) {
-                        for (dk, dv) in data.0 {
-                            if dk != content::MARK {
-                                marked.insert(dk, dv);
-                            }
-                        }
-                    }
-                }
-                (comps, v) => comps.get_or_insert_with(Default::default).insert(k, v),
-            }
-        }
+        let named = parse_snbt(c)?.0.into_iter().map(|(k, v)| (if k.starts_with('!') { k } else { namespaced(&k) }, v));
+        stack.add_components(Compound(named.collect()));
     }
     if let Some(n) = &s.name {
         stack.set_component("custom_name", Tag::String(n.clone()));

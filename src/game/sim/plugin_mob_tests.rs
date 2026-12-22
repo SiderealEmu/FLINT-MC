@@ -166,6 +166,24 @@ fn commands_and_its_egg_know_a_plugins_mob() {
 }
 
 /// A dispenser throws one out of its egg.
+/// Data that names a plugin's item by its id (a mob's equipment, a chest's contents) means
+/// that item, with what else is said of it.
+#[test]
+fn data_may_name_a_plugins_item() {
+    let (mut s, _content) = town("mob-equipment");
+    let held = r#"{IsBaby:0b,equipment:{mainhand:{id:"town:guard_spawn_egg",components:{custom_data:{quest:3,"flint:item":"town:other"},"damage":2}}}}"#;
+    let id = new(&mut s, "minecraft:zombie", 0.5, 0.5, Some(held));
+    let hand = s.mobs.list[&id].equipment[mob::slot::MAINHAND].clone();
+    let item = content::get().unwrap().of(&hand).expect("a plugin's item");
+    assert_eq!((item.id.as_str(), hand.count), ("town:guard_spawn_egg", 1));
+    assert!(matches!(hand.component("custom_data"), Some(Tag::Compound(d)) if d.int("quest") == Some(3)), "{hand:?}");
+    // Saved and read again it is the same.
+    assert_eq!(ItemStack::from_nbt(&hand.to_nbt()), hand);
+    let mut none = crate::nbt::Compound::new();
+    none.insert("id", Tag::String("town:nothing".into()));
+    assert!(ItemStack::from_nbt(&none).is_empty());
+}
+
 #[test]
 fn dispensers_know_the_eggs_of_plugins_mobs() {
     let (mut s, _content) = town("own_mob_dispenser");

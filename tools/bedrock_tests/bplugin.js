@@ -294,9 +294,11 @@ async function gemUses(c, run, reg, files, use, rid) {
   // comes on a player list entry. It walks to whoever called it.
   c.got.add_player = []; skins.length = 0
   const knight = await run('/gems knight', 900)
+  // Its skin goes out with the client's next movements (a game sends one each tick).
+  for (let i = 0; i < 4; i++) { input(c, eye); await sleep(50) }
   const who = (knight.join(' ').match(/entity (\d+)\) is on the way/) || [])[1]
   const body = (c.got.add_player || []).find(p => String(p.runtime_id) === who)
-  check('a mob with a skin of its own is a person to a Bedrock player', body && body.username === '' && skins.some(b => b.includes(Buffer.from('gems:ruby_knight'))),
+  check('a mob with a skin of its own is a person to a Bedrock player', body && body.username === '' && body.held_item.network_id === item('ruby_sword').runtime_id && skins.some(b => b.includes(Buffer.from('gems:ruby_knight'))),
     short(knight) + ' ' + short(body) + ' ' + skins.length)
   let near = false
   for (let i = 0; i < 24 && !near; i++) {
