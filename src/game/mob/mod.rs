@@ -18,6 +18,7 @@ pub mod difficulty;
 pub mod ride;
 pub mod data;
 pub mod fluid;
+pub mod from_item;
 pub mod gear;
 pub mod goal;
 pub mod goals;

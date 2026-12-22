@@ -71,15 +71,8 @@ impl Sim {
             decor::set_variant(&mut m, pick);
         }
         // EntityType.createDefaultStackConfig: the item's name, its picture, its entity data.
-        if let Some(name) = stack.component("custom_name") {
-            m.set_custom_name(Some(Arc::new(name.clone())));
-        }
-        if ty == mob::types_gen::id::PAINTING
-            && let Some(v) = stack.component("painting_variant").and_then(|t| t.as_str()).and_then(decor::variant_id)
-        {
-            decor::set_variant(&mut m, v);
-        }
-        m = Self::with_item_entity_data(m, &stack);
+        mob::from_item::apply_components(&mut m, &stack);
+        m = mob::from_item::apply_entity_data(m, &stack, true);
         if !decor::survives(&m, &region, &scene) {
             return false;
         }
@@ -104,37 +97,13 @@ impl Sim {
         true
     }
 
-    /// `EntityType.updateCustomEntityTag`: an item's `entity_data` component is merged
-    /// into the entity it makes, as `/data merge` would.
-    fn with_item_entity_data(m: Mob, stack: &ItemStack) -> Mob {
-        if let Some(crate::nbt::Tag::Compound(data)) = stack.component("entity_data")
-            && data.str("id").is_none_or(|n| n.strip_prefix("minecraft:").unwrap_or(n) == m.t.name)
-            && data.0.iter().any(|(k, _)| k != "id")
-        {
-            let mut c = mob::save::save(&m);
-            for (k, v) in &data.0 {
-                if k != "id" {
-                    c.insert(k.clone(), v.clone());
-                }
-            }
-            if let Some(mut loaded) = mob::save::load(&c, m.id) {
-                loaded.uuid = m.uuid;
-                loaded.spawn_reason = m.spawn_reason;
-                return loaded;
-            }
-        }
-        m
-    }
-
     /// A new armor stand from its item (`createDefaultStackConfig`): the item's name and
     /// entity data, turned to `yaw`.
     fn stand_from_item(&mut self, stack: &ItemStack, at: [f64; 3], yaw: f32, reason: SpawnReason) -> Mob {
         let mut m = Mob::new(mob::types_gen::id::ARMOR_STAND, self.alloc_id(), at, reason);
-        if let Some(name) = stack.component("custom_name") {
-            m.set_custom_name(Some(Arc::new(name.clone())));
-        }
+        mob::from_item::apply_components(&mut m, stack);
         m.yaw = yaw;
-        let mut m = Self::with_item_entity_data(m, stack);
+        let mut m = mob::from_item::apply_entity_data(m, stack, true);
         m.head_yaw = m.yaw;
         m.body_yaw = m.yaw;
         m
@@ -412,10 +381,8 @@ impl Sim {
             return false;
         }
         let mut m = Mob::new(mob::types_gen::id::CUSHION, self.alloc_id(), spot, SpawnReason::SpawnItemUse);
-        if let Some(name) = stack.component("custom_name") {
-            m.set_custom_name(Some(Arc::new(name.clone())));
-        }
-        let mut m = Self::with_item_entity_data(m, &stack);
+        mob::from_item::apply_components(&mut m, &stack);
+        let mut m = mob::from_item::apply_entity_data(m, &stack, true);
         decor::cushion::set_color(&mut m, color);
         // snapTo(spot, Direction.fromYRot(yaw).toYRot(), 0)
         let yaw = ((look / 90.0 + 0.5).floor() as i32 & 3) as f32 * 90.0;

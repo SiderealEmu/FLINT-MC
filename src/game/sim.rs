@@ -336,6 +336,7 @@ mod trading;
 mod gateway;
 mod gameevent;
 mod spawners;
+mod spawn_eggs;
 mod stats;
 #[cfg(test)]
 mod stats_tests;
@@ -343,6 +344,8 @@ mod trial;
 mod vault;
 #[cfg(test)]
 mod spawners_tests;
+#[cfg(test)]
+mod spawn_egg_tests;
 #[cfg(test)]
 mod trial_tests;
 mod sculk;

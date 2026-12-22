@@ -36,6 +36,7 @@ const RIDE_CUSHION: &str = "action.interact.ride.cushion";
 const OPEN_CONTAINER: &str = "action.interact.opencontainer";
 const LEASH: &str = "action.interact.leash";
 const UNLEASH: &str = "action.interact.unleash";
+const RETRIEVE: &str = "action.interact.retrieve";
 const NAME: &str = "action.interact.name";
 const SADDLE_UP: &str = "action.interact.saddle";
 const MOUNT: &str = "action.interact.mount";
@@ -63,6 +64,12 @@ const TRADE: &str = "action.interact.trade";
 const GIVE_SULFUR_CUBE: &str = "action.interact.give_sulfur_cube";
 const TAKE_SULFUR_CUBE: &str = "action.interact.take_sulfur_cube";
 const IGNITE: &str = "action.interact.creeper";
+const DYE: &str = "action.interact.dye";
+const BARTER: &str = "action.interact.barter";
+const CURE: &str = "action.interact.cure";
+const EGG_BABY: &str = "action.interact.spawn_egg_baby";
+const EQUIP_WOLF_ARMOR: &str = "action.interact.equipwolfarmor";
+const REPAIR_WOLF_ARMOR: &str = "action.interact.repairwolfarmor";
 const ARMOR_STAND_EQUIP: &str = "action.interact.armorstand.equip";
 
 impl Sim {
@@ -125,12 +132,19 @@ impl Sim {
         if let Some(text) = vehicle_text(m, item, sneaking) {
             return text;
         }
+        // What is tied to the knot comes with the player.
+        if m.ty == ty::LEASH_KNOT {
+            return RETRIEVE;
+        }
         if !m.t.is_a(base::MOB) || !m.alive() {
             return "";
         }
         // Mob.checkAndHandleImportantInteractions: a named tag names the mob.
         if NAME_TAG.is(item.id) && item.component("custom_name").is_some() && m.t.has(mob::MobType::SAVE) {
             return NAME;
+        }
+        if mob::from_item::egg_has_baby(m, item) {
+            return EGG_BABY;
         }
         // The mount this player rides: its screen is what is left to open.
         if m.passengers.contains(&id) {
@@ -156,6 +170,7 @@ fn shear_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> 
             n if n.ends_with("_nautilus_armor") => "action.interact.removenautilusarmor",
             n if n.ends_with("_harness") => "action.interact.removeharness",
             n if n.ends_with("_carpet") => "action.interact.removecarpet",
+            "wolf_armor" => "action.interact.removewolfarmor",
             _ => return None,
         });
     }
@@ -290,6 +305,12 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
         ty::MOOSHROOM if BOWL.is(item.id) && !m.is_baby() => return MOOSTEW,
         ty::MOOSHROOM if animal::is_shears(item.id) => return if m.is_baby() { "" } else { MOOSHEAR },
         ty::SHEEP if animal::is_shears(item.id) => return if !animal::sheep_sheared(m) && !m.is_baby() { SHEAR } else { "" },
+        ty::SHEEP if animal::sheep_takes_dye(m, item) => return DYE,
+        ty::BOGGED => return if animal::is_shears(item.id) && !mob::kinds::skeleton::sheared(m) { SHEAR } else { "" },
+        // (Mojang's server shows nothing once the creeper hisses, which it does beside a player.)
+        ty::CREEPER => return if mob::kinds::creeper::lights(item) && !mob::kinds::creeper::is_ignited(m) { IGNITE } else { "" },
+        ty::PIGLIN => return if mob::kinds::piglin::can_admire(m, item) { BARTER } else { "" },
+        ty::ZOMBIE_VILLAGER => return if mob::kinds::zombie_villager::curable(m, item) { CURE } else { "" },
         // An iron ingot mends a hurt iron golem; shears take a snow golem's pumpkin off.
         ty::IRON_GOLEM => return if IRON_INGOT.is(item.id) && m.health < m.max_health() { REPAIR } else { "" },
         ty::SNOW_GOLEM => {
@@ -361,8 +382,7 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
             let tames = match m.ty {
                 ty::WOLF => BONE.is(item.id),
                 ty::PARROT => PARROT_FOOD.has(item.id),
-                // Mojang's server calls feeding a stray cat feeding.
-                _ => false,
+                _ => food,
             };
             return if tames {
                 TAME
@@ -373,12 +393,22 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
             };
         }
         ty::WOLF | ty::CAT | ty::PARROT => {
-            // A tame pet: food heals or breeds it; its owner's empty click sits it down
-            // or stands it up.
+            // A tame pet: its owner dyes its collar and dresses a wolf; food heals or
+            // breeds it; its owner's empty click sits it down or stands it up.
+            let own = m.owner == Some(player);
+            if own && mob::kinds::wolf::takes_dye(m, item) {
+                return DYE;
+            }
+            if own && mob::kinds::wolf::takes_armor(m, item) {
+                return EQUIP_WOLF_ARMOR;
+            }
+            if own && mob::kinds::wolf::mends_armor(m, item) {
+                return REPAIR_WOLF_ARMOR;
+            }
             if food {
                 return FEED;
             }
-            if m.owner == Some(player) && item.is_empty() {
+            if own && item.is_empty() {
                 return if m.sitting { STAND } else { SIT };
             }
             return "";

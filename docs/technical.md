@@ -1393,6 +1393,10 @@ identity, so a login naming a player who is already on the console is taken as a
   that are not alive (`lightning`, 2 seconds). Damage and lightning give the same for every
   type; the saved data differs only in timers and random values, and in one known detail: a
   mob that never moved does not burn from a bolt on vanilla, whose fire counter starts at -1.
+- **Spawn eggs.** [`tools/parity/egg_sweep.py`](../tools/parity/egg_sweep.py) shoots 32 eggs with
+  components out of a dispenser on both servers in half a minute: names, variants, colours,
+  custom data, entity data of the egg's own type and of others (TNT, an armour stand, a cart),
+  a peaceful world. What comes out carries the same.
 - **Boats.** [`tools/parity/entity_run.py`](../tools/parity/entity_run.py) plays the same
   scenario on a vanilla 26.4.1 server and on Flint over RCON, stepping the game one tick at
   a time and reading every entity's position and velocity

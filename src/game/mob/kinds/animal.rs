@@ -922,6 +922,11 @@ pub fn set_sheep_sheared(m: &mut Mob, on: bool) {
     m.data.set_byte(meta::SHEEP_WOOL, if on { cur | 16 } else { cur & !16 });
 }
 
+/// Whether this dye would give the sheep's wool another colour.
+pub fn sheep_takes_dye(m: &Mob, item: &ItemStack) -> bool {
+    SHEEP_WOOL_DYES.has(item.id) && !sheep_sheared(m) && crate::game::recipe::dye_color(item).is_some_and(|c| c != sheep_color(m))
+}
+
 /// `SheepColorSpawnRules.getSheepColor`: mostly the biome's common colour.
 fn spawn_color(m: &mut Mob, cx: &Cx) -> u8 {
     let p = m.block_pos();

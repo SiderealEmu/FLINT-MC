@@ -503,6 +503,12 @@ impl Sim {
     /// A new mob of a type at a position, set up as vanilla's `EntityType.spawn` does
     /// (random facing, `finalizeSpawn`). Returns its id.
     pub(crate) fn spawn_mob(&mut self, ty: u16, pos: [f64; 3], reason: SpawnReason, yaw: Option<f32>) -> i32 {
+        self.spawn_mob_with(ty, pos, reason, yaw, |m| m)
+    }
+
+    /// The same with a last step before the mob is in the world (`PostSpawnProcessor`: what
+    /// the item it comes from gives it).
+    pub(super) fn spawn_mob_with(&mut self, ty: u16, pos: [f64; 3], reason: SpawnReason, yaw: Option<f32>, last: impl FnOnce(Mob) -> Mob) -> i32 {
         let id = self.alloc_id();
         let mut m = Mob::new(ty, id, pos, reason);
         if let Some(y) = yaw {
@@ -517,13 +523,15 @@ impl Sim {
         let mut out = Vec::new();
         // EntityType.spawn: only a Mob gets finalizeSpawn (markers, display entities and the
         // like have no mob data to set up).
-        if m.t.is_a(mob::types_gen::base::MOB) {
+        let is_mob = m.t.is_a(mob::types_gen::base::MOB);
+        if is_mob {
             let mut cx = env.cx(&region, &scene, &mut out);
             let b = m.b;
             b.finalize_spawn(&mut m, &mut cx, &mut mob::spawn::Group::default());
-            if reason == SpawnReason::SpawnItemUse || reason == SpawnReason::Command {
-                mob::tick::play_ambient_sound(&mut m, &mut cx);
-            }
+        }
+        m = last(m);
+        if is_mob && (matches!(reason, SpawnReason::SpawnItemUse | SpawnReason::Dispenser | SpawnReason::Command)) {
+            mob::tick::play_ambient_sound(&mut m, &mut env.cx(&region, &scene, &mut out));
         }
         let id = self.add_mob(m);
         self.run_mob_actions(&env, &scene, &region, out);
@@ -538,63 +546,6 @@ impl Sim {
             return None;
         }
         Some(self.spawn_mob(ty, pos, SpawnReason::Command, None))
-    }
-
-    /// A spawn egg used on a block (vanilla `SpawnEggItem.useOn` and `EntityType.spawn`
-    /// with an aligned position): the mob stands in the clicked block if it has no
-    /// collision shape, else in front of the clicked face, dropped onto what is below.
-    pub(super) fn use_spawn_egg(&mut self, id: i32, slot: usize, clicked: [i32; 3], state: u16, face: u8) {
-        let Some(p) = self.players.get(&id) else { return };
-        let stack = p.inv.slots[slot].clone();
-        let name = stack.info().name;
-        let Some(ty) = name.strip_suffix("_spawn_egg").and_then(mob::types::by_name) else { return };
-        self.used_stat(id, slot);
-        if self.egg_on_spawner(id, slot, clicked, state) {
-            return;
-        }
-        let reg = registry();
-        let empty = reg.shapes[reg.info(state).shape as usize].is_empty();
-        const OFF: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
-        let pos = if empty { clicked } else { [0, 1, 2].map(|a| clicked[a] + OFF[face as usize][a]) };
-        let invert = pos != clicked && face == 1;
-        // getYOffset: drop the mob's box from the top of the block onto what is in it (and
-        // in the block below when placed on top of one).
-        let t = mob::types::get(ty);
-        let at = [pos[0] as f64 + 0.5, pos[1] as f64 + 1.0, pos[2] as f64 + 0.5];
-        let bb = Aabb::at(at, t.width as f64, t.height as f64);
-        let fall = physics::move_box(&self.world, &bb, [0.0, if invert { -2.0 } else { -1.0 }, 0.0]);
-        let y = pos[1] as f64 + 1.0 + fall.delta[1];
-        self.spawn_mob(ty, [at[0], y, at[2]], SpawnReason::SpawnItemUse, Some(fastrand::f32() * 360.0));
-        self.game_event_at(GameEvent::EntityPlace, pos, GameCtx::by(id));
-        let Some(p) = self.players.get_mut(&id) else { return };
-        if p.gamemode != 1 {
-            let mut s = p.inv.slots[slot].clone();
-            s.shrink(1);
-            p.inv.set(slot, s);
-        }
-        self.broadcast(Event::Swing { id });
-    }
-
-    /// `SpawnEggItem.use`: on still water (or lava) in view the mob comes out in it.
-    pub(super) fn use_spawn_egg_on_water(&mut self, id: i32, hand: u8) {
-        let Some(p) = self.players.get(&id) else { return };
-        let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
-        let stack = p.inv.slots[slot].clone();
-        let Some(ty) = stack.info().name.strip_suffix("_spawn_egg").and_then(mob::types::by_name) else { return };
-        let (at, creative) = (p.snap.pos, p.gamemode == 1);
-        let Some((pos, _)) = self.clip_view(p.eye(), at.yaw, at.pitch, if creative { 5.0 } else { 4.5 }, true) else { return };
-        if !matches!(registry().block_of(self.bs(pos)).name, "water" | "lava") || !self.may_interact(id, pos) {
-            return;
-        }
-        self.used_stat(id, slot);
-        self.spawn_mob(ty, [pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5], SpawnReason::SpawnItemUse, Some(fastrand::f32() * 360.0));
-        self.game_event_at(GameEvent::EntityPlace, pos, GameCtx::by(id));
-        if let Some(p) = self.players.get_mut(&id).filter(|_| !creative) {
-            let mut s = p.inv.slots[slot].clone();
-            s.shrink(1);
-            p.inv.set(slot, s);
-        }
-        self.broadcast(Event::Swing { id });
     }
 
     pub(super) fn mob_store(&mut self) -> &mob::store::Store {

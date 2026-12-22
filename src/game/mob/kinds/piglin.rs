@@ -342,7 +342,7 @@ fn pick_up(m: &mut Mob, cx: &mut Cx, stack: &mut ItemStack) {
 }
 
 /// `canAdmire`: a grown piglin that is neither admiring nor put off it takes an ingot.
-fn can_admire(m: &Mob, item: &ItemStack) -> bool {
+pub fn can_admire(m: &Mob, item: &ItemStack) -> bool {
     !is_admiring_disabled(m) && !is_admiring_item(m) && !m.is_baby() && is_barter_currency(item)
 }
 
