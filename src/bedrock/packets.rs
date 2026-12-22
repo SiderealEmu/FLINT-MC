@@ -131,10 +131,6 @@ pub const VOXEL_SHAPES: u32 = 337;
 pub const OPEN_SIGN: u32 = 303;
 /// Which of the player's own controls the client leaves alone, as one bit each.
 pub const UPDATE_CLIENT_INPUT_LOCKS: u32 = 196;
-/// The walking keys and the stick (`lateral_movement` of `/inputpermission`), by the numbers
-/// Mojang's Bedrock server sends.
-pub const LOCK_WALK: u32 = 1 << 4;
-pub const LOCK_JUMP: u32 = 1 << 6;
 pub const TRIM_DATA: u32 = 302;
 pub const CAMERA_AIM_ASSIST_PRESETS: u32 = 320;
 pub const CAMERA_SPLINE: u32 = 338;
@@ -147,6 +143,12 @@ pub const PLAY_STATUS_LOGIN_SUCCESS: i32 = 0;
 pub const PLAY_STATUS_FAILED_CLIENT: i32 = 1;
 pub const PLAY_STATUS_FAILED_SERVER: i32 = 2;
 pub const PLAY_STATUS_PLAYER_SPAWN: i32 = 3;
+
+// `UPDATE_CLIENT_INPUT_LOCKS`:
+/// The walking keys and the stick (`lateral_movement` of `/inputpermission`), by the numbers
+/// Mojang's Bedrock server sends.
+pub const LOCK_WALK: u32 = 1 << 4;
+pub const LOCK_JUMP: u32 = 1 << 6;
 
 /// PlayerAuthInput flag bits we care about.
 pub const INPUT_SNEAKING: u32 = 8;

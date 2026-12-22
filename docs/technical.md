@@ -1060,7 +1060,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   Shields (`plugin::shields`) block through vanilla's own code (`game::sim::shield`) by the
   plugin's numbers. Java clients get vanilla's `blocks_attacks` and `equippable` with these
   numbers and an item model of the two boxes that the game's code draws a shield with, put
-  into the hand by vanilla's own model files (`item/shield`, `item/shield_blocking`). Bedrock
+  into the hand by vanilla's own model files (`item/shield`, `item/shield_blocking`). (In the
+  holder's own view a Java client tilts whatever blocks and is no shield to it, as it did
+  blocking swords; the raised model's places undo that.) Bedrock
   clients raise nothing but vanilla's shield by themselves: an attachable puts the game's
   shield geometry with the plugin's picture on the arm, and the server has it up while they
   sneak. `on-shield-block` is asked once the blocked amount is known, before the shield wears.
