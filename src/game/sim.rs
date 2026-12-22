@@ -2490,6 +2490,7 @@ impl Sim {
         // Points of interest follow this tick's block changes (vanilla queues them as
         // server tasks, run once the tick is over).
         self.mobs.poi.apply_changes();
+        self.tell_places();
         self.forget_scene();
         self.flush();
     }

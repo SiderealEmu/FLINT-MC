@@ -6,7 +6,7 @@ use super::signed;
 use crate::config::Config;
 use crate::data::java_blocks::shown;
 use crate::data::{self, generated as ids};
-use crate::game::{DamageKind, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
+use crate::game::{DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
 use crate::plugin::content;
 use crate::world::ChunkPos;
@@ -3544,12 +3544,27 @@ impl Play {
                     b.var(0); // TICK_TIME
                 });
             }
-            Event::DebugValue { id, what, value } => {
-                self.c.send(cb::DEBUG_ENTITY_VALUE, |b| {
-                    b.var(*id);
+            Event::DebugValue { of, what, value } => {
+                let packet = match of {
+                    DebugOf::Entity(_) => cb::DEBUG_ENTITY_VALUE,
+                    DebugOf::Block(_) => cb::DEBUG_BLOCK_VALUE,
+                    DebugOf::Chunk(..) => cb::DEBUG_CHUNK_VALUE,
+                };
+                self.c.send(packet, |b| {
+                    match *of {
+                        DebugOf::Entity(id) => b.var(id),
+                        DebugOf::Block([x, y, z]) => b.block_pos(x, y, z),
+                        DebugOf::Chunk(x, z) => b.i64_be((z as i64) << 32 | x as u32 as i64),
+                    }
                     b.var(*what as i32);
                     b.bool(value.is_some());
                     b.extend_from_slice(value.as_deref().unwrap_or_default());
+                });
+            }
+            Event::DebugEvent { what, value } => {
+                self.c.send(cb::DEBUG_EVENT, |b| {
+                    b.var(*what as i32);
+                    b.extend_from_slice(value);
                 });
             }
             Event::MountImpulse { id, push, vel: _ } => {

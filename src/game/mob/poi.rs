@@ -394,6 +394,17 @@ impl Poi {
         }
     }
 
+    /// A chunk's records, from the lowest section up.
+    pub fn in_chunk(&self, cx: i32, cz: i32) -> impl Iterator<Item = &Record> {
+        self.cols.get(&(cx, cz)).into_iter().flat_map(|c| c.secs.values()).flat_map(|s| &s.recs)
+    }
+
+    /// The sections of all villages (`is_village`).
+    pub fn village_sections(&self) -> BTreeSet<[i32; 3]> {
+        let near = |c: i32| c - 1..=c + 1;
+        self.centers.iter().flat_map(|&(x, z, y)| near(x).flat_map(move |x| near(y).flat_map(move |y| near(z).map(move |z| [x, y, z])))).collect()
+    }
+
     /// `PoiManager.add`: false when the column is not in memory or the spot already holds
     /// that type.
     pub fn add(&mut self, pos: [i32; 3], kind: Kind) -> bool {

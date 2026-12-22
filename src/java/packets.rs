@@ -48,7 +48,10 @@ pub mod cb {
     pub const CONTAINER_SET_SLOT: i32 = 21;
     pub const COOLDOWN: i32 = 23;
     pub const DAMAGE_EVENT: i32 = 26;
+    pub const DEBUG_BLOCK_VALUE: i32 = 27;
+    pub const DEBUG_CHUNK_VALUE: i32 = 28;
     pub const DEBUG_ENTITY_VALUE: i32 = 29;
+    pub const DEBUG_EVENT: i32 = 30;
     pub const DEBUG_SAMPLE: i32 = 31;
     pub const DISCONNECT: i32 = 33;
     pub const ENTITY_EVENT: i32 = 35;

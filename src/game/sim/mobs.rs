@@ -142,8 +142,10 @@ pub(super) struct Env {
     ask_damage: bool,
     /// A plugin listens for whom mobs go after (`Cx::ask_targets`).
     ask_targets: bool,
-    /// An operator's client asked for mobs' paths (`Cx::tell_paths`).
+    /// An operator's client asked for mobs' paths (`Cx::tell_paths`)...
     tell_paths: bool,
+    /// ...or for the blocks things go through (`Cx::tell_blocks`).
+    tell_blocks: bool,
 }
 
 impl Env {
@@ -175,6 +177,7 @@ impl Env {
             ask_damage: self.ask_damage,
             ask_targets: self.ask_targets,
             tell_paths: self.tell_paths,
+            tell_blocks: self.tell_blocks,
             guard: None,
         }
     }
@@ -394,6 +397,7 @@ impl Sim {
             ask_damage: self.plugins.wants(crate::plugin::Ev::EntityDamage),
             ask_targets: self.plugins.wants(crate::plugin::Ev::Target),
             tell_paths: self.paths_are_watched(),
+            tell_blocks: self.passes_are_watched(),
             now,
         }
     }
@@ -1669,6 +1673,7 @@ impl Sim {
                     updates.push(MobUpdate::LandingDust { id });
                 }
                 Action::Snowflake { pos } => self.snowflake(pos),
+                Action::Passed { blocks } => blocks.into_iter().for_each(|(p, how)| self.passed(p, how)),
                 Action::BubbleBurst { pos } => self.bubble_burst(pos),
                 Action::Particles { name, item, pos, spread, speed, count } => self.mob_particles(name, item, pos, spread, speed, count),
                 Action::CrackBlock { by, pos: [x, y, z], stage, ticks } => {

@@ -358,6 +358,7 @@ impl Sim {
         self.stop_using(id);
         self.mobs.seen.remove(&id);
         self.mobs.seen_entities.remove(&id);
+        self.debug.forget(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dig.take().is_some() {
             self.broadcast(Event::BreakProgress { by: id, x: 0, y: 0, z: 0, stage: -1, ticks: 0 });

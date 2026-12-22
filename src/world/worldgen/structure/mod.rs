@@ -337,6 +337,11 @@ fn load() -> Registry {
     Registry { defs, sets }
 }
 
+/// Whether the ground is shaped to fit this structure (`terrain_adaptation`), by full id.
+pub fn fits_the_ground(id: &str) -> bool {
+    registry().defs.iter().any(|d| d.adapt != Adapt::None && d.full_id() == id)
+}
+
 pub fn registry() -> &'static Registry {
     static R: OnceLock<Registry> = OnceLock::new();
     R.get_or_init(load)

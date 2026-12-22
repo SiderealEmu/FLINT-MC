@@ -221,7 +221,7 @@ fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 /// `ChunkTrackingView.isInViewDistance` (`isWithinDistance` without the outer ring).
-fn in_view(center: (i32, i32), view: i32, c: (i32, i32)) -> bool {
+pub(in crate::game::sim) fn in_view(center: (i32, i32), view: i32, c: (i32, i32)) -> bool {
     let dx = ((c.0 - center.0).abs() - 1).max(0) as i64;
     let dz = ((c.1 - center.1).abs() - 1).max(0) as i64;
     let far = dx.max(dz);
@@ -496,6 +496,17 @@ fn pair(t: &mut TxNow, r: &Rx, center: (i32, i32), first: bool, conns: &mut [Opt
 }
 
 impl Sim {
+    /// How far a player's client is sent chunks (`getChunkTrackingView`); none for a Java
+    /// client that has not said yet how far it looks.
+    pub(in crate::game::sim) fn chunk_view(&self, p: &Player) -> Option<i32> {
+        match (p.view, p.snap.edition) {
+            (v, _) if v > 0 => Some(v.min(self.s.view_distance)),
+            (_, Edition::Bedrock) if p.chunk_radius > 0 => Some(p.chunk_radius.min(self.s.view_distance)),
+            (_, Edition::Bedrock) => Some(self.s.view_distance),
+            _ => None,
+        }
+    }
+
     /// The transmitters and receivers this tick.
     fn waypoint_sides(&self) -> (Vec<Tx>, Vec<Rx>) {
         let mut tx = Vec::new();
@@ -514,12 +525,7 @@ impl Sim {
             }
             // The receiver's chunk tracking view; a Java client's first wait for its view
             // distance (it comes right after joining).
-            let view = match (p.view, p.snap.edition) {
-                (v, _) if v > 0 => v.min(self.s.view_distance),
-                (_, Edition::Bedrock) if p.chunk_radius > 0 => p.chunk_radius.min(self.s.view_distance),
-                (_, Edition::Bedrock) => self.s.view_distance,
-                _ => continue,
-            };
+            let Some(view) = self.chunk_view(p) else { continue };
             if receive > 0.0 {
                 rx.push(Rx { id, pos, spectator, range: receive, view, cannot_see: p.cannot_see.clone() });
             }

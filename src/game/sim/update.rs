@@ -400,6 +400,9 @@ impl Sim {
             while let Some(u) = self.eng.upd.added.pop() {
                 self.eng.upd.stack.push(u);
             }
+            if self.debug.wants(debug_views::UPDATES) {
+                self.tell_updates();
+            }
             loop {
                 let top = self.eng.upd.stack.len() - 1;
                 let more = self.run_next(top);
@@ -415,6 +418,16 @@ impl Sim {
         self.eng.upd.stack.clear();
         self.eng.upd.added.clear();
         self.eng.upd.count = 0;
+    }
+
+    /// The blocks the update on top is about to reach, for operators who look at them
+    /// (`NeighborUpdates.forEachUpdatedPos`).
+    fn tell_updates(&self) {
+        let Some(&top) = self.eng.upd.stack.last() else { return };
+        match top {
+            Upd::Shape { pos, .. } | Upd::Simple { pos, .. } | Upd::Full { pos, .. } => self.tell_update(pos),
+            Upd::Multi { src, skip, .. } => UPDATE_ORDER.iter().filter(|&&d| d != skip).for_each(|&d| self.tell_update(rel(src, d))),
+        }
     }
 
     /// Run the next step of the update at stack index `i`; whether it has more steps.
