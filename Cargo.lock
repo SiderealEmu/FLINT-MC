@@ -904,6 +904,7 @@ dependencies = [
  "ring",
  "rsa",
  "rusqlite",
+ "rustc-hash",
  "rustls",
  "serde",
  "serde_json",

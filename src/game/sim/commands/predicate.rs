@@ -489,6 +489,8 @@ impl Sim {
     /// `NbtPredicate.getEntityTagToCompare`: players add `SelectedItem`).
     pub(super) fn ent_compare_nbt(&self, id: i32) -> Option<Compound> {
         let mut n = self.ent_nbt(id)?;
+        // `saveWithoutId`: only riders carry their type.
+        n.remove("id");
         if let Some(p) = self.players.get(&id) {
             let held = p.inv.held();
             if !held.is_empty() {

@@ -104,8 +104,7 @@ impl Sim {
         let body = [p.snap.pos.x, p.snap.pos.y + 0.9, p.snap.pos.z];
         p.inv.set(slot, stack);
         self.bundle_sound(id, bundle::REMOVE_ONE);
-        self.drop_stats(id, &out);
-        self.throw_from(id, out, false);
+        self.toss(id, out);
         let pitch = 0.8 + fastrand::f32() * 0.4;
         self.broadcast_near(at, 16.0, Event::Sound { java: "item.bundle.drop_contents", bedrock: "", pos: at, volume: 0.8, pitch });
         // Bedrock: the player's own sound, from the middle of the body (as Mojang's server sends it).

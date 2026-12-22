@@ -1,0 +1,224 @@
+//! Items, orbs, falling blocks and lit TNT kept on disk with their chunks, standing still
+//! where nobody is near, and the data commands give them (sim/entity_save.rs).
+
+use super::environment_tests::join;
+use super::redstone_tests::{sim, st};
+use super::*;
+use crate::nbt::Compound;
+
+fn cmd(s: &mut Sim, c: &str) -> String {
+    s.console_command(c, false).join("\n")
+}
+
+fn open(dir: &std::path::Path) -> Sim {
+    let world = World::open(dir, 1, 256).unwrap();
+    let mut s = Sim::new(world, Arc::new(AtomicUsize::new(0)), Settings::default());
+    for (rule, v) in [("random_tick_speed", 0), ("respawn_radius", 0), ("spawn_mobs", 0), ("advance_time", 0)] {
+        s.rules.set(rule, v);
+    }
+    for c in 0..=2 {
+        for d in 0..=2 {
+            s.world.get_block(c * 16, 0, d * 16);
+        }
+    }
+    s
+}
+
+/// Tick until `done`, giving the disk time.
+fn until(s: &mut Sim, what: &str, done: impl Fn(&Sim) -> bool) {
+    for _ in 0..400 {
+        s.run_tick();
+        if done(s) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("never: {what}");
+}
+
+/// Every one there is, by its first tag, without what a tick changes.
+fn saved(s: &Sim) -> Vec<(String, Compound)> {
+    let mut v: Vec<(String, Compound)> = s
+        .entities
+        .keys()
+        .map(|&id| {
+            let c = s.simple_nbt(id).unwrap();
+            (s.ent_tags(id).first().cloned().unwrap_or_default(), c)
+        })
+        .collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v
+}
+
+const SUMMONS: [&str; 4] = [
+    r#"summon item 4.5 -60 4.5 {Tags:["a"],NoGravity:1b,Item:{id:"minecraft:diamond_sword",count:1,components:{"minecraft:damage":7}},Age:-32768,PickupDelay:32767s,Health:3s,CustomName:"Prize",CustomNameVisible:1b,Glowing:1b,Silent:1b,data:{x:5},Owner:[I;1,2,3,4],Thrower:[I;5,6,7,8],Fire:-20s,TicksFrozen:3}"#,
+    r#"summon experience_orb 40.5 -60 4.5 {Tags:["b"],NoGravity:1b,Value:17s,Count:3,Age:-30000s,Invulnerable:1b}"#,
+    r#"summon falling_block 4.5 -40 40.5 {Tags:["c"],NoGravity:1b,BlockState:{id:"minecraft:chest",properties:{facing:"west"}},Time:-20000,DropItem:0b,CancelDrop:1b,HurtEntities:1b,FallHurtAmount:2.5f,FallHurtMax:12,TileEntityData:{CustomName:"Loot"}}"#,
+    r#"summon tnt 40.5 -40 40.5 {Tags:["d"],NoGravity:1b,fuse:20000s,block_state:"minecraft:stone",explosion_power:1.5f,owner:[I;9,10,11,12],PortalCooldown:9000}"#,
+];
+
+#[test]
+fn they_survive_a_restart_and_a_chunk_left_behind() {
+    let dir = std::env::temp_dir().join(format!("flint-simple-restart-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let before;
+    {
+        let mut s = open(&dir);
+        let (p, _r) = join(&mut s, [0.5, -60.0, 0.5]);
+        until(&mut s, "the chunks come in", |s| [(0, 0), (2, 0), (0, 2), (2, 2)].iter().all(|&c| s.entities_loaded(c)));
+        for c in SUMMONS {
+            cmd(&mut s, c);
+        }
+        before = saved(&s);
+        assert_eq!(before.len(), 4);
+        // Everybody goes far away: saved with their chunks and out of the world.
+        s.players.get_mut(&p).unwrap().snap.pos.x = 5000.5;
+        until(&mut s, "they are put away", |s| s.entities.is_empty());
+        s.players.get_mut(&p).unwrap().snap.pos.x = 0.5;
+        until(&mut s, "they come back", |s| s.entities.len() == 4);
+        s.save_mobs(true);
+        s.world.save_all();
+    }
+    let mut s = open(&dir);
+    let _p = join(&mut s, [0.5, -60.0, 0.5]);
+    until(&mut s, "they are read", |s| s.entities.len() == 4);
+    let after = saved(&s);
+    for ((tag, a), (_, b)) in before.iter().zip(&after) {
+        for (k, v) in &a.0 {
+            // What ticks on: counters, and the fall of time.
+            if matches!(k.as_str(), "Age" | "Time" | "fuse" | "PortalCooldown" | "OnGround" | "Fire") && k != "Age" || (tag == "b" && k == "Age") {
+                assert!(b.get(k).is_some(), "{tag} {k}");
+                continue;
+            }
+            assert_eq!(b.get(k), Some(v), "{tag} {k}");
+        }
+    }
+    let item = &after[0].1;
+    assert_eq!((item.int("Age"), item.int("Health"), item.str("CustomName")), (Some(-32768), Some(3), Some("Prize")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Nothing ages, falls or burns down where nobody is near.
+#[test]
+fn time_stands_still_away_from_players() {
+    let mut s = sim("simple_still");
+    s.eng.tick_all = false;
+    for cx in 0..=30 {
+        s.world.get_block(cx * 16, 0, 0);
+    }
+    let _p = join(&mut s, [0.5, -60.0, 0.5]);
+    let near = s.spawn_entity([8.5, -60.0, 0.5], [0.0; 3], Body::Item { stack: ItemStack::new(1, 1), pickup_delay: 32767 });
+    let x = (s.s.simulation_distance * 16 + 24) as f64 + 0.5;
+    let far = s.spawn_entity([x, -40.0, 0.5], [0.0; 3], Body::Item { stack: ItemStack::new(1, 1), pickup_delay: 32767 });
+    let tnt = s.spawn_primed_tnt([x, 100.0, 0.5], None, Some(3));
+    for _ in 0..10 {
+        s.tick_entities();
+    }
+    assert_eq!((s.entities[&near].age, s.entities[&far].age), (10, 0));
+    assert_eq!(s.entities[&far].pos[1], -40.0);
+    assert!(s.entities.contains_key(&tnt), "its fuse waits");
+    // A ticket (`/forceload`) sets it going.
+    cmd(&mut s, &format!("forceload add {} 0", x as i32));
+    for _ in 0..10 {
+        s.tick_entities();
+    }
+    assert!(s.entities[&far].age == 10 && s.entities[&far].pos[1] < -40.0);
+    assert!(!s.entities.contains_key(&tnt));
+}
+
+/// What a full inventory leaves of `/give` is for that player alone.
+#[test]
+fn a_gift_is_for_its_player() {
+    let mut s = sim("simple_gift");
+    let (a, _ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (b, _rb) = join(&mut s, [1.0, -60.0, 0.5]);
+    for i in 0..inventory::SIZE {
+        s.players.get_mut(&a).unwrap().inv.set(i, ItemStack::new(1, 64));
+    }
+    let name = s.players[&a].snap.name.to_string();
+    cmd(&mut s, &format!("give {name} stick 3"));
+    let (&id, e) = s.entities.iter().next().expect("it drops");
+    assert_eq!(e.owner(), Some(s.players[&a].snap.uuid));
+    s.entities.get_mut(&id).unwrap().vel = [0.0; 3];
+    s.tick_entities();
+    assert!(s.entities.contains_key(&id), "nobody else takes it");
+    s.players.get_mut(&a).unwrap().inv.set(5, ItemStack::EMPTY);
+    s.tick_entities();
+    assert!(!s.entities.contains_key(&id));
+    assert!(!(0..inventory::SIZE).any(|i| s.players[&b].inv.slots[i].info().name == "stick"));
+}
+
+/// Oh Shiny: an item knows who threw it, and that player hears of the piglin that takes it.
+#[test]
+fn a_piglin_takes_gold_somebody_threw() {
+    let mut s = sim("simple_thrower");
+    s.rules.set("spawn_mobs", 0);
+    let (p, _r) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.adv_join(p);
+    let gold = super::redstone_tests::stack("gold_ingot", 1).id;
+    s.toss(p, ItemStack::new(gold, 1));
+    let (&id, e) = s.entities.iter().next().unwrap();
+    assert_eq!(e.more.as_ref().unwrap().thrower, Some(s.players[&p].snap.uuid));
+    let e = s.entities.get_mut(&id).unwrap();
+    (e.pos, e.vel) = ([4.5, -60.0, 0.5], [0.0; 3]);
+    s.players.get_mut(&p).unwrap().snap.pos.x = -8.5;
+    cmd(&mut s, "summon piglin 4.5 -60 0.5 {IsImmuneToZombification:1b,CanPickUpLoot:1b,OnGround:1b}");
+    let shiny = s.cmd.adv.tree.get("minecraft:nether/distract_piglin").unwrap();
+    until(&mut s, "Oh Shiny", |s| s.cmd.adv.is_done(p, shiny));
+}
+
+/// A falling chest hands its block entity what it fell with.
+#[test]
+fn a_falling_chest_keeps_its_contents() {
+    let mut s = sim("simple_chest");
+    let _p = join(&mut s, [0.5, -60.0, 0.5]);
+    cmd(&mut s, r#"summon falling_block 5.5 -59 5.5 {BlockState:"minecraft:chest",Time:1,TileEntityData:{Items:[{Slot:4b,id:"minecraft:apple",count:3}]}}"#);
+    for _ in 0..20 {
+        s.run_tick();
+    }
+    assert_eq!(s.bs([5, -60, 5]), st("chest", &[]));
+    assert!(cmd(&mut s, "data get block 5 -60 5 Items").contains("minecraft:apple"));
+}
+
+/// `Entity.load` puts what the data leaves out back to its default.
+#[test]
+fn left_out_data_is_the_default() {
+    let mut s = sim("simple_defaults");
+    let _p = join(&mut s, [0.5, -60.0, 0.5]);
+    cmd(&mut s, r#"summon falling_block 5 -50 5 {BlockState:"minecraft:anvil"}"#);
+    cmd(&mut s, "summon tnt 6 -50 5");
+    let out = saved(&s);
+    let of = |id: &str| out.iter().map(|o| &o.1).find(|c| c.str("id") == Some(id)).unwrap();
+    let anvil = of("minecraft:falling_block");
+    assert_eq!((anvil.int("HurtEntities"), anvil.int("DropItem"), anvil.int("FallHurtMax")), (Some(1), Some(1), Some(40)));
+    assert_eq!(of("minecraft:tnt").int("fuse"), Some(80));
+    // Without an Item it is gone at once, though vanilla says otherwise.
+    let there = s.entities.len();
+    assert!(cmd(&mut s, "summon item 5 -50 5").contains("Summoned new Air"));
+    assert_eq!(s.entities.len(), there);
+}
+
+/// A chunk left and wanted again while the disk is still busy with the first time it was
+/// read: what was put away in between must not be lost.
+#[test]
+fn a_slow_disk_loses_nothing() {
+    let mut s = sim("simple_slow");
+    s.eng.tick_all = false;
+    let _p = join(&mut s, [0.5, -60.0, 0.5]);
+    s.world.get_block(4000, 0, 0);
+    let run = |s: &mut Sim, n: usize| (0..n).for_each(|_| s.run_tick());
+    let disk = s.mob_store().stall();
+    cmd(&mut s, "forceload add 4000 0");
+    run(&mut s, 6);
+    cmd(&mut s, r#"summon item 4000.5 -60 0.5 {Item:{id:"minecraft:stick"}}"#);
+    cmd(&mut s, "summon cow 4004.5 -60 0.5 {NoAI:1b,Tags:[\"mine\"]}");
+    // Other animals may come with the fresh chunk.
+    let cows = |s: &Sim| s.mobs.list.values().filter(|m| m.tags.iter().any(|t| t == "mine")).count();
+    cmd(&mut s, "forceload remove 4000 0");
+    run(&mut s, 6);
+    assert!(s.entities.is_empty() && cows(&s) == 0, "put away");
+    cmd(&mut s, "forceload add 4000 0");
+    run(&mut s, 6);
+    drop(disk);
+    until(&mut s, "they come back", |s| s.entities.len() == 1 && cows(s) == 1);
+}

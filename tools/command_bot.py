@@ -81,6 +81,36 @@ def render(c):
         s = render(c['fallback']) if 'fallback' in c else (f'[{name} head]' if name else '[unknown player head]')
     return s + ''.join(render(x) for x in c.get('extra', []))
 
+# How chat types show in English, by registry id (`minecraft:chat_type`, in id order).
+CHAT_TYPES = ['<{0}> {1}', '* {0} {1}', '{0} whispers to you: {1}', 'You whisper to {2}: {1}', '[{0}] {1}', '{2} <{0}> {1}', '-> {2} <{0}> {1}']
+
+def decorated(b, i, content):
+    """The chat type, sender and target at b[i:], put around the content."""
+    ty, i = rvi(b, i)
+    name, i = text(b, i)
+    target = text(b, i + 1)[0] if b[i] else ''
+    return CHAT_TYPES[ty - 1].format(name, content, target)
+
+def player_chat(b):
+    """PLAYER_CHAT as the client shows it."""
+    _, i = rvi(b, 0)
+    _, i = rvi(b, i + 16)
+    i += 257 if b[i] else 1
+    n, i = rvi(b, i)
+    body = b[i:i + n].decode('utf-8', 'replace'); i += n + 16
+    seen, i = rvi(b, i)
+    for _ in range(seen):
+        ref, i = rvi(b, i)
+        i += 256 if ref == 0 else 0
+    if b[i]:
+        body, i = text(b, i + 1)
+    else:
+        i += 1
+    mask, i = rvi(b, i)
+    if mask == 2:
+        n, i = rvi(b, i); i += 8 * n
+    return decorated(b, i, body)
+
 class Bot(javabot.Client):
     def __init__(self, name, out):
         super().__init__(name, out)
@@ -91,6 +121,10 @@ class Bot(javabot.Client):
             self.pk.append((pid, data))
             if pid == 125:
                 t, j = text(data, 0); self.chat.append(t)
+            elif pid == 67:
+                self.chat.append(player_chat(data))
+            elif pid == 34:
+                t, j = text(data, 0); self.chat.append(decorated(data, j, t))
             elif pid == 33:
                 t, _ = text(data, 0); self.kicked = t
         super().on_packet(pid, data)
@@ -251,8 +285,8 @@ def main():
     r = op.run('enchant CmdOp sharpness 2')
     expect('Diamond Sword cannot support that enchantment' in r, f'/enchant refuses a second sharpness ({r})')
     r = op.run('rotate CmdOp 90 10')
-    tp = op.got(74)
-    rot = struct.unpack('>ff', tp[-1][rvi(tp[-1], 0)[1] + 48:][:8]) if tp else None
+    tp = op.got(75)
+    rot = struct.unpack('>f?f?', tp[-1])[::2] if tp else None
     expect('Rotated CmdOp' in r and rot == (90.0, 10.0), f'/rotate turns the player ({r}, {rot})')
     r = op.run('spreadplayers 0 0 1 5 false CmdOp')
     expect('Spread 1 entity/entities around 0.5, 0.5 with an average distance of 0.00 block(s) apart' in r and op.pos and abs(op.pos[0] - 0.5) <= 5.5, f'/spreadplayers ({r}, {op.pos})')
@@ -351,7 +385,7 @@ def main():
     r = op.run('execute if entity @e[type=pig]', 0.8)
     expect('Test failed' in r, f'killed mobs are gone ({r})')
     r = op.run(f'summon item 3 {y + 1} 3')
-    expect('Unable to summon entity due to duplicate UUIDs' in r, f'/summon item with no item, like vanilla ({r})')
+    expect('Summoned new Air' in r, f'/summon item with no item, like vanilla ({r})')
     r = op.run(f'summon item 3 {y + 1} 3 {{Item:{{id:"minecraft:stone",count:3}}}}')
     expect('Summoned new Stone' in r, f'/summon item ({r})')
     op.run('kill @e[type=item]')
@@ -507,7 +541,7 @@ def main():
     r = list(op.run('recipe give CmdOp minecraft:repair_item'))
     expect(any("Can't find element 'minecraft:repair_item' of type 'minecraft:recipe'" in x for x in r), f'special recipes cannot be learned ({r})')
     r = list(op.run('recipe give CmdOp *', 1.0))
-    expect('Unlocked 1791 recipe(s) for CmdOp' in r, f'/recipe give * learns every vanilla learnable recipe ({r})')
+    expect('Unlocked 1798 recipe(s) for CmdOp' in r, f'/recipe give * learns every vanilla learnable recipe ({r})')
 
     # /forceload
     ow = 'minecraft:overworld'
@@ -616,7 +650,8 @@ def main():
     r = list(op.run('fillbiome 0 -64 0 100 319 100 minecraft:desert'))
     expect(any('Too many blocks in the specified volume (maximum 32768, but specified 3917184)' in x for x in r), f'/fillbiome volume limit ({r})')
 
-    # /advancement
+    # /advancement (mining a stone for /loot above gave this one already)
+    op.run('advancement revoke CmdOp only minecraft:story/mine_stone')
     r = list(op.run('advancement grant CmdOp only minecraft:story/mine_stone get_stone'))
     adv = op.got(134)
     expect("Granted criterion 'get_stone' of advancement [Stone Age] to CmdOp" in r and 'CmdOp has made the advancement [Stone Age]' in r and adv,
