@@ -83,7 +83,8 @@ impl Sim {
     /// False while the game is frozen (only players tick).
     pub(in crate::game::sim) fn tick_rate_begin(&mut self) -> bool {
         let tr = &mut self.cmd.tick;
-        if tr.sprinting() {
+        // `checkShouldSprintThisTick`: the first tick out of a frozen game is not counted.
+        if tr.sprinting() && tr.run_game {
             if tr.sprint_remaining > 0 {
                 tr.sprint_remaining -= 1;
                 tr.sprint_start = Some(Instant::now());
@@ -281,5 +282,19 @@ mod tests {
             t.tick_rate_begin();
         }
         assert!(!t.tick_period().1 && t.awake_while_empty(), "a second more after it");
+    }
+
+    /// Vanilla runs one tick more than asked for when the game was frozen before.
+    #[test]
+    fn a_sprint_out_of_a_frozen_game() {
+        let mut t = sim("frozen-sprint");
+        let mut ran = |t: &mut crate::game::sim::Sim, c: &str| {
+            t.console_command(c, false);
+            (0..12).filter(|_| t.tick_rate_begin()).count()
+        };
+        assert_eq!(ran(&mut t, "tick freeze"), 0);
+        assert_eq!(ran(&mut t, "tick sprint 3"), 4);
+        assert_eq!(ran(&mut t, "tick step 3"), 3);
+        assert_eq!(ran(&mut t, "tick unfreeze"), 12);
     }
 }

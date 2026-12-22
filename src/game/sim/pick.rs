@@ -109,7 +109,7 @@ impl Sim {
             Some(m) if !m.removed => m.bb(),
             Some(_) => return,
             None => match self.players.get(&target) {
-                Some(t) => Aabb::at([t.snap.pos.x, t.snap.pos.y, t.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT),
+                Some(t) => t.bb(),
                 None => return,
             },
         };

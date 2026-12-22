@@ -171,7 +171,7 @@ impl Sim {
 
     /// `Level.getEntities(null, box)`: whether anything at all (but spectators) is in a box.
     fn any_entity_in(&self, bb: &Aabb) -> bool {
-        self.players.values().any(|p| p.gamemode != 3 && Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).intersects(bb))
+        self.players.values().any(|p| p.gamemode != 3 && p.bb().intersects(bb))
             || self.mobs.list.values().any(|m| !m.removed && m.bb().intersects(bb))
             || self.entities.values().any(|e| {
                 let s = e.size();

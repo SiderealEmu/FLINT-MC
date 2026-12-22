@@ -667,7 +667,7 @@ impl Sim {
             .players
             .values()
             .filter(|p| !p.dead && p.gamemode != 3 && p.inv.slots[slot].is_empty())
-            .filter(|p| Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&bb))
+            .filter(|p| p.bb().intersects(&bb))
             .map(|p| p.snap.id)
             .min();
         let Some(id) = target else { return Res::Failure };

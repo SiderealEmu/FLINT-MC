@@ -37,10 +37,8 @@ impl TargetBase {
         if !super::can_attack(m, cx, &t) {
             return false;
         }
-        if let (Some(a), Some(b)) = (&m.team, &t.team) {
-            if a == b {
-                return false;
-            }
+        if t.team.is_some() && cx.scene.team_of(m) == t.team {
+            return false;
         }
         let within = follow_distance(m) * self.range_scale;
         if m.dist_sqr(t.pos) > within * within {
@@ -303,7 +301,7 @@ impl HurtByTarget {
             if m.t.is_a(super::super::types_gen::base::TAMABLEANIMAL) && o.owner != m.owner {
                 continue;
             }
-            if by_ent.as_ref().is_some_and(|b| allied_ents(o, b)) {
+            if by_ent.as_ref().is_some_and(|b| super::ents_allied(o, b)) {
                 continue;
             }
             if self.ignore_alert.is_some_and(|f| f(o.ty)) {
@@ -324,21 +322,6 @@ impl Default for HurtByTarget {
     fn default() -> Self {
         HurtByTarget::new()
     }
-}
-
-/// `isAlliedTo` between two other entities (teams and owners).
-fn allied_ents(a: &Ent, b: &Ent) -> bool {
-    if let (Some(x), Some(y)) = (&a.team, &b.team) {
-        if x == y {
-            return true;
-        }
-    }
-    if let Some(o) = a.owner {
-        if a.has(Ent::TAME) && (b.uuid == o || b.owner == Some(o)) {
-            return true;
-        }
-    }
-    false
 }
 
 impl Goal for HurtByTarget {
@@ -421,6 +404,11 @@ impl Goal for OwnerTarget {
         }
         let Some(t) = cx.scene.get(id).cloned() else { return false };
         if !self.base.can_attack(m, cx, &t, Targeting::combat()) {
+            return false;
+        }
+        // `Wolf.wantsToAttack`: not a player its owner may not harm (`canHarmPlayer`).
+        let teams = &cx.scene.teams;
+        if t.player && owner.player && m.ty == super::super::types_gen::id::WOLF && !(teams.pvp && teams.may_harm(&owner.team, &t.team)) {
             return false;
         }
         let b = m.b;

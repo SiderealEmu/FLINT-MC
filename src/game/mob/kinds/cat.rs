@@ -326,9 +326,6 @@ impl Behavior for Cat {
             (s.stray_ambient, "ambient")
         }
     }
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        120
-    }
     fn hurt_sound(&self, m: &Mob, _d: &Damage) -> (&'static str, &'static str) {
         (hurt_or_default(sounds(m).hurt), "hurt")
     }

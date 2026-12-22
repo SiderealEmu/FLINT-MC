@@ -661,10 +661,10 @@ pub fn remove_all_effects(m: &mut Mob) -> bool {
     true
 }
 
+/// What others see of it follows at the end of the tick (`updateDirtyEffects`).
 fn effects_changed(m: &mut Mob) {
     m.effects_dirty = true;
     refresh_effect_attrs(m);
-    m.refresh_look();
 }
 
 /// Attribute modifiers from effects (speed, slowness, strength...).

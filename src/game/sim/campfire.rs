@@ -239,7 +239,7 @@ impl Sim {
         if p.dead || !p.survival_like() {
             return;
         }
-        let b = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
+        let b = p.bb();
         let lo = b.min.map(|v| (v + 1e-5).floor() as i32);
         let hi = b.max.map(|v| (v - 1e-5).floor() as i32);
         let r = registry();

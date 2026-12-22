@@ -58,7 +58,7 @@ impl Sim {
     pub(super) fn player_infested(&mut self, id: i32) {
         let Some(p) = self.players.get(&id) else { return };
         let s = &p.snap.pos;
-        let out = infested(&p.effects, [s.x, s.y, s.z], PLAYER_HEIGHT as f32, s.yaw, s.pitch, &mut fastrand::f32);
+        let out = infested(&p.effects, [s.x, s.y, s.z], p.height() as f32, s.yaw, s.pitch, &mut fastrand::f32);
         self.infested_out(out);
     }
 
@@ -70,7 +70,7 @@ impl Sim {
             return;
         }
         p.effects_dirty = true;
-        let who = Fallen { id, pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], size: [PLAYER_WIDTH as f32, PLAYER_HEIGHT as f32], player: true };
+        let who = Fallen { id, pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], size: [p.width() as f32, p.height() as f32], player: true };
         self.effects_end(who, &effects.iter().map(|e| e.id).collect::<Vec<_>>());
     }
 

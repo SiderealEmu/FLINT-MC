@@ -35,7 +35,7 @@ impl Sim {
         let stack = p.inv.slots[slot].clone();
         let creative = p.gamemode == 1;
         let (eye, yaw, pitch) = (p.eye(), p.snap.pos.yaw, p.snap.pos.pitch);
-        let pbox = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
+        let pbox = p.bb();
         let world = self.world.clone();
         let region = Region::new(&world);
         // getPlayerPOVHitResult: block interaction range along the view, outlines and fluids.
@@ -74,7 +74,7 @@ impl Sim {
             return false;
         }
         let blocked_by_player = self.players.values().any(|o| {
-            !o.dead && o.gamemode != 3 && Aabb::at([o.snap.pos.x, o.snap.pos.y, o.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&bb)
+            !o.dead && o.gamemode != 3 && o.bb().intersects(&bb)
         });
         let blocked_by_mob = self.mobs.list.values().any(|o| !o.removed && o.alive() && (o.solid || o.b.pushable(o)) && o.bb().intersects(&bb));
         if blocked_by_player || blocked_by_mob {

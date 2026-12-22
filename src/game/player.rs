@@ -53,6 +53,8 @@ pub struct Player {
     /// Bumped when the ender chest inventory changes (screens skip unchanged sources).
     pub ender_version: u32,
     pub gamemode: u8,
+    /// The scoreboard team the player is on.
+    pub team: Option<Arc<str>>,
     pub health: f32,
     pub absorption: f32,
     pub food: u8,
@@ -352,6 +354,7 @@ impl Player {
             window: 0,
             book: Default::default(),
             gamemode,
+            team: None,
             health: 20.0,
             absorption: 0.0,
             effects: Vec::new(),
@@ -463,8 +466,37 @@ impl Player {
         l
     }
 
+    /// Where the feet are.
+    pub fn feet(&self) -> [f64; 3] {
+        [self.snap.pos.x, self.snap.pos.y, self.snap.pos.z]
+    }
+
+    /// `getDimensions(pose)`: the width of the box; sleepers are small cubes, not scaled.
+    pub fn width(&self) -> f64 {
+        super::stance::width(self.stance.pose) * self.scale()
+    }
+
+    /// The height of the box: lower for sneaking, crawling, swimming and gliding players.
+    pub fn height(&self) -> f64 {
+        super::stance::height(self.stance.pose) * self.scale()
+    }
+
+    pub fn eye_height(&self) -> f64 {
+        super::stance::eye_height(self.stance.pose) * self.scale()
+    }
+
+    /// The `scale` attribute (a sleeper's box ignores it).
+    pub fn scale(&self) -> f64 {
+        if self.stance.pose == super::stance::pose::SLEEPING { 1.0 } else { self.attr(super::attribute::SCALE) }
+    }
+
+    /// The player's box, which follows its pose.
+    pub fn bb(&self) -> super::physics::Aabb {
+        super::physics::Aabb::at(self.feet(), self.width(), self.height())
+    }
+
     pub fn eye(&self) -> [f64; 3] {
-        [self.snap.pos.x, self.snap.pos.y + 1.62, self.snap.pos.z]
+        [self.snap.pos.x, self.snap.pos.y + self.eye_height(), self.snap.pos.z]
     }
 
     /// Award a statistic at the player's next tick (for code without the game at hand).

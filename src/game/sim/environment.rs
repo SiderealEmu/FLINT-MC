@@ -78,16 +78,6 @@ pub(super) fn freeze_for(p: &mut Player, ticks: i32) {
     }
 }
 
-/// A player's height: crouching players are 1.5 blocks tall.
-/// The player's box height and eye height follow its pose (sim/stance.rs).
-pub(super) fn height(p: &Player) -> f64 {
-    crate::game::stance::height(p.stance.pose)
-}
-
-pub(super) fn eye_y(p: &Player) -> f64 {
-    p.snap.pos.y + crate::game::stance::eye_height(p.stance.pose)
-}
-
 /// The inside of a cauldron that does something to entities in it.
 pub(super) fn cauldron_content(state: u16, sp: Special) -> Option<[f64; 6]> {
     match sp {
@@ -119,7 +109,7 @@ impl Sim {
     /// The player's box (shrunk by 0.001) touches a fluid of this kind: vanilla
     /// `updateFluidHeightAndDoFluidPushing` (`isInWater`, `isInLava`).
     fn player_in_fluid(&self, p: &Player, kind: u8) -> bool {
-        let b = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, height(p));
+        let b = p.bb();
         let (lo, hi) = (b.min.map(|v| (v + 0.001).floor() as i32), b.max.map(|v| (v - 0.001).floor() as i32));
         for x in lo[0]..=hi[0] {
             for y in lo[1]..=hi[1] {
@@ -136,7 +126,7 @@ impl Sim {
 
     /// `Entity.isEyeInFluid(WATER)`: the eyes (a ninth of a block lower) are under water.
     pub(super) fn player_eye_in_water(&self, p: &Player) -> bool {
-        let ey = eye_y(p) - 0.11111111f32 as f64;
+        let ey = p.eye()[1] - 0.11111111f32 as f64;
         let (x, y, z) = (p.snap.pos.x.floor() as i32, ey.floor() as i32, p.snap.pos.z.floor() as i32);
         let (f, h) = self.fluid_height_at(x, y, z);
         f.kind == crate::data::behavior::WATER && y as f64 + h > ey
@@ -147,8 +137,8 @@ impl Sim {
         if p.gamemode == 3 {
             return false;
         }
-        let w = PLAYER_WIDTH * 0.8;
-        let e = [p.snap.pos.x, eye_y(p), p.snap.pos.z];
+        let w = p.width() * 0.8;
+        let e = p.eye();
         let eb = Aabb { min: [e[0] - w / 2.0, e[1] - 5.0e-7, e[2] - w / 2.0], max: [e[0] + w / 2.0, e[1] + 5.0e-7, e[2] + w / 2.0] };
         let reg = registry();
         for x in eb.min[0].floor() as i32..=eb.max[0].floor() as i32 {
@@ -175,7 +165,7 @@ impl Sim {
     /// `Entity.isInRain`: rain falls on the feet or the head.
     pub(super) fn player_in_rain(&self, p: &Player) -> bool {
         let (x, y, z) = (p.snap.pos.x.floor() as i32, p.snap.pos.y.floor() as i32, p.snap.pos.z.floor() as i32);
-        self.is_raining_at([x, y, z]) || self.is_raining_at([x, (p.snap.pos.y + height(p)).floor() as i32, z])
+        self.is_raining_at([x, y, z]) || self.is_raining_at([x, (p.snap.pos.y + p.height()).floor() as i32, z])
     }
 
     /// One tick of the world acting on a player.
@@ -201,7 +191,7 @@ impl Sim {
         let in_lava = self.player_in_lava(p);
         let in_wall = self.player_in_wall(p);
         let eye_water = self.player_eye_in_water(p) && {
-            let e = [p.snap.pos.x.floor() as i32, eye_y(p).floor() as i32, p.snap.pos.z.floor() as i32];
+            let e = [p.snap.pos.x.floor() as i32, p.eye()[1].floor() as i32, p.snap.pos.z.floor() as i32];
             kind::of(self.world.get_block(e[0], e[1], e[2])) != Kind::BubbleColumn
         };
         let mut hurts: Vec<(DamageKind, f32)> = Vec::new();
@@ -263,7 +253,7 @@ impl Sim {
         let was_on_fire = p.env.fire > 0;
         let was_freezing = p.env.frozen > 0;
         let prev_fire = p.env.fire;
-        let b = Aabb::at(pos, PLAYER_WIDTH, height(p));
+        let b = Aabb::at(pos, p.width(), p.height());
         let mut hurts: Vec<(DamageKind, f32)> = Vec::new();
         let mut wither = false;
         // `MagmaBlock.stepOn`: careful (sneaking) steps and frost walker don't burn.

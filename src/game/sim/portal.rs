@@ -291,10 +291,10 @@ impl Sim {
             return;
         }
         let Some(p) = self.players.get(&id) else { return };
-        let height = if p.env.sneaking { 1.5 } else { PLAYER_HEIGHT };
+        let height = p.height();
         let t = Traveller {
             pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z],
-            width: PLAYER_WIDTH,
+            width: p.width(),
             height,
             centred: true,
             player: Some(id),

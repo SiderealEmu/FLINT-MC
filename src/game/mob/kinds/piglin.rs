@@ -1121,6 +1121,10 @@ impl Behavior for Piglin {
             crossbow::perform_attack(m, cx, t, 1.6);
         }
     }
+    /// `AbstractPiglin.playAmbientSound`: silent unless idle.
+    fn play_ambient(&self, m: &mut Mob, _cx: &mut Cx) -> bool {
+        !m.ai.mind.is_active(Activity::Idle)
+    }
     fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
         sound_for_activity(m)
     }

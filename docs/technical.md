@@ -1397,6 +1397,18 @@ identity, so a login naming a player who is already on the console is taken as a
   components out of a dispenser on both servers in half a minute: names, variants, colours,
   custom data, entity data of the egg's own type and of others (TNT, an armour stand, a cart),
   a peaceful world. What comes out carries the same.
+- **What mobs do by themselves.**
+  [`tools/parity/behave_sweep.py`](../tools/parity/behave_sweep.py) lets every mob loose many
+  times over, six at once in far corners of the world and at sprint speed: four of a kind on an
+  empty plain by day and by night, one against a player who stands still, four that are hurt and
+  killed. It counts how far they walk, how often they rest, what they are heard and seen doing
+  and what they do to the player. Mobs roll dice, so it compares averages and only names what
+  differs by far more than the scatter from run to run.
+- **Shoves.** [`tools/parity/push_sweep.py`](../tools/parity/push_sweep.py) has a player and mobs
+  without AI touch in 31 ways (on a ladder, over a sneaker's head, shulkers, bats, sleeping foxes,
+  mounts, small and large players, teams with each collision rule) and reads what each mob is
+  given in a tick: the same to the fourth decimal and further. Two of the cases, where a player
+  is shoved out of reach and slides back again, can be one tick apart and are listed then.
 - **Boats.** [`tools/parity/entity_run.py`](../tools/parity/entity_run.py) plays the same
   scenario on a vanilla 26.4.1 server and on Flint over RCON, stepping the game one tick at
   a time and reading every entity's position and velocity

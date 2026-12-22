@@ -3,6 +3,7 @@
 
 use crate::game::physics::Aabb;
 use std::collections::HashMap;
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// One entity as others see it this tick.
@@ -126,6 +127,8 @@ impl Ent {
     pub const SWIMMING: u64 = 1 << 41;
     /// A panda with an aggressive character: it joins in when another one is hurt.
     pub const HOT_TEMPERED: u64 = 1 << 42;
+    /// A mob with an `onClimbable` of its own: ladders mean nothing to it.
+    pub const NO_LADDERS: u64 = 1 << 43;
 
     /// A horse that may become a parent (`AbstractHorse.canParent`): tame, grown, unhurt,
     /// in love, ridden by nobody and riding nothing.
@@ -225,6 +228,74 @@ pub struct Scene {
     pub llamas: Vec<LlamaEnt>,
     /// The level's raids, by id.
     pub raids: Vec<super::raid::RaidInfo>,
+    /// The scoreboard's teams with rules for shoving or harming each other.
+    pub teams: Teams,
+}
+
+/// What the scoreboard's teams say about who shoves and who harms whom.
+#[derive(Clone, Debug, Default)]
+pub struct Teams {
+    /// Players may harm each other (the `pvp` game rule).
+    pub pvp: bool,
+    /// The teams that are not as teams come: as a rule none.
+    pub rules: Vec<TeamRule>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TeamRule {
+    pub name: Arc<str>,
+    pub collision: Collision,
+    pub friendly_fire: bool,
+}
+
+/// `Team.CollisionRule`. The names are the game's: `pushOwnTeam` spares the own team, and
+/// `pushOtherTeams` shoves nobody else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Collision {
+    Always,
+    Never,
+    PushOtherTeams,
+    PushOwnTeam,
+}
+
+impl Collision {
+    pub fn by_name(name: &str) -> Collision {
+        match name {
+            "never" => Collision::Never,
+            "pushOtherTeams" => Collision::PushOtherTeams,
+            "pushOwnTeam" => Collision::PushOwnTeam,
+            _ => Collision::Always,
+        }
+    }
+}
+
+type Team = Option<Arc<str>>;
+
+impl Teams {
+    fn rule(&self, team: &Team) -> Option<&TeamRule> {
+        let name = team.as_ref()?;
+        self.rules.iter().find(|r| r.name == *name)
+    }
+
+    /// The part of `EntitySelector.pushableBy` about teams: whether somebody on team `a`
+    /// shoves somebody on team `b`.
+    pub fn may_push(&self, a: &Team, b: &Team) -> bool {
+        if self.rules.is_empty() {
+            return true;
+        }
+        let collision = |t| self.rule(t).map_or(Collision::Always, |r| r.collision);
+        let (ours, theirs) = (collision(a), collision(b));
+        let either = |c| ours == c || theirs == c;
+        if either(Collision::Never) {
+            return false;
+        }
+        if a.is_some() && a == b { !either(Collision::PushOwnTeam) } else { !either(Collision::PushOtherTeams) }
+    }
+
+    /// `doTeamsAllowDamage`: team mates harm each other only with friendly fire.
+    pub fn may_harm(&self, a: &Team, b: &Team) -> bool {
+        a.is_none() || a != b || self.rule(a).is_none_or(|r| r.friendly_fire)
+    }
 }
 
 /// A villager as the others see it this tick: what `PoiCompetitorScan`, `YieldJobSite` and
@@ -334,6 +405,11 @@ impl Scene {
             self.ents.push(e);
             return;
         };
+        let mut e = e;
+        if e.team.is_none() && e.has(Ent::TAME) {
+            // The team its owner lent it (`mob_scene`).
+            e.team = self.ents[i as usize].team.clone();
+        }
         let (old, new) = (key(&self.ents[i as usize]), key(&e));
         if old != new {
             if let Some(cell) = self.grid.get_mut(&old) {
@@ -406,6 +482,11 @@ impl Scene {
             next = self.get(v).and_then(|e| e.vehicle);
         }
         cur
+    }
+
+    /// `getTeam`: the mob's own team or, for a tamed animal, its owner's.
+    pub fn team_of(&self, m: &super::Mob) -> Option<Arc<str>> {
+        m.team.clone().or_else(|| if m.owner.is_some() { self.get(m.id)?.team.clone() } else { None })
     }
 
     pub fn player_by_uuid(&self, u: Uuid) -> Option<&Ent> {

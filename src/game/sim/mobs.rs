@@ -16,7 +16,7 @@ pub(super) use spawner::spawn_box;
 
 use super::*;
 use crate::game::mob::kinds::Interact;
-use crate::game::mob::scene::Ent;
+use crate::game::mob::scene::{Collision, Ent, TeamRule, Teams};
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene, SpawnReason, combat};
@@ -157,7 +157,9 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     };
     set(Ent::ALIVE, m.alive());
     set(Ent::LIVING, m.t.has(mob::MobType::LIVING));
-    set(Ent::PUSHABLE, m.b.pushable(m));
+    let climbs = m.b.climbing(m);
+    set(Ent::PUSHABLE, m.b.pushable(m) && climbs != Some(true));
+    set(Ent::NO_LADDERS, climbs.is_some() || m.ty == mob::types_gen::id::PARROT);
     set(Ent::INVISIBLE, m.has_effect(crate::game::effect::INVISIBILITY));
     set(Ent::BABY, m.is_baby());
     set(Ent::ON_GROUND, m.on_ground);
@@ -282,8 +284,8 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         player: true,
         pos,
         vel: [0.0; 3],
-        bb: Aabb::at(pos, PLAYER_WIDTH, PLAYER_HEIGHT),
-        eye_height: 1.62,
+        bb: p.bb(),
+        eye_height: p.eye_height(),
         yaw: p.snap.pos.yaw,
         head_yaw: p.snap.pos.yaw,
         pitch: p.snap.pos.pitch,
@@ -295,7 +297,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         owner: None,
         target: None,
         looting: held.enchantment("looting") as u8,
-        team: None,
+        team: p.team.clone(),
         // LivingEntity.baseTick forgets an attacker after 100 ticks.
         hurt_by: p.hurt_by.filter(|&(_, t)| now.saturating_sub(t) <= 100),
         hurt_mob: p.hurt_mob,
@@ -345,8 +347,12 @@ impl Sim {
         let mut lead_holders = Vec::new();
         // Leads that still look for their holder (for a tick after a load, as a rule).
         let mut waiting = Vec::new();
+        let teams = !self.cmd.scores.teams.is_empty();
         for m in self.mobs.list.values().filter(|m| !m.removed) {
             ents.push(mob_ent(m));
+            if teams {
+                self.lend_team(m, ents.last_mut().expect("just added"));
+            }
             match m.leash {
                 Some(mob::Leash::Entity(h, _)) if h < m.id && self.mobs.list.contains_key(&h) => lead_holders.push(h),
                 Some(mob::Leash::Uuid(u)) => waiting.push((m.id, u)),
@@ -362,6 +368,7 @@ impl Sim {
         lead_holders.sort_unstable();
         lead_holders.dedup();
         s.lead_holders = lead_holders;
+        s.teams = self.scene_teams();
         s.open = self.openers.keys().copied().collect();
         s.full_hives = self.eng.spawners.hive.iter().filter(|(_, h)| h.full()).map(|(p, _)| *p).collect();
         // The list is by id, so the villagers come sorted.
@@ -393,6 +400,71 @@ impl Sim {
             s.set_items(items);
         }
         s
+    }
+
+    /// `TamableAnimal.getTeam`: a tamed animal on no team counts for its owner's.
+    fn lend_team(&self, m: &Mob, e: &mut Ent) {
+        if e.team.is_none() && m.owner.is_some() && m.t.is_a(mob::types_gen::base::TAMABLEANIMAL) {
+            e.team = self.players.all().find(|p| Some(p.snap.uuid) == m.owner).and_then(|p| p.team.clone());
+        }
+    }
+
+    /// What the teams of the scoreboard say about shoving and harming.
+    fn scene_teams(&self) -> Teams {
+        let rules = self
+            .cmd
+            .scores
+            .teams
+            .iter()
+            .map(|t| TeamRule { name: Arc::from(t.name.as_str()), collision: Collision::by_name(&t.collision), friendly_fire: t.friendly_fire })
+            .filter(|r| r.collision != Collision::Always || !r.friendly_fire)
+            .collect();
+        Teams { pvp: self.s.pvp, rules }
+    }
+
+    /// `ServerPlayer.pushEntities`: each player shoves the mobs and players it touches, and
+    /// is shoved back. Vanilla does it at the end of the player's own tick, from where the
+    /// server's copy of the player got to (`Player::slid`): somebody shoved hard enough no
+    /// longer touches what shoves them. Not while the game is frozen.
+    fn players_push(&mut self, scene: &Scene, region: &Region) {
+        let ids: Vec<i32> = self.players.values().filter(|p| !p.dead && p.gamemode != 3).map(|p| p.snap.id).collect();
+        for id in ids {
+            let Some(p) = self.players.get(&id) else { continue };
+            let slid = p.melee.slid;
+            let at = [0, 1, 2].map(|a| p.feet()[a] + slid[a]);
+            let bb = Aabb::at(at, p.width(), p.height());
+            let me = scene.get(id);
+            let root = scene.root(id, p.vehicle);
+            let moves = p.is_flying() || !mob::motion::climbs_at(region, at.map(|v| v.floor() as i32));
+            let mut pushed = [0.0; 3];
+            for e in scene.near(&bb) {
+                // Boats and carts see to both sides themselves.
+                if e.id == id || !e.pushable() || !e.living() || !e.bb.intersects(&bb) || mob::motion::climbing(e, region) {
+                    continue;
+                }
+                if scene.root(e.id, e.vehicle) == root || me.is_some_and(|me| !scene.teams.may_push(&me.team, &e.team)) {
+                    continue;
+                }
+                // `Shulker.push`, and sleepers: nothing comes of it.
+                if e.ty == mob::types_gen::id::SHULKER || e.has(Ent::SLEEPING) {
+                    continue;
+                }
+                let Some([x, z]) = mob::motion::shove(e.pos, at) else { continue };
+                if !e.has(Ent::RIDDEN) {
+                    if let Some(m) = self.mobs.list.get_mut(&e.id) {
+                        m.vel = [m.vel[0] + x, m.vel[1], m.vel[2] + z];
+                    } else if let Some(o) = self.players.get_mut(&e.id) {
+                        o.pushed([x, 0.0, z]);
+                    }
+                }
+                pushed = [pushed[0] - x, 0.0, pushed[2] - z];
+            }
+            if moves && pushed != [0.0; 3]
+                && let Some(p) = self.players.get_mut(&id)
+            {
+                p.pushed(pushed);
+            }
+        }
     }
 
     /// Put a new mob into the world. Players in range see it at the end of the tick.
@@ -956,6 +1028,7 @@ impl Sim {
         let dist = self.s.simulation_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let mut out = Vec::new();
+        self.players_push(&scene, &region);
         self.players_touch_mobs(&env, &region, &scene, &mut out);
         let forced = &*self.cmd.forced;
         let mut riding_ticking: HashSet<i32> = HashSet::new();
@@ -1482,9 +1555,10 @@ impl Sim {
                 }
                 Action::SoundExcept { except, java, bedrock, pos, volume, pitch } => {
                     let java_player = self.players.get(&except).is_some_and(|p| p.snap.edition == crate::game::Edition::Java);
+                    let ev = Arc::new(Event::Sound { java, bedrock, pos, volume, pitch });
                     for (pid, p) in &self.players {
-                        if *pid != except || !java_player {
-                            p.send(Event::Sound { java, bedrock, pos, volume, pitch });
+                        if (*pid != except || !java_player) && super::in_earshot(p, &ev) {
+                            let _ = p.tx.send(ev.clone());
                         }
                     }
                 }
@@ -1707,7 +1781,7 @@ impl Sim {
         }
         // isWithinEntityInteractionRange(box, 3.0): the interaction range (3) plus 3 blocks
         // from the eyes to the nearest point of the mob's box.
-        let eye = [p.snap.pos.x, p.snap.pos.y + 1.62, p.snap.pos.z];
+        let eye = p.eye();
         let bb = m.bb();
         let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
         if d2 >= 6.0 * 6.0 {
@@ -1985,6 +2059,12 @@ impl Sim {
     /// Show and hide mobs as they and the players move, drop removed mobs, and send what
     /// changed (vanilla `ChunkMap.tick`: `updatePlayers`, then `sendChanges`).
     pub(super) fn track_mobs(&mut self) {
+        // `ServerEntity.sendChanges` calls `updateDataBeforeSync`: only now is a mob seen to be
+        // invisible or to glow.
+        for m in self.mobs.list.values_mut().filter(|m| m.effects_dirty) {
+            m.effects_dirty = false;
+            m.refresh_look();
+        }
         let players = self.watchers();
         self.mobs.seen.retain(|id, _| players.iter().any(|p| p.id == *id));
         let gone: Vec<i32> = self.mobs.list.iter().filter(|(_, m)| m.removed).map(|(id, _)| *id).collect();
@@ -2125,7 +2205,7 @@ impl Sim {
             return;
         }
         let player_in = self.players.values().any(|p| {
-            p.gamemode != 3 && !p.dead && Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&cell)
+            p.gamemode != 3 && !p.dead && p.bb().intersects(&cell)
         });
         if player_in {
             return;

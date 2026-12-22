@@ -56,7 +56,8 @@ impl Sim {
         // `updatePlayerPose`: a pose the player doesn't fit in gives way to crouching, then
         // to crawling; with no room even to crawl the pose stays as it was.
         let who = Who::player(p);
-        let fits = |p: u8| self.player_fits(&who, at, p, slack);
+        let scale = p.attr(crate::game::attribute::SCALE);
+        let fits = |p: u8| self.player_fits(&who, at, p, scale, slack);
         let mut new_pose = p.stance.pose;
         if fits(pose::SWIMMING) {
             new_pose = if p.gamemode == 3 || passenger || fits(desired) {
@@ -94,9 +95,9 @@ impl Sim {
 
     /// `canPlayerFitWithinBlocksAndEntitiesWhen`, blocks only: the box of `pose` at `at`
     /// (shrunk by 1.0E-7, and by `slack` more) touches no block.
-    fn player_fits(&self, who: &Who, at: [f64; 3], p: u8, slack: f64) -> bool {
+    fn player_fits(&self, who: &Who, at: [f64; 3], p: u8, scale: f64, slack: f64) -> bool {
         let e = 1.0e-7 + slack;
-        let b = Aabb::at(at, stance::width(p), stance::height(p));
+        let b = Aabb::at(at, stance::width(p) * scale, stance::height(p) * scale);
         let b = Aabb { min: [b.min[0] + e, b.min[1] + e, b.min[2] + e], max: [b.max[0] - e, b.max[1] - e, b.max[2] - e] };
         !has_collision_for(&Region::new(&self.world), who, &b)
     }

@@ -147,6 +147,8 @@ mod melee;
 #[cfg(test)]
 mod hit_push_tests;
 #[cfg(test)]
+mod push_tests;
+#[cfg(test)]
 mod melee_tests;
 mod mobs;
 mod time;
@@ -413,7 +415,6 @@ impl Default for Settings {
 }
 
 const PLAYER_WIDTH: f64 = 0.6;
-const PLAYER_HEIGHT: f64 = 1.8;
 const ITEM_SIZE: f64 = 0.25;
 const ORB_SIZE: f64 = 0.5;
 const DESPAWN_AGE: i32 = 6000;
@@ -774,10 +775,23 @@ fn broadcast_to(players: &Players, ev: Event) {
             let _ = p.tx.send(ev.clone());
         }
     } else {
-        for p in players.values() {
+        for p in players.values().filter(|p| in_earshot(p, &ev)) {
             let _ = p.tx.send(ev.clone());
         }
     }
+}
+
+/// `PlayerList.broadcast` for sounds: Java players are only sent those they could hear, 16
+/// blocks around and further when louder (`SoundEvent.getRange`). A Bedrock client gets the
+/// sounds of all chunks it has: how far each one carries is in its own files.
+fn in_earshot(p: &Player, ev: &Event) -> bool {
+    let (Event::Sound { pos, volume, .. } | Event::MobSound { pos, volume, .. }) = ev else { return true };
+    if p.snap.edition != super::Edition::Java {
+        return true;
+    }
+    let range = 16.0 * volume.max(1.0) as f64;
+    let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
+    dx * dx + dy * dy + dz * dz < range * range
 }
 
 /// Events every player gets whatever their dimension. Connections themselves only show
@@ -2019,6 +2033,7 @@ impl Sim {
         }
         self.cmd.conns.insert(id, Default::default());
         self.online.store(self.players.total(), Ordering::Relaxed);
+        self.sync_team(&name);
         self.scoreboard_sync(id);
         self.bossbar_sync(id);
         self.adv_join(id);
@@ -3665,6 +3680,9 @@ impl Sim {
         if !bypass && (!p.survival_like() || p.spawn_protection > 0) {
             return false;
         }
+        if attacker.is_some_and(|a| !self.players_may_harm(id, a)) {
+            return false;
+        }
         // `Player.isInvulnerableTo`: the damage game rules.
         let rule = match kind {
             DamageKind::Drown => Some("drowning_damage"),
@@ -4073,7 +4091,7 @@ impl Sim {
     fn throw_item(&mut self, id: i32, stack: ItemStack, scatter: bool) -> Option<i32> {
         let p = self.players.get(&id)?;
         let pp = p.snap.pos;
-        let pos = [pp.x, environment::eye_y(p) - 0.3_f32 as f64, pp.z];
+        let pos = [pp.x, p.eye()[1] - 0.3_f32 as f64, pp.z];
         let vel = if scatter {
             let f = fastrand::f64() * 0.5;
             let a = fastrand::f64() * std::f64::consts::TAU;
@@ -4153,7 +4171,7 @@ impl Sim {
             if p.dead || p.gamemode == 3 {
                 continue;
             }
-            let reach = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).inflate(1.0, 0.5, 1.0);
+            let reach = p.bb().inflate(1.0, 0.5, 1.0);
             let mut near: Vec<i32> = self.entities.iter().filter(|(_, e)| Aabb::at(e.pos, e.size(), e.size()).intersects(&reach)).map(|(&id, _)| id).collect();
             near.sort_unstable();
             for eid in near {

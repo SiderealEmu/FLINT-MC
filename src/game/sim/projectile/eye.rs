@@ -68,7 +68,7 @@ impl Sim {
         let Some(p) = self.players.get(&id) else { return false };
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let stack = p.inv.slots[slot].clone();
-        let (creative, sneaking) = (p.gamemode == 1, p.env.sneaking);
+        let (creative, height) = (p.gamemode == 1, p.height());
         let reach = p.attr(mob::types_gen::attr::BLOCK_INTERACTION_RANGE);
         let eye = [s.pos[0], s.pos[1] + s.eye_height, s.pos[2]];
         let look = mob::motion::view_vector(s.pitch, s.yaw);
@@ -81,7 +81,6 @@ impl Sim {
         let Some(target) = self.nearest_eye_structure([s.pos[0].floor() as i32, s.pos[1].floor() as i32, s.pos[2].floor() as i32]) else {
             return true;
         };
-        let height = if sneaking { 1.5 } else { PLAYER_HEIGHT };
         let mut m = pj::eye_of_ender([s.pos[0], s.pos[1] + height * 0.5, s.pos[2]], stack.clone());
         pj::signal_to(&mut m, target.map(|v| v as f64));
         self.add_mob(m);

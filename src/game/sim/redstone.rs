@@ -1450,7 +1450,7 @@ impl Sim {
             if pl.dead || pl.gamemode == 3 {
                 continue;
             }
-            let b = physics::Aabb::at([pl.snap.pos.x, pl.snap.pos.y, pl.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
+            let b = pl.bb();
             if b.intersects(bb) {
                 n += 1;
                 if n >= limit {
@@ -1541,7 +1541,7 @@ impl Sim {
         };
         for pl in self.players.values() {
             if !pl.dead && pl.gamemode != 3 {
-                add([pl.snap.pos.x, pl.snap.pos.y, pl.snap.pos.z], PLAYER_WIDTH);
+                add(pl.feet(), pl.width());
             }
         }
         for e in self.entities.values() {

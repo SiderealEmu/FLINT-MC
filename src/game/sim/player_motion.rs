@@ -8,7 +8,6 @@
 //! (`Entity.applyMovementEmissionAndPlaySound`): the player's own client makes those sounds
 //! itself. Bedrock clients make them for the other players too.
 
-use super::environment::height;
 use super::update::P;
 use super::*;
 use crate::data::blocks::{flag, registry};
@@ -174,6 +173,7 @@ impl Sim {
     /// Once a tick for each living player: the server moves its copy of them.
     pub(super) fn player_server_motion(&mut self, id: i32) {
         let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return };
+        p.melee.slid = [0.0; 3];
         // `Entity.rideTick`; somebody asleep does not go anywhere either.
         if p.vehicle.is_some() || p.sleep.bed.is_some() {
             p.melee.server_vel = [0.0; 3];
@@ -199,6 +199,7 @@ impl Sim {
         let pos = [p.snap.pos.x + m.moved[0], p.snap.pos.y + m.moved[1], p.snap.pos.z + m.moved[2]];
         let Some(p) = self.players.get_mut(&id) else { return };
         p.melee.server_vel = m.vel;
+        p.melee.slid = m.moved;
         p.melee.grounded = m.grounded;
         // Its steps count as well: somebody on a ladder slides down in the server's eyes,
         // and is heard more than their climb alone would be.
@@ -245,7 +246,7 @@ impl Sim {
         // `Entity.move`.
         let mut moved = v;
         if p.gamemode != 3 && v != [0.0; 3] {
-            let bb = Aabb::at(at, PLAYER_WIDTH, height(p));
+            let bb = p.bb();
             let mut boxes = Vec::new();
             block_boxes_for(&region, &crate::game::collide::Who::player(p), &motion::expand_towards(&bb, v), &mut boxes);
             moved = motion::collide_with(v, &bb, &boxes);

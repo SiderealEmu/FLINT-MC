@@ -290,10 +290,7 @@ impl Behavior for Wolf {
         if t.ty == ty::WOLF && !t.player {
             return !t.has(Ent::TAME) || t.owner != Some(owner.uuid);
         }
-        if t.player && owner.player {
-            // Player.canHarmPlayer: teams without friendly fire protect each other.
-            return !matches!((&t.team, &owner.team), (Some(a), Some(b)) if a == b);
-        }
+        // (What teams and `pvp` have to say about players is up to the goal.)
         // Tamed horses and other tamed animals are left alone.
         !t.has(Ent::TAME)
     }
