@@ -128,6 +128,9 @@ players stay connected) were on this list and are done.
 - [Skins across editions](docs/skins.md): how Java and Bedrock players see each other's
   skins, and the one setting Bedrock skins need.
 - [To-do list](TODO.md): what's left before vanilla parity, and what comes after.
+- [Official plugins](https://github.com/SiderealEmu/FLINT-MC-PLUGINS): ready-made plugins for Flint, such as
+  a port of the Create mod, maps, waystones, skills, server management and new world
+  generation.
 - [Plugin SDK](plugin-sdk): write your own plugins.
 - [Companion mod](companion): the optional Fabric mod for Java players.
 

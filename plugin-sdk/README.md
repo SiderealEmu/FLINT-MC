@@ -14,7 +14,8 @@ and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
 The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.53.0). This folder
-also holds the Rust SDK (`flint-plugin`) and example plugins.
+also holds the Rust SDK (`flint-plugin`) and example plugins. Flint's official plugins are in
+their own repository, [FLINT-MC-PLUGINS](https://github.com/SiderealEmu/FLINT-MC-PLUGINS).
 
 ## Running plugins
 
