@@ -52,12 +52,12 @@ pub mod bindings {
 pub use bindings::flint::plugin::types::{
     ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos,
     BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm,
-    Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction,
-    DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand,
-    HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool,
-    MenuClick, MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput,
-    ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind,
-    ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
+    Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField,
+    Edition, Effect, Enchantment, Entity, ExplodeOutcome, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest,
+    HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MenuClick,
+    MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ServerInfo,
+    ShapedInput, SignOutcome, SliderField, SmithingInput, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel,
+    ToolSpec, ToolTier, Turn, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
