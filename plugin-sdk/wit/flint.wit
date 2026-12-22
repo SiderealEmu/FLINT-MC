@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.36.0;
+package flint:plugin@0.38.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -55,7 +55,29 @@ interface types {
 
     enum log-level { trace, debug, info, warn, error }
 
-    enum dimension { overworld, nether, the-end }
+    /// A dimension: one of vanilla's three, or one that a data pack adds. The number in
+    /// `other` stands for that one until the server stops, and may stand for another after
+    /// that: what a plugin writes down is the id (see `server.dimensions`). A number that
+    /// stands for none is taken for the overworld. A world can be made without the Nether or
+    /// the End: nothing is in them then, and nothing can be put there.
+    variant dimension { overworld, nether, the-end, other(u32) }
+
+    /// What a dimension of the world is like.
+    record dimension-info {
+        dimension: dimension,
+        /// `minecraft:overworld`, `mypack:moon`.
+        id: string,
+        /// The lowest and the highest y a block can have: -64 and 319 in the overworld,
+        /// unless a data pack says otherwise.
+        lowest: s32,
+        highest: s32,
+        /// Light comes from its sky.
+        skylight: bool,
+        /// It has a ceiling, as the Nether has.
+        ceiling: bool,
+        /// How many blocks of the overworld one of its blocks stands for: 8 in the Nether.
+        scale: f64,
+    }
 
     enum weather { clear, rain, thunder }
 
@@ -1101,7 +1123,9 @@ interface types {
         /// Its name in the plugin: lowercase letters, digits and _. The places it is put at
         /// depend on it, so a new name means new places.
         name: string,
-        dimension: dimension,
+        /// The id of the dimension it is in: `minecraft:overworld`, or `mypack:moon` for one
+        /// that a data pack adds. In a world without that dimension it does nothing.
+        dimension: string,
         /// Only in these biomes (`minecraft:plains`, `#minecraft:is_forest`); everywhere in
         /// the dimension when empty.
         biomes: list<string>,
@@ -1478,16 +1502,62 @@ interface types {
         keep-blocks,
     }
 
-    /// Who the plugin is.
+    /// Who the plugin is, and how it goes together with others. Flint reads this from every
+    /// plugin before any of them starts and works out by itself which can run and in which
+    /// order: nobody sets a load order. A plugin that cannot run is left out with the reason
+    /// in the log and in `/plugins`, and all others run.
     record plugin-info {
         /// Unique name: lowercase letters, digits, `-` and `_`. Also names the plugin's
         /// data folder, `plugins/<id>/`.
         id: string,
         /// Display name.
         name: string,
+        /// A semantic version such as `1.2.0`: other plugins ask for versions of it. Of two
+        /// files with the same plugin the newer version runs.
         version: string,
         description: string,
         authors: list<string>,
+        /// The plugins it needs or can use: they start before it.
+        needs: list<plugin-need>,
+        /// The plugins it cannot run beside: it stays out while one of them runs.
+        clashes: list<plugin-clash>,
+        /// What it can stand for in other plugins' `needs`, besides its own id: a plugin
+        /// that needs `economy` runs with any plugin that offers `economy`.
+        offers: list<string>,
+        /// When it is asked about what happens in the game, compared to other plugins.
+        asked: asked,
+    }
+
+    /// Another plugin that a plugin needs or can use.
+    record plugin-need {
+        /// The plugin's id, or something that plugins offer.
+        id: string,
+        /// Which versions will do: `1.2` (1.2 or newer, but not 2), `>=1.2, <3`, or `*` for
+        /// any. (As in a Cargo.toml.)
+        versions: string,
+        /// It runs without that plugin too, and only starts after it when it is there.
+        optional: bool,
+    }
+
+    /// Another plugin that a plugin cannot run beside.
+    record plugin-clash {
+        id: string,
+        /// As in `plugin-need`.
+        versions: string,
+        /// Why, for the server's owner: `both guard the same land`.
+        why: string,
+    }
+
+    /// When a plugin is asked about what happens in the game. The first plugin that cancels
+    /// something ends the matter: the ones after it never hear of it.
+    enum asked {
+        /// Before the others: for plugins that forbid things (claims, protected blocks,
+        /// anti-cheat), so that no other plugin acts on what was not allowed.
+        first,
+        normally,
+        /// After the others: for plugins that watch (logs, statistics, maps) and only want
+        /// to hear of what really happens.
+        last,
     }
 
     // ----- the network and the database -----
@@ -1537,7 +1607,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot};
+    use types.{edition, game-mode, log-level, dimension, dimension-info, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1547,6 +1617,9 @@ interface server {
     get-server-info: func() -> server-info;
     /// The plugins that are running, this one included.
     plugins: func() -> list<plugin-info>;
+    /// The dimensions the world has: vanilla's three first (a world can be made without the
+    /// Nether or the End), then those its data packs add.
+    dimensions: func() -> list<dimension-info>;
 
     // ----- players -----
 
@@ -2215,7 +2288,8 @@ interface events {
 
     /// A player sent a chat message. Can be cancelled or rewritten.
     on-chat: func(player: player, message: string) -> chat-outcome;
-    /// Someone used one of this plugin's commands. `args` are the words after the name.
+    /// Someone used one of this plugin's commands: `command` is its name, or the alias it was
+    /// called by (`/gems:find` is `find` too). `args` are the words after the name.
     /// `allow` means it was handled; `cancel` shows the command's usage to the sender.
     on-command: func(sender: command-sender, command: string, args: list<string>) -> outcome;
     /// Java tab completion for one of this plugin's commands: candidates for the last
@@ -2388,7 +2462,8 @@ world plugin {
     import server;
     export events;
 
-    /// Who the plugin is. Called once, first.
+    /// Who the plugin is. Called before anything else, and before it is known whether the
+    /// plugin can run: calls into the server do nothing.
     export info: func() -> plugin-info;
     /// The items the plugin adds to the game (the SDK answers "none" for a plugin that
     /// leaves it out). Called once while the server starts, before `enable` and before

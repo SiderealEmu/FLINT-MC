@@ -33,7 +33,7 @@ fn exec_path<'a>(a: &Args<'a>) -> Vec<&'a str> {
 }
 
 /// Whether a stage is one of vanilla's fork nodes (as, at, positioned as, rotated as, facing
-/// entity, on, summon, and conditions before the end): from there on, a failing branch is
+/// entity, on, and conditions before the end): from there on, a failing branch is
 /// silent, even when only one source is left.
 pub(super) fn is_fork(tree: &Tree, st: &Stage) -> bool {
     if st.command(tree) != "execute" {
@@ -41,7 +41,7 @@ pub(super) fn is_fork(tree: &Tree, st: &Stage) -> bool {
     }
     let p = exec_path(&Args { st, tree });
     match p.first().copied().unwrap_or("") {
-        "as" | "at" | "on" | "summon" | "if" | "unless" => true,
+        "as" | "at" | "on" | "if" | "unless" => true,
         "positioned" | "rotated" => p.get(1) == Some(&"as"),
         "facing" => p.get(1) == Some(&"entity"),
         _ => false,
@@ -157,7 +157,8 @@ impl Sim {
                 });
                 Ok(ids.into_iter().map(|id| Source { entity: Some(id), ..src.clone() }).collect())
             }
-            "summon" => Err(CmdError::key("commands.summon.failed")),
+            // `spawnEntityAndRedirect`: position and rotation stay the source's.
+            "summon" => Ok(self.summon_from(&a, &src)?.map(|id| Source { entity: Some(id), ..src }).into_iter().collect()),
             "if" | "unless" => {
                 let want = p[0] == "if";
                 let n = self.condition(&a, &p[1..], &src)?;

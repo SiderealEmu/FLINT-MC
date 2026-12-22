@@ -9,6 +9,9 @@
 //! posted there as JSON (`{"content": "Alex paid Steve 10 coins"}`, which a Discord
 //! webhook shows as a message). The server's owner has to allow that host for this plugin
 //! in flint.toml, `[plugins.network]` `bank = ["discord.com"]`: plugins reach nothing else.
+//!
+//! Other plugins can charge for things: the bank offers `economy`, which they can need, and
+//! answers their `economy/take` messages (see the bakery example).
 
 use flint_plugin::prelude::*;
 use flint_plugin::{color, config_text};
@@ -106,6 +109,16 @@ impl Bank {
         Ok(format!("{}You paid {} {coins} coins (payment #{})", color::GREEN, payee.name, db::last_insert_id()))
     }
 
+    /// Another plugin's order: `<player's uuid> <coins> <what for>`.
+    fn charge(&self, order: &str) -> Result<(), String> {
+        let mut words = order.splitn(3, ' ');
+        let player = words.next().and_then(server::player_by_uuid).ok_or("That player is not online")?;
+        let coins: i64 = words.next().and_then(|n| n.parse().ok()).filter(|n| *n >= 0).ok_or("That is not a number of coins")?;
+        self.coins(&player)?;
+        let taken = db::execute("UPDATE accounts SET coins = coins - ?1 WHERE uuid = ?2 AND coins >= ?1", &[coins.into(), player.uuid.as_str().into()])?;
+        if taken == 0 { Err(format!("You do not have {coins} coins for {}", words.next().unwrap_or("that"))) } else { Ok(()) }
+    }
+
     fn top(&self) -> Result<Vec<String>, String> {
         let rows = db::query("SELECT name, coins FROM accounts ORDER BY coins DESC, name LIMIT 5", &[])?;
         Ok(rows
@@ -138,6 +151,10 @@ impl Bank {
 }
 
 impl Plugin for Bank {
+    fn info(info: PluginInfo) -> PluginInfo {
+        info.offers("economy")
+    }
+
     fn enable() -> Result<Self, String> {
         let config = config_text(CONFIG);
         let start = setting(&config, "start").and_then(|s| s.parse().ok()).unwrap_or(100);
@@ -165,6 +182,15 @@ impl Plugin for Bank {
         match answer {
             Ok(lines) => lines.iter().for_each(|l| server::reply(l)),
             Err(e) => server::reply(&format!("{}{e}", color::RED)),
+        }
+        Outcome::Allow
+    }
+
+    fn on_message(&mut self, _from: String, topic: String, payload: String) -> Outcome {
+        if topic == "economy/take" {
+            let (order, what) = payload.split_once(' ').unwrap_or((&payload, ""));
+            let answer = self.charge(what).map_or_else(|why| format!("no {why}"), |()| "ok".into());
+            server::publish("economy/taken", &format!("{order} {answer}"));
         }
         Outcome::Allow
     }

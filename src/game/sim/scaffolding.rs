@@ -55,6 +55,6 @@ impl Sim {
 
     /// `ScaffoldingBlock.canSurvive`.
     pub(super) fn scaffolding_can_survive(&self, p: P) -> bool {
-        place::scaffolding_distance(&|x, y, z| self.bs([x, y, z]), p[0], p[1], p[2]) < 7
+        place::scaffolding_distance(&|x, y, z| self.world.support(x, y, z), p[0], p[1], p[2]) < 7
     }
 }

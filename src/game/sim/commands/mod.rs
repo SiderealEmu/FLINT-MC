@@ -866,6 +866,7 @@ impl Sim {
             P::Team => self.cmd.scores.teams.iter().map(|t| t.name.clone()).collect(),
             P::ScoreHolder { .. } | P::Entity { .. } | P::GameProfile => self.players.all().map(|p| p.snap.name.to_string()).collect(),
             P::ResourceLocation if name == "target" || name == "source" => self.cmd.storage.keys(),
+            P::ResourceLocation if name == "sequence" => self.sequences.names(),
             P::ResourceLocation if name == "timemarker" => Self::time_markers(crate::game::time::OVERWORLD),
             P::Function => self.cmd.fns.suggestions(),
             P::LootTable(_) => crate::game::loot::ids("loot_table"),

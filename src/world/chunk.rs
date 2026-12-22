@@ -7,6 +7,7 @@
 
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
+use super::missing::{self, Missing};
 use crate::nbt::{Compound, Tag};
 use std::collections::BTreeMap;
 
@@ -381,6 +382,9 @@ pub struct Chunk {
     pub block_entities: BTreeMap<u32, Compound>,
     /// Vanilla chunk fields Flint does not interpret, written back unchanged.
     pub extra: Compound,
+    /// Blocks of plugins that are not here: a stand-in is in their places, and they are
+    /// saved as what they were.
+    pub missing: Option<Box<Missing>>,
     /// The dimension the chunk belongs to (its build range inside the storage, sky light).
     pub dim: super::dim::Dim,
 }
@@ -399,6 +403,7 @@ impl Chunk {
             heightmaps: [[0; 256]; 4],
             block_entities: BTreeMap::new(),
             extra: Compound::new(),
+            missing: None,
             dim: super::dim::Dim::Overworld,
         }
     }
@@ -526,6 +531,7 @@ impl Chunk {
         let (secs, lights) = (dim.section_range(), dim.light_range());
         let mut sky: Vec<Option<Light>> = vec![None; light_sections()];
         let mut any_sky = false;
+        let mut missing = Missing::default();
         for st in c.list("sections").unwrap_or(&[]) {
             let Some(st) = st.as_compound() else { continue };
             let y = st.int("Y").unwrap_or(0) as i32;
@@ -551,12 +557,19 @@ impl Chunk {
             }
             let sec = &mut ch.sections[si as usize];
             if let Some(bs) = st.compound("block_states") {
-                let pal: Vec<u16> = bs
-                    .list("palette")
-                    .unwrap_or(&[])
-                    .iter()
-                    .map(|e| palette_entry(e).unwrap_or(ids::AIR))
-                    .collect();
+                // The entries nobody here knows: their places in the palette, and their
+                // numbers among what the chunk keeps.
+                let mut strange: Vec<(usize, u16)> = Vec::new();
+                let read = |(k, e): (usize, &Tag)| {
+                    palette_entry(e).unwrap_or_else(|| match missing::stranger(unwrap_elem(e)) {
+                        Some(_) => {
+                            strange.push((k, missing.keep(unwrap_elem(e))));
+                            missing::STAND_IN
+                        }
+                        None => ids::AIR,
+                    })
+                };
+                let pal: Vec<u16> = bs.list("palette").unwrap_or(&[]).iter().enumerate().map(read).collect();
                 if pal.is_empty() {
                     return Err("empty block palette");
                 }
@@ -564,9 +577,21 @@ impl Chunk {
                     Some(d) if pal.len() > 1 => {
                         let bits = bits_for(pal.len()).max(4);
                         let idx = Packed::from_longs(bits, d, 4096).ok_or("bad block data length")?;
+                        if !strange.is_empty() {
+                            for i in 0..4096 {
+                                if let Some(&(_, k)) = strange.iter().find(|(p, _)| *p == idx.get(i) as usize) {
+                                    missing.at(si as usize, i, k);
+                                }
+                            }
+                        }
                         Blocks::Paletted { palette: pal, idx }
                     }
-                    _ => Blocks::Single(pal[0]),
+                    _ => {
+                        if let Some(&(0, k)) = strange.first() {
+                            (0..4096).for_each(|i| missing.at(si as usize, i, k));
+                        }
+                        Blocks::Single(pal[0])
+                    }
                 };
             }
             if let Some(bm) = st.compound("biomes") {
@@ -638,6 +663,9 @@ impl Chunk {
                 }
             }
         }
+        if !missing.is_empty() {
+            ch.missing = Some(Box::new(missing));
+        }
         let mut extra = c.clone();
         for k in ["sections", "Heightmaps", "block_entities", "isLightOn", "DataVersion", "flint:light"] {
             extra.remove(k);
@@ -675,11 +703,23 @@ impl Chunk {
             let si = li as i32 - 1;
             if si >= 0 && dim.section_range().contains(&(si as usize)) {
                 let sec = &self.sections[si as usize];
-                let (pal, idx) = sec.blocks.compact();
+                let (pal, mut idx) = sec.blocks.compact();
+                let mut pal: Vec<Tag> = pal.iter().map(|&s| Tag::Compound(state_nbt(s))).collect();
+                for (i, was) in self.missing.iter().flat_map(|m| m.of(si as usize)) {
+                    // (Something else may have been put there since.)
+                    if sec.blocks.get(i) == missing::STAND_IN {
+                        let k = pal.iter().position(|t| t == was).unwrap_or_else(|| {
+                            pal.push(was.clone());
+                            pal.len() - 1
+                        });
+                        idx.get_or_insert_with(|| vec![0; 4096])[i] = k as u16;
+                    }
+                }
+                let entries = pal.len();
                 let mut bs = Compound::new();
-                bs.insert("palette", Tag::List(10, pal.iter().map(|&s| Tag::Compound(state_nbt(s))).collect()));
+                bs.insert("palette", Tag::List(10, pal));
                 if let Some(idx) = idx {
-                    let mut p = Packed::new(bits_for(pal.len()).max(4), 4096);
+                    let mut p = Packed::new(bits_for(entries).max(4), 4096);
                     for (i, &v) in idx.iter().enumerate() {
                         p.set(i, v as u32);
                     }

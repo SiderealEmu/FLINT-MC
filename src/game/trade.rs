@@ -338,9 +338,10 @@ pub fn roll_trade(t: &Value, ctx: &loot::Ctx) -> Option<Offer> {
 
 /// `AbstractVillager.addOffersFromTradeSet`: draw a trade set's offers ("farmer/level_1")
 /// onto the list. Without duplicates (the vanilla sets) a trade is drawn at most once.
-/// `rng` picks the trades (the loot functions roll their own).
-pub fn roll_set(set: &str, ctx: &loot::Ctx, rng: &mut fastrand::Rng, offers: &mut Vec<Offer>) {
+/// Everything is drawn from the set's random sequence, in vanilla's order.
+pub fn roll_set(set: &str, ctx: &loot::Ctx, offers: &mut Vec<Offer>) {
     let Some(ts) = loot::json("trade_set", set) else { return };
+    ctx.random.begin(&ts);
     let n = loot::int_value(&ts["amount"], ctx);
     let mut pool: Vec<String> = match &ts["trades"] {
         Value::String(s) => loot::registry_ids("villager_trade", s),
@@ -350,7 +351,7 @@ pub fn roll_set(set: &str, ctx: &loot::Ctx, rng: &mut fastrand::Rng, offers: &mu
     let duplicates = ts["allow_duplicates"].as_bool() == Some(true);
     let mut found = 0;
     while found < n && !pool.is_empty() {
-        let roll = rng.usize(..pool.len());
+        let roll = ctx.random.below(pool.len());
         let offer = loot::json("villager_trade", &pool[roll]).and_then(|t| roll_trade(&t, ctx));
         match offer {
             Some(o) => {
@@ -434,7 +435,7 @@ mod tests {
             for level in 1..=5 {
                 let set = profession_set(p, level).unwrap_or_else(|| panic!("{p} level {level}"));
                 let mut offers = Vec::new();
-                roll_set(&set, &ctx, &mut fastrand::Rng::new(), &mut offers);
+                roll_set(&set, &ctx, &mut offers);
                 // Cartographers' explorer maps need a world to search (none here), and some
                 // trades are only for some villager types.
                 assert!(offers.len() <= 2, "{set}: {offers:?}");
@@ -450,7 +451,7 @@ mod tests {
         assert!(profession_set("nitwit", 1).is_none());
         // Farmers start with two of: wheat, potatoes, carrots, beetroots for an emerald, or bread.
         let mut offers = Vec::new();
-        roll_set("farmer/level_1", &ctx, &mut fastrand::Rng::new(), &mut offers);
+        roll_set("farmer/level_1", &ctx, &mut offers);
         assert_eq!(offers.len(), 2);
         assert_ne!(offers[0], offers[1]);
     }

@@ -663,14 +663,14 @@ fn riptide_spins_the_thrower_into_what_they_fly_at() {
     assert!(evs.iter().any(|e| matches!(**e, Event::SpinAttack { id: i, on: true } if i == id)), "everyone sees the spin");
     assert!(evs.iter().any(|e| matches!(**e, Event::Sound { java: "item.trident.riptide_1", .. })));
     // The client flies itself; a tick later it is at the cow.
-    fly(&mut s, 1);
+    s.player_server_motion(id);
     assert_eq!(s.mobs.list[&cow].health, 10.0, "nothing touched yet");
     {
         let p = s.players.get_mut(&id).unwrap();
         p.snap.pos.z = 6.2;
         p.attack_ticker = 100;
     }
-    fly(&mut s, 1);
+    s.player_server_motion(id);
     assert_eq!(s.mobs.list[&cow].health, 2.0, "8 spin damage");
     assert!(!s.eng.spins.contains_key(&id), "the hit ends the spin");
     assert!(drain(&mut rx).iter().any(|e| matches!(**e, Event::SpinAttack { id: i, on: false } if i == id)));
@@ -686,8 +686,21 @@ fn riptide_spins_the_thrower_into_what_they_fly_at() {
     s.tick += 10;
     s.stop_using(id);
     s.players.get_mut(&id).unwrap().snap.pos.y = -50.0;
-    fly(&mut s, 19);
+    (0..19).for_each(|_| s.player_server_motion(id));
     assert!(s.eng.spins.contains_key(&id));
-    fly(&mut s, 1);
+    s.player_server_motion(id);
     assert!(!s.eng.spins.contains_key(&id), "20 ticks");
+
+    // What lies on the way is hit, before the client says where it got to.
+    let p = s.players.get_mut(&id).unwrap();
+    p.snap.pos.y = -60.0;
+    p.melee.server_vel = [0.0; 3];
+    p.attack_ticker = 100;
+    let near = s.summon("cow", [0.5, -60.0, 1.8]).unwrap();
+    s.use_item(id, 0);
+    s.tick += 10;
+    s.stop_using(id);
+    s.player_server_motion(id);
+    assert_eq!(s.mobs.list[&near].health, 2.0, "a block ahead");
+    assert!(s.players[&id].melee.server_vel[2] < 0.0, "thrown back a little");
 }
