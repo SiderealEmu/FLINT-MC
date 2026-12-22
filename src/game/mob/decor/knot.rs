@@ -24,6 +24,11 @@ pub fn is_fence(state: u16) -> bool {
     crate::data::items::tags().block("fences").is_some_and(|t| t.contains(b))
 }
 
+/// Where Bedrock has the knot of a fence block: around the middle of its lower half.
+pub fn bedrock_pos(fence: [i32; 3]) -> [f64; 3] {
+    [fence[0] as f64 + 0.5, fence[1] as f64 + 0.25, fence[2] as f64 + 0.5]
+}
+
 pub struct Knot;
 pub static KNOT: Knot = Knot;
 

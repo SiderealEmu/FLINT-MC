@@ -91,7 +91,8 @@ impl Sim {
         let at = m.pos;
         self.run_mob_actions(&env, &scene, &region, out);
         self.game_event(GameEvent::EntityPlace, at, GameCtx::by(id));
-        self.add_mob(m);
+        let hung = self.add_mob(m);
+        self.index_frame(hung);
         if let Some(p) = self.players.get_mut(&id) {
             if !creative {
                 let mut s = p.inv.slots[slot].clone();
@@ -140,10 +141,11 @@ impl Sim {
     }
 
     /// The placing sound (`ArmorStandItem.playSound`): among the block sounds, a little
-    /// low and quiet.
+    /// low and quiet. Bedrock's is a level event.
     fn stand_placed_sound(&mut self, at: [f64; 3]) {
         let entity = mob::types::get(mob::types_gen::id::ARMOR_STAND).bedrock;
-        self.broadcast(Event::MobSound { java: "entity.armor_stand.place", bedrock: "place", pos: at, volume: 0.75, pitch: 0.8, source: 4, entity, baby: false, block: 0 });
+        self.decor_note(Note::BedrockEvent { pos: at, id: decor::stand::BEDROCK_PLACE, data: 0 });
+        self.broadcast(Event::MobSound { java: "entity.armor_stand.place", bedrock: "", pos: at, volume: 0.75, pitch: 0.8, source: 4, entity, baby: false, block: 0 });
     }
 
     /// `ArmorStandItem.useOn`: the stand goes where a block would, on whatever is under
@@ -246,6 +248,37 @@ impl Sim {
         !self.may_interact(a, m.pos.map(|v| v.floor() as i32))
     }
 
+    /// `skipAttackInteraction` of frames, paintings, leash knots, cushions and armor stands: a
+    /// player's hit takes a frame's item out or brings the thing down, and that is all of it
+    /// (no sound of a blow, no wear, no hunger, no sweep). True when the attack ends there;
+    /// nothing came of the hit, or it is a stand: the attack goes on.
+    pub(super) fn attached_hit(&mut self, player: i32, target: i32) -> bool {
+        let Some(m) = self.mobs.list.get(&target).filter(|m| !m.removed) else { return false };
+        let attached = m.t.is_a(mob::types_gen::base::BLOCKATTACHEDENTITY);
+        if !attached && m.ty != mob::types_gen::id::ARMOR_STAND {
+            return false;
+        }
+        let at = decor::hang(m).map_or_else(|| m.pos.map(|v| v.floor() as i32), |h| h.pos);
+        let (bb, frame) = (m.bb(), decor::is_frame(m.ty));
+        // Too far away is for the attack itself to find.
+        if !self.players.get(&player).is_some_and(|p| !p.dead && p.gamemode != 3 && melee::in_entity_reach(p, &bb, &self.s.combat)) {
+            return false;
+        }
+        if !self.may_interact(player, at) {
+            return true;
+        }
+        if !attached {
+            return false;
+        }
+        match self.strike_mob(player, target, None, mob::Damage::by(DamageKind::PlayerAttack, player), 0.0, 0, |_, _, _| {}) {
+            // Bedrock's frames are blocks: nobody hears a blow there.
+            Some((true, ..)) if !frame => self.attached_hit_sound(player),
+            Some((false, ..)) => return false,
+            _ => {}
+        }
+        true
+    }
+
     /// What an item frame or painting asked for while it ticked or was hit.
     pub(super) fn decor_note(&mut self, note: Note) {
         match note {
@@ -290,6 +323,13 @@ impl Sim {
                     let state = crate::data::blocks::registry().block(block).map_or(0, |b| b.default);
                     let data = crate::data::java_to_bedrock()[state as usize] as i32;
                     self.broadcast_near(at, 32.0, Event::BedrockLevelEvent { pos: [at[0] as f32, at[1] as f32, at[2] as f32], id: 2021, data });
+                }
+            }
+            Note::BedrockEvent { pos, id, data } => self.broadcast_near(pos, 64.0, Event::BedrockLevelEvent { pos: pos.map(|v| v as f32), id, data }),
+            Note::BedrockSound { pos, name, extra } => self.broadcast_near(pos, 64.0, Event::LevelSound { pos, name, extra, state: 0, entity: "" }),
+            Note::BedrockActorSound { id, pos, name } => {
+                if let Some(entity) = self.mobs.list.get(&id).map(|m| m.t.bedrock) {
+                    self.broadcast_near(pos, 64.0, Event::ActorSound { id, pos, name, entity });
                 }
             }
             Note::Sound { cushion, pos, java } => self.cushion_sound_at(cushion, pos, java, 1.0, 1.0, 6),

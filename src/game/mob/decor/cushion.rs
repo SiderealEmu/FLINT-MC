@@ -332,12 +332,12 @@ fn play(m: &Mob, cx: &mut Cx, java: &'static str) {
 pub const BEDROCK_HEIGHT: f64 = 0.249;
 
 /// The Bedrock sound a cushion sound is (BDS 1.26.71: level sound events of the cushion
-/// actor). BDS plays nothing when someone gets up.
+/// actor). BDS plays nothing when someone gets up, and what sitting down sounds like is the
+/// sound of getting on anything (`Sim::start_riding`).
 pub fn bedrock_sound(java: &str) -> &'static str {
     match java {
         "entity.cushion.break" => "death",
         "entity.cushion.place" => "spawn",
-        "entity.cushion.sit" => "mount",
         _ => "",
     }
 }

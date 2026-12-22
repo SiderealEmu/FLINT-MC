@@ -2270,9 +2270,9 @@ impl pl::Host for Sim {
         if !self.plug_find(id) {
             return;
         }
-        match self.players.get(&id) {
+        match self.players.get_mut(&id) {
             // A player's own client moves them: it is told to take this speed.
-            Some(p) => p.send(Event::Velocity([v.x, v.y, v.z])),
+            Some(p) => p.thrown([v.x, v.y, v.z]),
             None => self.set_entity_velocity(id, [v.x, v.y, v.z]),
         }
     }

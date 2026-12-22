@@ -508,9 +508,10 @@ impl Sim {
     /// players are told their new motion.
     fn pull_hooked(&mut self, from: [f64; 3], to: [f64; 3], id: i32) {
         let d = [(to[0] - from[0]) * 0.1, (to[1] - from[1]) * 0.1, (to[2] - from[2]) * 0.1];
-        if let Some(p) = self.players.get(&id) {
+        let v = self.shooter(id).map_or([0.0; 3], |s| s.vel);
+        if let Some(p) = self.players.get_mut(&id) {
+            p.pushed(d);
             if p.snap.edition == Edition::Bedrock {
-                let v = self.shooter(id).map_or([0.0; 3], |s| s.vel);
                 p.send(Event::Velocity(add(v, d)));
             }
         } else if let Some(e) = self.entities.get_mut(&id) {

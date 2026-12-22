@@ -333,7 +333,7 @@ impl Sim {
         let fire = weapon.enchantment("fire_aspect");
         let hurt;
         if self.players.contains_key(&target) {
-            let (full_hit, before) = self.players.get(&target).map_or((false, 0.0), |t| (t.invulnerable <= 10, t.health));
+            let (old, before) = self.players.get(&target).map_or(([0.0; 3], 0.0), |t| (t.melee.server_vel, t.health));
             hurt = st.hurts && self.hurt(target, total, DamageKind::Spear, Some(id), 0.0);
             if hurt {
                 self.dealt_stats(id, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));
@@ -341,8 +341,8 @@ impl Sim {
                     self.ignite_player(target, fire as i32 * 80);
                 }
             }
-            if st.pushes || hurt && rules.knockback == Flavor::Bedrock {
-                self.stab_push_player(target, from, look, hurt && full_hit, st, level);
+            if st.pushes || hurt {
+                self.stab_push_player(target, from, look, st, level, old);
             }
         } else {
             let (body, part) = match self.dragon_part(target) {
@@ -419,31 +419,19 @@ impl Sim {
         true
     }
 
-    /// A player pushed by a stab: 0.4 along the view (a spear's hurt has no push of its own).
-    /// Bedrock pushes for a jab like any hit and for a charge like a sprint hit.
-    fn stab_push_player(&mut self, target: i32, from: [f64; 3], look: [f64; 2], full_hit: bool, st: &Stab, level: u8) {
-        let Some(t) = self.knock_target(target) else { return };
-        let Some(p) = self.players.get_mut(&target) else { return };
-        if self.s.combat.knockback == Flavor::Bedrock {
-            let away = combat::unit(p.snap.pos.x - from[0], p.snap.pos.z - from[2], [-look[0], -look[1]]);
-            let v = combat::knockback_bedrock(&t, away, st.charge, level);
-            if v != t.vel {
-                p.send(Event::Velocity(v));
+    /// A player pushed by a stab: 0.4 along the view, then the Knockback enchantment's share
+    /// (which a client that heard of the first never hears of: vanilla's order). Bedrock
+    /// pushes for a jab like any hit and for a charge like a sprint hit. `old`: the target's
+    /// speed before the hit.
+    fn stab_push_player(&mut self, target: i32, from: [f64; 3], look: [f64; 2], st: &Stab, level: u8, old: [f64; 3]) {
+        match self.s.combat.knockback {
+            Flavor::Java if st.pushes => {
+                self.knock_player_on(target, 0.4, look, old);
+                self.knock_player_on(target, level as f64 * 0.5, look, old);
             }
-            return;
+            Flavor::Java => {}
+            Flavor::Bedrock => self.knock_player_bedrock(target, from, look, st.charge, level, old),
         }
-        // `causeExtraKnockback`, twice: the push is told only when the stab hurt in full, and
-        // the server then forgets it; the Knockback enchantment's comes after that and stays
-        // on the server, for the next hit to start from.
-        let mut v = combat::knock_java(&t, t.vel, 0.4_f32 as f64, look);
-        if full_hit {
-            p.send(Event::Velocity(v));
-            v = t.vel;
-        }
-        if level > 0 {
-            v = combat::knock_java(&t, v, level as f64 * 0.5, look);
-        }
-        p.melee.server_vel = v;
     }
 
     /// The spear is lowered (`KineticWeapon`, from `Item.use`).

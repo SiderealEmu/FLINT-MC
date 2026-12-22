@@ -1035,8 +1035,9 @@ impl Sim {
             return self.bullet_hurt(t.id);
         }
         let attacker = owner.map(|o| o.id);
-        // Knockback from a projectile follows its motion (`calculateHorizontalHurtKnockbackDirection`).
-        let (kx, kz) = (m.vel[0], m.vel[2]);
+        // Knockback from a projectile follows its motion, a rocket's goes away from it
+        // (`calculateHorizontalHurtKnockbackDirection`).
+        let (kx, kz) = if pj::class(m.ty) == Some(Class::Firework) { (t.pos[0] - m.pos[0], t.pos[2] - m.pos[2]) } else { (m.vel[0], m.vel[2]) };
         if t.player {
             if owner.is_some_and(|o| o.player) && !self.s.pvp && attacker != Some(t.id) {
                 return false;
@@ -1051,7 +1052,7 @@ impl Sim {
             // `knocks_back_players_even_with_zero_damage`): not eggs and ender pearls.
             let felt = m.ty == ty::SNOWBALL || self.s.combat.knockback == crate::game::combat::Flavor::Bedrock;
             let hurt = if amount > 0.0 { self.hurt(t.id, amount, kind, attacker, 0.0) } else { felt && self.hurt_player_lightly(t.id, kind, attacker) };
-            if hurt && push != [0.0; 3] {
+            if hurt {
                 self.push_player(t.id, push, false);
             }
             hurt
@@ -1105,13 +1106,14 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return false };
         p.last_hurt = 0.0;
         p.invulnerable = 20;
+        let pos = p.snap.pos;
         if let Some(b) = blocked {
             // A shield in the way: the block sound, and no push.
             self.on_blocked(id, b);
             return false;
         }
-        self.broadcast(Event::Hurt { id, kind, attacker });
-        self.hurt_moves_player(id, kind, attacker, from, false);
+        self.broadcast(Event::Hurt { id, kind, attacker, pos });
+        self.jolt(id, kind, attacker, from, false);
         true
     }
 
@@ -2132,7 +2134,7 @@ impl Sim {
 
     /// `HealOrHarmMobEffect.applyInstantenousEffect` scaled by distance (and saturation,
     /// which is not).
-    fn splash_instant(&mut self, t: Target, id: u8, amp: u8, scale: f64, direct: &Mob, attacker: Option<i32>) {
+    fn splash_instant(&mut self, t: Target, id: u8, amp: u8, scale: f64, by: &Mob, attacker: Option<i32>) {
         use crate::game::effect::{INSTANT_DAMAGE, INSTANT_HEALTH, SATURATION};
         let undead = !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| tm.tagged("inverted_healing_and_harm"));
         let heal = (scale * (4u32 << amp.min(29)) as f64 + 0.5) as i32 as f32;
@@ -2152,10 +2154,10 @@ impl Sim {
             }
             (INSTANT_HEALTH, true) | (INSTANT_DAMAGE, false) => {
                 if t.player {
-                    self.eng.damage_from = Some(super::shield::DamageFrom::at(direct.pos, None));
+                    self.eng.damage_from = Some(super::shield::DamageFrom::at(by.pos, None));
                     self.hurt(t.id, harm, DamageKind::IndirectMagic, attacker, 0.0);
                 } else {
-                    let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(direct.id), pos: None, breach: 0 };
+                    let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(by.id), pos: Some(by.pos), breach: 0 };
                     self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, harm, false));
                 }
             }
@@ -2668,7 +2670,10 @@ impl Sim {
         if riptide > 0 {
             let p = self.players.get_mut(&id).unwrap();
             p.inv.set(slot, thrown.clone());
-            // The client pushes itself; the server runs the spin attack.
+            // The client pushes itself (`TridentItem.getTridentSpinAttackStrength`); the server
+            // runs the spin attack.
+            let look = mob::motion::view_vector(s.pitch, s.yaw);
+            p.pushed(look.map(|c| c * (1.5 + 0.75 * (riptide as f64 - 1.0))));
             self.start_spin_attack(id, 20, 8.0, thrown);
             self.broadcast_near(s.pos, 16.0, Event::Sound { java: sound, bedrock: bedrock_sound(sound), pos: s.pos, volume: 1.0, pitch: 1.0 });
             return;

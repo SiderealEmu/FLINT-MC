@@ -225,6 +225,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
   Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
   get a cooldown meter, since their game has none.
+- [x] Knockback starts from the speed vanilla's server keeps for a player (jumping, falling, on a
+  ladder, in water), and whatever hurts a player pushes them or stops them short as in vanilla
+  (mobs, thorns, potions, falling blocks, fire, poison, `/damage`)
+- [x] Other players hear a Java player's steps, climbing, swimming and splashes, as loud as in
+  vanilla
 - [x] Bedrock players see other players' raised shields, and what an arriving player wears
 - [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
   rules: crouching or crawling where there is no room to stand, the box and eyes follow)
@@ -315,7 +320,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
   armour trim data, entity properties, camera presets, the locator bar for players,
-  other players' sprint flags and landing sounds, the splash of a player in flowing water.
+  other players' sprint flags, the splash of a player in flowing water.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
 - [x] Putting armour on by using it from the hand (right click), swapping with what is worn, and
@@ -326,8 +331,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   Mojang's own texts, kept up to date while the player points and changes what they hold
   - [ ] Touch button gaps: the mobs Flint does not have yet, dyeing sheep and collars, curing zombie
     villagers, leash knots, furnace and command minecarts
+- [x] Boats, rafts, minecarts, item frames, paintings, armour stands and leads look, sound and
+  seat their riders on Bedrock as on Mojang's server (`bedrock_diff` scripts `boat`,
+  `chestboat`, `minecart`, `riders`, `frame`, `painting`, `stand`, `lead`)
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
-  the player, the Nether and the End, vehicles.
+  the player, the Nether and the End.
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
   the LAN games list. Tested with a scripted client; the official game still to be tried.
 - [x] Bedrock split screen: a console's extra players (up to three more) join on the same

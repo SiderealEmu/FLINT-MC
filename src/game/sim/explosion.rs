@@ -299,9 +299,8 @@ impl Sim {
                     let resist = p.attr(super::attribute::EXPLOSION_KNOCKBACK_RESISTANCE);
                     let k = push * (1.0 - resist);
                     let v = [dir[0] * k, dir[1] * k, dir[2] * k];
+                    p.pushed(v);
                     p.send(Event::Impulse(v));
-                    // The server's copy gets the push too, for the motion the hurt sends.
-                    p.melee.server_vel = [0, 1, 2].map(|i| p.melee.server_vel[i] + v[i]);
                     // `ServerPlayer.onExplosionHit`: a wind charge's blast spares the fall that
                     // follows from above where it hit (`setIgnoreFallDamageFromCurrentImpulse`).
                     if blast == Blast::WindCharge {

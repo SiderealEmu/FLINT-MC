@@ -113,8 +113,9 @@ fn a_charge_throws_players_the_way_it_goes() {
         t.summon_nbt("zombie", [0.5, -60.0, 6.5], &armed("iron_spear")).unwrap();
         let mut motion = None;
         for _ in 0..120 {
-            t.player_motion_tick(p);
+            t.player_server_motion(p);
             run(&mut t, 1);
+            t.tell_speeds();
             let evs = drain(&mut rx);
             if evs.iter().any(|e| matches!(**e, Event::Hurt { id, .. } if id == p)) {
                 assert!(evs.iter().any(|e| matches!(**e, Event::Hurt { kind: DamageKind::Spear, .. })));

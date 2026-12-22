@@ -846,7 +846,12 @@ impl Sim {
     /// death, drops and sounds. Returns whether it took the damage.
     #[allow(dead_code)] // the commands thread calls it
     pub(super) fn hurt_mob(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
-        let from = self.eng.damage_from.take();
+        self.hurt_mob_with(id, amount, attacker.map_or(mob::Damage::of(kind), |a| mob::Damage::by(kind, a)))
+    }
+
+    /// The same, for damage that comes from somewhere else than the attacker's hand.
+    pub(super) fn hurt_mob_with(&mut self, id: i32, amount: f32, d: mob::Damage) -> bool {
+        let mob::Damage { kind, attacker, .. } = d;
         let Some(m) = self.mobs.list.get(&id).filter(|m| !m.removed) else { return false };
         if m.ty == mob::types_gen::id::SHULKER_BULLET && kind != DamageKind::Kill {
             return self.bullet_hurt(id);
@@ -860,11 +865,6 @@ impl Sim {
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
-        let d = match attacker {
-            Some(a) => mob::Damage::by(kind, a),
-            None => mob::Damage::of(kind),
-        };
-        let d = mob::Damage { pos: from.map(|f| f.pos).or(d.pos), ..d };
         let hurt = {
             let m = self.mobs.list.get_mut(&id).unwrap();
             let mut cx = env.cx(&region, &scene, &mut out);
@@ -989,7 +989,6 @@ impl Sim {
         self.tick_trader_spawner();
         self.tick_patrol_spawner(&env);
         if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) {
-            self.send_player_motions();
             return;
         }
         // Minecarts go first, one after another (`sim/minecarts.rs`), each bringing its
@@ -1089,7 +1088,6 @@ impl Sim {
             self.tick_framed_maps();
         }
         self.structures_tick();
-        self.send_player_motions();
         self.track_mobs();
     }
 
@@ -1218,7 +1216,8 @@ impl Sim {
                     let is_mob = !event_only && self.mobs.list.contains_key(&target);
                     let asked = if is_mob { self.plugin_entity_damage(target, amount, damage.kind, damage.attacker) } else { Some(amount) };
                     if event_only {
-                        updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos });
+                        let at = self.mobs.list.get(&target).map(|m| m.pos);
+                        updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos, at });
                     } else if self.breaking_denied_at(target, damage.attacker) {
                         // A cushion its attacker may not break here.
                     } else if let Some(m) = self.mobs.list.get_mut(&target) {
@@ -1232,11 +1231,10 @@ impl Sim {
                             }
                         }
                     } else if self.players.contains_key(&target) {
-                        // Where it comes from: what struck, not who is behind it.
-                        self.eng.damage_from = damage.direct.or(damage.attacker).and_then(|d| {
-                            let pos = damage.pos.or_else(|| scene.get(d).map(|e| e.pos))?;
-                            Some(super::shield::DamageFrom::at(pos, scene.get(d).filter(|e| e.living()).map(|e| e.id)))
-                        });
+                        // (`DamageSource.getSourcePosition`: where whatever hit is.)
+                        let by_hand = damage.direct == damage.attacker;
+                        let pos = damage.pos.or_else(|| if by_hand { None } else { self.entity_pos(damage.direct?) });
+                        self.eng.damage_from = pos.map(|pos| super::shield::DamageFrom::at(pos, damage.attacker.filter(|_| by_hand)));
                         if self.hurt(target, amount, damage.kind, damage.attacker, 0.0) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
@@ -1541,6 +1539,10 @@ impl Sim {
                 }
                 // Particle packets come with the commands branch's particle support.
                 Action::Particle { .. } => {}
+                Action::LandingDust { id, state, pos, count } => {
+                    self.landing_dust(state, pos, count);
+                    updates.push(MobUpdate::LandingDust { id });
+                }
                 Action::Particles { name, item, pos, spread, speed, count } => self.mob_particles(name, item, pos, spread, speed, count),
                 Action::CrackBlock { by, pos: [x, y, z], stage, ticks } => {
                     let at = [x as f64, y as f64, z as f64];
@@ -1605,7 +1607,13 @@ impl Sim {
                         self.push_player(player, vel, true);
                     }
                 }
-                Action::Shove { player, vel } => self.shove_player(player, vel),
+                Action::Shove { player, vel } => {
+                    // Its game moves it aside by itself: this is only what a hurt that may
+                    // follow starts from.
+                    if let Some(p) = self.players.get_mut(&player) {
+                        p.pushed(vel);
+                    }
+                }
                 Action::PushCart { cart, by } => self.push_cart_from(cart, by),
                 Action::RemoveBlock { pos } => {
                     self.remove_block(pos, false);
@@ -1631,9 +1639,9 @@ impl Sim {
                 Action::Tamed { id, player } => self.adv_entity(player, super::commands::triggers::kind::TAME_ANIMAL, id),
                 Action::PassengersFall { riders, distance, modifier, kind } => {
                     for r in riders {
-                        if self.players.contains_key(&r) {
+                        if let Some(at) = self.players.get(&r).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]) {
                             // (A rider's own fall distance is 0, so it "hit the ground too hard".)
-                            self.player_fell(r, distance, modifier as f64, 0.0, kind);
+                            self.player_fell(r, distance, modifier as f64, 0.0, kind, at);
                         } else if let Some(m) = self.mobs.list.get_mut(&r).filter(|m| !m.removed) {
                             let mut cx = env.cx(region, scene, &mut more);
                             mob::motion::fall_with_mount(m, &mut cx, distance, modifier, kind);
@@ -1864,7 +1872,9 @@ impl Sim {
         if !extra.is_empty() {
             self.throw_from(id, extra, false);
         }
-        self.broadcast(Event::Swing { id });
+        // Frames are blocks to a Bedrock client, which swings at blocks by itself.
+        let own = self.mobs.list.get(&target).is_none_or(|m| !matches!(m.ty, mob::types_gen::id::ITEM_FRAME | mob::types_gen::id::GLOW_ITEM_FRAME));
+        self.broadcast(Event::SwingFor { id, source: "interact", own });
     }
 
     /// `Entity.interact` with shears on a mob nobody rides (`canShearEquipment`): what came
@@ -1915,7 +1925,8 @@ impl Sim {
         } else {
             return;
         };
-        self.push_entity(target, v.map(|v| v * (1.0 - resistance).max(0.0)), false);
+        let v = v.map(|v| v * (1.0 - resistance).max(0.0));
+        self.push_entity(target, v, false);
     }
 
     /// A player hits a mob (vanilla `Player.attack` against a living entity).
@@ -1935,7 +1946,7 @@ impl Sim {
         };
         let rules = self.s.combat;
         // An interaction entity notes who hit it; the hit goes on only if it responds.
-        if self.interaction_hit(id, target) {
+        if self.interaction_hit(id, target) || self.attached_hit(id, target) {
             return;
         }
         let Some(m) = self.mobs.list.get(&target) else { return };

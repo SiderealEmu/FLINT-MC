@@ -20,11 +20,12 @@ pub(super) struct DamageFrom {
     pub direct_living: Option<i32>,
     /// An arrow with Piercing: shields don't stop those.
     pub piercing: bool,
-    /// The way a projectile flies: its hit pushes that way, not away from `pos`.
+    /// Which way the hit throws, when not away from `pos`: a projectile's motion.
     pub along: Option<[f64; 2]>,
 }
 
 impl DamageFrom {
+    /// From a place, by whatever living thing is there.
     pub fn at(pos: [f64; 3], direct_living: Option<i32>) -> DamageFrom {
         DamageFrom { pos, direct_living, piercing: false, along: None }
     }

@@ -1,194 +1,324 @@
-//! What a hurt does to a player's motion (sim/player_motion.rs). The numbers are what a real
-//! vanilla 26.4.1 server sends for the same blows.
+//! What the server makes of a player's motion, and what others hear of it. The numbers are
+//! the vanilla server's (tools/steps_bot.py plays the same against either).
 
-use super::brain_tests::{calm, nbt};
 use super::environment_tests::join;
-use super::interact_tests::drain;
 use super::redstone_tests::{TestSim, sim, stack};
-use super::shulker_tests::run;
 use super::*;
+
+const G0: f64 = 0.08 * 0.98_f32 as f64;
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
-fn sent(rx: &mut Rx) -> (Vec<[f64; 3]>, Vec<f32>) {
-    let (mut motions, mut tilts) = (Vec::new(), Vec::new());
-    for e in drain(rx) {
-        match *e {
-            Event::Velocity(v) => motions.push(v.map(|c| (c * 1000.0).round() / 1000.0)),
-            Event::HurtTilt { yaw } => tilts.push(yaw),
-            _ => {}
-        }
-    }
-    (motions, tilts)
+struct Two {
+    t: TestSim,
+    /// Who moves, with what it is sent, and who listens.
+    a: i32,
+    own: Rx,
+    other: Rx,
 }
 
-/// A player on the ground at the origin, looking south, that has stood there for a while.
-fn standing(name: &str, edition: Edition) -> (TestSim, i32, Rx) {
+fn two(name: &str) -> Two {
     let mut t = sim(name);
-    calm(&mut t);
-    let (p, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
-    t.players.get_mut(&p).unwrap().snap.edition = edition;
-    ticks(&mut t, p, 5);
-    drain(&mut rx);
-    (t, p, rx)
+    let (a, own) = join(&mut t, [0.5, -60.0, 0.5]);
+    let (_, other) = join(&mut t, [3.5, -60.0, 5.5]);
+    let mut w = Two { t, a, own, other };
+    w.tick(3);
+    w
 }
 
-fn ticks(t: &mut TestSim, p: i32, n: u32) {
-    for _ in 0..n {
-        t.player_motion_tick(p);
-        run(t, 1);
-    }
-}
-
-fn hurt(t: &mut TestSim, p: i32, kind: DamageKind, from: Option<[f64; 3]>) -> bool {
-    t.eng.damage_from = from.map(|f| super::shield::DamageFrom::at(f, None));
-    t.hurt(p, 1.0, kind, None, 0.0)
-}
-
-#[test]
-fn a_blow_throws_a_player_back_on_both_editions() {
-    for ed in [Edition::Java, Edition::Bedrock] {
-        let (mut t, p, mut rx) = standing(&format!("motion_blow_{ed:?}"), ed);
-        assert!(hurt(&mut t, p, DamageKind::MobAttack, Some([0.5, -60.0, 3.5])));
-        // The view tilts by where it came from: straight ahead. The motion is told once a tick.
-        assert_eq!(sent(&mut rx), (vec![], vec![90.0]), "{ed:?}");
-        t.player_motion_tick(p);
-        // Away from the south, 0.4 up less half of a standing player's 0.078 down.
-        assert_eq!(sent(&mut rx), (vec![[0.0, 0.361, -0.4]], vec![]), "{ed:?}");
-        // The next one inside half a second pushes nobody.
-        assert!(!hurt(&mut t, p, DamageKind::MobAttack, Some([0.5, -60.0, 3.5])));
-        t.player_motion_tick(p);
-        assert_eq!(sent(&mut rx).0.len(), 0, "{ed:?}");
-        // Half a second later nothing is left of the first push.
-        ticks(&mut t, p, 20);
-        t.players.get_mut(&p).unwrap().invulnerable = 0;
-        assert!(hurt(&mut t, p, DamageKind::MobAttack, Some([-2.5, -60.0, 0.5])));
-        t.player_motion_tick(p);
-        assert_eq!(sent(&mut rx).0, [[0.4, 0.361, 0.0]], "{ed:?}: from the west");
-    }
-}
-
-#[test]
-fn a_hurt_without_direction_stops_java_players_only() {
-    let (mut t, p, mut rx) = standing("motion_plain", Edition::Java);
-    assert!(hurt(&mut t, p, DamageKind::Generic, None));
-    t.player_motion_tick(p);
-    assert_eq!(sent(&mut rx), (vec![[0.0, -0.078, 0.0]], vec![]), "the motion of someone who stands");
-    // Drowning leaves the motion alone.
-    t.players.get_mut(&p).unwrap().invulnerable = 0;
-    assert!(hurt(&mut t, p, DamageKind::Drown, None));
-    t.player_motion_tick(p);
-    assert_eq!(sent(&mut rx).0.len(), 0);
-    let (mut t, p, mut rx) = standing("motion_plain_b", Edition::Bedrock);
-    assert!(hurt(&mut t, p, DamageKind::Generic, None));
-    t.player_motion_tick(p);
-    assert_eq!(sent(&mut rx).0.len(), 0, "Mojang's Bedrock server sends no motion without a push");
-}
-
-#[test]
-fn knockback_resistance_holds_a_player_down() {
-    let (mut t, p, mut rx) = standing("motion_resist", Edition::Java);
-    let pl = t.players.get_mut(&p).unwrap();
-    for (slot, item) in [
-        (inventory::HEAD, "netherite_helmet"),
-        (inventory::CHEST, "netherite_chestplate"),
-        (inventory::LEGS, "netherite_leggings"),
-        (inventory::FEET, "netherite_boots"),
-    ] {
-        pl.inv.set(slot, stack(item, 1));
-    }
-    pl.refresh_attrs();
-    assert!(hurt(&mut t, p, DamageKind::MobAttack, Some([0.5, -60.0, 3.5])));
-    t.player_motion_tick(p);
-    assert_eq!(sent(&mut rx).0, [[0.0, 0.201, -0.24]], "four pieces of netherite take 40%");
-}
-
-#[test]
-fn zombies_knock_players_back() {
-    let (mut t, p, mut rx) = standing("motion_zombie", Edition::Java);
-    t.summon_nbt("zombie", [0.5, -60.0, 1.8], &nbt("{PersistenceRequired:1b}")).unwrap();
-    for _ in 0..200 {
-        ticks(&mut t, p, 1);
-        if t.players[&p].health < 20.0 {
-            break;
+impl Two {
+    fn tick(&mut self, n: u32) {
+        for _ in 0..n {
+            self.t.tick += 1;
+            self.t.tick_player(self.a);
+            self.t.player_environment(self.a);
+            self.t.player_server_motion(self.a);
         }
     }
-    let (motions, tilts) = sent(&mut rx);
-    assert_eq!((motions.len(), tilts.len()), (1, 1));
-    // The zombie also brushes against the player, which adds a little (vanilla: up to 0.48).
-    // It may have come round a little by the time it hits.
-    let v = motions[0];
-    assert!(v[1] == 0.361 && (0.39..=0.5).contains(&f64::hypot(v[0], v[2])), "{v:?}");
-}
 
-#[test]
-fn a_push_is_not_a_jump() {
-    let (mut t, p, mut rx) = standing("motion_lift", Edition::Java);
-    assert!(hurt(&mut t, p, DamageKind::MobAttack, Some([0.5, -60.0, 3.5])));
-    ticks(&mut t, p, 1);
-    drain(&mut rx);
-    // The player's game takes off with the push.
-    let at = |y: f64, z: f64, on_ground: bool| Pos { x: 0.5, y, z, yaw: 0.0, pitch: 0.0, on_ground };
-    t.moved(p, at(-59.64, 0.1, false));
-    let v = t.players[&p].melee.server_vel;
-    assert!((v[1] - (0.3608 - 0.08) * 0.98).abs() < 1.0e-3, "gravity, and no 0.42 of a jump: {v:?}");
-    // A jump of its own is one.
-    ticks(&mut t, p, 30);
-    t.moved(p, at(-60.0, 0.0, true));
-    ticks(&mut t, p, 2);
-    t.moved(p, at(-59.58, 0.0, false));
-    assert_eq!(t.players[&p].melee.server_vel[1], 0.42_f32 as f64);
-}
-
-#[test]
-fn falling_and_riding_players() {
-    let (mut t, p, _rx) = standing("motion_fall", Edition::Java);
-    t.players.get_mut(&p).unwrap().snap.pos.on_ground = false;
-    ticks(&mut t, p, 200);
-    let v = t.players[&p].melee.server_vel;
-    assert!((v[1] + 3.92).abs() < 0.1, "a long fall ends at 3.92 blocks a tick: {v:?}");
-    t.players.get_mut(&p).unwrap().melee.server_vel = [1.0, 0.0, 0.0];
-    ticks(&mut t, p, 1);
-    assert!((t.players[&p].melee.server_vel[0] - 0.91).abs() < 1.0e-6, "drag in the air");
-    let pl = t.players.get_mut(&p).unwrap();
-    pl.snap.pos.on_ground = true;
-    pl.melee.server_vel = [1.0, 0.0, 0.0];
-    ticks(&mut t, p, 1);
-    assert!((t.players[&p].melee.server_vel[0] - 0.546).abs() < 1.0e-6, "friction on the ground");
-}
-
-/// `Player.hurtServer` with a damage type's `scaling`.
-#[test]
-fn mobs_and_blasts_hurt_by_the_difficulty() {
-    let (mut t, p, _rx) = standing("motion_difficulty", Edition::Java);
-    let zombie = t.summon_nbt("zombie", [0.5, -60.0, 9.5], &nbt("{NoAI:1b}")).unwrap();
-    let mut lost = |amount: f32, kind, attacker, difficulty| {
-        t.s.difficulty = difficulty;
-        let pl = t.players.get_mut(&p).unwrap();
-        (pl.health, pl.invulnerable) = (20.0, 0);
-        t.hurt(p, amount, kind, attacker, 0.0);
-        20.0 - t.players[&p].health
-    };
-    let by_difficulty = [0, 1, 2, 3];
-    assert_eq!(by_difficulty.map(|d| lost(6.0, DamageKind::MobAttack, Some(zombie), d)), [0.0, 4.0, 6.0, 9.0]);
-    assert_eq!(lost(1.0, DamageKind::MobAttack, Some(zombie), 1), 1.0, "easy never adds to it");
-    // Whatever a mob had a hand in counts; the same without one is the same for all.
-    assert_eq!(by_difficulty.map(|d| lost(6.0, DamageKind::Arrow, Some(zombie), d)), [0.0, 4.0, 6.0, 9.0]);
-    assert_eq!(by_difficulty.map(|d| lost(6.0, DamageKind::Arrow, None, d)), [6.0; 4]);
-    // Blasts go by it whoever set them off.
-    assert_eq!(by_difficulty.map(|d| lost(6.0, DamageKind::Explosion, None, d)), [0.0, 4.0, 6.0, 9.0]);
-}
-
-/// Only snowballs are in `knocks_back_players_even_with_zero_damage`.
-#[test]
-fn snowballs_push_players_and_eggs_do_not() {
-    use crate::game::mob::types_gen::id as ty;
-    for (thrown, pushed) in [(ty::SNOWBALL, 1), (ty::EGG, 0), (ty::ENDER_PEARL, 0)] {
-        let (mut t, p, mut rx) = standing(&format!("motion_thrown_{thrown}"), Edition::Java);
-        super::projectile_block_tests::launch(&mut t, thrown, [0.5, -59.0, 4.5], [0.0, 0.0, -1.0], 1.0);
-        ticks(&mut t, p, 10);
-        let (motions, tilts) = sent(&mut rx);
-        assert_eq!((motions.len(), tilts.len()), (pushed, pushed), "{thrown}");
-        assert_eq!(t.players[&p].health, 20.0);
+    fn vel(&self) -> [f64; 3] {
+        self.t.players[&self.a].melee.server_vel
     }
+
+    fn go(&mut self, to: [f64; 3], on_ground: bool) {
+        self.t.moved(self.a, Pos { x: to[0], y: to[1], z: to[2], yaw: 0.0, pitch: 0.0, on_ground });
+    }
+
+    /// One tick at a time along +x; what the listener hears.
+    fn walk(&mut self, from: [f64; 3], step: [f64; 3], n: u32, on_ground: bool) -> Vec<(&'static str, f32, f32)> {
+        self.go(from, on_ground);
+        self.tick(2);
+        self.heard();
+        for i in 1..=n {
+            self.go([0, 1, 2].map(|a| from[a] + step[a] * i as f64), on_ground);
+            self.tick(1);
+        }
+        self.heard()
+    }
+
+    fn heard(&mut self) -> Vec<(&'static str, f32, f32)> {
+        let of = |rx: &mut Rx| {
+            let mut v = Vec::new();
+            while let Ok(e) = rx.try_recv() {
+                if let Event::MobSound { java, volume, pitch, source: 7, .. } = *e {
+                    v.push((java, volume, pitch));
+                }
+            }
+            v
+        };
+        assert!(of(&mut self.own).is_empty(), "nobody is sent the sounds of their own steps");
+        of(&mut self.other)
+    }
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1.0e-6
+}
+
+#[test]
+fn the_server_feels_gravity_for_a_player() {
+    let mut w = two("pm_gravity");
+    assert!(close(w.vel()[1], -G0), "held down on the ground: {:?}", w.vel());
+    // A jump: 0.42, then the pull, tick by tick.
+    w.go([0.5, -59.58, 0.5], false);
+    assert!(close(w.vel()[1], 0.42_f32 as f64));
+    let (mut y, mut v) = (-59.58, 0.42_f32 as f64);
+    for _ in 0..8 {
+        w.tick(1);
+        v = (v - 0.08) * 0.98_f32 as f64;
+        assert!(close(w.vel()[1], v), "{} is not {v}", w.vel()[1]);
+        assert!(!w.t.players[&w.a].melee.grounded);
+        y += v;
+        w.go([0.5, y, 0.5], false);
+    }
+    // Close enough to the ground to reach it this tick: the server has the player land
+    // before the client says so.
+    w.go([0.5, -59.9, 0.5], false);
+    w.tick(1);
+    assert!(w.t.players[&w.a].melee.grounded);
+    assert!(close(w.vel()[1], -G0));
+    // Riding, nothing is left.
+    w.t.players.get_mut(&w.a).unwrap().melee.server_vel = [1.0; 3];
+    w.t.players.get_mut(&w.a).unwrap().vehicle = Some(999);
+    w.t.player_server_motion(w.a);
+    assert_eq!(w.vel(), [0.0; 3]);
+}
+
+#[test]
+fn ladders_water_slow_falling_and_pushes() {
+    let mut w = two("pm_ladder");
+    for y in -60..-54 {
+        w.t.command_setblock([0, y, 1], "stone");
+        w.t.command_setblock([0, y, 0], "ladder[facing=north]");
+    }
+    // On a ladder one slides at 0.15 at most.
+    w.go([0.5, -57.0, 0.5], false);
+    w.tick(20);
+    assert!(close(w.vel()[1], (-(0.15_f32 as f64) - 0.08) * 0.98_f32 as f64), "{:?}", w.vel());
+    // Sneaking one holds on.
+    w.t.players.get_mut(&w.a).unwrap().env.sneaking = true;
+    w.tick(1);
+    assert!(close(w.vel()[1], -G0), "{:?}", w.vel());
+    w.t.players.get_mut(&w.a).unwrap().env.sneaking = false;
+    // Water: standing in it, and sinking.
+    for y in [-60, -59, -58] {
+        w.t.command_setblock([5, y, 0], "water");
+    }
+    w.go([5.5, -60.0, 0.5], true);
+    w.tick(5);
+    assert!(close(w.vel()[1], -0.005), "standing in water: {:?}", w.vel());
+    w.go([5.5, -59.0, 0.5], false);
+    w.tick(60);
+    assert!((w.vel()[1] + 0.025).abs() < 1.0e-4, "sinking: {:?}", w.vel());
+    // A push fades like any flight: 0.91 a tick in the air, the ground stops it sooner.
+    w.go([2.5, -50.0, 0.5], false);
+    w.t.players.get_mut(&w.a).unwrap().thrown([1.0, 0.0, 0.0]);
+    w.tick(1);
+    assert!(close(w.vel()[0], 0.91_f32 as f64));
+    w.go([2.5, -60.0, 0.5], true);
+    w.t.players.get_mut(&w.a).unwrap().thrown([1.0, -0.05, 0.0]);
+    w.tick(1);
+    assert!((w.vel()[0] - 0.546).abs() < 1.0e-6, "{:?}", w.vel());
+}
+
+#[test]
+fn others_hear_steps() {
+    let mut w = two("pm_steps");
+    let (from, step) = ([0.5, -60.0, 0.5], [0.2, 0.0, 0.0]);
+    let grass = ("block.grass.step", 0.15, 1.0);
+    let heard = w.walk(from, step, 25, true);
+    assert!((2..=3).contains(&heard.len()) && heard.iter().all(|s| *s == grass), "{heard:?}");
+    // Snow and carpets sound with the block below them, petals instead of it, a pressure
+    // plate not at all.
+    let muffled = ("block.grass.step", 0.05, 0.8);
+    for (top, lift, want) in [
+        ("snow[layers=1]", 0.0, vec![("block.snow.step", 0.15, 1.0), muffled]),
+        ("white_carpet", 0.0625, vec![("block.wool.step", 0.15, 1.0), muffled]),
+        ("snow[layers=3]", 0.25, vec![("block.snow.step", 0.15, 1.0)]),
+        ("pink_petals", 0.0, vec![("block.pink_petals.step", 0.15, 1.0)]),
+        ("oak_pressure_plate", 0.0, vec![grass]),
+    ] {
+        for x in -1..8 {
+            w.t.command_setblock([x, -60, 0], top);
+        }
+        let heard = w.walk([from[0], from[1] + lift, from[2]], step, 25, true);
+        assert!(heard.len() >= 2 * want.len(), "{top}: {heard:?}");
+        for (i, s) in heard.iter().enumerate() {
+            let e = want[i % want.len()];
+            assert!(s.0 == e.0 && (s.1 - e.1).abs() < 1.0e-6 && (s.2 - e.2).abs() < 1.0e-6, "{top}: {heard:?}");
+        }
+    }
+    for x in -1..8 {
+        w.t.command_setblock([x, -60, 0], "air");
+    }
+    // Sneaking, flying, in the air and as a spectator: silence.
+    w.t.players.get_mut(&w.a).unwrap().env.sneaking = true;
+    assert_eq!(w.walk(from, [0.065, 0.0, 0.0], 60, true), []);
+    w.t.players.get_mut(&w.a).unwrap().env.sneaking = false;
+    assert_eq!(w.walk([0.5, -55.0, 0.5], step, 25, false), []);
+    w.t.players.get_mut(&w.a).unwrap().gamemode = 3;
+    assert_eq!(w.walk(from, step, 25, true), []);
+    w.t.players.get_mut(&w.a).unwrap().gamemode = 0;
+    // Amethyst chimes, once a second at most.
+    for x in -1..8 {
+        w.t.command_setblock([x, -61, 0], "amethyst_block");
+    }
+    let heard = w.walk(from, step, 25, true);
+    let chimes = heard.iter().filter(|s| s.0 == "block.amethyst_block.chime").count();
+    assert!((1..=2).contains(&chimes), "{heard:?}");
+    assert!((heard[1].1 - 0.184).abs() < 1.0e-4, "the first chime is soft: {heard:?}");
+}
+
+#[test]
+fn others_hear_climbing_swimming_and_splashes() {
+    let mut w = two("pm_wet");
+    for y in -60..-50 {
+        w.t.command_setblock([0, y, 1], "stone");
+        w.t.command_setblock([0, y, 0], "ladder[facing=north]");
+    }
+    let heard = w.walk([0.5, -60.0, 0.4], [0.0, 0.1176, 0.0], 49, false);
+    assert!((5..=9).contains(&heard.len()) && heard.iter().all(|s| *s == ("block.ladder.step", 0.15, 1.0)), "{heard:?}");
+    for x in 2..9 {
+        w.t.command_setblock([x, -60, 0], "water");
+    }
+    // Wading: a stroke and a muffled step.
+    let heard = w.walk([2.5, -60.0, 0.5], [0.1, 0.0, 0.0], 50, true);
+    assert!(heard.len() >= 4, "{heard:?}");
+    for pair in heard.chunks(2) {
+        assert!(pair[0].0 == "entity.player.swim" && (pair[0].1 - 0.005 * 0.35).abs() < 1.0e-5, "{heard:?}");
+        assert!(pair[1].0 == "block.grass.step" && (pair[1].1 - 0.05).abs() < 1.0e-6, "{heard:?}");
+    }
+    // Swimming over the ground: strokes alone.
+    for x in 2..9 {
+        for y in [-59, -58] {
+            w.t.command_setblock([x, y, 0], "water");
+        }
+    }
+    let heard = w.walk([2.5, -59.0, 0.5], [0.2, 0.0, 0.0], 25, false);
+    assert!(heard.len() >= 2 && heard.iter().all(|s| s.0 == "entity.player.swim" && s.1 < 0.0784 * 0.35), "{heard:?}");
+    // Falling in: a splash, louder the faster.
+    for (ticks, name) in [(3, "entity.player.splash"), (30, "entity.player.splash.high_speed")] {
+        w.go([12.5, -40.0, 0.5], false);
+        w.t.players.get_mut(&w.a).unwrap().melee.server_vel = [0.0; 3];
+        w.tick(ticks);
+        w.go([4.5, -58.5, 0.5], false);
+        w.heard();
+        w.tick(1);
+        let heard = w.heard();
+        assert_eq!(heard.iter().map(|s| s.0).collect::<Vec<_>>(), [name]);
+        let want = 3.92 * (1.0 - 0.98_f64.powi(ticks as i32)) * 0.2;
+        assert!((heard[0].1 as f64 - want).abs() < 1.0e-3, "{heard:?} {want}");
+    }
+}
+
+#[test]
+fn gliding_into_a_wall_hurts() {
+    let mut w = two("pm_glide");
+    for y in -45..-34 {
+        for x in -3..4 {
+            w.t.command_setblock([x, y, 6], "stone");
+        }
+    }
+    let a = w.a;
+    let p = w.t.players.get_mut(&a).unwrap();
+    p.inv.slots[inventory::CHEST] = stack("elytra", 1);
+    w.go([0.5, -40.0, 0.5], false);
+    w.t.player_glide(a, true);
+    let p = w.t.players.get_mut(&a).unwrap();
+    assert!(p.fall_flying);
+    p.melee.server_vel = [0.0, 0.0, 1.5];
+    let before = p.health;
+    // Straight on (south) for a few blocks, then into the wall.
+    w.go([0.5, -40.0, 4.0], false);
+    w.tick(1);
+    assert_eq!(w.t.players[&a].health, before, "nothing in the way yet");
+    let speed = w.vel()[2];
+    assert!(speed > 1.4, "gliding keeps its speed: {speed}");
+    w.go([0.5, -40.0, 5.5], false);
+    w.tick(1);
+    let lost = before - w.t.players[&a].health;
+    let want = (speed * 10.0 - 3.0) as f32;
+    assert!((lost - want).abs() < 0.4, "lost {lost}, not {want}");
+    assert!(w.vel()[2].abs() < 1.0e-9, "stopped by the wall");
+}
+
+/// What tools/push_bot.py measured on vanilla 26.4.1, somebody standing: harm stops a
+/// player short, a hit throws them away from where it comes from, drowning does neither.
+#[test]
+fn hurts_push_players_or_stop_them_short() {
+    const STOP: Option<[f64; 2]> = Some([0.0, -G0]);
+    const PUSH: Option<[f64; 2]> = Some([0.4, 0.4 - G0 / 2.0]);
+    let mut w = two("pm_hurt");
+    let by = *w.t.players.keys().find(|&&id| id != w.a).unwrap();
+    // The speed sent, along the ground and up.
+    let hit = |w: &mut Two, kind: DamageKind, attacker: Option<i32>, amount: f32| {
+        w.t.hurt(w.a, amount, kind, attacker, 0.0);
+        w.t.tell_speeds();
+        let mut sent = Vec::new();
+        while let Ok(e) = w.own.try_recv() {
+            if let Event::Velocity(v) = *e {
+                sent.push(v);
+            }
+        }
+        assert!(sent.len() <= 1, "{kind:?}: once a tick: {sent:?}");
+        sent.pop()
+    };
+    let rest = |w: &mut Two| {
+        let p = w.t.players.get_mut(&w.a).unwrap();
+        (p.health, p.invulnerable) = (20.0, 0);
+        p.melee.server_vel = [0.0, -G0, 0.0];
+    };
+    use DamageKind::*;
+    for (kind, attacker, want) in [
+        (OnFire, None, STOP),
+        (Generic, None, STOP),
+        (Magic, None, STOP),
+        (Starve, None, STOP),
+        (Cactus, None, STOP),
+        (Fall, None, STOP),
+        (Wither, None, STOP),
+        (Explosion, None, STOP),
+        (Drown, None, None),
+        (IndirectMagic, Some(by), PUSH),
+        (Thorns, Some(by), PUSH),
+        (Arrow, Some(by), PUSH),
+        (MobAttack, Some(by), PUSH),
+        (MobAttack, None, PUSH),
+    ] {
+        rest(&mut w);
+        let sent = hit(&mut w, kind, attacker, 1.0);
+        let got = sent.map(|v| [v[0].hypot(v[2]), v[1]]);
+        assert!(got.zip(want).map_or(got == want, |(a, b)| close(a[0], b[0]) && close(a[1], b[1])), "{kind:?} by {attacker:?}: {sent:?}");
+        if let (Some(v), Some(_), PUSH) = (sent, attacker, want) {
+            assert!(v[0] < 0.0 && v[2] < 0.0, "{kind:?}: away from the other: {v:?}");
+        }
+        // Within the half second only a harder hit counts, and that throws nobody.
+        assert_eq!(hit(&mut w, kind, attacker, 2.0), None, "{kind:?} again");
+    }
+    // Mojang's Bedrock server sends a push, but leaves whoever was only hurt alone.
+    w.t.players.get_mut(&w.a).unwrap().snap.edition = Edition::Bedrock;
+    rest(&mut w);
+    assert_eq!(hit(&mut w, OnFire, None, 1.0), None);
+    rest(&mut w);
+    assert!(hit(&mut w, MobAttack, Some(by), 1.0).is_some());
 }

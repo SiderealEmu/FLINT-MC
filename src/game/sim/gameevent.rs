@@ -324,7 +324,7 @@ impl Sim {
     /// box if that has a shape, else the nearest block under the box that has. Fences and
     /// walls hold a player up from the block below. In the air it is whatever is right
     /// under the feet (`getOnPos`).
-    fn player_support(&self, pos: [f64; 3], on_ground: bool) -> (P, u16) {
+    pub(super) fn player_support(&self, pos: [f64; 3], on_ground: bool) -> (P, u16) {
         let y = (pos[1] - 1.0e-5_f32 as f64).floor() as i32;
         let mid = [pos[0].floor() as i32, y, pos[2].floor() as i32];
         if !on_ground {
@@ -352,73 +352,30 @@ impl Sim {
         best.map_or((mid, self.bs(mid)), |b| (b.1, b.2))
     }
 
-    /// What `Entity.move` posts as a player moves (vanilla runs it for every move packet):
-    /// steps, swimming strokes, splashes and landings.
+    /// A player who moved comes down on something: sculk feels it. (Its steps, strokes and
+    /// splashes: sim/player_motion.rs.)
     pub(super) fn player_move_events(&mut self, id: i32, old: Pos, new: Pos) {
         if self.eng.listeners.is_empty() {
             return;
         }
-        let Some(p) = self.players.get(&id) else { return };
-        if p.gamemode == 3 {
-            return;
-        }
-        let d = [new.x - old.x, new.y - old.y, new.z - old.z];
+        let Some(p) = self.players.get(&id).filter(|p| p.gamemode != 3) else { return };
+        let (dy, flying, mut fall) = (new.y - old.y, p.is_flying(), p.emit.fall);
         let at = [new.x, new.y, new.z];
-        let (flying, sneaking, sprinting) = (p.is_flying(), p.env.sneaking, p.sprinting);
-        let mut e = p.emit;
-        let feet = self.bs([at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32]);
-        let in_water = is_water(feet);
-        let mut post: Vec<(GameEvent, Option<u16>)> = Vec::new();
-        // `updateInWaterStateAndDoWaterCurrentPushing`: going under is a splash.
-        if in_water && !e.in_water {
-            post.push((GameEvent::Splash, None));
-        }
-        e.in_water = in_water;
-        let (_, support) = self.player_support(at, new.on_ground);
-        let support_air = registry().info(support).has(flag::AIR);
         // `updateFallDistanceAndCheckFallDamage`, then `handleMovePlayer`'s resets.
-        if d[1] < 0.0 {
-            e.fall -= d[1] as f32;
+        if dy < 0.0 {
+            fall -= dy as f32;
         }
-        let ladder = climbable(feet);
-        if in_water || ladder || flying {
-            e.fall = 0.0;
+        let feet = self.bs([at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32]);
+        if flying || is_water(feet) || crate::game::mob::motion::climbable_state(feet) {
+            fall = 0.0;
         }
-        if new.on_ground {
-            if e.fall > 0.0 {
-                post.push((GameEvent::HitGround, Some(support)));
-            }
-            e.fall = 0.0;
-        }
-        if d[1] > 0.0 {
-            e.fall = 0.0;
-        }
-        // `Player.getMovementEmission`: none while flying or sneaking along the ground.
-        // A jump of more than a few blocks in one packet is a teleport, not a walk.
-        let far = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 100.0;
-        if !flying && !(new.on_ground && sneaking) && !far {
-            // `applyMovementEmissionAndPlaySound`.
-            let climbing = climbable(support);
-            let moved = ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() * 0.6_f32 as f64) as f32;
-            let horizontal = ((d[0] * d[0] + d[2] * d[2]).sqrt() * 0.6_f32 as f64) as f32;
-            e.move_dist += if climbing { moved } else { horizontal };
-            if e.move_dist > e.next_step && !support_air {
-                // `vibrationAndSoundEffectsFromBlock`: swimming is the sprint-swim pose.
-                let swimming = sprinting && in_water;
-                if (new.on_ground || climbing || sneaking && d[1] == 0.0) && !swimming {
-                    post.push((GameEvent::Step, Some(support)));
-                    e.next_step = e.move_dist.floor() + 1.0;
-                } else if in_water {
-                    e.next_step = e.move_dist.floor() + 1.0;
-                    post.push((GameEvent::Swim, None));
-                }
-            }
-        }
+        let landed = new.on_ground && fall > 0.0;
         if let Some(p) = self.players.get_mut(&id) {
-            p.emit = e;
+            p.emit.fall = if new.on_ground || dy > 0.0 { 0.0 } else { fall };
         }
-        for (ev, state) in post {
-            self.game_event(ev, at, GameCtx { source: Some(id), state });
+        if landed {
+            let (_, support) = self.player_support(at, true);
+            self.game_event(GameEvent::HitGround, at, GameCtx::by_block(Some(id), support));
         }
     }
 
@@ -1112,12 +1069,6 @@ pub(super) fn traverse_blocks(from: [f64; 3], to: [f64; 3], mut hit: impl FnMut(
         }
     }
     false
-}
-
-/// Climbable blocks and powder snow (`Entity.isStateClimbable`).
-fn climbable(state: u16) -> bool {
-    let b = registry().block_index(state);
-    tags().block("climbable").is_some_and(|t| t.contains(b)) || registry().block_of(state).name == "powder_snow"
 }
 
 /// Blocks whose collision reaches into the block above: fences, walls and fence gates.

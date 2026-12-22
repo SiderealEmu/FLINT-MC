@@ -78,21 +78,30 @@ impl Default for Rules {
     }
 }
 
+/// Whether a player's client is owed the speed the server gave it (`Entity.syncVelocity`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Owed {
+    #[default]
+    Nothing,
+    /// It was hurt, but not pushed: Java's server sends the speed even so, which stops the
+    /// player short.
+    Hurt,
+    /// It was pushed.
+    Push,
+}
+
 /// Per-player state the rules need between ticks.
 #[derive(Clone, Debug, Default)]
 pub struct MeleeState {
-    /// Vanilla's server-side `deltaMovement` of a player: the pull of gravity, what a jump
-    /// leaves (0.42 up, 0.2 forward when sprinting) and what pushed the player, fading
-    /// each tick (sim/player_motion.rs). Java's knockback starts from it, which is why
+    /// Vanilla's server-side `deltaMovement` of a player: what jumps and pushes leave, and
+    /// gravity's pull (sim/player_motion.rs). Java's knockback starts from it, which is why
     /// hitting a jumping player throws them differently.
     pub server_vel: [f64; 3],
-    /// `syncVelocity`: a hurt wants the player's game told of `server_vel`.
-    pub sync: bool,
-    /// Something pushed the player since its game was last told.
-    pub pushed: bool,
-    /// A push lifted the server's copy of the player off the ground; its game has not told
-    /// of that yet.
-    pub lifted: bool,
+    /// Vanilla's `onGround`: what the client last said, or what the server's own move of the
+    /// player found since.
+    pub grounded: bool,
+    /// `server_vel` goes to the client at the end of the tick.
+    pub owed: Owed,
     /// How the client last moved in one tick (vanilla `getKnownMovement`) and when.
     pub known: [f64; 3],
     pub known_tick: u64,
@@ -300,22 +309,6 @@ pub fn knock_java(t: &Target, vel: [f64; 3], power: f64, towards: [f64; 2]) -> [
     [vel[0] / 2.0 - towards[0] * power, if t.on_ground { (vel[1] / 2.0 + power).min(0.4) } else { vel[1] }, vel[2] / 2.0 - towards[1] * power]
 }
 
-/// Java: the velocity a hit leaves its target with. `full_hit` is false inside the
-/// half-second after another hit (only the extra damage counted): then the default push is
-/// skipped, as in `LivingEntity.hurtServer`. `away` points from the attacker to the target,
-/// `look` is the attacker's facing (`sin(yaw), -cos(yaw)`), `extra` the enchantment's
-/// levels plus one for a sprint hit.
-pub fn knockback_java(t: &Target, full_hit: bool, away: [f64; 2], look: [f64; 2], extra: f32) -> [f64; 3] {
-    let mut v = t.vel;
-    if full_hit {
-        v = knock_java(t, v, 0.4, [-away[0], -away[1]]);
-    }
-    if extra > 0.0 {
-        v = knock_java(t, v, extra as f64 * 0.5, look);
-    }
-    v
-}
-
 /// Bedrock: the velocity a hit leaves its target with (BDS 1.26.71, measured). Everything
 /// points away from the attacker, wherever it looks; the target is lifted in the air too;
 /// a sprint hit and the Knockback enchantment add a second, flatter push on top of half
@@ -515,20 +508,21 @@ mod tests {
     #[test]
     fn java_knockback_like_vanilla() {
         let ground = Target { vel: [0.0; 3], on_ground: true, resistance: 0.0 };
-        let (away, look) = ([0.0, 1.0], [0.0, -1.0]);
+        let north = [0.0, -1.0]; // where the attacker is
         // Default push: 0.4 away and 0.4 up from the ground.
-        assert_eq!(knockback_java(&ground, true, away, look, 0.0), [0.0, 0.4, 0.4]);
+        let hit = knock_java(&ground, ground.vel, 0.4, north);
+        assert_eq!(hit, [0.0, 0.4, 0.4]);
         // A sprint hit adds half a block a tick along the attacker's look, on half of the first.
-        assert_eq!(knockback_java(&ground, true, away, look, 1.0), [0.0, 0.4, 0.7]);
+        assert_eq!(knock_java(&ground, hit, 0.5, north), [0.0, 0.4, 0.7]);
+        // Somebody standing is pulled down at 0.0784, which takes its half off the lift.
+        let v = knock_java(&ground, [0.0, -0.0784, 0.0], 0.4, north);
+        assert!((v[1] - 0.3608).abs() < 1e-9);
         // In the air only the flat part changes; what a jump left behind stays.
         let air = Target { vel: [0.0, 0.3, 0.0], on_ground: false, resistance: 0.0 };
-        assert_eq!(knockback_java(&air, true, away, look, 0.0), [0.0, 0.3, 0.4]);
-        // Inside the half second after another hit: only the extra push.
-        assert_eq!(knockback_java(&ground, false, away, look, 0.0), [0.0; 3]);
-        assert_eq!(knockback_java(&ground, false, away, look, 2.0), [0.0, 0.4, 1.0]);
+        assert_eq!(knock_java(&air, air.vel, 0.4, north), [0.0, 0.3, 0.4]);
         // Full resistance: nothing.
         let heavy = Target { resistance: 1.0, ..ground };
-        assert_eq!(knockback_java(&heavy, true, away, look, 2.0), [0.0; 3]);
+        assert_eq!(knock_java(&heavy, heavy.vel, 1.0, north), [0.0; 3]);
     }
 
     #[test]

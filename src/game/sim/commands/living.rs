@@ -33,27 +33,19 @@ impl Sim {
         let cause = if a.has("cause") { Some(self.arg_entity(a, "cause", src)?) } else { None };
         let attacker = cause.or(entity);
         let name = self.name_anywhere(target);
-        // `at <location>`: from there (`DamageSource.getSourcePosition`), nobody's doing.
-        let at = match a.get("location") {
-            Some(Arg::Pos(c)) => Some(self.resolve_pos(c, src)),
-            _ => None,
-        };
+        // Where it comes from: `at` a place, else whatever deals it.
+        let pos = if a.has("location") { Some(self.arg_pos(a, "location", src)?) } else { entity.and_then(|e| self.entity_pos(e)) };
         // The target is hurt in its own level.
         self.enter_ent(target);
-        let direct = entity.and_then(|e| Some((self.entity_pos(e)?, e)));
-        self.eng.damage_from = match (at, direct) {
-            (Some(pos), _) => Some(DamageFrom::at(pos, None)),
-            (None, Some((pos, e))) => Some(DamageFrom::at(pos, Some(e))),
-            (None, None) => None,
-        };
         let hurt = if self.is_player(target) {
+            self.eng.damage_from = pos.map(|pos| DamageFrom::at(pos, entity.filter(|&e| Some(e) == attacker)));
             self.hurt(target, amount, kind, attacker, 0.0)
         } else if let Some(m) = self.mob(target) {
             // `generic_kill` is what `/kill` deals; dealt by hand it ends no life by itself,
             // it just gets through to anything, as `out_of_world` does.
             let by_hand = !m.t.has(mob::MobType::LIVING) || m.ty == mob::types_gen::id::ARMOR_STAND;
             let kind = if kind == DamageKind::Kill && by_hand { DamageKind::Void } else { kind };
-            self.hurt_mob(target, amount, kind, attacker)
+            self.hurt_mob_with(target, amount, crate::game::mob::Damage { kind, attacker, direct: entity, pos, breach: 0 })
         } else {
             // Items and experience orbs have 5 health and break when it runs out; falling
             // blocks and lit TNT take no damage.
