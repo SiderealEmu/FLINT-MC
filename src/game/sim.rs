@@ -229,6 +229,8 @@ mod stacks_tests;
 mod pistons_tests;
 #[cfg(test)]
 mod growing_tests;
+#[cfg(test)]
+mod way_tests;
 mod leash;
 #[cfg(test)]
 mod boat_tests;
@@ -475,7 +477,7 @@ struct Entity {
     on_fire: bool,
     /// The moves its block effects followed last (`finalMovementsThisTick`): a resting item
     /// feels them again (`applyEffectsFromBlocksForLastMovements`).
-    moves: Vec<item_motion::Move>,
+    moves: Vec<crate::game::mob::way::Move>,
     /// Vanilla `tickCount`: ticks since it was made or loaded.
     ticks: u32,
     /// The water and lava it is in (`EntityFluidInteraction`).

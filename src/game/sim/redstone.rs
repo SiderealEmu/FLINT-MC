@@ -1490,8 +1490,7 @@ impl Sim {
             if m.removed || living_only && !(m.t.has(crate::game::mob::MobType::LIVING) && m.alive()) {
                 continue;
             }
-            // `isIgnoringBlockTriggers`: displays, interactions and markers press nothing.
-            if crate::game::mob::decor::display::is_inert(m.ty, m.t.base) {
+            if crate::game::mob::decor::presses_nothing(m) {
                 continue;
             }
             if m.bb().intersects(bb) {
@@ -1571,26 +1570,24 @@ impl Sim {
                 add([pl.snap.pos.x, pl.snap.pos.y, pl.snap.pos.z], PLAYER_WIDTH);
             }
         }
-        for e in self.entities.values() {
-            add(e.pos, e.size());
-        }
         if cells.is_empty() {
             return;
         }
         let near = Near::default();
         for c in cells {
             let Some(state) = self.world.loaded_block_near(&near, c[0], c[1], c[2]) else { continue };
-            self.entity_inside_block(c, state);
+            let presses = kind::of(state) != Kind::Tripwire || self.wire_pressed_by_entities(c, state);
+            self.entity_inside_block(c, state, presses);
         }
     }
 
     /// Vanilla `entityInside` of the redstone blocks: pressure plates check for entities,
-    /// wooden buttons for arrows, tripwires for entities in the string (or take the word of
-    /// a caller that saw the entity pass through it: `entity_inside_wire`).
-    pub(super) fn entity_inside_block(&mut self, c: P, state: u16) {
+    /// wooden buttons for arrows, and tripwires take `presses`: whoever is in the string
+    /// is not one of those that press nothing (`isIgnoringBlockTriggers`).
+    pub(super) fn entity_inside_block(&mut self, c: P, state: u16, presses: bool) {
         match kind::of(state) {
             Kind::PressurePlate | Kind::WeightedPlate if self.plate_signal(state) == 0 => self.plate_check_pressed(state, c, 0),
-            Kind::Tripwire => self.wire_entity_inside(c, state, false),
+            Kind::Tripwire => self.wire_entity_inside(c, state, presses),
             Kind::Button if !powered(state) && !Self::stone_set(registry().block_of(state).name) => self.button_check_pressed(state, c),
             // `DetectorRailBlock.entityInside`: a rail that is off looks for a cart.
             Kind::DetectorRail if !powered(state) => self.detector_check_pressed(c, state),

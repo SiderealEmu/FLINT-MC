@@ -69,7 +69,8 @@ impl Sim {
         let hit = self.hit_on_move_vector(m, owner);
         let from = m.pos;
         m.pos = add(m.pos, m.vel);
-        self.projectile_inside_blocks(m, from);
+        let way = Move::straight(from, m.pos);
+        self.projectile_block_effects(m, way);
         if m.portal.inside.is_some() && self.projectile_portal(m) {
             return;
         }
@@ -232,8 +233,12 @@ impl Sim {
         let Some(o) = self.mobs.list.get_mut(&id) else { return false };
         o.removed = true;
         let pos = o.pos;
+        self.bullet_breaks(pos);
+        true
+    }
+
+    pub(super) fn bullet_breaks(&mut self, pos: [f64; 3]) {
         self.projectile_sound(pos, "entity.shulker_bullet.hurt", 1.0, 1.0);
         self.send_particles("minecraft:crit", pos, 15, [0.2; 3], 0.0);
-        true
     }
 }

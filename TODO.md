@@ -155,6 +155,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   shulkers, happy ghasts and the world border in their way
 - [x] Entities around pistons as in vanilla: blocks are solid on their way, what they push
   meets cobwebs, fire, water and the like at once, and honey takes along what stands on it
+- [x] Blocks on the way of mobs, items and shots in vanilla's exact order, however fast they
+  are: through fire and then powder snow, over plates and tripwires, bubble columns, cauldrons
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
 - [x] Riding for them too, on each other and with mobs and players (`/ride`, `Passengers`),

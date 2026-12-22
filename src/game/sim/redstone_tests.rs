@@ -662,7 +662,7 @@ fn tripwire_hooks_attach_and_trip() {
     assert_eq!(s.prop([2, -60, 0], "east"), "true");
     // An item on the string powers both hooks, and the wall behind them.
     s.spawn_entity([2.5, -60.0, 0.5], [0.0; 3], Body::Item { stack: stack("dirt", 1), pickup_delay: 10 });
-    s.entities_inside_blocks();
+    s.tick_entities();
     assert_eq!((s.prop([0, -60, 0], "powered"), s.prop([4, -60, 0], "powered")), ("true", "true"));
     assert_eq!(s.direct_signal_to([-1, -60, 0]), 15);
     let ids_: Vec<i32> = s.entities.keys().copied().collect();

@@ -3,7 +3,6 @@
 //! entity between levels, so the simulation makes it (`sim/travel.rs`).
 
 use super::blocks::{self, Special};
-use super::motion::swept_hits;
 use super::types_gen::{base, id, meta};
 use super::{Action, Cx, Mob, MobType};
 use crate::game::physics::Aabb;
@@ -95,26 +94,3 @@ pub fn kind_of(sp: Special) -> Option<PortalKind> {
     }
 }
 
-/// The portal blocks a box `w` wide and `h` high meets on its way from `from` to `to`
-/// (`Entity.checkInsideBlocks`; end portals only fill the middle of their block), for what
-/// does not feel the other blocks it passes.
-pub fn along(block: &dyn Fn(i32, i32, i32) -> u16, from: [f64; 3], to: [f64; 3], w: f64, h: f64, met: &mut dyn FnMut(PortalKind, [i32; 3])) {
-    let e = 1.0e-5_f32 as f64;
-    let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-    let at_from = Aabb::at(from, w, h);
-    let small = at_from.inflate(-e, -e, -e);
-    let lo: [i32; 3] = std::array::from_fn(|a| (small.min[a] + d[a].min(0.0)).floor() as i32);
-    let hi: [i32; 3] = std::array::from_fn(|a| (small.max[a] + d[a].max(0.0)).floor() as i32);
-    for x in lo[0]..=hi[0] {
-        for y in lo[1]..=hi[1] {
-            for z in lo[2]..=hi[2] {
-                let Some(kind) = kind_of(blocks::special(block(x, y, z))) else { continue };
-                let (y0, y1) = if kind == PortalKind::End { (6.0 / 16.0, 12.0 / 16.0) } else { (0.0, 1.0) };
-                let shape = Aabb { min: [x as f64, y as f64 + y0, z as f64], max: [x as f64 + 1.0, y as f64 + y1, z as f64 + 1.0] };
-                if swept_hits(if kind == PortalKind::End { &at_from } else { &small }, d, &shape) {
-                    met(kind, [x, y, z]);
-                }
-            }
-        }
-    }
-}

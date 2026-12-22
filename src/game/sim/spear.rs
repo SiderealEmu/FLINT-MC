@@ -15,6 +15,7 @@ use super::melee::enchant_bonus;
 use super::projectile::{clip_aabb, clip_flight};
 use super::*;
 use crate::game::attribute as attr;
+use crate::game::collide::Who;
 use crate::game::combat::{self, Flavor};
 use crate::game::enchant_fx::What;
 use crate::game::mob::Mob;
@@ -263,11 +264,11 @@ impl Sim {
     /// `ProjectileUtil.getHitEntitiesAlong`: everything the spear reaches along the view, up
     /// to the first block.
     fn along_spear(&self, id: i32) -> Vec<i32> {
-        let (eye, look, min, max, motion) = if let Some(p) = self.players.get(&id) {
+        let (eye, look, min, max, motion, who) = if let Some(p) = self.players.get(&id) {
             let max = if p.gamemode == 1 { MAX_RANGE_CREATIVE } else { MAX_RANGE };
-            (p.eye(), mob::motion::view_vector(p.snap.pos.pitch, p.snap.pos.yaw), MIN_RANGE, max, self.known_motion(id))
+            (p.eye(), mob::motion::view_vector(p.snap.pos.pitch, p.snap.pos.yaw), MIN_RANGE, max, self.known_motion(id), Who::player(p))
         } else if let Some(m) = self.mobs.list.get(&id) {
-            (m.eye(), mob::motion::view_vector(m.pitch, m.head_yaw), MOB_RANGE.0, MOB_RANGE.1, m.vel)
+            (m.eye(), mob::motion::view_vector(m.pitch, m.head_yaw), MOB_RANGE.0, MOB_RANGE.1, m.vel, Who::mob(m))
         } else {
             return Vec::new();
         };
@@ -276,7 +277,7 @@ impl Sim {
         // Someone moving forward reaches as far as they will be.
         let mut to = at(max + dot(motion, look).max(0.0));
         let d2 = |p: [f64; 3]| (0..3).map(|i| (p[i] - eye[i]).powi(2)).sum::<f64>();
-        if let Some(h) = clip_flight(&self.world, eye, to) {
+        if let Some(h) = clip_flight(&self.world, &who, eye, to) {
             to = h.pos;
             if d2(to) < d2(from) {
                 return Vec::new();
@@ -293,7 +294,7 @@ impl Sim {
                 // A near miss counts when no block is between it and the target.
                 let Some(near) = clip_aabb(&b.inflate(MARGIN, MARGIN, MARGIN), from, to) else { return false };
                 let center = [0, 1, 2].map(|i| (b.min[i] + b.max[i]) / 2.0);
-                let towards = clip_flight(&self.world, near, center).map_or(center, |h| h.pos);
+                let towards = clip_flight(&self.world, &who, near, center).map_or(center, |h| h.pos);
                 clip_aabb(b, near, towards).is_some()
             })
             .map(|(target, _)| target)

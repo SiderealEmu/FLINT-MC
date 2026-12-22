@@ -5,10 +5,9 @@
 //! fire is gone in 3 ticks and one in lava in 2. An item whose `damage_resistant` lists fire
 //! (netherite) never burns.
 
-use super::item_motion::Touched;
 use super::*;
 use crate::game::DamageKind;
-use crate::game::mob::blocks::Special;
+use crate::game::mob::way::{Deed, Effects, Kind as EffectKind};
 
 /// `ItemStack.canBeHurtBy` turned round: the stack's `damage_resistant` lists the kind. An
 /// item without the component on the stack has its default one (netherite: `#is_fire`)
@@ -72,62 +71,46 @@ impl Sim {
     /// (sim/item_motion.rs): fire and lava set it burning and hurt it; water, a water
     /// cauldron or powder snow puts it out (a burning item melts powder snow, and takes a
     /// level from a cauldron), and so does rain. `before` is its fire before the blocks.
-    pub(super) fn apply_touched(&mut self, id: i32, t: Touched, before: i32, was_on_fire: bool) {
-        let Some(e) = self.entities.get(&id) else { return };
-        let (size, immune) = (e.size(), fire_immune(e));
-        // `BaseFireBlock.fireIgnite` (an item's fire is never below 0) and `igniteForSeconds(8)`.
-        if t.fire && !immune {
-            self.entity_ignite(id, 160);
-        }
-        for dmg in t.fire_hurts {
-            self.entity_hurt(id, DamageKind::InFire, dmg, None);
-            if !self.entities.contains_key(&id) {
-                return;
-            }
-        }
-        // `Entity.lavaIgnite` (15 seconds) and `lavaHurt`.
-        if t.lava && !immune {
-            self.entity_ignite(id, 300);
-        }
-        for _ in 0..t.lava_hurts {
-            let Some(e) = self.entities.get(&id) else { return };
-            let (pos, orb, tenth) = (e.pos, !matches!(e.body, Body::Item { .. }), e.ticks % 10 == 0);
-            if !immune && self.entity_hurt(id, DamageKind::Lava, 4.0, None) {
-                // `shouldPlayLavaHurtSound`: always for an orb; for an item when it was
-                // destroyed or on every tenth tick.
-                let gone = !self.entities.contains_key(&id);
-                if orb || gone || tenth {
-                    let pitch = 2.0 + fastrand::f32() * 0.4;
-                    self.entity_sound("entity.generic.burn", "fizz", pos, 0.4, pitch);
+    pub(super) fn apply_light_effects(&mut self, id: i32, effects: Effects, before: i32, was_on_fire: bool) {
+        for deed in effects.take() {
+            let Some(e) = self.entities.get_mut(&id) else { return };
+            let immune = fire_immune(e);
+            let burns = e.fire > 0 && !immune;
+            match deed {
+                // `BaseFireBlock.fireIgnite` (an item's fire is never below 0) and `igniteForSeconds(8)`.
+                Deed::Is(EffectKind::FireIgnite) if !immune => self.entity_ignite(id, 160),
+                Deed::Is(EffectKind::LavaIgnite) if !immune => self.entity_ignite(id, 300),
+                Deed::Is(EffectKind::Extinguish) => e.fire = e.fire.min(0),
+                Deed::Is(_) => {}
+                Deed::Burn(amount) => {
+                    self.entity_hurt(id, DamageKind::InFire, amount, None);
+                }
+                Deed::LavaHurt => {
+                    let (pos, orb, tenth) = (e.pos, !matches!(e.body, Body::Item { .. }), e.ticks % 10 == 0);
+                    if !immune && self.entity_hurt(id, DamageKind::Lava, 4.0, None) {
+                        // `shouldPlayLavaHurtSound`: always for an orb; for an item when it was
+                        // destroyed or on every tenth tick.
+                        let gone = !self.entities.contains_key(&id);
+                        if orb || gone || tenth {
+                            let pitch = 2.0 + fastrand::f32() * 0.4;
+                            self.entity_sound("entity.generic.burn", "fizz", pos, 0.4, pitch);
+                        }
+                    }
+                }
+                Deed::MeltPowderSnow(p) => {
+                    if burns && self.rules.bool("mob_griefing") {
+                        self.destroy_block_world(p, false, 512);
+                    }
+                }
+                Deed::LowerCauldron(p) => {
+                    if burns {
+                        self.doused_in_cauldron(p);
+                    }
                 }
             }
         }
-        if !self.entities.contains_key(&id) {
-            return;
-        }
-        for (c, sp) in t.before_extinguish {
-            if !self.entities.get(&id).is_some_and(|e| e.fire > 0 && !immune) {
-                continue;
-            }
-            if sp == Special::PowderSnow {
-                // PowderSnowBlock.entityInside: a burning thing melts it (mob griefing).
-                if self.rules.bool("mob_griefing") {
-                    self.destroy_block_world(c, false, 512);
-                }
-                continue;
-            }
-            // `LayeredCauldronBlock.entityInside`: a burning item put out in a water
-            // cauldron takes a level of water with it.
-            let s = self.bs(c);
-            let level = kind::get_int(s, "level");
-            let next = if level <= 1 { registry().block("cauldron").map_or(s, |b| b.default) } else { kind::set_int(s, "level", level - 1) };
-            self.set_and_update(c, next);
-        }
         let Some(e) = self.entities.get(&id) else { return };
-        let (pos, mut fire) = (e.pos, e.fire);
-        if t.extinguish {
-            fire = fire.min(0);
-        }
+        let (pos, mut fire, size, immune) = (e.pos, e.fire, e.size(), fire_immune(e));
         // `isInRain`: rain at the block it is in, or at the top of its box.
         if fire > 0 {
             let b = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];

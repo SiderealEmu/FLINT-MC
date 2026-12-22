@@ -18,11 +18,10 @@ use crate::game::collide::{Snow, Who};
 use crate::game::gameevent::GameEvent;
 use crate::game::mob::blocks::{self as mblocks, Special};
 use crate::game::mob::fluid::{self as mfluid, Fluid};
-use crate::game::mob::motion::{self, deflate, expand_towards, swept_hits};
+use crate::game::mob::motion::{self, deflate, expand_towards};
 use crate::game::mob::view::{self, BlockView};
+use crate::game::mob::way::{self, Effects, Met, Move};
 
-/// Vanilla `1.0E-5F`, the shrink of the box that checks the blocks an entity is inside.
-pub(super) const INSIDE_EPS: f64 = 1.0e-5_f32 as f64;
 /// `getAirDrag`: they keep 98% of their speed each tick.
 pub(super) const AIR_DRAG: f32 = 0.98;
 const WATER: usize = 0;
@@ -78,15 +77,6 @@ impl Wet {
     fn eyes_in_water(&self) -> bool {
         self.0[WATER].live && self.0[WATER].eyes
     }
-}
-
-/// `Entity.Movement`: a move the block effects follow, axis by axis when it carries the
-/// movement it was asked to make.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Move {
-    pub(super) from: [f64; 3],
-    pub(super) to: [f64; 3],
-    pub(super) asked: Option<[f64; 3]>,
 }
 
 /// Where a light entity ticks: the blocks around it, what else stops it (boats), and lists to
@@ -465,15 +455,8 @@ impl Entity {
     /// and anything since, or else from the old position to here.
     fn record_moves(&mut self, old: [f64; 3], made: Option<Move>) {
         self.moves.clear();
-        match made {
-            None => self.moves.push(Move { from: old, to: self.pos, asked: None }),
-            Some(m) => {
-                self.moves.push(m);
-                if len2([m.to[0] - self.pos[0], m.to[1] - self.pos[1], m.to[2] - self.pos[2]]) > 9.9999994e-11_f32 as f64 {
-                    self.moves.push(Move { from: m.to, to: self.pos, asked: None });
-                }
-            }
-        }
+        self.moves.extend(made);
+        way::complete(&mut self.moves, old, self.pos);
     }
 
     /// The ground friction after a move: `getAirDrag()` times the friction of the block
@@ -481,127 +464,6 @@ impl Entity {
     fn ground_friction(&self, v: &dyn BlockView) -> f32 {
         if self.on_ground { AIR_DRAG * motion::block_friction(state_at(v, self.pos_below(v))) } else { AIR_DRAG }
     }
-}
-
-/// The parts of a move the block effects check, with the move along each axis in turn when
-/// it knows the movement it was asked to make (`Direction.axisStepOrder`: Y, then the
-/// larger of X and Z, then the other).
-fn segments(moves: &[Move]) -> ([([f64; 3], [f64; 3]); 8], usize) {
-    let mut out = [([0.0; 3], [0.0; 3]); 8];
-    let mut n = 0;
-    let mut push = |seg| {
-        if n < out.len() {
-            out[n] = seg;
-            n += 1;
-        }
-    };
-    for m in moves {
-        let d = [m.to[0] - m.from[0], m.to[1] - m.from[1], m.to[2] - m.from[2]];
-        match m.asked {
-            Some(a) if len2(d) > 0.0 => {
-                let order = if a[0].abs() < a[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
-                let mut p = m.from;
-                for axis in order {
-                    if d[axis] != 0.0 {
-                        let mut to = p;
-                        to[axis] += d[axis];
-                        push((p, to));
-                        p = to;
-                    }
-                }
-            }
-            _ => push((m.from, m.to)),
-        }
-    }
-    (out, n)
-}
-
-/// The blocks a box meets on its way, in vanilla's order (`forEachBlockIntersectedBetween`):
-/// first those it starts in, then what it comes into along the way. (A move is taken axis by
-/// axis; one that is not, a teleport, meets every block of the box around it.)
-struct Cells {
-    first: [i32; 3],
-    /// The way to go along each axis, 1 or -1, and how far.
-    step: [i32; 3],
-    len: [i32; 3],
-    /// The axes from the slowest to the fastest.
-    order: [usize; 3],
-    next: Option<[i32; 3]>,
-}
-
-impl Cells {
-    fn new(lo: [i32; 3], hi: [i32; 3], d: [f64; 3], order: [usize; 3]) -> Cells {
-        let up = d.map(|d| d >= 0.0);
-        Cells {
-            first: std::array::from_fn(|a| if up[a] { lo[a] } else { hi[a] }),
-            step: up.map(|u| if u { 1 } else { -1 }),
-            len: std::array::from_fn(|a| hi[a] - lo[a]),
-            order,
-            next: (0..3).all(|a| hi[a] >= lo[a]).then_some([0; 3]),
-        }
-    }
-
-    /// The box is at `to` after having gone `d`.
-    fn on_way(to: &Aabb, d: [f64; 3]) -> [Cells; 2] {
-        let (lo, hi) = (floor3(to.min), floor3(to.max));
-        if len2(d) < INSIDE_EPS * INSIDE_EPS {
-            // `BlockPos.betweenClosed`.
-            return [Cells::new(lo, hi, [0.0; 3], [2, 1, 0]), Cells::new([0; 3], [-1; 3], d, [2, 1, 0])];
-        }
-        let from = motion::moved(to, d.map(|c| -c));
-        let (lo0, hi0) = (floor3(from.min), floor3(from.max));
-        // `Direction.axisStepOrder`.
-        let order = if d[0].abs() < d[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
-        let start = Cells::new(lo0, hi0, d, order);
-        // The rest of the way: what lies beyond the box it started in, layer by layer.
-        let along = (0..3).fold(1, |m, a| if d[a].abs() > d[m].abs() { a } else { m });
-        let (mut l, mut h) = (std::array::from_fn(|a| lo[a].min(lo0[a])), std::array::from_fn(|a| hi[a].max(hi0[a])));
-        if (0..3).all(|a| a == along || d[a] == 0.0) {
-            if d[along] >= 0.0 { l[along] = hi0[along] + 1 } else { h[along] = lo0[along] - 1 }
-        }
-        let layers = match along {
-            0 => [0, 1, 2],
-            2 => [2, 1, 0],
-            _ => [1, 0, 2],
-        };
-        [start, Cells::new(l, h, d, layers)]
-    }
-}
-
-impl Iterator for Cells {
-    type Item = [i32; 3];
-
-    fn next(&mut self) -> Option<[i32; 3]> {
-        let i = self.next?;
-        let cell = std::array::from_fn(|a| self.first[a] + self.step[a] * i[a]);
-        self.next = None;
-        for (n, &axis) in self.order.iter().enumerate().rev() {
-            if i[axis] < self.len[axis] {
-                let mut j = i;
-                j[axis] += 1;
-                for &faster in &self.order[n + 1..] {
-                    j[faster] = 0;
-                }
-                self.next = Some(j);
-                break;
-            }
-        }
-        Some(cell)
-    }
-}
-
-/// What the blocks a light entity touched this tick do after its velocity effects, in the
-/// order `InsideBlockEffectApplier.StepBasedCollector` applies them: FIRE_IGNITE and its
-/// hurts, LAVA_IGNITE and its hurts, then EXTINGUISH (water cauldrons and powder snow run
-/// just before it).
-#[derive(Default)]
-pub(super) struct Touched {
-    pub(super) fire: bool,
-    pub(super) fire_hurts: Vec<f32>,
-    pub(super) lava: bool,
-    pub(super) lava_hurts: u8,
-    pub(super) before_extinguish: Vec<(P, Special)>,
-    pub(super) extinguish: bool,
 }
 
 impl Sim {
@@ -909,7 +771,7 @@ impl Sim {
                 s.light_pushed(id, d, room, true);
             }
             let Some(e) = s.entities.get_mut(&id) else { return };
-            let own = std::mem::replace(&mut e.moves, vec![Move { from, to: e.pos, asked: None }]);
+            let own = std::mem::replace(&mut e.moves, vec![Move::straight(from, e.pos)]);
             s.light_block_effects(id, &room.v);
             if let Some(e) = s.entities.get_mut(&id) {
                 e.moves = own;
@@ -970,8 +832,8 @@ impl Sim {
             }
         }
         let (size, before, was_on_fire) = (e.size(), e.fire, e.fire > 0 && !super::entity_fire::fire_immune(e));
-        let (segs, n) = segments(&e.moves);
-        let dy: f64 = e.moves.iter().map(|m| m.to[1] - m.from[1]).sum();
+        let moves = std::mem::take(&mut e.moves);
+        let dy: f64 = moves.iter().map(|m| m.to[1] - m.from[1]).sum();
         if step == Special::Sculk {
             self.sculk_step_on(ep, es, id);
         }
@@ -979,70 +841,13 @@ impl Sim {
         if ore {
             self.redstone_ore_interact(ep);
         }
-        let mut t = Touched::default();
-        let mut visited: Vec<P> = Vec::new();
-        for &(from, to) in &segs[..n] {
-            let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-            let at_from = Aabb::at(from, size, size);
-            let at_to = deflate(&Aabb::at(to, size, size), INSIDE_EPS);
-            let moved_far = len2(d) > 0.9999900000002526f64 * 0.9999900000002526;
-            let straight = d.iter().filter(|&&c| c != 0.0).count() <= 1;
-            for run in Cells::on_way(&at_to, d) {
-                for [x, y, z] in run {
-                    let s = v.block(x, y, z);
-                    if registry().info(s).has(flag::AIR) {
-                        continue;
-                    }
-                    let cell = Aabb { min: [x as f64, y as f64, z as f64], max: [x as f64 + 1.0, y as f64 + 1.0, z as f64 + 1.0] };
-                    if !straight && !swept_hits(&deflate(&at_from, INSIDE_EPS), d, &cell) && !cell.intersects(&at_to) {
-                        continue;
-                    }
-                    let sp = mblocks::special(s);
-                    let in_block = match motion::inside_shape_for(s, sp, self.entities.get(&id).map_or(0.0, |e| e.fall)) {
-                        None => true,
-                        Some(c) => {
-                            let o = Aabb { min: [x as f64 + c[0], y as f64 + c[1], z as f64 + c[2]], max: [x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]] };
-                            swept_hits(&at_from, d, &o)
-                        }
-                    };
-                    let f = mfluid::of(s);
-                    let in_fluid = !f.is_empty() && {
-                        let top = y as f64 + motion::fluid_height(v, f, x, y, z) as f64;
-                        swept_hits(&at_from, d, &Aabb { min: cell.min, max: [cell.max[0], top, cell.max[2]] })
-                    };
-                    if !(in_block || in_fluid) || visited.contains(&[x, y, z]) {
-                        continue;
-                    }
-                    visited.push([x, y, z]);
-                    if in_block {
-                        let precise = moved_far || at_to.intersects(&cell);
-                        if !self.light_inside(id, v, [x, y, z], s, sp, precise, &mut t) {
-                            return;
-                        }
-                        // `onInsideBlock`: ladders, vines, cobwebs and berry bushes break
-                        // the fall of what passes through them.
-                        if (mblocks::climbable(s) || matches!(sp, Special::SweetBerryBush | Special::Cobweb))
-                            && motion::segment_hits(from, to, &cell)
-                            && let Some(e) = self.entities.get_mut(&id)
-                        {
-                            e.fall = 0.0;
-                        }
-                    }
-                    if in_fluid {
-                        if f.is_lava() {
-                            t.lava = true;
-                            t.lava_hurts += 1;
-                        } else {
-                            t.extinguish = true;
-                            if let Some(e) = self.entities.get_mut(&id) {
-                                e.wet.1 = true;
-                            }
-                        }
-                    }
-                }
-            }
+        let mut on_way = OnWay { sim: self, id, v, effects: Effects::default() };
+        way::walk(v, &moves, [size, size], &mut on_way);
+        let effects = on_way.effects;
+        if let Some(e) = self.entities.get_mut(&id) {
+            e.moves = moves;
         }
-        self.apply_touched(id, t, before, was_on_fire);
+        self.apply_light_effects(id, effects, before, was_on_fire);
         self.light_fell(id, es, dy);
     }
 
@@ -1105,26 +910,13 @@ impl Sim {
         self.run_mob_actions(&env, &scene, &region, vec![crate::game::mob::Action::PassengersFall { riders, distance, modifier, kind }]);
     }
 
-    /// One block's `entityInside` for a light entity. False if that destroyed it.
-    #[allow(clippy::too_many_arguments)]
-    fn light_inside(&mut self, id: i32, v: &Live, p: P, s: u16, sp: Special, precise: bool, t: &mut Touched) -> bool {
+    /// One block's `entityInside` for a light entity: what it does at once.
+    fn light_inside(&mut self, id: i32, v: &Live, met: &Met) {
+        let (p, s, sp) = (met.pos, met.state, met.special);
         match sp {
             // CactusBlock.entityInside hurts straight away.
             Special::Cactus => {
                 self.entity_hurt(id, crate::game::DamageKind::Cactus, 1.0, None);
-                return self.entities.contains_key(&id);
-            }
-            Special::Fire | Special::SoulFire => {
-                t.fire = true;
-                t.fire_hurts.push(if sp == Special::SoulFire { 2.0 } else { 1.0 });
-            }
-            Special::LavaCauldron => {
-                t.lava = true;
-                t.lava_hurts += 1;
-            }
-            Special::WaterCauldron => {
-                t.before_extinguish.push((p, sp));
-                t.extinguish = true;
             }
             // WebBlock.entityInside: stuck, for anything.
             Special::Cobweb => {
@@ -1133,15 +925,16 @@ impl Sim {
                     e.fall = 0.0;
                 }
             }
-            // PowderSnowBlock.entityInside: what is not living always sinks slowly; a
-            // burning item melts it (with mob griefing on) before it goes out.
+            // PowderSnowBlock.entityInside: what is not living always sinks slowly.
             Special::PowderSnow => {
                 if let Some(e) = self.entities.get_mut(&id) {
                     e.stuck = [0.9_f32 as f64, 1.5, 0.9_f32 as f64];
                     e.fall = 0.0;
+                    if (e.vel[0] != 0.0 || e.vel[2] != 0.0) && fastrand::bool() {
+                        let at = [e.pos[0], p[1] as f64 + 1.0, e.pos[2]];
+                        self.snowflake(at);
+                    }
                 }
-                t.before_extinguish.push((p, sp));
-                t.extinguish = true;
             }
             Special::Honey => {
                 if let Some(e) = self.entities.get_mut(&id)
@@ -1151,7 +944,7 @@ impl Sim {
                     e.fall = 0.0;
                 }
             }
-            Special::BubbleColumn if precise => {
+            Special::BubbleColumn if met.precise => {
                 let above = v.block(p[0], p[1] + 1, p[2]);
                 let reg = registry();
                 let nothing_above = reg.shapes[reg.info(above).shape as usize].is_empty() && mfluid::of(above).is_empty();
@@ -1164,18 +957,19 @@ impl Sim {
                         (false, true) => (-0.3f64).max(y - 0.03),
                         (false, false) => 0.7f64.min(y + 0.06),
                     };
-                    if !nothing_above {
+                    if nothing_above {
+                        self.bubble_burst(p);
+                    } else {
                         e.fall = 0.0;
                     }
                 }
             }
-            Special::Hopper => {
-                self.hopper_touched(id, p);
-                return self.entities.contains_key(&id);
-            }
+            Special::Hopper => self.hopper_touched(id, p),
             _ => {
                 if let Some(kind) = crate::game::mob::portal::kind_of(sp) {
                     self.simple_in_portal(id, kind, p);
+                } else if Self::reacts_to_entities(s) {
+                    self.entity_inside_block(p, s, true);
                 } else if super::flora::is_big_dripleaf(s) {
                     if let Some(e) = self.entities.get(&id) {
                         self.dripleaf_stood_on(p, e.pos[1], e.on_ground);
@@ -1187,7 +981,38 @@ impl Sim {
                 }
             }
         }
-        true
+    }
+}
+
+/// A light entity on its way through blocks.
+struct OnWay<'s, 'v> {
+    sim: &'s mut Sim,
+    id: i32,
+    v: &'s Live<'v>,
+    effects: Effects,
+}
+
+impl way::Walker for OnWay<'_, '_> {
+    fn alive(&self) -> bool {
+        self.sim.entities.contains_key(&self.id)
+    }
+    fn fallen(&self) -> f64 {
+        self.sim.entities.get(&self.id).map_or(0.0, |e| e.fall)
+    }
+    fn meet(&mut self, met: &Met) {
+        if met.block {
+            self.sim.light_inside(self.id, self.v, met);
+            self.effects.meet_block(met);
+            if met.breaks_fall && let Some(e) = self.sim.entities.get_mut(&self.id) {
+                e.fall = 0.0;
+            }
+        }
+        if let Some(f) = met.fluid {
+            if f.is_water() && let Some(e) = self.sim.entities.get_mut(&self.id) {
+                e.wet.1 = true;
+            }
+            self.effects.meet_fluid(met, f);
+        }
     }
 }
 
