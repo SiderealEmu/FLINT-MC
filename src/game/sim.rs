@@ -108,6 +108,8 @@ mod plugin_door_tests;
 #[cfg(test)]
 mod plugin_fence_tests;
 #[cfg(test)]
+mod plugin_flat_tests;
+#[cfg(test)]
 mod plugin_tool_tests;
 #[cfg(test)]
 mod plugin_shield_tests;
@@ -2909,7 +2911,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         let late = p.late_dig.is_some();
         let Some(d) = (if late { p.late_dig.as_ref() } else { p.dig.as_ref() }) else { return };
-        let (x, y, z, face, spent) = (d.x, d.y, d.z, d.face, tick - d.start);
+        let (x, y, z, face, spent, when_due) = (d.x, d.y, d.z, d.face, tick - d.start, d.when_due);
         let state = self.world.get_block(x, y, z);
         if registry().info(state).has(flag::AIR) {
             if late {
@@ -2923,20 +2925,19 @@ impl Sim {
         let per_tick = destroy_progress(&self.world, p, state);
         let progress = per_tick * (spent + 1) as f32;
         // (Stage 10 takes the crack away again, as -1 does.)
-        let stage = if late && progress >= 1.0 { -1 } else { ((progress * 10.0) as i32).clamp(0, 10) as i8 };
+        let through = progress >= 1.0 && (late || when_due);
+        let stage = if through { -1 } else { ((progress * 10.0) as i32).clamp(0, 10) as i8 };
         let Some(d) = (if late { p.late_dig.as_mut() } else { p.dig.as_mut() }) else { return };
         if stage != d.stage {
             d.stage = stage;
             broadcast_to(&self.players, Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
         }
-        if late {
-            if progress >= 1.0 {
-                if let Some(p) = self.players.get_mut(&id) {
-                    p.late_dig = None;
-                }
-                self.destroy_block(id, x, y, z);
+        if through {
+            if let Some(p) = self.players.get_mut(&id) {
+                *(if late { &mut p.late_dig } else { &mut p.dig }) = None;
             }
-        } else if progress <= 1.0 {
+            self.destroy_block(id, x, y, z);
+        } else if !late && progress <= 1.0 {
             // Bits of the block fly off (2019), every fourth tick with the sound of the blow
             // (2020).
             self.broadcast_near([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], 64.0, Event::Dug { by: id, x, y, z, face, tick: spent });
@@ -3375,7 +3376,7 @@ impl Sim {
                     }
                 } else {
                     let stage = (per_tick * 10.0) as i8;
-                    let before = p.dig.replace(DigState { x, y, z, start: self.tick, face, stage });
+                    let before = p.dig.replace(DigState { x, y, z, start: self.tick, face, stage, when_due: false });
                     if let Some(d) = before.filter(|d| java && [d.x, d.y, d.z] != [x, y, z]) {
                         self.resend_block(id, [d.x, d.y, d.z]);
                     }
@@ -3385,6 +3386,11 @@ impl Sim {
             Dig::Abort => {
                 if let Some(d) = p.dig.take() {
                     self.broadcast(Event::BreakProgress { by: id, x: d.x, y: d.y, z: d.z, stage: -1, ticks: 0 });
+                }
+            }
+            Dig::WhenDue => {
+                if let Some(d) = p.dig.as_mut().filter(|d| [d.x, d.y, d.z] == [x, y, z]) {
+                    d.when_due = true;
                 }
             }
             Dig::Finish => {

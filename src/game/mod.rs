@@ -882,6 +882,9 @@ pub enum Dig {
     Start,
     Abort,
     Finish,
+    /// Said for a client that can't know how long the block takes (a plugin's, on Java): it breaks
+    /// by itself once it is due, unless the dig is given up before.
+    WhenDue,
 }
 
 pub enum ToGame {

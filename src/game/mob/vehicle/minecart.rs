@@ -85,7 +85,7 @@ pub fn rail(state: u16) -> Option<Rail> {
         (0..reg.info.len() as u32)
             .map(|s| {
                 let s = s as u16;
-                let kind = match reg.block_of(s).name {
+                let kind = match reg.acts_as(s) {
                     "rail" => 0u8,
                     "powered_rail" => 1,
                     "detector_rail" => 2,
@@ -711,6 +711,33 @@ pub fn tick_move(m: &mut Mob, cx: &mut Cx, intent: Intent) {
     m.kind = Kind::Minecart(c);
     apply_effects(m, cx);
     settle(m);
+    lie_on_rail(m, cx.view);
+}
+
+/// Turns and leans a cart as the plugin's rail goes that it is on. On the game's own a client works
+/// that out by itself, whichever way the cart faces, and is told of no lean; it does not take a
+/// plugin's for a rail, and draws the cart as it is told.
+fn lie_on_rail(m: &mut Mob, view: &dyn BlockView) {
+    /// `AbstractMinecartRenderer`: 73 times the arc tangent of the sine of 45 degrees.
+    const LEAN: f32 = 44.93;
+    m.pitch = 0.0;
+    let [x, y, z] = rail_pos(m, view);
+    let state = view.block(x, y, z);
+    let Some(r) = rail(state).filter(|_| registry().is_custom(state)) else { return };
+    let (a, b) = EXITS[r.shape];
+    // (It faces along x at no degrees.) One that has moved faces the way it went; one that was put
+    // there and never moved may stand across the rail.
+    let along = ((b[2] - a[2]) as f32).atan2((b[0] - a[0]) as f32).to_degrees();
+    let off = super::super::wrap_degrees(m.yaw - along);
+    if (50.0..130.0).contains(&off.abs()) {
+        m.yaw = along;
+    }
+    if shape::is_slope(r.shape) {
+        // It leans back when it faces up the slope.
+        let high = if a[1] > b[1] { a } else { b };
+        let yaw = (m.yaw as f64).to_radians();
+        m.pitch = if yaw.cos() * high[0] as f64 + yaw.sin() * high[2] as f64 >= 0.0 { LEAN } else { -LEAN };
+    }
 }
 
 /// The end of `OldMinecartBehavior.tick`'s move: the cart faces the way it went.

@@ -81,11 +81,13 @@ fn table() -> &'static Table {
         r.extend_forms(&mut states);
         // (All but the note a note block plays on them, which is their material's, and what
         // the lightning rod and the sculk sensor do with redstone: a plugin block gives a
-        // signal only when its plugin says so.)
+        // signal only when its plugin says so, or when it is a plate or a rail as vanilla's are.)
         for s in r.vanilla_states..r.state_count() {
             if let Some(template) = r.template_of(s as u16) {
                 states[s].instrument = states[template as usize].instrument;
-                states[s].flags &= !(8 | 16);
+                if r.like(s as u16).is_none() {
+                    states[s].flags &= !(8 | 16);
+                }
                 // A comparator reads how full one that holds items is.
                 if r.info(s as u16).has(crate::data::blocks::flag::BLOCK_ENTITY) {
                     states[s].flags |= 16;
@@ -99,8 +101,10 @@ fn table() -> &'static Table {
         for (custom, template, _) in r.custom() {
             let rank = r.blocks[..r.vanilla_blocks].iter().filter(|b| b.base < template).count();
             let mut facts = blocks[rank];
-            if custom.body().shape.has_power() {
-                // Doors, trapdoors and gates burn as vanilla's do, which is not as planks do.
+            let shape = custom.body().shape;
+            if shape.has_power() || shape.is_flat() {
+                // Doors, trapdoors, gates, plates and rails burn as vanilla's do, which is not as
+                // planks do.
                 let kin = r.like(r.block(custom.name).map_or(0, |b| b.base)).map_or(template, |like| r.block_of(like).base);
                 facts = blocks[r.blocks[..r.vanilla_blocks].iter().filter(|b| b.base < kin).count()];
             }

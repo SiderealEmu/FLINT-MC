@@ -692,6 +692,20 @@ impl Plugin for Gems {
             .block(CustomBlock::fence("ruby_fence", "Ruby Fence", include_bytes!("../assets/ruby_planks.png")))
             .block(bricks.wall("ruby_brick_wall", "Ruby Brick Wall"))
             .block(CustomBlock::pane("ruby_pane", "Ruby Pane", include_bytes!("../assets/ruby_pane.png"), include_bytes!("../assets/ruby_pane_edge.png")))
+            // What lies flat: a rug that turns with who lays it, a pressure plate that shines while
+            // it is pressed (`on_plate_press` says by whom), and rails that go on to the game's own.
+            .block(CustomBlock::thin("ruby_rug", "Ruby Rug", include_bytes!("../assets/ruby_rug.png")).turns(BlockTurn::Horizontal))
+            .block(
+                CustomBlock::pressure_plate("ruby_plate", "Ruby Pressure Plate", include_bytes!("../assets/ruby_plate.png"), PressedBy::Mobs)
+                    .pressed(include_bytes!("../assets/ruby_plate_on.png")),
+            )
+            .block(CustomBlock::rail("ruby_rail", "Ruby Rail", include_bytes!("../assets/ruby_rail.png"), include_bytes!("../assets/ruby_rail_corner.png")))
+            .block(CustomBlock::powered_rail(
+                "ruby_booster",
+                "Ruby Powered Rail",
+                include_bytes!("../assets/ruby_booster.png"),
+                include_bytes!("../assets/ruby_booster_on.png"),
+            ))
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
             .sound(CustomSound::new("chime", include_bytes!("../assets/chime.ogg")).subtitle("A gem rings").range(24).category(SoundCategory::Player))
@@ -774,6 +788,16 @@ impl Plugin for Gems {
             .recipe(CustomRecipe::shaped("ruby_fence", &["#/#", "#/#"]).key('#', RUBY).key('/', "minecraft:stick").makes("gems:ruby_fence", 3))
             .recipe(CustomRecipe::shaped("ruby_brick_wall", &["###", "###"]).key('#', "gems:ruby_bricks").makes("gems:ruby_brick_wall", 6))
             .recipe(CustomRecipe::shaped("ruby_pane", &["GGG", "GRG", "GGG"]).key('G', "minecraft:glass_pane").key('R', RUBY).makes("gems:ruby_pane", 8))
+            .recipe(CustomRecipe::shaped("ruby_rug", &["###"]).key('#', "minecraft:red_carpet").makes("gems:ruby_rug", 3))
+            .recipe(CustomRecipe::shaped("ruby_plate", &["##"]).key('#', "gems:ruby_bricks").makes("gems:ruby_plate", 1))
+            .recipe(CustomRecipe::shaped("ruby_rail", &["# #", "#/#", "# #"]).key('#', RUBY).key('/', "minecraft:stick").makes("gems:ruby_rail", 16))
+            .recipe(
+                CustomRecipe::shaped("ruby_booster", &["# #", "#/#", "#R#"])
+                    .key('#', "minecraft:gold_ingot")
+                    .key('/', "minecraft:stick")
+                    .key('R', RUBY)
+                    .makes("gems:ruby_booster", 6),
+            )
             .recipe(CustomRecipe::shaped("ruby_pillar", &["#", "#"]).key('#', RUBY_BLOCK).makes("gems:ruby_pillar", 2))
             .recipe(CustomRecipe::shaped("gem_cutter", &["III", "IRI", "III"]).key('I', "minecraft:iron_ingot").key('R', RUBY).makes("gems:gem_cutter", 1))
             .recipe(CustomRecipe::shaped("ruby_grate", &[" B ", "BRB", " B "]).key('B', "minecraft:iron_bars").key('R', RUBY).makes("gems:ruby_grate", 4))
@@ -1045,6 +1069,17 @@ impl Plugin for Gems {
             }
         }
         Outcome::Allow
+    }
+
+    /// The ruby plate goes down under players who carry a ruby, and nobody else.
+    fn on_plate_press(&mut self, _pos: BlockPos, block: String, by: Entity) -> Outcome {
+        if block != "gems:ruby_plate" || by.kind == "minecraft:player" && rubies(by.id) > 0 {
+            return Outcome::Allow;
+        }
+        if let Some(player) = server::get_player(by.id).filter(|_| by.kind == "minecraft:player") {
+            player.send_action_bar("§dIt gives way to rubies only");
+        }
+        Outcome::Cancel
     }
 
     fn on_structure_click(&mut self, player: Player, click: StructureClick) -> Outcome {

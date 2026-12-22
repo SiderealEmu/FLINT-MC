@@ -83,17 +83,20 @@ jobs:
         run: cargo build --profile ci --locked
 
   # Only the build, so that everything that needs the server can start as soon as it exists.
+  # Main's server is built on the oldest Ubuntu GitHub has, since a program asks for at least the
+  # C library it was built with: from ubuntu-latest it started only on Ubuntu 26.04 and the like.
   server:
     name: linux-x86_64 server
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'ubuntu-22.04' || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      # The same key and workspaces as the tests job (the workspaces are part of the key).
+      # On a branch the same key and workspaces as the tests job (the workspaces are part of the
+      # key). Main's has the system's name in it: what one system compiled may not run on another.
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ${{ env.PROFILE }}
+          shared-key: ${{ env.PROFILE == 'ci' && 'ci' || 'release-ubuntu-22.04' }}
           workspaces: |
             .
             plugin-sdk
@@ -222,8 +225,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-arm64, os: ubuntu-24.04-arm, bin: flint, tests: false }
-          - { name: windows-x86_64, os: windows-latest, bin: flint.exe, tests: false }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, bin: flint, tests: false, cache: release-ubuntu-22.04 }
+          - { name: windows-x86_64, os: windows-latest, bin: flint.exe, tests: false, cache: release }
     # (The macOS jobs below use the same steps; the first and the last are for them.)
     steps: &server-steps
       - id: machine
@@ -235,7 +238,7 @@ jobs:
           targets: wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ${{ matrix.tests && 'release-and-ci' || 'release' }}
+          shared-key: ${{ matrix.cache }}
           workspaces: |
             .
             tools/bench
@@ -287,7 +290,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true }
+          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: release-and-ci }
     outputs: &macos-outputs
       found: ${{ steps.machine.outputs.found }}
       passed: ${{ steps.checks.outputs.passed }}
@@ -305,7 +308,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-15, bin: flint, tests: true }
+          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: release-and-ci }
     outputs: *macos-outputs
     steps: *server-steps
 
@@ -321,7 +324,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true }
+          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: release-and-ci }
     outputs: *macos-outputs
     steps: *server-steps
 
@@ -337,7 +340,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-15, bin: flint, tests: true }
+          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: release-and-ci }
     outputs: *macos-outputs
     steps: *server-steps
 

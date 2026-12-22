@@ -207,7 +207,7 @@ impl Sim {
                     }
                 } else if Self::reacts_to_entities(state) {
                     self.eng.mover = Some((m.bb(), pj::class(m.ty) == Some(Class::Arrow)));
-                    self.entity_inside_block(p, state, true);
+                    self.entity_inside_block(p, state, true, crate::game::sim::redstone::By::Shot(m));
                     self.eng.mover = None;
                 } else if crate::game::sim::flora::is_big_dripleaf(state) {
                     self.dripleaf_stood_on(p, m.pos[1], m.on_ground);
