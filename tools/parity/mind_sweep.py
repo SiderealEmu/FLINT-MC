@@ -200,6 +200,8 @@ def compare(a, b, sure):
         (mx, names), (my, _) = (by_place(o["mobs"], o["goals"][-1]) for o in (x, y))
         same = pairs(x["goals"][-1], y["goals"][-1]) is not None
         for k in sorted({k for m in mx + my for k in m if same or not k.startswith("goal")}):
+            if (t, k) == ("armadillo", "task MoveToTargetSink"):
+                continue  # one without a name of its own on vanilla
             for j, what in enumerate(("share of the time", "starts")):
                 sums = []
                 for ms in (mx, my):

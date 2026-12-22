@@ -1702,6 +1702,12 @@ identity, so a login naming a player who is already on the console is taken as a
   for a way to a player. Both servers tell the way and every spot the search looked at: what
   kind of ground it is, what it costs, in which order it is up next. Path finding rolls no
   dice, so all of it has to be the same.
+- **What else clients with debug renderers show.**
+  [`tools/parity/debug_sweep.py`](../tools/parity/debug_sweep.py) asks both servers for the rest
+  of it: points of interest and who has claimed them, village sections, hives, bees, breezes, who
+  hears game events and which, every update of a block, and the blocks things go through. The same
+  commands are played on both, and all that is told in each step has to be equal, which also
+  checks redstone, water and doors update by update.
 - **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
   one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
   dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those

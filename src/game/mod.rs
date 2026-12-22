@@ -378,6 +378,14 @@ impl Blast {
     }
 }
 
+/// What a debug value (`Event::DebugValue`) is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DebugOf {
+    Entity(i32),
+    Block([i32; 3]),
+    Chunk(i32, i32),
+}
+
 /// The blocks of one chunk section that changed since they were last sent.
 #[derive(Debug)]
 pub struct SectionChange {
@@ -567,9 +575,11 @@ pub enum Event {
     /// What an operator's Java client asked to be told (sim/debug_views.rs): how long a tick
     /// took, in nanoseconds (all of it, the tick, what came after it, the rest)...
     DebugSample([i64; 4]),
-    /// ...and something about an entity, by debug subscription id, as the client reads it
-    /// (None: there is no such thing any more).
-    DebugValue { id: i32, what: u8, value: Option<Arc<[u8]>> },
+    /// ...something about an entity, a block or a chunk, by debug subscription id, as the client
+    /// reads it (None: there is no such thing any more)...
+    DebugValue { of: DebugOf, what: u8, value: Option<Arc<[u8]>> },
+    /// ...and something that happened.
+    DebugEvent { what: u8, value: Arc<[u8]> },
     /// A Bedrock level sound event (registry name, such as "power.on") with its extra data.
     /// When `state` is not air its Bedrock block runtime id is sent as the extra data (door
     /// and button sounds pick the block's own sound set). `entity` names the entity type

@@ -95,7 +95,7 @@ impl BlockListener {
     }
 
     /// `getListenerRadius`.
-    fn radius(self) -> i32 {
+    pub(super) fn radius(self) -> i32 {
         match self {
             BlockListener::Calibrated => 16,
             _ => 8,
@@ -261,6 +261,7 @@ impl Sim {
                 }
             }
         }
+        let told = self.debug.wants(debug_views::GAME_EVENTS) && !(heard.is_empty() && mobs.is_empty() && by_distance.is_empty());
         for p in heard {
             self.block_hears(p, ev, ctx, pos);
         }
@@ -275,6 +276,9 @@ impl Sim {
             for (_, p) in by_distance {
                 self.catalyst_hears(p, ev, ctx, pos);
             }
+        }
+        if told {
+            self.tell_game_event(ev, pos);
         }
     }
 

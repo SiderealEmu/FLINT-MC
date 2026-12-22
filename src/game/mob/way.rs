@@ -90,14 +90,30 @@ pub trait Walker {
     /// How far it has fallen: powder snow gives way only so far.
     fn fallen(&self) -> f64;
     fn meet(&mut self, met: &Met);
+    /// Whether an operator's client shows the blocks it goes through (sim/debug_views.rs)...
+    fn shown(&self) -> bool {
+        false
+    }
+    /// ...and then every one of them, also air.
+    fn pass(&mut self, _p: P, _how: Passed) {}
+}
+
+/// `DebugEntityBlockIntersection`: what somebody met of a block on the way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Passed {
+    Block,
+    Fluid,
+    Air,
 }
 
 /// `checkInsideBlocks(movements)` for something `size` wide and high.
 pub fn walk<V: BlockView + ?Sized>(v: &V, moves: &[Move], size: [f64; 2], who: &mut impl Walker) {
     let mut seen: Vec<P> = Vec::new();
+    let shown = who.shown();
     for m in moves {
         // Most of the time there is nothing but air on the way.
-        if only_air(v, m, size) {
+        if !shown && only_air(v, m, size) {
             continue;
         }
         let mut left = MAX_STEPS;
@@ -144,7 +160,7 @@ fn check<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64;
     let d = sub(to, from);
     let far = len2(d) > 0.9999900000002526 * 0.9999900000002526;
     let mut steps = 0;
-    let mut dead = false;
+    let (mut dead, shown) = (false, who.shown());
     cells(&at_to, d, &mut |p, step| {
         if dead || !who.alive() {
             dead = true;
@@ -156,6 +172,9 @@ fn check<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64;
         steps = step;
         let s = v.block(p[0], p[1], p[2]);
         if registry().info(s).has(flag::AIR) {
+            if shown {
+                who.pass(p, Passed::Air);
+            }
             return true;
         }
         let special = blocks::special(s);
@@ -179,6 +198,9 @@ fn check<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64;
             step,
         };
         who.meet(&met);
+        if shown {
+            who.pass(p, if in_fluid { Passed::Fluid } else { Passed::Block });
+        }
         true
     });
     steps + 1

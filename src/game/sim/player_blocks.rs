@@ -409,6 +409,12 @@ impl way::Walker for OnWay<'_> {
     fn fallen(&self) -> f64 {
         self.sim.players.get(&self.id).map_or(0.0, |p| p.fall_distance)
     }
+    fn shown(&self) -> bool {
+        self.sim.passes_are_watched()
+    }
+    fn pass(&mut self, p: P, how: way::Passed) {
+        self.sim.passed(p, how);
+    }
     fn meet(&mut self, met: &Met) {
         if met.block {
             self.inside(met);

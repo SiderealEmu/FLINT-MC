@@ -1325,9 +1325,12 @@ pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<Move>>, ac
     let was_freezing = m.frozen_ticks > 0;
     let prev_fire = m.fire_ticks;
     let (v, size) = (cx.view, [m.width(), m.height()]);
-    let mut on_way = OnWay { m, cx, effects: Effects::default() };
+    let mut on_way = OnWay { m, cx, effects: Effects::default(), passed: Vec::new() };
     way::walk(v, &moves, size, &mut on_way);
-    let effects = on_way.effects;
+    let (effects, passed) = (on_way.effects, on_way.passed);
+    if !passed.is_empty() {
+        cx.push(super::Action::Passed { blocks: passed });
+    }
     apply_effects(m, cx, effects);
     if accumulate_fall {
         // updateFallDistanceAndCheckFallDamage
@@ -1359,6 +1362,8 @@ struct OnWay<'m, 'a> {
     m: &'m mut Mob,
     cx: &'m mut Cx<'a>,
     effects: Effects,
+    /// The blocks it went through, if somebody looks at them.
+    passed: Vec<([i32; 3], way::Passed)>,
 }
 
 impl way::Walker for OnWay<'_, '_> {
@@ -1367,6 +1372,12 @@ impl way::Walker for OnWay<'_, '_> {
     }
     fn fallen(&self) -> f64 {
         self.m.fall_distance
+    }
+    fn shown(&self) -> bool {
+        self.cx.tell_blocks
+    }
+    fn pass(&mut self, p: [i32; 3], how: way::Passed) {
+        self.passed.push((p, how));
     }
     fn meet(&mut self, met: &Met) {
         if met.block {
