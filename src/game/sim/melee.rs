@@ -226,7 +226,7 @@ impl Sim {
             knock_level: fx.as_ref().map_or_else(|| weapon.enchantment("knockback"), |f| f.knock as u8),
             knock: fx.as_ref().map_or_else(|| a.attr(attr::ATTACK_KNOCKBACK) as f32 + weapon.enchantment("knockback") as f32, |f| f.knock),
             fire: weapon.enchantment("fire_aspect"),
-            kind: if smash.is_some() { DamageKind::MaceSmash } else { DamageKind::PlayerAttack },
+            kind: weapon.blow_kind(smash.as_ref().map(|_| DamageKind::MaceSmash), DamageKind::PlayerAttack),
             smash,
             survival: a.survival_like(),
             sharp: enchant_bonus(rules.damage, &weapon, None),
@@ -421,7 +421,7 @@ impl Sim {
                 let old = self.players.get(&pid).map_or([0.0; 3], |p| p.melee.server_vel);
                 let own = self.fx_blow(What::Damage, &h.weapon, pid, &d, 1.0 + ratio * h.sw.base);
                 let dmg = own.map_or_else(|| combat::sweep_damage(ratio, h.sw.base, h.sharp, h.sw.scale), |v| v * h.sw.scale);
-                if self.hurt(pid, dmg, DamageKind::PlayerAttack, Some(id), 0.0) {
+                if self.hurt(pid, dmg, h.kind, Some(id), 0.0) {
                     // The hurt's own push, then 0.4 along the swing.
                     match rules.knockback {
                         Flavor::Java => self.knock_player(pid, 0.4, h.look[0], h.look[1]),
@@ -444,7 +444,7 @@ impl Sim {
         for (mid, ty) in mobs {
             let own = self.fx_blow(What::Damage, &h.weapon, mid, &d, 1.0 + ratio * h.sw.base);
             let dmg = own.map_or_else(|| combat::sweep_damage(ratio, h.sw.base, enchant_bonus(rules.damage, &h.weapon, Some(ty)), h.sw.scale), |v| v * h.sw.scale);
-            if self.hurt_mob(mid, dmg, DamageKind::PlayerAttack, Some(id)) {
+            if self.hurt_mob(mid, dmg, h.kind, Some(id)) {
                 if let Some(m) = self.mobs.list.get_mut(&mid) {
                     let blow = me.as_ref().map(|e| mob::combat::Blow::by(e, dmg, false));
                     mob::combat::knockback(m, 0.4, h.look[0], h.look[1], blow);

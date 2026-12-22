@@ -45,7 +45,7 @@ pub fn invulnerable_to(m: &Mob, cx: &Cx, kind: DamageKind) -> bool {
         || (m.invulnerable && !kind.bypasses_invulnerability())
         || (kind.is_fire() && m.fire_immune())
         || (kind.is_fall() && m.tagged("fall_damage_immune"))
-        || (kind == DamageKind::HotFloor && frost_walker(m))
+        || (kind.burns_from_stepping() && !kind.bypasses_invulnerability() && frost_walker(m))
         || cx.guard.as_ref().is_some_and(|g| g.immune)
         || m.b.immune_to(m, kind)
 }
@@ -102,6 +102,14 @@ pub fn hurt_by_potion(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32, water: b
         return false;
     }
     m.b.potion_hurt(m, cx, d, amount, water)
+}
+
+/// `playSecondaryHurtSound`: thorns are heard beside the cry, whoever they prick.
+fn thorns_sound(m: &Mob, cx: &mut Cx, kind: DamageKind) {
+    if kind == DamageKind::Thorns && !m.silent {
+        const HOSTILE: u8 = 5;
+        cx.push(Action::Sound { java: "enchant.thorns.hit", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: HOSTILE, mob: Some((m.ty, m.is_baby())), block: 0 });
+    }
 }
 
 /// `LivingEntity.hurtServer` itself, under any type override.
@@ -165,14 +173,18 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
                 let (j, b) = m.b.death_sound(m);
                 let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
                 mob_sound(m, cx, j, b, v, p);
+                thorns_sound(m, cx, d.kind);
             }
             die(m, cx, d);
         }
     } else if full {
         m.ambient_sound_time = -m.b.ambient_sound_interval(m);
-        let (j, b) = m.b.hurt_sound(m, &d);
-        let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
-        mob_sound(m, cx, j, b, v, p);
+        if !d.kind.no_hurt_sound() {
+            let (j, b) = m.b.hurt_sound(m, &d);
+            let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
+            mob_sound(m, cx, j, b, v, p);
+        }
+        thorns_sound(m, cx, d.kind);
     }
     m.last_damage = Some(d);
     m.last_damage_tick = cx.tick;
@@ -821,12 +833,7 @@ pub fn do_hurt_target_then(m: &mut Mob, cx: &mut Cx, target: i32, mut on_hit: On
     let mut kb = m.attr(attr::ATTACK_KNOCKBACK) as f32;
     let w = m.equipment[slot::MAINHAND].clone();
     kb += w.enchantment("knockback") as f32;
-    let kind = match m.b.aggro_attack(m) {
-        // The damage type of what it holds (`ItemStack.getDamageSource`).
-        _ if super::goals::spear::kinetic(&w).is_some() => DamageKind::Spear,
-        true => DamageKind::MobAttack,
-        false => DamageKind::MobAttackNoAggro,
-    };
+    let kind = w.blow_kind(None, if m.b.aggro_attack(m) { DamageKind::MobAttack } else { DamageKind::MobAttackNoAggro });
     let knockback = if kb > 0.0 { Some((kb as f64 * 0.5, sin(m.yaw * super::DEG) as f64, -cos(m.yaw * super::DEG) as f64)) } else { None };
     let fire = w.enchantment("fire_aspect");
     if fire > 0 {

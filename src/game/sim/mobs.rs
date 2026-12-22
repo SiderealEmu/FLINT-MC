@@ -1310,7 +1310,7 @@ impl Sim {
                         }
                     }
                     if packs {
-                        if hit && matches!(damage.kind, DamageKind::MobAttack | DamageKind::MobAttackNoAggro | DamageKind::Sting | DamageKind::Spear) {
+                        if hit && (on_hit.weapon || matches!(damage.kind, DamageKind::MobAttack | DamageKind::MobAttackNoAggro | DamageKind::Sting | DamageKind::Spear)) {
                             self.post_attack(target, &damage, None);
                         }
                         if let Some(id) = source.filter(|_| on_hit.weapon) {
