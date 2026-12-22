@@ -1706,12 +1706,13 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (324 checks) and `bplugin.js` (174 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (338 checks) and `bplugin.js` (179 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
   [`menus`](../plugin-sdk/examples/menus/src/lib.rs),
   [`bank`](../plugin-sdk/examples/bank/src/lib.rs),
+  [`bakery`](../plugin-sdk/examples/bakery/src/lib.rs),
   [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) and
   [`staff`](../plugin-sdk/examples/staff/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
@@ -1752,6 +1753,10 @@ identity, so a login naming a player who is already on the console is taken as a
   own is drawn, its arrow flies and is known by its mark where it hits, and the bow wears,
   rests, and shoots nothing when it is only tugged; a wind rose has another picture on each
   side, turns its arrow to the side that is clicked and is lit from above, each by itself;
+  a bakery takes its coins from the bank, stays off while the bank is switched off, with the
+  reason in `/plugins`, and comes back with it; the server is stopped and started without the
+  gems plugin, whose blocks then stand as bedrock, and once more with it, and they are what
+  they were;
   on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own

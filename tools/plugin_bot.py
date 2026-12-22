@@ -3111,7 +3111,7 @@ def main():
     s = suggestions(op, '/hello Plug')
     expect(s and s[0] == 7 and s[1] == ['PlugOp', 'PlugUser'], f'tab completion asks the plugin ({s})')
     s = suggestions(op, '/plugins ')
-    expect(s and s[1][:6] == ['check', 'list', 'off', 'on', 'reload', 'stopped'] and 'showcase' in s[1], f'/plugins completes its words and the plugins ({s})')
+    expect(s and {'check', 'list', 'off', 'on', 'reload', 'stopped', 'showcase'} <= set(s[1]), f'/plugins completes its words and the plugins ({s})')
 
     r = op.run('where')
     expect(any(x.startswith('You are at ') and 'Creative' in x for x in r), f'/where reads the player ({r})')

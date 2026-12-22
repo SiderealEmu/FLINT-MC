@@ -555,6 +555,10 @@ fn plugins_handle_events_and_commands() {
     assert_eq!(command(&cmds, "hello").plugin, 0);
     assert_eq!((command(&cmds, "hello:hello").plugin, command(&cmds, "showcase:hello").plugin, command(&cmds, "showcase:whereami").plugin), (0, 1, 1));
     assert_eq!(rt.notes(), ["hello and showcase both have the command /hello: it is hello's, and /showcase:hello is showcase's"]);
+    // (A plugin hears its own name for it either way.)
+    assert!(rt.on_command(&mut g, command(&cmds, "showcase:hello"), CommandSender::Console, &args(&["Alex"])));
+    let said = g.take();
+    assert!(said.len() == 1 && said[0].contains("Hello, Alex!"), "{said:?}");
     assert_eq!(command(&cmds, "setblock-here").op_level, 2);
     // A command that names a permission declares it, with the command's level as its default.
     assert_eq!(command(&cmds, "setblock-here").permission.as_deref(), Some("showcase.setblock"));
