@@ -3763,6 +3763,8 @@ def staff(op, user, out):
     expect(quit == ['§c- §7PlugLate'] and joined == ['§a+ §7PlugLate'] and not any('PlugLate' in c and '+' in c for c in third.chat),
            f'the plugin has its own lines for joining and leaving ({quit}, {joined}, {third.chat})')
     op.run('perm player PlugLate add staff.vanish')
+    # (Beside the operator: where players join can be just too far off to be seen.)
+    op.run('tp PlugLate ~2 ~ ~'); third.pump(0.3)
     third.run('vanish'); fresh(user)
     third.sock.close(); user.pump(0.8)
     third = join('PlugLate', out); user.pump(0.4)
