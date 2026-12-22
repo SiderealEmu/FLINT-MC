@@ -76,6 +76,9 @@ impl ItemStack {
     /// A stack with a component patch, of which only what differs from the item's own
     /// components is kept (`PatchedDataComponentMap.fromPatch`).
     pub fn with_patch(id: u16, count: u8, patch: Option<Compound>) -> ItemStack {
+        if id == 0 || count == 0 {
+            return ItemStack::EMPTY;
+        }
         let mut c = patch.unwrap_or_default();
         c.0.retain(|(k, v)| match k.strip_prefix('!') {
             Some(gone) => get(id, gone.trim_start_matches("minecraft:")).is_some(),

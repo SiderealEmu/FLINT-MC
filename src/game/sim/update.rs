@@ -633,6 +633,12 @@ impl Sim {
         // The game time is the overworld's: it moves on there, the other levels follow.
         let now = if self.dim() == crate::world::dim::Dim::Overworld { self.world.game_time() + 1 } else { self.worlds.overworld.game_time() };
         self.world.set_game_time(now);
+        // `ServerLevel.tickTime`: scheduled functions run once the game time has moved on, so
+        // that what they do to blocks has its tick in the next tick, not in this one.
+        if self.dim() == crate::world::dim::Dim::Overworld {
+            self.tick_schedule();
+            self.enter(crate::world::dim::Dim::Overworld);
+        }
         // The debug world stands still.
         if self.world.is_debug() {
             return;

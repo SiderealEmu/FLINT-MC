@@ -116,7 +116,7 @@ impl ItemStack {
     }
 
     pub fn with_count(&self, n: u8) -> ItemStack {
-        if n == 0 {
+        if n == 0 || self.id == 0 {
             return Self::EMPTY;
         }
         let mut s = self.clone();
@@ -145,10 +145,18 @@ impl ItemStack {
         self.component(name)?.as_i64()
     }
 
+    /// What the item has anyway is not written down (`PatchedDataComponentMap.set`), or a
+    /// crafted rocket of one gunpowder would not stack with any other.
     pub fn set_component(&mut self, name: &str, v: Tag) {
+        let v = full_form(name, v);
+        let own = super::item_defaults::get(self.id, name).is_some_and(|d| super::item_defaults::same(&d, &v));
         let c = self.components.get_or_insert_with(Default::default);
         c.remove(&format!("!minecraft:{name}"));
-        c.insert(format!("minecraft:{name}"), full_form(name, v));
+        if own {
+            self.remove_component(name);
+        } else {
+            c.insert(format!("minecraft:{name}"), v);
+        }
     }
 
     pub fn remove_component(&mut self, name: &str) {
@@ -273,7 +281,8 @@ impl ItemStack {
             c
         });
         match own {
-            _ if count == 0 => Self::EMPTY,
+            // Air has no count (`ItemStack.isEmpty`): one left in a slot took up room.
+            _ if count == 0 || id == 0 => Self::EMPTY,
             Some((r, item)) => {
                 let mut stack = r.stack(item, count);
                 stack.add_components(components.map(|c| *c).unwrap_or_default());
@@ -437,6 +446,9 @@ impl ItemStack {
             let t = r.var()?;
             let name = component_name(t).ok_or(DecodeError("bad component type"))?;
             comp.insert(format!("!minecraft:{name}"), Tag::Compound(Compound::new()));
+        }
+        if id == 0 {
+            return Ok(Self::EMPTY);
         }
         Ok(ItemStack {
             id: id as u16,

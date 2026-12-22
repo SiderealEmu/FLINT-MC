@@ -262,7 +262,7 @@ fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
     }
     if !d.kind.bypasses_armor() {
         hurt_armor(m, cx, d.kind, dmg);
-        let armor = m.attr(attr::ARMOR) as f32;
+        let armor = m.attr(attr::ARMOR).floor() as f32;
         let tough = m.attr(attr::ARMOR_TOUGHNESS) as f32;
         let t = 2.0 + tough / 4.0;
         let real = (armor - dmg / t).clamp(armor * 0.2, 20.0);

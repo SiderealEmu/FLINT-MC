@@ -237,8 +237,10 @@ impl Machine {
             return Some(Machine::Jukebox(Jukebox { song: None, ticks: 0, playlist, saved_ticks }));
         }
         if ty == "brewing_stand" {
-            // (One just placed has done nothing yet; an old save lacks only the totals.)
-            let (whole, full) = if be.get("BrewTime").is_some() { (400, 20) } else { (0, 0) };
+            // One just placed has done nothing yet; what was saved, or given with `/setblock`,
+            // and lacks the totals has vanilla's usual ones.
+            let given = be.0.iter().any(|(k, _)| !matches!(k.as_str(), "id" | "x" | "y" | "z"));
+            let (whole, full) = if given { (400, 20) } else { (0, 0) };
             return Some(Machine::Brewing(Brewing {
                 brew_time: int(be, "BrewTime", 0),
                 total_brew_time: int(be, "total_brew_time", whole),
