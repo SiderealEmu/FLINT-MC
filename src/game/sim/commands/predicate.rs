@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::game::loot::Rand;
+use crate::game::envattr::{self, Attr, Val};
 use crate::game::predicate::*;
 use crate::nbt::{Compound, Tag};
 
@@ -130,7 +131,7 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
         },
         Cond::EnchantmentActive(want) => ctx.active == Some(*want),
         Cond::KilledByPlayer => ctx.killer.is_some(),
-        Cond::EnvAttribute(_) => false,
+        Cond::EnvAttribute(a, want) => env_value(s, *a, ctx).same(want),
         Cond::SurvivesExplosion => ctx.explosion.is_none_or(|r| ctx.random.f32() <= 1.0 / r),
         Cond::Location { pred, offset } => {
             let Some(o) = ctx.origin else { return false };
@@ -149,8 +150,7 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
         }
         Cond::Time { clock, period, value } => {
             let Some(sim) = s else { return false };
-            let i = crate::game::time::CLOCKS.iter().position(|c| c == clock);
-            let mut t = i.map_or(0, |i| sim.clock_ticks(i));
+            let mut t = envattr::clock_by_id(clock).map_or(0, |i| sim.clock_ticks(i));
             if let Some(p) = period {
                 if *p != 0 {
                     t %= p;
@@ -164,6 +164,19 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
             raining.is_none_or(|x| x == r) && thundering.is_none_or(|x| x == th)
         }
     }
+}
+
+/// `EnvironmentAttributeReader.getValue` for a loot context: where the origin is, or in the
+/// dimension as such if the attribute is the same all over it.
+fn env_value(s: Option<&Sim>, a: Attr, ctx: &LootCtx) -> Val {
+    let v = match (s, ctx.origin) {
+        (Some(s), _) if !a.def().positional => s.now().everywhere(a),
+        (Some(s), Some(o)) => s.env(a, o.map(|v| v.floor() as i32)),
+        _ => a.default_value(),
+    };
+    // (tools/parity/environment.py reads this.)
+    log::trace!("environment {} is {v:?}", a.def().name);
+    v
 }
 
 /// The entity a condition names.
@@ -291,7 +304,7 @@ pub(in crate::game::sim) fn eval_float(s: Option<&Sim>, p: &FloatP, ctx: &LootCt
         },
         FloatP::FromInt(i) => eval_int(s, i, ctx, d)? as f32,
         FloatP::EnchantmentLevel(amount) => amount.at(ctx.level),
-        FloatP::EnvAttribute(_) => 0.0,
+        FloatP::EnvAttribute(a) => env_value(s, *a, ctx).as_f32(),
     })
 }
 
@@ -402,7 +415,6 @@ pub(in crate::game::sim) fn eval_int(s: Option<&Sim>, p: &IntP, ctx: &LootCtx, d
             }
         }
         IntP::FromFloat(x) => float_to_int(eval_float(s, x, ctx, d)?)?,
-        IntP::EnvAttribute(_) => 0,
     })
 }
 

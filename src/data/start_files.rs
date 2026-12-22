@@ -11,7 +11,7 @@
 
 use serde_json::Value;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 /// The registries, by their folder below `data/<namespace>/`.
@@ -85,6 +85,17 @@ struct Start {
 }
 
 static START: OnceLock<Start> = OnceLock::new();
+static BLOCK_TAGS: OnceLock<BTreeSet<String>> = OnceLock::new();
+
+/// Settle which block tags the packs bring (by their whole ids). What is in them is read
+/// later, but dimension types name them.
+pub fn install_block_tags(ids: BTreeSet<String>) {
+    let _ = BLOCK_TAGS.set(ids);
+}
+
+pub fn has_block_tag(id: &str) -> bool {
+    BLOCK_TAGS.get().is_some_and(|t| t.contains(id))
+}
 
 /// Put the packs' files in place, once, before anything reads the game's data. `patches`:
 /// see `patches`.

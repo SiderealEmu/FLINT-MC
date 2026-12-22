@@ -3,6 +3,7 @@
 //! generated chunk starts with (`NaturalSpawner.spawnMobsForChunkGeneration`).
 
 use super::{Env, Saved};
+use crate::game::envattr::{self, Attr};
 use crate::game::mob::spawn::{self, Entry, Group, Level, List, Rand};
 use crate::game::mob::types::{self, Category, Heightmap, MobType};
 use crate::game::mob::view::{self, BlockView, Region};
@@ -29,6 +30,8 @@ struct State<'a> {
     local: Vec<[i32; 8]>,
     /// Chunks whose entities tick (within simulation distance of anyone).
     ticking: ChunkSet,
+    /// What turns up in each biome here and now.
+    biomes: spawn::Biomes,
 }
 
 impl State<'_> {
@@ -144,6 +147,7 @@ impl Sim {
             players: &players,
             local: vec![[0; 8]; n],
             ticking: ChunkSet::around(centers.iter().copied(), view),
+            biomes: spawn::biome_settings(self.dim(), Some(&self.now())),
         };
         let world = self.world.clone();
         let region = Region::new(&world);
@@ -159,7 +163,7 @@ impl Sim {
             if !region.loaded(p[0], p[2]) {
                 continue;
             }
-            if let Some(cost) = spawn::biome_settings(region.biome(p[0], p[1], p[2])).cost(m.ty) {
+            if let Some(cost) = st.biomes[region.biome(p[0], p[1], p[2]) as usize].cost(m.ty) {
                 st.add_charge(p, cost.charge);
             }
             st.add_local((p[0] >> 4, p[2] >> 4), cat);
@@ -275,7 +279,7 @@ impl Sim {
                     let pick = if cat == Category::WaterAmbient && spawn::biome_in(biome, "reduced_water_ambient_spawns") && rng.float() < 0.98 {
                         None
                     } else {
-                        mobs_at(biome, cat).random(rng)
+                        st.biomes[biome as usize].mobs(cat).random(rng)
                     };
                     let Some(e) = pick else { break };
                     data = Some(e);
@@ -285,10 +289,10 @@ impl Sim {
                 let t = types::get(e.ty);
                 let mut cx = env.cx(region, scene, out);
                 let too_far = near.beyond(spot, t.category.despawn_distance() as f64);
-                if !valid_spawn_position(t, &cx, lv, rng, cat, &e, biome, p, xx, zz, too_far) {
+                if !valid_spawn_position(t, &cx, lv, rng, st.biomes[biome as usize].mobs(cat), &e, p, xx, zz, too_far) {
                     continue;
                 }
-                let cost = spawn::biome_settings(biome).cost(e.ty);
+                let cost = st.biomes[biome as usize].cost(e.ty);
                 if !st.potential_ok(cost, p) {
                     continue;
                 }
@@ -320,7 +324,7 @@ impl Sim {
                 let full = spawn::group_full(&m, size);
                 fresh.push(m.bb());
                 // `SpawnState.afterSpawn`.
-                st.add_charge(bp, if bp == p { cost.map_or(0.0, |c| c.charge) } else { mob_charge(region, &m) });
+                st.add_charge(bp, if bp == p { cost.map_or(0.0, |c| c.charge) } else { st.biomes[region.biome(bp[0], bp[1], bp[2]) as usize].cost(m.ty).map_or(0.0, |c| c.charge) });
                 st.counts[t.category.index()] += 1;
                 st.add_local((bp[0] >> 4, bp[2] >> 4), t.category);
                 drop(cx);
@@ -345,8 +349,9 @@ impl Sim {
         let world = self.world.clone();
         let region = Region::new(&world);
         let (xo, zo) = (cx_ * 16, cz_ * 16);
-        let settings = spawn::biome_settings(region.biome(xo, self.dim().max_y() - 1, zo));
-        let list = settings.mobs(Category::Creature);
+        let biome = region.biome(xo, self.dim().max_y() - 1, zo);
+        let settings = spawn::biome_settings(self.dim(), None);
+        let list = settings[biome as usize].mobs(Category::Creature);
         if list.is_empty() {
             return 0;
         }
@@ -358,7 +363,8 @@ impl Sim {
         let mut out = Vec::new();
         let mut fresh = Vec::new();
         let mut added = 0;
-        while r.float() < settings.creature_probability {
+        let probability = envattr::in_worldgen(self.dim(), Attr::CREATURE_WORLD_GEN_SPAWN_PROBABILITY, biome).as_f32();
+        while r.float() < probability {
             let Some(e) = list.random(&mut r) else { continue };
             let t = types::get(e.ty);
             let count = e.count.sample(&mut r);
@@ -415,26 +421,16 @@ impl Sim {
     }
 }
 
-/// `NaturalSpawner.mobsAt` (structure spawn overrides are not available yet).
-fn mobs_at(biome: u8, cat: Category) -> &'static List {
-    spawn::biome_settings(biome).mobs(cat)
-}
-
-fn mob_charge(region: &Region, m: &Mob) -> f64 {
-    let p = m.block_pos();
-    spawn::biome_settings(region.biome(p[0], p[1], p[2])).cost(m.ty).map_or(0.0, |c| c.charge)
-}
-
 /// `NaturalSpawner.isValidSpawnPostitionForType`.
 #[allow(clippy::too_many_arguments)]
-fn valid_spawn_position(t: &MobType, cx: &Cx, lv: &Level, rng: &mut Rng, cat: Category, e: &Entry, biome: u8, p: [i32; 3], xx: f64, zz: f64, too_far: bool) -> bool {
+fn valid_spawn_position(t: &MobType, cx: &Cx, lv: &Level, rng: &mut Rng, list: &List, e: &Entry, p: [i32; 3], xx: f64, zz: f64, too_far: bool) -> bool {
     if t.category == Category::Misc {
         return false;
     }
     if !t.has(MobType::FAR) && too_far {
         return false;
     }
-    if !t.has(MobType::SUMMON) || !mobs_at(biome, cat).contains(e) {
+    if !t.has(MobType::SUMMON) || !list.contains(e) {
         return false;
     }
     if !spawn::placement_ok(t, cx.view, p) {

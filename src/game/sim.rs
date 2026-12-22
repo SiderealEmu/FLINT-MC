@@ -9,6 +9,7 @@ use super::item::ItemStack;
 use super::physics::{self, Aabb};
 use super::place::{self, Ctx};
 use super::gameevent::GameEvent;
+use super::envattr::{self, Attr, Now, Val};
 use super::player::{self, Dig as DigState, Player, Using};
 use super::*;
 use crate::game::kind::{self, Kind};

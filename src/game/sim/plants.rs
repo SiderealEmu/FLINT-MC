@@ -1058,7 +1058,7 @@ impl Sim {
     /// `IceBlock.melt`.
     pub(super) fn melt_ice(&mut self, p: P) {
         self.game_event_at(GameEvent::BlockDestroy, p, GameCtx { source: None, state: Some(self.bs(p)) });
-        if self.water_evaporates() {
+        if self.water_evaporates(p) {
             self.remove_block(p, false);
             return;
         }

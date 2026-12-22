@@ -43,7 +43,7 @@ use super::{
 use crate::data::blocks::{self, Custom};
 use crate::data::{items, java_blocks};
 use crate::game::ItemStack;
-use crate::game::mob::spawn::{Settings, settings_with};
+use crate::game::mob::spawn::{self, Biomes, Settings};
 use crate::nbt::{Compound, Tag};
 use crate::skin::image::Image;
 use sha1::{Digest, Sha1};
@@ -269,7 +269,8 @@ pub struct Registry {
     /// By id.
     mobs: Vec<OwnMob>,
     /// What turns up in each biome with the plugins' mobs among it, once it was asked for.
-    mob_settings: OnceLock<Option<Vec<Settings>>>,
+    own_spawns: OnceLock<Option<Vec<Settings>>>,
+    mob_settings: OnceLock<Option<Vec<Biomes>>>,
     by_id: HashMap<String, usize>,
     block_by_id: HashMap<String, usize>,
     icon_by_id: HashMap<String, usize>,
@@ -1137,6 +1138,7 @@ impl Registry {
             pictures: on_screen,
             sounds,
             mobs,
+            own_spawns: OnceLock::new(),
             mob_settings: OnceLock::new(),
             by_id,
             block_by_id,
@@ -1170,12 +1172,18 @@ impl Registry {
         &self.mobs
     }
 
-    /// What turns up in each biome, when plugins' own mobs are among it.
-    pub fn mob_settings(&'static self) -> Option<&'static [Settings]> {
+    /// What plugins' own mobs add to what turns up in each biome.
+    pub fn own_spawns(&'static self) -> Option<&'static [Settings]> {
         if self.mobs.is_empty() {
             return None;
         }
-        self.mob_settings.get_or_init(|| settings_with(&self.mobs)).as_deref()
+        self.own_spawns.get_or_init(|| spawn::own_spawns(&self.mobs)).as_deref()
+    }
+
+    /// What turns up in each biome of a dimension, when plugins' own mobs are among it.
+    pub fn mob_settings(&'static self, d: crate::world::dim::Dim) -> Option<&'static Biomes> {
+        let own = self.own_spawns()?;
+        self.mob_settings.get_or_init(|| Some(crate::world::dim::Dim::every().map(|d| spawn::with_own(spawn::plain_settings(d), own)).collect())).as_ref()?.get(d.index())
     }
 
     /// A plugin model by its id (`gems:cog`).

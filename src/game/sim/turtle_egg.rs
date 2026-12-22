@@ -9,12 +9,6 @@ fn is_egg(state: u16) -> bool {
     registry().block_of(state).name == "turtle_egg"
 }
 
-/// The overworld timeline's `gameplay/turtle_egg_hatch_chance` (timeline/day.json: constant
-/// ease, 1.0 from tick 21062 of the day, 0.002 from 21905).
-pub(super) fn hatch_chance(day_time: i64) -> f32 {
-    if (21062..21905).contains(&day_time.rem_euclid(24000)) { 1.0 } else { 0.002 }
-}
-
 impl Sim {
     fn on_sand(&self, p: P) -> bool {
         crate::data::items::tags().block("sand").is_some_and(|t| t.contains(registry().block_index(self.bs(rel(p, DOWN)))))
@@ -29,7 +23,7 @@ impl Sim {
         if !is_egg(state) {
             return false;
         }
-        let chance = hatch_chance(self.time.day_time());
+        let chance = self.env(Attr::TURTLE_EGG_HATCH_CHANCE, p).as_f32();
         if !(chance > 0.0 && fastrand::f32() < chance) || !self.on_sand(p) {
             return true;
         }

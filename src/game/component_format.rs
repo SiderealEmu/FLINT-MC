@@ -21,14 +21,15 @@ const TEXTS: C = List(&TEXT);
 const DATA: C = C::Own(data);
 const ENTITY: C = C::Own(|t| typed_data(t, "entity_type"));
 pub(super) const RGB: C = C::Own(rgb);
-const SOUND: C = Holder("sound_event", &Rec(&[Must("sound_id", Id), Lenient("range", Float)]));
+pub(super) const WHOLE_ARGB: C = C::Own(argb);
+pub(super) const SOUND: C = Holder("sound_event", &Rec(&[Must("sound_id", Id), Lenient("range", Float)]));
 const DAMAGE: C = Set("damage_type");
 const PLAYER_NAME: C = Then(&StrOf(0, 16), |t| {
     let bad = t.as_str().is_some_and(|s| s.chars().any(|c| c as u32 <= 32 || c as u32 >= 127));
     if bad { Read::fail(format!("Player name contained disallowed characters: '{}'", t.as_str().unwrap_or_default())) } else { Read::ok(t) }
 });
 const UUID: C = C::Own(|t| ints(t, 4));
-const POS: C = C::Own(|t| ints(t, 3));
+pub(super) const POS: C = C::Own(|t| ints(t, 3));
 
 pub(super) const SHAPES: [&str; 5] = ["small_ball", "large_ball", "star", "creeper", "burst"];
 pub(super) const OPERATIONS: [&str; 3] = ["add_value", "add_multiplied_base", "add_multiplied_total"];
@@ -119,7 +120,7 @@ pub(super) const DOUBLE_BOUNDS: C = Then(&C::Either(&Rec(&[May("min", Double), M
     }
 });
 /// `NbtPredicate`: a string with an object in it, which an object is made into.
-const NBT_LIKE: C = Then(&C::Either(&C::Own(flattened), &C::Own(compound)), |t| Read::ok(Tag::String(show(&t))));
+const NBT_LIKE: C = Then(&C::Either(&C::Own(flattened), &C::Own(compound)), |t| Read::ok(Tag::String(crate::command::snbt::to_snbt(&t))));
 const MATCHERS: &[F] = &[Or("components", C::Own(exact), D::Empty), Or("predicates", C::Own(predicates), D::Empty)];
 pub(super) const STATE: C = Map(&Str, &C::Either(&Str, &Rec(&[May("min", Str), May("max", Str)])));
 pub(super) const BLOCK_FIELDS: &[F] = &[May("blocks", Set("block")), May("state", STATE), May("nbt", NBT_LIKE), All(MATCHERS)];
@@ -570,7 +571,7 @@ fn slots(t: Tag) -> Tag {
 fn compound(t: &Tag) -> Read {
     match t {
         Tag::Compound(_) => Read::ok(t.clone()),
-        _ => Read::fail(format!("Not a compound tag: {}", show(t))),
+        _ => Read::fail(format!("Not a compound tag: {}", crate::command::snbt::to_snbt(t))),
     }
 }
 
@@ -578,7 +579,7 @@ fn compound(t: &Tag) -> Read {
 fn flattened(t: &Tag) -> Read {
     string(t).then(|s| match snbt::parse_str(&s) {
         Ok(t @ Tag::Compound(_)) => Read::ok(t),
-        Ok(t) => Read::fail(format!("Expected compound tag, got {}", show(&t))),
+        Ok(t) => Read::fail(format!("Expected compound tag, got {}", crate::command::snbt::to_snbt(&t))),
         Err(e) => Read::fail(syntax_message(&e)),
     })
 }
@@ -662,7 +663,7 @@ fn effect_details(c: &Compound) -> Read<Compound> {
 fn hidden_effect(t: &Tag) -> Read {
     match t {
         Tag::Compound(c) => effect_details(c).map(Tag::Compound),
-        _ => Read::fail(format!("Not a map: {}", show(t))),
+        _ => super::codec::not("a map", t),
     }
 }
 
@@ -995,7 +996,7 @@ fn object(c: &Compound) -> Read<Compound> {
 pub fn text(t: &Tag) -> Read {
     let first = either(read(&Str, t), || read(&NonEmpty(&TEXTS), t));
     let all = either(first, || {
-        let Tag::Compound(c) = t else { return Read::fail(format!("Not a map: {}", show(t))) };
+        let Tag::Compound(c) = t else { return super::codec::not("a map", t) };
         read_fields(&[F::Own(contents), Or("extra", NonEmpty(&TEXTS), D::Nothing), All(STYLE)], c).map(Tag::Compound)
     });
     all.map(collapse)

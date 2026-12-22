@@ -20,6 +20,7 @@ use super::tame::{is_angry, is_angry_at, stop_being_angry, update_anger};
 use super::{Behavior, Interact, Kind, own_sound};
 use crate::data::blocks::{flag as bflag, registry};
 use crate::game::effect::{self, Effect};
+use crate::game::envattr::Attr;
 use crate::game::{DamageKind, ItemStack};
 use crate::goal_any;
 use crate::nbt::{Compound, Tag};
@@ -183,17 +184,8 @@ fn hive_near_fire(m: &Mob, cx: &Cx) -> bool {
 }
 
 /// The `gameplay/bees_stay_in_hive` environment attribute: at night and in rain.
-fn stay_in_hive(cx: &Cx) -> bool {
-    cx.dim.day_cycle && bees_stay_in(cx.day_time, cx.raining || cx.thundering)
-}
-
-/// `bees_stay_in_hive` in a dimension with days and weather.
-pub fn bees_stay_in(day_time: i64, bad_weather: bool) -> bool {
-    bad_weather || (12542..23460).contains(&day_time.rem_euclid(24000))
-}
-
-fn raining(cx: &Cx) -> bool {
-    cx.dim.day_cycle && cx.raining
+fn stay_in_hive(m: &Mob, cx: &Cx) -> bool {
+    cx.env(Attr::BEES_STAY_IN_HIVE, m.pos).as_bool()
 }
 
 /// `attractsBees`: a flower that is not under water; of a sunflower only the head.
@@ -211,7 +203,7 @@ fn wants_hive(m: &Mob, cx: &Cx) -> bool {
     if s.stay_out > 0 || s.pollinating || has_stung(m) || m.target.is_some() {
         return false;
     }
-    (has_nectar(m) || s.without_nectar > 3600 || stay_in_hive(cx)) && !hive_near_fire(m, cx)
+    (has_nectar(m) || s.without_nectar > 3600 || stay_in_hive(m, cx)) && !hive_near_fire(m, cx)
 }
 
 /// `pathfindRandomlyTowards`: a hop of a few blocks in about the right direction.
@@ -553,7 +545,7 @@ impl Goal for Pollinate {
         flag::MOVE
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        if st(m).flower_cooldown > 0 || has_nectar(m) || raining(cx) {
+        if st(m).flower_cooldown > 0 || has_nectar(m) || cx.raining {
             return false;
         }
         if let Some(p) = self.find_flower(m, cx) {
@@ -567,7 +559,7 @@ impl Goal for Pollinate {
         false
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        if !pollinating(m) || flower(m).is_none() || raining(cx) {
+        if !pollinating(m) || flower(m).is_none() || cx.raining {
             return false;
         }
         (!self.long_enough() || m.rng.float() < 0.2) && !is_angry(m, cx)

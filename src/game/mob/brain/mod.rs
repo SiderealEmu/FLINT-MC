@@ -57,6 +57,18 @@ pub enum Activity {
     Dig,
 }
 
+impl Activity {
+    /// By vanilla's name, without `minecraft:`.
+    pub fn by_name(name: &str) -> Activity {
+        use Activity::*;
+        const ALL: [Activity; 26] = [
+            Core, Idle, Work, Play, Rest, Meet, Panic, Raid, PreRaid, Hide, Fight, Celebrate, AdmireItem, Avoid, Ride, PlayDead, LongJump, Ram, Tongue, Swim, LaySpawn, Sniff, Investigate, Roar,
+            Emerge, Dig,
+        ];
+        crate::game::env_format::ACTIVITIES.iter().position(|a| *a == name).map_or(Idle, |i| ALL[i])
+    }
+}
+
 /// A behaviour a brain can run (vanilla `BehaviorControl`).
 pub trait Task: Send {
     /// `getStatus() == RUNNING`.

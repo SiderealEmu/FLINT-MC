@@ -1505,7 +1505,8 @@ impl Play {
         static IDS: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
         let ids = IDS.get_or_init(|| {
             let reg = crate::data::java_registry("world_clock");
-            crate::game::time::CLOCKS.iter().map(|c| reg.iter().position(|n| Some(*n) == c.strip_prefix("minecraft:")).map_or(-1, |i| i as i32)).collect()
+            let place = |c: &String| reg.iter().position(|n| *n == c.strip_prefix("minecraft:").unwrap_or(c));
+            crate::game::envattr::clocks().iter().map(|c| place(c).map_or(-1, |i| i as i32)).collect()
         });
         self.c.send(cb::SET_TIME, |b| {
             b.i64_be(t.game_time);

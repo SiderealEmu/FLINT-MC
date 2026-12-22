@@ -14,6 +14,7 @@
 //! taking up a lost banner).
 
 use super::Env;
+use crate::game::envattr::Attr;
 use crate::game::{Edition, Event};
 use crate::game::command_out::{BossOp, CmdEvent};
 use crate::game::effect::{self, Effect};
@@ -1002,7 +1003,7 @@ impl Sim {
     /// the raid going on there, takes the omen. Returns the raid.
     pub(in crate::game::sim) fn create_or_extend_raid(&mut self, player: i32, pos: [i32; 3], amp: u8) -> Option<i32> {
         let p = self.players.get(&player)?;
-        if p.gamemode == 3 || !self.rules.bool("raids") || !self.mob_env().dim.can_start_raid {
+        if p.gamemode == 3 || !self.rules.bool("raids") || !self.env(Attr::CAN_START_RAID, pos).as_bool() {
             return None;
         }
         self.load_raids();
