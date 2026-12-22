@@ -1726,6 +1726,35 @@ impl CustomBlock {
     pub fn slab(&self, name: &str, display_name: &str) -> CustomBlock {
         self.cut(name, display_name, BlockShape::Halves)
     }
+    /// A wall that goes with this block, which joins walls, panes, fence gates and full blocks as
+    /// vanilla's do. It has this block's picture for its sides on all of it.
+    ///
+    /// ```ignore
+    /// content.block(bricks.wall("ruby_brick_wall", "Ruby Brick Wall"))
+    /// ```
+    ///
+    /// Java players can see 16 fences and walls with a look of their own, all plugins of a server
+    /// together. Those past that look like vanilla's to them.
+    pub fn wall(&self, name: &str, display_name: &str) -> CustomBlock {
+        CustomBlock { top: None, bottom: None, ..self.cut(name, display_name, BlockShape::Wall) }
+    }
+    /// A fence of this plugin's own, with the picture of what it is made of (planks). It starts
+    /// out like one of oak: it joins the game's wooden fences, all fence gates and full blocks.
+    /// One of another material ([`CustomBlock::material`]) joins those of nether bricks
+    /// instead. Things on a lead can be tied to it. The room for its look on Java is that of
+    /// [`CustomBlock::wall`].
+    pub fn fence(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock { waterlogs: true, ..CustomBlock::swinging(name, display_name, texture, BlockShape::Fence) }.hardness(2.0)
+    }
+    /// A pane of this plugin's own, as of glass or iron bars. The picture lies across all of it
+    /// and may have holes; `edge` is the one its narrow sides have the middle of. It breaks as
+    /// easily as glass until [`CustomBlock::hardness`] says otherwise. Java players can see four
+    /// with a look of their own, all plugins of a server together.
+    pub fn pane(name: &str, display_name: &str, texture: &[u8], edge: &[u8]) -> CustomBlock {
+        CustomBlock { waterlogs: true, top: Some(edge.to_vec()), ..CustomBlock::swinging(name, display_name, texture, BlockShape::Pane) }
+            .material(BlockMaterial::Stone)
+            .hardness(0.3)
+    }
     /// A door of this plugin's own, which is placed, opened by hand and by redstone, and used by
     /// villagers as vanilla's are. It wants a picture for its lower half and one for its upper,
     /// as they are with the hinge on the left; they may have holes.

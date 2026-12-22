@@ -110,9 +110,11 @@ pub fn finalize_spawn(m: &mut Mob, cx: &mut Cx, group: &mut Group) {
     settle(m);
 }
 
-/// The second half of `finalize_spawn`.
+/// The second half of `finalize_spawn`. It comes alone, whatever the game rolled: the zombie that
+/// a plugin sends somewhere is not to sit on a chicken now and then.
 pub fn settle(m: &mut Mob) {
     let Some(own) = m.own else { return };
+    m.jockey = None;
     m.own_attributes(own);
     let health = own.data.get("Health").is_some();
     if !own.data.0.is_empty() {
@@ -125,7 +127,7 @@ pub fn settle(m: &mut Mob) {
         crate::game::spawner::merge(&mut saved, &own.data);
         if let Some(mut new) = super::save::read(&saved, m.id) {
             super::kinds::carry_over(m, &mut new);
-            (new.spawn_reason, new.jockey) = (m.spawn_reason, m.jockey.take());
+            new.spawn_reason = m.spawn_reason;
             new.pitch = m.pitch;
             *m = new;
         }
