@@ -203,7 +203,7 @@ fn using_items_armour_and_gliding_are_heard() {
     let p = s.players.get_mut(&id).unwrap();
     p.inv.set(sel, apple.clone());
     p.using = Some(Using { hand: 0, start: 0, item: apple.id });
-    s.finish_using(id);
+    s.finish_using(id, false);
     assert_eq!(heard(&mut s, 8), GameEvent::Eat.frequency() as i32);
     // Ten ticks of gliding.
     let p = s.players.get_mut(&id).unwrap();
@@ -282,7 +282,7 @@ fn only_what_is_left_is_heard() {
         s.players.get_mut(&id).unwrap().using = Some(Using { hand: 0, start, item: apple.id });
         assert_eq!(told(&mut s, |s| s.player_event_tick(id)), ["item_interact_start"]);
         let out = told(&mut s, |s| {
-            s.finish_using(id);
+            s.finish_using(id, false);
             s.player_event_tick(id);
         });
         assert_eq!(out, end, "{n} apples");

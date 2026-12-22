@@ -517,6 +517,9 @@ impl Sim {
         if !m.removed && m.pos != m.old_pos && !pj::proj(&m).is_some_and(|p| p.in_ground) {
             flights.0.push(MobUpdate::Flight { id, pos: m.pos, yaw: m.yaw, pitch: m.pitch });
         }
+        if m.removed && m.age == 1 {
+            self.show_at_once(&m);
+        }
         self.mobs.list.insert(id, m);
         // Advancements that test the projectile wait until it is back in the list.
         if !self.cmd.adv.later.is_empty() {
@@ -2063,8 +2066,27 @@ impl Sim {
         self.explode_as(at, power, false, super::explosion::Interaction::Trigger, Some(m.id), owner.map(|o| o.id), blast);
     }
 
+    /// Java players nearby are told of a thing that is gone in the tick it came, thrown at a
+    /// wall right before its thrower, or they would never see its bits.
+    fn show_at_once(&mut self, m: &Mob) {
+        for w in self.watchers() {
+            if !w.java || !w.sees(m.t.tracking as i32, m.old_pos) {
+                continue;
+            }
+            let seen = self.mobs.seen.entry(w.id).or_default();
+            if let Err(at) = seen.binary_search(&m.id) {
+                seen.insert(at, m.id);
+                let first = mob::track::MobSpawn { pos: m.old_pos, ..mob::track::spawn(m) };
+                if let Some(p) = self.players.get(&w.id) {
+                    p.send(Event::MobsShown(vec![first]));
+                }
+            }
+        }
+    }
+
     /// Entity event 3 of thrown items: the bits of a broken snowball, egg or ice ball.
     fn thrown_item_breaks(&mut self, m: &Mob, pos: [f64; 3]) {
+        self.show_at_once(m);
         self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: 3 }].into()));
         if let Some(p) = pj::proj(m) {
             let item = p.item.clone();
@@ -2703,13 +2725,11 @@ impl Sim {
 
     /// `BowItem.use`: draw only with arrows to shoot (or in creative).
     fn start_drawing_bow(&mut self, id: i32, hand: u8) -> bool {
-        let Some(p) = self.players.get_mut(&id) else { return true };
-        let item = if hand == 0 { p.inv.held().id } else { p.inv.slots[inventory::OFFHAND].id };
+        let Some(p) = self.players.get(&id) else { return true };
         if p.gamemode != 1 && find_ammo(p, false).is_none() {
             return true;
         }
-        p.using = Some(Using { hand, start: self.tick, item });
-        self.broadcast(Event::Using { id, hand: Some(hand) });
+        self.start_using(id, hand);
         true
     }
 
@@ -2724,9 +2744,7 @@ impl Sim {
         if spin_strength(&stack) > 0.0 && !self.player_in_water_or_rain(id) {
             return true;
         }
-        let p = self.players.get_mut(&id).unwrap();
-        p.using = Some(Using { hand, start: self.tick, item: stack.id });
-        self.broadcast(Event::Using { id, hand: Some(hand) });
+        self.start_using(id, hand);
         true
     }
 
@@ -2996,14 +3014,13 @@ impl Sim {
         if p.gamemode != 1 && find_ammo(p, true).is_none() {
             return true;
         }
-        p.using = Some(Using { hand, start: self.tick, item: cb.id });
-        self.broadcast(Event::Using { id, hand: Some(hand) });
+        self.start_using(id, hand);
         true
     }
 
     /// `CrossbowItem.onUseTick`: the loading sounds at a fifth and half way, then loading
     /// when fully drawn.
-    pub(super) fn crossbow_tick(&mut self, id: i32) {
+    pub(super) fn crossbow_tick(&mut self, id: i32, held: u64) {
         let Some(p) = self.players.get(&id) else { return };
         let Some(u) = &p.using else { return };
         let slot = if u.hand == 0 { p.inv.selected } else { inventory::OFFHAND };
@@ -3011,7 +3028,7 @@ impl Sim {
         if cb.id != u.item || cb.info().name != "crossbow" {
             return;
         }
-        let held = self.tick.saturating_sub(u.start) as i32;
+        let held = held as i32;
         let charge = crossbow_charge_ticks(&cb);
         let pct = |t: i32| t as f32 / charge as f32;
         // (Loaded in no time, not a number comes before.)

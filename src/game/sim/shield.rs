@@ -287,7 +287,7 @@ impl Sim {
             return;
         }
         self.start_cooldown(id, &stack, ticks);
-        self.stop_using(id);
+        self.cease_using(id);
         if let Some(s) = ba.disabled_sound.as_deref() {
             self.shield_sound(me, s, 0.8);
         }

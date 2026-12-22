@@ -252,6 +252,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] What the one who clicks and a player beside them see and hear of such clicks, packet by
   packet, on Flint and on vanilla (`tools/parity/hear_fuzz.py`): doors in water, spawn eggs
   beside walls, screens over screens, door sounds, what stands on a shulker box that opens
+- [x] Food, drinks, bows, horns, spyglasses, buckets and made up items used in the air by hungry,
+  wounded or enchanted players and followed tick by tick (`tools/parity/hold_fuzz.py`): clicks
+  in the middle of a meal, when bites are heard, bows called off, bundles, snowballs that
+  burst at once
 - [x] What rolls dice, by numbers: crops, trees, vines, copper, ice, dripstone, coral, bone meal,
   rain and snow in 118 scenes, each a few hundred times over on Flint and on vanilla
   (`tools/parity/growth_stats.py`): everything grows, spreads, melts and weathers as often
