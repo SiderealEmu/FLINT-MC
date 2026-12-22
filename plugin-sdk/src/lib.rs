@@ -63,7 +63,8 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{
-    BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, HeldStage, ItemUse, Shot, TagKind, TeleportCause,
+    BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, HeldStage, ItemUse, MessagePart, NameTag, ServerList, Shot,
+    TagKind, TeleportCause, TextColour,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -94,7 +95,10 @@ pub mod prelude {
         Player, PlayerItems, PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome,
         SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
-    pub use crate::{BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, Shot, TagKind, TeleportCause};
+    pub use crate::{
+        BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MessagePart, NameTag, ServerList, Shot,
+        TagKind, TeleportCause, TextColour,
+    };
     pub use crate::{block_property, db, http, permission};
 }
 
@@ -619,6 +623,139 @@ impl Toast {
     }
 }
 
+impl MessagePart {
+    /// A piece of a message: words that are only read, unless [`MessagePart::hover`] and the
+    /// others say more. Send several with [`Player::send_parts`].
+    pub fn new(text: &str) -> MessagePart {
+        MessagePart { text: text.to_string(), hover: None, click: None }
+    }
+    /// What Java shows while the mouse is on it.
+    pub fn hover(mut self, text: &str) -> MessagePart {
+        self.hover = Some(text.to_string());
+        self
+    }
+    /// A click on it runs this command as the player who clicks. Bedrock, whose chat cannot
+    /// be clicked on, shows the command behind the text.
+    pub fn runs(mut self, command: &str) -> MessagePart {
+        self.click = Some(Click::RunCommand(command.to_string()));
+        self
+    }
+    /// A click on it puts this into the player's chat line, for them to finish.
+    pub fn suggests(mut self, command: &str) -> MessagePart {
+        self.click = Some(Click::SuggestCommand(command.to_string()));
+        self
+    }
+    /// A click on it offers to open this page (`https://...`).
+    pub fn opens(mut self, url: &str) -> MessagePart {
+        self.click = Some(Click::OpenUrl(url.to_string()));
+        self
+    }
+    /// A click on it copies this.
+    pub fn copies(mut self, text: &str) -> MessagePart {
+        self.click = Some(Click::Copy(text.to_string()));
+        self
+    }
+}
+
+impl TextColour {
+    /// The colour of this name, as commands write it (`dark_red`).
+    pub fn named(name: &str) -> Option<TextColour> {
+        use TextColour::*;
+        Some(match name {
+            "black" => Black,
+            "dark_blue" => DarkBlue,
+            "dark_green" => DarkGreen,
+            "dark_aqua" => DarkAqua,
+            "dark_red" => DarkRed,
+            "dark_purple" => DarkPurple,
+            "gold" => Gold,
+            "gray" => Gray,
+            "dark_gray" => DarkGray,
+            "blue" => Blue,
+            "green" => Green,
+            "aqua" => Aqua,
+            "red" => Red,
+            "light_purple" => LightPurple,
+            "yellow" => Yellow,
+            "white" => White,
+            _ => return None,
+        })
+    }
+}
+
+impl NameTag {
+    /// The name as it is; say what is different with the others, and give it to somebody
+    /// with [`Player::set_name_tag`].
+    pub fn new() -> NameTag {
+        NameTag { prefix: String::new(), suffix: String::new(), colour: None, hidden: false }
+    }
+    /// What stands before the name, with the space between them.
+    pub fn prefix(mut self, text: &str) -> NameTag {
+        self.prefix = text.to_string();
+        self
+    }
+    /// What stands behind it.
+    pub fn suffix(mut self, text: &str) -> NameTag {
+        self.suffix = text.to_string();
+        self
+    }
+    /// The colour of the name.
+    pub fn colour(mut self, colour: TextColour) -> NameTag {
+        self.colour = Some(colour);
+        self
+    }
+    /// Nothing at all above the head.
+    pub fn hidden(mut self) -> NameTag {
+        self.hidden = true;
+        self
+    }
+}
+
+impl Default for NameTag {
+    fn default() -> NameTag {
+        NameTag::new()
+    }
+}
+
+impl ServerList {
+    /// The entry as the owner set it; say what is different with the others, and show it
+    /// with [`server::set_server_list`].
+    pub fn new() -> ServerList {
+        ServerList { motd: None, online: None, max_players: None, hover: Vec::new(), icon: None }
+    }
+    /// The text below the server's name, up to two lines (`\n` between them).
+    pub fn motd(mut self, text: &str) -> ServerList {
+        self.motd = Some(text.to_string());
+        self
+    }
+    /// How many are said to be online.
+    pub fn online(mut self, players: u32) -> ServerList {
+        self.online = Some(players);
+        self
+    }
+    /// How many are said to have room.
+    pub fn max_players(mut self, players: u32) -> ServerList {
+        self.max_players = Some(players);
+        self
+    }
+    /// Add a line that Java shows while the mouse is on the number of players.
+    pub fn line(mut self, text: &str) -> ServerList {
+        self.hover.push(text.to_string());
+        self
+    }
+    /// The picture Java shows beside it: a PNG of 64 by 64 pixels.
+    pub fn icon(mut self, png: &[u8]) -> ServerList {
+        self.icon = Some(png.to_vec());
+        self
+    }
+}
+
+impl Default for ServerList {
+    fn default() -> ServerList {
+        ServerList::new()
+    }
+}
+
 impl Book {
     /// A book to read. Add pages with [`Book::page`] and open it for a player with
     /// [`Player::show_book`].
@@ -703,9 +840,21 @@ impl Player {
     pub fn set_tab_list(&self, header: &str, footer: &str) {
         server::set_tab_list(self.id, header, footer)
     }
-    /// The name the player list shows for them (Java only); none: their own.
+    /// The name the player list shows for them; none: their own.
     pub fn set_list_name(&self, name: Option<&str>) {
         server::set_list_name(self.id, name)
+    }
+    /// Where they stand in Java's player list: higher numbers come first (0 at first).
+    pub fn set_list_order(&self, order: i32) {
+        server::set_list_order(self.id, order)
+    }
+    /// How the name above their head looks to everyone else; none: as it was.
+    pub fn set_name_tag(&self, tag: Option<&NameTag>) -> Result<(), String> {
+        server::set_name_tag(self.id, tag)
+    }
+    /// The name tag a plugin gave them.
+    pub fn name_tag(&self) -> Option<NameTag> {
+        server::name_tag(self.id)
     }
     /// Let them fly in any game mode, or take it back.
     pub fn allow_flight(&self, allowed: bool) {
@@ -743,6 +892,10 @@ impl Player {
     }
     pub fn send_message(&self, message: &str) {
         server::send_message(self.id, message)
+    }
+    /// Send them a chat line of several pieces, some of which can be clicked on.
+    pub fn send_parts(&self, parts: &[MessagePart]) -> Result<(), String> {
+        server::send_parts(self.id, parts)
     }
     pub fn send_action_bar(&self, message: &str) {
         server::send_action_bar(self.id, message)

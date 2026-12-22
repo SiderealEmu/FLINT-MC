@@ -592,27 +592,37 @@ impl Conn {
         });
     }
 
-    /// `StructureTemplateDataRequest`: the structure block screen asks whether a structure
-    /// of a name is saved (request 3; its Load button needs a yes) or for a structure to
-    /// export to a file (1 and 2: not offered, the answer is no). Operators only: everyone
-    /// else's screen never opens.
+    /// `StructureTemplateDataRequest`: the structure block screen asks for a structure: the
+    /// one saved under a name (3; its Load button needs the answer), or to write a file, what
+    /// is in the box now (1, from the Save mode) or the saved one (2, from the Load mode; 4 is
+    /// asked as a file is imported).
+    /// Operators only: everyone else's screen never opens.
     pub(super) fn structure_template_request(&mut self, r: &mut Reader) -> DResult<()> {
         let name = r.str(32767)?.to_string();
-        r.zz32()?;
-        r.zz32()?;
-        r.zz32()?;
-        structure_settings(r)?;
-        let query = r.u8()? == 3;
-        let found = if query && self.view.op_level >= 2 { crate::world::worldgen::structure::template::find(&name) } else { None };
-        self.send(STRUCTURE_TEMPLATE_DATA_RESPONSE, |b| {
-            b.str(&name);
-            b.bool(found.is_some());
-            if let Some(t) = &found {
-                crate::nbt::write_bedrock_network(&structure_summary([t.size.x, t.size.y, t.size.z]), b);
-            }
-            b.u8(if query { 2 } else { 1 });
-        });
+        let pos = [r.zz32()?, r.zz32()?, r.zz32()?];
+        let (ignore_entities, size, offset, ..) = structure_settings(r)?;
+        let kind = r.u8()?;
+        if kind == 1 {
+            self.game.send(ToGame::ExportStructure { id: self.id, pos, name, offset, size, entities: !ignore_entities });
+            return Ok(());
+        }
+        let found = if self.view.op_level >= 2 { crate::world::worldgen::structure::template::find(&name) } else { None };
+        // (Where it was saved is not kept: Java's structures do not say.)
+        self.structure_answer(&name, found.map(|t| (t, [0; 3])), [1, 1, 1, 2, 3][kind.min(4) as usize]);
         Ok(())
+    }
+
+    /// `StructureTemplateDataResponse`: the structure and its lowest corner, or that there is
+    /// none; `kind` 1 answers an export, 2 the question for a saved one.
+    fn structure_answer(&mut self, name: &str, found: Option<(std::sync::Arc<crate::world::worldgen::structure::template::Template>, [i32; 3])>, kind: u8) {
+        self.send(STRUCTURE_TEMPLATE_DATA_RESPONSE, |b| {
+            b.str(name);
+            b.bool(found.is_some());
+            if let Some((t, origin)) = &found {
+                crate::nbt::write_bedrock_network(&crate::bedrock::structure::structure(t, *origin), b);
+            }
+            b.u8(kind);
+        });
     }
 
     pub(super) fn cmd_event(&mut self, ev: &CmdEvent) {
@@ -686,6 +696,7 @@ impl Conn {
             CmdEvent::TickingState { .. } | CmdEvent::TickingStep(_) | CmdEvent::Camera(_) | CmdEvent::TestHighlight { .. } | CmdEvent::TestInstanceStatus { .. } | CmdEvent::Advancements { .. } | CmdEvent::AdvancementTab(_) => {}
             CmdEvent::CommandBlock { pos, state, data } => self.open_command_block(*pos, *state, data),
             CmdEvent::StructureEditor { pos, jigsaw } => self.open_structure_editor(*pos, *jigsaw),
+            CmdEvent::StructureExport { name, made } => self.structure_answer(name, made.clone(), 1),
             // Java dialogs have no Bedrock screen yet.
             // Bedrock has no dialogs or post-processing shaders.
             CmdEvent::ShowDialog(_) | CmdEvent::ClearDialog | CmdEvent::PostEffects(_) => {}
@@ -928,7 +939,7 @@ const CONTAINER_JIGSAW_EDITOR: u8 = 32;
 /// Bedrock's `CommandBlock` block actor from a Java command block's saved data
 /// (`LPCommandMode`: 0 impulse, 1 repeating, 2 chain; Bedrock's tick delay does not exist
 /// in Java, so it is always 0).
-fn command_block_actor(pos: [i32; 3], state: u16, data: &Compound) -> Compound {
+pub(in crate::bedrock) fn command_block_actor(pos: [i32; 3], state: u16, data: &Compound) -> Compound {
     let r = crate::data::blocks::registry();
     let flag = |k: &str, default: bool| Tag::Byte(data.int(k).map_or(default, |v| v != 0) as i8);
     let plain = |k: &str| Tag::String(data.get(k).map(|t| Text(t.clone()).to_plain()).unwrap_or_default());
@@ -965,30 +976,6 @@ fn command_block_actor(pos: [i32; 3], state: u16, data: &Compound) -> Compound {
     a
 }
 
-/// A saved structure for the structure block screen, in Bedrock's structure format: its
-/// size, with no blocks listed (Java block states have no Bedrock block data here), which
-/// is enough for the screen to show the box and offer Load.
-fn structure_summary(size: [i32; 3]) -> Compound {
-    let ints = |v: &[i32]| Tag::List(3, v.iter().map(|&i| Tag::Int(i)).collect());
-    let cells = (size[0].max(0) as usize) * (size[1].max(0) as usize) * (size[2].max(0) as usize);
-    let layer = || Tag::List(3, vec![Tag::Int(-1); cells]);
-    let mut default = Compound::new();
-    default.insert("block_palette", Tag::List(10, Vec::new()));
-    default.insert("block_position_data", Tag::Compound(Compound::new()));
-    let mut palette = Compound::new();
-    palette.insert("default", Tag::Compound(default));
-    let mut structure = Compound::new();
-    structure.insert("block_indices", Tag::List(9, vec![layer(), layer()]));
-    structure.insert("entities", Tag::List(10, Vec::new()));
-    structure.insert("palette", Tag::Compound(palette));
-    let mut c = Compound::new();
-    c.insert("format_version", Tag::Int(1));
-    c.insert("size", ints(&size));
-    c.insert("structure", Tag::Compound(structure));
-    c.insert("structure_world_origin", ints(&[0, 0, 0]));
-    c
-}
-
 /// `StructureSettings` as the structure block packets carry them: (ignore entities, size,
 /// offset, rotation in quarter turns, mirror, integrity in percent, seed).
 fn structure_settings(r: &mut Reader) -> DResult<(bool, [i32; 3], [i32; 3], u8, u8, f32, u32)> {
@@ -1010,10 +997,11 @@ fn structure_settings(r: &mut Reader) -> DResult<(bool, [i32; 3], [i32; 3], u8, 
 }
 
 /// `StructureBlockUpdate`: the structure block screen's settings, as the request the game
-/// handles for both editions. Bedrock numbers the modes data, save, load, corner (and 5,
-/// export, which saves); it mirrors by axis, where both axes are half a turn; its Save and
+/// handles for both editions, and whether the screen is in its 3D Export mode. Bedrock
+/// numbers the modes data, save, load, corner (and 5, 3D export, which only the client knows:
+/// a save block to the game); it mirrors by axis, where both axes are half a turn; its Save and
 /// Load buttons arrive as "should trigger".
-pub(super) fn structure_block_update(id: i32, r: &mut Reader) -> DResult<ToGame> {
+pub(super) fn structure_block_update(id: i32, r: &mut Reader) -> DResult<(ToGame, bool)> {
     let pos = [r.zz32()?, r.zz32()?, r.zz32()?];
     let name = r.str(32767)?.to_string();
     if r.bool()? {
@@ -1022,7 +1010,8 @@ pub(super) fn structure_block_update(id: i32, r: &mut Reader) -> DResult<ToGame>
     let data = r.str(32767)?.chars().take(128).collect();
     r.bool()?; // include players
     let show_bb = r.bool()?;
-    let mode = match r.zz32()? {
+    let kind = r.zz32()?;
+    let mode = match kind {
         1 | 5 => 0,
         2 => 1,
         3 => 2,
@@ -1059,7 +1048,7 @@ pub(super) fn structure_block_update(id: i32, r: &mut Reader) -> DResult<ToGame>
         integrity: if integrity.is_nan() { 1.0 } else { (integrity / 100.0).clamp(0.0, 1.0) },
         seed: seed as i64,
     };
-    Ok(ToGame::SetStructureBlock { id, pos, request: Box::new(request) })
+    Ok((ToGame::SetStructureBlock { id, pos, request: Box::new(request) }, kind == 5))
 }
 
 /// `CommandBlockUpdate`: the editor's settings for a command block or a command block
@@ -1169,7 +1158,8 @@ mod command_block_tests {
         b.bool(true); // the Load button
         b.bool(false);
         b.bool(false);
-        let got = structure_block_update(9, &mut Reader::new(&b)).unwrap();
+        let (got, exports) = structure_block_update(9, &mut Reader::new(&b)).unwrap();
+        assert!(!exports);
         let ToGame::SetStructureBlock { id, pos, request } = got else { panic!("a request") };
         assert_eq!((id, pos), (9, [3, -60, -7]));
         assert_eq!((request.update, request.mode, request.name.as_str(), request.data.as_str()), (4, 1, "bot:house", "note"));
@@ -1199,9 +1189,6 @@ mod command_block_tests {
         data.insert("pool", Tag::String("minecraft:village/plains/houses".into()));
         let a = crate::game::bedrock_structure_actor(1, 2, 3, jigsaw, Some(&data)).unwrap();
         assert_eq!((a.str("id"), a.str("target_pool"), a.str("name"), a.str("joint")), (Some("JigsawBlock"), Some("minecraft:village/plains/houses"), Some("minecraft:empty"), Some("aligned")));
-        let summary = structure_summary([2, 3, 4]);
-        let layers = summary.compound("structure").and_then(|s| s.list("block_indices")).unwrap();
-        assert_eq!((layers.len(), layers[0].as_list().map(|l| l.len())), (2, Some(24)));
     }
 
     #[test]

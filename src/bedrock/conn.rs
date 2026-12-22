@@ -23,7 +23,7 @@ use uuid::Uuid;
 mod blockfx;
 mod border;
 mod bundle;
-mod cmd;
+pub(in crate::bedrock) mod cmd;
 mod decor;
 mod locator;
 mod plugin_menu;
@@ -300,6 +300,9 @@ struct Conn {
     inv_open: bool,
     /// The open container screen: window id and kind, and the block it belongs to.
     screen: Option<(u8, crate::game::menu::MenuKind)>,
+    /// Structure blocks whose screen this client left in its 3D Export mode, which the game
+    /// does not know: the client is told so, or its screen would turn back to Save.
+    exports: Vec<[i32; 3]>,
     screen_block: [i32; 3],
     /// The chest this client was shown so that a plugin's item menu can open on it.
     fake_chest: Option<plugin_menu::FakeChest>,
@@ -501,6 +504,7 @@ impl Conn {
             bundles: Default::default(),
             inv_open: false,
             screen: None,
+            exports: Vec::new(),
             screen_block: [0; 3],
             fake_chest: None,
             dead: false,
@@ -1157,7 +1161,13 @@ impl Conn {
                 }
             }
             (Stage::Playing, STRUCTURE_BLOCK_UPDATE) => {
-                let msg = cmd::structure_block_update(self.id, r).map_err(derr)?;
+                let (msg, exports) = cmd::structure_block_update(self.id, r).map_err(derr)?;
+                if let ToGame::SetStructureBlock { pos, .. } = &msg {
+                    self.exports.retain(|p| p != pos);
+                    if exports && self.exports.len() < 64 {
+                        self.exports.push(*pos);
+                    }
+                }
                 self.game.send(msg);
             }
             (Stage::Playing, STRUCTURE_TEMPLATE_DATA_REQUEST) => self.structure_template_request(r).map_err(derr)?,
@@ -1299,6 +1309,7 @@ impl Conn {
         // SetTime at all). In its order: the overworld clock's time before StartGame, the
         // clock with its time markers after.
         self.sync_clock(day_time);
+        self.own_dimensions();
         self.send(JIGSAW_STRUCTURE_DATA, |b| {
             // {"processors":[], "template_pools":[], "jigsaws":[], "structure_sets":[]} as network NBT
             b.u8(10);
@@ -1489,6 +1500,8 @@ impl Conn {
             dim: self.dim,
             shoulders: [None; 2],
             list_name: None,
+            list_order: 0,
+            shown_name: None,
             chat_key: None,
         };
         self.player_list_add(std::iter::once(&me).chain(join.others.iter()));
@@ -1596,6 +1609,44 @@ impl Conn {
         }
     }
 
+    /// Another name for a player in the list: their entry goes out again, whole, and takes the
+    /// place of the one the client has.
+    fn rename_listed(&mut self, p: &PlayerSnapshot) {
+        let own = p.id == self.id;
+        if !own && !self.listed.contains_key(&p.id) {
+            return;
+        }
+        let mut p = p.clone();
+        if own {
+            p.skin = self.profile.as_ref().and_then(|p| super::skin::own_view(&p.skin)).map(Arc::from);
+        } else if let Some(o) = self.others.get_mut(&p.id) {
+            o.list_name = p.list_name.clone();
+        }
+        self.send(PLAYER_LIST, |b| {
+            b.uvar(1);
+            put_list_entry(b, &p);
+        });
+    }
+
+    /// Another name above a player's head.
+    fn shown_name(&mut self, id: i32, name: Option<&Arc<str>>) {
+        let Some(o) = self.others.get_mut(&id) else { return };
+        o.shown_name = name.cloned();
+        let name = name.unwrap_or(&o.name).clone();
+        if self.stage != Stage::Playing {
+            return;
+        }
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(1);
+            meta(b, 4, META_T_STRING); // the name tag
+            b.str(&name);
+            b.uvar(0); // entity properties: ints
+            b.uvar(0); // floats
+            b.uvar64(0); // tick
+        });
+    }
+
     fn player_list_remove(&mut self, uuid: &Uuid) {
         self.send(PLAYER_LIST, |b| {
             b.uvar(1);
@@ -1626,7 +1677,7 @@ impl Conn {
             b.f32_le(p.pos.yaw); // head yaw
             super::item::write_instance(b, &p.equipment[0], 0); // held item
             b.zz32(gm);
-            put_player_metadata(b, &p.name, &body, p.look.bedrock);
+            put_player_metadata(b, p.shown_name.as_ref().unwrap_or(&p.name), &body, p.look.bedrock);
             b.uvar(0); // entity properties: ints
             b.uvar(0); // floats
             // Ability data
@@ -2437,9 +2488,9 @@ impl Conn {
         self.pending_mobs.clear();
         self.tune.throttle.clear();
         self.cracking.clear();
-        // Bedrock knows three dimensions, and a change to the one the client is in does
-        // nothing there. So between two that look alike (a data pack's own and the overworld)
-        // it passes through another one, with a few empty chunks to stand in.
+        // A change to the dimension the client is in does nothing there. So between two that
+        // are one to it (a data pack's own that looks like the Nether, and the Nether) it
+        // passes through another one, with a few empty chunks to stand in.
         let (from, to) = (self.dim.bedrock_id(), c.dim.bedrock_id());
         if from == to {
             let by_way_of = if to == 0 { 2 } else { 0 };
@@ -2472,7 +2523,7 @@ impl Conn {
         }
         self.own_data();
         if Dim::all().any(|d| !d.is_vanilla()) {
-            self.tell_last_death(); // it may not count where two look alike
+            self.tell_last_death(); // it may not count where two are one to the client
         }
         self.teleport(p);
         self.update_chunks();
@@ -2482,8 +2533,34 @@ impl Conn {
         }
     }
 
-    /// The client's own part of a dimension change: the loading screen of dimension `dim` (one
-    /// of Bedrock's three) with the player at `p`.
+    /// Tell the client of the dimensions besides its three (DimensionData), before anything
+    /// happens in one.
+    fn own_dimensions(&mut self) {
+        // Mojang's server names the behaviour pack that brings a dimension. Clients are never
+        // sent those packs, so one id stands for all of the server's data packs.
+        const PACK: Uuid = Uuid::from_u128(0x666c_696e_7400_4000_8000_6461_7461_7061);
+        let own: Vec<_> = Dim::all().filter_map(|d| Some((d.key(), d.bedrock_custom()?))).collect();
+        if own.is_empty() {
+            return;
+        }
+        self.send(DIMENSION_DATA, |b| {
+            b.uvar(own.len() as u32);
+            for (name, d) in &own {
+                b.str(name);
+                b.zz32(d.min_y);
+                b.zz32(d.height);
+                b.zz32(5); // the generator: nothing is generated by the client
+                b.zz32(d.id);
+                b.b_uuid(&PACK);
+                b.str("minecraft:ocean"); // the biome where no chunk says one, as Mojang's server
+                b.zz32(d.clouds.unwrap_or(128));
+                b.bool(d.clouds.is_some());
+            }
+        });
+    }
+
+    /// The client's own part of a dimension change: the loading screen of its dimension `dim`
+    /// with the player at `p`.
     fn show_dimension(&mut self, dim: i32, p: Pos, respawn: bool) {
         self.loading_screen = self.loading_screen.wrapping_add(1);
         let (screen, id) = (self.loading_screen, self.id);
@@ -2510,7 +2587,7 @@ impl Conn {
         });
     }
 
-    /// The chunks around `p` with nothing in them, in Bedrock's dimension `dim`.
+    /// The chunks around `p` with nothing in them, in `dim`, one of Bedrock's three dimensions.
     fn empty_chunks(&mut self, dim: i32, p: Pos) {
         let c = ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32);
         let tail = crate::world::encode::bedrock_nothing(dim);
@@ -2705,7 +2782,10 @@ impl Conn {
             }
             Event::BlockEntityData { x, y, z, state, data, .. } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
-                    if let Some(a) = crate::world::encode::bedrock_block_actor(*x, *y, *z, *state, Some(data)) {
+                    if let Some(mut a) = crate::world::encode::bedrock_block_actor(*x, *y, *z, *state, Some(data)) {
+                        if self.exports.contains(&[*x, *y, *z]) && a.str("id") == Some("StructureBlock") {
+                            a.insert("data", crate::nbt::Tag::Int(5));
+                        }
                         self.send(BLOCK_ACTOR_DATA, |b| {
                             b.block_pos(*x, *y, *z);
                             crate::nbt::write_bedrock_network(&a, b);
@@ -3022,8 +3102,10 @@ impl Conn {
                 self.flight = *f;
                 self.send_abilities();
             }
-            // Bedrock's player list shows the names players are known by.
-            Event::ListName { .. } => {}
+            Event::ListName(p) => self.rename_listed(p),
+            // Bedrock sorts its player list itself.
+            Event::ListOrder { .. } => {}
+            Event::ShownName { id, name } => self.shown_name(*id, name.as_ref()),
             Event::Time(t) => {
                 if let Some(c) = t.overworld() {
                     let tick_itself = c.rate == 1.0;
@@ -3262,7 +3344,7 @@ fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
     b.u8(0); // legacy action byte: add
     b.b_uuid(&p.uuid);
     b.zz64(p.id as i64);
-    b.str(&p.name);
+    b.str(p.list_name.as_ref().unwrap_or(&p.name));
     b.str(bp.map_or("", |b| b.xuid.as_str()));
     b.str(""); // PlayFab id
     b.str(""); // platform chat id

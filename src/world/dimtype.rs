@@ -81,7 +81,7 @@ impl DimType {
         }
     }
 
-    fn attribute_of<'a>(json: &'a Value, name: &str) -> Option<&'a Value> {
+    pub fn attribute_of<'a>(json: &'a Value, name: &str) -> Option<&'a Value> {
         let a = json.get("attributes")?;
         a.get(format!("minecraft:{name}")).or_else(|| a.get(name))
     }

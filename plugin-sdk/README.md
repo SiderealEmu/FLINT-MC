@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.44.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.45.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -320,11 +320,15 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   at.
 - **One player at a time:** `set_flight` and `get_flight`, `hide_player`, `show_player` and
   `can_see`, `set_player_time` and `set_player_weather`, `set_list_name`,
+  `set_list_order`, `set_name_tag`,
   `open_inventory`, `open_workstation`, `open_disposal`: see
   "Looking after players" below.
 - **Text:** `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
   answer whoever ran the current command (a player or the console). Text is a plain string
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
+  `send_parts` and `broadcast_parts` send words that can be clicked on: see "Words to click
+  on".
+- **The server list:** `set_server_list` has it say something else than `flint.toml` does.
 - **The screen:** `show_form` and `close_form`, `show_menu`, `set_menu_item` and
   `close_menu`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
   `set_tab_list`, `show_toast`, `show_book`: see "Menus and the screen" below.
@@ -483,6 +487,48 @@ player below level 2 cannot use entity selectors such as `@p`, so they give name
 coordinates. A `*` entry covers vanilla's commands as well. The console, RCON, command
 blocks and functions keep their own levels.
 
+### Words to click on
+
+A message can be made of pieces, and a piece can do something when a player clicks on it or
+say more while the mouse is on it.
+
+```rust
+p.send_parts(&[
+    MessagePart::new("§eAda wants to trade. "),
+    MessagePart::new("§a[Accept]").hover("Opens the trade").runs("trade accept"),
+    MessagePart::new(" "),
+    MessagePart::new("§b[Write back]").suggests("/msg Ada "),
+    MessagePart::new(" "),
+    MessagePart::new("§n§9the rules").opens("https://example.org/rules"),
+])?;
+```
+
+A click runs the command as the player, with their permissions: anyone can type it too, so
+check in the command whether they may. Other clicks put text into the chat line
+(`suggests`), offer to open a web page (`opens`) or copy something (`copies`).
+
+Bedrock's chat cannot be clicked on. Its players read what a click would do behind the words
+(`[Accept] (/trade accept)`), unless the words say it already; `hover` is for Java alone. For
+a question that has to be answered on both, use a form ("Menus and the screen").
+
+A piece starts without a colour, whatever the one before it had. Nothing is sent when a piece
+is wrong, and the error says why: web addresses in particular have to be written the way Java
+wants them (only plain letters, the rest as `%20` and so on).
+
+### The server list
+
+```rust
+server::set_server_list(Some(&ServerList::new()
+    .motd("§6Build contest tonight\n§7Doors open at eight")
+    .line("§eAda leads with 12 points")))?;
+```
+
+What the entry leaves out stays as the owner set it: the text (`motd`, up to two lines; Bedrock
+shows the first as the server's name), the numbers of players (only what is said: more than
+`max_players` never get in), the lines Java shows at the mouse and Java's picture (`icon`, a
+PNG of 64 by 64). It is asked for by people who are not on the server, so the plugin is not
+called: set it again when it should say something else. It ends when the plugins stop.
+
 ### Looking after players
 
 What a server's staff needs is about one player at a time. All of it works for Java and
@@ -499,6 +545,8 @@ server::open_disposal(p.id, "Trash", 3)?;                // a chest that forgets
 server::set_player_time(p.id, Some(PlayerTime { ticks: 18000, moving: false }));
 server::set_player_weather(p.id, Some(Weather::Clear));
 p.set_list_name(Some("§c[Admin] §fSteve"));
+p.set_list_order(10);                                    // near the top of Java's list
+p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))?;
 ```
 
 - **Flying:** a player who may fly takes no fall damage. `speed` is a multiple of creative
@@ -520,8 +568,16 @@ p.set_list_name(Some("§c[Admin] §fSteve"));
   this way never wears down.
 - **A sky of their own:** `ticks` is the time of day it starts at. It goes on from there as
   the world's time does when `moving` is true, and stands still when it is false.
-- **The player list:** names set with `set_list_name` show in Java's list (Tab). Bedrock's
-  list keeps the player's own name, since the game ties it to who they are.
+- **The player list:** `set_list_name` has it show another name (Java's Tab key, Bedrock's
+  pause screen). A Bedrock player is sent the renamed player's skin again with it, so do not
+  use it for something that changes every second. `set_list_order` moves a player up or down
+  in Java's list; Bedrock sorts its own.
+- **The name above a player's head:** `set_name_tag` puts text before and after it, gives it
+  a colour, or shows none at all (`NameTag::new().hidden()`). Everyone else sees it, on both
+  editions; the name itself stays, for commands and in the chat. Java's list shows the same
+  unless `set_list_name` says otherwise. Java knows such names from teams alone, so for its
+  clients the player is on a team of their own: the rules of the team they really are on
+  (`/team`) stay, but teammates no longer see them while they are invisible.
 - **Lines about players:** answer `on_announce` with other words or with silence.
 
 ### Items of your own
@@ -2103,8 +2159,9 @@ The [`examples/`](examples) folder shows all of this.
   on a Java player's screen, on a map in anyone's hand and on a web page.
 - [`staff`](examples/staff/src/lib.rs) looks after players: flying, vanishing (and staying
   so after coming back), other players' inventories, workstations and a trash chest
-  anywhere, a sky of one's own, fire and frost, names in the player list, and its own
-  lines for joining, leaving and dying.
+  anywhere, a sky of one's own, fire and frost, names in the player list, ranks above
+  heads, a call for help with words to click on, another text in the server list, and its
+  own lines for joining, leaving and dying.
 - [`herald`](examples/herald/src/lib.rs) tells whoever listens (`/herald listen`) what
   players and their animals get up to, from a bed to a storm, and `/herald forbid containers` (or `sleeping`, `riding`,
   `hunting`...) keeps it from happening: a short example of each of those events.
@@ -2125,9 +2182,8 @@ cargo build --release --target wasm32-wasip2 --workspace
 Shields of a plugin's own, other pictures of a held item for Bedrock players, fluids of a
 plugin's own, item menus players can put items into, pictures on a Bedrock player's
 screen or in the lower half of a Java one's, the
-names in the player list and scoreboard teams (plugins can use the vanilla commands
-for these through `run_command`), brewing in a
-bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`), and
+scoreboard and its teams (plugins can use the vanilla commands for these through
+`run_command`), brewing in a bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`), and
 network connections other than web
 requests (WebSockets, raw TCP), events for the blocks of a chunk being loaded (only its
 entities coming into play are reported), and cancelling a projectile's hit itself

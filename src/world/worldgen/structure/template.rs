@@ -24,6 +24,7 @@ pub struct BlockInfo {
     pub nbt: Option<Arc<Compound>>,
 }
 
+#[derive(Debug)]
 pub struct EntityInfo {
     pub pos: [f64; 3],
     pub block_pos: P,
@@ -32,7 +33,7 @@ pub struct EntityInfo {
 
 /// `StructureTemplate`: palettes hold the blocks in vanilla's order (full blocks, then other
 /// blocks, then blocks with block entities, each sorted by y, x, z).
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Template {
     pub size: P,
     pub palettes: Vec<Vec<BlockInfo>>,

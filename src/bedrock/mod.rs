@@ -23,6 +23,7 @@ mod raknet;
 mod recipes;
 pub mod skin;
 mod sounds;
+mod structure;
 
 pub use conn::{Parked, frame_block, resume_relayed};
 pub(crate) use item::disk_nbt as item_disk_nbt;
@@ -132,13 +133,15 @@ impl Hub {
 
     /// `GET /v1/join`: what the client shows before joining.
     pub fn status_json(&self) -> String {
+        let entry = self.game.list_entry();
+        let (name, second) = entry.lines();
         serde_json::json!({
-            "name": &*self.game.control.motd(),
+            "name": name,
             "protocol": PROTOCOL,
             "version": VERSION_NAME,
-            "level": LEVEL_NAME,
-            "players": self.game.online(),
-            "maxPlayers": self.game.control.max_players().max(0),
+            "level": second.unwrap_or(LEVEL_NAME),
+            "players": entry.online,
+            "maxPlayers": entry.max_players,
             "gameType": self.game_type(),
         })
         .to_string()
@@ -305,14 +308,17 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
                 continue;
             }
             let motd = || {
+                let entry = game.list_entry();
+                let (name, second) = entry.lines();
                 format!(
-                    "MCPE;{};{};{};{};{};{};{LEVEL_NAME};Creative;1;{};{};0;",
-                    game.control.motd().replace(';', ""),
+                    "MCPE;{};{};{};{};{};{};{};Creative;1;{};{};0;",
+                    name.replace(';', ""),
                     PROTOCOL,
                     VERSION_NAME,
-                    game.online(),
-                    game.control.max_players().max(0),
+                    entry.online,
+                    entry.max_players,
                     guid,
+                    second.unwrap_or(LEVEL_NAME).replace(';', ""),
                     addr.port(),
                     addr.port()
                 )

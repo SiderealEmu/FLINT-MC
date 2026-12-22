@@ -280,11 +280,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   dimension types, enchantments, paintings, songs, trades, animal variants and the rest;
   a broken file stops the start, `--safeMode` starts without packs
 - [x] Data packs: dimensions of their own, as many as they like, each with its world border,
-  weather, saves and force-loaded chunks (Bedrock players see them as one of their three)
+  weather, saves and force-loaded chunks
 - [x] Data packs: worlds that reach below -64 or above 320, up to 4064 blocks tall (Bedrock
   players see the part between the heights their client has for the dimension)
-- [ ] Bedrock: a pack's own dimensions as custom dimensions with their own heights, instead of
-  a look-alike of the client's three
+- [x] Bedrock: a pack's own dimensions as custom dimensions with their own heights (up to -512
+  and 512) and clouds; one with the Nether's or the End's sky is still shown as that one
 - [x] Data packs: the effects of enchantments of their own: damage, protection, knockback,
   attributes, things that happen on a hit, each tick or where one walks, bows, crossbows,
   tridents, fishing, wear, experience and drops
@@ -304,7 +304,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   air, armor, experience and level; killed mobs lose their scores and leave their team
 - [x] Structure blocks (save, load, corner and data modes, by the editor or by redstone)
   and the jigsaw block editor with its Generate button, on Java and Bedrock
-- [ ] Structure blocks on Bedrock: exporting a structure to a file and the Detect button
+- [x] Structure blocks on Bedrock: exporting a structure to a file (`.mcstructure`, which
+  Mojang's server loads) and the Detect button
 - [x] Test blocks and test instance blocks: their screens on Java (mode and message, test
   id, size, rotation, run, reset, save), shown to clients once per tick like vanilla
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
@@ -503,10 +504,13 @@ side ([guide](plugin-sdk/README.md)).
 - [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
   players (also from everyone without a permission), other players' inventories and ender
   chests open for changes, workstations and a trash chest without a block, a time and
-  weather of their own, fire and frost, ping, names in Java's player list, the lines for
+  weather of their own, fire and frost, ping, names in the player list, the lines for
   joining, leaving and dying, loading a far chunk. Tested with scripted clients.
-- [ ] Names in Bedrock's player list and above heads, scoreboard teams and the server list
-  entry through the API (today plugins use the vanilla commands)
+- [x] Words in the chat to click on (Bedrock, whose chat cannot be clicked on, reads what a
+  click would do), names in both editions' player lists, text and colours for the names above
+  heads, the server list entry. The prefix, colour and suffix of a real team show above heads
+  on Bedrock too. Tested with scripted clients.
+- [ ] The scoreboard and its teams through the API (today plugins use the vanilla commands)
 - [x] Recipes of a plugin's own: crafting (shaped and shapeless), furnaces, blast furnaces,
   smokers, campfires and the stonecutter, with plugin items as ingredients and results, on
   both editions. Tested with scripted clients.
