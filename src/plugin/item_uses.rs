@@ -704,7 +704,7 @@ fn durability(comps: &mut Compound, max: u16) {
 fn enchantable(comps: &mut Compound, props: &mut Compound, slot: &str, value: u8) {
     let mut e = Compound::new();
     e.insert("slot", Tag::String(slot.into()));
-    e.insert("value", Tag::Int(value as i32));
+    e.insert("value", Tag::Byte(value as i8));
     comps.insert("minecraft:enchantable", Tag::Compound(e));
     props.insert("enchantable_slot", Tag::String(slot.into()));
     props.insert("enchantable_value", Tag::Int(value as i32));
