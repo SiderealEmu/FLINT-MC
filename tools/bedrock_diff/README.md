@@ -51,6 +51,10 @@ bedrock_diff report [-out dir] [-expected file]     # report an earlier run agai
 bedrock_diff list                                   # the scripts
 ```
 
+- `-shard 2/4` plays the second of four parts of about the same length (CI plays the four
+  side by side).
+- Two servers never tick in step, so a script with an unexpected difference is played once
+  more, and only what differs both times counts; the rest is printed as a note.
 - Without `-bds`, Flint is tested alone: strict decoding and the checks, no comparison.
 - Without `-flint`, the scripts run against Mojang's server alone, which is how a new script
   is proved right before Flint is held to it.

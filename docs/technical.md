@@ -763,7 +763,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   step is due. A plugin block can hold items too: it then has a block entity whose type is
   the block's own id, saved with the chunk and never sent to clients, and goes through the
   same code as chests for screens, hoppers, comparators, commands and spilling. The plugin
-  is told once a tick of the blocks whose items changed, in a fixed order. A block can
+  is told once a tick of the blocks whose items changed, in a fixed order. Text a plugin keeps
+  on a block or an entity lies in the custom data vanilla's format has a place for in both
+  (`flint:plugins`, one compound for each plugin), so saving, `/clone`, `/data` and moving
+  structures take it along with no code of its own; a plugin block that only `keeps-data`
+  has a block entity for it. Clients are sent none of it. A block can
   have one property of its own (`lit`, `age`) beside the way it is turned, with pictures, a
   model and light for each value: they are states like any other in the block tables, each
   with a carrier of its own on Java and a permutation of the block's definition on Bedrock.
@@ -1063,9 +1067,14 @@ asked for come along; how they cope is measured afresh by the new process.
 
 A long view does not mean more entities. As in vanilla, each player is sent an entity only
 within its type's tracking range (dropped items and experience orbs 6 chunks, arrows and
-other thrown things 4, falling blocks, lit TNT, armor stands and most mobs 10), never past
+other thrown things 4, falling blocks, lit TNT, armor stands and most mobs 10, players and
+whatever a player rides 32), never past
 that player's own view, and it is taken away again when the player walks off; Bedrock
-players get the same rule. Mojang's Bedrock server has no ranges by type: it sends what is
+players get the same rule. Everyone online is on the player list, but only players near
+enough have a body, spectators are sent to nobody but other spectators, and behind a Java
+player's death screen the world empties after a second
+(`src/game/sim/player_tracking.rs`; `tools/range_bot.py` plays it through on Flint or on a
+vanilla server). Mojang's Bedrock server has no ranges by type: it sends what is
 in the chunks it runs (`tick-distance`, 4 by default), so an arrow 70 blocks away reaches a
 Bedrock player there and not here.
 
@@ -1610,7 +1619,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (312 checks) and `bplugin.js` (166 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (315 checks) and `bplugin.js` (166 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

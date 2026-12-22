@@ -32,6 +32,10 @@ impl Sim {
             return;
         }
         let lit = r.prop(state, "lit") == Some("true");
+        // As often as Mojang's Bedrock server (Java clients crackle by themselves).
+        if lit && fastrand::u8(..50) == 0 {
+            self.bedrock_sound(pos, "block.campfire.crackle");
+        }
         let Some(c) = self.containers.get_mut(&pos) else { return };
         let Some(Machine::Campfire(f)) = &mut c.machine else { return };
         let mut changed = false;

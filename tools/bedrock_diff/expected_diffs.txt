@@ -62,7 +62,6 @@ join/join/AvailableActorIdentifiers (never-sent)  # TODO: the list of entity ids
 join/join/CameraPresets (never-sent)  # TODO: camera presets (only /camera needs them)
 join/join/CameraAimAssistPresets (never-sent)  # TODO: aim assist presets (controller aim assist)
 join/join/CameraSpline (never-sent)  # TODO: camera splines (only /camera needs them)
-join/join/TrimData (never-sent)  # TODO: armour trim patterns and materials for the smithing table
 */UnlockedRecipes (never-sent)  # Flint leaves every recipe unlocked (recipesUnlock is false)
 join/join/CreativeContent:* (*)  # TODO: Flint's creative inventory is built from Java's item list; groups and a few items differ
 */CreativeContent (only-flint)  # Flint sends the creative list to every player; Mojang only when it changes
@@ -118,8 +117,8 @@ falldamage/fall/UpdateAttributes[self]:Attributes.@*.Value (value)  # fall damag
 */UpdateAttributes[player:*] (never-sent)  # other players' attributes are not needed to draw them
 */ActorEvent[player:* event 2] (never-sent)  # see the join protection note above
 */LevelSoundEvent[player:* disappeared] (never-sent)  # no sound is heard for it
-*/PlayerLocation[player:*] (never-sent)  # TODO: the Bedrock locator bar does not show other players yet
-*/LocatorBar (never-sent)  # TODO: as above
+*/LocatorBar* (*)  # when a dot is told, moved and hidden depends on the tick, and Flint takes a dot away where Mojang hides it; the locator script compares what the bar shows in the end
+*/PlayerLocation* (*)  # as above
 */MobEquipment[player:*] (only-flint)  # Flint sends what a player holds when it appears, even an empty hand
 */MobArmourEquipment[player:*] (only-flint)  # as above for armour
 players@*/shield/*:NewItem.Stack.NBTData.Damage (missing)  # Mojang writes "no damage" on a new item, Flint leaves it out: the game takes both the same
@@ -380,6 +379,21 @@ trade/pay/ItemStackResponse:Responses[*].ContainerInfo[*].SlotInfo[*].Count (val
 trade/*/ItemStackResponse:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
 trade/*/LevelSoundEvent[*haggle*] (*)  # TODO: Flint plays mob sounds at the mob's feet without tying them to the actor (Mojang names the villager), so the two servers' haggles do not pair up; Flint also follows Java and says yes when the payment covers an offer (notifyTradeUpdated), Mojang only after the trade
 
+# ---------------------------------------------------------------- every block with a screen
+containers@*/*/ContainerOpen:WindowID (value)  # each server numbers its screens itself; the client answers with the number it was given
+containers@*/*/ContainerClose:WindowID (value)  # as above
+containers@*/*/ContainerSetData*:WindowID (value)  # as above
+containers@*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
+containers@*/*/InventorySlot[window * slot *] (never-sent)  # Mojang tells the slot once more beside its answer to the move; the answer alone is enough
+containers@*/fill */InventorySlot[window * slot *] (only-flint)  # Flint shows what the crafter would make and the blaze powder being used up; the scripts' windows are numbered one apart, so these do not pair up
+containers@*/open crafter/InventorySlot[window * slot 50] (only-flint)  # the empty result slot of the crafter's screen
+containers@*/set up crafter/BlockActorData[*]:NBTData.* (extra)  # Mojang leaves the name and place out of a crafter's block actor; Flint sends them as every other block's
+containers@*/open crafter/BlockActorData[*] (only-flint)  # Flint sends the switched-off slots again as the screen opens
+containers@*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].Count (value)  # the bot closes the crafting table and the anvil with a stone inside: Flint gives it back at once, as Java does, Mojang waits for the client to move it
+containers@*/put */BlockActorData[*] (count)  # Mojang sends the placed box's block actor three times over
+containers@Bystander/put */UpdateBlock[*] (only-flint)  # Mojang tells onlookers of the placed block with an UpdateSubChunkBlocks
+containers@*/fill */ContainerSetData (only-flint)  # the furnace's fire is out: Flint says so when something goes in
+
 # landing: falls from different heights
 landing@*/hay_block */* (only-flint)  # Mojang's hay takes the harm out of an eight block fall; Flint follows Java, where a fifth of it is left
 landing@*/hay_block */LevelSoundEvent[player:* land] (never-sent)  # as above
@@ -395,3 +409,52 @@ landing@*/*/LevelSoundEvent[player:* *]:Position[*] (value)  # where the fall wa
 landing@*/powder_snow */LevelSoundEvent[player:* land]:ExtraData (value)  # Mojang's says it landed on air when the last step onto the snow was a short one, which depends on the tick of the teleport
 landing@*/clear/LevelSoundEvent[player:*]* (*)  # Mojang's server makes the player bounce on slime by itself, so it falls further when the block goes
 move@Watcher/*/LevelSoundEvent[player:Mover *]* (*)  # the same landings, but Mojang sends them two ticks later, which can be in the next step (see the landing script)
+
+# ---------------------------------------------------------------- things made at a block
+workshop@*/*/ContainerOpen:WindowID (value)  # each server numbers its screens itself; the client answers with the number it was given
+workshop@*/*/ContainerClose:WindowID (value)  # as above
+workshop@*/make */UpdateBlock* (*)  # an anvil wears out by chance, one time in eight
+workshop@*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
+workshop@*/get */InventorySlot[window 124 slot *] (never-sent)  # Mojang empties the screens' own slots again at a /clear
+workshop@*/get */LevelSoundEvent[levelup] (*)  # each fifth level is heard on both, but not within five seconds of the last one (or of joining, on Flint as on Java), which depends on the tick
+workshop@*/make */LevelEvent[event 1021]:Position[*] (value)  # Mojang plays the anvil from the block's corner, Flint from its middle
+workshop@Bystander/make */LevelSoundEvent[*use] (only-flint)  # others hear the work, as on Java; Mojang's server tells nobody (the maker's client plays it by itself)
+workshop@*/*/PlayerEnchantOptions:Options.@* (*)  # each server draws its own offers
+
+# ---------------------------------------------------------------- smelting and brewing
+smelting@*/*/ContainerOpen:WindowID (value)  # each server numbers its screens itself; the client answers with the number it was given
+smelting@*/*/ContainerClose:WindowID (value)  # as above
+smelting@*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
+smelting@*/*/InventorySlot[window * slot *] (never-sent)  # Mojang tells the slot once more beside its answer to the move; the answer alone is enough
+smelting@*/*/InventorySlot[window * slot *] (only-flint)  # the slots the machine itself changed: the scripts' windows are numbered one apart, so these do not pair up
+smelting@*/*/BlockActorData[*] (never-sent)  # Mojang sends a furnace's block actor when it lights and goes out; nothing in it is drawn
+smelting@*/*/LevelSoundEvent[block.*] (*)  # the crackle comes at random, every one to five seconds, on both
+smelting@*/empty */AddActor[mob the *]* (*)  # the experience: how much an item gives is drawn by chance; Flint puts the orb at the player's feet, as Java does, Mojang at the eyes, with all the data of a mob
+smelting@*/empty */LevelEvent[event 1051]* (*)  # the same orb picked up
+smelting@Cook/empty */UpdateAttributes[self]* (*)  # the same experience
+
+# ---------------------------------------------------------------- beacons
+beacon/*/ItemStackResponse:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
+beacon/*/MobEffect[self effect 1*]* (*)  # renewed every 80 ticks of each server's own clock, with its tick count
+beacon/*/BlockActorData[*] (*)  # Mojang sends the block actor twice when it is placed, and the chosen effect only when the pyramid changes; Flint sends the effect at once
+
+# ---------------------------------------------------------------- the Nether and the End
+dimensions@*/*/ChangeDimension:LoadingScreenID (value)  # each server numbers the loading screens itself; the client answers with the number it was given
+dimensions@Traveller/come */ChangeDimension:* (value)  # a respawn: Mojang sends no place and no screen first and the spot in Respawn; Flint knows the spot at once
+dimensions@*/*/StopSound (only-flint)  # Flint follows Geyser here: the sounds of the old world stop, the client is told it has spawned and placed again, and its slots and attributes are sent once more
+dimensions@*/*/PlayStatus[status 3] (only-flint)  # as above
+dimensions@*/*/MovePlayer[self] (only-flint)  # as above
+dimensions@*/*/PlayerHotBar (only-flint)  # as above
+dimensions@*/*/UpdateAttributes[self] (only-flint)  # as above
+dimensions@*/*/SetActorData[self] (only-flint)  # as above
+dimensions@*/*/SetActorData[self*]:EntityMetadata.Flag.* (*)  # as above
+dimensions@Traveller/die */SetActorData[self*]* (*)  # where it died, the smaller body and the breath come in one packet or in two, as the ticks fall
+dimensions@*/die */Text[type *] (*)  # Flint sends the finished death message, Mojang a translation key
+dimensions@Traveller/die */DeathInfo:* (value)  # as above
+dimensions@Traveller/die */ActorEvent[self event 3] (never-sent)  # the death animation; the death screen comes from the health attribute and DeathInfo
+dimensions@Traveller/*/Respawn[state 0] (never-sent)  # Mojang searches for a spawn point first; Flint answers with the spot at once
+dimensions@Traveller/come */Respawn[state 1]:* (value)  # the worlds' spawn points differ; Flint names the player in the packet
+dimensions@Traveller/come */ActorEvent[self event 18] (never-sent)  # the respawn animation event
+dimensions@Traveller/come */SetHealth (never-sent)  # an old packet; health goes in UpdateAttributes
+dimensions@*/*/Text[type 0] (only-flint)  # Flint's advancements in chat
+dimensions@*/*/LevelSoundEvent[fizz] (only-flint)  # lava at work in Flint's own Nether
