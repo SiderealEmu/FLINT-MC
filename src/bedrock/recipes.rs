@@ -348,7 +348,7 @@ fn build() -> Table {
     let mut bld = Builder { names: bedrock_names(), tags, shared, net: Vec::new(), dropped: 0 };
     let (mut shaped, mut shapeless, mut kept, mut transform, mut trim, mut potions, mut containers) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::<[i32; 3]>::new());
     let (mut n_shaped, mut n_shapeless, mut n_kept, mut n_transform, mut n_trim, mut n_potion) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
-    for (idx, rec) in r.list.iter().enumerate() {
+    for (idx, rec) in r.list.iter().enumerate().filter(|(_, r)| !r.kind.makes_nothing()) {
         let idx = idx as u16;
         let key = rec.key.strip_prefix("minecraft:").unwrap_or(&rec.key);
         match &rec.kind {
@@ -491,11 +491,10 @@ fn build() -> Table {
                     n_trim += 1;
                 }
             }
-            Kind::Brewing { input, potion, reagent, output } => {
-                let in_info = items::item(*input);
+            Kind::Brewing { input, reagent, output } => {
                 // A plugin item (reagent or result) is an item of its own on Bedrock.
                 let (out_id, om, _) = item::ids(output);
-                let reagents: Vec<(i16, u16)> = match reagent.plugin() {
+                let reagents: Vec<(i16, u16)> = match reagent.item.plugin() {
                     Some(id) => crate::plugin::content::get()
                         .and_then(|r| Some(r.stack(r.item(id)?, 1)))
                         .map(|s| {
@@ -503,26 +502,21 @@ fn build() -> Table {
                             vec![(i, m)]
                         })
                         .unwrap_or_default(),
-                    None => reagent.items().iter().map(|&rg| (items::item(rg).bedrock_id, items::item(rg).bedrock_meta)).collect(),
+                    None => reagent.item.items().iter().map(|&rg| (items::item(rg).bedrock_id, items::item(rg).bedrock_meta)).collect(),
                 };
-                // Another bottle for the same potion is said once, for every potion.
-                let change = output.id != *input && potion.as_ref().is_none_or(|p| {
-                    let p = p.strip_prefix("minecraft:").unwrap_or(p);
-                    POTIONS.iter().position(|&x| x == p) == Some(om as usize)
-                });
-                for (ri, rm) in reagents {
-                    if change {
-                        let entry = [in_info.bedrock_id as i32, ri as i32, out_id as i32];
-                        if !containers.contains(&entry) {
-                            containers.push(entry);
+                for &bottle in input.item.items() {
+                    let id = items::item(bottle).bedrock_id;
+                    // Another bottle for the same potion is said once, for every potion.
+                    let change = output.id != bottle && (!input.asks() || POTIONS.get(om as usize).is_some_and(|p| input.passes(p)));
+                    for &(ri, rm) in &reagents {
+                        if change {
+                            let entry = [id as i32, ri as i32, out_id as i32];
+                            if !containers.contains(&entry) {
+                                containers.push(entry);
+                            }
                         }
-                        continue;
-                    }
-                    match potion {
-                        Some(p) => {
-                            let p = p.strip_prefix("minecraft:").unwrap_or(p);
-                            let Some(pm) = POTIONS.iter().position(|&x| x == p) else { continue };
-                            potions.zz32(in_info.bedrock_id as i32);
+                        for (pm, _) in POTIONS.iter().enumerate().filter(|(pm, p)| input.passes(p) && !(change && (!input.asks() || *pm == om as usize))) {
+                            potions.zz32(id as i32);
                             potions.zz32(pm as i32);
                             potions.zz32(ri as i32);
                             potions.zz32(rm as i32);
@@ -530,7 +524,6 @@ fn build() -> Table {
                             potions.zz32(om as i32);
                             n_potion += 1;
                         }
-                        None => {}
                     }
                 }
             }

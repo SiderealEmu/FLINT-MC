@@ -52,6 +52,85 @@ impl Ing {
     }
 }
 
+/// What goes into a brewing stand (`PotionIngredient`): items, and what their potion has to be.
+#[derive(Debug)]
+pub struct Potioned {
+    pub item: Ing,
+    want: Option<Want>,
+}
+
+#[derive(Debug)]
+enum Want {
+    /// This potion alone, with its full id.
+    Potion(Box<str>),
+    /// Anything else a `PotionsPredicate` asks.
+    Test(Tag),
+}
+
+impl Potioned {
+    fn read(t: Option<&Tag>) -> Option<Potioned> {
+        let c = t?.as_compound()?;
+        let want = c.get("potion_contents").map(|w| match w {
+            Tag::Compound(p) if p.0.len() == 1 && p.str("potions").is_some_and(|p| !p.starts_with('#')) => Want::Potion(p.str("potions").unwrap_or_default().into()),
+            w => Want::Test(w.clone()),
+        });
+        Some(Potioned { item: ing(c.get("item"))?, want })
+    }
+
+    pub fn test(&self, s: &ItemStack) -> bool {
+        self.item.test(s)
+            && match &self.want {
+                None => true,
+                Some(Want::Potion(p)) => potion_of(s).is_some_and(|have| have == &**p || Some(have) == p.strip_prefix("minecraft:")),
+                Some(Want::Test(t)) => super::component_tests::component("potion_contents", t, &|k| s.whole(k)),
+            }
+    }
+
+    /// Whether it asks for a potion, and whether this one alone may be it (without `minecraft:`).
+    pub fn asks(&self) -> bool {
+        self.want.is_some()
+    }
+
+    pub fn passes(&self, potion: &str) -> bool {
+        match &self.want {
+            None => true,
+            Some(Want::Potion(p)) => p.strip_prefix("minecraft:") == Some(potion),
+            Some(Want::Test(t)) => {
+                let mut c = Compound::new();
+                c.insert("potion", Tag::String(format!("minecraft:{potion}")));
+                let have = Tag::Compound(c);
+                super::component_tests::component("potion_contents", t, &|_| Some(std::borrow::Cow::Borrowed(&have)))
+            }
+        }
+    }
+}
+
+/// What an `ItemStackTemplate` makes of an item with `own` changes to its components: the
+/// template's changes go over these. Nothing at all where there cannot be such a stack, as one
+/// that is larger than its item allows.
+pub fn made(id: u16, count: u8, own: Option<&Compound>, template: Option<&Compound>) -> ItemStack {
+    let mut out = ItemStack::with_patch(id, count, own.cloned());
+    if let Some(t) = template {
+        out.apply_patch(t.clone());
+    }
+    if out.wrong().is_some() { ItemStack::EMPTY } else { out }
+}
+
+/// `TransmuteRecipe.createWithOriginalComponents`: a recipe's result, `more` of them than it
+/// says, with what was special about `from`.
+pub fn keeping(result: &ItemStack, from: &ItemStack, more: u8) -> ItemStack {
+    made(result.id, result.count + more, from.components.as_deref(), result.components.as_deref())
+}
+
+/// The potion of a potion item (`potion_contents`, either the bare id or `{potion: id}`).
+fn potion_of(s: &ItemStack) -> Option<&str> {
+    match s.component("potion_contents")? {
+        Tag::String(p) => Some(p),
+        Tag::Compound(c) => c.str("potion"),
+        _ => None,
+    }
+}
+
 /// A result that may keep the input's item (`TransmuteResult`).
 #[derive(Clone, Debug)]
 pub struct TResult {
@@ -84,11 +163,12 @@ pub enum Kind {
     BannerDuplicate { banner: Ing, result: ItemStack },
     ShieldDecoration { target: Ing, banner: Ing, result: ItemStack },
     RepairItem,
-    Cooking { station: Station, ing: Ing, result: ItemStack, xp: f32, time: u16 },
+    Cooking { station: Station, ing: Ing, result: ItemStack, xp: f32, time: i32 },
     Stonecutting { ing: Ing, result: ItemStack },
     SmithingTransform { template: Option<Ing>, base: Ing, addition: Option<Ing>, result: ItemStack },
-    SmithingTrim { template: Ing, base: Ing, addition: Ing, pattern: String },
-    Brewing { input: u16, potion: Option<String>, reagent: Ing, output: ItemStack },
+    /// The pattern: its id, or one written out in the recipe.
+    SmithingTrim { template: Ing, base: Ing, addition: Ing, pattern: Tag },
+    Brewing { input: Potioned, reagent: Potioned, output: ItemStack },
 }
 
 impl Kind {
@@ -118,6 +198,14 @@ impl Kind {
             Kind::Cooking { ing, .. } | Kind::Stonecutting { ing, .. } => vec![ing],
             Kind::SmithingTransform { template, base, addition, .. } => template.iter().chain([base]).chain(addition).collect(),
             _ => Vec::new(),
+        }
+    }
+
+    /// Whether what it says it makes cannot be, so that it never makes anything (`made`).
+    pub fn makes_nothing(&self) -> bool {
+        match self {
+            Kind::Shaped { result, .. } | Kind::Shapeless { result, .. } | Kind::Cooking { result, .. } | Kind::Stonecutting { result, .. } | Kind::Brewing { output: result, .. } => result.is_empty(),
+            _ => false,
         }
     }
 
@@ -161,6 +249,8 @@ pub struct Recipes {
     pub brewing_reagents: Vec<u16>,
     /// Items brewing recipes take as their bottle (`RecipePropertySet.BREWING_INPUTS`), sorted.
     pub brewing_inputs: Vec<u16>,
+    /// Items a smithing table takes as template, base and addition, sorted.
+    pub smithing: [Vec<u16>; 3],
     /// The first cooking recipe of each input item, per station.
     cook: [HashMap<u16, u16>; 4],
     /// Every recipe in vanilla's order (by path, then namespace).
@@ -198,12 +288,13 @@ impl Teaches {
     }
 }
 
-fn item_set(name: &str) -> Vec<u16> {
+/// The items a name stands for. None: there is no such item or tag.
+fn item_set(name: &str) -> Option<Vec<u16>> {
     if let Some(t) = name.strip_prefix('#') {
-        let Some(bits) = tags().item(t) else { return Vec::new() };
-        (0..items::ITEMS.len() as u16).filter(|&i| bits.contains(i)).collect()
+        let bits = tags().item(t)?;
+        Some((0..items::ITEMS.len() as u16).filter(|&i| bits.contains(i)).collect())
     } else {
-        items::item_id(name).into_iter().collect()
+        items::item_id(name).map(|i| vec![i])
     }
 }
 
@@ -213,23 +304,46 @@ fn ing(t: Option<&Tag>) -> Option<Ing> {
         Tag::String(s) if crate::plugin::content::get().is_some_and(|r| r.item(s).is_some()) => {
             return Some(Ing(Box::new([crate::plugin::content::carrier()?]), Some(s.as_str().into())));
         }
-        Tag::String(s) => item_set(s),
-        Tag::List(_, l) => l.iter().filter_map(|t| t.as_str()).flat_map(item_set).collect(),
+        Tag::String(s) => item_set(s)?,
+        Tag::List(_, l) => l.iter().filter_map(|t| t.as_str()).filter_map(item_set).flatten().collect(),
         // NBT lists hold one tag type, so vanilla wraps mixed list entries as {"": value}.
         Tag::Compound(c) if c.0.len() == 1 && c.get("").is_some() => return ing(c.get("")),
         _ => return None,
     };
     v.sort_unstable();
     v.dedup();
-    if v.is_empty() { None } else { Some(Ing(v.into(), None)) }
+    Some(Ing(v.into(), None))
 }
 
-fn stack(t: Option<&Tag>) -> ItemStack {
+/// An `ItemStackTemplate`: an item, how many, and changes to its components, which are kept as
+/// they are written (`made` makes a stack of it).
+fn template(t: Option<&Tag>) -> ItemStack {
     match t {
-        Some(Tag::Compound(c)) => ItemStack::from_nbt(c),
+        Some(Tag::Compound(c)) => {
+            let mut s = ItemStack::from_nbt(c);
+            // (Not a plugin's item, which has components of its own.)
+            if let Some(p) = c.str("id").and_then(items::item_id).and(changes(c)) {
+                s.components = Some(p);
+            }
+            s
+        }
         Some(Tag::String(s)) => items::item_id(s).map_or(ItemStack::EMPTY, |id| ItemStack::new(id, 1)),
         _ => ItemStack::EMPTY,
     }
+}
+
+/// The changes to components that a result asks for.
+fn changes(c: &Compound) -> Option<Box<Compound>> {
+    match super::component_format::patch(c.get("components")?).val {
+        Some(Tag::Compound(p)) if !p.0.is_empty() => Some(Box::new(p)),
+        _ => None,
+    }
+}
+
+/// A result that is always the same.
+fn stack(t: Option<&Tag>) -> ItemStack {
+    let s = template(t);
+    made(s.id, s.count, None, s.components.as_deref())
 }
 
 fn tresult(t: Option<&Tag>) -> TResult {
@@ -237,16 +351,17 @@ fn tresult(t: Option<&Tag>) -> TResult {
         Some(Tag::Compound(c)) => TResult {
             item: c.str("id").and_then(items::item_id),
             count: c.int("count").unwrap_or(1).clamp(1, 99) as u8,
-            components: c.get("components").and_then(|t| if let Some(Tag::Compound(c)) = super::component_format::patch(t).val { Some(Box::new(c)) } else { None }).filter(|c| !c.0.is_empty()),
+            components: changes(c),
         },
         Some(Tag::String(s)) => TResult { item: items::item_id(s), count: 1, components: None },
         _ => TResult { item: None, count: 1, components: None },
     }
 }
 
-fn bounds(t: Option<&Tag>, default: (u8, u8)) -> (u8, u8) {
+/// A range of numbers; `default` where it is left out, `open` for an end that is.
+fn bounds(t: Option<&Tag>, default: (u8, u8), open: (u8, u8)) -> (u8, u8) {
     match t {
-        Some(Tag::Compound(c)) => (c.int("min").unwrap_or(0) as u8, c.int("max").unwrap_or(99) as u8),
+        Some(Tag::Compound(c)) => (c.int("min").map_or(open.0, |n| n as u8), c.int("max").map_or(open.1, |n| n as u8)),
         Some(t) => t.as_i64().map_or(default, |n| (n as u8, n as u8)),
         None => default,
     }
@@ -311,7 +426,9 @@ pub fn set_of(list: Vec<Recipe>, update_recipes: Box<[u8]>) -> Recipes {
 
 fn parse(r: &Compound) -> Option<Kind> {
     let ty = r.str("type")?.strip_prefix("minecraft:")?;
+    // Results that are made of what goes in are made then.
     let res = || stack(r.get("result"));
+    let made_of = || template(r.get("result"));
     Some(match ty {
         "crafting_shaped" => shaped(r)?,
         "crafting_shapeless" => {
@@ -319,7 +436,7 @@ fn parse(r: &Compound) -> Option<Kind> {
             Kind::Shapeless { ings: ings?.into(), result: res() }
         }
         "crafting_transmute" => {
-            let (min, max) = bounds(r.get("material_count"), (1, 1));
+            let (min, max) = bounds(r.get("material_count"), (1, 1), (1, 8));
             Kind::Transmute {
                 input: ing(r.get("input"))?,
                 material: ing(r.get("material"))?,
@@ -329,19 +446,19 @@ fn parse(r: &Compound) -> Option<Kind> {
                 result: tresult(r.get("result")),
             }
         }
-        "crafting_dye" => Kind::Dye { target: ing(r.get("target"))?, dye: ing(r.get("dye"))?, result: res() },
+        "crafting_dye" => Kind::Dye { target: ing(r.get("target"))?, dye: ing(r.get("dye"))?, result: made_of() },
         "crafting_imbue" => Kind::Imbue { source: ing(r.get("source"))?, material: ing(r.get("material"))?, result: res() },
-        "crafting_decorated_pot" => Kind::DecoratedPot { back: ing(r.get("back"))?, left: ing(r.get("left"))?, right: ing(r.get("right"))?, front: ing(r.get("front"))?, result: res() },
-        "crafting_special_bookcloning" => Kind::BookCloning { source: ing(r.get("source"))?, material: ing(r.get("material"))?, generations: bounds(r.get("allowed_generations"), (0, 1)), result: res() },
+        "crafting_decorated_pot" => Kind::DecoratedPot { back: ing(r.get("back"))?, left: ing(r.get("left"))?, right: ing(r.get("right"))?, front: ing(r.get("front"))?, result: made_of() },
+        "crafting_special_bookcloning" => Kind::BookCloning { source: ing(r.get("source"))?, material: ing(r.get("material"))?, generations: bounds(r.get("allowed_generations"), (0, 1), (0, u8::MAX)), result: made_of() },
         "crafting_special_mapextending" => Kind::MapExtending { map: ing(r.get("map"))?, material: ing(r.get("material"))?, result: tresult(r.get("result")) },
-        "crafting_special_firework_rocket" => Kind::FireworkRocket { shell: ing(r.get("shell"))?, fuel: ing(r.get("fuel"))?, star: ing(r.get("star"))?, result: res() },
+        "crafting_special_firework_rocket" => Kind::FireworkRocket { shell: ing(r.get("shell"))?, fuel: ing(r.get("fuel"))?, star: ing(r.get("star"))?, result: made_of() },
         "crafting_special_firework_star" => {
             let shapes = r.compound("shapes")?.0.iter().filter_map(|(k, v)| Some((k.clone(), ing(Some(v))?))).collect();
             Kind::FireworkStar { fuel: ing(r.get("fuel"))?, dye: ing(r.get("dye"))?, trail: ing(r.get("trail"))?, twinkle: ing(r.get("twinkle"))?, shapes, result: res() }
         }
-        "crafting_special_firework_star_fade" => Kind::FireworkStarFade { target: ing(r.get("target"))?, dye: ing(r.get("dye"))?, result: res() },
-        "crafting_special_bannerduplicate" => Kind::BannerDuplicate { banner: ing(r.get("banner"))?, result: res() },
-        "crafting_special_shielddecoration" => Kind::ShieldDecoration { target: ing(r.get("target"))?, banner: ing(r.get("banner"))?, result: res() },
+        "crafting_special_firework_star_fade" => Kind::FireworkStarFade { target: ing(r.get("target"))?, dye: ing(r.get("dye"))?, result: made_of() },
+        "crafting_special_bannerduplicate" => Kind::BannerDuplicate { banner: ing(r.get("banner"))?, result: made_of() },
+        "crafting_special_shielddecoration" => Kind::ShieldDecoration { target: ing(r.get("target"))?, banner: ing(r.get("banner"))?, result: made_of() },
         "crafting_special_repairitem" => Kind::RepairItem,
         "smelting" | "blasting" | "smoking" | "campfire_cooking" => Kind::Cooking {
             station: match ty {
@@ -353,25 +470,17 @@ fn parse(r: &Compound) -> Option<Kind> {
             ing: ing(r.get("ingredient"))?,
             result: res(),
             xp: r.float("experience").unwrap_or(0.0) as f32,
-            time: r.int("cookingtime").unwrap_or(200).clamp(1, 32767) as u16,
+            time: r.int("cookingtime").unwrap_or(200) as i32,
         },
         "stonecutting" => Kind::Stonecutting { ing: ing(r.get("ingredient"))?, result: res() },
-        "smithing_transform" => Kind::SmithingTransform { template: ing(r.get("template")), base: ing(r.get("base"))?, addition: ing(r.get("addition")), result: res() },
+        "smithing_transform" => Kind::SmithingTransform { template: ing(r.get("template")), base: ing(r.get("base"))?, addition: ing(r.get("addition")), result: made_of() },
         "smithing_trim" => Kind::SmithingTrim {
             template: ing(r.get("template"))?,
             base: ing(r.get("base"))?,
             addition: ing(r.get("addition"))?,
-            pattern: r.str("pattern")?.to_string(),
+            pattern: r.get("pattern")?.clone(),
         },
-        "brewing" => {
-            let input = r.compound("input")?;
-            Kind::Brewing {
-                input: items::item_id(input.str("item")?)?,
-                potion: input.compound("potion_contents").and_then(|p| p.str("potions")).map(str::to_string),
-                reagent: ing(r.compound("reagent")?.get("item"))?,
-                output: stack(r.get("output")),
-            }
-        }
+        "brewing" => Kind::Brewing { input: Potioned::read(r.get("input"))?, reagent: Potioned::read(r.get("reagent"))?, output: stack(r.get("output")) },
         _ => return None,
     })
 }
@@ -519,78 +628,6 @@ fn remainders(root: &Compound) -> HashMap<u16, ItemStack> {
     out
 }
 
-/// Why a data pack recipe file can't be read (vanilla then fails the whole reload), or None.
-pub fn check(r: &Compound) -> Option<String> {
-    let ty = r.str("type").unwrap_or("");
-    let short = ty.strip_prefix("minecraft:").unwrap_or(ty);
-    let required: &[&str] = match short {
-        "crafting_shaped" => &["pattern", "key", "result"],
-        "crafting_shapeless" => &["ingredients", "result"],
-        "crafting_transmute" => &["input", "material", "result"],
-        "crafting_dye" => &["target", "dye", "result"],
-        "crafting_imbue" => &["source", "material", "result"],
-        "crafting_decorated_pot" => &["back", "left", "right", "front", "result"],
-        "crafting_special_bookcloning" => &["source", "material", "result"],
-        "crafting_special_mapextending" => &["map", "material", "result"],
-        "crafting_special_firework_rocket" => &["shell", "fuel", "star", "result"],
-        "crafting_special_firework_star" => &["shapes", "trail", "twinkle", "fuel", "dye", "result"],
-        "crafting_special_firework_star_fade" => &["target", "dye", "result"],
-        "crafting_special_bannerduplicate" => &["banner", "result"],
-        "crafting_special_shielddecoration" => &["banner", "target", "result"],
-        "crafting_special_repairitem" => &[],
-        "smelting" | "blasting" | "smoking" | "campfire_cooking" => &["ingredient", "result", "cookingtime"],
-        "stonecutting" => &["ingredient", "result"],
-        "smithing_transform" => &["base", "result"],
-        "smithing_trim" => &["template", "base", "addition", "pattern"],
-        "brewing" => &["input", "reagent", "output"],
-        _ => return Some(format!("Unknown recipe serializer: {ty}")),
-    };
-    if let Some(k) = required.iter().find(|k| r.get(k).is_none()) {
-        return Some(format!("No key {k} in MapLike"));
-    }
-    // Every item and item tag an ingredient or result names must exist.
-    fn names(t: &Tag, out: &mut Vec<String>) {
-        match t {
-            Tag::String(s) => out.push(s.clone()),
-            Tag::List(_, l) => l.iter().for_each(|e| names(e, out)),
-            Tag::Compound(c) if c.0.len() == 1 && c.get("").is_some() => names(c.get("").unwrap(), out),
-            _ => {}
-        }
-    }
-    let mut refs = Vec::new();
-    for k in ["ingredients", "input", "material", "target", "dye", "source", "back", "left", "right", "front", "map", "shell", "fuel", "star", "trail", "twinkle", "banner", "ingredient", "base", "template", "addition"] {
-        if let Some(t) = r.get(k) {
-            names(t, &mut refs);
-        }
-    }
-    if let Some(key) = r.compound("key") {
-        key.0.iter().for_each(|(_, t)| names(t, &mut refs));
-    }
-    for name in refs {
-        match name.strip_prefix('#') {
-            Some(t) if tags().item(t.strip_prefix("minecraft:").unwrap_or(t)).is_none() && crate::game::predicate::tag_members("item", t).is_none() => {
-                return Some(format!("Unknown tag '{t}' in 'minecraft:item'"));
-            }
-            Some(_) => {}
-            None if items::item_id(&name).is_none() => return Some(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: {name}")),
-            None => {}
-        }
-    }
-    for k in ["result", "output"] {
-        match r.get(k) {
-            Some(Tag::String(s)) if items::item_id(s).is_none() => return Some(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: {s}")),
-            Some(Tag::Compound(c)) if c.str("id").is_some_and(|s| items::item_id(s).is_none()) => {
-                return Some(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: {}", c.str("id").unwrap_or("")));
-            }
-            _ => {}
-        }
-    }
-    if parse(r).is_none() {
-        return Some("Recipe could not be read".into());
-    }
-    None
-}
-
 /// Use vanilla's recipes with these data pack recipes over them (ids with their namespace,
 /// codec forms that passed `check`). Item tags may have changed too, so ingredients are
 /// read again. Vanilla recipes keep their numbers; new ones come after them. Lookups and
@@ -664,11 +701,25 @@ impl Recipes {
         let mut brewing_inputs = Vec::new();
         for &i in &brewing {
             if let Kind::Brewing { input, reagent, .. } = &list[i as usize].kind {
-                brewing_inputs.push(*input);
-                brewing_reagents.extend_from_slice(reagent.items());
+                brewing_inputs.extend_from_slice(input.item.items());
+                brewing_reagents.extend_from_slice(reagent.item.items());
             }
         }
-        for v in [&mut brewing_reagents, &mut brewing_inputs] {
+        let mut smithing: [Vec<u16>; 3] = Default::default();
+        for r in &list {
+            let (t, b, a) = match &r.kind {
+                Kind::SmithingTransform { template, base, addition, .. } => (template.as_ref(), base, addition.as_ref()),
+                Kind::SmithingTrim { template, base, addition, .. } => (Some(template), base, Some(addition)),
+                _ => continue,
+            };
+            // (One that cannot be made of anything counts for nothing.)
+            if !b.items().is_empty() && t.iter().chain(&a).all(|i| !i.items().is_empty()) {
+                for (set, i) in smithing.iter_mut().zip([t, Some(b), a]) {
+                    set.extend(i.map_or(&[][..], |i| i.items()));
+                }
+            }
+        }
+        for v in [&mut brewing_reagents, &mut brewing_inputs].into_iter().chain(&mut smithing) {
             v.sort_unstable();
             v.dedup();
         }
@@ -684,7 +735,7 @@ impl Recipes {
                 }
             }
         }
-        Recipes { list, by_key, crafting, displays, displays_of, update_recipes, stonecutter, remainders, brewing, brewing_reagents, brewing_inputs, cook, order: order.to_vec(), teaches }
+        Recipes { list, by_key, crafting, displays, displays_of, update_recipes, stonecutter, remainders, brewing, brewing_reagents, brewing_inputs, smithing, cook, order: order.to_vec(), teaches }
     }
 
     pub fn get(&self, i: u16) -> &Recipe {
@@ -698,10 +749,9 @@ impl Recipes {
             return None;
         }
         for &i in &self.crafting {
+            // (One that matches but makes nothing leaves no other its turn.)
             if let Some(out) = self.assemble(i, &input) {
-                if !out.is_empty() {
-                    return Some((i, out));
-                }
+                return (!out.is_empty()).then_some((i, out));
             }
         }
         None
@@ -722,7 +772,7 @@ impl Recipes {
                 for (slot, s) in grid.iter().enumerate() {
                     if let Some(r) = rem(s) {
                         out[slot] = r;
-                    } else if s.component("written_book_content").is_some() {
+                    } else if s.whole("written_book_content").is_some() {
                         out[slot] = s.with_count(1);
                         break;
                     }
@@ -748,6 +798,7 @@ impl Recipes {
         out
     }
 
+    /// What a recipe makes of these; None when it is not for them.
     fn assemble(&self, i: u16, input: &Input) -> Option<ItemStack> {
         let items = &input.items;
         let nonempty = || items.iter().filter(|s| !s.is_empty());
@@ -802,7 +853,7 @@ impl Recipes {
                 }
                 let extra = if *add_count { materials } else { 0 };
                 let out = transmute(result, found, extra);
-                if result.count + extra == 1 && (out.is_empty() || out.stacks_with(&found.with_count(out.count))) {
+                if result.count + extra == 1 && (out.is_empty() || out.stacks_with(found)) {
                     return None;
                 }
                 Some(out)
@@ -829,12 +880,12 @@ impl Recipes {
                 if dyes.is_empty() {
                     return None;
                 }
-                let current = tgt.component("dyed_color").and_then(|t| match t {
+                let current = tgt.whole("dyed_color").and_then(|t| match &*t {
                     Tag::Compound(c) => c.int("rgb"),
                     t => t.as_i64(),
                 });
-                let mut out = with_components(result, tgt, 0);
-                out.set_component("dyed_color", Tag::Int(apply_dyes(current.map(|c| c as u32), &dyes) as i32));
+                let mut out = keeping(result, tgt, 0);
+                out.put("dyed_color", Tag::Int(apply_dyes(current.map(|c| c as u32), &dyes) as i32));
                 Some(out)
             }
             Kind::Imbue { source, material, result } => {
@@ -848,8 +899,9 @@ impl Recipes {
                     }
                 }
                 let mut out = result.clone();
-                if let Some(p) = items[4].component("potion_contents") {
-                    out.set_component("potion_contents", p.clone());
+                match items[4].whole("potion_contents") {
+                    Some(p) => out.put("potion_contents", p.into_owned()),
+                    None => out.take_away("potion_contents"),
                 }
                 Some(out)
             }
@@ -871,9 +923,7 @@ impl Recipes {
                     }
                     sides.insert(k, Tag::Compound(t));
                 }
-                let mut out = result.clone();
-                out.set_component("pot_decorations", Tag::Compound(sides));
-                Some(out)
+                Some(with_own(result, "pot_decorations", Tag::Compound(sides)))
             }
             Kind::BookCloning { source, material, generations, result } => {
                 if input.count < 2 {
@@ -898,11 +948,11 @@ impl Recipes {
                 if copies == 0 {
                     return None;
                 }
-                let mut out = with_components(result, src, copies - 1);
-                if let Some(Tag::Compound(mut book)) = src.component("written_book_content").cloned() {
+                let mut out = keeping(result, src, copies - 1);
+                if let Some(Tag::Compound(mut book)) = src.whole("written_book_content").map(|b| b.into_owned()) {
                     let generation = book.int("generation").unwrap_or(0) as i32;
                     book.insert("generation", Tag::Int(generation + 1));
-                    out.set_component("written_book_content", Tag::Compound(book));
+                    out.put("written_book_content", Tag::Compound(book));
                 }
                 Some(out)
             }
@@ -915,12 +965,15 @@ impl Recipes {
                 if !map.test(centre) || input.items.iter().enumerate().any(|(i, s)| i != 4 && !material.test(s)) {
                     return None;
                 }
-                let id = centre.component("map_id").and_then(Tag::as_i64)?;
+                // The first of all the items that is a map.
+                let (source, id) = input.items.iter().find_map(|s| Some((s, s.whole("map_id")?.as_i64()?)))?;
                 if super::map::scale_of(id as i32)? >= 4 {
                     return None;
                 }
-                let mut out = transmute(result, centre, 0);
-                out.set_component("map_post_processing", Tag::Int(1));
+                let mut out = transmute(result, source, 0);
+                if !out.is_empty() {
+                    out.set_component("map_post_processing", Tag::Int(1));
+                }
                 Some(out)
             }
             Kind::FireworkRocket { shell, fuel, star, result } => {
@@ -941,8 +994,8 @@ impl Recipes {
                             return None;
                         }
                     } else if star.test(s) {
-                        if let Some(e) = s.component("firework_explosion") {
-                            explosions.push(e.clone());
+                        if let Some(e) = s.whole("firework_explosion") {
+                            explosions.push(e.into_owned());
                         }
                     } else {
                         return None;
@@ -953,12 +1006,8 @@ impl Recipes {
                 }
                 let mut fw = Compound::new();
                 fw.insert("flight_duration", Tag::Byte(fuels as i8));
-                if !explosions.is_empty() {
-                    fw.insert("explosions", Tag::List(10, explosions));
-                }
-                let mut out = result.clone();
-                out.set_component("fireworks", Tag::Compound(fw));
-                Some(out)
+                fw.insert("explosions", Tag::List(if explosions.is_empty() { 0 } else { 10 }, explosions));
+                Some(with_own(result, "fireworks", Tag::Compound(fw)))
             }
             Kind::FireworkStar { fuel, dye, trail, twinkle, shapes, result } => {
                 if input.count < 2 {
@@ -1003,7 +1052,7 @@ impl Recipes {
                 e.insert("has_trail", Tag::Byte(has_trail as i8));
                 e.insert("has_twinkle", Tag::Byte(has_twinkle as i8));
                 let mut out = result.clone();
-                out.set_component("firework_explosion", Tag::Compound(e));
+                out.put("firework_explosion", Tag::Compound(e));
                 Some(out)
             }
             Kind::FireworkStarFade { target, dye, result } => {
@@ -1028,9 +1077,9 @@ impl Recipes {
                 if colors.is_empty() {
                     return None;
                 }
-                let mut out = with_components(result, tgt, 0);
-                let mut e = match out.component("firework_explosion") {
-                    Some(Tag::Compound(c)) => c.clone(),
+                let mut out = keeping(result, tgt, 0);
+                let mut e = match out.whole("firework_explosion").map(|e| e.into_owned()) {
+                    Some(Tag::Compound(c)) => c,
                     _ => {
                         let mut c = Compound::new();
                         c.insert("shape", Tag::String("small_ball".into()));
@@ -1038,7 +1087,7 @@ impl Recipes {
                     }
                 };
                 e.insert("fade_colors", Tag::IntArray(colors));
-                out.set_component("firework_explosion", Tag::Compound(e));
+                out.put("firework_explosion", Tag::Compound(e));
                 Some(out)
             }
             Kind::BannerDuplicate { banner, result } => {
@@ -1072,7 +1121,7 @@ impl Recipes {
                         }
                     }
                 }
-                Some(with_components(result, src.filter(|_| has_target)?, 0))
+                Some(keeping(result, src.filter(|_| has_target)?, 0))
             }
             Kind::ShieldDecoration { target, banner, result } => {
                 if input.count != 2 {
@@ -1095,12 +1144,12 @@ impl Recipes {
                     }
                 }
                 let (tgt, ban) = (tgt?, ban?);
-                let mut out = with_components(result, tgt, 0);
-                match ban.component("banner_patterns") {
-                    Some(p) => out.set_component("banner_patterns", p.clone()),
-                    None => out.remove_component("banner_patterns"),
+                let mut out = keeping(result, tgt, 0);
+                match ban.whole("banner_patterns") {
+                    Some(p) => out.put("banner_patterns", p.into_owned()),
+                    None => out.take_away("banner_patterns"),
                 }
-                out.set_component("base_color", Tag::String(COLORS[banner_color(ban)? as usize].to_string()));
+                out.put("base_color", Tag::String(COLORS[banner_color(ban)? as usize].to_string()));
                 Some(out)
             }
             Kind::RepairItem => {
@@ -1109,30 +1158,39 @@ impl Recipes {
                 }
                 let v: Vec<&ItemStack> = nonempty().collect();
                 let (a, b) = (v[0], v[1]);
-                if !a.same_item(b) || a.count != 1 || b.count != 1 || !a.is_damageable() || !b.is_damageable() {
+                if !a.same_item(b) || a.count != 1 || b.count != 1 {
                     return None;
                 }
-                let dur = a.max_damage().max(b.max_damage()) as i32;
-                let left = (a.max_damage() - a.damage()) as i32 + (b.max_damage() - b.damage()) as i32 + dur * 5 / 100;
+                // A plugin's item wears down without a component that says so.
+                let plugins = crate::plugin::content::item_id_of(a).is_some();
+                // How long each may be used, and how long it still can.
+                let use_of = |s: &ItemStack| {
+                    if plugins {
+                        let whole = s.max_damage() as i64;
+                        return (whole > 0).then(|| (whole, whole - (s.damage() as i64).min(whole)));
+                    }
+                    let whole = s.whole("max_damage")?.as_i64()?;
+                    Some((whole, whole - s.whole("damage")?.as_i64()?.clamp(0, whole)))
+                };
+                let ((max_a, left_a), (max_b, left_b)) = (use_of(a)?, use_of(b)?);
+                let whole = max_a.max(max_b);
+                let left = left_a + left_b + whole * 5 / 100;
                 let mut out = a.plain();
-                if dur != a.info().max_damage as i32 {
-                    out.set_component("max_damage", Tag::Int(dur));
+                if !plugins || whole != out.max_damage() as i64 {
+                    out.put("max_damage", Tag::Int(whole as i32));
                 }
-                out.set_damage((dur - left).max(0) as u16);
-                let mut curses = Compound::new();
-                for s in [a, b] {
-                    if let Some(Tag::Compound(e)) = s.component("enchantments") {
-                        for (k, lvl) in &e.compound("levels").unwrap_or(e).0 {
-                            let n = k.strip_prefix("minecraft:").unwrap_or(k);
-                            if matches!(n, "binding_curse" | "vanishing_curse") {
-                                let l = lvl.as_i64().unwrap_or(0).max(curses.int(k).unwrap_or(0));
-                                curses.insert(k.clone(), Tag::Int(l as i32));
-                            }
-                        }
+                match (whole - left).max(0) {
+                    0 if plugins => {}
+                    worn => out.put("damage", Tag::Int(worn as i32)),
+                }
+                let mut curses = Vec::new();
+                for (id, level) in [a, b].into_iter().flat_map(super::enchant::for_crafting) {
+                    if super::enchant::is_curse(id) {
+                        super::enchant::upgrade(&mut curses, id, level);
                     }
                 }
-                if !curses.0.is_empty() {
-                    out.set_component("enchantments", Tag::Compound(curses));
+                if !curses.is_empty() {
+                    super::enchant::write(&mut out, super::enchant::component_of(a), &curses);
                 }
                 Some(out)
             }
@@ -1229,62 +1287,36 @@ pub fn covers(need: &[Ing], pool: &[ItemStack]) -> bool {
     matching(need, &refs)
 }
 
-/// `TransmuteRecipe.createWithOriginalComponents`: the result item with the input's
-/// component patch applied on top of the result's own.
+/// The same for a result that may be the input's own item.
 fn transmute(result: &TResult, input: &ItemStack, extra: u8) -> ItemStack {
-    let id = result.item.unwrap_or(input.id);
-    let mut out = ItemStack { id, count: (result.count + extra).min(99), components: result.components.clone() };
-    merge_patch(&mut out, input);
-    out
+    made(result.item.unwrap_or(input.id), result.count + extra, input.components.as_deref(), result.components.as_deref())
 }
 
-fn with_components(result: &ItemStack, input: &ItemStack, extra: u8) -> ItemStack {
-    let mut out = result.clone();
-    out.count = (out.count + extra).min(99);
-    merge_patch(&mut out, input);
-    out
-}
-
-fn merge_patch(out: &mut ItemStack, input: &ItemStack) {
-    let Some(patch) = &input.components else { return };
-    let c = out.components.get_or_insert_with(Default::default);
-    for (k, v) in &patch.0 {
-        let other = match k.strip_prefix('!') {
-            Some(name) => name.to_string(),
-            None => format!("!{k}"),
-        };
-        c.remove(&other);
-        c.insert(k.clone(), v.clone());
-    }
-    if c.0.is_empty() {
-        out.components = None;
-    }
+/// `ItemStackTemplate.apply` with one component of its own.
+fn with_own(result: &ItemStack, name: &str, v: Tag) -> ItemStack {
+    let mut own = ItemStack::new(result.id, 1);
+    own.put(name, v);
+    keeping(result, &own, 0)
 }
 
 /// The dye colour an item gives (the `dye` component of the 16 dyes).
 pub fn dye_color(s: &ItemStack) -> Option<u8> {
-    if let Some(Tag::String(c)) = s.component("dye") {
-        return COLORS.iter().position(|n| n == c).map(|i| i as u8);
-    }
-    let name = s.info().name.strip_suffix("_dye")?;
-    COLORS.iter().position(|n| *n == name).map(|i| i as u8)
+    let c = s.whole("dye")?;
+    COLORS.iter().position(|&n| Some(n) == c.as_str()).map(|i| i as u8)
 }
 
 /// Colour of a banner item (`BannerItem.getColor`).
 pub fn banner_color(s: &ItemStack) -> Option<u8> {
-    let name = s.info().name.strip_suffix("_banner")?;
-    if s.info().class != "BannerItem" && !s.info().name.ends_with("_banner") {
-        return None;
-    }
+    let name = s.info().name.strip_suffix("_banner").filter(|_| s.info().class == "BannerItem")?;
     COLORS.iter().position(|n| *n == name).map(|i| i as u8)
 }
 
 fn pattern_count(s: &ItemStack) -> usize {
-    s.component("banner_patterns").and_then(|t| t.as_list()).map_or(0, |l| l.len())
+    s.whole("banner_patterns").and_then(|t| Some(t.as_list()?.len())).unwrap_or(0)
 }
 
 fn book_generation(s: &ItemStack) -> Option<u8> {
-    match s.component("written_book_content")? {
+    match &*s.whole("written_book_content")? {
         Tag::Compound(c) => Some(c.int("generation").unwrap_or(0) as u8),
         _ => None,
     }
@@ -1378,5 +1410,85 @@ mod tests {
         assert!(r.cooking(Station::Furnace, &st("iron_ore", 1)).is_some());
         assert!(r.cooking(Station::Smoker, &st("iron_ore", 1)).is_none());
         assert!(r.stonecutting(&st("stone", 1)).len() > 5);
+    }
+
+    /// Vanilla's recipes with a pack's over them.
+    fn with_pack(recipes: &[(&str, &str)]) -> &'static Recipes {
+        let read = |(name, text): &(&str, &str)| {
+            let t = crate::game::predicate::json_tag(&serde_json::from_str(text).unwrap());
+            match crate::game::codec::of_json(|| crate::game::recipe_format::recipe(&t)).result() {
+                Ok(Tag::Compound(c)) => (format!("g:{name}"), c),
+                other => panic!("{name}: {other:?}"),
+            }
+        };
+        install(Some(recipes.iter().map(read).collect()));
+        super::recipes()
+    }
+
+    fn typed(id: &str, components: &str) -> ItemStack {
+        let t = crate::command::snbt::parse_str(components).unwrap();
+        let p = crate::game::component_format::patch(&t).result().unwrap();
+        ItemStack::with_patch(item_id(id).unwrap(), 1, p.as_compound().cloned())
+    }
+
+    /// Results that change what goes in, that take components away, and that cannot be.
+    #[test]
+    fn what_pack_recipes_make() {
+        let r = with_pack(&[
+            ("a_lot", r#"{"type":"crafting_shapeless","ingredients":["bedrock"],"result":{"id":"bowl","count":99}}"#),
+            ("b_lot", r#"{"type":"crafting_shapeless","ingredients":["bedrock"],"result":"stone"}"#),
+            ("repaired", r#"{"type":"crafting_transmute","input":"diamond_sword","material":"flint","material_count":{"min":1,"max":3},"result":{"components":{"rarity":"epic","!damage":{}}}}"#),
+            ("more", r#"{"type":"crafting_transmute","input":"egg","material":"snowball","material_count":{"min":2,"max":8},"add_material_count_to_result":true,"result":{"count":10}}"#),
+            ("shell", r#"{"type":"crafting_special_firework_star","shapes":{"star":"dirt"},"trail":"stone","twinkle":"sand","fuel":"redstone","dye":["red_dye","bone"],"result":"firework_star"}"#),
+            ("pot", r#"{"type":"crafting_decorated_pot","back":"brick","left":"brick","right":"brick","front":["brick","bone"],"result":"decorated_pot"}"#),
+            ("soon", r#"{"type":"smelting","ingredient":"flint","result":"dirt","cookingtime":-5}"#),
+            ("late", r#"{"type":"smelting","ingredient":"bone","result":"dirt","cookingtime":40000}"#),
+        ]);
+        let craft = |items: &[ItemStack]| {
+            let mut g = items.to_vec();
+            g.resize(9, ItemStack::EMPTY);
+            r.craft(&g, 3).map(|(_, s)| s)
+        };
+        // A bowl stacks to 64: that recipe makes nothing, and the next one is not asked.
+        assert_eq!(craft(&[st("bedrock", 1)]), None);
+        // Taking a component away wins over what the sword had.
+        let worn = typed("diamond_sword", "{damage:7,custom_name:'Old'}");
+        assert!(craft(&[worn, st("flint", 1), st("flint", 1)]).unwrap().stacks_with(&typed("diamond_sword", "{custom_name:'Old',rarity:epic,'!damage':{}}")));
+        // One more for each, but not beyond a stack.
+        assert_eq!(craft(&[st("egg", 1), st("snowball", 1), st("snowball", 1)]).unwrap(), st("egg", 12));
+        assert_eq!(craft(&[st("egg", 1), st("snowball", 1)]), None);
+        assert_eq!(craft(&vec![st("snowball", 1); 7].into_iter().chain([st("egg", 1)]).collect::<Vec<_>>()), None);
+        // Components as vanilla keeps them: nothing that goes without saying.
+        let star = craft(&[st("redstone", 1), st("red_dye", 1), st("stone", 1)]).unwrap();
+        assert_eq!(star, typed("firework_star", "{firework_explosion:{shape:small_ball,colors:[11743532],has_trail:true}}"));
+        // A bone is taken as a dye by the recipe, but has no colour.
+        assert_eq!(craft(&[st("redstone", 1), st("bone", 1)]), None);
+        // A pot of four bricks is a plain one.
+        let round = |front: &str| {
+            let (e, b) = (ItemStack::EMPTY, st("brick", 1));
+            craft(&[e.clone(), b.clone(), e.clone(), b.clone(), e.clone(), b, e.clone(), st(front, 1), e]).unwrap()
+        };
+        assert_eq!(round("brick"), st("decorated_pot", 1));
+        assert!(round("bone").component("pot_decorations").is_some());
+        for (input, takes) in [("flint", -5), ("bone", 40000)] {
+            let cooks = r.cooking(Station::Furnace, &st(input, 1)).map(|i| &r.get(i).kind);
+            assert!(matches!(cooks, Some(Kind::Cooking { time, .. }) if *time == takes), "{cooks:?}");
+        }
+        install(None);
+    }
+
+    /// Two worn things make one, whatever they are: what wears out, and curses stay on it.
+    #[test]
+    fn repairing_in_the_grid() {
+        let r = recipes();
+        let mend = |a: ItemStack, b: ItemStack| r.craft(&[a, b, ItemStack::EMPTY, ItemStack::EMPTY], 2).map(|(_, s)| s);
+        let sword = |c: &str| typed("diamond_sword", c);
+        assert_eq!(mend(sword("{damage:1500}"), sword("{damage:1000,custom_name:'x'}")).unwrap(), sword("{damage:861}"));
+        assert_eq!(mend(sword("{damage:9999,unbreakable:{}}"), sword("{max_damage:2000}")).unwrap(), sword("{max_damage:2000}"));
+        assert_eq!(
+            mend(sword("{damage:1500,enchantments:{sharpness:2,vanishing_curse:1}}"), sword("{damage:1500,enchantments:{binding_curse:1}}")).unwrap(),
+            sword("{damage:1361,enchantments:{vanishing_curse:1,binding_curse:1}}")
+        );
+        assert_eq!(mend(sword("{'!damage':{}}"), sword("{damage:3}")), None);
     }
 }

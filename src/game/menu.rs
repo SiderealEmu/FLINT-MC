@@ -713,26 +713,30 @@ fn stock_limit(item: Stock) -> u32 {
 /// One item per ingredient such that each is available `n` times (vanilla
 /// `StackedItemContents.canCraft` with an output), preferring the most plentiful items.
 fn pick(ings: &[&recipe::Ing], counts: &[(Stock, u32)], n: u32) -> Option<Vec<Stock>> {
-    fn go(i: usize, ings: &[&recipe::Ing], left: &mut Vec<(Stock, u32)>, n: u32, out: &mut Vec<Stock>) -> bool {
-        if i == ings.len() {
-            return true;
-        }
-        let mut cands: Vec<usize> = (0..left.len()).filter(|&k| left[k].1 >= n && ings[i].takes(left[k].0.0, left[k].0.1)).collect();
-        cands.sort_by_key(|&k| std::cmp::Reverse(left[k].1));
-        for k in cands {
-            left[k].1 -= n;
-            out.push(left[k].0);
-            if go(i + 1, ings, left, n, out) {
+    /// Give one more ingredient to an item, others changing theirs if need be.
+    fn give(item: usize, takes: &dyn Fn(usize, usize) -> bool, owner: &mut [Option<usize>], seen: &mut [bool]) -> bool {
+        for i in 0..owner.len() {
+            if seen[i] || owner[i] == Some(item) || !takes(i, item) {
+                continue;
+            }
+            seen[i] = true;
+            if owner[i].is_none_or(|o| give(o, takes, owner, seen)) {
+                owner[i] = Some(item);
                 return true;
             }
-            out.pop();
-            left[k].1 += n;
         }
         false
     }
-    let mut left = counts.to_vec();
-    let mut out = Vec::with_capacity(ings.len());
-    go(0, ings, &mut left, n, &mut out).then_some(out)
+    // (Vanilla takes the items by chance; this takes what there is most of first.)
+    let mut have: Vec<(Stock, u32)> = counts.iter().filter(|(s, c)| *c >= n && ings.iter().any(|i| i.takes(s.0, s.1))).copied().collect();
+    have.sort_by_key(|&(_, c)| std::cmp::Reverse(c));
+    let mut owner = vec![None; ings.len()];
+    for item in 0..have.len() {
+        while have[item].1 >= n && give(item, &|i, k| ings[i].takes(have[k].0.0, have[k].0.1), &mut owner, &mut vec![false; ings.len()]) {
+            have[item].1 -= n;
+        }
+    }
+    owner.into_iter().map(|o| Some(have[o?].0)).collect()
 }
 
 /// Vanilla `PlaceRecipeHelper.placeRecipe`: which grid slot each recipe entry goes to
@@ -1705,9 +1709,17 @@ impl View<'_> {
                 ings.extend(list.iter());
                 (gw, gh)
             }
-            recipe::Kind::Transmute { input, material, min, .. } => {
+            recipe::Kind::Transmute { input, material, max, .. } => {
                 ings.push(input);
-                ings.extend(std::iter::repeat_n(material, (*min).max(1) as usize));
+                ings.extend(std::iter::repeat_n(material, *max as usize));
+                (gw, gh)
+            }
+            recipe::Kind::Dye { target, dye, .. } => {
+                ings.extend([target, dye]);
+                (gw, gh)
+            }
+            recipe::Kind::Imbue { source, material, .. } => {
+                ings.extend((0..9).map(|i| if i == 4 { source } else { material }));
                 (gw, gh)
             }
             recipe::Kind::Cooking { station, ing, .. } if self.menu.kind.is_furnace() && *station == self.station() => {
@@ -1716,7 +1728,8 @@ impl View<'_> {
             }
             _ => return (false, drops),
         };
-        if ings.is_empty() || ings.len() > grid.len() {
+        // (`isImpossibleToPlace`: nothing is one of the ingredients.)
+        if ings.is_empty() || ings.iter().any(|i| i.items().is_empty()) {
             return (false, drops);
         }
         if slot_ing.is_empty() {

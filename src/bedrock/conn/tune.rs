@@ -238,6 +238,9 @@ impl Conn {
         for (pid, body) in out {
             self.send(pid, |b| b.extend_from_slice(&body));
         }
+        for v in reseat {
+            self.sync_links(v);
+        }
     }
 
     /// A movement update for a mob this client shows: now, or later merged with the next

@@ -651,8 +651,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   put armor on them. As in vanilla a stand is living but never thinks: it runs the
   physics only, with no AI, despawn check or idle sounds. Bedrock players get Bedrock's
   own armor stand: small ones at half size, markers without a box, and a hidden stand
-  with a shown name as floating text (how servers make holograms). Java's free poses have
-  no Bedrock equivalent, so Bedrock shows the default pose.
+  with a shown name as floating text (how servers make holograms). Bedrock has
+  thirteen fixed poses instead of Java's free ones: it shows the one whose limbs come
+  nearest, and the head turned exactly as in Java by one of the client's own animations.
 - Leads and leash knots (both editions), ported from vanilla 26.4.1: a lead goes onto the
   mobs that take one (animals, golems, pets, squid, dolphins, axolotls and hoglins, but not
   monsters, villagers, fish, bats, pandas or turtles) and onto boats, and the next click
@@ -684,12 +685,21 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   they respond. Markers hold only their data and are never sent to a client. None of these
   ever ticks: they are not hurt, pushed, moved or counted by pressure plates, so a world
   full of displays costs nothing per tick, and a `/data merge` sends only the values that
-  changed. Bedrock has no display entities, so Bedrock players get what Geyser gives
-  them: a text display as Bedrock's own text shape (the primitive shapes packet) on an
-  invisible holder, placed and wrapped with Java's maths and glyph widths; a block display
-  as a falling block that does not fall, at its size when it is not turned; and an
-  interaction as an invisible stand with the same box, so a tap on it reaches the server
-  and swings the arm. Item displays are not shown on Bedrock yet.
+  changed. Bedrock has no display entities. Bedrock players get what Geyser gives them for
+  text (Bedrock's own text shape, the primitive shapes packet, on an invisible holder, placed
+  and wrapped with Java's maths and glyph widths), for a block display that stands straight (a
+  falling block that does not fall, at its size) and for an interaction (an invisible stand
+  with the same box, so a tap on it reaches the server and swings the arm). Item displays, and
+  block displays that are turned or stretched, are shown the way Bedrock's map makers do it,
+  without a resource pack (`bedrock/held.rs`): an invisible fox holds the item, and animations
+  every client has put it where Java draws the display, with its turn, size, stretch, the pose
+  of its `item_display` context, turning to the viewer, and gliding from one transformation to
+  the next on the client. The item always shows the side Java shows, for blocks turned by
+  their state too. One axis can have a size of its own; with three different sizes the block
+  gets the nearest shape. A name on a display or an interaction is an actor of its own. None
+  of this has been seen on a real Bedrock client yet: the maths is held to the published
+  formulas by unit tests that run the animations' expressions, and the packets to what
+  `/playanimation` sends on Mojang's server (script `display` of `tools/bedrock_diff`).
 - Cushions (both editions), the seats new in 26.x, ported from vanilla 26.4.1: the cushion
   items set a cushion down on top of the clicked block, at the height of the click (inside
   cauldrons, hoppers and composters, where the click meets their insides), facing the way
@@ -1802,7 +1812,7 @@ identity, so a login naming a player who is already on the console is taken as a
   facing and sound, the data packets, dressing and stripping by click height, stacks,
   hands and arms, small stands, locked slots, markers, the wobble, breaking and the drops
   in each game mode, an arrow, and a dispenser placing and dressing a stand) passes against
-  Flint and against the vanilla server alike, and `bstand.js` (24 checks) covers the
+  Flint and against the vanilla server alike, and `bstand.js` (27 checks) covers the
   Bedrock side: sizes, floating-text stands, armor shown, taps by height, the shake and
   sounds of a hit, breaking, and placing from the item.
 - **Landings.** [`tools/landing_bot.py`](../tools/landing_bot.py) (18 checks) has one
@@ -1853,10 +1863,10 @@ identity, so a login naming a player who is already on the console is taken as a
   wrap). [`tools/display_bot.py`](../tools/display_bot.py) (20 checks: the spawn and data
   packets of each kind, with only the values that differ from the defaults, updates after
   `/data merge`, markers never sent, and clicks on an interaction) passes against Flint and
-  against the vanilla server alike, and `bdisplay.js` (25 checks) covers the Bedrock side:
+  against the vanilla server alike, and `bdisplay.js` (33 checks) covers the Bedrock side:
   the text shape with its text, colours, scale, place and holder, its update and removal,
-  block displays as falling blocks with the right block and size, and taps on an
-  interaction.
+  block displays as falling blocks with the right block and size or held by a fox, item
+  displays with their item, name and glide, and taps on an interaction.
 - **Cushions.** One scenario (`cushions.txt`: 19 cushions on the ground, slabs, a fence and
   water, buried in stone, in lava and fire, pushed by a piston, by a blast, killed, changed
   with `/data merge`, a mob sitting on one and getting off, and their supports taken away,
@@ -2246,6 +2256,9 @@ shapes Bedrock games get before StartGame, from dragonfly's
 
 `tools/gen_bedrock_creative.py` regenerates `assets/bedrock_creative.bin`, Bedrock's creative
 inventory as Java items, from a `bedrock_diff` recording of Mojang's Bedrock server.
+
+`tools/gen_item_looks.py` regenerates `assets/item_looks.txt`, how the Java client draws each
+item in a display, from the client jar.
 
 `tools/gen_bedrock_item_blocks.py` regenerates `assets/bedrock_item_blocks.txt`, the block
 id each Bedrock block item carries, from a `bedrock_diff` recording of Mojang's Bedrock

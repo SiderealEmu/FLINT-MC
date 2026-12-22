@@ -142,7 +142,7 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
         "map" => 2,
         // A star goes by its first colour.
         "firework_star" => match s.component("firework_explosion") {
-            Some(Tag::Compound(e)) => e.get("colors").map_or(&[][..], int_array).first().map_or(info.bedrock_meta, |&c| firework_color(c) as u16),
+            Some(Tag::Compound(e)) => ints(e.get("colors")).first().map_or(info.bedrock_meta, |&c| firework_color(c) as u16),
             _ => info.bedrock_meta,
         },
         "ominous_bottle" => s.component("ominous_bottle_amplifier").and_then(Tag::as_i64).unwrap_or(0).clamp(0, 4) as u16,
@@ -408,7 +408,7 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     if let Some(Tag::Compound(e)) = s.component("firework_explosion") {
         c.insert("FireworksItem", Tag::Compound(bedrock_explosion(e)));
         // The colour it is drawn in: the mix of its dyes' colours.
-        let colors = e.get("colors").map_or(&[][..], int_array);
+        let colors = ints(e.get("colors"));
         if !colors.is_empty() {
             let n = colors.len() as u32;
             let dyes = colors.iter().map(|&c| DYE_COLOR[15 - firework_color(c) as usize]);
@@ -422,10 +422,12 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     if c.0.is_empty() { None } else { Some(c) }
 }
 
-fn int_array(t: &Tag) -> &[i32] {
+/// The numbers of an int array or a list.
+fn ints(t: Option<&Tag>) -> Vec<i32> {
     match t {
-        Tag::IntArray(v) => v,
-        _ => &[],
+        Some(Tag::IntArray(v)) => v.clone(),
+        Some(Tag::List(_, l)) => l.iter().filter_map(|n| Some(n.as_i64()? as i32)).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -452,7 +454,7 @@ fn bedrock_explosion(e: &Compound) -> Compound {
         Some("burst") => 4,
         _ => 0,
     };
-    let colors = |k: &str| Tag::ByteArray(e.get(k).map_or(&[][..], int_array).iter().map(|&c| firework_color(c)).collect());
+    let colors = |k: &str| Tag::ByteArray(ints(e.get(k)).iter().map(|&c| firework_color(c)).collect());
     let mut b = Compound::new();
     b.insert("FireworkType", Tag::Byte(shape));
     b.insert("FireworkColor", colors("colors"));

@@ -264,6 +264,10 @@ func instanceKey(name string, t map[string]any) string {
 		return ent + " event " + get(t, "EventType")
 	case "Animate":
 		return ent + " action " + get(t, "ActionType")
+	case "AnimateEntity":
+		if ids, ok := t["EntityRuntimeIDs"].([]any); ok && len(ids) > 0 {
+			return fmt.Sprint(ids[0]) + " controller " + get(t, "Controller")
+		}
 	case "MobEffect":
 		return ent + " effect " + get(t, "EffectType")
 	case "Text":
