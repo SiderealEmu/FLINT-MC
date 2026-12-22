@@ -413,6 +413,7 @@ move@Watcher/*/LevelSoundEvent[player:Mover *]* (*)  # the same landings, but Mo
 # ---------------------------------------------------------------- things made at a block
 workshop@*/*/ContainerOpen:WindowID (value)  # each server numbers its screens itself; the client answers with the number it was given
 workshop@*/*/ContainerClose:WindowID (value)  # as above
+workshop@*/make */UpdateBlock* (*)  # an anvil wears out by chance, one time in eight
 workshop@*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
 workshop@*/get */InventorySlot[window 124 slot *] (never-sent)  # Mojang empties the screens' own slots again at a /clear
 workshop@*/get */LevelSoundEvent[levelup] (*)  # each fifth level is heard on both, but not within five seconds of the last one (or of joining, on Flint as on Java), which depends on the tick
@@ -433,6 +434,7 @@ smelting@*/empty */LevelEvent[event 1051]* (*)  # the same orb picked up
 smelting@Cook/empty */UpdateAttributes[self]* (*)  # the same experience
 
 # ---------------------------------------------------------------- beacons
+beacon/*/ItemStackResponse:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
 beacon/*/MobEffect[self effect 1*]* (*)  # renewed every 80 ticks of each server's own clock, with its tick count
 beacon/*/BlockActorData[*] (*)  # Mojang sends the block actor twice when it is placed, and the chosen effect only when the pyramid changes; Flint sends the effect at once
 
@@ -446,7 +448,7 @@ dimensions@*/*/PlayerHotBar (only-flint)  # as above
 dimensions@*/*/UpdateAttributes[self] (only-flint)  # as above
 dimensions@*/*/SetActorData[self] (only-flint)  # as above
 dimensions@*/*/SetActorData[self*]:EntityMetadata.Flag.* (*)  # as above
-dimensions@*/*/AddPlayer[player:*] (only-flint)  # TODO: Flint shows a player every other one in the same world, however far away
+dimensions@Traveller/die */SetActorData[self*]* (*)  # where it died, the smaller body and the breath come in one packet or in two, as the ticks fall
 dimensions@*/die */Text[type *] (*)  # Flint sends the finished death message, Mojang a translation key
 dimensions@Traveller/die */DeathInfo:* (value)  # as above
 dimensions@Traveller/die */ActorEvent[self event 3] (never-sent)  # the death animation; the death screen comes from the health attribute and DeathInfo

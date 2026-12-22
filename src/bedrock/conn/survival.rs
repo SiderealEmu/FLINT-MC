@@ -1898,7 +1898,7 @@ impl Conn {
     pub(super) fn remove_entities(&mut self, ids: &[i32]) {
         for &id in ids {
             self.tnt.remove(&id);
-            if self.entities.remove(&id) || (id != self.id && self.others.contains_key(&id) && self.stage == Stage::Playing) {
+            if self.entities.remove(&id) {
                 self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
             }
         }

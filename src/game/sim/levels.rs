@@ -349,14 +349,14 @@ impl Sim {
         }
         // Portal cooldowns hold until the client has arrived (vanilla `isChangingDimension`).
         p.portal.changing = true;
-        let snap = p.snap.clone();
-        log::info!("{} went to {} at {:.1} {:.1} {:.1}", snap.name, to.key(), pos.x, pos.y, pos.z);
+        p.sees.clear();
+        log::info!("{} went to {} at {:.1} {:.1} {:.1}", p.snap.name, to.key(), pos.x, pos.y, pos.z);
+        self.hide_player(id);
         // Arrive in the new one.
         self.enter(to);
-        let others = self.players.values().filter(|o| o.snap.id != id).map(|o| o.snap.clone()).collect();
         let (time, weather) = (self.full_time_sync(), self.join_weather());
         let Some(p) = self.players.get_mut(&id) else { return };
-        let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, portal_cooldown: p.portal.cooldown, respawn, others, time, weather };
+        let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, portal_cooldown: p.portal.cooldown, respawn, time, weather };
         p.send(Event::ChangeDimension(Box::new(change)));
         // The client starts the new dimension with nothing: everything about the player goes
         // out again (vanilla resends abilities, experience, health and effects).
@@ -370,7 +370,7 @@ impl Sim {
         for e in &p.effects {
             p.send(Event::EffectSet { effect: e.id, amplifier: e.amplifier, duration: e.duration, flags: e.java_flags(false), new: true });
         }
-        self.broadcast_all(Event::PlayerDimension(snap));
+        self.track_players();
         if !respawn {
             self.send_post_effects(id);
         }

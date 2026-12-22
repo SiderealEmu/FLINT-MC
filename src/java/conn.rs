@@ -1459,9 +1459,6 @@ impl Play {
         });
         self.update_chunks(true);
         self.teleport_by(c.told.0, c.told.1);
-        for o in &c.others {
-            self.spawn_player(o);
-        }
     }
 
     fn game_event(&mut self, event: u8, value: f32) {
@@ -1540,13 +1537,8 @@ impl Play {
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
         // Tab list: ourselves and everyone already online.
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], chat_key: None };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
-        for o in others {
-            if o.dim == self.dim {
-                self.spawn_player(o);
-            }
-        }
         // Vanilla PlayerList.sendLevelInfo: the clocks, then the weather if it is raining.
         self.send_time(time);
         if let Some((rain, thunder)) = weather {
@@ -1639,13 +1631,8 @@ impl Play {
         self.abilities();
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], chat_key: None };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
-        for o in others {
-            if o.dim == self.dim {
-                self.spawn_player(o);
-            }
-        }
         self.send_time(time);
         match weather {
             Some((rain, thunder)) => {
@@ -1707,7 +1694,6 @@ impl Play {
     fn player_info_add<'a>(&mut self, players: impl Iterator<Item = &'a PlayerSnapshot>) {
         let list: Vec<_> = players.collect();
         self.tab.extend(list.iter().map(|p| p.uuid));
-        let gm = self.gamemode;
         let now = signed::now_ms();
         self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
             // add_player, initialize_chat, update_game_mode, update_listed, update_latency,
@@ -1719,7 +1705,7 @@ impl Play {
                 b.str(&p.name);
                 put_properties(b, &p.properties);
                 put_chat_key(b, p.chat_key.as_deref(), now);
-                b.var(gm as i32);
+                b.var(p.gamemode as i32);
                 b.bool(true); // listed
                 b.var(0); // latency
                 b.bool(false); // display name
@@ -2476,12 +2462,7 @@ impl Play {
     fn event(&mut self, ev: &Event) {
         self.placed = self.placed.wrapping_add(ev.places() as u32);
         match ev {
-            Event::PlayerJoined(p) => {
-                self.player_info_add(std::iter::once(p));
-                if p.dim == self.dim {
-                    self.spawn_player(p);
-                }
-            }
+            Event::PlayerJoined(p) => self.player_info_add(std::iter::once(p)),
             // Another player's profile changed (a Bedrock player's skin came back signed): a
             // client only reads a profile when the player is added, so they are taken off the
             // tab list and put back, and their body with them.
@@ -2499,24 +2480,18 @@ impl Play {
                             b.var(1);
                             b.var(p.id);
                         });
-                        if p.dim == self.dim {
-                            self.spawn_player(p);
-                        }
+                        self.spawn_player(p);
                     }
                 }
             }
-            // Someone else went to another dimension: gone from here, or arrived here.
-            Event::PlayerDimension(p) => {
-                if p.id != self.id {
-                    if self.entities.remove(&p.id).is_some() {
-                        self.c.send(cb::REMOVE_ENTITIES, |b| {
-                            b.var(1);
-                            b.var(p.id);
-                        });
-                    }
-                    if p.dim == self.dim {
-                        self.spawn_player(p);
-                    }
+            Event::PlayerShown(p) => self.spawn_player(p),
+            Event::PlayersHidden(list) => {
+                let gone: Vec<i32> = list.iter().copied().filter(|id| self.entities.remove(id).is_some()).collect();
+                if !gone.is_empty() {
+                    self.c.send(cb::REMOVE_ENTITIES, |b| {
+                        b.var(gone.len() as i32);
+                        gone.iter().for_each(|&id| b.var(id));
+                    });
                 }
             }
             Event::ChangeDimension(c) => self.change_dimension(c),
@@ -2860,19 +2835,6 @@ impl Play {
                 let ev = [47, 48, 52, 51, 50, 49][(*slot as usize).min(5)];
                 if *id == self.id || self.entities.contains_key(id) {
                     self.entity_event(*id, ev);
-                }
-            }
-            Event::PlayerRespawned(p) => {
-                if p.id != self.id {
-                    if self.entities.remove(&p.id).is_some() {
-                        self.c.send(cb::REMOVE_ENTITIES, |b| {
-                            b.var(1);
-                            b.var(p.id);
-                        });
-                    }
-                    if p.dim == self.dim {
-                        self.spawn_player(p);
-                    }
                 }
             }
             Event::UpdateRecipes => {

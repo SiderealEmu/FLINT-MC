@@ -339,6 +339,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   `workshop`, `smelting`, `beacon`, `dimensions`)
 - [ ] More `bedrock_diff` scripts: commands typed by the player.
 - [x] Recovery compasses point to where the player died last, on both editions
+- [x] Players are sent to others only within range and, as spectators, only to spectators,
+  on both editions; everything is seen as far as the view reaches (it was a chunk less)
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
   the LAN games list. Tested with a scripted client; the official game still to be tried.
 - [x] Bedrock split screen: a console's extra players (up to three more) join on the same

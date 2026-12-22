@@ -367,12 +367,12 @@ impl Conn {
             }
         }
         if playing {
-            actors.extend(self.others.values().filter(|o| o.dim == self.dim).map(|o| o.id as i64));
+            actors.extend(self.others.keys().map(|&id| id as i64));
         }
         actors.extend(self.shoulders.values().flatten().flatten().map(|s| s.actor as i64));
         actors.sort_unstable();
         actors.dedup();
-        let mut list: Vec<String> = self.others.values().map(|o| o.uuid.to_string()).collect();
+        let mut list: Vec<String> = self.listed.values().map(|u| u.to_string()).collect();
         list.sort();
         let (objectives, boss) = self.shown_by_commands();
         Record {
@@ -456,7 +456,6 @@ impl Conn {
         self.forget_commands(&rec.objectives, rec.boss);
 
         // The player's own state, as after a join.
-        self.others = join.others.into_iter().map(|p| (p.id, p)).collect();
         self.game_mode_event(join.gamemode);
         self.own_setup();
         self.event(&Event::Time(join.time.clone()));
@@ -464,9 +463,7 @@ impl Conn {
         if (rain, thunder) != (self.rain, self.thunder) {
             self.event(&Event::Weather(crate::game::time::WeatherUpdate { started: None, rain: Some(rain), thunder: Some(thunder) }));
         }
-        let mut others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
-        others.sort_by_key(|p| p.id);
-        self.player_list_add(others.iter());
+        self.player_list_add(join.others.iter());
 
         // The world again (the same blocks, from this game's chunks).
         self.loaded.clear();
@@ -477,13 +474,10 @@ impl Conn {
         if rec.chunks_asked {
             self.update_chunks();
         }
-        // Items, orbs and the like come as the game shows them again (`EntitySpawned`).
+        // Other players, items, orbs and the like come as the game shows them again.
         if rec.playing {
             self.stage = Stage::Playing;
             self.spawn_sent = true;
-            for p in &others {
-                self.add_player(p);
-            }
         } else {
             // Still loading in: the client's own requests bring the rest, as on a join.
             self.stage = Stage::Spawning;

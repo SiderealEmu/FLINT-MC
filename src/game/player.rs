@@ -149,6 +149,8 @@ pub struct Player {
     /// The chunk radius the player's connection keeps sent right now: its tuned view
     /// distance (`net::tune`), 0 until the connection has said. Mobs are shown within it.
     pub chunk_radius: i32,
+    /// The players this player's client has a body of, in id order (sim/player_tracking.rs).
+    pub sees: Vec<i32>,
     /// Burning, breath and freezing (sim/environment.rs).
     pub env: Env,
     /// The saved forms of the parrots on the left and right shoulder (empty: none), and the
@@ -375,6 +377,7 @@ impl Player {
             age: 0,
             view: 0,
             chunk_radius: 0,
+            sees: Vec::new(),
             food: 20,
             saturation: 5.0,
             exhaustion: 0.0,
@@ -549,6 +552,16 @@ impl Player {
     /// Experience dropped on death (vanilla: 7 per level, at most 100).
     pub fn death_xp(&self) -> i32 {
         (self.xp_level * 7).min(100)
+    }
+
+    /// `LivingEntity.tickDeath`: a second after dying the body is taken out of the world.
+    pub fn body_gone(&self) -> bool {
+        self.dead && self.death_ticks >= 20
+    }
+
+    /// A dead Java player whose body is gone sees nobody and nothing until it respawns.
+    pub fn unseeing(&self) -> bool {
+        self.snap.edition == super::Edition::Java && self.body_gone()
     }
 
     /// What others see the player holding and wearing: main hand, offhand, feet..head.
@@ -772,6 +785,7 @@ mod tests {
             name: "t".into(),
             edition: Edition::Java,
             pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
+            gamemode: 0,
             properties: Arc::new([]),
             bedrock: None,
             skin: None,

@@ -190,7 +190,7 @@ impl Conn {
 
     /// The actor of someone this client is shown.
     fn actor_of(&self, uuid: &Uuid) -> Option<i64> {
-        self.others.values().find(|o| o.uuid == *uuid && o.dim == self.dim).map(|o| o.id as i64)
+        self.others.values().find(|o| o.uuid == *uuid).map(|o| o.id as i64)
     }
 
     fn send_waypoint(&mut self, id: &Uuid, action: u8, flags: u32, d: &Dot, actor: Option<i64>) {

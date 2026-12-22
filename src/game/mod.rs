@@ -89,6 +89,9 @@ pub struct PlayerSnapshot {
     pub name: Arc<str>,
     pub edition: Edition,
     pub pos: Pos,
+    /// Survival, creative, adventure, spectator: on the player list (Java) and with the body
+    /// (Bedrock).
+    pub gamemode: u8,
     /// Profile properties (the signed skin texture in online mode).
     pub properties: Arc<[crate::java::auth::Property]>,
     /// What Bedrock viewers need to draw a Bedrock player (None for Java players).
@@ -248,6 +251,7 @@ impl Blast {
 
 #[derive(Debug)]
 pub enum Event {
+    /// Someone came online, in whatever dimension: the player list.
     PlayerJoined(PlayerSnapshot),
     PlayerLeft { id: i32, uuid: Uuid },
     /// Players that moved this tick (Bedrock viewers), and what Java viewers are sent about
@@ -343,14 +347,13 @@ pub enum Event {
     SpinAttack { id: i32, on: bool },
     /// A held or worn item broke (`slot`: 0 main hand, 1 offhand, 2..=5 feet..head).
     ItemBroke { id: i32, slot: u8 },
-    /// A player came back to life somewhere else (others respawn their body).
-    PlayerRespawned(PlayerSnapshot),
+    /// Another player came into view, or bodies the client has went out of it
+    /// (sim/player_tracking.rs).
+    PlayerShown(PlayerSnapshot),
+    PlayersHidden(Vec<i32>),
     /// A player's skin arrived or changed after they joined. `java`: the profile properties
     /// (what Java clients draw) changed; `bedrock`: the Bedrock skin did. Everyone gets it.
     PlayerSkin { player: PlayerSnapshot, java: bool, bedrock: bool },
-    /// Another player went to another dimension: connections in the old one remove them,
-    /// those in the new one show them. Everyone gets it.
-    PlayerDimension(PlayerSnapshot),
     /// This player goes to another dimension (portal, command or respawn).
     ChangeDimension(Box<DimChange>),
     /// Vanilla `blockEvent`: a chest or shulker lid (action 1, param = viewers), a note...
@@ -604,9 +607,6 @@ pub struct DimChange {
     pub portal_cooldown: i32,
     /// The player died and respawns here (the client starts over instead of keeping data).
     pub respawn: bool,
-    /// Players already in the new dimension. (Items, orbs and the like come as the game
-    /// shows them, `EntitySpawned`, as they do after a join.)
-    pub others: Vec<PlayerSnapshot>,
     pub time: time::TimeSync,
     pub weather: Option<(f32, f32)>,
 }

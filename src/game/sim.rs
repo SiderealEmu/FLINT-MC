@@ -179,6 +179,7 @@ mod growth_tests;
 mod plugin_machines;
 mod plugin_perms;
 mod plugin_structures;
+mod player_tracking;
 mod plugins;
 mod rails;
 mod shoulders;
@@ -229,6 +230,8 @@ mod display_tests;
 mod minecart_tests;
 #[cfg(test)]
 mod cart_track_tests;
+#[cfg(test)]
+mod player_tracking_tests;
 #[cfg(test)]
 mod riding_tests;
 #[cfg(test)]
@@ -769,7 +772,7 @@ fn broadcast_to(players: &Players, ev: Event) {
 fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
-        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
+        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
         Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. }),
         _ => false,
     }
@@ -1891,7 +1894,7 @@ impl Sim {
             self.world.spawn()
         };
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2], chat_key: None };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, gamemode: self.s.gamemode, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2], chat_key: None };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -1901,6 +1904,7 @@ impl Sim {
         // The player comes back in the dimension they left from.
         self.enter(p.snap.dim);
         p.last_held = (p.inv.selected, p.inv.held().id);
+        p.snap.gamemode = p.gamemode;
         p.snap.equipment = Arc::new(p.equipment());
         p.melee.no_cooldown = !self.s.combat.cooldown;
         p.refresh_attrs();
@@ -1964,6 +1968,7 @@ impl Sim {
         let mount = p.root_vehicle.take();
         let pearls = std::mem::take(&mut p.pearls);
         self.players.insert(id, p);
+        self.track_players();
         if let Some(mount) = mount {
             self.restore_root_vehicle(id, &mount);
         }
@@ -2174,6 +2179,8 @@ impl Sim {
             // Last: a portal may take the player to another level.
             self.player_portal_tick(id);
         }
+        // Before the mobs, which come with who rides them.
+        self.track_players();
         if runs {
             // The End's dragon fight (vanilla ticks it between block and entity ticks).
             self.fight_tick();
@@ -2431,12 +2438,8 @@ impl Sim {
             p.death_ticks += 1;
             if p.death_ticks == 20 {
                 // The body vanishes for everyone else in a puff of smoke (`tickDeath`).
-                let poof = Arc::new(Event::Poof { id });
-                let ev = Arc::new(Event::EntitiesRemoved(vec![id]));
-                for o in self.players.values().filter(|o| o.snap.id != id) {
-                    let _ = o.tx.send(poof.clone());
-                    let _ = o.tx.send(ev.clone());
-                }
+                self.broadcast(Event::Poof { id });
+                self.body_vanishes(id);
                 self.player_effects_end(id);
             }
             return;
@@ -3873,11 +3876,9 @@ impl Sim {
         p.send(Event::YouRespawned { pos: p.snap.pos });
         // The new body's data for the player itself, as vanilla's new player sends it.
         p.send(Event::Look { id, look: p.snap.look.clone() });
-        let snap = p.snap.clone();
-        let ev = Arc::new(Event::PlayerRespawned(snap));
-        for o in self.players.values().filter(|o| o.snap.id != id) {
-            let _ = o.tx.send(ev.clone());
-        }
+        // A new body, also for those who still have the old one (`PlayerList.respawn`).
+        self.hide_player(id);
+        self.track_players();
         self.reset_post_effects(id);
         self.respawn_anchor_sound(id);
         self.plugin_respawn(id);

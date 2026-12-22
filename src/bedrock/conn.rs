@@ -278,7 +278,10 @@ struct Conn {
     skin_changed: Option<Instant>,
     /// Everyone else online. They are in this client's player list from the start and
     /// spawned as entities once the client is in the world (Stage::Playing).
+    /// The players this client is shown (a body in its world).
     others: HashMap<i32, PlayerSnapshot>,
+    /// The other players on its player list, which holds all who are online.
+    listed: HashMap<i32, Uuid>,
     /// Other players' bodies as this client was last told (survival.rs other_data).
     bodies: HashMap<i32, survival::Shown>,
     /// What this client was last told each inventory slot (and the cursor) holds, with the
@@ -471,6 +474,7 @@ impl Conn {
             skin_task: None,
             skin_changed: None,
             others: HashMap::new(),
+            listed: HashMap::new(),
             bodies: HashMap::new(),
             absorption: 0.0,
             max_health: 20.0,
@@ -1265,7 +1269,6 @@ impl Conn {
         self.world = join.world.clone();
         self.events = Some(rx);
         self.stage = Stage::Spawning;
-        self.others = join.others.into_iter().map(|p| (p.id, p)).collect();
         self.gamemode = join.gamemode;
         self.last_death = join.last_death;
         let clock = join.time.overworld();
@@ -1461,6 +1464,7 @@ impl Conn {
             name: self.name.clone(),
             edition: Edition::Bedrock,
             pos: self.pos,
+            gamemode: self.gamemode,
             properties: Vec::new().into(),
             bedrock: self.profile.clone(),
             skin: self.profile.as_ref().and_then(|p| super::skin::own_view(&p.skin)).map(Arc::from),
@@ -1470,8 +1474,7 @@ impl Conn {
             shoulders: [None; 2],
             chat_key: None,
         };
-        let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
-        self.player_list_add(std::iter::once(&me).chain(others.iter()));
+        self.player_list_add(std::iter::once(&me).chain(join.others.iter()));
         Ok(())
     }
 
@@ -1554,6 +1557,9 @@ impl Conn {
         while let Some(p) = players.next() {
             bytes += skin_of(p).len();
             pending.push(p);
+            if p.id != self.id {
+                self.listed.insert(p.id, p.uuid);
+            }
             if bytes >= SKIN_BYTES_PER_BATCH || players.peek().is_none() {
                 let list = std::mem::take(&mut pending);
                 self.send(PLAYER_LIST, |b| {
@@ -1579,11 +1585,7 @@ impl Conn {
 
     /// Spawn another player's body. Its PlayerList entry (and so its skin) must come first.
     fn add_player(&mut self, p: &PlayerSnapshot) {
-        // Players in other dimensions are only in the player list.
-        if p.dim != self.dim {
-            return;
-        }
-        let gm = game_type(self.gamemode);
+        let gm = game_type(p.gamemode);
         let bedrock = p.edition == crate::game::Edition::Bedrock;
         let turning = survival::blocks(&p.look, 0, bedrock);
         let body = survival::other_body(&p.look, 0, bedrock, turning);
@@ -1625,6 +1627,16 @@ impl Conn {
         self.equipment(p.id, &eq);
         if p.shoulders.iter().any(Option::is_some) {
             self.show_shoulders(p.id, p.shoulders, p.pos, true);
+        }
+    }
+
+    /// Take another player's body away, and what sat on it.
+    fn hide_player(&mut self, id: i32) {
+        self.forget_links(id);
+        self.bodies.remove(&id);
+        if self.others.remove(&id).is_some() && self.stage == Stage::Playing {
+            self.hide_shoulders(id);
+            self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
         }
     }
 
@@ -1784,7 +1796,7 @@ impl Conn {
 
     /// Whether this client has an actor for an entity id (a shown mob, a player here, itself).
     fn shows(&self, id: i32) -> bool {
-        id == self.id || self.mobs.contains_key(&id) || self.others.get(&id).is_some_and(|o| o.dim == self.dim)
+        id == self.id || self.mobs.contains_key(&id) || self.others.contains_key(&id)
     }
 
     /// Seat (or unseat) the riders of a shown mob so the client matches the server: links for
@@ -2028,7 +2040,7 @@ impl Conn {
     fn got_off(&mut self, id: i32) {
         if self.seated.remove(&id)
             && self.stage == Stage::Playing
-            && let Some(o) = self.others.get(&id).filter(|o| o.dim == self.dim)
+            && let Some(o) = self.others.get(&id)
         {
             self.move_player(id, o.pos);
         }
@@ -2381,7 +2393,8 @@ impl Conn {
                 gone.extend((1..=8).map(|k| (i + k) as i64));
             }
         }
-        gone.extend(self.others.values().filter(|o| o.dim == self.dim).map(|o| o.id as i64));
+        gone.extend(self.others.drain().map(|(id, _)| id as i64));
+        self.bodies.clear();
         for id in gone {
             self.send(REMOVE_ACTOR, |b| b.zz64(id));
         }
@@ -2402,9 +2415,6 @@ impl Conn {
         }
         if self.gamemode != c.gamemode {
             self.game_mode_event(c.gamemode);
-        }
-        for o in &c.others {
-            self.others.insert(o.id, o.clone());
         }
         self.loading_screen = self.loading_screen.wrapping_add(1);
         let (dim, p, respawn, screen, id) = (c.dim.bedrock_id(), c.pos, c.respawn, self.loading_screen, self.id);
@@ -2440,9 +2450,6 @@ impl Conn {
         self.teleport(p);
         self.update_chunks();
         if self.stage == Stage::Playing {
-            for o in &c.others {
-                self.add_player(o);
-            }
             let (me, mine, pos) = (self.id, self.my_shoulders, self.pos);
             self.show_shoulders(me, mine, pos, true);
         }
@@ -2815,10 +2822,11 @@ impl Conn {
                 }
             }
             Event::PlayerJoined(p) => {
-                if p.id == self.id {
-                    return;
+                if p.id != self.id {
+                    self.player_list_add(std::iter::once(p));
                 }
-                self.player_list_add(std::iter::once(p));
+            }
+            Event::PlayerShown(p) => {
                 // Known first: what it wears is only sent for a player this client knows.
                 self.others.insert(p.id, p.clone());
                 if self.stage == Stage::Playing {
@@ -2826,23 +2834,21 @@ impl Conn {
                 }
                 self.seat_player(p.id);
             }
+            Event::PlayersHidden(list) => {
+                for &id in list {
+                    self.hide_player(id);
+                }
+            }
             // A player's skin arrived late or changed: the client takes a listed player's
             // skin from the player list entry, so the entry is sent again.
             Event::PlayerSkin { player: p, bedrock, .. } => {
-                if p.id != self.id && self.others.contains_key(&p.id) {
-                    self.others.insert(p.id, p.clone());
-                    if *bedrock {
-                        self.player_list_add(std::iter::once(p));
-                    }
+                if *bedrock && self.listed.contains_key(&p.id) {
+                    self.player_list_add(std::iter::once(p));
                 }
             }
             Event::PlayerLeft { id, uuid } => {
-                self.forget_links(*id);
-                self.bodies.remove(id);
-                if self.others.remove(id).is_some() && self.stage == Stage::Playing {
-                    self.hide_shoulders(*id);
-                    self.send(REMOVE_ACTOR, |b| b.zz64(*id as i64));
-                }
+                self.hide_player(*id);
+                self.listed.remove(id);
                 self.waypoint_left(uuid);
                 self.player_list_remove(uuid);
             }
@@ -2856,7 +2862,7 @@ impl Conn {
                         let turned = angle_byte(o.pos.yaw) != angle_byte(m.pos.yaw) || angle_byte(o.pos.pitch) != angle_byte(m.pos.pitch);
                         o.pos = m.pos;
                         // A rider goes where the vehicle goes.
-                        if playing && o.dim == self.dim && (turned || !self.seated.contains(&m.id)) {
+                        if playing && (turned || !self.seated.contains(&m.id)) {
                             self.move_player(m.id, m.pos);
                         }
                     }
@@ -3106,20 +3112,6 @@ impl Conn {
                 });
             }
             Event::SpinAttack { id, on } => self.spin_attack(*id, *on),
-            // Someone else respawned or went to another dimension: gone from here, or
-            // arrived here.
-            Event::PlayerRespawned(p) | Event::PlayerDimension(p) => {
-                if p.id != self.id && self.others.contains_key(&p.id) {
-                    let was_here = self.others.insert(p.id, p.clone()).is_some_and(|o| o.dim == self.dim);
-                    if self.stage == Stage::Playing {
-                        if was_here {
-                            self.hide_shoulders(p.id);
-                            self.send(REMOVE_ACTOR, |b| b.zz64(p.id as i64));
-                        }
-                        self.add_player(p);
-                    }
-                }
-            }
             Event::Shoulders { id, shoulders } => {
                 let playing = self.stage == Stage::Playing;
                 if *id == self.id {
@@ -3130,8 +3122,8 @@ impl Conn {
                     }
                 } else if let Some(o) = self.others.get_mut(id) {
                     o.shoulders = *shoulders;
-                    let (pos, here) = (o.pos, o.dim == self.dim);
-                    if playing && here {
+                    let pos = o.pos;
+                    if playing {
                         self.show_shoulders(*id, *shoulders, pos, false);
                     }
                 }
