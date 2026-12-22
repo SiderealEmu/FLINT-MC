@@ -182,14 +182,26 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   out of the walls it would otherwise stand in, and an egg's chick hatches only where it
   has room. Passengers of a boat stay dry up to its
   rim until it goes under.
-- What blocks do to whoever passes through them is one piece of code for mobs, vehicles,
-  items, orbs, falling blocks, TNT and everything shot or thrown (src/game/mob/way.rs, a port
+- What blocks do to whoever passes through them is one piece of code for players, mobs,
+  vehicles, items, orbs, falling blocks, TNT and everything shot or thrown (src/game/mob/way.rs, a port
   of `Entity.checkInsideBlocks`). It follows each move of the tick axis by axis and block by
   block, so nothing is too fast for a sheet of fire or a tripwire, and it keeps the order: an
   item flung through fire and then powder snow is cold again and has melted the snow, one
   flung through snow and then fire burns and the snow stays. Fire, lava, water, cauldrons,
   cobwebs, bubble columns, honey, plates, wires, buttons and portals are all met this way.
   Shots remember how far they fell, so powder snow catches an arrow that comes from high up.
+  A player's way is made of the moves its client sent since the last tick and of the step the
+  server makes with its own copy of the player (src/game/sim/player_blocks.rs), so somebody
+  who runs or falls fast sets off every tripwire on the way and is caught by a cobweb between
+  two positions.
+- Where a Java client says it is, is checked as vanilla does it
+  (src/game/sim/player_moves.rs): the server makes the same move with its own copy, with
+  walls, steps, edges while sneaking, cobwebs, boats and the world border. Whoever went more
+  than 10 blocks in one move (17 with an elytra), came out a quarter of a block away from
+  where the server got, or is inside something it was not in before, is put back. The rules
+  `player_movement_check` and `elytra_movement_check` turn the first of these off. Test
+  clients have to walk: a jump of 20 blocks is refused on Flint now as on vanilla. Bedrock
+  clients are only held to the world border so far.
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
   under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two
@@ -1797,7 +1809,13 @@ identity, so a login naming a player who is already on the console is taken as a
   cacti, water, lava and cauldrons, several in one tick, burning or not, and over plates and
   tripwires) and `blocks_down.txt` (251 scenes: the same falling into shafts with those,
   bubble columns, honey walls, dripleaves, magma and scaffolding). 89,000 lines, tick by tick,
-  and no line differs from vanilla.
+  and no line differs from vanilla. For players: unit tests in `sim/player_blocks_tests.rs`
+  (6) and `sim/player_moves_tests.rs` (8), and
+  [`tools/through_bot.py`](../tools/through_bot.py), 16 clients that run, fall, hang, slide
+  and are hit in 206 scenes, one move for each tick. Place, ground, fall distance, speed,
+  health, fire, cold and the blocks around them are compared with vanilla's
+  (`tools/parity/player_ways.txt`, 3,855 ticks): no number differs. On a fresh flat world:
+  `python3 tools/through_bot.py <host> <port> <out-dir> <rcon-port> <password>`.
 - **Redstone ore.** Unit tests in `sim/redstone_ore_tests.rs` (5), one scenario
   (`redstone_ore.txt`: an item, an orb, a pig, a boat, an armour stand, a minecart, falling
   sand, primed TNT and a cushion over ore, and one left alone; 464 values, tick by tick)

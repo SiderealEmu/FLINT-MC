@@ -32,7 +32,6 @@ impl Two {
             self.t.tick += 1;
             self.t.tick_player(self.a);
             self.t.player_environment(self.a);
-            self.t.player_server_motion(self.a);
         }
     }
 
@@ -41,7 +40,16 @@ impl Two {
     }
 
     fn go(&mut self, to: [f64; 3], on_ground: bool) {
-        self.t.moved(self.a, Pos { x: to[0], y: to[1], z: to[2], yaw: 0.0, pitch: 0.0, on_ground });
+        let to = Pos { x: to[0], y: to[1], z: to[2], yaw: 0.0, pitch: 0.0, on_ground };
+        let p = self.t.players.get_mut(&self.a).unwrap();
+        let from = p.snap.pos;
+        if (to.x - from.x).abs().max((to.y - from.y).abs()) > 6.0 {
+            // Further than anybody walks: put there.
+            (p.snap.pos, p.melee.grounded, p.fall_distance) = (to, on_ground, 0.0);
+            p.env.moves.clear();
+        } else {
+            self.t.moved(self.a, to);
+        }
     }
 
     /// One tick at a time along +x; what the listener hears.

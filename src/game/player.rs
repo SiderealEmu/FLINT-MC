@@ -70,6 +70,8 @@ pub struct Player {
     pub exhaustion: f32,
     pub food_timer: u32,
     pub fall_distance: f64,
+    /// A fall ended since the advancements last looked (`resetFallDistance`).
+    pub fall_ended: bool,
     /// `spawnExtraParticlesOnFall`: the landing after a mace smash throws up dust.
     pub smash_landing: bool,
     /// Frost Walker and Soul Speed (sim/enchant_effects.rs).
@@ -245,8 +247,18 @@ pub struct Env {
     /// Holding the sneak key (careful steps don't burn on magma blocks).
     pub sneaking: bool,
     pub extinguish_cooldown: i32,
-    /// Where the player was at the last environment tick (berry bushes hurt the moving).
-    pub last_pos: Option<[f64; 3]>,
+    /// `movementThisTick`: the moves whose blocks count at the next environment tick, and how
+    /// often the player had been put somewhere (`placed`) when they were made.
+    pub moves: Vec<super::mob::way::Move>,
+    pub moves_since: u32,
+    /// The client's moves since the last tick.
+    pub steps: super::sim::player_moves::Steps,
+    /// `stuckSpeedMultiplier`: what a cobweb, berry bush or powder snow makes of the next move.
+    pub held: [f64; 3],
+    /// Water touched on the way since the last environment tick: it catches a fall.
+    pub touched_water: bool,
+    /// How deep in lava (`getFluidHeight`).
+    pub lava_depth: f64,
     /// The air supply the client was last told.
     pub air_sent: i32,
     /// Arrows and bee stingers stuck in the player, and what counts down to the next one
@@ -300,7 +312,7 @@ pub struct PortalState {
 
 impl Default for Env {
     fn default() -> Env {
-        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, under: false, in_lava: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
+        Env { fire: -20, air: 300, steps: Default::default(), frozen: 0, in_powder_snow: false, in_water: false, under: false, in_lava: false, sneaking: false, extinguish_cooldown: 0, moves: Vec::new(), moves_since: 0, held: [0.0; 3], touched_water: false, lava_depth: 0.0, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
     }
 }
 
@@ -420,6 +432,7 @@ impl Player {
             exhaustion: 0.0,
             food_timer: 0,
             fall_distance: 0.0,
+            fall_ended: false,
             smash_landing: false,
             boots: Default::default(),
             fx: None,
@@ -790,10 +803,9 @@ impl Player {
         c.insert("DataVersion", Tag::Int(crate::data::generated::DATA_VERSION));
         c.insert("Pos", Tag::List(6, vec![Tag::Double(p.x), Tag::Double(p.y), Tag::Double(p.z)]));
         c.insert("Rotation", Tag::List(5, vec![Tag::Float(p.yaw), Tag::Float(p.pitch)]));
-        if c.get("Motion").is_none() {
-            c.insert("Motion", Tag::List(6, vec![Tag::Double(0.0); 3]));
-        }
-        c.insert("OnGround", Tag::Byte(p.on_ground as i8));
+        // The speed the server knows of (joining sets it to nothing, so it is never read back).
+        c.insert("Motion", Tag::List(6, self.melee.server_vel.iter().map(|&v| Tag::Double(v)).collect()));
+        c.insert("OnGround", Tag::Byte(self.melee.grounded as i8));
         c.insert("Dimension", Tag::String(self.snap.dim.key().into()));
         let u = self.snap.uuid.as_u128();
         c.insert("UUID", Tag::IntArray(vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]));

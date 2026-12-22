@@ -2,10 +2,12 @@
 //! harm, the dust and what those around hear. The faller's own client makes its own sounds.
 //! Mobs do the same where they move (mob/motion.rs).
 
+use super::gameevent::GameCtx;
 use super::update::P;
 use super::*;
 use crate::data::blocks::{flag, registry};
 use crate::game::command_out::CmdEvent;
+use crate::game::gameevent::GameEvent;
 use crate::game::mob::blocks::{Special, special};
 use crate::game::mob::motion;
 use crate::game::particle;
@@ -26,7 +28,8 @@ impl Sim {
         let sneaking = p.env.sneaking;
         let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
         let harmless = !p.survival_like() || p.fly_allowed;
-        let (at, state) = self.player_on_pos(pos, p.width());
+        let (flying, width) = (p.is_flying(), p.width());
+        let (at, state) = self.player_on_pos(pos, width);
         if let Some(p) = self.players.get_mut(&id)
             && std::mem::take(&mut p.smash_landing)
         {
@@ -40,7 +43,7 @@ impl Sim {
             // `HoneyBlock.fallOn`.
             Special::Honey => {
                 self.landing_sound(id, pos, "block.honey_block.slide", 1.0, 1.0);
-                self.broadcast(Event::HoneyDrops { id });
+                self.broadcast(Event::HoneyDrops { id, landed: true });
             }
             Special::PowderSnow if fell >= 4.0 => {
                 self.landing_sound(id, pos, if fell < 7.0 { SMALL } else { BIG }, 1.0, 1.0);
@@ -56,7 +59,7 @@ impl Sim {
             }
             // (Next to nothing is not heard: the 0.086 blocks off the edge of a boat are silent
             // there, 0.1 are not, and a client's 0.1 is a little less.)
-            if !hurt && fell >= 0.099 {
+            if !hurt && fell >= 0.099 && !flying {
                 // Mojang's Bedrock server: others hear every landing, the hard ones as a "fall"
                 // (in creative too, where they do no harm).
                 let hard =
@@ -64,10 +67,13 @@ impl Sim {
                 self.bedrock_landing(id, last, if hard { "fall" } else { "land" }, state);
             }
         }
+        // Sculk feels it.
+        let (_, under) = self.player_support(pos, width, true);
+        self.game_event(GameEvent::HitGround, pos, GameCtx::by_block(Some(id), under));
     }
 
     /// `getOnPosLegacy` for a player on the ground at `pos`: the block it landed on.
-    fn player_on_pos(&self, pos: [f64; 3], width: f64) -> (P, u16) {
+    pub(super) fn player_on_pos(&self, pos: [f64; 3], width: f64) -> (P, u16) {
         let (under, s) = self.player_support(pos, width, true);
         // Something tall (a fence) is itself what one stands on.
         if matches!(special(s), Special::Fence | Special::Wall | Special::FenceGate) {
@@ -132,7 +138,7 @@ impl Sim {
     }
 
     /// `Player.playSound`: for the Java players around but the faller.
-    fn landing_sound(&self, id: i32, pos: [f64; 3], java: &'static str, volume: f32, pitch: f32) {
+    pub(super) fn landing_sound(&self, id: i32, pos: [f64; 3], java: &'static str, volume: f32, pitch: f32) {
         self.broadcast_near_except(
             Some(id),
             pos,

@@ -2,6 +2,7 @@
 //! from game/predicate.rs): `execute if predicate`, `@e[predicate=...]` and `/compute`.
 
 use super::*;
+use crate::game::loot::Rand;
 use crate::game::predicate::*;
 use crate::nbt::{Compound, Tag};
 
@@ -18,10 +19,20 @@ pub(in crate::game::sim) struct LootCtx {
     pub tool: Option<ItemStack>,
     /// What did the damage (`damage_source_properties`).
     pub damage: Option<crate::game::mob::Damage>,
+    /// Who attacked and with what, where that is not who did the damage (`/loot kill`).
+    pub attacker: Option<i32>,
+    pub direct: Option<i32>,
+    /// The player who killed it (`LAST_DAMAGE_PLAYER`), and who clicked on it.
+    pub killer: Option<i32>,
+    pub interacting: Option<i32>,
+    /// How far an explosion reached that blew it up.
+    pub explosion: Option<f32>,
     /// The enchantment's level (`ENCHANTMENT_LEVEL`; 0: none).
     pub level: i32,
     /// Whether its effect at this place already works (`ENCHANTMENT_ACTIVE`).
     pub active: Option<bool>,
+    /// Where the chances come from.
+    pub random: Rand,
 }
 
 /// Nested predicates and providers deeper than this are cut off (a registry entry that
@@ -47,20 +58,16 @@ fn float_to_int(v: f32) -> Result<i32, String> {
 }
 
 /// `Mth.nextFloat`, `Mth.nextInt`.
-fn next_float(min: f32, max: f32) -> f32 {
-    if min >= max { min } else { fastrand::f32() * (max - min) + min }
+fn next_float(random: &Rand, min: f32, max: f32) -> f32 {
+    if min >= max { min } else { random.f32() * (max - min) + min }
 }
 
-fn next_int(min: i32, max: i32) -> i32 {
-    if min >= max { min } else { min + fastrand::i64(0..=(max as i64 - min as i64)) as i32 }
-}
-
-fn pick<T>(l: &[(T, i32)]) -> Option<&T> {
+fn pick<'a, T>(random: &Rand, l: &'a [(T, i32)]) -> Option<&'a T> {
     let total: i64 = l.iter().map(|(_, w)| *w as i64).sum();
     if total <= 0 {
         return None;
     }
-    let mut r = fastrand::i64(0..total);
+    let mut r = random.below(total as usize) as i64;
     for (v, w) in l {
         r -= *w as i64;
         if r < 0 {
@@ -88,8 +95,14 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
             Some(Ok(x)) => test_cond(s, &x, ctx, d),
             _ => false,
         },
-        Cond::RandomChance(p) => fastrand::f32() < get_float(s, p, ctx, d),
-        Cond::RandomChanceUnenchanted(chance) => fastrand::f32() < *chance,
+        Cond::RandomChance(p) => {
+            let p = get_float(s, p, ctx, d);
+            ctx.random.f32() < p
+        }
+        Cond::RandomChanceEnchanted { enchantment, without, with } => {
+            let level = s.zip(loot_entity(s, Target::Attacker, ctx)).map_or(0, |(s, who)| s.worn_level(who, enchantment));
+            ctx.random.f32() < if level > 0 { with.at(level) } else { *without }
+        }
         Cond::Entity { target, pred } => {
             let Some(pred) = pred else { return true };
             match (s, loot_entity(s, *target, ctx)) {
@@ -116,8 +129,9 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
             _ => false,
         },
         Cond::EnchantmentActive(want) => ctx.active == Some(*want),
-        Cond::KilledByPlayer | Cond::EnvAttribute(_) => false,
-        Cond::SurvivesExplosion => true,
+        Cond::KilledByPlayer => ctx.killer.is_some(),
+        Cond::EnvAttribute(_) => false,
+        Cond::SurvivesExplosion => ctx.explosion.is_none_or(|r| ctx.random.f32() <= 1.0 / r),
         Cond::Location { pred, offset } => {
             let Some(o) = ctx.origin else { return false };
             match pred {
@@ -129,7 +143,10 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
             Some((state, pos)) => s.is_some_and(|s| s.block_state_matches(p, state) && s.block_entity_matches(p, pos)),
             None => false,
         },
-        Cond::TableBonus(chances) => fastrand::f32() < chances[0],
+        Cond::TableBonus(enchantment, chances) => {
+            let level = ctx.tool.as_ref().map_or(0, |t| crate::game::enchant::level(t, enchantment)) as usize;
+            ctx.random.f32() < chances[level.min(chances.len() - 1)]
+        }
         Cond::Time { clock, period, value } => {
             let Some(sim) = s else { return false };
             let i = crate::game::time::CLOCKS.iter().position(|c| c == clock);
@@ -149,15 +166,15 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
     }
 }
 
-/// The entity a condition names: commands know `this` and `/compute entity`'s target, the
-/// conditions of enchantments who dealt the damage.
-fn loot_entity(s: Option<&Sim>, t: Target, ctx: &LootCtx) -> Option<i32> {
+/// The entity a condition names.
+pub(super) fn loot_entity(s: Option<&Sim>, t: Target, ctx: &LootCtx) -> Option<i32> {
     match t {
         Target::This => ctx.this,
         Target::TargetEntity => ctx.target,
-        Target::Attacker => ctx.damage.as_ref().and_then(|d| d.attacker),
-        Target::DirectAttacker => ctx.damage.as_ref().and_then(|d| d.direct),
-        _ => None,
+        Target::Attacker => ctx.attacker.or(ctx.damage.as_ref().and_then(|d| d.attacker)),
+        Target::DirectAttacker => ctx.direct.or(ctx.damage.as_ref().and_then(|d| d.direct)),
+        Target::AttackingPlayer => ctx.killer,
+        Target::InteractingEntity => ctx.interacting,
     }
     .filter(|id| s.is_some_and(|s| s.ent(*id).is_some()))
 }
@@ -205,7 +222,7 @@ pub(in crate::game::sim) fn eval_float(s: Option<&Sim>, p: &FloatP, ctx: &LootCt
         },
         FloatP::Uniform(a, b) => {
             let (lo, hi) = (f(a)?, f(b)?);
-            next_float(lo, hi)
+            next_float(&ctx.random, lo, hi)
         }
         FloatP::Unary(op, x) => {
             let v = f(x)?;
@@ -264,7 +281,7 @@ pub(in crate::game::sim) fn eval_float(s: Option<&Sim>, p: &FloatP, ctx: &LootCt
             Some((_, v)) => f(v)?,
             None => f(default)?,
         },
-        FloatP::Weighted(l) => match pick(l) {
+        FloatP::Weighted(l) => match pick(&ctx.random, l) {
             Some(v) => f(v)?,
             None => 0.0,
         },
@@ -292,7 +309,7 @@ pub(in crate::game::sim) fn eval_int(s: Option<&Sim>, p: &IntP, ctx: &LootCtx, d
         },
         IntP::Uniform(a, b) => {
             let (lo, hi) = (f(a)?, f(b)?);
-            next_int(lo, hi)
+            ctx.random.between(lo, hi)
         }
         IntP::Binomial(n, p) => {
             let n = f(n)?;
@@ -300,7 +317,7 @@ pub(in crate::game::sim) fn eval_int(s: Option<&Sim>, p: &IntP, ctx: &LootCtx, d
             if !p.is_finite() {
                 return Err(format!("Invalid value: {}", crate::command::snbt::java_float(p as f64, true)));
             }
-            (0..n.max(0)).filter(|_| fastrand::f32() < p).count() as i32
+            (0..n.max(0)).filter(|_| ctx.random.f32() < p).count() as i32
         }
         IntP::Unary(op, x) => {
             let v = f(x)?;
@@ -362,7 +379,7 @@ pub(in crate::game::sim) fn eval_int(s: Option<&Sim>, p: &IntP, ctx: &LootCtx, d
             Some((_, v)) => f(v)?,
             None => f(default)?,
         },
-        IntP::Weighted(l) => match pick(l) {
+        IntP::Weighted(l) => match pick(&ctx.random, l) {
             Some(v) => f(v)?,
             None => 0,
         },
@@ -483,11 +500,8 @@ impl Sim {
             EPart::Targeted(p) => other(mob.and_then(|m| m.target), p),
             EPart::Team(t) => self.team_of(e.id).as_deref() == Some(t.as_str()),
             EPart::Slots(ranges) => ranges.iter().all(|(slots, ip)| slots.iter().any(|n| self.entity_slot(e.id, *n).is_some_and(|s| self.item_pred_matches(ip, &s)))),
-            EPart::Components(c) => {
-                let have = self.ent_components(e.id);
-                c.0.iter().all(|(k, v)| have.iter().any(|(n, x)| n == crate::command::reader::short_id(k) && Some(x.as_str()) == v.as_str().map(crate::command::reader::short_id)))
-            }
-            EPart::PartialComponents(l) => l.is_empty(),
+            EPart::Components(c) => self.entity_shows(e.id, Some(c), &[]),
+            EPart::PartialComponents(l) => self.entity_shows(e.id, None, l),
             EPart::Tags { any, all, none } => {
                 let tags = self.ent_tags(e.id);
                 any.as_ref().is_none_or(|l| l.iter().any(|t| tags.contains(t))) && none.as_ref().is_none_or(|l| !l.iter().any(|t| tags.contains(t))) && all.as_ref().is_none_or(|l| l.iter().all(|t| tags.contains(t)))
@@ -502,21 +516,22 @@ impl Sim {
                 _ => false,
             },
             EPart::CubeMob(b) => match mob {
-                Some(_) if matches!(e.ty, "minecraft:slime" | "minecraft:magma_cube") => {
+                Some(_) if matches!(e.ty, "minecraft:slime" | "minecraft:magma_cube" | "minecraft:sulfur_cube") => {
                     let size = self.ent_nbt(e.id).and_then(|n| n.int("Size")).unwrap_or(0) + 1;
                     b.matches(size as f64)
                 }
                 _ => false,
             },
             EPart::Raider { has_raid, captain } => {
-                matches!(e.ty, "minecraft:pillager" | "minecraft:vindicator" | "minecraft:evoker" | "minecraft:illusioner" | "minecraft:ravager" | "minecraft:witch") && !has_raid && !captain
+                mob.and_then(|m| self.raider_state(m)) == Some((*has_raid, *captain))
             }
             EPart::Lightning { fire, struck } => match mob.and_then(|m| crate::game::mob::lightning::bolt(m)) {
                 // `getHitEntities` lists the struck entities still alive.
                 Some(b) => fire.matches(b.blocks_set_on_fire as f64) && struck.as_ref().is_none_or(|sp| b.hit.iter().any(|&h| self.ent(h).is_some_and(|x| x.alive) && self.entity_matches(sp, origin, h, d + 1))),
                 None => false,
             },
-            EPart::FishingHook(open) => mob.and_then(|m| crate::game::mob::projectile::hook(m)).is_some_and(|h| open.is_none_or(|o| o == h.open_water)),
+            // (With nothing asked, anything is one.)
+            EPart::FishingHook(open) => open.is_none_or(|o| mob.and_then(|m| crate::game::mob::projectile::hook(m)).is_some_and(|h| o == h.open_water)),
         }
     }
 
@@ -582,13 +597,19 @@ impl Sim {
         r.block_of(s).name == "water" || r.prop(s, "waterlogged") == Some("true") || matches!(r.block_of(s).name, "kelp" | "kelp_plant" | "seagrass" | "tall_seagrass" | "bubble_column")
     }
 
-    /// The data components a mob shows predicates (`sheep/color`, variants), without
-    /// namespaces on either side.
-    fn ent_components(&self, id: i32) -> Vec<(String, String)> {
-        let Some(m) = self.mobs.list.get(&id) else { return Vec::new() };
-        let mut t = crate::game::loot::This::default();
-        m.b.loot_this(m, &mut t);
-        t.components
+    /// The components an entity has (its name, data, `sheep/color`, variants) against exact
+    /// values and tests.
+    fn entity_shows(&self, id: i32, exact: Option<&Compound>, tests: &[CompPred]) -> bool {
+        let have = self.entity_components(id);
+        crate::game::component_tests::matchers(exact, tests, &|name| have.iter().find(|c| c.0 == name).map(|c| std::borrow::Cow::Borrowed(&c.1)))
+    }
+
+    /// `RaiderPredicate`: whether a raider is in a raid or in one's area, and whether it leads
+    /// a patrol.
+    pub(super) fn raider_state(&self, m: &crate::game::mob::Mob) -> Option<(bool, bool)> {
+        use crate::game::mob::{kinds::raider, raid};
+        m.raider.as_ref()?;
+        Some((raider::in_raid(m) || raid::raid_at(&self.raid_infos(), m.block_pos()).is_some(), raider::is_captain(m)))
     }
 
     fn player_pred_matches(&self, pp: &PlayerPred, id: i32, p: &crate::game::player::Player, d: u8) -> bool {
@@ -846,8 +867,7 @@ pub(super) fn distance_matches(d: &Distance, o: [f64; 3], p: [f64; 3]) -> bool {
 
 /// `Mth.ceil(float)`.
 fn java_ceil(v: f32) -> i32 {
-    let i = v as i32;
-    if v > i as f32 { i + 1 } else { i }
+    v.ceil() as i32
 }
 
 /// `Math.round(float)`.

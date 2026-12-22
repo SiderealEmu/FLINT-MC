@@ -187,7 +187,9 @@ impl Sim {
         if !as_rider {
             self.stop_riding(id);
         }
-        let (yaw, pitch, _) = trip.arrive(at.yaw, at.pitch, [0.0; 3]);
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        let (yaw, pitch, vel) = trip.arrive(at.yaw, at.pitch, p.melee.server_vel);
+        p.melee.server_vel = vel;
         let back = self.dim();
         if trip.dim != back {
             // `ServerPlayer.teleport` gets a sleeper up first.
