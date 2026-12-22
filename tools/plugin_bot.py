@@ -49,7 +49,7 @@
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
 # The parts are warden, gems, permissions, items, menus, bank, staff, names, news, worlds and care;
-# all of them when none is named. Each needs only what it names, so with a server each they can run at the same time.
+# all of them when none is named (beetle and cart are pieces of gems). Each needs only what it names, so with a server each they can run at the same time.
 import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
 import javabot
@@ -790,12 +790,12 @@ SET_ENTITY_DATA = 102
 ITEM_DISPLAY = 75
 REMOVE_ENTITIES = 79
 
-def display_values(d):
+def display_values(d, last=14):
     """The display values (index 8 to 14) of a SET_ENTITY_DATA body: interpolation
     start and length, translation, scale and the two rotations, {index: value}."""
     eid, j = rvi(d, 0)
     out = {}
-    while j < len(d) and d[j] != 0xff and d[j] <= 14:
+    while j < len(d) and d[j] != 0xff and d[j] <= last:
         idx = d[j]; ser, j = rvi(d, j + 1)
         if ser in (1, 14, 20): v, j = rvi(d, j)
         elif ser in (0, 8): v = d[j]; j += 1
@@ -1354,7 +1354,8 @@ def gem_beetle(op, host, port):
     unseen = [v.get(0, 0) & 0x20 for e, v, _ in first if e == eid]
     models = {e for e, _, d in first if b'gems:mob/ruby_beetle/%d' % (e - eid - 1) in d}
     expect(riders() == bones and unseen[:1] == [0x20] and models == set(bones), f'they ride it, and it is not to be seen itself ({riders()}, {unseen}, {sorted(models)})')
-    # Every pose is glided to from the moment it comes.
+    # Every pose is glided to from the moment it comes. (It stays where it is for this.)
+    op.run(f'data merge entity @e[type={BEETLE},limit=1] {{NoAI:1b}}', 0.4)
     op.pk.clear()
     op.pump(3)
     idle = data()
@@ -1368,7 +1369,6 @@ def gem_beetle(op, host, port):
     # A ruby has it flutter too; it keeps the ruby.
     op.run('clear', 0.2); op.run('gamemode survival', 0.2)
     op.run('item replace entity @s weapon.mainhand with gems:ruby 3', 0.4)
-    op.run(f'data merge entity @e[type={BEETLE},limit=1] {{NoAI:1b}}', 0.2)
     op.run(f'tp @e[type={BEETLE},limit=1] 72.5 -60 142.5', 0.4)
     op.pump(1.5)
     op.pk.clear()
@@ -1494,6 +1494,89 @@ def structure(op):
     r, turns, lying, standing = swing(5.2)
     expect(all(standing) and passed(op, 'if block %d %d %d minecraft:gold_block' % (x + 5, fy + 1, z)), f'with something in the way they go back to where they came from ({lying}, {standing}, {r})')
     op.run('fill %d %d %d %d %d %d minecraft:air' % (x + 3, fy, z, x + 5, fy + 2, z))
+
+INTERACTION, BLOCK_STATE = 72, 23
+
+def cart(op):
+    """Clicks on blocks of a moving structure (API 0.50): /gems cart makes a cart with a lever
+    that sets it off and a barrel that takes what one holds. Each of the two has an unseen box
+    to click on, where a client that points at the block finds it within its reach."""
+    op.run('gamemode creative'); op.run('fill 66 -60 114 80 -57 128 air')
+    op.run('tp PlugOp 72.5 -60 122.5 0 0', 0.8); op.run('clear')
+    x, y, z = 72.5, -59.5, 124.5
+    op.pk.clear()
+    r = list(op.run('gems cart', 0.6))
+    root = next((int(m.group(1)) for m in (re.search(r'entity (\d+)', t) for t in r) if m), None)
+    boxes = {}
+    def heard():
+        """Where the boxes are now, how big they are, and which are gone."""
+        for p, d in op.pk:
+            if p == 1:
+                eid, j = rvi(d, 0); ty, j = rvi(d, j + 16)
+                if ty == INTERACTION: boxes[eid] = [struct.unpack('>ddd', d[j:j+24]), None]
+            elif p == SET_ENTITY_DATA:
+                e, v = display_values(d)
+                if e in boxes and 8 in v and 9 in v: boxes[e][1] = (v[8], v[9])
+            elif p == POSITION_SYNC:
+                e, j = rvi(d, 0); _, j = rvi(d, j)
+                if e in boxes: boxes[e][0] = struct.unpack('>ddd', d[j:j+24])
+            elif p == MOVE_POS:
+                e, j = rvi(d, 0); _, j = rvi(d, j)
+                if e in boxes: boxes[e][0] = tuple(a + b / 4096 for a, b in zip(boxes[e][0], struct.unpack('>hhh', d[j:j+6])))
+            elif p == REMOVE_ENTITIES:
+                n, j = rvi(d, 0)
+                for _ in range(n):
+                    v, j = rvi(d, j); boxes.pop(v, None)
+    def pointed_at(at):
+        """The box a client finds that looks at a place: the first on the line, up to 3 blocks off."""
+        eye = (op.pos[0], op.pos[1] + 1.62, op.pos[2])
+        way = [b - a for a, b in zip(eye, at)]
+        size = math.sqrt(sum(v * v for v in way))
+        best = None
+        for e, (p, s) in boxes.items():
+            if not s: continue
+            low, high = (p[0] - s[0] / 2, p[1], p[2] - s[0] / 2), (p[0] + s[0] / 2, p[1] + s[1], p[2] + s[0] / 2)
+            into, out = 0.0, 3.0
+            for a, w, l, h in zip(eye, way, low, high):
+                w /= size
+                if abs(w) < 1e-9:
+                    if not l <= a <= h: out = -1
+                    continue
+                t = sorted(((l - a) / w, (h - a) / w)); into, out = max(into, t[0]), min(out, t[1])
+            if into <= out and (best is None or into < best[0]): best = (into, e)
+        return best and best[1]
+    heard()
+    lever, barrel = pointed_at((x + 1, y + 0.7, z)), pointed_at((x - 1, y + 1, z))
+    expect(root is not None and len(boxes) == 2 and None not in (lever, barrel) and lever != barrel, f'the lever and the barrel of a cart have a box each to click on ({r}, {boxes}, {lever}, {barrel})')
+    def click(eid, attack=False, secs=0.4):
+        op.pk.clear(); op.chat.clear()
+        if eid is not None: op.send(*((1, vi(eid)) if attack else (26, vi(eid) + vi(0) + b'\0' + b'\0')))
+        op.pump(secs)
+        said = list(op.chat); heard()
+        return said
+    was = {e: b[0] for e, b in boxes.items()}
+    r = click(lever, secs=1.2)
+    states = [v[BLOCK_STATE] for p, d in op.pk if p == SET_ENTITY_DATA for _, v in [display_values(d, BLOCK_STATE)] if BLOCK_STATE in v]
+    moved = [e for p, d in op.pk if p in (MOVE_POS, POSITION_SYNC) for e in [rvi(d, 0)[0]]]
+    expect(any('Off it goes' in t for t in r) and len(states) == 1 and moved.count(root) >= 3 and moved.count(lever) >= 10 and moved.count(barrel) >= 10,
+           f'a click on the lever flips it and sets the cart off, and the boxes go along ({r}, {states}, {[(e, moved.count(e)) for e in (root, lever, barrel)]})')
+    r = click(lever, secs=0.6)
+    at = [float(v) for v in re.findall(r'(-?[\d.]+)d', ' '.join(op.run(f'data get entity @e[type=block_display,x=72,z=124,distance=..40,sort=nearest,limit=1] Pos', 0.3)))]
+    heard()
+    expect(any('It stops' in t for t in r) and len(at) == 3 and 1.5 < at[0] - x < 4 and abs(at[2] - z) < 1e-6, f'and another stops it ({r}, {at})')
+    # Up to it again, at the barrel this time.
+    op.run('tp PlugOp %.3f ~ 122.5 0 0' % (at[0] - 1), 0.5); heard()
+    op.run('item replace entity PlugOp weapon.mainhand with minecraft:bread 3', 0.3); heard()
+    barrel = pointed_at((at[0] - 1, y + 1, z))
+    r = [click(barrel), click(barrel), click(barrel, attack=True)]
+    held = ' '.join(op.run('data get entity PlugOp SelectedItem', 0.3))
+    expect('In goes one minecraft:bread' in ''.join(r[1]) and any('In the barrel: 2 minecraft:bread' in t for t in r[2]) and 'count: 1' in held, f'the barrel takes what one holds, and a blow tells what is in it ({r}, {held})')
+    op.run('clear', 0.3); r = click(barrel)
+    held = ' '.join(op.run('data get entity PlugOp SelectedItem', 0.3))
+    expect(any('Out comes one minecraft:bread' in t for t in r) and 'minecraft:bread' in held, f'and gives it to an empty hand ({r}, {held})')
+    op.run('tp PlugOp %.3f ~ 114.5 0 0' % (at[0] - 1), 0.6); heard()
+    expect(not boxes, f'out of reach the boxes are gone ({boxes})')
+    op.run('kill @e[type=block_display,x=72,z=124,distance=..40]'); op.run('clear')
 
 def machines(op):
     """A machine of a plugin (API 0.19): a powered gem cutter digs the block in front of it,
@@ -3922,6 +4005,8 @@ def main():
         gem_knight(op, host, port)
     if has_gems and ('gems' in parts or 'beetle' in parts):
         gem_beetle(op, host, port)
+    if has_gems and ('gems' in parts or 'cart' in parts):
+        cart(op)
     if 'permissions' in parts:
         permissions(op, user, folder)
         vanilla_permissions(op, user, folder)

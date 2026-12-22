@@ -1,6 +1,7 @@
 //! Moving structures in the world (plugin API 0.23): blocks are picked up from where they
 //! stand, move and turn as one (`mob::decor::moving`), and are put down again with what
-//! they hold. The plugin API's side is in `plugins`.
+//! they hold. The plugin API's side is in `plugins`, what its blocks hold on the way in
+//! `structure_contents`, and players' clicks on them in `structure_clicks`.
 
 use super::commands::world::{Laid, Laying};
 use super::update::fl;
@@ -26,6 +27,24 @@ fn chunk_of(p: [f64; 3]) -> ChunkPos {
     ChunkPos::of_block(p[0].floor() as i32, p[2].floor() as i32)
 }
 
+/// The light at a block for what is in it, as Java packs it.
+fn light_at(world: &World, [x, y, z]: P) -> i32 {
+    if !world.is_loaded(ChunkPos::of_block(x, z)) {
+        return -1;
+    }
+    let at = |x, y, z| (world.block_light(x, y, z) as i32, world.sky_light(x, y, z) as i32);
+    // Inside something solid: as bright as the brightest side of it.
+    let (block, sky) = if behavior::solid_render(world.get_block(x, y, z)) {
+        let sides = mob::decor::STEP
+            .map(|s| (x + s[0], y + s[1], z + s[2]))
+            .map(|(x, y, z)| if world.is_loaded(ChunkPos::of_block(x, z)) { at(x, y, z) } else { (0, 0) });
+        (sides.iter().map(|l| l.0).max().unwrap_or(0), sides.iter().map(|l| l.1).max().unwrap_or(0))
+    } else {
+        at(x, y, z)
+    };
+    block << 4 | sky << 20
+}
+
 impl Sim {
     /// Move this level's structures a tick on. One waits where the world ahead of it is not
     /// loaded.
@@ -33,34 +52,48 @@ impl Sim {
         if self.mobs.moving.is_empty() {
             return;
         }
+        self.settle_structures();
         let ids: Vec<i32> = self.mobs.moving.keys().copied().collect();
         let world = self.world.clone();
-        let light = |[x, y, z]: P| {
-            if !world.is_loaded(ChunkPos::of_block(x, z)) {
-                return -1;
-            }
-            let at = |x, y, z| (world.block_light(x, y, z) as i32, world.sky_light(x, y, z) as i32);
-            // Inside something solid: as bright as the brightest side of it.
-            let (block, sky) = if behavior::solid_render(world.get_block(x, y, z)) {
-                let sides = mob::decor::STEP
-                    .map(|s| (x + s[0], y + s[1], z + s[2]))
-                    .map(|(x, y, z)| if world.is_loaded(ChunkPos::of_block(x, z)) { at(x, y, z) } else { (0, 0) });
-                (sides.iter().map(|l| l.0).max().unwrap_or(0), sides.iter().map(|l| l.1).max().unwrap_or(0))
-            } else {
-                at(x, y, z)
-            };
-            block << 4 | sky << 20
-        };
         for id in ids {
             let Some(m) = self.mobs.list.get_mut(&id).filter(|m| !m.removed) else { continue };
             let go = world.is_loaded(chunk_of(moving::next_pos(m)));
             let arrived = moving::tick(m, go);
             if moving::wants_light(m) {
-                moving::relight(m, light);
+                moving::relight(m, |p| light_at(&world, p));
             }
             if arrived && self.plugins.wants(Ev::StructureArrive) {
                 let dim = self.dim();
                 self.plugins.arrived.push((dim, id));
+            }
+        }
+    }
+
+    /// Structures whose blocks were changed: players see what they are now. Where other blocks
+    /// can be seen than before, clients get new entities for all of them.
+    pub(super) fn settle_structures(&mut self) {
+        let world = self.world.clone();
+        for id in self.mobs.moving.keys().copied().collect::<Vec<i32>>() {
+            let Some(m) = self.mobs.list.get_mut(&id).filter(|m| !m.removed) else { continue };
+            if !moving::settle(m) {
+                continue;
+            }
+            moving::relight(m, |p| light_at(&world, p));
+            let n = moving::parts(m);
+            let first = self.next_id;
+            for _ in 0..n {
+                self.alloc_id();
+            }
+            let was = self.mobs.moving.insert(id, first..first + n);
+            let mut now = Vec::new();
+            if let Some(m) = self.mobs.list.get_mut(&id) {
+                moving::renumber(m, first);
+                moving::show_parts(m, &mut now);
+            }
+            let gone: Vec<i32> = was.into_iter().flatten().collect();
+            for p in self.players.values().filter(|p| self.mobs.seen.get(&p.snap.id).is_some_and(|s| s.binary_search(&id).is_ok())) {
+                p.send(Event::MobsHidden(gone.clone()));
+                p.send(Event::MobsShown(now.clone()));
             }
         }
     }
@@ -93,7 +126,7 @@ impl Sim {
                 }
                 Box::new(c)
             });
-            parts.push(Part { at: [p[0] - middle[0], p[1] - middle[1], p[2] - middle[2]], state: soaked(state, false), data, was: None });
+            parts.push(Part { data, ..Part::new([p[0] - middle[0], p[1] - middle[1], p[2] - middle[2]], soaked(state, false)) });
             lay.add(p, Laid { pos: p, state, be, before: state });
         }
         if parts.is_empty() {

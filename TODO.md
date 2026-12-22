@@ -477,6 +477,8 @@ side ([guide](plugin-sdk/README.md)).
   scripted clients; the official games still to be tried.
 - [x] Mobs of a plugin's own with a shape and movements of their own, made in Blockbench, for both
   editions with nothing installed (API 0.49)
+- [x] Moving structures with blocks one can click on, change and reach into on the way (levers,
+  chests), on both editions (API 0.50). Tested with scripted clients.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
 - [ ] Moving structures one can stand on, ride and bump into
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own

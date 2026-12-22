@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.49.0;
+package flint:plugin@0.50.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -330,6 +330,9 @@ interface types {
         block(block-pos),
         /// Any entity but a player, by its id.
         entity(s32),
+        /// A block of a moving structure, the same kinds as in the world. What it was given
+        /// before it was picked up is still there, and goes back into the world with it.
+        structure(structure-pos),
     }
 
     /// What kind of things a tag lists.
@@ -392,6 +395,48 @@ interface types {
         moving: bool,
         /// How many blocks it is made of (`structure-blocks` lists them).
         blocks: u32,
+    }
+
+    /// A place in a moving structure, as it was before any turn: counted from the block the
+    /// structure turns round, like the places of `structure-blocks`.
+    record structure-pos {
+        /// The structure's entity id.
+        structure: s32,
+        x: s32,
+        y: s32,
+        z: s32,
+    }
+
+    /// Which blocks of a moving structure players can click on (`set-structure-clicks`).
+    variant structure-clicks {
+        /// None of them, as it is for a new structure: clicks go through it.
+        none,
+        /// All of them, also those that are added later.
+        all,
+        /// The ones at these places (the `structure` in them is not looked at), and no others.
+        these(list<structure-pos>),
+    }
+
+    /// A block of a moving structure that a line meets or that was clicked on.
+    record structure-hit {
+        pos: structure-pos,
+        /// Its id, with its state.
+        block: string,
+        /// The side of it, before any turn: `up` is the top of the block even when the
+        /// structure stands on its head.
+        face: direction,
+        /// Where in the world that is.
+        at: vec3,
+        /// How far from where the line starts (from the player's eyes, for a click).
+        distance: f64,
+    }
+
+    /// A click on a block of a moving structure (`on-structure-click`).
+    record structure-click {
+        target: structure-hit,
+        /// The button that hits and digs; else it is the one that uses things.
+        attack: bool,
+        hand: hand,
     }
 
     /// What a block is like (`get-block-info`).
@@ -2036,7 +2081,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team};
+    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -2530,8 +2575,9 @@ interface server {
     ///
     /// A structure is one entity, saved with the world wherever it is. Players see its
     /// blocks move and turn smoothly, lit as the place they are in, and pass through them:
-    /// it is not solid, nobody can stand on it, and its blocks do nothing until they are
-    /// put down.
+    /// it is not solid, nobody can stand on it, and its blocks do nothing by themselves until
+    /// they are put down. What they hold can be reached (`structure-container`), and players
+    /// can click on those that are made to take clicks (`set-structure-clicks`).
     spawn-structure: func(blocks: list<structure-block>, at: location) -> result<s32, string>;
     /// Pick blocks up from the world as a moving structure, with what they hold (a chest
     /// keeps its items). They all are in `middle`'s dimension; `middle` is the block it
@@ -2555,6 +2601,45 @@ interface server {
     get-structure: func(id: s32) -> option<structure>;
     /// The blocks of a structure as they were before any turn.
     structure-blocks: func(id: s32) -> list<structure-block>;
+    /// Let players click on blocks of a structure, with either button: `on-structure-click`
+    /// tells of it. It is saved with the structure. Clicks reach as far as they do for blocks
+    /// of the world, on both editions, and nothing in the way lets them through. A block that
+    /// can be clicked on takes the click: a player who looks at it can't eat, place a block
+    /// behind it or draw a bow, so pick the ones that do something (levers, chests, seats)
+    /// over all of them where players spend time.
+    set-structure-clicks: func(id: s32, blocks: structure-clicks) -> result<_, string>;
+    /// The first block of any moving structure on a line, clickable or not: what a player
+    /// looks at, with `eye-location` and its direction. The blocks of the world are not
+    /// looked at (`raycast` does that). At most 128 blocks.
+    raycast-structures: func(start: location, direction: vec3, distance: f64) -> option<structure-hit>;
+    /// Where in the world a point of a structure is now. The point is as it was before any
+    /// turn, from the middle of the block the structure turns round: `2 0 0` is the middle of
+    /// the block two to the east of that one. None for any other entity.
+    structure-point: func(id: s32, point: vec3) -> option<vec3>;
+    /// One block of a structure, with its state. None where it has none.
+    structure-block-at: func(pos: structure-pos) -> option<string>;
+    /// Change one block of a structure: `none` (or air) takes it away, and a new place adds
+    /// one. A block of the same kind keeps what it holds, any other starts empty: take the
+    /// items out first. Players see it at once. A structure always has a block; take the
+    /// entity away (`remove-entity`) to be rid of all of it. Fails for an unknown block, a
+    /// place more than 512 blocks off, or more than 2048 blocks.
+    set-structure-block: func(pos: structure-pos, block: option<string>) -> result<_, string>;
+    /// The slots of a chest, barrel, hopper, furnace, plugin block or other block of a
+    /// structure that hoppers can reach into. (Halves of a double chest hold their own items.)
+    /// None when the block holds none.
+    structure-container: func(pos: structure-pos) -> option<list<option<item-stack>>>;
+    /// Set one of those slots; none empties it. Fails for what does not go in there.
+    set-structure-slot: func(pos: structure-pos, slot: u32, item: option<item-stack>) -> result<_, string>;
+    /// Put items into a block of a structure as `insert-item` does in the world. `side` is the
+    /// block's own, before any turn. Returns what did not fit.
+    structure-insert: func(pos: structure-pos, item: item-stack, side: option<direction>) -> result<option<item-stack>, string>;
+    /// Take items out of a block of a structure as `extract-item` does in the world.
+    structure-extract: func(pos: structure-pos, id: option<string>, count: u8, side: option<direction>) -> result<option<item-stack>, string>;
+    /// What a block of a structure keeps, as SNBT (`block-data` for the world). None for blocks
+    /// that keep nothing.
+    structure-data: func(pos: structure-pos) -> option<string>;
+    /// Merge SNBT into what a block of a structure keeps (`merge-block-data` for the world).
+    merge-structure-data: func(pos: structure-pos, data: string) -> result<_, string>;
     /// The moving structures in the loaded world, whoever made them. (Entity ids change with
     /// a restart, `get-entity`'s uuid does not: keep that to find one again.)
     structures: func() -> list<s32>;
@@ -2863,7 +2948,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, announcement, teleport-cause, weather};
+    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, announcement, teleport-cause, weather, structure-click};
 
     // ----- players coming and going -----
 
@@ -3078,6 +3163,10 @@ interface events {
     /// in which its place was not loaded it goes on its way by itself, and this still comes
     /// when it is there: the moment to put it down (`land-structure`).
     on-structure-arrive: func(id: s32) -> outcome;
+    /// A player clicked on a block of a moving structure that can be clicked on
+    /// (`set-structure-clicks`). Nothing else comes of the click, so there is nothing to
+    /// cancel. Every plugin hears of every structure's: look at `target.pos.structure`.
+    on-structure-click: func(player: player, click: structure-click) -> outcome;
     /// Chunks this plugin asked for (`hold-chunks`, with the same list) are all there. Only
     /// that plugin hears of it.
     on-chunks-ready: func(chunks: list<chunk-pos>) -> outcome;

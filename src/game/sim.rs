@@ -239,6 +239,10 @@ mod plugin_shape_tests;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
+mod structure_clicks;
+#[cfg(test)]
+mod structure_click_tests;
+mod structure_contents;
 mod plugin_worlds;
 mod plugin_scores;
 mod plugin_slots;
@@ -1982,11 +1986,12 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z, data } => self.pick_block(id, [x, y, z], data),
             ToGame::PickEntity { id, target, data } => self.pick_entity(id, target, data),
+            ToGame::Attack { id, target } if self.grip_clicked(id, target, 0, true) => {}
             ToGame::Attack { id, target } if self.within_border(target) => self.attack(id, target),
             ToGame::Attack { .. } => {}
             ToGame::InteractEntity { id, target, hand, at } => {
                 self.arm_click(id, hand);
-                if self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
+                if !self.grip_clicked(id, target, hand, false) && self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
                     self.interact_mob_at(id, target, hand, at)
                 }
             }

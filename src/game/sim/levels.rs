@@ -357,6 +357,7 @@ impl Sim {
         self.close_screen(id, true);
         self.stop_using(id);
         self.mobs.seen.remove(&id);
+        self.mobs.grips.remove(&id);
         self.mobs.seen_entities.remove(&id);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dig.take().is_some() {
