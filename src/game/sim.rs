@@ -15,7 +15,7 @@ use crate::game::kind::{self, Kind};
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::items::{self, block_extra, tags};
-use crate::world::{ChunkPos, World};
+use crate::world::{ChunkPos, Near, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
@@ -575,7 +575,7 @@ struct Sim {
     /// Every dimension's world, and the levels that are not active.
     worlds: Arc<crate::world::Worlds>,
     levels: Vec<Option<Box<levels::Level>>>,
-    entities: HashMap<i32, Entity>,
+    entities: rustc_hash::FxHashMap<i32, Entity>,
     next_id: i32,
     tick: u64,
     online: Arc<AtomicUsize>,
@@ -773,7 +773,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
+        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
         Dim::every().for_each(|d| sim.border_moved(d));

@@ -260,14 +260,14 @@ fn yaw_toward(from: [f64; 3], at: P) -> f32 {
 }
 
 /// Blocks of one world, loading chunks if need be (a spawn point can be far from anyone).
-pub(super) struct Live<'a>(pub(super) &'a World);
+pub(super) struct Live<'a>(pub(super) &'a World, pub(super) &'a Near);
 
 impl BlockView for Live<'_> {
     fn lids(&self, f: &mut dyn FnMut(Aabb)) {
         self.0.lids.each(|min, max| f(Aabb { min, max }));
     }
     fn block(&self, x: i32, y: i32, z: i32) -> u16 {
-        self.0.get_block(x, y, z)
+        self.0.block_near(self.1, x, y, z)
     }
     fn loaded(&self, _x: i32, _z: i32) -> bool {
         true
@@ -353,7 +353,8 @@ fn bed_stand_up(w: &World, bed: P, forward: u8, yaw: f32, body: Body) -> Option<
         (sx + fx, sz + fz),
     ];
     let above = [(0, 0), (-fx, -fz)];
-    let v = Live(w);
+    let near = Near::default();
+    let v = Live(w, &near);
     let find =
         |base: P, offsets: &[(i32, i32)], careful: bool| offsets.iter().find_map(|&(dx, dz)| safe_spot(&v, [base[0] + dx, base[1], base[2] + dz], careful, body));
     let below = rel(bed, DOWN);
@@ -376,7 +377,8 @@ const ANCHOR_AROUND: [(i32, i32); 8] = [(0, -1), (-1, 0), (0, 1), (1, 0), (-1, -
 /// `RespawnAnchorBlock.findStandUpPosition`: around the anchor, then a block lower, then a
 /// block higher, then on top.
 fn anchor_stand_up(w: &World, at: P) -> Option<[f64; 3]> {
-    let v = Live(w);
+    let near = Near::default();
+    let v = Live(w, &near);
     let mut offsets: Vec<P> = Vec::with_capacity(25);
     for dy in [0, -1, 1] {
         offsets.extend(ANCHOR_AROUND.iter().map(|&(dx, dz)| [dx, dy, dz]));
@@ -606,7 +608,7 @@ impl Sim {
 
     /// `AbstractBedBlock.getSleepHeight` (mob/sleep.rs).
     fn sleep_height(&self, bed: P, _state: u16) -> Option<f64> {
-        mob::sleep::sleep_height(&Live(&self.world), bed)
+        mob::sleep::sleep_height(&Live(&self.world, &Near::default()), bed)
     }
 
     /// `LivingEntity.startSleeping` and `ServerPlayer`'s: on the bed, which is now occupied.

@@ -29,6 +29,7 @@ use encode::{BedrockChunk, JavaChunk};
 use light::LightView;
 use parking_lot::{Mutex, RwLock};
 use region::RegionStore;
+use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
@@ -94,6 +95,20 @@ pub struct LiveChunk {
     /// The worldgen heightmaps (WORLD_SURFACE_WG, OCEAN_FLOOR_WG) as vanilla's live chunk
     /// has them: made when first asked for and never updated, gone when the chunk unloads.
     wg_heights: Mutex<WgHeights>,
+}
+
+/// The loaded chunks a run of block reads (`World::block_near`) has met: reading another block
+/// of one of them takes no lookup. It holds the chunks themselves, not copies, so what changes
+/// in the meantime is read as it is. Chunks in it do not unload: keep one for a tick at most.
+pub struct Near {
+    /// One place for each chunk of an area of 8 x 8.
+    chunks: RefCell<[Option<(ChunkPos, Arc<LiveChunk>)>; 64]>,
+}
+
+impl Default for Near {
+    fn default() -> Near {
+        Near { chunks: RefCell::new([const { None }; 64]) }
+    }
 }
 
 /// A chunk's two worldgen heightmaps (first free y per column), each None until asked for.
@@ -1451,6 +1466,33 @@ impl World {
             return ids::AIR;
         }
         self.live(ChunkPos::of_block(x, z)).chunk.read().get(x & 15, y - min_y(), z & 15)
+    }
+
+    /// `get_block` for many reads close together.
+    #[inline]
+    pub fn block_near(&self, near: &Near, x: i32, y: i32, z: i32) -> u16 {
+        self.read_near(near, x, y, z, |pos| Some(self.live(pos))).unwrap_or(ids::AIR)
+    }
+
+    /// `loaded_block` for many reads close together.
+    #[inline]
+    pub fn loaded_block_near(&self, near: &Near, x: i32, y: i32, z: i32) -> Option<u16> {
+        self.read_near(near, x, y, z, |pos| self.loaded(pos))
+    }
+
+    #[inline]
+    fn read_near(&self, near: &Near, x: i32, y: i32, z: i32, find: impl FnOnce(ChunkPos) -> Option<Arc<LiveChunk>>) -> Option<u16> {
+        if !self.dim.contains_y(y) {
+            return Some(ids::AIR);
+        }
+        let pos = ChunkPos::of_block(x, z);
+        let mut chunks = near.chunks.borrow_mut();
+        let place = &mut chunks[((pos.x & 7) << 3 | (pos.z & 7)) as usize];
+        let l = match place {
+            Some((p, l)) if *p == pos => l,
+            _ => &place.insert((pos, find(pos)?)).1,
+        };
+        Some(l.chunk.read().get(x & 15, y - min_y(), z & 15))
     }
 
     /// Sky light at a block (15 above the world, 0 below it; always 0 in the Nether).

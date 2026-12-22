@@ -36,6 +36,7 @@ pub(super) struct Ride {
 /// What the ticks of light entities need besides the entity: made once for a run of them.
 pub(super) struct Pass {
     world: Arc<World>,
+    near: Near,
     /// Boats and the like, which stop items and orbs: the bottom of the stack each is in, and
     /// its box. The boxes again without it.
     solids: Vec<(i32, Aabb)>,
@@ -137,6 +138,7 @@ impl Sim {
         solids.sort_unstable_by_key(|s| s.0);
         Pass {
             world: self.world.clone(),
+            near: Near::default(),
             boxes: solids.iter().map(|s| s.2).collect(),
             solids: solids.into_iter().map(|s| (s.1, s.2)).collect(),
             room: Vec::new(),
@@ -239,7 +241,7 @@ impl Sim {
             e.invulnerable_time -= 1;
         }
         e.ticks = e.ticks.wrapping_add(1);
-        let mut room = Room { v: Live(&pass.world), solids: &pass.boxes, boxes: &mut pass.room, gone: &mut pass.gone };
+        let mut room = Room { v: Live(&pass.world, &pass.near), solids: &pass.boxes, boxes: &mut pass.room, gone: &mut pass.gone };
         // `Entity.canCollideWith`: a boat does not stop what is in the same stack.
         let mut others = Vec::new();
         if e.ride.is_some() && !pass.solids.is_empty() {
