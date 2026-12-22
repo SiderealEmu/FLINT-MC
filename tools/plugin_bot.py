@@ -1132,7 +1132,8 @@ def plants(op):
     op.events.clear()
     for age in (0, 5, 1):
         op.run('setblock %d %d %d minecraft:sugar_cane[age=%d]' % (*cane, age))
-    real = updates(op, cane)
+    # (0: without water next to it a cane does not stay)
+    real = [s for s in updates(op, cane) if s]
     plain = real[0] if real else -1000
     want = {m: plain + offset('sugar_cane', s) for (m, _, _), s in SPARE['sugar_cane'].items()}
     expect(set(real) == {plain} and plain not in want.values(), f'real sugar canes are never sent as a state that shows a plugin\'s plant ({real}, {want})')
