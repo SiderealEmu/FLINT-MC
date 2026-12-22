@@ -1328,7 +1328,10 @@ pub struct Mob {
     pub invulnerable_time: i32,
     pub last_hurt: f32,
     pub last_hurt_by_mob: Option<i32>,
+    /// Its UUID: what is saved. Known without the id when it was read from data.
+    pub last_hurt_by_uuid: Option<Uuid>,
     pub last_hurt_by_mob_time: u32,
+    /// (Id 0: read from data, and that player has not been seen since.)
     pub last_hurt_by_player: Option<(i32, Uuid)>,
     pub last_hurt_by_player_time: i32,
     pub last_hurt_mob: Option<i32>,
@@ -1621,6 +1624,7 @@ impl Mob {
             invulnerable_time: 0,
             last_hurt: 0.0,
             last_hurt_by_mob: None,
+            last_hurt_by_uuid: None,
             last_hurt_by_mob_time: 0,
             last_hurt_by_player: None,
             last_hurt_by_player_time: 0,
