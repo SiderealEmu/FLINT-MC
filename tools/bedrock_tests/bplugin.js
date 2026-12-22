@@ -881,8 +881,10 @@ async function gemTaps(c, run, eye) {
   const act = (action, face) => input(c, eye, { block_action: [{ action, position: log, face }] })
   const back = () => (c.got.update_block || []).filter(p => p.position.x === log.x && p.position.y === log.y && p.position.z === log.z && p.layer === 0).length
   const taps = []
-  for (const mode of ['creative', 'survival']) {
+  // (Twice in creative mode: there every click is a hit of its own.)
+  for (const mode of ['creative', 'creative', 'survival']) {
     await run(`/gamemode ${mode}`)
+    if (mode === 'survival') act('abort_break', 4)
     c.got.text = []; c.got.update_block = []
     act('start_break', 4)
     await sleep(300)

@@ -20,6 +20,7 @@
 pub mod content;
 pub mod db;
 pub mod item_uses;
+pub mod land;
 pub mod loot;
 pub mod models;
 pub mod net;
@@ -95,9 +96,11 @@ pub fn preload(s: &Settings) {
     let mut declared = rt.content();
     let declared_recipes = std::mem::take(&mut declared.recipes);
     let declared_loot = std::mem::take(&mut declared.loot);
+    let declared_land = std::mem::take(&mut declared.land);
     let checked = content::check(declared);
     let recipes = recipes::check(declared_recipes, &checked.item_stacks());
     let loot = loot::check(declared_loot, &checked.item_stacks());
+    let land = land::check(declared_land);
     // Blocks first: every block table is built from the block registry, and the registry
     // is built the first time anything asks for it, which building the packs does.
     let customs = checked.customs();
@@ -132,6 +135,10 @@ pub fn preload(s: &Settings) {
         log::info!("Plugins change {} loot table(s) or folder(s) of them", loot.len());
         loot::install(loot);
     }
+    // After the blocks, which it is made of.
+    if !land.is_empty() {
+        log::info!("Plugins add {} thing(s) to newly made land", land::install(land));
+    }
     *s.preloaded.0.lock() = Some(Box::new(rt));
 }
 
@@ -141,16 +148,18 @@ pub fn content_differs(rt: &mut Runtime) -> bool {
     let mut declared = rt.content();
     let declared_recipes = std::mem::take(&mut declared.recipes);
     let declared_loot = std::mem::take(&mut declared.loot);
+    let declared_land = std::mem::take(&mut declared.land);
     let checked = content::check(declared);
     let fresh_recipes = recipes::check(declared_recipes, &checked.item_stacks());
     let fresh_loot = loot::check(declared_loot, &checked.item_stacks());
+    let fresh_land = land::check(declared_land);
     let fresh = content::Registry::build(checked, crate::bedrock::first_custom_item_id());
     let same = match (content::get(), fresh) {
         (None, None) => true,
         (Some(have), Some(new)) => have.same_as(&new),
         _ => false,
     };
-    !same || recipes::get() != fresh_recipes.as_slice() || loot::get() != fresh_loot.as_slice()
+    !same || recipes::get() != fresh_recipes.as_slice() || loot::get() != fresh_loot.as_slice() || land::get() != fresh_land.as_slice()
 }
 
 /// Kinds of events, as bits of a mask: which ones some plugin wants.

@@ -704,6 +704,7 @@ def gems(op, user, out, host, port):
     crusher(op)
     wet_blocks(op, states[2], shaped)
     structure(op)
+    land(op)
     holders(op)
     taps(op)
 
@@ -902,8 +903,10 @@ def see_through(op):
     expect(len(set(stands)) == 1 and stands[0] - sent[0] == offset('waxed_lightning_rod', 'facing=up,powered=true,waterlogged=false') - offset('waxed_lightning_rod', 'facing=east,powered=true,waterlogged=false')
            and passed(op, 'if block %d %d %d gems:drive_shaft[axis=y]' % up), f'each way it lies is a rod that way ({stands}, {sent})')
     op.pk.clear()
-    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    # (With an empty hand: the wand in the first slot digs nothing.)
+    op.send(54, struct.pack('>h', 8)); op.pump(0.2)
     op.dig(*lying); op.pump(0.5)
+    op.send(54, struct.pack('>h', 0))
     gone = []
     for d in op.got(REMOVE_ENTITIES):
         n, j = rvi(d, 0)
@@ -1045,6 +1048,24 @@ def taps(op):
     op.sneak(False); op.pump(0.2)
     expect(len(said) == 1 and 'the west side, 0.50 1.00 0.50 into' in said[0], f'and which side a player clicked, and where on it ({said})')
     op.run('gamemode creative'); op.run('setblock %d %d %d minecraft:air' % log); op.run('clear')
+
+def land(op):
+    """Newly made land has the plugin's ore in it, where the plugin says."""
+    home = op.pos
+    op.run('gamemode spectator')
+    op.run('execute in minecraft:the_nether run tp PlugOp 300 70 300', 0.6)
+    found = []
+    for _ in range(40):
+        found = [t for t in op.run('gems ore') if 'ruby ore in this chunk' in t]
+        if found:
+            break
+        op.pump(0.25)
+    m = re.search(r'(\d+) ruby ore in this chunk, the nearest at (-?\d+) (-?\d+) (-?\d+)', ''.join(found))
+    there = m and passed(op, 'in minecraft:the_nether if block %s %s %s gems:ruby_ore' % m.groups()[1:])
+    # Six veins of size 9 in a chunk, some cut short by caves and lava.
+    expect(m and 5 <= int(m[1]) <= 90 and 5 <= int(m[3]) <= 122 and there, f"newly made Nether land has the plugin's ore in it ({found})")
+    op.run('execute in minecraft:overworld run tp PlugOp %.2f %.2f %.2f' % tuple(home), 0.8)
+    op.run('gamemode creative')
 
 def holders(op):
     """What holds items without being a chest: /gems serve puts what PlugOp holds into the block
@@ -2008,9 +2029,10 @@ def gem_blocks(op, carrier, own, pack_states):
     # A creative player breaks it at once like any block: no slow dig and no drops.
     op.run('gamemode creative')
     op.run('setblock %d %d %d gems:ruby_ore' % ore_at)
-    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.send(54, struct.pack('>h', 8)); op.pump(0.2)
     op.pk.clear(); op.events.clear()
     op.dig(*ore_at); op.pump(0.5)
+    op.send(54, struct.pack('>h', 0))
     # Only near the block: mobs of the flat world (slimes) may drop things elsewhere.
     expect(updates(op, ore_at) == [0] and not break_speeds(op) and passed(op, 'at PlugOp unless entity @e[type=item,distance=..8]'),
            f'a creative player breaks it at once and nothing drops ({updates(op, ore_at)}, {op.run("execute as @e[type=item] run data get entity @s Item.id")})')

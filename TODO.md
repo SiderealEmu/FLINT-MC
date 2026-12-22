@@ -453,6 +453,8 @@ side ([guide](plugin-sdk/README.md)).
   (mob drops, block drops, chests, fishing) through the API. Tested with scripted clients.
 - [x] Which side of a block a player clicked or hit, blocks that cannot be dug when a
   plugin says so, and block, item and other tags for plugins. Tested with scripted clients.
+- [x] Ores, plants and other features of a plugin's own in newly made land, in every
+  dimension. Tested with a scripted client.
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
   click, taught and taken away by plugins. Tested with scripted clients.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need

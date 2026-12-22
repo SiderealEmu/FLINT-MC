@@ -164,7 +164,7 @@ fn potion_problem(name: &str) -> Option<String> {
     (!items::POTION_TYPES.contains(&known)).then(|| format!("\"{name}\" is not a potion (such as minecraft:awkward)"))
 }
 
-fn valid_name(name: &str) -> bool {
+pub(super) fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 

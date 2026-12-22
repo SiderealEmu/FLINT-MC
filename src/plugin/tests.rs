@@ -4,6 +4,7 @@
 //! Without them these tests are skipped, unless FLINT_REQUIRE_PLUGIN_TESTS is set (CI).
 
 use super::*;
+use crate::world::dim::Dim;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -763,6 +764,17 @@ fn plugins_bring_their_own_items() {
     // It changes three of the game's loot tables (or folders of them).
     let tables: Vec<&str> = declared.loot.iter().map(|(_, c)| c.table.as_str()).collect();
     assert_eq!(tables, ["minecraft:chests/*", "minecraft:chests/buried_treasure", "minecraft:entities/zombie"]);
+    // It puts ore into the overworld's stone and into netherrack, and pillars on the End.
+    let land = super::land::check(declared.land.clone());
+    let land: Vec<(&str, Dim, usize, &str)> = land.iter().map(|l| (l.id.as_str(), l.dim, l.step, l.feature["feature"]["type"].as_str().unwrap())).collect();
+    assert_eq!(
+        land,
+        [
+            ("gems:ruby_ore", Dim::Overworld, 6, "minecraft:ore"),
+            ("gems:nether_ruby_ore", Dim::Nether, 6, "minecraft:ore"),
+            ("gems:ruby_pillar", Dim::End, 9, "minecraft:block_column")
+        ]
+    );
     // and its blocks: an ore that drops rubies to an iron pickaxe, a block that glows
     let blocks: Vec<(&str, &str, BlockMaterial, f32, u8, ToolLevel)> =
         declared.blocks.iter().map(|(_, b)| (b.name.as_str(), b.display_name.as_str(), b.material, b.hardness, b.light, b.needs)).collect();
@@ -1586,7 +1598,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.31.0", b"flint:plugin/server@0.31.9");
+    let (from, to) = (b"flint:plugin/server@0.32.0", b"flint:plugin/server@0.32.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1602,7 +1614,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.31.9, but this server has 0.31.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.32.9, but this server has 0.32.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

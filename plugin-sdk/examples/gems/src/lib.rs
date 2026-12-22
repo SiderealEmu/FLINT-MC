@@ -40,6 +40,9 @@
 //!   tells what the player points at (`Player::looking_at`), `/gems water` what water or
 //!   lava they stand in and which way it flows (`get_fluid`), and `/gems pump` brings the
 //!   water they look at to where they stand (`take_fluid`, `place_fluid`);
+//! - newly made land holds ruby ore, in the overworld's stone and in netherrack, and pillars
+//!   of ruby stand on the End's outer islands (`Content::land`); `/gems ore` tells where the
+//!   nearest ore in the chunk is (`read_chunk`);
 //! - `/gems lift` picks up the blocks of one kind the player looks at, takes them five
 //!   blocks up as one and puts them down there; `/gems swing` tips them over a quarter turn,
 //!   away from the player, as a drawbridge (`lift_structure`, `move_structure`,
@@ -190,6 +193,21 @@ const CRUSHER: &str = "gems:crusher";
 /// Ticks a gem crusher takes for an ore, and the rubies in it.
 const CRUSH: u32 = 20;
 const CRUSHED: u8 = 3;
+
+/// How much ruby ore the chunk the player is in holds, and where the nearest of it is.
+fn nearest_ore(p: &Player) -> Option<(usize, BlockPos)> {
+    let me = p.block_pos();
+    let chunk = server::read_chunk(ChunkPos { dimension: me.dimension, x: me.x >> 4, z: me.z >> 4 })?;
+    let ore = chunk.palette.iter().position(|b| b == RUBY_ORE)? as u16;
+    // Layer upon layer from the bottom up, each with 16 rows of 16 blocks.
+    let places = chunk.blocks.iter().enumerate().filter(|(_, b)| **b == ore).map(|(i, _)| {
+        let i = i as i32;
+        BlockPos { dimension: me.dimension, x: (me.x & !15) + i % 16, y: chunk.min_y + i / 256, z: (me.z & !15) + i / 16 % 16 }
+    });
+    let places: Vec<BlockPos> = places.collect();
+    let nearest = places.iter().min_by_key(|at| (at.x - me.x).pow(2) + (at.y - me.y).pow(2) + (at.z - me.z).pow(2))?;
+    Some((places.len(), *nearest))
+}
 
 /// The next ore in a gem crusher and the slot its rubies go to, if it has both. Its upper row
 /// (slots 0 to 8) is for ore, its lower row (9 to 17) for rubies.
@@ -506,6 +524,23 @@ impl Plugin for Gems {
                     .texture("stone", include_bytes!("../assets/gem_cutter.png"))
                     .texture("ruby", include_bytes!("../assets/ruby_block.png")),
             )
+            // Newly made land has ruby in it: ore in the overworld's stone, most of it around
+            // height 8, and in the Nether's netherrack; and here and there a pillar of ruby
+            // on the End's outer islands, written as a data pack would.
+            .land(LandAddition::ore("ruby_ore").replaces("#minecraft:stone_ore_replaceables", RUBY_ORE).size(6).veins(4.0).heights_around_middle(-32, 48))
+            .land(
+                LandAddition::ore("nether_ruby_ore")
+                    .replaces("minecraft:netherrack", RUBY_ORE)
+                    .dimension(Dimension::Nether)
+                    .size(9)
+                    .veins(6.0)
+                    .heights(10, 117),
+            )
+            .land(
+                LandAddition::surface("ruby_pillar", include_str!("../assets/ruby_pillar.json"))
+                    .dimension(Dimension::TheEnd)
+                    .biomes(&["minecraft:end_highlands"]),
+            )
             // Recipes, at the game's own crafting table, furnaces and stonecutter: nine
             // rubies make a block and a block makes nine rubies again; ruby ore smelts
             // into a ruby; a ruby on a stick makes the wand; a block of redstone cuts
@@ -559,7 +594,7 @@ impl Plugin for Gems {
     fn enable() -> Result<Self, String> {
         Command::new("gems")
             .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a zombie with a crown")
-            .usage("/gems [count|cog|look|water|pump|serve|take|recipe|lift|swing|ride|keys|crown]")
+            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|lift|swing|ride|keys|crown]")
             .register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
@@ -603,6 +638,11 @@ impl Plugin for Gems {
             Some(how @ ("serve" | "take")) if p.has_permission("gems.give") => {
                 server::reply(&serve(&p, how == "take").map_or_else(|e| format!("§c{e}"), |done| format!("§d{done}")))
             }
+            // The ruby ore in the chunk the player is in, and the nearest of it.
+            Some("ore") => server::reply(&match nearest_ore(&p) {
+                Some((n, at)) => format!("§d{n} ruby ore in this chunk, the nearest at {} {} {}", at.x, at.y, at.z),
+                None => "§dNo ruby ore in this chunk".to_string(),
+            }),
             // Forget how a wand is made, and learn it again.
             Some("recipe") => {
                 let done = if p.knows_recipe(WAND) { p.forget_recipe(WAND).map(|_| "You forgot") } else { p.learn_recipe(WAND).map(|_| "You learned") };
@@ -683,7 +723,7 @@ impl Plugin for Gems {
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
         Some(if args.len() == 1 {
-            ["count", "cog", "look", "water", "pump", "serve", "take", "recipe", "lift", "swing", "ride", "keys", "crown"].map(String::from).to_vec()
+            ["count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "lift", "swing", "ride", "keys", "crown"].map(String::from).to_vec()
         } else {
             Vec::new()
         })

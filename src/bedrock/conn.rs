@@ -2271,6 +2271,9 @@ impl Conn {
         }
         if r.bool()? {
             let n = r.uvar()?.min(64);
+            // In creative mode nothing is broken bit by bit: a new start is a new hit, on the
+            // same block too (it may still be there, or stand there again).
+            let mut attacked_before = self.gamemode == 1;
             for _ in 0..n {
                 let action = r.zz32()?;
                 let (bx, by, bz) = (r.zz32()?, r.zz32()?, r.zz32()?);
@@ -2283,8 +2286,9 @@ impl Conn {
                 // As PocketMine reads them: the client also sends ContinueDestroyBlock for the
                 // block it is already breaking, which must not start it over.
                 let dig = match action {
-                    ACTION_START_BREAK | ACTION_CONTINUE_DESTROY_BLOCK if self.attacked == pos => None,
+                    ACTION_START_BREAK | ACTION_CONTINUE_DESTROY_BLOCK if self.attacked == pos && !(attacked_before && action == ACTION_START_BREAK) => None,
                     ACTION_START_BREAK | ACTION_CONTINUE_DESTROY_BLOCK => {
+                        attacked_before = false;
                         self.attacked = pos;
                         self.punches = 0;
                         Some(Dig::Start)

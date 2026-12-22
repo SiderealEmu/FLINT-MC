@@ -54,11 +54,11 @@ pub use bindings::flint::plugin::types::{
     BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos,
     CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows,
     DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form,
-    FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel,
-    LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player,
-    PlayerItems, PlayerTime, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo,
-    ShapedInput, SignOutcome, SliderField, SmithingInput, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel,
-    ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
+    FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition,
+    LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, ModelAxis, ModelPose, Ore,
+    OreSpread, OreTarget, Outcome, PermissionSpec, Player, PlayerItems, PlayerTime, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget,
+    RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, Structure, StructureBlock, StructureMotion,
+    TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{BlockClick, DamageOutcome, FishOutcome, FishWaitOutcome, TagKind};
@@ -87,9 +87,9 @@ pub mod prelude {
         BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation,
         CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition, Effect, Enchantment, Entity,
         EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack,
-        Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin,
-        ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome, StructureBlock, StructureMotion, Toast, ToolKind,
-        ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
+        LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player, PlayerItems, PlayerTime,
+        Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome, StructureBlock, StructureMotion, Toast,
+        ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
     pub use crate::{BlockClick, DamageOutcome, FishOutcome, FishWaitOutcome, TagKind};
     pub use crate::{block_property, db, http, permission};
@@ -754,9 +754,18 @@ impl Entity {
 }
 
 impl Content {
-    /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot` and `model`.
+    /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model` and `land`.
     pub fn new() -> Content {
-        Content { items: Vec::new(), blocks: Vec::new(), icons: Vec::new(), recipes: Vec::new(), loot: Vec::new(), models: Vec::new(), pictures: false }
+        Content {
+            items: Vec::new(),
+            blocks: Vec::new(),
+            icons: Vec::new(),
+            recipes: Vec::new(),
+            loot: Vec::new(),
+            models: Vec::new(),
+            pictures: false,
+            land: Vec::new(),
+        }
     }
     /// The plugin shows pictures on players' screens (`server::show_picture`).
     pub fn pictures(mut self) -> Content {
@@ -766,6 +775,11 @@ impl Content {
     /// A model to put into the world with `server::spawn_model`.
     pub fn model(mut self, model: CustomModel) -> Content {
         self.models.push(model);
+        self
+    }
+    /// Something to put into newly made land: ore, flowers and the like.
+    pub fn land(mut self, addition: LandAddition) -> Content {
+        self.land.push(addition);
         self
     }
     /// A change to one of the game's loot tables (or every table in a folder).
@@ -1097,6 +1111,70 @@ impl CustomBlock {
     /// It drops nothing.
     pub fn drops_nothing(mut self) -> CustomBlock {
         self.drops = BlockDrops::Nothing;
+        self
+    }
+}
+
+impl LandAddition {
+    fn new(name: &str, part: LandPart) -> LandAddition {
+        LandAddition { name: name.to_string(), dimension: Dimension::Overworld, biomes: Vec::new(), part }
+    }
+    /// Ore in newly made land: 8 veins of size 9 in a chunk, at heights from 0 to 64 and in
+    /// the overworld, unless the other methods say otherwise. Say what it takes the place of
+    /// with `replaces`:
+    /// `LandAddition::ore("ruby_ore").replaces("#minecraft:stone_ore_replaceables", "gems:ruby_ore")`.
+    /// The places it lies at depend on the name, so a new name means new places.
+    pub fn ore(name: &str) -> LandAddition {
+        LandAddition::new(name, LandPart::Ore(Ore { targets: Vec::new(), size: 9, veins: 8.0, lowest: 0, highest: 64, spread: OreSpread::Even, hidden: 0.0 }))
+    }
+    /// Anything else under the ground, as a data pack writes a placed feature (JSON), or the
+    /// name of one of the game's own (`"minecraft:ore_diamond"`).
+    pub fn underground(name: &str, feature: &str) -> LandAddition {
+        LandAddition::new(name, LandPart::Underground(feature.to_string()))
+    }
+    /// The same for what stands on the ground: flowers, trees, boulders.
+    pub fn surface(name: &str, feature: &str) -> LandAddition {
+        LandAddition::new(name, LandPart::Surface(feature.to_string()))
+    }
+    fn with_ore(mut self, change: impl FnOnce(&mut Ore)) -> LandAddition {
+        if let LandPart::Ore(ore) = &mut self.part {
+            change(ore);
+        }
+        self
+    }
+    /// The ore takes the place of this block, or of the blocks in this `#tag`. Call it again
+    /// for another kind of stone; the first that fits is used.
+    pub fn replaces(self, what: &str, block: &str) -> LandAddition {
+        self.with_ore(|o| o.targets.push(OreTarget { replaces: what.to_string(), block: block.to_string() }))
+    }
+    /// How big a vein is, 1 to 64, counted like vanilla's (iron has 9).
+    pub fn size(self, size: u32) -> LandAddition {
+        self.with_ore(|o| o.size = size)
+    }
+    /// How many veins a chunk gets; 0.25 is one in every four chunks.
+    pub fn veins(self, veins: f32) -> LandAddition {
+        self.with_ore(|o| o.veins = veins)
+    }
+    /// The heights the veins lie at, every height as likely.
+    pub fn heights(self, lowest: i32, highest: i32) -> LandAddition {
+        self.with_ore(|o| (o.lowest, o.highest, o.spread) = (lowest, highest, OreSpread::Even))
+    }
+    /// The heights the veins lie at, most in the middle and fewer towards both ends.
+    pub fn heights_around_middle(self, lowest: i32, highest: i32) -> LandAddition {
+        self.with_ore(|o| (o.lowest, o.highest, o.spread) = (lowest, highest, OreSpread::Middle))
+    }
+    /// The chance, 0 to 1, that a block of ore open to the air is left out.
+    pub fn hidden(self, chance: f32) -> LandAddition {
+        self.with_ore(|o| o.hidden = chance)
+    }
+    /// The dimension it is in.
+    pub fn dimension(mut self, dimension: Dimension) -> LandAddition {
+        self.dimension = dimension;
+        self
+    }
+    /// Only in these biomes (`minecraft:plains`, `#minecraft:is_forest`).
+    pub fn biomes(mut self, biomes: &[&str]) -> LandAddition {
+        self.biomes = biomes.iter().map(|b| b.to_string()).collect();
         self
     }
 }

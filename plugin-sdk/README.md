@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.31.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.32.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -1195,6 +1195,47 @@ Content::new()
 - Checked with scripted clients of both editions (`/loot` from a chest table and from a
   zombie on Java, `/loot` on Bedrock); not yet in a real game.
 
+### Ores and plants in the land
+
+A plugin can put things into land as it is made: ore in the stone, flowers on the ground.
+They go into `content` too:
+
+```rust
+Content::new()
+    // Four small veins in each chunk of the overworld, most of them around height 8.
+    .land(LandAddition::ore("ruby_ore").replaces("#minecraft:stone_ore_replaceables", "gems:ruby_ore").size(6).veins(4.0).heights_around_middle(-32, 48))
+    // The same ore in the Nether, at every height alike.
+    .land(LandAddition::ore("nether_ruby_ore").replaces("minecraft:netherrack", "gems:ruby_ore").dimension(Dimension::Nether).size(9).veins(6.0).heights(10, 117))
+    // Pillars on the End's outer islands, written as a data pack writes them.
+    .land(LandAddition::surface("ruby_pillar", include_str!("../assets/ruby_pillar.json")).dimension(Dimension::TheEnd).biomes(&["minecraft:end_highlands"]))
+```
+
+- **An ore** takes the place of a block or of every block in a `#tag`. Call `replaces` once
+  for each kind of stone, to have a deepslate ore of its own for example
+  (`"#minecraft:deepslate_ore_replaceables"`); up to 16. The block it puts there is the
+  plugin's or one of the game's, always with its full id.
+- `size` (1 to 64) counts like vanilla's: coal has 17, iron 9. `veins` is how many a chunk
+  gets, up to 256; `0.25` is one in every four chunks. `heights(lowest, highest)` makes
+  every height as likely, `heights_around_middle` puts most in the middle, as iron has it.
+  `hidden(0.5)` leaves out half of the ore that would show in the walls of caves.
+- **Anything else** a data pack can describe goes in as JSON: a placed feature with its
+  `feature` and its `placement`, as in the
+  [data pack format](https://minecraft.wiki/w/Placed_feature), with plugin blocks by their
+  full ids. `LandAddition::surface` is for what stands on the ground (it comes after
+  vanilla's plants, before the snow), `LandAddition::underground` for the rest (it comes
+  with vanilla's ores). In place of JSON, the name of one of the game's own features
+  (`"minecraft:ore_diamond"`) puts that there once more.
+- `dimension` is the overworld unless said. `biomes` names the only biomes it is in, by id
+  or `#tag`; without it, it is in all of them.
+- Only land made from then on has it: chunks that were made before stay as they are. The
+  same world seed always gives the same places, they depend on the addition's name, and
+  vanilla's own ores stay where they are. Superflat worlds have it only when
+  their settings turn features on.
+- An addition that breaks a rule, or names a block, biome or feature there is none of, is
+  left out with a warning in the log.
+- Checked with unit tests and with a scripted Java client that finds the ore in the Nether;
+  not yet in a real game.
+
 ### Icons in text
 
 An icon is a small picture that goes wherever text goes: a chat line, a title, a boss
@@ -1609,7 +1650,8 @@ The [`examples/`](examples) folder shows all of this.
   you point at, `/gems water`, which tells what you stand in and where it flows, and `/gems
   pump`, which brings the water you look at to you, `/gems lift`, which takes the blocks you
   look at (all of that kind that hang together) five blocks up, and `/gems swing`, which tips
-  them over, away from you. The grate, the rod and the pedestal can
+  them over, away from you. New land has its ruby ore in it, and `/gems ore` tells where
+  the nearest is. The grate, the rod and the pedestal can
   stand in water. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies

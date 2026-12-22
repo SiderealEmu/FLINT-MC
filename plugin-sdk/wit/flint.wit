@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.31.0;
+package flint:plugin@0.32.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -938,6 +938,68 @@ interface types {
         edits: list<loot-edit>,
     }
 
+    /// How the heights of an ore's veins are spread between its lowest and its highest.
+    enum ore-spread {
+        /// Every height as likely as the next (vanilla's lapis has veins like that).
+        even,
+        /// Most in the middle, fewer and fewer towards both ends (vanilla's iron).
+        middle,
+    }
+
+    /// What an ore takes the place of, and with which block.
+    record ore-target {
+        /// A block (`minecraft:netherrack`, `gems:ruby_block`) or a tag of blocks
+        /// (`#minecraft:stone_ore_replaceables`, `#minecraft:deepslate_ore_replaceables`).
+        replaces: string,
+        /// The block that is put there (`gems:ruby_ore`), one of the game's too.
+        block: string,
+    }
+
+    /// Veins of ore.
+    record ore {
+        /// 1 to 16. The first that fits a place is the one used there.
+        targets: list<ore-target>,
+        /// How big a vein is, 1 to 64, counted like vanilla's: coal has 17, iron 9 and
+        /// diamond 4 to 12. A vein has somewhat fewer blocks than that, or more.
+        size: u32,
+        /// How many veins a chunk gets, above 0 and up to 256. With a fraction, some chunks
+        /// get one more than others: 0.25 is one vein in every four chunks.
+        veins: f32,
+        /// The heights the veins' middles lie at.
+        lowest: s32,
+        highest: s32,
+        spread: ore-spread,
+        /// The chance, 0 to 1, that a block of ore which would lie open to the air (in a
+        /// cave's wall) is left out.
+        hidden: f32,
+    }
+
+    /// What a land addition puts into the land.
+    variant land-part {
+        ore(ore),
+        /// Anything else that lies underground, as a data pack writes a placed feature
+        /// (JSON: `feature` and `placement`), or the name of one of the game's own.
+        /// It is put in where vanilla puts its ores.
+        underground(string),
+        /// The same for what stands on the ground: flowers, trees, boulders. It is put in
+        /// after vanilla's plants, before snow falls on them.
+        surface(string),
+    }
+
+    /// Something the plugin puts into land as it is made: ore in the stone, flowers on the
+    /// ground. Land that was made before stays as it is. The same world seed gives the same
+    /// places every time, and vanilla's own ores stay where they are.
+    record land-addition {
+        /// Its name in the plugin: lowercase letters, digits and _. The places it is put at
+        /// depend on it, so a new name means new places.
+        name: string,
+        dimension: dimension,
+        /// Only in these biomes (`minecraft:plains`, `#minecraft:is_forest`); everywhere in
+        /// the dimension when empty.
+        biomes: list<string>,
+        part: land-part,
+    }
+
     /// What a plugin adds to the game itself.
     record content {
         items: list<custom-item>,
@@ -952,6 +1014,8 @@ interface types {
         /// resource pack then carries what draws them. A plugin that leaves this off
         /// cannot show any.
         pictures: bool,
+        /// What newly made land has besides vanilla's: ores, plants and the like.
+        land: list<land-addition>,
     }
 
     // ----- forms -----
