@@ -473,8 +473,6 @@ pub(in crate::game::sim) struct Track {
     lava_start: Option<[f64; 3]>,
     /// `currentExplosionImpactPos`: the last blast that hit the player, until a fall starts.
     explosion: Option<Impact>,
-    /// The server's own `deltaMovement.y` for the player (see `adv_honey_slide`).
-    fall_dy: f64,
 }
 
 /// Where a blast hit the player, and which fall_after_explosion criteria its cause passed
@@ -579,17 +577,14 @@ impl Sim {
         if age % 20 == 0 {
             self.adv_player(id, kind::LOCATION);
         }
-        self.in_ent_level(id, |s| {
-            s.adv_enter_blocks(id);
-            s.adv_honey_slide(id);
-        });
         self.adv_new_recipes(id);
     }
 
     /// Compare the player with the last tick and fire what changed.
     fn adv_watch(&mut self, id: i32) {
-        let Some(p) = self.players.get(&id) else { return };
+        let Some(p) = self.players.get_mut(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        let fell = std::mem::take(&mut p.fall_ended) || p.fall_distance <= 0.0;
         let (dim, dead, age, health, fall, vehicle) = (p.snap.dim, p.dead, p.age, p.health, p.fall_distance, p.vehicle);
         let effects: Vec<_> = p.effects.iter().map(|e| (e.id, e.amplifier, e.ambient, e.particles, e.icon)).collect();
         let levitating = p.effects.iter().any(|e| e.id == crate::game::effect::LEVITATION);
@@ -610,15 +605,12 @@ impl Sim {
         // `trackStartFallingPosition` / `resetFallDistance`.
         let mut landed = None;
         let mut blast = None;
-        if fall > 0.0 {
-            if t.fall_start.is_none() {
-                t.fall_start = Some(pos);
-                blast = t.explosion.take().filter(|b| b.at[1] <= pos[1]);
-            }
-        } else if let Some(start) = t.fall_start.take() {
-            if health > 0.0 {
-                landed = Some(start);
-            }
+        if fell {
+            landed = t.fall_start.take().filter(|_| health > 0.0);
+        }
+        if fall > 0.0 && t.fall_start.is_none() {
+            t.fall_start = Some(pos);
+            blast = t.explosion.take().filter(|b| b.at[1] <= pos[1]);
         }
         // `trackEnteredOrExitedLavaOnVehicle`.
         let mut lava_ride = None;
@@ -860,101 +852,13 @@ impl Sim {
         self.adv_block_used(id, kind::DEFAULT_BLOCK_USE, pos, &ItemStack::EMPTY);
     }
 
-    /// `EnterBlockTrigger` for each block the player is inside (`onInsideBlock`; air is
-    /// skipped), while some enter_block criterion listens.
-    fn adv_enter_blocks(&mut self, id: i32) {
-        if !self.adv_wants(id, kind::ENTER_BLOCK) {
-            return;
-        }
-        let Some(p) = self.players.get(&id) else { return };
-        if p.dead || p.gamemode == 3 {
-            return;
-        }
-        let (x, y, z) = (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z);
-        let (w, h) = (0.3 - 1.0e-5, p.height() - 1.0e-5);
-        let mut states = Vec::new();
-        for bx in (x - w).floor() as i32..=(x + w).floor() as i32 {
-            for by in (y + 1.0e-5).floor() as i32..=(y + h).floor() as i32 {
-                for bz in (z - w).floor() as i32..=(z + w).floor() as i32 {
-                    let s = self.world.get_block(bx, by, bz);
-                    if !crate::data::behavior::air(s) {
-                        states.push(s);
-                    }
-                }
-            }
-        }
-        for state in states {
-            self.adv_entered_block(id, state);
-        }
-    }
-
-    /// `EnterBlockTrigger` for one block the player (or their ender pearl) is inside.
+    /// `EnterBlockTrigger`: the player is in a block, or went through it (`onInsideBlock`).
     pub(in crate::game::sim) fn adv_entered_block(&mut self, id: i32, state: u16) {
         let name = crate::data::blocks::registry().block_of(state).name;
         self.fire(id, kind::ENTER_BLOCK, None, |_, e| e.crit.holders("blocks").is_none_or(|b| b.has(name)) && state_matches(state, e.crit.state()));
     }
 
-    /// `HoneyBlock.entityInside` as vanilla's server sees a player: it runs `travel` for
-    /// players too, so its own `deltaMovement.y` gains gravity while the client says the
-    /// player is in the air (the next move puts the player back where the client is). A
-    /// honey block beside a player falling that fast slows that fall to a slide, and every
-    /// 20 game ticks the slide fires slide_down_block.
-    fn adv_honey_slide(&mut self, id: i32) {
-        if !self.adv_wants(id, kind::SLIDE_DOWN_BLOCK) {
-            return;
-        }
-        let Some(p) = self.players.get(&id) else { return };
-        let held = p.dead || p.gamemode == 3 || p.flying || p.fall_flying || p.env.in_water || p.vehicle.is_some();
-        let (x, y, z, ground) = (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z, p.snap.pos.on_ground);
-        let height = p.height();
-        let slow = p.effects.iter().any(|e| e.id == crate::game::effect::SLOW_FALLING);
-        let levitation = p.effects.iter().find(|e| e.id == crate::game::effect::LEVITATION).map(|e| e.amplifier as f64);
-        let Some(t) = self.cmd.adv.track(id) else { return };
-        if held {
-            t.fall_dy = 0.0;
-            return;
-        }
-        // `travelInAir`: the move (the ground stops it), then gravity and drag.
-        let moved = if ground && t.fall_dy < 0.0 { 0.0 } else { t.fall_dy };
-        let mut dy = match levitation {
-            Some(a) => moved + (0.05 * (a + 1.0) - moved) * 0.2,
-            None => moved - if slow && moved <= 0.0 { 0.01 } else { 0.08 },
-        };
-        dy *= 0.98f32 as f64;
-        t.fall_dy = dy;
-        if ground {
-            return;
-        }
-        let y = y + moved;
-        let honey = crate::data::blocks::registry().block("honey_block").map(|b| b.default);
-        let Some(honey) = honey else { return };
-        // `getOldDeltaY(dy) < -0.08`.
-        let old = |dy: f64| dy / 0.98f32 as f64 + 0.08;
-        let w = 0.3 - 1.0e-5;
-        for bx in (x - w).floor() as i32..=(x + w).floor() as i32 {
-            for by in (y + 1.0e-5).floor() as i32..=(y + height - 1.0e-5).floor() as i32 {
-                for bz in (z - w).floor() as i32..=(z + w).floor() as i32 {
-                    if self.world.get_block(bx, by, bz) != honey || y > by as f64 + 0.9375 - 1.0e-7 || old(dy) >= -0.08 {
-                        continue;
-                    }
-                    let edge = 0.4375 + 0.3;
-                    if (bx as f64 + 0.5 - x).abs() + 1.0e-7 <= edge && (bz as f64 + 0.5 - z).abs() + 1.0e-7 <= edge {
-                        continue;
-                    }
-                    // `doSlideMovement`.
-                    dy = (-0.05 - 0.08) * 0.98f32 as f64;
-                    if let Some(t) = self.cmd.adv.track(id) {
-                        t.fall_dy = dy;
-                    }
-                    if self.game_time() % 20 == 0 {
-                        self.adv_slide_down(id, honey);
-                    }
-                }
-            }
-        }
-    }
-
-    /// `SlideDownBlockTrigger`: sliding down a honey block.
+    /// `SlideDownBlockTrigger`: sliding down a honey block (sim/player_blocks.rs).
     pub(in crate::game::sim) fn adv_slide_down(&mut self, id: i32, state: u16) {
         let name = crate::data::blocks::registry().block_of(state).name;
         self.fire(id, kind::SLIDE_DOWN_BLOCK, None, |_, e| e.crit.holders("blocks").is_none_or(|b| b.has(name)) && state_matches(state, e.crit.state()));
@@ -1568,14 +1472,13 @@ mod tests {
         }
         // The client slides down at its own pace; the server's fall gains gravity.
         let fall = |s: &mut Sim, x: f64, ticks: u32| {
-            for i in 0..ticks {
-                let pl = s.players.get_mut(&p).unwrap();
-                (pl.snap.pos.x, pl.snap.pos.y, pl.snap.pos.on_ground) = (x, -46.0 - 0.13 * i as f64, false);
-                s.adv_player_tick(p);
+            let at = |y: f64| Pos { x, y, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: false };
+            s.players.get_mut(&p).unwrap().snap.pos = at(-46.0);
+            for i in 1..ticks {
+                s.moved(p, at(-46.0 - 0.13 * i as f64));
+                s.player_environment(p);
                 s.world.set_game_time(s.world.game_time() + 1);
             }
-            s.players.get_mut(&p).unwrap().snap.pos.on_ground = true;
-            s.adv_player_tick(p);
             done(s, p, STICKY)
         };
         assert!(!fall(&mut s, 2.69, 40), "beside the honey but not touching it");

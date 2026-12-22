@@ -280,27 +280,32 @@ pub fn collide(m: &Mob, v: &dyn BlockView, mv: [f64; 3]) -> [f64; 3] {
 
 /// `collide` that also stops at entities others collide with (boats, shulkers).
 pub fn collide_in(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, mv: [f64; 3]) -> [f64; 3] {
-    let bb = m.bb();
     // Entity.maxUpStep: only living entities step up (their step_height attribute).
     let step = if m.attrs.has(attr::STEP_HEIGHT) { m.b.max_up_step(m) } else { 0.0 };
     // LivingEntity.maxUpStep: a mount climbs whole blocks for the player who steers it.
     let step = if m.steer.is_some() { step.max(1.0) } else { step };
+    collide_stepping(&m.bb(), mv, step, m.on_ground, |area, out| colliders(m, v, scene, area, out))
+}
+
+/// `Entity.collide` for a box: how much of `mv` is left where `colliders` puts what is in the
+/// way in an area, climbing ledges no higher than `step`.
+pub fn collide_stepping(bb: &Aabb, mv: [f64; 3], step: f32, on_ground: bool, colliders: impl Fn(&Aabb, &mut Vec<Aabb>)) -> [f64; 3] {
     let mut boxes = Vec::new();
     let ms = if len2(mv) == 0.0 {
         mv
     } else {
-        colliders(m, v, scene, &expand_towards(&bb, mv), &mut boxes);
-        collide_with(mv, &bb, &boxes)
+        colliders(&expand_towards(bb, mv), &mut boxes);
+        collide_with(mv, bb, &boxes)
     };
     let (xc, yc, zc) = (mv[0] != ms[0], mv[1] != ms[1], mv[2] != ms[2]);
     let grounded_after = yc && mv[1] < 0.0;
-    if step > 0.0 && (grounded_after || m.on_ground) && (xc || zc) {
-        let grounded = if grounded_after { moved(&bb, [0.0, ms[1], 0.0]) } else { bb };
+    if step > 0.0 && (grounded_after || on_ground) && (xc || zc) {
+        let grounded = if grounded_after { moved(bb, [0.0, ms[1], 0.0]) } else { *bb };
         let mut up = expand_towards(&grounded, [mv[0], step as f64, mv[2]]);
         if !grounded_after {
             up = expand_towards(&up, [0.0, -1.0e-5_f32 as f64, 0.0]);
         }
-        colliders(m, v, scene, &up, &mut boxes);
+        colliders(&up, &mut boxes);
         let skip = ms[1] as f32;
         let mut cands: Vec<f32> = Vec::with_capacity(4);
         for o in &boxes {
@@ -1125,16 +1130,22 @@ pub fn fluid_contact(m: &mut Mob, v: &dyn BlockView, fast_lava: bool, pushed: bo
                 impulse = add(impulse, scale(normalize(acc.1), s));
             }
         }
-        if len2(impulse) > 0.0 {
-            let old = m.vel;
-            let il = len2(impulse).sqrt();
-            let (nx, nz) = (old[0] + impulse[0], old[2] + impulse[2]);
-            if nx * nx + nz * nz < 9.0e-6 && il > 1.0e-5_f32 as f64 && il < 0.0045000000000000005 {
-                impulse = scale(normalize(impulse), 0.0045000000000000005);
-            }
-            m.vel = add(m.vel, impulse);
-        }
+        m.vel = with_current(m.vel, impulse);
     }
+}
+
+/// The end of `applyCurrentsTo`: something at speed `vel` that the currents push by `impulse`,
+/// which is never too little to move it.
+pub fn with_current(vel: [f64; 3], mut impulse: [f64; 3]) -> [f64; 3] {
+    let len = len2(impulse).sqrt();
+    if len == 0.0 {
+        return vel;
+    }
+    let (nx, nz) = (vel[0] + impulse[0], vel[2] + impulse[2]);
+    if nx * nx + nz * nz < 9.0e-6 && len > 1.0e-5_f32 as f64 && len < 0.0045000000000000005 {
+        impulse = scale(normalize(impulse), 0.0045000000000000005);
+    }
+    add(vel, impulse)
 }
 
 fn water_splash(m: &mut Mob, cx: &mut Cx) {
@@ -1452,6 +1463,15 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, met: &Met) {
         Special::Honey => {
             if honey_sliding(m, p) {
                 honey_slide(m);
+                // `maybeDoSlideEffects`.
+                if m.t.has(super::MobType::LIVING) || m.t.is_a(base::ABSTRACTMINECART) || m.t.is_a(base::ABSTRACTBOAT) {
+                    if m.rng.int(5) == 0 {
+                        combat::mob_sound(m, cx, "block.honey_block.slide", "", 1.0, 1.0);
+                    }
+                    if m.rng.int(5) == 0 {
+                        cx.push(super::Action::EntityEvent { id: m.id, event: 53 });
+                    }
+                }
             }
         }
         Special::BubbleColumn => {

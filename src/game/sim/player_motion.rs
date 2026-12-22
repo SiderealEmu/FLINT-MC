@@ -18,7 +18,9 @@ use crate::game::gameevent::GameEvent;
 use crate::game::mob::blocks::{Special, special};
 use crate::game::mob::motion;
 use crate::game::mob::types_gen::attr;
-use crate::game::mob::view::{Region, block_boxes_for};
+use super::player_moves::Went;
+use crate::game::mob::view::Region;
+use crate::game::mob::way::Move;
 
 /// How far steps and splashes are heard.
 const HEARD: f64 = 16.0;
@@ -36,6 +38,10 @@ struct Motion {
     crash: f64,
     /// It ran into a wall.
     wall: bool,
+    /// How far it was to go, for the blocks on the way.
+    asked: [f64; 3],
+    /// It hung on a ladder or the like: no fall.
+    climbs: bool,
 }
 
 /// The state behind `playAmethystStepSound`.
@@ -91,7 +97,7 @@ impl Player {
     }
 
     /// `getEffectiveGravity`.
-    fn pull(&self) -> f64 {
+    pub(super) fn pull(&self) -> f64 {
         let g = self.attr(attr::GRAVITY);
         if self.melee.server_vel[1] <= 0.0 && self.effect(effect::SLOW_FALLING).is_some() { g.min(0.01) } else { g }
     }
@@ -174,6 +180,12 @@ impl Sim {
 
     /// Once a tick for each living player: the server moves its copy of them.
     pub(super) fn player_server_motion(&mut self, id: i32) {
+        if let Some(p) = self.players.get_mut(&id)
+            && p.fall_distance > 0.0
+            && (p.vehicle.is_some() || p.is_flying() || p.effect(effect::SLOW_FALLING).is_some() || p.effect(effect::LEVITATION).is_some())
+        {
+            p.end_fall();
+        }
         let (moved, wall) = self.server_moves(id);
         if !self.eng.spins.is_empty() {
             self.spin_attack_step(id, moved, wall);
@@ -201,10 +213,12 @@ impl Sim {
         let g = p.pull();
         let plain = !p.env.in_water && !p.env.in_lava && !p.is_flying() && !p.fall_flying;
         // Nearly everyone, nearly always: standing or walking on the ground, held down by it.
-        if p.melee.grounded && plain && v[0] == 0.0 && v[2] == 0.0 && v[1] <= 0.0 && -v[1] <= g && p.effect(effect::LEVITATION).is_none() {
+        if p.melee.grounded && plain && p.env.held == [0.0; 3] && v[0] == 0.0 && v[2] == 0.0 && v[1] <= 0.0 && -v[1] <= g && p.effect(effect::LEVITATION).is_none() && self.held_up(id) {
+            let Some(p) = self.players.get_mut(&id) else { return NOT };
             p.melee.server_vel[1] = -g * motion::modified_friction(0.98, p.attr(attr::AIR_DRAG_MODIFIER) as f32) as f64;
             return NOT;
         }
+        self.find_solids();
         let Some(p) = self.players.get(&id) else { return NOT };
         let m = self.server_travel(p, v, g);
         let pos = [p.snap.pos.x + m.moved[0], p.snap.pos.y + m.moved[1], p.snap.pos.z + m.moved[2]];
@@ -212,6 +226,14 @@ impl Sim {
         p.melee.server_vel = m.vel;
         p.melee.slid = m.moved;
         p.melee.grounded = m.grounded;
+        p.env.held = [0.0; 3];
+        if m.climbs {
+            p.end_fall();
+        }
+        let gone = motion::len2(m.moved);
+        if gone > 1.0e-7 || motion::len2(m.asked) - gone < 1.0e-7 {
+            p.record_move(Move { from: p.feet(), to: pos, asked: Some(m.asked) });
+        }
         // Its steps count as well: somebody on a ladder slides down in the server's eyes,
         // and is heard more than their climb alone would be.
         if m.moved != [0.0; 3] {
@@ -226,6 +248,34 @@ impl Sim {
             self.hurt(id, harm, DamageKind::FlyIntoWall, None, 0.0);
         }
         (m.moved, m.wall)
+    }
+
+    /// `restituteMovementAfterCollisions`: what is left of speed `v` under gravity `g` after a
+    /// move that began at `from` and may have met something.
+    pub(super) fn rebound(&self, p: &Player, v: [f64; 3], went: &Went, from: [f64; 3], g: f64) -> [f64; 3] {
+        let (asked, moved) = (went.asked, went.moved);
+        let bouncy = if p.env.sneaking { 0.0 } else { p.attr(attr::BOUNCINESS) };
+        let mut after = v;
+        for axis in [0, 2] {
+            if !motion::mth_equal(asked[axis], moved[axis]) {
+                after[axis] = -v[axis] * bouncy;
+            }
+        }
+        if asked[1] != moved[1] {
+            let mut k = bouncy;
+            if asked[1] < 0.0 {
+                let under = self.bs([from[0].floor() as i32, (from[1] + moved[1] - 0.2_f32 as f64).floor() as i32, from[2].floor() as i32]);
+                let bounces = -v[1] > g && !p.env.sneaking && !motion::suppresses_bounce(under);
+                k = if bounces { bouncy.max(motion::bounce_restitution(under) as f64) } else { 0.0 };
+            }
+            after[1] = 0.0;
+            if k > 0.0 {
+                let part = moved[1] / v[1];
+                let drag = motion::modified_friction(0.98, p.attr(attr::AIR_DRAG_MODIFIER) as f32) as f64;
+                after[1] = (part * g - v[1]) * (1.0 + part * (drag - 1.0)) * k;
+            }
+        }
+        after
     }
 
     /// `LivingEntity.travel` with no keys pressed, at speed `v` under gravity `g`.
@@ -256,42 +306,27 @@ impl Sim {
                 v[1] = 0.0;
             }
         }
-        // `Entity.move`.
-        let mut moved = v;
-        if p.gamemode != 3 && v != [0.0; 3] {
-            let bb = p.bb();
-            let mut boxes = Vec::new();
-            let (who, area) = (crate::game::collide::Who::player(p), motion::expand_towards(&bb, v));
-            boxes.extend(who.walls(self.world.border(), &area));
-            block_boxes_for(&region, &who, &area, &mut boxes);
-            moved = motion::collide_with(v, &bb, &boxes);
+        // `Entity.move`: what sticks to it lets it go only so far, and takes its speed.
+        let by = p.env.held;
+        let held = by != [0.0; 3];
+        let asked = if held { [v[0] * by[0], v[1] * by[1], v[2] * by[2]] } else { v };
+        let mut moved = asked;
+        if p.gamemode != 3 && asked != [0.0; 3] {
+            let (bb, walls) = (p.bb(), self.walls_for(p));
+            moved = motion::collide_stepping(&bb, asked, p.attr(attr::STEP_HEIGHT) as f32, was_grounded, |area, out| walls.boxes(area, out));
         }
-        let hit = [!motion::mth_equal(v[0], moved[0]), v[1] != moved[1], !motion::mth_equal(v[2], moved[2])];
+        let hit = [!motion::mth_equal(asked[0], moved[0]), asked[1] != moved[1], !motion::mth_equal(asked[2], moved[2])];
         let mut grounded = was_grounded;
-        if v[1] != 0.0 {
-            grounded = hit[1] && v[1] < 0.0;
+        if asked[1] != 0.0 {
+            grounded = hit[1] && asked[1] < 0.0;
         }
-        // `restituteMovementAfterCollisions`.
-        let bouncy = if p.env.sneaking { 0.0 } else { p.attr(attr::BOUNCINESS) };
-        let mut after = v;
-        for axis in [0, 2] {
-            if hit[axis] {
-                after[axis] = -v[axis] * bouncy;
-            }
+        let mut after = self.rebound(p, v, &Went { to: at, asked, moved, fine: true }, at, g);
+        if held {
+            after = [0.0; 3];
         }
-        if hit[1] {
-            let mut k = bouncy;
-            if v[1] < 0.0 {
-                let under = self.bs([feet[0], (at[1] + moved[1] - 0.2_f32 as f64).floor() as i32, feet[2]]);
-                let bounces = -v[1] > g && !p.env.sneaking && !motion::suppresses_bounce(under);
-                k = if bounces { bouncy.max(motion::bounce_restitution(under) as f64) } else { 0.0 };
-            }
-            after[1] = 0.0;
-            if k > 0.0 {
-                let part = moved[1] / v[1];
-                let drag = motion::modified_friction(0.98, p.attr(attr::AIR_DRAG_MODIFIER) as f32) as f64;
-                after[1] = (part * g - v[1]) * (1.0 + part * (drag - 1.0)) * k;
-            }
+        if after[0] != 0.0 || after[2] != 0.0 {
+            let f = self.block_speed_at(p, [at[0] + moved[0], at[1] + moved[1], at[2] + moved[2]], grounded) as f64;
+            (after[0], after[2]) = (after[0] * f, after[2] * f);
         }
         let wall = hit[0] || hit[2];
         let flat = |v: [f64; 3]| (v[0] * v[0] + v[2] * v[2]).sqrt();
@@ -300,6 +335,9 @@ impl Sim {
             after
         } else if wet {
             let falling = v[1] <= 0.0;
+            if climbing && wall {
+                after[1] = 0.2;
+            }
             if p.env.in_water {
                 let mut slow = if p.sprinting { 0.9 } else { 0.8_f32 };
                 let walker = p.attr(attr::WATER_MOVEMENT_EFFICIENCY) as f32 * if was_grounded { 1.0 } else { 0.5 };
@@ -312,7 +350,7 @@ impl Sim {
                 let v = [after[0] * slow as f64, after[1] * 0.8_f32 as f64, after[2] * slow as f64];
                 if p.sprinting { v } else { motion::fluid_falling(g, falling, v) }
             } else {
-                let v = if self.lava_depth(p) > 0.4 {
+                let v = if p.env.lava_depth > 0.4 {
                     after.map(|c| c * 0.5)
                 } else {
                     let v = [after[0] * 0.5, after[1] * 0.8_f32 as f64, after[2] * 0.5];
@@ -323,8 +361,7 @@ impl Sim {
         } else {
             // `travelInAir`.
             let slip = if was_grounded && (after[0] != 0.0 || after[2] != 0.0) {
-                let under = self.bs([feet[0], (at[1] - 0.500001).floor() as i32, feet[2]]);
-                motion::modified_friction(motion::block_friction(under), p.attr(attr::FRICTION_MODIFIER) as f32)
+                motion::modified_friction(motion::block_friction(self.player_moves_on(p, at, true)), p.attr(attr::FRICTION_MODIFIER) as f32)
             } else {
                 1.0
             };
@@ -341,14 +378,7 @@ impl Sim {
         };
         // `Player.travel`: flying ignores the pull.
         let vel = if flying { [vel[0], v[1] * 0.6, vel[2]] } else { vel };
-        Motion { vel, moved, grounded, crash, wall }
-    }
-
-    /// `getFluidHeight(LAVA)`, at the player's feet.
-    fn lava_depth(&self, p: &Player) -> f64 {
-        let at = &p.snap.pos;
-        let (f, h) = self.fluid_height_at(at.x.floor() as i32, at.y.floor() as i32, at.z.floor() as i32);
-        if f.kind == crate::data::behavior::LAVA { at.y.floor() + h - at.y } else { 0.0 }
+        Motion { vel, moved, grounded, crash, wall, asked, climbs: climbing && !wet }
     }
 
     /// `applyMovementEmissionAndPlaySound`: a player moved by `d` to `at`, on foot if

@@ -90,7 +90,7 @@ fn landing_and_splashing_are_heard() {
     walk(&mut s, id, [5.5, -59.0, 0.5], [5.5, -60.0, 0.5], 4, false);
     s.moved(id, Pos { x: 5.5, y: -60.0, z: 0.5, yaw: 1.0, pitch: 0.0, on_ground: true });
     assert_eq!(heard(&mut s, 8), GameEvent::HitGround.frequency() as i32);
-    assert_eq!(s.players[&id].emit.fall, 0.0);
+    assert_eq!(s.players[&id].fall_distance, 0.0);
     // Dropping into water is a splash, and no landing after it.
     s.command_setblock([4, -61, 0], "water");
     walk(&mut s, id, [4.5, -59.0, 0.5], [4.5, -60.9, 0.5], 4, false);

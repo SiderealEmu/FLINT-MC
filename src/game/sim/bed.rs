@@ -627,6 +627,7 @@ impl Sim {
         (np.x, np.y, np.z) = (bed[0] as f64 + 0.5, bed[1] as f64 + height + 0.125, bed[2] as f64 + 0.5);
         p.snap.pos = np;
         p.sleep.bed = Some(bed);
+        p.melee.server_vel = [0.0; 3];
         p.moved = true;
         p.send(Event::Teleport(np));
         self.any_moved = true;
@@ -649,6 +650,7 @@ impl Sim {
         }
         if let Some(p) = self.players.get_mut(&id) {
             p.sleep.counter = if forceful { 0 } else { 100 };
+            p.melee.server_vel = [0.0; 3];
             p.send(Event::Teleport(p.snap.pos));
         }
         self.enter(back);

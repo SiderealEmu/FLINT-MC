@@ -67,9 +67,17 @@ impl Sim {
             3 => true,
             _ => p.flying,
         };
+        // `isInRangeOfGround`: just above the ground they stand on it instead.
+        let lands = p.flying && g != 3 && p.snap.edition == crate::game::Edition::Java;
+        let lands = lands && self.just_above_ground(id);
+        let Some(p) = self.players.get_mut(&id) else { return false };
         p.dig = None;
         let uuid = p.snap.uuid;
         p.send(Event::GameMode(g));
+        if lands {
+            p.flying = false;
+            p.send(Event::Flight(crate::game::Flight { allowed: p.fly_allowed, flying: false, speed: p.fly_speed }));
+        }
         if g == 3 {
             self.drop_shoulder_parrots(id);
             self.close_screen(id, true);
@@ -173,6 +181,9 @@ impl Sim {
             p.snap.pos = np;
             p.fall_distance = 0.0;
             p.moved = true;
+            if rot.is_some() {
+                p.melee.server_vel = [0.0; 3];
+            }
             p.send(if rot.is_some() {
                 Event::Teleport(np)
             } else {
@@ -210,6 +221,10 @@ impl Sim {
             if let Some(l) = look {
                 self.enter(trip.dim);
                 self.turn_to(id, l);
+            }
+            if let Some(p) = self.players.get_mut(&id).filter(|p| !p.fall_flying) {
+                p.melee.server_vel[1] = 0.0;
+                p.melee.grounded = true;
             }
             return;
         }

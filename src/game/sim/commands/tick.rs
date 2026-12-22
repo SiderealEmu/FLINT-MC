@@ -74,6 +74,11 @@ impl Sim {
         false
     }
 
+    /// `TickRateManager.runsNormally`: the game is not frozen.
+    pub(in crate::game::sim) fn tick_runs_normally(&self) -> bool {
+        self.cmd.tick.run_game
+    }
+
     /// The time between ticks, and whether ticks run back to back (`/tick sprint`).
     pub(in crate::game::sim) fn tick_period(&self) -> (Duration, bool) {
         (self.cmd.tick.period(), self.cmd.tick.sprinting())

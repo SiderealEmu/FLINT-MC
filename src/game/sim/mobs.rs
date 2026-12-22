@@ -30,6 +30,9 @@ pub(super) struct Mobs {
     /// By id; ids grow, so this is also the order mobs joined (vanilla ticks entities in
     /// the order they were added).
     pub list: BTreeMap<i32, Box<Mob>>,
+    /// Those nobody walks through, and the tick and next id they were looked for at
+    /// (`Sim::find_solids`).
+    pub solids: ((u64, i32), Vec<i32>),
     /// The minecarts among them (ids; ones that left the list are dropped when the cart
     /// pass next meets them).
     pub carts: std::collections::BTreeSet<i32>,

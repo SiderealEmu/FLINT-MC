@@ -22,7 +22,6 @@ pub(super) fn step(s: &mut Sim, n: u32) {
         s.tick_level();
         s.tick_entities();
         s.tick_mobs();
-        s.entities_inside_blocks();
         s.refresh_tickers();
         s.tick_pistons();
         s.tick_machines();

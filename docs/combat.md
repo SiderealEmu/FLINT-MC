@@ -64,7 +64,9 @@ from where the client last was, without any keys, and puts it back. What is left
 pull (−0.0784 for somebody standing), the rise and fall of a jump, a slide down a ladder, the
 drag of water, and whatever pushed the player. Every push starts from it, which is why
 somebody standing is thrown 0.36 up and not 0.4, and somebody in mid-jump goes on with the
-jump. Flint keeps the same (`src/game/sim/player_motion.rs`). At the end of the tick:
+jump. Cobwebs, honey, soul sand, slime, currents and bubble columns change it too, and a
+teleport ends it. Flint keeps the same (`src/game/sim/player_motion.rs`). At the end of the
+tick:
 
 - **A hit** from somewhere (a blow, an arrow, a potion, thorns, a falling block, `/damage ...
   by` or `at`) throws the player 0.4 away from it: a projectile the way it flew, a rocket,
