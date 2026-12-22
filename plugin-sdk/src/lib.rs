@@ -64,7 +64,7 @@ pub use bindings::flint::plugin::types::{
 
 pub use bindings::flint::plugin::types::{
     BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemUse, MessagePart, NameTag,
-    NewWorld, ServerList, Shot, TagKind, TeleportCause, TextColour, WorldGround,
+    NewWorld, Objective, ScorePlace, ServerList, Shot, TagKind, Team, TeamSide, TeleportCause, TextColour, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -96,8 +96,8 @@ pub mod prelude {
         SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
     pub use crate::{
-        BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MessagePart, NameTag, NewWorld, ServerList,
-        Shot, TagKind, TeleportCause, TextColour,
+        BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MessagePart, NameTag, NewWorld, Objective,
+        ScorePlace, ServerList, Shot, TagKind, Team, TeamSide, TeleportCause, TextColour,
     };
     pub use crate::{block_property, db, http, permission};
 }
@@ -722,6 +722,98 @@ impl Default for NameTag {
     }
 }
 
+/// A score the game keeps for everybody, as `/scoreboard` has it:
+///
+/// ```ignore
+/// Objective::new("arena.points", "§6Points").show(ScorePlace::Sidebar)?;
+/// player.add_score("arena.points", 1)?;
+/// ```
+impl Objective {
+    /// One that only plugins and commands count. (`name` is what commands know it by,
+    /// `display` what players see.)
+    pub fn new(name: &str, display: &str) -> Objective {
+        Objective { name: name.into(), display: display.into(), criteria: "dummy".into(), hearts: false }
+    }
+    /// One the game counts by itself: `playerKillCount`, `deathCount`, `health`...
+    pub fn counting(mut self, criteria: &str) -> Objective {
+        self.criteria = criteria.into();
+        self
+    }
+    /// Java: as hearts in the player list.
+    pub fn hearts(mut self) -> Objective {
+        self.hearts = true;
+        self
+    }
+    /// Make it, or change how the one there is looks.
+    pub fn set(&self) -> Result<(), String> {
+        server::set_objective(self)
+    }
+    /// Make it if need be, and show everybody its scores.
+    pub fn show(&self, place: ScorePlace) -> Result<(), String> {
+        self.set()?;
+        server::show_objective(place, Some(&self.name))
+    }
+}
+
+/// A team, as `/team` has it:
+///
+/// ```ignore
+/// Team::new("arena.red", "Red").colour(TextColour::Red).no_friendly_fire().set()?;
+/// player.join_team("arena.red")?;
+/// ```
+impl Team {
+    /// A team like a fresh one of `/team add`: `name` is what commands know it by, `display`
+    /// what players see.
+    pub fn new(name: &str, display: &str) -> Team {
+        Team {
+            name: name.into(),
+            display: display.into(),
+            colour: None,
+            prefix: String::new(),
+            suffix: String::new(),
+            friendly_fire: true,
+            see_invisible: true,
+            name_tags: TeamSide::Everyone,
+            death_messages: TeamSide::Everyone,
+            pushes: TeamSide::Everyone,
+        }
+    }
+    /// The colour of its players' names and of the glow around them.
+    pub fn colour(mut self, colour: TextColour) -> Team {
+        self.colour = Some(colour);
+        self
+    }
+    /// What stands before its players' names, with the space between them.
+    pub fn prefix(mut self, text: &str) -> Team {
+        self.prefix = text.into();
+        self
+    }
+    /// What stands behind them.
+    pub fn suffix(mut self, text: &str) -> Team {
+        self.suffix = text.into();
+        self
+    }
+    /// Its players cannot hurt each other.
+    pub fn no_friendly_fire(mut self) -> Team {
+        self.friendly_fire = false;
+        self
+    }
+    /// Who sees the names above its players' heads.
+    pub fn name_tags(mut self, seen_by: TeamSide) -> Team {
+        self.name_tags = seen_by;
+        self
+    }
+    /// Whom its players push when they walk into them.
+    pub fn pushes(mut self, whom: TeamSide) -> Team {
+        self.pushes = whom;
+        self
+    }
+    /// Make it, or change the one there is: its members stay.
+    pub fn set(&self) -> Result<(), String> {
+        server::set_team(self)
+    }
+}
+
 impl ServerList {
     /// The entry as the owner set it; say what is different with the others, and show it
     /// with [`server::set_server_list`].
@@ -860,6 +952,28 @@ impl Player {
     /// The name tag a plugin gave them.
     pub fn name_tag(&self) -> Option<NameTag> {
         server::name_tag(self.id)
+    }
+    /// Their score in an objective ([`Objective`]).
+    pub fn score(&self, objective: &str) -> Option<i32> {
+        server::score(&self.name, objective)
+    }
+    pub fn set_score(&self, objective: &str, value: i32) -> Result<(), String> {
+        server::set_score(&self.name, objective, value)
+    }
+    /// Add to their score (from 0 if they have none): what it is then.
+    pub fn add_score(&self, objective: &str, by: i32) -> Result<i32, String> {
+        server::add_score(&self.name, objective, by)
+    }
+    /// Put them on a team ([`Team`]), off the one they were on.
+    pub fn join_team(&self, team: &str) -> Result<(), String> {
+        server::join_team(&self.name, team)
+    }
+    pub fn leave_team(&self) -> bool {
+        server::leave_team(&self.name)
+    }
+    /// The team they are on.
+    pub fn team(&self) -> Option<String> {
+        server::team_of(&self.name)
     }
     /// Let them fly in any game mode, or take it back.
     pub fn allow_flight(&self, allowed: bool) {
@@ -2433,6 +2547,11 @@ impl NewWorld {
     /// or it is the same land once more.
     pub fn like(name: &str, dimension: Dimension) -> NewWorld {
         NewWorld::of(name, WorldGround::Like(dimension))
+    }
+    /// A world with everything in it that is in another one now: a fresh arena for each
+    /// match, made of the one that was built.
+    pub fn copy(name: &str, dimension: Dimension) -> NewWorld {
+        NewWorld::of(name, WorldGround::Copy(dimension))
     }
     /// A world made by a `generator` as data packs write it in `dimension/<id>.json`.
     pub fn generator(name: &str, json: &str) -> NewWorld {

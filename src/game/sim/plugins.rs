@@ -526,6 +526,11 @@ impl Sim {
     pub(super) fn stop_plugins(&mut self, in_use: &[Dim]) {
         self.with_plugins(|rt, h| rt.disable_all(h));
         self.plugin_screens_clear();
+        // (Half a copy of a world would be thrown away at the next start.)
+        while self.plugins.copies.iter().any(|&d| self.worlds.copying(d)) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        self.plugin_copies_tick();
         self.plugin_worlds_go(in_use);
     }
 
@@ -1569,6 +1574,9 @@ impl Sim {
 
     /// Run plugin timers that are due (every tick, also while nobody is online).
     pub(super) fn plugin_tick(&mut self) {
+        if !self.plugins.copies.is_empty() {
+            self.plugin_copies_tick();
+        }
         // (First: a task that waits for a world to go finds its name free, however short.)
         if !self.plugins.doomed.is_empty() {
             self.plugin_worlds_go(&[]);
@@ -2007,6 +2015,67 @@ impl pl::Host for Sim {
 
     fn set_server_list(&mut self, listing: Option<crate::game::Listing>) {
         self.plug_server_list(listing)
+    }
+
+    fn objectives(&self) -> Vec<pl::Objective> {
+        self.plug_objectives()
+    }
+
+    fn set_objective(&mut self, objective: &pl::Objective) -> Result<(), String> {
+        self.plug_set_objective(objective)
+    }
+
+    fn remove_objective(&mut self, name: &str) -> bool {
+        self.drop_objective(name).is_some()
+    }
+
+    fn show_objective(&mut self, place: pl::ScorePlace, objective: Option<&str>) -> Result<(), String> {
+        self.plug_show_objective(place, objective)
+    }
+
+    fn score(&self, holder: &str, objective: &str) -> Option<i32> {
+        self.score_of(holder, objective)
+    }
+
+    fn set_score(&mut self, holder: &str, objective: &str, value: i32, add: bool) -> Result<i32, String> {
+        self.plug_set_score(holder, objective, value, add)
+    }
+
+    fn reset_score(&mut self, holder: &str, objective: &str) -> bool {
+        self.plug_reset_score(holder, objective)
+    }
+
+    fn scores(&self, objective: &str) -> Vec<(String, i32)> {
+        self.plug_scores(objective)
+    }
+
+    fn teams(&self) -> Vec<pl::Team> {
+        self.plug_teams()
+    }
+
+    fn set_team(&mut self, team: &pl::Team) -> Result<(), String> {
+        self.plug_set_team(team);
+        Ok(())
+    }
+
+    fn remove_team(&mut self, name: &str) -> bool {
+        self.drop_team(name).is_some()
+    }
+
+    fn team_members(&self, name: &str) -> Vec<String> {
+        self.cmd.scores.team(name).map_or_else(Vec::new, |t| t.members.clone())
+    }
+
+    fn join_team(&mut self, holder: &str, team: &str) -> Result<(), String> {
+        self.plug_join_team(holder, team)
+    }
+
+    fn leave_team(&mut self, holder: &str) -> bool {
+        Sim::leave_team(self, holder)
+    }
+
+    fn team_of(&self, holder: &str) -> Option<String> {
+        self.cmd.scores.team_of(holder).map(|t| t.name.clone())
     }
 
     fn send_parts(&mut self, id: i32, parts: &[pl::MessagePart]) -> Result<(), String> {

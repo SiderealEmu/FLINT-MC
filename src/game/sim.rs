@@ -102,6 +102,8 @@ mod plugin_news_tests;
 #[cfg(test)]
 mod plugin_world_tests;
 #[cfg(test)]
+mod plugin_score_tests;
+#[cfg(test)]
 mod plugin_player_tests;
 #[cfg(test)]
 mod plugin_screen_tests;
@@ -231,6 +233,7 @@ mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
 mod plugin_worlds;
+mod plugin_scores;
 mod player_tracking;
 mod plugins;
 mod rails;
@@ -4578,6 +4581,18 @@ impl Sim {
         });
     }
 
+    /// Hand what the game itself keeps of the active level's blocks to its chunks.
+    fn save_level(&mut self) {
+        self.store_gateways();
+        self.store_listeners();
+        self.store_spawners();
+        self.save_fight();
+        let live: Vec<[i32; 3]> = self.containers.keys().copied().collect();
+        for pos in live {
+            self.store_container(pos, false);
+        }
+    }
+
     fn save_all_blocking(&mut self) {
         self.adv_save_all();
         self.stats_save_all();
@@ -4587,14 +4602,7 @@ impl Sim {
         self.save_time();
         self.each_level(|s| {
             s.save_mobs(false);
-            s.store_gateways();
-            s.store_listeners();
-            s.store_spawners();
-            s.save_fight();
-            let live: Vec<[i32; 3]> = s.containers.keys().copied().collect();
-            for pos in live {
-                s.store_container(pos, false);
-            }
+            s.save_level();
         });
         for p in self.players.all() {
             let path = player::data_path(&self.world.dir, &p.snap.uuid);

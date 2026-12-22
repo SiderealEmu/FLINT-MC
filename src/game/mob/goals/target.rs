@@ -448,7 +448,7 @@ impl Goal for ResetUniversalAnger {
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         cx.universal_anger
             && m.last_hurt_by_mob.and_then(|id| cx.scene.get(id)).is_some_and(|e| e.player)
-            && m.last_hurt_by_mob_time > self.last
+            && m.last_hurt_by_mob_time as i32 > self.last as i32
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         self.last = m.last_hurt_by_mob_time;

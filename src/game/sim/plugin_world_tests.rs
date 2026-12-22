@@ -218,3 +218,84 @@ fn places_are_used_again() {
     let d = s.create_world("pit", &name(5)).unwrap();
     assert!(!s.cmd.forced.any_in(known(d)) && s.cmd.borders.of(known(d)).edges().max[0] > 1e6);
 }
+
+/// A copy has what the other world had, and then each goes its own way.
+#[test]
+fn a_world_can_be_a_copy() {
+    let Some(dir) = own_process(module_path!(), "a_world_can_be_a_copy") else { return };
+    let mut s = game(&dir);
+    let layers = vec![FlatLayer { block: "bedrock".into(), height: 1 }, FlatLayer { block: "dirt".into(), height: 3 }];
+    let base = s.create_world("pit", &NewWorld { structures: true, ..new("base", WorldGround::Flat(layers)) }).unwrap();
+    let copy_of = |d: Dimension, name: &str| new(name, WorldGround::Copy(d));
+    for bad in [NewWorld { seed: Some(1), ..copy_of(base, "a") }, NewWorld { biome: Some("desert".into()), ..copy_of(base, "a") }] {
+        assert!(s.create_world("pit", &bad).unwrap_err().contains("of its own"));
+    }
+    assert!(s.create_world("pit", &copy_of(Dimension::Other(200), "a")).is_err(), "nothing is there");
+
+    // A chest with something in it, a pig with a name on a lead's end, a border.
+    let chunk = |d: Dimension| [Chunk { dimension: d, x: 0, z: 0 }];
+    s.hold_chunks("pit", &chunk(base)).unwrap();
+    wait(&mut s);
+    Host::set_block(&mut *s, place(base, 3, -60, 3), "minecraft:chest").unwrap();
+    s.console_command("item replace block 3 -60 3 container.4 with diamond 7", false);
+    s.console_command("execute in pit:base run item replace block 3 -60 3 container.4 with diamond 7", false);
+    s.console_command("execute in pit:base run summon pig 5.5 -60 5.5 {Tags:[\"first\"],PersistenceRequired:1b,NoAI:1b}", false);
+    s.console_command("execute in pit:base run worldborder set 60", false);
+    let count = |s: &mut Sim, d: Dimension| {
+        s.enter(known(d));
+        let pigs: Vec<uuid::Uuid> = s.mobs.list.values().filter(|m| m.tags.iter().any(|t| t == "first")).map(|m| m.uuid).collect();
+        s.enter(Dim::Overworld);
+        pigs
+    };
+    let first = count(&mut s, base);
+    assert_eq!(first.len(), 1);
+
+    let made = s.create_world("pit", &copy_of(base, "round")).unwrap();
+    s.hold_chunks("pit", &chunk(made)).unwrap();
+    // What happens there from now on is not in the copy, and it cannot go before that is done.
+    s.remove_world("pit", base).unwrap();
+    wait(&mut s);
+    for _ in 0..200 {
+        s.run_tick();
+        if !known(base).there() && !count(&mut s, made).is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!known(base).there());
+    assert_eq!(s.worlds.made_of(known(made)).map(|m| (m.structures, m.copying)), Some((true, false)));
+    assert_eq!(s.get_block(place(made, 9, -61, 9)), "minecraft:dirt");
+    assert!(s.get_block(place(made, 3, -60, 3)).starts_with("minecraft:chest"));
+    let held = s.container(place(made, 3, -60, 3)).expect("a chest");
+    assert_eq!(held[4].as_ref().map(|i| (i.id.as_str(), i.count)), Some(("minecraft:diamond", 7)));
+    let second = count(&mut s, made);
+    assert!(second.len() == 1 && second != first, "{first:?} {second:?}");
+    assert_eq!(s.cmd.borders.of(known(made)).edges().max, [30.0; 2]);
+
+    // The first one's pig stood in a chunk whose entities were still being read; this one's does not.
+    let again = s.create_world("pit", &copy_of(made, "again")).unwrap();
+    s.hold_chunks("pit", &chunk(again)).unwrap();
+    for _ in 0..200 {
+        s.run_tick();
+        if !count(&mut s, again).is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let third = count(&mut s, again);
+    assert!(third.len() == 1 && third != second && count(&mut s, made) == second, "{second:?} {third:?}");
+
+    // The overworld, which is open whatever happens, and one nobody was in since the start.
+    drop(s);
+    let read = |dir: &Path| crate::world::made::read(dir).unwrap().worlds;
+    assert_eq!(read(&dir).keys().collect::<Vec<_>>(), ["pit:again", "pit:round"]);
+    // A server that stopped in the middle of copying does not come up with half of it.
+    let mut list = crate::world::made::read(&dir).unwrap();
+    let half = crate::world::made::Made { copying: true, ..list.worlds["pit:round"].clone() };
+    list.worlds.insert("pit:half".into(), half);
+    crate::world::made::write(&dir, &list).unwrap();
+    std::fs::create_dir_all(dir.join("dimensions/pit/half/region")).unwrap();
+    crate::world::made::settle(&dir);
+    assert_eq!(read(&dir).keys().collect::<Vec<_>>(), ["pit:again", "pit:round"]);
+    assert!(!dir.join("dimensions/pit/half").exists());
+}

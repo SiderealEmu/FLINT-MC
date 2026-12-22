@@ -24,6 +24,8 @@ enum Job {
     /// Replace a chunk's points of interest (a whole `poi` region entry).
     WritePoi(i32, i32, Compound),
     Flush(mpsc::Sender<()>),
+    /// Copy all there is into another dimension's folder, and what else stands in these chunks.
+    Copy(PathBuf, Vec<((i32, i32), Vec<Compound>)>, mpsc::Sender<std::io::Result<()>>),
     /// A slow disk: nothing more is done until the other end is dropped.
     #[cfg(test)]
     Stall(mpsc::Receiver<()>),
@@ -67,11 +69,7 @@ impl Store {
                             }
                         }
                         Job::Write(cx, cz, list) => write(&mut regions, cx, cz, list),
-                        Job::Append(cx, cz, list) => {
-                            let mut all = read(&mut regions, cx, cz);
-                            all.extend(list);
-                            write(&mut regions, cx, cz, all);
-                        }
+                        Job::Append(cx, cz, list) => append(&mut regions, cx, cz, list),
                         Job::WritePoi(cx, cz, c) => {
                             let mut buf = Vec::with_capacity(256);
                             nbt::write_root(&c, &mut buf);
@@ -87,6 +85,15 @@ impl Store {
                                 log::error!("flushing point of interest region files failed: {e}");
                             }
                             let _ = reply.send(());
+                        }
+                        Job::Copy(to, more, reply) => {
+                            let all = |s: &RegionStore, to: PathBuf| s.regions().into_iter().try_for_each(|r| s.copy(r, &to));
+                            let copied = all(&regions, to.join("entities")).and_then(|()| all(&pois, to.join("poi")));
+                            let mut there = RegionStore::new(to.join("entities"));
+                            for ((cx, cz), list) in more {
+                                append(&mut there, cx, cz, list);
+                            }
+                            let _ = reply.send(copied.and_then(|()| there.flush()));
                         }
                         #[cfg(test)]
                         Job::Stall(until) => {
@@ -114,6 +121,12 @@ impl Store {
 
     pub fn write_poi(&self, cx: i32, cz: i32, c: Compound) {
         let _ = self.jobs.send(Job::WritePoi(cx, cz, c));
+    }
+
+    /// Copy everything written so far into the folder `to` of another dimension, with these
+    /// entities besides, and say so when it is there.
+    pub fn copy(&self, to: PathBuf, more: Vec<((i32, i32), Vec<Compound>)>, done: mpsc::Sender<std::io::Result<()>>) {
+        let _ = self.jobs.send(Job::Copy(to, more, done));
     }
 
     /// Nothing is read or written until what this returns is dropped.
@@ -188,6 +201,12 @@ fn read_poi(regions: &mut RegionStore, cx: i32, cz: i32) -> Option<Compound> {
         log::error!("points of interest of chunk {cx} {cz} are not valid NBT");
     }
     c
+}
+
+fn append(regions: &mut RegionStore, cx: i32, cz: i32, list: Vec<Compound>) {
+    let mut all = read(regions, cx, cz);
+    all.extend(list);
+    write(regions, cx, cz, all);
 }
 
 fn write(regions: &mut RegionStore, cx: i32, cz: i32, list: Vec<Compound>) {

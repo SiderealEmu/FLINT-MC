@@ -25,6 +25,7 @@ struct Lerp {
     before: f64,
 }
 
+#[derive(Clone)]
 pub(in crate::game::sim) struct Border {
     pub center: [f64; 2],
     pub damage_per_block: f64,
@@ -169,6 +170,13 @@ impl Borders {
     pub fn renew(&mut self, world: &Path, d: Dim) {
         let b = &mut self.0[d.index()];
         *b = Border::load(world, d, b.max);
+    }
+
+    /// Dimension `to` gets the border `from` has.
+    pub fn copy(&mut self, from: Dim, to: Dim) {
+        let b = self.0[from.index()].clone();
+        let dir = std::mem::take(&mut self.0[to.index()].dir);
+        self.0[to.index()] = Border { dir, dirty: true, ..b };
     }
 
     pub fn of(&self, d: Dim) -> &Border {

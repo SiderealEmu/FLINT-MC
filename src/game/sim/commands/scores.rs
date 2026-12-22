@@ -8,10 +8,10 @@ use crate::command::args::{Operation, TEAM_COLORS};
 use crate::nbt::{Compound, Tag};
 
 /// Criteria whose scores only the game sets.
-const READ_ONLY: [&str; 6] = ["health", "food", "air", "armor", "xp", "level"];
+pub(in crate::game::sim) const READ_ONLY: [&str; 6] = ["health", "food", "air", "armor", "xp", "level"];
 
 /// Vanilla `ObjectiveCriteria` names a scoreboard accepts.
-fn valid_criteria(c: &str) -> bool {
+pub(in crate::game::sim) fn valid_criteria(c: &str) -> bool {
     const SIMPLE: [&str; 11] = ["dummy", "trigger", "deathCount", "playerKillCount", "totalKillCount", "health", "xp", "level", "food", "air", "armor"];
     if SIMPLE.contains(&c) {
         return true;
@@ -82,6 +82,55 @@ impl Sim {
     }
 
     // ---------------------------------------------------------------- scores and packets
+
+    pub(in crate::game::sim) fn add_objective(&mut self, o: Objective) {
+        self.cmd.scores.objective_order.insert(&o.name);
+        self.cmd.scores.objectives.push(o);
+        self.cmd.scores.dirty = true;
+    }
+
+    /// `removeObjective`: the one that was there.
+    pub(in crate::game::sim) fn drop_objective(&mut self, name: &str) -> Option<Objective> {
+        let o = self.cmd.scores.objective(name).cloned()?;
+        if self.tracked(name) {
+            self.sb_send(Self::objective_event(&o, 1));
+        }
+        for s in self.cmd.scores.slots.iter_mut() {
+            if s.as_deref() == Some(name) {
+                *s = None;
+            }
+        }
+        self.cmd.scores.objectives.retain(|x| x.name != name);
+        self.cmd.scores.objective_order.remove(name);
+        // Holders left with no scores stay tracked (vanilla `removeObjective`).
+        for m in self.cmd.scores.scores.values_mut() {
+            m.remove(name);
+        }
+        self.cmd.scores.dirty = true;
+        Some(o)
+    }
+
+    pub(in crate::game::sim) fn add_team(&mut self, tm: Team) {
+        let ev = CmdEvent::Team { name: tm.name.clone(), method: 0, info: Some(Self::team_info(&tm)), members: Vec::new() };
+        self.cmd.scores.team_order.insert(&tm.name);
+        self.cmd.scores.teams.push(tm);
+        self.cmd.scores.dirty = true;
+        self.sb_send(ev);
+    }
+
+    /// `removePlayerTeam`: the one that was there.
+    pub(in crate::game::sim) fn drop_team(&mut self, name: &str) -> Option<Team> {
+        let tm = self.cmd.scores.team(name).cloned()?;
+        self.cmd.scores.teams.retain(|x| x.name != name);
+        self.cmd.scores.team_order.remove(name);
+        self.cmd.scores.dirty = true;
+        self.sb_send(CmdEvent::Team { name: name.to_string(), method: 1, info: None, members: Vec::new() });
+        for m in &tm.members {
+            self.sync_team(m);
+            self.waypoint_team_changed(m);
+        }
+        Some(tm)
+    }
 
     /// Shown in a display slot, so clients hear about its scores.
     fn tracked(&self, obj: &str) -> bool {
@@ -169,7 +218,7 @@ impl Sim {
     }
 
     /// `resetSinglePlayerScore`.
-    fn reset_score(&mut self, holder: &str, obj: &str) {
+    pub(in crate::game::sim) fn reset_score(&mut self, holder: &str, obj: &str) {
         let Some(m) = self.cmd.scores.scores.get_mut(holder) else { return };
         if m.remove(obj).is_none() {
             return;
@@ -204,7 +253,7 @@ impl Sim {
     }
 
     /// `ServerScoreboard.setDisplayObjective`.
-    fn set_display_slot(&mut self, slot: usize, obj: Option<String>) {
+    pub(in crate::game::sim) fn set_display_slot(&mut self, slot: usize, obj: Option<String>) {
         let old = self.cmd.scores.slots[slot].clone();
         let was_tracked = obj.as_deref().is_some_and(|o| self.tracked(o));
         self.cmd.scores.slots[slot] = obj.clone();
@@ -239,7 +288,7 @@ impl Sim {
         }
     }
 
-    fn team_changed(&mut self, name: &str) {
+    pub(in crate::game::sim) fn team_changed(&mut self, name: &str) {
         let Some(t) = self.cmd.scores.team(name) else { return };
         let ev = CmdEvent::Team { name: t.name.clone(), method: 2, info: Some(Self::team_info(t)), members: Vec::new() };
         let members = t.members.clone();
@@ -251,7 +300,7 @@ impl Sim {
         }
     }
 
-    fn team_mut(&mut self, name: &str) -> Option<&mut Team> {
+    pub(in crate::game::sim) fn team_mut(&mut self, name: &str) -> Option<&mut Team> {
         self.cmd.scores.teams.iter_mut().find(|t| t.name == name)
     }
 
@@ -273,7 +322,7 @@ impl Sim {
     }
 
     /// `removePlayerFromTeam`: false if on no team.
-    fn leave_team(&mut self, holder: &str) -> bool {
+    pub(in crate::game::sim) fn leave_team(&mut self, holder: &str) -> bool {
         let Some(t) = self.cmd.scores.teams.iter_mut().find(|t| t.members.iter().any(|m| m == holder)) else { return false };
         t.members.retain(|m| m != holder);
         let name = t.name.clone();
@@ -499,30 +548,13 @@ impl Sim {
                 let display = self.resolve_text(&display, src, src.entity, 0)?;
                 let o = Objective { name, hearts: criteria == "health", criteria, display, display_auto_update: false, format: None };
                 let msg = Text::tr("commands.scoreboard.objectives.add.success", vec![Self::objective_text(&o)]);
-                self.cmd.scores.objective_order.insert(&o.name);
-                self.cmd.scores.objectives.push(o);
-                self.cmd.scores.dirty = true;
+                self.add_objective(o);
                 self.ok(src, msg, true);
                 Ok(self.cmd.scores.objectives.len() as i32)
             }
             ("objectives", "remove") => {
                 let name = self.objective_arg(a, "objective")?;
-                let o = self.cmd.scores.objective(&name).cloned().expect("checked");
-                if self.tracked(&name) {
-                    self.sb_send(Self::objective_event(&o, 1));
-                }
-                for s in self.cmd.scores.slots.iter_mut() {
-                    if s.as_deref() == Some(name.as_str()) {
-                        *s = None;
-                    }
-                }
-                self.cmd.scores.objectives.retain(|x| x.name != name);
-                self.cmd.scores.objective_order.remove(&name);
-                // Holders left with no scores stay tracked (vanilla `removeObjective`).
-                for m in self.cmd.scores.scores.values_mut() {
-                    m.remove(&name);
-                }
-                self.cmd.scores.dirty = true;
+                let o = self.drop_objective(&name).expect("checked");
                 self.ok(src, Text::tr("commands.scoreboard.objectives.remove.success", vec![Self::objective_text(&o)]), true);
                 Ok(self.cmd.scores.objectives.len() as i32)
             }
@@ -813,7 +845,7 @@ impl Sim {
         Ok(0)
     }
 
-    fn objective_changed(&mut self, idx: usize) {
+    pub(in crate::game::sim) fn objective_changed(&mut self, idx: usize) {
         self.cmd.scores.dirty = true;
         let o = &self.cmd.scores.objectives[idx];
         if self.tracked(&o.name) {
@@ -915,26 +947,14 @@ impl Sim {
                     None => None,
                 };
                 let tm = Team::new(&name, display);
-                let ev = CmdEvent::Team { name: name.clone(), method: 0, info: Some(Self::team_info(&tm)), members: Vec::new() };
                 let msg = Text::tr("commands.team.add.success", vec![Self::team_text(&tm)]);
-                self.cmd.scores.team_order.insert(&tm.name);
-                self.cmd.scores.teams.push(tm);
-                self.cmd.scores.dirty = true;
-                self.sb_send(ev);
+                self.add_team(tm);
                 self.ok(src, msg, true);
                 Ok(self.cmd.scores.teams.len() as i32)
             }
             "remove" => {
                 let name = self.team_arg(a)?;
-                let tm = self.cmd.scores.team(&name).cloned().expect("checked");
-                self.cmd.scores.teams.retain(|x| x.name != name);
-                self.cmd.scores.team_order.remove(&name);
-                self.cmd.scores.dirty = true;
-                self.sb_send(CmdEvent::Team { name, method: 1, info: None, members: Vec::new() });
-                for m in &tm.members {
-                    self.sync_team(m);
-                    self.waypoint_team_changed(m);
-                }
+                let tm = self.drop_team(&name).expect("checked");
                 self.ok(src, Text::tr("commands.team.remove.success", vec![Self::team_text(&tm)]), true);
                 Ok(self.cmd.scores.teams.len() as i32)
             }
