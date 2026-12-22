@@ -100,6 +100,9 @@ pub struct MeleeState {
     /// Vanilla's `onGround`: what the client last said, or what the server's own move of the
     /// player found since.
     pub grounded: bool,
+    /// Vanilla's `verticalCollisionBelow`: whether the last move down, the client's or the
+    /// server's own, was stopped by something.
+    pub stopped_below: bool,
     /// How far the server's copy of the player got in its last move from where the client
     /// says the player is (it goes back there, but shoves others from here).
     pub slid: [f64; 3],

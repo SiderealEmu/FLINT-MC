@@ -180,6 +180,7 @@ pub mod sb {
     pub const CHAT_SESSION_UPDATE: i32 = 10;
     pub const CHUNK_BATCH_RECEIVED: i32 = 11;
     pub const CLIENT_COMMAND: i32 = 12;
+    pub const CLIENT_TICK_END: i32 = 13;
     pub const CLIENT_INFORMATION: i32 = 14;
     pub const CONTAINER_BUTTON_CLICK: i32 = 17;
     pub const CONTAINER_CLICK: i32 = 18;

@@ -393,7 +393,7 @@ impl Behavior for Nautilus {
         m.passengers.is_empty()
     }
     fn player_controlled(&self, m: &Mob, _hands: [u16; 2]) -> bool {
-        !m.equipment[slot::SADDLE].is_empty()
+        super::super::gear::wears(m, slot::SADDLE)
     }
     /// Ahead is where the rider looks, up and down too; backwards at half the speed.
     fn ridden_input(&self, _m: &Mob, r: &Rider) -> [f64; 3] {
@@ -432,7 +432,7 @@ impl Behavior for Nautilus {
         }
     }
     fn can_ride_jump(&self, m: &Mob) -> bool {
-        !m.equipment[slot::SADDLE].is_empty()
+        super::super::gear::wears(m, slot::SADDLE)
     }
     fn jump_cooldown(&self, m: &Mob) -> i32 {
         if let Kind::Nautilus(s) = &m.kind { s.dash_cooldown } else { 0 }

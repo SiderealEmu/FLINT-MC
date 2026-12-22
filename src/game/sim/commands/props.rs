@@ -63,14 +63,11 @@ impl Sim {
     }
 
     /// Vanilla packet-handler bookkeeping that comes before the game acts on a packet: the
-    /// idle timer (`resetLastActionTime`) and the floating check (`clientIsFloating`).
+    /// idle timer (`resetLastActionTime`).
     pub(in crate::game::sim) fn on_packet(&mut self, msg: &ToGame) {
         if let ToGame::Leave { id } = msg {
             self.cmd.conns.remove(id);
             return;
-        }
-        if let ToGame::Move { id, pos, .. } = msg {
-            self.check_floating(*id, *pos);
         }
         if let Some(id) = self.counts_as_action(msg) {
             self.cmd.conns.entry(id).or_default().last_action = Instant::now();
@@ -115,32 +112,93 @@ impl Sim {
         })
     }
 
-    /// Vanilla `handleMovePlayer`'s `clientIsFloating`: not going down, not standing on
-    /// anything, no air-free block around, and nothing that lets the player stay up
-    /// (allow-flight, creative or spectator flight, levitation, elytra, a riptide spin).
-    fn check_floating(&mut self, id: i32, to: crate::game::Pos) {
+    /// Vanilla `handleMovePlayer`'s `clientIsFloating`: a client's move by `dy` left it in the
+    /// air without going down, nothing had `held_up` the server's copy of it before, there is
+    /// only air around it, and nothing lets it stay up (allow-flight, creative or spectator
+    /// flight, levitation, elytra, a riptide spin).
+    pub(in crate::game::sim) fn note_floating(&mut self, id: i32, dy: f64, held_up: bool) {
         let allow = self.cmd.admin.settings.allow_flight;
         let Some(p) = self.players.get(&id) else { return };
-        let from = p.snap.pos;
         let floating = !allow
-            && to.y - from.y >= -0.03125
-            && !to.on_ground
+            && dy >= -0.03125
+            && !held_up
             && !p.may_fly()
             && p.effect(crate::game::effect::LEVITATION).is_none()
             && !p.fall_flying
             && !self.eng.spins.contains_key(&id)
-            && self.no_blocks_around(to, p.height());
+            && self.no_blocks_around(&p.bb());
         self.cmd.conns.entry(id).or_default().floating = floating;
     }
 
-    /// Vanilla `noBlocksAround`: every block in the player's box grown by 1/16 and stretched
-    /// 0.55 down is air.
-    fn no_blocks_around(&self, at: crate::game::Pos, height: f64) -> bool {
-        let r = 0.3 + 0.0625;
-        let (lo, hi) = ([at.x - r, at.y - 0.0625 - 0.55, at.z - r], [at.x + r, at.y + height + 0.0625, at.z + r]);
-        for x in lo[0].floor() as i32..=hi[0].floor() as i32 {
-            for y in lo[1].floor() as i32..=hi[1].floor() as i32 {
-                for z in lo[2].floor() as i32..=hi[2].floor() as i32 {
+    /// The same for the vehicle a client moved to `pos` (`clientVehicleIsFloating`): `hovers` is
+    /// its box, if all but the setting and the blocks around it say so.
+    pub(in crate::game::sim) fn vehicle_went(&mut self, id: i32, pos: [f64; 3], hovers: Option<Aabb>) {
+        let floating = !self.cmd.admin.settings.allow_flight && hovers.is_some_and(|b| self.no_blocks_around(&b));
+        let c = self.cmd.conns.entry(id).or_default();
+        c.vehicle_floating = floating;
+        if let Some(g) = &mut c.steers {
+            g.last = pos;
+        }
+    }
+
+    /// Where vehicle `v` was when the last tick ended, if player `id` steered it then.
+    pub(in crate::game::sim) fn vehicle_good(&self, id: i32, v: i32) -> Option<VehicleGood> {
+        self.cmd.conns.get(&id)?.steers.filter(|g| g.vehicle == v)
+    }
+
+    /// The end of a player's turn (`tickPlayer`): it is thrown out if it, or the vehicle its
+    /// client moves, floats for longer than gravity allows; and where that vehicle is counts
+    /// for its next moves.
+    pub(in crate::game::sim) fn count_floating(&mut self, id: i32) {
+        // `getMaximumFlyingTicks`.
+        let most = |g: f64| if g < 1.0e-5_f32 as f64 { u32::MAX } else { (80.0 * (0.08 / g).max(1.0)).ceil() as u32 };
+        let Some(p) = self.players.get(&id) else { return };
+        let on_foot = p.sleep.bed.is_none() && !p.dead && p.vehicle.is_none();
+        let own = on_foot.then(|| most(p.attr(crate::game::mob::types_gen::attr::GRAVITY)));
+        let steered = self.controlled_vehicle(id).and_then(|v| self.mobs.list.get(&v));
+        let vehicle = steered.map(|m| most(crate::game::mob::motion::gravity(m)));
+        let steers = steered.map(|m| VehicleGood { vehicle: m.id, first: m.pos, last: m.pos });
+        let c = self.cmd.conns.entry(id).or_default();
+        c.steers = steers;
+        let long = |floats: &mut bool, ticks: &mut u32, most: Option<u32>| match most.filter(|_| *floats) {
+            Some(most) => {
+                *ticks += 1;
+                *ticks > most
+            }
+            None => {
+                (*floats, *ticks) = (false, 0);
+                false
+            }
+        };
+        if !c.kicked && (long(&mut c.floating, &mut c.above_ground, own) || long(&mut c.vehicle_floating, &mut c.vehicle_above_ground, vehicle)) {
+            c.kicked = true;
+            log::warn!("{} was kicked for floating too long!", self.players.get(&id).map_or("", |p| &p.snap.name));
+            self.kick(id, Text::key("multiplayer.disconnect.flying"));
+        }
+    }
+
+    /// Java `MOVE_VEHICLE` from somebody who does not steer what they ride: their client is
+    /// told where it is, once a second or when it is a block off.
+    pub(in crate::game::sim) fn steers_nothing(&mut self, id: i32, pos: [f64; 3]) {
+        let root = self.root_vehicle(id);
+        let Some(at) = self.entity_pos(root).filter(|_| root != id) else { return };
+        let off = crate::game::mob::motion::len2([pos[0] - at[0], pos[1] - at[1], pos[2] - at[2]]);
+        let tick = self.tick;
+        let c = self.cmd.conns.entry(id).or_default();
+        if tick > c.vehicle_told + 20 || off > 1.0 {
+            c.vehicle_told = tick;
+            self.send_vehicle_pos(id, root);
+        }
+    }
+
+    /// Vanilla `noBlocksAround`: every block in the box grown by 1/16 and stretched 0.55 down
+    /// is air.
+    fn no_blocks_around(&self, bb: &Aabb) -> bool {
+        let lo = [bb.min[0] - 0.0625, bb.min[1] - 0.0625 - 0.55, bb.min[2] - 0.0625].map(|v| v.floor() as i32);
+        let hi = bb.max.map(|v| (v + 0.0625).floor() as i32);
+        for x in lo[0]..=hi[0] {
+            for y in lo[1]..=hi[1] {
+                for z in lo[2]..=hi[2] {
                     if !registry().info(self.world.get_block(x, y, z)).has(flag::AIR) {
                         return false;
                     }
@@ -167,60 +225,40 @@ impl Sim {
         }
     }
 
-    /// Vanilla's per-connection tick: the spam counters run down, players floating too long
-    /// without leave to fly are kicked, and so are players idle for longer than
-    /// `player-idle-timeout` minutes (but not while they watch the credits).
+    /// Vanilla's per-connection tick: the spam counters run down, and players idle for longer
+    /// than `player-idle-timeout` minutes are kicked (but not while they watch the credits).
     pub(in crate::game::sim) fn tick_connections(&mut self) {
         self.update_stat_scores();
         let minutes = self.cmd.admin.settings.player_idle_timeout;
         let idle_limit = (minutes > 0).then(|| std::time::Duration::from_secs(minutes as u64 * 60));
         let now = Instant::now();
-        // (id, may float: not asleep, riding or dead; the most ticks gravity allows; watching the credits)
-        let players: Vec<(i32, bool, u32, bool)> = self
-            .players
-            .all()
-            .map(|p| {
-                let g = p.attr(crate::game::mob::types_gen::attr::GRAVITY);
-                let max = if g < 1.0e-5 { u32::MAX } else { (80.0 * (0.08 / g).max(1.0)).ceil() as u32 };
-                (p.snap.id, p.sleep.bed.is_none() && !p.dead && self.vehicle_of(p.snap.id).is_none(), max, p.portal.won_game)
-            })
-            .collect();
-        let mut kicks: Vec<(i32, &'static str)> = Vec::new();
-        for (id, may_float, max, credits) in players {
+        // (id; watching the credits)
+        let players: Vec<(i32, bool)> = self.players.all().map(|p| (p.snap.id, p.portal.won_game)).collect();
+        let mut idle = Vec::new();
+        for (id, credits) in players {
             let c = self.cmd.conns.entry(id).or_default();
             c.chat = c.chat.saturating_sub(1);
             c.commands = c.commands.saturating_sub(1);
-            if c.kicked {
-                continue;
-            }
-            // `tickPlayer`: floating for longer than gravity allows.
-            if c.floating && may_float {
-                c.above_ground += 1;
-                if c.above_ground > max {
-                    c.kicked = true;
-                    kicks.push((id, "multiplayer.disconnect.flying"));
-                    continue;
-                }
-            } else {
-                c.floating = false;
-                c.above_ground = 0;
-            }
-            if idle_limit.is_some_and(|limit| now.duration_since(c.last_action) > limit) && !credits {
+            if !c.kicked && idle_limit.is_some_and(|limit| now.duration_since(c.last_action) > limit) && !credits {
                 c.kicked = true;
-                kicks.push((id, "multiplayer.disconnect.idling"));
+                idle.push(id);
             }
         }
-        for (id, key) in kicks {
-            if let Some(p) = self.players.all().find(|p| p.snap.id == id) {
-                if key == "multiplayer.disconnect.flying" {
-                    log::warn!("{} was kicked for floating too long!", p.snap.name);
-                }
-                let reason = Text::key(key);
-                log::info!("Kicked {}: {}", p.snap.name, reason.to_plain());
-                p.send(Event::Kick(Arc::new(reason)));
-            }
+        for p in self.players.all().filter(|p| idle.contains(&p.snap.id)) {
+            let reason = Text::key("multiplayer.disconnect.idling");
+            log::info!("Kicked {}: {}", p.snap.name, reason.to_plain());
+            p.send(Event::Kick(Arc::new(reason)));
         }
     }
+}
+
+/// A vehicle somebody steers: where it was when the last tick ended, and where its client's last
+/// move since then left it (`vehicleFirstGood`, `vehicleLastGood`).
+#[derive(Clone, Copy)]
+pub(in crate::game::sim) struct VehicleGood {
+    pub vehicle: i32,
+    pub first: [f64; 3],
+    pub last: [f64; 3],
 }
 
 /// What vanilla keeps per connection (`ServerGamePacketListenerImpl`) that Flint keeps here.
@@ -233,6 +271,13 @@ pub(in crate::game::sim) struct ConnState {
     /// The last move left the player floating, and for how many ticks they have been.
     pub floating: bool,
     pub above_ground: u32,
+    /// The same for the vehicle its client moves.
+    pub vehicle_floating: bool,
+    pub vehicle_above_ground: u32,
+    /// The vehicle it steered when the last tick ended.
+    pub steers: Option<VehicleGood>,
+    /// The tick the client was last told where a vehicle is that it does not steer.
+    pub vehicle_told: u64,
     /// Kicked already: the connection is closing.
     pub kicked: bool,
     /// What the scoreboard criteria health, food, air, armor, xp and level last saw
@@ -243,7 +288,20 @@ pub(in crate::game::sim) struct ConnState {
 
 impl Default for ConnState {
     fn default() -> Self {
-        ConnState { last_action: Instant::now(), chat: 0, commands: 0, floating: false, above_ground: 0, kicked: false, scores: [i32::MIN; 6], gone: false }
+        ConnState {
+            last_action: Instant::now(),
+            chat: 0,
+            commands: 0,
+            floating: false,
+            above_ground: 0,
+            vehicle_floating: false,
+            vehicle_above_ground: 0,
+            steers: None,
+            vehicle_told: 0,
+            kicked: false,
+            scores: [i32::MIN; 6],
+            gone: false,
+        }
     }
 }
 

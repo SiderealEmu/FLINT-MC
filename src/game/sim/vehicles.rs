@@ -5,13 +5,10 @@
 //! a chest). The vehicles themselves are `mob::vehicle`.
 
 use super::*;
-use crate::game::mob::vehicle::boat::{self, ClientMove};
+use crate::game::mob::steer::{self, ClientMove};
+use crate::game::mob::vehicle::boat;
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Mob, SpawnReason};
-
-/// Client moves a boat keeps until its next tick (a client sends one per tick; more than
-/// this is a flood).
-const MAX_QUEUED_MOVES: usize = 8;
 
 impl Sim {
     /// The boat type an item places (`BoatItem`): boat items are named after their entity.
@@ -160,38 +157,48 @@ impl Sim {
     }
 
     /// Java `MOVE_VEHICLE` and the vehicle part of Bedrock's `PlayerAuthInput`: the player's
-    /// client moved the vehicle it steers. The vehicle checks the move in its next tick.
+    /// client moved the vehicle it steers (`handleMoveVehicle`).
     pub(super) fn move_vehicle(&mut self, id: i32, pos: [f64; 3], yaw: f32, pitch: f32, on_ground: Option<bool>) {
         if !(pos.iter().all(|v| v.is_finite()) && yaw.is_finite() && pitch.is_finite()) {
             return;
         }
         self.refresh_steering(id);
-        let Some(v) = self.controlled_vehicle(id) else { return };
+        let Some(v) = self.controlled_vehicle(id) else { return self.steers_nothing(id, pos) };
+        // What it just got on it steers from the next tick on.
+        let Some(good) = self.vehicle_good(id, v) else { return };
         // clampHorizontal / clampVertical
         let pos = [pos[0].clamp(-3.0e7, 3.0e7), pos[1].clamp(-2.0e7, 2.0e7), pos[2].clamp(-3.0e7, 3.0e7)];
         let Some(m) = self.mobs.list.get_mut(&v) else { return };
         if let Some(b) = boat::boat_mut(m) {
-            if b.moves.len() >= MAX_QUEUED_MOVES {
-                b.moves.remove(0);
-            }
-            b.moves.push(ClientMove { player: id, pos, yaw, pitch, on_ground });
             // This client moves the boat itself.
             b.steer = None;
-        } else if let Some(s) = m.steer.as_mut() {
-            if s.moves.len() >= MAX_QUEUED_MOVES {
-                s.moves.remove(0);
-            }
-            s.moves.push(ClientMove { player: id, pos, yaw, pitch, on_ground });
         }
+        let from = |at: [f64; 3]| [0, 1, 2].map(|a| pos[a] - at[a]);
+        let len2 = mob::motion::len2;
+        if len2(from(good.first)) - len2(m.vel) > 100.0 {
+            // "moved too quickly"
+            return self.send_vehicle_pos(id, v);
+        }
+        let (mv, way) = (ClientMove { pos, yaw, pitch, on_ground }, from(good.last));
+        let Some(Some(went)) = self.with_mob_cx(v, way, |m, cx| steer::follow(m, cx, &mv, way)) else {
+            return self.send_vehicle_pos(id, v);
+        };
+        if let Some(p) = self.players.get_mut(&id) {
+            (p.melee.known, p.melee.known_tick) = (went.way, self.tick);
+        }
+        self.vehicle_went(id, pos, went.hovers);
     }
 
     /// Java `START_RIDING_JUMP`: the rider let go of the jump key. The mount jumps on its
-    /// rider's screen; everyone else hears it and sees it rear (in its next tick).
+    /// rider's screen; everyone else hears it and sees it rear.
     pub(super) fn ride_jump(&mut self, id: i32, scale: i32) {
         let Some(v) = self.controlled_vehicle(id) else { return };
-        if let Some(s) = self.mobs.list.get_mut(&v).and_then(|m| m.steer.as_mut()) {
-            s.jump = Some(scale.clamp(0, 100));
-        }
+        self.with_mob(v, |m, cx| {
+            let b = m.b;
+            if scale > 0 && m.steer.is_some() && b.can_ride_jump(m) {
+                b.ride_jump(m, cx, scale.min(100));
+            }
+        });
     }
 
     /// The keys held by a player whose client leaves the boat it steers to the server
@@ -200,7 +207,6 @@ impl Sim {
         let Some(v) = self.controlled_vehicle(id) else { return };
         if let Some(b) = self.mobs.list.get_mut(&v).and_then(|m| boat::boat_mut(m)) {
             b.steer = Some((id, keys & 15));
-            b.moves.clear();
         }
     }
 

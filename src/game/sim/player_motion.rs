@@ -197,9 +197,20 @@ impl Sim {
         const NOT: ([f64; 3], bool) = ([0.0; 3], false);
         let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return NOT };
         p.melee.slid = [0.0; 3];
-        // `Entity.rideTick`; somebody asleep does not go anywhere either.
-        if p.vehicle.is_some() || p.sleep.bed.is_some() {
+        // Somebody asleep does not go anywhere, nor does a rider (`Entity.rideTick` stops it, and
+        // its own tick then only pulls at it).
+        if p.sleep.bed.is_some() {
             p.melee.server_vel = [0.0; 3];
+            return NOT;
+        }
+        if p.vehicle.is_some() {
+            p.melee.grounded = false;
+            let g = p.pull();
+            let Some(p) = self.players.get(&id) else { return NOT };
+            let vel = self.server_travel(p, [0.0; 3], g).vel;
+            if let Some(p) = self.players.get_mut(&id) {
+                p.melee.server_vel = vel;
+            }
             return NOT;
         }
         let v = &mut p.melee.server_vel;
@@ -216,6 +227,7 @@ impl Sim {
         if p.melee.grounded && plain && p.env.held == [0.0; 3] && v[0] == 0.0 && v[2] == 0.0 && v[1] <= 0.0 && -v[1] <= g && p.effect(effect::LEVITATION).is_none() && self.held_up(id) {
             let Some(p) = self.players.get_mut(&id) else { return NOT };
             p.melee.server_vel[1] = -g * motion::modified_friction(0.98, p.attr(attr::AIR_DRAG_MODIFIER) as f32) as f64;
+            p.melee.stopped_below = true;
             return NOT;
         }
         let Some(p) = self.players.get(&id) else { return NOT };
@@ -225,6 +237,9 @@ impl Sim {
         p.melee.server_vel = m.vel;
         p.melee.slid = m.moved;
         p.melee.grounded = m.grounded;
+        if m.asked[1] != 0.0 {
+            p.melee.stopped_below = m.grounded;
+        }
         p.env.held = [0.0; 3];
         if m.climbs {
             p.end_fall();

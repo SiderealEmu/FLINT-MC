@@ -10,7 +10,7 @@ use super::*;
 use crate::game::collide::Who;
 use crate::game::mob::motion;
 use crate::game::mob::types_gen::attr;
-use crate::game::mob::view::{self, Region, block_boxes_for, has_collision_for};
+use crate::game::mob::view::{Region, block_boxes_for, has_collision_for};
 
 /// How much two boxes may overlap and still only touch (`1.0E-5F`).
 const TOUCH: f64 = 1.0e-5_f32 as f64;
@@ -76,15 +76,9 @@ impl Walls<'_> {
 
     /// `isEntityCollidingWithAnythingNew`: `now` touches something that `before` did not.
     fn enters(&self, before: &Aabb, now: &Aabb) -> bool {
+        let who = Who { feet: before.min[1], ..self.who };
         let (before, now) = (shrunk(before, TOUCH), shrunk(now, TOUCH));
-        let new = |shape: &[Aabb]| shape.iter().any(|b| b.intersects(&now)) && !shape.iter().any(|b| b.intersects(&before));
-        if self.any_solid(&now, |b| !b.intersects(&before)) {
-            return true;
-        }
-        let who = Who { feet: before.min[1] - TOUCH, placing: true, ..self.who };
-        let mut found = false;
-        view::shapes_for(&self.region, &who, &now, &mut |shape| found |= new(shape));
-        found
+        self.any_solid(&now, |b| !b.intersects(&before)) || motion::enters_blocks(&self.region, &who, &before, &now)
     }
 
     /// `Player.maybeBackOffFromEdge` for a sneaking player: no further over an edge than it
@@ -182,6 +176,9 @@ impl Sim {
     pub(super) fn stays(&mut self, id: i32, pos: Pos) {
         self.moves_too_fast(id, pos);
         let at = [pos.x, pos.y, pos.z];
+        if let Some(p) = self.players.get(&id) {
+            self.note_floating(id, 0.0, p.melee.stopped_below);
+        }
         self.player_moved_along(id, pos, pos, Some(Went { to: at, asked: [0.0; 3], moved: [0.0; 3], fine: true }));
         if let Some(p) = self.players.get_mut(&id) {
             p.melee.grounded = pos.on_ground;

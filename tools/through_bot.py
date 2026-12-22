@@ -3,6 +3,7 @@
 # (Flint, or vanilla for comparison). Sixteen players at a time fall, run and hang where they are
 # told, one move a tick; after each tick the server is asked how far each has fallen, how it
 # moves, where it has got to, how healthy, how cold it is, whether it burns, and what became of the blocks.
+# Some of them ride: then it is the horse, pig or boat that their client moves.
 #
 # The server needs RCON, and nobody else on it (the bot slows the ticks down):
 #   python3 tools/through_bot.py <host> <port> <out-dir> <rcon-port> [rcon-password]
@@ -18,6 +19,7 @@ ONLY = sys.argv[6] if len(sys.argv) > 6 else ''
 PLAYERS, RATE = 16, 10
 Y = -60
 ABILITIES, COMMAND = 40, 12
+CB_MOVE_VEHICLE, SB_MOVE_VEHICLE, SB_ROTATION = 59, 34, 32
 javabot.setup(HOST, PORT, OUT, {})
 
 
@@ -48,10 +50,11 @@ class Rcon:
 SCENES = []
 
 
-def scene(name, blocks, path, mode='survival', effects=(), watch=(), fly=False, cmds=()):
+def scene(name, blocks, path, mode='survival', effects=(), watch=(), fly=False, cmds=(), ride=None):
     """`blocks`: (x, y, z, block) or (x, y, z, x2, y2, z2, block), from the lane's corner.
-    `path`: where the client is tick by tick, (x, y, z, on the ground), or None: it says nothing."""
-    SCENES.append(dict(name=name, blocks=blocks, path=path, mode=mode, effects=effects, watch=watch, fly=fly, cmds=cmds))
+    `path`: where the client is tick by tick, (x, y, z, on the ground), or None: it says nothing.
+    `ride`: what it rides, a key of MOUNTS; the path is that one's then."""
+    SCENES.append(dict(name=name, blocks=blocks, path=path, mode=mode, effects=effects, watch=watch, fly=fly, cmds=cmds, ride=ride))
 
 
 def falling(h, x=0.5, z=0.5, floor=0.0, rest=4):
@@ -147,24 +150,73 @@ for i, step in enumerate((0.7, 1.9, 3.1)):
           [(0.5, 0.0, 0.5, True)] * 2 + [(0.5 + step * k, 0.0, 0.5 + step * k * 0.7, True) for k in (1, 2)], watch=[(x, 0, z, 'tripwire[powered=true]') for x in (1, 2, 3) for z in (0, 1, 2)])
 
 
+STILL = 'attributes:[{id:max_health,base:40},{id:movement_speed,base:0.2}],Health:40f'
+SADDLE = 'equipment:{saddle:{id:saddle,count:1}},drop_chances:{saddle:0f}'
+# What they ride, its data, and what its rider holds to steer it.
+MOUNTS = {'a horse': ('horse', f'Tame:1b,{SADDLE},{STILL}', None), 'a camel': ('camel', f'{SADDLE},{STILL}', None), 'a pig': ('pig', f'{SADDLE},{STILL}', 'carrot_on_a_stick'),
+          'a strider': ('strider', f'{SADDLE},{STILL}', 'warped_fungus_on_a_stick'), 'a boat': ('oak_boat', '', None), 'a raft': ('bamboo_raft', '', None),
+          'a ghast': ('happy_ghast', f'equipment:{{body:{{id:white_harness,count:1}}}},{STILL}', None), 'a nautilus': ('nautilus', f'Owner:[I;0,0,0,1],{SADDLE},{STILL}', None),
+          'a wild nautilus': ('nautilus', f'{SADDLE},{STILL}', None)}
+HIGH = {'a boat': (3.0, 9.0), 'a raft': (9.0,), 'a ghast': (9.0,), 'a nautilus': (9.0,), 'a strider': (9.0,)}
+FLOORS = [('hay', 'hay_block', 1.0), ('slime', 'slime_block', 1.0), ('honey', 'honey_block', 0.9375), ('farmland', 'farmland', 0.9375), ('soul sand', 'soul_sand', 0.875), ('a bed', 'red_bed', 0.5625)]
+for name in list(MOUNTS)[:-1]:
+    for h in HIGH.get(name, (3.0, 6.0, 9.0, 20.0)):
+        scene(f'falls {h:g} on {name}', [], falling(h), ride=name)
+    scene(f'runs on {name}', [], running(-1.5, 6.5, 0.45), ride=name)
+    scene(f'runs into a wall on {name}', [(4, 0, -3, 4, 4, 3, 'stone')], running(-1.5, 7.5, 0.6), ride=name)
+    scene(f'grazes a post on {name}', [(3, 0, 1, 3, 3, 1, 'stone')], running(-1.5, 6.5, 0.6), ride=name)
+    scene(f'steps up on {name}', [(3, 0, -3, 8, 0, 3, 'stone')], running(-1.5, 1.2, 0.45, rest=1) + running(1.9, 6.5, 0.45, y=1.0), ride=name)
+    scene(f'leaps on {name}', [], [(0.5, 0.0, 0.5, True)] * 2 + [(9.0, 0.0, 0.5, True)] * 3 + [(-2.5, 0.0, 0.5, True)] * 3, ride=name)
+    scene(f'goes through a cobweb on {name}', [(3, 0, 0, 3, 1, 0, 'cobweb')], running(-1.5, 6.5, 0.45), ride=name)
+    scene(f'goes through berries on {name}', [(3, -1, 0, 'dirt'), (3, 0, 0, 'sweet_berry_bush[age=3]')], running(-1.5, 6.5, 0.45), ride=name)
+    scene(f'goes over a string and a plate on {name}', [(2, 0, 0, 'tripwire'), (5, 0, 0, 'stone_pressure_plate')], running(-1.5, 7.5, 0.9), ride=name, watch=[(2, 0, 0, 'tripwire[powered=true]'), (5, 0, 0, 'stone_pressure_plate[powered=true]')])
+    scene(f'goes over a campfire on {name}', [(3, 0, 0, 'campfire')], running(-1.5, 1.2, 0.45, rest=1) + [(3.5, 0.4375, 0.5, True)] * 12 + running(5.5, 7.5, 0.45), ride=name)
+    scene(f'stands beside a cactus on {name}', [(3, -1, 0, 'sand'), (3, 0, 0, 3, 1, 0, 'cactus')], [(0.5, 0.0, 0.5, True)] * 2 + [(1.2 + 0.05 * i, 0.0, 0.5, True) for i in range(25)], ride=name)
+    scene(f'wades through water on {name}', [(-3, 0, -3, 9, 1, 3, 'glass'), (-2, 0, -2, 8, 0, 2, 'water')], running(-0.5, 6.5, 0.3), ride=name)
+    scene(f'wades through lava on {name}', [(-3, 0, -3, 9, 1, 3, 'glass'), (-2, 0, -2, 8, 0, 2, 'lava')], running(-0.5, 6.5, 0.45), ride=name, effects=('fire_resistance',))
+    scene(f'falls into water on {name}', [(-3, 0, -3, 3, 2, 3, 'glass'), (-2, 0, -2, 2, 2, 2, 'water')], falling(12.0), ride=name)
+    scene(f'says nothing on {name}', [], [(0.5, 6.0, 0.5, False)] * 2 + [None] * 12, ride=name)
+    scene(f'hangs in the air on {name}', [], [(0.5, 6.0, 0.5, False)] * 12, ride=name)
+    scene(f'goes up on {name}', [], [(0.5, 0.3 * i, 0.5, False) for i in range(14)], ride=name)
+    scene(f'is hit on {name}', [], running(-1.5, 4.5, 0.4), ride=name, cmds={5: 'damage {mount} 1 mob_attack at {-3} {0y} {0.5z}'})
+for what, block, top in FLOORS:
+    for h in (4.0, 9.0):
+        scene(f'falls {h:g} on {what} on a horse', [(-2, 0, -2, 2, 0, 2, block)], falling(h, floor=top), ride='a horse', watch=[(0, 0, 0, block)])
+        scene(f'falls {h:g} on {what} in a boat', [(-2, 0, -2, 2, 0, 2, block)], falling(h, floor=top), ride='a boat', watch=[(0, 0, 0, block)])
+    scene(f'runs over {what} on a horse', [(-3, 0, -2, 9, 0, 2, block)], running(-1.5, 6.5, 0.45, y=top), ride='a horse')
+scene('runs on a wild nautilus', [], running(-1.5, 6.5, 0.45), ride='a wild nautilus')
+for block in ('ice', 'blue_ice'):
+    scene(f'slides over {block} in a boat', [(-5, -1, -3, 11, -1, 3, block)], running(-1.5, 8.5, 0.9), ride='a boat')
+scene('climbs down a ladder on a pig', climb, [(0.5, 11.5 - 0.15 * i, 0.55, False) for i in range(20)], ride='a pig')
+scene('falls down a ladder on a pig', climb, falling(12.0, z=0.55), ride='a pig')
+scene('has a horse with slow falling', [], falling(9.0), ride='a horse', cmds={0: 'effect give {mount} slow_falling 60 0 true'})
+scene('falls past a cobweb on a horse', [(0, 4, 0, 'cobweb')], falling(9.0), ride='a horse')
+scene('falls on powder snow on a horse', [(-2, 0, -2, 2, 1, 2, 'powder_snow')], falling(9.0), ride='a horse')
+
+
 # ---------- the play ----------
 
 if ONLY:
     SCENES[:] = [s for s in SCENES if re.search(ONLY, s['name'])]
 rcon = Rcon(RPORT, RPASS)
 for c in ('gamerule spawn_mobs false', 'gamerule natural_health_regeneration false', 'gamerule advance_time false', 'gamerule advance_weather false', 'gamerule random_tick_speed 0',
-          'gamerule fire_spread_radius_around_player 0', 'gamerule show_death_messages false', 'gamerule respawn_radius 0', 'time set noon', 'weather clear', 'difficulty peaceful', 'kill @e[type=!player]',
+          'gamerule fire_spread_radius_around_player 0', 'gamerule show_death_messages false', 'gamerule mob_drops false', 'gamerule entity_drops false', 'gamerule respawn_radius 0', 'time set noon', 'weather clear', 'difficulty peaceful', 'kill @e[type=!player]',
           'difficulty normal', 'forceload add 0 0 255 47', f'tick rate 20'):
     rcon.cmd(c)
 NAMES = [f'T{i:02d}' for i in range(PLAYERS)]
 bots = [javabot.Client(n, OUT) for n in NAMES]
-for b in bots: b.placed = 0  # how often the server put it somewhere
+for b in bots: b.placed, b.put = 0, []  # how often the server put it somewhere, and what it rides
 of = {b.sock: b for b in bots}
 
 
 # While a tick is looked at, whoever was put somewhere keeps the answer to itself: Flint
 # takes what clients say when it comes, vanilla at the start of its next tick.
 quiet, unsaid = False, []
+
+
+def agree(b, pid, data):
+    if pid == CB_MOVE_VEHICLE and b.state == 'play': b.send(SB_MOVE_VEHICLE, data[:32] + b'\0')
+    else: b.on_packet(pid, data)
 
 
 def pump(secs):
@@ -178,10 +230,11 @@ def pump(secs):
             if not d: raise SystemExit(f'{b.name} was thrown out')
             b.buf += d
             for pid, data in b.frames():
-                put = pid == 74 and b.state == 'play'
+                put = pid in (74, CB_MOVE_VEHICLE) and b.state == 'play'
                 b.placed += put
-                if put and quiet: unsaid.append((b, data))
-                else: b.on_packet(pid, data)
+                if pid == CB_MOVE_VEHICLE and b.state == 'play': b.put.append(struct.unpack('>ddd', data[:24]))
+                if put and quiet: unsaid.append((b, pid, data))
+                else: agree(b, pid, data)
         if time.time() >= end: return
 
 
@@ -202,10 +255,10 @@ def after(t):
     return n
 
 
-def ask(path):
-    """The value of `path` for each player."""
-    out = rcon.cmd(f'execute as @a run data get entity @s {path}')
-    return dict(re.findall(r'(T\d\d) has the following entity data: (\[.*?\]|-?[\d.E-]+)', out))
+def ask(path, who='@a'):
+    """The value of `path` for each player, or for each of what they ride."""
+    out = rcon.cmd(f'execute as {who} run data get entity @s {path}')
+    return dict(re.findall(r'([TR]\d\d) has the following entity data: (\[.*?\]|-?[\d.E-]+)', out))
 
 
 def number(s):
@@ -226,8 +279,20 @@ def play(batch, lines):
 
 
 def answer():
-    for b, data in unsaid: b.on_packet(74, data)
+    for b, pid, data in unsaid: agree(b, pid, data)
     unsaid.clear()
+
+
+def state(got, n, where):
+    """How `n` (a player or what it rides) is doing, from what `ask` answered."""
+    if n not in got['Pos']: return 'gone'
+    health = number(got['Health'].get(n, '1'))
+    # (Vanilla's dead sink on in lava; nobody can tell.)
+    motion = ' '.join(f'{number(v):.5f}' for v in got['Motion'][n].strip('[]').split(',')) if health > 0 else '-'
+    at = ' '.join(f'{number(v) - o + 0.0:.3f}' for v, o in zip(got['Pos'][n].strip('[]').split(','), (where[0], Y, where[1])))
+    ground = 'stands' if number(got['OnGround'][n]) else 'hangs'
+    fire = 'burns' if number(got['Fire'][n]) > 0 else '-'
+    return f"at {at} {ground} fall {number(got['fall_distance'][n]):.4f} motion {motion} health {health:g} {fire} cold {got['TicksFrozen'].get(n, '0')}"
 
 
 def watched(batch, lines):
@@ -236,6 +301,7 @@ def watched(batch, lines):
     dead = [b for b in bots if getattr(b, 'health', 20) <= 0]
     for b in dead: b.send(COMMAND, b'\x00')
     if dead: pump(0.5)
+    rcon.cmd('kill @e[type=!player]')
     for i, s in enumerate(batch):
         ox, oz = corner(i)
         rcon.cmd(f'gamemode spectator {NAMES[i]}')
@@ -257,7 +323,7 @@ def watched(batch, lines):
     if any(getattr(b, 'health', 20) <= 0 for b in bots): return False
     # Who came in burning may have been hurt once more.
     for i, _ in enumerate(batch): rcon.cmd(f'effect give {NAMES[i]} instant_health 1 10 true')
-    rcon.cmd(f'tick rate {RATE}')
+    rcon.cmd(f'tick rate {RATE // 2 if any(s["ride"] for s in batch) else RATE}')
     for i, s in enumerate(batch):
         for e in s['effects']: rcon.cmd(f'effect give {NAMES[i]} {e} 60 0 true')
     # All of them set out in the same tick, a few ticks before their first move.
@@ -266,6 +332,11 @@ def watched(batch, lines):
         ox, oz = corner(i)
         x, y, z, _ = s['path'][0]
         rcon.cmd(f'tp {NAMES[i]} {ox+x} {Y+y} {oz+z} 0 0')
+        if s['ride']:
+            kind, data, stick = MOUNTS[s['ride']]
+            rcon.cmd(f'item replace entity {NAMES[i]} weapon.mainhand with {stick or "air"}')
+            rcon.cmd(f'summon {kind} {ox+x} {Y+y} {oz+z} {{CustomName:"R{i:02d}",Tags:["ridden"]{"," if data else ""}{data}}}')
+            rcon.cmd(f'ride {NAMES[i]} mount @e[name=R{i:02d},limit=1]')
     if now() != t: return False
     pump(0.05)
     for i, s in enumerate(batch):
@@ -284,14 +355,24 @@ def watched(batch, lines):
             ox, oz = corner(i)
             at = s['path'][k]
             if s['cmds'] and k in s['cmds']:
-                c = s['cmds'][k].replace('{me}', NAMES[i]).replace('{-3}', str(ox - 3)).replace('{0y}', str(Y)).replace('{0.5z}', str(oz + 0.5))
+                c = s['cmds'][k].replace('{me}', NAMES[i]).replace('{mount}', f'@e[name=R{i:02d},limit=1]').replace('{-3}', str(ox - 3)).replace('{0y}', str(Y)).replace('{0.5z}', str(oz + 0.5))
                 rcon.cmd(c)
-            if at: bots[i].move(ox + at[0], Y + at[1], oz + at[2], ground=at[3])
+            bots[i].put.clear()
+            if s['ride']:
+                bots[i].send(SB_ROTATION, struct.pack('>ffB', 0.0, 0.0, 0))
+                if at: bots[i].send(SB_MOVE_VEHICLE, struct.pack('>dddffB', ox + at[0], Y + at[1], oz + at[2], 0.0, 0.0, 1 if at[3] else 0))
+                bots[i].send(13)
+            elif at: bots[i].move(ox + at[0], Y + at[1], oz + at[2], ground=at[3])
             else: bots[i].send(13)
+        pump(0)
+        if now() != t: return False
         n = after(t)
         if n != t + 1: return False
         t = n
         got = {p: ask(p) for p in ('Pos', 'OnGround', 'fall_distance', 'Motion', 'Health', 'Fire', 'TicksFrozen')}
+        if any(s['ride'] for s in batch):
+            for p, v in got.items(): v.update(ask(p, '@e[tag=ridden]'))
+            pump(0.01)
         states = {}
         for i, s in enumerate(batch):
             ox, oz = corner(i)
@@ -299,7 +380,7 @@ def watched(batch, lines):
                 states.setdefault(i, []).append('1' if 'passed' in rcon.cmd(f'execute if block {ox+x} {Y+y} {oz+z} {block}') else '0')
         # Whoever was put back has to say that it is there before it goes on.
         for i, s in enumerate(batch):
-            if k >= len(s['path']) or not s['path'][k]: continue
+            if k >= len(s['path']) or not s['path'][k] or s['ride']: continue
             ox, oz = corner(i)
             at, said = [number(v) for v in got['Pos'][NAMES[i]].strip('[]').split(',')], s['path'][k]
             off = max(abs(a - b) for a, b in zip(at, (ox + said[0], Y + said[1], oz + said[2])))
@@ -308,15 +389,12 @@ def watched(batch, lines):
         if now() != t: return False
         for i, s in enumerate(batch):
             if k >= len(s['path']): continue
-            n = NAMES[i]
-            motion = ' '.join(f'{number(v):.5f}' for v in got['Motion'][n].strip('[]').split(','))
-            # (Vanilla's dead sink on in lava; nobody can tell.)
-            if number(got['Health'][n]) <= 0: motion = '-'
-            ox, oz = corner(i)
-            at = ' '.join(f'{number(v) - o + 0.0:.3f}' for v, o in zip(got['Pos'][n].strip('[]').split(','), (ox, Y, oz)))
-            ground = 'stands' if number(got['OnGround'][n]) else 'hangs'
-            fire = 'burns' if number(got['Fire'][n]) > 0 else '-'
-            rows[i].append(f"{k:2d} at {at} {ground} fall {number(got['fall_distance'][n]):.4f} motion {motion} health {number(got['Health'][n]):g} {fire} cold {got['TicksFrozen'].get(n, '0')} {''.join(states.get(i, []))}".rstrip())
+            seen = [state(got, NAMES[i], corner(i))]
+            if s['ride']:
+                ox, oz = corner(i)
+                back = ''.join(f' put back to {x - ox + 0.0:.3f} {y - Y + 0.0:.3f} {z - oz + 0.0:.3f}' for x, y, z in bots[i].put)
+                seen = [state(got, f'R{i:02d}', corner(i)) + back, 'its rider ' + seen[0]]
+            rows[i].append(f"{k:2d} {', '.join(seen)} {''.join(states.get(i, []))}".rstrip())
     for i, s in enumerate(batch):
         lines += [f'# {s["name"]}'] + rows[i]
     return True
@@ -348,13 +426,20 @@ def scenes(text):
     return out
 
 
+# A hurt horse rears one time in three, and lifts its rider; and who is thrown off under water is
+# shown there a tick later by vanilla (sooner or later by how the client's answer falls).
+BY_CHANCE = [f'{n} on a horse' for n in (
+    'is hit', 'falls 9 on farmland', 'falls 9 on soul sand', 'falls 9', 'falls 20', 'falls into water', 'stands beside a cactus', 'goes over a campfire',
+    'wades through lava', 'goes through berries')] + ['falls into water on a pig', 'falls into water on a strider']
+
 want_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'parity', 'player_ways.txt')
 print(f'{len(SCENES)} scenes, {len(lines) - len(SCENES)} lines in {time.time() - t0:.0f} s')
 if not os.path.exists(want_file): sys.exit(0)
 want, got, bad = scenes(open(want_file).read()), scenes('\n'.join(lines)), 0
 for name, rows in got.items():
     diff = [(a, b) for a, b in zip(want.get(name, []), rows) if a != b]
-    if name not in want or diff:
+    if diff and name in BY_CHANCE: print(f'varies {name}: {len(diff)} of {len(rows)} ticks')
+    elif name not in want or diff:
         bad += 1
         print(f'DIFFERS {name}: {len(diff)} of {len(rows)} ticks')
         for a, b in diff[:3]: print(f'    vanilla {a}\n    here    {b}')
