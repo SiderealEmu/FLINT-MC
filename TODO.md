@@ -551,7 +551,10 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
 - [ ] Mobs that find their way on moving structures, and arrows that hit them
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
-- [ ] More shapes for plugin blocks (buttons, pressure plates, rails, torches, beds)
+- [x] What lies flat, of a plugin's own: rugs and other sheets, pressure plates and rails that work as
+  vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
+  has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.
+- [ ] More shapes for plugin blocks (buttons, torches, beds)
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
