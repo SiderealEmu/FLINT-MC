@@ -866,6 +866,8 @@ pub struct Record {
     /// and whether the player is left-handed.
     #[serde(default = "all_layers")]
     skin: (u8, bool),
+    /// The debug subscriptions it asked for (sim/debug_views.rs).
+    debug: u16,
     chat_mode: u8,
     chat_index: i32,
     /// Signed chat: the player's key and where client and server are in step.
@@ -1009,12 +1011,16 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     game.send(ToGame::ViewDistance { id: join.id, view: rec.sim_view.clamp(2, cfg.real_view().max(2) as i32) });
     game.set_listing(join.id, rec.allows_listing);
     game.send(ToGame::SkinLayers { id: join.id, parts: rec.skin.0, left_handed: rec.skin.1 });
+    if rec.debug != 0 {
+        game.send(ToGame::DebugSubscriptions { id: join.id, asked: rec.debug });
+    }
     // What the client asked for comes along; how it copes is measured afresh.
     let tune = tune::Tune::new(&cfg, peer.ip(), if rec.asked > 0 { rec.asked } else { view as i32 }, rec.particles);
     let mut p = Play::new(c, &cfg, &game, &join, name, uuid, properties, view, tune, rec.sim_view, rec.allows_listing);
     // The client counts chat messages: the count goes on where the old process stopped.
     (p.chat_mode, p.chat_index) = (rec.chat_mode, rec.chat_index);
     p.skin = rec.skin;
+    p.debug = rec.debug;
     // Its login packet said whether chat is secure, so that stays as it is.
     *p.chat = signed::State::restore(&rec.chat);
     if let Some(key) = p.chat.key() {
@@ -1153,6 +1159,8 @@ struct Play {
     listing: bool,
     /// What its settings say of its skin: the layers that show, and left-handedness.
     skin: (u8, bool),
+    /// The debug subscriptions the client asked for.
+    debug: u16,
     /// The client's chat setting (0 shown, 1 commands only, 2 hidden), and the number of
     /// chat messages sent so far (each player chat packet carries it; a gap disconnects).
     chat_mode: u8,
@@ -1247,6 +1255,7 @@ impl Play {
             sim_view,
             listing,
             skin: (0, false),
+            debug: 0,
             tab: HashSet::new(),
             bossbars: Default::default(),
             objectives: HashSet::new(),
@@ -1274,6 +1283,7 @@ impl Play {
             particles: self.tune.particles,
             allows_listing: self.listing,
             skin: self.skin,
+            debug: self.debug,
             chat_mode: self.chat_mode,
             chat_index: self.chat_index,
             chat: self.chat.record(),
@@ -2516,6 +2526,18 @@ impl Play {
                 }
             }
             sb::CHUNK_BATCH_RECEIVED => self.batch_received(),
+            sb::DEBUG_SUBSCRIPTION_REQUEST => {
+                let n = r.var()?;
+                let mut asked = 0;
+                for _ in 0..n {
+                    match r.var()? {
+                        what @ 0..16 if n <= 32 => asked |= 1 << what,
+                        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "bad debug subscriptions")),
+                    }
+                }
+                self.debug = asked;
+                self.game.send(ToGame::DebugSubscriptions { id: me, asked });
+            }
             sb::PLAYER_LOADED => {
                 self.game.send(ToGame::Loaded { id: me });
             }
@@ -3488,6 +3510,23 @@ impl Play {
                 self.c.send(cb::ADD_ENTITY_MOTION, |b| {
                     b.var(id);
                     b.lp_vec3(v);
+                });
+            }
+            Event::DebugSample(sample) => {
+                self.c.send(cb::DEBUG_SAMPLE, |b| {
+                    b.var(sample.len() as i32);
+                    for v in sample {
+                        b.i64_be(*v);
+                    }
+                    b.var(0); // TICK_TIME
+                });
+            }
+            Event::DebugValue { id, what, value } => {
+                self.c.send(cb::DEBUG_ENTITY_VALUE, |b| {
+                    b.var(*id);
+                    b.var(*what as i32);
+                    b.bool(true);
+                    b.extend_from_slice(value);
                 });
             }
             Event::MountImpulse { id, push, vel: _ } => {

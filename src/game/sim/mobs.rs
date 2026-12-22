@@ -2328,6 +2328,7 @@ impl Sim {
         if !updates.is_empty() {
             self.broadcast(Event::MobUpdates(updates.into()));
         }
+        self.tell_minds();
         self.track_boss_bars();
     }
 }

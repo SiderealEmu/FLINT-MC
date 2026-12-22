@@ -232,6 +232,9 @@ mod plugin_structures;
 mod plugin_worlds;
 mod plugin_scores;
 mod player_tracking;
+mod debug_views;
+#[cfg(test)]
+mod debug_views_tests;
 mod plugins;
 mod rails;
 mod shoulders;
@@ -681,6 +684,8 @@ struct Sim {
     fight: Option<Box<dragon_fight::Fight>>,
     /// Signs being edited and other state of the block interactions (interact.rs).
     bx: interact::State,
+    /// What operators' clients asked to be told of the server's insides (debug_views.rs).
+    debug: debug_views::DebugViews,
     /// Players are being taken out for a live update, not leaving.
     parking: bool,
 }
@@ -742,8 +747,10 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                     }
                     Some(msg) => {
                         sim.cmd.control.begin();
+                        let started = std::time::Instant::now();
                         sim.handle(msg);
                         sim.flush_chat();
+                        sim.debug.between_ticks(started);
                     }
                 }
             }
@@ -839,7 +846,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: false, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
+        let mut sim = Sim { rules, sequences, block_answered: false, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), debug: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
         Dim::every().for_each(|d| sim.border_moved(d));
@@ -1566,6 +1573,7 @@ impl Sim {
                 self.bedrock_shield_sneak(id, sneaking);
                 self.player_sneak(id, sneaking)
             }
+            ToGame::DebugSubscriptions { id, asked } => self.debug.ask(id, asked),
             ToGame::HasPack { id } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.has_pack = true;
@@ -1612,6 +1620,7 @@ impl Sim {
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
                 self.guests_leave(id);
+                self.debug.ask(id, 0);
                 self.plugin_quit(id);
                 // `ServerGamePacketListenerImpl.removePlayerFromWorld`.
                 let line = match self.players.get(&id).map(|p| (p.snap.uuid, p.snap.name.clone())) {
@@ -2309,6 +2318,7 @@ impl Sim {
         self.prof_tick_start();
         self.tick += 1;
         let started = std::time::Instant::now();
+        self.tell_tick_times(started);
         // `/tick freeze`: only players (and functions) tick while the game is frozen.
         let runs = self.tick_rate_begin();
         // Vanilla `MinecraftServer.tickChildren`: clocks and the time sync, then the
@@ -2362,6 +2372,7 @@ impl Sim {
         self.flush_chat();
         self.flush();
         self.tick_rate_end(started);
+        self.debug.tick_done(started);
         self.prof_tick_end(started);
     }
 

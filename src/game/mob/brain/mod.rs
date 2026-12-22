@@ -66,6 +66,16 @@ pub trait Task: Send {
     fn try_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool;
     fn tick_or_stop(&mut self, m: &mut Mob, cx: &mut Cx);
     fn do_stop(&mut self, m: &mut Mob, cx: &mut Cx);
+    /// `debugString`, asked of running tasks only.
+    fn describe(&self) -> String {
+        String::new()
+    }
+}
+
+/// `Class.getSimpleName` of a type.
+pub fn simple_name(path: &str) -> &str {
+    let path = path.split('<').next().unwrap_or(path);
+    path.rsplit("::").next().unwrap_or(path)
 }
 
 fn conds_met(m: &Mob, conds: &[(Mem, Status)]) -> bool {
@@ -222,6 +232,9 @@ impl<R: Run> Task for Timed<R> {
         let timed_out = self.run.times_out() && cx.tick > self.end;
         self.run.ended(m, cx, timed_out);
     }
+    fn describe(&self) -> String {
+        simple_name(std::any::type_name::<R>()).to_string()
+    }
 }
 
 /// Vanilla `DoNothing`: hold a slot for a random while.
@@ -253,6 +266,9 @@ impl Task for DoNothing {
     }
     fn do_stop(&mut self, _m: &mut Mob, _cx: &mut Cx) {
         self.running = false;
+    }
+    fn describe(&self) -> String {
+        "DoNothing".to_string()
     }
 }
 
@@ -340,6 +356,10 @@ impl Task for Gate {
             m.ai.mind.erase(k);
         }
     }
+    fn describe(&self) -> String {
+        let inside: Vec<String> = self.tasks.iter().filter(|t| t.0.running()).map(|t| t.0.describe()).collect();
+        format!("({}): [{}]", if self.run_one && self.shuffled { "RunOne" } else { "GateBehavior" }, inside.join(", "))
+    }
 }
 
 struct Entry {
@@ -367,6 +387,11 @@ impl Brain {
     pub fn sensor(&mut self, s: impl sense::Sense + 'static) -> &mut Brain {
         self.sensors.push(Sensor::new(Box::new(s)));
         self
+    }
+
+    /// `getRunningBehaviors`, by name.
+    pub fn running(&self) -> Vec<String> {
+        self.tasks.iter().filter(|e| e.task.running()).map(|e| e.task.describe()).collect()
     }
 
     pub fn memories(&mut self, list: &[Mem]) -> &mut Brain {

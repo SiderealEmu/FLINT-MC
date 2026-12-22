@@ -10,6 +10,7 @@ use super::super::blocks::PathType;
 use super::super::goal::{Goal, flag};
 use super::super::goals::basic::{LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
 use super::super::goals::target::{HurtByTarget, NearestAttackableTarget, follow_distance};
+use super::super::goals::water::MoveTowardsRestriction;
 use super::super::goals::{can_attack, line_of_sight};
 use super::super::scene::Ent;
 use super::super::types_gen::meta;
@@ -151,6 +152,7 @@ impl Behavior for Blaze {
     fn goals(&self, m: &mut Mob) {
         m.ai.goals.add(4, BlazeAttack { step: 0, time: 0, last_seen: 0 });
         // (5: `MoveTowardsRestrictionGoal`, for mobs with a home; nothing gives a blaze one.)
+        m.ai.goals.add(5, MoveTowardsRestriction::new(1.0));
         m.ai.goals.add(7, RandomStroll::avoiding_water_with(1.0, 0.0));
         m.ai.goals.add(8, LookAtPlayer::new(LookTarget::Player, 8.0));
         m.ai.goals.add(8, RandomLookAround::new());

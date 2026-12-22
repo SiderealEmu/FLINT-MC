@@ -526,6 +526,11 @@ pub enum Event {
     Impulse([f64; 3]),
     /// The same for the vehicle or mount the player steers; `vel` is its motion with the push.
     MountImpulse { id: i32, push: [f64; 3], vel: [f64; 3] },
+    /// What an operator's Java client asked to be told (sim/debug_views.rs): how long a tick
+    /// took, in nanoseconds (all of it, the tick, what came after it, the rest)...
+    DebugSample([i64; 4]),
+    /// ...and something about an entity, by debug subscription id, as the client reads it.
+    DebugValue { id: i32, what: u8, value: Arc<[u8]> },
     /// A Bedrock level sound event (registry name, such as "power.on") with its extra data.
     /// When `state` is not air its Bedrock block runtime id is sent as the extra data (door
     /// and button sounds pick the block's own sound set). `entity` names the entity type
@@ -835,6 +840,8 @@ pub enum ToGame {
     /// What a Java player's settings say of its skin: the layers that show (a bit each) and
     /// whether it is left-handed.
     SkinLayers { id: i32, parts: u8, left_handed: bool },
+    /// Which debug subscriptions a Java client wants, a bit each (sim/debug_views.rs).
+    DebugSubscriptions { id: i32, asked: u16 },
     /// A Java client loaded the resource pack built from what plugins add.
     HasPack { id: i32 },
     /// The chunk radius the connection keeps sent to the client now (its tuned view
@@ -976,7 +983,7 @@ impl ToGame {
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
             ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } => None,
-            ToGame::HasPack { id } => Some(*id),
+            ToGame::HasPack { id } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
         }
     }
 }
