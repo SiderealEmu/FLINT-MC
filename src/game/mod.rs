@@ -239,17 +239,18 @@ impl Wire {
     }
 }
 
-/// What changed on mobs in a tick, and its Java packets, made once by the first connection
-/// that needs them.
+/// What changed on mobs in a tick, and its packets for either edition, made once by the first
+/// connection that needs them.
 #[derive(Debug)]
 pub struct MobUpdates {
     pub list: Vec<mob::track::MobUpdate>,
     pub wire: std::sync::OnceLock<Wire>,
+    pub bedrock: std::sync::OnceLock<crate::bedrock::shared::Shared>,
 }
 
 impl From<Vec<mob::track::MobUpdate>> for MobUpdates {
     fn from(list: Vec<mob::track::MobUpdate>) -> MobUpdates {
-        MobUpdates { list, wire: Default::default() }
+        MobUpdates { list, wire: Default::default(), bedrock: Default::default() }
     }
 }
 

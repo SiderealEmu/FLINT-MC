@@ -18,6 +18,7 @@ use crate::nbt::Tag;
 use crate::world::dim::Dim;
 use crate::world::worldgen::feature::predicate::parse_biomes;
 use crate::world::worldgen::providers::IntP;
+use crate::world::worldgen::structure;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
@@ -292,6 +293,44 @@ pub fn with_own(biomes: &Biomes, own: &[Settings]) -> Biomes {
         Arc::new(s)
     };
     biomes.iter().zip(own).map(both).collect()
+}
+
+/// `StructureSpawnOverride`: what comes in a structure instead of the biome's mobs.
+pub struct InStructure {
+    /// In its pieces, not anywhere in the box around it.
+    pub pieces: bool,
+    pub mobs: List,
+}
+
+/// What a structure (by its place in the registry) says about mobs of a category.
+pub fn in_structure(def: usize, c: Category) -> Option<&'static InStructure> {
+    static ALL: OnceLock<Vec<[Option<InStructure>; 8]>> = OnceLock::new();
+    let read = |d: &structure::Def| {
+        CATEGORIES.map(|c| {
+            let o = d.json.get("spawn_overrides")?.get(c.name())?;
+            let mobs = List::read(&crate::game::predicate::json_tag(&o["spawns"]));
+            Some(InStructure { pieces: o["bounding_box"] == "piece", mobs })
+        })
+    };
+    ALL.get_or_init(|| structure::registry().defs.iter().map(read).collect())[def][c.index()].as_ref()
+}
+
+/// `NetherFortressStructure.FORTRESS_ENEMIES`: what comes on nether bricks anywhere in the box
+/// around a fortress, whatever data packs say about its pieces.
+pub fn fortress_enemies() -> &'static List {
+    static L: OnceLock<List> = OnceLock::new();
+    L.get_or_init(|| {
+        use super::types_gen::id;
+        let entries = [
+            (id::BLAZE, Count::Uniform(2, 3), 10),
+            (id::ZOMBIFIED_PIGLIN, Count::Const(4), 5),
+            (id::WITHER_SKELETON, Count::Const(5), 8),
+            (id::SKELETON, Count::Const(5), 2),
+            (id::MAGMA_CUBE, Count::Const(4), 3),
+        ];
+        let entries: Vec<Entry> = entries.into_iter().map(|(ty, count, weight)| Entry { ty, own: None, count, weight }).collect();
+        List { total: entries.iter().map(|e| e.weight).sum(), entries }
+    })
 }
 
 /// What turns up by itself in each biome of a dimension: right now, or (without a moment)

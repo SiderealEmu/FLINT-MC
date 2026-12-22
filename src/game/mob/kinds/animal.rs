@@ -17,6 +17,7 @@ use crate::game::mob::steer::{self, Rider};
 use crate::game::mob::types_gen::{attr, id as ty, meta};
 use crate::game::mob::{Action, Cx, Damage, Difficulty, Mob, SpawnReason, Spawned, combat, convert, slot};
 use crate::nbt::{Compound, Tag};
+use crate::world::worldgen::structure;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -397,7 +398,7 @@ fn spawn_condition(c: &serde_json::Value, cx: &Cx, p: [i32; 3]) -> bool {
                 _ => r["min"].as_f64().is_none_or(|v| b >= v) && r["max"].as_f64().is_none_or(|v| b <= v),
             }
         }
-        // Structures are not stored with chunks yet.
+        "structure" => cx.view.structure_piece_at(p, &structure::named(&c["structures"])),
         _ => false,
     }
 }

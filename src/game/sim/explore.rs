@@ -22,44 +22,13 @@ const NORMAL: u8 = 1;
 const HIGH: u8 = 2;
 const LOWEST: u8 = 3;
 
-/// The structures a destination names: a tag (nested tags expanded), one structure or a list
-/// of them.
-pub(super) fn structures_of(destination: &serde_json::Value) -> Vec<usize> {
-    fn walk(tag: &str, out: &mut Vec<usize>, depth: u8) {
-        let name = tag.strip_prefix("minecraft:").unwrap_or(tag);
-        let Some(j) = items::datapack_json(&format!("tags/worldgen/structure/{name}")) else { return };
-        for e in j.get("values").and_then(|v| v.as_array()).into_iter().flatten() {
-            let n = e.as_str().or_else(|| e.get("id").and_then(|x| x.as_str())).unwrap_or("");
-            match n.strip_prefix('#') {
-                Some(inner) if depth < 8 => walk(inner, out, depth + 1),
-                Some(_) => {}
-                None => {
-                    if let Some(d) = structure::registry().def(n.strip_prefix("minecraft:").unwrap_or(n)) {
-                        if !out.contains(&d) {
-                            out.push(d);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for name in destination.as_array().map_or(std::slice::from_ref(destination), |l| l).iter().filter_map(|d| d.as_str()) {
-        match name.strip_prefix('#') {
-            Some(tag) => walk(tag, &mut out, 0),
-            None => out.extend(structure::registry().def(name.strip_prefix("minecraft:").unwrap_or(name))),
-        }
-    }
-    out
-}
-
 impl Sim {
     /// `ExplorationMapFunction.run` past its checks: the new map's id and the structure's
     /// locate position, or None when no structure was found.
     pub(super) fn explore_map(&mut self, req: &ExploreMap) -> Option<(i32, [i32; 3])> {
         let world = self.world.clone();
         let g = world.structure_generator().filter(|_| world.generates_structures())?; // none without structures
-        let wanted = structures_of(req.destination);
+        let wanted = structure::named(req.destination);
         if wanted.is_empty() {
             return None;
         }
