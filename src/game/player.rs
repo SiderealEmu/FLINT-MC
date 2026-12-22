@@ -42,6 +42,8 @@ pub struct Player {
     pub stale_moves: u8,
     /// Their Java client loaded the resource pack built from what plugins add.
     pub has_pack: bool,
+    /// Their Bedrock client has the pack that gives it Java's look (src/looks).
+    pub has_look: bool,
     pub moved: bool,
     /// The tick the player last moved more than a hundredth of a block in one step (0: its
     /// last step was smaller); Bedrock shows others as moving from it (stance.rs).
@@ -447,6 +449,7 @@ impl Player {
             placed: Default::default(),
             stale_moves: 0,
             has_pack: false,
+            has_look: false,
             moved: false,
             move_tick: 0,
             tracker: Default::default(),

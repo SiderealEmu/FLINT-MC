@@ -1185,7 +1185,12 @@ rules = "java"            # java | bedrock; single rules (attack_cooldown, sweep
                           # weapon_damage, critical_hits, knockback) can be set on their own
 entity_reach_buffer = 3.0 # blocks past a player's own reach a hit still counts (lag)
 block_reach_buffer = 1.0  # the same for breaking, placing and using blocks
-bedrock_cooldown_indicator = "actionbar"   # Bedrock's cooldown meter: actionbar | title | off
+bedrock_cooldown_indicator = "actionbar"   # dots for Bedrock players without the look: actionbar | title | off
+
+[looks]                   # a resource pack gives one edition's players the other's look
+style = "rules"           # rules (follow [combat] rules) | java | bedrock | off
+require_pack = true       # false: players may decline it
+attack_indicator = "auto" # where Bedrock players see Java's: auto | crosshair | hotbar
 
 [rcon]                    # remote console; stays off without a password
 enabled = false
