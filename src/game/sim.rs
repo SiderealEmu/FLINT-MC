@@ -2587,6 +2587,7 @@ impl Sim {
         self.send_block_changes();
         let mut equip = Vec::new();
         let mut looks = Vec::new();
+        let mut level_ups = Vec::new();
         let mut inv_changed = Vec::new();
         for p in self.players.values_mut() {
             if p.menu.kind != MenuKind::Inventory {
@@ -2688,7 +2689,13 @@ impl Sim {
             }
             if std::mem::take(&mut p.xp_dirty) {
                 p.send(Event::Experience { progress: p.xp_progress, level: p.xp_level, total: p.xp_total });
+                if let Some(volume) = p.level_up.take() {
+                    level_ups.push(([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], volume));
+                }
             }
+        }
+        for (pos, volume) in level_ups {
+            self.level_up_sound(pos, volume);
         }
         for (id, equipment) in equip {
             self.broadcast(Event::Equipment { id, equipment });

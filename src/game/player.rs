@@ -128,6 +128,9 @@ pub struct Player {
     pub xp_delay: u8,
     pub health_dirty: bool,
     pub xp_dirty: bool,
+    /// The player's age at the last level-up sound, and that sound's volume until it is heard.
+    pub level_up_age: u32,
+    pub level_up: Option<f32>,
     /// Running mob effects, and whether what others see of them (particles, attributes)
     /// needs sending again.
     pub effects: Vec<super::effect::Effect>,
@@ -397,6 +400,8 @@ impl Player {
             xp_delay: 0,
             health_dirty: true,
             xp_dirty: true,
+            level_up_age: 0,
+            level_up: None,
             env: Env::default(),
             shoulder: [Compound::new(), Compound::new()],
             shoulder_since: 0,
@@ -497,6 +502,28 @@ impl Player {
             self.xp_progress = (self.xp_progress - 1.0) * Self::xp_needed(self.xp_level) as f32;
             self.xp_level += 1;
             self.xp_progress /= Self::xp_needed(self.xp_level) as f32;
+            self.levelled_up();
+        }
+        self.xp_dirty = true;
+    }
+
+    /// `Player.giveExperienceLevels`: every fifth level is heard, at most once in five seconds.
+    fn levelled_up(&mut self) {
+        if self.xp_level % 5 == 0 && self.age > self.level_up_age + 100 {
+            self.level_up_age = self.age;
+            self.level_up = Some((self.xp_level as f32 / 30.0).min(1.0) * 0.75);
+        }
+    }
+
+    /// Whole levels given or taken (`/xp add .. levels`).
+    pub fn give_levels(&mut self, n: i32) {
+        self.xp_level = self.xp_level.saturating_add(n).max(0);
+        if self.xp_level == 0 {
+            self.xp_progress = 0.0;
+            self.xp_total = 0;
+        }
+        if n > 0 {
+            self.levelled_up();
         }
         self.xp_dirty = true;
     }

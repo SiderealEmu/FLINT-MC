@@ -28,4 +28,13 @@ impl Sim {
             self.broadcast_near(pos, RANGE, sound("enchant.thorns.hit"));
         }
     }
+
+    /// Every fifth level, for everyone around and the player (see `Player::give_levels`).
+    /// Mojang's Bedrock server says how loud in the extra number, and plays it from the
+    /// player's middle.
+    pub(super) fn level_up_sound(&self, pos: [f64; 3], volume: f32) {
+        self.broadcast_near(pos, RANGE, Event::MobSound { java: "entity.player.levelup", bedrock: "", pos, volume, pitch: 1.0, source: PLAYERS, entity: "minecraft:player", baby: false, block: 0 });
+        let extra = (volume as f64 * 0xff_ffff as f64) as i32;
+        self.broadcast_near(pos, RANGE, Event::LevelSound { pos: [pos[0], pos[1] + 0.9, pos[2]], name: "levelup", extra, state: 0, entity: "" });
+    }
 }

@@ -414,3 +414,13 @@ landing@*/*/LevelSoundEvent[player:* *]:Position[*] (value)  # where the fall wa
 landing@*/powder_snow */LevelSoundEvent[player:* land]:ExtraData (value)  # Mojang's says it landed on air when the last step onto the snow was a short one, which depends on the tick of the teleport
 landing@*/clear/LevelSoundEvent[player:*]* (*)  # Mojang's server makes the player bounce on slime by itself, so it falls further when the block goes
 move@Watcher/*/LevelSoundEvent[player:Mover *]* (*)  # the same landings, but Mojang sends them two ticks later, which can be in the next step (see the landing script)
+
+# ---------------------------------------------------------------- things made at a block
+workshop@*/*/ContainerOpen:WindowID (value)  # each server numbers its screens itself; the client answers with the number it was given
+workshop@*/*/ContainerClose:WindowID (value)  # as above
+workshop@*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
+workshop@*/get */InventorySlot[window 124 slot *] (never-sent)  # Mojang empties the screens' own slots again at a /clear
+workshop@*/get */LevelSoundEvent[levelup] (*)  # each fifth level is heard on both, but not within five seconds of the last one (or of joining, on Flint as on Java), which depends on the tick
+workshop@*/make */LevelEvent[event 1021]:Position[*] (value)  # Mojang plays the anvil from the block's corner, Flint from its middle
+workshop@Bystander/make */LevelSoundEvent[*use] (only-flint)  # others hear the work, as on Java; Mojang's server tells nobody (the maker's client plays it by itself)
+workshop@*/*/PlayerEnchantOptions:Options.@* (*)  # each server draws its own offers

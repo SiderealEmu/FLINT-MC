@@ -66,7 +66,9 @@ impl Sim {
                 Fx::Sound(java, bedrock) => {
                     if let Some(a) = at {
                         let pitch = if java.starts_with("block.enchantment") { 0.9 + fastrand::f32() * 0.1 } else { 1.0 };
-                        self.broadcast_near(a, 16.0, Event::Sound { java, bedrock, pos: a, volume: 1.0, pitch });
+                        // A Bedrock client makes the sound of its own work.
+                        let own = self.players.get(&id).filter(|p| p.snap.edition == Edition::Bedrock).map(|_| id);
+                        self.broadcast_near_except(own, a, 16.0, Event::Sound { java, bedrock, pos: a, volume: 1.0, pitch });
                     }
                 }
                 Fx::LevelEvent(java, bedrock) => {

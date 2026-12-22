@@ -544,11 +544,7 @@ impl Sim {
                     true
                 }
                 ("add", true) => {
-                    p.xp_level = (p.xp_level + amount).max(0);
-                    if p.xp_level == 0 {
-                        p.xp_progress = 0.0;
-                        p.xp_total = 0;
-                    }
+                    p.give_levels(amount);
                     true
                 }
                 ("set", false) => {

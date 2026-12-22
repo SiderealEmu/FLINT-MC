@@ -53,3 +53,33 @@ fn a_move_that_crossed_a_teleport_is_no_fall() {
     }
     assert_eq!(s.players[&id].snap.pos.y, -59.0);
 }
+
+/// `Player.giveExperienceLevels`: levels 5, 10, 15.. are heard by all, five seconds apart.
+#[test]
+fn every_fifth_level_is_heard() {
+    let mut s = sim("level_up_sound");
+    let (id, mut own) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (_, mut other) = join(&mut s, [4.5, -60.0, 0.5]);
+    s.flush();
+    names(&mut own);
+    names(&mut other);
+    let mut give = |s: &mut Sim, age: u32, n: i32| {
+        let p = s.players.get_mut(&id).unwrap();
+        p.age = age;
+        p.give_levels(n);
+        s.flush();
+        assert_eq!(names(&mut own), names(&mut other), "the player hears it too");
+        s.players[&id].level_up_age == age
+    };
+    assert!(!give(&mut s, 50, 5), "not in the first five seconds");
+    assert!(!give(&mut s, 200, 4), "level 9");
+    assert!(give(&mut s, 210, 1), "level 10");
+    assert!(!give(&mut s, 250, 5), "too soon");
+    assert!(give(&mut s, 400, 15), "level 30");
+    assert!(!give(&mut s, 600, -10), "levels taken away");
+    // Points that fill the bar count as well.
+    let p = s.players.get_mut(&id).unwrap();
+    p.age = 800;
+    p.give_xp((20..25).map(Player::xp_needed).sum::<i32>() + 1);
+    assert_eq!((p.xp_level, p.level_up), (25, Some(25.0 / 30.0 * 0.75)));
+}
