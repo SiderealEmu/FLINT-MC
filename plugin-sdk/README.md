@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.20.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.22.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -130,6 +130,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_piston` | a piston is about to push or pull blocks (`blocks` are where they are now) | yes (nothing moves) |
 | `on_dispense` | a dispenser or dropper is about to fire an item | yes (the item stays) |
 | `on_redstone` | a plugin's block now gets a different redstone power from the blocks around it (`power`, and `was` before; see [blocks](#blocks-of-your-own)) | |
+| `on_contents_change` | the items in a plugin's block that holds some changed: a hopper, a player or a command did it (once a tick; also when its chunk comes into play with items in it; see [blocks](#blocks-of-your-own)) | |
 | `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
 | `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
@@ -224,9 +225,10 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   your own into the world and turn them (see [models](#models-that-turn-and-spin)).
 - **Effects:** `add_effect`, `remove_effect`, `clear_effects`, `effects`, for players and
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
-- **Blocks:** `get_block`, `set_block`, `break_block` (with or without drops),
+- **Blocks:** `get_block`, `set_block`, `set_block_property`, `break_block` (with or without drops),
   `block_data` and `merge_block_data` (signs, spawners and other block entities),
-  `container` and `set_container_slot` (chests, barrels, hoppers, furnaces),
+  `container` and `set_container_slot` (chests, barrels, hoppers, furnaces, and blocks of
+  your own that hold items),
   `insert_item` and `extract_item` (as a hopper does; see [machines](#machines)),
   `highest_block`, `biome`, `is_loaded`, `redstone_power` (the power a block there would
   receive, 0 to 15), `set_redstone_output` (the signal a block of your own gives off),
@@ -630,6 +632,81 @@ fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face:
   each, one that faces six ways two of each). Past that a block is a full cube to walk
   against on both editions, with a warning in the log; its model stays.
 
+**Blocks that hold items.** `holds` gives a block slots for items, as a chest or a furnace
+has them:
+
+```rust
+.block(
+    CustomBlock::new("crusher", "Gem Crusher", include_bytes!("../assets/crusher.png"))
+        .top(include_bytes!("../assets/crusher_top.png"))
+        // Two rows that open like a chest: hoppers fill the upper one, empty the lower one.
+        .holds(BlockHolds::chest(2).takes(0..9).gives(9..18)),
+)
+```
+
+- `BlockHolds::chest(rows)` has one to six rows of nine slots. A player who uses the block
+  sees them in a chest screen with the block's name on it, and can put anything in and take
+  anything out. Answer `Cancel` to `on_interact` to keep it shut.
+- `BlockHolds::new(slots)` has 1 to 54 slots that no screen shows: only the plugin, hoppers
+  and commands reach them (a funnel, a depot, a machine with a menu of its own).
+- `takes` and `gives` name the slots that hoppers, droppers and `insert_item` fill, and that
+  hoppers and `extract_item` empty; all of them unless you say. The side does not matter.
+- The world keeps the items, the block spills them when it breaks, a comparator reads how
+  full it is, `/item` and `/data` work on it, and an item that is renamed on an anvil and
+  placed gives its name to the screen. Pistons cannot move the block, as they cannot move a
+  chest.
+- `server::container(pos)` reads the slots and `set_container_slot` changes one.
+
+`on_contents_change(pos, block)` tells the plugin that something was put in or taken out, at
+the end of the tick and once however much changed, so a machine need not look all the time.
+It also comes when the block's chunk comes into play with items in it, after a restart or
+`/plugins reload` too: that is when a machine goes on with its work. What plugins change
+themselves is not told. The gems example's crusher makes three rubies of each ruby ore:
+
+```rust
+fn on_contents_change(&mut self, pos: BlockPos, block: String) -> Outcome {
+    let ready = block.starts_with("gems:crusher") && server::container(pos).is_some_and(|slots| next_ore(&slots).is_some());
+    if ready && !self.crushing.values().any(|p| *p == pos) {
+        self.crushing.insert(server::schedule(20, 0), pos); // on_timer swaps the ore for rubies
+    }
+    Outcome::Allow
+}
+```
+
+A Bedrock game opens a chest screen on a chest only, so that player alone is shown one above
+the head while the screen is open, as for [item menus](#menus-and-the-screen). Its screen
+always has three rows or six: slots in rows the block does not have take nothing. Do not give
+a block fewer slots in a new version of a plugin: what was in the last ones is lost.
+
+**Blocks with a property of their own.** A machine that glows while it works, a plant that
+grows, a valve that is open or shut: `property` gives a block a property with 2 to 16
+values, each with the pictures, model and light it has then.
+
+```rust
+CustomBlock::new("crusher", "Gem Crusher", include_bytes!("../assets/crusher.png"))
+    .top(include_bytes!("../assets/crusher_top.png"))
+    .holds(BlockHolds::chest(2).takes(0..9).gives(9..18))
+    .property("lit", [
+        BlockValue::new("false"),
+        BlockValue::new("true")
+            .texture(include_bytes!("../assets/crusher_lit.png"))
+            .top(include_bytes!("../assets/crusher_top_lit.png"))
+            .light(7),
+    ])
+```
+
+- The block is placed with the first value. `server::set_block_property(pos, "lit", "true")`
+  changes it. It stays the same block: the way it is turned, the items it holds, an open
+  screen and the redstone it gives stay as they are. (The call works on vanilla's blocks too:
+  `("lit", "true")` on a furnace, `("open", "true")` on a door.)
+- Its id says which value it has, in events, commands and `server::get_block`:
+  `gems:crusher[lit=true]`. `block_property(&block, "lit")` reads it.
+- What a value does not say is as the block itself says. The item looks like the first value.
+- Names are lowercase letters, digits and `_`. `facing`, `axis` and `waterlogged` are taken.
+- A block has a state for each value in each way it can be turned, and each of them counts
+  against the limits below. For something with many looks, such as a gauge's needle, let a
+  [model of your own](#models-that-turn-and-spin) stand on the block instead.
+
 How they reach players, with nothing installed on their side:
 
 - **Bedrock** players get real blocks of their own. The server names them when a player
@@ -647,9 +724,10 @@ What follows from that on Java, for a game with nothing installed:
 
 - A server holds at most 1,325 plugin block states: that is how many note block states
   are spare. A block that turns uses one for each way (three for an axis, four or six
-  for a front). More are left out with an error in the log. Blocks light goes through
+  for a front), times the values of a property of its own. More are left out with an error in the log. Blocks light goes through
   have 182 states of their own, spare states of leaves; an unseen block needs only one
-  of them, whatever ways it turns (an unseen rod one for each axis it can lie along).
+  of them for each value, whatever ways it turns (an unseen rod one for each axis it can
+  lie along).
 - A block light goes through is a leaf block to the player's game, which shows in small
   ways: water drips from under it in the rain, a leaf may fall from one now and then
   (never from the first 13 states of a server), the bits that fly when it breaks may be
@@ -695,8 +773,9 @@ Good to know:
   also with an error. Vanilla items are named in full: `minecraft:diamond`.
 - A solid block whose picture has clear places gets a warning in the log: it probably
   wants `see_through()`.
-- Not yet: shapes other than the cube, slab and rod, states other than the way a block
-  turns, slabs in the upper half, blocks that stand in water, blocks that hold data (like chests), and a block's own behaviour beyond the events.
+- Not yet: shapes other than the cube, slab and rod, more than one property of a block's
+  own, slabs in the upper half, blocks that stand in water, blocks that keep data other
+  than items (keep it in the plugin's store), and a block's own behaviour beyond the events.
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
   collect the drops, and one plays the
@@ -1223,7 +1302,7 @@ The [`examples/`](examples) folder shows all of this.
   block of ruby, a ruby pillar that lies like a log, a gem cutter that faces the player
   who placed it (with a ruby cog on its front that spins while it cuts, and `/gems cog`
   for one over your head) and, powered, digs the block in front of it into the chest behind
-  it, a ruby grate one can see through, a drive shaft that is not
+  it, a gem crusher that holds items, works with hoppers, glows while it works and makes rubies of ruby ore, a ruby grate one can see through, a drive shaft that is not
   drawn itself but has a rod turning in its place, an icon that `/gems count` puts into its answer, and `/gems look`, which tells what
   you point at. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,

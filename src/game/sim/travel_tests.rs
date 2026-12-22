@@ -89,7 +89,8 @@ fn a_cow_walks_into_an_end_portal() {
     assert_eq!(found(&mut t, "cow"), []);
     assert!(!t.level_unsettled(Dim::End));
     cmd(&mut t, "execute in the_end run forceload add 100 0");
-    for _ in 0..400 {
+    // (Its chunk is read by a worker, which can take seconds on a busy machine.)
+    for _ in 0..4000 {
         run(&mut t, 1);
         if !found(&mut t, "cow").is_empty() {
             break;

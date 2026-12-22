@@ -189,11 +189,12 @@ pub enum Ev {
     ChunkLoad,
     ChunkUnload,
     Redstone,
+    ContentsChange,
     Fish,
     FishWait,
 }
 
-pub const ALL_EVENTS: u64 = (1 << 38) - 1;
+pub const ALL_EVENTS: u64 = (1 << 39) - 1;
 
 impl Ev {
     pub fn bit(self) -> u64 {
@@ -323,6 +324,9 @@ pub trait Host {
     }
     fn get_block(&mut self, pos: BlockPos) -> String;
     fn set_block(&mut self, pos: BlockPos, block: &str) -> Result<(), String>;
+    fn set_block_property(&mut self, pos: BlockPos, name: &str, value: &str) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
         false
     }
@@ -545,6 +549,9 @@ pub struct Plugins {
     own_trees: HashMap<Vec<String>, Arc<Tree>>,
     /// Redstone at plugin blocks: what each one last heard, and what plugins make some give.
     pub redstone: Redstone,
+    /// Plugin blocks whose items changed this tick, for `on-contents-change` (told in this
+    /// order).
+    pub contents: std::collections::BTreeSet<(crate::world::dim::Dim, [i32; 3])>,
     /// Models that spin, by entity id (ticked in id order).
     pub spinning: std::collections::BTreeMap<i32, Spin>,
     /// Cracks plugins show on blocks their machines dig, the oldest first.
@@ -626,6 +633,12 @@ impl Plugins {
     #[inline]
     pub fn subscribed(&self, ev: Ev) -> bool {
         self.wanted & ev.bit() != 0
+    }
+
+    /// As if a plugin wanted this event, for tests without plugins.
+    #[cfg(test)]
+    pub fn want(&mut self, ev: Ev) {
+        self.wanted |= ev.bit();
     }
 
     pub fn busy(&self) -> bool {
