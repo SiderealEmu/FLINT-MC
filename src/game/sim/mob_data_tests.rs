@@ -316,3 +316,25 @@ fn who_hurt_a_mob_is_saved() {
     assert!(m.last_hurt_by_mob.is_none() && m.last_hurt_by_player.is_none());
     assert!(t.mob_nbt(twin).unwrap().get("last_hurt_by_player").is_none());
 }
+
+#[test]
+fn anger_lasts_as_long_as_the_data_says() {
+    let mut t = sim("mob-anger-data");
+    calm(&mut t);
+    let ends = |t: &mut TestSim, ty: &str, data: &str| {
+        let id = t.summon_nbt(ty, [0.5, -60.0, 0.5], &nbt(data)).unwrap();
+        t.mob_nbt(id).unwrap().int("anger_end_time").unwrap()
+    };
+    let now = t.world.game_time() as i64;
+    for ty in ["wolf", "bee", "enderman", "iron_golem", "polar_bear", "zombified_piglin"] {
+        assert_eq!(ends(&mut t, ty, "{NoAI:1b}"), -1, "{ty}");
+        assert_eq!(ends(&mut t, ty, "{NoAI:1b,AngerTime:300}"), now + 300, "{ty}");
+        assert_eq!(ends(&mut t, ty, "{NoAI:1b,anger_end_time:77L,AngerTime:300}"), 77, "{ty}");
+    }
+    // One that was made and not read is calm in its own way.
+    let (_p, _rx) = join(&mut t, [2.5, -60.0, 0.5]);
+    let piglin = t.summon_nbt("piglin", [0.5, -60.0, 0.5], &nbt("{TimeInOverworld:299}")).unwrap();
+    run(&mut t, 5);
+    let (id, _) = t.mobs.list.iter().find(|(id, m)| m.t.name == "zombified_piglin" && **id > piglin).expect("turned");
+    assert_eq!(t.mob_nbt(*id).unwrap().int("anger_end_time"), Some(0));
+}

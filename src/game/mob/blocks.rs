@@ -219,6 +219,8 @@ pub enum Special {
     Sculk,
     /// Takes dropped items that move into it.
     Hopper,
+    /// Trampled by ravagers.
+    Crop,
     Tripwire,
 }
 
@@ -272,6 +274,7 @@ pub fn special(state: u16) -> Special {
                     "FenceGateBlock" => Special::FenceGate,
                     "SculkSensorBlock" | "CalibratedSculkSensorBlock" | "SculkShriekerBlock" => Special::Sculk,
                     "HopperBlock" => Special::Hopper,
+                    "CropBlock" | "BeetrootBlock" | "CarrotBlock" | "PotatoBlock" | "TorchflowerCropBlock" | "PitcherCropBlock" => Special::Crop,
                     _ => Special::None,
                 }
             })
@@ -291,7 +294,7 @@ pub fn breaks_fall(state: u16) -> bool {
 }
 
 /// Blocks that react to an entity inside them in ways the sim applies to the world
-/// (pressure plates, tripwires, big dripleaves; crops and lily pads for ravagers and boats).
+/// (pressure plates, tripwires, big dripleaves).
 pub fn touch_sensitive(state: u16) -> bool {
     use std::sync::OnceLock;
     static T: OnceLock<Vec<bool>> = OnceLock::new();
@@ -305,13 +308,6 @@ pub fn touch_sensitive(state: u16) -> bool {
                         | "WeightedPressurePlateBlock"
                         | "TripWireBlock"
                         | "BigDripleafBlock"
-                        | "CropBlock"
-                        | "BeetrootBlock"
-                        | "CarrotBlock"
-                        | "PotatoBlock"
-                        | "TorchflowerCropBlock"
-                        | "PitcherCropBlock"
-                        | "LilyPadBlock"
                         | "SculkSensorBlock"
                         | "CalibratedSculkSensorBlock"
                 )

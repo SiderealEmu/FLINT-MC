@@ -3,9 +3,11 @@
 vanilla and on Flint. What each has lost by then says who goes for whom, and how fast; how far
 apart they stand says who keeps away from whom.
 
-usage: pair_sweep.py run OUT_JSON RCON_PORT PASSWORD [runs=N] [mobs=a,b] [with=a,b] [wet=1] [data=SNBT]
+usage: pair_sweep.py run OUT_JSON RCON_PORT PASSWORD [runs=N] [mobs=a,b] [with=a,b] [wet=1] [data=SNBT] [first=SNBT] [kin=1]
        pair_sweep.py again OUT_JSON RCON_PORT PASSWORD pairs=VANILLA_JSON,FLINT_JSON [runs=N]   (only those that differ)
        pair_sweep.py compare VANILLA_JSON FLINT_JSON
+
+`first` is data for the first of the two only, `kin` shuts each kind in with its own (a calf with a cow, say).
 
 Both servers: a flat world, RCON on, nobody online. A run of all 3,403 pairs takes half a minute on Flint, a minute on vanilla.
 """
@@ -29,8 +31,9 @@ def room(i):
 
 
 class Rooms(Stage):
-    def __init__(self, port, password, extra, wet):
+    def __init__(self, port, password, extra, wet, first=""):
         super().__init__(port, password, None, extra)
+        self.first = first
         self.wet = wet
         for c in ("difficulty hard", "time set midnight", "gamerule max_entity_cramming 24", "forceload add -48 -48 63 63"):
             self.r.cmd(c)
@@ -76,7 +79,7 @@ class Rooms(Stage):
         for i, (a, b) in enumerate(pairs):
             x, z = room(i)
             for side, t, dx in (("a", a, -2), ("b", b, 2)):
-                self.r.cmd(f'summon {t} {x + dx + .5} {GROUND} {z + .5} {{Tags:["t","{side}{i}"],PersistenceRequired:1b{self.extra}}}')
+                self.r.cmd(f'summon {t} {x + dx + .5} {GROUND} {z + .5} {{Tags:["t","{side}{i}"],PersistenceRequired:1b{self.extra}{self.first if side == "a" else ""}}}')
         first, now = self.look(), 0
         rows = [[[], [], []] for _ in pairs]
         for at in WHEN:
@@ -93,7 +96,7 @@ class Rooms(Stage):
 
 def run(out, port, password, pairs, opts):
     found = json.load(open(out)) if os.path.exists(out) else {}
-    rooms, started = Rooms(port, password, opts.get("data", ""), "wet" in opts), time.time()
+    rooms, started = Rooms(port, password, opts.get("data", ""), "wet" in opts, opts.get("first", "")), time.time()
     for n in range(int(opts.get("runs", 1))):
         for k in range(0, len(pairs), ROW * ROW):
             batch = pairs[k : k + ROW * ROW]
@@ -148,6 +151,8 @@ if __name__ == "__main__":
         some = opts["mobs"].split(",") if "mobs" in opts else kinds
         other = opts["with"].split(",") if "with" in opts else kinds
         pairs = sorted({tuple(sorted(p)) for p in itertools.product(some, other)})
+        if "kin" in opts:
+            pairs = [(t, t) for t in kinds]
         if sys.argv[1] == "again":
             odd = {d[1] for d in differences(*opts["pairs"].split(",")) if d[0] > float(opts.get("sure", 1.9))}
             pairs = [tuple(p.split(" ")) for p in sorted(odd)]

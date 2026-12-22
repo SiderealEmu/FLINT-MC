@@ -4034,11 +4034,18 @@ impl Sim {
             dealt = amount;
             full = true;
         }
-        // Fully blocked: no harm, the block sound instead of the hurt, and the attacker's
-        // hit "failed" (no knockback, an arrow bounces off).
+        // `LivingEntity.resolveMobResponsibleForDamage`, of blows on a shield too: who hit it
+        // last is what tamed animals and neutral mobs read.
+        let now = self.world.game_time();
+        if let Some(a) = attacker.filter(|_| !kind.no_anger()) {
+            p.hurt_by = Some((a, now));
+        }
+        // Fully blocked: no harm, and the attacker's hit "failed" (no knockback, an arrow
+        // bounces off). Others hear both the block and the hurt.
         if let Some(b) = blocked.filter(|_| amount <= 0.0) {
             if full {
                 self.on_blocked(id, b);
+                self.player_hurt_sound(id, kind, false);
             }
             self.adv_player_hurt(id, &blow, original, amount, true);
             return false;
@@ -4085,12 +4092,7 @@ impl Sim {
             p.add_exhaustion(kind.exhaustion());
         }
         let dead = p.health <= 0.0;
-        // LivingEntity.hurtServer: the memories tamed animals and neutral mobs read.
-        let now = self.world.game_time();
         p.last_damage = Some((kind, now));
-        if let Some(a) = attacker.filter(|_| !kind.no_anger()) {
-            p.hurt_by = Some((a, now));
-        }
         let pos = p.snap.pos;
         self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
