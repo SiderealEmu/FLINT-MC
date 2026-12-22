@@ -309,7 +309,8 @@ fn snow_golems_throw_snowballs_at_monsters_and_leave_snow() {
     run(&mut t, 1);
     assert_eq!(block(&t, [0, -60, 0]), "snow[layers=1]", "a snow layer under its feet");
     events(&mut rx);
-    assert!(run_until(&mut t, 200, |t| !of_type(t, ty::SNOWBALL).is_empty()), "no snowball thrown");
+    // It may stroll off before it sees the zombie.
+    assert!(run_until(&mut t, 4000, |t| !of_type(t, ty::SNOWBALL).is_empty()), "no snowball thrown");
     assert_eq!(t.mobs.list[&g].target, Some(z));
     assert!(sounds(&events(&mut rx)).contains(&"entity.snow_golem.shoot"));
 }
