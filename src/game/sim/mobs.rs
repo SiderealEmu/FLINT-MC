@@ -20,7 +20,7 @@ use crate::game::mob::scene::Ent;
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene, SpawnReason, combat};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Every mob in the world and who sees which.
 #[derive(Default)]
@@ -44,6 +44,16 @@ pub(super) struct Mobs {
     /// The items, orbs, falling blocks and lit TNT each player has been shown
     /// (`Sim::track_entities`). Kept here so that it goes with the level.
     pub seen_entities: HashMap<i32, HashSet<i32>>,
+    /// The items, orbs, falling blocks and lit TNT that ride something or carry something
+    /// (sim/stacks.rs), those of them that tick this tick, in id order, and those that got
+    /// off since clients last heard.
+    pub stacked: BTreeSet<i32>,
+    pub stack_ticks: Vec<i32>,
+    /// Whether the light entities' ticks are running, and the mobs that rode one that went
+    /// away in them after their own turn: they do not tick again this tick.
+    pub lights_tick: bool,
+    pub had_turn: Vec<i32>,
+    pub unseated: Vec<i32>,
     /// Which players see each other (`Sim::track_players`).
     pub(super) sight: super::player_tracking::Sight,
     /// How far pistons moved each entity this game tick on each axis (vanilla
@@ -225,6 +235,18 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         vehicle: m.vehicle,
         effects: m.effects.iter().fold(0, |a, e| a | 1 << e.id),
     }
+}
+
+/// A mob that /summon makes from `saved` at `pos`.
+fn summoned(m: &mut Mob, saved: &crate::nbt::Compound, pos: [f64; 3]) {
+    m.pos = pos;
+    m.old_pos = pos;
+    // `snapTo` on something that hangs: it takes the block that holds the spot.
+    mob::decor::moved_to(m);
+    if saved.get("UUID").is_none() {
+        m.uuid = Uuid::new_v4();
+    }
+    m.spawn_reason = SpawnReason::Command;
 }
 
 /// A player as mobs see it.
@@ -766,7 +788,7 @@ impl Sim {
         let mut out = Vec::new();
         for id in ids {
             let Some(m) = self.mobs.list.get(id) else { continue };
-            if m.removed || !self.saves_as_root(m) {
+            if m.removed || !self.saves_as_root(*id) {
                 continue;
             }
             if !m.dead && m.t.has(mob::MobType::SAVE)
@@ -794,7 +816,7 @@ impl Sim {
         let mut roots: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
         for m in self.mobs.list.values() {
             // Stacks are saved from the bottom mob, with their passengers.
-            if m.removed || m.dead || !m.t.has(mob::MobType::SAVE) || !self.saves_as_root(m) {
+            if m.removed || m.dead || !m.t.has(mob::MobType::SAVE) || !self.saves_as_root(m.id) {
                 continue;
             }
             let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
@@ -806,6 +828,10 @@ impl Sim {
         let mut simple: Vec<(i32, (i32, i32))> = self.entities.iter().map(|(&id, e)| (id, e.chunk())).collect();
         simple.sort_unstable_by_key(|s| s.0);
         for (id, c) in simple {
+            // (Saved with its mount.)
+            if self.mobs.stacked.contains(&id) && !self.saves_as_root(id) {
+                continue;
+            }
             if let Some(tag) = self.simple_nbt(id) {
                 by_chunk.entry(c).or_default().push(tag);
                 roots.entry(c).or_default().push(id);
@@ -827,9 +853,7 @@ impl Sim {
         if shutdown && !by_chunk.is_empty() {
             for c in by_chunk.keys() {
                 for id in roots.remove(c).unwrap_or_default() {
-                    if self.entities.remove(&id).is_none() {
-                        self.remove_with_passengers(id);
-                    }
+                    self.remove_with_passengers(id);
                 }
             }
             for (c, list) in by_chunk {
@@ -938,18 +962,14 @@ impl Sim {
         let mut c = nbt.clone();
         c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", mob::types::get(ty).name)));
         // `loadEntityRecursive`: every mob of the stack is read where its data says (at the
-        // origin if it says nothing, which is where such a turtle then has its home), starts at
-        // the summon position, and the passengers are then put on their seats.
-        self.load_tree(&c, 0, &mut |m, saved| {
-            m.pos = pos;
-            m.old_pos = pos;
-            // `snapTo` on something that hangs: it takes the block that holds the spot.
-            mob::decor::moved_to(m);
-            if saved.get("UUID").is_none() {
-                m.uuid = Uuid::new_v4();
-            }
-            m.spawn_reason = SpawnReason::Command;
-        })
+        // origin if it says nothing, which is where such a turtle then has its home), and all of
+        // it starts at the summon position. The passengers are then put on their seats.
+        self.load_tree(&c, 0, Some(pos), &mut |m, saved| summoned(m, saved, pos))
+    }
+
+    /// The `Passengers` in the data of an item, orb, falling block or TNT that was summoned.
+    pub(super) fn summon_riders(&mut self, id: i32, c: &crate::nbt::Compound, pos: [f64; 3]) {
+        self.load_riders(id, c, 0, Some(pos), &mut |m, saved| summoned(m, saved, pos));
     }
 
     /// Run something against one mob with a mob context, then apply what it did (the
@@ -987,9 +1007,11 @@ impl Sim {
         self.tick_spawning(&env);
         self.tick_trader_spawner();
         self.tick_patrol_spawner(&env);
-        if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) {
+        if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) && self.mobs.stacked.is_empty() {
+            self.mobs.had_turn.clear();
             return;
         }
+        self.eject_from_removed();
         // Minecarts go first, one after another (`sim/minecarts.rs`), each bringing its
         // entry in the tick's picture up to date; the mobs then see the carts where they
         // rolled to.
@@ -1028,6 +1050,9 @@ impl Sim {
             // Projectiles fly and clouds linger in `tick_projectiles` (their hits need the
             // whole world).
             if mob::projectile::sim_ticked(m.ty) || (m.vehicle.is_none() && mob::vehicle::minecart::is_minecart(m.ty)) {
+                continue;
+            }
+            if self.mobs.had_turn.contains(&m.id) {
                 continue;
             }
             // Passengers tick after the mobs they ride (`tick_riders`).
@@ -1078,8 +1103,9 @@ impl Sim {
             }
         }
         if riders || !riding_ticking.is_empty() || self.players.values().any(|p| p.vehicle.is_some() || p.boarding_cooldown > 0) {
-            self.tick_riders(&env, &region, &scene, &mut out, &|m: &Mob| riding_ticking.contains(&m.id));
+            self.tick_riders(&env, &region, &mut scene, &mut out, &|m: &Mob| riding_ticking.contains(&m.id));
         }
+        self.mobs.had_turn.clear();
         self.run_mob_actions(&env, &scene, &region, out);
         drop(region);
         self.tick_projectiles();
@@ -1154,7 +1180,7 @@ impl Sim {
         match self.entities.get(&item) {
             Some(e) if matches!(&e.body, Body::Item { stack, .. } if !stack.is_empty()) => self.broadcast(Event::EntityChanged(e.snapshot(item))),
             _ => {
-                self.entities.remove(&item);
+                self.remove_light(item);
                 self.broadcast(Event::EntitiesRemoved(vec![item]));
             }
         }
@@ -1367,7 +1393,7 @@ impl Sim {
                 Action::Remove(id) => {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
                         m.removed = true;
-                    } else if self.entities.remove(&id).is_some() {
+                    } else if self.remove_light(id).is_some() {
                         self.broadcast(Event::EntitiesRemoved(vec![id]));
                     }
                 }
@@ -1644,6 +1670,8 @@ impl Sim {
                         } else if let Some(m) = self.mobs.list.get_mut(&r).filter(|m| !m.removed) {
                             let mut cx = env.cx(region, scene, &mut more);
                             mob::motion::fall_with_mount(m, &mut cx, distance, modifier, kind);
+                        } else {
+                            self.light_fall_harm(r, distance, modifier, kind);
                         }
                     }
                 }
@@ -2033,6 +2061,7 @@ impl Sim {
     /// Show and hide mobs as they and the players move, drop removed mobs, and send what
     /// changed (vanilla `ChunkMap.tick`: `updatePlayers`, then `sendChanges`).
     pub(super) fn track_mobs(&mut self) {
+        self.eject_from_removed();
         let players = self.watchers();
         self.mobs.seen.retain(|id, _| players.iter().any(|p| p.id == *id));
         let gone: Vec<i32> = self.mobs.list.iter().filter(|(_, m)| m.removed).map(|(id, _)| *id).collect();

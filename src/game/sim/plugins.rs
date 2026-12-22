@@ -2360,7 +2360,7 @@ impl pl::Host for Sim {
         }
         if let Some(m) = self.mobs.list.get_mut(&id) {
             m.removed = true;
-        } else if self.entities.remove(&id).is_some() {
+        } else if self.remove_light(id).is_some() {
             Sim::broadcast(self, Event::EntitiesRemoved(vec![id]));
         }
         true
@@ -2507,7 +2507,7 @@ impl pl::Host for Sim {
             return Err(format!("entity {id} is not an item"));
         }
         if item.count == 0 {
-            self.entities.remove(&id);
+            self.remove_light(id);
             Sim::broadcast(self, Event::EntitiesRemoved(vec![id]));
             return Ok(());
         }
@@ -2534,7 +2534,7 @@ impl pl::Host for Sim {
         // A player far off in another dimension, or a mob of another one, is not here.
         let here = match self.players.get(&id) {
             Some(p) => p.snap.dim == dim,
-            None => self.mobs.list.contains_key(&id),
+            None => self.mobs.list.contains_key(&id) || self.entities.contains_key(&id),
         };
         if !here {
             return Err("no such entity in the vehicle's dimension".into());

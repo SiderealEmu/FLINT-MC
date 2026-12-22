@@ -504,7 +504,7 @@ impl Sim {
                 self.hurt(id, f32::MAX, DamageKind::Kill, None, 0.0);
             } else if self.mob(id).is_some() {
                 self.hurt_mob(id, f32::MAX, DamageKind::Kill, None);
-            } else if self.entities.remove(&id).is_some() {
+            } else if self.remove_light(id).is_some() {
                 gone[self.dim().index()].push(id);
             }
             tr.track(id, 1);

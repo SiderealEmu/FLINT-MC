@@ -1027,10 +1027,13 @@ fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
     };
     reset(&mut m.water);
     reset(&mut m.lava);
+    // `getFluidInteractionBox`
     let mut bb = deflate(&m.bb(), 0.001);
-    if let Some(boat) = m.vehicle.filter(|_| m.in_boat).and_then(|v| cx.scene.get(v)) {
-        let Some(b) = super::vehicle::boat::rider_box(&boat.bb, cx.view, bb) else { return };
-        bb = b;
+    if let Some(top) = m.dry_below.filter(|_| m.vehicle.is_some()) {
+        if top >= bb.max[1] {
+            return;
+        }
+        bb.min[1] = bb.min[1].max(top);
     }
     let (x0, y0, z0) = (bb.min[0].floor() as i32, bb.min[1].floor() as i32, bb.min[2].floor() as i32);
     let (x1, y1, z1) = (bb.max[0].ceil() as i32 - 1, bb.max[1].ceil() as i32 - 1, bb.max[2].ceil() as i32 - 1);
@@ -1272,10 +1275,9 @@ fn stuck_in(m: &mut Mob, mult: [f64; 3]) {
 
 /// Whether a swept box (from `bb` along `d`) meets `o` (vanilla `AABB.collidedAlongVector`).
 pub fn swept_hits(bb: &Aabb, d: [f64; 3], o: &Aabb) -> bool {
-    let grown = Aabb {
-        min: [o.min[0] - (bb.max[0] - bb.min[0]) / 2.0, o.min[1] - (bb.max[1] - bb.min[1]) / 2.0, o.min[2] - (bb.max[2] - bb.min[2]) / 2.0],
-        max: [o.max[0] + (bb.max[0] - bb.min[0]) / 2.0, o.max[1] + (bb.max[1] - bb.min[1]) / 2.0, o.max[2] + (bb.max[2] - bb.min[2]) / 2.0],
-    };
+    // A hair less than half its size: what only touches is not met.
+    let half: [f64; 3] = std::array::from_fn(|a| (bb.max[a] - bb.min[a]) * 0.5 - 1.0e-7);
+    let grown = o.inflate(half[0], half[1], half[2]);
     let c = [(bb.min[0] + bb.max[0]) / 2.0, (bb.min[1] + bb.max[1]) / 2.0, (bb.min[2] + bb.max[2]) / 2.0];
     if (0..3).all(|a| c[a] > grown.min[a] && c[a] < grown.max[a]) {
         return true;
@@ -1284,7 +1286,7 @@ pub fn swept_hits(bb: &Aabb, d: [f64; 3], o: &Aabb) -> bool {
 }
 
 /// Whether the segment from `a` to `b` passes through a box (slab test).
-fn segment_hits(a: [f64; 3], b: [f64; 3], o: &Aabb) -> bool {
+pub fn segment_hits(a: [f64; 3], b: [f64; 3], o: &Aabb) -> bool {
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
     for i in 0..3 {
         let d = b[i] - a[i];
@@ -1319,6 +1321,12 @@ pub fn inside_shape(state: u16, sp: Special) -> Option<[f64; 6]> {
         Special::EndPortal => Some([0.0, 6.0 / 16.0, 0.0, 1.0, 12.0 / 16.0, 1.0]),
         _ => None,
     }
+}
+
+/// `getEntityInsideCollisionShape`: what fell more than 2.5 blocks lands on powder snow, a
+/// little lower than its top, and is not in it yet.
+pub fn inside_shape_for(state: u16, sp: Special, fallen: f64) -> Option<[f64; 6]> {
+    if sp == Special::PowderSnow && fallen > 2.5 { Some([0.0, 0.0, 0.0, 1.0, 0.9_f32 as f64, 1.0]) } else { inside_shape(state, sp) }
 }
 
 /// `Entity.checkInsideBlocks` and `applyEffectsFromBlocks`.
@@ -1380,7 +1388,7 @@ pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<([f64; 3],
                         continue;
                     }
                     let sp = blocks::special(s);
-                    let in_block = match inside_shape(s, sp) {
+                    let in_block = match inside_shape_for(s, sp, m.fall_distance) {
                         None => true,
                         Some(b) => {
                             let o = Aabb { min: [x as f64 + b[0], y as f64 + b[1], z as f64 + b[2]], max: [x as f64 + b[3], y as f64 + b[4], z as f64 + b[5]] };
@@ -2028,7 +2036,8 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     let climbing = on_climbable(m, cx.view);
     let bb = m.bb();
     let mut count = 0usize;
-    let mut imp = [0.0f64; 3];
+    let was = m.vel;
+    let mut vel = was;
     // Riders and their mounts don't shove each other (`isPassengerOfSameVehicle`).
     let root = cx.scene.root(m.id, m.vehicle);
     let stacked = m.vehicle.is_some() || !m.passengers.is_empty();
@@ -2065,19 +2074,21 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
         if m.ty == super::types_gen::id::SHULKER {
             continue;
         }
-        let sides = if e.ty == super::types_gen::id::SHULKER { 1.0 } else { 2.0 };
+        let sides = if e.ty == super::types_gen::id::SHULKER { 1 } else { 2 };
         let (xa, za) = (m.pos[0] - e.pos[0], m.pos[2] - e.pos[2]);
         let mut dd = xa.abs().max(za.abs());
         if dd >= 0.01_f32 as f64 {
             dd = dd.sqrt();
             let pow = (1.0 / dd).min(1.0);
-            let k = pow / dd * 0.05_f32 as f64;
-            imp[0] += xa * k * sides;
-            imp[2] += za * k * sides;
+            // (Step by step as vanilla does it: another way rounds differently.)
+            let part = |a: f64| a / dd * pow * 0.05_f32 as f64;
+            for _ in 0..sides {
+                vel = [vel[0] + part(xa), vel[1], vel[2] + part(za)];
+            }
             // A player moves out of the way by itself; the server's copy of its motion gets
             // both halves of the shove from here.
             if e.player && e.vehicle.is_none() {
-                cx.out.push(super::Action::Shove { player: e.id, vel: [-xa * k * 2.0, 0.0, -za * k * 2.0] });
+                cx.out.push(super::Action::Shove { player: e.id, vel: [-part(xa) * 2.0, 0.0, -part(za) * 2.0] });
             }
         }
     }
@@ -2090,7 +2101,7 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     }
     // Whoever is ridden stays put (`Entity.push`: `!isVehicle()`).
     if m.passengers.is_empty() {
-        m.vel = add(m.vel, imp);
+        m.vel = if m.vel == was { vel } else { add(m.vel, [vel[0] - was[0], 0.0, vel[2] - was[2]]) };
     }
 }
 
