@@ -613,7 +613,7 @@ def gems(op, user, out, host, port):
     except Exception as e:
         rose = seeds = nothing = grate = item = drawn = box = stand = repr(e)
     lies = lambda m: [(m, 0, 0), (m, 90, 0), (m, 90, 90)]
-    want = {'sugar_cane': [(f'gems:block/{n}', 0, 0) for n in ('ruby_rose', 'ruby_wheat-0', 'ruby_wheat-1', 'ruby_wheat-2')], 'spruce_leaves': [('gems:block/ruby_grate', 0, 0)], 'waxed_lightning_rod': lies('gems:block/ruby_rod') + [('gems:block/unseen/drive_shaft', 0, 0)],
+    want = {'sugar_cane': [(f'gems:block/{n}', 0, 0) for n in ('ruby_rose', 'ruby_wheat', 'ruby_wheat-1', 'ruby_wheat-2')], 'spruce_leaves': [('gems:block/ruby_grate', 0, 0)], 'waxed_lightning_rod': lies('gems:block/ruby_rod') + [('gems:block/unseen/drive_shaft', 0, 0)],
             'sculk_sensor': [('gems:block/pedestal', 0, y) for y in (0, 90, 180, 270)]}
     wet = {**want, 'sugar_cane': [], 'waxed_lightning_rod': lies('gems:block/ruby_rod')}
     expect({b: sorted(v) for b, v in WET.items()} == wet, f'those that can stand in water are on as many states that are in water, and look the same ({WET})')
@@ -1155,7 +1155,7 @@ def plants(op):
     none = here(stone, 'minecraft:air') and here(crop, 'minecraft:air')
     op.run('setblock %d %d %d minecraft:farmland[moisture=7]' % (crop[0], crop[1] - 1, crop[2]))
     sent, _ = plant(crop)
-    expect(none and set(sent) == {want.get('gems:block/ruby_wheat-0')} and here(crop, 'gems:ruby_wheat[age=0]'),
+    expect(none and set(sent) == {want.get('gems:block/ruby_wheat')} and here(crop, 'gems:ruby_wheat[age=0]'),
            f'a flower does not stand on stone nor seeds on grass, and seeds do on farmland ({bare}, {grass}, {sent})')
 
     # Bone meal, until it is ripe; then no more.
@@ -1163,7 +1163,7 @@ def plants(op):
     op.events.clear(); grew = []
     for _ in range(4):
         op.use_on(*crop, 1); op.pump(0.3); grew.append([k for k in range(3) if here(crop, 'gems:ruby_wheat[age=%d]' % k)])
-    seen, ages = updates(op, crop), [want.get('gems:block/ruby_wheat-%d' % k) for k in range(3)]
+    seen, ages = updates(op, crop), [want.get('gems:block/ruby_wheat' + end) for end in ('', '-1', '-2')]
     expect(grew[-1] == [2] and seen and seen[-1] == ages[2] and set(seen) <= set(ages[1:]) and here((crop[0], crop[1] - 1, crop[2]), 'minecraft:farmland'),
            f'bone meal ripens the crop, and its farmland stays farmland ({grew}, {seen}, {ages})')
 

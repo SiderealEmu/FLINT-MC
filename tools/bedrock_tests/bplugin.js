@@ -943,7 +943,7 @@ async function gemPlants(c, run, reg, defs, files, eye, rid) {
     files['textures/items/gems/ruby_rose.png'] && files['textures/items/gems/ruby_wheat.png'], items.map(i => i.runtime_id) + ' ' + told[0].slice(0, 1500))
   const looks = ['gems:ruby_rose', 'gems:ruby_wheat'].map(n => full(defs.find(b => b.name === n) || {}))
   check('and its block two pictures that cross, to walk through', looks.every(t => t.includes('minecraft:geometry.cross') && t.includes('alpha_test_single_sided') && /"minecraft:collision_box":\{"type":"compound","value":\{[^]*?"enabled":\{"type":"byte","value":0\}/.test(t)) &&
-    [0, 1, 2].every(k => looks[1].includes(`"flint_gems_ruby_wheat-${k}"`) && files[`textures/blocks/gems/ruby_wheat-${k}.png`]), looks[1].slice(0, 1800))
+    ['', '-1', '-2'].every(end => looks[1].includes(`"flint_gems_ruby_wheat${end}"`) && files[`textures/blocks/gems/ruby_wheat${end}.png`]), looks[1].slice(0, 1800))
 
   const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
   const rose = { x: fx + 2, y: fy, z: fz }, crop = { x: fx + 2, y: fy, z: fz + 1 }

@@ -856,7 +856,9 @@ fn plugins_bring_their_own_items() {
             BlockLook::Solid,
             BlockLook::Solid,
             BlockLook::Solid,
-            BlockLook::Solid
+            BlockLook::Solid,
+            BlockLook::SeeThrough,
+            BlockLook::SeeThrough
         ]
     );
     assert_eq!(
@@ -865,7 +867,7 @@ fn plugins_bring_their_own_items() {
     );
     // the crusher holds two rows of items: hoppers fill the upper one and empty the lower one
     let held: Vec<bool> = declared.blocks.iter().map(|(_, b)| b.holds.is_some()).collect();
-    assert_eq!(held, [false, false, false, false, false, false, false, false, true, false]);
+    assert_eq!(held, [false, false, false, false, false, false, false, false, true, false, false, false]);
     let holds = declared.blocks[8].1.holds.as_ref().unwrap();
     assert_eq!((holds.slots, holds.opens), (18, true));
     assert_eq!((holds.takes.as_deref(), holds.gives.as_deref()), (Some(&[0, 1, 2, 3, 4, 5, 6, 7, 8][..]), Some(&[9, 10, 11, 12, 13, 14, 15, 16, 17][..])));
