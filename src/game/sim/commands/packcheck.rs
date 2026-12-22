@@ -4,7 +4,7 @@
 //! vanilla does not know are ignored: the older names that the loot code also reads
 //! (`functions`, `conditions`, which plugin tables still use) are not there afterwards.
 
-use crate::game::{advancement_format, codec, loot_format};
+use crate::game::{advancement_format, codec, loot_format, recipe_format};
 use crate::game::predicate::{self, json_tag, tag_json};
 use serde_json::Value;
 
@@ -15,6 +15,7 @@ pub(super) fn file(dir: &str, v: &Value, names: &mut codec::Named) -> Result<Val
     let mut own = codec::Named::new();
     let read = codec::loading(&mut own, || codec::of_json(|| match dir {
         "advancement" => advancement_format::advancement(&t),
+        "recipe" => recipe_format::recipe(&t),
         "loot_table" => loot_format::table(&t),
         "item_modifier" => loot_format::function(&t),
         "slot_source" => loot_format::slot_source(&t),
@@ -43,6 +44,7 @@ pub(super) fn file(dir: &str, v: &Value, names: &mut codec::Named) -> Result<Val
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nbt::Tag;
     use serde_json::json;
 
     fn file(dir: &str, v: &Value) -> Result<Value, String> {
@@ -96,6 +98,37 @@ mod tests {
         );
         assert_eq!(told(with("rewards", json!({"loot": "#t:none"}))), "Unbound tags in registry ResourceKey[minecraft:root / minecraft:loot_table]: [t:none]");
         assert_eq!(told(with("rewards", json!({"loot": [{"pools": []}], "recipes": ["t:none"]}))), "");
+    }
+
+    #[test]
+    fn vanilla_recipes_pass() {
+        let (mut checked, mut kinds) = (0, std::collections::BTreeSet::new());
+        for path in crate::data::items::datapack_list("recipe/") {
+            let v = crate::data::items::datapack_json(path).unwrap();
+            let read = file("recipe", &v).unwrap_or_else(|e| panic!("{path}: {e}"));
+            // The game can use it, and it is the same as in the dump.
+            let Tag::Compound(c) = json_tag(&read) else { panic!("{path}") };
+            assert!(crate::game::recipe::parse_recipe(&c).is_some(), "{path}");
+            kinds.insert(read["type"].as_str().unwrap().to_string());
+            checked += 1;
+        }
+        assert!(checked > 1000 && kinds.len() == recipe_format::KINDS.len(), "{checked} {kinds:?}");
+    }
+
+    #[test]
+    fn broken_recipes_fail_like_vanilla() {
+        let told = |v: Value| file("recipe", &v).err().unwrap_or_default();
+        let shaped = |pattern: Value, key: Value| told(json!({"type": "crafting_shaped", "pattern": pattern, "key": key, "result": "bowl"}));
+        assert_eq!(shaped(json!([" a", " a"]), json!({"a": "#planks"})), "");
+        assert_eq!(shaped(json!(["ab"]), json!({"a": "stick"})), "Pattern references symbol 'b' but it's not defined in the key");
+        assert_eq!(shaped(json!(["a"]), json!({"a": "stick", "b": "stone", "c": "dirt"})), "Key defines symbols that aren't used in pattern: {b, c}");
+        assert_eq!(shaped(json!(["aa", "a"]), json!({"a": "stick"})), "Invalid pattern: each row must be the same width");
+        assert_eq!(shaped(json!(["a"]), json!({"a": []})), "Map entry 'a' : List must have contents");
+        assert_eq!(told(json!({"type": "nope"})), "Unknown registry key in ResourceKey[minecraft:root / minecraft:recipe_serializer]: minecraft:nope");
+        assert_eq!(told(json!({"type": "stonecutting", "ingredient": "stick"})), "No key result in MapLike[{\"ingredient\":\"stick\",\"type\":\"stonecutting\"}]");
+        let count = |n: Value| told(json!({"type": "crafting_transmute", "input": "stick", "material": "stone", "material_count": n, "result": "bowl"}));
+        assert_eq!(count(json!({"min": 2, "max": 8})), "");
+        assert_eq!(count(json!({"min": 2})), "Range must be within [1..8], but was [2..+∞)");
     }
 
     #[test]

@@ -55,6 +55,7 @@ pub mod particle;
 pub mod physics;
 mod place;
 pub mod recipe;
+pub mod recipe_format;
 pub mod recipe_book;
 pub mod recipe_net;
 pub mod rules;

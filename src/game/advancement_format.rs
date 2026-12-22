@@ -125,16 +125,7 @@ impl K {
 }
 
 const TABLES: C = SetOf("loot_table", &A_TABLE);
-const RECIPES: C = SetOf(
-    "recipe",
-    &Holder(
-        "recipe",
-        &C::Own(|t| match t {
-            Tag::Compound(c) => super::recipe::check(c).map_or_else(|| Read::ok(t.clone()), Read::fail),
-            _ => super::codec::not("a map", t),
-        }),
-    ),
-);
+const RECIPES: C = SetOf("recipe", &Holder("recipe", &super::recipe_format::RECIPE));
 
 const DISPLAY: C = Rec(&[
     Must("icon", TEMPLATE),

@@ -219,10 +219,9 @@ impl Functions {
                     }
                 } else if let Some(name) = rest.strip_prefix("recipe/").and_then(|r| r.strip_suffix(".json")) {
                     match serde_json::from_slice::<serde_json::Value>(&bytes) {
-                        Ok(v) if v.is_object() => {
+                        Ok(v) => {
                             recipe_files.insert(format!("{ns}:{name}"), (id.clone(), v));
                         }
-                        Ok(v) => errors.push(format!("minecraft:recipe {ns}:{name} (data pack {id}): Not a JSON object: {v}")),
                         Err(e) => errors.push(format!("minecraft:recipe {ns}:{name} (data pack {id}): {e}")),
                     }
                 } else if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
@@ -272,12 +271,12 @@ impl Functions {
         // Recipes are read with the new tags.
         let mut recipes: BTreeMap<String, Compound> = BTreeMap::new();
         for (key, (pack, v)) in recipe_files {
-            let Tag::Compound(c) = crate::game::predicate::json_tag(&v) else { continue };
-            match crate::game::recipe::check(&c) {
-                Some(e) => errors.push(format!("minecraft:recipe {key} (data pack {pack}): {e}")),
-                None => {
+            match packcheck::file("recipe", &v, &mut names).map(|v| crate::game::predicate::json_tag(&v)) {
+                Ok(Tag::Compound(c)) => {
                     recipes.insert(key, c);
                 }
+                Ok(_) => {}
+                Err(e) => errors.push(format!("minecraft:recipe {key} (data pack {pack}): {e}")),
             }
         }
         ready.extend(predicates);

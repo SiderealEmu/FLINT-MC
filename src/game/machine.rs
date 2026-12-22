@@ -387,7 +387,7 @@ impl Machine {
 pub fn campfire_recipe(input: &ItemStack) -> Option<(ItemStack, i32)> {
     let r = recipes().cooking(Station::Campfire, input)?;
     match &recipes().get(r).kind {
-        Kind::Cooking { result, time, .. } => Some((result.clone(), *time as i32)),
+        Kind::Cooking { result, time, .. } => Some((result.clone(), *time)),
         _ => None,
     }
 }
@@ -407,7 +407,7 @@ impl Furnace {
     fn recipe(&self, input: &ItemStack) -> Option<(u16, ItemStack, i32)> {
         let r = recipes().cooking(self.station, input)?;
         match &recipes().get(r).kind {
-            Kind::Cooking { result, time, .. } => Some((r, result.clone(), *time as i32)),
+            Kind::Cooking { result, time, .. } => Some((r, result.clone(), *time)),
             _ => None,
         }
     }
@@ -553,33 +553,15 @@ fn consume_fuel(items: &mut [ItemStack], slot: usize, drops: &mut Vec<ItemStack>
 
 // ---------- brewing ----------
 
-/// The potion of a potion item (`potion_contents`, either the bare id or `{potion: id}`).
-fn potion_of(s: &ItemStack) -> Option<&str> {
-    match s.component("potion_contents")? {
-        Tag::String(p) => Some(p),
-        Tag::Compound(c) => c.str("potion"),
-        _ => None,
-    }
-}
-
 /// The brewing recipe for a bottle and a reagent (vanilla `RecipeType.BREWING` lookup).
 pub fn brewing_recipe(bottle: &ItemStack, reagent: &ItemStack) -> Option<u16> {
     if bottle.is_empty() || reagent.is_empty() {
         return None;
     }
-    let potion = potion_of(bottle);
     recipes().brewing.iter().copied().find(|&i| match &recipes().get(i).kind {
-        Kind::Brewing { input, potion: want, reagent: re, .. } => {
-            *input == bottle.id && re.test(reagent) && want.as_deref().is_none_or(|w| potion_matches(w, potion))
-        }
+        Kind::Brewing { input, reagent: re, .. } => input.test(bottle) && re.test(reagent),
         _ => false,
     })
-}
-
-fn potion_matches(want: &str, have: Option<&str>) -> bool {
-    let Some(have) = have else { return false };
-    let strip = |s: &str| s.strip_prefix("minecraft:").unwrap_or(s).to_string();
-    strip(want) == strip(have)
 }
 
 /// `RecipePropertySet.BREWING_REAGENTS`.
@@ -722,7 +704,7 @@ mod tests {
             brewed |= m.tick(&mut items).brewed;
         }
         assert!(brewed);
-        assert_eq!(potion_of(&items[0]), Some("minecraft:awkward"));
+        assert_eq!(items[0].component("potion_contents").and_then(|t| t.as_compound()?.str("potion")), Some("minecraft:awkward"));
         assert!(items[1].is_empty());
         assert_eq!(items[3].count, 1);
     }

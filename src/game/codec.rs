@@ -465,6 +465,7 @@ pub fn known(reg: &str, id: &str) -> bool {
         ("enchantment_level_based_value_type", s) => s.is_some_and(|s| ["clamped", "exponent", "fraction", "levels_squared", "linear", "lookup"].contains(&s)),
         ("loot_table" | "item_modifier", _) => super::loot::exists(reg, id),
         ("recipe", _) => super::recipe::recipes().by_name(id).is_some(),
+        ("recipe_serializer", s) => s.is_some_and(|s| super::recipe_format::KINDS.contains(&s)),
         ("trigger_type", s) => s.is_some_and(|s| super::advancement_format::TRIGGERS.contains(&s)),
         ("potion", s) => s.is_some_and(|s| crate::data::items::POTION_TYPES.contains(&s)),
         ("activity", s) => s.is_some_and(super::env_format::is_activity),

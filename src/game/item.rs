@@ -801,29 +801,8 @@ pub(crate) fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             }
             true
         }
-        "trim" => {
-            // Two registry holders (id + 1; 0 would mean an inline definition).
-            let Tag::Compound(c) = v else { return false };
-            let id = |reg: &str, k: &str| -> Option<i32> {
-                let name = c.str(k)?;
-                let name = name.strip_prefix("minecraft:").unwrap_or(name);
-                Some(crate::data::java_registry(reg).iter().position(|&n| n.strip_prefix("minecraft:").unwrap_or(n) == name)? as i32)
-            };
-            let (Some(m), Some(p)) = (id("trim_material", "material"), id("trim_pattern", "pattern")) else { return false };
-            b.var(m + 1);
-            b.var(p + 1);
-            true
-        }
         "potion_duration_scale" => {
             b.f32_be(v.as_f64().unwrap_or(1.0) as f32);
-            true
-        }
-        "instrument" => {
-            // A registry holder (id + 1; 0 would mean an inline definition).
-            let Some(name) = v.as_str() else { return false };
-            let name = name.strip_prefix("minecraft:").unwrap_or(name);
-            let Some(id) = crate::data::java_registry("instrument").iter().position(|&n| n.strip_prefix("minecraft:").unwrap_or(n) == name) else { return false };
-            b.var(id as i32 + 1);
             true
         }
         "banner_patterns" => {
@@ -966,21 +945,7 @@ pub(super) fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
         "dyed_color" => Tag::Int(r.i32_be()?),
         "rarity" => Tag::String(["common", "uncommon", "rare", "epic"].get(r.var()? as usize).copied().unwrap_or("common").into()),
         "potion_contents" => full_form(name, read_potion_contents(r)?),
-        "trim" => {
-            let mut c = Compound::new();
-            for (reg, k) in [("trim_material", "material"), ("trim_pattern", "pattern")] {
-                let id = r.var()? - 1;
-                let name = crate::data::java_registry(reg).get(usize::try_from(id).map_err(|_| DecodeError("inline trim"))?).ok_or(DecodeError("bad trim"))?;
-                c.insert(k, Tag::String(crate::data::start_files::full(name)));
-            }
-            Tag::Compound(c)
-        }
         "potion_duration_scale" => Tag::Float(r.f32_be()?),
-        "instrument" => {
-            let id = r.var()? - 1;
-            let name = crate::data::java_registry("instrument").get(usize::try_from(id).map_err(|_| DecodeError("inline instrument"))?).ok_or(DecodeError("bad instrument"))?;
-            Tag::String(crate::data::start_files::full(name))
-        }
         "banner_patterns" => {
             let n = r.var()?;
             if !(0..=64).contains(&n) {
