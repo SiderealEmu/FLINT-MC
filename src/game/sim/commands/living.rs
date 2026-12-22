@@ -75,7 +75,7 @@ impl Sim {
                 }
                 continue;
             };
-            if e.supports(item.id) && enchant::for_crafting(&item).iter().all(|&(o, _)| enchant::compatible(o, e.id)) {
+            if e.supports(item.enchants_as()) && enchant::for_crafting(&item).iter().all(|&(o, _)| enchant::compatible(o, e.id)) {
                 let mut stack = item;
                 let comp = enchant::component_of(&stack);
                 let mut list = enchant::read(&stack, comp);

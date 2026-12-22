@@ -1109,12 +1109,12 @@ impl Recipes {
                 }
                 let v: Vec<&ItemStack> = nonempty().collect();
                 let (a, b) = (v[0], v[1]);
-                if a.id != b.id || a.count != 1 || b.count != 1 || !a.is_damageable() || !b.is_damageable() {
+                if !a.same_item(b) || a.count != 1 || b.count != 1 || !a.is_damageable() || !b.is_damageable() {
                     return None;
                 }
                 let dur = a.max_damage().max(b.max_damage()) as i32;
                 let left = (a.max_damage() - a.damage()) as i32 + (b.max_damage() - b.damage()) as i32 + dur * 5 / 100;
-                let mut out = ItemStack::new(a.id, 1);
+                let mut out = a.plain();
                 if dur != a.info().max_damage as i32 {
                     out.set_component("max_damage", Tag::Int(dur));
                 }

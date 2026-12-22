@@ -54,10 +54,10 @@ pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockGrowth, BlockHolds, BlockInfo,
     BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks,
     ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob,
-    CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchantment, Entity,
-    EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse,
-    InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool,
-    MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec,
+    CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchanting, Enchantment,
+    Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest,
+    HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry,
+    LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec,
     PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput,
     ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion,
     TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
@@ -2278,6 +2278,8 @@ impl CustomItem {
             handheld: false,
             glint: false,
             behaviour: ItemBehaviour::Plain,
+            repaired_by: None,
+            enchanting: None,
         }
     }
     /// Food or drink: `.food(FoodSpec::new(5, 6.0))` eats like bread.
@@ -2317,6 +2319,21 @@ impl CustomItem {
     /// Shimmers like an enchanted item.
     pub fn glint(mut self) -> CustomItem {
         self.glint = true;
+        self
+    }
+    /// What an anvil repairs it with, a quarter of its durability each:
+    /// `.repaired_by(&["gems:ruby", "#minecraft:planks"])`. Unless you say so, a tool or armour
+    /// is repaired with what vanilla's is (iron ingots for an iron one). `&[]`: with nothing.
+    pub fn repaired_by(mut self, items: &[&str]) -> CustomItem {
+        self.repaired_by = Some(items.iter().map(|s| s.to_string()).collect());
+        self
+    }
+    /// It takes the enchantments the vanilla item `like` takes, from books and, at a `value`
+    /// above 0, from an enchanting table, where a higher one gives better ones (a bow 1,
+    /// diamond 10, iron 14, gold 22): `.enchanting("minecraft:bow", 1)`. A tool or armour
+    /// already takes those of vanilla's.
+    pub fn enchanting(mut self, like: &str, value: u8) -> CustomItem {
+        self.enchanting = Some(Enchanting { like: like.to_string(), value });
         self
     }
 }

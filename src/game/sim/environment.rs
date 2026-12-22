@@ -42,7 +42,7 @@ fn can_freeze(p: &Player) -> bool {
     let Some(t) = crate::data::items::tags().item("freeze_immune_wearables") else { return true };
     !(inventory::FEET..=inventory::HEAD).any(|s| {
         let st = &p.inv.slots[s];
-        !st.is_empty() && t.contains(st.id)
+        !st.is_empty() && t.contains(st.acts_as())
     })
 }
 

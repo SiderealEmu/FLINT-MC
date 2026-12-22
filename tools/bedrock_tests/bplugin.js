@@ -233,6 +233,7 @@ async function gems(c, run, pack, eye, start) {
   if (oreSlot && blockSlot) await gemBlocks(c, run, eye, { ore: oreSlot, block: blockSlot, oreHash, rubyBlockHash, ruby: ruby.runtime_id, blockItem: blockItem.runtime_id, rid: BigInt(start.runtime_entity_id) })
   await gemUses(c, run, reg, files, eye, use, BigInt(start.runtime_entity_id))
   await gemBow(c, run, reg, files, eye, use, BigInt(start.runtime_entity_id))
+  await gemWork(c, run, eye, reg, BigInt(start.runtime_entity_id))
   await gemSmithBrewLoot(c, run)
   await gemTurns(c, run, eye, defs, reg, BigInt(start.runtime_entity_id))
   await gemOpen(c, run, eye, defs, reg, files, BigInt(start.runtime_entity_id))
@@ -1115,6 +1116,139 @@ async function gemBow(c, run, reg, files, eye, use, rid) {
   await run('/kill @e[type=arrow]')
   await run('/gamemode creative BedPlug')
   await run('/clear')
+}
+
+// Plugin tools that are complete tools (API 0.53): the item list tells the game what repairs
+// each and which enchantments it takes; the enchanting table has offers for one, the anvil
+// repairs it with rubies and with nothing else, the grindstone makes one of two, a book goes
+// on the bow, and the ruby axe strips a log.
+async function gemWork(c, run, eye, reg, rid) {
+  const plain = v => v && v.value !== undefined && v.type !== undefined ? plain(v.value) : Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v
+  const item = n => reg.find(i => i.name === `gems:${n}`)
+  const comps = n => { const i = item(n); return i ? plain(i.nbt).components : {} }
+  const [pick, axe, sword, bow] = ['ruby_pickaxe', 'ruby_axe', 'ruby_sword', 'ruby_bow'].map(comps)
+  const mends = b => ((b['minecraft:repairable'] || {}).repair_items || []).map(e => [e.items.map(i => i.name).join(), e.repair_amount])
+  check('the game is told that rubies repair a plugin\'s tools, a quarter each', ['ruby_pickaxe', 'ruby_axe', 'ruby_sword', 'ruby_bow'].every(n => short(mends(comps(n))) ===
+    short([['gems:' + n, 'context.other->query.remaining_durability'], ['gems:ruby', 'query.max_durability * 0.25']])), short(mends(axe)) + ' ' + short(mends(bow)))
+  const takes = b => { const p = b.item_properties || {}; return [p.enchantable_slot, p.enchantable_value] }
+  check('and which enchantments each takes', short([pick, axe, sword, bow].map(takes)) === '[["pickaxe",14],["axe",14],["sword",10],["bow",1]]', short([pick, axe, sword, bow].map(takes)))
+
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), at = { x: fx, y: fy, z: fz + 2 }, spot = `${at.x} ${at.y} ${at.z}`
+  const area = `/fill ${fx - 2} ${fy} ${fz + 1} ${fx + 2} ${fy + 2} ${fz + 4} minecraft:air`
+  const inv = {}   // hotbar slot -> what the server last said is there
+  const seen = () => { for (const p of c.got.inventory_slot || []) if (p.window_id === 'inventory' && p.slot < 9) inv[p.slot] = p.item; c.got.inventory_slot = [] }
+  const put = async (n, what, count) => { seen(); await run(`/item replace entity BedPlug hotbar.${n} with ${what} ${count || 1}`, 350); seen(); return inv[n] }
+  const click = async held => {
+    const it = held === undefined ? { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } } : inv[held]
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+      transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: at, face: 1, hotbar_slot: held || 0, hand: 'main_hand',
+        held_item: it, player_pos: eye, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    await sleep(500)
+  }
+  let opened = null
+  const open = async (block, type) => {
+    await run(`/setblock ${spot} ${block}`, 300)
+    c.got.container_open = []
+    await click()
+    opened = (c.got.container_open || []).find(p => p.window_type === type)
+    return !!opened
+  }
+  const close = async () => {
+    if (opened) c.queue('container_close', { window_id: opened.window_id, window_type: opened.window_type, server: false })
+    opened = null
+    await sleep(300)
+    await run(`/setblock ${spot} minecraft:air`, 200); await run('/clear', 300); seen()
+  }
+  let nextReq = -7301
+  const request = async (actions, names) => {
+    const id = nextReq; nextReq -= 2
+    c.got.item_stack_response = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions, custom_names: names || [], cause: 'chat_public' }] })
+    await sleep(450)
+    return (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id)
+  }
+  const ok = r => !!r && r.status === 'ok'
+  const slotOf = (r, container, index) => {
+    const g = r && r.containers && r.containers.find(g => g.slot_type.container_id === container)
+    return g && g.slots.find(s => s.slot === index)
+  }
+  // Hotbar slot -> a slot of the open screen; gives back the stack's id there.
+  const move = async (n, count, container, s) => {
+    const r = await request([{ type_id: 'place', legacy_type_id: 1, count, source: slot('hotbar', n, (inv[n] || {}).stack_id || 0), destination: slot(container, s, 0) }])
+    return ok(r) ? (slotOf(r, container, s) || {}).item_stack_id : undefined
+  }
+  const has = async (n, what) => (await run(`/execute if items entity BedPlug hotbar.${n} ${what}`)).some(t => t.includes('Test passed'))
+  const unzig = v => v >= 0 ? v * 2 : -v * 2 - 1
+
+  await run('/clear'); await run(area); await run('/gamemode creative BedPlug')
+  // The table: offers for a pickaxe, and one of them taken.
+  await put(0, 'gems:ruby_pickaxe'); await put(1, 'minecraft:lapis_lazuli', 10)
+  c.got.player_enchant_options = []
+  let up = await open('minecraft:enchanting_table', 'enchantment')
+  let a = await move(0, 1, 'enchanting_input', 14), b = await move(1, 10, 'enchanting_lapis', 15)
+  await sleep(300)
+  const offers = (c.got.player_enchant_options || []).filter(p => p.options.length > 0).pop()
+  const best = offers && offers.options[offers.options.length - 1]
+  let r = best && await request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: unzig(best.option_id), times_crafted: 1 },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('enchanting_input', 14, a) },
+    { type_id: 'place', legacy_type_id: 1, count: 1, source: slot('creative_output', 50, 0), destination: slot('enchanting_input', 14, 0) }])
+  const done = slotOf(r, 'enchanting_input', 14)
+  const back = done && await request([{ type_id: 'take', legacy_type_id: 0, count: 1, source: slot('enchanting_input', 14, done.item_stack_id), destination: slot('hotbar', 4, 0) }])
+  const got = await run('/data get entity BedPlug Inventory')
+  const names = [...got.join(' ').replace(/§./g, '').split('"minecraft:enchantments": {').pop().split('}')[0].matchAll(/"minecraft:([a-z_]+)": \d+/g)].map(m => m[1])
+  check('the enchanting table offers a Bedrock player a pickaxe\'s enchantments for a ruby one', up && a !== undefined && b !== undefined && offers && ok(r) && ok(back) && names.length >= 1 &&
+    names.every(n => ['efficiency', 'unbreaking', 'fortune', 'silk_touch'].includes(n)), short(offers) + ' ' + short(r) + ' ' + short(names))
+  await close()
+
+  // The anvil: four rubies make a worn sword whole; a diamond does nothing.
+  await put(0, 'gems:ruby_sword[minecraft:damage=1200]'); await put(1, 'gems:ruby', 5)
+  up = await open('minecraft:anvil', 'anvil')
+  a = await move(0, 1, 'anvil_input', 1); b = await move(1, 5, 'anvil_material', 2)
+  const forge = (first, second, count, to) => request([{ type_id: 'optional', legacy_type_id: 15, recipe_network_id: 0, filtered_string_index: 0 },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('anvil_input', 1, first) }, { type_id: 'consume', legacy_type_id: 5, count, source: slot('anvil_material', 2, second) },
+    { type_id: 'take', legacy_type_id: 0, count: 1, source: slot('creative_output', 50, 0), destination: slot('hotbar', to, 0) }], [''])
+  r = await forge(a, b, 4, 5)
+  const whole = await has(5, 'gems:ruby_sword[!minecraft:damage]') || await has(5, 'gems:ruby_sword[minecraft:damage=0]')
+  const rest = slotOf(r, 'anvil_material', 2)
+  check('an anvil repairs a ruby sword with four rubies', up && ok(r) && whole && rest && rest.count === 1, up + ' ' + short(r) + ' ' + whole)
+  await close()
+  await put(0, 'gems:ruby_sword[minecraft:damage=1200]'); await put(1, 'minecraft:diamond', 5)
+  up = await open('minecraft:anvil', 'anvil')
+  a = await move(0, 1, 'anvil_input', 1); b = await move(1, 5, 'anvil_material', 2)
+  r = await forge(a, b, 4, 5)
+  check('and not with diamonds', up && r && !ok(r), up + ' ' + short(r))
+  await close()
+  await put(0, 'gems:ruby_bow'); await put(1, 'minecraft:enchanted_book[minecraft:stored_enchantments={"minecraft:power":4}]')
+  up = await open('minecraft:anvil', 'anvil')
+  a = await move(0, 1, 'anvil_input', 1); b = await move(1, 1, 'anvil_material', 2)
+  r = await forge(a, b, 1, 5)
+  const strong = await has(5, 'gems:ruby_bow[minecraft:enchantments~[{enchantments:"minecraft:power",levels:4}]]')
+  check('a book of Power goes on the ruby bow', up && ok(r) && strong, up + ' ' + short(r) + ' ' + strong)
+  await close()
+
+  // The grindstone makes one of two.
+  await put(0, 'gems:ruby_axe[minecraft:damage=700]'); await put(1, 'gems:ruby_axe[minecraft:damage=600]')
+  up = await open('minecraft:grindstone', 'grindstone')
+  a = await move(0, 1, 'grindstone_input', 16); b = await move(1, 1, 'grindstone_additional', 17)
+  r = await request([{ type_id: 'craft_grindstone_request', legacy_type_id: 16, recipe_network_id: 0, times_crafted: 1, cost: 0 },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('grindstone_input', 16, a) }, { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('grindstone_additional', 17, b) },
+    { type_id: 'take', legacy_type_id: 0, count: 1, source: slot('creative_output', 50, 0), destination: slot('hotbar', 5, 0) }])
+  const one = await has(5, 'gems:ruby_axe[minecraft:damage=460]')
+  check('a grindstone makes one ruby axe of two worn ones', up && ok(r) && one, up + ' ' + short(r) + ' ' + one)
+  await close()
+
+  // The axe on a log, in survival: stripped, with the sound of it, and the axe wears.
+  await run('/effect give BedPlug minecraft:resistance 60 4 true')
+  await run('/gamemode survival BedPlug')
+  await put(0, 'gems:ruby_axe')
+  c.queue('mob_equipment', { runtime_entity_id: rid, item: inv[0], slot: 0, selected_slot: 0, window_id: 'inventory' })
+  await run(`/setblock ${spot} minecraft:oak_log`, 300)
+  c.got.level_sound_event = []
+  await click(0)
+  const bare = (await run(`/execute if block ${spot} minecraft:stripped_oak_log`)).some(t => t.includes('Test passed'))
+  const worn = await has(0, 'gems:ruby_axe[minecraft:damage=1]')
+  check('the ruby axe strips a log and wears down', bare && worn, bare + ' ' + worn + ' ' + short((c.got.level_sound_event || []).map(p => p.sound_id)))
+  await run('/gamemode creative BedPlug'); await run('/effect clear BedPlug'); await run(area); await run('/clear')
 }
 
 // The wand hits a log and digs nothing: the game, which breaks the block by itself, gets it
