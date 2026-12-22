@@ -38,9 +38,12 @@ pub(super) struct Mobs {
     /// The vehicles with a chest among them (chest and hopper minecarts, chest boats), for
     /// hoppers looking for one; kept like `carts`.
     pub chests: std::collections::BTreeSet<i32>,
-    /// The moving structures among them, and how many client entities each has beside its
-    /// own (`mob::decor::moving`).
-    pub moving: BTreeMap<i32, i32>,
+    /// The moving structures among them, and the numbers of the client entities each has
+    /// beside its own (`mob::decor::moving`).
+    pub moving: BTreeMap<i32, std::ops::Range<i32>>,
+    /// What each player has to click on blocks of moving structures with
+    /// (`sim/structure_clicks.rs`).
+    pub grips: BTreeMap<i32, super::structure_clicks::Grips>,
     /// The mobs with a shape of their own, and how many client entities each has beside its
     /// own on Java (`mob::body`).
     pub bodies: BTreeMap<i32, i32>,
@@ -487,7 +490,11 @@ impl Sim {
             for _ in 0..blocks + bones {
                 self.alloc_id();
             }
-            if blocks > 0 { &mut self.mobs.moving } else { &mut self.mobs.bodies }.insert(m.id, blocks + bones);
+            if blocks > 0 {
+                self.mobs.moving.insert(m.id, m.id + 1..m.id + 1 + blocks);
+            } else {
+                self.mobs.bodies.insert(m.id, bones);
+            }
         }
         mob::kinds::shulker::placed(&mut m);
         mob::save::anger_from_now(&mut m, self.world.game_time() as i64);
@@ -1043,7 +1050,7 @@ impl Sim {
         self.tick_spawning(&env);
         self.tick_trader_spawner();
         self.tick_patrol_spawner(&env);
-        if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) && self.mobs.stacked.is_empty() {
+        if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) && self.mobs.stacked.is_empty() && self.mobs.grips.is_empty() {
             self.mobs.had_turn.clear();
             return;
         }
@@ -2219,6 +2226,7 @@ impl Sim {
                 self.scores_mob_gone(*id, m.uuid, m.team.is_some());
             }
         }
+        self.settle_structures();
         // What the test below needs of each mob, in one flat list (in id order, as the lists of
         // who sees which are, so that one walk through both finds what changed).
         let marks: Vec<Mark> = self
@@ -2294,6 +2302,7 @@ impl Sim {
         if !updates.is_empty() {
             self.broadcast(Event::MobUpdates(updates.into()));
         }
+        self.track_grips();
         self.tell_minds();
         self.track_boss_bars();
     }
@@ -2325,12 +2334,10 @@ impl Sim {
     /// Take mobs off a player's client.
     pub(super) fn hide_mobs(&self, player: i32, mut list: Vec<i32>) {
         // A moving structure goes with the blocks clients have of it, a shape with its bones.
-        for all in [&self.mobs.moving, &self.mobs.bodies] {
-            if !all.is_empty() {
-                let parts: Vec<i32> = list.iter().filter_map(|id| Some((*id, *all.get(id)?))).flat_map(|(id, n)| id + 1..id + 1 + n).collect();
-                list.extend(parts);
-            }
-        }
+        let blocks = list.iter().filter_map(|id| self.mobs.moving.get(id).cloned());
+        let bones = list.iter().filter_map(|id| Some(id + 1..id + 1 + self.mobs.bodies.get(id)?));
+        let parts: Vec<i32> = blocks.chain(bones).flatten().collect();
+        list.extend(parts);
         if let Some(p) = self.players.get(&player) {
             p.send(Event::MobsHidden(list));
         }

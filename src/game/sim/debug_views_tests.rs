@@ -8,6 +8,8 @@ use crate::game::DamageKind;
 use crate::java::packets::JavaPut;
 use crate::net::buf::{Put, Reader};
 
+type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+
 const TICK_TIME: u16 = 1;
 const GOALS: u16 = 1 << 4;
 
@@ -143,7 +145,7 @@ fn operators_are_told_the_ways_of_mobs() {
 }
 
 /// An operator at the origin whose client is sent the chunks around it and asks for `asked`.
-fn watcher(t: &mut TestSim, asked: u16) -> (i32, EventRx) {
+fn watcher(t: &mut TestSim, asked: u16) -> (i32, Rx) {
     calm(t);
     let (id, mut rx) = join(t, [0.5, -60.0, 0.5]);
     t.players.get_mut(&id).unwrap().view = 4;
@@ -156,7 +158,7 @@ fn watcher(t: &mut TestSim, asked: u16) -> (i32, EventRx) {
 }
 
 /// The values told since the last look.
-fn values(rx: &mut EventRx) -> Vec<(u8, DebugOf, Option<Vec<u8>>)> {
+fn values(rx: &mut Rx) -> Vec<(u8, DebugOf, Option<Vec<u8>>)> {
     let mut all = Vec::new();
     while let Ok(e) = rx.try_recv() {
         if let Event::DebugValue { of, what, value } = &*e {

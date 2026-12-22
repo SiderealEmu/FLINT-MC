@@ -114,7 +114,7 @@ pub(super) fn strip_codes(s: &str) -> String {
 }
 
 /// A block state as text: `minecraft:oak_stairs[facing=east,half=bottom,...]`.
-fn state_string(state: u16) -> String {
+pub(super) fn state_string(state: u16) -> String {
     let reg = registry();
     let mut s = reg.block_of(state).id().into_owned();
     let props: Vec<String> = reg.props(state).map(|(k, v)| format!("{k}={v}")).collect();
@@ -215,11 +215,11 @@ fn namespaced(id: &str) -> String {
     if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
 }
 
-fn snbt(c: Compound) -> String {
+pub(super) fn snbt(c: Compound) -> String {
     to_snbt(&Tag::Compound(c))
 }
 
-fn parse_snbt(s: &str) -> Result<Compound, String> {
+pub(super) fn parse_snbt(s: &str) -> Result<Compound, String> {
     parse_compound(&mut Reader::new(s.trim())).map_err(|e| format!("bad data: {}", e.msg.to_plain()))
 }
 
@@ -333,7 +333,7 @@ pub(super) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
 }
 
 /// A slot's new content from a plugin (none or a count of 0 empties it).
-fn slot_stack(item: Option<&pl::ItemStack>) -> Result<ItemStack, String> {
+pub(super) fn slot_stack(item: Option<&pl::ItemStack>) -> Result<ItemStack, String> {
     match item {
         Some(s) if s.count > 0 => game_stack(s),
         _ => Ok(ItemStack::EMPTY),
@@ -357,7 +357,7 @@ pub(super) fn api_pos([x, y, z]: [i32; 3], d: Dim) -> pl::BlockPos {
 }
 
 /// The state a plugin names: a block id, or a state with some of its properties.
-fn named_state(block: &str) -> Option<u16> {
+pub(super) fn named_state(block: &str) -> Option<u16> {
     match crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx::new(4)) {
         Ok(Arg::Block(b)) => Some(b.state),
         _ => None,
@@ -365,13 +365,13 @@ fn named_state(block: &str) -> Option<u16> {
 }
 
 /// The id of a stack's item, a plugin's own (`gems:ruby`) or a vanilla one.
-fn item_name(s: &ItemStack) -> String {
+pub(super) fn item_name(s: &ItemStack) -> String {
     let custom = content::get().and_then(|c| c.of(s));
     custom.map_or_else(|| format!("minecraft:{}", s.info().name), |it| it.id.clone())
 }
 
 /// The side a hopper would reach a container through.
-fn hopper_side(d: pl::Direction) -> hopper::Face {
+pub(super) fn hopper_side(d: pl::Direction) -> hopper::Face {
     match d {
         pl::Direction::Up => hopper::Face::Up,
         pl::Direction::Down => hopper::Face::Down,
@@ -495,6 +495,16 @@ fn keep(data: &mut Compound, plugin: &str, key: &str, value: Option<&str>) -> Re
     };
     put_compound(&mut all, plugin, own);
     put_compound(data, KEPT, all);
+    done
+}
+
+/// `keep` for a block, in its block entity.
+pub(super) fn keep_in(be: &mut Compound, plugin: &str, key: &str, value: Option<&str>) -> Result<(), String> {
+    let mut components = take_compound(be, "components");
+    let mut data = take_compound(&mut components, "minecraft:custom_data");
+    let done = keep(&mut data, plugin, key, value);
+    put_compound(&mut components, "minecraft:custom_data", data);
+    put_compound(be, "components", components);
     done
 }
 
@@ -717,6 +727,7 @@ impl Sim {
                 }
                 read(self.mobs.list.get(&id)?.custom_data.as_ref()?)
             }
+            pl::DataHolder::Structure(pos) => self.part_kept(pos, read),
         }
     }
 
@@ -2801,10 +2812,10 @@ impl pl::Host for Sim {
             if !places.insert([b.x, b.y, b.z]) {
                 return Err(format!("two blocks at {} {} {}", b.x, b.y, b.z));
             }
-            if [b.x, b.y, b.z].iter().any(|v| v.abs() > 512) {
+            if [b.x, b.y, b.z].iter().any(|v| v.unsigned_abs() > super::structure_contents::FAR) {
                 return Err(format!("{} {} {} is too far from the middle", b.x, b.y, b.z));
             }
-            parts.push(moving::Part { at: [b.x, b.y, b.z], state, data: None, was: None });
+            parts.push(moving::Part::new([b.x, b.y, b.z], state));
         }
         let pos = pl::BlockPos { dimension: at.dimension, x: at.x.floor() as i32, y: at.y.floor() as i32, z: at.z.floor() as i32 };
         self.plug_block(pos)?;
@@ -2884,6 +2895,70 @@ impl pl::Host for Sim {
         self.enter(back);
         ids.sort_unstable();
         ids
+    }
+
+    fn set_structure_clicks(&mut self, id: i32, blocks: &pl::StructureClicks) -> Result<(), String> {
+        let these: std::collections::BTreeSet<[i32; 3]> = match blocks {
+            pl::StructureClicks::These(l) => l.iter().map(|p| [p.x, p.y, p.z]).collect(),
+            _ => Default::default(),
+        };
+        let s = self.find_structure(id)?;
+        if let Some([x, y, z]) = these.iter().find(|&&p| s.part(p).is_none()) {
+            return Err(format!("the structure has no block at {x} {y} {z}"));
+        }
+        s.set_clicks(matches!(blocks, pl::StructureClicks::All), &these);
+        Ok(())
+    }
+
+    fn raycast_structures(&mut self, start: pl::Location, direction: pl::Vec3, distance: f64) -> Option<pl::StructureHit> {
+        let d = [direction.x, direction.y, direction.z];
+        let long = d.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if !(long.is_finite() && long > 1.0e-9) || !self.plug_peek(start.dimension) {
+            return None;
+        }
+        let from = [start.x, start.y, start.z];
+        let to = std::array::from_fn(|a| from[a] + d[a] / long * distance);
+        let (id, met) = self.structure_on_line(from, to, |_| true)?;
+        self.api_structure_hit(id, met, from, to)
+    }
+
+    fn structure_point(&mut self, id: i32, p: pl::Vec3) -> Option<pl::Vec3> {
+        self.plug_find(id);
+        let m = self.structure_mut(id).ok()?;
+        let [x, y, z] = moving::of(m)?.out(m.pos, [p.x, p.y, p.z]);
+        Some(pl::Vec3 { x, y, z })
+    }
+
+    fn structure_block_at(&mut self, pos: pl::StructurePos) -> Option<String> {
+        self.part_block(pos)
+    }
+
+    fn set_structure_block(&mut self, pos: pl::StructurePos, block: Option<&str>) -> Result<(), String> {
+        self.set_part_block(pos, block)
+    }
+
+    fn structure_container(&mut self, pos: pl::StructurePos) -> Option<Vec<Option<pl::ItemStack>>> {
+        self.part_container(pos)
+    }
+
+    fn set_structure_slot(&mut self, pos: pl::StructurePos, slot: u32, item: Option<&pl::ItemStack>) -> Result<(), String> {
+        self.part_slot(pos, slot, item)
+    }
+
+    fn structure_insert(&mut self, pos: pl::StructurePos, item: &pl::ItemStack, side: Option<pl::Direction>) -> Result<Option<pl::ItemStack>, String> {
+        self.part_insert(pos, item, side)
+    }
+
+    fn structure_extract(&mut self, pos: pl::StructurePos, id: Option<&str>, count: u8, side: Option<pl::Direction>) -> Result<Option<pl::ItemStack>, String> {
+        self.part_extract(pos, id, count, side)
+    }
+
+    fn structure_data(&mut self, pos: pl::StructurePos) -> Option<String> {
+        self.part_data(pos)
+    }
+
+    fn merge_structure_data(&mut self, pos: pl::StructurePos, data: &str) -> Result<(), String> {
+        self.merge_part_data(pos, data)
     }
 
     // ---------- models ----------
@@ -3064,21 +3139,13 @@ impl pl::Host for Sim {
                 let p @ [x, y, z] = self.plug_block(pos)?;
                 let block = registry().block_of(self.bs(p)).name;
                 let ty = crate::data::block_entities::of_block(block).ok_or_else(|| format!("{block} keeps no data"))?;
-                let change = |be: &mut Compound| -> Result<(), String> {
-                    let mut components = take_compound(be, "components");
-                    let mut data = take_compound(&mut components, "minecraft:custom_data");
-                    let done = keep(&mut data, plugin, key, value);
-                    put_compound(&mut components, "minecraft:custom_data", data);
-                    put_compound(be, "components", components);
-                    done
-                };
                 // (One in use is saved from its live copy.)
                 if let Some(c) = self.containers.get_mut(&p) {
-                    change(&mut c.rest)?;
+                    keep_in(&mut c.rest, plugin, key, value)?;
                     c.version = c.version.wrapping_add(1);
                 } else {
                     let mut be = self.world.block_entity(x, y, z).unwrap_or_default();
-                    change(&mut be)?;
+                    keep_in(&mut be, plugin, key, value)?;
                     self.world.set_block_entity_quiet(x, y, z, ty, be);
                 }
                 Ok(())
@@ -3096,6 +3163,7 @@ impl pl::Host for Sim {
                 m.custom_data = (!data.0.is_empty()).then(|| Box::new(data));
                 done
             }
+            pl::DataHolder::Structure(pos) => self.part_keep(pos, plugin, key, value),
         }
     }
 
@@ -3750,7 +3818,7 @@ fn game_direction(d: pl::Direction) -> u8 {
 }
 
 /// The direction plugins see for a game direction (down, up, north, south, west, east).
-fn api_direction(d: u8) -> pl::Direction {
+pub(super) fn api_direction(d: u8) -> pl::Direction {
     match d {
         0 => pl::Direction::Down,
         1 => pl::Direction::Up,

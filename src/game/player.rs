@@ -995,7 +995,7 @@ mod tests {
             chat_key: None,
             dim: Default::default(),
         };
-        Player::new(snap, tokio::sync::mpsc::unbounded_channel().0, 0)
+        Player::new(snap, super::super::post::post().0, 0)
     }
 
     #[test]

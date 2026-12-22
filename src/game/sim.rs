@@ -240,6 +240,10 @@ mod plugin_shape_tests;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
+mod structure_clicks;
+#[cfg(test)]
+mod structure_click_tests;
+mod structure_contents;
 mod plugin_worlds;
 mod plugin_scores;
 mod plugin_slots;
@@ -379,6 +383,8 @@ mod sniffer_tests;
 #[cfg(test)]
 mod armadillo_tests;
 mod copper_golem;
+#[cfg(test)]
+mod chest_tests;
 #[cfg(test)]
 mod copper_golem_tests;
 #[cfg(test)]
@@ -709,7 +715,7 @@ struct Sim {
     parking: bool,
 }
 
-pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
+pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
     let (view, sim_distance) = (settings.view_distance, settings.simulation_distance);
     let plugins = settings.plugins.clone();
     let mut sim = Sim::with_worlds(worlds.clone(), online, settings);
@@ -723,9 +729,47 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
     // Keeps the chunks around players loaded (everything else unloads when idle).
     let mut keep = tokio::time::interval(Duration::from_secs(5));
     let mut stopped = None;
+    enum Turn {
+        Mail(Option<ToGame>),
+        Keep,
+        Tick { sprint: bool },
+    }
+    // A tick is due, after this many messages: all that were there when its time came.
+    let mut due: Option<(usize, bool)> = None;
     loop {
-        tokio::select! {
-            msg = rx.recv() => {
+        let turn = match &mut due {
+            Some((left @ 1.., _)) => {
+                *left -= 1;
+                match rx.try_recv() {
+                    Ok(msg) => Turn::Mail(Some(msg)),
+                    Err(_) => {
+                        *left = 0;
+                        continue;
+                    }
+                }
+            }
+            &mut Some((_, sprint)) => {
+                due = None;
+                Turn::Tick { sprint }
+            }
+            None => tokio::select! {
+                msg = rx.recv() => Turn::Mail(msg),
+                _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => Turn::Keep,
+                // Plugin timers keep running while nobody is online (the game itself waits).
+                // With nobody online the game runs for pause_when_empty_seconds, then only plugin
+                // timers and profilers keep the loop going.
+                _ = tick.tick(), if !period.1 && (!sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty()) => {
+                    due = Some((rx.len(), false));
+                    continue;
+                }
+                _ = std::future::ready(()), if period.1 => {
+                    due = Some((rx.len(), true));
+                    continue;
+                }
+            },
+        };
+        match turn {
+            Turn::Mail(msg) => {
                 match msg {
                     None => break,
                     Some(ToGame::Stop { reply }) => {
@@ -766,14 +810,26 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                     }
                     Some(msg) => {
                         sim.cmd.control.begin();
+                        // The answer to a player goes out at once, and so does a blow to who is
+                        // hit. What the others see of it comes with the tick, except what is
+                        // said and what the server does.
+                        let to = if matches!(msg, ToGame::Chat { .. } | ToGame::Command { .. } | ToGame::Leave { .. }) { None } else { msg.player() };
+                        let hit = if let ToGame::Attack { target, .. } = msg { Some(target) } else { None };
                         let started = std::time::Instant::now();
                         sim.handle(msg);
                         sim.flush_chat();
                         sim.debug.between_ticks(started);
+                        // (Before a tick everything waits for its end.)
+                        if due.is_none() {
+                            sim.players.ring(to);
+                            if hit.is_some() {
+                                sim.players.ring(hit);
+                            }
+                        }
                     }
                 }
             }
-            _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => {
+            Turn::Keep => {
                 sim.cmd.control.begin();
                 for p in sim.players.all() {
                     let c = ChunkPos::of_block(p.snap.pos.x.floor() as i32, p.snap.pos.z.floor() as i32);
@@ -794,17 +850,10 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                 }
                 sim.enter(here);
             }
-            // Plugin timers keep running while nobody is online (the game itself waits).
-            // With nobody online the game runs for pause_when_empty_seconds, then only plugin
-            // timers and profilers keep the loop going.
-            _ = tick.tick(), if !period.1 && (!sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty()) => {
+            Turn::Tick { sprint } => {
                 sim.cmd.control.begin();
-                if sim.count_empty_tick() { sim.run_tick() } else { sim.idle_tick() }
-            }
-            _ = std::future::ready(()), if period.1 => {
-                sim.cmd.control.begin();
-                sim.count_empty_tick();
-                sim.run_tick()
+                if sim.count_empty_tick() || sprint { sim.run_tick() } else { sim.idle_tick() }
+                sim.players.ring(None);
             }
         }
         // The watchdog (max_tick_time) only counts the time spent inside a step.
@@ -1050,10 +1099,22 @@ impl Sim {
             locked = self.containers.get(&block).is_some_and(|c| !lock_opens(c.rest.get("lock"), &held));
         }
         if locked && !spectator {
-            let pos = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
-            if let Some(p) = self.players.get(&id) {
-                p.send(Event::Sound { java: "block.chest.locked", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
-            }
+            // `BaseContainerBlockEntity.sendChestLockedNotifications`, from between the halves
+            // of a double chest.
+            let halves: Vec<[f64; 3]> = sources.iter().filter_map(|s| if let Store::Block(p) = *s { Some(pos_f(p)) } else { None }).collect();
+            let pos = match halves[..] {
+                [a, b] => [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0),
+                _ => pos_f(block),
+            };
+            let named = sources.iter().chain([&Store::Block(block)]).find_map(|s| if let Store::Block(p) = s { self.containers.get(p)?.custom_name().cloned() } else { None });
+            let name = named.map_or_else(|| crate::text::Text::key(kind.title()), crate::text::Text);
+            self.overlay(id, crate::text::Text::tr("container.isLocked", vec![name]));
+            self.broadcast_near(pos, 16.0, Event::Sound { java: "block.chest.locked", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+            return;
+        }
+        // A spectator does not set off the loot.
+        if spectator && sources.iter().any(|s| matches!(s, Store::Block(pos) if self.containers.get(pos).is_some_and(|c| c.rest.str("LootTable").is_some()))) {
+            self.overlay(id, crate::text::Text::key("container.spectatorCantOpen").color("red"));
             return;
         }
         if !self.plugin_open(id, kind, Some(block), None) {
@@ -1984,11 +2045,12 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z, data } => self.pick_block(id, [x, y, z], data),
             ToGame::PickEntity { id, target, data } => self.pick_entity(id, target, data),
+            ToGame::Attack { id, target } if self.grip_clicked(id, target, 0, true) => {}
             ToGame::Attack { id, target } if self.within_border(target) => self.attack(id, target),
             ToGame::Attack { .. } => {}
             ToGame::InteractEntity { id, target, hand, at } => {
                 self.arm_click(id, hand);
-                if self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
+                if !self.grip_clicked(id, target, hand, false) && self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
                     self.interact_mob_at(id, target, hand, at)
                 }
             }
@@ -2660,8 +2722,9 @@ impl Sim {
                 }
             }
             if out.brewed {
-                let ev = Event::Sound { java: "block.brewing_stand.brew", bedrock: "potion.brewed", pos: pos_f(pos), volume: 1.0, pitch: fastrand::f32() * 0.1 + 0.9 };
-                self.broadcast_near(pos_f(pos), 64.0, ev);
+                self.broadcast_near(pos_f(pos), 64.0, Event::LevelEvent { x, y, z, java: 1035, bedrock: 0, data: 0 });
+                let pitch = fastrand::f32() * 0.1 + 0.9;
+                self.broadcast_near(pos_f(pos), 64.0, Event::Sound { java: "", bedrock: "potion.brewed", pos: pos_f(pos), volume: 1.0, pitch });
             }
             for d in out.drops {
                 // Vanilla `Containers.dropItemStack` at the block's corner.
@@ -3356,13 +3419,14 @@ impl Sim {
     /// A block entity about to be removed with its block: open screens on it close (their
     /// changes written back) and its saved data is returned.
     fn take_block_entity(&mut self, pos: [i32; 3]) -> Option<crate::nbt::Compound> {
+        // Its lid falls with it: no closing animation or sound (vanilla `stopOpen`'s `remove`).
+        self.openers.remove(&pos);
         let viewers: Vec<i32> = self.players.values().filter(|p| p.menu.block == Some(pos) || p.menu.sources.contains(&Store::Block(pos))).map(|p| p.snap.id).collect();
         for v in viewers {
             self.close_screen(v, true);
         }
         self.store_container(pos, true);
         self.flush_spawner(pos);
-        self.openers.remove(&pos);
         let [x, y, z] = pos;
         self.world.block_entity(x, y, z)
     }
@@ -4926,6 +4990,8 @@ fn wear_item(p: &mut Player, slot: usize, amount: i32) {
         p.send(Event::ItemBroke { id: p.snap.id, slot: which });
         p.send(Event::break_sound(p.eye()));
         p.broke_later.push(which);
+        // `onEquippedItemBroken`: what it gave is gone at once, also for the blow that broke it.
+        p.refresh_attrs();
     } else {
         s.set_damage(d);
         p.inv.set(slot, s);

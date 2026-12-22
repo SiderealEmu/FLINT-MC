@@ -39,7 +39,6 @@ for name, b in json.load(open(os.path.join(REPORTS, 'blocks.json'))).items():
     for s in b['states']:
         STATE[s['id']] = (name.split(':')[1], s.get('properties', {}))
 ADD, EFFECT = PACKETS['minecraft:add_entity']['protocol_id'], PACKETS['minecraft:update_mob_effect']['protocol_id']
-SECTION_BLOCKS = PACKETS['minecraft:section_blocks_update']['protocol_id']
 PIG, COW, ITEM_ENTITY, ITEM_SPAWNER = (ident('entity_type', n) for n in ('pig', 'cow', 'item', 'ominous_item_spawner'))
 TRIAL_BE, VAULT_BE, TRIAL_OMEN = ident('block_entity_type', 'trial_spawner'), ident('block_entity_type', 'vault'), ident('mob_effect', 'trial_omen')
 javabot.setup(HOST, PORT, OUT, ITEM)
@@ -53,19 +52,6 @@ class Bot(javabot.Client):
         elif self.state == 'play' and pid == EFFECT:
             eid, j = rvi(data, 0); eff, j = rvi(data, j)
             self.events.append(('effect', eid, eff))
-        elif self.state == 'play' and pid == SECTION_BLOCKS:
-            # Vanilla packs two or more changes in one chunk section in a tick into this.
-            sec = struct.unpack('>q', data[:8])[0]
-            signed = lambda v, bits: (v & (1 << bits) - 1) - ((v >> bits - 1 & 1) << bits)
-            sx, sz, sy = signed(sec >> 42, 22), signed(sec >> 20, 22), signed(sec, 20)
-            n, j = rvi(data, 8)
-            for _ in range(n):
-                v, shift = 0, 0
-                while True:
-                    b = data[j]; j += 1
-                    v |= (b & 0x7f) << shift; shift += 7
-                    if not b & 0x80: break
-                self.events.append(('block_update', (sx * 16 + (v >> 8 & 15), sy * 16 + (v & 15), sz * 16 + (v >> 4 & 15)), v >> 12))
         super().on_packet(pid, data)
 
 a = Bot('TrialOp', f'{OUT}/TrialOp')

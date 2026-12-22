@@ -18,6 +18,7 @@ pub(super) fn sound_source(name: &str) -> i32 {
         ("block", "note_block") => RECORDS,
         ("item", "goat_horn") => RECORDS,
         ("entity", "tnt" | "copper_golem_become_statue") => BLOCKS,
+        ("entity", "firework_rocket") if rest.ends_with("shoot") => BLOCKS,
         ("entity", "firework_rocket") if rest.ends_with("launch") => AMBIENT,
         ("entity", "silverfish" | "zombie") => HOSTILE,
         ("entity", "arrow") if rest.ends_with("shoot") || rest.ends_with("hit_player") => PLAYERS,
@@ -29,7 +30,7 @@ pub(super) fn sound_source(name: &str) -> i32 {
         ("item", "bottle") => BLOCKS,
         ("item", "lead") => NEUTRAL,
         ("item", "crossbow" | "trident") if rest.contains(".hit") || rest.ends_with("return") => NEUTRAL,
-        ("item" | "ui", _) => PLAYERS,
+        ("item", _) => PLAYERS,
         _ => BLOCKS,
     }
 }

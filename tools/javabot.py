@@ -40,6 +40,23 @@ def unpos(v):
     sx = lambda n, bits: n - (1 << bits) if n & (1 << (bits - 1)) else n
     return sx((v >> 38) & 0x3FFFFFF, 26), sx(v & 0xFFF, 12), sx((v >> 12) & 0x3FFFFFF, 26)
 
+def section_blocks(data):
+    """section_blocks_update: the blocks of one chunk section that changed together, as
+    (position, state)."""
+    sec = struct.unpack('>Q', data[:8])[0]
+    signed = lambda v, bits: (v & (1 << bits) - 1) - ((v >> bits - 1 & 1) << bits)
+    sx, sz, sy = signed(sec >> 42, 22), signed(sec >> 20, 22), signed(sec, 20)
+    n, j = rvi(data, 8)
+    out = []
+    for _ in range(n):
+        v = shift = 0
+        while True:
+            b = data[j]; j += 1
+            v |= (b & 0x7f) << shift; shift += 7
+            if not b & 0x80: break
+        out.append(((sx * 16 + (v >> 8 & 15), sy * 16 + (v & 15), sz * 16 + (v >> 4 & 15)), v >> 12))
+    return out
+
 def stack(item, count, comps=()):
     """A creative-slot stack; comps are (component type id, encoded value) pairs."""
     if not count:
@@ -146,6 +163,8 @@ class Client:
             elif pid == 9:
                 p = struct.unpack('>q', data[:8])[0]; state, _ = rvi(data, 8)
                 self.events.append(('block_update', unpos(p), state))
+            elif pid == 87:
+                self.events += [('block_update', p, state) for p, state in section_blocks(data)]
             elif pid in (119, 120):  # 119: a sound that follows an entity
                 h, j = rvi(data, 0)
                 name = ''

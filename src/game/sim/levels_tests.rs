@@ -341,3 +341,29 @@ fn last_death_and_positions_by_dimension() {
     assert_eq!(run("execute in the_nether run time query time"), "There is no default clock in dimension minecraft:the_nether");
     assert!(run("execute in the_end run time query time").starts_with("Clock minecraft:the_end is at "));
 }
+
+/// Blocks that change together are sent together, a chunk section at a time
+/// (`ChunkHolder.broadcastChanges`), each once and as it is in the end.
+#[test]
+fn blocks_that_change_together_are_sent_together() {
+    let mut t = sim("sections");
+    let (_a, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    let (stone, dirt) = (st("stone", &[]), st("dirt", &[]));
+    drain(&mut rx);
+    for p in [[-1, -50, -3], [-16, -49, -16], [-2, -33, -3], [5, -50, 5]] {
+        t.set_block_flags(p, stone, 2);
+    }
+    t.set_block_flags([-1, -50, -3], dirt, 2);
+    t.flush();
+    let mut one = Vec::new();
+    let mut many = Vec::new();
+    for e in drain(&mut rx) {
+        match &*e {
+            Event::BlockChanged { x, y, z, state, .. } => one.push(([*x, *y, *z], *state)),
+            Event::BlocksChanged(s) => many.push((s.section, s.blocks.iter().map(|b| (s.pos(b.0), b.1)).collect::<Vec<_>>())),
+            _ => {}
+        }
+    }
+    assert_eq!(one, [([-2, -33, -3], stone), ([5, -50, 5], stone)]);
+    assert_eq!(many, [([-1, -4, -1], vec![([-1, -50, -3], dirt), ([-16, -49, -16], stone)])]);
+}

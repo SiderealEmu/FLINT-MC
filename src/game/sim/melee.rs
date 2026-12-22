@@ -215,7 +215,7 @@ impl Sim {
             // client cannot; Mojang's Bedrock server gives no sprint hit then either.
             sprinting: a.sprinting && (a.snap.edition == Edition::Java || known[0] * known[0] + known[2] * known[2] > 1e-6),
             falling: a.fall_distance > 0.0,
-            on_ground: pos.on_ground,
+            on_ground: a.on_ground(),
             climbing: tags().block("climbable").is_some_and(|t| t.contains(registry().block_index(feet))),
             in_water: a.env.in_water || is_water(feet),
             blind: a.effect(effect::BLINDNESS).is_some(),

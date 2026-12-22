@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.49.0";
+pub const API_VERSION: &str = "0.50.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -1235,6 +1235,10 @@ impl Runtime {
         self.tell(host, Ev::StructureArrive, |b, s| b.flint_plugin_events().call_on_structure_arrive(s, id));
     }
 
+    pub fn on_structure_click(&mut self, host: &mut (dyn Host + 'static), player: &Player, click: &StructureClick) {
+        self.tell(host, Ev::StructureClick, |b, s| b.flint_plugin_events().call_on_structure_click(s, player, click));
+    }
+
     pub fn on_swap_hands(&mut self, host: &mut (dyn Host + 'static), player: &Player) -> bool {
         self.ask(host, Ev::SwapHands, |b, s| b.flint_plugin_events().call_on_swap_hands(s, player))
     }
@@ -2180,6 +2184,57 @@ impl server::Host for State {
 
     fn structures(&mut self) -> Vec<i32> {
         self.host().structures()
+    }
+
+    fn set_structure_clicks(&mut self, id: i32, blocks: StructureClicks) -> Result<(), String> {
+        self.host().set_structure_clicks(id, &blocks)
+    }
+
+    fn raycast_structures(&mut self, start: Location, direction: Vec3, distance: f64) -> Option<StructureHit> {
+        let numbers = [direction.x, direction.y, direction.z, distance].iter().all(|c| c.is_finite());
+        if !sane(start) || !numbers || distance <= 0.0 {
+            return None;
+        }
+        self.host().raycast_structures(start, direction, distance.min(RAY_MAX))
+    }
+
+    fn structure_point(&mut self, id: i32, point: Vec3) -> Option<Vec3> {
+        if ![point.x, point.y, point.z].iter().all(|c| c.is_finite()) {
+            return None;
+        }
+        self.host().structure_point(id, point)
+    }
+
+    fn structure_block_at(&mut self, pos: StructurePos) -> Option<String> {
+        self.host().structure_block_at(pos)
+    }
+
+    fn set_structure_block(&mut self, pos: StructurePos, block: Option<String>) -> Result<(), String> {
+        self.host().set_structure_block(pos, block.as_deref())
+    }
+
+    fn structure_container(&mut self, pos: StructurePos) -> Option<Vec<Option<ItemStack>>> {
+        self.host().structure_container(pos)
+    }
+
+    fn set_structure_slot(&mut self, pos: StructurePos, slot: u32, item: Option<ItemStack>) -> Result<(), String> {
+        self.host().set_structure_slot(pos, slot, item.as_ref())
+    }
+
+    fn structure_insert(&mut self, pos: StructurePos, item: ItemStack, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
+        self.host().structure_insert(pos, &item, side)
+    }
+
+    fn structure_extract(&mut self, pos: StructurePos, id: Option<String>, count: u8, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
+        self.host().structure_extract(pos, id.as_deref(), count, side)
+    }
+
+    fn structure_data(&mut self, pos: StructurePos) -> Option<String> {
+        self.host().structure_data(pos)
+    }
+
+    fn merge_structure_data(&mut self, pos: StructurePos, data: String) -> Result<(), String> {
+        self.host().merge_structure_data(pos, &data)
     }
 
     fn get_fluid(&mut self, pos: BlockPos) -> Option<Fluid> {

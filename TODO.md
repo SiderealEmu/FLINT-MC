@@ -4,7 +4,7 @@ What is left before Flint does everything vanilla Minecraft does on both edition
 comes after that. A ticked box means the work is done and on `main`. Items get ticked as work
 lands, so this page always shows where Flint stands.
 
-Last updated: 21 December 2026.
+Last updated: 22 December 2026.
 
 ## Milestones
 
@@ -15,7 +15,7 @@ Last updated: 21 December 2026.
   blocks, enchanting, effects, beacons, crafters, maps
 - [x] **5. World generation:** vanilla terrain, biomes, caves and every structure, from the seed
 - [x] **6. Mobs:** every kind, and each compared with vanilla in bulk (see [Mobs](#mobs))
-- [ ] **7. Redstone, fluids, crops and block mechanics** (in progress, see
+- [x] **7. Redstone, fluids, crops and block mechanics** (see
   [Blocks and items](#blocks-and-items))
 - [x] **8. The Nether and the End:** portals, end gateways, beds, respawn anchors, the
   ender dragon fight
@@ -203,8 +203,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Mace smash attacks with Density, Breach and Wind Burst, with the same damage as vanilla on
   both editions (Breach on a mob's own mace works on players only)
 - [x] Spears: the jab through everything in line, the charge and Lunge, for players of both
-  editions (`piercing_weapon`, `kinetic_weapon` and `attack_range` set by a command on other
-  items do nothing yet)
+  editions, also when a command gives another item their components
 - [x] Thorns, Frost Walker, Soul Speed and Bane of Arthropods' slowness, for players and mobs;
   frosted ice melting, brittle ice cracking under who stands on it
 - [x] Infested, Oozing, Weaving and Wind Charged: what comes out of who is hurt or dies
@@ -218,8 +217,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Bedrock: blocks a piston moves are shown on their way, with the arm
 - [x] Item components Java clients were never sent (fireworks, player heads, container
   contents, custom model data, attributes, foods, tools, mob variants and the rest)
-- [x] A session of about 180 actions by two Java players on Flint and on vanilla, compared
-  packet by packet (`tools/parity/java_diff.py`): arm swings, the outer layer of skins,
+- [x] A session of about 250 actions by two Java players on Flint and on vanilla, compared
+  packet by packet (`tools/parity/java_diff.py`): screens two players look into, blocks fired
+  by redstone, weapons, armour and hazards, arm swings, the outer layer of skins,
   creative reach, damage hearts, the sounds of a player's own death and of whoever moves
   while making them, `/data` on a mob in sight
 - [x] Every vanilla block and item tried on Flint and on vanilla side by side, about 40,000
@@ -480,6 +480,8 @@ side ([guide](plugin-sdk/README.md)).
   scripted clients; the official games still to be tried.
 - [x] Mobs of a plugin's own with a shape and movements of their own, made in Blockbench, for both
   editions with nothing installed (API 0.49)
+- [x] Moving structures with blocks one can click on, change and reach into on the way (levers,
+  chests), on both editions (API 0.50). Tested with scripted clients.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
 - [ ] Moving structures one can stand on, ride and bump into
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
