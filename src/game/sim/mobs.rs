@@ -62,6 +62,11 @@ pub(super) struct Mobs {
 }
 
 impl Mobs {
+    /// The chunks whose entities are in the world, or about to be (in no order).
+    pub(super) fn chunks_in_play(&self) -> Vec<(i32, i32)> {
+        self.chunks.keys().copied().collect()
+    }
+
     /// No mob and no chunk's entities in the world.
     pub fn is_settled(&self) -> bool {
         self.chunks.is_empty() && self.list.is_empty()
@@ -71,8 +76,7 @@ impl Mobs {
 /// A chunk's saved entities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Saved {
-    /// Being read: the store's request number.
-    Loading(u32),
+    Loading,
     /// In the world; `had`: its file holds entities (so an empty chunk must be written).
     Loaded {
         had: bool,
@@ -559,8 +563,8 @@ impl Sim {
         let mut came: Vec<(i32, i32, bool)> = Vec::new();
         let mut gone: Vec<(i32, i32)> = Vec::new();
         for l in loaded {
-            if self.mobs.chunks.get(&(l.cx, l.cz)) != Some(&Saved::Loading(l.request)) {
-                continue; // let go of while it was being read, and maybe asked for again
+            if self.mobs.chunks.get(&(l.cx, l.cz)) != Some(&Saved::Loading) {
+                continue; // let go of while it was being read
             }
             // Points of interest first, so the mobs coming in find their claims.
             let world = self.world.clone();
@@ -653,8 +657,8 @@ impl Sim {
             if self.mobs.chunks.contains_key(&c) {
                 continue;
             }
-            let request = self.mob_store().read(c.0, c.1);
-            self.mobs.chunks.insert(c, Saved::Loading(request));
+            self.mobs.chunks.insert(c, Saved::Loading);
+            self.mob_store().read(c.0, c.1);
         }
         // Unload.
         let far: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().filter(|(c, _)| !near(**c, view + 2)).map(|(c, s)| (*c, *s)).collect();
