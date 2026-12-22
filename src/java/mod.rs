@@ -5,6 +5,7 @@ mod codec;
 mod conn;
 mod http;
 mod keys;
+mod lan;
 mod mobs;
 pub mod packets;
 mod services;
@@ -27,6 +28,12 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
     let listener = crate::upgrade::tcp_listener("java", &cfg.java.bind).await?;
     let addr = listener.local_addr()?;
     services::start(&cfg);
+    // A Windows listener on "::" takes IPv6 alone, and the LAN list is an IPv4 one. Clients
+    // that come from it bring no connection id.
+    let v4 = addr.is_ipv4() || !socket2::SockRef::from(&listener).only_v6().unwrap_or(true);
+    if cfg.java.lan_visibility && v4 && cfg.allowed_connection_ids.trim().is_empty() {
+        lan::start(addr, game.clone());
+    }
     let shared = Arc::new(conn::Shared::new(&cfg));
     tokio::spawn(async move {
         let mut gate = crate::upgrade::gate();
