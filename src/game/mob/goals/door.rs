@@ -10,7 +10,7 @@ use super::nav_of;
 use crate::goal_any;
 
 /// The shared part, `DoorInteractGoal`: which door, and whether the mob went through it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Door {
     pos: [i32; 3],
     passed: bool,
@@ -60,6 +60,7 @@ impl Door {
 
 /// `OpenDoorGoal`: open the door, and shut it a second later or once through. Without
 /// `close` it lets go of the door at once (which shuts it, as in vanilla).
+#[derive(Clone)]
 pub struct OpenDoor {
     door: Door,
     close: bool,
@@ -108,6 +109,7 @@ const SWING: u64 = 6;
 
 /// `BreakDoorGoal`: beat on a closed door for 12 seconds until it breaks, on the
 /// difficulties in `valid` and only with mob griefing.
+#[derive(Clone)]
 pub struct BreakDoor {
     door: Door,
     valid: fn(Difficulty) -> bool,

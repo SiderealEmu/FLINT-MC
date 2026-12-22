@@ -81,6 +81,7 @@ fn centre_within(p: [i32; 3], at: [f64; 3], r: f64) -> bool {
 }
 
 /// `DolphinSwimToTreasureGoal`.
+#[derive(Clone)]
 struct LeadToTreasure {
     stuck: bool,
 }
@@ -145,6 +146,7 @@ impl Goal for LeadToTreasure {
 }
 
 /// `DolphinSwimWithPlayerGoal`.
+#[derive(Clone)]
 struct SwimWithPlayer {
     player: Option<i32>,
 }
@@ -198,6 +200,7 @@ impl Goal for SwimWithPlayer {
 }
 
 /// `DolphinJumpGoal`: a leap where the water ahead is open to the sky.
+#[derive(Clone)]
 struct Leap {
     breached: bool,
 }
@@ -272,6 +275,7 @@ fn toss(m: &mut Mob, cx: &mut Cx) -> bool {
 }
 
 /// `MoveToItemGoal`.
+#[derive(Clone)]
 struct ChaseItem {
     cooldown: i32,
 }
@@ -304,6 +308,7 @@ impl Goal for ChaseItem {
 }
 
 /// `PlayWithItemsGoal`.
+#[derive(Clone)]
 struct TossItem;
 
 impl Goal for TossItem {

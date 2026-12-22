@@ -107,7 +107,7 @@ impl Node {
 }
 
 /// A found path: nodes from the mob to the target (or as close as it got).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Path {
     pub nodes: Vec<Node>,
     pub next: usize,
@@ -116,6 +116,10 @@ pub struct Path {
     pub reached: bool,
     pub searched: Option<Arc<Searched>>,
 }
+
+crate::clone_fields!(Path {
+    nodes, next, target, dist_to_target, reached, searched,
+});
 
 /// All a search looked at (`Path.DebugData`), kept only while an operator's client asks for it
 /// (`Cx::tell_paths`).

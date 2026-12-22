@@ -63,6 +63,7 @@ fn is_breeding(m: &Mob) -> bool {
 
 /// `AxolotlAttackablesSensor`: the nearest drowned or guardian in the water within eight
 /// blocks, or something to hunt unless it hunted lately.
+#[derive(Clone)]
 struct Attackables;
 
 impl sense::Sense for Attackables {
@@ -97,6 +98,7 @@ fn validate_play_dead() -> Box<dyn brain::Task> {
 }
 
 /// `PlayDead`.
+#[derive(Clone)]
 struct PlayDead;
 
 impl brain::Run for PlayDead {

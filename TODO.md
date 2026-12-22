@@ -689,7 +689,9 @@ for what Flint already does):
 - [ ] Benchmark again against vanilla, Paper, Folia and Pumpkin, with the whole game running
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
   players stay connected ([how it works](docs/live-updates.md))
+- [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
+  (`multi_core_ticking` in flint.toml turns it off)
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
-  multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
+  the rest of multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
   spectating, a tiny footprint, and automatic TPS-target scaling (Flint adjusts its own
   settings to hold a chosen tick rate; after the raw speed work)

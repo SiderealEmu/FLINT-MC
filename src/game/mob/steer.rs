@@ -40,7 +40,7 @@ impl Default for Steer {
 }
 
 /// The keys of a player who rides something (`ToGame::Input`).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RideInput {
     pub player: i32,
     /// `boat::key` bits.
@@ -61,7 +61,7 @@ pub struct Rider {
 pub fn rider(m: &Mob, cx: &Cx) -> Option<Rider> {
     m.steer.as_ref()?;
     let ent = m.controller.filter(|_| !m.controlled_by_mob).and_then(|c| cx.scene.get(c))?.clone();
-    let input = cx.scene.riders.iter().find(|r| r.player == ent.id).copied().unwrap_or(RideInput { player: ent.id, ..RideInput::default() });
+    let input = cx.scene.riders().iter().find(|r| r.player == ent.id).copied().unwrap_or(RideInput { player: ent.id, ..RideInput::default() });
     Some(Rider { ent, input })
 }
 
@@ -71,7 +71,7 @@ pub fn client_driven(m: &Mob, cx: &Cx) -> bool {
         return super::vehicle::boat::client_driven(m, b);
     }
     let player = m.controller.filter(|_| m.steer.is_some() && !m.controlled_by_mob);
-    player.is_some_and(|p| !cx.scene.riders.iter().any(|r| r.player == p && r.server))
+    player.is_some_and(|p| !cx.scene.riders().iter().any(|r| r.player == p && r.server))
 }
 
 /// `Entity.getKnownMovement`: its own motion, or what the player steering it last did.

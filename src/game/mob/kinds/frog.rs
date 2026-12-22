@@ -67,6 +67,7 @@ fn is_breeding(m: &Mob) -> bool {
 }
 
 /// `FrogAttackablesSensor`.
+#[derive(Clone)]
 struct Attackables;
 
 impl sense::Sense for Attackables {
@@ -86,7 +87,7 @@ fn find_target(m: &mut Mob, _cx: &Cx) -> Option<i32> {
 }
 
 /// `Croak`: three seconds of it, unless the frog is in water, where it only waits.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Croak {
     ticks: i32,
 }
@@ -138,6 +139,7 @@ enum Tongue {
 }
 
 /// `ShootTongue`: walk up to the target, pull it in and swallow it.
+#[derive(Clone)]
 struct ShootTongue {
     state: Tongue,
     timer: i32,

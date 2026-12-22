@@ -125,6 +125,7 @@ fn scared_by(m: &Mob, e: &Ent) -> bool {
 }
 
 /// `SensorType.ARMADILLO_SCARE_DETECTED` (a `MobSensor`).
+#[derive(Clone)]
 struct Danger;
 
 impl Sense for Danger {
@@ -145,7 +146,7 @@ impl Sense for Danger {
 
 /// `ArmadilloBallUp`: rolled up until the danger has been gone for a while, peeking out of
 /// the shell now and then.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct BallUp {
     next_peek: i32,
     danger_was_around: bool,

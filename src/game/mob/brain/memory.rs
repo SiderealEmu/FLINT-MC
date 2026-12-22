@@ -326,11 +326,15 @@ impl WalkTarget {
 /// `NearestVisibleLivingEntities`: the living entities near the mob, nearest first, and
 /// which of them it found it can see (worked out when first asked, then kept until the
 /// sensor looks again).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Visible {
     pub nearby: Vec<i32>,
     pub seen: Vec<(i32, bool)>,
 }
+
+crate::clone_fields!(Visible {
+    nearby, seen,
+});
 
 /// `GlobalPos`: a dimension's name and a block.
 pub type GlobalPos = (std::sync::Arc<str>, [i32; 3]);
@@ -376,12 +380,16 @@ pub const NEVER: i64 = i64::MAX;
 
 /// One activity's rules (vanilla `Brain.activityRequirements`,
 /// `activityMemoriesToEraseWhenStopped`).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct ActivityRules {
     pub activity: Activity,
     pub requires: Vec<(Mem, Status)>,
     pub erase: Vec<Mem>,
 }
+
+crate::clone_fields!(ActivityRules {
+    activity, requires, erase,
+});
 
 fn global_tag(dim: &str, p: [i32; 3]) -> Tag {
     let mut c = Compound::new();
@@ -411,6 +419,10 @@ pub struct Mind {
     /// a new brain starts at `Idle`.
     default: Activity,
 }
+
+crate::clone_fields!(Mind {
+    slots, active, rules, default,
+});
 
 impl Mind {
     fn slot(&self, k: Mem) -> Option<&Slot> {

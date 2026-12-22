@@ -5,6 +5,7 @@
 //! wither skeletons fight with stone swords that wither, and set their arrows on fire.
 //! Skeletons in powder snow turn into strays.
 
+use crate::game::mob::scene::Kinds;
 use crate::game::mob::drops::{self, About};
 use super::super::difficulty::{self, Local};
 use super::super::goals::basic::{LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
@@ -179,18 +180,18 @@ impl Behavior for Skeleton {
     }
     fn goals(&self, m: &mut Mob) {
         if self.kind == Sk::Wither {
-            m.ai.targets.add(3, NearestAttackableTarget::of(piglin, true));
+            m.ai.targets.add(3, NearestAttackableTarget::of(piglin, true).only(Kinds::Is(base::ABSTRACTPIGLIN)));
         }
         m.ai.goals.add(2, RestrictSun);
         m.ai.goals.add(3, FleeSun::new(1.0));
-        m.ai.goals.add(3, AvoidEntity::new(wolf, 6.0, 1.0, 1.2));
+        m.ai.goals.add(3, AvoidEntity::new(wolf, 6.0, 1.0, 1.2).only(Kinds::One(ty::WOLF)));
         m.ai.goals.add(5, RandomStroll::avoiding_water(1.0));
         m.ai.goals.add(6, LookAtPlayer::new(LookTarget::Player, 8.0));
         m.ai.goals.add(6, RandomLookAround::new());
         m.ai.targets.add(1, HurtByTarget::new());
         m.ai.targets.add(2, NearestAttackableTarget::players(true));
-        m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true));
-        m.ai.targets.add(3, NearestAttackableTarget::of(baby_turtle_on_land, true).interval(10));
+        m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true).only(Kinds::One(ty::IRON_GOLEM)));
+        m.ai.targets.add(3, NearestAttackableTarget::of(baby_turtle_on_land, true).only(Kinds::One(ty::TURTLE)).interval(10));
         // The constructor's reassessWeaponGoal: empty hands fight in melee.
         m.ai.goals.add(4, MeleeAttack::new(1.2, false));
     }
