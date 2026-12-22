@@ -847,8 +847,9 @@ impl Sim {
     #[allow(dead_code)] // the commands thread calls it
     pub(super) fn hurt_mob(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
         let from = self.eng.damage_from.take();
-        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) {
-            return false;
+        let Some(m) = self.mobs.list.get(&id).filter(|m| !m.removed) else { return false };
+        if m.ty == mob::types_gen::id::SHULKER_BULLET && kind != DamageKind::Kill {
+            return self.bullet_hurt(id);
         }
         let Some(amount) = self.plugin_entity_damage(id, amount, kind, attacker) else { return false };
         if self.breaking_denied_at(id, attacker) {
@@ -937,9 +938,9 @@ impl Sim {
         }
         let mut c = nbt.clone();
         c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", mob::types::get(ty).name)));
-        c.insert("Pos", crate::nbt::Tag::List(6, pos.iter().map(|&v| crate::nbt::Tag::Double(v)).collect()));
-        // `loadEntityRecursive`: every mob of the stack starts at the summon position, and the
-        // passengers are then put on their seats.
+        // `loadEntityRecursive`: every mob of the stack is read where its data says (at the
+        // origin if it says nothing, which is where such a turtle then has its home), starts at
+        // the summon position, and the passengers are then put on their seats.
         self.load_tree(&c, 0, &mut |m, saved| {
             m.pos = pos;
             m.old_pos = pos;

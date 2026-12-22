@@ -48,7 +48,11 @@ impl Sim {
         };
         let hurt = if self.is_player(target) {
             self.hurt(target, amount, kind, attacker, 0.0)
-        } else if self.mob(target).is_some() {
+        } else if let Some(m) = self.mob(target) {
+            // `generic_kill` is what `/kill` deals; dealt by hand it ends no life by itself,
+            // it just gets through to anything, as `out_of_world` does.
+            let by_hand = !m.t.has(mob::MobType::LIVING) || m.ty == mob::types_gen::id::ARMOR_STAND;
+            let kind = if kind == DamageKind::Kill && by_hand { DamageKind::Void } else { kind };
             self.hurt_mob(target, amount, kind, attacker)
         } else {
             // Items and experience orbs have 5 health and break when it runs out; falling

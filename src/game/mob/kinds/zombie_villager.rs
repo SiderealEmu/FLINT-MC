@@ -267,7 +267,7 @@ pub fn infect(victim: &mut Mob, cx: &mut Cx, d: &Damage) -> bool {
     b.finalize_spawn(&mut z, cx, &mut Group { started: true, baby: false, flag: true, ..Group::default() });
     villager::set(&mut z, villager::get(victim));
     let (gossips, offers, xp) = match &victim.kind {
-        Kind::Villager(v) => (v.kept.get("Gossips").cloned(), villager::offers_tag(victim), v.xp),
+        Kind::Villager(v) => (Some(v.kept.get("Gossips").cloned().unwrap_or(Tag::List(10, Vec::new()))), villager::offers_tag(victim), v.xp),
         _ => (None, None, 0),
     };
     let s = st(&mut z);

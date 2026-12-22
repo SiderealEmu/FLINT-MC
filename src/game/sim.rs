@@ -278,6 +278,8 @@ mod shulker_tests;
 #[cfg(test)]
 mod breeze_tests;
 #[cfg(test)]
+mod mob_data_tests;
+#[cfg(test)]
 mod wither_tests;
 #[cfg(test)]
 mod raid_tests;

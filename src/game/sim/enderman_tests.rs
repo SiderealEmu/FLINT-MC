@@ -212,8 +212,7 @@ fn a_dead_enderman_drops_its_block_as_if_silk_touched() {
     let e = t.summon_nbt("enderman", [0.5, -60.0, 0.5], &nbt(r#"{carriedBlockState:{id:"minecraft:grass_block",properties:{snowy:"false"}}}"#)).unwrap();
     assert_eq!(carried(&t.mobs.list[&e]), st("grass_block", &[("snowy", "false")]));
     let saved = t.mob_nbt(e).unwrap();
-    let c = saved.compound("carriedBlockState").expect("saved");
-    assert_eq!(c.str("id"), Some("minecraft:grass_block"), "26.x keys: id, properties");
+    assert_eq!(saved.str("carriedBlockState"), Some("minecraft:grass_block"), "a default state is saved by its name alone");
     assert!(t.mobs.list[&e].b.requires_persistence(&t.mobs.list[&e]), "carrying makes it persistent");
     t.hurt_mob(e, 100.0, DamageKind::PlayerAttack, Some(p));
     run(&mut t, 1);

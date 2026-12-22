@@ -712,6 +712,11 @@ impl Behavior for Hanging {
         }
     }
 
+    /// `BlockAttachedEntity.thunderHit`: lightning does nothing to it.
+    fn thunder_hit(&self, _m: &mut Mob, _cx: &mut Cx, _bolt: i32) -> bool {
+        true
+    }
+
     /// `ItemFrame.hurtServer`: a hit knocks the item out first, and only an empty frame
     /// (or an explosion) off the wall. Paintings come off at once.
     fn hurt_non_living(&self, m: &mut Mob, cx: &mut Cx, d: Damage, _amount: f32) -> bool {

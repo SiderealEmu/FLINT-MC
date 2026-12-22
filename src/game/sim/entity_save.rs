@@ -75,14 +75,6 @@ fn block_state_codec(t: &Tag) -> Option<u16> {
     }
 }
 
-/// 26.x `BlockState.CODEC` on output: the block's name for its default state, else
-/// `{id, properties}`.
-fn state_codec_tag(state: u16) -> Tag {
-    let r = crate::data::blocks::registry();
-    let b = r.block_of(state);
-    if state == b.default { Tag::String(b.id().into_owned()) } else { Tag::Compound(crate::world::chunk::state_nbt(state)) }
-}
-
 impl Body {
     /// A new one of a type, as its constructor leaves it.
     pub(super) fn new(kind: &str) -> Body {
@@ -191,7 +183,7 @@ impl Entity {
             }
             Body::Tnt(t) => {
                 c.insert("fuse", Tag::Short(t.fuse as i16));
-                c.insert("block_state", state_codec_tag(t.state));
+                c.insert("block_state", crate::world::chunk::state_tag(t.state));
                 if t.power != 4.0 {
                     c.insert("explosion_power", Tag::Float(t.power));
                 }
@@ -200,7 +192,7 @@ impl Entity {
                 }
             }
             Body::Falling(f) => {
-                c.insert("BlockState", state_codec_tag(f.state));
+                c.insert("BlockState", crate::world::chunk::state_tag(f.state));
                 c.insert("Time", Tag::Int(f.time));
                 c.insert("DropItem", flag(f.drop_item));
                 c.insert("HurtEntities", flag(f.hurt.is_some()));

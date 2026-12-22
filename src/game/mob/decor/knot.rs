@@ -58,6 +58,11 @@ impl Behavior for Knot {
         }
     }
 
+    /// `BlockAttachedEntity.thunderHit`: lightning does nothing to it.
+    fn thunder_hit(&self, _m: &mut Mob, _cx: &mut Cx, _bolt: i32) -> bool {
+        true
+    }
+
     /// Any hit takes the knot off; what was tied to it drops its lead on its next tick.
     fn hurt_non_living(&self, m: &mut Mob, cx: &mut Cx, d: Damage, _amount: f32) -> bool {
         attached_hurt(m, cx, &d)
