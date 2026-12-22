@@ -2001,6 +2001,7 @@ impl Sim {
                 }
                 let s = kind::set_bool(state, "inverted", !kind::get_bool(state, "inverted"));
                 self.set_block_flags(p, s, fl::CLIENTS);
+                self.game_event_at(GameEvent::BlockChange, p, GameCtx::by_block(Some(id), s));
                 self.daylight_update(s, p);
                 true
             }

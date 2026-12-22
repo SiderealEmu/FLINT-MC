@@ -199,11 +199,24 @@ impl Sim {
         const NOT: ([f64; 3], bool) = ([0.0; 3], false);
         let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return NOT };
         p.melee.slid = [0.0; 3];
-        // `Entity.rideTick`; somebody asleep does not go anywhere either.
-        if p.vehicle.is_some() || p.sleep.bed.is_some() {
+        // Somebody asleep does not go anywhere, but sculk hears how the mattress gives.
+        if p.sleep.bed.is_some() && p.vehicle.is_none() {
+            let (v, g, at) = (p.melee.server_vel, p.pull(), p.feet());
+            let Some(p) = self.players.get(&id) else { return NOT };
+            let m = self.server_travel(p, v, g);
+            if let Some(p) = self.players.get_mut(&id) {
+                p.melee.server_vel = m.vel;
+            }
+            if m.bounced {
+                self.player_bounced(id, [0, 1, 2].map(|i| at[i] + m.moved[i]));
+            }
+            return NOT;
+        }
+        // `Entity.rideTick`.
+        if p.vehicle.is_some() {
             p.melee.server_vel = [0.0; 3];
             // (Above a seat there is no ground.)
-            p.melee.grounded &= p.vehicle.is_none();
+            p.melee.grounded = false;
             return NOT;
         }
         let v = &mut p.melee.server_vel;

@@ -1333,6 +1333,7 @@ fn tick_death(m: &mut Mob, cx: &mut Cx) {
             cx.push(Action::Fight(FightEvent::Killed { uuid: m.uuid }));
         }
         m.removed = true;
+        cx.push(Action::GameEvent { event: crate::game::gameevent::GameEvent::EntityDie, pos: m.pos, by: Some(m.id), state: None });
     }
 }
 
