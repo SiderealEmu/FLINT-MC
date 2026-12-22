@@ -16,7 +16,7 @@ pub fn fields(ty: &str) -> &'static [(&'static str, &'static str)] {
             &CHEST
         }
         // A plugin's block that keeps items.
-        _ if crate::data::block_entities::of_plugin(ty) => &CHEST,
+        _ if crate::data::block_entities::plugin_container(ty) => &CHEST,
         "furnace" | "blast_furnace" | "smoker" | "brewing_stand" => &[("custom_name", "CustomName"), ("lock", "lock"), ("container", "Items")],
         "beacon" => &[("custom_name", "CustomName"), ("lock", "lock")],
         "banner" => &[("banner_patterns", "patterns"), ("custom_name", "CustomName")],

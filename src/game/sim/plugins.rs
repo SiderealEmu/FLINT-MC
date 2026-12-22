@@ -455,6 +455,52 @@ fn api_answer(a: form::Answer) -> pl::FormResponse {
     }
 }
 
+/// Where plugins' own data lies in a block's or an entity's custom data: a compound for each
+/// plugin.
+const KEPT: &str = "flint:plugins";
+/// The most one plugin may keep on one block or entity, keys and values.
+const KEPT_MAX: usize = 64 * 1024;
+
+fn kept_by<'a>(data: &'a Compound, plugin: &str) -> Option<&'a Compound> {
+    data.compound(KEPT)?.compound(plugin)
+}
+
+fn take_compound(from: &mut Compound, k: &str) -> Compound {
+    match from.remove(k) {
+        Some(Tag::Compound(c)) => c,
+        _ => Compound::new(),
+    }
+}
+
+/// Put a compound back, unless nothing is left in it.
+fn put_compound(into: &mut Compound, k: &str, c: Compound) {
+    if !c.0.is_empty() {
+        into.insert(k, Tag::Compound(c));
+    }
+}
+
+/// Keep `value` under a plugin's `key` in some custom data, or take away what is there.
+fn keep(data: &mut Compound, plugin: &str, key: &str, value: Option<&str>) -> Result<(), String> {
+    let mut all = take_compound(data, KEPT);
+    let mut own = take_compound(&mut all, plugin);
+    let size = |c: &Compound| c.0.iter().map(|(k, v)| k.len() + if let Tag::String(s) = v { s.len() } else { 0 }).sum::<usize>();
+    let before = own.remove(key);
+    let done = match value {
+        Some(v) if size(&own) + key.len() + v.len() > KEPT_MAX => {
+            before.into_iter().for_each(|b| own.insert(key, b));
+            Err(format!("a plugin keeps {} KiB there at most", KEPT_MAX >> 10))
+        }
+        Some(v) => {
+            own.insert(key, Tag::String(v.to_string()));
+            Ok(())
+        }
+        None => Ok(()),
+    };
+    put_compound(&mut all, plugin, own);
+    put_compound(data, KEPT, all);
+    done
+}
+
 /// The scoreboard objective a plugin's sidebar is shown as, and the holder of line `i`.
 const SIDEBAR: &str = "flint.sidebar";
 fn sidebar_line(i: usize) -> String {
@@ -507,6 +553,7 @@ impl Sim {
             match q {
                 Queued::Join(id) => self.plugin_join(id),
                 Queued::Death(id, msg) => self.plugin_death(id, &msg),
+                Queued::AnnounceDeath(id, line) => self.plugin_announce_death(id, line),
                 Queued::Respawn(id) => self.plugin_respawn(id),
                 Queued::EntityDeath(e, killer) => self.plugin_entity_dead(&e, killer),
                 Queued::ChangeDimension(id, from) => self.plugin_changed_dimension(id, from),
@@ -525,7 +572,7 @@ impl Sim {
         Some(r)
     }
 
-    fn api_player(&self, id: i32) -> Option<pl::Player> {
+    pub(super) fn api_player(&self, id: i32) -> Option<pl::Player> {
         self.players.get(&id).map(|p| self.to_api(p))
     }
 
@@ -625,6 +672,26 @@ impl Sim {
         Ok([pos.x, pos.y, pos.z])
     }
 
+    /// Read the custom data of a block entity or an entity, where plugins keep theirs.
+    fn kept_data<R>(&mut self, on: pl::DataHolder, read: impl Fn(&Compound) -> Option<R>) -> Option<R> {
+        match on {
+            pl::DataHolder::Block(pos) => {
+                let p = self.plug_block(pos).ok()?;
+                let of = |be: &Compound| read(be.compound("components")?.compound("minecraft:custom_data")?);
+                match self.containers.get(&p) {
+                    Some(c) => of(&c.rest),
+                    None => self.world.with_loaded_chunk(ChunkPos::of_block(p[0], p[2]), |c| of(c.block_entities.get(&crate::world::chunk::be_key(p[0], p[1], p[2]))?)).flatten(),
+                }
+            }
+            pl::DataHolder::Entity(id) => {
+                if !self.plug_find(id) {
+                    return None;
+                }
+                read(self.mobs.list.get(&id)?.custom_data.as_ref()?)
+            }
+        }
+    }
+
     /// A map this plugin made.
     fn plug_map(&mut self, plugin: &str, id: i32) -> Result<&mut map::MapData, String> {
         self.maps.get(id).filter(|m| m.plugin.as_deref() == Some(plugin)).ok_or_else(|| format!("map {id} is not one this plugin made"))
@@ -634,23 +701,7 @@ impl Sim {
     fn plug_container(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
         let at = self.plug_block(pos)?;
         let ty = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(at[0], at[1], at[2])).name);
-        if !ty.is_some_and(|t| {
-            crate::data::block_entities::of_plugin(t) || matches!(
-                t,
-                "chest"
-                    | "trapped_chest"
-                    | "barrel"
-                    | "shulker_box"
-                    | "dispenser"
-                    | "dropper"
-                    | "crafter"
-                    | "hopper"
-                    | "furnace"
-                    | "blast_furnace"
-                    | "smoker"
-                    | "brewing_stand"
-            )
-        }) {
+        if !ty.is_some_and(|t| commands::itemcmd::is_container(t) || matches!(t, "campfire" | "lectern")) {
             return Err("that block holds no items".into());
         }
         self.load_container(at);
@@ -899,6 +950,7 @@ impl Sim {
             self.sidebar_gone(*id);
         }
         self.plugins.screens.next = sc.next;
+        self.plugin_players_clear();
     }
 
     /// A plugin's sidebar is no longer shown to this player: its objective goes, and the
@@ -992,6 +1044,31 @@ impl Sim {
     }
 
     /// A right-click with `hand`, on `block` or in the air: false when a plugin cancelled.
+    /// A player hits a block: false when a plugin cancelled (nothing comes of it).
+    pub(super) fn plugin_block_hit(&mut self, id: i32, pos: [i32; 3], state: u16, face: u8) -> bool {
+        if !self.plugins.wants(Ev::BlockHit) || self.plugins.busy() {
+            return true;
+        }
+        let Some(player) = self.api_player(id) else { return true };
+        let (at, block) = (api_pos(pos, self.dim()), state_string(state));
+        let ok = self.with_plugins(|rt, h| rt.on_block_hit(h, &player, at, &block, api_direction(face))).unwrap_or(true);
+        if !ok {
+            // (In creative mode the game has broken it already.)
+            self.restore_blocks(id, &[pos]);
+        }
+        ok
+    }
+
+    /// Which block, side and point on it the click being handled is on (None: it is done).
+    pub(super) fn plugin_clicked(&mut self, on: Option<([i32; 3], u8, [f32; 3])>) {
+        let dim = self.dim();
+        self.plugins.clicked = on.filter(|c| c.1 <= 5).map(|(pos, face, [x, y, z])| pl::BlockClick {
+            pos: api_pos(pos, dim),
+            face: api_direction(face),
+            at: pl::Vec3 { x: x as f64, y: y as f64, z: z as f64 },
+        });
+    }
+
     pub(super) fn plugin_interact(&mut self, id: i32, hand: u8, block: Option<[i32; 3]>) -> bool {
         if !self.plugins.wants(Ev::Interact) || self.plugins.busy() {
             return true;
@@ -1797,6 +1874,69 @@ impl pl::Host for Sim {
         self.set_gamemode(id, g);
     }
 
+    fn set_flight(&mut self, id: i32, flight: pl::Flight) {
+        self.plug_set_flight(id, flight)
+    }
+
+    fn flight(&self, id: i32) -> Option<pl::Flight> {
+        self.plug_flight(id)
+    }
+
+    fn hide_player(&mut self, id: i32, seen_by: Option<String>) {
+        self.plug_hide(id, Some(seen_by))
+    }
+
+    fn show_player(&mut self, id: i32) {
+        self.plug_hide(id, None)
+    }
+
+    fn can_see(&self, viewer: i32, id: i32) -> bool {
+        self.players.get(&viewer).is_none_or(|p| !p.cannot_see.contains(&id))
+    }
+
+    fn ping(&self, id: i32) -> Option<u32> {
+        self.players.get(&id)?.ping
+    }
+
+    fn set_player_time(&mut self, id: i32, time: Option<pl::PlayerTime>) {
+        self.plug_player_time(id, time)
+    }
+
+    fn set_player_weather(&mut self, id: i32, weather: Option<pl::Weather>) {
+        self.plug_player_weather(id, weather)
+    }
+
+    fn set_frozen_ticks(&mut self, id: i32, ticks: u32) {
+        if self.plug_find(id) {
+            self.plug_freeze(id, ticks)
+        }
+    }
+
+    fn set_list_name(&mut self, id: i32, name: Option<&str>) {
+        self.plug_list_name(id, name)
+    }
+
+    fn open_workstation(&mut self, id: i32, station: pl::Workstation) -> Result<(), String> {
+        self.plug_workstation(id, station)
+    }
+
+    fn open_inventory(&mut self, viewer: i32, owner: i32, items: pl::PlayerItems, can_change: bool) -> Result<(), String> {
+        self.plug_open_inventory(viewer, owner, items, can_change)
+    }
+
+    fn open_disposal(&mut self, id: i32, title: &str, rows: u8) -> Result<(), String> {
+        self.plug_disposal(id, title, rows)
+    }
+
+    fn load_chunk(&mut self, chunk: pl::ChunkPos) -> bool {
+        // Past the world's edge there is nothing to load.
+        if chunk.x.abs() > 1_875_000 || chunk.z.abs() > 1_875_000 {
+            return false;
+        }
+        self.enter(game_dim(chunk.dimension));
+        self.world.load_if_ready(ChunkPos { x: chunk.x, z: chunk.z })
+    }
+
     fn set_health(&mut self, id: i32, health: f32) {
         if !self.plug_find(id) {
             return;
@@ -1943,6 +2083,30 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn clicked(&self) -> Option<pl::BlockClick> {
+        self.plugins.clicked.clone()
+    }
+
+    fn set_recipe(&mut self, id: i32, recipe: &str, known: bool) -> Result<bool, String> {
+        let list = recipe::recipes();
+        let i = list.by_name(recipe).ok_or_else(|| format!("there is no recipe \"{recipe}\""))?;
+        if list.get(i).kind.is_special() {
+            return Err(format!("no recipe book lists \"{recipe}\""));
+        }
+        let p = self.players.get_mut(&id).ok_or("no such player")?;
+        let changed = if known { p.book.add(&[i]) } else { p.book.remove(&[i]) };
+        if changed.is_empty() {
+            return Ok(false);
+        }
+        p.send(if known { Event::RecipesUnlocked(changed) } else { Event::RecipesRemoved(changed) });
+        Ok(true)
+    }
+
+    fn knows_recipe(&self, id: i32, recipe: &str) -> bool {
+        let Some(p) = self.players.get(&id) else { return false };
+        recipe::recipes().by_name(recipe).is_some_and(|i| p.book.known.contains(&i))
+    }
+
     fn take_item(&mut self, id: i32, item: &str, count: u32) -> u32 {
         // A plugin item is told by what it is; a vanilla id never takes plugin items
         // (they are made of a vanilla one).
@@ -2011,12 +2175,7 @@ impl pl::Host for Sim {
     fn set_container_slot(&mut self, pos: pl::BlockPos, slot: u32, item: Option<&pl::ItemStack>) -> Result<(), String> {
         let stack = slot_stack(item)?;
         let at = self.plug_container(pos)?;
-        let c = self.containers.get_mut(&at).ok_or("that block holds no items")?;
-        let n = c.items.len();
-        *c.items.get_mut(slot as usize).ok_or_else(|| format!("slot {slot} is not 0..{n}"))? = stack;
-        c.version = c.version.wrapping_add(1);
-        // Comparators read containers.
-        self.contents_changed(at);
+        self.fill_slot(at, slot as usize, stack)?;
         self.send_block_changes();
         Ok(())
     }
@@ -2599,6 +2758,60 @@ impl pl::Host for Sim {
         let mut root = self.data_get_root(&target).map_err(|_| "that block has no data".to_string())?;
         commands::data::merge(&mut root, &patch);
         self.data_put_root(&target, root).map_err(|e| e.msg.to_plain())
+    }
+
+    fn get_data(&mut self, plugin: &str, on: pl::DataHolder, key: &str) -> Option<String> {
+        self.kept_data(on, |data| kept_by(data, plugin)?.str(key).map(String::from))
+    }
+
+    fn set_data(&mut self, plugin: &str, on: pl::DataHolder, key: &str, value: Option<&str>) -> Result<(), String> {
+        if key.is_empty() || key.len() > 256 {
+            return Err("a key has 1 to 256 bytes".into());
+        }
+        match on {
+            pl::DataHolder::Block(pos) => {
+                let p @ [x, y, z] = self.plug_block(pos)?;
+                let block = registry().block_of(self.bs(p)).name;
+                let ty = crate::data::block_entities::of_block(block).ok_or_else(|| format!("{block} keeps no data"))?;
+                let change = |be: &mut Compound| -> Result<(), String> {
+                    let mut components = take_compound(be, "components");
+                    let mut data = take_compound(&mut components, "minecraft:custom_data");
+                    let done = keep(&mut data, plugin, key, value);
+                    put_compound(&mut components, "minecraft:custom_data", data);
+                    put_compound(be, "components", components);
+                    done
+                };
+                // (One in use is saved from its live copy.)
+                if let Some(c) = self.containers.get_mut(&p) {
+                    change(&mut c.rest)?;
+                    c.version = c.version.wrapping_add(1);
+                } else {
+                    let mut be = self.world.block_entity(x, y, z).unwrap_or_default();
+                    change(&mut be)?;
+                    self.world.set_block_entity_quiet(x, y, z, ty, be);
+                }
+                Ok(())
+            }
+            pl::DataHolder::Entity(id) => {
+                if self.players.contains_key(&id) {
+                    return Err("no data is kept on players: use storage-set with the player's uuid".into());
+                }
+                if !self.plug_find(id) {
+                    return Err("no such entity".into());
+                }
+                let m = self.mob_mut(id).ok_or("no such entity")?;
+                let mut data = m.custom_data.take().map(|d| *d).unwrap_or_default();
+                let done = keep(&mut data, plugin, key, value);
+                m.custom_data = (!data.0.is_empty()).then(|| Box::new(data));
+                done
+            }
+        }
+    }
+
+    fn data_keys(&mut self, plugin: &str, on: pl::DataHolder) -> Vec<String> {
+        let mut keys = self.kept_data(on, |data| Some(kept_by(data, plugin)?.0.iter().map(|(k, _)| k.to_string()).collect::<Vec<_>>())).unwrap_or_default();
+        keys.sort_unstable();
+        keys
     }
 
     fn redstone_power(&mut self, pos: pl::BlockPos) -> u8 {

@@ -50,18 +50,18 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos,
-    BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandSender,
-    CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue,
-    Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Fluid, FoodSpec, Form, FormField, FormResponse,
-    FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome,
-    LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player, PluginInfo,
-    ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField,
-    SmithingInput, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
-    WornLook,
+    Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial,
+    BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos,
+    CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows,
+    DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form,
+    FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition,
+    LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, ModelAxis, ModelPose, Ore,
+    OreSpread, OreTarget, Outcome, PermissionSpec, Player, PlayerItems, PlayerTime, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget,
+    RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, Structure, StructureBlock, StructureMotion,
+    TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
 };
 
-pub use bindings::flint::plugin::types::{DamageOutcome, FishOutcome, FishWaitOutcome};
+pub use bindings::flint::plugin::types::{BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, TagKind};
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
 impl From<Outcome> for DamageOutcome {
@@ -83,14 +83,15 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockShape,
-        BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon,
-        CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome,
-        Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, LootChange,
-        LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player, Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner,
-        ScreenPicture, SignOutcome, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WornLook,
+        Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial,
+        BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation,
+        CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition, Effect, Enchantment, Entity,
+        EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack,
+        LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player, PlayerItems, PlayerTime,
+        Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome, StructureBlock, StructureMotion, Toast,
+        ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
-    pub use crate::{DamageOutcome, FishOutcome, FishWaitOutcome};
+    pub use crate::{BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, TagKind};
     pub use crate::{block_property, db, http, permission};
 }
 
@@ -164,6 +165,12 @@ pub trait Plugin: 'static {
     fn on_quit(&mut self, player: Player) -> Outcome {
         Outcome::Unhandled
     }
+    /// The server is about to tell everyone that a player joined, left or died: allow the
+    /// line, cancel it, or rewrite it. A join comes before anyone sees the player and
+    /// before [`Plugin::on_join`], so a player hidden here never shows.
+    fn on_announce(&mut self, player: Player, kind: Announcement, message: String) -> ChatOutcome {
+        ChatOutcome::Unhandled
+    }
     /// A chat message: allow it, cancel it, or rewrite it.
     fn on_chat(&mut self, player: Player, message: String) -> ChatOutcome {
         ChatOutcome::Unhandled
@@ -200,6 +207,10 @@ pub trait Plugin: 'static {
     }
     /// A player moved (cancellable: they are put back). Called very often.
     fn on_move(&mut self, player: Player, from: Location, to: Location) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player hits a block, which starts to dig it (cancellable: it stays whole).
+    fn on_block_hit(&mut self, player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
         Outcome::Unhandled
     }
     /// A player started or stopped sneaking.
@@ -593,6 +604,44 @@ impl Player {
     pub fn set_tab_list(&self, header: &str, footer: &str) {
         server::set_tab_list(self.id, header, footer)
     }
+    /// The name the player list shows for them (Java only); none: their own.
+    pub fn set_list_name(&self, name: Option<&str>) {
+        server::set_list_name(self.id, name)
+    }
+    /// Let them fly in any game mode, or take it back.
+    pub fn allow_flight(&self, allowed: bool) {
+        let now = self.flight();
+        server::set_flight(self.id, Flight { allowed, ..now })
+    }
+    /// Set how they may fly, whether they fly now, and how fast.
+    pub fn set_flight(&self, flight: Flight) {
+        server::set_flight(self.id, flight)
+    }
+    pub fn flight(&self) -> Flight {
+        server::get_flight(self.id).unwrap_or(Flight { allowed: false, flying: false, speed: 1.0 })
+    }
+    /// Take them out of the sight of everyone without a permission (none: of everybody).
+    pub fn hide(&self, seen_by: Option<&str>) {
+        server::hide_player(self.id, seen_by)
+    }
+    pub fn show(&self) {
+        server::show_player(self.id)
+    }
+    pub fn can_see(&self, other: &Player) -> bool {
+        server::can_see(self.id, other.id)
+    }
+    /// Milliseconds a message takes to them and back.
+    pub fn ping(&self) -> Option<u32> {
+        server::ping(self.id)
+    }
+    /// Open a work block's screen for them without the block.
+    pub fn open_workstation(&self, station: Workstation) -> Result<(), String> {
+        server::open_workstation(self.id, station)
+    }
+    /// Show them another player's items, to change or only to look at.
+    pub fn open_inventory(&self, owner: &Player, items: PlayerItems, can_change: bool) -> Result<(), String> {
+        server::open_inventory(self.id, owner.id, items, can_change)
+    }
     pub fn send_message(&self, message: &str) {
         server::send_message(self.id, message)
     }
@@ -613,6 +662,17 @@ impl Player {
     }
     pub fn give_stack(&self, item: &ItemStack) -> Result<(), String> {
         server::give_item(self.id, item)
+    }
+    /// Teach them a recipe (`gems:wand`); true when it was new to them.
+    pub fn learn_recipe(&self, recipe: &str) -> Result<bool, String> {
+        server::learn_recipe(self.id, recipe)
+    }
+    /// Take a recipe out of their recipe book; true when they knew it.
+    pub fn forget_recipe(&self, recipe: &str) -> Result<bool, String> {
+        server::forget_recipe(self.id, recipe)
+    }
+    pub fn knows_recipe(&self, recipe: &str) -> bool {
+        server::knows_recipe(self.id, recipe)
     }
     /// Play a sound only this player hears, where they stand.
     pub fn play_sound(&self, sound: &str) {
@@ -684,6 +744,19 @@ impl Entity {
     pub fn teleport(&self, to: Location) {
         server::teleport(self.id, to)
     }
+    /// What this plugin keeps on the entity under a key.
+    pub fn data(&self, key: &str) -> Option<String> {
+        server::get_data(DataHolder::Entity(self.id), key)
+    }
+    /// Keep something on the entity for as long as it lives, saved with the world. (Not on
+    /// a player: keep that with `server::storage_set`, under the player's uuid.)
+    pub fn set_data(&self, key: &str, value: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Entity(self.id), key, Some(value))
+    }
+    /// Take away what this plugin keeps on the entity under a key.
+    pub fn remove_data(&self, key: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Entity(self.id), key, None)
+    }
     /// Take it out of the world without drops (not for players).
     pub fn remove(&self) -> bool {
         server::remove_entity(self.id)
@@ -694,9 +767,18 @@ impl Entity {
 }
 
 impl Content {
-    /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot` and `model`.
+    /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model` and `land`.
     pub fn new() -> Content {
-        Content { items: Vec::new(), blocks: Vec::new(), icons: Vec::new(), recipes: Vec::new(), loot: Vec::new(), models: Vec::new(), pictures: false }
+        Content {
+            items: Vec::new(),
+            blocks: Vec::new(),
+            icons: Vec::new(),
+            recipes: Vec::new(),
+            loot: Vec::new(),
+            models: Vec::new(),
+            pictures: false,
+            land: Vec::new(),
+        }
     }
     /// The plugin shows pictures on players' screens (`server::show_picture`).
     pub fn pictures(mut self) -> Content {
@@ -706,6 +788,11 @@ impl Content {
     /// A model to put into the world with `server::spawn_model`.
     pub fn model(mut self, model: CustomModel) -> Content {
         self.models.push(model);
+        self
+    }
+    /// Something to put into newly made land: ore, flowers and the like.
+    pub fn land(mut self, addition: LandAddition) -> Content {
+        self.land.push(addition);
         self
     }
     /// A change to one of the game's loot tables (or every table in a folder).
@@ -900,6 +987,7 @@ impl CustomBlock {
             holds: None,
             property: None,
             waterlogs: false,
+            keeps_data: false,
         }
     }
     /// What it is made of, which also sets how hard it is to that material's usual
@@ -986,6 +1074,13 @@ impl CustomBlock {
         self.waterlogs = true;
         self
     }
+    /// Plugins can keep data on it ([`BlockPos::set_data`]): how fast it runs, whose it is.
+    /// The data goes where the block goes and is gone when it breaks. (A block that holds
+    /// items can keep data without this.) Pistons cannot push such a block.
+    pub fn keeps_data(mut self) -> CustomBlock {
+        self.keeps_data = true;
+        self
+    }
     /// It holds items, as a chest or a furnace does: `.holds(BlockHolds::chest(3))`. The
     /// world keeps them, hoppers fill and empty it, comparators read it, it drops them when it
     /// breaks, and [`Plugin::on_contents_change`] tells when they change.
@@ -1037,6 +1132,70 @@ impl CustomBlock {
     /// It drops nothing.
     pub fn drops_nothing(mut self) -> CustomBlock {
         self.drops = BlockDrops::Nothing;
+        self
+    }
+}
+
+impl LandAddition {
+    fn new(name: &str, part: LandPart) -> LandAddition {
+        LandAddition { name: name.to_string(), dimension: Dimension::Overworld, biomes: Vec::new(), part }
+    }
+    /// Ore in newly made land: 8 veins of size 9 in a chunk, at heights from 0 to 64 and in
+    /// the overworld, unless the other methods say otherwise. Say what it takes the place of
+    /// with `replaces`:
+    /// `LandAddition::ore("ruby_ore").replaces("#minecraft:stone_ore_replaceables", "gems:ruby_ore")`.
+    /// The places it lies at depend on the name, so a new name means new places.
+    pub fn ore(name: &str) -> LandAddition {
+        LandAddition::new(name, LandPart::Ore(Ore { targets: Vec::new(), size: 9, veins: 8.0, lowest: 0, highest: 64, spread: OreSpread::Even, hidden: 0.0 }))
+    }
+    /// Anything else under the ground, as a data pack writes a placed feature (JSON), or the
+    /// name of one of the game's own (`"minecraft:ore_diamond"`).
+    pub fn underground(name: &str, feature: &str) -> LandAddition {
+        LandAddition::new(name, LandPart::Underground(feature.to_string()))
+    }
+    /// The same for what stands on the ground: flowers, trees, boulders.
+    pub fn surface(name: &str, feature: &str) -> LandAddition {
+        LandAddition::new(name, LandPart::Surface(feature.to_string()))
+    }
+    fn with_ore(mut self, change: impl FnOnce(&mut Ore)) -> LandAddition {
+        if let LandPart::Ore(ore) = &mut self.part {
+            change(ore);
+        }
+        self
+    }
+    /// The ore takes the place of this block, or of the blocks in this `#tag`. Call it again
+    /// for another kind of stone; the first that fits is used.
+    pub fn replaces(self, what: &str, block: &str) -> LandAddition {
+        self.with_ore(|o| o.targets.push(OreTarget { replaces: what.to_string(), block: block.to_string() }))
+    }
+    /// How big a vein is, 1 to 64, counted like vanilla's (iron has 9).
+    pub fn size(self, size: u32) -> LandAddition {
+        self.with_ore(|o| o.size = size)
+    }
+    /// How many veins a chunk gets; 0.25 is one in every four chunks.
+    pub fn veins(self, veins: f32) -> LandAddition {
+        self.with_ore(|o| o.veins = veins)
+    }
+    /// The heights the veins lie at, every height as likely.
+    pub fn heights(self, lowest: i32, highest: i32) -> LandAddition {
+        self.with_ore(|o| (o.lowest, o.highest, o.spread) = (lowest, highest, OreSpread::Even))
+    }
+    /// The heights the veins lie at, most in the middle and fewer towards both ends.
+    pub fn heights_around_middle(self, lowest: i32, highest: i32) -> LandAddition {
+        self.with_ore(|o| (o.lowest, o.highest, o.spread) = (lowest, highest, OreSpread::Middle))
+    }
+    /// The chance, 0 to 1, that a block of ore open to the air is left out.
+    pub fn hidden(self, chance: f32) -> LandAddition {
+        self.with_ore(|o| o.hidden = chance)
+    }
+    /// The dimension it is in.
+    pub fn dimension(mut self, dimension: Dimension) -> LandAddition {
+        self.dimension = dimension;
+        self
+    }
+    /// Only in these biomes (`minecraft:plains`, `#minecraft:is_forest`).
+    pub fn biomes(mut self, biomes: &[&str]) -> LandAddition {
+        self.biomes = biomes.iter().map(|b| b.to_string()).collect();
         self
     }
 }
@@ -1611,6 +1770,20 @@ impl BlockPos {
         let (x, y, z) = to.step();
         self.offset(x, y, z)
     }
+    /// What this plugin keeps on the block under a key (see [`BlockPos::set_data`]).
+    pub fn data(&self, key: &str) -> Option<String> {
+        server::get_data(DataHolder::Block(*self), key)
+    }
+    /// Keep something on the block, which is saved with the world, goes where the block goes
+    /// and is gone when the block is. Works for plugin blocks with `keeps_data` or `holds`
+    /// and for vanilla's chests, signs, furnaces and the like; fails for any other.
+    pub fn set_data(&self, key: &str, value: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Block(*self), key, Some(value))
+    }
+    /// Take away what this plugin keeps on the block under a key.
+    pub fn remove_data(&self, key: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Block(*self), key, None)
+    }
     /// The middle of the block.
     pub fn center(&self) -> Location {
         Location::in_dimension(self.dimension, self.x as f64 + 0.5, self.y as f64 + 0.5, self.z as f64 + 0.5)
@@ -2009,6 +2182,9 @@ pub mod rt {
         fn on_quit(player: Player) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_quit(player))
         }
+        fn on_announce(player: Player, kind: Announcement, message: String) -> ChatOutcome {
+            with(ChatOutcome::Unhandled, |p| p.on_announce(player, kind, message))
+        }
         fn on_chat(player: Player, message: String) -> ChatOutcome {
             with(ChatOutcome::Unhandled, |p| p.on_chat(player, message))
         }
@@ -2047,6 +2223,9 @@ pub mod rt {
         }
         fn on_interact_entity(player: Player, entity: Entity, hand: Hand) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_interact_entity(player, entity, hand))
+        }
+        fn on_block_hit(player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_block_hit(player, pos, block, face))
         }
         fn on_toggle_sneak(player: Player, sneaking: bool) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_toggle_sneak(player, sneaking))

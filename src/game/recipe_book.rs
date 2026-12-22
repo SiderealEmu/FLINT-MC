@@ -163,11 +163,17 @@ impl RecipeBook {
         cands.extend(&t.slots);
         cands.sort_unstable();
         cands.dedup();
-        self.run(&cands, |c| match c {
+        let mut new = self.run(&cands, |c| match c {
             Crit::Inv(preds) => preds.iter().all(|p| held.iter().any(|&h| p.items().binary_search(&h).is_ok())),
             Crit::Slots(n) => occupied >= *n as usize,
             _ => false,
-        })
+        });
+        // Plugins' recipes have no advancements: what goes into one teaches it.
+        let r = recipes();
+        for s in inv.slots[..41].iter().filter(|s| !s.is_empty() && changed.contains(&s.id)) {
+            new.extend(self.add(r.taught_by(s)));
+        }
+        new
     }
 
     /// Recipes unlocked just by playing (the crafting table's).

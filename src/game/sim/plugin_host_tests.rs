@@ -531,6 +531,35 @@ fn a_ray_meets_the_first_thing_on_its_way() {
 
 /// Eyes, fire and hunger of players and mobs.
 #[test]
+fn recipes_are_learned_and_forgotten() {
+    let mut s = sim("plugin_recipe_book");
+    let (id, mut rx) = super::environment_tests::join(&mut s, [0.5, -60.0, 0.5]);
+    let mut told = || {
+        let mut n = (0, 0);
+        while let Ok(e) = rx.try_recv() {
+            match &*e {
+                Event::RecipesUnlocked(l) => n.0 += l.len(),
+                Event::RecipesRemoved(l) => n.1 += l.len(),
+                _ => {}
+            }
+        }
+        n
+    };
+    told();
+    assert!(!s.knows_recipe(id, "minecraft:stick"));
+    assert_eq!((s.set_recipe(id, "minecraft:stick", true), s.set_recipe(id, "stick", true)), (Ok(true), Ok(false)));
+    assert!(s.knows_recipe(id, "stick") && !s.knows_recipe(id + 999, "stick"));
+    assert_eq!(told(), (1, 0));
+    assert_eq!((s.set_recipe(id, "stick", false), s.set_recipe(id, "stick", false)), (Ok(true), Ok(false)));
+    assert_eq!(told(), (0, 1));
+    assert!(!s.knows_recipe(id, "stick"));
+    for bad in ["minecraft:sticks", "", "firework_rocket"] {
+        assert!(s.set_recipe(id, bad, true).is_err(), "{bad}");
+    }
+    assert!(s.set_recipe(id + 999, "stick", true).is_err());
+}
+
+#[test]
 fn eyes_fire_and_exhaustion() {
     let mut s = sim("plugin_eyes");
     let (id, _rx) = super::environment_tests::join(&mut s, [0.5, -60.0, 0.5]);
@@ -797,4 +826,143 @@ fn structures_are_driven_and_shown() {
     assert!(s.structure(pig).is_none() && s.structure_blocks(pig).is_empty());
     assert!(s.drive_structure(pig, pl::StructureMotion { velocity: zero, axis: zero, degrees: 0.0 }).is_err());
     assert!(Host::land_structure(&mut *s, pig).is_err());
+}
+
+/// Blocks that hold something without being chests are read, filled and emptied too, each by
+/// its own rules: food cooks, a disc plays, a shelf shows its books, a lectern its book.
+#[test]
+fn campfires_jukeboxes_shelves_and_lecterns_hold_items_too() {
+    use pl::Direction::{Down, Up};
+    let mut s = sim("plugin_holders");
+    let said = |i: Option<pl::ItemStack>| i.map(|i| (i.id, i.count));
+    let mc = |id: &str, n: u8| Some((format!("minecraft:{id}"), n));
+    let held = |s: &mut Sim, p: pl::BlockPos| s.container(p).unwrap().into_iter().map(said).collect::<Vec<_>>();
+    let on = |s: &Sim, x: i32, prop: &str| registry().prop(s.bs([x, -60, 2]), prop) == Some("true");
+
+    // A campfire takes one food in each of its four places, from a hand and not a hopper.
+    let fire = at(2, -60, 2);
+    s.set_block_flags([2, -60, 2], st("campfire", &[("lit", "true")]), fl::ALL);
+    assert_eq!(held(&mut s, fire), [None, None, None, None]);
+    assert!(s.insert_item(fire, &item("beef", 1), Some(Up)).is_err());
+    assert_eq!(said(s.insert_item(fire, &item("stone", 1), None).unwrap()), mc("stone", 1), "that does not cook");
+    assert_eq!(said(s.insert_item(fire, &item("beef", 6), None).unwrap()), mc("beef", 2));
+    assert_eq!(held(&mut s, fire), vec![mc("beef", 1); 4]);
+    assert_eq!(said(s.extract_item(fire, Some("beef"), 2, None).unwrap()), mc("beef", 2));
+    s.set_container_slot(fire, 0, Some(&item("potato", 1))).unwrap();
+    assert!(s.set_container_slot(fire, 1, Some(&item("stone", 1))).is_err() && s.set_container_slot(fire, 1, Some(&item("beef", 2))).is_err());
+    assert!(s.set_container_slot(fire, 4, None).is_err());
+    assert_eq!(held(&mut s, fire), [mc("potato", 1), None, mc("beef", 1), mc("beef", 1)]);
+    for _ in 0..600 {
+        s.tick_campfire([2, -60, 2]);
+    }
+    assert_eq!(held(&mut s, fire), [None, None, None, None], "all of it is cooked");
+    let mut cooked: Vec<_> = s.entities.values().filter_map(|e| if let Body::Item { stack, .. } = &e.body { Some(stack.info().name) } else { None }).collect();
+    cooked.sort_unstable();
+    assert_eq!(cooked, ["baked_potato", "cooked_beef", "cooked_beef"]);
+
+    // A jukebox: one disc, which plays; nothing else.
+    let juke = at(5, -60, 2);
+    s.set_block_flags([5, -60, 2], st("jukebox", &[]), fl::ALL);
+    assert!(s.set_container_slot(juke, 0, Some(&item("stone", 1))).is_err());
+    s.set_container_slot(juke, 0, Some(&item("music_disc_cat", 1))).unwrap();
+    assert!(on(&s, 5, "has_record") && s.jukebox_signal([5, -60, 2]) == 15, "it plays");
+    assert_eq!(said(s.insert_item(juke, &item("music_disc_13", 1), None).unwrap()), mc("music_disc_13", 1), "taken");
+    assert_eq!(said(s.extract_item(juke, None, 1, None).unwrap()), mc("music_disc_cat", 1));
+    assert!(!on(&s, 5, "has_record") && s.jukebox_signal([5, -60, 2]) == 0);
+
+    // A chiseled bookshelf shows which places are filled.
+    let books = at(8, -60, 2);
+    s.set_block_flags([8, -60, 2], st("chiseled_bookshelf", &[]), fl::ALL);
+    s.set_container_slot(books, 3, Some(&item("enchanted_book", 1))).unwrap();
+    assert!(on(&s, 8, "slot_3_occupied") && !on(&s, 8, "slot_0_occupied"));
+    assert!(s.set_container_slot(books, 0, Some(&item("stone", 1))).is_err());
+    s.set_container_slot(books, 3, None).unwrap();
+    assert!(!on(&s, 8, "slot_3_occupied"));
+
+    // A lectern takes a book from a hand, and gives it back.
+    let lectern = at(11, -60, 2);
+    s.set_block_flags([11, -60, 2], st("lectern", &[]), fl::ALL);
+    assert_eq!(said(s.insert_item(lectern, &item("book", 1), None).unwrap()), mc("book", 1), "nothing to read in it");
+    assert_eq!(said(s.insert_item(lectern, &item("writable_book", 1), None).unwrap()), None);
+    assert!(on(&s, 11, "has_book"));
+    assert_eq!(held(&mut s, lectern), [mc("writable_book", 1)]);
+    assert!(s.extract_item(lectern, None, 1, Some(Down)).is_err(), "no hopper reaches it");
+    assert_eq!(said(s.extract_item(lectern, None, 1, None).unwrap()), mc("writable_book", 1));
+    assert!(!on(&s, 11, "has_book"));
+
+    // A decorated pot and a shelf hold stacks.
+    s.set_block_flags([14, -60, 2], st("decorated_pot", &[]), fl::ALL);
+    s.set_block_flags([17, -60, 2], st("oak_shelf", &[]), fl::ALL);
+    s.set_container_slot(at(14, -60, 2), 0, Some(&item("stick", 20))).unwrap();
+    s.set_container_slot(at(17, -60, 2), 1, Some(&item("stick", 20))).unwrap();
+    assert_eq!(held(&mut s, at(14, -60, 2)), [mc("stick", 20)]);
+    assert_eq!(held(&mut s, at(17, -60, 2)), [None, mc("stick", 20), None]);
+    assert!(s.container(at(0, -61, 0)).is_none());
+}
+
+/// Each plugin keeps data of its own on blocks and entities: it stays when the block changes
+/// its state, goes where the block goes, and is gone with it.
+#[test]
+fn blocks_and_entities_keep_what_plugins_put_there() {
+    use crate::data::blocks::{TEST_BIN, TEST_CRATE, TEST_SHAFT};
+    use pl::DataHolder::{Block, Entity};
+    let mut s = sim("plugin_data");
+    let (shaft, bin, chest, sign, stone) = (at(2, -60, 2), at(4, -60, 2), at(6, -60, 2), at(8, -60, 2), at(10, -60, 2));
+    for (p, b) in [(shaft, TEST_SHAFT), (bin, TEST_BIN), (chest, "minecraft:chest"), (sign, "minecraft:oak_sign"), (stone, TEST_CRATE)] {
+        Host::set_block(&mut *s, p, b).unwrap();
+    }
+    s.set_container_slot(chest, 3, Some(&item("minecraft:bread", 5))).unwrap();
+    for p in [shaft, bin, chest, sign] {
+        assert_eq!(s.get_data("gems", Block(p), "speed"), None);
+        s.set_data("gems", Block(p), "speed", Some("fast")).unwrap();
+        s.set_data("gems", Block(p), "owner", Some("Alex")).unwrap();
+        s.set_data("bank", Block(p), "speed", Some("7")).unwrap();
+        assert_eq!(s.get_data("gems", Block(p), "speed").as_deref(), Some("fast"), "{p:?}");
+        assert_eq!(s.get_data("bank", Block(p), "speed").as_deref(), Some("7"));
+        assert_eq!((s.data_keys("gems", Block(p)), s.data_keys("atlas", Block(p))), (vec!["owner".into(), "speed".into()], vec![]));
+    }
+    assert_eq!(s.container(chest).unwrap()[3].as_ref().map(|i| i.count), Some(5), "what it holds stays");
+    // Not on just any block, and not without end.
+    assert_eq!(s.set_data("gems", Block(stone), "speed", Some("1")).unwrap_err(), format!("{TEST_CRATE} keeps no data"));
+    assert!(s.set_data("gems", Block(at(900_000, 0, 0)), "speed", Some("1")).is_err());
+    assert!(s.set_data("gems", Block(shaft), "", Some("1")).is_err() && s.set_data("gems", Block(shaft), &"k".repeat(257), Some("1")).is_err());
+    assert!(s.set_data("gems", Block(shaft), "speed", Some(&"x".repeat(65_530))).unwrap_err().contains("64 KiB"));
+    assert_eq!(s.get_data("gems", Block(shaft), "speed").as_deref(), Some("fast"), "it keeps what it had");
+
+    // A state of its own is the same block, and a block that moves takes its data along.
+    Host::set_block(&mut *s, shaft, &format!("{TEST_SHAFT}[axis=x]")).unwrap();
+    assert_eq!(s.get_data("gems", Block(shaft), "speed").as_deref(), Some("fast"));
+    let id = s.lift_structure(&[shaft, bin, chest], shaft).unwrap();
+    assert_eq!(s.get_data("gems", Block(shaft), "speed"), None);
+    s.move_structure(id, pl::Vec3 { x: 2.5, y: -54.5, z: 2.5 }, pl::Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, 1).unwrap();
+    s.structures_tick();
+    Host::land_structure(&mut *s, id).unwrap();
+    for p in [at(2, -55, 2), at(4, -55, 2), at(6, -55, 2)] {
+        assert_eq!(s.get_data("gems", Block(p), "owner").as_deref(), Some("Alex"), "{p:?}");
+        assert_eq!(s.get_data("bank", Block(p), "speed").as_deref(), Some("7"));
+    }
+
+    // The last one taken away leaves nothing behind.
+    s.set_data("bank", Block(sign), "speed", None).unwrap();
+    s.set_data("gems", Block(sign), "speed", None).unwrap();
+    assert!(s.world.block_entity(8, -60, 2).unwrap().compound("components").is_some());
+    s.set_data("gems", Block(sign), "owner", None).unwrap();
+    assert!(s.world.block_entity(8, -60, 2).unwrap().compound("components").is_none());
+    // Another block there knows nothing of it.
+    let moved = at(2, -55, 2);
+    Host::set_block(&mut *s, moved, "minecraft:air").unwrap();
+    Host::set_block(&mut *s, moved, TEST_SHAFT).unwrap();
+    assert_eq!(s.data_keys("gems", Block(moved)), Vec::<String>::new());
+
+    // A mob keeps it with its own data, a player does not.
+    let (joe, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let pig = Host::spawn_entity(&mut *s, "minecraft:pig", pl::Location { dimension: pl::Dimension::Overworld, x: 3.5, y: -60.0, z: 5.5, yaw: 0.0, pitch: 0.0 }, Some("{data:{mine:1b}}")).unwrap();
+    s.set_data("gems", Entity(pig), "name", Some("Ruby")).unwrap();
+    assert_eq!(s.get_data("gems", Entity(pig), "name").as_deref(), Some("Ruby"));
+    assert_eq!((s.get_data("bank", Entity(pig), "name"), s.data_keys("gems", Entity(pig))), (None, vec!["name".into()]));
+    assert!(s.mobs.list[&pig].custom_data.as_ref().unwrap().get("mine").is_some());
+    s.set_data("gems", Entity(pig), "name", None).unwrap();
+    assert_eq!(s.mobs.list[&pig].custom_data.as_ref().unwrap().0.len(), 1);
+    assert!(s.set_data("gems", Entity(joe), "name", Some("x")).unwrap_err().contains("storage-set"));
+    assert!(s.set_data("gems", Entity(987_654), "name", Some("x")).is_err() && s.get_data("gems", Entity(987_654), "name").is_none());
 }
