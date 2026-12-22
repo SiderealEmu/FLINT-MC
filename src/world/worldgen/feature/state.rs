@@ -5,6 +5,7 @@ use super::super::providers::IntP;
 use super::super::rand::Random;
 use super::level::*;
 use super::predicate::*;
+use super::survive::View;
 use crate::data::blocks::registry;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -142,7 +143,7 @@ pub fn with_properties_of(s: u16, from: u16) -> u16 {
 }
 
 impl StateP {
-    pub fn get(&self, l: &Region, r: &mut Random, p: P) -> u16 {
+    pub fn get(&self, l: &impl View, r: &mut Random, p: P) -> u16 {
         match self {
             StateP::RandomBlock(blocks) => {
                 if blocks.is_empty() {
@@ -156,7 +157,7 @@ impl StateP {
         }
     }
 
-    pub fn get_optional(&self, l: &Region, r: &mut Random, p: P) -> Option<u16> {
+    pub fn get_optional(&self, l: &impl View, r: &mut Random, p: P) -> Option<u16> {
         Some(match self {
             StateP::Simple(s) => *s,
             StateP::Weighted(list, total) => {
