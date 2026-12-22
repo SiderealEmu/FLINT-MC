@@ -846,11 +846,18 @@ impl Sim {
         });
     }
 
-    /// `ServerPlayerGameMode.useItemOn`: an item did something to the clicked block.
+    /// `ServerPlayerGameMode.useItemOn`: what the hand holds did something to the clicked
+    /// block.
     pub(in crate::game::sim) fn adv_used_on_block(&mut self, id: i32, pos: [i32; 3], stack: &ItemStack) {
-        if !stack.is_empty() {
-            self.adv_block_used(id, kind::ITEM_USED_ON_BLOCK, pos, stack);
-        }
+        self.block_answered = true;
+        self.adv_block_used(id, kind::ITEM_USED_ON_BLOCK, pos, stack);
+    }
+
+    /// The same for a block that answers whatever the hand holds (doors, buttons, chests).
+    /// (Vanilla's trigger gives the condition no item: nothing matches one.)
+    pub(in crate::game::sim) fn adv_block_answers(&mut self, id: i32, pos: [i32; 3]) {
+        self.block_answered = true;
+        self.adv_block_used(id, kind::DEFAULT_BLOCK_USE, pos, &ItemStack::EMPTY);
     }
 
     /// `EnterBlockTrigger` for each block the player is inside (`onInsideBlock`; air is

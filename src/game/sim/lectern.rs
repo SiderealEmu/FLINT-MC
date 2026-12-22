@@ -65,14 +65,14 @@ impl Sim {
             }
             // An empty main hand passes; any other item in it ends in `useWithoutItem`,
             // which takes the click and does nothing.
-            return if hand == 0 && !stack.is_empty() { Use::Done } else { Use::Pass };
+            return if hand == 0 && !stack.is_empty() { Use::Bare } else { Use::Pass };
         }
         if hand != 0 {
             return Use::Pass;
         }
         self.lectern_open(id, pos);
         self.broadcast(Event::Swing { id });
-        Use::Done
+        Use::Bare
     }
 
     /// `setPlacedBy`: a lectern item that carries a book in its block entity data (only a

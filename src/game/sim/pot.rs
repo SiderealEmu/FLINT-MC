@@ -46,7 +46,7 @@ impl Sim {
         self.pot_wobble(pos, state, false);
         self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(Some(id), state));
         self.broadcast(Event::Swing { id });
-        Use::Done
+        Use::Bare
     }
 
     /// The stack a pot holds (live or as saved), if any.
