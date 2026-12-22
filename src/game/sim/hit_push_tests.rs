@@ -141,3 +141,22 @@ fn snowballs_push_players_and_eggs_do_not() {
         assert_eq!(t.players[&p].health, 20.0);
     }
 }
+
+/// Mobs hit in the same tick by different players: each tells the others, but goes after its own.
+#[test]
+fn each_of_a_crowd_goes_after_who_hit_it() {
+    let mut t = sim("hit-crowd");
+    calm(&mut t);
+    let players: Vec<_> = (0..4).map(|i| join(&mut t, [i as f64 * 6.0 + 0.5, -60.0, 0.5])).collect();
+    let zombies: Vec<_> = (0..4).map(|i| t.summon("zombie", [i as f64 * 6.0 + 0.5, -60.0, 6.5]).unwrap()).collect();
+    let idle = t.summon("zombie", [9.5, -60.0, 12.5]).unwrap();
+    run(&mut t, 1);
+    for (z, (p, _)) in zombies.iter().zip(&players) {
+        t.hurt_mob(*z, 1.0, DamageKind::PlayerAttack, Some(*p));
+    }
+    run(&mut t, 3);
+    for (z, (p, _)) in zombies.iter().zip(&players) {
+        assert_eq!(t.mobs.list[z].target, Some(*p));
+    }
+    assert!(t.mobs.list[&idle].target.is_some(), "told by one of the others");
+}

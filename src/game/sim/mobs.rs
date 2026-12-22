@@ -142,6 +142,8 @@ pub(super) struct Env {
     ask_damage: bool,
     /// A plugin listens for whom mobs go after (`Cx::ask_targets`).
     ask_targets: bool,
+    /// An operator's client asked for mobs' paths (`Cx::tell_paths`).
+    tell_paths: bool,
 }
 
 impl Env {
@@ -172,6 +174,7 @@ impl Env {
             out,
             ask_damage: self.ask_damage,
             ask_targets: self.ask_targets,
+            tell_paths: self.tell_paths,
             guard: None,
         }
     }
@@ -390,6 +393,7 @@ impl Sim {
             fight: self.fight_info(),
             ask_damage: self.plugins.wants(crate::plugin::Ev::EntityDamage),
             ask_targets: self.plugins.wants(crate::plugin::Ev::Target),
+            tell_paths: self.paths_are_watched(),
             now,
         }
     }
@@ -1474,6 +1478,12 @@ impl Sim {
                     updates.push(if crumbles { MobUpdate::JavaEvent { id, event } } else { MobUpdate::Event { id, event } })
                 }
                 Action::Swing { id, offhand } => updates.push(MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } }),
+                Action::Alert { id, target } => {
+                    if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| m.target.is_none()) {
+                        let fit = scene.get(target).is_some_and(|t| mob::goals::may_attack(m, env.difficulty, t));
+                        m.set_target(fit.then_some(target));
+                    }
+                }
                 Action::SetTarget { id, target } => {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
                         let fit = target.filter(|&t| scene.get(t).is_some_and(|t| mob::goals::may_attack(m, env.difficulty, t)));

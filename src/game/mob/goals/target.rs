@@ -313,7 +313,7 @@ impl HurtByTarget {
             alerted.push(o.id);
         }
         for id in alerted {
-            cx.push(Action::SetTarget { id, target: Some(by) });
+            cx.push(Action::Alert { id, target: by });
         }
     }
 }
