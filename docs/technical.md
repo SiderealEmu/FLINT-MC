@@ -909,7 +909,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   belong to the screen, not to a block: every slot is look-don't-touch in the same
   click rules all screens use, so a click moves nothing and is told to the plugin
   instead (a Java click by its button and mode, a Bedrock item stack request by what
-  it reaches for). A Bedrock game opens a chest screen only on a chest it can see, so
+  it reaches for). Slots the plugin opens go by a chest's rules, with the plugin's list of
+  what goes in (`game/sim/plugin_slots.rs`). Before anything leaves a slot to take from, the
+  click is tried on a copy of the screen; the plugin is asked about what would go, and only
+  then is it done, if it still takes the same. What such slots hold can be a stash
+  (`plugin/stash.rs`): items under a name, in memory while somebody looks at them, written on
+  a thread of its own when players are saved (the autosave, somebody leaving), which leaves
+  little for a crash to double or lose between the two. A Bedrock game opens a chest screen only on a chest it can see, so
   that one client is shown a chest above the player's head (two for six rows), the
   screen opens once the client has answered a latency probe sent after it, and the
   world's own block is shown again when the screen closes. A toast is a packet of its
@@ -1999,7 +2005,10 @@ identity, so a login naming a player who is already on the console is taken as a
   title and items (on Bedrock on a chest only that player is shown, after the client's
   answer or a second without one), clicks and shift-clicks reach the plugin and move
   nothing, the plugin changes a slot and closes the menu, a second menu takes the
-  place of the first, and closing shows the real block again; a toast arrives as
+  place of the first, and closing shows the real block again; a backpack keeps what is put
+  into it, a workbench of a plugin's own refuses what it is not for and makes its result at
+  its price, and a donation box hands its items over, to be taken by whole stacks; a toast
+  arrives as
   Bedrock's toast packet and as Java's advancement made and removed, a book as a
   written book in the hand that is opened and taken back (the player keeps what they
   held and gets no book) and as a window of pages on Bedrock, and the gems plugin's
