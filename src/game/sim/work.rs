@@ -87,7 +87,7 @@ impl Sim {
                 }
                 Fx::Stat(stat, n) => self.award_stat(id, stat, n),
                 Fx::Bundle(kind) => self.bundle_sound(id, kind),
-                Fx::Brewed(potion) => self.adv_brewed(id, potion.as_deref()),
+                Fx::Brewed(contents) => self.adv_brewed(id, &contents),
                 Fx::Crafted(r, used, made) => {
                     let key = &crate::game::recipe::recipes().get(r).key;
                     self.adv_recipe_crafted(id, crate::game::sim::commands::triggers::kind::RECIPE_CRAFTED, key, &used);

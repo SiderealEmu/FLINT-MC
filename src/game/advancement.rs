@@ -49,7 +49,8 @@ pub struct Display {
 #[derive(Default)]
 pub struct Rewards {
     pub experience: i32,
-    pub loot: Vec<String>,
+    /// Ids, or tables that are written out.
+    pub loot: Vec<serde_json::Value>,
     pub recipes: Vec<String>,
     pub function: Option<String>,
 }

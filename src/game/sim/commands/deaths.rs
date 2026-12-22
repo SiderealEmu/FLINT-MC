@@ -138,15 +138,33 @@ impl Sim {
     pub(in crate::game::sim) fn death_message(&self, id: i32) -> Text {
         let Some(p) = self.players.get(&id) else { return Text::empty() };
         let victim = self.display_name(id);
-        // `getKillCredit`: whoever hurt the player in the last 100 ticks, if still there.
+        p.combat.death_message(victim, self.kill_credit(id).map(|a| self.display_name(a)))
+    }
+
+    /// Who a player's death is put down to, also when something else struck the last blow
+    /// (`getKillCredit`): a player who hurt them in the last 100 ticks, before any mob that did.
+    pub(in crate::game::sim) fn kill_credit(&self, id: i32) -> Option<i32> {
+        let p = self.players.get(&id)?;
         let now = self.world.game_time();
-        let credit = p
-            .hurt_by
-            .filter(|&(_, t)| now.saturating_sub(t) <= 100)
-            .map(|(a, _)| a)
-            .filter(|&a| a != id && self.ent(a).is_some_and(|e| e.alive))
-            .map(|a| self.display_name(a));
-        p.combat.death_message(victim, credit)
+        let lately = |by: Option<(i32, u64)>| by.filter(|&(_, t)| now.saturating_sub(t) <= 100).map(|(a, _)| a);
+        match lately(p.hurt_by_player) {
+            Some(a) => Some(a).filter(|a| self.players.get(a).is_some_and(|k| k.snap.dim == p.snap.dim)),
+            None => lately(p.hurt_by).filter(|a| self.players.get(a).is_some_and(|k| k.snap.dim == p.snap.dim) || self.mobs.list.get(a).is_some_and(|m| !m.removed && m.t.has(crate::game::mob::MobType::LIVING))),
+        }
+    }
+
+    /// `resolvePlayerResponsibleForDamage`: a player, or the owner of a tame wolf.
+    pub(in crate::game::sim) fn player_to_blame(&mut self, id: i32, attacker: i32, now: u64) {
+        let by = if self.players.contains_key(&attacker) {
+            Some(attacker)
+        } else if let Some(u) = self.mobs.list.get(&attacker).filter(|m| m.ty == crate::game::mob::types_gen::id::WOLF).and_then(|m| m.owner) {
+            self.players.all().find(|p| p.snap.uuid == u).map(|p| p.snap.id)
+        } else {
+            return;
+        };
+        if let Some(p) = self.players.get_mut(&id) {
+            p.hurt_by_player = by.map(|a| (a, now));
+        }
     }
 
     /// Tell the server who died (`ServerPlayer.die`), as the team's death message

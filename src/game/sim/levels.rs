@@ -376,11 +376,12 @@ impl Sim {
             self.broadcast(Event::BreakProgress { by: id, x: 0, y: 0, z: 0, stage: -1, ticks: 0 });
         }
         let Some(p) = self.players.get_mut(&id) else { return };
+        let was = p.feet();
         p.snap.dim = to;
         p.snap.pos = pos;
         p.moved = false;
         if respawn {
-            p.fall_distance = 0.0;
+            p.end_fall();
         }
         // Portal cooldowns hold until the client has arrived (vanilla `isChangingDimension`).
         p.portal.changing = true;
@@ -413,6 +414,9 @@ impl Sim {
         self.track_players();
         if !respawn {
             self.send_post_effects(id);
+        }
+        if !respawn {
+            self.adv_changed_dimension(id, from, to, was);
         }
         self.flush();
         self.plugin_change_dimension(id, from);

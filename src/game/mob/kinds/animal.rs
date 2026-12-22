@@ -15,7 +15,7 @@ use crate::game::mob::scene::Ent;
 use crate::game::mob::spawn::{Group, biome_in, finalize_base};
 use crate::game::mob::steer::{self, Rider};
 use crate::game::mob::types_gen::{attr, id as ty, meta};
-use crate::game::mob::{Action, Cx, Damage, Mob, SpawnReason, Spawned, combat, slot};
+use crate::game::mob::{Action, Cx, Damage, Difficulty, Mob, SpawnReason, Spawned, combat, convert, slot};
 use crate::nbt::{Compound, Tag};
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -671,6 +671,17 @@ impl Behavior for Pig {
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
         self.0.finalize(m, cx);
         finalize_base(m, cx, group);
+    }
+    /// `thunderHit`: lightning makes a zombified piglin of it, that stays.
+    fn thunder_hit(&self, m: &mut Mob, cx: &mut Cx, _bolt: i32) -> bool {
+        if cx.difficulty == Difficulty::Peaceful {
+            return false;
+        }
+        let mut z = convert::single(m, ty::ZOMBIFIED_PIGLIN, convert::Params { keep_equipment: false, preserve_loot: true });
+        super::zombie::golden_weapon(&mut z);
+        z.persistent = true;
+        convert::finish(m, cx, z);
+        true
     }
     fn is_food(&self, _m: &Mob, item: &ItemStack) -> bool {
         pig_food(item.id)

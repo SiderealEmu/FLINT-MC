@@ -72,8 +72,9 @@ pub struct Player {
     pub exhaustion: f32,
     pub food_timer: u32,
     pub fall_distance: f64,
-    /// A fall ended since the advancements last looked (`resetFallDistance`).
-    pub fall_ended: bool,
+    /// A fall that ended since the advancements last looked, and how far it was
+    /// (`resetFallDistance`).
+    pub fell: Option<f64>,
     /// `spawnExtraParticlesOnFall`: the landing after a mace smash throws up dust.
     pub smash_landing: bool,
     /// Frost Walker and Soul Speed (sim/enchant_effects.rs).
@@ -114,6 +115,8 @@ pub struct Player {
     /// player last hurt (tamed animals avenge and help their owner with these).
     pub last_damage: Option<(super::damage::DamageKind, u64)>,
     pub hurt_by: Option<(i32, u64)>,
+    /// The player who hurt them last, or whose wolf did (`lastHurtByPlayer`).
+    pub hurt_by_player: Option<(i32, u64)>,
     pub hurt_mob: Option<(i32, u64)>,
     /// The damage behind the death message (`CombatTracker`; sim/commands/deaths.rs).
     pub combat: super::combat_log::CombatLog,
@@ -156,8 +159,6 @@ pub struct Player {
     /// needs sending again.
     pub effects: Vec<super::effect::Effect>,
     pub effects_dirty: bool,
-    /// Who gave the last effect, for the advancement trigger that looks at them.
-    pub effect_source: Option<i32>,
     /// Attributes with their modifiers, each one's value (by registry id), what the client
     /// was last sent, and whether they changed since.
     pub attrs: Vec<super::attribute::Attr>,
@@ -430,7 +431,6 @@ impl Player {
             absorption: 0.0,
             effects: Vec::new(),
             effects_dirty: false,
-            effect_source: None,
             attrs: Vec::new(),
             attr_values: super::attribute::values(&[]),
             attrs_sent: Vec::new(),
@@ -444,7 +444,7 @@ impl Player {
             exhaustion: 0.0,
             food_timer: 0,
             fall_distance: 0.0,
-            fall_ended: false,
+            fell: None,
             smash_landing: false,
             boots: Default::default(),
             fx: None,
@@ -467,6 +467,7 @@ impl Player {
             last_hurt: 0.0,
             last_damage: None,
             hurt_by: None,
+            hurt_by_player: None,
             hurt_mob: None,
             combat: Default::default(),
             spawn_protection: 60,

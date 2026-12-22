@@ -206,6 +206,10 @@ pub fn settle_items(ty: &'static str, c: &mut Compound) {
         if items.iter().any(|s| !s.is_empty()) {
             c.insert("Items", write_items(&items));
         }
+        // (Data without the totals is an old save's to a brewing stand.)
+        if ty == "brewing_stand" && c.get("BrewTime").is_none() {
+            c.insert("BrewTime", Tag::Int(0));
+        }
         // A machine's timers, those that were left out too.
         if matches!(ty, "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "hopper" | "crafter" | "campfire")
             && let Some(mut m) = Machine::load(ty, c)

@@ -97,7 +97,7 @@ impl Sim {
             self.travel(o.id, &Trip::to(here, to, None), false);
             self.enter(here);
             if let Some(p) = self.players.get_mut(&o.id) {
-                p.fall_distance = 0.0;
+                p.end_fall();
                 (p.impulse_y, p.impulse_grace) = (None, 0);
             }
             self.hurt(o.id, 5.0, DamageKind::EnderPearl, None, 0.0);

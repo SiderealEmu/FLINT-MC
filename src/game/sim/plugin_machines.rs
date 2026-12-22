@@ -170,7 +170,7 @@ impl Sim {
     pub(super) fn put_into(&mut self, pos: [i32; 3], mut stack: ItemStack, face: Option<Face>) -> Option<ItemStack> {
         if let (None, Some(ty)) = (face, self.by_hand(pos)) {
             if ty == "campfire" {
-                while !stack.is_empty() && self.campfire_place_food(pos, &stack) {
+                while !stack.is_empty() && self.campfire_place_food(None, pos, &stack) {
                     stack.shrink(1);
                 }
             } else if self.containers.get(&pos).is_some_and(|c| c.items[0].is_empty()) && !stack.is_empty() && self.lectern_put(pos, stack.with_count(1)) {

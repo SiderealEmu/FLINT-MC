@@ -211,15 +211,6 @@ class Places(Pair):
     def use_on(self, x, y, z, face=1):
         self.both(lambda b: b.use_on(x, y, z, face))
 
-    def entity(self, b, kind):
-        """The newest entity of a kind that a client was told of."""
-        return [e[1] for e in b.events if e[0] == "add_entity" and e[2] == kind][-1]
-
-    def use(self, uuid):
-        """Click on an entity (told by its number, asked by its UUID's last digit)."""
-        for s in self.s:
-            s.b.send(26, vi(s.ids[uuid]) + vi(0) + b"\0\0")
-
 
 def next_seq(b):
     b.dig_seq += 1
@@ -523,4 +514,5 @@ def main():
     print(f"{p.scenes} scenes, {p.bad} differ")
 
 
-main()
+if __name__ == "__main__":
+    main()
