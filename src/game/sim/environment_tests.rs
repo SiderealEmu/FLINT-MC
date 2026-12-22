@@ -110,6 +110,24 @@ fn creative_players_do_not_burn() {
     assert!(t.players[&id].env.fire <= 1, "invulnerable players burn for a tick at most");
 }
 
+/// Eyes are under water up to its surface, 8/9 of a block, or the whole block below a
+/// ceiling (`getHeightForCamera`).
+#[test]
+fn eyes_go_under_at_the_surface() {
+    let mut t = sim("env-eyes");
+    floor(&mut t, 0);
+    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    t.set_block_flags([0, 2, 0], st("water", &[("level", "0")]), 2);
+    let mut under = |t: &mut Sim, eye: f64| {
+        t.players.get_mut(&id).unwrap().snap.pos.y = eye - 1.62;
+        let p = &t.players[&id];
+        t.player_eye_in_water(p)
+    };
+    assert!(under(&mut t, 2.88) && !under(&mut t, 2.9));
+    t.set_block_flags([0, 3, 0], st("stone", &[]), 2);
+    assert!(under(&mut t, 2.9) && under(&mut t, 2.99) && !under(&mut t, 3.01));
+}
+
 #[test]
 fn players_drown_after_their_breath_runs_out() {
     let mut t = sim("env-drown");

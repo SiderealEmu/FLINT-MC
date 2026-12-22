@@ -5,7 +5,6 @@
 #   src/data/items_gen.rs   static item table (stack size, durability, food, tools, armor, Bedrock ids)
 #   assets/tags.bin         block and item tags, fully resolved
 #   assets/block_extra.bin  per-block friction, speed/jump factors, blast resistance, class
-#   assets/bedrock_creative.bin  Bedrock creative inventory: groups and entries in vanilla's order
 #
 # Inputs (environment variables, see README "Regenerating data"):
 #   VANILLA_REPORTS  java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports
@@ -13,10 +12,7 @@
 #   VANILLA_LANG     assets/minecraft/lang/en_us.json from the same jar
 #   EXTRACT_FACTS    facts.jsonl written by tools/extractor (second argument)
 #   GEYSER_MAPPINGS  a GeyserMC/mappings checkout (MIT), for Java -> Bedrock item ids
-#   DRAGONFLY        a df-mc/dragonfly checkout (MIT), for the Bedrock creative inventory layout
-#
-# Also writes assets/bedrock_creative.bin: the Bedrock creative inventory (groups and items, in
-# vanilla Bedrock's order) as Java items, so creative picks become ordinary Java item stacks.
+#   DRAGONFLY        a df-mc/dragonfly checkout (MIT), for which Bedrock items have metas, and the item tags
 import json, os, struct, glob, zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -280,81 +276,6 @@ with open(os.path.join(ROOT, 'src/data/items_gen.rs'), 'w') as f:
     f.write('\n/// Entity types, indexed by network id.\n')
     f.write('pub static ENTITY_TYPES: &[&str] = &[' + ','.join(rs(strip(k)) for k, _ in ents) + '];\n')
 print('items_gen.rs', len(rows), 'items;', len(missing_bedrock), 'without a Bedrock item:', missing_bedrock)
-
-# ---------- Bedrock creative inventory ----------
-
-java_ids = {strip(k): v['protocol_id'] for k, v in items_reg}
-rev = {}
-for key, v in items_reg:
-    g = geyser.get(key)
-    if g:
-        b = g['bedrock_identifier']
-        rev.setdefault((b, g.get('bedrock_data', 0) if b in META_VARIANT else 0), strip(key))
-# Bedrock potion ids (PotionType) -> Java potion names; 36 (decay) has no Java potion.
-BEDROCK_POTIONS = ['water', 'mundane', 'luck', 'thick', 'awkward', 'night_vision', 'long_night_vision', 'invisibility',
-    'long_invisibility', 'leaping', 'long_leaping', 'strong_leaping', 'fire_resistance', 'long_fire_resistance',
-    'swiftness', 'long_swiftness', 'strong_swiftness', 'slowness', 'long_slowness', 'water_breathing',
-    'long_water_breathing', 'healing', 'strong_healing', 'harming', 'strong_harming', 'poison', 'long_poison',
-    'strong_poison', 'regeneration', 'long_regeneration', 'strong_regeneration', 'strength', 'long_strength',
-    'strong_strength', 'weakness', 'long_weakness', None, 'turtle_master', 'long_turtle_master',
-    'strong_turtle_master', 'slow_falling', 'long_slow_falling', 'strong_slowness', 'wind_charged', 'weaving',
-    'oozing', 'infested']
-BEDROCK_ENCHANTS = ['protection', 'fire_protection', 'feather_falling', 'blast_protection', 'projectile_protection',
-    'thorns', 'respiration', 'depth_strider', 'aqua_affinity', 'sharpness', 'smite', 'bane_of_arthropods',
-    'knockback', 'fire_aspect', 'looting', 'efficiency', 'silk_touch', 'unbreaking', 'fortune', 'power', 'punch',
-    'flame', 'infinity', 'luck_of_the_sea', 'lure', 'frost_walker', 'mending', 'binding_curse', 'vanishing_curse',
-    'impaling', 'riptide', 'loyalty', 'channeling', 'multishot', 'piercing', 'quick_charge', 'soul_speed',
-    'swift_sneak', 'wind_burst', 'density', 'breach', 'lunge']
-GOAT_HORNS = ['ponder_goat_horn', 'sing_goat_horn', 'seek_goat_horn', 'feel_goat_horn', 'admire_goat_horn',
-    'call_goat_horn', 'yearn_goat_horn', 'dream_goat_horn']
-assert all(os.path.exists(f'{DATA}/enchantment/{e}.json') for e in BEDROCK_ENCHANTS)
-
-def creative_entry(e):
-    """(java item, extra kind, extra a, extra b) or None when Java has no such item."""
-    name, meta, nbt = e['name'], e.get('meta', 0), e.get('nbt') or {}
-    if name in ('minecraft:potion', 'minecraft:splash_potion', 'minecraft:lingering_potion'):
-        p = BEDROCK_POTIONS[meta] if meta < len(BEDROCK_POTIONS) else None
-        return (strip(name), 2, p, 0) if p else None
-    if name == 'minecraft:arrow' and meta > 0:
-        p = BEDROCK_POTIONS[meta - 1] if meta - 1 < len(BEDROCK_POTIONS) else None
-        return ('tipped_arrow', 2, p, 0) if p else None
-    if name == 'minecraft:enchanted_book':
-        ench = nbt.get('ench', [])
-        if len(ench) != 1 or ench[0]['id'] >= len(BEDROCK_ENCHANTS): return None
-        return ('enchanted_book', 1, BEDROCK_ENCHANTS[ench[0]['id']], ench[0]['lvl'])
-    if name == 'minecraft:goat_horn':
-        return ('goat_horn', 3, GOAT_HORNS[meta], 0) if meta < len(GOAT_HORNS) else None
-    if name == 'minecraft:ominous_bottle':
-        return ('ominous_bottle', 4, None, meta)
-    if nbt == {'Type': 0} or nbt.get('Fireworks', {}).get('Explosions') == []:
-        nbt = {}  # a plain banner; a rocket without stars
-    if nbt:
-        return None  # firework, firework-star and ominous-banner presets
-    j = rev.get((name, meta)) or (rev.get((name, 0)) if meta == 0 or e.get('block_properties') is not None else None)
-    return (j, 0, None, 0) if j else None
-
-out = bytearray()
-groups = creative['groups']
-out += struct.pack('<H', len(groups))
-for g in groups:
-    icon = creative_entry(g['icon']) if g.get('icon', {}).get('name') else None
-    out += bytes([g['category']]) + s8(g['name']) + struct.pack('<H', java_ids[icon[0]] if icon else 0xFFFF)
-entries, seen, skipped = [], set(), []
-for e in creative['items']:
-    c = creative_entry(e)
-    if not c:
-        skipped.append(e['name'] + ':' + str(e.get('meta', 0))); continue
-    key = c
-    if key in seen: continue
-    seen.add(key)
-    entries.append((c, e.get('group_index', 0)))
-out += struct.pack('<H', len(entries))
-for (j, kind, a, b), gi in entries:
-    out += struct.pack('<HHB', java_ids[j], gi, kind)
-    if kind in (1, 2, 3): out += s8(a)
-    if kind in (1, 4): out += bytes([b])
-open(f'{OUT}/bedrock_creative.bin', 'wb').write(out)
-print('bedrock_creative.bin', len(groups), 'groups,', len(entries), 'items,', len(out), 'bytes; skipped', len(skipped), skipped[:40])
 
 # ---------- Bedrock item tags (for recipe ingredients sent to Bedrock clients) ----------
 # One line per tag: "<tag> <item> <item> ...", from Dragonfly's dump of the vanilla tags.

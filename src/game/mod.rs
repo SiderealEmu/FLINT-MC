@@ -57,6 +57,7 @@ pub mod vibration;
 mod wire;
 
 pub use item::ItemStack;
+pub(crate) use sim::splash_data;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
 pub use sim::{CmdSettings, JigsawRequest, SbRequest, Settings, TibRequest, bedrock_structure_actor, start_packs};
 
@@ -437,7 +438,7 @@ pub enum Event {
     /// A Bedrock level sound that player `id` makes as an entity (a burp, the swish of a
     /// hit): sent with the player's entity type and id, as Mojang's server does. Java
     /// players get nothing (they get `Sound`).
-    PlayerSound { id: i32, pos: [f64; 3], name: &'static str },
+    PlayerSound { id: i32, pos: [f64; 3], name: &'static str, extra: i32 },
     /// A Bedrock level sound that player `id` makes on the block `block` (0: on none), such as
     /// "land". Java players get nothing.
     PlayerBlockSound { id: i32, pos: [f64; 3], name: &'static str, block: u16 },

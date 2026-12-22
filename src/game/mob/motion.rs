@@ -937,6 +937,13 @@ pub fn fluid_height(v: &dyn BlockView, f: Fluid, x: i32, y: i32, z: i32) -> f32 
     if fluid::of(v.block(x, y + 1, z)).kind == f.kind { 1.0 } else { f.own_height() }
 }
 
+/// `FluidState.getHeightForCamera`: up to where eyes are in the fluid. Under a sturdy block a
+/// source fills its whole block; `top` is its surface.
+pub fn camera_top(v: &dyn BlockView, source: bool, y: i32, top: f64, [x, z]: [i32; 2]) -> f64 {
+    use crate::data::behavior::{Support, sturdy};
+    if source && sturdy(v.block(x, y + 1, z), 0, Support::Full) { y as f64 + 1.0 } else { top }
+}
+
 /// Whether a block face is sturdy enough to bend a falling fluid's current
 /// (`isFaceSturdy` approximated by a collision box covering the face).
 fn face_sturdy(state: u16, dir: (i32, i32)) -> bool {
@@ -1053,7 +1060,7 @@ fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
                 }
                 let (c, ci) = if f.is_water() { (&mut m.water, 0) } else { (&mut m.lava, 1) };
                 c.pos = Some([x, y, z]);
-                if x == ex && z == ez && eye_y >= bottom && eye_y <= top {
+                if x == ex && z == ez && eye_y >= bottom && eye_y <= camera_top(cx.view, f.is_source(), y, top, [x, z]) {
                     c.eyes = true;
                 }
                 c.height = c.height.max(top - entity_y);

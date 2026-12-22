@@ -197,13 +197,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   default or Bedrock's ([Combat and reach](combat.md)). Player data (inventory, health,
   food, XP, position) is saved in vanilla's `players/data/<uuid>.dat` format, and vanilla
   26.4.1 reads Flint's saves.
-- Creative mode: Java creative inventory, and Bedrock's creative inventory with vanilla's
-  1,930 entries in 124 groups (enchanted books, potions, goat horns and so on).
+- Creative mode: Java creative inventory, and Bedrock's creative inventory with
+  Mojang's 2,015 entries in 124 groups, in its order (enchanted books, potions, stews,
+  fireworks, goat horns and so on; its potion of decay, which Java lacks, is a potion with
+  Wither II for 40 seconds).
 - Bedrock uses server-authoritative inventory (item stack requests): moves, swaps, drops,
   creative picks and creative destroy are checked by the server and answered per request.
 - Crafting (both editions): all 1,815 vanilla crafting, cooking, stonecutting and smithing recipes, the 2×2 grid and the crafting table,
   shift-crafting, the recipe book (unlocks, ghost recipes, filling the grid or a furnace)
-  and Bedrock's recipe list and auto-craft.
+  and Bedrock's recipe list and auto-craft. That list names smelting and campfire recipes,
+  tipped arrows, stews and fireworks too, and turns on the recipes built into the Bedrock
+  game: mending two tools, fireworks, decorated pots, banners on shields, and copying
+  banners, books and maps.
 - Storage (both editions): chests, trapped and copper chests, double chests, barrels, ender
   chests, shulker boxes, hoppers, dispensers and droppers. Several players can share one
   screen, lids and sounds play, a block on top keeps a chest shut, locks and loot tables are
@@ -1917,15 +1922,14 @@ environment variables:
   `tools/bedrock_states.py` adds what those tables lack (blocks new in 26.4, connections, corners).
 - `DRAGONFLY`: a df-mc/dragonfly checkout, for the Bedrock item table.
 
-`tools/gen_items.py` regenerates the item data (`src/data/items_gen.rs`, item tags and
-`assets/bedrock_creative.bin`) from:
+`tools/gen_items.py` regenerates the item data (`src/data/items_gen.rs` and item tags) from:
 
 - `VANILLA_REPORTS` and `VANILLA_DATA`: the reports and the `data/` folder of the vanilla
   server jar.
 - `VANILLA_LANG`: the `en_us.json` language file from the vanilla client assets, for item
   names (the anvil compares a new name against the item's own).
 - `GEYSER_MAPPINGS`: a GeyserMC/mappings checkout, for Java-to-Bedrock item ids.
-- `DRAGONFLY`: a df-mc/dragonfly checkout, for the layout of Bedrock's creative inventory.
+- `DRAGONFLY`: a df-mc/dragonfly checkout, for Bedrock's item tags and which items have a meta.
 
 `tools/gen_interact.py` regenerates `src/data/interact_gen.rs` (what a composter takes and
 with which chance, each potted plant as a Bedrock block state, and the song each music disc
@@ -1934,6 +1938,9 @@ plays) from `VANILLA_REPORTS`, `VANILLA_DATA` and `MINECRAFT_DATA`.
 `tools/gen_voxel_shapes.py` regenerates `assets/bedrock_voxel_shapes.bin`, the block collision
 shapes Bedrock games get before StartGame, from dragonfly's
 `server/world/voxel_shapes.nbt` (vanilla's shapes, captured from Bedrock Dedicated Server).
+
+`tools/gen_bedrock_creative.py` regenerates `assets/bedrock_creative.bin`, Bedrock's creative
+inventory as Java items, from a `bedrock_diff` recording of Mojang's Bedrock server.
 
 `tools/gen_bedrock_item_blocks.py` regenerates `assets/bedrock_item_blocks.txt`, the block
 id each Bedrock block item carries, from a `bedrock_diff` recording of Mojang's Bedrock
