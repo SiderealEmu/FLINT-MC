@@ -34,6 +34,7 @@
 
 use super::cuts;
 use super::doors;
+use super::fences;
 use super::mobs::{self, OwnMob};
 use super::models::{self, Model};
 use super::sounds::{self, Sound};
@@ -51,7 +52,7 @@ use crate::skin::image::Image;
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 
@@ -102,6 +103,38 @@ pub struct Item {
     pub java_cooldown: (u16, Vec<u8>),
     /// The behaviour as the plugin wrote it, to see whether a reload changed it.
     pub behaviour: String,
+}
+
+impl Item {
+    /// The tab of Bedrock's creative inventory it is in.
+    pub fn tab(&self) -> Tab {
+        match self.block {
+            _ if self.plant => Tab::Nature,
+            Some(_) => Tab::Construction,
+            None => Tab::Items,
+        }
+    }
+}
+
+/// The tabs of Bedrock's creative inventory that plugin items are in (3 is equipment).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Tab {
+    Construction = 1,
+    Nature = 2,
+    Items = 4,
+}
+
+/// A plugin's own category in a tab of Bedrock's creative inventory.
+#[derive(Debug, PartialEq)]
+pub struct Category {
+    pub tab: Tab,
+    /// The key of its name in the pack's texts (`gems:itemGroup.name`).
+    pub key: String,
+    /// The plugin's name, which players see.
+    pub display: String,
+    /// What is in it (indices into `Registry::items`), in the order the plugin declared it.
+    /// The first one is its picture.
+    pub items: Vec<usize>,
 }
 
 /// What a plugin block drops.
@@ -263,6 +296,8 @@ pub struct Registry {
     pub items: Vec<Item>,
     /// By id: the `k`th is the `k`th plugin block of the block registry.
     pub blocks: Vec<Block>,
+    /// The plugins' categories in Bedrock's creative inventory, by tab and then by name.
+    pub categories: Vec<Category>,
     /// By id: the `k`th has the `k`th icon character.
     pub icons: Vec<Icon>,
     /// By id.
@@ -422,6 +457,9 @@ fn like_problem(b: &CustomBlock) -> Option<String> {
         BlockShape::Door => "doors",
         BlockShape::Trapdoor => "trapdoors",
         BlockShape::Gate => "fence gates",
+        BlockShape::Fence => "fences",
+        BlockShape::Wall => "walls",
+        BlockShape::Pane => "panes",
         BlockShape::Cube | BlockShape::Slab | BlockShape::Rod => return None,
     };
     let sides = sides_of(b);
@@ -440,7 +478,9 @@ fn like_problem(b: &CustomBlock) -> Option<String> {
         "have pictures for their sides, top and bottom only"
     } else if b.shape == BlockShape::Door && has(&[2, 3, 4, 5, 6]) {
         "have a picture for the lower half and one for the upper (`top`) only"
-    } else if matches!(b.shape, BlockShape::Trapdoor | BlockShape::Gate) && has(&[1, 2, 3, 4, 5, 6]) {
+    } else if b.shape == BlockShape::Pane && has(&[2, 3, 4, 5, 6]) {
+        "have a picture for the pane and one for its edge (`top`) only"
+    } else if matches!(b.shape, BlockShape::Trapdoor | BlockShape::Gate | BlockShape::Fence | BlockShape::Wall) && has(&[1, 2, 3, 4, 5, 6]) {
         "have one picture only"
     } else {
         return None;
@@ -639,6 +679,8 @@ fn icon_problem(ic: &CustomIcon) -> Option<String> {
 /// What the plugins declared.
 #[derive(Default)]
 pub struct Declared {
+    /// Each plugin's id and the name players see.
+    pub names: Vec<(String, String)>,
     /// `(plugin id, item)`.
     pub items: Vec<(String, CustomItem)>,
     pub blocks: Vec<(String, CustomBlock)>,
@@ -661,6 +703,9 @@ pub struct Declared {
 /// What the plugins declared with everything wrong left out, in the order the server
 /// keeps it. Checking touches no game table, so it can run before any is built.
 pub struct Checked {
+    names: Vec<(String, String)>,
+    /// The ids of the blocks and items as the plugins declared them, blocks first.
+    order: Vec<String>,
     items: Vec<(String, CustomItem)>,
     blocks: Vec<(String, CustomBlock)>,
     icons: Vec<(String, CustomIcon)>,
@@ -737,7 +782,7 @@ fn settle(plugin: &str, b: &mut CustomBlock, models: &[Model]) {
         }
     }
     match b.shape {
-        BlockShape::Stairs | BlockShape::Halves | BlockShape::Trapdoor => b.waterlogs = true,
+        BlockShape::Stairs | BlockShape::Halves | BlockShape::Trapdoor | BlockShape::Fence | BlockShape::Wall | BlockShape::Pane => b.waterlogs = true,
         BlockShape::Door | BlockShape::Gate => b.waterlogs = false,
         BlockShape::Cube | BlockShape::Slab | BlockShape::Rod => {}
     }
@@ -781,7 +826,7 @@ pub fn check(mut declared: Declared) -> Checked {
             settle(&plugin, &mut b, &models);
             if states + body_of(&b).states() > blocks::MAX_CUSTOM {
                 left_out.push(format!(
-                    "the block {id} is left out: the server holds at most {} states of plugin blocks, all plugins together (stairs have 80 of them, a slab has 6, a door or trapdoor 64, a gate 32)",
+                    "the block {id} is left out: the server holds at most {} states of plugin blocks, all plugins together (stairs have 80 of them, a slab has 6, a door or trapdoor 64, a gate, fence or pane 32, a wall 324)",
                     blocks::MAX_CUSTOM
                 ));
                 continue;
@@ -847,6 +892,7 @@ pub fn check(mut declared: Declared) -> Checked {
             icons.push((id, ic));
         }
     }
+    let order = blocks.iter().map(|(id, _)| id.clone()).chain(items.iter().map(|(id, _)| id.clone())).collect();
     // By id, so that ids on the wire, in the block tables and in text do not depend on
     // the order plugins load in.
     items.sort_by(|a, b| a.0.cmp(&b.0));
@@ -854,13 +900,10 @@ pub fn check(mut declared: Declared) -> Checked {
     icons.sort_by(|a, b| a.0.cmp(&b.0));
     // Stairs, doors and the like past the last spare states of vanilla's look like those on
     // Java. The first ones by their ids have the spare ones (`java_blocks`).
-    let mut shapes: BTreeMap<blocks::Shape, Vec<&(String, CustomBlock)>> = BTreeMap::new();
-    for b in blocks.iter().filter(|(_, b)| shape_of(b).properties().is_some()) {
-        shapes.entry(shape_of(&b.1)).or_default().push(b);
-    }
-    for (shape, of_shape) in shapes {
-        let room = java_blocks::pools(body_of(&of_shape[0].1)).first().map_or(0, |pool| pool.capacity());
-        let kind = match shape {
+    let bodies: Vec<blocks::Body> = blocks.iter().map(|(_, b)| body_of(b)).collect();
+    for ((id, _), body) in blocks.iter().zip(&bodies).zip(java_blocks::find_room(&bodies)).filter(|(_, room)| !room).map(|(b, _)| b) {
+        let room = java_blocks::pools(*body).iter().map(|pool| pool.capacity()).min().unwrap_or(0);
+        let kind = match body.shape {
             blocks::Shape::Stairs => "stairs",
             blocks::Shape::Halves => "slabs",
             blocks::Shape::Door(blocks::Opens::Wood) => "doors that sound like wood",
@@ -869,11 +912,11 @@ pub fn check(mut declared: Declared) -> Checked {
             blocks::Shape::Trapdoor(blocks::Opens::Wood) => "trapdoors that sound like wood",
             blocks::Shape::Trapdoor(blocks::Opens::Copper) => "trapdoors that sound like copper",
             blocks::Shape::Trapdoor(blocks::Opens::Iron) => "trapdoors that only redstone opens",
+            blocks::Shape::Fence | blocks::Shape::Wall => "fences and walls (with rods that stand, which take the same room)",
+            blocks::Shape::Pane => "panes",
             _ => "fence gates",
         };
-        for (id, _) in of_shape.into_iter().skip(room) {
-            log::warn!("Java players see a vanilla block in place of {id}: of all plugins' {kind}, {room} can have a look of their own there");
-        }
+        log::warn!("Java players see a vanilla block in place of {id}: of all plugins' {kind}, {room} can have a look of their own there");
     }
     // A block that drops an item nobody knows drops itself.
     let known: Vec<String> = items.iter().map(|(id, _)| id.clone()).chain(blocks.iter().map(|(id, _)| id.clone())).collect();
@@ -910,7 +953,34 @@ pub fn check(mut declared: Declared) -> Checked {
         _ => None,
     });
     let sounds = sounds::check(declared.sounds, &mut left_out);
-    Checked { items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, left_out }
+    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, left_out }
+}
+
+/// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
+/// has something in. `order` is the items as the plugins declared them, `names` the plugins'.
+fn categories(items: &[Item], order: impl Iterator<Item = usize>, names: &[(String, String)]) -> Vec<Category> {
+    let mut found: BTreeMap<(Tab, &str), Vec<usize>> = BTreeMap::new();
+    for i in order {
+        found.entry((items[i].tab(), split(&items[i].id).0)).or_default().push(i);
+    }
+    let mut all: Vec<Category> = found
+        .into_iter()
+        .map(|((tab, plugin), items)| {
+            // (On one line, as the pack's texts have it.)
+            let name = names.iter().find(|(id, _)| id == plugin).map(|(_, name)| name.split_whitespace().collect::<Vec<_>>().join(" "));
+            let display = name.filter(|name| !name.is_empty() && name != plugin).unwrap_or_else(|| spelled(plugin));
+            Category { tab, key: format!("{plugin}:itemGroup.name"), display, items }
+        })
+        .collect();
+    // (By key where two plugins have the same name.)
+    all.sort_by(|a, b| (a.tab, a.display.to_lowercase(), &a.key).cmp(&(b.tab, b.display.to_lowercase(), &b.key)));
+    all
+}
+
+/// A name for a plugin that gives none but its id: "Warp Gates" for `warp-gates`.
+fn spelled(id: &str) -> String {
+    let word = |w: &str| w[..1].to_uppercase() + &w[1..];
+    id.split(['-', '_']).filter(|w| !w.is_empty()).map(word).collect::<Vec<_>>().join(" ")
 }
 
 /// How many of an item fit in a slot: what the plugin said, but one for anything that
@@ -1050,7 +1120,7 @@ impl Registry {
         if checked.is_empty() {
             return None;
         }
-        let Checked { items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -1064,13 +1134,13 @@ impl Registry {
         let mut item_of_block = vec![0usize; declared.len()];
         let mut item_art: Vec<Option<ItemArt>> = Vec::new();
         // A plant's item is a flat picture, on Bedrock an item of its own that places the plant,
-        // as that of vanilla's red shrub is. So is a door's, and that of any block that has a
-        // picture for it.
+        // as that of vanilla's red shrub is. So is a door's, a pane's, and that of any block that
+        // has a picture for it.
         let flat: Vec<Option<Cow<[u8]>>> = declared
             .iter()
             .map(|(_, b)| match &b.item_texture {
                 Some(own) => Some(Cow::Borrowed(own.as_slice())),
-                None if b.plant.is_some() => Some(Cow::Borrowed(b.texture.as_slice())),
+                None if b.plant.is_some() || b.shape == BlockShape::Pane => Some(Cow::Borrowed(b.texture.as_slice())),
                 None if b.shape == BlockShape::Door => Some(Cow::Owned(door_icon(&b.texture, b.top.as_ref().unwrap_or(&b.texture)))),
                 None => None,
             })
@@ -1169,6 +1239,7 @@ impl Registry {
                             match model {
                                 Some(m) => pictures.extend(models[m].keys.iter().map(|key| (key.clone(), model_picture(&model_names[m], key)))),
                                 None if matches!(shape, blocks::Shape::Door(_)) => pictures.push((doors::UPPER.into(), textures[1].clone())),
+                                None if shape == blocks::Shape::Pane => pictures.push((fences::EDGE.into(), textures[1].clone())),
                                 None => pictures.extend(
                                     FACES.iter().zip(&textures[1..]).filter(|(_, t)| **t != textures[0]).map(|(face, t)| (face.to_string(), t.clone())),
                                 ),
@@ -1183,6 +1254,7 @@ impl Registry {
                                     (None, blocks::Shape::Stairs | blocks::Shape::Halves) => {
                                         cuts::bedrock_geometry(cuts::fills(shape, cuts::dry_states(shape)[0]))
                                     }
+                                    (None, _) if fences::is_joined(shape) => format!("geometry.{}", fences::geometry(shape)),
                                     (None, _) if shape.has_power() => {
                                         let first = doors::looks(shape).first().and_then(|&s| doors::pose(shape, s));
                                         first.map_or_else(|| FULL_CUBE.into(), |pose| format!("geometry.{}", pose.geometry()))
@@ -1212,7 +1284,8 @@ impl Registry {
         let icons: Vec<Icon> =
             pictures.iter().enumerate().filter_map(|(i, (id, _))| Some(Icon { id: id.clone(), ch: char::from_u32(FIRST_ICON + i as u32)? })).collect();
         let icon_textures: Vec<&[u8]> = pictures.iter().map(|(_, ic)| ic.texture.as_slice()).collect();
-        let by_id = items.iter().enumerate().map(|(i, it)| (it.id.clone(), i)).collect();
+        let by_id: HashMap<String, usize> = items.iter().enumerate().map(|(i, it)| (it.id.clone(), i)).collect();
+        let categories = categories(&items, order.iter().filter_map(|id| by_id.get(id).copied()), &names);
         let block_by_id = blocks.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect();
         let icon_by_id = icons.iter().enumerate().map(|(i, ic)| (ic.id.clone(), i)).collect();
         // (Nothing keeps a plugin from naming a model `mob_beetle` next to its mob `beetle`.)
@@ -1223,9 +1296,10 @@ impl Registry {
         }
         let mut reg = Registry {
             java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, on_screen),
-            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs),
+            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &categories),
             carrier,
             items,
+            categories,
             blocks,
             icons,
             models,
@@ -1503,7 +1577,8 @@ impl Registry {
         })
     }
 
-    /// Whether two registries hold the same content (a reload found nothing new).
+    /// Whether two registries hold the same content (a reload found nothing new). The order the
+    /// plugins declared it in does not count.
     pub fn same_as(&self, other: &Registry) -> bool {
         self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs
     }
@@ -1632,6 +1707,9 @@ fn shape_of(b: &CustomBlock) -> blocks::Shape {
         BlockShape::Door => blocks::Shape::Door(opens(b)),
         BlockShape::Trapdoor => blocks::Shape::Trapdoor(opens(b)),
         BlockShape::Gate => blocks::Shape::Gate,
+        BlockShape::Fence => blocks::Shape::Fence,
+        BlockShape::Wall => blocks::Shape::Wall,
+        BlockShape::Pane => blocks::Shape::Pane,
     }
 }
 
@@ -1729,6 +1807,10 @@ pub fn shape_box(shape: blocks::Shape, turn: blocks::Turn) -> ([f32; 3], [f32; 3
         (blocks::Shape::Door(_), _) => ([0.0, 0.0, 13.0], [16.0; 3]),
         (blocks::Shape::Trapdoor(_), _) => ([0.0; 3], [16.0, 3.0, 16.0]),
         (blocks::Shape::Gate, _) => ([0.0, 0.0, 6.0], [16.0, 16.0, 10.0]),
+        // (Their posts: see `fences`.)
+        (blocks::Shape::Fence, _) => ([6.0, 0.0, 6.0], [10.0, 16.0, 10.0]),
+        (blocks::Shape::Wall, _) => ([4.0, 0.0, 4.0], [12.0, 16.0, 12.0]),
+        (blocks::Shape::Pane, _) => ([7.0, 0.0, 7.0], [9.0, 16.0, 9.0]),
     }
 }
 
@@ -1894,11 +1976,14 @@ fn java_pack(
             } else if b.shape.properties().is_some() {
                 let textures = match b.shape {
                     blocks::Shape::Door(_) => serde_json::json!({ "bottom": side, "top": top }),
-                    blocks::Shape::Trapdoor(_) | blocks::Shape::Gate => serde_json::json!({ "texture": side }),
+                    blocks::Shape::Trapdoor(_) | blocks::Shape::Gate | blocks::Shape::Fence => serde_json::json!({ "texture": side }),
+                    blocks::Shape::Wall => serde_json::json!({ "wall": side }),
+                    blocks::Shape::Pane => serde_json::json!({ "pane": side, "edge": top }),
                     _ => serde_json::json!({ "side": side, "top": top, "bottom": bottom }),
                 };
                 let of_doors = doors::java_models(b.shape).iter().map(|(_, folder, parent)| (folder, parent));
-                for (folder, parent) in cuts::java_models(b.shape).iter().map(|(folder, parent)| (folder, parent)).chain(of_doors) {
+                let of_others = cuts::java_models(b.shape).iter().chain(fences::java_models(b.shape)).map(|(folder, parent)| (folder, parent));
+                for (folder, parent) in of_others.chain(of_doors) {
                     let model = serde_json::json!({ "parent": format!("minecraft:block/{parent}"), "textures": textures });
                     zip.file(&format!("assets/{ns}/models/block/{folder}{file}.json"), &json(model));
                 }
@@ -1940,9 +2025,23 @@ fn java_pack(
     }
     let states = plugin_states(blocks);
     for carrier in java_blocks::carriers(bodies(blocks)) {
+        // The models each of its states is drawn with, and for one of a shape that is put
+        // together also the states each model is there in.
         let mut variants = serde_json::Map::new();
-        for java_blocks::Variant { name: variant, carries, own } in carrier.variants {
+        let mut parts: Vec<(serde_json::Value, Vec<usize>)> = Vec::new();
+        for (at, java_blocks::Variant { name: variant, carries, own }) in carrier.variants.into_iter().enumerate() {
             let shown = match carries {
+                Some(i) if fences::is_joined(blocks[states[i].0].shape) => {
+                    let (k, stand) = states[i];
+                    let b = &blocks[k];
+                    let (ns, file) = (split(&b.id).0, b.java_model(stand.value));
+                    let part = |(folder, y)| {
+                        let mut v = serde_json::json!({ "model": format!("{ns}:block/{folder}{file}") });
+                        set_turn(&mut v, (0, y), b.shape != blocks::Shape::Pane);
+                        v
+                    };
+                    fences::java_parts(b.shape, java_blocks::drawn(b.shape, stand.way)).into_iter().map(part).collect()
+                }
                 Some(i) => {
                     let (k, stand) = states[i];
                     let (ns, name) = split(&blocks[k].id);
@@ -1961,17 +2060,46 @@ fn java_pack(
                     };
                     let mut v = serde_json::json!({ "model": format!("{ns}:block/{folder}{}", blocks[k].java_model(stand.value)) });
                     set_turn(&mut v, (x, y), locked);
-                    v
+                    vec![v]
                 }
                 None => {
-                    let mut v = serde_json::json!({ "model": format!("minecraft:block/{}", own.name) });
-                    set_turn(&mut v, own.turned, own.locked);
-                    v
+                    let model = |own: java_blocks::Model| {
+                        let mut v = serde_json::json!({ "model": format!("minecraft:block/{}", own.name) });
+                        set_turn(&mut v, own.turned, own.locked);
+                        v
+                    };
+                    own.into_iter().map(model).collect()
                 }
             };
-            variants.insert(variant, shown);
+            if carrier.joined.is_none() {
+                variants.extend(shown.into_iter().map(|v| (variant.clone(), v)));
+                continue;
+            }
+            for v in shown {
+                match parts.iter_mut().find(|(model, _)| *model == v) {
+                    Some((_, there)) => there.push(at),
+                    None => parts.push((v, vec![at])),
+                }
+            }
         }
-        zip.file(&format!("assets/minecraft/blockstates/{}.json", carrier.name), &json(serde_json::json!({ "variants": variants })));
+        let file = match carrier.joined {
+            Some(shape) => {
+                let when = |one: Vec<(&'static str, Vec<&'static str>)>| -> serde_json::Value {
+                    one.into_iter().map(|(name, values)| (name.to_string(), values.join("|").into())).collect::<serde_json::Map<_, _>>().into()
+                };
+                let part = |(model, there): (serde_json::Value, Vec<usize>)| {
+                    let any: Vec<_> = java_blocks::conditions(shape, there.into_iter()).into_iter().map(when).collect();
+                    // (One condition that asks for nothing is one that always holds.)
+                    if any.iter().any(|one| one == &serde_json::json!({})) {
+                        return serde_json::json!({ "apply": model });
+                    }
+                    serde_json::json!({ "when": { "OR": any }, "apply": model })
+                };
+                serde_json::json!({ "multipart": parts.into_iter().map(part).collect::<Vec<_>>() })
+            }
+            None => serde_json::json!({ "variants": variants }),
+        };
+        zip.file(&format!("assets/minecraft/blockstates/{}.json", carrier.name), &json(file));
     }
     for m in models {
         models::java_files(m, &mut zip);
@@ -2058,8 +2186,13 @@ fn bedrock_pack(
     models: &[Model],
     added_sounds: &[Sound],
     own_mobs: &[OwnMob],
+    categories: &[Category],
 ) -> BedrockPack {
     let mut lang = String::new();
+    // (A plugin has the same name in every tab.)
+    for (key, display) in categories.iter().map(|c| (&c.key, &c.display)).collect::<BTreeMap<_, _>>() {
+        lang.push_str(&format!("{key}={display}\n"));
+    }
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut atlas = serde_json::Map::new();
     for (it, art) in items.iter().zip(item_art) {
@@ -2101,6 +2234,7 @@ fn bedrock_pack(
         let mut shapes: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
         let mut cut_shapes: BTreeMap<String, cuts::Fills> = BTreeMap::new();
         let mut door_shapes: BTreeMap<String, doors::Pose> = BTreeMap::new();
+        let mut joined: BTreeSet<blocks::Shape> = BTreeSet::new();
         for (b, d) in blocks.iter().flat_map(|b| b.drawn.iter().map(move |d| (b, d))) {
             if let Some(m) = d.model.map(|m| &models[m]) {
                 let (ns, name) = split(&m.id);
@@ -2111,6 +2245,8 @@ fn bedrock_pack(
                         files.push((format!("textures/blocks/{ns}/model/{name}/{key}.png"), png.clone()));
                     }
                 }
+            } else if fences::is_joined(b.shape) {
+                joined.insert(b.shape);
             } else if b.shape.has_power() {
                 for pose in doors::looks(b.shape).into_iter().filter_map(|s| doors::pose(b.shape, s)) {
                     door_shapes.entry(pose.geometry()).or_insert(pose);
@@ -2131,6 +2267,17 @@ fn bedrock_pack(
         for (name, pose) in door_shapes {
             let geo = models::block_geometry(&format!("geometry.{name}"), &pose.elements(), |picture| (picture == 1).then(|| doors::UPPER.to_string()));
             files.push((format!("models/blocks/{name}.geo.json"), json(geo)));
+        }
+        for shape in joined {
+            let name = fences::geometry(shape);
+            let bones = fences::bones(shape);
+            let named: Vec<_> = bones.iter().map(|b| (b.name.as_str(), b.elements.as_slice())).collect();
+            let geo = models::bones_geometry(&format!("geometry.{name}"), &named, |picture| (picture == 1).then(|| fences::EDGE.to_string()));
+            files.push((format!("models/blocks/{name}.geo.json"), json(geo)));
+            if let Some(item) = fences::item(shape) {
+                let name = fences::item_geometry(shape);
+                files.push((format!("models/blocks/{name}.geo.json"), json(models::block_geometry(&format!("geometry.{name}"), &item, |_| None))));
+            }
         }
         for (name, way) in cut_shapes {
             let geo = json(models::block_geometry(&cuts::bedrock_geometry(way), &way.elements(), |_| None));
@@ -2415,7 +2562,18 @@ pub mod tests {
                 ..block("yard_hatch", "Yard Hatch")
             };
             let shard = CustomItem { max_stack: 16, ..item("shard", "Shard") };
-            let yard = [yard_slab, yard_stairs, yard_door, yard_gate, yard_hatch];
+            // A wooden fence, a wall, and a metal pane with an edge of another picture.
+            let yard_fence = CustomBlock { hardness: 2.0, shape: BlockShape::Fence, ..wooden(block("yard_fence", "Yard Fence")) };
+            let yard_wall = CustomBlock { shape: BlockShape::Wall, ..block("yard_wall", "Yard Wall") };
+            let yard_pane = CustomBlock {
+                material: BlockMaterial::Metal,
+                hardness: 1.0,
+                shape: BlockShape::Pane,
+                texture: png(16, [200, 220, 240, 0]),
+                top: Some(png(16, [120, 130, 140, 255])),
+                ..block("yard_pane", "Yard Pane")
+            };
+            let yard = [yard_slab, yard_stairs, yard_door, yard_gate, yard_hatch, yard_fence, yard_wall, yard_pane];
             let blocks = [planks, stone, krate, window, shaft, step, axle, herb, bin].into_iter().chain(yard);
             let declared = Declared {
                 items: vec![("flint_test".into(), shard)],
@@ -2714,6 +2872,38 @@ pub mod tests {
         assert!(cooldown_named("gems:none").is_none() && cooldown_named("minecraft:air").is_none());
     }
 
+    /// Every plugin has a category of its own in each tab it has something in, with its things
+    /// in the order it declared them.
+    #[test]
+    fn plugins_have_categories_of_their_own() {
+        let of = |plugin: &str, names: &[&str]| names.iter().map(|n| (plugin.to_string(), item(n, n))).collect::<Vec<_>>();
+        let declared = Declared {
+            names: vec![("zoo".into(), "Animals\nand more".into()), ("gems".into(), "gems".into())],
+            items: [of("zoo", &["whip"]), of("gems", &["ruby", "amber"]), of("name-less", &["thing"])].concat(),
+            blocks: vec![("gems".into(), block("ruby_block", "Block of Ruby")), ("gems".into(), block("altar", "Altar"))],
+            ..Default::default()
+        };
+        let reg = Registry::build(check(declared), 900).expect("content");
+        let seen: Vec<(Tab, &str, &str, Vec<&str>)> = reg
+            .categories
+            .iter()
+            .map(|c| (c.tab, c.key.as_str(), c.display.as_str(), c.items.iter().map(|&i| reg.items[i].id.as_str()).collect()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (Tab::Construction, "gems:itemGroup.name", "Gems", vec!["gems:ruby_block", "gems:altar"]),
+                (Tab::Items, "zoo:itemGroup.name", "Animals and more", vec!["zoo:whip"]),
+                (Tab::Items, "gems:itemGroup.name", "Gems", vec!["gems:ruby", "gems:amber"]),
+                (Tab::Items, "name-less:itemGroup.name", "Name Less", vec!["name-less:thing"]),
+            ]
+        );
+        let bedrock = super::super::zip::read(&reg.bedrock.zip);
+        let lang = String::from_utf8(file(&bedrock, "texts/en_US.lang").to_vec()).unwrap();
+        assert_eq!(lang.matches("gems:itemGroup.name=Gems\n").count(), 1, "{lang}");
+        assert!(lang.contains("zoo:itemGroup.name=Animals and more\n"), "{lang}");
+    }
+
     #[test]
     fn stacks_carry_the_item_and_bad_items_are_left_out() {
         let declared = vec![
@@ -2855,7 +3045,7 @@ pub mod tests {
         assert!(java.iter().any(|(n, _)| n == "assets/flint_test/textures/block/crate_front.png"));
         let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
         let ways = plugin_states(&test.blocks);
-        assert_eq!(ways.len(), 34 + 6 + 80 + 160, "the states of the slab, the stairs, the door, the gate and the trapdoor come last");
+        assert_eq!(ways.len(), 34 + 6 + 80 + 160 + 32 + 32 + 324, "those with the states of vanilla's come last");
         let carriers = java_blocks::carriers(bodies(&test.blocks));
         let note = carriers.iter().find(|c| c.name == java_blocks::CARRIER).unwrap();
         // (After the six states of the axle, which the note block does not carry.)
@@ -2896,7 +3086,7 @@ pub mod tests {
         );
         assert_eq!(parsed(&java, "assets/flint_test/items/shaft.json")["model"]["model"], "flint_test:block/shaft");
         assert_eq!(parsed(&java, "assets/flint_test/models/block/shaft.json")["textures"]["all"], "flint_test:block/shaft");
-        assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).count(), 10);
+        assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).count(), 14);
 
         // Bedrock: the pictures in the block atlas, the sounds, the names.
         let bedrock = super::super::zip::read(&test.bedrock.zip);
@@ -2945,7 +3135,8 @@ pub mod tests {
         assert_eq!(of("facing=east,powered=true,waterlogged=false"), serde_json::json!({ "model": m, "x": 90, "y": 90 }));
         assert_eq!(of("facing=north,powered=true,waterlogged=false"), serde_json::json!({ "model": m, "x": 90 }));
         assert_eq!(of("facing=north,powered=true,waterlogged=true"), serde_json::json!({ "model": m, "x": 90 }), "the same in water");
-        assert_eq!(of("facing=up,powered=false,waterlogged=true")["model"], "minecraft:block/lightning_rod");
+        assert_eq!(of("facing=north,powered=false,waterlogged=true")["model"], "minecraft:block/lightning_rod");
+        assert_eq!(of("facing=up,powered=false,waterlogged=true")["model"], "flint_test:block/fence_post/yard_fence", "one that joins nothing");
         assert_eq!(rods["variants"].as_object().unwrap().len(), 24);
         // Half a block high: its pictures on a box, turned as a furnace is, on states of a
         // sculk sensor, whose others look as they did.
@@ -2973,9 +3164,9 @@ pub mod tests {
         assert_eq!(geo["minecraft:geometry"][0]["bones"][0]["cubes"][0]["uv"]["north"]["material_instance"], "rim");
         let geo = parsed(&bedrock, "models/blocks/flint_slab.geo.json");
         assert_eq!(geo["minecraft:geometry"][0]["bones"][0]["cubes"][0]["size"], serde_json::json!([16.0, 8.0, 16.0]));
-        // (With 24 for stairs, the upper half of slabs, 8 for doors, and 4 each for trapdoors and
-        // gates.)
-        assert_eq!(bedrock.iter().filter(|(n, _)| n.starts_with("models/blocks/")).count(), 2 + 25 + 16);
+        // (With 24 for stairs, the upper half of slabs, 8 for doors, 4 each for trapdoors and
+        // gates, one each for fences, walls and panes, and one each for the items of the first two.)
+        assert_eq!(bedrock.iter().filter(|(n, _)| n.starts_with("models/blocks/")).count(), 2 + 25 + 16 + 5);
         let terrain = parsed(&bedrock, "textures/terrain_texture.json");
         assert_eq!(terrain["texture_data"]["flint_flint_test_wheel.rim"]["textures"], "textures/blocks/flint_test/model/wheel/rim");
         assert_eq!(file(&bedrock, "textures/blocks/flint_test/model/wheel/rim.png"), png(16, [60, 60, 60, 255]));
@@ -3116,6 +3307,109 @@ pub mod tests {
         assert_eq!(loot["pools"][0]["entries"][0]["conditions"], lower);
     }
 
+    /// Fences, walls and panes are put together from the game's own models on Java: the states
+    /// that carry them have their parts, and all others those of the block itself.
+    #[test]
+    fn fences_go_into_both_packs() {
+        let test = test_content();
+        let java = super::super::zip::read(&test.java.zip);
+        let json_of = |path: &str| parsed(&java, &format!("assets/flint_test/{path}.json"));
+        let (fence, wall, pane) = ("flint_test:block/yard_fence", "flint_test:block/yard_wall", "flint_test:block/yard_pane");
+        for (path, parent, textures) in [
+            ("yard_fence", "fence_inventory", serde_json::json!({ "texture": fence })),
+            ("fence_side/yard_fence", "fence_side", serde_json::json!({ "texture": fence })),
+            ("yard_wall", "wall_inventory", serde_json::json!({ "wall": wall })),
+            ("wall_side_tall/yard_wall", "template_wall_side_tall", serde_json::json!({ "wall": wall })),
+            ("pane_noside_alt/yard_pane", "template_glass_pane_noside_alt", serde_json::json!({ "pane": pane, "edge": format!("{pane}_top") })),
+        ] {
+            assert_eq!(json_of(&format!("models/block/{path}")), serde_json::json!({ "parent": format!("minecraft:block/{parent}"), "textures": textures }));
+        }
+        assert_eq!((json_of("items/yard_fence")["model"]["model"].clone(), json_of("models/item/yard_pane")["parent"].clone()), (fence.into(), "minecraft:item/generated".into()));
+
+        // What the game draws a state with, from its file, as (model, turn about y).
+        let reg = blocks::registry();
+        let drawn = |file: &serde_json::Value, state: u16| -> Vec<(String, u64)> {
+            let holds = |one: &serde_json::Value| one.as_object().unwrap().iter().all(|(k, v)| v.as_str().unwrap().split('|').any(|v| reg.prop(state, k) == Some(v)));
+            let parts = file["multipart"].as_array().unwrap().iter();
+            let there = parts.filter(|p| p.get("when").is_none_or(|when| when["OR"].as_array().unwrap().iter().any(holds)));
+            let mut out: Vec<(String, u64)> =
+                there.map(|p| (p["apply"]["model"].as_str().unwrap().to_string(), p["apply"].get("y").map_or(0, |y| y.as_u64().unwrap()))).collect();
+            out.sort();
+            out
+        };
+        let part = |ns: &str, model: String, y: u32| (format!("{ns}:block/{model}"), y as u64);
+        let mut carried: BTreeMap<u16, Vec<(String, u64)>> = BTreeMap::new();
+        for name in ["yard_fence", "yard_wall", "yard_pane"] {
+            let b = reg.block(&format!("flint_test:{name}")).unwrap();
+            let shape = test.block(&b.id()).unwrap().shape;
+            for i in 0..b.state_count() {
+                let mut want: Vec<_> = fences::java_parts(shape, java_blocks::drawn(shape, i as usize))
+                    .into_iter()
+                    .map(|(folder, y)| part("flint_test", format!("{folder}{name}"), y))
+                    .collect();
+                want.sort();
+                let sent = java_blocks::shown(b.base + i);
+                assert_eq!(carried.entry(sent).or_insert_with(|| want.clone()), &want, "states that look the same");
+            }
+        }
+        let files: Vec<&str> = java.iter().filter_map(|(n, _)| n.strip_prefix("assets/minecraft/blockstates/")?.strip_suffix(".json")).collect();
+        let joined: Vec<&str> = files.into_iter().filter(|n| n.ends_with("_wall") || n.ends_with("_bars")).collect();
+        assert_eq!(joined.len(), 4);
+        for name in joined {
+            let file = parsed(&java, &format!("assets/minecraft/blockstates/{name}.json"));
+            let b = reg.block(name).unwrap();
+            for i in 0..b.state_count() {
+                let state = b.base + i;
+                let want = carried.remove(&state).unwrap_or_else(|| {
+                    let mut own: Vec<_> = java_blocks::wall_models(i as usize).into_iter().map(|(m, y)| part("minecraft", format!("{name}{m}"), y)).collect();
+                    own.sort();
+                    own
+                });
+                assert_eq!(drawn(&file, state), want, "{name} {:?}", reg.props(state).collect::<Vec<_>>());
+            }
+            let turned = file["multipart"].as_array().unwrap().iter().filter(|p| p["apply"].get("y").is_some());
+            assert!(turned.map(|p| p["apply"].get("uvlock").is_some()).all(|locked| locked == name.ends_with("_wall")), "the pictures of walls stay as they lie");
+        }
+        // (What is left is on rods: those that join nothing.)
+        assert!(carried.len() == 4 && carried.values().all(|parts| parts.len() == 1 && parts[0].0.contains("_post/")));
+
+        // Bedrock: a geometry with a bone for each part, and one for the items that have a form.
+        let bedrock = super::super::zip::read(&test.bedrock.zip);
+        let bones = |name: &str| parsed(&bedrock, &format!("models/blocks/{name}.geo.json"))["minecraft:geometry"][0]["bones"].as_array().unwrap().clone();
+        assert_eq!([bones("flint_fence").len(), bones("flint_wall").len(), bones("flint_pane").len(), bones("flint_fenceitem").len()], [5, 9, 9, 1]);
+        assert_eq!(bones("flint_wall")[1]["name"], "north_low");
+        // (The x axis runs the other way there.)
+        let east = &bones("flint_fence")[2]["cubes"][0];
+        assert_eq!((east["origin"].clone(), east["size"].clone()), (serde_json::json!([-8.0, 12.0, -1.0]), serde_json::json!([6.0, 3.0, 2.0])));
+        assert_eq!(bones("flint_pane")[0]["cubes"][0]["uv"]["up"]["material_instance"], "edge");
+        assert!(bones("flint_pane")[1]["cubes"][0]["uv"]["west"].get("material_instance").is_none());
+        let atlas = parsed(&bedrock, "textures/item_texture.json");
+        let has_icon = |name: &str| atlas["texture_data"].get(format!("flint_flint_test_{name}")).is_some();
+        assert_eq!(["yard_fence", "yard_wall", "yard_pane"].map(has_icon), [false, false, true]);
+    }
+
+    /// There is room for sixteen fences and walls together; more of them look like vanilla's.
+    #[test]
+    fn fences_that_make_no_sense_are_refused() {
+        let of = |name: &str, shape| CustomBlock { shape, ..block(name, "B") };
+        let picture = || Some(png(16, [1, 2, 3, 255]));
+        for (b, why) in [
+            (CustomBlock { turns: BlockTurn::Axis, ..of("a", BlockShape::Fence) }, "fences turn by themselves"),
+            (CustomBlock { top: picture(), ..of("a", BlockShape::Wall) }, "walls have one picture only"),
+            (CustomBlock { bottom: picture(), ..of("a", BlockShape::Pane) }, "panes have a picture for the pane"),
+            (CustomBlock { model: Some("wheel".into()), ..of("a", BlockShape::Pane) }, "panes are drawn with the block's pictures"),
+        ] {
+            assert!(block_problem(&b).is_some_and(|w| w.starts_with(why)), "{why}: {:?}", block_problem(&b));
+        }
+        assert_eq!(block_problem(&CustomBlock { top: picture(), ..of("a", BlockShape::Pane) }), None);
+        let many = (0..18).map(|i| ("gems".to_string(), of(&format!("w{i:02}"), if i % 2 == 0 { BlockShape::Wall } else { BlockShape::Fence })));
+        let checked = check(Declared { blocks: many.collect(), ..Default::default() });
+        assert_eq!((checked.blocks.len(), checked.left_out.len()), (18, 0));
+        let bodies: Vec<_> = checked.blocks.iter().map(|(_, b)| body_of(b)).collect();
+        assert!(bodies.iter().all(|b| b.wet && b.look == blocks::Look::SeeThrough));
+        assert_eq!(java_blocks::find_room(&bodies).iter().filter(|room| **room).count(), 16);
+    }
+
     /// What makes no sense for a door is said, and past the last look there is on Java there can
     /// be more of them.
     #[test]
@@ -3178,8 +3472,8 @@ pub mod tests {
         assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/gems/models/block/inner_stairs/")).count(), 6);
         assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).count(), 4);
         // There is a limit to the states of all blocks together.
-        let many = check(of_gems((0..60).map(|i| of(&format!("s{i:02}"), BlockShape::Stairs)).collect()));
-        assert_eq!((many.blocks.len(), many.left_out.len()), (51, 9));
+        let many = check(of_gems((0..110).map(|i| of(&format!("s{i:03}"), BlockShape::Stairs)).collect()));
+        assert_eq!((many.blocks.len(), many.left_out.len()), (102, 8));
     }
 
     #[test]

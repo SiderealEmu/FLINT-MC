@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.53.0";
+pub const API_VERSION: &str = "0.54.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -569,6 +569,7 @@ impl Runtime {
         let mut out = content::Declared::default();
         for p in &mut self.plugins {
             if let Some(c) = call(p, &mut NoServer, deadline, None, |b, s| b.call_content(s)) {
+                out.names.push((p.info.id.clone(), p.info.name.clone()));
                 out.items.extend(c.items.into_iter().map(|it| (p.info.id.clone(), it)));
                 out.blocks.extend(c.blocks.into_iter().map(|b| (p.info.id.clone(), b)));
                 out.icons.extend(c.icons.into_iter().map(|ic| (p.info.id.clone(), ic)));

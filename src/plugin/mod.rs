@@ -23,6 +23,7 @@ pub mod content;
 pub mod cuts;
 pub mod db;
 pub mod doors;
+pub mod fences;
 pub mod item_uses;
 pub mod land;
 pub mod loot;

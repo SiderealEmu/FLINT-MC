@@ -168,6 +168,9 @@ impl Sim {
         let Some(good) = self.vehicle_good(id, v) else { return };
         // clampHorizontal / clampVertical
         let pos = [pos[0].clamp(-3.0e7, 3.0e7), pos[1].clamp(-2.0e7, 2.0e7), pos[2].clamp(-3.0e7, 3.0e7)];
+        // Of several moves at once from a client that makes up for lost time each has to be a
+        // possible one (`player_moves::Budget`).
+        let in_time = self.players.get_mut(&id).is_some_and(|p| p.env.steps.budget.spend(std::time::Instant::now()));
         let Some(m) = self.mobs.list.get_mut(&v) else { return };
         if let Some(b) = boat::boat_mut(m) {
             // This client moves the boat itself.
@@ -175,7 +178,8 @@ impl Sim {
         }
         let from = |at: [f64; 3]| [0, 1, 2].map(|a| pos[a] - at[a]);
         let len2 = mob::motion::len2;
-        if len2(from(good.first)) - len2(m.vel) > 100.0 {
+        let too_far = |at: [f64; 3]| len2(from(at)) - len2(m.vel) > 100.0;
+        if too_far(good.first) && (!in_time || too_far(good.last)) {
             // "moved too quickly"
             return self.send_vehicle_pos(id, v);
         }

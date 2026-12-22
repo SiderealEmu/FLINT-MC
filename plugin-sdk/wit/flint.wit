@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.53.0;
+package flint:plugin@0.54.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -885,7 +885,7 @@ interface types {
         /// It grows by itself, through the values of one of its properties.
         growth: option<block-growth>,
         /// The picture of its item: a flat one, in place of the block itself. Of a crop that
-        /// is its seeds. Without one the item of a plant has the plant's picture, and that of a
+        /// is its seeds. Without one the item of a plant or a pane has its picture, and that of a
         /// door one made of its halves.
         item-texture: option<list<u8>>,
         /// For a `door` or `trapdoor`: only redstone opens it, no hand, as with those of iron.
@@ -1041,6 +1041,26 @@ interface types {
         /// like oak, and there are 8 that Java players can see. For the rest it is as `trapdoor`
         /// is, but no water stands in it.
         gate,
+        /// A fence, as vanilla's: it goes on to the fences, gates and full blocks beside it, is
+        /// too high to jump over, and holds what is on a lead. Water can stand in it. One of
+        /// wood joins vanilla's fences of wood, any other one those of nether bricks. Its states
+        /// are vanilla's (`north`, `east`, `south`, `west`, `waterlogged`), so it has no
+        /// properties of its own, no `turns` and no `model`. It has the one picture `texture`.
+        ///
+        /// Java players see it as a state of a vanilla wall that none has by itself. There is
+        /// room for 16 fences and walls, all plugins of a server together; one past that looks
+        /// like vanilla's to them. A `rod` that stands upright takes some of that room. One that
+        /// joins nothing is as high as a block, not half a block higher.
+        fence,
+        /// A wall, as vanilla's: it goes on to walls, panes, gates and full blocks, low or tall by
+        /// what is above it, and has a post where it needs one (`up`; its sides are `none`, `low`
+        /// or `tall`). For the rest it is as `fence` is.
+        wall,
+        /// A pane, as of glass or iron bars: it goes on to panes, walls and full blocks. `texture`
+        /// lies across all of it and may have holes, and its narrow sides have the middle of
+        /// `top`. Its item is a flat picture: `item-texture`, or else `texture`. Java players can
+        /// see 4 of them, all plugins of a server together. For the rest it is as `fence` is.
+        pane,
     }
 
     /// How a block of a plugin's own is drawn, and with that whether light goes through
