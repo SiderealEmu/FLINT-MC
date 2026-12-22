@@ -11,6 +11,7 @@
 //! its grid. A double chest is one 54-slot inventory, right half first, and hoppers
 //! reach it even when a block on top keeps it from opening.
 
+use super::sections::turn;
 use super::*;
 use crate::game::container;
 use crate::game::machine::{self, Machine};
@@ -478,7 +479,7 @@ impl Sim {
         false
     }
 
-    /// Dropped items touching an area go into an inventory, lowest id first, until one goes
+    /// Dropped items touching an area go into an inventory, in the order vanilla finds them, until one goes
     /// in whole (`HopperBlockEntity.addItem(container, itemEntity)` over the items found).
     fn inv_take_items(&mut self, me: &Inv, area: &Aabb) -> bool {
         if self.item_index.0 != self.tick {
@@ -502,15 +503,15 @@ impl Sim {
             for by in lo[1]..=hi[1] {
                 for bz in lo[2]..=hi[2] {
                     for id in self.item_index.1.get(&[bx, by, bz]).into_iter().flatten() {
-                        if self.entities.get(id).is_some_and(|e| Aabb::at(e.pos, e.size(), e.size()).intersects(area)) {
-                            found.push(*id);
+                        if let Some(e) = self.entities.get(id).filter(|e| e.bb().intersects(area)) {
+                            found.push((turn(&e.listed, e.pos), *id));
                         }
                     }
                 }
             }
         }
         found.sort_unstable();
-        found.into_iter().any(|id| self.inv_take_item(me, id))
+        found.into_iter().any(|(_, id)| self.inv_take_item(me, id))
     }
 
     /// `HopperBlockEntity.addItem(container, itemEntity)`: whether all of it went in.

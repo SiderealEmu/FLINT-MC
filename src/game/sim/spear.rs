@@ -13,6 +13,7 @@
 use super::enchant_fx::InUse;
 use super::melee::enchant_bonus;
 use super::projectile::{clip_aabb, clip_flight};
+use super::sections::shot_to_hit;
 use super::*;
 use crate::game::attribute as attr;
 use crate::game::collide::Who;
@@ -658,13 +659,6 @@ impl Sim {
     /// The boxes a spear can hit in an area: what projectiles hit, those that can be batted
     /// back, and interaction entities.
     fn stabbable_in(&self, area: &Aabb) -> Vec<(i32, Aabb)> {
-        let mut out: Vec<(i32, Aabb)> = self.targets_in(area).into_iter().map(|t| (t.id, t.bb)).collect();
-        for (&id, m) in &self.mobs.list {
-            let flown = m.tagged("redirectable_projectile") || m.ty == ty::SHULKER_BULLET;
-            if (m.ty == ty::INTERACTION || flown) && !m.removed && m.bb().intersects(area) {
-                out.push((id, m.bb()));
-            }
-        }
-        out
+        self.targets_with(area, |m| m.ty == ty::INTERACTION || shot_to_hit(m.ty)).into_iter().map(|t| (t.id, t.bb)).collect()
     }
 }

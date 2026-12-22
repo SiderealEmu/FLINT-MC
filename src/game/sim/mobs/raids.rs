@@ -540,7 +540,7 @@ impl Sim {
                 min: [p[0] as f64 - 48.0, p[1] as f64 - 48.0, p[2] as f64 - 48.0],
                 max: [p[0] as f64 + 49.0, p[1] as f64 + 49.0, p[2] as f64 + 49.0],
             };
-            self.mobs.list.values().filter(|m| m.t.is_a(types_gen::base::LIVINGENTITY) && m.bb().intersects(&area)).map(|m| m.id).collect()
+            self.mobs.list.near(&area).into_iter().filter(|m| m.t.is_a(types_gen::base::LIVINGENTITY)).map(|m| m.id).collect()
         } else {
             Vec::new()
         };

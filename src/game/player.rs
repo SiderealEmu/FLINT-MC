@@ -33,6 +33,8 @@ pub struct Using {
 
 pub struct Player {
     pub snap: PlayerSnapshot,
+    /// The chunk section they are in and since when (`sim/sections.rs`); `id` is the level's.
+    pub listed: super::sim::sections::Listed,
     pub tx: EventTx,
     /// How many times the game put the player somewhere (`Event::places`), and the moves
     /// ignored since because its connection had not heard of the last one.
@@ -405,6 +407,7 @@ impl Player {
         let skin_parts = if snap.edition == super::Edition::Bedrock { 0x7f } else { 0 };
         Player {
             snap,
+            listed: Default::default(),
             tx,
             placed: Default::default(),
             stale_moves: 0,

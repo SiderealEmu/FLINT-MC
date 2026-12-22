@@ -4,6 +4,8 @@
 
 use super::*;
 use crate::command::selector::{AdvancementCheck, Filter, Order, Target, in_range};
+use crate::game::mob::Mob;
+use crate::game::sim::sections::turn;
 use crate::nbt::{Compound, Tag};
 
 /// An entity as commands see it.
@@ -22,17 +24,6 @@ pub(in crate::game::sim) struct Ent {
     pub height: f64,
     pub eye: f64,
     pub alive: bool,
-}
-
-impl Ent {
-    pub(super) fn intersects(&self, lo: [f64; 3], hi: [f64; 3]) -> bool {
-        let w = self.width / 2.0;
-        let (a, b) = ([self.pos[0] - w, self.pos[1], self.pos[2] - w], [self.pos[0] + w, self.pos[1] + self.height, self.pos[2] + w]);
-        (0..3).all(|i| b[i] > lo[i] && a[i] < hi[i])
-    }
-    fn dist_sqr(&self, p: [f64; 3]) -> f64 {
-        (0..3).map(|i| (self.pos[i] - p[i]).powi(2)).sum()
-    }
 }
 
 pub(in crate::game::sim) fn uuid_ints(u: Uuid) -> Vec<i32> {
@@ -61,20 +52,6 @@ pub(in crate::game) fn nbt_matches(expected: &Tag, actual: &Tag) -> bool {
     }
 }
 
-/// Whether an entity type is in an entity type tag (data pack `tags/entity_type`).
-fn type_in_tag(tag: &str, ty: &str, depth: u8) -> bool {
-    let path = crate::command::reader::short_id(tag);
-    let Some(j) = crate::data::items::datapack_json(&format!("tags/entity_type/{path}")) else { return false };
-    let Some(values) = j.get("values").and_then(|v| v.as_array()) else { return false };
-    values.iter().any(|v| {
-        let s = v.as_str().or_else(|| v.get("id").and_then(|i| i.as_str())).unwrap_or("");
-        match s.strip_prefix('#') {
-            Some(inner) => depth < 8 && type_in_tag(inner, ty, depth + 1),
-            None => crate::command::reader::short_id(s) == crate::command::reader::short_id(ty),
-        }
-    })
-}
-
 pub(in crate::game::sim) use crate::game::mob::own::type_id as mob_type_id;
 
 impl Sim {
@@ -92,10 +69,7 @@ impl Sim {
         if let Some(p) = self.players.all().find(|p| p.snap.uuid == u) {
             return Some(p.snap.id);
         }
-        if let Some((id, _)) = self.entities.iter().find(|(_, e)| e.uuid == u) {
-            return Some(*id);
-        }
-        self.mobs.list.values().find(|m| !m.removed && m.uuid == u).map(|m| m.id)
+        self.entities.by_uuid(u).or_else(|| self.mobs.list.by_uuid(u))
     }
 
     /// One entity by id.
@@ -279,13 +253,9 @@ impl Sim {
         if let Some(m) = self.mob(id) {
             return m.tags.clone();
         }
-        let list = match self.players.get(&id) {
-            Some(p) => p.extra.get("Tags"),
-            None => None,
-        };
-        match list {
-            Some(Tag::List(_, v)) => v.iter().filter_map(|t| if let Tag::String(s) = t { Some(s.clone()) } else { None }).collect(),
-            _ => self.entities.get(&id).and_then(|e| e.more.as_ref()).map_or_else(Vec::new, |m| m.tags.clone()),
+        match self.players.get(&id) {
+            Some(p) => player_tags(p).map(str::to_string).collect(),
+            None => self.entities.get(&id).and_then(|e| e.more.as_ref()).map_or_else(Vec::new, |m| m.tags.clone()),
         }
     }
 
@@ -347,159 +317,256 @@ impl Sim {
         }
         // Each level's entities in turn, overworld first (vanilla `getAllLevels`).
         let back = self.dim();
-        let mut found: Vec<Ent> = Vec::new();
+        let look = self.look_for(sel, src);
+        let mut found: Vec<Hit> = Vec::new();
         for d in self.open_levels() {
             self.enter(d);
-            found.extend(self.matching_here(sel, src, false));
-            if matches!(sel.target, Target::Uuid(_)) && !found.is_empty() {
+            self.find_here(&look, false, &mut found);
+            if found.len() >= look.limit {
                 break;
             }
         }
         self.enter(back);
-        if matches!(sel.target, Target::Uuid(_)) {
-            return Ok(found.first().map(|e| e.id).into_iter().collect());
-        }
-        Ok(self.sort_and_limit(sel, sel_pos(sel, src), found))
+        Ok(look.pick(found))
     }
 
     /// `select` in the active level only (players come from every dimension unless the
     /// selector is limited to the source's world).
     pub(in crate::game::sim) fn select_here(&self, sel: &Selector, src: &Source) -> CResult<Vec<i32>> {
-        match &sel.target {
-            Target::Name(name) => return Ok(self.player_by_name(name).into_iter().collect()),
-            Target::Uuid(_) => return Ok(self.matching_here(sel, src, true).into_iter().map(|e| e.id).collect()),
-            Target::Selector(_) => {}
+        if let Target::Name(name) = &sel.target {
+            return Ok(self.player_by_name(name).into_iter().collect());
         }
-        let pos = sel_pos(sel, src);
+        let look = self.look_for(sel, src);
         if sel.current {
-            let aabb = sel_aabb(sel, pos);
-            let Some(id) = src.entity else { return Ok(Vec::new()) };
-            let Some(e) = self.ent(id) else { return Ok(Vec::new()) };
-            if !sel.include_entities && e.ty != "minecraft:player" {
-                return Ok(Vec::new());
-            }
-            return Ok(if self.sel_matches(sel, &e, pos, aabb) { vec![id] } else { Vec::new() });
+            let hit = |id: &i32| self.seen(*id).is_some_and(|e| (sel.include_entities || matches!(e, Seen::Player(_))) && self.matches(&look, e));
+            return Ok(src.entity.filter(hit).into_iter().collect());
         }
+        let mut found = Vec::new();
         // Vanilla `isWorldLimited`: a position, box or distance keeps the selector to the
         // source's dimension; otherwise players come from every dimension.
-        let hits = self.matching_here(sel, src, !world_limited(sel));
-        Ok(self.sort_and_limit(sel, pos, hits))
+        self.find_here(&look, !world_limited(sel), &mut found);
+        Ok(look.pick(found))
     }
 
-    /// The active level's entities this selector accepts (`every_dim`: players of every
-    /// dimension too), in id order.
-    fn matching_here(&self, sel: &Selector, src: &Source, every_dim: bool) -> Vec<Ent> {
-        let kind_ok = |e: &Ent| sel.include_entities || e.ty == "minecraft:player";
-        if let Target::Uuid(u) = &sel.target {
-            return self.all_ents(every_dim).into_iter().filter(|e| e.uuid == *u && kind_ok(e)).take(1).collect();
-        }
+    /// An entity as selectors look at it.
+    fn seen(&self, id: i32) -> Option<Seen<'_>> {
+        let player = self.players.get(&id).map(Seen::Player);
+        player.or_else(|| self.mobs.list.get(&id).map(|m| Seen::Mob(m))).or_else(|| self.entities.get(&id).map(Seen::Light))
+    }
+
+    /// What is the same for every entity a selector is held against.
+    fn look_for<'a>(&self, sel: &'a Selector, src: &Source) -> Look<'a> {
         let pos = sel_pos(sel, src);
-        let aabb = sel_aabb(sel, pos);
-        self.all_ents(every_dim).into_iter().filter(|e| kind_ok(e) && self.sel_matches(sel, e, pos, aabb)).collect()
-    }
-
-    fn sort_and_limit(&self, sel: &Selector, pos: [f64; 3], mut hits: Vec<Ent>) -> Vec<i32> {
-        match sel.order {
-            Order::Arbitrary => {}
-            Order::Nearest => hits.sort_by(|a, b| a.dist_sqr(pos).total_cmp(&b.dist_sqr(pos))),
-            Order::Furthest => hits.sort_by(|a, b| b.dist_sqr(pos).total_cmp(&a.dist_sqr(pos))),
-            Order::Random => {
-                for i in (1..hits.len()).rev() {
-                    let j = fastrand::usize(..=i);
-                    hits.swap(i, j);
+        let mut l = Look {
+            sel,
+            pos,
+            area: sel_aabb(sel, pos),
+            limit: if sel.order == Order::Arbitrary { sel.max } else { usize::MAX },
+            players: true,
+            lights: sel.include_entities,
+            mobs: if sel.include_entities { Kinds::All } else { Kinds::None },
+            tags: Vec::new(),
+            names: Default::default(),
+        };
+        if let Target::Uuid(_) = sel.target {
+            l.limit = 1;
+            return l;
+        }
+        // The types it can only be, by the options that say so.
+        if let Some(ty) = &sel.only_type {
+            l.only(std::slice::from_ref(&crate::command::reader::short_id(ty).to_string()), true);
+        }
+        for f in &sel.filters {
+            if let Filter::TypeTag(tag, inv) = f {
+                let tag = crate::data::entity_tags::get(tag);
+                if !inv {
+                    l.only(tag.names(), false);
                 }
+                l.tags.push(tag);
             }
         }
-        hits.truncate(sel.max);
-        hits.into_iter().map(|e| e.id).collect()
+        l
     }
 
-    fn sel_matches(&self, sel: &Selector, e: &Ent, pos: [f64; 3], aabb: Option<([f64; 3], [f64; 3])>) -> bool {
-        if sel.alive_only && !e.alive {
+    /// Add the active level's entities that match (`every_dim`: players of every dimension
+    /// too), in vanilla's order: those a box is given for by chunk section (`sections.rs`), else
+    /// in the order they joined (ids are handed out in order).
+    fn find_here(&self, look: &Look, every_dim: bool, found: &mut Vec<Hit>) {
+        if let Target::Uuid(u) = look.sel.target {
+            let player = if every_dim { self.players.all().find(|p| p.snap.uuid == u) } else { self.players.values().find(|p| p.snap.uuid == u) };
+            let id = player.map(|p| p.snap.id).or_else(|| if look.lights { self.entities.by_uuid(u).or_else(|| self.mobs.list.by_uuid(u)) } else { None });
+            found.extend(id.map(|id| Hit { id, dist: 0.0 }));
+            return;
+        }
+        let hit = |e: Seen| Hit { id: e.id(), dist: dist_sqr(e.pos(), look.pos) };
+        let mut players: Vec<Seen> = if !look.players {
+            Vec::new()
+        } else if every_dim {
+            self.players.all().map(Seen::Player).collect()
+        } else {
+            self.players.values().map(Seen::Player).collect()
+        };
+        players.retain(|e| self.matches(look, *e));
+        players.sort_unstable_by_key(|e| e.id());
+        if !look.lights && matches!(look.mobs, Kinds::None) {
+            let room = look.limit - found.len();
+            return found.extend(players.into_iter().take(room).map(hit));
+        }
+        if let Some(area) = &look.area {
+            let near = self.seen_near(area, players, look.lights, !matches!(look.mobs, Kinds::None));
+            let room = look.limit - found.len();
+            return found.extend(near.into_iter().filter(|e| self.matches(look, *e)).take(room).map(hit));
+        }
+        // Players and light entities that match, and the mobs in between.
+        let mut few = players;
+        if look.lights {
+            few.extend(self.entities.values().map(Seen::Light).filter(|e| self.matches(look, *e)));
+            few.sort_unstable_by_key(|e| e.id());
+        }
+        let mut few = few.into_iter().peekable();
+        let mut mob = |m: &Mob| {
+            while found.len() < look.limit
+                && let Some(e) = few.next_if(|e| e.id() < m.id)
+            {
+                found.push(hit(e));
+            }
+            if found.len() < look.limit && self.matches(look, Seen::Mob(m)) {
+                found.push(hit(Seen::Mob(m)));
+            }
+            found.len() < look.limit
+        };
+        let list = &self.mobs.list;
+        match &look.mobs {
+            Kinds::None => true,
+            Kinds::All => list.values().filter(|m| !m.removed).all(|m| mob(m)),
+            Kinds::Some(tys) if tys.len() == 1 => list.of_kind(tys[0]).all(|m| mob(m)),
+            Kinds::Some(tys) => {
+                let mut ids: Vec<i32> = tys.iter().flat_map(|&t| list.sections.of_kind(t)).copied().collect();
+                ids.sort_unstable();
+                ids.iter().filter_map(|id| list.get(id)).filter(|m| !m.removed).all(|m| mob(m))
+            }
+        };
+        let room = look.limit - found.len();
+        found.extend(few.take(room).map(hit));
+    }
+
+    /// These players and the active level's light entities and mobs whose box touches `area`,
+    /// in the order vanilla finds them (`Level.getEntities`).
+    fn seen_near<'a>(&'a self, area: &Aabb, players: Vec<Seen<'a>>, lights: bool, mobs: bool) -> Vec<Seen<'a>> {
+        let mut near = players;
+        if lights {
+            near.extend(self.entities.near(area).into_iter().map(Seen::Light));
+        }
+        let several = !near.is_empty();
+        if mobs {
+            near.extend(self.mobs.list.near(area).into_iter().map(|m| Seen::Mob(m)));
+        }
+        if several {
+            near.sort_by_cached_key(|e| e.turn());
+        }
+        near
+    }
+
+    /// The ids of the active level's entities whose box touches `area`, with or without
+    /// players, in the order vanilla finds them.
+    pub(in crate::game::sim) fn ents_near(&self, area: &Aabb, players: bool) -> Vec<i32> {
+        let mut here: Vec<Seen> = if players { self.players.values().filter(|p| p.bb().intersects(area)).map(Seen::Player).collect() } else { Vec::new() };
+        here.sort_unstable_by_key(|e| e.id());
+        self.seen_near(area, here, true, true).iter().map(|e| e.id()).collect()
+    }
+
+    /// Whether an entity is one a selector means.
+    fn matches(&self, look: &Look, e: Seen) -> bool {
+        let sel = look.sel;
+        if sel.alive_only && !e.alive() {
             return false;
         }
-        if let Some(ty) = &sel.only_type {
-            if crate::command::reader::short_id(ty) != crate::command::reader::short_id(e.kind) {
-                return false;
-            }
+        if let Some(ty) = &sel.only_type
+            && crate::command::reader::short_id(ty) != crate::command::reader::short_id(e.kind())
+        {
+            return false;
         }
-        if let Some((lo, hi)) = aabb {
-            if !e.intersects(lo, hi) {
-                return false;
-            }
+        if look.area.as_ref().is_some_and(|a| !e.bb().intersects(a)) {
+            return false;
         }
         if let Some((lo, hi)) = &sel.distance {
-            let d = e.dist_sqr(pos);
+            let d = dist_sqr(e.pos(), look.pos);
             if lo.is_some_and(|l| d < l * l) || hi.is_some_and(|h| d > h * h) {
                 return false;
             }
         }
-        let player = self.players.get(&e.id);
-        if let Some(range) = &sel.level {
-            match player {
-                Some(p) if in_range(range, p.xp_level as i64) => {}
-                _ => return false,
-            }
+        let player = if let Seen::Player(p) = e { Some(p) } else { None };
+        if let Some(range) = &sel.level
+            && !player.is_some_and(|p| in_range(range, p.xp_level as i64))
+        {
+            return false;
         }
-        if let Some((lo, hi)) = &sel.rot_x {
-            if !wrapped_in(*lo, *hi, wrap_degrees(e.rot[1])) {
-                return false;
-            }
+        let rot = e.rot();
+        if sel.rot_x.is_some_and(|(lo, hi)| !wrapped_in(lo, hi, wrap_degrees(rot[1]))) || sel.rot_y.is_some_and(|(lo, hi)| !wrapped_in(lo, hi, wrap_degrees(rot[0]))) {
+            return false;
         }
-        if let Some((lo, hi)) = &sel.rot_y {
-            if !wrapped_in(*lo, *hi, wrap_degrees(e.rot[0])) {
-                return false;
+        // The quick questions first: one no is enough.
+        let mut tags = look.tags.iter();
+        sel.filters.iter().all(|f| match f {
+            Filter::Gamemode(g, inv) => player.is_some_and(|p| (p.gamemode == *g) != *inv),
+            Filter::Type(ty, inv) => (crate::command::reader::short_id(ty) == crate::command::reader::short_id(e.kind())) != *inv,
+            Filter::TypeTag(_, inv) => tags.next().is_some_and(|t| t.has(e.ty())) != *inv,
+            Filter::Tag(tag, inv) => e.has_tag(tag) != *inv,
+            _ => true,
+        }) && sel.filters.iter().all(|f| self.asks(look, e, f))
+    }
+
+    /// The options of a selector that take longer to look at.
+    fn asks(&self, look: &Look, e: Seen, f: &Filter) -> bool {
+        let id = e.id();
+        match f {
+            Filter::Name(n, inv) => self.is_named(look, e, n) != *inv,
+            Filter::Team(team, inv) => (self.entity_team(id).map_or("", |t| t.name.as_str()) == team) != *inv,
+            Filter::Nbt(c, inv) => self.ent_compare_nbt(id).is_some_and(|a| look.has_nbt(c, a)) != *inv,
+            Filter::Scores(list) => {
+                let mut buf = uuid::Uuid::encode_buffer();
+                let holder: &str = match e {
+                    Seen::Player(p) => &p.snap.name,
+                    _ => e.uuid().hyphenated().encode_lower(&mut buf),
+                };
+                list.iter().all(|(obj, range)| self.score_of(holder, obj).is_some_and(|v| in_range(range, v as i64)))
             }
-        }
-        for f in &sel.filters {
-            let ok = match f {
-                Filter::Name(n, inv) => (self.ent_plain_name(e.id) == *n) != *inv,
-                Filter::Gamemode(g, inv) => match player {
-                    Some(p) => (p.gamemode == *g) != *inv,
-                    None => false,
-                },
-                Filter::Team(team, inv) => {
-                    let t = self.team_of(e.id);
-                    let hit = if team.is_empty() { t.is_none() } else { t.as_deref() == Some(team.as_str()) };
-                    hit != *inv
-                }
-                Filter::Type(ty, inv) => (crate::command::reader::short_id(ty) == crate::command::reader::short_id(e.kind)) != *inv,
-                Filter::TypeTag(tag, inv) => type_in_tag(tag, e.ty, 0) != *inv,
-                Filter::Tag(tag, inv) => {
-                    let tags = self.ent_tags(e.id);
-                    let hit = if tag.is_empty() { tags.is_empty() } else { tags.iter().any(|t| t == tag) };
-                    hit != *inv
-                }
-                Filter::Nbt(c, inv) => {
-                    self.ent_compare_nbt(e.id).is_some_and(|a| nbt_matches(&Tag::Compound(c.clone()), &Tag::Compound(a))) != *inv
-                }
-                Filter::Scores(list) => {
-                    let holder = self.score_name(e.id);
-                    list.iter().all(|(obj, range)| self.score_of(&holder, obj).is_some_and(|v| in_range(range, v as i64)))
-                }
-                Filter::Advancements(list) => {
-                    player.is_some()
-                        && list.iter().all(|(id, check)| {
-                            let adv = &self.cmd.adv;
-                            let full = if id.contains(':') { id.clone() } else { format!("minecraft:{id}") };
-                            let Some(i) = adv.tree.get(&full) else { return false };
-                            match check {
-                                AdvancementCheck::Done(d) => adv.is_done(e.id, i) == *d,
-                                AdvancementCheck::Criteria(c) => c.iter().all(|(name, d)| adv.crit_state(e.id, i, name) == Some(*d)),
-                            }
-                        })
-                }
-                Filter::Predicate(id, inv) => {
-                    let ctx = super::predicate::LootCtx { this: Some(e.id), origin: Some(e.pos), ..Default::default() };
-                    // A predicate that does not exist fails, negated or not.
-                    crate::game::predicate::registry_has("predicate", id) && self.test_cond(&crate::game::predicate::Cond::Ref(id.clone()), &ctx, 0) != *inv
-                }
-            };
-            if !ok {
-                return false;
+            Filter::Advancements(list) => {
+                matches!(e, Seen::Player(_))
+                    && list.iter().all(|(adv_id, check)| {
+                        let adv = &self.cmd.adv;
+                        let full = if adv_id.contains(':') { adv_id.clone() } else { format!("minecraft:{adv_id}") };
+                        let Some(i) = adv.tree.get(&full) else { return false };
+                        match check {
+                            AdvancementCheck::Done(d) => adv.is_done(id, i) == *d,
+                            AdvancementCheck::Criteria(c) => c.iter().all(|(name, d)| adv.crit_state(id, i, name) == Some(*d)),
+                        }
+                    })
             }
+            Filter::Predicate(name, inv) => {
+                let ctx = super::predicate::LootCtx { this: Some(id), origin: Some(e.pos()), ..Default::default() };
+                // A predicate that does not exist fails, negated or not.
+                crate::game::predicate::registry_has("predicate", name) && self.test_cond(&crate::game::predicate::Cond::Ref(name.clone()), &ctx, 0) != *inv
+            }
+            _ => true,
         }
-        true
+    }
+
+    /// `name=`: the plain name. Mobs without one of their own share their type's.
+    fn is_named(&self, look: &Look, e: Seen, name: &str) -> bool {
+        match e {
+            Seen::Player(p) => &*p.snap.name == name,
+            Seen::Mob(m) if m.custom_name.is_none() && m.own.is_none() && m.ty != mob::types_gen::id::VILLAGER => {
+                let mut known = look.names.borrow_mut();
+                if let Some(k) = known.iter().find(|k| k.0 == m.ty) {
+                    return k.1;
+                }
+                let is = mob_name(m).to_plain() == name;
+                known.push((m.ty, is));
+                is
+            }
+            _ => self.ent_plain_name(e.id()) == name,
+        }
     }
 
     /// The name an entity has on the scoreboard (player name or UUID).
@@ -597,6 +664,180 @@ impl Sim {
     }
 }
 
+/// An entity where it is kept: what a selector asks of it is worked out when it asks.
+#[derive(Clone, Copy)]
+enum Seen<'a> {
+    Player(&'a Player),
+    Light(&'a Entity),
+    Mob(&'a Mob),
+}
+
+impl Seen<'_> {
+    fn id(&self) -> i32 {
+        match self {
+            Seen::Player(p) => p.snap.id,
+            Seen::Light(e) => e.listed.id,
+            Seen::Mob(m) => m.id,
+        }
+    }
+    fn uuid(&self) -> Uuid {
+        match self {
+            Seen::Player(p) => p.snap.uuid,
+            Seen::Light(e) => e.uuid,
+            Seen::Mob(m) => m.uuid,
+        }
+    }
+    fn pos(&self) -> [f64; 3] {
+        match self {
+            Seen::Player(p) => p.feet(),
+            Seen::Light(e) => e.pos,
+            Seen::Mob(m) => m.pos,
+        }
+    }
+    fn rot(&self) -> [f32; 2] {
+        match self {
+            Seen::Player(p) => [p.snap.pos.yaw, p.snap.pos.pitch],
+            Seen::Light(e) => e.rot,
+            Seen::Mob(m) => [m.yaw, m.pitch],
+        }
+    }
+    fn bb(&self) -> Aabb {
+        match self {
+            Seen::Player(p) => p.bb(),
+            Seen::Light(e) => e.bb(),
+            Seen::Mob(m) => m.bb(),
+        }
+    }
+    fn ty(&self) -> &'static str {
+        match self {
+            Seen::Player(_) => "minecraft:player",
+            Seen::Light(e) => e.type_id(),
+            Seen::Mob(m) => mob_type_id(m.ty),
+        }
+    }
+    fn kind(&self) -> &'static str {
+        if let Seen::Mob(m) = self { m.kind_id() } else { self.ty() }
+    }
+    fn alive(&self) -> bool {
+        match self {
+            Seen::Player(p) => !p.dead,
+            Seen::Light(_) => true,
+            Seen::Mob(m) => m.alive(),
+        }
+    }
+    /// `tag=`; none at all with an empty one.
+    fn has_tag(&self, tag: &str) -> bool {
+        let tags = match self {
+            Seen::Player(p) if tag.is_empty() => return player_tags(p).next().is_none(),
+            Seen::Player(p) => return player_tags(p).any(|t| t == tag),
+            Seen::Light(e) => e.more.as_ref().map_or(&[][..], |m| &m.tags),
+            Seen::Mob(m) => &m.tags,
+        };
+        if tag.is_empty() { tags.is_empty() } else { tags.iter().any(|t| t == tag) }
+    }
+    /// Its place in the order of a search by place.
+    fn turn(&self) -> (i64, u64) {
+        match self {
+            Seen::Player(p) => turn(&p.listed, p.feet()),
+            Seen::Light(e) => turn(&e.listed, e.pos),
+            Seen::Mob(m) => turn(&m.listed, m.pos),
+        }
+    }
+}
+
+fn player_tags(p: &Player) -> impl Iterator<Item = &str> {
+    let list = if let Some(Tag::List(_, v)) = p.extra.get("Tags") { &v[..] } else { &[] };
+    list.iter().filter_map(|t| t.as_str())
+}
+
+fn dist_sqr(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
+}
+
+/// One that was found, and how far off it is (squared).
+#[derive(Clone, Copy)]
+struct Hit {
+    id: i32,
+    dist: f64,
+}
+
+/// Which mobs a selector can only mean.
+enum Kinds {
+    None,
+    All,
+    /// Of these types.
+    Some(Vec<u16>),
+}
+
+/// A selector as it is used by one source: whom to look at, and what to ask.
+struct Look<'a> {
+    sel: &'a Selector,
+    pos: [f64; 3],
+    /// Only what touches this box.
+    area: Option<Aabb>,
+    /// So many are enough.
+    limit: usize,
+    players: bool,
+    /// Items, orbs, falling blocks and TNT.
+    lights: bool,
+    mobs: Kinds,
+    /// The tags of the `type=#` options, in their order.
+    tags: Vec<Arc<crate::data::entity_tags::EntityTag>>,
+    /// Whether the names of these types are the one asked for.
+    names: std::cell::RefCell<Vec<(u16, bool)>>,
+}
+
+impl Look<'_> {
+    /// It can only be of these types (ids without `minecraft:`). `kinds`: one of them may be
+    /// that of a plugin's mob, which is one of some other type.
+    fn only(&mut self, names: &[String], kinds: bool) {
+        self.players &= names.iter().any(|n| n == "player");
+        self.lights &= names.iter().any(|n| matches!(n.as_str(), "item" | "experience_orb" | "falling_block" | "tnt"));
+        let mut tys = Vec::with_capacity(names.len());
+        for n in names {
+            match mob::types::by_name(n) {
+                Some(t) => tys.push(t),
+                None if kinds && n.contains(':') => return,
+                None => {}
+            }
+        }
+        match &mut self.mobs {
+            Kinds::None => {}
+            Kinds::Some(have) => have.retain(|t| tys.contains(t)),
+            all => *all = Kinds::Some(tys),
+        }
+    }
+
+    fn has_nbt(&self, wanted: &Compound, is: Compound) -> bool {
+        nbt_matches(&Tag::Compound(wanted.clone()), &Tag::Compound(is))
+    }
+
+    /// `sortAndLimit`.
+    fn pick(&self, mut hits: Vec<Hit>) -> Vec<i32> {
+        let max = self.sel.max;
+        match self.sel.order {
+            Order::Arbitrary => {}
+            Order::Nearest | Order::Furthest => {
+                let sign = if self.sel.order == Order::Nearest { 1.0 } else { -1.0 };
+                let nearer = |a: &Hit, b: &Hit| (sign * a.dist).total_cmp(&(sign * b.dist));
+                if max == 1 {
+                    // (The first of those as near.)
+                    return hits.iter().min_by(|a, b| nearer(a, b)).map(|h| h.id).into_iter().collect();
+                }
+                hits.sort_by(nearer);
+            }
+            Order::Random => {
+                for i in (1..hits.len()).rev() {
+                    let j = fastrand::usize(..=i);
+                    hits.swap(i, j);
+                }
+            }
+        }
+        hits.truncate(max);
+        hits.into_iter().map(|h| h.id).collect()
+    }
+}
+
 /// Vanilla `WrappedMinMaxBounds.matches`: a min above the max wraps around.
 fn wrapped_in(lo: Option<f32>, hi: Option<f32>, v: f32) -> bool {
     match (lo, hi) {
@@ -680,19 +921,17 @@ fn sel_pos(sel: &Selector, src: &Source) -> [f64; 3] {
     pos
 }
 
-/// The dx/dy/dz box, if any.
-fn sel_aabb(sel: &Selector, pos: [f64; 3]) -> Option<([f64; 3], [f64; 3])> {
-    if !sel.delta.iter().any(|d| d.is_some()) {
-        return None;
-    }
-    let mut lo = [0.0; 3];
-    let mut hi = [0.0; 3];
-    for i in 0..3 {
-        let d = sel.delta[i].unwrap_or(0.0);
-        lo[i] = pos[i] + d.min(0.0);
-        hi[i] = pos[i] + d.max(0.0) + 1.0;
-    }
-    Some((lo, hi))
+/// The box a search is limited to (`EntitySelectorParser.getSelector`): of dx, dy and dz, else
+/// around the farthest distance.
+fn sel_aabb(sel: &Selector, pos: [f64; 3]) -> Option<Aabb> {
+    let (lo, hi) = if sel.delta.iter().any(|d| d.is_some()) {
+        let d = sel.delta.map(|d| d.unwrap_or(0.0));
+        (d.map(|d| d.min(0.0)), d.map(|d| d.max(0.0) + 1.0))
+    } else {
+        let far = sel.distance?.1?;
+        ([-far; 3], [far + 1.0; 3])
+    };
+    Some(Aabb { min: std::array::from_fn(|i| pos[i] + lo[i]), max: std::array::from_fn(|i| pos[i] + hi[i]) })
 }
 
 /// Vanilla `isWorldLimited`: a position, box or distance keeps a selector to the source's

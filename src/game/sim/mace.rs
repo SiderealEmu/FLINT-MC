@@ -112,8 +112,8 @@ impl Sim {
             let v = *v;
             p.send(Event::Velocity(v));
         }
-        for (&mid, m) in self.mobs.list.iter_mut() {
-            if mid == target
+        for m in self.mobs.list.still_mut() {
+            if m.id == target
                 || m.removed
                 || !m.t.has(MobType::LIVING)
                 || !m.bb().intersects(&area)

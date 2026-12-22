@@ -120,7 +120,7 @@ impl Sim {
         }
         let area = p.bb().inflate(20.0, 20.0, 20.0);
         let near: Vec<(u16, bool)> =
-            self.mobs.list.values().filter(|m| !m.removed && parrot::imitation(m.ty).is_some() && m.bb().intersects(&area)).map(|m| (m.ty, m.silent)).collect();
+            self.mobs.list.near(&area).into_iter().filter(|m| parrot::imitation(m.ty).is_some()).map(|m| (m.ty, m.silent)).collect();
         if near.is_empty() {
             return false;
         }
@@ -161,7 +161,7 @@ impl Sim {
             let eid = self.alloc_id();
             let Some(mut m) = mob::save::load(&tag, eid) else { continue };
             // `addWithUUID` refuses an entity whose UUID is already in the world.
-            if self.mobs.list.values().any(|o| o.uuid == m.uuid && !o.removed) {
+            if self.mobs.list.by_uuid(m.uuid).is_some() {
                 continue;
             }
             if m.t.is_a(mob::types_gen::base::TAMABLEANIMAL) {

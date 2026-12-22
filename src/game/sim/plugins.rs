@@ -1320,11 +1320,11 @@ impl Sim {
                 continue;
             }
             let reach = p.bb().inflate(1.0, 0.5, 1.0);
-            for (&eid, e) in self.entities.iter() {
+            for e in self.entities.near(&reach) {
                 let Body::Item { stack, pickup_delay: 0 } = &e.body else { continue };
-                if e.owner().is_none_or(|o| o == p.snap.uuid) && Aabb::at(e.pos, ITEM_SIZE, ITEM_SIZE).intersects(&reach) && p.inv.can_take(stack) {
+                if e.owner().is_none_or(|o| o == p.snap.uuid) && p.inv.can_take(stack) {
                     if let Some(item) = api_stack(stack) {
-                        asked.push((p.snap.id, eid, item));
+                        asked.push((p.snap.id, e.listed.id, item));
                     }
                 }
             }

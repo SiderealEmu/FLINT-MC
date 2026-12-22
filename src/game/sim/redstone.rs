@@ -1429,7 +1429,7 @@ impl Sim {
     fn arrow_in(&self, bb: &physics::Aabb) -> bool {
         use crate::game::mob::projectile as pj;
         self.eng.mover.is_some_and(|(b, arrow)| arrow && b.intersects(bb))
-            || self.mobs.list.values().any(|m| !m.removed && pj::class(m.ty) == Some(pj::Class::Arrow) && m.bb().intersects(bb))
+            || self.mobs.list.any_near(bb, |m| pj::class(m.ty) == Some(pj::Class::Arrow))
     }
 
     /// `getSignalForState`.
@@ -1490,21 +1490,12 @@ impl Sim {
             }
         }
         // Mobs, and the other entities of the mob framework (projectiles, clouds...).
-        for m in self.mobs.list.values() {
-            if m.removed || living_only && !(m.t.has(crate::game::mob::MobType::LIVING) && m.alive()) {
-                continue;
-            }
-            if crate::game::mob::decor::presses_nothing(m) {
-                continue;
-            }
-            if m.bb().intersects(bb) {
-                n += 1;
-                if n >= limit {
-                    return n;
-                }
-            }
-        }
-        if living_only {
+        let presses = |m: &mob::Mob| !(living_only && !(m.t.has(mob::MobType::LIVING) && m.alive()) || mob::decor::presses_nothing(m));
+        let mut one_more = || {
+            n += 1;
+            n >= limit
+        };
+        if self.mobs.list.any_near(bb, |m| presses(m) && one_more()) || living_only {
             return n;
         }
         if self.eng.mover.is_some_and(|(b, _)| b.intersects(bb)) {
@@ -1513,15 +1504,10 @@ impl Sim {
                 return n;
             }
         }
-        for e in self.entities.values() {
-            let b = physics::Aabb::at(e.pos, e.size(), e.size());
-            if b.intersects(bb) {
-                n += 1;
-                if n >= limit {
-                    return n;
-                }
-            }
-        }
+        self.entities.any_near(bb, |_| {
+            n += 1;
+            n >= limit
+        });
         n
     }
 

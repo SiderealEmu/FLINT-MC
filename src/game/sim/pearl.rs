@@ -128,9 +128,7 @@ impl Sim {
         let mut list = Vec::new();
         self.each_level(|s| {
             let dim = s.dim();
-            let mut pearls: Vec<i32> =
-                s.mobs.list.iter().filter(|(_, m)| m.ty == ty::ENDER_PEARL && !m.removed && pj::proj(m).is_some_and(|p| p.owner == Some(uuid))).map(|(&id, _)| id).collect();
-            pearls.sort_unstable();
+            let pearls: Vec<i32> = s.mobs.list.of_kind(ty::ENDER_PEARL).filter(|m| pj::proj(m).is_some_and(|p| p.owner == Some(uuid))).map(|m| m.id).collect();
             for id in pearls {
                 if let Some(mut c) = s.save_with_passengers(id) {
                     c.insert("ender_pearl_dimension", Tag::String(dim.key().into()));

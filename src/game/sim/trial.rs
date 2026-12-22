@@ -262,7 +262,7 @@ impl Sim {
         if let Some(m) = self.mobs.list.get(&l.mob_ids[i]).filter(|m| m.uuid == uuid) {
             return Some(m);
         }
-        let m = self.mobs.list.values().find(|m| m.uuid == uuid)?;
+        let m = self.mobs.list.get(&self.mobs.list.by_uuid(uuid)?)?;
         l.mob_ids[i] = m.id;
         Some(m)
     }
@@ -624,7 +624,7 @@ impl Sim {
             }
         }
         // `tryAddFreshEntityWithPassengers` refuses an entity that is already here.
-        if self.mobs.list.values().any(|o| o.uuid == m.uuid && !o.removed) {
+        if self.mobs.list.by_uuid(m.uuid).is_some() {
             return None;
         }
         let uuid = m.uuid;

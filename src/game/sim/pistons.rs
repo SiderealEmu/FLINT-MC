@@ -56,8 +56,6 @@ pub struct Pistons {
     next_slot: u32,
     /// Vanilla `ServerLevel.isHandlingTick`: scheduled ticks are running.
     pub handling_tick: bool,
-    /// What is where, while the blocks move (sim/around.rs).
-    pub(super) around: Option<super::around::Around>,
 }
 
 struct Ids {
@@ -569,7 +567,6 @@ impl Sim {
         let mut cache: HashMap<ChunkPos, bool> = HashMap::new();
         let mut dead = Vec::new();
         let border = self.world.border();
-        self.look_around(n);
         for i in 0..n {
             let (p, slot) = self.eng.pistons.order[i];
             match self.eng.pistons.map.get(&p) {
@@ -586,7 +583,6 @@ impl Sim {
             }
             self.tick_moving(p);
         }
-        self.eng.pistons.around = None;
         if !dead.is_empty() || self.eng.pistons.order.len() > n {
             let map = &self.eng.pistons.map;
             self.eng.pistons.order.retain(|(p, slot)| map.get(p).is_some_and(|m| m.slot == *slot));

@@ -313,7 +313,7 @@ impl Sim {
             m.old_pos = pos;
             // Its own kind already crowds the spawner (`getEntities` of the exact class).
             let area = Aabb { min: p.map(|v| v as f64), max: p.map(|v| v as f64 + 1.0) }.inflate(spawn_range as f64, spawn_range as f64, spawn_range as f64);
-            let near = self.mobs.list.values().filter(|o| !o.removed && o.t.class == t.class && o.bb().intersects(&area)).count();
+            let near = self.mobs.list.near(&area).into_iter().filter(|o| o.t.class == t.class).count();
             if near as i32 >= max_nearby {
                 give_up = true;
                 break;
@@ -334,7 +334,7 @@ impl Sim {
                 }
             }
             // `tryAddFreshEntityWithPassengers` refuses an entity that is already here.
-            if self.mobs.list.values().any(|o| o.uuid == m.uuid && !o.removed) {
+            if self.mobs.list.by_uuid(m.uuid).is_some() {
                 give_up = true;
                 break;
             }

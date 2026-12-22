@@ -183,9 +183,11 @@ pub(super) struct Level {
 
 impl Level {
     fn new(world: Arc<World>) -> Level {
+        let (mobs, mut entities) = (mobs::Mobs::default(), super::moblist::LightList::default());
+        entities.sections.clock = mobs.list.sections.clock.clone();
         Level {
             world,
-            entities: Default::default(),
+            entities,
             containers: HashMap::new(),
             openers: HashMap::new(),
             tickers: Vec::new(),
@@ -194,7 +196,7 @@ impl Level {
             hopper_used: HashMap::new(),
             item_index: (u64::MAX, HashMap::new()),
             eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() },
-            mobs: mobs::Mobs::default(),
+            mobs,
             any_moved: false,
             bx: Default::default(),
         }

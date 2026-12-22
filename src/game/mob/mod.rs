@@ -1268,6 +1268,8 @@ pub struct Mob {
 
     // ----- position and motion (Entity) -----
     pub pos: [f64; 3],
+    /// Where the level's list has it (`sim/sections.rs`).
+    pub listed: super::sim::sections::Listed,
     pub old_pos: [f64; 3],
     pub vel: [f64; 3],
     pub yaw: f32,
@@ -1575,6 +1577,7 @@ impl Mob {
             hunt: None,
             rng: Rng::new(),
             pos,
+            listed: Default::default(),
             old_pos: pos,
             vel: [0.0; 3],
             yaw: 0.0,

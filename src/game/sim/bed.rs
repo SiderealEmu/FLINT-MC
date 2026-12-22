@@ -601,8 +601,8 @@ impl Sim {
         let c = [pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5];
         let area = Aabb { min: [c[0] - 8.0, c[1] - 5.0, c[2] - 8.0], max: [c[0] + 8.0, c[1] + 5.0, c[2] + 8.0] };
         let now = self.world.game_time() as i64;
-        self.mobs.list.values().any(|m| {
-            if m.removed || !m.t.is_a(base::MONSTER) || !m.bb().intersects(&area) {
+        self.mobs.list.any_near(&area, |m| {
+            if !m.t.is_a(base::MONSTER) {
                 return false;
             }
             if m.ty != id::ZOMBIFIED_PIGLIN {
@@ -747,11 +747,11 @@ impl Sim {
         m.ai.mind.set(mob::brain::Mem::LastWoken, mob::brain::Val::Long(now));
     }
 
-    /// `AbstractBedBlock.kickVillagerOutOfBed`: a villager sleeping in the bed at `pos` (the
-    /// lowest id of any) gets up. False when none sleeps there.
+    /// `AbstractBedBlock.kickVillagerOutOfBed`: a villager sleeping in the bed at `pos`
+    /// (the first vanilla would find) gets up. False when none sleeps there.
     fn kick_villager_out_of_bed(&mut self, pos: P) -> bool {
         let area = Aabb { min: [pos[0] as f64, pos[1] as f64, pos[2] as f64], max: [pos[0] as f64 + 1.0, pos[1] as f64 + 1.0, pos[2] as f64 + 1.0] };
-        let sleeper = self.mobs.list.values().find(|m| m.ty == mob::types_gen::id::VILLAGER && !m.removed && mob::sleep::sleeping(m) && m.bb().intersects(&area)).map(|m| m.id);
+        let sleeper = self.mobs.list.near(&area).into_iter().find(|m| m.ty == mob::types_gen::id::VILLAGER && mob::sleep::sleeping(m)).map(|m| m.id);
         match sleeper {
             Some(id) => {
                 self.mob_stop_sleeping(id);

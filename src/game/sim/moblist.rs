@@ -1,13 +1,17 @@
 //! The entities of a level by id, and a log of those lent out to be changed. Whoever keeps
 //! something worked out about all of them (where they are, say) marks where the log stands:
 //! nobody can change one without its id going in, so nothing has to tell of it, and only those
-//! in the log have to be looked at again.
+//! in the log have to be looked at again. The lists themselves keep who is where that way
+//! (`sections.rs`).
 
 use super::Entity;
+use super::sections::{Lives, Reach, Sections, turn};
 use crate::game::mob::Mob;
+use crate::game::physics::Aabb;
 use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, btree_map, hash_map};
 use std::ops::Deref;
+use uuid::Uuid;
 
 /// A log this long is not worth keeping: better to look at everything again.
 const LONGEST: usize = 1 << 16;
@@ -77,6 +81,8 @@ macro_rules! logged {
         pub(super) struct $list {
             map: $map,
             pub touched: Touched,
+            /// Where they are.
+            pub sections: Sections,
         }
 
         impl Deref for $list {
@@ -91,33 +97,145 @@ macro_rules! logged {
             #[inline]
             pub fn get_mut(&mut self, id: &i32) -> Option<&mut $of> {
                 self.touched.one(*id);
-                self.map.get_mut(id)
+                if self.sections.full() {
+                    self.settle();
+                }
+                if self.sections.loose.last() != Some(id) {
+                    self.sections.loose.push(*id);
+                }
+                let e = self.map.get_mut(id)?;
+                e.listed_mut().lent = self.sections.moment();
+                Some(e)
             }
-            pub fn insert(&mut self, id: i32, e: $of) -> Option<$of> {
+            pub fn insert(&mut self, id: i32, mut e: $of) -> Option<$of> {
                 self.touched.one(id);
-                self.map.insert(id, e)
+                self.sections.come(id, &mut e);
+                let new = (e.uuid(), e.kind());
+                let old = self.map.insert(id, e);
+                if let Some(o) = &old {
+                    self.sections.replaced(id, o, new);
+                }
+                old
             }
+            /// Out of the list, for good or for its turn: `insert` finds its place kept.
             pub fn remove(&mut self, id: &i32) -> Option<$of> {
                 self.touched.one(*id);
-                self.map.remove(id)
+                let e = self.map.remove(id)?;
+                if self.sections.go(*id, &e) {
+                    self.sections.sweep(|id| self.map.contains_key(&id));
+                }
+                Some(e)
             }
             pub fn clear(&mut self) {
                 self.touched.all();
                 self.map.clear();
+                self.settle_all();
+            }
+            /// To change them in ways that move nobody.
+            pub fn still_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
+                self.touched.all();
+                self.map.values_mut()
+            }
+            /// To change them all, one by one, each being settled (`Sections::had_turn`) after it.
+            #[allow(dead_code)]
+            pub fn turns(&mut self) -> ($kind::ValuesMut<'_, i32, $of>, &mut Sections) {
+                self.touched.all();
+                self.settle();
+                (self.map.values_mut(), &mut self.sections)
             }
             #[allow(dead_code)]
             pub fn values_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
                 self.touched.all();
+                self.sections.adrift = true;
                 self.map.values_mut()
-            }
-            pub fn iter_mut(&mut self) -> $kind::IterMut<'_, i32, $of> {
-                self.touched.all();
-                self.map.iter_mut()
             }
             #[allow(dead_code)]
             pub fn retain(&mut self, f: impl FnMut(&i32, &mut $of) -> bool) {
                 self.touched.all();
                 self.map.retain(f);
+                self.settle_all();
+            }
+
+            /// Note where those lent out are now.
+            pub fn settle(&mut self) {
+                if self.sections.adrift {
+                    return self.settle_all();
+                }
+                let mut loose = std::mem::take(&mut self.sections.loose);
+                for id in loose.drain(..) {
+                    if let Some(e) = self.map.get_mut(&id) {
+                        self.sections.settle(e);
+                    }
+                }
+                self.sections.loose = loose;
+            }
+
+            fn settle_all(&mut self) {
+                self.sections.renew(self.map.iter_mut().map(|(&id, e)| (id, e)));
+            }
+
+            /// Calls `f` with those whose box touches `area`, in no order, until it says so.
+            fn look<'a>(&'a self, area: &Aabb, aside: bool, mut f: impl FnMut(&'a $of) -> bool) -> bool {
+                let reach = Reach::of(area);
+                let touches = |e: &&$of| !e.gone() && e.bb().intersects(area) && (aside || !e.aside());
+                if self.sections.adrift {
+                    return self.map.values().filter(|e| reach.holds(e.at())).filter(touches).any(f);
+                }
+                let loose = &self.sections.loose;
+                self.sections.ids_in(&reach, area, aside, |id| !loose.contains(&id) && self.map.get(&id).filter(touches).is_some_and(&mut f))
+                    || (0..loose.len()).filter(|&i| !loose[..i].contains(&loose[i])).filter_map(|i| self.map.get(&loose[i])).filter(|e| reach.holds(e.at())).filter(touches).any(f)
+            }
+
+            fn found(&self, area: &Aabb, aside: bool) -> Vec<&$of> {
+                let mut found = Vec::new();
+                self.look(area, aside, |e| {
+                    found.push(e);
+                    false
+                });
+                if found.len() > 1 {
+                    found.sort_by_cached_key(|e| turn(e.listed(), e.at()));
+                }
+                #[cfg(test)]
+                {
+                    let (reach, mut b) = (Reach::of(area), found.iter().map(|e| e.listed().id).collect::<Vec<_>>());
+                    let is = |e: &$of| reach.holds(e.at()) && !e.gone() && e.bb().intersects(area) && (aside || !e.aside());
+                    let mut a: Vec<i32> = self.map.iter().filter(|(_, e)| is(e)).map(|(&id, _)| id).collect();
+                    a.sort_unstable();
+                    b.sort_unstable();
+                    assert_eq!(b, a, "a search by place found others than a look at everything");
+                }
+                found
+            }
+
+            /// Those whose box touches `area`, in the order vanilla finds them
+            /// (`Level.getEntities`).
+            pub fn near(&self, area: &Aabb) -> Vec<&$of> {
+                self.found(area, true)
+            }
+
+            /// The same without arrows, markers and the like (`Lives::aside`).
+            #[allow(dead_code)]
+            pub fn bodies_near(&self, area: &Aabb) -> Vec<&$of> {
+                self.found(area, false)
+            }
+
+            /// Whether one of those is such a one.
+            pub fn any_near(&self, area: &Aabb, mut f: impl FnMut(&$of) -> bool) -> bool {
+                self.look(area, true, |e| f(e))
+            }
+
+            /// The one with this UUID.
+            pub fn by_uuid(&self, u: Uuid) -> Option<i32> {
+                let id = self.sections.of_uuid(u).filter(|id| self.map.get(id).is_some_and(|e| !e.gone() && e.uuid() == u));
+                #[cfg(test)]
+                assert_eq!(id.is_some(), self.map.values().any(|e| !e.gone() && e.uuid() == u), "{u}");
+                id
+            }
+
+            /// Those of a type, in the order they joined.
+            #[allow(dead_code)]
+            pub fn of_kind(&self, ty: u16) -> impl Iterator<Item = &$of> {
+                self.sections.of_kind(ty).iter().filter_map(|id| self.map.get(id)).filter(move |e| e.kind() == Some(ty) && !e.gone())
             }
         }
 
@@ -133,7 +251,9 @@ macro_rules! logged {
             type Item = (&'a i32, &'a mut $of);
             type IntoIter = $kind::IterMut<'a, i32, $of>;
             fn into_iter(self) -> Self::IntoIter {
-                self.iter_mut()
+                self.touched.all();
+                self.sections.adrift = true;
+                self.map.iter_mut()
             }
         }
     };

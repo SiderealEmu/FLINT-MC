@@ -342,7 +342,7 @@ impl Sim {
         if at.is_none() && c.get("Pos").is_none() {
             return None;
         }
-        if !e.read(c) || self.entities.values().any(|o| o.uuid == e.uuid) || self.mobs.list.values().any(|m| m.uuid == e.uuid && !m.removed) {
+        if !e.read(c) || self.entities.by_uuid(e.uuid).is_some() || self.mobs.list.by_uuid(e.uuid).is_some() {
             return None;
         }
         e.pos = at.unwrap_or(e.pos);
