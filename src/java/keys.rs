@@ -1,14 +1,12 @@
 //! The keys of a Java Edition login in online mode, as changed in 26.4: an X25519 key exchange
-//! with HKDF-SHA256 key derivation, and AES-128-CFB8 stream encryption with its own key and IV
-//! in each direction.
+//! with HKDF-SHA256 key derivation, and AES-128-CFB8 stream encryption (`cfb8`) with its own
+//! key and IV in each direction.
 //!
 //! This mirrors vanilla's `SessionKeyExchange` and `SessionKeys` (side A is the server, side
 //! B the client). The known-answer tests below use the vectors Velocity and Gate check their
 //! ports against. `tools/bench` compiles this file too, for its bots, so it uses nothing else
 //! of Flint.
 
-use aes::Aes128;
-use aes::cipher::{BlockEncrypt, KeyInit, generic_array::GenericArray};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
@@ -196,50 +194,9 @@ impl JavaRandom {
     }
 }
 
-/// AES-128 in CFB-8 mode, the Java Edition stream cipher (one per direction).
-pub struct Cfb8 {
-    aes: Aes128,
-    key: [u8; 16],
-    iv: u128,
-}
-
-impl Cfb8 {
-    pub fn new(key: &[u8; 16], iv: &[u8; 16]) -> Self {
-        Self { aes: Aes128::new(GenericArray::from_slice(key)), key: *key, iv: u128::from_be_bytes(*iv) }
-    }
-
-    /// The key and where the stream is now: `new` with these continues it (a live update
-    /// hands the connection to the next server process).
-    pub fn state(&self) -> ([u8; 16], [u8; 16]) {
-        (self.key, self.iv.to_be_bytes())
-    }
-
-    #[inline]
-    fn keystream(&self) -> u8 {
-        let mut b = GenericArray::from(self.iv.to_be_bytes());
-        self.aes.encrypt_block(&mut b);
-        b[0]
-    }
-
-    pub fn encrypt(&mut self, data: &mut [u8]) {
-        for x in data {
-            let c = *x ^ self.keystream();
-            *x = c;
-            self.iv = (self.iv << 8) | c as u128;
-        }
-    }
-
-    pub fn decrypt(&mut self, data: &mut [u8]) {
-        for x in data {
-            let c = *x;
-            *x = c ^ self.keystream();
-            self.iv = (self.iv << 8) | c as u128;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::cfb8::Cfb8;
     use super::*;
 
     fn hex(b: &[u8]) -> String {
@@ -376,7 +333,7 @@ mod speed {
     #[test]
     #[ignore]
     fn cfb8_throughput() {
-        let mut c = super::Cfb8::new(&[1u8; 16], &[1u8; 16]);
+        let mut c = Cfb8::new(&[1u8; 16], &[1u8; 16]);
         let mut d = vec![0u8; 64 << 20];
         let t = std::time::Instant::now();
         c.encrypt(&mut d);
