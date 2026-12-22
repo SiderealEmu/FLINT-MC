@@ -145,6 +145,13 @@ pub fn shear(m: &mut Mob, cx: &mut Cx, player: i32, creative: bool) -> Option<It
     None
 }
 
+/// `Mob.hasValidEquippableItemForSlot` (`isSaddled`, `isWearingBodyArmor`): something in the
+/// slot that belongs there on a mob like this one: a wild or young mount's saddle does not count.
+pub fn wears(m: &Mob, s: usize) -> bool {
+    let item = &m.equipment[s];
+    !item.is_empty() && pickup::equippable_in_slot(m, item, s)
+}
+
 /// `canEquipWithDispenser`: the slot a dispenser may put this item in, when it is free
 /// (`canDispenserEquipIntoSlot`: the gear of mounts, and anything on a mob that picks
 /// things up).
