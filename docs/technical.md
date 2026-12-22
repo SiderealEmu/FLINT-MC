@@ -380,6 +380,24 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   along a line. Tripwire hooks attach across up to 40 strings, trip when a player or item
   touches the string or it is cut, and shears disarm it. Daylight detectors follow the
   sun, night and rain.
+- The world border as part of the world (`src/world/border.rs`, `/worldborder` in
+  `sim/commands/border.rs`), one for each dimension, saved in that dimension's
+  `world_border.dat`. It is a wall on whole blocks for players, mobs, dropped items, boats,
+  carts, falling blocks and TNT, for whoever is not already well outside. Arrows, tridents,
+  bobbers and other projectiles meet it where it really is and bounce off or burst.
+  Pistons move no block outside it, block entities out there rest, nothing is placed,
+  used or hit across it, and mobs neither spawn, walk, teleport nor look for things past
+  it. A world spawn outside moves to the middle of the border. Players more than the safe
+  zone outside are hurt by the distance.
+  - Bedrock's game has no world border, so its players get a stand-in
+    (`src/bedrock/conn/border.rs`): near an edge the air and water just outside it are
+    shown to that client as invisible barrier blocks, so it stops there by itself as at any
+    wall; particles (those of deny blocks, as Geyser uses) show where the edge is; and a
+    red fog rises where a Java player's screen turns red. The barriers exist only on that
+    client's screen. Where plants or flowing water leave a gap, or a client gets past, the
+    server puts the player back at the wall. The scripted Bedrock client confirms the
+    blocks, packets and movement; how the particles and the fog look has not been seen on
+    a real Bedrock client yet.
 - Sculk (both editions), ported from vanilla 26.4.1's game events and vibration system:
   steps, landings, splashes, blocks placed and broken, doors, levers, buttons, note
   blocks, chests, buckets, eating, armour, projectiles, explosions, damage and deaths are
@@ -687,7 +705,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `/experience`, `/tag`, `/setblock`, `/fill`, `/clone`, `/setworldspawn`, `/title`,
   `/playsound`, `/stopsound`, `/tellraw`, `/msg`, `/say`, `/me`, `/teammsg`, `/random`,
   `/difficulty`, `/defaultgamemode`, `/seed`, `/kick`, `/list`, `/save-all`, `/save-off`,
-  `/save-on`, `/stop`, `/transfer`, `/help`, `/worldborder` (saved in `world_border.dat`),
+  `/save-on`, `/stop`, `/transfer`, `/help`, `/worldborder` (one for each dimension, saved in its `world_border.dat`),
   `/time`, `/weather`, `/damage`, `/enchant`, `/rotate`, `/spreadplayers`, `/spawnpoint`,
   `/summon`, `/particle`, `/tick`, `/attribute`, `/item` (with 26.x slot sources and item
   modifiers, also in `execute if items`), `/recipe`, `/loot` and `/forceload` (saved in
@@ -1470,6 +1488,15 @@ identity, so a login naming a player who is already on the console is taken as a
   who hears which sound and how loud, dripstone and icicle tips, sneaking on slime, landing
   on a block's edge. It passes against Flint and against the vanilla server alike; the
   Bedrock side is the script `landing` of `tools/bedrock_diff`.
+- **World border.** One scenario (`border.txt`: 26 scenes, 4,193 lines) runs items, mobs,
+  boats, carts, projectiles, falling blocks, TNT, pistons, furnaces, hoppers and riders at
+  an edge that lies inside a block, with a border that shrinks past some of them, on
+  vanilla and on Flint: no line differs.
+  [`tools/border_bot.py`](../tools/border_bot.py) (23 checks) has a Java player place,
+  break, use, attack, sleep, throw and die at a border and get hurt outside it, with other
+  sizes in the other dimensions; it passes against Flint and against the vanilla server
+  alike. The Bedrock stand-in is the script `border` of `tools/bedrock_diff` (13 checks,
+  Flint alone).
 - **Players' motion.** [`tools/push_bot.py`](../tools/push_bot.py) (26 checks) looks at the
   speed the server sends a player after each kind of damage, a zombie's blow, an arrow, a fall,
   and another player's hit while it stands, jumps, has just landed, floats in water or climbs.

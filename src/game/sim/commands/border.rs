@@ -217,6 +217,31 @@ impl Sim {
         (past > 0.0 && b.damage_per_block > 0.0).then(|| ((past * b.damage_per_block).floor() as i32).max(1) as f32)
     }
 
+    /// A client moves its player from where the game has it to `to`: no further than the
+    /// border's walls (`handleMovePlayer` moves the player itself and puts back whoever
+    /// came out elsewhere). Clients stop at them on their own, Bedrock's at the barriers it
+    /// is shown (bedrock/conn/border.rs); this is for those that get past.
+    pub(in crate::game::sim) fn border_stop(&self, id: i32, to: Pos) -> Pos {
+        use crate::game::{collide::Who, mob::motion, physics::Aabb};
+        const SLACK: f64 = 0.05;
+        let Some(p) = self.players.get(&id).filter(|p| p.gamemode != 3) else { return to };
+        let from = p.snap.pos;
+        let mv = [to.x - from.x, to.y - from.y, to.z - from.z];
+        let body = Aabb::at([from.x, from.y, from.z], PLAYER_WIDTH, 1.8);
+        let area = motion::expand_towards(&body, mv);
+        let walls: Vec<Aabb> = Who::player(p).walls(self.world.border(), &area).collect();
+        let goes = motion::collide_with(mv, &body, &walls);
+        let past = (goes[0] - mv[0]).abs().max((goes[2] - mv[2]).abs());
+        if past == 0.0 {
+            return to;
+        }
+        let stopped = Pos { x: from.x + goes[0], z: from.z + goes[2], ..to };
+        if past > SLACK {
+            p.send(Event::Teleport(stopped));
+        }
+        stopped
+    }
+
     pub(super) fn cmd_worldborder(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let p = a.path();
         let d = src.dim;

@@ -150,12 +150,16 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule
   - [ ] Item motion gaps: items and orbs collide with boats, shulkers and happy ghasts that
-    hold still (every mob marked `solid`) but not yet with the world border; a piston pushing
-    an item does not count as a move for its block
-    effects
+    hold still (every mob marked `solid`) and with the world border; a piston pushing an item
+    does not count as a move for its block effects
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
   - [ ] Riding for them (`/ride`, `Passengers`), and the fall distance of items, orbs and TNT
+- [x] The world border as part of the world, one for each dimension: a wall for players, mobs,
+  items and vehicles, arrows bouncing off it, pistons, hoppers, furnaces, beds, spawning and
+  teleports staying inside; Bedrock players, whose game has none, get an unseen wall,
+  particles and a red fog
+  - [ ] Look at the border on a real Bedrock client (only a scripted one has seen it)
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal

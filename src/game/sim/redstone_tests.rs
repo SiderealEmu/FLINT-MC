@@ -60,7 +60,7 @@ pub(super) fn st(name: &str, props: &[(&str, &str)]) -> u16 {
 
 impl Sim {
     /// Place a block like a player would (placement state, flags 3, `setPlacedBy`).
-    fn put(&mut self, p: P, state: u16) {
+    pub(super) fn put(&mut self, p: P, state: u16) {
         let s = self.redstone_placement_state(p, state);
         self.set_block_flags(p, s, fl::ALL);
         self.diode_placed(p);

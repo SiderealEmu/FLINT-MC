@@ -162,6 +162,8 @@ mod player_motion;
 mod player_motion_tests;
 pub use player_motion::Chime;
 #[cfg(test)]
+mod border_tests;
+#[cfg(test)]
 mod landing_tests;
 mod lightning;
 #[cfg(test)]
@@ -2012,6 +2014,7 @@ impl Sim {
             return;
         }
         let old = p.snap.pos;
+        let pos = self.border_stop(id, pos);
         if self.plugins.wants(crate::plugin::Ev::Move) && !self.plugin_move(id, old, pos) {
             return;
         }
