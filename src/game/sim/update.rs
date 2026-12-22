@@ -364,11 +364,34 @@ impl Sim {
         let list = std::mem::take(&mut self.eng.pending);
         self.eng.pending_set.clear();
         let water = std::mem::take(&mut self.eng.pending_water);
-        for &[x, y, z] in &list {
-            let state = self.world.get_block(x, y, z);
-            let layer = water_layer_changes(water.get(&[x, y, z]).copied().unwrap_or(0), state);
-            self.broadcast(Event::BlockChanged { x, y, z, state, layer });
-            self.block_sent([x, y, z], state);
+        // By chunk section, in the order they changed (`ChunkHolder.broadcastChanges`).
+        let mut sections: Vec<SectionChange> = Vec::new();
+        let mut index: HashMap<P, usize> = HashMap::new();
+        for &p in &list {
+            let state = self.world.get_block(p[0], p[1], p[2]);
+            let layer = water_layer_changes(water.get(&p).copied().unwrap_or(0), state);
+            let section = SectionChange::section_of(p);
+            // (Mostly the section of the block before.)
+            let i = match sections.last() {
+                Some(s) if s.section == section => sections.len() - 1,
+                _ => *index.entry(section).or_insert_with(|| {
+                    sections.push(SectionChange { section, blocks: Vec::new() });
+                    sections.len() - 1
+                }),
+            };
+            sections[i].blocks.push((SectionChange::pack(p), state, layer));
+        }
+        for s in sections {
+            match s.blocks[..] {
+                [(at, state, layer)] => {
+                    let [x, y, z] = s.pos(at);
+                    self.broadcast(Event::BlockChanged { x, y, z, state, layer });
+                }
+                _ => self.broadcast(Event::BlocksChanged(s)),
+            }
+        }
+        for &p in &list {
+            self.block_sent(p, self.world.get_block(p[0], p[1], p[2]));
         }
         self.plugin_glow_keep(&list);
     }

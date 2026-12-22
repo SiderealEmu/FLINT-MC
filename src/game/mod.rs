@@ -378,6 +378,31 @@ impl Blast {
     }
 }
 
+/// The blocks of one chunk section that changed since they were last sent.
+#[derive(Debug)]
+pub struct SectionChange {
+    /// Section coordinates (blocks divided by 16).
+    pub section: [i32; 3],
+    /// Where in the section (x, z and y, four bits each: vanilla's order), the state, and
+    /// `Event::BlockChanged::layer`.
+    pub blocks: Vec<(u16, u16, bool)>,
+}
+
+impl SectionChange {
+    pub fn section_of([x, y, z]: [i32; 3]) -> [i32; 3] {
+        [x >> 4, y >> 4, z >> 4]
+    }
+
+    pub fn pack([x, y, z]: [i32; 3]) -> u16 {
+        ((x & 15) << 8 | (z & 15) << 4 | (y & 15)) as u16
+    }
+
+    pub fn pos(&self, at: u16) -> [i32; 3] {
+        let ([x, y, z], at) = (self.section, at as i32);
+        [x * 16 + (at >> 8), y * 16 + (at & 15), z * 16 + (at >> 4 & 15)]
+    }
+}
+
 #[derive(Debug)]
 pub enum Event {
     /// Someone came online, in whatever dimension: the player list.
@@ -394,6 +419,8 @@ pub enum Event {
     /// Bedrock client is also told what its second block layer holds there
     /// (`world::encode::bedrock_water_layer`). Dry changes leave it false and cost one packet.
     BlockChanged { x: i32, y: i32, z: i32, state: u16, layer: bool },
+    /// Two or more blocks of one chunk section that changed together.
+    BlocksChanged(SectionChange),
     /// Block light as the server worked it out, for clients that cannot work it out
     /// themselves (`Sim::plugin_glow_keep`): chunks, each with the lowest and the highest
     /// block height whose light is to be sent again.
