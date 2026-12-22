@@ -238,8 +238,9 @@ impl LightView for Chunk {
         if !(0..16).contains(&x) || !(0..16).contains(&z) {
             return None;
         }
+        // One look for the section and for whether there is one (this is what light does most).
         let y = ly - 16;
-        Some(if (0..super::height()).contains(&y) { self.get(x, y, z) } else { ids::AIR })
+        Some(self.sections.get((y >> 4) as usize).map_or(ids::AIR, |s| s.blocks.get((((y & 15) << 8) | (z << 4) | x) as usize)))
     }
     fn light(&self, sky: bool, x: i32, ly: i32, z: i32) -> u8 {
         if !(0..16).contains(&x) || !(0..16).contains(&z) {

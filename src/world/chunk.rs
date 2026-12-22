@@ -47,6 +47,7 @@ impl<T, const N: usize> Stack<T, N> {
     pub fn len(&self) -> usize {
         N + self.more.len()
     }
+    #[inline]
     pub fn get(&self, i: usize) -> Option<&T> {
         self.low.get(i).or_else(|| self.more.get(i.wrapping_sub(N)))
     }
