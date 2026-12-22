@@ -104,11 +104,12 @@ fn the_server_feels_gravity_for_a_player() {
     w.tick(1);
     assert!(w.t.players[&w.a].melee.grounded);
     assert!(close(w.vel()[1], -G0));
-    // Riding, nothing is left.
+    // Riding, nothing is left but the pull of its own tick.
     w.t.players.get_mut(&w.a).unwrap().melee.server_vel = [1.0; 3];
     w.t.players.get_mut(&w.a).unwrap().vehicle = Some(999);
     w.t.player_server_motion(w.a);
-    assert_eq!(w.vel(), [0.0; 3]);
+    assert!(w.vel()[0] == 0.0 && close(w.vel()[1], -G0) && w.vel()[2] == 0.0);
+    assert!(!w.t.players[&w.a].melee.grounded);
 }
 
 #[test]

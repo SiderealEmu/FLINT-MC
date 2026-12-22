@@ -176,7 +176,7 @@ impl Sim {
             return None;
         }
         let ba = BlocksAttacks::of(&stack)?;
-        (self.tick.saturating_sub(u.start) >= ba.delay_ticks()).then_some((u.hand, stack, ba))
+        (self.turns().saturating_sub(u.start) >= ba.delay_ticks()).then_some((u.hand, stack, ba))
     }
 
     /// Whether a player is blocking now (`isBlocking`).

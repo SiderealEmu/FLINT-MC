@@ -199,7 +199,8 @@ impl Sim {
         const NOT: ([f64; 3], bool) = ([0.0; 3], false);
         let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return NOT };
         p.melee.slid = [0.0; 3];
-        // Somebody asleep does not go anywhere, but sculk hears how the mattress gives.
+        // Somebody asleep does not go anywhere, but sculk hears how the mattress gives. Nor does a
+        // rider (`Entity.rideTick` stops it, and its own tick then only pulls at it).
         if p.sleep.bed.is_some() && p.vehicle.is_none() {
             let (v, g, at) = (p.melee.server_vel, p.pull(), p.feet());
             let Some(p) = self.players.get(&id) else { return NOT };
@@ -212,11 +213,14 @@ impl Sim {
             }
             return NOT;
         }
-        // `Entity.rideTick`.
         if p.vehicle.is_some() {
-            p.melee.server_vel = [0.0; 3];
-            // (Above a seat there is no ground.)
             p.melee.grounded = false;
+            let g = p.pull();
+            let Some(p) = self.players.get(&id) else { return NOT };
+            let vel = self.server_travel(p, [0.0; 3], g).vel;
+            if let Some(p) = self.players.get_mut(&id) {
+                p.melee.server_vel = vel;
+            }
             return NOT;
         }
         let v = &mut p.melee.server_vel;
@@ -235,6 +239,7 @@ impl Sim {
         if p.melee.grounded && plain && p.env.held == [0.0; 3] && v[0] == 0.0 && v[2] == 0.0 && v[1] < 0.0 && -v[1] <= g && p.effect(effect::LEVITATION).is_none() && self.held_up(id) {
             let Some(p) = self.players.get_mut(&id) else { return NOT };
             p.melee.server_vel[1] = -g * motion::modified_friction(0.98, p.attr(attr::AIR_DRAG_MODIFIER) as f32) as f64;
+            p.melee.stopped_below = true;
             return NOT;
         }
         let Some(p) = self.players.get(&id) else { return NOT };
@@ -244,6 +249,9 @@ impl Sim {
         p.melee.server_vel = m.vel;
         p.melee.slid = m.moved;
         p.melee.grounded = m.grounded;
+        if m.asked[1] != 0.0 {
+            p.melee.stopped_below = m.grounded;
+        }
         p.env.held = [0.0; 3];
         if m.climbs {
             p.end_fall();
@@ -349,8 +357,15 @@ impl Sim {
         let asked = if held { [v[0] * by[0], v[1] * by[1], v[2] * by[2]] } else { v };
         let mut moved = asked;
         if p.gamemode != 3 && asked != [0.0; 3] {
-            let (bb, walls) = (p.bb(), self.walls_for(p));
+            let (mut bb, walls) = (p.bb(), self.walls_for(p));
+            // Bedrock's places are single floats: who stands on what does not end at a whole block
+            // (a happy ghast) may be a hair inside it, where nothing would hold them up.
+            let hair = if p.snap.edition == Edition::Bedrock { 2.0e-4 } else { 0.0 };
+            bb.min[1] += hair;
             moved = motion::collide_stepping(&bb, asked, p.attr(attr::STEP_HEIGHT) as f32, was_grounded, |area, out| walls.boxes(area, out));
+            if hair != 0.0 && asked[1] < 0.0 && moved[1] != asked[1] {
+                moved[1] = (moved[1] + hair).min(0.0);
+            }
         }
         let hit = [!motion::mth_equal(asked[0], moved[0]), asked[1] != moved[1], !motion::mth_equal(asked[2], moved[2])];
         let mut grounded = was_grounded;

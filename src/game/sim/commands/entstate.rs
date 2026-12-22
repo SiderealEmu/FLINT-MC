@@ -51,23 +51,6 @@ impl Sim {
         has == want
     }
 
-    /// `Entity.getKnownMovement`: how it moves in a tick. A player goes as its client last
-    /// moved it or with what carries it, and what a player steers goes as the player does.
-    pub(super) fn known_movement(&self, id: i32) -> [f64; 3] {
-        let steering = |id: i32| self.mobs.list.get(&id).and_then(|m| m.controller);
-        let known = |p: &crate::game::player::Player| if self.tick.saturating_sub(p.melee.known_tick) <= 1 { p.melee.known } else { [0.0; 3] };
-        if let Some(p) = self.players.get(&id) {
-            return match p.vehicle.filter(|v| steering(*v) != Some(id)) {
-                Some(v) => self.known_movement(v),
-                None => known(p),
-            };
-        }
-        if let Some(m) = self.mobs.list.get(&id) {
-            return m.controller.filter(|_| m.alive()).and_then(|c| self.players.get(&c)).map_or(m.vel, known);
-        }
-        self.entities.get(&id).map_or([0.0; 3], |e| e.vel)
-    }
-
     pub(super) fn fallen(&self, id: i32) -> f64 {
         let of_mob = || self.mobs.list.get(&id).map(|m| m.fall_distance);
         self.players.get(&id).map(|p| p.fall_distance).or_else(of_mob).or_else(|| self.entities.get(&id).map(|e| e.fall)).unwrap_or(0.0)

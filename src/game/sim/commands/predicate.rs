@@ -494,7 +494,7 @@ impl Sim {
             EPart::Distance(dp) => origin.is_some_and(|o| distance_matches(dp, o, e.pos)),
             EPart::Movement(b) => {
                 // (In a second.)
-                let v = self.known_movement(e.id).map(|v| v * 20.0);
+                let v = self.known_motion(e.id).map(|v| v * 20.0);
                 let flat = v[0] * v[0] + v[2] * v[2];
                 let speed = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
                 b[0].matches(v[0]) && b[1].matches(v[1]) && b[2].matches(v[2]) && b[3].matches_sqr(speed) && b[4].matches_sqr(flat) && b[5].matches(v[1].abs()) && b[6].matches(self.fallen(e.id))

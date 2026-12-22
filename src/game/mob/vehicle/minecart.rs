@@ -428,6 +428,15 @@ pub fn fullness(items: &[ItemStack]) -> i32 {
 }
 
 /// `applyNaturalSlowdown`: rolling friction, by kind. `riderless`: the behaviour's
+/// `getKnownMovement` of something nobody's client moves: its motion, for a cart never faster
+/// than it can go.
+pub fn known_motion(m: &Mob) -> [f64; 3] {
+    match &m.kind {
+        Kind::Minecart(c) if !c.experimental => [m.vel[0].clamp(-0.4, 0.4), m.vel[1], m.vel[2].clamp(-0.4, 0.4)],
+        _ => m.vel,
+    }
+}
+
 /// `getSlowdownFactor` for a cart nobody rides (0.96, or 0.975 with the experiment).
 pub(super) fn natural_slowdown(m: &Mob, c: &mut Cart, v: [f64; 3], riderless: f64) -> [f64; 3] {
     let water = m.in_water();

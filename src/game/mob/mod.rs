@@ -1222,6 +1222,10 @@ pub struct Mob {
     /// Where the level's list has it (`sim/sections.rs`).
     pub listed: super::sim::sections::Listed,
     pub old_pos: [f64; 3],
+    /// Where it was when its last tick began, and how far it had come since the one before
+    /// (`lastKnownPosition`, `getKnownSpeed`).
+    pub last_known_pos: Option<[f64; 3]>,
+    pub known_speed: [f64; 3],
     pub vel: [f64; 3],
     pub yaw: f32,
     pub pitch: f32,
@@ -1528,6 +1532,8 @@ impl Mob {
             pos,
             listed: Default::default(),
             old_pos: pos,
+            last_known_pos: None,
+            known_speed: [0.0; 3],
             vel: [0.0; 3],
             yaw: 0.0,
             pitch: 0.0,

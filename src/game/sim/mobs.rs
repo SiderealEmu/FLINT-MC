@@ -428,66 +428,6 @@ impl Sim {
         }
     }
 
-    /// `ServerPlayer.pushEntities`: each player shoves the mobs and players it touches, and
-    /// is shoved back. Vanilla does it at the end of the player's own tick, from where the
-    /// server's copy of the player got to (`Player::slid`): somebody shoved hard enough no
-    /// longer touches what shoves them. Not while the game is frozen.
-    fn players_push(&mut self, scene: &Scene, region: &Region) {
-        let ids: Vec<i32> = self.players.values().filter(|p| !p.dead && p.gamemode != 3).map(|p| p.snap.id).collect();
-        for id in ids {
-            let Some(p) = self.players.get(&id) else { continue };
-            let slid = p.melee.slid;
-            let at = [0, 1, 2].map(|a| p.feet()[a] + slid[a]);
-            let bb = Aabb::at(at, p.width(), p.height());
-            let me = scene.get(id);
-            let (root, mount) = (scene.root(id, p.vehicle), p.vehicle);
-            let moves = p.is_flying() || !mob::motion::climbs_at(region, at.map(|v| v.floor() as i32));
-            let (mut pushed, mut back) = ([0.0; 3], [0.0; 3]);
-            for (e, _) in scene.touching_now(&bb, id) {
-                if !e.pushable() || mob::motion::climbing(e, e.pos, region) {
-                    continue;
-                }
-                // `AbstractMinecart.push`.
-                if mob::vehicle::minecart::is_minecart(e.ty) {
-                    if mount != Some(e.id)
-                        && me.is_none_or(|me| scene.teams.may_push(&me.team, &e.team))
-                        && let Some(m) = self.mobs.list.get_mut(&e.id)
-                        && let Some([x, z]) = mob::vehicle::minecart::pushed_by(m, at)
-                    {
-                        back = [back[0] + x, 0.0, back[2] + z];
-                    }
-                    continue;
-                }
-                // `AbstractBoat.push`: a boat only minds who is not above its bottom.
-                if !e.living() && !(mob::vehicle::boat::is_boat(e.ty) && bb.min[1] <= e.bb.min[1]) {
-                    continue;
-                }
-                if scene.root(e.id, e.vehicle) == root || me.is_some_and(|me| !scene.teams.may_push(&me.team, &e.team)) {
-                    continue;
-                }
-                // `Shulker.push`, and sleepers: nothing comes of it.
-                if e.ty == mob::types_gen::id::SHULKER || e.has(Ent::SLEEPING) {
-                    continue;
-                }
-                let Some([x, z]) = mob::motion::shove(e.pos, at) else { continue };
-                if !e.has(Ent::RIDDEN) {
-                    if let Some(m) = self.mobs.list.get_mut(&e.id) {
-                        mob::motion::nudge(m, [x, z]);
-                    } else if let Some(o) = self.players.get_mut(&e.id) {
-                        o.pushed([x, 0.0, z]);
-                    }
-                }
-                pushed = [pushed[0] - x, 0.0, pushed[2] - z];
-            }
-            if let Some(p) = self.players.get_mut(&id) {
-                if moves {
-                    p.pushed(pushed);
-                }
-                p.pushed(back);
-            }
-        }
-    }
-
     /// Put a new mob into the world. Players in range see it at the end of the tick.
     pub(super) fn add_mob(&mut self, mut m: Mob) -> i32 {
         // A jockey chosen in finalizeSpawn: vanilla adds a new mount before its rider.
@@ -1090,6 +1030,10 @@ impl Sim {
         self.tick_patrol_spawner(&env);
         if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) && self.mobs.stacked.is_empty() && self.mobs.grips.is_empty() {
             self.mobs.had_turn.clear();
+            #[cfg(test)]
+            if !self.turns_due {
+                self.players_meet_others();
+            }
             return;
         }
         self.eject_from_removed();
@@ -1105,8 +1049,6 @@ impl Sim {
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
-        self.players_push(&scene, &region);
-        self.players_touch_mobs(&env, &region, &scene, &mut out);
         let awake = Awake {
             dist: self.s.simulation_distance,
             near: self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect(),
@@ -1204,6 +1146,11 @@ impl Sim {
             self.tick_framed_maps();
         }
         self.structures_tick();
+        // (Tests that run only this get what comes after it.)
+        #[cfg(test)]
+        if !self.turns_due {
+            self.players_meet_others();
+        }
         self.track_mobs();
     }
 
@@ -1222,6 +1169,15 @@ impl Sim {
                         }
                     }
                 }
+                Action::Dismount { id } => {
+                    let vehicle = self.vehicle_of(id);
+                    self.stop_riding(id);
+                    for id in vehicle.into_iter().chain([id]) {
+                        if let Some(m) = self.mobs.list.get(&id) {
+                            scene.update(mob_ent(m));
+                        }
+                    }
+                }
                 a => out.push(a),
             }
         }
@@ -1233,31 +1189,6 @@ impl Sim {
         let boat = self.mobs.list.get(&vehicle).is_some_and(|v| mob::vehicle::boat::is_boat(v.ty));
         if !boat || self.players.contains_key(&passenger) || self.vehicle_of(passenger).is_none() {
             self.start_riding(passenger, vehicle, force);
-        }
-    }
-
-    /// `Player.aiStep`'s touch: each living, non-spectator player touches the mobs its box
-    /// (grown by 1, 0.5 and 1 blocks) overlaps, for the types that care (slimes hurt them).
-    /// Players tick before the level's entities, so this comes first.
-    fn players_touch_mobs(&mut self, env: &Env, region: &Region, scene: &Scene, out: &mut Vec<Action>) {
-        for p in self.players.values() {
-            if p.dead || p.gamemode == 3 {
-                continue;
-            }
-            let Some(pe) = scene.get(p.snap.id) else { continue };
-            let area = pe.bb.inflate(1.0, 0.5, 1.0);
-            for e in scene.near(&area) {
-                if e.player || !e.bb.intersects(&area) {
-                    continue;
-                }
-                let Some(m) = self.mobs.list.get_mut(&e.id) else { continue };
-                if m.removed || !m.b.touched_by_players() {
-                    continue;
-                }
-                let mut cx = env.cx(region, scene, out);
-                let b = m.b;
-                b.player_touch(m, &mut cx, pe);
-            }
         }
     }
 
@@ -2660,19 +2591,21 @@ impl Sim {
     }
 
     /// Runs `f`, which moves a mob by `d`, and what comes of it.
-    fn with_mob_cx(&mut self, id: i32, d: [f64; 3], f: impl FnOnce(&mut Mob, &mut Cx)) {
-        let Some(m) = self.mobs.list.get(&id) else { return };
+    pub(super) fn with_mob_cx<R>(&mut self, id: i32, d: [f64; 3], f: impl FnOnce(&mut Mob, &mut Cx) -> R) -> Option<R> {
+        let m = self.mobs.list.get(&id)?;
         let scene = self.scene_in_box(id, &super::around::around_move(&m.bb(), d));
         let env = self.mob_env();
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
-        {
-            let m = self.mobs.list.get_mut(&id).unwrap();
-            f(m, &mut env.cx(&region, &scene, &mut out));
+        let r = {
+            let m = self.mobs.list.get_mut(&id)?;
+            let r = f(m, &mut env.cx(&region, &scene, &mut out));
             m.mark_moved();
-        }
+            r
+        };
         self.run_mob_actions(&env, &scene, &region, out);
+        Some(r)
     }
 
     /// An entity's velocity (items, experience orbs and mobs).

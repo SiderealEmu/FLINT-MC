@@ -35,7 +35,7 @@ impl Shoves {
                 self.add(target, vel);
                 continue;
             }
-            more |= matches!(out[i], Action::PushCart { .. } | Action::Mount { .. } | Action::Decor(Note::CartShove { .. }));
+            more |= matches!(out[i], Action::PushCart { .. } | Action::Mount { .. } | Action::Dismount { .. } | Action::Decor(Note::CartShove { .. }));
             if kept < i {
                 out.swap(kept, i);
             }
