@@ -691,7 +691,7 @@ struct Sim {
     parking: bool,
 }
 
-pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
+pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
     let (view, sim_distance) = (settings.view_distance, settings.simulation_distance);
     let plugins = settings.plugins.clone();
     let mut sim = Sim::with_worlds(worlds.clone(), online, settings);
@@ -705,9 +705,47 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
     // Keeps the chunks around players loaded (everything else unloads when idle).
     let mut keep = tokio::time::interval(Duration::from_secs(5));
     let mut stopped = None;
+    enum Turn {
+        Mail(Option<ToGame>),
+        Keep,
+        Tick { sprint: bool },
+    }
+    // A tick is due, after this many messages: all that were there when its time came.
+    let mut due: Option<(usize, bool)> = None;
     loop {
-        tokio::select! {
-            msg = rx.recv() => {
+        let turn = match &mut due {
+            Some((left @ 1.., _)) => {
+                *left -= 1;
+                match rx.try_recv() {
+                    Ok(msg) => Turn::Mail(Some(msg)),
+                    Err(_) => {
+                        *left = 0;
+                        continue;
+                    }
+                }
+            }
+            &mut Some((_, sprint)) => {
+                due = None;
+                Turn::Tick { sprint }
+            }
+            None => tokio::select! {
+                msg = rx.recv() => Turn::Mail(msg),
+                _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => Turn::Keep,
+                // Plugin timers keep running while nobody is online (the game itself waits).
+                // With nobody online the game runs for pause_when_empty_seconds, then only plugin
+                // timers and profilers keep the loop going.
+                _ = tick.tick(), if !period.1 && (!sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty()) => {
+                    due = Some((rx.len(), false));
+                    continue;
+                }
+                _ = std::future::ready(()), if period.1 => {
+                    due = Some((rx.len(), true));
+                    continue;
+                }
+            },
+        };
+        match turn {
+            Turn::Mail(msg) => {
                 match msg {
                     None => break,
                     Some(ToGame::Stop { reply }) => {
@@ -748,12 +786,19 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                     }
                     Some(msg) => {
                         sim.cmd.control.begin();
+                        // The answer to a player goes out at once. What the others see of it
+                        // comes with the tick, except what is said and what the server does.
+                        let to = if matches!(msg, ToGame::Chat { .. } | ToGame::Command { .. } | ToGame::Leave { .. }) { None } else { msg.player() };
                         sim.handle(msg);
                         sim.flush_chat();
+                        // (Before a tick everything waits for its end.)
+                        if due.is_none() {
+                            sim.players.ring(to);
+                        }
                     }
                 }
             }
-            _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => {
+            Turn::Keep => {
                 sim.cmd.control.begin();
                 for p in sim.players.all() {
                     let c = ChunkPos::of_block(p.snap.pos.x.floor() as i32, p.snap.pos.z.floor() as i32);
@@ -774,17 +819,10 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                 }
                 sim.enter(here);
             }
-            // Plugin timers keep running while nobody is online (the game itself waits).
-            // With nobody online the game runs for pause_when_empty_seconds, then only plugin
-            // timers and profilers keep the loop going.
-            _ = tick.tick(), if !period.1 && (!sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty()) => {
+            Turn::Tick { sprint } => {
                 sim.cmd.control.begin();
-                if sim.count_empty_tick() { sim.run_tick() } else { sim.idle_tick() }
-            }
-            _ = std::future::ready(()), if period.1 => {
-                sim.cmd.control.begin();
-                sim.count_empty_tick();
-                sim.run_tick()
+                if sim.count_empty_tick() || sprint { sim.run_tick() } else { sim.idle_tick() }
+                sim.players.ring(None);
             }
         }
         // The watchdog (max_tick_time) only counts the time spent inside a step.

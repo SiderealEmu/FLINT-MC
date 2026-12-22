@@ -794,7 +794,7 @@ async fn login(
     }
 
     // ---- play ----
-    let (tx, rx) = mpsc::unbounded_channel();
+    let (tx, rx) = crate::game::post::post();
     let properties: Arc<[super::auth::Property]> = properties.into();
     let look = crate::skin::Look::new(&properties, uuid, worn.0);
     let skin = skin_for_bedrock(&look);
@@ -991,7 +991,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     }
     let properties: Arc<[super::auth::Property]> = rec.properties.iter().map(|(n, v, s)| super::auth::Property { name: n.clone(), value: v.clone(), signature: s.clone() }).collect();
     resume_game.id = rec.entity_id;
-    let (tx, rx) = mpsc::unbounded_channel();
+    let (tx, rx) = crate::game::post::post();
     let look = crate::skin::Look::new(&properties, uuid, rec.skin.0);
     let skin = skin_for_bedrock(&look);
     let join = match game.join_as(uuid, name.clone(), Edition::Java, properties.clone(), None, skin.clone().flatten(), Some(peer.ip()), Some(resume_game), tx).await {
@@ -1381,9 +1381,12 @@ impl Play {
                 }
                 req = self.reg.rx.recv() => {
                     match req {
-                        // Everything queued is written (each round ends with a flush): the
-                        // connection stops exactly here.
+                        // Everything queued is written: the connection stops exactly here.
                         Some(crate::upgrade::ParkReq::Park(reply)) => {
+                            while let Ok(ev) = rx.try_recv() {
+                                self.event(&ev);
+                            }
+                            self.c.flush().await?;
                             self.parked = Some(reply);
                             return Ok(());
                         }

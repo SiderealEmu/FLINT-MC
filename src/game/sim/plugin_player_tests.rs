@@ -48,7 +48,7 @@ fn log_in(s: &mut Sim, name: &str) -> (i32, Vec<i32>, Rx) {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let (reply, mut got) = oneshot::channel();
     let uuid = Uuid::from_u128(name.bytes().fold(7, |a, b| a * 256 + b as u128));
-    s.handle(ToGame::Join { uuid, name: name.into(), edition: Edition::Java, properties: Arc::new([]), bedrock: None, skin: None, ip: None, saved: None, resume: None, tx, reply });
+    s.handle(ToGame::Join { uuid, name: name.into(), edition: Edition::Java, properties: Arc::new([]), bedrock: None, skin: None, ip: None, saved: None, resume: None, tx: tx.into(), reply });
     let info = got.try_recv().unwrap().unwrap();
     (info.id, info.others.iter().map(|o| o.id).collect(), rx)
 }

@@ -65,6 +65,7 @@ pub mod spawner;
 pub mod stats;
 pub mod trial;
 pub mod vibration;
+pub mod post;
 mod wire;
 
 pub use item::ItemStack;
@@ -75,7 +76,7 @@ pub use sim::{CmdSettings, JigsawRequest, SbRequest, Settings, TibRequest, bedro
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -728,8 +729,8 @@ impl Event {
     }
 }
 
-pub type EventTx = mpsc::UnboundedSender<Arc<Event>>;
-pub type EventRx = mpsc::UnboundedReceiver<Arc<Event>>;
+pub type EventTx = post::Tx<Arc<Event>>;
+pub type EventRx = post::Rx<Arc<Event>>;
 
 /// Where a player died last (vanilla `LastDeathLocation`): recovery compasses point there.
 pub type DeathPlace = (crate::world::dim::Dim, [i32; 3]);
@@ -968,6 +969,26 @@ pub enum ToGame {
 }
 
 impl ToGame {
+    /// Nothing comes of it before the next tick, so the game need not wake up for it: how a
+    /// player moves, and what the others see of it when the tick ends. (Vanilla has every
+    /// packet wait like this; the rest is quicker here.)
+    fn waits(&self) -> bool {
+        matches!(
+            self,
+            ToGame::Move { .. }
+                | ToGame::MoveVehicle { .. }
+                | ToGame::Input { .. }
+                | ToGame::Paddle { .. }
+                | ToGame::SteerBoat { .. }
+                | ToGame::Sprint { .. }
+                | ToGame::Sneak { .. }
+                | ToGame::Swing { .. }
+                | ToGame::SwingFor { .. }
+                | ToGame::LookAt { .. }
+                | ToGame::Ping { .. }
+        )
+    }
+
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
@@ -1118,7 +1139,7 @@ impl Control {
 
 #[derive(Clone)]
 pub struct GameHandle {
-    tx: mpsc::UnboundedSender<ToGame>,
+    tx: post::Tx<ToGame>,
     /// The overworld.
     pub world: Arc<crate::world::World>,
     /// Every dimension (the Nether and End open when first needed).
@@ -1146,7 +1167,11 @@ impl GameHandle {
         if let ToGame::Leave { id } = &m {
             self.listing.lock().retain(|l| l.id != *id);
         }
+        let waits = m.waits();
         let _ = self.tx.send(m);
+        if !waits {
+            self.tx.ring();
+        }
     }
     /// A player's "Allow Server Listings" option changed.
     pub fn set_listing(&self, id: i32, allows: bool) {
@@ -1246,7 +1271,7 @@ impl GameHandle {
 
 pub fn spawn(worlds: Arc<crate::world::Worlds>, settings: Settings) -> GameHandle {
     let world = worlds.overworld.clone();
-    let (tx, rx) = mpsc::unbounded_channel();
+    let (tx, rx) = post::post();
     let online = Arc::new(AtomicUsize::new(0));
     let control = Arc::new(Control::default());
     let handle = GameHandle { tx, world: world.clone(), worlds: worlds.clone(), online: online.clone(), max_players: settings.max_players, control: control.clone(), listing: Default::default() };
