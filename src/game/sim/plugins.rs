@@ -60,9 +60,9 @@ struct Glow {
 /// nearly every section, which the section's palette tells without a look at its blocks.
 fn section_glows(world: &World, sx: i32, sy: i32, sz: i32) -> Vec<Glow> {
     use crate::data::java_blocks::hidden_glow;
-    use crate::world::chunk::{Blocks, SECTIONS};
-    let si = sy - (MIN_Y >> 4);
-    if !(0..SECTIONS as i32).contains(&si) {
+    use crate::world::chunk::{Blocks, min_section, sections};
+    let si = sy - min_section();
+    if !(0..sections() as i32).contains(&si) {
         return Vec::new();
     }
     let Some(chunk) = world.chunk_if_loaded(ChunkPos { x: sx, z: sz }) else { return Vec::new() };
@@ -153,14 +153,12 @@ fn chunk_blocks(c: &crate::world::chunk::Chunk) -> pl::ChunkBlocks {
         let (sky, glow) = (&c.sky[s + 1], &c.block_light[s + 1]);
         light.extend((0..4096).map(|i| sky.get(i) << 4 | glow.get(i) & 15));
     }
-    let bottom = MIN_Y + first as i32 * 16;
-    let tops = &c.heightmaps[HM_WORLD_SURFACE];
-    let surface: Vec<i32> = tops.iter().map(|h| (*h as i32 + MIN_Y - 1).max(bottom - 1)).collect();
+    let bottom = c.dim.min_y();
+    let surface: Vec<i32> = (0..256).map(|i| (c.top(HM_WORLD_SURFACE, i & 15, i >> 4) - 1).max(bottom - 1)).collect();
     let mut seen: Vec<u8> = Vec::new();
     let surface_biomes = (0..256)
         .map(|i| {
-            let y = (surface[i as usize] - MIN_Y).clamp(0, crate::world::HEIGHT - 1);
-            let b = c.biome_at(i & 15, y, i >> 4);
+            let b = c.biome(i & 15, surface[i as usize], i >> 4);
             seen.iter().position(|s| *s == b).unwrap_or_else(|| {
                 seen.push(b);
                 seen.len() - 1
@@ -2638,15 +2636,13 @@ impl pl::Host for Sim {
         if !self.plug_peek(dimension) {
             return None;
         }
-        let col = ((z & 15) * 16 + (x & 15)) as usize;
-        let h = self.world.with_loaded_chunk(ChunkPos::of_block(x, z), |c| c.heightmaps[crate::world::chunk::HM_WORLD_SURFACE][col])?;
-        (h > 0).then(|| h as i32 + MIN_Y - 1)
+        let top = self.world.with_loaded_chunk(ChunkPos::of_block(x, z), |c| c.top(crate::world::chunk::HM_WORLD_SURFACE, x, z))?;
+        (top > self.dim().min_y()).then(|| top - 1)
     }
 
     fn biome(&mut self, pos: pl::BlockPos) -> String {
         let id = if self.plug_peek(pos.dimension) {
-            let y = (pos.y - MIN_Y).clamp(0, crate::world::HEIGHT - 1);
-            self.world.with_loaded_chunk(ChunkPos::of_block(pos.x, pos.z), |c| c.biome_at(pos.x & 15, y, pos.z & 15))
+            self.world.with_loaded_chunk(ChunkPos::of_block(pos.x, pos.z), |c| c.biome(pos.x, pos.y, pos.z))
         } else {
             None
         };

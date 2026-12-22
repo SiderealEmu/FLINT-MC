@@ -10,10 +10,72 @@ use crate::data::generated as ids;
 use crate::nbt::{Compound, Tag};
 use std::collections::BTreeMap;
 
-pub const SECTIONS: usize = 24;
+/// How many sections every chunk has room for (see `world::room`).
+#[inline]
+pub fn sections() -> usize {
+    (super::height() >> 4) as usize
+}
 /// Light is stored for one extra section below and above the world.
-pub const LIGHT_SECTIONS: usize = SECTIONS + 2;
-pub const MIN_SECTION: i32 = -4;
+#[inline]
+pub fn light_sections() -> usize {
+    sections() + 2
+}
+/// The lowest section there is room for.
+#[inline]
+pub fn min_section() -> i32 {
+    super::min_y() >> 4
+}
+
+/// The sections of vanilla's overworld, and the light sections: what a chunk holds in place.
+const USUAL: usize = 24;
+const USUAL_LIGHT: usize = USUAL + 2;
+
+/// What a chunk has one of per section, from the bottom up. The first `N` lie in the chunk
+/// itself: all there are, unless a data pack's dimension reaches beyond the heights of
+/// vanilla's overworld. The rest is elsewhere.
+#[derive(Clone, Debug)]
+pub struct Stack<T, const N: usize> {
+    low: [T; N],
+    more: Box<[T]>,
+}
+
+impl<T, const N: usize> Stack<T, N> {
+    /// `n` of them (at least `N`), each made by `f`.
+    fn new(n: usize, f: impl Fn() -> T) -> Self {
+        Self { low: std::array::from_fn(|_| f()), more: (N..n).map(|_| f()).collect() }
+    }
+    pub fn len(&self) -> usize {
+        N + self.more.len()
+    }
+    pub fn get(&self, i: usize) -> Option<&T> {
+        self.low.get(i).or_else(|| self.more.get(i.wrapping_sub(N)))
+    }
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &T> {
+        self.low.iter().chain(self.more.iter())
+    }
+    pub fn iter_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut T> {
+        self.low.iter_mut().chain(self.more.iter_mut())
+    }
+    /// Those of `r`, from the bottom up.
+    pub fn range(&self, r: std::ops::Range<usize>) -> impl DoubleEndedIterator<Item = &T> + Clone {
+        r.map(|i| &self[i])
+    }
+}
+
+impl<T, const N: usize> std::ops::Index<usize> for Stack<T, N> {
+    type Output = T;
+    #[inline]
+    fn index(&self, i: usize) -> &T {
+        if i < N { &self.low[i] } else { &self.more[i - N] }
+    }
+}
+
+impl<T, const N: usize> std::ops::IndexMut<usize> for Stack<T, N> {
+    #[inline]
+    fn index_mut(&mut self, i: usize) -> &mut T {
+        if i < N { &mut self.low[i] } else { &mut self.more[i - N] }
+    }
+}
 
 #[inline]
 fn bits_for(n: usize) -> u8 {
@@ -198,10 +260,30 @@ impl Light {
             }
         }
     }
-    pub fn to_bytes(&self) -> Vec<u8> {
+    /// The one level there is, if it is known that there is no other.
+    #[inline]
+    pub fn uniform(&self) -> Option<u8> {
         match self {
-            Light::Uniform(v) => vec![*v | (*v << 4); 2048],
-            Light::Array(a) => a.to_vec(),
+            Light::Uniform(v) => Some(*v),
+            Light::Array(_) => None,
+        }
+    }
+    /// The one level of the lowest 16x16 blocks, if they are all the same.
+    pub fn lowest_layer(&self) -> Option<u8> {
+        match self {
+            Light::Uniform(v) => Some(*v),
+            Light::Array(a) => (a[0] & 15 == a[0] >> 4 && a[..128].iter().all(|&b| b == a[0])).then_some(a[0] & 15),
+        }
+    }
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(2048);
+        self.write(&mut out);
+        out
+    }
+    pub fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Light::Uniform(v) => out.resize(out.len() + 2048, *v | (*v << 4)),
+            Light::Array(a) => out.extend_from_slice(&a[..]),
         }
     }
 }
@@ -288,12 +370,13 @@ impl Section {
 
 #[derive(Clone, Debug)]
 pub struct Chunk {
-    pub sections: [Section; SECTIONS],
-    pub sky: [Light; LIGHT_SECTIONS],
-    pub block_light: [Light; LIGHT_SECTIONS],
-    /// Per column: (height of the first free block above the top match) - MIN_Y.
+    pub sections: Stack<Section, USUAL>,
+    pub sky: Stack<Light, USUAL_LIGHT>,
+    pub block_light: Stack<Light, USUAL_LIGHT>,
+    /// Per column: (height of the first free block above the top match) - `world::min_y()`
+    /// (`top` has the height itself).
     pub heightmaps: [[u16; 256]; 4],
-    /// Keyed by (y - MIN_Y) << 8 | z << 4 | x.
+    /// Keyed by (y - `world::min_y()`) << 8 | z << 4 | x.
     pub block_entities: BTreeMap<u32, Compound>,
     /// Vanilla chunk fields Flint does not interpret, written back unchanged.
     pub extra: Compound,
@@ -303,15 +386,15 @@ pub struct Chunk {
 
 #[inline]
 pub fn be_key(x: i32, y: i32, z: i32) -> u32 {
-    (((y - super::MIN_Y) as u32) << 8) | (((z & 15) as u32) << 4) | (x & 15) as u32
+    (((y - super::min_y()) as u32) << 8) | (((z & 15) as u32) << 4) | (x & 15) as u32
 }
 
 impl Chunk {
     pub fn empty(biome: u8) -> Self {
         Self {
-            sections: std::array::from_fn(|_| Section::empty(biome)),
-            sky: std::array::from_fn(|_| Light::Uniform(15)),
-            block_light: std::array::from_fn(|_| Light::Uniform(0)),
+            sections: Stack::new(sections(), || Section::empty(biome)),
+            sky: Stack::new(light_sections(), || Light::Uniform(15)),
+            block_light: Stack::new(light_sections(), || Light::Uniform(0)),
             heightmaps: [[0; 256]; 4],
             block_entities: BTreeMap::new(),
             extra: Compound::new(),
@@ -324,18 +407,31 @@ impl Chunk {
         let mut c = Self::empty(biome);
         c.dim = dim;
         if !dim.has_skylight() {
-            c.sky = std::array::from_fn(|_| Light::Uniform(0));
+            c.sky = Stack::new(light_sections(), || Light::Uniform(0));
         }
         c
     }
 
-    /// `y` is relative to the bottom of the world (0..384).
+    /// `y` counts from `world::min_y()`.
     #[inline]
     pub fn get(&self, x: i32, y: i32, z: i32) -> u16 {
         self.sections[(y >> 4) as usize].blocks.get(((y as usize & 15) << 8) | (((z & 15) as usize) << 4) | (x & 15) as usize)
     }
 
-    /// Set a block (y relative to the world bottom); keeps counts and heightmaps current.
+    /// The block at height `y` (air where chunks have no room).
+    #[inline]
+    pub fn at(&self, x: i32, y: i32, z: i32) -> u16 {
+        let y = y - super::min_y();
+        if (0..super::height()).contains(&y) { self.get(x, y, z) } else { ids::AIR }
+    }
+
+    /// The height of the first free block above the column's top match of heightmap `kind`.
+    #[inline]
+    pub fn top(&self, kind: usize, x: i32, z: i32) -> i32 {
+        self.heightmaps[kind][(((z & 15) << 4) | (x & 15)) as usize] as i32 + super::min_y()
+    }
+
+    /// Set a block (y as for `get`); keeps counts and heightmaps current.
     /// Returns the previous state.
     pub fn set(&mut self, x: i32, y: i32, z: i32, v: u16) -> u16 {
         let (x, z) = (x & 15, z & 15);
@@ -399,19 +495,20 @@ impl Chunk {
     }
 
     pub fn highest_non_empty_section(&self) -> Option<usize> {
-        (0..SECTIONS).rev().find(|&s| !self.sections[s].is_empty())
+        (0..self.sections.len()).rev().find(|&s| !self.sections[s].is_empty())
     }
 
     /// Highest non-air absolute Y, or the world bottom.
     pub fn top_y(&self) -> i32 {
         let m = self.heightmaps[HM_WORLD_SURFACE].iter().copied().max().unwrap_or(0) as i32;
-        m - 1 + super::MIN_Y
+        m - 1 + super::min_y()
     }
 
-    #[allow(dead_code)]
-    pub fn biome_at(&self, x: i32, y: i32, z: i32) -> u8 {
-        let s = &self.sections[(y >> 4).clamp(0, SECTIONS as i32 - 1) as usize];
-        s.biomes.get((((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize) as u8
+    /// The biome at height `y`: below and above the dimension that of its lowest and highest
+    /// block (`ChunkAccess.getNoiseBiome`).
+    pub fn biome(&self, x: i32, y: i32, z: i32) -> u8 {
+        let y = y.clamp(self.dim.min_y(), self.dim.max_y() - 1) - super::min_y();
+        self.sections[(y >> 4) as usize].biomes.get((((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize) as u8
     }
 
     // ------------------------------------------------------------ NBT (vanilla format)
@@ -426,12 +523,12 @@ impl Chunk {
         let plains = r.biome("plains").unwrap_or(0);
         let mut ch = Chunk::empty_in(plains, dim);
         let (secs, lights) = (dim.section_range(), dim.light_range());
-        let mut sky: [Option<Light>; LIGHT_SECTIONS] = std::array::from_fn(|_| None);
+        let mut sky: Vec<Option<Light>> = vec![None; light_sections()];
         let mut any_sky = false;
         for st in c.list("sections").unwrap_or(&[]) {
             let Some(st) = st.as_compound() else { continue };
             let y = st.int("Y").unwrap_or(0) as i32;
-            let li = (y - MIN_SECTION + 1) as usize;
+            let li = (y - min_section() + 1) as usize;
             if let Some(b) = st.byte_array("BlockLight") {
                 if lights.contains(&li) && b.len() == 2048 {
                     let mut l = Light::Array(Box::new(b.try_into().unwrap()));
@@ -447,7 +544,7 @@ impl Chunk {
                     any_sky = true;
                 }
             }
-            let si = y - MIN_SECTION;
+            let si = y - min_section();
             if si < 0 || !secs.contains(&(si as usize)) {
                 continue;
             }
@@ -493,7 +590,7 @@ impl Chunk {
         // (fully lit above the terrain), as vanilla's light storage does.
         if any_sky {
             let mut above = Light::Uniform(15);
-            for li in (0..LIGHT_SECTIONS).rev() {
+            for li in (0..light_sections()).rev() {
                 let l = match sky[li].take() {
                     Some(l) => l,
                     None => match &above {
@@ -521,7 +618,7 @@ impl Chunk {
         let off = dim.heightmap_offset();
         if let Some(hm) = c.compound("Heightmaps") {
             for (k, name) in HM_NAMES.iter().enumerate() {
-                if let Some(p) = hm.long_array(name).and_then(|d| Packed::from_longs(9, d, 256)) {
+                if let Some(p) = hm.long_array(name).and_then(|d| Packed::from_longs(dim.heightmap_bits(), d, 256)) {
                     for i in 0..256 {
                         ch.heightmaps[k][i] = p.get(i) as u16 + off;
                     }
@@ -569,9 +666,9 @@ impl Chunk {
                 c.insert(k, Tag::Long(v));
             }
         }
-        let mut sections = Vec::with_capacity(LIGHT_SECTIONS);
+        let mut sections = Vec::with_capacity(dim.light_range().len());
         for li in dim.light_range() {
-            let y = li as i32 - 1 + MIN_SECTION;
+            let y = li as i32 - 1 + min_section();
             let mut st = Compound::new();
             st.insert("Y", Tag::Byte(y as i8));
             let si = li as i32 - 1;
@@ -611,7 +708,7 @@ impl Chunk {
         c.insert("sections", Tag::List(10, sections));
         let mut hm = Compound::new();
         for (k, name) in HM_NAMES.iter().enumerate() {
-            let mut p = Packed::new(9, 256);
+            let mut p = Packed::new(dim.heightmap_bits(), 256);
             for i in 0..256 {
                 p.set(i, self.heightmaps[k][i].saturating_sub(dim.heightmap_offset()) as u32);
             }

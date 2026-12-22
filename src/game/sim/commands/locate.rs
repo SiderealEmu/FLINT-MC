@@ -187,7 +187,7 @@ impl Sim {
             }
             // Superflat: one biome everywhere (`FixedBiomeSource`).
             None => {
-                let b = self.world.with_loaded_chunk(ChunkPos::of_block(origin[0], origin[2]), |c| c.biome_at(origin[0] & 15, (origin[1] - MIN_Y).clamp(0, crate::world::HEIGHT - 1), origin[2] & 15));
+                let b = self.world.with_loaded_chunk(ChunkPos::of_block(origin[0], origin[2]), |c| c.biome(origin[0], origin[1], origin[2]));
                 b.filter(|b| allowed.contains(b)).map(|b| ([origin[0], origin[1].clamp(lo, hi), origin[2]], b))
             }
         };
@@ -228,7 +228,7 @@ impl Sim {
                         for i in 0..4096usize {
                             let st = sec.blocks.get(i);
                             let Some(t) = types.iter().position(|(_, states)| states.contains(&st)) else { continue };
-                            let p = [cx * 16 + (i & 15) as i32, MIN_Y + s as i32 * 16 + (i >> 8) as i32, cz * 16 + ((i >> 4) & 15) as i32];
+                            let p = [cx * 16 + (i & 15) as i32, crate::world::min_y() + s as i32 * 16 + (i >> 8) as i32, cz * 16 + ((i >> 4) & 15) as i32];
                             let d = [(p[0] - origin[0]) as i64, (p[1] - origin[1]) as i64, (p[2] - origin[2]) as i64];
                             let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
                             if d2 <= r2 && best.is_none_or(|b| d2 < b.0) {

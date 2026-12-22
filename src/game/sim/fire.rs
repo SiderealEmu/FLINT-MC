@@ -43,11 +43,6 @@ fn set_int(state: u16, name: &str, v: i32) -> u16 {
 }
 
 #[inline]
-fn in_height(y: i32) -> bool {
-    (MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&y)
-}
-
-#[inline]
 fn is_fire(state: u16) -> bool {
     class_of(state) == "FireBlock"
 }
@@ -205,7 +200,7 @@ impl Sim {
         if !is_air(self.bs(p)) {
             return false;
         }
-        (in_height(p[1]) && self.fire_survives(self.fire_state_at(p), p)) || self.fire_lights_portal(p, forward)
+        (self.in_height(p[1]) && self.fire_survives(self.fire_state_at(p), p)) || self.fire_lights_portal(p, forward)
     }
 
     /// `BaseFireBlock.isPortal`: next to a frame block, with an empty frame around.
@@ -311,8 +306,7 @@ impl Sim {
     /// The biome attribute `gameplay/increased_fire_burnout` at a block.
     fn increased_fire_burnout(&self, p: P) -> bool {
         let cp = ChunkPos::of_block(p[0], p[2]);
-        let y = (p[1] - MIN_Y).clamp(0, crate::world::HEIGHT - 1);
-        self.world.with_loaded_chunk(cp, |c| c.biome_at(p[0] & 15, y, p[2] & 15)).is_some_and(increased_burnout)
+        self.world.with_loaded_chunk(cp, |c| c.biome(p[0], p[1], p[2])).is_some_and(increased_burnout)
     }
 
     /// `FireBlock.tick`: age, go out in the rain or without fuel, burn neighbours away and
@@ -489,7 +483,7 @@ impl Sim {
         if !self.can_spread_fire_around(p) {
             return;
         }
-        let loaded = |s: &Self, q: P| in_height(q[1]) && s.world.is_loaded(ChunkPos::of_block(q[0], q[2]));
+        let loaded = |s: &Self, q: P| s.in_height(q[1]) && s.world.is_loaded(ChunkPos::of_block(q[0], q[2]));
         let passes = fastrand::i32(0..3);
         if passes > 0 {
             let mut t = p;
@@ -528,7 +522,7 @@ impl Sim {
 
     /// `LavaFluid.isFlammable`.
     fn lava_flammable(&self, p: P) -> bool {
-        if in_height(p[1]) && !self.world.is_loaded(ChunkPos::of_block(p[0], p[2])) {
+        if self.in_height(p[1]) && !self.world.is_loaded(ChunkPos::of_block(p[0], p[2])) {
             return false;
         }
         behavior::ignited_by_lava(kind::block(self.bs(p)))
@@ -563,7 +557,7 @@ impl Sim {
     }
 
     fn portal_bottom_left(&self, right: u8, mut p: P) -> Option<P> {
-        let min_y = MIN_Y.max(p[1] - 21);
+        let min_y = self.dim().min_y().max(p[1] - 21);
         while p[1] > min_y && portal_empty(self.bs(rel(p, DOWN))) {
             p = rel(p, DOWN);
         }

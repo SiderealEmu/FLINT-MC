@@ -32,12 +32,30 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-pub const MIN_Y: i32 = -64;
-pub const HEIGHT: i32 = 384;
+/// What chunks have room for, the same in every dimension: the lowest y and how many blocks
+/// from there up. That is vanilla's overworld, and more where a data pack's dimension reaches
+/// further. Settled as the world opens (`dim::install`), before there is any chunk.
+/// Which heights a dimension has is another question: ask it (`Dim::min_y`, `Dim::contains_y`).
+static ROOM: [AtomicI32; 2] = [AtomicI32::new(-64), AtomicI32::new(384)];
+
+#[inline]
+pub fn min_y() -> i32 {
+    ROOM[0].load(Ordering::Relaxed)
+}
+#[inline]
+pub fn height() -> i32 {
+    ROOM[1].load(Ordering::Relaxed)
+}
+/// Make room for blocks from `low` up to `high`.
+fn make_room(low: i32, high: i32) {
+    let (low, high) = (low.min(min_y()), high.max(min_y() + height()));
+    ROOM[0].store(low, Ordering::Relaxed);
+    ROOM[1].store(high - low, Ordering::Relaxed);
+}
 
 const SHARDS: usize = 64;
 
@@ -240,7 +258,7 @@ fn find_portals(pos: ChunkPos, c: &Chunk) -> Vec<[i32; 3]> {
         }
         for i in 0..4096usize {
             if states.contains(&sec.blocks.get(i)) {
-                out.push([pos.x * 16 + (i & 15) as i32, MIN_Y + s as i32 * 16 + (i >> 8) as i32, pos.z * 16 + ((i >> 4) & 15) as i32]);
+                out.push([pos.x * 16 + (i & 15) as i32, min_y() + s as i32 * 16 + (i >> 8) as i32, pos.z * 16 + ((i >> 4) & 15) as i32]);
             }
         }
     }
@@ -1171,7 +1189,7 @@ impl World {
             for (s, sec) in c.sections.iter_mut().enumerate() {
                 for i in 0..4096usize {
                     let cur = sec.biomes.get(i) as u8;
-                    let new = f(pos.x * 16 + (i & 15) as i32, MIN_Y + s as i32 * 16 + (i >> 8) as i32, pos.z * 16 + ((i >> 4) & 15) as i32, cur);
+                    let new = f(pos.x * 16 + (i & 15) as i32, min_y() + s as i32 * 16 + (i >> 8) as i32, pos.z * 16 + ((i >> 4) & 15) as i32, cur);
                     if new != cur {
                         sec.biomes.set(i, new as u16, chunk::BIOME_MIN_BITS);
                         n += 1;
@@ -1351,7 +1369,7 @@ impl World {
         }
         let l = self.loaded(ChunkPos::of_block(x, z))?;
         let c = l.chunk.read();
-        Some(c.get(x & 15, y - MIN_Y, z & 15))
+        Some(c.get(x & 15, y - min_y(), z & 15))
     }
 
     /// Schedule a block (`kind` Block, `ty` = block index) or fluid tick `delay` ticks from now.
@@ -1384,7 +1402,7 @@ impl World {
         if !self.dim.contains_y(y) {
             return ids::AIR;
         }
-        self.live(ChunkPos::of_block(x, z)).chunk.read().get(x & 15, y - MIN_Y, z & 15)
+        self.live(ChunkPos::of_block(x, z)).chunk.read().get(x & 15, y - min_y(), z & 15)
     }
 
     /// Sky light at a block (15 above the world, 0 below it; always 0 in the Nether).
@@ -1398,7 +1416,7 @@ impl World {
         if y < self.dim.min_y() {
             return 0;
         }
-        let li = ((y - MIN_Y) >> 4) as usize + 1;
+        let li = ((y - min_y()) >> 4) as usize + 1;
         let i = (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize;
         self.live(ChunkPos::of_block(x, z)).chunk.read().sky[li].get(i)
     }
@@ -1408,7 +1426,7 @@ impl World {
         if !self.dim.contains_y(y) {
             return 0;
         }
-        let li = ((y - MIN_Y) >> 4) as usize + 1;
+        let li = ((y - min_y()) >> 4) as usize + 1;
         let i = (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize;
         self.live(ChunkPos::of_block(x, z)).chunk.read().block_light[li].get(i)
     }
@@ -1430,14 +1448,14 @@ impl World {
         let center_live = self.live(center);
         // Most changes (redstone power, crop age, fluid levels) leave light alone: then only
         // this chunk is touched (vanilla `LightEngine.hasDifferentLightProperties`).
-        let cur = center_live.chunk.read().get(x & 15, y - MIN_Y, z & 15);
+        let cur = center_live.chunk.read().get(x & 15, y - min_y(), z & 15);
         if cur == state {
             return None;
         }
         if !light_differs(cur, state) {
             let mut g = center_live.chunk.write();
             let c = Arc::make_mut(&mut *g);
-            let prev = c.set(x & 15, y - MIN_Y, z & 15, state);
+            let prev = c.set(x & 15, y - min_y(), z & 15, state);
             if prev == state {
                 return None;
             }
@@ -1457,10 +1475,10 @@ impl World {
         let mut guards: Vec<Option<parking_lot::RwLockWriteGuard<'_, Arc<Chunk>>>> = lives.iter().map(|l| l.as_ref().map(|l| l.chunk.write())).collect();
         let mut area = Area { cx: center.x, cz: center.z, slots: guards.iter_mut().map(|g| g.as_deref_mut()).collect(), touched: [false; 9] };
 
-        let ly = y - MIN_Y + 16;
+        let ly = y - min_y() + 16;
         let old_src = light::sky_source(&area, x, z);
         let c = area.chunk_mut(4);
-        let prev = c.set(x & 15, y - MIN_Y, z & 15, state);
+        let prev = c.set(x & 15, y - min_y(), z & 15, state);
         if prev == state {
             return None;
         }
@@ -1655,7 +1673,7 @@ impl World {
     pub fn java_block_light(&self, pos: ChunkPos, lo_y: i32, hi_y: i32) -> Option<Vec<u8>> {
         let slot = self.loaded(pos)?;
         let chunk = slot.chunk.read();
-        let li = |y: i32| (((y.clamp(MIN_Y - 16, MIN_Y + HEIGHT + 15) - MIN_Y) >> 4) + 1) as usize;
+        let li = |y: i32| (((y - min_y()).clamp(-16, height() + 15) >> 4) + 1) as usize;
         let mut out = Vec::with_capacity(4200);
         encode::java_block_light(&chunk, li(lo_y), li(hi_y), &mut out);
         Some(out)
@@ -1749,17 +1767,15 @@ impl World {
 fn respawn_pos_in(c: &Chunk, x: i32, z: i32) -> Option<(i32, i32, i32)> {
     let r = registry();
     let top_full = |s: u16| r.shapes[r.info(s).shape as usize].iter().any(|b| b[4] >= 1.0 && b[0] <= 0.0 && b[2] <= 0.0 && b[3] >= 1.0 && b[5] >= 1.0);
-    let (lx, lz) = (x & 15, z & 15);
-    let col = (lz * 16 + lx) as usize;
-    let top = c.heightmaps[chunk::HM_MOTION_BLOCKING][col] as i32 + MIN_Y;
-    let surface = c.heightmaps[chunk::HM_WORLD_SURFACE][col] as i32 + MIN_Y;
-    let floor = c.heightmaps[chunk::HM_OCEAN_FLOOR][col] as i32 + MIN_Y;
+    let top = c.top(chunk::HM_MOTION_BLOCKING, x, z);
+    let surface = c.top(chunk::HM_WORLD_SURFACE, x, z);
+    let floor = c.top(chunk::HM_OCEAN_FLOOR, x, z);
     if surface <= top && surface > floor {
         return None;
     }
-    let mut y = (top + 1).min(MIN_Y + HEIGHT - 1);
-    while y >= MIN_Y {
-        let s = c.get(lx, y - MIN_Y, lz);
+    let mut y = (top + 1).min(c.dim.max_y() - 1);
+    while y >= c.dim.min_y() {
+        let s = c.at(x, y, z);
         if r.info(s).has(flag::HAS_FLUID) {
             break;
         }
@@ -1904,10 +1920,13 @@ impl LightView for Area<'_> {
         }
     }
     fn column_top(&self, x: i32, z: i32) -> i32 {
-        self.chunk(x, z).map_or(light::LY_MAX, |c| c.column_top(x & 15, z & 15))
+        self.chunk(x, z).map_or(i32::MAX, |c| c.column_top(x & 15, z & 15))
     }
     fn has_sky(&self) -> bool {
         self.slots[4].as_deref().is_none_or(|c| c.dim.has_skylight())
+    }
+    fn lys(&self) -> std::ops::Range<i32> {
+        self.slots.iter().flatten().next().expect("loaded").dim.light_ly()
     }
 }
 
@@ -1995,7 +2014,7 @@ mod tests {
         assert_eq!(w.get_block(100, -61, 100), ids::GRASS_BLOCK);
         let l = w.live(ChunkPos { x: 0, z: 0 });
         let c = l.chunk.read();
-        assert_eq!(c.light(false, 5, -60 - MIN_Y + 16, 5), 14);
+        assert_eq!(c.light(false, 5, -60 - min_y() + 16, 5), 14);
         drop(c);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2059,7 +2078,7 @@ mod tests {
                 }
                 let theirs = Chunk::from_nbt(&nbt).unwrap();
                 w.read_chunk(ChunkPos { x: cx, z: cz }, |ours| {
-                    for y in 0..HEIGHT {
+                    for y in 0..height() {
                         for z in 0..16 {
                             for x in 0..16 {
                                 cells += 1;
@@ -2069,7 +2088,7 @@ mod tests {
                                     *pairs.entry((r.block_of(b).name, r.block_of(a).name)).or_insert(0u32) += 1;
                                     if shown < 12 {
                                         shown += 1;
-                                        eprintln!("{} {} {}: vanilla {}#{b}, Flint {}#{a}", cx * 16 + x, y + MIN_Y, cz * 16 + z, r.block_of(b).name, r.block_of(a).name);
+                                        eprintln!("{} {} {}: vanilla {}#{b}, Flint {}#{a}", cx * 16 + x, y + min_y(), cz * 16 + z, r.block_of(b).name, r.block_of(a).name);
                                     }
                                 }
                             }
@@ -2118,7 +2137,7 @@ mod tests {
                 let c = w.read_chunk(pos, |c| c.clone());
                 assert_eq!(c.dim, d);
                 // Nothing outside the build range, in storage or on the wire.
-                for si in (0..chunk::SECTIONS).filter(|s| !d.section_range().contains(s)) {
+                for si in (0..chunk::sections()).filter(|s| !d.section_range().contains(s)) {
                     assert!(c.sections[si].is_empty(), "{} section {si}", d.key());
                 }
                 if d == Dim::Nether {
@@ -2145,7 +2164,7 @@ mod tests {
         for (d, want) in kept {
             let w = World::open_dimension(&ow, d);
             let got = w.read_chunk(pos, |c| c.clone());
-            for si in 0..chunk::SECTIONS {
+            for si in 0..chunk::sections() {
                 for i in 0..4096 {
                     assert_eq!(got.sections[si].blocks.get(i), want.sections[si].blocks.get(i), "{} section {si} block {i}", d.key());
                 }
@@ -2212,7 +2231,7 @@ mod tests {
                 assert_eq!(out.compound("Heightmaps").unwrap().long_array(name), orig.compound("Heightmaps").unwrap().long_array(name), "{} {name}", d.key());
             }
             if d == Dim::Nether {
-                assert_eq!(c.get(0, 0 - MIN_Y, 0), ids::BEDROCK);
+                assert_eq!(c.get(0, 0 - min_y(), 0), ids::BEDROCK);
             }
             println!("{}: chunk 0 0 round-trips", d.key());
         }

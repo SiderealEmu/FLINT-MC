@@ -1,12 +1,11 @@
 //! Dimensions (vanilla `LevelStem` keys): the overworld, the Nether, the End, and those data
 //! packs add (`dimension/*.json`).
 //!
-//! Every dimension's chunks use the same storage: 24 sections from y -64 to 320 (so code
-//! indexing blocks by `MIN_Y` works everywhere). A dimension's own build range is a window
-//! into that storage; the sections outside it stay empty. Disk and network formats only
-//! ever see the window.
+//! Every dimension's chunks use the same storage (`world::min_y` and `world::height`): 24
+//! sections from y -64 to 320, or more where a data pack's dimension reaches further. A
+//! dimension's own build range is a window into that storage; the sections outside it stay
+//! empty. Disk and network formats only ever see the window.
 
-use super::{HEIGHT, MIN_Y};
 use serde_json::Value;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -52,16 +51,11 @@ fn infos() -> &'static [Info] {
     OWN.get().map_or(&VANILLA, |v| v)
 }
 
-/// The build range a dimension type gives. Vanilla's own rules are checked with the pack's
-/// other files (`DimensionType`'s constructor); this is what Flint can store.
+/// The build range a dimension type gives. Vanilla's rules for it (-2032 to 2032 at the most,
+/// whole sections) are checked with the pack's other files (`DimensionType`'s constructor).
 pub fn build_range(ty: &Value) -> Result<(i32, i32), String> {
     let num = |k: &str| ty.get(k).and_then(Value::as_i64).map(|v| v as i32).ok_or_else(|| format!("its dimension type has no {k}"));
-    let (min_y, height) = (num("min_y")?, num("height")?);
-    let top = MIN_Y + HEIGHT;
-    if min_y < MIN_Y || min_y + height > top {
-        return Err(format!("its dimension type builds from {min_y} to {}, and Flint can only store blocks from {MIN_Y} to {top}", min_y + height));
-    }
-    Ok((min_y, height))
+    Ok((num("min_y")?, num("height")?))
 }
 
 impl Info {
@@ -92,6 +86,9 @@ pub fn install(dims: &[super::dimgen::Listed]) -> Result<(), String> {
         return Err(format!("{} dimensions are more than Flint can run", list.len()));
     }
     if list != VANILLA {
+        let low = list.iter().map(|i| i.min_y).min().unwrap_or(0);
+        let high = list.iter().map(|i| i.min_y + i.height).max().unwrap_or(0);
+        super::make_room(low, high);
         let _ = OWN.set(list);
     }
     Ok(())
@@ -228,7 +225,7 @@ impl Dim {
 
     /// The storage index of the range's lowest section.
     pub fn first_section(self) -> usize {
-        ((self.min_y() - MIN_Y) >> 4) as usize
+        ((self.min_y() - super::min_y()) >> 4) as usize
     }
 
     /// How many sections the range has.
@@ -246,20 +243,33 @@ impl Dim {
         self.first_section()..self.first_section() + self.sections() + 2
     }
 
-    /// Storage heightmaps count from `MIN_Y`; vanilla's from the dimension's `min_y`.
+    /// Storage heightmaps count from `world::min_y()`; vanilla's from the dimension's `min_y`.
     pub fn heightmap_offset(self) -> u16 {
-        (self.min_y() - MIN_Y) as u16
+        (self.min_y() - super::min_y()) as u16
+    }
+
+    /// The bits a height takes in a packed heightmap (`Heightmap`: ceillog2(height + 1)).
+    pub fn heightmap_bits(self) -> u8 {
+        (u32::BITS - (self.height() as u32).leading_zeros()) as u8
+    }
+
+    /// The light engine's coordinates (light.rs) of the range's light sections.
+    pub fn light_ly(self) -> Range<i32> {
+        let r = self.light_range();
+        r.start as i32 * 16..r.end as i32 * 16
     }
 
     /// The sections a Bedrock client keeps, as storage indices: its dimensions have fixed
     /// heights, whatever the dimension shown as one of them has (its Nether is 128 blocks
     /// tall).
     pub fn bedrock_range(self) -> Range<usize> {
-        match self.info().bedrock {
-            Bedrock::Overworld => 0..24,
-            Bedrock::Nether => 4..12,
-            Bedrock::End => 4..20,
-        }
+        let (low, sections) = match self.info().bedrock {
+            Bedrock::Overworld => (-64, 24),
+            Bedrock::Nether => (0, 8),
+            Bedrock::End => (0, 16),
+        };
+        let first = ((low - super::min_y()) >> 4) as usize;
+        first..first + sections
     }
 
     /// The folder holding the dimension's `region`, `entities` and `poi` folders:
@@ -288,6 +298,8 @@ mod tests {
         assert_eq!(Dim::Nether.section_range(), 4..20);
         assert_eq!(Dim::End.light_range(), 4..22);
         assert_eq!(Dim::Nether.heightmap_offset(), 64);
+        assert_eq!((Dim::Overworld.heightmap_bits(), Dim::Nether.heightmap_bits()), (9, 9));
+        assert_eq!((Dim::Overworld.bedrock_range(), Dim::Nether.bedrock_range(), Dim::End.bedrock_range()), (0..24, 4..12, 4..20));
         assert_eq!(Dim::from_key("minecraft:the_end"), Some(Dim::End));
         assert_eq!(Dim::from_key("-1"), Some(Dim::Nether));
     }

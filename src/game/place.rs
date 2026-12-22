@@ -196,7 +196,7 @@ pub fn scaffolding_state(get: &dyn Fn(i32, i32, i32) -> u16, block: u16, x: i32,
 /// spot, at most 7 blocks sideways; elsewhere it needs something within 7 to hold it.
 fn place_scaffolding(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> {
     let get = |x: i32, y: i32, z: i32| world.get_block(x, y, z);
-    let in_world = |y: i32| (crate::world::MIN_Y..crate::world::MIN_Y + crate::world::HEIGHT).contains(&y);
+    let in_world = |y: i32| world.dim.contains_y(y);
     let clicked = get(c.x, c.y, c.z);
     let (px, py, pz) = if name(clicked) == "scaffolding" {
         let dir = if c.sneaking { c.face } else if c.face == UP { horizontal(c.yaw) } else { UP };
@@ -426,7 +426,7 @@ fn place_multiface(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> {
     let clicked = world.get_block(c.x, c.y, c.z);
     let replace_clicked = takes(clicked);
     let (px, py, pz) = if replace_clicked { (c.x, c.y, c.z) } else { step(c.x, c.y, c.z, c.face) };
-    if !(crate::world::MIN_Y..crate::world::MIN_Y + crate::world::HEIGHT).contains(&py) {
+    if !world.dim.contains_y(py) {
         return None;
     }
     let old = world.get_block(px, py, pz);
@@ -559,7 +559,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
     let replace_clicked = can_be_replaced(clicked, block);
     let (px, py, pz) = if replace_clicked { (c.x, c.y, c.z) } else { step(c.x, c.y, c.z, c.face) };
     let target = world.get_block(px, py, pz);
-    if !(crate::world::MIN_Y..crate::world::MIN_Y + crate::world::HEIGHT).contains(&py) {
+    if !world.dim.contains_y(py) {
         return None;
     }
     if !replace_clicked {
@@ -670,7 +670,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             }
             "DoorBlock" | "WeatheringCopperDoorBlock" => {
                 let above = world.get_block(px, py + 1, pz);
-                if !replaceable(above) || py + 1 >= crate::world::MIN_Y + crate::world::HEIGHT {
+                if !replaceable(above) || py + 1 >= world.dim.max_y() {
                     return None;
                 }
                 s = set(set(s, "facing", DIR_NAMES[h as usize]), "half", "lower");

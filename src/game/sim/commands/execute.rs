@@ -85,9 +85,10 @@ impl Sim {
                     Ok(ids.into_iter().filter_map(|id| self.ent_anywhere(id)).map(|e| Source { pos: e.pos, ..src.clone() }).collect())
                 }
                 Some("over") => {
-                    let kind = a.str("heightmap").unwrap_or("world_surface");
+                    let Some(Arg::Enum(kind)) = a.get("heightmap") else { return Ok(Vec::new()) };
+                    let kind = crate::world::chunk::HM_NAMES.iter().position(|n| n.eq_ignore_ascii_case(kind)).unwrap_or(0);
                     let (x, z) = (src.pos[0].floor() as i32, src.pos[2].floor() as i32);
-                    let y = self.height_at(x, z, kind);
+                    let y = self.world.with_loaded_chunk(crate::world::ChunkPos::of_block(x, z), |c| c.top(kind, x, z)).ok_or_else(|| CmdError::key("argument.pos.unloaded"))?;
                     Ok(vec![Source { pos: [src.pos[0], y as f64, src.pos[2]], ..src }])
                 }
                 _ => {
@@ -411,31 +412,10 @@ impl Sim {
         }
     }
 
-    /// The top of a column for a heightmap (`positioned over`).
-    fn height_at(&self, x: i32, z: i32, kind: &str) -> i32 {
-        let r = registry();
-        let (min, max) = (self.dim().min_y(), self.dim().max_y());
-        let mut y = max - 1;
-        while y >= min {
-            let s = self.world.get_block(x, y, z);
-            let info = r.info(s);
-            let hit = match kind {
-                "motion_blocking" | "motion_blocking_no_leaves" => !info.has(flag::AIR) && (info.has(flag::SOLID) || is_water(s)) && !(kind == "motion_blocking_no_leaves" && r.block_of(s).name.ends_with("leaves")),
-                "ocean_floor" => info.has(flag::SOLID),
-                _ => !info.has(flag::AIR),
-            };
-            if hit {
-                return y + 1;
-            }
-            y -= 1;
-        }
-        min
-    }
-
     pub(in crate::game::sim) fn biome_name_at(&self, pos: [i32; 3]) -> String {
         let [x, y, z] = pos;
         let y = y.clamp(self.dim().min_y(), self.dim().max_y() - 1);
-        let id = self.world.read_chunk(crate::world::ChunkPos::of_block(x, z), |c| c.biome_at(x & 15, y - MIN_Y, z & 15));
+        let id = self.world.read_chunk(crate::world::ChunkPos::of_block(x, z), |c| c.biome(x, y, z));
         registry().biomes.get(id as usize).map_or("plains", |b| b.0).to_string()
     }
 

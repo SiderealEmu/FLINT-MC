@@ -118,7 +118,7 @@ impl Sim {
 
     /// `BiomeTags.PRODUCES_CORALS_FROM_BONEMEAL` (warm ocean).
     fn produces_corals(&self, p: P) -> bool {
-        let b = self.world.with_loaded_chunk(ChunkPos::of_block(p[0], p[2]), |c| c.biome_at(p[0] & 15, (p[1] - MIN_Y).clamp(0, crate::world::HEIGHT - 1), p[2] & 15));
+        let b = self.world.with_loaded_chunk(ChunkPos::of_block(p[0], p[2]), |c| c.biome(p[0], p[1], p[2]));
         b.is_some_and(|b| registry().biomes.get(b as usize).is_some_and(|(n, _)| *n == "warm_ocean"))
     }
 
@@ -136,7 +136,6 @@ impl Sim {
             return v;
         }
         let up = rel(p, UP);
-        let in_height = |q: P| (MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&q[1]);
         match plant(state) {
             Plant::Crop(k) => int(state, "age") < max_age(k),
             Plant::Stem => int(state, "age") != 7,
@@ -147,7 +146,7 @@ impl Sim {
                     return !kind::get_bool(state, "berries");
                 }
                 let g = rel(p, self.vine_dir(i));
-                self.vine_can_grow(i, self.bs(g)) && in_height(g)
+                self.vine_can_grow(i, self.bs(g)) && self.in_height(g[1])
             }
             Plant::Body(i) => {
                 if self.vine_kind_is_cave(i) {
@@ -156,7 +155,7 @@ impl Sim {
                 match self.vine_head_pos(i, p) {
                     Some(h) => {
                         let g = rel(h, self.vine_dir(i));
-                        self.vine_can_grow(i, self.bs(g)) && in_height(g)
+                        self.vine_can_grow(i, self.bs(g)) && self.in_height(g[1])
                     }
                     None => false,
                 }
@@ -165,13 +164,13 @@ impl Sim {
                 let above = self.bamboo_height_above(p);
                 let below = self.bamboo_height_below(p);
                 let g = [p[0], p[1] + above + 1, p[2]];
-                above + below + 1 < 16 && int(self.bs([p[0], p[1] + above, p[2]]), "stage") != 1 && in_height(g) && is_air(self.bs(g))
+                above + below + 1 < 16 && int(self.bs([p[0], p[1] + above, p[2]]), "stage") != 1 && self.in_height(g[1]) && is_air(self.bs(g))
             }
-            Plant::BambooSapling => is_air(self.bs(up)) && in_height(up),
+            Plant::BambooSapling => is_air(self.bs(up)) && self.in_height(up[1]),
             _ => match class(state) {
                 "TallGrassBlock" => {
                     let grown = if registry().block_of(state).name == "fern" { def("large_fern") } else { def("tall_grass") };
-                    self.survives_here(grown, p) && is_air(self.bs(up)) && in_height(up)
+                    self.survives_here(grown, p) && is_air(self.bs(up)) && self.in_height(up[1])
                 }
                 "BushBlock" | "FireflyBushBlock" => self.spreadable_neighbour(p, registry().blocks[kind::block(state) as usize].default, false).is_some(),
                 "ShortDryGrassBlock" => true,

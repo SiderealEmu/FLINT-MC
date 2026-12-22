@@ -383,7 +383,7 @@ impl Sim {
             let at = self.world.spawn_point();
             let [bx, _, bz] = at.pos;
             let top = self.worlds.get(at.dim).read_chunk(ChunkPos::of_block(bx, bz), |c| {
-                c.heightmaps[crate::game::mob::view::HM_MOTION_BLOCKING_NO_LEAVES][(((bz & 15) << 4) | (bx & 15)) as usize] as i32 + MIN_Y
+                c.top(crate::game::mob::view::HM_MOTION_BLOCKING_NO_LEAVES, bx, bz)
             });
             return Some(Exit { dim: at.dim, pos: [bx as f64 + 0.5, top as f64, bz as f64 + 0.5], rot: Rot::Add(at.yaw), sound: true, portal: None });
         }
@@ -558,7 +558,7 @@ impl Sim {
     /// The first free block above a column's top motion-blocking block.
     fn motion_blocking_height(&self, x: i32, z: i32) -> i32 {
         self.world.read_chunk(ChunkPos::of_block(x, z), |c| {
-            c.heightmaps[crate::game::mob::view::HM_MOTION_BLOCKING][(((z & 15) << 4) | (x & 15)) as usize] as i32 + MIN_Y
+            c.top(crate::game::mob::view::HM_MOTION_BLOCKING, x, z)
         })
     }
 

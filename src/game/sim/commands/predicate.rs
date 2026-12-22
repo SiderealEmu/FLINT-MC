@@ -598,7 +598,7 @@ impl Sim {
         let in_height = self.dim().contains_y(b[1]);
         let loaded = self.world.with_loaded_chunk(cp, |_| ()).is_some();
         if let Some(biomes) = &l.biomes {
-            let biome = self.world.with_loaded_chunk(cp, |c| c.biome_at(b[0] & 15, (b[1] - crate::world::MIN_Y).clamp(0, crate::world::HEIGHT - 1), b[2] & 15));
+            let biome = self.world.with_loaded_chunk(cp, |c| c.biome(b[0], b[1], b[2]));
             let hit = biome.is_some_and(|id| biomes.has(registry().biomes[id as usize].0));
             if !hit {
                 return false;

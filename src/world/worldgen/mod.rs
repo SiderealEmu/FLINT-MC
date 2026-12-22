@@ -57,10 +57,10 @@ pub fn check_packs() -> Vec<(&'static str, String, String)> {
         if min_y % 16 != 0 {
             return Err("min_y has to be a multiple of 16".into());
         }
-        terrain::Generator::new(id, fixed(), 0, super::MIN_Y, super::HEIGHT).map(|_| ())
+        terrain::Generator::new(id, fixed(), 0, super::min_y(), super::height()).map(|_| ())
     });
     if entries("worldgen/material_rule").next().is_some() || entries("worldgen/material_condition").next().is_some() {
-        match terrain::Generator::new("overworld", fixed(), 0, super::MIN_Y, super::HEIGHT) {
+        match terrain::Generator::new("overworld", fixed(), 0, super::min_y(), super::height()) {
             Ok(g) => {
                 let mut rule = |v: Value| {
                     let mut l = df::Loader::default();

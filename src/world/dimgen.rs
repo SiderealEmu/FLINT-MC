@@ -310,7 +310,7 @@ mod tests {
         assert!(err(json!({"type": "minecraft:multi_noise", "preset": "minecraft:nope"})).contains("nope"));
     }
 
-    /// What vanilla's constructor refuses, and what Flint cannot store yet.
+    /// What vanilla's constructor refuses.
     #[test]
     fn dimension_types() {
         let mut t: Value = datapack_json("dimension_type/overworld").unwrap();
@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(super::super::dim::build_range(&t), Ok((-64, 384)));
         t["height"] = json!(512);
         assert_eq!(check_dimension_type(&t), Ok(()));
-        assert!(super::super::dim::build_range(&t).unwrap_err().contains("from -64 to 448"));
+        assert_eq!(super::super::dim::build_range(&t), Ok((-64, 512)));
         t["height"] = json!(256);
         assert_eq!(check_dimension_type(&t), Err("logical_height cannot be higher than height".into()));
         t["logical_height"] = json!(100);

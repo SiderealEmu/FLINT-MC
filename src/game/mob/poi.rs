@@ -19,7 +19,6 @@
 //!   there follows hash maps (by object identity for the types), which is not repeatable.
 
 use crate::nbt::{Compound, Tag};
-use crate::world::MIN_Y;
 use crate::world::chunk::{Blocks, Chunk};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -600,7 +599,7 @@ impl Poi {
 fn check_with_blocks(col: &mut Column, cx: i32, cz: i32, chunk: &Chunk) -> bool {
     let mut changed = false;
     for (i, sec) in chunk.sections.iter().enumerate() {
-        let sy = (MIN_Y >> 4) + i as i32;
+        let sy = crate::world::chunk::min_section() + i as i32;
         let had = col.secs.contains_key(&sy);
         if !had && !may_have(&sec.blocks) {
             continue;
@@ -768,8 +767,8 @@ mod tests {
             "part" => Some("head"),
             _ => None,
         });
-        chunk.set(1, -60 - MIN_Y, 1, head.unwrap());
-        chunk.set(5, 10 - MIN_Y, 5, state("composter"));
+        chunk.set(1, -60 - crate::world::min_y(), 1, head.unwrap());
+        chunk.set(5, 10 - crate::world::min_y(), 5, state("composter"));
         let mut q = Poi::default();
         q.load_column(0, 0, Some(&saved), Some(&chunk));
         assert_eq!(q.get([1, -60, 1]).map(|r| (r.kind, r.free_tickets())), Some((Kind::Home, 0)));

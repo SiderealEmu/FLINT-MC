@@ -1349,8 +1349,7 @@ impl Sim {
         };
         let here = self.world.dim();
         self.enter(dim);
-        let col = ((p[2] & 15) * 16 + (p[0] & 15)) as usize;
-        let surface = self.world.read_chunk(ChunkPos::of_block(p[0], p[2]), |c| c.heightmaps[crate::world::chunk::HM_WORLD_SURFACE][col] as i32) + crate::world::MIN_Y;
+        let surface = self.world.read_chunk(ChunkPos::of_block(p[0], p[2]), |c| c.top(crate::world::chunk::HM_WORLD_SURFACE, p[0], p[2]));
         self.enter(here);
         (p, player, surface)
     }

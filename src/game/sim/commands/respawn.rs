@@ -7,7 +7,7 @@ use super::super::Sim;
 use crate::data::blocks::{flag, registry};
 use crate::game::mob::view;
 use crate::game::physics::Aabb;
-use crate::world::{ChunkPos, MIN_Y, SpawnPoint};
+use crate::world::{ChunkPos, SpawnPoint};
 
 /// A player's box (`EntityTypes.PLAYER.getDimensions()`).
 const PLAYER: (f64, f64) = (0.6, 1.8);
@@ -34,7 +34,7 @@ impl Sim {
         if !border.contains(set.pos[0] as f64, set.pos[2] as f64) {
             let (x, z) = (border.center[0].floor() as i32, border.center[1].floor() as i32);
             let top = self.worlds.get(set.dim).with_loaded_chunk(ChunkPos::of_block(x, z), |c| {
-                c.heightmaps[crate::world::chunk::HM_MOTION_BLOCKING][(((z & 15) << 4) | (x & 15)) as usize] as i32 + MIN_Y
+                c.top(crate::world::chunk::HM_MOTION_BLOCKING, x, z)
             });
             now.pos = [x, top.unwrap_or(set.dim.min_y()), z];
         }

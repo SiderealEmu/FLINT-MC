@@ -242,7 +242,7 @@ impl Sim {
         match self.world.generator() {
             Some(g) => (g.seed, g.settings.sea_level, g.settings.anchors()),
             // `VerticalAnchor.Context.from`: FlatLevelSource's getMinY is 0, its depth 384.
-            None => (self.cmd.seed, -63, Anchors { min_y: 0, height: crate::world::HEIGHT, sea_level: -63 }),
+            None => (self.cmd.seed, -63, Anchors { min_y: 0, height: 384, sea_level: -63 }),
         }
     }
 

@@ -219,6 +219,12 @@ impl Sim {
         self.players.dim
     }
 
+    /// Whether the active level has blocks at height `y` (`Level.isInsideBuildHeight`).
+    #[inline]
+    pub(super) fn in_height(&self, y: i32) -> bool {
+        self.dim().contains_y(y)
+    }
+
     /// The points of interest of a level, if it is open (`ServerLevel.getPoiManager` of
     /// `server.getLevel(dimension)`).
     pub(super) fn poi_of(&mut self, d: Dim) -> Option<&mut crate::game::mob::poi::Poi> {

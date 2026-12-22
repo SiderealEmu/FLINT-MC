@@ -15,7 +15,7 @@ use crate::game::kind::{self, Kind};
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::items::{self, block_extra, tags};
-use crate::world::{ChunkPos, MIN_Y, World};
+use crate::world::{ChunkPos, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
@@ -4322,7 +4322,7 @@ fn in_reach(p: &Player, x: i32, y: i32, z: i32, buffer: f64) -> bool {
         reach = reach.max(if creative { 12.0 } else { 5.0 });
     }
     let r = reach + buffer;
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < r * r && y >= MIN_Y
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < r * r && y >= crate::world::min_y()
 }
 
 /// Vanilla `BlockBehaviour.getDestroyProgress`: the fraction of a block mined per tick.

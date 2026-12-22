@@ -684,7 +684,7 @@ impl Sim {
 
     /// The first free block above a column's top block of a heightmap.
     fn hm(&self, hm: usize, x: i32, z: i32) -> i32 {
-        let top = self.world.read_chunk(ChunkPos::of_block(x, z), |c| c.heightmaps[hm][(((z & 15) << 4) | (x & 15)) as usize] as i32 + crate::world::MIN_Y);
+        let top = self.world.read_chunk(ChunkPos::of_block(x, z), |c| c.top(hm, x, z));
         top.max(self.dim().min_y())
     }
 

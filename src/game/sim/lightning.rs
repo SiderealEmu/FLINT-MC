@@ -460,7 +460,7 @@ impl Sim {
     /// near the column, else the top of the column.
     pub(super) fn find_lightning_target(&self, p: P) -> P {
         let top = |x: i32, z: i32, hm: usize| {
-            self.world.with_loaded_chunk(ChunkPos::of_block(x, z), |c| c.heightmaps[hm][(((z & 15) << 4) | (x & 15)) as usize] as i32 + MIN_Y)
+            self.world.with_loaded_chunk(ChunkPos::of_block(x, z), |c| c.top(hm, x, z))
         };
         let Some(y) = top(p[0], p[2], HM_MOTION_BLOCKING) else { return p };
         let center = [p[0], y, p[2]];
@@ -488,7 +488,7 @@ impl Sim {
         if !found.is_empty() {
             return found[fastrand::usize(0..found.len())];
         }
-        if center[1] == MIN_Y - 1 { rel(rel(center, UP), UP) } else { center }
+        if center[1] == self.dim().min_y() - 1 { rel(rel(center, UP), UP) } else { center }
     }
 
     /// The lightning rod POI search: rods that are the top block of their column, the
@@ -502,8 +502,8 @@ impl Sim {
                 let _ = self.world.with_loaded_chunk(ChunkPos { x: cx, z: cz }, |c| {
                     for i in 0..256usize {
                         let (x, z) = ((i & 15) as i32, (i >> 4) as i32);
-                        let y = c.heightmaps[HM_WORLD_SURFACE][i] as i32 + MIN_Y - 1;
-                        if y < MIN_Y || !in_tag("lightning_rods", c.get(x, y - MIN_Y, z)) {
+                        let y = c.top(HM_WORLD_SURFACE, x, z) - 1;
+                        if !in_tag("lightning_rods", c.at(x, y, z)) {
                             continue;
                         }
                         let q = [cx * 16 + x, y, cz * 16 + z];

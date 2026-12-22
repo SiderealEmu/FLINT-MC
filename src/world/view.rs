@@ -125,7 +125,7 @@ mod tests {
         list.iter()
             .map(|&p| {
                 let (a, b) = (get(a, p), get(b, p));
-                a.sections.iter().zip(&b.sections).map(|(a, b)| (0..4096).filter(|&i| a.blocks.get(i) != b.blocks.get(i)).count()).sum::<usize>()
+                a.sections.iter().zip(b.sections.iter()).map(|(a, b)| (0..4096).filter(|&i| a.blocks.get(i) != b.blocks.get(i)).count()).sum::<usize>()
             })
             .sum()
     }

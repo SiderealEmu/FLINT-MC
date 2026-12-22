@@ -719,8 +719,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   never change while the server runs: `/reload` leaves them alone, and a live update is
   refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
   vanilla and Flint and compares blocks, biomes and structures.
-  Not there yet: worlds that reach below -64 or above 320, and what a pack's own
-  enchantments do.
+  Not there yet: what a pack's own enchantments do.
 - Dimensions (`world/dim.rs`) are a list settled as the world opens. Everything that differs
   between them (sky, weather, night, build heights, beds, portals, coordinate scale) goes by
   the dimension's type, and each has its own chunks, border, force-loaded chunks and saves.
@@ -728,6 +727,15 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   a player going between two that look alike passes through a third for a moment.
   `tools/packdim_bot.py` (Java, the same output on vanilla) and
   `tools/bedrock_tests/bpackdim.js` walk through a pack's dimensions.
+- Heights: a chunk has room for the lowest and the highest any dimension reaches
+  (`world::min_y()` and `height()`, settled with the dimensions). The 24 sections of vanilla's
+  overworld lie in the chunk itself and only what goes beyond them is stored elsewhere, so
+  an ordinary world costs what it did with fixed heights. Game code asks the dimension
+  (`Sim::in_height`, `Dim::min_y`, `Chunk::at`, `Chunk::top`), never the room. A chunk packet
+  leaves out the light of open space far from any block where a Java client works it out by
+  itself: a chunk of a world 4064 blocks tall takes 12 KB. Bedrock's heights are fixed in the
+  client, which is sent the part of a taller world that fits. `tools/tallworld_bot.py`
+  builds at both ends of such worlds, with the same output on vanilla.
 - World types (`level_type`): any world preset, vanilla's or a pack's, the debug world with
   every block state among them.
 - The default game mode is survival, on easy difficulty, with PvP on.

@@ -293,12 +293,12 @@ impl Sim {
         });
         for cp in chunks {
             self.tick_precipitation_chunk(cp, speed);
-            let Some(sections) = self.world.with_loaded_chunk(cp, |c| (0..crate::world::chunk::SECTIONS).filter(|&i| c.sections[i].ticking > 0).collect::<Vec<_>>()) else {
+            let Some(sections) = self.world.with_loaded_chunk(cp, |c| c.sections.iter().enumerate().filter(|(_, s)| s.ticking > 0).map(|(i, _)| i).collect::<Vec<_>>()) else {
                 continue;
             };
             let (min_x, min_z) = (cp.x * 16, cp.z * 16);
             for s in sections {
-                let min_y = MIN_Y + s as i32 * 16;
+                let min_y = crate::world::min_y() + s as i32 * 16;
                 for _ in 0..speed {
                     // Level.getBlockRandomPos.
                     self.eng.rand_value = self.eng.rand_value.wrapping_mul(3).wrapping_add(1013904223);
@@ -441,8 +441,8 @@ impl Sim {
         }
         let cp = ChunkPos::of_block(p[0], p[2]);
         let Some((top, b)) = self.world.with_loaded_chunk(cp, |c| {
-            let top = c.heightmaps[HM_MOTION_BLOCKING][(((p[2] & 15) << 4) | (p[0] & 15)) as usize] as i32 + MIN_Y;
-            (top, c.biome_at(p[0] & 15, (p[1] - MIN_Y).clamp(0, crate::world::HEIGHT - 1), p[2] & 15))
+            let top = c.top(HM_MOTION_BLOCKING, p[0], p[2]);
+            (top, c.biome(p[0], p[1], p[2]))
         }) else {
             return false;
         };
@@ -743,7 +743,7 @@ impl Sim {
         let mut q = p;
         loop {
             q = rel(q, v.dir);
-            if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&q[1]) {
+            if !self.in_height(q[1]) {
                 return None;
             }
             let b = kind::block(self.bs(q));
@@ -774,7 +774,7 @@ impl Sim {
             _ => 1,
         };
         let mut i_grown = 0;
-        while i_grown < count && self.vine_can_grow_into(i, self.bs(fwd)) && (MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&fwd[1]) {
+        while i_grown < count && self.vine_can_grow_into(i, self.bs(fwd)) && self.in_height(fwd[1]) {
             self.set_and_update(fwd, set_int(state, "age", age));
             fwd = rel(fwd, v.dir);
             age = (age + 1).min(25);
@@ -800,7 +800,7 @@ impl Sim {
             let top = [p[0], p[1] + above, p[2]];
             let ts = self.bs(top);
             let g = rel(top, UP);
-            if total >= 16 || int(ts, "stage") == 1 || !is_air(self.bs(g)) || !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&g[1]) {
+            if total >= 16 || int(ts, "stage") == 1 || !is_air(self.bs(g)) || !self.in_height(g[1]) {
                 return;
             }
             self.grow_bamboo(ts, top, total);
@@ -958,7 +958,7 @@ impl Sim {
             }
             return;
         }
-        if test == UP && p[1] < MIN_Y + crate::world::HEIGHT - 1 {
+        if test == UP && p[1] < self.dim().max_y() - 1 {
             if self.vine_can_support_at_face(p, UP) {
                 self.set_block_flags(p, kind::set_bool(state, "up", true), fl::CLIENTS);
                 return;
@@ -979,7 +979,7 @@ impl Sim {
                 return;
             }
         }
-        if p[1] > MIN_Y {
+        if p[1] > self.dim().min_y() {
             let bp = rel(p, DOWN);
             let below = self.bs(bp);
             if is_air(below) || kind::block(below) == vine {

@@ -46,12 +46,12 @@ impl Sim {
 
     /// The biome at a block of a loaded chunk.
     fn biome_at(&self, p: P) -> Option<biome::BiomeId> {
-        self.world.with_loaded_chunk(ChunkPos::of_block(p[0], p[2]), |c| c.biome_at(p[0] & 15, (p[1] - MIN_Y).clamp(0, crate::world::HEIGHT - 1), p[2] & 15))
+        self.world.with_loaded_chunk(ChunkPos::of_block(p[0], p[2]), |c| c.biome(p[0], p[1], p[2]))
     }
 
     /// `ServerLevel.tickPrecipitation`.
     pub(super) fn tick_precipitation(&mut self, x: i32, z: i32) {
-        let Some(top) = self.world.with_loaded_chunk(ChunkPos::of_block(x, z), |c| c.heightmaps[HM_MOTION_BLOCKING][(((z & 15) << 4) | (x & 15)) as usize] as i32 + MIN_Y) else {
+        let Some(top) = self.world.with_loaded_chunk(ChunkPos::of_block(x, z), |c| c.top(HM_MOTION_BLOCKING, x, z)) else {
             return;
         };
         let top = [x, top, z];
@@ -88,7 +88,7 @@ impl Sim {
         if !biome::cold_enough_to_snow(b, p[0], p[1], p[2], self.world.sea_level()) {
             return false;
         }
-        if !in_height(p[1]) || self.world.block_light(p[0], p[1], p[2]) >= 10 {
+        if !self.in_height(p[1]) || self.world.block_light(p[0], p[1], p[2]) >= 10 {
             return false;
         }
         let s = self.bs(p);
@@ -105,7 +105,7 @@ impl Sim {
         if precipitation_at(b, p, self.world.sea_level()) != Precip::Snow {
             return false;
         }
-        if !in_height(p[1]) || self.world.block_light(p[0], p[1], p[2]) >= 10 {
+        if !self.in_height(p[1]) || self.world.block_light(p[0], p[1], p[2]) >= 10 {
             return false;
         }
         let s = self.bs(p);
@@ -160,8 +160,4 @@ fn precipitation_at(b: biome::BiomeId, p: P, sea_level: i32) -> Precip {
     } else {
         Precip::Rain
     }
-}
-
-fn in_height(y: i32) -> bool {
-    (MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&y)
 }

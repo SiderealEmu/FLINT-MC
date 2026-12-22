@@ -311,14 +311,17 @@ impl Sim {
         let from = p.snap.pos;
         let r = registry();
         let name_of = |s: u16| r.block_of(s).name;
+        // (`TeleportRandomlyConsumeEffect.apply`: no higher than the dimension's logical height.)
+        let low = self.dim().min_y();
+        let high = low + self.dim().logical_height() - 1;
         for _ in 0..16 {
             let x = from.x + (fastrand::f64() - 0.5) * diameter;
-            let mut y = (from.y + (fastrand::f64() - 0.5) * diameter).clamp(MIN_Y as f64, (MIN_Y + 384 - 1) as f64);
+            let mut y = (from.y + (fastrand::f64() - 0.5) * diameter).clamp(low as f64, high as f64);
             let z = from.z + (fastrand::f64() - 0.5) * diameter;
             let (bx, bz) = (x.floor() as i32, z.floor() as i32);
             let mut by = y.floor() as i32;
             let mut landed = false;
-            while !landed && by > MIN_Y {
+            while !landed && by > low {
                 let below = self.world.get_block(bx, by - 1, bz);
                 if r.info(below).has(flag::SOLID) && !matches!(name_of(below), "cobweb" | "bamboo_sapling") {
                     landed = true;

@@ -201,6 +201,28 @@ def pack_dimensions(p):
     p.put('fl/dimension/hell', noise_stem('minecraft:nether', {'type': 'minecraft:multi_noise', 'preset': 'minecraft:nether'}, 'minecraft:the_nether'))
 
 
+def pack_tall(p):
+    """Worlds that reach below -64 and above 320: the overworld with more room (and noise to
+    fill some of it), terrain from -512 to 512, and layers as tall as a world can be."""
+    t = p.van('dimension_type/overworld')
+    t.update({'min_y': -128, 'height': 1024, 'logical_height': 1024})
+    p.put('minecraft/dimension_type/overworld', t)
+    n = p.van('worldgen/noise_settings/overworld')
+    n['noise'].update({'min_y': -128, 'height': 640})
+    p.put('minecraft/worldgen/noise_settings/overworld', n)
+    p.put('fl/dimension_type/deep', {**t, 'min_y': -512, 'height': 1024})
+    n = p.van('worldgen/noise_settings/overworld')
+    n['noise'].update({'min_y': -512, 'height': 1024})
+    n['sea_level'] = -100
+    n['noise_router']['final_density'] = {'type': 'minecraft:add', 'left': {'type': 'minecraft:gradient', 'axis': 'y', 'from_coordinate': -500, 'to_coordinate': 500, 'from_value': 0.4, 'to_value': -0.4},
+          'right': {'type': 'minecraft:noise', 'noise': 'minecraft:cave_cheese', 'xz_scale': 1.0, 'y_scale': 0.5}}
+    p.put('fl/worldgen/noise_settings/deep', n)
+    p.put('fl/dimension/deep', noise_stem('fl:deep', {'type': 'minecraft:multi_noise', 'preset': 'minecraft:overworld'}, 'fl:deep'))
+    p.put('fl/dimension_type/layers', {**t, 'min_y': -2032, 'height': 4064, 'logical_height': 4064})
+    p.put('fl/dimension/layers', {'type': 'fl:layers', 'generator': {'type': 'minecraft:flat', 'settings': {
+        'biome': 'minecraft:plains', 'features': False, 'lakes': False, 'layers': [{'block': 'minecraft:bedrock', 'height': 1}, {'block': 'minecraft:stone', 'height': 3000}, {'block': 'minecraft:grass_block', 'height': 1}], 'structure_overrides': []}}})
+
+
 # name: (level type, pack, [(dimension, first chunk x, z)])
 OW, NETHER, END = 'minecraft:overworld', 'minecraft:the_nether', 'minecraft:the_end'
 CASES = {
@@ -217,6 +239,7 @@ CASES = {
     'entries': ('minecraft:normal', pack_entries, [(OW, 20, 20)]),
     'dimensions': ('minecraft:normal', pack_dimensions, [('fl:sky', 5, 5), ('fl:deep/caves', -20, 0), ('fl:plain', 0, 0), ('fl:hell', 10, 10), (OW, 20, 20)]),
     'preset': ('fl:islands', pack_preset, [(OW, 20, 20)]),
+    'tall': ('minecraft:normal', pack_tall, [(OW, 20, 20), ('fl:deep', 5, 5), ('fl:layers', 0, 0)]),
 }
 SIZE = 10  # chunks along each side of a compared area
 
@@ -375,6 +398,7 @@ def compare(case, dv, df):
     for dim, x, z in CASES[case][2]:
         cv, cf = {}, {}
         blocks = nblocks = biomes = nbiomes = missing = 0
+        tops = ntops = 0
         pairs, bpairs, starts = collections.Counter(), collections.Counter(), [collections.Counter(), collections.Counter()]
         for cx in range(x, x + SIZE):
             for cz in range(z, z + SIZE):
@@ -388,6 +412,10 @@ def compare(case, dv, df):
                             starts[side][(k, cx, cz, len(s.get('Children', [])))] += 1
                     for k, l in (c.get('structures', {}).get('References') or {}).items():
                         starts[side].update((k, 'reaches', cx, cz, 'from', int(v)) for v in l)
+                for k in ('WORLD_SURFACE', 'MOTION_BLOCKING', 'MOTION_BLOCKING_NO_LEAVES', 'OCEAN_FLOOR'):
+                    ha, hb = (c.get('Heightmaps', {}).get(k) for c in (a, b))
+                    ntops += 1
+                    tops += 0 if ha is not None and hb is not None and len(ha) == len(hb) and bool((np.asarray(ha) == np.asarray(hb)).all()) else 1
                 sa, sb = ({s['Y']: s for s in c.get('sections', [])} for c in (a, b))
                 for y in sorted(set(sa) | set(sb)):
                     get = lambda s, k, n, l, d: paletted(s[y][k], n, l) if y in s and k in s[y] else np.full(n, d, dtype=np.int32)
@@ -405,6 +433,7 @@ def compare(case, dv, df):
         same = starts[0] == starts[1]
         lines.append('%-13s %-22s blocks %d of %d differ, biomes %d of %d, structures %s%s' % (
             case, dim, blocks, nblocks, biomes, nbiomes, '%d in %d chunks the same' % (sum('reaches' not in k for k in starts[0]), sum('reaches' in k for k in starts[0])) if same else 'DIFFER', ', %d chunks MISSING' % missing if missing else ''))
+        lines.append('    heightmaps: %d of %d differ' % (tops, ntops))
         if not same:
             lines.append('    only vanilla: %s' % sorted((starts[0] - starts[1]), key=str)[:8])
             lines.append('    only Flint:   %s' % sorted((starts[1] - starts[0]), key=str)[:8])
