@@ -98,6 +98,8 @@ mod jukebox_tests;
 #[cfg(test)]
 mod plugin_block_tests;
 #[cfg(test)]
+mod plugin_cut_tests;
+#[cfg(test)]
 mod plugin_host_tests;
 #[cfg(test)]
 mod plugin_name_tests;

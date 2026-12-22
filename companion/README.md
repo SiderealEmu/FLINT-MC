@@ -8,8 +8,8 @@ plugins add, through the resource pack the server sends. With the mod, those blo
 - they dig at their real speed, with the right tools, in the player's own game (without the
   mod the server has to do the digging for the player, because the game takes the block
   for a note block, for leaves when light goes through it, for a lightning rod or a sculk
-  sensor when it has one of their shapes, or for a sugar cane, a sapling or a tripwire when
-  it is a plant);
+  sensor when it has one of their shapes, for a sugar cane, a sapling or a tripwire when it
+  is a plant, or for waxed copper when it is stairs or a slab);
 - they sound like themselves when walked on, hit, placed and broken (without the mod some
   of those sounds are the ones of the block the game takes it for);
 - glowing blocks are lit by the game itself (without the mod the server keeps sending
@@ -59,7 +59,7 @@ for each block:
 | field | type | meaning |
 | --- | --- | --- |
 | id | string | the plugin block's id, such as `gems:ruby_ore` |
-| carrier | VarInt | the state the player is shown: a note block's, from version 2 on also a leaf block's, from version 3 on also a lightning rod's or a sculk sensor's, from version 4 on also a sugar cane's, a sapling's or a tripwire's |
+| carrier | VarInt | the state the player is shown: a note block's, from version 2 on also a leaf block's, from version 3 on also a lightning rod's or a sculk sensor's, from version 4 on also a sugar cane's, a sapling's or a tripwire's, from version 5 on also waxed cut copper stairs' or a waxed cut copper slab's |
 | template | VarInt | the vanilla state the block is made from (its sounds) |
 | hardness | float | how long it takes to dig (below 0: unbreakable) |
 | light | byte | the light it gives off, 0 to 15 |
@@ -71,8 +71,10 @@ These are the facts the server's own digging goes by, so the game and the server
 how long a dig takes. The mod answers on `flint:hello` with the table version it read; the
 server then stops doing the digging for that player and checks the time each dig took, as
 it does for every block. The server writes version 2 only when some of its plugin blocks
-are see-through, version 3 only when some are not full cubes, and version 4 only when some
-are plants; all four are laid out the same. A table of a newer version than the mod
+are see-through, version 3 only when some are not full cubes, version 4 only when some are
+plants, and version 5 only when some are stairs or slabs; all five are laid out the same.
+Stairs and slabs past the four of each that Java has room for look like vanilla's and are not
+in the table: the server does the digging of those for every player. A table of a newer version than the mod
 knows is skipped and not answered, so an old mod on a newer server just leaves the player
 with the no-mod behaviour.
 

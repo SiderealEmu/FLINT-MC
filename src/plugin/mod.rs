@@ -20,6 +20,7 @@
 mod compiled;
 mod fit;
 pub mod content;
+pub mod cuts;
 pub mod db;
 pub mod item_uses;
 pub mod land;

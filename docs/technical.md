@@ -880,7 +880,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   bare ones) or a sculk sensor's (which looks the same whatever its power). A plugin's plant
   is sent as one of 72 states of vanilla plants that all look alike (a sugar cane's age, a
   sapling's stage, most of a tripwire's), which players walk through and break at a touch, as
-  they do the plant; its item is a flat picture on both editions. The pack gives
+  they do the plant; its item is a flat picture on both editions. Stairs and slabs of a plugin
+  have vanilla's states and go through vanilla's code for placing, corners, merging and water
+  (they are read as a vanilla block of the same form, `Shape::kin`), and are sent as waxed cut
+  copper, whose real blocks are sent without the wax, which looks the same: room for four kinds
+  of each; any more are sent as the vanilla block they are read as. On Bedrock they are blocks
+  with a box, a geometry and a list of collision boxes for each state. The pack gives
   that state the plugin's model, and the server does the digging for the player with the
   block's real hardness. A Java game also lights its world itself and knows no light for a
   note block, so the server sends the light of a glowing plugin block, and sends it

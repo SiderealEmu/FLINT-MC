@@ -101,7 +101,8 @@ pub struct Custom {
     pub requires_tool: bool,
     /// Its loot table, a data-pack path like vanilla's `blocks/stone` ("" drops nothing).
     pub loot: &'static str,
-    /// Whether it can be turned, and so which property its states have.
+    /// Whether it can be turned, and so which property its states have. (Stairs and halves
+    /// have vanilla's properties in place of that and of any of their own.)
     pub turn: Turn,
     /// Whether it is a solid cube to look at, or lets sight and light through.
     pub look: Look,
@@ -304,12 +305,19 @@ impl Body {
     /// How many states a block has that stands so: one for each way and value, and each of
     /// those in water too if it can stand in it.
     pub fn states(self) -> usize {
-        self.turn.states() * self.values.max(1) as usize * self.waters()
+        match self.shape.properties() {
+            Some(all) => all.iter().map(|(_, values)| values.len()).product(),
+            None => self.turn.states() * self.values.max(1) as usize * self.waters(),
+        }
     }
 
     /// What one of its states says. The states of a way follow each other, and in them
-    /// those of a value: dry, then in water.
+    /// those of a value: dry, then in water. (Each state of stairs and halves is a way of its
+    /// own, by vanilla's order.)
     pub fn stand(self, state: usize) -> Stand {
+        if self.shape.properties().is_some() {
+            return Stand { way: state, value: 0, wet: self.shape.says(state, "waterlogged") == "true" };
+        }
         let (rest, water) = (state / self.waters(), state % self.waters());
         let values = self.values.max(1) as usize;
         Stand { way: rest / values, value: rest % values, wet: water == 1 }
@@ -340,6 +348,8 @@ impl Body {
             Shape::Slab => ("sculk_sensor", vec![("sculk_sensor_phase", "inactive"), ("power", "0"), wet]),
             Shape::Rod => ("lightning_rod", vec![("facing", ["east", "up", "south"][self.axis(stand.way)]), ("powered", "false"), wet]),
             Shape::Plant => ("sugar_cane", vec![("age", "0")]),
+            // (Theirs is that of `Shape::kin`, state by state.)
+            Shape::Stairs | Shape::Halves => ("air", Vec::new()),
         }
     }
 }
@@ -355,6 +365,64 @@ pub enum Shape {
     Rod,
     /// A plant: two crossed sheets that nobody bumps into.
     Plant,
+    /// Stairs with the states of vanilla's, which decide by themselves how they stand and
+    /// which corners they make.
+    Stairs,
+    /// A slab with the states of vanilla's: the lower half, the upper, or both.
+    Halves,
+}
+
+/// The properties of vanilla's stairs, with their values, in the order of their states.
+const STAIRS: &[(&str, &[&str])] = &[
+    ("facing", &["north", "south", "west", "east"]),
+    ("half", &["top", "bottom"]),
+    ("shape", &["straight", "inner_left", "inner_right", "outer_left", "outer_right"]),
+    ("waterlogged", &["true", "false"]),
+];
+
+/// Those of vanilla's slabs.
+const HALVES: &[(&str, &[&str])] = &[("type", &["top", "bottom", "double"]), ("waterlogged", &["true", "false"])];
+
+impl Shape {
+    /// The properties, with their values, of a shape whose blocks have the very states of a
+    /// kind of vanilla block, and with them behave as that kind does. None for the others.
+    pub fn properties(self) -> Option<&'static [(&'static str, &'static [&'static str])]> {
+        match self {
+            Shape::Stairs => Some(STAIRS),
+            Shape::Halves => Some(HALVES),
+            _ => None,
+        }
+    }
+
+    /// What one of the states of such a block says of a property ("" for one it has not).
+    pub fn says(self, state: usize, name: &str) -> &'static str {
+        let mut follow = 1;
+        for (property, values) in self.properties().unwrap_or_default().iter().rev() {
+            if *property == name {
+                return values[state / follow % values.len()];
+            }
+            follow *= values.len();
+        }
+        ""
+    }
+
+    /// The vanilla block a block of such a shape is like, for one made of what `template` is:
+    /// it has its class and the form of its states, and a Java client is shown it when there
+    /// is nothing left to show the block's own look on.
+    fn kin(self, template: &str) -> Option<&'static str> {
+        let [stairs, slab] = match template {
+            "oak_planks" => ["oak_stairs", "oak_slab"],
+            "iron_block" => ["polished_andesite_stairs", "polished_andesite_slab"],
+            "dirt" => ["mud_brick_stairs", "mud_brick_slab"],
+            "white_wool" => ["smooth_quartz_stairs", "smooth_quartz_slab"],
+            _ => ["stone_stairs", "stone_slab"],
+        };
+        match self {
+            Shape::Stairs => Some(stairs),
+            Shape::Halves => Some(slab),
+            _ => None,
+        }
+    }
 }
 
 /// Whether a plugin block lets sight and light through.
@@ -432,7 +500,7 @@ pub fn install_custom(list: Vec<Custom>) -> bool {
 fn custom_list() -> &'static [Custom] {
     #[cfg(test)]
     {
-        static TEST: [Custom; 9] = [
+        static TEST: [Custom; 11] = [
             // In the order of their ids, as plugin content is.
             Custom {
                 name: TEST_AXLE,
@@ -633,6 +701,50 @@ fn custom_list() -> &'static [Custom] {
                 waterlogs: false,
                 fireproof: false,
             },
+            Custom {
+                name: TEST_HALVES,
+                template: "stone",
+                hardness: Some(1.5),
+                blast_resistance: None,
+                emission: None,
+                tool: Some("pickaxe"),
+                tier: 0,
+                requires_tool: false,
+                loot: "flint_test:blocks/yard_slab",
+                plant: None,
+                growth: None,
+                turn: Turn::Fixed,
+                look: Look::SeeThrough,
+                shape: Shape::Halves,
+                fireproof: false,
+                holds: None,
+                keeps_data: false,
+                own: &[],
+                lights: &[],
+                waterlogs: true,
+            },
+            Custom {
+                name: TEST_STAIRS,
+                template: "oak_planks",
+                hardness: Some(2.0),
+                blast_resistance: None,
+                emission: None,
+                tool: Some("axe"),
+                tier: 0,
+                requires_tool: false,
+                loot: "flint_test:blocks/yard_stairs",
+                plant: None,
+                growth: None,
+                turn: Turn::Fixed,
+                look: Look::SeeThrough,
+                shape: Shape::Stairs,
+                fireproof: false,
+                holds: None,
+                keeps_data: false,
+                own: &[],
+                lights: &[],
+                waterlogs: true,
+            },
         ];
         &TEST
     }
@@ -667,6 +779,11 @@ pub const TEST_HERB: &str = "flint_test:herb";
 /// And one half a block high.
 #[cfg(test)]
 pub const TEST_STEP: &str = "flint_test:step";
+/// A slab and stairs with the states of vanilla's.
+#[cfg(test)]
+pub const TEST_HALVES: &str = "flint_test:yard_slab";
+#[cfg(test)]
+pub const TEST_STAIRS: &str = "flint_test:yard_stairs";
 
 pub mod flag {
     pub const AIR: u16 = 1;
@@ -819,6 +936,8 @@ pub fn registry() -> &'static Registry {
                 facts.flags &= !flag::FLAMMABLE_LAVA;
             }
             let body = c.body();
+            let kin = body.shape.kin(c.template).map(|name| (body.shape.properties().unwrap_or_default(), &blocks[by_name[name] as usize]));
+            let kin = kin.map(|(props, b)| (props, b.base, b.default - b.base));
             for state in 0..body.states() {
                 let stand = body.stand(state);
                 let mut form = t_state;
@@ -827,8 +946,13 @@ pub fn registry() -> &'static Registry {
                     facts.emission = light.min(15);
                 }
                 if c.look.open() {
-                    let (name, props) = body.form(stand);
-                    form = blocks[by_name[name] as usize].state(|k| props.iter().find(|p| p.0 == k).map(|p| p.1));
+                    form = match kin {
+                        Some((_, first, _)) => first + state as u16,
+                        None => {
+                            let (name, props) = body.form(stand);
+                            blocks[by_name[name] as usize].state(|k| props.iter().find(|p| p.0 == k).map(|p| p.1))
+                        }
+                    };
                     let f = info[form as usize];
                     let own = facts.flags & flag::FLAMMABLE_LAVA;
                     (facts.flags, facts.dampening, facts.shape) = (f.flags & !(flag::BLOCK_ENTITY | flag::RANDOM_TICKS) | own, f.dampening, f.shape);
@@ -857,17 +981,20 @@ pub fn registry() -> &'static Registry {
                 state_templates.push(t_state);
                 state_forms.push(form);
             }
-            let (mut props, mut default) = match c.turn.property() {
-                Some((name, values, default)) => (vec![Property { name, values: values.to_vec() }], default as u16),
-                None => (Vec::new(), 0),
+            let (mut props, mut default) = match (kin, c.turn.property()) {
+                (Some((props, _, default)), _) => (props.iter().map(|(name, values)| Property { name, values: values.to_vec() }).collect(), default),
+                (_, Some((name, values, default))) => (vec![Property { name, values: values.to_vec() }], default as u16),
+                _ => (Vec::new(), 0),
             };
-            for own in c.own {
-                default *= own.values.len() as u16;
-                props.push(Property { name: own.name, values: own.values.to_vec() });
-            }
-            if body.wet {
-                default *= 2;
-                props.push(Property { name: "waterlogged", values: vec!["false", "true"] });
+            if kin.is_none() {
+                for own in c.own {
+                    default *= own.values.len() as u16;
+                    props.push(Property { name: own.name, values: own.values.to_vec() });
+                }
+                if body.wet {
+                    default *= 2;
+                    props.push(Property { name: "waterlogged", values: vec!["false", "true"] });
+                }
             }
             by_name.insert(c.name, blocks.len() as u16);
             blocks.push(BlockDef { name: c.name, base, default: base + default, props });
@@ -965,6 +1092,14 @@ impl Registry {
     #[inline]
     pub fn template_of(&self, state: u16) -> Option<u16> {
         self.state_templates.get((state as usize).checked_sub(self.vanilla_states)?).copied()
+    }
+
+    /// The vanilla block (its index) a plugin's stairs or halves are like, by the plugin
+    /// block's index: they have its class. None for every other block.
+    pub fn kin_of(&self, block: u16) -> Option<u16> {
+        let b = &self.blocks[block as usize];
+        custom(b.name).filter(|c| c.body().shape.properties().is_some())?;
+        self.form_of(b.base).map(|s| self.block_index(s))
     }
 
     /// The vanilla state a plugin block's state has the form of (None for vanilla
@@ -1108,7 +1243,7 @@ mod tests {
         let r = registry();
         // The axle lies three ways, dry or in water, and the crate turns six: twelve states,
         // before the others' (ids in order).
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34));
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
         assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 12, ids::JAVA_STATE_COUNT + 16));
@@ -1134,7 +1269,9 @@ mod tests {
                 (TEST_SHAFT, oak),
                 (TEST_STEP, oak),
                 (TEST_WINDOW, iron),
-                (TEST_BIN, oak)
+                (TEST_BIN, oak),
+                (TEST_HALVES, ids::STONE),
+                (TEST_STAIRS, oak)
             ]
         );
         assert_eq!(r.props(glow).count(), 0);
@@ -1214,6 +1351,38 @@ mod tests {
         assert_eq!(per_block[r.block_index(glow) as usize], r.block_index(ids::STONE) as u32);
         // Too late to add blocks once the registry is built.
         assert!(!install_custom(Vec::new()));
+    }
+
+    /// A plugin's stairs and slabs have the states of vanilla's, and to all tables they are
+    /// what those are.
+    #[test]
+    fn stairs_and_slabs_have_vanillas_states() {
+        let r = registry();
+        for (name, like, template, hardness) in [(TEST_STAIRS, "oak_stairs", "oak_planks", 2.0), (TEST_HALVES, "stone_slab", "stone", 1.5)] {
+            let (ours, theirs) = (r.block(name).unwrap(), r.block(like).unwrap());
+            assert_eq!((ours.state_count(), ours.default - ours.base), (theirs.state_count(), theirs.default - theirs.base), "{name}");
+            for i in 0..ours.state_count() {
+                let (a, b) = (ours.base + i, theirs.base + i);
+                assert_eq!(r.props(a).collect::<Vec<_>>(), r.props(b).collect::<Vec<_>>());
+                assert_eq!(r.form_of(a), Some(b));
+                let of = |s: u16| {
+                    let i = r.info(s);
+                    (i.shape, i.dampening, i.emission, i.flags & !(flag::REQUIRES_TOOL | flag::FLAMMABLE_LAVA))
+                };
+                assert_eq!(of(a), of(b), "{:?}", r.props(a).collect::<Vec<_>>());
+                assert_eq!(r.info(a).hardness, hardness);
+            }
+            let (ours, theirs) = (r.block_index(ours.base), r.block_index(theirs.base));
+            assert_eq!((r.kin_of(ours), r.kin_of(theirs)), (Some(theirs), None));
+            use crate::data::items::block_extra;
+            assert_eq!(block_extra(ours).class, block_extra(theirs).class);
+            assert_eq!(block_extra(ours).blast_resistance, block_extra(r.block_index(r.block(template).unwrap().base)).blast_resistance);
+        }
+        for (tag, name) in [("stairs", TEST_STAIRS), ("slabs", TEST_HALVES)] {
+            let members = crate::data::items::tags().block(tag).unwrap();
+            let is_in = |n: &str| members.contains(r.block_index(r.block(n).unwrap().base));
+            assert_eq!([TEST_STAIRS, TEST_HALVES, TEST_STEP].map(is_in), [TEST_STAIRS, TEST_HALVES, TEST_STEP].map(|n| n == name), "{tag}");
+        }
     }
 
     /// Ranges of values go by vanilla's order of them, and a bound that is no value of the

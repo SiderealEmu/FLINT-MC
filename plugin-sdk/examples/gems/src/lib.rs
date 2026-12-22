@@ -638,6 +638,14 @@ impl Plugin for Gems {
                     .least_light(9)
                     .bone_meal(),
             )
+            // Bricks with stairs and a slab of their own, which are placed, joined at corners
+            // and laid two in one place as vanilla's are, and the recipes for those two.
+            .block_with_cuts(
+                "gems",
+                CustomBlock::new("ruby_bricks", "Ruby Bricks", include_bytes!("../assets/ruby_bricks.png")).hardness(2.0).needs(ToolLevel::Wood),
+                "ruby_brick",
+                "Ruby Brick",
+            )
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
             .sound(CustomSound::new("chime", include_bytes!("../assets/chime.ogg")).subtitle("A gem rings").range(24).category(SoundCategory::Player))
@@ -713,6 +721,7 @@ impl Plugin for Gems {
             // into a ruby; a ruby on a stick makes the wand; a block of redstone cuts
             // into rubies.
             .recipe(CustomRecipe::shaped("ruby_block", &["###", "###", "###"]).key('#', RUBY).makes(RUBY_BLOCK, 1))
+            .recipe(CustomRecipe::shaped("ruby_bricks", &["#R", "R#"]).key('#', "minecraft:bricks").key('R', RUBY).makes("gems:ruby_bricks", 4))
             .recipe(CustomRecipe::shaped("ruby_pillar", &["#", "#"]).key('#', RUBY_BLOCK).makes("gems:ruby_pillar", 2))
             .recipe(CustomRecipe::shaped("gem_cutter", &["III", "IRI", "III"]).key('I', "minecraft:iron_ingot").key('R', RUBY).makes("gems:gem_cutter", 1))
             .recipe(CustomRecipe::shaped("ruby_grate", &[" B ", "BRB", " B "]).key('B', "minecraft:iron_bars").key('R', RUBY).makes("gems:ruby_grate", 4))

@@ -25,11 +25,12 @@ const COMPANION_HELLO: &str = "flint:hello";
 
 /// The version of the table this server writes: 1 when note block states carry every
 /// plugin block, 2 when leaves carry some, 3 when blocks of smaller shapes do too, 4 when
-/// plants do (a mod that only knows an earlier one would skip those and dig them as what
-/// carries them). The mod answers with it only when it can read it.
+/// plants do, 5 when copper stairs and slabs do (a mod that only knows an earlier one would
+/// skip those and dig them as what carries them). The mod answers with it only when it can read it.
 pub(super) fn companion_version() -> i32 {
     static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     let version = |c: &crate::data::blocks::Custom| match c.body() {
+        b if b.shape.properties().is_some() => 5,
         b if b.shape == crate::data::blocks::Shape::Plant => 4,
         b if b.shape != crate::data::blocks::Shape::Cube => 3,
         b if b.look.open() => 2,
@@ -46,7 +47,8 @@ pub(super) fn companion_version() -> i32 {
 /// vanilla state it is made from (its sounds), its hardness, its light, the tool whose
 /// `mineable/` tag it is in ("" for none), a vanilla state in the tool-material tags it is
 /// in (-1 for none: `data::items::tier_witness`), and whether only the right tool gets
-/// its drops. Those are the facts the server's own digging goes by
+/// its drops. (A state shown as one that real vanilla blocks have too, for want of a spare one,
+/// is not among them.) Those are the facts the server's own digging goes by
 /// (`destroy_progress` in game/sim.rs), so the two agree on how long a dig takes.
 pub(super) fn companion_table() -> Option<Vec<u8>> {
     let r = registry();
@@ -60,6 +62,7 @@ pub(super) fn companion_table() -> Option<Vec<u8>> {
         .map(|(custom, template, _)| {
             let def = r.block(custom.name).expect("a plugin block");
             let mut states: Vec<u16> = (def.base..def.base + def.state_count()).collect();
+            states.retain(|&s| crate::data::java_blocks::has_own_look(s));
             states.dedup_by_key(|s| shown(*s));
             (custom, template, states)
         })
@@ -114,8 +117,11 @@ impl Play {
         self.end_slow_dig();
         self.slow_broke = None;
         let state = self.world.get_block(pos[0], pos[1], pos[2]);
-        // The companion mod digs plugin blocks at their own speed.
-        if self.companion == companion_version() || self.gamemode != 0 || !registry().is_custom(state) {
+        if self.gamemode != 0 || !registry().is_custom(state) {
+            return false;
+        }
+        // The companion mod digs the plugin blocks it was told of at their own speed.
+        if self.companion == companion_version() && crate::data::java_blocks::has_own_look(state) {
             return false;
         }
         // A plant breaks at a touch, as the one the client takes it for does.
@@ -271,11 +277,11 @@ mod tests {
         let data = companion_table().expect("test builds have plugin blocks");
         let mut rd = Reader::new(&data);
         assert_eq!(rd.str(64).unwrap(), "flint:blocks");
-        assert_eq!(rd.var().unwrap(), 4, "a lightning rod, a sculk sensor and a sugar cane carry some of them");
+        assert_eq!(rd.var().unwrap(), 5, "a lightning rod, a sculk sensor, a sugar cane and waxed copper carry some of them");
         let count = rd.var().unwrap() as usize;
         let mut states: Vec<u16> = (r.vanilla_states as u16..r.state_count() as u16).collect();
         states.retain(|&s| r.block_of(s).name != crate::data::blocks::TEST_SHAFT || s == r.block_of(s).base);
-        assert_eq!((count, states.len()), (32, 32));
+        assert_eq!((count, states.len()), (32 + 6 + 80, 32 + 6 + 80));
         let mut seen = Vec::new();
         for state in states {
             let id = rd.str(256).unwrap();
@@ -292,6 +298,8 @@ mod tests {
                 (crate::data::blocks::TEST_AXLE, _) => "waxed_lightning_rod",
                 (crate::data::blocks::TEST_STEP, _) => "sculk_sensor",
                 (crate::data::blocks::TEST_HERB, _) => "sugar_cane",
+                (crate::data::blocks::TEST_HALVES, _) => "waxed_cut_copper_slab",
+                (crate::data::blocks::TEST_STAIRS, _) => "waxed_cut_copper_stairs",
                 (_, 1) => "spruce_leaves",
                 _ => "note_block",
             };
