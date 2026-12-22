@@ -3869,7 +3869,7 @@ pub(super) fn api_direction(d: u8) -> pl::Direction {
 impl Sim {
     /// A mob as plugins see it, from the mob itself (a projectile is out of the list
     /// during its own tick).
-    fn api_mob(&self, m: &mob::Mob) -> pl::Entity {
+    pub(super) fn api_mob(&self, m: &mob::Mob) -> pl::Entity {
         let kind = m.kind_id().to_string();
         let location = pl::Location { dimension: api_dim(self.dim()), x: snap(m.pos[0]), y: snap(m.pos[1]), z: snap(m.pos[2]), yaw: m.yaw, pitch: m.pitch };
         let name = m.custom_name.as_ref().map(|t| Text((**t).clone()).to_legacy());

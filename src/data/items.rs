@@ -318,7 +318,7 @@ fn add_plugin_blocks(block: &mut [(&'static str, Bits)]) {
             let tool = name.strip_prefix("mineable/").is_some_and(|t| c.tool == Some(t));
             let of_tier = name.starts_with("needs_") || name.starts_with("incorrect_for_");
             let tier = of_tier && needs.is_some_and(|w| bits.contains(w));
-            let washed = c.plant.is_some() && *name == "washed_away_by_fluids";
+            let washed = (c.plant.is_some() || c.body().shape == super::blocks::Shape::Thin) && *name == "washed_away_by_fluids";
             let kind = !of_tier && !name.starts_with("mineable/") && kin.is_some_and(|kin| bits.contains(kin));
             if tool || tier || washed || kind {
                 bits.set(r.vanilla_blocks + k);
@@ -427,11 +427,16 @@ pub fn block_extra(block: u16) -> &'static BlockExtra {
             })
             .collect();
         // Blocks plugins add: their template's row, with their own blast resistance and loot
-        // (and stairs and slabs with the class of vanilla's).
+        // (and stairs, doors, rails and the like with the class of vanilla's, a sheet on the ground
+        // with that of a carpet).
         let reg = super::blocks::registry();
         for (k, (c, _, template)) in reg.custom().enumerate() {
             let t = &rows[template as usize];
-            let class = reg.kin_of((reg.vanilla_blocks + k) as u16).map_or(t.class, |kin| rows[kin as usize].class);
+            let class = match reg.kin_of((reg.vanilla_blocks + k) as u16) {
+                Some(kin) => rows[kin as usize].class,
+                None if c.body().shape == super::blocks::Shape::Thin => "CarpetBlock",
+                None => t.class,
+            };
             let row = BlockExtra { blast_resistance: c.blast_resistance.unwrap_or(t.blast_resistance), loot: c.loot, class, ..*t };
             rows.push(row);
         }

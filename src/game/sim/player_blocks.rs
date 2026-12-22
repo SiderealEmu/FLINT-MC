@@ -500,7 +500,7 @@ impl OnWay<'_> {
             Special::EndGateway => self.sim.player_in_portal(id, PortalKind::Gateway, p),
             _ => {
                 if Sim::reacts_to_entities(s) {
-                    self.sim.entity_inside_block(p, s, true);
+                    self.sim.entity_inside_block(p, s, true, super::redstone::By::Entity(id));
                 } else if super::flora::is_big_dripleaf(s) {
                     self.sim.dripleaf_stood_on(p, self.pos[1], self.grounded);
                 }

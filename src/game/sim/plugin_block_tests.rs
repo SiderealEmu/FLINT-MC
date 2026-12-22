@@ -236,7 +236,7 @@ fn it_is_dug_at_its_own_speed_with_its_own_tool() {
     hold_item(&mut s, id, "iron_pickaxe");
     drain(&mut rx);
     s.dig(id, Dig::Start, 0, -60, 0);
-    s.dig(id, Dig::Finish, 0, -60, 0);
+    s.dig(id, Dig::WhenDue, 0, -60, 0);
     ticks(&mut s, id, 13);
     assert_eq!(s.bs([0, -60, 0]), state, "not through after 13 ticks");
     ticks(&mut s, id, 2);
@@ -258,11 +258,30 @@ fn it_is_dug_at_its_own_speed_with_its_own_tool() {
     assert!(drops[0].stacks_with(&c.block_item(c.block(TEST_STONE).unwrap())));
     clear_drops(&mut s);
 
+    // Whoever lets go keeps the block, and one who goes on with another digs that one.
+    for x in [0, 1] {
+        s.set_block_flags([x, -60, 0], state, fl::ALL);
+    }
+    s.dig(id, Dig::Start, 0, -60, 0);
+    s.dig(id, Dig::WhenDue, 0, -60, 0);
+    ticks(&mut s, id, 10);
+    s.dig(id, Dig::Abort, 0, -60, 0);
+    ticks(&mut s, id, 20);
+    assert_eq!(s.bs([0, -60, 0]), state, "given up");
+    for x in [0, 1] {
+        s.dig(id, Dig::Start, x, -60, 0);
+        s.dig(id, Dig::WhenDue, x, -60, 0);
+        ticks(&mut s, id, 10);
+    }
+    ticks(&mut s, id, 10);
+    assert_eq!([0, 1].map(|x| s.bs([x, -60, 0])), [state, ids::AIR], "only the one it stayed with");
+    clear_drops(&mut s);
+
     // A stone pickaxe is not enough: slower (4 / 3 / 100 a tick, 75 ticks) and no drop.
     s.set_block_flags([0, -60, 0], state, fl::ALL);
     hold_item(&mut s, id, "stone_pickaxe");
     s.dig(id, Dig::Start, 0, -60, 0);
-    s.dig(id, Dig::Finish, 0, -60, 0);
+    s.dig(id, Dig::WhenDue, 0, -60, 0);
     ticks(&mut s, id, 73);
     assert_eq!(s.bs([0, -60, 0]), state);
     ticks(&mut s, id, 2);

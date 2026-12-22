@@ -937,7 +937,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   their own rules never give (joined to one side, round a corner or three ways without a post,
   straight on with one side low and the other tall), which the pack draws as the plugin's, and
   one that joins nothing as a waxed lightning rod that stands: room for 16 of both together. Panes
-  are sent as waxed copper bars, of which there are four kinds. On Bedrock they are all blocks
+  are sent as waxed copper bars, of which there are four kinds. What lies flat (sheets, pressure
+  plates, rails: `src/plugin/flats.rs`) is sent as something nobody bumps into that lies as low: a
+  weighted pressure plate that gives 2 to 15 (real ones are sent as giving 1, which looks the
+  same) or a tripwire tied to its hooks that is powered or disarmed, 76 looks in all, and in water
+  one of the 25 later ages of a kelp. Such a game takes a tripwire for gone at the first tap; it
+  is told better, digs nothing for as long as that takes, and then waits for the server's digging
+  as with any other block (`slow_tap`). It works out how a cart leans only on rails it knows, so on
+  a plugin's slope the server says it. On Bedrock they are all blocks
   with a box, a geometry and a list of collision boxes for each state. The pack gives
   that state the plugin's model, and the server does the digging for the player with the
   block's real hardness. A Java game also lights its world itself and knows no light for a
