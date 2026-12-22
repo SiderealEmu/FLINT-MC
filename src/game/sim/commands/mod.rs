@@ -18,6 +18,7 @@ pub(in crate::game::sim) mod data;
 mod deaths;
 mod hashorder;
 mod entity;
+mod entstate;
 mod execute;
 mod fillbiome;
 mod forceload;
