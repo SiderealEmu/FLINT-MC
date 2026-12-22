@@ -256,6 +256,7 @@ mod debug_views_tests;
 mod plugins;
 mod rails;
 mod shoulders;
+mod shoves;
 mod riding;
 pub(crate) mod rider_news;
 mod vehicles;

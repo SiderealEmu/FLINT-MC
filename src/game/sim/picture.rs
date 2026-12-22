@@ -163,6 +163,8 @@ impl Sim {
 
     /// The same as `mob_scene`, from the last one of this tick where there is one.
     pub(super) fn scene_now(&mut self) -> Arc<Scene> {
+        // (It tells who came where first.)
+        self.mobs.list.settle();
         let kept = self.mobs.kept.take().and_then(|k| self.put_right(k)).unwrap_or_else(|| {
             let read = [self.mobs.list.touched.mark(), self.players.touched.mark(), self.entities.touched.mark()];
             let (scene, follows) = self.new_picture();

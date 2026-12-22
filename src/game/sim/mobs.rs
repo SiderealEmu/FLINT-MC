@@ -17,7 +17,7 @@ pub(super) use spawner::spawn_box;
 use super::*;
 use crate::game::mob::kinds::Interact;
 use crate::game::mob::own::OwnMob;
-use crate::game::mob::scene::Ent;
+use crate::game::mob::scene::{Ent, Here};
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene, SpawnReason, combat};
@@ -64,6 +64,8 @@ pub(super) struct Mobs {
     pub lights_tick: bool,
     pub had_turn: Vec<i32>,
     pub unseated: Vec<i32>,
+    /// Shoves that wait for whom they are for.
+    pub shoves: super::shoves::Shoves,
     /// Which players see each other (`Sim::track_players`).
     pub(super) sight: super::player_tracking::Sight,
     /// How far pistons moved each entity this game tick on each axis (vanilla
@@ -192,6 +194,25 @@ fn smelts_loot(held: &ItemStack) -> bool {
     held.components.is_some() && enchant::read(held, "enchantments").iter().any(|(id, _)| enchant::tag("smelts_loot").contains(id))
 }
 
+/// Where entities tick: in chunks within simulation distance of a player, in force-loaded
+/// chunks, and on the End's arena during the dragon fight.
+pub(super) struct Awake {
+    dist: i32,
+    near: Vec<(i32, i32)>,
+    arena: bool,
+}
+
+impl Awake {
+    pub fn at(&self, forced: &super::commands::forceload::Forced, region: &Region, pos: [f64; 3]) -> bool {
+        let (bx, bz) = (pos[0].floor() as i32, pos[2].floor() as i32);
+        let (cx, cz) = (bx >> 4, bz >> 4);
+        (self.near.iter().any(|&(px, pz)| (cx - px).abs() <= self.dist && (cz - pz).abs() <= self.dist)
+            || forced.entities_tick((cx, cz))
+            || (self.arena && cx.abs() <= super::dragon_fight::ARENA_RADIUS - 2 && cz.abs() <= super::dragon_fight::ARENA_RADIUS - 2))
+            && region.loaded(bx, bz)
+    }
+}
+
 /// A mob as other entities see it this tick.
 pub(super) fn mob_ent(m: &Mob) -> Ent {
     let mut flags = 0;
@@ -271,6 +292,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         hurt_by: m.last_hurt_by_mob.map(|id| (id, m.last_hurt_by_mob_time as u64)),
         hurt_mob: m.last_hurt_mob.map(|id| (id, m.last_hurt_mob_time as u64)),
         vehicle: m.vehicle,
+        turn: super::sections::turn(&m.listed, m.pos),
         effects: m.effects.iter().fold(0, |a, e| a | 1 << e.id),
         hides: crate::game::item_ways::hides([slot::MAINHAND, slot::OFFHAND, slot::FEET, slot::LEGS, slot::CHEST, slot::HEAD].map(|s| &m.equipment[s])),
     }
@@ -364,6 +386,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         hurt_by: p.hurt_by.filter(|&(_, t)| now.saturating_sub(t) <= 100),
         hurt_mob: p.hurt_mob,
         vehicle: p.vehicle,
+        turn: super::sections::turn(&p.listed, pos),
         effects: p.effects.iter().fold(0, |a, e| a | 1 << e.id),
         hides: crate::game::item_ways::hides([p.inv.selected, inventory::OFFHAND, inventory::FEET, inventory::LEGS, inventory::CHEST, inventory::HEAD].map(|s| &p.inv.slots[s])),
     }
@@ -417,12 +440,26 @@ impl Sim {
             let at = [0, 1, 2].map(|a| p.feet()[a] + slid[a]);
             let bb = Aabb::at(at, p.width(), p.height());
             let me = scene.get(id);
-            let root = scene.root(id, p.vehicle);
+            let (root, mount) = (scene.root(id, p.vehicle), p.vehicle);
             let moves = p.is_flying() || !mob::motion::climbs_at(region, at.map(|v| v.floor() as i32));
-            let mut pushed = [0.0; 3];
-            for e in scene.near(&bb) {
-                // Boats and carts see to both sides themselves.
-                if e.id == id || !e.pushable() || !e.living() || !e.bb.intersects(&bb) || mob::motion::climbing(e, region) {
+            let (mut pushed, mut back) = ([0.0; 3], [0.0; 3]);
+            for (e, _) in scene.touching_now(&bb, id) {
+                if !e.pushable() || mob::motion::climbing(e, e.pos, region) {
+                    continue;
+                }
+                // `AbstractMinecart.push`.
+                if mob::vehicle::minecart::is_minecart(e.ty) {
+                    if mount != Some(e.id)
+                        && me.is_none_or(|me| scene.teams.may_push(&me.team, &e.team))
+                        && let Some(m) = self.mobs.list.get_mut(&e.id)
+                        && let Some([x, z]) = mob::vehicle::minecart::pushed_by(m, at)
+                    {
+                        back = [back[0] + x, 0.0, back[2] + z];
+                    }
+                    continue;
+                }
+                // `AbstractBoat.push`: a boat only minds who is not above its bottom.
+                if !e.living() && !(mob::vehicle::boat::is_boat(e.ty) && bb.min[1] <= e.bb.min[1]) {
                     continue;
                 }
                 if scene.root(e.id, e.vehicle) == root || me.is_some_and(|me| !scene.teams.may_push(&me.team, &e.team)) {
@@ -435,17 +472,18 @@ impl Sim {
                 let Some([x, z]) = mob::motion::shove(e.pos, at) else { continue };
                 if !e.has(Ent::RIDDEN) {
                     if let Some(m) = self.mobs.list.get_mut(&e.id) {
-                        m.vel = [m.vel[0] + x, m.vel[1], m.vel[2] + z];
+                        mob::motion::nudge(m, [x, z]);
                     } else if let Some(o) = self.players.get_mut(&e.id) {
                         o.pushed([x, 0.0, z]);
                     }
                 }
                 pushed = [pushed[0] - x, 0.0, pushed[2] - z];
             }
-            if moves && pushed != [0.0; 3]
-                && let Some(p) = self.players.get_mut(&id)
-            {
-                p.pushed(pushed);
+            if let Some(p) = self.players.get_mut(&id) {
+                if moves {
+                    p.pushed(pushed);
+                }
+                p.pushed(back);
             }
         }
     }
@@ -1055,102 +1093,109 @@ impl Sim {
             return;
         }
         self.eject_from_removed();
-        // Minecarts go first, one after another (`sim/minecarts.rs`), each bringing its
-        // entry in the tick's picture up to date; the mobs then see the carts where they
-        // rolled to.
-        let riding: Vec<i32> = self.players.values().filter(|p| p.vehicle.is_some()).map(|p| p.snap.id).collect();
-        for id in riding {
-            self.refresh_steering(id);
+        for p in self.players.values_mut() {
+            p.boarding_cooldown = (p.boarding_cooldown - 1).max(0);
+        }
+        // A saddle put on or taken off, a stick in the hand: who steers may change any time.
+        let ridden: Vec<i32> = self.players.values().filter_map(|p| p.vehicle).collect();
+        for v in ridden {
+            self.update_controller(v);
         }
         let mut scene = self.take_scene();
-        self.tick_minecarts(&env, &mut scene);
         let world = self.world.clone();
         let region = Region::new(&world);
-        let dist = self.s.simulation_distance;
-        let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let mut out = Vec::new();
         self.players_push(&scene, &region);
         self.players_touch_mobs(&env, &region, &scene, &mut out);
-        let forced = &*self.cmd.forced;
-        let mut riding_ticking: HashSet<i32> = HashSet::new();
-        let mut riders = false;
-        let arena = self.arena_active();
-        // Shoves between boats (`boat::touch_entities`), by the boat shoved.
-        let mut shoves: BTreeMap<i32, [f64; 3]> = BTreeMap::new();
-        let (list, sections) = self.mobs.list.turns();
-        for m in list {
-            if let Some(v) = shoves.remove(&m.id) {
-                m.vel = [m.vel[0] + v[0], m.vel[1] + v[1], m.vel[2] + v[2]];
-            }
-            let (bx, bz) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
-            let (cx_, cz_) = (bx >> 4, bz >> 4);
-            // Vanilla ticks entities in chunks within simulation distance of a player, in
-            // force-loaded chunks, and on the End's arena during the dragon fight.
-            let ticking = near.iter().any(|&(px, pz)| (cx_ - px).abs() <= dist && (cz_ - pz).abs() <= dist)
-                || forced.entities_tick((cx_, cz_))
-                || (arena && cx_.abs() <= super::dragon_fight::ARENA_RADIUS - 2 && cz_.abs() <= super::dragon_fight::ARENA_RADIUS - 2);
-            if !ticking || !region.loaded(bx, bz) {
-                continue;
-            }
-            // Projectiles fly and clouds linger in `tick_projectiles` (their hits need the
-            // whole world).
-            if mob::projectile::sim_ticked(m.ty) || (m.vehicle.is_none() && mob::vehicle::minecart::is_minecart(m.ty)) {
-                continue;
-            }
-            if self.mobs.had_turn.contains(&m.id) {
-                continue;
-            }
-            // Passengers tick after the mobs they ride (`tick_riders`).
-            if m.vehicle.is_some() {
-                riding_ticking.insert(m.id);
-                continue;
-            }
-            riders |= !m.passengers.is_empty();
-            let start = out.len();
-            let mut cx = env.cx(&region, &scene, &mut out);
-            cx.poi = &self.mobs.poi;
-            mob::tick::tick(m, &mut cx);
-            sections.had_turn(m);
-            // A boat shoves the boats it touches at the end of its tick, and vanilla ticks
-            // one entity after another: a boat later in the pass moves with the shove and
-            // sees this one where it went.
-            if mob::vehicle::boat::is_boat(m.ty) {
-                if out.len() > start {
-                    for a in out.drain(start..).collect::<Vec<_>>() {
-                        match a {
-                            Action::Push { target, vel } => {
-                                let s = shoves.entry(target).or_insert([0.0; 3]);
-                                *s = [s[0] + vel[0], s[1] + vel[1], s[2] + vel[2]];
-                            }
-                            a => out.push(a),
-                        }
-                    }
+        let awake = Awake {
+            dist: self.s.simulation_distance,
+            near: self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect(),
+            arena: self.arena_active(),
+        };
+        let experiment = self.cart_experiment();
+        // Those that ride something, and the mounts without a turn in this loop.
+        let (mut riding, mut late) = (Vec::new(), Vec::new());
+        let mut pass = None;
+        // One after another, as vanilla ticks them: each sees where those before it went, for
+        // what it runs into, and moves with their shoves. What it does to blocks and to
+        // others' health waits until all have had their turn. Who comes into the world
+        // meanwhile ticks from the next tick on.
+        let (mut last, newest) = (i32::MIN, self.mobs.list.last_key_value().map_or(i32::MIN, |l| *l.0));
+        loop {
+            // (Most have their turn without the rest of the level.)
+            let mut stop = None;
+            let (list, sections) = self.mobs.list.turns(last, newest);
+            for m in list {
+                last = m.id;
+                // Passengers tick right after the mobs they ride (`tick_riders`).
+                if m.vehicle.is_some() {
+                    riding.push(m.id);
+                    continue;
                 }
-                scene.update(mob_ent(m));
-            }
-            if m.t.is_a(mob::types_gen::base::LLAMA) {
-                scene.set_llama(mob::kinds::llama::scene_ent(m));
-            }
-            // What hangs on this mob's lead ticks later and is pulled toward where the
-            // mob is now.
-            if !scene.lead_holders.is_empty() && scene.lead_holders.binary_search(&m.id).is_ok() {
-                scene.update(mob_ent(m));
+                // Projectiles fly and clouds linger in `tick_projectiles` (their hits need
+                // the whole world).
+                if !awake.at(&self.cmd.forced, &region, m.pos) || mob::projectile::sim_ticked(m.ty) {
+                    if !m.passengers.is_empty() {
+                        late.push(m.id);
+                    }
+                    continue;
+                }
+                if self.mobs.had_turn.contains(&m.id) {
+                    continue;
+                }
+                let cart = mob::vehicle::minecart::is_minecart(m.ty);
+                if cart && m.removed {
+                    continue;
+                }
+                self.mobs.shoves.give(m);
+                if cart {
+                    stop = Some(None);
+                    break;
+                }
+                let start = out.len();
+                let mut cx = env.cx(&region, &scene, &mut out);
+                cx.poi = &self.mobs.poi;
+                mob::tick::tick(m, &mut cx);
+                sections.had_turn(m);
+                // What hangs on this mob's lead ticks later and is pulled toward where the mob
+                // is now; and what others collide with is looked up as a whole.
+                let holds = !scene.lead_holders.is_empty() && scene.lead_holders.binary_search(&m.id).is_ok();
+                if holds || m.solid {
+                    scene.update(mob_ent(m));
+                } else {
+                    scene.went(m.id, Here::of_mob(m));
+                }
+                if m.t.is_a(mob::types_gen::base::LLAMA) {
+                    scene.set_llama(mob::kinds::llama::scene_ent(m));
+                }
                 // A trader llama reads the delay its trader has after ticking.
-                if m.ty == mob::types_gen::id::WANDERING_TRADER {
+                if holds && m.ty == mob::types_gen::id::WANDERING_TRADER {
                     scene.set_trader_despawn_delay(m.id, mob::kinds::wandering_trader::despawn_delay(m));
                 }
+                let more = out.len() > start && self.mobs.shoves.collect(&mut out, start);
+                if more || !m.passengers.is_empty() {
+                    stop = Some(more.then_some(start));
+                    break;
+                }
+            }
+            let Some(more) = stop else { break };
+            if self.mobs.list.get(&last).is_some_and(|m| mob::vehicle::minecart::is_minecart(m.ty)) {
+                self.cart_turn(last, &env, &region, &mut scene, experiment);
+            }
+            if let Some(start) = more {
+                self.at_once(&mut out, start, &mut scene);
+            }
+            if self.mobs.list.get(&last).is_some_and(|m| !m.passengers.is_empty()) {
+                self.tick_riders(&[last], false, &env, &region, &mut scene, &mut out, &awake, &mut pass);
             }
         }
-        // Boats that ticked before the one that shoved them keep the shove for their next
-        // tick.
-        for (id, v) in shoves {
-            if let Some(m) = self.mobs.list.get_mut(&id) {
-                m.vel = [m.vel[0] + v[0], m.vel[1] + v[1], m.vel[2] + v[2]];
-            }
+        late.extend(self.heavy_on_light());
+        if !late.is_empty() {
+            self.tick_riders(&late, true, &env, &region, &mut scene, &mut out, &awake, &mut pass);
         }
-        if riders || !riding_ticking.is_empty() || self.players.values().any(|p| p.vehicle.is_some() || p.boarding_cooldown > 0) {
-            self.tick_riders(&env, &region, &mut scene, &mut out, &|m: &Mob| riding_ticking.contains(&m.id));
-        }
+        self.riders_over(riding, pass);
+        // Those that had their turn before they were shoved keep it for the next tick.
+        self.mobs.shoves.rest(&mut self.mobs.list);
         self.mobs.had_turn.clear();
         self.run_mob_actions(&env, &scene, &region, out);
         drop(region);
@@ -1160,6 +1205,35 @@ impl Sim {
         }
         self.structures_tick();
         self.track_mobs();
+    }
+
+    /// What a mob's turn does to those it touches is done before the next one's: shoves of
+    /// carts, and who it took aboard. `out` from `start` on is what it did.
+    pub(super) fn at_once(&mut self, out: &mut Vec<Action>, start: usize, scene: &mut Scene) {
+        for a in out.split_off(start) {
+            match a {
+                Action::PushCart { cart, by } => self.push_cart_from(cart, by),
+                Action::Decor(note @ mob::decor::Note::CartShove { .. }) => self.decor_note(note),
+                Action::Mount { passenger, vehicle, force } => {
+                    self.mount(passenger, vehicle, force);
+                    for id in [passenger, vehicle] {
+                        if let Some(m) = self.mobs.list.get(&id) {
+                            scene.update(mob_ent(m));
+                        }
+                    }
+                }
+                a => out.push(a),
+            }
+        }
+    }
+
+    /// `passenger.startRiding(vehicle, force)` for an `Action::Mount`.
+    fn mount(&mut self, passenger: i32, vehicle: i32, force: bool) {
+        // Two boats may both have seen it standing there: the first one has it.
+        let boat = self.mobs.list.get(&vehicle).is_some_and(|v| mob::vehicle::boat::is_boat(v.ty));
+        if !boat || self.players.contains_key(&passenger) || self.vehicle_of(passenger).is_none() {
+            self.start_riding(passenger, vehicle, force);
+        }
     }
 
     /// `Player.aiStep`'s touch: each living, non-spectator player touches the mobs its box
@@ -1754,6 +1828,11 @@ impl Sim {
                         p.pushed(vel);
                     }
                 }
+                Action::Nudge { target, vel } => {
+                    if let Some(m) = self.mobs.list.get_mut(&target) {
+                        mob::motion::nudge(m, vel);
+                    }
+                }
                 Action::PushCart { cart, by } => self.push_cart_from(cart, by),
                 Action::RemoveBlock { pos } => {
                     self.remove_block(pos, false);
@@ -1772,14 +1851,7 @@ impl Sim {
                 }
                 Action::PlaceCarried { by, pos, state } => self.place_carried(by, pos, state, &region),
                 Action::Fight(ev) => self.fight_event(ev),
-                Action::Mount { passenger, vehicle, force } => {
-                    // Two boats may both have seen it standing there: the first one has it.
-                    let boat = self.mobs.list.get(&vehicle).is_some_and(|v| mob::vehicle::boat::is_boat(v.ty));
-                    if boat && !self.players.contains_key(&passenger) && self.vehicle_of(passenger).is_some() {
-                        continue;
-                    }
-                    self.start_riding(passenger, vehicle, force);
-                }
+                Action::Mount { passenger, vehicle, force } => self.mount(passenger, vehicle, force),
                 Action::Dismount { id } => self.stop_riding(id),
                 Action::Tamed { id, player } => {
                     self.adv_entity(player, super::commands::triggers::kind::TAME_ANIMAL, id);

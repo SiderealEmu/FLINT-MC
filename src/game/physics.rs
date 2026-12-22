@@ -22,7 +22,7 @@ impl Aabb {
     pub fn intersects(&self, o: &Aabb) -> bool {
         (0..3).all(|a| self.min[a] < o.max[a] && self.max[a] > o.min[a])
     }
-    fn offset(&self, d: [f64; 3]) -> Aabb {
+    pub fn offset(&self, d: [f64; 3]) -> Aabb {
         Aabb { min: [self.min[0] + d[0], self.min[1] + d[1], self.min[2] + d[2]], max: [self.max[0] + d[0], self.max[1] + d[1], self.max[2] + d[2]] }
     }
     /// Expand towards a movement (the swept box).

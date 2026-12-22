@@ -34,7 +34,7 @@ pub(super) struct Ride {
 }
 
 /// What the ticks of light entities need besides the entity: made once for a run of them.
-pub(super) struct Pass {
+pub(in crate::game::sim) struct Pass {
     world: Arc<World>,
     near: Near,
     /// Boats and the like, which stop items and orbs: the bottom of the stack each is in, and

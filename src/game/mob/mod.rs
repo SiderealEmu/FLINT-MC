@@ -935,6 +935,12 @@ pub enum Action {
     Dismount {
         id: i32,
     },
+    /// A mob or boat shoves one it touches (`Entity.push`). One whose turn is still to come
+    /// moves on with it in this tick (`sim/shoves.rs`).
+    Nudge {
+        target: i32,
+        vel: [f64; 2],
+    },
     /// A mob shoves a minecart it touches, and is shoved back.
     PushCart {
         cart: i32,

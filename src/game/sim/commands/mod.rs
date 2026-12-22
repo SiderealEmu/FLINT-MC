@@ -21,7 +21,7 @@ mod entity;
 mod entstate;
 mod execute;
 mod fillbiome;
-mod forceload;
+pub(in crate::game::sim) mod forceload;
 mod functions;
 pub(in crate::game::sim) mod gametest;
 pub(super) mod itemcmd;
