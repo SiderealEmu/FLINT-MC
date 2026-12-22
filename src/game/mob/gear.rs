@@ -16,12 +16,13 @@ pub const GEAR_SLOTS: usize = 2;
 pub const SLOTS: [usize; GEAR_SLOTS] = [slot::SADDLE, slot::BODY];
 
 /// `Saddleable.getSaddleEquipSound`.
-pub fn saddle_sound(ty: u16) -> &'static str {
-    match ty {
+pub fn saddle_sound(m: &Mob) -> &'static str {
+    match m.ty {
         id::PIG => "entity.pig.saddle",
         id::STRIDER => "entity.strider.saddle",
         id::CAMEL => "entity.camel.saddle",
         id::CAMEL_HUSK => "entity.camel_husk.saddle",
+        id::NAUTILUS | id::ZOMBIE_NAUTILUS if m.under_water() => "item.nautilus_saddle_underwater_equip",
         id::NAUTILUS | id::ZOMBIE_NAUTILUS => "item.nautilus_saddle_equip",
         _ => "entity.horse.saddle",
     }
@@ -75,7 +76,7 @@ pub fn set(m: &mut Mob, cx: &mut Cx, s: usize, stack: ItemStack) {
     }
     let made = stand::made_for(&new);
     if made == Some(s) {
-        let (java, bedrock) = if s == slot::SADDLE { (saddle_sound(m.ty), "saddle") } else { stand::equip_sound(&new) };
+        let (java, bedrock) = if s == slot::SADDLE { (saddle_sound(m), "saddle") } else { stand::equip_sound(&new) };
         combat::mob_sound(m, cx, java, bedrock, 1.0, 1.0);
     }
     let event = if made.is_some() { GameEvent::Equip } else { GameEvent::Unequip };

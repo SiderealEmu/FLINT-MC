@@ -24,6 +24,7 @@ mod blockfx;
 mod cmd;
 mod plugin_blocks;
 mod plugin_screen;
+mod sounds;
 mod tune;
 
 /// Data shared by all Java connections, built once at startup.
@@ -1062,6 +1063,8 @@ struct Play {
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
     /// real chunk follows when the player comes near.
     far_sent: HashSet<ChunkPos>,
+    /// Tells the world which chunks are wanted here (the generator drops the rest).
+    viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
     chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
     /// The dimension the player is in, and its world.
@@ -1148,6 +1151,7 @@ impl Play {
             center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
             loaded: HashSet::new(),
             far_sent: HashSet::new(),
+            viewer: Default::default(),
             chunks_rx: join.world.chunks_ready(),
             dim: join.dim,
             world: join.world.clone(),
@@ -1938,6 +1942,8 @@ impl Play {
             self.far_sent.remove(&p);
             self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32)));
         }
+        let real = self.real_radius();
+        self.viewer.look(&self.world, new_center, real);
         self.send_missing_chunks();
     }
 
@@ -2188,16 +2194,16 @@ impl Play {
             sb::PLAYER_ACTION => {
                 let action = r.var()?;
                 let (x, y, z) = unpack_block_pos(r.i64_be()?);
-                let _face = r.u8()?;
+                let face = r.u8()? % 6;
                 let seq = r.var()?;
-                let dig = |a| ToGame::Dig { id: me, action: a, x, y, z, seq };
+                let dig = |a| ToGame::Dig { id: me, action: a, x, y, z, face, seq };
                 match action {
                     0 => {
                         self.game.send(dig(Dig::Start));
                         // A plugin's block is dug by the server (`plugin_blocks`): the
                         // dig is to finish by itself, the client never says it has.
                         if self.begin_slow_dig([x, y, z]) {
-                            self.game.send(ToGame::Dig { id: me, action: Dig::Finish, x, y, z, seq: 0 });
+                            self.game.send(ToGame::Dig { id: me, action: Dig::Finish, x, y, z, face, seq: 0 });
                         }
                     }
                     2 => {
@@ -2258,7 +2264,12 @@ impl Play {
                 let hand = r.var()?;
                 // The point clicked, relative to the entity.
                 let at = read_lp_vec3(&mut r)?.map(|v| v as f32);
-                let _sneaking = r.bool()?;
+                // Shift pressed in this very tick: the input packet that says so comes after.
+                let sneaking = r.bool()?;
+                if sneaking != self.sneaking {
+                    self.sneaking = sneaking;
+                    self.game.send(ToGame::Sneak { id: me, sneaking });
+                }
                 if (0..2).contains(&hand) {
                     self.game.send(ToGame::InteractEntity { id: me, target, hand: hand as u8, at });
                 }
@@ -2598,14 +2609,14 @@ impl Play {
                 });
             }
             // Bedrock-only sounds and block events.
-            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::BedrockItemBreak { .. } | Event::BedrockLevelEventNbt { .. } | Event::PistonArm { .. } | Event::DragonParts { .. } => {}
+            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::BedrockItemBreak { .. } | Event::BedrockLevelEventNbt { .. } | Event::PistonArm { .. } | Event::BedrockMovingBlock { .. } | Event::BedrockPistonHead { .. } | Event::DragonParts { .. } => {}
             Event::Sound { java, pos, volume, pitch, .. } => {
                 if !java.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.c.send(cb::SOUND, |b| {
                         b.var(0); // direct sound event: identifier, no fixed range
                         b.str(&format!("minecraft:{java}"));
                         b.bool(false);
-                        b.var(4); // SoundSource.BLOCKS
+                        b.var(sounds::sound_source(java));
                         b.i32_be((pos[0] * 8.0) as i32);
                         b.i32_be((pos[1] * 8.0) as i32);
                         b.i32_be((pos[2] * 8.0) as i32);

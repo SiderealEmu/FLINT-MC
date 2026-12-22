@@ -87,10 +87,7 @@ duplicating), sniffers (sniffing, digging up seeds, laying eggs), goats (ramming
 milk, long jumps), armadillos (rolling up, scutes), the ender dragon, natural spawning,
 riding and jockeys.
 
-- [ ] Water mobs: nautiluses and zombie nautiluses
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
-- [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
-  but nothing more: camels and camel husks, happy ghasts
 - [ ] Allays: the "You've Got a Friend in Me" advancement (dropped items do not remember who threw them)
 - [ ] The warden, breezes, creakings
 - [ ] `DeathLootTableSeed` (kept with a mob, but its loot is always random)
@@ -105,8 +102,16 @@ riding and jockeys.
   no one while it leads them and leave with it
 - [x] Steering pigs with a carrot on a stick and striders with a warped fungus on a stick, and
   spurring them on with it
-- [ ] Steering camels, and happy ghasts with a harness
-- [ ] Camel husk jockeys
+- [x] Camels and camel husks: sitting down and getting up, two riders, saddles, dashing,
+  galloping, calves, panic, and camel husks that come with a husk and a parched on their back
+- [ ] Mobs charging with spears (camel husk riders, zombies, piglins)
+- [x] Happy ghasts: harnesses, four riders, flying on both editions, holding still for whoever
+  stands on them, boats hanging from them, staying near home, mending in clouds; ghastlings that
+  follow and grow up
+- [x] Nautiluses and zombie nautiluses: taming with pufferfish, saddles and nautilus armour,
+  swimming and dashing on both editions, the breath they lend their rider, charging at
+  pufferfish and at whoever hurts them, drying out on land, young ones, and drowned that come
+  riding a zombie nautilus with a trident
 
 ## Other entities
 
@@ -123,8 +128,6 @@ riding and jockeys.
   name of a hidden stand that also wears something
 - [x] Leads and leash knots (on mobs and boats, tied to fences and to other mobs, shears,
   the pull and the snap of a stretched lead, four leads under a happy ghast)
-- [ ] Leads: what single mobs add (a happy ghast slowing down for what hangs on it, a camel
-  standing up when pulled)
 - [x] Display entities (text, block, item), interaction entities and markers
 - [ ] Display entities on Bedrock: item displays (not shown yet), names on displays and
   interactions, the exact line gap of text, displays that are turned or stretched (a
@@ -142,9 +145,9 @@ riding and jockeys.
 - [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
   bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule
-  - [ ] Item motion gaps: items and orbs collide with boats and shulkers (every mob marked
-    `solid`) but not yet with grown happy ghasts, which are not solid in Flint yet, nor with
-    the world border; a piston pushing an item does not count as a move for its block
+  - [ ] Item motion gaps: items and orbs collide with boats, shulkers and happy ghasts that
+    hold still (every mob marked `solid`) but not yet with the world border; a piston pushing
+    an item does not count as a move for its block
     effects
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
@@ -187,15 +190,17 @@ riding and jockeys.
   items do nothing yet)
 - [x] Thorns, Frost Walker, Soul Speed and Bane of Arthropods' slowness, for players and mobs;
   frosted ice melting, brittle ice cracking under who stands on it
-- [ ] Effects without their effect yet: Infested, Oozing, Weaving, Wind Charged
+- [x] Infested, Oozing, Weaving and Wind Charged: what comes out of who is hurt or dies
 - [x] Goat horns, lodestone compasses, the debug stick, the knowledge book
 - [x] Adventure mode: `can_break` and `can_place_on`
-- [ ] Coral dying out of water, sniffer eggs, potent sulfur
+- [x] Coral dying out of water, sniffer eggs, potent sulfur (gas and eruptions)
 - [x] Blocks cannot be placed inside a mob, a boat, a minecart or an end crystal
 - [x] Bedrock: the shape of redstone wire, fences, panes, bars, stair corners, tripwire, fire,
   chorus plants and piston arms, and the states of the blocks new in 26.4 (poplar, calcite,
   wool and concrete stairs and slabs, snow and ice bricks, straw beds, icicles, ice crystals)
-- [ ] Bedrock: show piston-moved blocks during the push (they appear at the end today)
+- [x] Bedrock: blocks a piston moves are shown on their way, with the arm
+- [x] Item components Java clients were never sent (fireworks, player heads, container
+  contents, custom model data, attributes, foods, tools, mob variants and the rest)
 - [ ] Go through every vanilla block and item and list anything still missing here
 
 ## Players
@@ -204,7 +209,7 @@ riding and jockeys.
   weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
   Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
   get a cooldown meter, since their game has none.
-- [ ] Bedrock players see other players' raised shields
+- [x] Bedrock players see other players' raised shields, and what an arriving player wears
 - [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
   rules: crouching or crawling where there is no room to stand, the box and eyes follow)
 - [x] Statistics (the Statistics screen, the saved file, scoreboard criteria; "time since last rest" is there for phantoms)
@@ -292,7 +297,7 @@ riding and jockeys.
   boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
   pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with
   Mojang's own texts, kept up to date while the player points and changes what they hold
-  - [ ] Touch button gaps: the mobs Flint does not have yet (camels, copper golems and
+  - [ ] Touch button gaps: the mobs Flint does not have yet (copper golems and
     the like get their buttons with them), dyeing sheep and collars, curing zombie
     villagers, leash knots, furnace and command minecarts
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by

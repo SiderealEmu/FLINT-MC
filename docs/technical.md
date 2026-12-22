@@ -124,6 +124,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   every batch.
 - World generation: new worlds get vanilla's terrain, biomes, caves and structures from the
   seed (or superflat with `level_type = "flat"`), generated on background threads.
+  Chunks nearest to a player are made first, and work on chunks every player has moved away
+  from is called off about once a second (`world::view`, `Pipeline::tidy`). Chunks that
+  features already wrote into are kept half-made, so the terrain is the same whether or not
+  someone turned back.
 - Superflat worlds generate what vanilla's flat generator does: the default preset gets
   villages and strongholds, custom layers without `structure_overrides` get every structure
   set, and generator-settings can turn on lakes and the biome's features. Stronghold rings
@@ -341,6 +345,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   tap is one try at a stroke, the block's ten-tick pause decides, the sound plays at most
   every nine ticks, the BrushableBlock actor tells the stage and the face) and was compared
   with it packet by packet.
+- Sulfur springs (both editions), ported from vanilla's potent sulfur block entity
+  ([`src/game/sim/springs.rs`](../src/game/sim/springs.rs)): the gas over the water, the wait
+  between two eruptions (from the seed, so it is vanilla's), and the push of a geyser. A Java
+  client pushes its own player. Coral that dries out and sniffer eggs are in
+  [`src/game/sim/coral.rs`](../src/game/sim/coral.rs).
 - Conduits (both editions), ported from vanilla's conduit block entity
   ([`src/game/sim/conduit.rs`](../src/game/sim/conduit.rs)). Every two seconds a conduit
   whose three-by-three around it is all water (its own block waterlogged) counts the
@@ -1332,7 +1341,7 @@ identity, so a login naming a player who is already on the console is taken as a
   paddles, seats, breaking, the chest, a dispenser) passes against Flint and against the
   vanilla server alike, and `bboat.js` (30 checks) covers what Bedrock is shown and both
   ways a Bedrock client steers.
-- **Horses and llamas.** [`tools/horse_bot.py`](../tools/horse_bot.py) (38 checks: taming,
+- **Horses, llamas and camels.** [`tools/horse_bot.py`](../tools/horse_bot.py) (38 checks: taming,
   saddles and armour on and off, steering and refused moves, rearing up, the horse's screen
   and its shift-clicks, getting off, a donkey's chest, food, foals, dispensers, the skeleton
   trap, a llama's chest and carpet, caravans, spitting back) passes against Flint and against
@@ -1340,8 +1349,17 @@ identity, so a login naming a player who is already on the console is taken as a
   of `tools/bedrock_diff` play the same against Mojang's Bedrock server: the screen, the gear
   moved in it, the speed and the jump. 18 unit tests hold the numbers.
   [`tools/mount_bot.py`](../tools/mount_bot.py) does the same for pigs and striders steered
-  with something on a stick (`mount_pig`, `mount_strider`). Java clients move their own mount; for Bedrock riders the server moves it by the
-  stick and the jump key, as Mojang's server does (`mob/steer.rs`).
+  with something on a stick (`mount_pig`, `mount_strider`) and for camels and camel husks:
+  sitting, both seats, the dash and its wait, calves (`mount_camel`).
+  [`tools/ghast_bot.py`](../tools/ghast_bot.py) (24 checks) does it for happy ghasts: the
+  harness, four seats, flying, holding still under a player, clouds, food, a hanging boat,
+  ghastlings (`mount_happy_ghast`, where the scripted client stands on the solid ghast).
+  [`tools/nautilus_bot.py`](../tools/nautilus_bot.py) (20 checks) does it for nautiluses:
+  taming, gear, swimming, the dash, the breath they lend, feeding, drying out, charging back
+  (`mount_nautilus`, in a tank of water).
+  Java clients move their
+  own mount; for Bedrock riders the server moves it by the stick and the jump key, as Mojang's
+  server does (`mob/steer.rs`).
 - **Minecarts.** The same tool runs three minecart scenarios (`carts.txt`, `carts2.txt`,
   `carts3.txt`, about 14,300 recorded values): flat, powered, sloped, curved and underwater
   rails, trains of carts, head-on crashes, furnace carts pushing, loaded chest carts, each
@@ -1497,6 +1515,9 @@ identity, so a login naming a player who is already on the console is taken as a
   sleep) runs with `btrial.js` (19 checks) watching from a Bedrock client, and passes all
   47 checks against a real vanilla 26.4.1 server too. Vanilla's codecs decoded all 45,903
   packets of the two Java players.
+- Item components: [`tools/item_bot.py`](../tools/item_bot.py) gives an operator one item per
+  case with `/give` and records the bytes it arrives as; its `diff` holds Flint's against a
+  real vanilla server's. The layouts are in `src/game/wire.rs`, one table for both ways.
 - **Statistics.** Unit tests cover the counters and their save file, the four clocks and
   what a death resets, each way of moving, scores following a statistic, the answer to a
   request, and clicks, kills and sleep counted by the game itself.
@@ -1517,7 +1538,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (263 checks) and `bplugin.js` (146 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (271 checks) and `bplugin.js` (149 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

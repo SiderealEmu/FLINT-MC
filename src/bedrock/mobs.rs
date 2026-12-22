@@ -40,6 +40,8 @@ mod key {
     pub const SEAT_LOCK_RIDER_ROTATION_DEGREES: u32 = 58;
     pub const SEAT_ROTATION: u32 = 59;
     pub const SEAT_ROTATION_OFFSET: u32 = 60;
+    pub const SEAT_CAMERA_RADIUS: u32 = 134;
+    pub const SEAT_CAMERA_SMOOTHING: u32 = 135;
     pub const BUBBLE_TIME: u32 = 87;
     pub const IS_BUOYANT: u32 = 119;
     pub const BUOYANCY_DATA: u32 = 121;
@@ -149,6 +151,9 @@ mod bf {
     /// The rider steers it, and its jump key charges a jump.
     pub const KEYBOARD_CONTROLLED: u32 = 44;
     pub const POWER_JUMP: u32 = 45;
+    /// The jump key makes it dash, and the wait before it can again.
+    pub const DASH: u32 = 46;
+    pub const HAS_DASH_TIMEOUT: u32 = 108;
     pub const EATING: u32 = 63;
     pub const SHEARED: u32 = 31;
     pub const GLIDING: u32 = 32;
@@ -166,10 +171,14 @@ mod bf {
     pub const DELAYED_ATTACK: u32 = 85;
     pub const SHOW_BOTTOM: u32 = 38;
     pub const HAS_COLLISION: u32 = 48;
+    pub const BODY_ROTATION_BLOCKED: u32 = 118;
+    pub const BODY_ROTATION_AXIS_ALIGNED: u32 = 120;
     pub const COLLIDABLE: u32 = 121;
     pub const HIDDEN_WHEN_INVISIBLE: u32 = 89;
     pub const RENDER_WHEN_INVISIBLE: u32 = 119;
-    pub const BODY_ROTATION_AXIS_ALIGNED: u32 = 120;
+    pub const WASD_AIR_CONTROLLED: u32 = 122;
+    pub const BODY_ROTATION_ALWAYS_FOLLOWS_HEAD: u32 = 124;
+    pub const CAN_USE_VERTICAL_MOVEMENT_ACTION: u32 = 125;
     pub const DOES_SERVER_AUTH_ONLY_DISMOUNT: u32 = 123;
     pub const HAS_GRAVITY: u32 = 49;
     pub const FIRE_IMMUNE: u32 = 50;
@@ -195,7 +204,6 @@ mod bf {
     pub const TIMER_1: u32 = 115;
     pub const TIMER_2: u32 = 116;
     pub const TIMER_3: u32 = 117;
-    pub const BODY_ROTATION_BLOCKED: u32 = 118;
 }
 
 /// Bedrock actor events used for mobs.
@@ -421,6 +429,7 @@ pub fn player_seat(t: u16, i: usize) -> Option<[f32; 3]> {
         (ty::HORSE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE, 0) => [0.0, 1.1, -0.2],
         (ty::DONKEY, 0) => [0.0, 0.925, -0.2],
         (ty::MULE, 0) => [0.0, 0.975, -0.2],
+        (ty::NAUTILUS | ty::ZOMBIE_NAUTILUS, 0) => [0.0, 0.925, 0.0],
         _ => return None,
     };
     Some([x, y + 1.22, z])
@@ -623,9 +632,9 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let display = super::display::look(d, rot[0], rot[1]);
     set(bf::INVISIBLE, shared & flag::INVISIBLE != 0 && !stand.as_ref().is_some_and(|l| l.text_only) || display.as_ref().is_some_and(|l| l.invisible));
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
-    // Fish float (Geyser, BDS).
+    // Fish and happy ghasts float (Geyser, BDS).
     let fish = t.is_a(base::ABSTRACTFISH);
-    set(bf::HAS_GRAVITY, !fish && d.ty != ty::ALLAY && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
+    set(bf::HAS_GRAVITY, !fish && d.ty != ty::HAPPY_GHAST && d.ty != ty::ALLAY && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
     set(bf::RIDING, d.riding);
     set(bf::SADDLED, d.saddled);
     set(bf::LEASHED, d.leash != 0);
@@ -640,7 +649,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         let guardian = t.is_a(base::GUARDIAN);
         // Not a sulfur cube with a block inside, which rolls, nor a shulker, which stays put.
         set(bf::CLIMB, !fish && !guardian && d.swallowed == 0 && d.ty != ty::SHULKER);
-        set(bf::CAN_SWIM, fish || guardian || d.ty == ty::DOLPHIN);
+        set(bf::CAN_SWIM, fish || guardian || d.ty == ty::DOLPHIN || t.is_a(base::ABSTRACTNAUTILUS));
         // Geyser: a cold strider holds its breath (Bedrock turns it purple and shivering).
         let cold = d.ty == ty::STRIDER && d.get(m::STRIDER_SUFFOCATING).as_bool();
         set(bf::BREATHING, air >= 300 && !cold);
@@ -799,13 +808,35 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
             out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(if d.charged { 127 } else { d.charge }));
         }
     }
+    if d.ty == ty::HAPPY_GHAST {
+        // BDS 1.26.71: flown by its first rider once harnessed; while somebody stands on it,
+        // square to the grid and solid.
+        let still = d.get(m::HAPPY_GHAST_STAYS_STILL).as_bool();
+        set(bf::TAMED, true);
+        set(bf::BODY_ROTATION_ALWAYS_FOLLOWS_HEAD, true);
+        for f in [bf::WASD_AIR_CONTROLLED, bf::DOES_SERVER_AUTH_ONLY_DISMOUNT, bf::CAN_USE_VERTICAL_MOVEMENT_ACTION] {
+            set(f, d.dressed);
+        }
+        for f in [bf::BODY_ROTATION_BLOCKED, bf::BODY_ROTATION_AXIS_ALIGNED, bf::COLLIDABLE] {
+            set(f, still);
+        }
+    }
     if t.is_a(base::ABSTRACTHORSE) {
         // BDS 1.26.71 (probes of every mount) for the flags and the container; Geyser's
         // AbstractHorseEntity for the pose bits.
         let f = d.get(m::ABSTRACT_HORSE_ID_FLAGS).as_byte();
         let (tame, eating, rearing, mouth) = (f & 2 != 0, f & 16 != 0, f & 32 != 0, f & 64 != 0);
         let chested = t.is_a(base::ABSTRACTCHESTEDHORSE) && d.get(m::ABSTRACT_CHESTED_HORSE_ID_CHEST).as_bool();
-        let jumps = !t.is_a(base::LLAMA) && !matches!(d.ty, ty::CAMEL | ty::CAMEL_HUSK);
+        let camel = matches!(d.ty, ty::CAMEL | ty::CAMEL_HUSK);
+        // Camels need no taming.
+        let tame = tame || camel;
+        if camel {
+            // Camel.isCamelSitting
+            set(bf::SITTING, matches!(d.get(m::CAMEL_LAST_POSE_CHANGE_TICK), Value::Long(at) if *at < 0));
+            set(bf::DASH, d.saddled);
+            set(bf::HAS_DASH_TIMEOUT, d.dash_wait);
+        }
+        let jumps = !t.is_a(base::LLAMA) && !camel;
         set(bf::TAMED, tame);
         set(bf::CHESTED, chested);
         set(bf::EATING, eating);
@@ -830,6 +861,16 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
             out.put(key::STRENGTH, META_T_I32, |b| b.zz32(d.get(m::LLAMA_STRENGTH).as_int()));
             out.put(key::STRENGTH_MAX, META_T_I32, |b| b.zz32(5));
         }
+    }
+    if t.is_a(base::ABSTRACTNAUTILUS) {
+        // BDS 1.26.71 (probe of a saddled one).
+        let tame = d.get(m::TAMABLE_ANIMAL_FLAGS).as_byte() & 4 != 0;
+        set(bf::TAMED, tame);
+        set(bf::KEYBOARD_CONTROLLED, d.saddled);
+        set(bf::DASH, d.saddled);
+        set(bf::HAS_DASH_TIMEOUT, d.dash_wait);
+        out.put(key::CONTAINER_TYPE, META_T_BYTE, |b| b.u8(if tame { CONTAINER_HORSE } else { 0 }));
+        out.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(5));
     }
     if d.ty == ty::EVOKER {
         // BDS 1.26.71 (probe `evoker`): Casting while a spell runs, with the spell's particle
@@ -1302,8 +1343,8 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     out.put(key::FLAGS, META_T_I64, |b| b.zz64(flags as u64 as i64));
     let two = (flags >> 64) as u64 as i64;
     // A key left out keeps the client's old value: a type whose flags above 63 can all go
-    // off again (a skeleton lowering its bow, a piglin done admiring) sends the word anyway.
-    if two != 0 || matches!(d.ty, ty::PIGLIN | ty::PILLAGER | ty::RAVAGER) || t.is_a(base::ABSTRACTSKELETON) {
+    // off again (a skeleton lowering its bow, a piglin done admiring, a camel ready to dash) sends the word anyway.
+    if two != 0 || matches!(d.ty, ty::PIGLIN | ty::PILLAGER | ty::RAVAGER | ty::CAMEL | ty::CAMEL_HUSK | ty::NAUTILUS | ty::ZOMBIE_NAUTILUS) || t.is_a(base::ABSTRACTSKELETON) {
         out.put(key::FLAGS_TWO, META_T_I64, |b| b.zz64(two));
     }
     if let Some(c) = color {
@@ -1455,8 +1496,7 @@ pub fn actor_data(s: &MobSpawn) -> (u32, Vec<u8>) {
     let mut b = Vec::new();
     b.uvar64(s.id as u64);
     metadata(&s.data, s.id, [s.yaw, s.pitch]).write(&mut b);
-    b.uvar(0);
-    b.uvar(0);
+    super::properties::write(&mut b, &s.data);
     b.uvar64(0);
     (SET_ACTOR_DATA, b)
 }
@@ -1621,13 +1661,23 @@ pub fn link(vehicle: i32, rider: i32, kind: u8) -> Vec<u8> {
     b
 }
 
+/// How far off the camera is behind a rider's back, and how softly it follows (0: as usual).
+pub fn seat_camera(vehicle: u16) -> (f32, f32) {
+    match vehicle {
+        ty::HAPPY_GHAST => (8.0, 6.0),
+        ty::NAUTILUS | ty::ZOMBIE_NAUTILUS => (7.0, 0.0),
+        _ => (0.0, 0.0),
+    }
+}
+
 /// SetActorData with only the seat offset of a rider (where on its vehicle it sits, in the
 /// vehicle's frame); other metadata keys keep their values.
 ///
 /// In a boat the rider's head turns at most a quarter turn from the bow (Geyser's
 /// `updateRiderRotationLock`); the seat's own quarter turn undoes the boat's. On a cushion
-/// the keys are the ones BDS 1.26.71 sends (the angles without the switches that use them).
-pub fn seat_data(id: i32, seat: [f32; 3], vehicle: u16) -> Vec<u8> {
+/// the keys are the ones BDS 1.26.71 sends (the angles without the switches that use them);
+/// the camera's are there only to undo those of an earlier seat (`far_camera`).
+pub fn seat_data(id: i32, seat: [f32; 3], vehicle: u16, far_camera: bool) -> Vec<u8> {
     let boat = vehicle != u16::MAX && is_boat(vehicle);
     let mut meta = Meta(Vec::new());
     meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(seat[0], seat[1], seat[2]));
@@ -1639,6 +1689,11 @@ pub fn seat_data(id: i32, seat: [f32; 3], vehicle: u16) -> Vec<u8> {
         meta.put(key::SEAT_LOCK_RIDER_ROTATION_DEGREES, META_T_F32, |b| b.f32_le(if boat { 90.0 } else { 0.0 }));
         meta.put(key::SEAT_ROTATION, META_T_BYTE, |b| b.u8(boat as u8));
         meta.put(key::SEAT_ROTATION_OFFSET, META_T_F32, |b| b.f32_le(if boat { -90.0 } else { 0.0 }));
+    }
+    let camera = seat_camera(vehicle);
+    if vehicle != ty::CUSHION || far_camera {
+        meta.put(key::SEAT_CAMERA_RADIUS, META_T_F32, |b| b.f32_le(camera.0));
+        meta.put(key::SEAT_CAMERA_SMOOTHING, META_T_F32, |b| b.f32_le(camera.1));
     }
     let mut b = Vec::with_capacity(32);
     b.uvar64(id as u64);
@@ -2073,7 +2128,20 @@ fn ridden_attrs(mount: u16, value: impl Fn(u8) -> Option<f64>) -> Vec<(&'static 
         return Vec::new();
     }
     let mut list = Vec::new();
-    list.extend(value(attr::MOVEMENT_SPEED).map(|v| ("minecraft:movement", v as f32)));
+    // (Mojang's Bedrock server gives a happy ghast 0.016 where Java gives it 0.05.)
+    // (A ridden nautilus: 0.015, and 0.055 under water, where Java counts from 1.)
+    let nautilus = t.is_a(base::ABSTRACTNAUTILUS);
+    let share = if mount == ty::HAPPY_GHAST {
+        0.32
+    } else if nautilus {
+        0.015
+    } else {
+        1.0
+    };
+    list.extend(value(attr::MOVEMENT_SPEED).map(|v| ("minecraft:movement", v as f32 * share)));
+    if nautilus {
+        list.extend(value(attr::MOVEMENT_SPEED).map(|v| ("minecraft:underwater_movement", v as f32 * 0.055)));
+    }
     if t.is_a(base::ABSTRACTHORSE) {
         list.extend(value(attr::JUMP_STRENGTH).map(|v| ("minecraft:horse.jump_strength", v as f32)));
     }
