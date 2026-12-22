@@ -310,6 +310,7 @@ pub fn spawn_child_from_breeding(a: &mut Mob, b: &mut Mob, cx: &mut Cx) {
         return;
     }
     let Some(mut child) = beh.offspring(a, Some(b), cx) else { return };
+    super::super::own::like(a, &mut child);
     child.set_baby_age(child.b.baby_start_age());
     child.pos = a.pos;
     child.old_pos = a.pos;

@@ -40,6 +40,8 @@ pub mod crystal;
 pub mod fangs;
 pub mod decor;
 pub mod ominous;
+pub mod own;
+pub mod errand;
 pub mod dragon;
 pub mod save;
 pub mod scene;
@@ -1241,6 +1243,12 @@ pub struct Mob {
     pub uuid: Uuid,
     pub ty: u16,
     pub t: &'static MobType,
+    /// What a plugin declared of it, if it is a mob of a plugin's own.
+    pub own: Option<&'static own::OwnMob>,
+    /// The id of a mob of a plugin's own that no plugin declares now (saved again as it was).
+    pub missing_own: Option<Box<str>>,
+    /// Where a plugin sent it.
+    pub errand: Option<Box<errand::Errand>>,
     pub rng: Rng,
 
     // ----- position and motion (Entity) -----
@@ -1517,8 +1525,10 @@ impl SpawnReason {
 impl Mob {
     /// `getLootTable`: its own, or what its kind drops; none for a type without one.
     pub fn loot_table(&self) -> Option<&str> {
+        let own = || self.own.filter(|o| o.drops.is_some());
         match &self.death_loot {
             Some(l) => Some(&l.0),
+            None if own().is_some() => own().map(|o| o.loot.as_str()),
             None if self.t.loot.is_empty() => None,
             None => Some(self.b.loot_table(self).unwrap_or(self.t.loot)),
         }
@@ -1536,6 +1546,9 @@ impl Mob {
             uuid: Uuid::new_v4(),
             ty,
             t,
+            own: None,
+            missing_own: None,
+            errand: None,
             rng: Rng::new(),
             pos,
             old_pos: pos,
@@ -1809,7 +1822,7 @@ impl Mob {
         self.fire_ticks > 0 && !self.fire_immune()
     }
     pub fn fire_immune(&self) -> bool {
-        self.b.fire_immune(self)
+        self.own.is_some_and(|o| o.fireproof) || self.b.fire_immune(self)
     }
     pub fn in_water(&self) -> bool {
         self.water.height > 0.0

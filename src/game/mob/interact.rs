@@ -4,7 +4,7 @@
 use super::kinds::Interact;
 use super::kinds::animal::ItemRef;
 use super::scene::Ent;
-use super::{Action, Cx, Mob, MobType, Spawned, combat, slot};
+use super::{Action, Cx, Mob, MobType, Spawned, combat, own, slot};
 use crate::game::ItemStack;
 use crate::game::gameevent::GameEvent;
 use crate::nbt::Tag;
@@ -65,7 +65,7 @@ pub fn important(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) -> In
             return r;
         }
     }
-    if item.info().name.ends_with("_spawn_egg") {
+    if own::hatched_by(item).is_some() {
         return spawn_egg(m, cx, player, item);
     }
     Interact::Pass

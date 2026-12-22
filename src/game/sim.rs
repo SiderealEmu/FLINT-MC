@@ -205,6 +205,8 @@ mod plugin_items;
 mod plugin_machines;
 mod plugin_perms;
 mod plugin_plants;
+#[cfg(test)]
+mod plugin_mob_tests;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
@@ -3434,7 +3436,7 @@ impl Sim {
             self.brush_use_on(id, hand, [x, y, z], face);
             return self.adv_used_on_block(id, [x, y, z], &stack);
         }
-        if info.name.ends_with("_spawn_egg") {
+        if mob::own::hatched_by(&stack).is_some() {
             self.use_spawn_egg(id, slot, [x, y, z], clicked, face);
             return self.adv_used_on_block(id, [x, y, z], &stack);
         }
@@ -3657,7 +3659,7 @@ impl Sim {
             return;
         }
         let info = stack.info();
-        let item = stack.id;
+        let (item, hatches) = (stack.id, mob::own::hatched_by(stack).is_some());
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
@@ -3670,7 +3672,7 @@ impl Sim {
         if info.class == "PlaceOnFluidBlockItem" {
             return self.place_on_water(id, hand, None);
         }
-        if info.name.ends_with("_spawn_egg") {
+        if hatches {
             return self.use_spawn_egg_on_water(id, hand);
         }
         if info.consume_ticks == 0 && self.swap_equipment(id, hand) {

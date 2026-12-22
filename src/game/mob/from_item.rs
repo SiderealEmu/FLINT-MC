@@ -4,7 +4,7 @@
 
 use super::kinds::{animal, villager};
 use super::types_gen::{base, id as ty, meta};
-use super::{Mob, decor, save};
+use super::{Mob, decor, own, save};
 use crate::game::{ItemStack, banner, spawner};
 use crate::nbt::Tag;
 use std::sync::Arc;
@@ -32,7 +32,10 @@ pub fn apply_components(m: &mut Mob, stack: &ItemStack) {
         m.set_custom_name(Some(Arc::new(name.clone())));
     }
     if let Some(Tag::Compound(data)) = stack.component("custom_data") {
-        m.custom_data = (!data.0.is_empty()).then(|| Box::new(data.clone()));
+        // (Which plugin's item it was is the item's alone.)
+        let mut data = data.clone();
+        data.remove(crate::plugin::content::MARK);
+        m.custom_data = (!data.0.is_empty()).then(|| Box::new(data));
     }
     let Some(c) = &stack.components else { return };
     let b = m.b;
@@ -108,8 +111,8 @@ fn apply_look(m: &mut Mob, component: &str, value: &str) {
 /// mobs only take it from an operator (`op`).
 pub fn apply_entity_data(m: Mob, stack: &ItemStack, op: bool) -> Mob {
     let Some(Tag::Compound(data)) = stack.component("entity_data") else { return m };
-    let own = data.str("id").is_none_or(|n| n.strip_prefix("minecraft:").unwrap_or(n) == m.t.name);
-    if !own || !data.0.iter().any(|(k, _)| k != "id") || (!op && matches!(m.ty, ty::FALLING_BLOCK | ty::COMMAND_BLOCK_MINECART | ty::SPAWNER_MINECART)) {
+    let its = data.str("id").is_none_or(|n| own::named(n) == Some((m.ty, m.own)));
+    if !its || !data.0.iter().any(|(k, _)| k != "id") || (!op && matches!(m.ty, ty::FALLING_BLOCK | ty::COMMAND_BLOCK_MINECART | ty::SPAWNER_MINECART)) {
         return m;
     }
     let mut c = save::save(&m);
@@ -130,16 +133,10 @@ pub fn data_type(stack: &ItemStack) -> Option<Option<u16>> {
     Some(super::types::by_name(id.strip_prefix("minecraft:").unwrap_or(id)))
 }
 
-/// `TypedEntityData.getType`: the type a spawn egg makes, which its `entity_data` can change.
-pub fn egg_type(stack: &ItemStack) -> Option<u16> {
-    data_type(stack).unwrap_or_else(|| super::types::by_name(stack.info().name.strip_suffix("_spawn_egg")?))
-}
-
 /// Whether an egg used on the mob would make a baby of its kind.
 pub fn egg_has_baby(m: &Mob, stack: &ItemStack) -> bool {
     !stack.is_empty()
-        && stack.info().name.ends_with("_spawn_egg")
-        && egg_type(stack) == Some(m.ty)
+        && own::hatched_by(stack) == Some((m.ty, m.own))
         && match m.ty {
             // (Their eggs give no offspring at all.)
             ty::PARROT | ty::CAMEL_HUSK | ty::ZOMBIE_NAUTILUS => false,
@@ -151,11 +148,12 @@ pub fn egg_has_baby(m: &Mob, stack: &ItemStack) -> bool {
 /// `SpawnEggItem.spawnOffspringFromSpawnEgg`: the baby an egg of its own kind gives a mob;
 /// None for the types that have none. Not yet in the world.
 pub fn egg_baby(m: &mut Mob, cx: &mut super::Cx, stack: &ItemStack) -> Option<Mob> {
-    if egg_type(stack) != Some(m.ty) {
+    if own::hatched_by(stack) != Some((m.ty, m.own)) {
         return None;
     }
     let b = m.b;
     let mut child = if m.t.is_a(base::AGEABLEMOB) { b.offspring(m, None, cx)? } else { Mob::new(m.ty, 0, m.pos, super::SpawnReason::SpawnItemUse) };
+    own::like(m, &mut child);
     super::convert::set_baby(&mut child, true);
     if !child.is_baby() {
         return None;

@@ -124,6 +124,14 @@ fn suspect(m: &mut Mob, cx: &mut Cx, id: Option<i32>, amount: i32, audible: bool
     }
 }
 
+/// A plugin sets it on somebody: as angry at them as at one it has already roared at, and
+/// with no thought of digging itself in.
+pub fn set_on(m: &mut Mob, cx: &mut Cx, target: i32) {
+    m.ai.mind.set_for(Mem::DigCooldown, Val::Unit, PATIENCE);
+    suspect(m, cx, Some(target), 150, false);
+    attack(m, target);
+}
+
 /// `WardenAi.setDisturbanceLocation`: go and see what is at `pos`, if nobody makes it angry.
 fn disturb(m: &mut Mob, cx: &Cx, pos: [i32; 3]) {
     if !cx.view.border().contains_block(pos) || m.ai.mind.has(Mem::AttackTarget) || angry_at(m, cx).is_some() {

@@ -4,7 +4,7 @@
 
 use super::attrs::Modifier;
 use super::data::Synced;
-use super::{Mob, MobType, slot};
+use super::{Mob, MobType, own, slot};
 use crate::game::{DamageKind, ItemStack};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -258,10 +258,12 @@ fn tracked_pos(m: &Mob) -> [f64; 3] {
 /// What a new viewer gets (`sendPairingData`).
 pub fn spawn(m: &Mob) -> MobSpawn {
     let t = &m.tracker;
+    let person = m.looks_like_a_person();
+    let attrs = if m.t.has(MobType::LIVING) { m.attrs.sync_list(m.t, true) } else { Vec::new() };
     MobSpawn {
         id: m.id,
         uuid: m.uuid,
-        ty: m.ty,
+        ty: m.shown_type(),
         pos: t.base,
         vel: m.vel,
         yaw: t.yaw as f32 * 360.0 / 256.0,
@@ -271,8 +273,8 @@ pub fn spawn(m: &Mob) -> MobSpawn {
         head_yaw: t.head as f32 * 360.0 / 256.0,
         body_yaw: m.body_yaw,
         on_ground: m.on_ground,
-        data: m.data.snapshot(),
-        attrs: if m.t.has(MobType::LIVING) { m.attrs.sync_list(m.t, true) } else { Vec::new() },
+        data: if person { own::person(m) } else { m.data.snapshot() },
+        attrs: if person { own::person_attributes(m, attrs) } else { attrs },
         equipment: Box::new(m.equipment.clone()),
         vehicle: m.vehicle,
         passengers: m.passengers.clone(),
@@ -281,7 +283,8 @@ pub fn spawn(m: &Mob) -> MobSpawn {
         vehicle_seats: Vec::new(),
         health: m.health,
         max_health: m.max_health(),
-        baby: m.is_baby(),
+        // (A young person is a small one: `own::person_attributes`.)
+        baby: !person && m.is_baby(),
         spawn_data: m.b.spawn_data(m),
         leash: m.leash.as_ref().and_then(|l| l.holder()),
     }
@@ -578,13 +581,21 @@ impl PlayerTracker {
 /// `sendDirtyEntityData`: changed data values and syncable attributes.
 fn dirty_data(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     let riding = m.data.riding_dirty;
-    let dirty = m.data.take_dirty();
+    let mut dirty = m.data.take_dirty();
+    let person = m.looks_like_a_person();
+    // Growing up is among the values a mannequin does not have.
+    let other = person && dirty & !own::SHARED != 0;
+    if person {
+        dirty &= own::SHARED;
+    }
     if dirty != 0 || riding {
-        out.push(MobUpdate::Data { id: m.id, data: m.data.snapshot(), dirty, health: m.health, max_health: m.max_health() });
+        let data = if person { own::person(m) } else { m.data.snapshot() };
+        out.push(MobUpdate::Data { id: m.id, data, dirty, health: m.health, max_health: m.max_health() });
     }
     let changed = m.attrs.changed & super::attrs::SYNCABLE;
-    if changed != 0 && m.t.has(MobType::LIVING) {
-        out.push(MobUpdate::Attributes { id: m.id, list: m.attrs.sync_changed() });
+    if (changed != 0 || other) && m.t.has(MobType::LIVING) {
+        let list = m.attrs.sync_changed();
+        out.push(MobUpdate::Attributes { id: m.id, list: if person { own::person_attributes(m, list) } else { list } });
     }
     m.attrs.changed = 0;
 }

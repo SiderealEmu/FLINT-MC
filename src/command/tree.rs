@@ -359,6 +359,11 @@ impl Parser {
     }
 }
 
+/// Whether plugins added mobs, which clients cannot list by themselves.
+fn has_own_mobs() -> bool {
+    crate::plugin::content::get().is_some_and(|c| !c.mobs().is_empty())
+}
+
 impl Tree {
     fn from_json(root: &Value) -> Tree {
         let mut nodes: Vec<Node> = Vec::with_capacity(2600);
@@ -566,6 +571,8 @@ impl Tree {
                         match s {
                             Suggest::AskServer => b.uvar(0),
                             Suggest::AvailableSounds => b.uvar(1),
+                            // (The client knows of no plugin's mobs: then the server is asked.)
+                            Suggest::SummonableEntities if has_own_mobs() => b.uvar(0),
                             Suggest::SummonableEntities => b.uvar(2),
                             Suggest::PostEffects => b.uvar(3),
                             Suggest::Literal(v) => {

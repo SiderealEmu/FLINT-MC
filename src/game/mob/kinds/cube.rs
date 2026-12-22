@@ -15,7 +15,7 @@ use super::super::nav::{MoveKind, Op};
 use super::super::scene::Ent;
 use super::super::spawn::{self, Group};
 use super::super::types_gen::{attr, id as ty, meta};
-use super::super::{Action, Cx, Damage, HitSound, Mob, OnHit, SpawnReason, Spawned, rotlerp};
+use super::super::{Action, Cx, Damage, HitSound, Mob, OnHit, SpawnReason, Spawned, own, rotlerp};
 use super::{Behavior, Kind};
 use crate::game::DamageKind;
 use crate::game::effect;
@@ -490,6 +490,7 @@ pub(super) fn split(m: &mut Mob, cx: &mut Cx, count: i32, set_up: fn(&mut Mob)) 
         let mut to = Mob::new(m.ty, 0, m.pos, SpawnReason::Triggered);
         convert::common(m, &mut to, false);
         set_size(&mut to, size / 2, true);
+        own::like(m, &mut to);
         to.pos = [m.pos[0] + xd as f64, m.pos[1] + 0.5, m.pos[2] + zd as f64];
         to.old_pos = to.pos;
         to.yaw = m.rng.float() * 360.0;

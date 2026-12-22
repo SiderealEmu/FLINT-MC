@@ -32,6 +32,7 @@
 //! tables are built from it, and clients are told about items, blocks and packs as they
 //! join and cannot be told again.
 
+use super::mobs::{self, OwnMob};
 use super::models::{self, Model};
 use super::sounds::{self, Sound};
 use super::zip::Zip;
@@ -42,6 +43,7 @@ use super::{
 use crate::data::blocks::{self, Custom};
 use crate::data::{items, java_blocks};
 use crate::game::ItemStack;
+use crate::game::mob::spawn::{Settings, settings_with};
 use crate::nbt::{Compound, Tag};
 use crate::skin::image::Image;
 use sha1::{Digest, Sha1};
@@ -264,10 +266,15 @@ pub struct Registry {
     pub pictures: bool,
     /// By id.
     sounds: Vec<Sound>,
+    /// By id.
+    mobs: Vec<OwnMob>,
+    /// What turns up in each biome with the plugins' mobs among it, once it was asked for.
+    mob_settings: OnceLock<Option<Vec<Settings>>>,
     by_id: HashMap<String, usize>,
     block_by_id: HashMap<String, usize>,
     icon_by_id: HashMap<String, usize>,
-    /// The blocks' loot tables in the data pack's form, by name (`gems:blocks/ruby_block`).
+    /// The blocks' and mobs' loot tables in the data pack's form, by name
+    /// (`gems:blocks/ruby_block`, `gems:entities/ruby_knight`).
     loot: HashMap<String, Arc<serde_json::Value>>,
     pub carrier: u16,
     first_bedrock_id: i16,
@@ -351,7 +358,7 @@ pub(super) fn name_problem(name: &str) -> Option<String> {
     (!ok).then(|| "its name must be 1 to 48 lowercase letters, digits and _".into())
 }
 
-fn display_problem(shown: &str) -> Option<String> {
+pub(super) fn display_problem(shown: &str) -> Option<String> {
     let shown = shown.trim();
     let ok = !shown.is_empty() && shown.chars().count() <= 64 && !shown.chars().any(char::is_control);
     (!ok).then(|| "its display name must be 1 to 64 characters on one line".into())
@@ -619,6 +626,7 @@ pub struct Declared {
     /// Some plugin shows pictures on players' screens (`plugin::pictures`).
     pub pictures: bool,
     pub sounds: Vec<(String, super::CustomSound)>,
+    pub mobs: Vec<(String, super::CustomMob)>,
 }
 
 /// What the plugins declared with everything wrong left out, in the order the server
@@ -630,6 +638,7 @@ pub struct Checked {
     models: Vec<Model>,
     pictures: bool,
     sounds: Vec<Sound>,
+    mobs: Vec<OwnMob>,
     /// What there was no room for, for the owner.
     pub left_out: Vec<String>,
 }
@@ -720,7 +729,7 @@ fn take_places(used: &mut BTreeMap<java_blocks::Pool, usize>, body: blocks::Body
 
 /// Check what the plugins declared. Items, blocks and icons with something wrong are
 /// left out with an error in the log.
-pub fn check(declared: Declared) -> Checked {
+pub fn check(mut declared: Declared) -> Checked {
     let models = check_models(&declared.models);
     let mut left_out = Vec::new();
     let mut blocks: Vec<(String, CustomBlock)> = Vec::new();
@@ -762,6 +771,8 @@ pub fn check(declared: Declared) -> Checked {
             blocks.push((id, b));
         }
     }
+    let (mut mobs, eggs) = mobs::check(std::mem::take(&mut declared.mobs), &mut left_out);
+    declared.items.extend(eggs);
     let mut items: Vec<(String, CustomItem)> = Vec::new();
     for (plugin, it) in declared.items {
         let id = format!("{plugin}:{}", it.name);
@@ -825,8 +836,12 @@ pub fn check(declared: Declared) -> Checked {
             });
         }
     }
+    mobs::check_drops(&mut mobs, |d| match d {
+        Drops::Items { item, min, max } => wrong(&BlockDrop { item: item.clone(), min: *min, max: *max }),
+        _ => None,
+    });
     let sounds = sounds::check(declared.sounds, &mut left_out);
-    Checked { items, blocks, icons, models, pictures: declared.pictures, sounds, left_out }
+    Checked { items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, left_out }
 }
 
 /// How many of an item fit in a slot: what the plugin said, but one for anything that
@@ -854,7 +869,13 @@ fn loot_name(id: &str) -> String {
 
 impl Checked {
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.blocks.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty() && !self.pictures
+        self.items.is_empty()
+            && self.blocks.is_empty()
+            && self.icons.is_empty()
+            && self.models.is_empty()
+            && self.sounds.is_empty()
+            && self.mobs.is_empty()
+            && !self.pictures
     }
 
     /// Every plugin item (the blocks' items too) and how many fit in a slot.
@@ -960,7 +981,7 @@ impl Registry {
         if checked.is_empty() {
             return None;
         }
-        let Checked { items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, .. } = checked;
+        let Checked { items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mobs, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -1106,7 +1127,7 @@ impl Registry {
         let block_by_id = blocks.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect();
         let icon_by_id = icons.iter().enumerate().map(|(i, ic)| (ic.id.clone(), i)).collect();
         let mut reg = Registry {
-            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, on_screen),
+            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, on_screen),
             bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds),
             carrier,
             items,
@@ -1115,13 +1136,17 @@ impl Registry {
             models,
             pictures: on_screen,
             sounds,
+            mobs,
+            mob_settings: OnceLock::new(),
             by_id,
             block_by_id,
             icon_by_id,
             loot: HashMap::new(),
             first_bedrock_id,
         };
-        reg.loot = reg.blocks.iter().filter_map(|b| Some((loot_name(&b.id), Arc::new(reg.loot_of(b)?)))).collect();
+        let of_blocks = reg.blocks.iter().filter_map(|b| Some((loot_name(&b.id), Arc::new(reg.loot_of(b)?))));
+        let of_mobs = reg.mobs.iter().filter_map(|m| Some((m.loot.clone(), Arc::new(reg.loot_of_mob(m)?))));
+        reg.loot = of_blocks.chain(of_mobs).collect();
         Some(reg)
     }
 
@@ -1133,6 +1158,24 @@ impl Registry {
     /// A plugin sound by its id (`gems:chime`).
     pub fn sound(&self, id: &str) -> Option<&Sound> {
         self.sounds.binary_search_by(|s| s.id.as_str().cmp(id)).ok().map(|i| &self.sounds[i])
+    }
+
+    /// A plugin's own mob by its id (`gems:ruby_knight`).
+    pub fn mob(&self, id: &str) -> Option<&OwnMob> {
+        self.mobs.binary_search_by(|m| m.id.as_str().cmp(id)).ok().map(|i| &self.mobs[i])
+    }
+
+    /// By id.
+    pub fn mobs(&self) -> &[OwnMob] {
+        &self.mobs
+    }
+
+    /// What turns up in each biome, when plugins' own mobs are among it.
+    pub fn mob_settings(&'static self) -> Option<&'static [Settings]> {
+        if self.mobs.is_empty() {
+            return None;
+        }
+        self.mob_settings.get_or_init(|| settings_with(&self.mobs)).as_deref()
     }
 
     /// A plugin model by its id (`gems:cog`).
@@ -1280,6 +1323,31 @@ impl Registry {
         (!pools.is_empty()).then(|| serde_json::json!({ "type": "minecraft:block", "pools": pools }))
     }
 
+    /// The loot table of a mob with drops of its own.
+    fn loot_of_mob(&self, m: &OwnMob) -> Option<serde_json::Value> {
+        let pools: Vec<_> = m.drops.as_ref()?.iter().filter_map(|d| self.items_pool(d)).collect();
+        Some(serde_json::json!({ "type": "minecraft:entity", "pools": pools }))
+    }
+
+    /// Between so many and so many of an item, for sure.
+    fn items_pool(&self, drops: &Drops) -> Option<serde_json::Value> {
+        let Drops::Items { item, min, max } = drops else { return None };
+        let mut entry = self.loot_entry(item);
+        let mut functions = entry["functions"].as_array().cloned().unwrap_or_default();
+        if (*min, *max) != (1, 1) {
+            let count = if min == max {
+                serde_json::json!(*min as f64)
+            } else {
+                serde_json::json!({ "type": "minecraft:uniform", "min": *min as f64, "max": *max as f64 })
+            };
+            functions.push(serde_json::json!({ "function": "minecraft:set_count", "count": count, "add": false }));
+        }
+        if !functions.is_empty() {
+            entry["functions"] = functions.into();
+        }
+        Some(serde_json::json!({ "rolls": 1.0, "bonus_rolls": 0.0, "entries": [entry] }))
+    }
+
     /// The part of a block's loot table for one of the things it drops.
     fn loot_pool(&self, b: &Block, drops: &Drops) -> Option<serde_json::Value> {
         Some(match drops {
@@ -1292,27 +1360,21 @@ impl Registry {
                 "conditions": [{ "condition": "minecraft:survives_explosion" }],
             }),
             // Like vanilla's ores: each item may be lost in an explosion.
-            Drops::Items { item, min, max } => {
-                let mut entry = self.loot_entry(item);
-                let mut functions = entry["functions"].as_array().cloned().unwrap_or_default();
-                if (*min, *max) != (1, 1) {
-                    let count = if min == max {
-                        serde_json::json!(*min as f64)
-                    } else {
-                        serde_json::json!({ "type": "minecraft:uniform", "min": *min as f64, "max": *max as f64 })
-                    };
-                    functions.push(serde_json::json!({ "function": "minecraft:set_count", "count": count, "add": false }));
+            Drops::Items { .. } => {
+                let mut pool = self.items_pool(drops)?;
+                let decay = serde_json::json!({ "function": "minecraft:explosion_decay" });
+                match pool["entries"][0]["functions"].as_array_mut() {
+                    Some(functions) => functions.push(decay),
+                    None => pool["entries"][0]["functions"] = serde_json::json!([decay]),
                 }
-                functions.push(serde_json::json!({ "function": "minecraft:explosion_decay" }));
-                entry["functions"] = functions.into();
-                serde_json::json!({ "rolls": 1.0, "bonus_rolls": 0.0, "entries": [entry] })
+                pool
             }
         })
     }
 
     /// Whether two registries hold the same content (a reload found nothing new).
     pub fn same_as(&self, other: &Registry) -> bool {
-        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts()
+        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs
     }
 
     /// What is not in the packs: how blocks and items behave.
@@ -1446,7 +1508,7 @@ fn drops_of(b: &CustomBlock) -> Drops {
     }
 }
 
-fn some_of(d: &BlockDrop) -> Drops {
+pub(super) fn some_of(d: &BlockDrop) -> Drops {
     Drops::Items { item: d.item.clone(), min: d.min, max: d.max }
 }
 
@@ -1569,6 +1631,7 @@ fn java_pack(
     icon_textures: &[&[u8]],
     models: &[Model],
     sounds: &[Sound],
+    own_mobs: &[OwnMob],
     on_screen: bool,
 ) -> JavaPack {
     let format = crate::java::RESOURCE_PACK_FORMAT;
@@ -1729,6 +1792,7 @@ fn java_pack(
         super::pictures::java_files(&mut zip);
     }
     sounds::java_files(sounds, &mut zip);
+    mobs::java_files(own_mobs, &mut zip);
     if !icons.is_empty() {
         // One picture to a provider, as tall as a capital letter and on the same line.
         // Fonts add up across packs, so these lines join the game's own.

@@ -24,6 +24,7 @@ pub mod db;
 pub mod item_uses;
 pub mod land;
 pub mod loot;
+pub mod mobs;
 pub mod models;
 pub mod net;
 pub mod perms;
@@ -175,7 +176,13 @@ fn install(s: &Settings, mut rt: Runtime, mut declared: content::Declared) {
         if let Err(e) = saved {
             log::warn!("cannot save the resource packs in {}: {e}", dir.display());
         }
+        let mobs = reg.mobs().len();
         content::install(reg);
+        if mobs > 0 {
+            log::info!("Plugins add {mobs} mob(s)");
+            // Made now and not with the first mob, to tell of a biome there is none of.
+            content::get().map(content::Registry::mob_settings);
+        }
     }
     // After the content: recipes make plugin items' stacks.
     if !recipes.is_empty() {
@@ -433,6 +440,28 @@ pub trait Host {
     }
     fn spawn_reason(&mut self, id: i32) -> Option<&'static str> {
         None
+    }
+    fn walk_to(&mut self, id: i32, to: Vec3, speed: f64) -> Result<bool, String> {
+        Err("not supported".into())
+    }
+    fn is_walking(&mut self, id: i32) -> bool {
+        false
+    }
+    fn stop_walking(&mut self, id: i32) {}
+    fn look_at(&mut self, id: i32, at: Vec3) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn attack_target(&mut self, id: i32) -> Option<i32> {
+        None
+    }
+    fn set_attack_target(&mut self, id: i32, target: Option<i32>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn attribute(&mut self, entity: i32, name: &str) -> Option<f64> {
+        None
+    }
+    fn set_attribute(&mut self, entity: i32, name: &str, base: f64) -> Result<(), String> {
+        Err("not supported".into())
     }
     fn velocity(&mut self, id: i32) -> Option<Vec3> {
         None
