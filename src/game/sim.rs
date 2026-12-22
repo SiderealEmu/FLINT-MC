@@ -256,8 +256,11 @@ mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
 mod structure_clicks;
+mod structure_solids;
 #[cfg(test)]
 mod structure_click_tests;
+#[cfg(test)]
+mod structure_solid_tests;
 mod structure_contents;
 mod plugin_worlds;
 mod plugin_scores;
@@ -267,6 +270,7 @@ mod debug_views;
 #[cfg(test)]
 mod debug_views_tests;
 mod plugins;
+pub(crate) use plugins::api_stack;
 mod rails;
 mod shoulders;
 mod shoves;
@@ -1686,6 +1690,8 @@ impl Sim {
                     p.ping = Some(ms);
                 }
             }
+            ToGame::Stamp { id, stamp } => self.saw_tick(id, stamp),
+            ToGame::Stepped { id } => self.tick_over(id),
             ToGame::Sneak { id, sneaking } => {
                 self.plugin_sneak(id, sneaking);
                 if let Some(p) = self.players.get_mut(&id) {
@@ -2431,6 +2437,7 @@ impl Sim {
         p.move_tick = if step > 1.0e-4 { self.tick } else { 0 };
         self.any_moved = true;
         melee::note_move(p, old, pos, self.tick);
+        self.stepped_on(id, pos);
         self.note_floating(id, pos.y - old.y, held_up);
         self.player_moved_along(id, old, pos, went);
         // Steps, swimming and splashes are heard (`Entity.move`).

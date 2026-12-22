@@ -30,6 +30,7 @@ mod stand;
 mod structure;
 
 pub use conn::{Parked, frame_block, resume_relayed};
+pub(crate) use item::creative as creative_inventory;
 pub(crate) use item::disk_nbt as item_disk_nbt;
 #[cfg(test)]
 pub(crate) use item::tests::plugin_items_are_written_as_vanillas;

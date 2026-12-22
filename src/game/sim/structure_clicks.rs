@@ -332,12 +332,18 @@ impl Sim {
             .collect()
     }
 
-    /// A player clicked on an entity: true when that is one of their grips, and plugins have
-    /// heard of it.
+    /// A player clicked on an entity: true when that is one of their grips, or of the crates
+    /// that make a structure solid, and plugins have heard of it.
     pub(super) fn grip_clicked(&mut self, id: i32, target: i32, hand: u8, attack: bool) -> bool {
-        let Some(g) = self.mobs.grips.get(&id) else { return false };
-        let Some(grip) = g.list.iter().chain(g.gone.iter().map(|(g, _)| g)).find(|g| g.id == target).copied() else { return false };
-        let Some(target) = self.grip_click(id, grip, attack) else { return true };
+        let grip = self.mobs.grips.get(&id).and_then(|g| g.list.iter().chain(g.gone.iter().map(|(g, _)| g)).find(|g| g.id == target).copied());
+        let hit = match grip {
+            Some(grip) => self.grip_click(id, grip, attack),
+            None => match self.mobs.solids.block_of(id, target).or_else(|| self.solid_block(target)) {
+                Some((structure, at)) => self.structure_click(id, structure, at, true, attack),
+                None => return false,
+            },
+        };
+        let Some(target) = hit else { return true };
         if !attack && self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
             // A Bedrock client sees an invisible stand there and does not swing at it.
             self.broadcast(Event::Cmd(Arc::new(CmdEvent::SwingArm { id, hand: 0, kind: 1, duration: 6 })));
@@ -350,9 +356,17 @@ impl Sim {
 
     /// The block a player means with a click on a grip.
     pub(super) fn grip_click(&mut self, id: i32, grip: Grip, attack: bool) -> Option<pl::StructureHit> {
+        let p = self.players.get(&id)?;
+        let aimed = grip.on_line(p.eye(), mob::motion::view_vector(p.snap.pos.pitch, p.snap.pos.yaw));
+        self.structure_click(id, grip.structure, grip.at, aimed, attack)
+    }
+
+    /// The block a player means who clicked on what stands for a block of a structure. `aimed`:
+    /// they look at it, so what they look at counts more.
+    pub(super) fn structure_click(&mut self, id: i32, structure: i32, at: [i32; 3], aimed: bool, attack: bool) -> Option<pl::StructureHit> {
         // (A client may tell of both hands, or say it twice.)
         let now = self.tick + 1;
-        if std::mem::replace(&mut self.mobs.grips.get_mut(&id)?.clicked[attack as usize], now) == now {
+        if std::mem::replace(&mut self.mobs.grips.entry(id).or_default().clicked[attack as usize], now) == now {
             return None;
         }
         let p = self.players.get(&id).filter(|p| !p.dead && p.gamemode != 3)?;
@@ -363,18 +377,18 @@ impl Sim {
             let part = s.mobs.list.get(&id).filter(|m| !m.removed).and_then(|m| moving::of(m)).and_then(|s| s.part(at).map(|p| s.all_click || p.click));
             part.unwrap_or(false)
         };
-        let ahead = if grip.on_line(eye, look) { self.structure_on_line(eye, end, |_| true) } else { None };
+        let ahead = if aimed { self.structure_on_line(eye, end, |_| true) } else { None };
         let mut hit = ahead.filter(|(id, met)| clickable(self, *id, met.at)).and_then(|(id, met)| self.api_structure_hit(id, met, eye, end));
-        if hit.is_none() && clickable(self, grip.structure, grip.at) {
+        if hit.is_none() && clickable(self, structure, at) {
             // Not quite aimed at, or tapped: the block of the grip, from the side that is seen.
-            let m = &self.mobs.list[&grip.structure];
-            let middle = moving::of(m).and_then(|s| box_of(s, m.pos, s.part(grip.at)?)).map(|(middle, _)| middle);
+            let m = &self.mobs.list[&structure];
+            let middle = moving::of(m).and_then(|s| box_of(s, m.pos, s.part(at)?)).map(|(middle, _)| middle);
             hit = middle.and_then(|middle| {
                 let met = match self.structure_on_line(eye, middle, |_| true) {
-                    Some((id, met)) => Some(met).filter(|met| (id, met.at) == (grip.structure, grip.at))?,
-                    None => Met { at: grip.at, face: 1, t: 1.0 }, // (it is hollow there)
+                    Some((id, met)) => Some(met).filter(|met| (id, met.at) == (structure, at))?,
+                    None => Met { at, face: 1, t: 1.0 }, // (it is hollow there)
                 };
-                self.api_structure_hit(grip.structure, met, eye, middle)
+                self.api_structure_hit(structure, met, eye, middle)
             });
         }
         hit.filter(|h| h.distance <= reach && !self.world_in_way(eye, [h.at.x, h.at.y, h.at.z]))

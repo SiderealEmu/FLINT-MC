@@ -955,7 +955,12 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let boat = t.is_a(base::ABSTRACTBOAT);
     let cart = t.is_a(base::ABSTRACTMINECART);
     set(bf::SILENT, !boat && !cart && !matches!(d.ty, ty::CUSHION | ty::LEASH_KNOT | ty::WARDEN | ty::BREEZE) || d.get(m::ENTITY_SILENT).as_bool());
-    set(bf::STACKABLE, boat || cart);
+    // A block of a structure to stand on is as solid as a boat.
+    let solid = matches!(d.piece, Some(crate::game::mob::decor::moving::Piece::Block { tall, .. }) if tall > 0.0);
+    set(bf::STACKABLE, boat || cart || solid);
+    if solid {
+        set(bf::COLLIDABLE, true);
+    }
     set(bf::MOVING, d.moving);
     set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE));
     let air = d.get(m::ENTITY_AIR_SUPPLY).as_int();

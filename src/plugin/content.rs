@@ -37,6 +37,7 @@ use super::doors;
 use super::fences;
 use super::mobs::{self, OwnMob};
 use super::models::{self, Model};
+use super::pack_files::{self, Extra};
 use super::sounds::{self, Sound};
 use super::zip::Zip;
 use super::{
@@ -316,6 +317,8 @@ impl BedrockPack {
     /// changed content is fetched again.
     pub fn seal(name: &str, about: &str, files: &[(String, Vec<u8>)]) -> BedrockPack {
         let mut hash = Sha256::new();
+        // (What the manifest says besides its ids counts as well.)
+        hash.update(b"pbr");
         for (name, data) in files {
             hash.update((name.len() as u32).to_le_bytes());
             hash.update(name.as_bytes());
@@ -327,8 +330,12 @@ impl BedrockPack {
         let version = [1, 0, 0];
         let manifest = serde_json::json!({
             "format_version": 2,
-            "header": { "name": name, "description": about, "uuid": id.to_string(), "version": version, "min_engine_version": [1, 21, 0] },
+            "header": { "name": name, "description": about, "uuid": id.to_string(), "version": version, "min_engine_version": [1, 21, 120] },
             "modules": [{ "type": "resources", "uuid": module.to_string(), "description": about, "version": version }],
+            // Without this the game takes the pack for one that Vibrant Visuals cannot draw, and
+            // takes that choice away from players in their video settings. (The version is the
+            // one Mojang's own guide names for it.)
+            "capabilities": ["pbr"],
         });
         let mut zip = Zip::new();
         zip.file("manifest.json", manifest.to_string().as_bytes());
@@ -358,6 +365,7 @@ pub struct Registry {
     sounds: Vec<Sound>,
     /// By id.
     mobs: Vec<OwnMob>,
+    extra: Extra,
     /// What turns up in each biome with the plugins' mobs among it, once it was asked for.
     own_spawns: OnceLock<Option<Vec<Settings>>>,
     mob_settings: crate::world::dimtype::PerType<Biomes>,
@@ -748,6 +756,9 @@ pub struct Declared {
     pub pictures: bool,
     pub sounds: Vec<(String, super::CustomSound)>,
     pub mobs: Vec<(String, super::CustomMob)>,
+    /// Files of their own for the packs, and what the companion mod is told (`plugin::pack_files`).
+    pub pack_files: Vec<(String, super::PackFile)>,
+    pub look: Vec<(String, super::LookSetting)>,
 }
 
 /// What the plugins declared with everything wrong left out, in the order the server
@@ -763,6 +774,7 @@ pub struct Checked {
     pictures: bool,
     sounds: Vec<Sound>,
     mobs: Vec<OwnMob>,
+    extra: Extra,
     /// What there was no room for, for the owner.
     pub left_out: Vec<String>,
 }
@@ -942,6 +954,7 @@ pub fn check(mut declared: Declared) -> Checked {
             icons.push((id, ic));
         }
     }
+    let extra = pack_files::check(declared.pack_files, declared.look);
     let order = blocks.iter().map(|(id, _)| id.clone()).chain(items.iter().map(|(id, _)| id.clone())).collect();
     // By id, so that ids on the wire, in the block tables and in text do not depend on
     // the order plugins load in.
@@ -1003,7 +1016,7 @@ pub fn check(mut declared: Declared) -> Checked {
         _ => None,
     });
     let sounds = sounds::check(declared.sounds, &mut left_out);
-    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, left_out }
+    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, extra, left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
@@ -1065,6 +1078,7 @@ impl Checked {
             && self.sounds.is_empty()
             && self.mobs.is_empty()
             && !self.pictures
+            && self.extra.is_empty()
     }
 
     /// Every plugin item (the blocks' items too) and how many fit in a slot.
@@ -1170,7 +1184,7 @@ impl Registry {
         if checked.is_empty() {
             return None;
         }
-        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, extra, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -1345,8 +1359,8 @@ impl Registry {
             }
         }
         let mut reg = Registry {
-            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, on_screen),
-            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &categories),
+            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, on_screen, &extra.java),
+            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &categories, &extra.bedrock),
             carrier,
             items,
             categories,
@@ -1356,6 +1370,7 @@ impl Registry {
             pictures: on_screen,
             sounds,
             mobs,
+            extra: extra.packed(),
             own_spawns: OnceLock::new(),
             mob_settings: crate::world::dimtype::PerType::new(),
             by_id,
@@ -1373,7 +1388,12 @@ impl Registry {
     /// The pack Bedrock clients get: none when all that plugins add is for Java (pictures,
     /// skins).
     pub fn bedrock_pack(&self) -> Option<&BedrockPack> {
-        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty() && mobs::shapes_of(&self.mobs).next().is_none())).then_some(&self.bedrock)
+        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty() && self.extra.bedrock.is_empty() && mobs::shapes_of(&self.mobs).next().is_none())).then_some(&self.bedrock)
+    }
+
+    /// What the companion mod is told of how the world looks (`plugin::pack_files`).
+    pub fn look_payload(&self) -> Option<Vec<u8>> {
+        self.extra.look_payload()
     }
 
     /// A plugin sound by its id (`gems:chime`).
@@ -1630,7 +1650,7 @@ impl Registry {
     /// Whether two registries hold the same content (a reload found nothing new). The order the
     /// plugins declared it in does not count.
     pub fn same_as(&self, other: &Registry) -> bool {
-        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs
+        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs && self.extra.look == other.extra.look
     }
 
     /// What is not in the packs: how blocks and items behave.
@@ -1942,6 +1962,7 @@ fn java_pack(
     sounds: &[Sound],
     own_mobs: &[OwnMob],
     on_screen: bool,
+    own_files: &BTreeMap<String, Vec<u8>>,
 ) -> JavaPack {
     let format = crate::java::RESOURCE_PACK_FORMAT;
     let mut zip = Zip::new();
@@ -2174,6 +2195,9 @@ fn java_pack(
         zip.file("assets/minecraft/font/default.json", &font);
         zip.file("assets/minecraft/font/uniform.json", &font);
     }
+    for (path, data) in pack_files::beside("Java", own_files, zip.files()) {
+        zip.file(path, data);
+    }
     JavaPack::of(zip)
 }
 
@@ -2235,6 +2259,7 @@ fn bedrock_pack(
     added_sounds: &[Sound],
     own_mobs: &[OwnMob],
     categories: &[Category],
+    own_files: &BTreeMap<String, Vec<u8>>,
 ) -> BedrockPack {
     let mut lang = String::new();
     // (A plugin has the same name in every tab.)
@@ -2357,6 +2382,8 @@ fn bedrock_pack(
     }
     sounds::bedrock_files(added_sounds, &mut files);
     files.push(("texts/en_US.lang".into(), lang.into_bytes()));
+    let made = files.iter().map(|(path, _)| path.clone()).collect();
+    files.extend(pack_files::beside("Bedrock", own_files, &made).into_iter().map(|(path, data)| (path.clone(), data.clone())));
     BedrockPack::seal("Flint plugin content", "What this server's plugins add", &files)
 }
 
@@ -2723,6 +2750,7 @@ pub mod tests {
         assert_eq!(manifest["header"]["version"], serde_json::json!([1, 0, 0]));
         assert_eq!(manifest["modules"][0]["type"], "resources");
         assert_ne!(manifest["modules"][0]["uuid"], manifest["header"]["uuid"]);
+        assert_eq!(manifest["capabilities"], serde_json::json!(["pbr"]), "players may turn Vibrant Visuals on");
         let atlas = parsed(&bedrock, "textures/item_texture.json");
         assert_eq!(atlas["texture_name"], "atlas.items");
         assert_eq!(atlas["texture_data"]["flint_gems_ruby"]["textures"], "textures/items/gems/ruby");

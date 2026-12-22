@@ -3,6 +3,8 @@ package io.github.siderealemu.flint.companion.mixin;
 import io.github.siderealemu.flint.companion.BlocksPayload;
 import io.github.siderealemu.flint.companion.Companion;
 import io.github.siderealemu.flint.companion.HelloPayload;
+import io.github.siderealemu.flint.companion.LookPayload;
+import io.github.siderealemu.flint.companion.Looks;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientConfigurationPacketListenerImpl;
 import net.minecraft.client.multiplayer.CommonListenerCookie;
@@ -31,6 +33,9 @@ public abstract class ConfigurationMixin {
             if (Companion.take(table)) {
                 ((ClientConfigurationPacketListenerImpl) (Object) this).send(new ServerboundCustomPayloadPacket(new HelloPayload(table.version())));
             }
+            ci.cancel();
+        } else if (payload instanceof LookPayload look) {
+            Looks.take(look);
             ci.cancel();
         }
     }

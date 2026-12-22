@@ -56,9 +56,10 @@
 //! - `/gems lift` picks up the blocks of one kind the player looks at, takes them five
 //!   blocks up as one and puts them down there; `/gems swing` tips them over a quarter turn,
 //!   away from the player, as a drawbridge (`lift_structure`, `move_structure`,
-//!   `on_structure_arrive`, `land_structure`);
-//! - `/gems cart` makes a cart out of blocks in front of the player: a click on its lever sets
-//!   it off or stops it, a click on its barrel puts in what the player holds, or takes
+//!   `on_structure_arrive`, `land_structure`). Whoever stands on them goes along
+//!   (`set_structure_solid`);
+//! - `/gems cart` makes a cart out of blocks in front of the player, to stand on and ride: a
+//!   click on its lever sets it off or stops it, a click on its barrel puts in what the player holds, or takes
 //!   something out with an empty hand, while it drives too, and a blow at either tells what is
 //!   in it (`set_structure_clicks`, `on_structure_click`, `StructurePos`);
 //! - `/gems ride` seats the player on a cog they steer with the movement keys
@@ -375,6 +376,8 @@ fn same_kind(start: BlockPos) -> Vec<BlockPos> {
 fn set_off(p: &Player, swing: bool) -> Result<(i32, Vec3), String> {
     let Some(at) = p.target_block(20.0) else { return Err("Nothing within 20 blocks".into()) };
     let id = server::lift_structure(&same_kind(at.pos), at.pos)?;
+    // Whoever stands on it goes along.
+    server::set_structure_solid(id, true)?;
     let from = at.pos.center();
     let from = Vec3::new(from.x, from.y, from.z);
     if swing {
@@ -402,6 +405,7 @@ fn build_cart(p: &Player) -> Result<i32, String> {
     let on_it = [StructureBlock::new(-1, 1, 0, "minecraft:barrel[facing=up]"), StructureBlock::new(1, 1, 0, LEVER)];
     let cart = server::spawn_structure(&planks.chain(on_it).collect::<Vec<_>>(), at)?;
     server::set_structure_clicks(cart, &StructureClicks::These(vec![StructurePos::new(cart, -1, 1, 0), StructurePos::new(cart, 1, 1, 0)]))?;
+    server::set_structure_solid(cart, true)?;
     Ok(cart)
 }
 

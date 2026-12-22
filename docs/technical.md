@@ -934,6 +934,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   unread), the mod answers, and from then on the player's game treats each carrier state
   as the plugin block (hardness, tool, sounds, light), so it digs it itself and the server
   only checks the time, as for any block.
+  A plugin can add files of its own to both packs (`src/plugin/pack_files.rs`): Flint checks their
+  paths and that JSON and PNG are what they say, its own files win, and of two plugins the first
+  one counts. The Bedrock pack declares `pbr`, without which players cannot turn Vibrant Visuals
+  on while they are on the server. Look settings, names with numbers, go to Java players on
+  `flint:look` before they join; the companion mod puts them into its own shaders.
   For machines a plugin can follow a line to the first block or entity on it, put items
   into containers and take them out by the rules hoppers have, and show the cracks of a
   block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks
@@ -945,7 +950,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   on a block or an entity lies in the custom data vanilla's format has a place for in both
   (`flint:plugins`, one compound for each plugin), so saving, `/clone`, `/data` and moving
   structures take it along with no code of its own; a plugin block that only `keeps-data`
-  has a block entity for it. Clients are sent none of it. A block can
+  has a block entity for it. Clients are sent none of it.
+  A moving structure is drawn as block displays, which no game stands on. One made solid
+  (`game/sim/structure_solids.rs`) gives each Java player near it unseen shulkers in the places
+  of the blocks close to them: their game takes those for ground and walls and walks on them by
+  itself, with no answer from the server in between. The game does not take a player along with
+  such ground, so the server does: sideways by pushes that make up for the friction the game
+  takes off, up by dead shulkers round the player's legs that open by as much as the floor rises,
+  down likewise. Each tick's news go in one bundle with a ping, whose answer says which tick the
+  game had seen when the player took their next steps, so a slow connection does not blur where
+  they stand. Bedrock's blocks are entities that can be stood on, and players there are taken along
+  by their speed. Mobs and items see the structure's boxes among the world's when they move.
+  A block can
   have properties of its own (`lit`, `age`) beside the way it is turned, with pictures, a
   model and light for each value: they are states like any other in the block tables, one for
   each way to combine the values (`blocks::Stand::value` numbers them), each

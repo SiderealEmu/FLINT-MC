@@ -169,6 +169,11 @@ impl Sim {
             let root = self.root_vehicle(id);
             solids.extend(self.solids_in_box(&super::around::around_move(&from, d)).into_iter().filter(|s| s.0 != root).map(|s| s.1));
         }
+        // The solid structures of plugins stop it too.
+        if !self.mobs.moving.is_empty() {
+            let area = super::around::around_move(&from, d);
+            self.ships().iter().for_each(|s| s.boxes(&area, &mut solids));
+        }
         let mut room = Room { v: Live(&pass.world, &pass.near), solids: &solids, boxes: &mut pass.room, gone: &mut pass.gone };
         f(self, &mut room);
     }
