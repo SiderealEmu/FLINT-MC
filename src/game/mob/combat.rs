@@ -816,7 +816,12 @@ pub fn do_hurt_target_then(m: &mut Mob, cx: &mut Cx, target: i32, mut on_hit: On
     let mut kb = m.attr(attr::ATTACK_KNOCKBACK) as f32;
     let w = m.equipment[slot::MAINHAND].clone();
     kb += w.enchantment("knockback") as f32;
-    let kind = if m.b.aggro_attack(m) { DamageKind::MobAttack } else { DamageKind::MobAttackNoAggro };
+    let kind = match m.b.aggro_attack(m) {
+        // The damage type of what it holds (`ItemStack.getDamageSource`).
+        _ if super::goals::spear::kinetic(&w).is_some() => DamageKind::Spear,
+        true => DamageKind::MobAttack,
+        false => DamageKind::MobAttackNoAggro,
+    };
     let knockback = if kb > 0.0 { Some((kb as f64 * 0.5, sin(m.yaw * super::DEG) as f64, -cos(m.yaw * super::DEG) as f64)) } else { None };
     let fire = w.enchantment("fire_aspect");
     if fire > 0 {

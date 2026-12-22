@@ -4,9 +4,9 @@
 //! (`enabled_features`). Java clients are told them in the configuration phase
 //! (`update_enabled_features`) and switch on their side of an experiment by them.
 //!
-//! Flint plays all three: `minecart_improvements` (sim/cart_track.rs), `trade_rebalance`
-//! (nothing but data: other trades and loot tables) and `redstone_experiments`
-//! (sim/wire_experiment.rs).
+//! Flint plays all three: `minecart_improvements` (sim/cart_track.rs), `redstone_experiments`
+//! (sim/wire_experiment.rs) and `trade_rebalance`, which is nothing but data (other trades and
+//! loot tables).
 
 use crate::nbt::{Compound, Tag};
 use std::path::Path;
@@ -85,17 +85,8 @@ impl Features {
 
     /// The flags in level.dat's `enabled_features` (vanilla, when the key is missing).
     pub fn from_level(data: &Compound) -> Features {
-        let mut f = Features::VANILLA;
-        if let Some(list) = data.list("enabled_features") {
-            for t in list {
-                if let Tag::String(s) = t
-                    && let Some(flag) = Flag::by_id(s)
-                {
-                    f = f.with(flag);
-                }
-            }
-        }
-        f
+        let ids = data.list("enabled_features").into_iter().flatten();
+        ids.filter_map(|t| if let Tag::String(s) = t { Flag::by_id(s) } else { None }).fold(Features::VANILLA, Features::with)
     }
 }
 
@@ -139,10 +130,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn experiments_are_switched_on_by_their_packs() {
-        let f = Features::from_packs(&["vanilla".into(), "minecart_improvements".into(), "redstone_experiments".into(), "mine".into()]);
-        assert!(f.has(Flag::MinecartImprovements) && f.has(Flag::RedstoneExperiments));
-        assert!(!f.has(Flag::TradeRebalance));
+    fn a_world_keeps_the_experiments_of_its_packs() {
+        let f = Features::from_packs(&["vanilla".into(), "minecart_improvements".into(), "redstone_experiments".into()]);
+        assert!(f.has(Flag::MinecartImprovements) && f.has(Flag::RedstoneExperiments) && !f.has(Flag::TradeRebalance));
         assert_eq!(f.names(), vec!["minecraft:vanilla", "minecraft:redstone_experiments", "minecraft:minecart_improvements"]);
         assert_eq!(Features::VANILLA.names(), vec!["minecraft:vanilla"]);
         let mut level = Compound::new();

@@ -265,6 +265,8 @@ pub enum Action {
         event_only: bool,
         on_hit: OnHit,
     },
+    /// The mob holds its spear lowered: whatever it runs into is stabbed (sim/spear.rs).
+    SpearCharge { id: i32 },
     /// The push of a ram (`RamTarget`), after its `Hurt`: a target that holds a shield against
     /// the goat is flung half as far, and the shield wears a second time.
     RamKnockback { id: i32, target: i32, amount: f32, power: f64, direction: [f64; 2] },
@@ -807,6 +809,17 @@ pub enum Action {
         target: i32,
         vel: [f64; 3],
     },
+    /// A push Java's game gives its player by itself (a ravager's roar) and Bedrock's does
+    /// not: for a Bedrock player only.
+    PushBedrock {
+        player: i32,
+        vel: [f64; 3],
+    },
+    /// A mob brushed against a player: what that adds to the server's copy of its motion.
+    Shove {
+        player: i32,
+        vel: [f64; 3],
+    },
     /// `Level.removeBlock`: the block becomes its fluid (or air), with updates (dragons
     /// flying through blocks).
     RemoveBlock {
@@ -973,8 +986,6 @@ pub struct Cx<'a> {
     pub forgive_dead_players: bool,
     /// `ServerLevel.isSpawningMonsters`: the spawn_mobs and spawn_monsters rules.
     pub spawn_monsters: bool,
-    /// The level's world border: its lowest x and z, its highest x and z.
-    pub border: [f64; 4],
     /// The End's dragon fight, when the mob is in the End.
     pub fight: Option<dragon::FightInfo>,
     /// The level's points of interest (job blocks, beds, bells...): read here, changed
@@ -991,12 +1002,6 @@ pub struct Cx<'a> {
 }
 
 impl Cx<'_> {
-    /// `WorldBorder.isWithinBounds(box)`.
-    pub fn within_border(&self, b: &Aabb) -> bool {
-        let [x0, z0, x1, z1] = self.border;
-        let e = 1.0e-5_f32 as f64;
-        b.min[0] >= x0 && b.min[2] >= z0 && b.max[0] - e < x1 && b.max[2] - e < z1
-    }
     #[inline]
     pub fn push(&mut self, a: Action) {
         self.out.push(a);
@@ -1357,6 +1362,8 @@ pub struct Mob {
     pub jockey: Option<Jockey>,
     /// The item being used (`useItem`: a skeleton drawing its bow), if any.
     pub using: Option<Using>,
+    /// What a lowered spear touched in this charge, and when (`recentKineticEnemies`).
+    pub stabbed: Vec<(i32, u64)>,
     pub in_boat: bool,
     pub ambient_sound_time: i32,
     pub xp_reward: i32,
@@ -1607,6 +1614,7 @@ impl Mob {
             controlled: None,
             jockey: None,
             using: None,
+            stabbed: Vec::new(),
             in_boat: false,
             ambient_sound_time: 0,
             // `Monster` sets 5; other types set their own in `create`.
@@ -1871,6 +1879,7 @@ impl Mob {
         }
         let duration = use_duration(item);
         self.using = Some(Using { slot, item: item.id, duration, remaining: duration });
+        self.stabbed.clear();
         self.data.set_flag(meta::LIVING_ENTITY_LIVING_ENTITY_FLAGS, 1, true);
         self.data.set_flag(meta::LIVING_ENTITY_LIVING_ENTITY_FLAGS, 2, slot == slot::OFFHAND);
     }

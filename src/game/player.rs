@@ -34,6 +34,10 @@ pub struct Using {
 pub struct Player {
     pub snap: PlayerSnapshot,
     pub tx: EventTx,
+    /// How many times the game put the player somewhere (`Event::places`), and the moves
+    /// ignored since because its connection had not heard of the last one.
+    pub placed: std::sync::atomic::AtomicU32,
+    pub stale_moves: u8,
     /// Their Java client loaded the resource pack built from what plugins add.
     pub has_pack: bool,
     pub moved: bool,
@@ -130,6 +134,9 @@ pub struct Player {
     pub xp_delay: u8,
     pub health_dirty: bool,
     pub xp_dirty: bool,
+    /// The player's age at the last level-up sound, and that sound's volume until it is heard.
+    pub level_up_age: u32,
+    pub level_up: Option<f32>,
     /// Running mob effects, and whether what others see of them (particles, attributes)
     /// needs sending again.
     pub effects: Vec<super::effect::Effect>,
@@ -148,6 +155,8 @@ pub struct Player {
     /// The chunk radius the player's connection keeps sent right now: its tuned view
     /// distance (`net::tune`), 0 until the connection has said. Mobs are shown within it.
     pub chunk_radius: i32,
+    /// The players this player's client has a body of, in id order (sim/player_tracking.rs).
+    pub sees: Vec<i32>,
     /// Burning, breath and freezing (sim/environment.rs).
     pub env: Env,
     /// The saved forms of the parrots on the left and right shoulder (empty: none), and the
@@ -214,6 +223,7 @@ pub struct Env {
     pub in_powder_snow: bool,
     /// Touching water (`isInWater`), as of the last environment tick.
     pub in_water: bool,
+    pub in_lava: bool,
     /// Holding the sneak key (careful steps don't burn on magma blocks).
     pub sneaking: bool,
     pub extinguish_cooldown: i32,
@@ -272,11 +282,19 @@ pub struct PortalState {
 
 impl Default for Env {
     fn default() -> Env {
-        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
+        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, in_lava: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
     }
 }
 
 impl Player {
+    /// The player dies here (vanilla `setLastDeathLocation`).
+    pub fn died_here(&mut self) -> super::DeathPlace {
+        let (dim, p) = (self.snap.dim, self.snap.pos);
+        let pos = [p.x, p.y, p.z].map(|v| v.floor() as i32);
+        self.last_death = Some((dim.key().to_string(), pos));
+        (dim, pos)
+    }
+
     /// The open screen with the storage behind it, for applying clicks.
     pub fn view(&mut self) -> super::menu::View<'_> {
         let creative = self.gamemode == 1;
@@ -351,6 +369,8 @@ impl Player {
         Player {
             snap,
             tx,
+            placed: Default::default(),
+            stale_moves: 0,
             has_pack: false,
             moved: false,
             move_tick: 0,
@@ -373,6 +393,7 @@ impl Player {
             age: 0,
             view: 0,
             chunk_radius: 0,
+            sees: Vec::new(),
             food: 20,
             saturation: 5.0,
             exhaustion: 0.0,
@@ -419,6 +440,8 @@ impl Player {
             xp_delay: 0,
             health_dirty: true,
             xp_dirty: true,
+            level_up_age: 0,
+            level_up: None,
             env: Env::default(),
             shoulder: [Compound::new(), Compound::new()],
             shoulder_since: 0,
@@ -455,7 +478,19 @@ impl Player {
 
     #[inline]
     pub fn send(&self, ev: super::Event) {
+        if ev.places() {
+            self.placed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         let _ = self.tx.send(Arc::new(ev));
+    }
+
+    /// Whether a position the client's connection took after `placed` teleports is from before
+    /// the last one: the two crossed on their way. It would put the player back, and the next
+    /// one would look like a fall. (After two seconds of it the client is believed.)
+    pub fn stale_move(&mut self, placed: u32) -> bool {
+        let stale = placed != self.placed.load(std::sync::atomic::Ordering::Relaxed) && self.stale_moves < 40;
+        self.stale_moves = if stale { self.stale_moves + 1 } else { 0 };
+        stale
     }
 
     /// Survival or adventure: takes damage, gets hungry, drops what it mines.
@@ -520,6 +555,28 @@ impl Player {
             self.xp_progress = (self.xp_progress - 1.0) * Self::xp_needed(self.xp_level) as f32;
             self.xp_level += 1;
             self.xp_progress /= Self::xp_needed(self.xp_level) as f32;
+            self.levelled_up();
+        }
+        self.xp_dirty = true;
+    }
+
+    /// `Player.giveExperienceLevels`: every fifth level is heard, at most once in five seconds.
+    fn levelled_up(&mut self) {
+        if self.xp_level % 5 == 0 && self.age > self.level_up_age + 100 {
+            self.level_up_age = self.age;
+            self.level_up = Some((self.xp_level as f32 / 30.0).min(1.0) * 0.75);
+        }
+    }
+
+    /// Whole levels given or taken (`/xp add .. levels`).
+    pub fn give_levels(&mut self, n: i32) {
+        self.xp_level = self.xp_level.saturating_add(n).max(0);
+        if self.xp_level == 0 {
+            self.xp_progress = 0.0;
+            self.xp_total = 0;
+        }
+        if n > 0 {
+            self.levelled_up();
         }
         self.xp_dirty = true;
     }
@@ -527,6 +584,16 @@ impl Player {
     /// Experience dropped on death (vanilla: 7 per level, at most 100).
     pub fn death_xp(&self) -> i32 {
         (self.xp_level * 7).min(100)
+    }
+
+    /// `LivingEntity.tickDeath`: a second after dying the body is taken out of the world.
+    pub fn body_gone(&self) -> bool {
+        self.dead && self.death_ticks >= 20
+    }
+
+    /// A dead Java player whose body is gone sees nobody and nothing until it respawns.
+    pub fn unseeing(&self) -> bool {
+        self.snap.edition == super::Edition::Java && self.body_gone()
     }
 
     /// What others see the player holding and wearing: main hand, offhand, feet..head.
@@ -772,6 +839,7 @@ mod tests {
             name: "t".into(),
             edition: Edition::Java,
             pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
+            gamemode: 0,
             properties: Arc::new([]),
             bedrock: None,
             skin: None,

@@ -39,6 +39,7 @@ fn open(t: &Sim, p: [i32; 3]) -> bool {
 fn brutes_attack_every_player_they_see() {
     let mut t = sim("brute-attack");
     calm(&mut t);
+    t.s.difficulty = 2; // on easy a blow does less
     let (p, mut rx) = join(&mut t, [1.5, -60.0, 0.5]);
     let b = brute(&mut t, [0.5, -60.0, 0.5]);
     let m = &t.mobs.list[&b];

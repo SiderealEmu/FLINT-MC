@@ -196,7 +196,7 @@ impl Sim {
             e.vel = [0.0; 3];
         }
         let old = e.pos;
-        let who = Who { fallen: f.fall_distance, snow: Snow::Rests, ..Who::thing(e.pos[1]) };
+        let who = Who { fallen: f.fall_distance, snow: Snow::Rests, ..Who::thing_at(e.pos) };
         let m = physics::move_box_for(&world, &who, &Aabb::at(e.pos, SIZE, SIZE), d);
         for a in 0..3 {
             e.pos[a] += m.delta[a];
@@ -408,7 +408,8 @@ impl Sim {
             return;
         }
         let state = f.state;
-        let bb = Aabb::at(e.pos, SIZE, SIZE);
+        let pos = e.pos;
+        let bb = Aabb::at(pos, SIZE, SIZE);
         let kind = if fallable(state) == Some(Fb::Anvil) {
             DamageKind::FallingAnvil
         } else if super::speleothem::kind_of(state).is_some() {
@@ -426,10 +427,11 @@ impl Sim {
         let mobs: Vec<i32> = self.entities_in_box(&bb).into_iter().map(|(m, _)| m).filter(|m| self.mobs.list.get(m).is_some_and(|m| m.alive() && m.t.has(MobType::LIVING))).collect();
         for p in players {
             self.note_direct_of(id); // the death message names the falling block
+            self.eng.damage_from = Some(super::shield::DamageFrom::at(pos, None));
             self.hurt(p, damage, kind, None, 0.0);
         }
         for m in mobs {
-            self.hurt_mob(m, damage, kind, None);
+            self.hurt_mob_with(m, damage, crate::game::mob::Damage { pos: Some(pos), ..crate::game::mob::Damage::of(kind) });
         }
         if fallable(state) == Some(Fb::Anvil) && damage > 0.0 && fastrand::f32() < 0.05 + n as f32 * 0.05 {
             if let Some(Body::Falling(f)) = self.entities.get_mut(&id).map(|e| &mut e.body) {

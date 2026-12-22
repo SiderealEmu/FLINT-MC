@@ -331,6 +331,9 @@ impl Goal for RandomDirection {
 }
 
 impl Behavior for Cube {
+    fn can_be_a_baby(&self, _m: &Mob) -> bool {
+        false
+    }
     fn create(&self, m: &mut Mob) {
         m.data.set_int(meta::ABSTRACT_CUBE_MOB_ID_SIZE, 1);
         set_size(m, 1, true);

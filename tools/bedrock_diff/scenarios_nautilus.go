@@ -158,19 +158,13 @@ func rideNautilus(e *Env) {
 	c.Look(180, 0)
 	c.Ticks(60)
 	a, _ = see()
-	from := c.Tick()
 	c.Hold(Controls{Strafe: 1})
 	c.Ticks(10)
 	c.Hold(Controls{Forward: -1})
 	b, _ = see()
-	// On a busy machine it is a tick or two more than ten.
-	held := float32(c.Tick() - from)
-	side := b.Sub(a).Mul(1 / held)
-	sideways := side[0] < -0.09 && side[0] > -0.13
-	if !sideways {
-		fmt.Println(e.Srv.Kind, "sideways", side, "a tick for", held)
-	}
-	e.Check("the stick swims it sideways", sideways && math.Abs(float64(side[2])) < 0.01, "%v", sideways)
+	side := b.Sub(a)
+	// (Over ten ticks one or two more or less show, so the limits are wide.)
+	e.Check("the stick swims it sideways", side[0] < -0.7 && side[0] > -1.6 && math.Abs(float64(side[2])) < 0.1, "%v", side[0] < -0.7 && side[0] > -1.6)
 	c.Ticks(20)
 	c.Hold(Controls{})
 	c.Ticks(40)

@@ -13,8 +13,7 @@ static ENTITIES_CAN_TELEPORT_TO: BlockTag = BlockTag::new("entities_can_teleport
 /// `invalid` rejects the landing block or any block the mob would stand in. Plays entity
 /// event 46 (portal particles) when `particles`. True if the mob moved.
 pub fn random_teleport(m: &mut Mob, cx: &mut Cx, x: f64, y: f64, z: f64, particles: bool, invalid: impl Fn(u16) -> bool) -> bool {
-    const BORDER: f64 = 29_999_984.0;
-    let (x, z) = (x.clamp(-BORDER, BORDER), z.clamp(-BORDER, BORDER));
+    let (x, z) = cx.view.border().clamp(x, z);
     let mut p = [x.floor() as i32, y.floor() as i32, z.floor() as i32];
     if !cx.view.loaded(p[0], p[2]) {
         return false;
@@ -30,7 +29,7 @@ pub fn random_teleport(m: &mut Mob, cx: &mut Cx, x: f64, y: f64, z: f64, particl
             }
             let to = [x, y, z];
             let bb = m.bb_at(to);
-            if view::has_collision_for(cx.view, &Who { feet: y, ..Who::mob(m) }, &bb) {
+            if view::has_collision_for(cx.view, &Who { feet: y, at: Some([x, z]), ..Who::mob(m) }, &bb) {
                 return false;
             }
             let (lo, hi) = (

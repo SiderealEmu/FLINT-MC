@@ -747,6 +747,14 @@ pub fn palette_entry(t: &Tag) -> Option<u16> {
     }
 }
 
+/// `BlockState.CODEC` (26.x), as entities and block entities save a block: its name for the
+/// default state, else `{id, properties}`.
+pub fn state_tag(s: u16) -> Tag {
+    let b = registry().block_of(s);
+    if s == b.default { Tag::String(b.id().into_owned()) } else { Tag::Compound(state_nbt(s)) }
+}
+
+/// A block state in full (`{id, properties}`), as chunk palettes hold it.
 pub fn state_nbt(s: u16) -> Compound {
     let r = registry();
     let b = r.block_of(s);

@@ -124,10 +124,10 @@ fn entity_boxes<'a>(solids: &'a [Aabb], area: &Aabb) -> impl Iterator<Item = &'a
     solids.iter().filter(move |b| any && b.intersects(&test))
 }
 
-/// `noCollision(this, box)` turned round: a block, or an entity others collide with, is in
-/// the box (or touches it, for the entity).
-fn blocked(v: &dyn BlockView, solids: &[Aabb], feet: f64, area: &Aabb) -> bool {
-    view::has_collision_for(v, &Who::thing(feet), area) || entity_boxes(solids, area).next().is_some()
+/// `noCollision(this, box)` turned round: a block, the world border, or an entity others
+/// collide with is in the box (or touches it, for the entity).
+fn blocked(v: &dyn BlockView, solids: &[Aabb], pos: [f64; 3], area: &Aabb) -> bool {
+    view::has_collision_for(v, &Who::thing_at(pos), area) || entity_boxes(solids, area).next().is_some()
 }
 
 /// `FluidState.getHeightForCamera`: a source under a block with a sturdy bottom fills its
@@ -334,7 +334,9 @@ impl Entity {
             boxes.clear();
             let area = expand_towards(&bb, delta);
             boxes.extend(entity_boxes(solids, &area));
-            view::block_boxes_for(v, &Who::thing(self.pos[1]), &area, boxes);
+            let who = Who::thing_at(self.pos);
+            boxes.extend(who.walls(v.border(), &area));
+            view::block_boxes_for(v, &who, &area, boxes);
             motion::collide_with(delta, &bb, boxes)
         };
         let ml = len2(mv);
@@ -545,7 +547,7 @@ impl Sim {
             e.vel[1] -= e.gravity();
         }
         let bb = e.bb();
-        e.no_physics = blocked(v, solids, e.pos[1], &deflate(&bb, 1.0e-7));
+        e.no_physics = blocked(v, solids, e.pos, &deflate(&bb, 1.0e-7));
         if e.no_physics {
             e.towards_closest_space(v, [e.pos[0], (bb.min[1] + bb.max[1]) / 2.0, e.pos[2]], speed);
         }
@@ -593,7 +595,7 @@ impl Sim {
         let r = [fastrand::f32(), fastrand::f32(), fastrand::f32(), fastrand::f32()];
         let speed = fastrand::f32() * 0.2 + 0.1;
         let Some(e) = self.entities.get_mut(&id) else { return };
-        let colliding = blocked(v, solids, e.pos[1], &e.bb());
+        let colliding = blocked(v, solids, e.pos, &e.bb());
         if e.wet.eyes_in_water() {
             let m = e.vel;
             e.vel = [m[0] * 0.99_f32 as f64, (m[1] + 5.0e-4_f32 as f64).min(0.06_f32 as f64), m[2] * 0.99_f32 as f64];
@@ -609,7 +611,7 @@ impl Sim {
         }
         self.orb_follow(id);
         let Some(e) = self.entities.get_mut(&id) else { return };
-        if e.following.is_none() && colliding && blocked(v, solids, e.pos[1], &motion::moved(&e.bb(), e.vel)) {
+        if e.following.is_none() && colliding && blocked(v, solids, e.pos, &motion::moved(&e.bb(), e.vel)) {
             let bb = e.bb();
             e.towards_closest_space(v, [e.pos[0], (bb.min[1] + bb.max[1]) / 2.0, e.pos[2]], speed);
         }
@@ -959,6 +961,10 @@ impl Sim {
                         (false, false) => 0.7f64.min(y + 0.06),
                     };
                 }
+            }
+            Special::Hopper => {
+                self.hopper_touched(id, p);
+                return self.entities.contains_key(&id);
             }
             _ => {
                 if let Some(kind) = crate::game::mob::portal::kind_of(sp) {

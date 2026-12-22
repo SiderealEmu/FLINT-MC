@@ -5,6 +5,7 @@ use super::*;
 use crate::game::attribute as attr;
 use crate::game::command_out::CmdEvent;
 use crate::game::mob::Mob;
+use crate::game::mob::kinds::sulfur_cube;
 use crate::game::particle;
 
 type P = [i32; 3];
@@ -20,6 +21,11 @@ pub(crate) struct Boots {
 
 fn block_of(pos: [f64; 3]) -> P {
     pos.map(|c| c.floor() as i32)
+}
+
+/// How far Frost Walker freezes water at a level (`radius` in its file).
+fn frost_radius(level: u8) -> i32 {
+    (2 + level as i32).min(16)
 }
 
 /// Kinds of damage after which vanilla runs `doPostAttackEffects`.
@@ -96,7 +102,7 @@ impl Sim {
         let (on_ground, riding) = (p.snap.pos.on_ground, p.vehicle.is_some());
         let flying = p.is_flying() || p.fall_flying;
         if moved && frost > 0 && on_ground && !riding {
-            self.freeze_disk(id, pos, frost);
+            self.freeze_disk(id, pos, frost_radius(frost));
         }
         if soul == 0 {
             return;
@@ -144,13 +150,15 @@ impl Sim {
         tags().block("soul_speed_blocks").is_some_and(|t| t.contains(kind::block(s)))
     }
 
-    /// The same for the boots of mobs.
+    /// The same for the boots of mobs, and for sulfur cubes with blue ice inside: where a
+    /// mob is before it moves this tick (`baseTick`).
     pub(super) fn mob_boots_tick(&mut self) {
         let mut frozen = Vec::new();
         let mut souls = Vec::new();
         for (&id, m) in &mut self.mobs.list {
             let boots = &m.equipment[mob::slot::FEET];
-            if boots.is_empty() || m.removed {
+            let cold = sulfur_cube::freezes_water(m);
+            if boots.is_empty() && cold.is_none() || m.removed {
                 continue;
             }
             let (frost, soul) = (boots.enchantment("frost_walker"), boots.enchantment("soul_speed"));
@@ -158,16 +166,19 @@ impl Sim {
             if m.boots_at.replace(here) == Some(here) {
                 continue;
             }
-            if frost > 0 && m.on_ground && m.vehicle.is_none() {
-                frozen.push((id, m.pos, frost));
+            if m.on_ground && m.vehicle.is_none() {
+                frozen.extend(cold.map(|r| (id, m.pos, r)));
+                if frost > 0 {
+                    frozen.push((id, m.pos, frost_radius(frost)));
+                }
             }
             if soul > 0 {
                 souls.push((id, soul));
             }
         }
         if self.rules.bool("mob_griefing") {
-            for (id, pos, level) in frozen {
-                self.freeze_disk(id, pos, level);
+            for (id, pos, r) in frozen {
+                self.freeze_disk(id, pos, r);
             }
         }
         const ID: &str = "minecraft:enchantment.soul_speed/feet";

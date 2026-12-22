@@ -890,7 +890,7 @@ pub fn go_to_wanted_item(can: fn(&Mob) -> bool, speed: f32, interrupt: bool, max
     let max_sqr = (max_dist * max_dist) as f64;
     one_shot(&[(Mem::LookTarget, Registered), (Mem::WalkTarget, walk), (Mem::NearestVisibleWantedItem, Present), (Mem::ItemPickupCooldownTicks, Registered)], move |m, cx| {
         let Some(item) = m.ai.mind.entity(Mem::NearestVisibleWantedItem).and_then(|id| cx.scene.item(id)) else { return false };
-        if m.ai.mind.has(Mem::ItemPickupCooldownTicks) || !can(m) || m.dist_sqr(item.pos) >= max_sqr || !m.b.can_pick_up_loot(m) {
+        if m.ai.mind.has(Mem::ItemPickupCooldownTicks) || !can(m) || m.dist_sqr(item.pos) >= max_sqr || !cx.view.border().contains(item.pos[0].floor(), item.pos[2].floor()) || !m.b.can_pick_up_loot(m) {
             return false;
         }
         m.ai.mind.set(Mem::LookTarget, Val::Look(Tracker::item(item, true)));

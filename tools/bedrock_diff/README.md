@@ -51,6 +51,10 @@ bedrock_diff report [-out dir] [-expected file]     # report an earlier run agai
 bedrock_diff list                                   # the scripts
 ```
 
+- `-shard 2/4` plays the second of four parts of about the same length (CI plays the four
+  side by side).
+- Two servers never tick in step, so a script with an unexpected difference is played once
+  more, and only what differs both times counts; the rest is printed as a note.
 - Without `-bds`, Flint is tested alone: strict decoding and the checks, no comparison.
 - Without `-flint`, the scripts run against Mojang's server alone, which is how a new script
   is proved right before Flint is held to it.
@@ -96,7 +100,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 
 ## The scripts
 
-`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_trade.go`, `scenarios_itemuse.go`, `scenarios_equip.go`, `scenarios_mace.go`, `scenarios_spear.go`, `scenarios_enchant.go`, `scenarios_blockids.go`, `scenarios_horn.go`, `scenarios_effectends.go`, `scenarios_piston.go`, `scenarios_springs.go`, `scenarios_touch.go`, `scenarios_mount.go`, `scenarios_vehicle.go`, `scenarios_decor.go` and `scenarios_landing.go`.
+`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_trade.go`, `scenarios_itemuse.go`, `scenarios_equip.go`, `scenarios_mace.go`, `scenarios_spear.go`, `scenarios_enchant.go`, `scenarios_blockids.go`, `scenarios_horn.go`, `scenarios_effectends.go`, `scenarios_piston.go`, `scenarios_springs.go`, `scenarios_touch.go`, `scenarios_mount.go`, `scenarios_vehicle.go`, `scenarios_decor.go`, `scenarios_landing.go` and `scenarios_border.go`.
 
 | Script | What it plays |
 | --- | --- |
@@ -135,6 +139,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `spear` | a measurement: the spear's jab, its charge and Lunge |
 | `enchants` | a measurement: Frost Walker, Soul Speed, brittle ice, Thorns |
 | `golemstatue` | a copper golem statue posed, waxed, scraped and woken, and a copper golem built from a pumpkin on copper |
+| `cubebucket` | sulfur cubes caught with an empty bucket and let out again, empty and with a block inside |
 | `hornlodestone` | the eight goat horns and their cooldown, a compass bound to a lodestone that then breaks |
 | `pistons` | a measurement: a piston and a sticky piston move two blocks, packet by packet |
 | `springs` | a measurement of four minutes: sulfur springs of all kinds, coral on dry land, sniffer eggs |
@@ -163,6 +168,7 @@ not compared field by field. [docs/combat.md](../../docs/combat.md) has what the
 | `pvp2` | Sprint and Knockback pushes in every combination, victims in the air, critical hits at each point of a jump, reach in 0.2 block steps, shields raised 0 to 10 ticks before the hit |
 | `pvp3` | The damage of 49 items, knockback resistance, a stronger hit inside the hurt time, hits on a cow and a zombie |
 | `pvpj` | Flint alone, with its default Java combat rules: six fights that must give vanilla Java's numbers for Bedrock clients too (`tools/combat_bot.py` plays the same six with Java clients) |
+| `border` | Flint alone: Bedrock has no world border, so this checks what stands in for it (the unseen wall, its particles, the red fog, being put back), with a client that moves by its own physics |
 
 `pvp`, `pvp2` and `pvp3` compare Flint with Mojang's server, so Flint has to fight by
 Bedrock's rules for them. `BEDROCK_DIFF_FLINT_CONFIG` holds extra `flint.toml` text for a run:
@@ -170,7 +176,7 @@ Bedrock's rules for them. `BEDROCK_DIFF_FLINT_CONFIG` holds extra `flint.toml` t
 ```sh
 BEDROCK_DIFF_FLINT_CONFIG=$'[combat]\nrules = "bedrock"' \
   ./bedrock_diff run -flint ../../target/release/flint -bds bds -only pvp,pvp2,pvp3
-./bedrock_diff run -flint ../../target/release/flint -only pvpj
+./bedrock_diff run -flint ../../target/release/flint -only pvpj,border
 ```
 
 ### Other probes

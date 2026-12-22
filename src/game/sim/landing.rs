@@ -54,8 +54,8 @@ impl Sim {
             if hurt && on == Special::Honey {
                 self.block_landing_sound(id, pos, state);
             }
-            // (Next to nothing is not heard: 0.05 blocks are silent there, 0.1 are not, which
-            // can measure a hair less, as clients send their positions in single precision.)
+            // (Next to nothing is not heard: the 0.086 blocks off the edge of a boat are silent
+            // there, 0.1 are not, and a client's 0.1 is a little less.)
             if !hurt && fell >= 0.099 {
                 // Mojang's Bedrock server: others hear every landing, the hard ones as a "fall"
                 // (in creative too, where they do no harm).

@@ -250,9 +250,7 @@ impl Sim {
                 } else {
                     m.fire_ticks += 1;
                 }
-                if m.t.has(MobType::LIVING) {
-                    self.hurt_mob(id, 5.0, DamageKind::LightningBolt, None);
-                }
+                self.hurt_mob(id, 5.0, DamageKind::LightningBolt, None);
             }
             Struck::Simple(id) => {
                 // `Entity.thunderHit`: a tick more fire (eight seconds if that brings it to
@@ -333,8 +331,8 @@ impl Sim {
     /// `LightningRodBlock.updateNeighbours`: the block behind the rod's tip.
     fn rod_update_neighbours(&mut self, s: u16, p: P) {
         let front = opposite(facing(s));
-        let toward = self.initial_orientation(Some(front), None);
-        self.update_neighbors_toward(rel(p, front), kind::block(s), toward);
+        let way = self.set_out(Some(front), None);
+        self.update_neighbors_way(rel(p, front), kind::block(s), 6, way);
     }
 
     /// `LightningRodBlock.tick`: unpowered again.

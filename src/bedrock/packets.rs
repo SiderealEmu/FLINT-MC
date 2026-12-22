@@ -109,6 +109,8 @@ pub const DEATH_INFO: u32 = 189;
 pub const TOAST_REQUEST: u32 = 186;
 pub const UPDATE_ABILITIES: u32 = 187;
 pub const UPDATE_ADVENTURE_SETTINGS: u32 = 188;
+/// The fogs in force, by name (an empty list: only the biome's own).
+pub const PLAYER_FOG: u32 = 160;
 pub const ITEM_REGISTRY: u32 = 162;
 /// AvailableActorIdentifiers: the entity types the client knows (sent only when plugin
 /// models add their own).
@@ -123,6 +125,9 @@ pub const REQUEST_NETWORK_SETTINGS: u32 = 193;
 pub const JIGSAW_STRUCTURE_DATA: u32 = 313;
 pub const VOXEL_SHAPES: u32 = 337;
 pub const OPEN_SIGN: u32 = 303;
+pub const TRIM_DATA: u32 = 302;
+pub const PLAYER_LOCATION: u32 = 326;
+pub const LOCATOR_BAR: u32 = 341;
 pub const BOOK_EDIT: u32 = 97;
 pub const LECTERN_UPDATE: u32 = 125;
 

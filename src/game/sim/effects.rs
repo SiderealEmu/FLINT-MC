@@ -318,6 +318,7 @@ impl Sim {
             let x = from.x + (fastrand::f64() - 0.5) * diameter;
             let mut y = (from.y + (fastrand::f64() - 0.5) * diameter).clamp(low as f64, high as f64);
             let z = from.z + (fastrand::f64() - 0.5) * diameter;
+            let (x, z) = self.world.border().clamp(x, z);
             let (bx, bz) = (x.floor() as i32, z.floor() as i32);
             let mut by = y.floor() as i32;
             let mut landed = false;

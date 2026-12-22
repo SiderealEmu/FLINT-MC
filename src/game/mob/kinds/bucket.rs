@@ -1,19 +1,16 @@
-//! `Bucketable`: mobs a water bucket catches (fish, axolotls, tadpoles). The bucket keeps
-//! what the mob was like; `sim/buckets.rs` lets it out again.
+//! `Bucketable`: mobs a bucket catches (fish, axolotls, tadpoles, sulfur cubes). The bucket
+//! keeps what the mob was like; `sim/buckets.rs` lets it out again.
 
-use super::animal::ItemRef;
 use super::{Interact, own_sound};
 use crate::game::ItemStack;
 use crate::game::mob::scene::Ent;
 use crate::game::mob::{Cx, Mob, leash};
 use crate::nbt::{Compound, Tag};
 
-static WATER_BUCKET: ItemRef = ItemRef::new("water_bucket");
-
-/// `Bucketable.bucketMobPickup`: a water bucket used on the mob catches it. None: the click
+/// `Bucketable.bucketMobPickup`: the right bucket used on the mob catches it. None: the click
 /// means something else.
 pub fn pickup(m: &mut Mob, cx: &mut Cx, _player: &Ent, item: &ItemStack) -> Option<Interact> {
-    if !WATER_BUCKET.is(item.id) || !m.alive() || m.removed {
+    if item.is_empty() || item.info().name != m.b.bucket() || !m.alive() || m.removed {
         return None;
     }
     if !m.silent {

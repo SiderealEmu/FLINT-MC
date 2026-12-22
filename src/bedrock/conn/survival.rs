@@ -209,9 +209,6 @@ pub(super) const PLAYER_FLAGS: i64 =
 pub(super) const MAX_AIR: i32 = 300;
 /// Actor data key: how strongly the powder snow overlay shows (0..1).
 const KEY_FREEZING_EFFECT_STRENGTH: u32 = 120;
-const KEY_LAST_DEATH_POS: u32 = 127;
-const KEY_LAST_DEATH_DIMENSION: u32 = 128;
-const KEY_HAS_DIED: u32 = 129;
 const KEY_AIR: u32 = 7;
 /// Actor data keys for players: their flags (bit 1: asleep) and the bed they sleep in.
 const KEY_PLAYER_FLAGS: u32 = 26;
@@ -219,6 +216,9 @@ const KEY_BED_POSITION: u32 = 28;
 /// Actor data keys of the interact button of touch screens: its text, and a byte beside
 /// it (gophertunnel's name for key 141, FireworkShooterID, is out of date).
 const KEY_INTERACT_TEXT: u32 = 100;
+const KEY_LAST_DEATH_POS: u32 = 127;
+const KEY_LAST_DEATH_DIMENSION: u32 = 128;
+const KEY_HAS_DIED: u32 = 129;
 const KEY_INTERACT_BUTTON: u32 = 141;
 const PLAYER_FLAG_SLEEP: u8 = 2;
 /// Actor data type of block positions.
@@ -1075,8 +1075,9 @@ impl Conn {
     pub(super) fn container_close(&mut self, r: &mut Reader) -> DResult<()> {
         let window = r.u8()?;
         let mut ty = r.u8()?;
-        if matches!(self.screen, Some((w, MenuKind::Merchant | MenuKind::Mount { .. })) if w == window) {
-            // BDS answers a trading or mount screen's close with container type "none" (-9).
+        if matches!(self.screen, Some((w, _)) if w == window) {
+            // BDS answers the close of every screen but the player's own with container type
+            // "none" (-9).
             ty = 0xf7;
         }
         self.inv_open = false;
@@ -1230,6 +1231,10 @@ impl Conn {
             if ch(1) {
                 send(2, data[1]);
             }
+            // The experience the furnace holds is the server's business; BDS says 0 too.
+            if ch(0) && ch(1) && ch(2) && ch(3) {
+                send(3, 0);
+            }
         } else if kind == MenuKind::Crafter {
             // Bedrock shows the switched-off slots and the powered look from the block actor.
             let [x, y, z] = self.screen_block;
@@ -1247,8 +1252,9 @@ impl Conn {
             if ch(1) {
                 send(1, data[1]);
             }
-            if ch(3) {
-                send(2, data[3]);
+            // The full tank: 0 for a stand without fuel, told again at each blaze powder.
+            if ch(3) || ch(1) && data[1] == data[3] {
+                send(2, if data[1] > 0 { data[3] } else { 0 });
             }
         }
     }
@@ -1502,6 +1508,7 @@ impl Conn {
             b.bool(true); // auto jump
         });
         self.own_data();
+        self.tell_last_death();
         let speed = self.speed;
         self.attributes(&[
             ("minecraft:movement", speed, f32::MAX, 0.1),
@@ -1533,31 +1540,15 @@ impl Conn {
         let flags = body_flags(&self.look, false, self.sneaking, self.air);
         let (id, air) = (self.id, self.air.clamp(i16::MIN as i32, MAX_AIR) as i16);
         let freezing = (self.look.frozen as f32 / 140.0).clamp(0.0, 1.0);
-        // The recovery compass points at the last death, in the dimension it happened in.
-        // (Of two dimensions that are one to Bedrock the other one does not count.)
-        let death = self.own.last_death.as_ref().map(|(dim, p)| match Dim::from_key(dim) {
-            Some(d) if d == self.dim || d.bedrock_id() != self.dim.bedrock_id() => (true, d.bedrock_id(), *p),
-            _ => (false, 0, [0; 3]),
-        });
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
-            b.uvar(if death.is_some() { 6 } else { 3 });
+            b.uvar(3);
             meta(b, META_FLAGS, META_T_I64);
             b.zz64(flags);
             meta(b, KEY_AIR, META_T_I16);
             b.i16_le(air);
             meta(b, KEY_FREEZING_EFFECT_STRENGTH, META_T_F32);
             b.f32_le(freezing);
-            if let Some((there, dim, p)) = death {
-                meta(b, KEY_LAST_DEATH_POS, META_T_POS);
-                b.zz32(p[0]);
-                b.zz32(p[1]);
-                b.zz32(p[2]);
-                meta(b, KEY_LAST_DEATH_DIMENSION, META_T_I32);
-                b.zz32(dim);
-                meta(b, KEY_HAS_DIED, META_T_BYTE);
-                b.u8(there as u8);
-            }
             b.uvar(0);
             b.uvar(0);
             b.uvar64(0);
@@ -1614,6 +1605,27 @@ impl Conn {
             b.f32_le(width);
             meta(b, KEY_HEIGHT, META_T_F32);
             b.f32_le(height);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+    }
+
+    /// Where recovery compasses point: the player's last death.
+    pub(super) fn tell_last_death(&mut self) {
+        let Some((dim, [x, y, z])) = self.last_death else { return };
+        // Of two dimensions that are one to Bedrock the other one does not count.
+        let there = dim == self.dim || dim.bedrock_id() != self.dim.bedrock_id();
+        let id = self.id;
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(3);
+            meta(b, KEY_LAST_DEATH_POS, META_T_POS);
+            b.block_pos(x, y, z);
+            meta(b, KEY_LAST_DEATH_DIMENSION, META_T_I32);
+            b.zz32(dim.bedrock_id());
+            meta(b, KEY_HAS_DIED, META_T_BYTE);
+            b.u8(there as u8);
             b.uvar(0);
             b.uvar(0);
             b.uvar64(0);
@@ -1901,7 +1913,7 @@ impl Conn {
     pub(super) fn remove_entities(&mut self, ids: &[i32]) {
         for &id in ids {
             self.tnt.remove(&id);
-            if self.entities.remove(&id) || (id != self.id && self.others.contains_key(&id) && self.stage == Stage::Playing) {
+            if self.entities.remove(&id) {
                 self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
             }
         }

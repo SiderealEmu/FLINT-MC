@@ -182,7 +182,7 @@ pub(super) struct CmdState {
     /// The world seed (`/seed`).
     pub seed: i64,
     pub bars: bossbar::Bars,
-    pub border: border::Borders,
+    pub borders: border::Borders,
     pub tick: tick::TickRate,
     /// Spectators looking through another entity (`/spectate`): player -> target.
     pub cameras: HashMap<i32, i32>,
@@ -240,7 +240,7 @@ pub(super) struct CmdState {
 impl CmdState {
     pub fn new(dir: &std::path::Path, settings: CmdSettings, features: crate::game::features::Features, control: Arc<Control>) -> Self {
         let function_level = settings.function_permission_level;
-        let border = border::Borders::load(dir, settings.max_world_size.clamp(1, border::ABSOLUTE_MAX));
+        let borders = border::Borders::load(dir, settings.max_world_size);
         if let Some((enabled, disabled)) = &settings.initial_packs {
             packs::init_selection(dir, enabled, disabled);
         }
@@ -254,7 +254,7 @@ impl CmdState {
             ips: HashMap::new(),
             seed: read_seed(dir),
             bars: bossbar::Bars::load(dir),
-            border,
+            borders,
             tick: tick::TickRate::default(),
             cameras: HashMap::new(),
             forced: forceload::ForcedLevels::load(dir),
@@ -288,7 +288,7 @@ impl CmdState {
         self.scores.save();
         self.storage.save();
         self.bars.save();
-        self.border.save();
+        self.borders.save();
         self.forced.save();
         self.fns.save();
         self.stopwatches.save();
@@ -876,7 +876,7 @@ impl Sim {
 
     /// Command-side work each tick: the world borders.
     pub(in crate::game::sim) fn tick_commands(&mut self) {
-        self.cmd.border.tick();
+        self.tick_borders();
         self.adjust_world_spawn();
         // Vanilla runs scheduled functions in the level tick, once the game time moved on.
         self.tick_schedule();

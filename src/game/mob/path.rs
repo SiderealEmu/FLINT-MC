@@ -286,7 +286,7 @@ impl<'a> Finder<'a> {
         if let Some(&c) = self.collisions.get(&k) {
             return c;
         }
-        let c = view::has_collision_for(self.v, &Who::thing(self.m.pos[1]), bb);
+        let c = view::has_collision_for(self.v, &Who::thing_at(self.m.pos), bb);
         self.collisions.insert(k, c);
         c
     }

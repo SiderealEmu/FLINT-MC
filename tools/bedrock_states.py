@@ -48,6 +48,9 @@ def states(name, props):
         return None, {'minecraft:corner': 'none' if p['shape'] == 'straight' else p['shape']}
     if name == 'repeater':
         return None, {'locked': p['locked'] == 'true'}
+    if name == 'hopper':
+        # The table has it the other way round: the bit is set while a signal holds it.
+        return None, {'toggle_bit': p['enabled'] == 'false'}
     if name == 'scaffolding':
         return None, {'bottom': p['bottom'] == 'true'}
     if name == 'moving_piston':

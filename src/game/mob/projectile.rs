@@ -914,7 +914,7 @@ impl Behavior for ProjectileBehavior {
             Some(Class::Arrow) => {
                 c.insert("life", Tag::Short(p.life as i16));
                 if let Some(s) = p.last_state {
-                    c.insert("inBlockState", Tag::Compound(crate::world::chunk::state_nbt(s)));
+                    c.insert("inBlockState", crate::world::chunk::state_tag(s));
                 }
                 c.insert("shake", Tag::Byte(p.shake as i8));
                 c.insert("inGround", Tag::Byte(p.in_ground as i8));

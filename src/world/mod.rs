@@ -6,6 +6,7 @@
 //! new terrain costs almost no RAM, and the template's network encoding is built once.
 //! Saves use vanilla's 26.x format so the same world opens in vanilla and in Flint.
 
+pub mod border;
 pub mod chunk;
 pub mod dim;
 pub mod dimgen;
@@ -176,6 +177,8 @@ pub struct World {
     #[allow(dead_code)]
     pub dir: PathBuf,
     spawn: Arc<Mutex<Spawn>>,
+    /// Where each dimension ends (shared by all of them).
+    borders: Arc<border::Borders>,
     compression_level: u32,
     started: Instant,
     /// Block entities that work on their own (furnaces, brewing stands...) in loaded chunks.
@@ -193,6 +196,8 @@ pub struct World {
     /// after they are unloaded (nothing changes a chunk that isn't loaded), so mobs streaming
     /// through a portal don't have the chunks around its far side read again and again.
     portals_known: Mutex<HashSet<ChunkPos>>,
+    /// Boxes of blocks that reach out of their own block for now: open shulker boxes.
+    pub lids: Lids,
     /// Scheduled block and fluid ticks of loaded chunks.
     pub ticks: Mutex<ticks::Ticks>,
     /// The game time in ticks (scheduled tick delays count from it).
@@ -208,6 +213,29 @@ pub struct World {
     /// Which chunks changed when, once a plugin asked (`changed_chunks`).
     changes: Changes,
     _lock: Option<std::fs::File>,
+}
+
+/// The collision boxes (least and greatest corner) of open shulker boxes, which stand up to
+/// half a block out of their own block.
+#[derive(Default)]
+pub struct Lids {
+    any: AtomicBool,
+    boxes: RwLock<Vec<[[f64; 3]; 2]>>,
+}
+
+impl Lids {
+    pub fn set(&self, boxes: Vec<[[f64; 3]; 2]>) {
+        self.any.store(!boxes.is_empty(), Ordering::Relaxed);
+        *self.boxes.write() = boxes;
+    }
+
+    /// Calls `f` with every one. (There is hardly ever one: this is a single load then.)
+    #[inline]
+    pub fn each(&self, mut f: impl FnMut([f64; 3], [f64; 3])) {
+        if self.any.load(Ordering::Relaxed) {
+            self.boxes.read().iter().for_each(|b| f(b[0], b[1]));
+        }
+    }
 }
 
 /// Counts chunk changes for plugins that keep up with the world (maps). Off, and free but
@@ -607,8 +635,10 @@ impl World {
             store: Mutex::new(RegionStore::new(region_dir)),
             dir: dir.to_path_buf(),
             spawn: Arc::new(Mutex::new(Spawn { set: spawn, now: spawn })),
+            borders: Arc::new(border::Borders::new()),
             compression_level,
             started: Instant::now(),
+            lids: Default::default(),
             tickers: Mutex::new(HashMap::new()),
             portals: Mutex::new(HashMap::new()),
             portals_known: Mutex::new(HashSet::new()),
@@ -661,6 +691,7 @@ impl World {
         });
         let Terrain { template, pipeline, flat, flat_generator, flat_pipeline } = terrain;
         let world = Self {
+            lids: Default::default(),
             dim: d,
             flat_world: overworld.flat_world,
             debug: pipeline.as_ref().is_some_and(|p| p.generator.is_debug()),
@@ -679,6 +710,7 @@ impl World {
             store: Mutex::new(RegionStore::new(d.folder(dir).join("region"))),
             dir: dir.to_path_buf(),
             spawn: overworld.spawn.clone(),
+            borders: overworld.borders.clone(),
             compression_level: overworld.compression_level,
             started: overworld.started,
             tickers: Mutex::new(HashMap::new()),
@@ -731,6 +763,22 @@ impl World {
     pub fn spawn(&self) -> (f64, f64, f64) {
         let [x, y, z] = self.spawn_point().pos;
         (x as f64 + 0.5, y as f64, z as f64 + 0.5)
+    }
+
+    /// Where this dimension ends.
+    #[inline]
+    pub fn border(&self) -> border::Edges {
+        self.borders.get(self.dim)
+    }
+
+    /// Where any dimension of this world ends, open or not.
+    pub fn border_of(&self, d: dim::Dim) -> border::Edges {
+        self.borders.get(d)
+    }
+
+    /// The game moves a dimension's border (`/worldborder`, every tick while it moves).
+    pub fn set_border(&self, d: dim::Dim, e: border::Edges) {
+        self.borders.set(d, e);
     }
 
     /// Move the world spawn (`/setworldspawn`) and record it in level.dat.

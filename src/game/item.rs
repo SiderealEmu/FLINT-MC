@@ -31,6 +31,14 @@ pub fn full_form(name: &str, v: Tag) -> Tag {
     }
 }
 
+/// Give the keys of `c` that lack a namespace Minecraft's (also after the `!` of a removal).
+fn named(c: &mut Compound) {
+    for (k, _) in c.0.iter_mut().filter(|(k, _)| !k.contains(':')) {
+        let (not, name) = k.strip_prefix('!').map_or(("", k.as_str()), |n| ("!", n));
+        *k = format!("{not}minecraft:{name}").into();
+    }
+}
+
 impl ItemStack {
     pub const EMPTY: ItemStack = ItemStack { id: 0, count: 0, components: None };
 
@@ -203,6 +211,16 @@ impl ItemStack {
         };
         let components = c.compound("components").filter(|c| !c.0.is_empty()).map(|c| {
             let mut c = Box::new(c.clone());
+            // Ids typed without a namespace (`/summon`, `/data`) are Minecraft's own.
+            named(&mut c);
+            for (_, v) in c.0.iter_mut().filter(|(k, _)| k == "minecraft:enchantments" || k == "minecraft:stored_enchantments") {
+                if let Tag::Compound(e) = v {
+                    match e.0.iter_mut().find(|(k, _)| k == "levels") {
+                        Some((_, Tag::Compound(l))) => named(l),
+                        _ => named(e),
+                    }
+                }
+            }
             for (k, v) in c.0.iter_mut().filter(|(k, _)| k == "minecraft:potion_contents") {
                 *v = full_form(&k[10..], std::mem::replace(v, Tag::Byte(0)));
             }

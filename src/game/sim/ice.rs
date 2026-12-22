@@ -102,9 +102,9 @@ impl Sim {
         }
     }
 
-    /// Frost Walker (`ReplaceDisk`): still water around the block under `feet` freezes.
-    pub(super) fn freeze_disk(&mut self, by: i32, feet: [f64; 3], level: u8) {
-        let r = (2 + level as i32).min(16);
+    /// `ReplaceDisk`, for Frost Walker and sulfur cubes with blue ice inside: still water
+    /// less than `r` blocks around the block under `feet` freezes.
+    pub(super) fn freeze_disk(&mut self, by: i32, feet: [f64; 3], r: i32) {
         let (cx, y, cz) = (feet[0].floor() as i32, feet[1].floor() as i32 - 1, feet[2].floor() as i32);
         let ice = kind::default_state("frosted_ice");
         for z in cz - r..=cz + r {

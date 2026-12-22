@@ -3,7 +3,6 @@
 //! block events. Block behaviour (redstone, fluids, plants...) plugs in through the dispatch
 //! functions at the bottom.
 
-use super::wire_experiment::Orientation;
 use super::*;
 use crate::data::behavior::{self, Support};
 use crate::game::kind::{self, Kind};
@@ -87,16 +86,17 @@ pub fn axis(d: u8) -> u8 {
     d >> 1
 }
 
-/// One entry of the updater. `toward` is the way the signal travels, which only worlds with
-/// the redstone experiment know (wire_experiment.rs).
 #[derive(Clone, Copy, Debug)]
 enum Upd {
     Shape { dir: u8, nstate: u16, pos: P, npos: P, flags: u32, limit: i32 },
-    Simple { pos: P, block: u16, toward: Option<Orientation> },
-    Full { state: u16, pos: P, block: u16, moved: bool, toward: Option<Orientation> },
+    Simple { pos: P, block: u16, way: Way },
+    Full { state: u16, pos: P, block: u16, way: Way, moved: bool },
     /// Neighbours of `src` in update order, skipping `skip` (6 = none); `idx` is the next one.
-    Multi { src: P, block: u16, skip: u8, idx: u8, toward: Option<Orientation> },
+    Multi { src: P, block: u16, way: Way, skip: u8, idx: u8 },
 }
+
+/// Which way an update travels, where the world has `redstone_experiments`.
+pub(super) type Way = Option<super::wire_experiment::Orientation>;
 
 /// Vanilla `CollectingNeighborUpdater` state.
 #[derive(Default)]
@@ -143,6 +143,8 @@ pub struct Engine {
     pub pending_water: HashMap<P, u8>,
     /// Queued block events (vanilla `blockEvent`): position, block, two parameters.
     pub block_events: VecDeque<(P, u16, i32, i32)>,
+    /// Shulker boxes that are open or moving: how many tenths open, and whether opening.
+    pub box_lids: std::collections::BTreeMap<P, (u8, bool)>,
     /// Redstone torches toggled in the last 60 ticks (burnout), with the game time.
     pub torch_toggles: VecDeque<(P, u64)>,
     /// Comparator output signals (their block entity's `OutputSignal`).
@@ -420,30 +422,29 @@ impl Sim {
                 self.exec_shape_update(dir, pos, npos, nstate, flags, limit);
                 false
             }
-            Upd::Simple { pos, block, toward } => {
+            Upd::Simple { pos, block, way } => {
                 let state = self.bs(pos);
-                self.exec_neighbor_changed(state, pos, block, false, toward);
+                self.exec_neighbor_changed(state, pos, block, way, false);
                 false
             }
-            Upd::Full { state, pos, block, moved, toward } => {
-                self.exec_neighbor_changed(state, pos, block, moved, toward);
+            Upd::Full { state, pos, block, way, moved } => {
+                self.exec_neighbor_changed(state, pos, block, way, moved);
                 false
             }
-            Upd::Multi { src, block, skip, idx, toward } => {
+            Upd::Multi { src, block, way, skip, idx } => {
                 let dir = UPDATE_ORDER[idx as usize];
                 let mut next = idx + 1;
                 if (next as usize) < 6 && UPDATE_ORDER[next as usize] == skip {
                     next += 1;
                 }
-                // Without a direction one is drawn for all six (the experiment only).
-                let toward = toward.or_else(|| self.initial_orientation(if skip < 6 { Some(opposite(skip)) } else { None }, None));
-                if let Upd::Multi { idx, toward: t, .. } = &mut self.eng.upd.stack[i] {
-                    *idx = next;
-                    *t = toward;
+                // An update that has no way of its own sets out in any, the same for all six.
+                let out = way.or_else(|| self.set_out((skip < 6).then(|| opposite(skip)), None));
+                if let Upd::Multi { idx, way, .. } = &mut self.eng.upd.stack[i] {
+                    (*idx, *way) = (next, out);
                 }
                 let npos = rel(src, dir);
                 let state = self.bs(npos);
-                self.exec_neighbor_changed(state, npos, block, false, toward.map(|o| o.with_front(dir)));
+                self.exec_neighbor_changed(state, npos, block, out.map(|o| o.with_front(dir)), false);
                 (next as usize) < 6
             }
         }
@@ -451,38 +452,38 @@ impl Sim {
 
     /// `updateNeighborsAt`: every neighbour in update order.
     pub(super) fn update_neighbors_at(&mut self, p: P, block: u16) {
-        self.update_neighbors_except_toward(p, block, 6, None);
-    }
-
-    /// `updateNeighborsAt` with the way the signal travels.
-    pub(super) fn update_neighbors_toward(&mut self, p: P, block: u16, toward: Option<Orientation>) {
-        self.update_neighbors_except_toward(p, block, 6, toward);
+        self.update_neighbors_except(p, block, 6);
     }
 
     /// `updateNeighborsAtExceptFromFacing` (`skip` 6 = none).
-    pub(super) fn update_neighbors_except_toward(&mut self, p: P, block: u16, skip: u8, toward: Option<Orientation>) {
+    pub(super) fn update_neighbors_except(&mut self, p: P, block: u16, skip: u8) {
+        self.update_neighbors_way(p, block, skip, None);
+    }
+
+    /// The same, for an update that travels a certain way.
+    pub(super) fn update_neighbors_way(&mut self, p: P, block: u16, skip: u8, way: Way) {
         let idx = if UPDATE_ORDER[0] == skip { 1 } else { 0 };
-        self.add_and_run(Upd::Multi { src: p, block, skip, idx, toward });
+        self.add_and_run(Upd::Multi { src: p, block, way, skip, idx });
     }
 
     /// `neighborChanged(pos, block)`: the block at `p` hears that `block` next to it changed.
     pub(super) fn neighbor_changed(&mut self, p: P, block: u16) {
-        self.neighbor_changed_toward(p, block, None);
+        self.neighbor_changed_way(p, block, None);
     }
 
     /// `neighborChanged(pos, block, orientation)`.
-    pub(super) fn neighbor_changed_toward(&mut self, p: P, block: u16, toward: Option<Orientation>) {
-        self.add_and_run(Upd::Simple { pos: p, block, toward });
+    pub(super) fn neighbor_changed_way(&mut self, p: P, block: u16, way: Way) {
+        self.add_and_run(Upd::Simple { pos: p, block, way });
     }
 
     /// `neighborChanged(state, pos, block, movedByPiston)`.
     pub(super) fn neighbor_changed_state(&mut self, state: u16, p: P, block: u16, moved: bool) {
-        self.neighbor_changed_state_toward(state, p, block, moved, None);
+        self.neighbor_changed_full(state, p, block, None, moved);
     }
 
     /// `neighborChanged(state, pos, block, orientation, movedByPiston)`.
-    pub(super) fn neighbor_changed_state_toward(&mut self, state: u16, p: P, block: u16, moved: bool, toward: Option<Orientation>) {
-        self.add_and_run(Upd::Full { state, pos: p, block, moved, toward });
+    pub(super) fn neighbor_changed_full(&mut self, state: u16, p: P, block: u16, way: Way, moved: bool) {
+        self.add_and_run(Upd::Full { state, pos: p, block, way, moved });
     }
 
     /// `neighborShapeChanged`: the block at `p` re-checks its shape against `npos`.
@@ -648,7 +649,7 @@ impl Sim {
     // ---------- behaviour dispatch ----------
 
     /// Vanilla `neighborChanged`.
-    fn exec_neighbor_changed(&mut self, state: u16, p: P, block: u16, moved: bool, toward: Option<Orientation>) {
+    fn exec_neighbor_changed(&mut self, state: u16, p: P, block: u16, way: Way, moved: bool) {
         if registry().is_custom(state) {
             // Plugin blocks hear redstone through their plugin (sim/plugins.rs).
             self.plugin_block_neighbor_changed(state, p);
@@ -663,7 +664,7 @@ impl Sim {
                 self.structure_block_neighbor_changed(state, p);
             }
             Kind::Liquid => self.liquid_neighbor_changed(state, p),
-            k => self.redstone_neighbor_changed(k, state, p, block, moved, toward),
+            k => self.redstone_neighbor_changed(k, state, p, block, way, moved),
         }
         if behavior::fluid(state).0 != 0 && kind::of(state) != Kind::Liquid {
             // Waterlogged blocks keep their fluid moving (vanilla does it from updateShape;

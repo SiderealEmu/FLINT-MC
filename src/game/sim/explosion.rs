@@ -73,6 +73,9 @@ impl BlockView for Cache<'_> {
     fn height(&self, kind: usize, x: i32, z: i32) -> i32 {
         self.view.height(kind, x, z)
     }
+    fn border(&self) -> crate::world::border::Edges {
+        self.view.border()
+    }
 }
 
 /// What sets an explosion apart from a plain one (`explode_ext`).
@@ -270,7 +273,6 @@ impl Sim {
             Target::Player(i) | Target::Mob(i) | Target::Simple(i) => i,
         });
         let kind = blast_damage(damage, by).kind;
-        let difficulty = self.s.difficulty;
         for (t, pos, bb, from) in found {
             let d = (pos[0] - center[0]).powi(2) + (pos[1] - center[1]).powi(2) + (pos[2] - center[2]).powi(2);
             let dist = d.sqrt() / r2;
@@ -290,18 +292,11 @@ impl Sim {
             let push = (1.0 - dist) * exposure as f64 * blast.knockback() as f64;
             match t {
                 Target::Player(id) => {
-                    // Explosion damage always scales with difficulty for players.
-                    let scaled = match difficulty {
-                        0 => 0.0,
-                        1 => (damage / 2.0 + 1.0).min(damage),
-                        3 => damage * 1.5,
-                        _ => damage,
-                    };
-                    if damages && scaled > 0.0 {
+                    if damages && damage > 0.0 {
                         // A shield faces the blast, not whoever lit it.
-                        self.eng.damage_from = Some(super::shield::DamageFrom { pos: center, direct_living: None, piercing: false });
+                        self.eng.damage_from = Some(super::shield::DamageFrom::at(center, None));
                         source.inspect(|&s| self.note_direct_of(s)); // the death message's blast source
-                        self.hurt(id, scaled, kind, by, 0.0);
+                        self.hurt(id, damage, kind, by, 0.0);
                     }
                     let Some(p) = self.players.get_mut(&id) else { continue };
                     if p.dead {
@@ -311,6 +306,7 @@ impl Sim {
                     // `SimpleExplosionDamageCalculator.getKnockbackMultiplier`: not who flies.
                     let k = if blast != Blast::Normal && p.is_flying() { 0.0 } else { push * (1.0 - resist) };
                     let v = [dir[0] * k, dir[1] * k, dir[2] * k];
+                    p.pushed(v);
                     p.send(Event::Impulse(v));
                     // `ServerPlayer.onExplosionHit`: a wind charge's blast spares the fall that
                     // follows from above where it hit (`setIgnoreFallDamageFromCurrentImpulse`).
@@ -479,7 +475,7 @@ impl Sim {
             e.vel[1] -= 0.04;
         }
         let from = e.pos;
-        let who = crate::game::collide::Who::thing(e.pos[1]);
+        let who = crate::game::collide::Who::thing_at(e.pos);
         let m = physics::move_box_for(&world, &who, &physics::Aabb::at(e.pos, TNT_SIZE, TNT_SIZE), e.vel);
         for a in 0..3 {
             e.pos[a] += m.delta[a];

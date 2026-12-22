@@ -61,7 +61,7 @@ pub use bindings::flint::plugin::types::{
     TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
 };
 
-pub use bindings::flint::plugin::types::{BlockClick, DamageOutcome, FishOutcome, FishWaitOutcome, TagKind};
+pub use bindings::flint::plugin::types::{BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, TagKind};
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
 impl From<Outcome> for DamageOutcome {
@@ -91,7 +91,7 @@ pub mod prelude {
         Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome, StructureBlock, StructureMotion, Toast,
         ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
-    pub use crate::{BlockClick, DamageOutcome, FishOutcome, FishWaitOutcome, TagKind};
+    pub use crate::{BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, TagKind};
     pub use crate::{block_property, db, http, permission};
 }
 
@@ -744,6 +744,19 @@ impl Entity {
     pub fn teleport(&self, to: Location) {
         server::teleport(self.id, to)
     }
+    /// What this plugin keeps on the entity under a key.
+    pub fn data(&self, key: &str) -> Option<String> {
+        server::get_data(DataHolder::Entity(self.id), key)
+    }
+    /// Keep something on the entity for as long as it lives, saved with the world. (Not on
+    /// a player: keep that with `server::storage_set`, under the player's uuid.)
+    pub fn set_data(&self, key: &str, value: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Entity(self.id), key, Some(value))
+    }
+    /// Take away what this plugin keeps on the entity under a key.
+    pub fn remove_data(&self, key: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Entity(self.id), key, None)
+    }
     /// Take it out of the world without drops (not for players).
     pub fn remove(&self) -> bool {
         server::remove_entity(self.id)
@@ -974,6 +987,7 @@ impl CustomBlock {
             holds: None,
             property: None,
             waterlogs: false,
+            keeps_data: false,
         }
     }
     /// What it is made of, which also sets how hard it is to that material's usual
@@ -1058,6 +1072,13 @@ impl CustomBlock {
     /// block but a solid cube.
     pub fn waterlogs(mut self) -> CustomBlock {
         self.waterlogs = true;
+        self
+    }
+    /// Plugins can keep data on it ([`BlockPos::set_data`]): how fast it runs, whose it is.
+    /// The data goes where the block goes and is gone when it breaks. (A block that holds
+    /// items can keep data without this.) Pistons cannot push such a block.
+    pub fn keeps_data(mut self) -> CustomBlock {
+        self.keeps_data = true;
         self
     }
     /// It holds items, as a chest or a furnace does: `.holds(BlockHolds::chest(3))`. The
@@ -1748,6 +1769,20 @@ impl BlockPos {
     pub fn next(&self, to: Direction) -> BlockPos {
         let (x, y, z) = to.step();
         self.offset(x, y, z)
+    }
+    /// What this plugin keeps on the block under a key (see [`BlockPos::set_data`]).
+    pub fn data(&self, key: &str) -> Option<String> {
+        server::get_data(DataHolder::Block(*self), key)
+    }
+    /// Keep something on the block, which is saved with the world, goes where the block goes
+    /// and is gone when the block is. Works for plugin blocks with `keeps_data` or `holds`
+    /// and for vanilla's chests, signs, furnaces and the like; fails for any other.
+    pub fn set_data(&self, key: &str, value: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Block(*self), key, Some(value))
+    }
+    /// Take away what this plugin keeps on the block under a key.
+    pub fn remove_data(&self, key: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Block(*self), key, None)
     }
     /// The middle of the block.
     pub fn center(&self) -> Location {

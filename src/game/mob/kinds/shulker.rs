@@ -35,7 +35,7 @@ const COVERED: &str = "minecraft:covered";
 const NO_COLOR: u8 = 16;
 /// `Direction`, by its 3D data value.
 const DOWN: u8 = 0;
-const STEP: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
+pub const STEP: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
 
 /// What a shulker keeps between ticks.
 #[derive(Clone, Copy, Debug, Default)]
@@ -119,7 +119,7 @@ fn size(m: &Mob) -> f32 {
 
 /// `getProgressDeltaAabb`: the shell of a shulker at `pos` opening along `dir`, between two
 /// amounts (-1: all of it).
-fn shell(size: f32, dir: u8, from: f32, to: f32, pos: [f64; 3]) -> Aabb {
+pub fn shell(size: f32, dir: u8, from: f32, to: f32, pos: [f64; 3]) -> Aabb {
     let s = size as f64;
     let (most, least) = (from.max(to) as f64, from.min(to) as f64);
     let mut b = Aabb { min: [-s * 0.5, 0.0, -s * 0.5], max: [s * 0.5, s, s * 0.5] };
@@ -236,6 +236,9 @@ pub fn teleport(m: &mut Mob, cx: &mut Cx) -> bool {
     for _ in 0..5 {
         let to = from.map(|c| c + m.rng.range(-8, 8));
         if to[1] <= cx.dim.min_y || !cx.view.loaded(to[0], to[2]) || !registry().info(cx.view.block(to[0], to[1], to[2])).has(bflag::AIR) {
+            continue;
+        }
+        if !cx.view.border().contains_block(to) {
             continue;
         }
         let cell = Aabb { min: to.map(|c| c as f64), max: to.map(|c| c as f64 + 1.0) };

@@ -34,6 +34,10 @@ pub trait Goal: Send + Any {
     fn tick(&mut self, _m: &mut Mob, _cx: &mut Cx) {}
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
+    #[cfg(test)]
+    fn name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
 }
 
 /// `Goal.adjustedTickDelay`: goals that do not tick every tick run every other tick.
@@ -128,6 +132,11 @@ impl GoalSelector {
     }
     pub fn running<G: Goal>(&self) -> bool {
         self.goals.iter().any(|w| w.running && w.goal.as_any().is::<G>())
+    }
+    /// The goals that are running, for the messages of tests.
+    #[cfg(test)]
+    pub fn running_names(&self) -> Vec<&'static str> {
+        self.goals.iter().filter(|w| w.running).map(|w| w.goal.name().rsplit("::").next().unwrap()).collect()
     }
     /// Whether any goal is running.
     pub fn any_running(&self) -> bool {

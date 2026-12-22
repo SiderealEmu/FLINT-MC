@@ -5,8 +5,10 @@
 
 use super::inventory;
 use super::mob::{Mob, motion};
+use super::physics::Aabb;
 use super::player::Player;
 use crate::data::blocks::{flag, registry};
+use crate::world::border::Edges;
 
 /// How an entity takes powder snow.
 #[derive(Clone, Copy)]
@@ -32,24 +34,37 @@ pub struct Who<'a> {
     /// How far it has fallen: more than 2.5 blocks and powder snow stops it.
     pub fallen: f64,
     pub snow: Snow<'a>,
+    /// Its x and z: how near the world border it is, which is solid to whoever is inside
+    /// (not to nobody in particular).
+    pub at: Option<[f64; 2]>,
 }
 
 impl<'a> Who<'a> {
     /// Nobody (`CollisionContext.empty`): scaffolding is solid, powder snow is not.
-    pub const NONE: Who<'static> = Who { feet: f64::INFINITY, descending: false, fallen: 0.0, snow: Snow::Sinks };
+    pub const NONE: Who<'static> = Who { feet: f64::INFINITY, descending: false, fallen: 0.0, snow: Snow::Sinks, at: None };
 
     /// A thing that is not alive, with its feet here.
     pub fn thing(feet: f64) -> Who<'static> {
         Who { feet, ..Who::NONE }
     }
 
+    /// A thing that is not alive, standing here.
+    pub fn thing_at(pos: [f64; 3]) -> Who<'static> {
+        Who { at: Some([pos[0], pos[2]]), ..Who::thing(pos[1]) }
+    }
+
     pub fn mob(m: &'a Mob) -> Who<'a> {
-        Who { feet: m.pos[1], descending: m.crouching, fallen: m.fall_distance, snow: Snow::Mob(m) }
+        Who { feet: m.pos[1], descending: m.crouching, fallen: m.fall_distance, snow: Snow::Mob(m), at: Some([m.pos[0], m.pos[2]]) }
     }
 
     pub fn player(p: &Player) -> Who<'static> {
         let boots = p.inv.slots[inventory::FEET].info().name == "leather_boots";
-        Who { feet: p.snap.pos.y, descending: p.env.sneaking, fallen: p.fall_distance, snow: if boots { Snow::Boots } else { Snow::Sinks } }
+        Who { feet: p.snap.pos.y, descending: p.env.sneaking, fallen: p.fall_distance, snow: if boots { Snow::Boots } else { Snow::Sinks }, at: Some([p.snap.pos.x, p.snap.pos.z]) }
+    }
+
+    /// The walls of the world border it meets on its way through `area`.
+    pub fn walls(&self, border: Edges, area: &Aabb) -> impl Iterator<Item = Aabb> + use<> {
+        self.at.and_then(|[x, z]| border.walls(x, z, area)).into_iter().flatten()
     }
 
     /// `CollisionContext.isAbove` for a shape whose top is at `top`.

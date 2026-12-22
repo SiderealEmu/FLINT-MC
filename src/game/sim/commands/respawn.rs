@@ -30,9 +30,9 @@ impl Sim {
     pub(in crate::game::sim) fn adjust_world_spawn(&mut self) {
         let set = self.world.spawn_as_set();
         let mut now = set;
-        let border = self.cmd.border.of(set.dim);
-        if !border.contains(set.pos[0] as f64, set.pos[2] as f64) {
-            let (x, z) = (border.center[0].floor() as i32, border.center[1].floor() as i32);
+        let border = self.world.border_of(set.dim);
+        if !border.contains_block(set.pos) {
+            let [x, z] = border.center().map(|c| c.floor() as i32);
             let top = self.worlds.get(set.dim).with_loaded_chunk(ChunkPos::of_block(x, z), |c| {
                 c.top(crate::world::chunk::HM_MOTION_BLOCKING, x, z)
             });
@@ -53,7 +53,7 @@ impl Sim {
             _ => {}
         }
         let mut radius = self.rules.int("respawn_radius").max(0);
-        let to_border = self.cmd.border.distance(spawn[0] as f64, spawn[2] as f64).floor().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
+        let to_border = self.world.border().distance(spawn[0] as f64, spawn[2] as f64).floor().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
         if to_border < radius {
             radius = to_border;
         }

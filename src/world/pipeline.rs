@@ -1040,7 +1040,7 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
             None => match crate::data::block_entities::of_block(r.block_of(state).name) {
                 Some(ty) => {
                     let mut be = Compound::new();
-                    be.insert("id", Tag::String(format!("minecraft:{ty}")));
+                    be.insert("id", Tag::String(crate::data::block_entities::full_id(ty)));
                     be
                 }
                 None => continue,

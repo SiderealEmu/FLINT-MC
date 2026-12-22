@@ -32,6 +32,7 @@ fn players_in_two_dimensions() {
     let mut t = sim("dims");
     let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
     let (b, mut rb) = join(&mut t, [2.5, -60.0, 0.5]);
+    t.track_players();
     drain(&mut ra);
     drain(&mut rb);
 
@@ -41,9 +42,8 @@ fn players_in_two_dimensions() {
     assert_eq!(changes(&ea), vec![(Dim::Nether, false)], "the traveller's client changes dimension");
     let Some(Event::ChangeDimension(c)) = ea.iter().map(|e| &**e).find(|e| matches!(e, Event::ChangeDimension(_))) else { unreachable!() };
     assert_eq!(c.world.dim(), Dim::Nether, "chunks now come from the Nether's world");
-    assert!(c.others.is_empty(), "nobody else is in the Nether");
     let eb = drain(&mut rb);
-    assert!(eb.iter().any(|e| matches!(&**e, Event::PlayerDimension(p) if p.id == a && p.dim == Dim::Nether)), "others hear the player left");
+    assert!(eb.iter().any(|e| matches!(&**e, Event::PlayersHidden(l) if l[..] == [a])), "others lose the player's body");
     assert_eq!(t.players[&a].snap.dim, Dim::Nether);
 
     // Each level only sees its own players; everyone is still online.
@@ -76,7 +76,7 @@ fn players_in_two_dimensions() {
     assert_eq!(changes(&drain(&mut rb)), vec![(Dim::Nether, false)]);
     assert_eq!(t.players[&b].snap.dim, Dim::Nether);
     // `a` sees `b` arrive.
-    assert!(drain(&mut ra).iter().any(|e| matches!(&**e, Event::PlayerDimension(p) if p.id == b && p.dim == Dim::Nether)));
+    assert!(drain(&mut ra).iter().any(|e| matches!(&**e, Event::PlayerShown(p) if p.id == b && p.dim == Dim::Nether)));
     // Selectors without a position see every dimension; the console's `/tp` (overworld)
     // brings a player back.
     t.console_command(&format!("tp p{a} 0.5 -60 0.5"), false);

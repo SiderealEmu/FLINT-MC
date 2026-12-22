@@ -5,6 +5,7 @@ use crate::data::blocks::registry;
 use crate::data::generated as ids;
 use crate::game::collide::{self, Who};
 use crate::game::physics::Aabb;
+use crate::world::border::Edges;
 use crate::world::chunk::Chunk;
 use crate::world::{ChunkPos, World};
 use std::cell::RefCell;
@@ -24,10 +25,16 @@ pub trait BlockView {
     fn biome(&self, _x: i32, _y: i32, _z: i32) -> u8 {
         0
     }
+    /// Calls `f` with the box of every open shulker box (`World::lids`).
+    fn lids(&self, _f: &mut dyn FnMut(Aabb)) {}
     /// Whether a block in the box (corners included) may pass the test: false only when
     /// none does. Chunks answer from their sections' palettes, without reading blocks.
     fn may_have(&self, _min: [i32; 3], _max: [i32; 3], _f: &dyn Fn(u16) -> bool) -> bool {
         true
+    }
+    /// The world's border (none in views without one).
+    fn border(&self) -> Edges {
+        Edges::NONE
     }
 }
 
@@ -112,12 +119,18 @@ impl BlockView for Region<'_> {
     fn biome(&self, x: i32, y: i32, z: i32) -> u8 {
         self.with(x >> 4, z >> 4, |c| c.map_or(0, |c| c.biome(x, y, z)))
     }
+    fn lids(&self, f: &mut dyn FnMut(Aabb)) {
+        self.world.lids.each(|min, max| f(Aabb { min, max }));
+    }
     fn may_have(&self, min: [i32; 3], max: [i32; 3], f: &dyn Fn(u16) -> bool) -> bool {
         let low = crate::world::min_y();
         let (y0, y1) = ((min[1] - low).max(0) >> 4, (max[1] - low).min(crate::world::height() - 1) >> 4);
         (min[0] >> 4..=max[0] >> 4).any(|cx| {
             (min[2] >> 4..=max[2] >> 4).any(|cz| self.with(cx, cz, |c| c.is_some_and(|c| (y0..=y1).any(|s| c.sections[s as usize].blocks.may_have(f)))))
         })
+    }
+    fn border(&self) -> Edges {
+        self.world.border()
     }
 }
 
@@ -149,6 +162,7 @@ pub fn block_boxes_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb, out
             }
         }
     }
+    v.lids(&mut |b| out.extend(Some(b).filter(|b| b.intersects(area))));
 }
 
 /// Whether a box overlaps any block's collision shape (vanilla `noCollision`, blocks only).
@@ -156,9 +170,12 @@ pub fn has_collision<V: BlockView + ?Sized>(v: &V, area: &Aabb) -> bool {
     has_collision_for(v, &Who::NONE, area)
 }
 
-/// Whether a box overlaps a block `who` collides with (vanilla `noCollision(entity, box)`,
-/// blocks only).
+/// Whether a box overlaps a block `who` collides with, or the world border where it is near
+/// it (vanilla `noCollision(entity, box)`, without other entities).
 pub fn has_collision_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb) -> bool {
+    if who.at.is_some_and(|[x, z]| v.border().in_wall(x, z, area)) {
+        return true;
+    }
     let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
     let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
     let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
@@ -177,7 +194,9 @@ pub fn has_collision_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb) -
             }
         }
     }
-    false
+    let mut hit = false;
+    v.lids(&mut |b| hit |= b.intersects(area));
+    hit
 }
 
 /// Where a ray from `from` to `to` first hits a block's collision shape (or a fluid's

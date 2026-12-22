@@ -263,6 +263,9 @@ fn yaw_toward(from: [f64; 3], at: P) -> f32 {
 pub(super) struct Live<'a>(pub(super) &'a World);
 
 impl BlockView for Live<'_> {
+    fn lids(&self, f: &mut dyn FnMut(Aabb)) {
+        self.0.lids.each(|min, max| f(Aabb { min, max }));
+    }
     fn block(&self, x: i32, y: i32, z: i32) -> u16 {
         self.0.get_block(x, y, z)
     }
@@ -274,6 +277,9 @@ impl BlockView for Live<'_> {
     }
     fn height(&self, _kind: usize, _x: i32, _z: i32) -> i32 {
         0
+    }
+    fn border(&self) -> crate::world::border::Edges {
+        self.0.border()
     }
 }
 
@@ -288,8 +294,7 @@ struct Body {
 
 const PLAYER: Body = Body { half: 0.3, height: 1.8, player: true };
 
-/// `DismountHelper.findSafeDismountLocation` for someone standing in block `p` (Flint
-/// does not check the world border here).
+/// `DismountHelper.findSafeDismountLocation` for someone standing in block `p`.
 fn safe_spot(v: &Live, p: P, careful: bool, body: Body) -> Option<[f64; 3]> {
     let here = v.block(p[0], p[1], p[2]);
     if careful && dangerous(here) {
@@ -319,7 +324,7 @@ fn safe_spot(v: &Live, p: P, careful: bool, body: Body) -> Option<[f64; 3]> {
     if body.player && (in_tag("invalid_spawn_inside", here) || in_tag("invalid_spawn_inside", v.block(p[0], p[1] + 1, p[2]))) {
         return None;
     }
-    Some(pos)
+    v.border().contains_box(&bb).then_some(pos)
 }
 
 /// `Direction.isFacingAngle`.

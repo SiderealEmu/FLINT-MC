@@ -37,15 +37,50 @@ Nothing is installed on any client. What the clients cannot be told is listed un
 | Critical hit | Falling, off the ground, weapon at least 90% recharged, not sprinting. The weapon's damage x1.5 (enchantments are not multiplied). | Falling and off the ground, sprinting or not. Everything x1.5, enchantments too. |
 | Sprint hit | A recharged hit while sprinting throws the target half a block more along the attacker's look. | The same idea with Bedrock's numbers (0.6 flat instead of 0.4). |
 | Sweeping | A recharged sword swing from the ground hits everyone within a block of the target for 1 (more with Sweeping Edge) and pushes them. | None. |
-| Knockback | 0.4 away from the attacker, 0.4 up from the ground and nothing in the air. Each Knockback level and a sprint hit add half a block along the attacker's look. | 0.4 away from the attacker and 0.4 up, also in the air (half the target's own motion carries over). A sprint hit adds 0.4, each Knockback level 0.46. Always away from the attacker's position. |
+| Knockback | 0.4 away from the attacker, 0.36 up from the ground and nothing in the air; half of the target's own motion carries over. Each Knockback level and a sprint hit add half a block along the attacker's look. | 0.4 away from the attacker and 0.4 up, also in the air (half the target's own motion carries over). A sprint hit adds 0.4, each Knockback level 0.46. Always away from the attacker's position. |
 | Blocked by a shield | Nothing happens to the attacker. | The attacker is thrown back (0.6 flat, 0.4 up). |
 
 Shared by both: armour and toughness (Bedrock uses Java's formula, measured), Fire Aspect,
 weapon wear, the 5 ticks a shield needs to come up, an axe knocking a shield down for 5
 seconds, and reach.
 
-Mobs are hit by the same rules as players. Mobs hitting players keep Java's knockback in
-both rule sets.
+Mobs are hit by the same rules as players, and a mob's hit pushes a player by them too.
+
+What mobs do to players also depends on the difficulty, by vanilla's rule: on easy half of
+it and one more (never more than all of it), on hard half as much again, on peaceful
+nothing. Explosions and sonic booms go by it whoever caused them. What players do to each
+other is the same on every difficulty.
+
+Zombies, husks, zombified piglins and piglins with a spear in hand charge with it, by the
+same numbers as a player's charge at half the reach and a fifth of the speed: they lower it
+ten blocks away, run past their target, turn off and come again
+(`src/game/mob/goals/spear.rs`, `src/game/mob/brain/spear.rs`). The spear pushes 0.4 along
+the way it points, on both editions.
+
+## How harm moves a player
+
+Java's server keeps a speed for each player: every tick it moves its own copy of the player on
+from where the client last was, without any keys, and puts it back. What is left is gravity's
+pull (−0.0784 for somebody standing), the rise and fall of a jump, a slide down a ladder, the
+drag of water, and whatever pushed the player. Every push starts from it, which is why
+somebody standing is thrown 0.36 up and not 0.4, and somebody in mid-jump goes on with the
+jump. Flint keeps the same (`src/game/sim/player_motion.rs`). At the end of the tick:
+
+- **A hit** from somewhere (a blow, an arrow, a potion, thorns, a falling block, `/damage ...
+  by` or `at`) throws the player 0.4 away from it: a projectile the way it flew, a rocket,
+  potion or blow away from where it is. A `mob_attack` from nowhere throws any way. It also
+  tilts a Java player's view, unless a shield stopped it. What a mob has on top (a ravager, a
+  hoglin's toss, an iron golem's throw, the Punch enchantment) is added before it is sent.
+- **A snowball** pushes without hurting. Eggs and ender pearls do nothing (by `"bedrock"`
+  knockback they push too).
+- **Harm that does not push** (fire, lava, poison, cactus, hunger, falls, blasts) still sends
+  the player that speed: a runner stops short. Drowning does not even do that. Mojang's Bedrock
+  server leaves Bedrock players alone here, and so does Flint.
+- **A stronger hit within the half second** takes its difference in health and moves nobody.
+- **A player's own hit** tells the target at once, and the server then forgets the push, so the
+  next one starts from what was there before. A sweep, a mob and an arrow leave theirs.
+
+`tools/push_bot.py` checks all of it, on Flint and on vanilla.
 
 ## Reach
 
@@ -131,11 +166,11 @@ on every measured hit. What is left:
 
   | Fight | Damage | Push (x, up, z) |
   |---|---|---|
-  | Fist | 1 | 0, 0.4, 0.4 |
-  | Iron sword, recharged | 6 | 0, 0.4, 0.4 |
-  | Iron sword again 10 ticks later (not recharged) | 4.59 (5.26 after 11 ticks) | 0, 0.4, 0.4 |
+  | Fist | 1 | 0, 0.36, 0.4 |
+  | Iron sword, recharged | 6 | 0, 0.36, 0.4 |
+  | Iron sword again 10 ticks later (not recharged) | 4.59 (5.26 after 11 ticks) | 0, 0.36, 0.4 |
   | Iron sword while sprinting | 6 | 0, 0.4, 0.7 |
-  | Iron sword while falling (critical) | 9 | 0, 0.4, 0.4 |
+  | Iron sword while falling (critical) | 9 | 0, 0.36, 0.4 |
   | Iron sword with Knockback II | 6 | 0, 0.4, 1.2 |
 
   These are vanilla Java's numbers. The Bedrock clients also get the cooldown meter (about
@@ -169,8 +204,6 @@ Things only the client decides, which a server cannot change without a mod:
 - **Movement** (sprint speed, jump height, swimming) is simulated by each client. The two
   games agree on the basics, and Flint does not correct either.
 
-Not built yet: Bedrock viewers do not see another player's raised shield.
-
 ## Code
 
 - `src/game/combat.rs`: the rules and all the arithmetic (cooldown, damage, critical hits,
@@ -178,7 +211,9 @@ Not built yet: Bedrock viewers do not see another player's raised shield.
   Mojang's measured numbers.
 - `src/game/sim/spear.rs`, `mace.rs`: the spear's jab and charge, the mace's smash.
 - `src/game/sim/melee.rs`: `Player.attack` for player and mob targets, reach, the sweep,
-  sounds, the server-side motion vanilla keeps for players (jumps), the Bedrock meter.
+  sounds, the Bedrock meter.
+- `src/game/sim/player_motion.rs`: the speed the server keeps for each player, what harm and
+  hits do to it, and when the client hears of it.
 - `src/config.rs`: the `[combat]` section.
 - Front ends: `src/java/conn.rs` (punch packet), `src/bedrock/conn.rs` (swing and missed
   swing), which only translate packets.

@@ -284,6 +284,14 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
         c.insert("map_name_index", Tag::Int(id as i32));
         c.insert("map_display_players", Tag::Byte(1));
     }
+    if let Some(t) = s.component("sulfur_cube_content") {
+        // The block in the cube in a bucket: the client puts this text under the name.
+        let name = strip(t.as_compound().map_or_else(|| t.as_str(), |c| c.str("id")).unwrap_or(""));
+        let lang = crate::text::lang();
+        if let Some(text) = lang.get(&format!("block.minecraft.{name}")).or_else(|| lang.get(&format!("item.minecraft.{name}"))) {
+            c.insert("ColorID", Tag::String(text.clone()));
+        }
+    }
     if let Some(cost) = s.component("repair_cost").and_then(Tag::as_i64) {
         c.insert("RepairCost", Tag::Int(cost as i32));
     }
@@ -847,6 +855,37 @@ mod le {
             }
             _ => return Err(DecodeError("bad nbt tag")),
         })
+    }
+}
+
+/// The body of TrimData: every armour trim pattern and material, as Mojang's Bedrock server
+/// 1.26.71 lists them (a material with its text colour).
+pub fn trim_data(b: &mut Vec<u8>) {
+    const PATTERNS: [&str; 18] =
+        ["bolt", "flow", "host", "shaper", "raiser", "wayfinder", "tide", "rib", "eye", "coast", "wild", "snout", "spire", "vex", "sentry", "dune", "silence", "ward"];
+    const MATERIALS: [(&str, &str, &str); 11] = [
+        ("quartz", "h", "quartz"),
+        ("iron", "i", "iron_ingot"),
+        ("netherite", "j", "netherite_ingot"),
+        ("redstone", "m", "redstone"),
+        ("copper", "n", "copper_ingot"),
+        ("gold", "p", "gold_ingot"),
+        ("emerald", "q", "emerald"),
+        ("diamond", "s", "diamond"),
+        ("lapis", "t", "lapis_lazuli"),
+        ("amethyst", "u", "amethyst_shard"),
+        ("resin", "v", "resin_brick"),
+    ];
+    b.uvar(PATTERNS.len() as u32);
+    for p in PATTERNS {
+        b.str(&format!("minecraft:{p}_armor_trim_smithing_template"));
+        b.str(p);
+    }
+    b.uvar(MATERIALS.len() as u32);
+    for (id, colour, item) in MATERIALS {
+        b.str(id);
+        b.str(&format!("\u{a7}{colour}"));
+        b.str(&format!("minecraft:{item}"));
     }
 }
 

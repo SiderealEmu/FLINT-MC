@@ -305,6 +305,9 @@ pub struct Camel;
 pub static CAMEL: Camel = Camel;
 
 impl Behavior for Camel {
+    fn can_be_a_baby(&self, m: &Mob) -> bool {
+        m.ty != ty::CAMEL_HUSK
+    }
     fn create(&self, m: &mut Mob) {
         state_mut(m);
         m.ai.mover.kind = MoveKind::Custom;

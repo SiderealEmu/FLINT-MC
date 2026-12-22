@@ -298,7 +298,8 @@ fn a_blown_up_heart_makes_its_creaking_twitch() {
     run(&mut t, 1);
     assert_ne!(block(&t, HEART), "creaking_heart");
     let ev = drain(&mut rx);
-    assert_eq!((heard(&ev, "entity.creaking.twitch"), heard(&ev, "entity.creaking.death")), (1, 0));
+    let (creaking, player) = (t.mobs.list.get(&c).map(|m| (m.pos, m.health, m.removed)), t.players[&p].snap.pos);
+    assert_eq!((heard(&ev, "entity.creaking.twitch"), heard(&ev, "entity.creaking.death")), (1, 0), "{creaking:?} {player:?}");
     assert!((20..=24).contains(&experience(&t)), "{} experience", experience(&t));
     run(&mut t, 45);
     assert_eq!(heard(&drain(&mut rx), "entity.creaking.death"), 1);
