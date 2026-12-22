@@ -443,7 +443,7 @@ impl Sim {
                 s.shrink(1);
                 p.inv.set(slot, s);
             }
-            self.anchor_charge(at, state);
+            self.anchor_charge(at, state, Some(id));
             self.swing_java(id);
             return Use::Done;
         }
@@ -471,8 +471,10 @@ impl Sim {
     }
 
     /// `RespawnAnchorBlock.charge`.
-    fn anchor_charge(&mut self, at: P, state: u16) {
-        self.set_and_update(at, kind::set_int(state, "charges", kind::get_int(state, "charges") + 1));
+    pub(super) fn anchor_charge(&mut self, at: P, state: u16, by: Option<i32>) {
+        let charged = kind::set_int(state, "charges", kind::get_int(state, "charges") + 1);
+        self.set_and_update(at, charged);
+        self.game_event_at(GameEvent::BlockChange, at, GameCtx::by_block(by, charged));
         self.sound_at(center(at), "block.respawn_anchor.charge", "respawn_anchor.charge", 1.0, 1.0);
     }
 

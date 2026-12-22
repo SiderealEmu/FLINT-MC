@@ -3,8 +3,8 @@
 //! `ServerGamePacketListenerImpl.handleMoveVehicle`, `PlayerRideableJumping`).
 //!
 //! A Java client moves the mount it steers itself and tells the server where it went; the
-//! server walks the mount there (`client_moves`) and otherwise only turns it and plays its
-//! part of the ride. A Bedrock client leaves the moving to the server, as Mojang's own
+//! server walks the mount there (`follow`) and otherwise only turns it and plays its part of
+//! the ride. A Bedrock client leaves the moving to the server, as Mojang's own
 //! server has it: the mount then runs the same rules here that a Java client runs there,
 //! from the stick and the jump key the rider holds (`travel_ridden`).
 
@@ -12,13 +12,13 @@ use super::kinds::Kind;
 use super::scene::Ent;
 use super::types_gen::{id, meta};
 use super::vehicle::boat::key;
-use super::{Action, Cx, Mob, motion, sin, wrap_degrees};
+use super::leash::is_alive;
+use super::{Aabb, Cx, Mob, MobType, motion, sin, wrap_degrees};
 use crate::nbt::{Compound, Tag};
 
 /// Where a client that steers a vehicle says it went (Java `MOVE_VEHICLE`).
 #[derive(Clone, Copy, Debug)]
 pub struct ClientMove {
-    pub player: i32,
     pub pos: [f64; 3],
     pub yaw: f32,
     pub pitch: f32,
@@ -26,19 +26,16 @@ pub struct ClientMove {
     pub on_ground: Option<bool>,
 }
 
-/// What a player steering a living mount asked for since the mount's last tick.
+/// What a mount keeps about the player steering it.
 #[derive(Clone, Debug)]
 pub struct Steer {
-    pub moves: Vec<ClientMove>,
-    /// `START_RIDING_JUMP`: the client let go of the jump key with this charge (0 to 100).
-    pub jump: Option<i32>,
     /// How long a Bedrock rider has held the jump key (-1: not held).
     pub held: i32,
 }
 
 impl Default for Steer {
     fn default() -> Self {
-        Steer { moves: Vec::new(), jump: None, held: -1 }
+        Steer { held: -1 }
     }
 }
 
@@ -68,64 +65,59 @@ pub fn rider(m: &Mob, cx: &Cx) -> Option<Rider> {
     Some(Rider { ent, input })
 }
 
-/// One step of `handleMoveVehicle`: the vehicle moves through the world to where the client
-/// says it is. A client that ends up more than a quarter block from where the server gets,
-/// or inside something the vehicle was not inside before, is put back and told where the
-/// vehicle is. `first_good` is where the vehicle was at the start of the tick. Whether the
-/// move was taken.
-pub fn follow(m: &mut Mob, cx: &mut Cx, mv: &ClientMove, first_good: [f64; 3]) -> bool {
-    let old = m.pos;
-    let far = [mv.pos[0] - first_good[0], mv.pos[1] - first_good[1], mv.pos[2] - first_good[2]];
-    let moved2 = far[0] * far[0] + far[1] * far[1] + far[2] * far[2];
-    let vel2 = m.vel[0] * m.vel[0] + m.vel[1] * m.vel[1] + m.vel[2] * m.vel[2];
-    if moved2 - vel2 > 100.0 {
-        // "moved too quickly"
-        cx.push(Action::VehiclePos { player: mv.player, vehicle: m.id });
-        return false;
+/// `isClientAuthoritative`: a player's client moves it, not the server.
+pub fn client_driven(m: &Mob, cx: &Cx) -> bool {
+    if let super::kinds::Kind::Boat(b) = &m.kind {
+        return super::vehicle::boat::client_driven(m, b);
     }
-    let old_box = m.bb();
-    let was_clear = motion::colliders_at(m, cx.view, cx.scene, &old_box).is_empty();
-    motion::do_move(m, cx, [mv.pos[0] - old[0], mv.pos[1] - old[1], mv.pos[2] - old[2]]);
+    let player = m.controller.filter(|_| m.steer.is_some() && !m.controlled_by_mob);
+    player.is_some_and(|p| !cx.scene.riders.iter().any(|r| r.player == p && r.server))
+}
+
+/// `Entity.getKnownMovement`: its own motion, or what the player steering it last did.
+pub fn known_movement(m: &Mob, cx: &Cx) -> [f64; 3] {
+    match m.controller.and_then(|c| cx.scene.get(c)) {
+        Some(c) if c.player && is_alive(m) => cx.scene.known_movement(c),
+        _ => m.vel,
+    }
+}
+
+/// A move of a steered vehicle that was taken.
+pub struct Went {
+    pub way: [f64; 3],
+    /// The vehicle's box, if nothing holds it up and it does not fly (its rider is thrown out
+    /// if that goes on for too long).
+    pub hovers: Option<Aabb>,
+}
+
+/// One step of `handleMoveVehicle`: the vehicle moves by `way` through the world, to where the
+/// client says it is. None: the client ends up more than a quarter block from where the server
+/// gets, or inside something the vehicle was not inside before, and the vehicle stays.
+pub fn follow(m: &mut Mob, cx: &mut Cx, mv: &ClientMove, way: [f64; 3]) -> Option<Went> {
+    let (old, old_box, held_up) = (m.pos, m.bb(), m.v_collision_below);
+    if m.t.has(MobType::LIVING) && motion::on_climbable(m, cx.view) {
+        m.fall_distance = 0.0;
+    }
+    motion::client_move(m, cx, way);
     // The vertical difference is never held against the client (vanilla's check
     // `yDist > -0.5 || yDist < 0.5` is always true).
     let (xd, zd) = (mv.pos[0] - m.pos[0], mv.pos[2] - m.pos[2]);
-    let fail = xd * xd + zd * zd > 0.0625;
-    // isEntityCollidingWithAnythingNew: something in the box the client asks for that the
-    // old box did not touch.
-    let new_box = motion::deflate(&m.bb_at(mv.pos), 1.0e-5_f32 as f64);
-    let old_small = motion::deflate(&old_box, 1.0e-5_f32 as f64);
-    let new_hit = motion::colliders_at(m, cx.view, cx.scene, &new_box).iter().any(|o| !o.intersects(&old_small));
+    let strays = xd * xd + zd * zd > 0.0625;
     m.yaw = wrap_degrees(mv.yaw);
     m.pitch = wrap_degrees(mv.pitch);
-    if (fail && was_clear) || new_hit {
+    if strays && motion::colliders_at(m, cx.view, cx.scene, &old_box).is_empty() || motion::enters(m, cx.view, cx.scene, &old_box, &m.bb_at(mv.pos)) {
         m.pos = old;
         m.moves.pop();
-        cx.push(Action::VehiclePos { player: mv.player, vehicle: m.id });
-        return false;
+        return None;
     }
     m.pos = mv.pos;
-    m.on_ground = mv.on_ground.unwrap_or(m.on_ground);
-    true
-}
-
-/// The start of a steered mount's tick: the jump and the moves its rider's client sent.
-/// (The way down counts as a fall when the tick applies the blocks along these moves.)
-pub fn client_moves(m: &mut Mob, cx: &mut Cx) {
-    let Some(s) = m.steer.as_mut() else { return };
-    let jump = s.jump.take();
-    let moves = std::mem::take(&mut s.moves);
-    if let Some(scale) = jump {
-        let b = m.b;
-        if scale > 0 && b.can_ride_jump(m) {
-            b.ride_jump(m, cx, scale);
-        }
+    if let Some(on_ground) = mv.on_ground {
+        m.on_ground = on_ground;
     }
-    let first_good = m.pos;
-    for mv in moves {
-        if m.controller == Some(mv.player) {
-            follow(m, cx, &mv, first_good);
-        }
-    }
+    let way = [0, 1, 2].map(|a| m.pos[a] - old[a]);
+    motion::fall_after_move(m, cx, way[1]);
+    let hovers = mv.on_ground.is_some() && way[1] >= -0.03125 && !held_up && !m.no_gravity && !(m.ty == id::HAPPY_GHAST && !m.is_baby());
+    Some(Went { way, hovers: hovers.then(|| m.bb()) })
 }
 
 /// `LocalPlayer.aiStep` for a rider whose jump key the server reads: holding it charges the

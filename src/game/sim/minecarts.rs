@@ -13,11 +13,11 @@
 use super::mobs::{Env, mob_ent};
 use super::*;
 use crate::game::gameevent::GameEvent;
-use crate::game::mob::scene::{Ent, Scene};
+use crate::game::mob::scene::Scene;
 use crate::game::mob::types_gen::id as ty;
 use crate::game::mob::vehicle::boat;
 use crate::game::mob::vehicle::minecart::{self as mc, Cargo};
-use crate::game::mob::view::{BlockView, Region};
+use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, Mob, SpawnReason};
 
 /// What a cart needs to know of something its reach box touches.

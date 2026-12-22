@@ -42,6 +42,8 @@ struct Motion {
     asked: [f64; 3],
     /// It hung on a ladder or the like: no fall.
     climbs: bool,
+    /// It came back off a slime block, a bed or, with the attribute, anything.
+    bounced: bool,
 }
 
 /// The state behind `playAmethystStepSound`.
@@ -197,11 +199,28 @@ impl Sim {
         const NOT: ([f64; 3], bool) = ([0.0; 3], false);
         let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return NOT };
         p.melee.slid = [0.0; 3];
-        // `Entity.rideTick`; somebody asleep does not go anywhere either.
-        if p.vehicle.is_some() || p.sleep.bed.is_some() {
-            p.melee.server_vel = [0.0; 3];
-            // (Above a seat there is no ground.)
-            p.melee.grounded &= p.vehicle.is_none();
+        // Somebody asleep does not go anywhere, but sculk hears how the mattress gives. Nor does a
+        // rider (`Entity.rideTick` stops it, and its own tick then only pulls at it).
+        if p.sleep.bed.is_some() && p.vehicle.is_none() {
+            let (v, g, at) = (p.melee.server_vel, p.pull(), p.feet());
+            let Some(p) = self.players.get(&id) else { return NOT };
+            let m = self.server_travel(p, v, g);
+            if let Some(p) = self.players.get_mut(&id) {
+                p.melee.server_vel = m.vel;
+            }
+            if m.bounced {
+                self.player_bounced(id, [0, 1, 2].map(|i| at[i] + m.moved[i]));
+            }
+            return NOT;
+        }
+        if p.vehicle.is_some() {
+            p.melee.grounded = false;
+            let g = p.pull();
+            let Some(p) = self.players.get(&id) else { return NOT };
+            let vel = self.server_travel(p, [0.0; 3], g).vel;
+            if let Some(p) = self.players.get_mut(&id) {
+                p.melee.server_vel = vel;
+            }
             return NOT;
         }
         let v = &mut p.melee.server_vel;
@@ -220,6 +239,7 @@ impl Sim {
         if p.melee.grounded && plain && p.env.held == [0.0; 3] && v[0] == 0.0 && v[2] == 0.0 && v[1] < 0.0 && -v[1] <= g && p.effect(effect::LEVITATION).is_none() && self.held_up(id) {
             let Some(p) = self.players.get_mut(&id) else { return NOT };
             p.melee.server_vel[1] = -g * motion::modified_friction(0.98, p.attr(attr::AIR_DRAG_MODIFIER) as f32) as f64;
+            p.melee.stopped_below = true;
             return NOT;
         }
         let Some(p) = self.players.get(&id) else { return NOT };
@@ -229,10 +249,17 @@ impl Sim {
         p.melee.server_vel = m.vel;
         p.melee.slid = m.moved;
         p.melee.grounded = m.grounded;
+        if m.asked[1] != 0.0 {
+            p.melee.stopped_below = m.grounded;
+        }
         p.env.held = [0.0; 3];
         if m.climbs {
             p.end_fall();
         }
+        if m.bounced {
+            self.player_bounced(id, pos);
+        }
+        let Some(p) = self.players.get_mut(&id) else { return NOT };
         let gone = motion::len2(m.moved);
         if gone > 1.0e-7 || motion::len2(m.asked) - gone < 1.0e-7 {
             p.record_move(Move { from: p.feet(), to: pos, asked: Some(m.asked) });
@@ -254,14 +281,15 @@ impl Sim {
     }
 
     /// `restituteMovementAfterCollisions`: what is left of speed `v` under gravity `g` after a
-    /// move that began at `from` and may have met something.
-    pub(super) fn rebound(&self, p: &Player, v: [f64; 3], went: &Went, from: [f64; 3], g: f64) -> [f64; 3] {
+    /// move that began at `from` and may have met something, and whether it bounced off that.
+    pub(super) fn rebound(&self, p: &Player, v: [f64; 3], went: &Went, from: [f64; 3], g: f64) -> ([f64; 3], bool) {
         let (asked, moved) = (went.asked, went.moved);
         let bouncy = if p.env.sneaking { 0.0 } else { p.attr(attr::BOUNCINESS) };
-        let mut after = v;
+        let (mut after, mut bounced) = (v, false);
         for axis in [0, 2] {
             if !motion::mth_equal(asked[axis], moved[axis]) {
                 after[axis] = -v[axis] * bouncy;
+                bounced |= bouncy > 0.0;
             }
         }
         if asked[1] != moved[1] {
@@ -273,12 +301,26 @@ impl Sim {
             }
             after[1] = 0.0;
             if k > 0.0 {
+                bounced = true;
                 let part = moved[1] / v[1];
                 let drag = motion::modified_friction(0.98, p.attr(attr::AIR_DRAG_MODIFIER) as f32) as f64;
                 after[1] = (part * g - v[1]) * (1.0 + part * (drag - 1.0)) * k;
             }
         }
-        after
+        (after, bounced)
+    }
+
+    /// What a player's bounce does besides (`Block.bounceOn`, `GameEvent.BOUNCE`).
+    pub(super) fn player_bounced(&mut self, id: i32, at: [f64; 3]) {
+        let Some(p) = self.players.get(&id) else { return };
+        let (under, _) = self.player_support(at, p.width(), true);
+        let state = self.bs([under[0], (at[1] - 0.2_f32 as f64).floor() as i32, under[2]]);
+        if registry().block_of(state).name == "shelf_mushroom" {
+            let below = [under[0], (at[1] - 0.500001_f32 as f64).floor() as i32, under[2]];
+            let pos = below.map(|c| c as f64 + 0.5);
+            self.broadcast_near(pos, 16.0, Event::Sound { java: "block.shelf_mushroom.bounce", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+        }
+        self.game_event(GameEvent::Bounce, at, GameCtx::by(id));
     }
 
     /// `LivingEntity.travel` with no keys pressed, at speed `v` under gravity `g`.
@@ -315,15 +357,22 @@ impl Sim {
         let asked = if held { [v[0] * by[0], v[1] * by[1], v[2] * by[2]] } else { v };
         let mut moved = asked;
         if p.gamemode != 3 && asked != [0.0; 3] {
-            let (bb, walls) = (p.bb(), self.walls_for(p));
+            let (mut bb, walls) = (p.bb(), self.walls_for(p));
+            // Bedrock's places are single floats: who stands on what does not end at a whole block
+            // (a happy ghast) may be a hair inside it, where nothing would hold them up.
+            let hair = if p.snap.edition == Edition::Bedrock { 2.0e-4 } else { 0.0 };
+            bb.min[1] += hair;
             moved = motion::collide_stepping(&bb, asked, p.attr(attr::STEP_HEIGHT) as f32, was_grounded, |area, out| walls.boxes(area, out));
+            if hair != 0.0 && asked[1] < 0.0 && moved[1] != asked[1] {
+                moved[1] = (moved[1] + hair).min(0.0);
+            }
         }
         let hit = [!motion::mth_equal(asked[0], moved[0]), asked[1] != moved[1], !motion::mth_equal(asked[2], moved[2])];
         let mut grounded = was_grounded;
         if asked[1] != 0.0 {
             grounded = hit[1] && asked[1] < 0.0;
         }
-        let mut after = self.rebound(p, v, &Went { to: at, asked, moved, fine: true }, at, g);
+        let (mut after, bounced) = self.rebound(p, v, &Went { to: at, asked, moved, fine: true }, at, g);
         if held {
             after = [0.0; 3];
         }
@@ -381,7 +430,7 @@ impl Sim {
         };
         // `Player.travel`: flying ignores the pull.
         let vel = if flying { [vel[0], v[1] * 0.6, vel[2]] } else { vel };
-        Motion { vel, moved, grounded, crash, wall, asked, climbs: climbing && !wet }
+        Motion { vel, moved, grounded, crash, wall, asked, climbs: climbing && !wet, bounced }
     }
 
     /// `applyMovementEmissionAndPlaySound`: a player moved by `d` to `at`, on foot if

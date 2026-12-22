@@ -83,7 +83,7 @@ pub fn carries(m: &mut Mob) {
 }
 
 fn harnessed(m: &Mob) -> bool {
-    !m.equipment[slot::BODY].is_empty()
+    super::super::gear::wears(m, slot::BODY)
 }
 
 /// The box above a happy ghast where a player keeps it still (`scanPlayerAboveGhast`).

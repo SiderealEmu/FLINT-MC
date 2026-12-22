@@ -184,7 +184,7 @@ pub fn is_standing(m: &Mob) -> bool {
     has_flag(m, STANDING)
 }
 fn is_saddled(m: &Mob) -> bool {
-    !m.equipment[slot::SADDLE].is_empty()
+    super::super::gear::wears(m, slot::SADDLE)
 }
 
 /// `standIfPossible`: up on its hind legs for a second.

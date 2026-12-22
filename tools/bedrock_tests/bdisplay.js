@@ -5,8 +5,10 @@
 // change of its data sends a new shape; an interaction is an invisible armor stand with the
 // interaction's box (at most 64 high), hitting and using it is noted on the entity, and a
 // responding one swings the player's arm; a block display is a falling block that does not
-// fall, at the middle of its block, at no size when it is turned or stretched; item
-// displays and markers are not sent at all; a killed text display takes its shape along.
+// fall, at the middle of its block; one that is turned or stretched and an item display are
+// an invisible fox that holds the item, put in place by animations; a shown name is an armor
+// stand of its own; markers and empty item displays are not sent at all; a killed text
+// display takes its shape along.
 // usage: node bdisplay.js <bedrock port> <rcon port> [rcon password]
 const bedrock = require('bedrock-protocol')
 const net = require('net')
@@ -215,19 +217,43 @@ c.once('spawn', async () => {
   check('moved by its translation', mv && near(mv.position.y, fy + 1) && near(mv.position.x, bx + 0.5), short(mv && mv.position))
   await rcon.cmd('data merge entity @e[tag=b,limit=1] {transformation:{translation:[0f,1f,0f],left_rotation:[0f,0.38268343f,0f,0.9238795f],scale:[1f,1f,1f],right_rotation:[0f,0f,0f,1f]}}')
   await sleep(500)
-  check('turned, Bedrock cannot draw it: no size', lastData(bd, 'scale') === 0, short(lastData(bd, 'scale')))
+  const foxes = () => (got.add_entity || []).filter(q => q.entity_type === 'minecraft:fox')
+  const playing = i => (got.animate_entity || []).filter(q => q.runtime_entity_ids.some(r => BigInt(r) === i))
+  const fox = foxes().pop()
+  check('turned, a fox takes its place', fox && id(fox) === bd && (got.remove_entity || []).some(q => BigInt(q.entity_id_self) === bd), short(fox && fox.entity_type))
+  check('unseen, with no box, in the middle of the block', fox && meta(fox, 'flags').invisible && !meta(fox, 'flags').affected_by_gravity && meta(fox, 'boundingbox_width') === 0 && near(fox.position.y, fy + 1.5), short(fox && [fox.position, meta(fox, 'flags')]))
+  check('it holds the block', (got.mob_equipment || []).some(q => BigInt(q.runtime_entity_id) === bd && q.item.network_id !== 0), short((got.mob_equipment || []).pop()))
+  check('and plays the animations that put it in place', playing(bd).length >= 6 && playing(bd).slice(-1)[0].stop_condition.includes('v.swelling_scale1='), short(playing(bd).slice(-1)))
   await rcon.cmd('data merge entity @e[tag=b,limit=1] {transformation:{translation:[0f,0f,0f],left_rotation:[0f,0f,0f,1f],scale:[2f,2f,2f],right_rotation:[0f,0f,0f,1f]}}')
   await sleep(500)
-  check('unturned and twice the size, it is drawn twice the size', near(lastData(bd, 'scale'), 2), short(lastData(bd, 'scale')))
+  p = (got.add_entity || []).filter(q => id(q) === bd).pop()
+  check('unturned and twice the size, it is a falling block of twice the size', p && p.entity_type === 'minecraft:falling_block' && near(meta(p, 'scale'), 2), short(p && [p.entity_type, meta(p, 'scale')]))
   p = await summon('block_display', bx, bz + 3, '{block_state:"minecraft:stone",transformation:{translation:[0f,0f,0f],left_rotation:[0f,0f,0f,1f],scale:[1f,2f,1f],right_rotation:[0f,0f,0f,1f]}}')
-  check('a stretched one is there at no size', p && meta(p, 'scale') === 0, short(p && meta(p, 'scale')))
+  check('a stretched one is held by a fox', p && p.entity_type === 'minecraft:fox', short(p && p.entity_type))
+
+  // ---- Item displays. ----
+  p = await summon('item_display', bx + 2, bz + 3, '{item:{id:"minecraft:apple"},CustomName:"Snack",CustomNameVisible:1b,Tags:["f"]}')
+  const it2 = p && id(p)
+  check('an item display is a fox that holds the item', p && p.entity_type === 'minecraft:fox' && (got.mob_equipment || []).some(q => BigInt(q.runtime_entity_id) === it2 && q.item.network_id !== 0), short(p && p.entity_type))
+  const sign = (got.add_entity || []).filter(q => q.entity_type === 'minecraft:armor_stand').pop()
+  check('its name is an armor stand of its own', sign && meta(sign, 'nametag') === 'Snack' && meta(sign, 'scale') === 0 && near(sign.position.y, p.position.y), short(sign && [meta(sign, 'nametag'), sign.position]))
+  await rcon.cmd('data merge entity @e[tag=f,limit=1] {start_interpolation:0,interpolation_duration:10,transformation:{translation:[0f,1f,0f],left_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],right_rotation:[0f,0f,0f,1f]}}')
+  await sleep(400)
+  check('it glides when Java\'s does', playing(it2).slice(-1)[0].stop_condition.includes('q.life_time'), short(playing(it2).slice(-1)))
+  let ng = (got.remove_entity || []).length
+  await rcon.cmd('kill @e[tag=f]')
+  await sleep(400)
+  check('killed, the fox and the name go', since('remove_entity', ng).length === 2, short(since('remove_entity', ng)))
 
   // ---- Not sent. ----
   const n0 = count('add_entity')
-  await rcon.cmd(`summon item_display ${fx + 1.5} ${fy} ${fz + 1.5} {item:{id:"minecraft:apple"}}`)
+  await rcon.cmd(`summon item_display ${fx + 1.5} ${fy} ${fz + 1.5} {Tags:["e"]}`)
   await rcon.cmd(`summon marker ${fx + 1.5} ${fy} ${fz + 2.5}`)
   await sleep(600)
-  check('item displays and markers are not sent', count('add_entity') === n0, short(since('add_entity', n0).map(q => q.entity_type)))
+  check('empty item displays and markers are not sent', count('add_entity') === n0, short(since('add_entity', n0).map(q => q.entity_type)))
+  await rcon.cmd('item replace entity @e[tag=e] contents with apple')
+  await sleep(400)
+  check('given an item, a display comes', since('add_entity', n0).length === 1 && since('add_entity', n0)[0].entity_type === 'minecraft:fox', short(since('add_entity', n0).map(q => q.entity_type)))
   if (!results.some(r => r[0] === 'no decode errors' || r[0] === 'shapes decode')) check('no decode errors', true)
   await rcon.cmd('kill @e[type=!player]')
   rcon.close()

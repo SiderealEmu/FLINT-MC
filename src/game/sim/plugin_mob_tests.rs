@@ -225,7 +225,8 @@ fn what_an_egg_says_goes_to_a_plugins_mob() {
     s.players.get_mut(&p).unwrap().inv.slots[0] = guard;
     s.interact_mob(p, id, 0);
     s.tick_mobs();
-    let young: Vec<_> = s.mobs.list.values().filter(|m| m.id != id).map(|m| (m.kind_id(), m.is_baby())).collect();
+    // (Not the animals that chunks bring along when they are ready.)
+    let young: Vec<_> = s.mobs.list.values().filter(|m| m.id != id && !m.kind_id().starts_with("minecraft:")).map(|m| (m.kind_id(), m.is_baby())).collect();
     assert_eq!(young, [("town:guard", true)]);
 }
 

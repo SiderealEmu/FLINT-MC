@@ -137,13 +137,16 @@ impl Sim {
                     let to = if precip == Precip::Rain { "water_cauldron" } else { "powder_snow_cauldron" };
                     if let Some(b) = registry().block(to) {
                         self.set_and_update(p, b.default);
+                        self.game_event_at(GameEvent::BlockChange, p, GameCtx::NONE);
                     }
                 }
             }
             "water_cauldron" | "powder_snow_cauldron" => {
                 let rain = block_name(s) == "water_cauldron";
                 if hit() && kind::get_int(s, "level") != 3 && (precip == Precip::Rain) == rain {
-                    self.set_and_update(p, kind::set_int(s, "level", kind::get_int(s, "level") + 1));
+                    let fuller = kind::set_int(s, "level", kind::get_int(s, "level") + 1);
+                    self.set_and_update(p, fuller);
+                    self.game_event_at(GameEvent::BlockChange, p, GameCtx::block(fuller));
                 }
             }
             _ => {}

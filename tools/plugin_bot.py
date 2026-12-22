@@ -2340,6 +2340,109 @@ def item_uses(op):
     op.run('setblock %d %d %d minecraft:air' % stone)
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)  # the first hotbar slot in the hand again
 
+def workshop(op):
+    """The gems plugin's tools at the work blocks and on blocks: the enchanting table offers them
+    what an iron pickaxe gets, an anvil repairs them with rubies and takes books, a grindstone
+    and the crafting grid make one of two, and the ruby axe strips a log."""
+    carrier = item_id('recovery_compass')
+    op.close(); op.pump(0.2)
+    op.run('gamemode creative'); op.run('clear'); op.run('effect clear PlugOp')
+    op.run('tp PlugOp 70.5 ~ 70.5 0 30', 0.6)
+    x, fy, z = 70, int(round(op.pos[1])), 73
+    here = '%d %d %d' % (x, fy, z)
+    op.run(f'fill {x - 3} {fy} {z - 1} {x + 3} {fy + 3} {z + 5} minecraft:air')
+    def put(slot, item, n=1):
+        op.run(f'item replace entity PlugOp hotbar.{slot} with {item} {n}', 0.25)
+    def open_block(block):
+        op.run(f'setblock {here} {block}'); op.pump(0.2)
+        op.events.clear(); op.use_on(x, fy, z, 1); op.pump(0.4)
+        return bool(op.opened())
+    def move(hotbar, slot, own):
+        """Hotbar slot -> slot of the open screen, which has `own` slots of its own."""
+        op.click(own + 27 + hotbar); op.pump(0.15); op.click(slot); op.pump(0.3)
+    def shows(slot):
+        """The plugin item in a slot of the open screen, its wear and its enchantments."""
+        it, n, c = item_at(op, op.window, slot)
+        return (c.get('custom_data', {}).get('flint:item') if n else None, c.get('damage', 0), c.get('enchantments', {}))
+    def ends():
+        op.close(); op.pump(0.2); op.run('clear', 0.2); op.run(f'setblock {here} minecraft:air', 0.1)
+
+    # What the client is told, by which it plays an axe's sounds and works an anvil out.
+    op.run('clear'); put(0, 'gems:ruby_axe'); op.pump(0.2)
+    axe = item_at(op, 0, 36)[2]
+    expect(axe.get('max_damage') == 800 and 'block_transformer' in axe and 'repairable' not in axe and axe.get('weapon') == (2, 5.0),
+           f'the ruby axe is told to do an axe\'s work ({axe})')
+
+    # The table with fifteen bookshelves.
+    op.run(f'fill {x - 2} {fy} {z} {x + 2} {fy + 1} {z + 4} minecraft:bookshelf')
+    op.run(f'fill {x - 1} {fy} {z} {x + 1} {fy + 1} {z + 3} minecraft:air')
+    here = '%d %d %d' % (x, fy, z + 2); far = z; z += 2
+    op.run(f'tp PlugOp {x}.5 {fy} {z - 1}.5 0 40', 0.4)
+    put(0, 'gems:ruby_pickaxe'); put(1, 'minecraft:lapis_lazuli', 10); put(2, 'gems:ruby', 5)
+    ok = open_block('minecraft:enchanting_table')
+    move(0, 0, 2); move(1, 1, 2)
+    costs = [op.data.get((op.window, i)) for i in range(3)]
+    expect(ok and costs[2] == 30 and all(costs), f'the enchanting table has three offers for a ruby pickaxe ({costs})')
+    op.pk.clear(); op.send(17, vi(op.window) + vi(2)); op.pump(0.5)
+    what = shows(0)
+    op.close(); op.pump(0.3)
+    inv = ''.join(op.run('data get entity PlugOp Inventory'))
+    got = set(re.findall(r'"minecraft:([a-z_]+)": \d+', inv.split('"minecraft:enchantments": {')[-1].split('}')[0]))
+    expect(what[0] == 'gems:ruby_pickaxe' and what[2] and got and got <= {'efficiency', 'unbreaking', 'fortune', 'silk_touch'},
+           f'and gives it a pickaxe\'s enchantments ({what}, {got})')
+    # The grindstone takes them off again.
+    op.run('clear'); op.run(f'setblock {here} minecraft:air')
+    op.run(f'fill {x - 2} {fy} {far} {x + 2} {fy + 1} {far + 4} minecraft:air')
+    put(0, 'gems:ruby_sword[minecraft:enchantments={"minecraft:sharpness":3}]')
+    ok = open_block('minecraft:grindstone'); move(0, 0, 3)
+    one = shows(2); ends()
+    expect(ok and one == ('gems:ruby_sword', 0, {}), f'a grindstone takes the enchantments off a ruby sword ({one})')
+    put(0, 'gems:ruby_sword[minecraft:damage=1200]'); put(1, 'gems:ruby_sword[minecraft:damage=1300]'); put(2, 'gems:ruby_axe')
+    open_block('minecraft:grindstone'); move(0, 0, 3); move(1, 1, 3)
+    both = shows(2); op.click(1); op.pump(0.2); op.click(3 + 27 + 5); op.pump(0.2); move(2, 1, 3); odd = shows(2); ends()
+    expect(both[:2] == ('gems:ruby_sword', 1561 - (361 + 261 + 78)) and odd[0] is None, f'and makes one of two swords, but not of a sword and an axe ({both}, {odd})')
+
+    # The anvil: rubies, not iron; a book; and not what does not fit.
+    put(0, 'gems:ruby_sword[minecraft:damage=1200]'); put(1, 'gems:ruby', 5); put(2, 'minecraft:diamond', 5)
+    ok = open_block('minecraft:anvil'); move(0, 0, 3); move(2, 1, 3)
+    no = shows(2); op.click(1); op.pump(0.2); op.click(3 + 27 + 5); op.pump(0.2); move(1, 1, 3)
+    fixed, cost = shows(2), op.data.get((op.window, 0))
+    op.pk.clear(); op.click(2); op.pump(0.4); op.click(3 + 27 + 6); op.pump(0.3); ends_with = op.slot(1)
+    op.close(); op.pump(0.2)
+    kept = passed(op, 'if items entity PlugOp hotbar.6 gems:ruby_sword')
+    expect(ok and no[0] is None and fixed[:2] == ('gems:ruby_sword', 0) and cost == 4 and ends_with[1] == 1 and kept,
+           f'an anvil repairs a ruby sword with four rubies, and not with diamonds ({no}, {fixed}, {cost}, {ends_with}, {kept})')
+    ends()
+    put(0, 'gems:ruby_bow'); put(1, 'minecraft:enchanted_book[minecraft:stored_enchantments={"minecraft:power":4}]')
+    open_block('minecraft:anvil'); move(0, 0, 3); move(1, 1, 3); bow_ = shows(2); ends()
+    put(0, 'gems:ruby_bow'); put(1, 'minecraft:enchanted_book[minecraft:stored_enchantments={"minecraft:sharpness":4}]')
+    op.run('gamemode survival'); op.run('experience set PlugOp 100 levels')
+    open_block('minecraft:anvil'); move(0, 0, 3); move(1, 1, 3); sharp = shows(2); ends()
+    expect(bow_[0] == 'gems:ruby_bow' and len(bow_[2]) == 1 and 4 in bow_[2].values() and sharp[0] is None, f'the ruby bow takes a Power book and no Sharpness ({bow_}, {sharp})')
+    op.run('experience set PlugOp 0 levels')
+
+    # Two in the crafting grid.
+    put(0, 'gems:ruby_axe[minecraft:damage=700]'); put(1, 'gems:ruby_axe[minecraft:damage=600]')
+    op.pk.clear()
+    for hot, cell in ((36, 1), (37, 2)):
+        op.click(hot); op.pump(0.15); op.click(cell); op.pump(0.3)
+    crafted = shows(0); op.close(); op.pump(0.2); op.run('clear')
+    expect(crafted[:2] == ('gems:ruby_axe', 800 - (100 + 200 + 40)), f'two worn ruby axes make one in the crafting grid ({crafted})')
+
+    # The axe on a log, and commands.
+    op.run('effect give PlugOp minecraft:resistance 60 4 true')
+    put(0, 'gems:ruby_axe'); op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.run(f'setblock {here} minecraft:oak_log'); op.use_on(x, fy, z, 1); op.pump(0.4)
+    stripped = passed(op, f'if block {here} minecraft:stripped_oak_log')
+    wear = item_at(op, 0, 36)[2].get('damage') or ''.join(op.run('data get entity PlugOp SelectedItem'))
+    worn = passed(op, 'if items entity PlugOp hotbar.0 gems:ruby_axe[minecraft:damage=1]')
+    expect(stripped and worn, f'the ruby axe strips a log and wears down ({stripped}, {wear})')
+    tagged = [passed(op, f'if items entity PlugOp hotbar.0 {t}') for t in ('#minecraft:axes', '#minecraft:swords', '#minecraft:compasses', 'minecraft:iron_axe')]
+    expect(tagged == [True, False, False, False], f'commands find it among the axes, and it is no iron one ({tagged})')
+    said = ' '.join(op.run('enchant PlugOp minecraft:efficiency 2'))
+    expect(passed(op, 'if items entity PlugOp hotbar.0 gems:ruby_axe[minecraft:enchantments~[{enchantments:"minecraft:efficiency",levels:2}]]'), f'and /enchant takes it ({said})')
+    op.run(f'setblock {here} minecraft:air'); op.run('gamemode creative'); op.run('clear'); op.run('effect clear PlugOp'); op.run('kill @e[type=item]')
+
 def bow(op, host, port):
     """The gems plugin's ruby bow (API 0.34): it comes as something to hold in a bow's pose,
     the pack has a picture for each part of the draw, and letting go of it shoots."""
@@ -3114,6 +3217,14 @@ def stack_at(d, j):
         elif t == 29:
             per_hit, j = rvi(d, j); out['weapon'] = (per_hit, struct.unpack('>f', d[j:j+4])[0]); j += 4
         elif t == 31: out['enchantable'], j = rvi(d, j)
+        elif t in (13, 46):
+            n, j = rvi(d, j); have = {}
+            for _ in range(n):
+                e, j = rvi(d, j); have[e], j = rvi(d, j)
+            out['enchantments' if t == 13 else 'stored_enchantments'] = have
+        elif t == 19: out['repair_cost'], j = rvi(d, j)
+        elif t == 33: out['repairable'], j = holder_set(d, j)
+        elif t == 43: out['block_transformer'], j = rvi(d, j)
         elif t == 32:
             slot_, j = rvi(d, j)
             if d[j] != 1: raise ValueError('an equip sound this bot does not read')
@@ -4284,6 +4395,7 @@ def main():
         recipe_book(op)
         loot_smithing_brewing(op)
         item_uses(op)
+        workshop(op)
         bow(op, host, port)
     if has_menus and 'menus' in parts:
         menus(op)

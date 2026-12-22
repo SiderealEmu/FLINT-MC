@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/df-mc/go-nethernet"
@@ -130,6 +131,10 @@ type Client struct {
 	Opened    []*packet.ContainerOpen
 	Respawns  int
 
+	// For `load`: what comes is counted, not looked at.
+	raw                  atomic.Bool
+	rawPackets, rawBytes atomic.Int64
+
 	closed chan struct{}
 	done   sync.WaitGroup
 }
@@ -231,7 +236,13 @@ func (c *Client) Records() []Rec {
 func (c *Client) drain() {
 	defer c.done.Done()
 	for {
-		if _, err := c.conn.ReadPacket(); err != nil {
+		var err error
+		if c.raw.Load() {
+			_, err = c.conn.ReadBytes()
+		} else {
+			_, err = c.conn.ReadPacket()
+		}
+		if err != nil {
 			c.mu.Lock()
 			if c.Disconnect == "" {
 				select {
@@ -248,6 +259,15 @@ func (c *Client) drain() {
 
 // onPacket sees every packet in both directions, before gophertunnel handles it.
 func (c *Client) onPacket(h packet.Header, payload []byte, src, dst net.Addr) {
+	if c.raw.Load() {
+		if src.String() != c.local {
+			c.rawPackets.Add(1)
+			c.rawBytes.Add(int64(len(payload)))
+		}
+		if h.PacketID != packet.IDNetworkStackLatency {
+			return
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.local == "" {

@@ -19,7 +19,8 @@ use crate::game::mob::{Mob, motion};
 use crate::game::physics::Aabb;
 use crate::game::particle::VibrationDest;
 use crate::game::command_out::CmdEvent;
-use crate::game::vibration::{Data, Info, Source, User};
+use crate::game::mob::decor::stand;
+use crate::game::vibration::{Data, Info, Source, UseSeen, User};
 use crate::nbt::{Compound, Tag};
 
 /// `GameEvent.Context`: who caused the event and which block state it is about.
@@ -118,6 +119,9 @@ pub struct Listener {
     pub dirty: bool,
     /// Listed in `Listeners::active`.
     queued: bool,
+    /// Just put down: what it is given as it is placed (an item's or a command's data) is read
+    /// again when it starts to tick.
+    pub placed: bool,
 }
 
 impl Listener {
@@ -130,6 +134,9 @@ impl Listener {
 /// A level's game event listeners.
 #[derive(Default)]
 pub struct Listeners {
+    /// All that happened, while a test asks for it.
+    #[cfg(test)]
+    pub told: Option<Vec<&'static str>>,
     /// Listening block entities in ticking chunks.
     pub blocks: HashMap<P, Listener>,
     /// Their positions by chunk, for the dispatcher.
@@ -166,6 +173,10 @@ impl Listeners {
     /// Whether nothing in this level listens (the fast path of `game_event`).
     #[inline]
     pub fn is_empty(&self) -> bool {
+        #[cfg(test)]
+        if self.told.is_some() {
+            return false;
+        }
         self.by_chunk.is_empty() && self.mobs.is_empty()
     }
 }
@@ -204,6 +215,10 @@ impl Sim {
 
     /// `Level.gameEvent(event, position, context)`.
     pub(super) fn game_event(&mut self, ev: GameEvent, pos: [f64; 3], ctx: GameCtx) {
+        #[cfg(test)]
+        if let Some(told) = &mut self.eng.listeners.told {
+            told.push(ev.name());
+        }
         if self.eng.listeners.is_empty() {
             return;
         }
@@ -347,8 +362,16 @@ impl Sim {
     pub(super) fn player_event_tick(&mut self, id: i32) {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.warden.tick();
-        let using = p.using.as_ref().map_or(0, |u| u.item);
+        let using = p.using.as_ref().map(|u| {
+            let slot = if u.hand == 0 { p.inv.selected } else { crate::game::inventory::OFFHAND };
+            // Another hotbar slot was selected since: the use began in the one it knows.
+            let slot = p.emit.using.filter(|w| w.start == u.start && w.item == u.item).map_or(slot, |w| w.slot);
+            UseSeen { slot, item: u.item, start: u.start, loud: p.inv.slots[slot].vibrates() }
+        });
         let was = std::mem::replace(&mut p.emit.using, using);
+        // What was used up is not heard any more (`ItemStack.causeUseVibration` of nothing).
+        let left = was.is_some_and(|w| p.inv.slots[w.slot].id == w.item && !p.inv.slots[w.slot].is_empty());
+        let made_to_wear = super::equip::WORN.map(|s| stand::made_for(&p.inv.slots[s]).is_some());
         let armor = super::equip::WORN.map(|s| p.inv.slots[s].id);
         let before = p.emit.armor.replace(armor);
         let glide = p.fall_flying && p.fall_fly_ticks > 0 && p.fall_fly_ticks % 10 == 0;
@@ -361,26 +384,42 @@ impl Sim {
         if self.eng.listeners.is_empty() {
             return;
         }
-        // `ItemStack.causeUseVibration`: every item but the spears (`use_effects`).
-        let vibrates = |item: u16| item != 0 && !items::item(item).name.ends_with("_spear");
-        if was != using {
-            if vibrates(was) {
+        if was.map(|u| (u.item, u.start)) != using.map(|u| (u.item, u.start)) {
+            if left && was.is_some_and(|u| u.loud) {
                 self.entity_game_event(GameEvent::ItemInteractFinish, id);
             }
-            if vibrates(using) {
+            if using.is_some_and(|u| u.loud) {
                 self.entity_game_event(GameEvent::ItemInteractStart, id);
             }
         }
         if let Some(before) = before {
             // What the other hand holds is not worn (`Player.doesEmitEquipEvent`).
-            for (old, new) in before.into_iter().zip(armor).take(4) {
+            for ((old, new), fits) in before.into_iter().zip(armor).zip(made_to_wear).take(4) {
                 if old != new {
-                    self.entity_game_event(if new != 0 { GameEvent::Equip } else { GameEvent::Unequip }, id);
+                    self.entity_game_event(if fits { GameEvent::Equip } else { GameEvent::Unequip }, id);
                 }
             }
         }
         if glide {
             self.entity_game_event(GameEvent::ElytraGlide, id);
+        }
+    }
+
+    /// `ItemStack.causeUseVibration` for what is left in a player's inventory slot.
+    pub(super) fn use_vibration(&mut self, ev: GameEvent, id: i32, slot: usize) {
+        if self.players.get(&id).is_some_and(|p| p.inv.slots[slot].vibrates()) {
+            self.entity_game_event(ev, id);
+        }
+    }
+
+    /// `startUsingItem` for an item whose use lasts no time at all: heard now, and at the end
+    /// of the player's next tick once more.
+    pub(super) fn start_vibration(&mut self, id: i32, slot: usize) {
+        self.use_vibration(GameEvent::ItemInteractStart, id, slot);
+        let start = self.tick;
+        if let Some(p) = self.players.get_mut(&id) {
+            let s = &p.inv.slots[slot];
+            p.emit.using = Some(UseSeen { slot, item: s.id, start, loud: s.vibrates() });
         }
     }
 
@@ -889,12 +928,15 @@ impl Sim {
                 rest.push(p);
                 continue;
             };
-            if self.eng.listeners.blocks.contains_key(&p) {
-                continue;
+            if let Some(l) = self.eng.listeners.blocks.get_mut(&p) {
+                if !std::mem::take(&mut l.placed) || l.dirty || !l.idle() {
+                    continue;
+                }
+                self.forget_listener(p);
             }
             let be = self.world.block_entity(p[0], p[1], p[2]);
             let be = be.as_ref();
-            let mut l = Listener { kind, data: Data::default(), last_frequency: 0, warning_level: 0, cursors: Vec::new(), dirty: false, queued: false };
+            let mut l = Listener { kind, data: Data::default(), last_frequency: 0, warning_level: 0, cursors: Vec::new(), dirty: false, queued: false, placed: false };
             match kind {
                 BlockListener::Sensor | BlockListener::Calibrated => {
                     l.last_frequency = be.and_then(|c| c.int("last_vibration_frequency")).unwrap_or(0) as i32;

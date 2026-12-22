@@ -361,6 +361,7 @@ impl Sim {
             }
             self.set_block_flags(p, extended_state, fl::MOVE_BY_PISTON | fl::CLIENTS | fl::NEIGHBORS);
             self.play(p, "block.piston.extend", "piston.out", 0.5, fastrand::f32() * 0.25 + 0.6);
+            self.game_event_at(GameEvent::BlockActivate, p, GameCtx::block(extended_state));
         } else if a == 1 || a == 2 {
             let front = rel(p, dir);
             if self.eng.pistons.map.contains_key(&front) {
@@ -397,6 +398,7 @@ impl Sim {
                 self.remove_block(front, false);
             }
             self.play(p, "block.piston.contract", "piston.in", 0.5, fastrand::f32() * 0.15 + 0.6);
+            self.game_event_at(GameEvent::BlockDeactivate, p, GameCtx::block(ms));
             if !pulled {
                 self.piston_arm(p, sticky, 3, 1.0, Vec::new());
             }
@@ -660,7 +662,7 @@ impl Sim {
     fn show_moving(&self, p: P) {
         let Some(m) = self.eng.pistons.map.get(&p) else { return self.world.movers.remove(p) };
         let boxes = |state, at| Self::boxes_at(p, m.dir, at, state).into_iter().map(|b| [b.min, b.max]).collect();
-        let base = !m.extending && m.source && is_piston_base(m.moved);
+        let base = (!m.extending && m.source && is_piston_base(m.moved)).then(|| kind::set_bool(m.moved, "extended", true));
         let block = if m.source {
             // (An arm: the type has no part in its shape.)
             kind::set_dir(kind::set_bool(ids().head, "short", m.extending != (1.0 - m.progress < 0.25)), "facing", m.dir)
@@ -671,8 +673,11 @@ impl Sim {
             p,
             Mover {
                 way: (m.progress < 1.0).then(|| m.push_dir()),
-                still: if base { boxes(kind::set_bool(m.moved, "extended", true), 0.0) } else { Vec::new() },
+                still: base.map_or(Vec::new(), |b| boxes(b, 0.0)),
                 moving: boxes(block, m.offset()),
+                // (On its way a block leaves no side whole that anything could lean on, but for the
+                // one it comes from.)
+                holds: if m.progress >= 1.0 { Some(if base.is_some() { m.moved } else { block }) } else { base },
             },
         );
     }

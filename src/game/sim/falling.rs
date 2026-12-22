@@ -248,12 +248,13 @@ impl Sim {
         let k = fallable(state);
         if cancel_drop {
             self.remove_falling(id, false);
-            self.broken_after_fall(state, bp, id);
+            self.broken_after_fall(state, bp, id, epos);
             return;
         }
-        let may_replace = registry().info(here).has(flag::REPLACEABLE);
+        // (`canBeReplaced`: more than one layer of snow stays.)
+        let may_replace = registry().info(here).has(flag::REPLACEABLE) && kind::value(here, "layers").is_none_or(|l| l == "1");
         let continues = is_free(self.bs(rel(bp, DOWN))) && !(k == Some(Fb::Concrete) && stuck_in_water);
-        let survives = self.falling_can_survive(state, bp) && !continues;
+        let survives = self.block_can_survive(state, bp) && !continues;
         let drops = drop_item && self.rules.bool("entity_drops");
         if may_replace && survives {
             if registry().prop(state, "waterlogged").is_some() {
@@ -272,19 +273,20 @@ impl Sim {
                 }
             } else if drops {
                 self.remove_falling(id, false);
-                self.broken_after_fall(state, bp, id);
+                self.broken_after_fall(state, bp, id, epos);
                 self.drop_falling_item(state, epos);
             }
         } else {
             self.remove_falling(id, false);
             if drops {
-                self.broken_after_fall(state, bp, id);
+                self.broken_after_fall(state, bp, id, epos);
                 self.drop_falling_item(state, epos);
             }
         }
     }
 
-    fn falling_can_survive(&self, state: u16, p: P) -> bool {
+    /// `BlockState.canSurvive`.
+    pub(super) fn block_can_survive(&self, state: u16, p: P) -> bool {
         if super::speleothem::kind_of(state).is_some() {
             return self.speleothem_can_survive(state, p);
         }
@@ -319,20 +321,26 @@ impl Sim {
     }
 
     /// `Fallable.onBrokenAfterFall`.
-    fn broken_after_fall(&mut self, state: u16, p: P, _id: i32) {
+    fn broken_after_fall(&mut self, state: u16, p: P, id: i32, pos: [f64; 3]) {
         match fallable(state) {
             Some(Fb::Anvil) => self.broadcast_near(pos_f(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 1029, bedrock: 1020, data: 0 }),
             // Suspicious sand and gravel crumble where they land.
-            Some(Fb::Brushable) => self.broadcast(Event::BlockBroken { by: -1, x: p[0], y: p[1], z: p[2], state }),
+            Some(Fb::Brushable) => {
+                self.broadcast(Event::BlockBroken { by: -1, x: p[0], y: p[1], z: p[2], state });
+                // (The middle of the falling block, which is 0.98 high.)
+                self.game_event(GameEvent::BlockDestroy, [pos[0], pos[1] + 0.49, pos[2]], GameCtx::by(id));
+            }
             _ => self.speleothem_broken_after_fall(state, p, false),
         }
     }
 
     /// `Entity.spawnAtLocation(block)`: the block's item where the entity was.
     fn drop_falling_item(&mut self, state: u16, pos: [f64; 3]) {
-        if let Some(item) = crate::data::items::item_for_block(kind::block(state)) {
+        let own = crate::plugin::content::get().and_then(|c| Some(c.block_item(c.block_at(state)?)));
+        let item = || Some(ItemStack::new(crate::data::items::item_for_block(kind::block(state))?, 1));
+        if let Some(stack) = own.or_else(item) {
             let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
-            self.spawn_entity(pos, vel, Body::Item { stack: ItemStack::new(item, 1), pickup_delay: 10 });
+            self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
         }
     }
 

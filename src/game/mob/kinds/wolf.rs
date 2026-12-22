@@ -399,6 +399,7 @@ impl Behavior for Wolf {
             if anim == 0.0 {
                 let pitch = (m.rng.float() - m.rng.float()) * 0.2 + 1.0;
                 cx.push(own_sound(m, "entity.wolf.shake", "shake", 0.4, pitch));
+                cx.push(Action::GameEvent { event: crate::game::gameevent::GameEvent::EntityAction, pos: m.pos, by: Some(m.id), state: None });
             }
             let old = anim;
             anim += 0.05;

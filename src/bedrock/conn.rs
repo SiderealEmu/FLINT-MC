@@ -1,5 +1,6 @@
 //! One Bedrock connection: network settings → login → resource packs → start game → play.
 
+use super::display::Form;
 use super::packets::*;
 use super::link::{Datagram, Link};
 use super::raknet::ID_GAME;
@@ -46,6 +47,8 @@ const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
 /// Eye height: Bedrock positions players by their eyes. Mojang's server adds 1.62001, not
 /// 1.62: with 1.62 a teleported player lands a hair inside the ground.
 const EYE: f64 = 1.62001;
+/// When the animations of a fox that holds a display are played a second time.
+const REPLAY: Duration = Duration::from_millis(1000);
 
 /// The height of the feet for an eye height the client sent. Whoever stands on something
 /// reads a hair too low, which would put the feet in the block below: heights that close to
@@ -325,6 +328,8 @@ struct Conn {
     my_shoulders: [Option<crate::game::Shoulder>; 2],
     /// Seat links held back a moment (due time, rider actor, SetActorLink body).
     delayed_links: Vec<(Instant, i32, Vec<u8>)>,
+    /// Displays whose animations are played again, and when (`flush_replays`).
+    replays: Vec<(Instant, i32)>,
     /// Other players whose shield just moved: when TransitionBlocking changes, and to what.
     shield_turns: Vec<(Instant, i32, bool)>,
     /// Mannequins shown here (Bedrock players see them as players): their uuid and the
@@ -517,6 +522,7 @@ impl Conn {
             shoulders: HashMap::new(),
             my_shoulders: [None; 2],
             delayed_links: Vec::new(),
+            replays: Vec::new(),
             shield_turns: Vec::new(),
             mannequins: HashMap::new(),
             skins_found: mpsc::unbounded_channel(),
@@ -1827,6 +1833,23 @@ impl Conn {
         }
     }
 
+    /// Play the animations of foxes that hold displays once more, a moment after they came:
+    /// an actor the client has not set up yet may miss them.
+    fn flush_replays(&mut self) {
+        if self.replays.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.replays).into_iter().partition(|d| d.0 <= now);
+        self.replays = wait;
+        for (_, id) in due {
+            let list = self.mobs.get(&id).and_then(|m| m.held.as_ref()).map_or(Vec::new(), |h| h.play(id));
+            for (pid, body) in list {
+                self.send(pid, |b| b.extend_from_slice(&body));
+            }
+        }
+    }
+
     /// Spawn a mob on this client (types Bedrock cannot show are skipped).
     fn show_mob(&mut self, m: &crate::game::mob::track::MobSpawn) {
         if crate::game::mob::types::get(m.ty).bedrock.is_empty() && m.data.shape.is_none() || super::mobs::not_shown(m) || self.mobs.contains_key(&m.id) {
@@ -1841,18 +1864,23 @@ impl Conn {
         if shown.paddles != [false; 2] && !self.rowing.contains(&m.id) {
             self.rowing.push(m.id);
         }
-        self.mobs.insert(m.id, shown);
         let mannequin = m.ty == crate::game::mob::types_gen::id::MANNEQUIN;
-        let body = if mannequin { super::mobs::add_mannequin(m) } else { super::mobs::add_actor(m) };
+        let mut body = match shown.form {
+            Form::Hidden => Vec::new(),
+            _ if mannequin => super::mobs::add_mannequin(m),
+            _ => super::mobs::add_actor(m),
+        };
+        body.extend(super::mobs::dress(m.id, &m.data, &shown));
+        if shown.held.is_some() {
+            self.replays.push((Instant::now() + REPLAY, m.id));
+        }
+        self.mobs.insert(m.id, shown);
         for (pid, body) in body {
             self.send(pid, |b| b.extend_from_slice(&body));
         }
         if mannequin {
             self.mannequins.remove(&m.id);
             self.mannequin_skin(m.id, m.uuid, &m.data);
-        }
-        if let Some((pid, body)) = super::mobs::display_shape(m, self.dim.bedrock_id()) {
-            self.send(pid, |b| b.extend_from_slice(&body));
         }
         if m.ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
             for (pid, body) in super::mobs::dragon_parts(m.id, m.pos) {
@@ -1885,7 +1913,7 @@ impl Conn {
 
     /// Whether this client has an actor for an entity id (a shown mob, a player here, itself).
     fn shows(&self, id: i32) -> bool {
-        id == self.id || self.mobs.contains_key(&id) || self.others.contains_key(&id)
+        id == self.id || self.mobs.get(&id).is_some_and(|m| m.form != Form::Hidden) || self.others.contains_key(&id)
     }
 
     /// Seat (or unseat) the riders of a shown mob so the client matches the server: links for
@@ -1893,7 +1921,7 @@ impl Conn {
     fn sync_links(&mut self, vehicle: i32) {
         let (want, seats) = self.rides.get(&vehicle).cloned().unwrap_or_default();
         let have = self.linked.remove(&vehicle).unwrap_or_default();
-        let shown_vehicle = self.mobs.contains_key(&vehicle);
+        let shown_vehicle = self.mobs.get(&vehicle).is_some_and(|m| m.form != Form::Hidden);
         match want.iter().position(|&p| p == self.id) {
             Some(seat) if shown_vehicle => self.set_vehicle(Some((vehicle, seat == 0))),
             _ if self.vehicle.is_some_and(|(v, _)| v == vehicle) => self.set_vehicle(None),
@@ -2152,16 +2180,10 @@ impl Conn {
     }
 
     /// A mob this client shows goes, with a dragon's part hit boxes.
-    fn hide_mob(&mut self, id: i32, ty: u16) {
+    fn hide_mob(&mut self, id: i32, shown: &super::mobs::Shown) {
         self.mannequins.remove(&id);
-        if let Some((pid, body)) = super::mobs::display_gone(id, ty) {
+        for (pid, body) in super::mobs::gone(id, shown) {
             self.send(pid, |b| b.extend_from_slice(&body));
-        }
-        self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
-        if ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
-            for i in 1..=8 {
-                self.send(REMOVE_ACTOR, |b| b.zz64((id + i) as i64));
-            }
         }
     }
 
@@ -2242,6 +2264,25 @@ impl Conn {
         let id = u.id();
         let Some(shown) = self.mobs.get_mut(&id) else { return };
         super::mobs::update(u, shown, out);
+        if std::mem::take(&mut shown.anew) {
+            if shown.held.is_some() {
+                self.replays.push((Instant::now() + REPLAY, id));
+            }
+            // Who rides it, and what it rides, is linked again.
+            self.linked.remove(&id);
+            self.seats_sent.remove(&id);
+            reseat.push(id);
+            for (v, l) in self.linked.iter_mut().filter(|(_, l)| l.contains(&id)) {
+                l.retain(|&p| p != id);
+                reseat.push(*v);
+            }
+            if let Some(v) = self.rides.iter().find(|(_, r)| r.0.contains(&id)).map(|(v, _)| *v)
+                && !reseat.contains(&v)
+            {
+                reseat.push(v);
+            }
+        }
+        let Some(shown) = self.mobs.get(&id) else { return };
         if shown.paddles != [false; 2] && matches!(u, MobUpdate::Data { .. }) && !self.rowing.contains(&id) {
             self.rowing.push(id);
         }
@@ -2289,6 +2330,7 @@ impl Conn {
 
     fn auth_input(&mut self, r: &mut Reader) -> DResult<()> {
         self.flush_delayed_links();
+        self.flush_replays();
         self.flush_shield_turns();
         self.flush_mannequin_skins();
         self.refresh_locator();
@@ -2514,7 +2556,12 @@ impl Conn {
         let mut gone: Vec<i64> = self.entities.drain().map(|i| i as i64).collect();
         gone.extend(self.decor.take_actors());
         for (i, m) in std::mem::take(&mut self.mobs) {
-            gone.push(i as i64);
+            if m.form != Form::Hidden {
+                gone.push(i as i64);
+            }
+            if m.tag.is_some() {
+                gone.push(super::mobs::tag_actor(i) as i64);
+            }
             if m.ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
                 gone.extend((1..=8).map(|k| (i + k) as i64));
             }
@@ -3236,7 +3283,7 @@ impl Conn {
                     self.tune.throttle.forget(*id);
                     self.forget_links(*id);
                     if let Some(m) = self.mobs.remove(id) {
-                        self.hide_mob(*id, m.ty);
+                        self.hide_mob(*id, &m);
                     }
                     self.hide_decor(*id);
                 }

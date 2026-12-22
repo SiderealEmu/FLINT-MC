@@ -72,6 +72,8 @@ pub const INVENTORY_CONTENT: u32 = 49;
 pub const CONTAINER_SET_DATA: u32 = 51;
 pub const INVENTORY_SLOT: u32 = 50;
 pub const ANIMATE: u32 = 44;
+/// Plays an animation of the client's on an actor (`held`, armour stands' heads).
+pub const ANIMATE_ENTITY: u32 = 158;
 /// What `ANIMATE` says a swing is for (absent for nothing in particular).
 const SWING_SOURCES: [&str; 9] = ["none", "build", "mine", "interact", "attack", "useitem", "throwitem", "dropitem", "event"];
 /// The swing source a client named, if there is such a one.

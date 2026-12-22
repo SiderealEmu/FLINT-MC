@@ -681,7 +681,7 @@ impl Behavior for Pig {
     /// `getControllingPassenger`: saddled, it goes where a player with a carrot on a stick
     /// looks.
     fn player_controlled(&self, m: &Mob, hands: [u16; 2]) -> bool {
-        !m.equipment[slot::SADDLE].is_empty() && hands.contains(&CARROT_ON_A_STICK.id())
+        super::super::gear::wears(m, slot::SADDLE) && hands.contains(&CARROT_ON_A_STICK.id())
     }
     fn ridden_input(&self, _m: &Mob, _r: &Rider) -> [f64; 3] {
         [0.0, 0.0, 1.0]
@@ -696,7 +696,7 @@ impl Behavior for Pig {
     /// otherwise it is an animal, and a saddle used on it goes on.
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
         let food = !item.is_empty() && self.is_food(m, item);
-        if !food && !m.equipment[slot::SADDLE].is_empty() && m.passengers.is_empty() && !player.has(Ent::CROUCHING) {
+        if !food && super::super::gear::wears(m, slot::SADDLE) && m.passengers.is_empty() && !player.has(Ent::CROUCHING) {
             cx.push(Action::Mount { passenger: player.id, vehicle: m.id, force: false });
             return Interact::Success;
         }
@@ -968,7 +968,8 @@ impl Behavior for Sheep {
         Some(c)
     }
     /// `Sheep.ate`: the wool grows back, and a baby grows up a minute sooner.
-    fn ate(&self, m: &mut Mob, _cx: &mut Cx) {
+    fn ate(&self, m: &mut Mob, cx: &mut Cx) {
+        cx.push(Action::GameEvent { event: crate::game::gameevent::GameEvent::Eat, pos: m.pos, by: Some(m.id), state: None });
         set_sheep_sheared(m, false);
         if can_age_up(m) {
             age_up(m, 60, false);

@@ -122,6 +122,7 @@ class Client:
     def move(self, x, y, z, ground=True):
         self.pos = [x, y, z]
         self.send(30, struct.pack('>dddB', x, y, z, 1 if ground else 0))
+        self.send(13)  # one place a client tick, as the real client
 
     def dig(self, action, x, y, z, seq, face=1):
         self.send(41, vi(action) + pos_long(x, y, z) + bytes([face]) + vi(seq))

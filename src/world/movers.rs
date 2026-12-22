@@ -17,6 +17,8 @@ pub struct Mover {
     pub still: Vec<Box3>,
     /// The block or arm, as far as it has got.
     pub moving: Vec<Box3>,
+    /// A block that holds things up as this one does now: that base, and all that has arrived.
+    pub holds: Option<u16>,
 }
 
 /// All of a level's.
@@ -76,6 +78,15 @@ impl Movers {
         if self.any.load(Ordering::Relaxed) {
             self.look(min, max, f);
         }
+    }
+
+    /// `Mover::holds` of the one that will be at `p`.
+    #[inline]
+    pub fn holds(&self, p: [i32; 3]) -> Option<u16> {
+        if !self.any.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.all.read().at.get(&section(p))?.iter().find(|o| o.0 == p)?.1.holds
     }
 
     /// The boxes of the one that will be at `p`, seen from there, as registry shapes are. (All of

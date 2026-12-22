@@ -42,7 +42,7 @@ fn can_freeze(p: &Player) -> bool {
     let Some(t) = crate::data::items::tags().item("freeze_immune_wearables") else { return true };
     !(inventory::FEET..=inventory::HEAD).any(|s| {
         let st = &p.inv.slots[s];
-        !st.is_empty() && t.contains(st.id)
+        !st.is_empty() && t.contains(st.acts_as())
     })
 }
 
@@ -225,11 +225,16 @@ impl Sim {
         } else if p.env.air < MAX_AIR {
             p.env.air = (p.env.air + 4).min(MAX_AIR);
         }
+        let mount = p.vehicle.filter(|_| eye_water);
         for (kind, amount) in hurts {
             if kind == DamageKind::Drown {
                 self.broadcast(Event::Drowning { id });
             }
             self.hurt(id, amount, kind, None, 0.0);
+        }
+        // `dismountsUnderwater`: most mounts throw off who has the head under water.
+        if mount.and_then(|v| self.mobs.list.get(&v)).is_some_and(|m| crate::game::mob::types::is(m.ty, "dismounts_underwater")) {
+            self.stop_riding(id);
         }
     }
 

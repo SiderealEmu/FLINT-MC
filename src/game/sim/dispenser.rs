@@ -235,6 +235,7 @@ impl Sim {
         }
         let Some(slot) = slot else {
             self.dispense_sound(p, false);
+            self.game_event_at(GameEvent::BlockActivate, p, GameCtx::block(state));
             return;
         };
         let src = Src { p, facing: kind::get_dir(state, "facing").unwrap_or(NORTH), inv, slot };
@@ -355,9 +356,11 @@ impl Sim {
                 let st = self.bs(f);
                 if in_tag("beehives", st) && kind::get_int(st, "honey_level") >= 5 {
                     self.dispenser_robs_hive(f, st);
+                    self.game_event_at(GameEvent::FluidPickup, src.p, GameCtx::NONE);
                     return self.consume_with_remainder(src, stack, item("honey_bottle"));
                 }
                 if fluid::of(st).kind == crate::data::behavior::WATER {
+                    self.game_event_at(GameEvent::FluidPickup, src.p, GameCtx::NONE);
                     return self.consume_with_remainder(src, stack, water_bottle());
                 }
                 Res::Failure
@@ -372,9 +375,7 @@ impl Sim {
                 if charges == 4 {
                     return Res::Stop;
                 }
-                // `RespawnAnchorBlock.charge`.
-                self.set_block_flags(f, kind::set_int(st, "charges", charges + 1), fl::ALL);
-                self.sound_at(center(f), "block.respawn_anchor.charge", "respawn_anchor.charge", 1.0, 1.0);
+                self.anchor_charge(f, st, None);
                 stack.shrink(1);
                 Res::Success(stack.clone())
             }
@@ -386,7 +387,9 @@ impl Sim {
                 if !in_tag("convertible_to_mud", self.bs(f)) {
                     return Res::Failure;
                 }
+                self.water_splashes(src.p);
                 self.sound_at(center(src.p), "item.bottle.empty", "bottle.empty", 1.0, 1.0);
+                self.game_event_at(GameEvent::FluidPlace, src.p, GameCtx::NONE);
                 if let Some(mud) = registry().block("mud") {
                     self.set_block_flags(f, mud.default, fl::ALL);
                 }
@@ -412,6 +415,7 @@ impl Sim {
                     self.sound_at(center(f), "block.beehive.shear", "block.beehive.shear", 1.0, 1.0);
                     self.drop_honeycomb(f, st, stack, None);
                     self.dispenser_robs_hive(f, st);
+                    self.game_event_at(GameEvent::Shear, f, GameCtx::NONE);
                     wear(stack, 1);
                     return Res::Success(stack.clone());
                 }
@@ -442,8 +446,9 @@ impl Sim {
                 if !crate::data::behavior::bucket_pickup(kind::block(st)) {
                     return Res::Failure;
                 }
-                let Some((filled, java, bedrock)) = self.pickup_block(f, st) else { return Res::Failure };
+                let Some((filled, java, bedrock)) = self.pickup_block(f, st, false) else { return Res::Failure };
                 self.sound_at(center(f), java, bedrock, 1.0, 1.0);
+                self.game_event_at(GameEvent::FluidPickup, f, GameCtx::NONE);
                 self.consume_with_remainder(src, stack, item(filled))
             }
             Behavior::EmptyBucket => {
@@ -482,8 +487,10 @@ impl Sim {
                 } else if self.fire_can_be_placed_at(f, src.facing) {
                     let s = self.fire_state_at(f);
                     self.set_and_update(f, s);
+                    self.game_event_at(GameEvent::BlockPlace, f, GameCtx::NONE);
                 } else if super::campfire::can_light(target) {
                     self.set_and_update(f, kind::set_bool(target, "lit", true));
+                    self.game_event_at(GameEvent::BlockChange, f, GameCtx::NONE);
                 } else if !(kind::of(target) == Kind::Tnt && self.prime_tnt(f, None)) {
                     return Res::Failure;
                 } else {
@@ -537,6 +544,7 @@ impl Sim {
                 let pos = [t[0] as f64 + 0.5, t[1] as f64, t[2] as f64 + 0.5];
                 self.spawn_primed_tnt(pos, None, None);
                 self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.tnt.primed", bedrock: "fuse", pos, volume: 1.0, pitch: 1.0 });
+                self.game_event_at(GameEvent::EntityPlace, t, GameCtx::NONE);
                 stack.shrink(1);
                 Res::Success(stack.clone())
             }

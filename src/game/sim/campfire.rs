@@ -182,7 +182,8 @@ impl Sim {
     pub(super) fn item_on_fire_block(&mut self, id: i32, slot: usize, pos: [i32; 3], state: u16, face: u8) -> Option<bool> {
         let p = self.players.get(&id)?;
         let stack = p.inv.slots[slot].clone();
-        let class = crate::game::place::tool_class(stack.info().name, stack.info().class);
+        let kind = crate::data::items::item(stack.acts_as());
+        let class = crate::game::place::tool_class(kind.name, kind.class);
         let r = registry();
         let [x, y, z] = pos;
         match class {

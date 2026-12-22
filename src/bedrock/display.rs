@@ -6,9 +6,13 @@
 //! - An interaction is an invisible armor stand with the interaction's box, so Bedrock
 //!   players can hit and use it.
 //! - A block display is a falling block that does not fall, when the block is drawn
-//!   unturned but for its yaw and at one size on every axis (Bedrock cannot tip or stretch
-//!   it; a yaw moves it round but leaves it square to the world); otherwise it is there at
-//!   no size. Item displays are not shown (Geyser does not show them either).
+//!   unturned and at one size on every axis. Any other, and an item display, is an invisible
+//!   fox that holds the block or the item (`held`): Bedrock cannot turn or stretch a falling
+//!   block. Blocks with no item that looks like them stay falling blocks: a yaw moves them
+//!   round but leaves them square to the world, and tipped or stretched ones are there at no
+//!   size.
+//! - The name of a display or an interaction is an armor stand at no size of its own
+//!   (Geyser's way), and so is that of a hidden armor stand that wears something.
 //! - A moving structure's blocks (`mob::decor::moving`) are falling blocks too, each standing
 //!   the nearest way to how the structure is turned; its own entity is not shown.
 //! - Markers are never sent to any client.
@@ -19,13 +23,16 @@
 //! None of this has been seen on a real Bedrock client yet; the packet layouts follow
 //! gophertunnel v1.64.1 and the maths Geyser's `TextDisplayEntity`.
 
+use super::held;
 use super::packets::*;
-use crate::game::mob::data::{Synced, Value};
+use crate::game::mob::data::{Synced, Value, flag};
 use crate::game::mob::decor::display::{DEFAULT_BACKGROUND, style};
 use crate::game::mob::decor::moving::Piece;
 use crate::game::mob::types_gen::{id as ty, meta as m};
+use crate::nbt::Tag;
 use crate::net::buf::Put;
 use crate::plugin::models::{Look as ModelLook, Model};
+use std::sync::Arc;
 
 /// PrimitiveShapes (gophertunnel `IDPrimitiveShapes`).
 pub const PRIMITIVE_SHAPES: u32 = 328;
@@ -44,19 +51,38 @@ const BEDROCK_LINE: f64 = 0.266071429;
 const ANCHOR_OFFSET: f64 = JAVA_LINE * 0.1;
 const EXTRA_LINE_OFFSET: f64 = 0.125;
 
-/// How Bedrock gets an entity of one of these types: `None` is not shown at all.
-pub fn bedrock_type(java: u16) -> Option<Option<&'static str>> {
+/// How a display is shown just now; another way takes another actor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// No actor at all.
+    Hidden,
+    /// The actor of its type (`bedrock_type`), or a plugin model's.
+    Own,
+    /// A fox that holds it.
+    Held,
+}
+
+/// How Bedrock gets an entity of one of these types.
+pub fn bedrock_type(java: u16) -> Option<&'static str> {
     match java {
-        ty::TEXT_DISPLAY | ty::INTERACTION => Some(Some("minecraft:armor_stand")),
-        ty::BLOCK_DISPLAY => Some(Some("minecraft:falling_block")),
-        ty::ITEM_DISPLAY | ty::MARKER => Some(None),
+        ty::TEXT_DISPLAY | ty::INTERACTION => Some("minecraft:armor_stand"),
+        ty::BLOCK_DISPLAY => Some("minecraft:falling_block"),
+        ty::ITEM_DISPLAY | ty::MARKER => Some("minecraft:fox"),
         _ => None,
     }
 }
 
-/// Whether Bedrock clients get no actor for this type.
-pub fn hidden(java: u16) -> bool {
-    matches!(bedrock_type(java), Some(None))
+/// How an entity with this data and turn is shown.
+pub fn form(d: &Synced, yaw: f32, pitch: f32) -> Form {
+    match d.ty {
+        _ if d.piece == Some(Piece::Middle) => Form::Hidden,
+        ty::MARKER => Form::Hidden,
+        ty::ITEM_DISPLAY if model(d).is_some() => Form::Own,
+        ty::ITEM_DISPLAY if held::drawn(d).is_some() => Form::Held,
+        ty::ITEM_DISPLAY => Form::Hidden,
+        ty::BLOCK_DISPLAY if d.piece.is_none() && !(block_size(d, pitch).is_some() && level(yaw)) && held::drawn(d).is_some() => Form::Held,
+        _ => Form::Own,
+    }
 }
 
 /// The plugin model an item display shows, and how it stands and spins.
@@ -69,27 +95,55 @@ pub fn model(d: &Synced) -> Option<(&'static Model, ModelLook)> {
     Some((crate::plugin::content::get()?.model(&look.model)?, look))
 }
 
-/// Whether Bedrock clients get no actor for an entity of this type with this data.
+/// Whether Bedrock clients never hear of an entity. (An empty item display may be given an
+/// item later.)
 pub fn not_shown(d: &Synced) -> bool {
-    hidden(d.ty) && model(d).is_none() || d.piece == Some(Piece::Middle)
+    d.ty == ty::MARKER || d.piece == Some(Piece::Middle)
 }
 
-fn vec3(d: &Synced, id: u8, default: [f32; 3]) -> [f32; 3] {
+/// The name shown over a display or an interaction, or over a hidden armor stand that wears
+/// something: Java shows one that is always to show, Bedrock none of an invisible actor or
+/// one at no size with a text shape. And how far over the entity's place the name's own
+/// actor goes.
+pub fn name_tag(d: &Synced, form: Form) -> Option<(Arc<Tag>, f64)> {
+    let Value::Text(Some(name)) = d.get(m::ENTITY_CUSTOM_NAME) else { return None };
+    if !d.get(m::ENTITY_CUSTOM_NAME_VISIBLE).as_bool() || d.piece.is_some() || form == Form::Hidden {
+        return None;
+    }
+    let up = match d.ty {
+        ty::BLOCK_DISPLAY | ty::ITEM_DISPLAY | ty::TEXT_DISPLAY => 0.0,
+        ty::INTERACTION => d.get(m::INTERACTION_HEIGHT).as_float() as f64,
+        ty::ARMOR_STAND if d.dressed && d.get(m::ENTITY_SHARED_FLAGS).as_byte() & flag::INVISIBLE != 0 => super::mobs::stand_height(d),
+        _ => return None,
+    };
+    Some((name.clone(), up))
+}
+
+pub(super) fn vec3(d: &Synced, id: u8, default: [f32; 3]) -> [f32; 3] {
     match d.get(id) {
         Value::Vec3(v) => *v,
         _ => default,
     }
 }
 
-fn quat(d: &Synced, id: u8) -> [f32; 4] {
+pub(super) fn quat(d: &Synced, id: u8) -> [f32; 4] {
     match d.get(id) {
         Value::Quat(q) => *q,
         _ => [0.0, 0.0, 0.0, 1.0],
     }
 }
 
+/// Which way a display turns to its viewer (`BILLBOARDS`).
+pub(super) fn billboard(d: &Synced) -> u8 {
+    d.get(m::DISPLAY_BILLBOARD_RENDER_CONSTRAINTS).as_byte()
+}
+
 fn billboard_fixed(d: &Synced) -> bool {
-    d.get(m::DISPLAY_BILLBOARD_RENDER_CONSTRAINTS).as_byte() == 0
+    billboard(d) == 0
+}
+
+fn level(a: f32) -> bool {
+    a.rem_euclid(360.0) < 1e-3 || 360.0 - a.rem_euclid(360.0) < 1e-3
 }
 
 /// A block display's size when Bedrock can draw it (unturned, one size on every axis), else
@@ -98,7 +152,6 @@ fn billboard_fixed(d: &Synced) -> bool {
 fn block_size(d: &Synced, pitch: f32) -> Option<f32> {
     let unturned = |q: [f32; 4]| q[3].abs() > 1.0 - 1e-5;
     let s = vec3(d, m::DISPLAY_SCALE, [1.0; 3]);
-    let level = |a: f32| (a.rem_euclid(360.0) < 1e-3) || (360.0 - a.rem_euclid(360.0) < 1e-3);
     let ok = unturned(quat(d, m::DISPLAY_LEFT_ROTATION))
         && unturned(quat(d, m::DISPLAY_RIGHT_ROTATION))
         && billboard_fixed(d)
@@ -116,11 +169,17 @@ pub fn shift(d: &Synced, yaw: f32, pitch: f32) -> [f64; 3] {
     if d.ty == ty::ITEM_DISPLAY && model(d).is_some() {
         return [0.0, -0.5, 0.0];
     }
+    if d.ty == ty::ITEM_DISPLAY {
+        return held::drawn(d).map_or([0.0; 3], |h| h.at(d, yaw, pitch));
+    }
     if d.ty != ty::BLOCK_DISPLAY {
         return [0.0; 3];
     }
     if let Some(Piece::Block { at, .. }) = d.piece {
         return at.map(|v| v as f64);
+    }
+    if form(d, yaw, pitch) == Form::Held {
+        return held::drawn(d).map_or([0.0; 3], |h| h.at(d, yaw, pitch));
     }
     let t = vec3(d, m::DISPLAY_TRANSLATION, [0.0; 3]);
     let half = block_size(d, pitch).unwrap_or(1.0) as f64 / 2.0;
@@ -140,16 +199,20 @@ pub struct Look {
     pub width: f32,
     pub height: f32,
     pub variant: Option<i32>,
-    /// No name tag (Geyser shows a named display's name with a second entity: not done).
+    /// No name tag of its own (`name_tag`).
     pub nameless: bool,
 }
 
-pub fn look(d: &Synced, pitch: f32) -> Option<Look> {
+pub fn look(d: &Synced, yaw: f32, pitch: f32) -> Option<Look> {
     if let Some(Piece::Block { state, .. }) = d.piece {
         let block = crate::data::java_to_bedrock()[state as usize] as i32;
         return Some(Look { invisible: false, gravity: false, scale: 1.0, width: 0.0, height: 0.0, variant: Some(block), nameless: true });
     }
     match d.ty {
+        // The fox is not to be seen or hit; what it holds shows all the same.
+        ty::BLOCK_DISPLAY | ty::ITEM_DISPLAY if form(d, yaw, pitch) == Form::Held => {
+            Some(Look { invisible: true, gravity: false, scale: 1.0, width: 0.0, height: 0.0, variant: None, nameless: true })
+        }
         // No body, no box: only the text shape shows.
         ty::TEXT_DISPLAY => Some(Look { invisible: false, gravity: false, scale: 0.0, width: 0.0, height: 0.0, variant: None, nameless: true }),
         // Invisible, with the Java box to hit and use (Bedrock dislikes very tall boxes).
@@ -254,9 +317,9 @@ fn argb(b: &mut Vec<u8>, c: u32) {
     b.extend_from_slice(&(a | r << 8 | g << 16 | bl << 24).to_be_bytes());
 }
 
-type M3 = [[f64; 3]; 3];
+pub(super) type M3 = [[f64; 3]; 3];
 
-fn mul(a: &M3, b: &M3) -> M3 {
+pub(super) fn mul(a: &M3, b: &M3) -> M3 {
     let mut o = [[0.0; 3]; 3];
     for (r, row) in o.iter_mut().enumerate() {
         for (c, v) in row.iter_mut().enumerate() {
@@ -266,17 +329,17 @@ fn mul(a: &M3, b: &M3) -> M3 {
     o
 }
 
-fn rot_y(deg: f64) -> M3 {
+pub(super) fn rot_y(deg: f64) -> M3 {
     let (s, c) = deg.to_radians().sin_cos();
     [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]]
 }
 
-fn rot_x(deg: f64) -> M3 {
+pub(super) fn rot_x(deg: f64) -> M3 {
     let (s, c) = deg.to_radians().sin_cos();
     [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]]
 }
 
-fn from_quat(q: [f32; 4]) -> M3 {
+pub(super) fn from_quat(q: [f32; 4]) -> M3 {
     let [x, y, z, w] = q.map(|v| v as f64);
     [
         [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
@@ -444,28 +507,37 @@ mod tests {
     }
 
     #[test]
-    fn only_unturned_evenly_sized_blocks_are_drawn() {
+    fn straight_blocks_fall_not_and_others_are_held() {
+        let near = |a: [f64; 3], b: [f64; 3]| assert!((0..3).all(|i| (a[i] - b[i]).abs() < 1e-6), "{a:?} is not {b:?}");
         let mut d = data(ty::BLOCK_DISPLAY);
         d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(1);
-        assert_eq!(look(&d, 0.0).unwrap().scale, 1.0);
-        assert_eq!(shift(&d, 0.0, 0.0), [0.5, 0.0, 0.5]);
-        // Turned by its yaw: drawn square, its middle gone round with the turn.
-        assert_eq!(look(&d, 0.0).unwrap().scale, 1.0);
-        let s = shift(&d, 90.0, 0.0);
-        assert!((s[0] + 0.5).abs() < 1e-9 && s[1] == 0.0 && (s[2] - 0.5).abs() < 1e-9, "{s:?}");
-        assert_eq!(look(&d, 30.0).unwrap().scale, 0.0, "tipped by its pitch");
+        assert_eq!((form(&d, 0.0, 0.0), look(&d, 0.0, 0.0).unwrap().scale), (Form::Own, 1.0));
+        near(shift(&d, 0.0, 0.0), [0.5, 0.0, 0.5]);
+        // Turned by its yaw, tipped by its pitch: a fox holds it by its middle.
+        for (yaw, pitch, at) in [(90.0, 0.0, [-0.5, 0.5, 0.5]), (0.0, 90.0, [0.5, -0.5, 0.5])] {
+            assert_eq!(form(&d, yaw, pitch), Form::Held);
+            assert!(look(&d, yaw, pitch).is_some_and(|l| l.invisible && l.scale == 1.0 && l.width == 0.0));
+            near(shift(&d, yaw, pitch), at);
+        }
         d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([2.0; 3]);
         d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([-1.0, 0.0, -1.0]);
-        assert_eq!(look(&d, 0.0).unwrap().scale, 2.0);
-        assert_eq!(shift(&d, 0.0, 0.0), [0.0, 0.0, 0.0]);
+        assert_eq!((form(&d, 0.0, 0.0), look(&d, 0.0, 0.0).unwrap().scale), (Form::Own, 2.0));
+        near(shift(&d, 0.0, 0.0), [0.0; 3]);
         d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([2.0, 1.0, 2.0]);
-        assert_eq!(look(&d, 0.0).unwrap().scale, 0.0, "stretched");
+        assert_eq!(form(&d, 0.0, 0.0), Form::Held, "stretched");
+        near(shift(&d, 0.0, 0.0), [0.0, 0.5, 0.0]);
         d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([1.0; 3]);
         d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.70710677, 0.0, 0.70710677]);
-        assert_eq!(look(&d, 0.0).unwrap().scale, 0.0, "turned");
+        assert_eq!(form(&d, 0.0, 0.0), Form::Held, "turned");
         // The same rotation written negated is still none.
         d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, -1.0]);
-        assert_eq!(look(&d, 0.0).unwrap().scale, 1.0);
+        assert_eq!(form(&d, 0.0, 0.0), Form::Own);
+        // Fire has no item: drawn square to the world, and not at all when tipped.
+        d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(crate::data::blocks::registry().block("fire").unwrap().default);
+        d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([0.0; 3]);
+        assert_eq!((form(&d, 90.0, 0.0), look(&d, 90.0, 0.0).unwrap().scale), (Form::Own, 1.0));
+        near(shift(&d, 90.0, 0.0), [-0.5, 0.0, 0.5]);
+        assert_eq!(look(&d, 0.0, 30.0).unwrap().scale, 0.0);
     }
 
     #[test]
@@ -474,15 +546,15 @@ mod tests {
         let reg = crate::plugin::content::get().unwrap();
         let wheel = reg.model("flint_test:wheel").unwrap();
         let mut d = data(ty::ITEM_DISPLAY);
-        assert!(not_shown(&d) && model(&d).is_none(), "an empty item display stays hidden");
+        assert!(form(&d, 0.0, 0.0) == Form::Hidden && model(&d).is_none(), "an empty item display stays hidden");
         let seen = ModelLook { model: wheel.id.clone(), pose: [90.0, 0.0], axis: 2, spin: -4.5 };
         d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(wheel.stack(reg.carrier, &seen));
-        assert!(!not_shown(&d));
+        assert_eq!(form(&d, 0.0, 0.0), Form::Own);
         let (shown, read) = model(&d).unwrap();
         assert_eq!((shown.id.as_str(), &read), ("flint_test:wheel", &seen));
         // The geometry stands on the actor: it goes half a block below the model's middle.
         assert_eq!(shift(&d, 0.0, 0.0), [0.0, -0.5, 0.0]);
-        let l = look(&d, 0.0).unwrap();
+        let l = look(&d, 0.0, 0.0).unwrap();
         assert!((l.scale, l.invisible, l.gravity) == (1.0, false, false));
         // Properties as AddActor and SetActorData carry them: the axis, then pose x and y
         // and the spin, by their places in the sorted list.
@@ -495,10 +567,10 @@ mod tests {
         want.push(3);
         want.extend((-4.5f32).to_le_bytes());
         assert_eq!(b, want);
-        // A model no plugin declared is not shown.
+        // A model no plugin declared is the item that carries it.
         let gone = Model::new("flint_test:gone".into(), &crate::plugin::content::tests::test_model(), Vec::new(), 1);
         d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(gone.stack(reg.carrier, &seen));
-        assert!(not_shown(&d));
+        assert_eq!(form(&d, 0.0, 0.0), Form::Held);
     }
 
     #[test]

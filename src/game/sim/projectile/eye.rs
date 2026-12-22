@@ -78,11 +78,14 @@ impl Sim {
                 return false;
             }
         }
+        // `startUsingItem`: over in the next tick, and heard if any eye is left then.
+        self.start_vibration(id, slot);
         let Some(target) = self.nearest_eye_structure([s.pos[0].floor() as i32, s.pos[1].floor() as i32, s.pos[2].floor() as i32]) else {
             return true;
         };
         let mut m = pj::eye_of_ender([s.pos[0], s.pos[1] + height * 0.5, s.pos[2]], stack.clone());
         pj::signal_to(&mut m, target.map(|v| v as f64));
+        self.game_event(GameEvent::ProjectileShoot, m.pos, GameCtx::by(id));
         self.add_mob(m);
         self.adv_ender_eye(id, target.map(|v| v as f64));
         self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);

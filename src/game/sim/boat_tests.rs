@@ -297,10 +297,16 @@ fn the_rider_drives_and_bad_moves_are_sent_back() {
     let b = t.summon("oak_boat", [2.5, GROUND, 2.5]).unwrap();
     let (a, mut rx) = join(&mut t, [0.5, GROUND, 2.5]);
     t.interact_mob(a, b, 0);
+    // Not before its next turn is over.
+    t.move_vehicle(a, [2.7, GROUND, 2.5], 30.0, 0.0, Some(true));
+    assert_eq!(pos(&t, b), [2.5, GROUND, 2.5]);
+    t.count_floating(a);
     events(&mut rx);
     for i in 1..=10 {
         t.move_vehicle(a, [2.5 + 0.2 * i as f64, GROUND, 2.5], 30.0, 0.0, Some(true));
+        assert!(near(pos(&t, b), [2.5 + 0.2 * i as f64, GROUND, 2.5], 1e-9), "at once: {:?}", pos(&t, b));
         ticks(&mut t, 1);
+        t.count_floating(a);
     }
     assert!(near(pos(&t, b), [4.5, GROUND, 2.5], 1e-9), "{:?}", pos(&t, b));
     assert_eq!(t.mobs.list[&b].yaw, 30.0);

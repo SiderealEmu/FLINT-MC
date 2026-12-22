@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.52.0;
+package flint:plugin@0.53.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -529,6 +529,28 @@ interface types {
         /// What it does besides being carried: nothing, or it is food, a tool or a
         /// weapon, armour, or something held in use such as a bow.
         behaviour: item-behaviour,
+        /// What an anvil repairs it with, if it wears down: items, vanilla's
+        /// (`minecraft:diamond`) and plugins' (`gems:ruby`), and item tags
+        /// (`#minecraft:planks`), at most 32. Each gives back a quarter of its durability.
+        /// None: for a tool or armour what vanilla's is repaired with (iron ingots for an
+        /// iron one), for anything else nothing. Two of the item always go together, at an
+        /// anvil, a grindstone or a crafting table.
+        repaired-by: option<list<string>>,
+        /// Which enchantments it takes, from an enchanting table and from books. None: a tool
+        /// or armour takes those of vanilla's; anything else that wears down takes Unbreaking,
+        /// Mending and Curse of Vanishing from books, as a brush does; the rest take none.
+        enchanting: option<enchanting>,
+    }
+
+    /// How an item takes enchantments.
+    record enchanting {
+        /// The vanilla item whose enchantments it takes: `minecraft:bow` for Power, Punch,
+        /// Flame and Infinity.
+        like: string,
+        /// How good those are that the enchanting table gives it: 1 to 255 (wood 15, stone 5,
+        /// iron 14, gold 22, diamond 10, netherite 15, a bow or a book 1). 0: the table does not
+        /// take it, books and `/enchant` still do.
+        value: u8,
     }
 
     /// What an item of a plugin's own does. A food, tool or armour piece works like the
@@ -2791,6 +2813,8 @@ interface server {
     /// in it included. None when there is no such tag.
     tag-members: func(kind: tag-kind, tag: string) -> option<list<string>>;
     /// Whether a tag lists an id. A block may be given as its state, as `get-block` gives it.
+    /// A plugin's tool or armour piece is also in the tags of the vanilla item it works like
+    /// (an axe in `minecraft:axes`).
     has-tag: func(kind: tag-kind, id: string, tag: string) -> bool;
     /// Which side of a block a player clicked and where, while the server handles that click:
     /// ask in `on-interact` or `on-block-place`. None at any other time.

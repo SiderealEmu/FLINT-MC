@@ -24,10 +24,6 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
             return;
         }
     }
-    // What the client of the player steering it sent since the last tick.
-    if m.steer.is_some() {
-        super::steer::client_moves(m, cx);
-    }
     // setOldPosAndRot, tickCount++
     m.old_pos = m.pos;
     m.old_yaw = m.yaw;
@@ -51,8 +47,10 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         m.refit(cx.view);
     }
 
-    // The start of Entity.baseTick. A mob that goes through a portal is taken over by the
+    // The start of Entity.baseTick (computeSpeed first). A mob that goes through a portal is taken over by the
     // simulation, which has it `finish` its tick on the other side of a gateway.
+    let before = m.last_known_pos.replace(m.pos).unwrap_or(m.pos);
+    m.known_speed = [0, 1, 2].map(|a| m.pos[a] - before[a]);
     if m.boarding_cooldown > 0 {
         m.boarding_cooldown -= 1;
     }

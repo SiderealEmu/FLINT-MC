@@ -65,6 +65,54 @@ impl ItemStack {
         items::item(self.id)
     }
 
+    /// The vanilla item it counts as where vanilla goes by what an item is (`#swords`,
+    /// `#piglin_safe_armor`): itself, or the one a plugin's tool or armour piece works like. 0
+    /// for a plugin's item that works like none.
+    pub fn acts_as(&self) -> u16 {
+        self.plugin_uses().map_or(self.id, |u| u.map_or(0, |u| u.acts_as))
+    }
+
+    /// The vanilla item whose enchantments it takes: itself, or the one a plugin says for its
+    /// own (0: it takes none).
+    pub fn enchants_as(&self) -> u16 {
+        self.plugin_uses().map_or(self.id, |u| u.map_or(0, |u| u.enchants_as))
+    }
+
+    /// What a plugin's item does, if it is one.
+    fn plugin_uses(&self) -> Option<Option<&'static crate::plugin::item_uses::Uses>> {
+        let c = crate::plugin::content::get().filter(|c| c.carrier == self.id)?;
+        c.of(self).map(|it| it.uses.as_ref())
+    }
+
+    /// Whether the two are the same item, whatever their components (`ItemStack.isSameItem`).
+    /// Plugins' items have one number together.
+    pub fn same_item(&self, other: &ItemStack) -> bool {
+        use crate::plugin::content::item_id_of;
+        self.id == other.id && item_id_of(self) == item_id_of(other)
+    }
+
+    /// One of the same item as it comes, without the components this one got since.
+    pub fn plain(&self) -> ItemStack {
+        match crate::plugin::content::get().and_then(|c| Some(c.stack(c.of(self)?, 1))) {
+            Some(own) => own,
+            None => ItemStack::new(self.id, 1),
+        }
+    }
+
+    /// Whether an item tag (`#swords`, with or without the `#`) lists it. A plugin's item is in
+    /// those that name it (`gems:ruby`) and in those of the vanilla one it works like.
+    pub fn in_tag(&self, tag: &str) -> bool {
+        let listed = |id: u16| items::tags().item(tag).is_some_and(|t| t.contains(id));
+        match crate::plugin::content::item_id_of(self) {
+            None => listed(self.id),
+            Some(own) => {
+                let t = tag.trim_start_matches('#');
+                let named = if t.contains(':') { super::predicate::in_tag("item", t, own) } else { super::predicate::in_tag("item", &format!("minecraft:{t}"), own) };
+                named || listed(self.acts_as())
+            }
+        }
+    }
+
     /// Stack limit, honouring a `max_stack_size` override.
     pub fn max_stack(&self) -> u8 {
         self.int_component("max_stack_size").map_or(self.info().max_stack, |v| v.clamp(1, 99) as u8)
@@ -336,7 +384,7 @@ impl ItemStack {
     /// item does and are not kept with the stack.
     fn plugin_components(&self) -> impl Iterator<Item = &'static (u16, Vec<u8>)> + use<> {
         let it = crate::plugin::content::get().filter(|c| self.id == c.carrier).and_then(|c| c.of(self));
-        let uses = it.and_then(|it| it.uses.as_ref()).map_or(&[][..], |u| &u.java);
+        let uses = it.and_then(|it| it.uses.as_ref()).map_or(&[][..], |u| u.java());
         uses.iter().chain(it.map(|it| &it.java_cooldown))
     }
 

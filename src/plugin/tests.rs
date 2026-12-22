@@ -919,6 +919,7 @@ fn plugins_bring_their_own_items() {
             ("gems", "ruby", "Ruby"),
             ("gems", "wand", "Magic Wand"),
             ("gems", "ruby_pickaxe", "Ruby Pickaxe"),
+            ("gems", "ruby_axe", "Ruby Axe"),
             ("gems", "ruby_sword", "Ruby Sword"),
             ("gems", "ruby_helmet", "Ruby Helmet"),
             ("gems", "ruby_crown", "Ruby Crown"),
@@ -1032,6 +1033,9 @@ fn plugins_bring_their_own_items() {
     let iron_pick = crate::data::items::item(crate::data::items::item_id("iron_pickaxe").unwrap());
     assert_eq!((pick.max_damage, pick.max_stack, pick.attack_damage), (800, 1, iron_pick.attack_damage));
     assert!(pick.tool.is_some() && reg.item("gems:ruby_pickaxe").unwrap().handheld);
+    assert_eq!(pick.repairable, "gems:ruby");
+    let bow = reg.item("gems:ruby_bow").unwrap().uses.as_ref().unwrap();
+    assert_eq!((bow.enchants_as, bow.info.enchantable), (crate::data::items::item_id("bow").unwrap(), 1));
     let sword = info("gems:ruby_sword");
     assert_eq!((sword.attack_damage, sword.max_damage), (8.0, 1561));
     let helmet = info("gems:ruby_helmet");
@@ -2068,7 +2072,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.52.0", b"flint:plugin/server@0.52.9");
+    let (from, to) = (b"flint:plugin/server@0.53.0", b"flint:plugin/server@0.53.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -2087,7 +2091,7 @@ fn bad_plugin_files_are_refused() {
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.52.9, but this server has 0.52.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.53.9, but this server has 0.53.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.
