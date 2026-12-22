@@ -516,9 +516,10 @@ pub trait Behavior: Sync + Send {
     fn jump_from_ground(&self, m: &mut Mob, cx: &mut Cx) -> bool {
         false
     }
-    /// `jumpInLiquid` (`lava` when only lava is deep enough).
+    /// `jumpInLiquid` (`lava` when only lava is deep enough). Those whose way never leads
+    /// through water leap out of it.
     fn jump_in_liquid(&self, m: &mut Mob, lava: bool) {
-        m.vel[1] += 0.04_f32 as f64;
+        m.vel[1] += if m.ai.nav.can_float { 0.04_f32 as f64 } else { 0.3 };
     }
     /// Replace `LivingEntity.aiStep` (and `Mob.aiStep`) entirely: the ender dragon flies by
     /// its own rules. Return true when handled.
@@ -620,14 +621,18 @@ pub trait Behavior: Sync + Send {
     fn consume_sound(&self, m: &Mob, item: &ItemStack) -> Option<(&'static str, &'static str)> {
         None
     }
-    /// Ticks between ambient sounds (`getAmbientSoundInterval`).
     /// Play the ambient sound itself (true) when it needs more than `ambient_sound` gives
     /// (a parrot's imitations depend on the difficulty and sound like another mob).
     fn play_ambient(&self, m: &mut Mob, cx: &mut Cx) -> bool {
         false
     }
+    /// Ticks between ambient sounds (`getAmbientSoundInterval`).
     fn ambient_sound_interval(&self, m: &Mob) -> i32 {
-        if m.t.is_a(WATER) { water::AMBIENT_INTERVAL } else { 80 }
+        match m.t {
+            t if t.is_a(base::ABSTRACTHORSE) => 400,
+            t if t.is_a(WATER | base::ANIMAL | base::ABSTRACTGOLEM) => 120,
+            _ => 80,
+        }
     }
     /// `isFlapping`: whether the mob flaps its wings now (`flyDist` past its next flap).
     fn is_flapping(&self, m: &Mob) -> bool {

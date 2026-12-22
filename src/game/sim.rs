@@ -149,6 +149,14 @@ mod melee;
 #[cfg(test)]
 mod hit_push_tests;
 #[cfg(test)]
+mod push_tests;
+#[cfg(test)]
+mod loot_tests;
+#[cfg(test)]
+mod mob_use_tests;
+#[cfg(test)]
+mod mob_fall_tests;
+#[cfg(test)]
 mod melee_tests;
 mod mobs;
 mod time;
@@ -196,6 +204,9 @@ mod plugin_care;
 mod plugin_items;
 mod plugin_machines;
 mod plugin_perms;
+mod plugin_plants;
+#[cfg(test)]
+mod plugin_mob_tests;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
@@ -204,6 +215,7 @@ mod plugins;
 mod rails;
 mod shoulders;
 mod riding;
+pub(crate) mod rider_news;
 mod vehicles;
 mod water_mobs;
 mod animals;
@@ -356,6 +368,7 @@ mod trading;
 mod gateway;
 mod gameevent;
 mod spawners;
+mod spawn_eggs;
 mod stats;
 #[cfg(test)]
 mod stats_tests;
@@ -363,6 +376,8 @@ mod trial;
 mod vault;
 #[cfg(test)]
 mod spawners_tests;
+#[cfg(test)]
+mod spawn_egg_tests;
 #[cfg(test)]
 mod trial_tests;
 mod sculk;
@@ -433,8 +448,6 @@ impl Default for Settings {
     }
 }
 
-const PLAYER_WIDTH: f64 = 0.6;
-const PLAYER_HEIGHT: f64 = 1.8;
 const ITEM_SIZE: f64 = 0.25;
 const ORB_SIZE: f64 = 0.5;
 const DESPAWN_AGE: i32 = 6000;
@@ -476,7 +489,7 @@ struct Entity {
     on_fire: bool,
     /// The moves its block effects followed last (`finalMovementsThisTick`): a resting item
     /// feels them again (`applyEffectsFromBlocksForLastMovements`).
-    moves: Vec<item_motion::Move>,
+    moves: Vec<crate::game::mob::way::Move>,
     /// Vanilla `tickCount`: ticks since it was made or loaded.
     ticks: u32,
     /// The water and lava it is in (`EntityFluidInteraction`).
@@ -721,12 +734,13 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
             // Plugin timers keep running while nobody is online (the game itself waits).
             // With nobody online the game runs for pause_when_empty_seconds, then only plugin
             // timers and profilers keep the loop going.
-            _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && (sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty())) => {
+            _ = tick.tick(), if !period.1 && (!sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty()) => {
                 sim.cmd.control.begin();
                 if sim.count_empty_tick() { sim.run_tick() } else { sim.idle_tick() }
             }
-            _ = std::future::ready(()), if !sim.players.nobody() && period.1 => {
+            _ = std::future::ready(()), if period.1 => {
                 sim.cmd.control.begin();
+                sim.count_empty_tick();
                 sim.run_tick()
             }
         }
@@ -806,10 +820,23 @@ fn broadcast_to(players: &Players, ev: Event) {
             let _ = p.tx.send(ev.clone());
         }
     } else {
-        for p in players.values() {
+        for p in players.values().filter(|p| in_earshot(p, &ev)) {
             let _ = p.tx.send(ev.clone());
         }
     }
+}
+
+/// `PlayerList.broadcast` for sounds: Java players are only sent those they could hear, 16
+/// blocks around and further when louder (`SoundEvent.getRange`). A Bedrock client gets the
+/// sounds of all chunks it has: how far each one carries is in its own files.
+fn in_earshot(p: &Player, ev: &Event) -> bool {
+    let (Event::Sound { pos, volume, .. } | Event::MobSound { pos, volume, .. }) = ev else { return true };
+    if p.snap.edition != super::Edition::Java {
+        return true;
+    }
+    let range = 16.0 * volume.max(1.0) as f64;
+    let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
+    dx * dx + dy * dy + dz * dz < range * range
 }
 
 /// Events every player gets whatever their dimension. Connections themselves only show
@@ -1395,13 +1422,7 @@ impl Sim {
                     MenuKind::Mount { columns, .. } => m.alive() && mob::gear::columns(m) == columns as usize,
                     _ => true,
                 };
-                let near = self.mobs.list.get(v).filter(|m| !m.removed && kept(m)).is_some_and(|m| {
-                    let reach = if p.gamemode == 1 { 5.0 } else { 3.0 } + 4.0;
-                    let eye = p.eye();
-                    let bb = m.bb();
-                    let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
-                    d2 < reach * reach
-                });
+                let near = self.mobs.list.get(v).filter(|m| !m.removed && kept(m)).is_some_and(|m| p.reaches_entity(&m.bb(), 4.0));
                 if p.dead || !near {
                     close.push(p.snap.id);
                 }
@@ -1414,12 +1435,13 @@ impl Sim {
                 }
                 continue;
             };
-            let pos = &p.snap.pos;
-            let (dx, dy, dz) = (x as f64 + 0.5 - pos.x, y as f64 + 0.5 - pos.y, z as f64 + 0.5 - pos.z);
+            // `Container.stillValidBlockEntity`: the block (both of a double chest) within the
+            // player's block reach plus four blocks.
+            let far = p.menu.sources.iter().any(|s| matches!(*s, Store::Block(at) if !p.reaches_block(at, 4.0)));
             let kind = p.menu.kind;
             let here = |x: i32, y: i32, z: i32| menu::screen_of(registry().block_of(world.get_block(x, y, z)).name).is_some_and(|k| k.same(kind));
             let gone = !here(x, y, z) || p.menu.sources.iter().any(|s| matches!(*s, Store::Block([sx, sy, sz]) if !here(sx, sy, sz)));
-            if p.dead || dx * dx + dy * dy + dz * dz > 64.0 || gone {
+            if p.dead || far || !p.reaches_block([x, y, z], 4.0) || gone {
                 close.push(p.snap.id);
             }
         }
@@ -2080,6 +2102,7 @@ impl Sim {
         }
         self.cmd.conns.insert(id, Default::default());
         self.online.store(self.players.total(), Ordering::Relaxed);
+        self.sync_team(&name);
         self.scoreboard_sync(id);
         self.bossbar_sync(id);
         self.adv_join(id);
@@ -3412,7 +3435,7 @@ impl Sim {
             self.brush_use_on(id, hand, [x, y, z], face);
             return self.adv_used_on_block(id, [x, y, z], &stack);
         }
-        if info.name.ends_with("_spawn_egg") {
+        if mob::own::hatched_by(&stack).is_some() {
             self.use_spawn_egg(id, slot, [x, y, z], clicked, face);
             return self.adv_used_on_block(id, [x, y, z], &stack);
         }
@@ -3635,7 +3658,7 @@ impl Sim {
             return;
         }
         let info = stack.info();
-        let item = stack.id;
+        let (item, hatches) = (stack.id, mob::own::hatched_by(stack).is_some());
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
@@ -3648,7 +3671,7 @@ impl Sim {
         if info.class == "PlaceOnFluidBlockItem" {
             return self.place_on_water(id, hand, None);
         }
-        if info.name.ends_with("_spawn_egg") {
+        if hatches {
             return self.use_spawn_egg_on_water(id, hand);
         }
         if info.consume_ticks == 0 && self.swap_equipment(id, hand) {
@@ -3823,6 +3846,9 @@ impl Sim {
         }
         let bypass = kind.bypasses_invulnerability();
         if !bypass && (!p.survival_like() || p.spawn_protection > 0) {
+            return false;
+        }
+        if attacker.is_some_and(|a| !self.players_may_harm(id, a)) {
             return false;
         }
         // `Player.isInvulnerableTo`: the damage game rules.
@@ -4244,7 +4270,7 @@ impl Sim {
     fn throw_item(&mut self, id: i32, stack: ItemStack, scatter: bool) -> Option<i32> {
         let p = self.players.get(&id)?;
         let pp = p.snap.pos;
-        let pos = [pp.x, environment::eye_y(p) - 0.3_f32 as f64, pp.z];
+        let pos = [pp.x, p.eye()[1] - 0.3_f32 as f64, pp.z];
         let vel = if scatter {
             let f = fastrand::f64() * 0.5;
             let a = fastrand::f64() * std::f64::consts::TAU;
@@ -4312,7 +4338,7 @@ impl Sim {
             if p.dead || p.gamemode == 3 {
                 continue;
             }
-            let body = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
+            let body = p.bb();
             // `Player.aiStep`: a rider reaches around the mount too.
             let mount = p.vehicle.and_then(|v| match self.mobs.list.get(&v) {
                 Some(m) => (!m.removed).then(|| m.bb()),
@@ -4570,19 +4596,7 @@ fn pos_f([x, y, z]: [i32; 3]) -> [f64; 3] {
 /// `Player.canInteractWithBlock(pos, buffer)`: from the eyes to the block's cube, within
 /// the player's block reach plus the server's buffer ([combat] block_reach_buffer).
 fn in_reach(p: &Player, x: i32, y: i32, z: i32, buffer: f64) -> bool {
-    let e = p.eye();
-    let lo = [x as f64, y as f64, z as f64];
-    let d = [0, 1, 2].map(|i| (lo[i] - e[i]).max(0.0).max(e[i] - lo[i] - 1.0));
-    let creative = p.gamemode == 1;
-    // Vanilla gives creative players +0.5 on the attribute. A Bedrock client reaches
-    // further than a Java one by itself (5 blocks, and 12 in creative): what its own client
-    // lets it do must not be refused.
-    let mut reach = p.attr(mob::types_gen::attr::BLOCK_INTERACTION_RANGE) + if creative { 0.5 } else { 0.0 };
-    if p.snap.edition == Edition::Bedrock {
-        reach = reach.max(if creative { 12.0 } else { 5.0 });
-    }
-    let r = reach + buffer;
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < r * r && y >= crate::world::min_y()
+    y >= crate::world::min_y() && p.reaches_block([x, y, z], buffer)
 }
 
 /// Vanilla `BlockBehaviour.getDestroyProgress`: the fraction of a block mined per tick.

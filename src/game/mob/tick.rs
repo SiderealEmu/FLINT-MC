@@ -129,7 +129,7 @@ pub fn finish(m: &mut Mob, cx: &mut Cx) {
             motion::ai_step(m, cx, |_, _| {});
         }
         // Mob.aiStep
-        if m.b.burns_in_daylight(m) {
+        if m.own.and_then(|o| if o.fireproof { Some(false) } else { o.burns }).unwrap_or_else(|| m.b.burns_in_daylight(m)) {
             motion::burn_in_daylight(m, cx);
         }
         if is_mob {
@@ -198,6 +198,9 @@ pub fn play_ambient_sound(m: &mut Mob, cx: &mut Cx) {
     if b.play_ambient(m, cx) {
         return;
     }
+    if let Some(sound) = m.own.and_then(|o| o.ambient.as_deref()) {
+        return combat::own_sound(m, cx, sound);
+    }
     let (j, mut b) = b.ambient_sound(m);
     if j.is_empty() && b.is_empty() {
         return;
@@ -231,6 +234,9 @@ pub fn server_ai_step(m: &mut Mob, cx: &mut Cx) {
         goals.tick_running(m, cx, false)
     }
     m.ai.goals = goals;
+    if m.errand.is_some() {
+        super::errand::tick(m, cx);
+    }
 
     if !m.b.frozen(m) {
         let mut nav = std::mem::take(&mut m.ai.nav);
@@ -256,11 +262,12 @@ pub fn server_ai_step(m: &mut Mob, cx: &mut Cx) {
     }
 }
 
-/// `Mob.updateControlFlags`: a mob steered by another mob leaves moving and looking to it.
+/// `Mob.updateControlFlags`: a mob steered by another mob leaves moving and looking to it. One
+/// that a plugin sent somewhere does not wander off meanwhile.
 fn update_control_flags(m: &mut Mob) {
     let no_controller = !m.controlled_by_mob;
     let not_in_boat = !m.in_boat;
-    m.ai.goals.set_flag(flag::MOVE, no_controller);
+    m.ai.goals.set_flag(flag::MOVE, no_controller && !super::errand::busy(m));
     m.ai.goals.set_flag(flag::JUMP, no_controller && not_in_boat);
     m.ai.goals.set_flag(flag::LOOK, no_controller);
 }

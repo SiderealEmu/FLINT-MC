@@ -43,7 +43,7 @@ impl Sim {
         a.impulse_grace = a.impulse_grace.max(40);
         a.smash_landing |= grounded;
         let v = a.melee.server_vel;
-        let eye = [h.apos[0], h.apos[1] + 1.62, h.apos[2]];
+        let eye = [h.apos[0], h.apos[1] + a.eye_height(), h.apos[2]];
         let flying = a.is_flying() || a.fall_flying;
         a.send(Event::Velocity(v));
         let (java, bedrock) = match (grounded, fall > 5.0) {
@@ -96,7 +96,7 @@ impl Sim {
                 || p.gamemode == 3
                 || p.snap.dim != dim
                 || p.gamemode == 1 && p.is_flying()
-                || !Aabb::at(pos, PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&area)
+                || !p.bb().intersects(&area)
                 || my_team.is_some() && self.cmd.scores.team_of(&p.snap.name).map(|t| &t.name) == my_team.as_ref()
             {
                 continue;

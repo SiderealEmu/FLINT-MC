@@ -131,7 +131,7 @@ impl Sim {
         let ids = std::mem::take(&mut self.eng.spawners.poofs);
         let updates: Vec<MobUpdate> = ids.into_iter().filter(|u| self.mobs.list.contains_key(&u.id())).collect();
         if !updates.is_empty() {
-            self.broadcast(Event::MobUpdates(updates));
+            self.broadcast(Event::MobUpdates(updates.into()));
         }
     }
 
@@ -217,7 +217,7 @@ impl Sim {
         match at {
             SpawnerAt::Block(block) => self.block_event(p, block, 1, 0),
             // `MinecartSpawner.broadcastEvent` (Bedrock has no spawner minecarts to tell).
-            SpawnerAt::Cart(id) => self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id, event: 1 }])),
+            SpawnerAt::Cart(id) => self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id, event: 1 }].into())),
         }
     }
 
@@ -265,7 +265,7 @@ impl Sim {
         let mut made = false;
         let mut give_up = false;
         for _ in 0..count {
-            let Some(ty) = data.entity_name().and_then(types::by_name) else {
+            let Some(ty) = data.entity_name().and_then(mob::own::type_named) else {
                 give_up = true;
                 break;
             };
@@ -326,8 +326,7 @@ impl Sim {
                     continue;
                 }
                 if data.only_id() {
-                    let b = m.b;
-                    b.finalize_spawn(&mut m, &mut cx, &mut Group::default());
+                    mob::own::finalize_spawn(&mut m, &mut cx, &mut Group::default());
                 }
                 if let Some(table) = &data.equipment {
                     let origin = m.pos;
@@ -378,8 +377,7 @@ impl Sim {
         }
         let Some(pl) = self.players.get(&id) else { return true };
         let stack = pl.inv.slots[slot].clone();
-        let name = stack.info().name;
-        let Some(ty) = name.strip_suffix("_spawn_egg").and_then(types::by_name) else { return true };
+        let Some((ty, own)) = mob::own::hatched_by(&stack) else { return true };
         if !self.rules.bool("spawner_blocks_work") {
             pl.send(Event::Message { text: Arc::new(crate::text::Text::key("advMode.notEnabled.spawner")), overlay: false });
             return true;
@@ -390,7 +388,8 @@ impl Sim {
                 c.remove("id");
                 Some(c)
             }
-            _ => None,
+            // One of a plugin's own, next to the type it is made like, which clients show.
+            _ => own.map(|o| crate::nbt::Compound(vec![(mob::own::KEY.into(), Tag::String(o.id.clone()))])),
         };
         self.sync_spawners();
         if trial {
@@ -401,6 +400,7 @@ impl Sim {
             self.mob_spawner(p).now.set_entity(types::get(ty).name, data.as_ref(), roll);
             self.spawner_show(p);
         }
+        self.used_stat(id, slot);
         self.game_event_at(GameEvent::BlockChange, p, GameCtx::by(id));
         if let Some(pl) = self.players.get_mut(&id) {
             if pl.gamemode != 1 {

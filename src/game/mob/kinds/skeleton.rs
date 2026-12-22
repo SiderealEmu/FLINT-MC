@@ -14,7 +14,7 @@ use super::super::projectile as pj;
 use super::super::scene::Ent;
 use super::super::spawn::{self, Group};
 use super::super::types_gen::{attr, base, id as ty, meta};
-use super::super::{Action, Cx, Difficulty, Mob, OnHit, Spawned, combat, convert, slot};
+use super::super::{Action, Cx, Difficulty, Mob, OnHit, Spawned, combat, convert, own, slot};
 use super::zombie::{Affliction, halloween, wears_freeze_immune};
 use super::animal::ItemTag;
 use super::{Behavior, Interact, Kind};
@@ -98,7 +98,7 @@ impl Skeleton {
     /// `Skeleton.freezingTracker`: 140 ticks in powder snow without freeze-immune armour,
     /// then 300 more shaking, and the skeleton is a stray.
     fn tick_freezing(&self, m: &mut Mob, cx: &mut Cx) {
-        if self.kind != Sk::Skeleton || !m.alive() || m.no_ai {
+        if self.kind != Sk::Skeleton || !m.alive() || m.no_ai || !own::turns(m) {
             return;
         }
         let afflicted = m.in_powder_snow && !wears_freeze_immune(m);
@@ -335,6 +335,11 @@ fn add_arrow_effect(arrow: &mut Mob, e: Effect) {
     c.insert("custom_effects", Tag::List(10, list));
     item.set_component("potion_contents", Tag::Compound(c));
     pj::set_item(arrow, item);
+}
+
+/// Whether a bogged has lost its mushrooms.
+pub fn sheared(m: &Mob) -> bool {
+    m.data.bool(meta::BOGGED_SHEARED)
 }
 
 /// `Bogged.shear`: mushrooms from the shearing loot table pop off its head.

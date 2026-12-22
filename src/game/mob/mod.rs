@@ -19,6 +19,7 @@ pub mod free_spot;
 pub mod ride;
 pub mod data;
 pub mod fluid;
+pub mod from_item;
 pub mod gear;
 pub mod goal;
 pub mod goals;
@@ -39,6 +40,8 @@ pub mod crystal;
 pub mod fangs;
 pub mod decor;
 pub mod ominous;
+pub mod own;
+pub mod errand;
 pub mod dragon;
 pub mod save;
 pub mod scene;
@@ -55,6 +58,7 @@ pub mod types;
 pub mod types_gen;
 pub mod vehicle;
 pub mod view;
+pub mod way;
 
 use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
@@ -1231,6 +1235,12 @@ pub struct Mob {
     pub uuid: Uuid,
     pub ty: u16,
     pub t: &'static MobType,
+    /// What a plugin declared of it, if it is a mob of a plugin's own.
+    pub own: Option<&'static own::OwnMob>,
+    /// The id of a mob of a plugin's own that no plugin declares now (saved again as it was).
+    pub missing_own: Option<Box<str>>,
+    /// Where a plugin sent it.
+    pub errand: Option<Box<errand::Errand>>,
     pub rng: Rng,
 
     // ----- position and motion (Entity) -----
@@ -1269,7 +1279,7 @@ pub struct Mob {
     pub sprinting: bool,
     pub crouching: bool,
     /// Moves of this tick (from, to), for the blocks the mob passed through.
-    pub moves: Vec<([f64; 3], [f64; 3])>,
+    pub moves: Vec<way::Move>,
     pub no_physics: bool,
     /// The width and height it last found room for (`refit`), 0 before its first tick.
     pub fitted: [f32; 2],
@@ -1507,8 +1517,10 @@ impl SpawnReason {
 impl Mob {
     /// `getLootTable`: its own, or what its kind drops; none for a type without one.
     pub fn loot_table(&self) -> Option<&str> {
+        let own = || self.own.filter(|o| o.drops.is_some());
         match &self.death_loot {
             Some(l) => Some(&l.0),
+            None if own().is_some() => own().map(|o| o.loot.as_str()),
             None if self.t.loot.is_empty() => None,
             None => Some(self.b.loot_table(self).unwrap_or(self.t.loot)),
         }
@@ -1526,6 +1538,9 @@ impl Mob {
             uuid: Uuid::new_v4(),
             ty,
             t,
+            own: None,
+            missing_own: None,
+            errand: None,
             rng: Rng::new(),
             pos,
             old_pos: pos,
@@ -1799,7 +1814,7 @@ impl Mob {
         self.fire_ticks > 0 && !self.fire_immune()
     }
     pub fn fire_immune(&self) -> bool {
-        self.b.fire_immune(self)
+        self.own.is_some_and(|o| o.fireproof) || self.b.fire_immune(self)
     }
     pub fn in_water(&self) -> bool {
         self.water.height > 0.0

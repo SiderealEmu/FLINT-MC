@@ -309,7 +309,7 @@ impl Sim {
     /// tries at a random spot within `diameter`, dropping down onto solid ground.
     fn teleport_randomly(&mut self, id: i32, diameter: f64) {
         let Some(p) = self.players.get(&id) else { return };
-        let from = p.snap.pos;
+        let (from, width, height) = (p.snap.pos, p.width(), p.height());
         let r = registry();
         let name_of = |s: u16| r.block_of(s).name;
         // (`TeleportRandomlyConsumeEffect.apply`: no higher than the dimension's logical height.)
@@ -335,7 +335,7 @@ impl Sim {
             if !landed {
                 continue;
             }
-            let body = Aabb::at([x, y, z], 0.6, 1.8);
+            let body = Aabb::at([x, y, z], width, height);
             if !physics::block_boxes_for(&self.world, &Who::thing(y), &body).iter().any(|b| b.intersects(&body)) && !self.any_liquid(&body) {
                 let pos = Pos { x, y, z, yaw: from.yaw, pitch: from.pitch, on_ground: true };
                 let p = self.players.get_mut(&id).unwrap();

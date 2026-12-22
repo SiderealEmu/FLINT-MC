@@ -830,7 +830,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   that kind are sent as one of them). A smaller block is sent as a state of a vanilla block
   with just that outline, since the player's game walks against the shape it knows: a
   waxed lightning rod's (which looks the same without the wax, so real ones are sent as
-  bare ones) or a sculk sensor's (which looks the same whatever its power). The pack gives
+  bare ones) or a sculk sensor's (which looks the same whatever its power). A plugin's plant
+  is sent as one of 72 states of vanilla plants that all look alike (a sugar cane's age, a
+  sapling's stage, most of a tripwire's), which players walk through and break at a touch, as
+  they do the plant; its item is a flat picture on both editions. The pack gives
   that state the plugin's model, and the server does the digging for the player with the
   block's real hardness. A Java game also lights its world itself and knows no light for a
   note block, so the server sends the light of a glowing plugin block, and sends it
@@ -1516,6 +1519,44 @@ identity, so a login naming a player who is already on the console is taken as a
   that are not alive (`lightning`, 2 seconds). Damage and lightning give the same for every
   type; the saved data differs only in timers and random values, and in one known detail: a
   mob that never moved does not burn from a bolt on vanilla, whose fire counter starts at -1.
+- **Spawn eggs.** [`tools/parity/egg_sweep.py`](../tools/parity/egg_sweep.py) shoots 32 eggs with
+  components out of a dispenser on both servers in half a minute: names, variants, colours,
+  custom data, entity data of the egg's own type and of others (TNT, an armour stand, a cart),
+  a peaceful world. What comes out carries the same.
+- **What mobs do by themselves.**
+  [`tools/parity/behave_sweep.py`](../tools/parity/behave_sweep.py) lets every mob loose many
+  times over, six at once in far corners of the world and at sprint speed: four of a kind on an
+  empty plain by day and by night, one against a player who stands still, four that are hurt and
+  killed. It counts how far they walk, how often they rest, what they are heard and seen doing
+  and what they do to the player. Mobs roll dice, so it compares averages and only names what
+  differs by far more than the scatter from run to run.
+- **Shoves.** [`tools/parity/push_sweep.py`](../tools/parity/push_sweep.py) has a player and mobs
+  without AI touch in 31 ways (on a ladder, over a sneaker's head, shulkers, bats, sleeping foxes,
+  mounts, small and large players, teams with each collision rule) and reads what each mob is
+  given in a tick: the same to the fourth decimal and further. Two of the cases, where a player
+  is shoved out of reach and slides back again, can be one tick apart and are listed then.
+- **Drops.** [`tools/parity/loot_sweep.py`](../tools/parity/loot_sweep.py) kills every kind of mob
+  a few hundred times in eight ways (by hand, with Looting, with Fire Aspect, on fire, by
+  lightning, by nobody, armed and armoured, as babies), counts what lies there and adds up the
+  experience, on both servers in a frozen game, and names the averages that differ.
+- **Items used on mobs.** [`tools/parity/interact_sweep.py`](../tools/parity/interact_sweep.py)
+  puts one of each kind of mob around a player with a long arm in a frozen game and has him use
+  each of the 1,690 items on all of them at once (three minutes): wild, babies, tame, nearly
+  dead, and while sneaking. What changes in the saved data and what is heard at each mob is
+  written down; then every pair that did anything is played again one at a time with a survival
+  player, and compared with the stack he has left.
+- **Mobs in blocks.** [`tools/parity/place_sweep.py`](../tools/parity/place_sweep.py) leaves one
+  of each kind, without wits of its own, in 27 kinds of places (sun, rain, water, lava, both
+  fires, magma, cactus, powder snow, cobwebs, cauldrons, wither roses, the void...) and compares
+  everything it saves up to 340 ticks later, over several runs.
+- **Who fights whom.** [`tools/parity/pair_sweep.py`](../tools/parity/pair_sweep.py) shuts every
+  kind of mob in a dark room with every other kind (3,403 pairs, 144 rooms at a time) and compares
+  who has lost how much after two, five and ten seconds, and how far apart they stand.
+- **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
+  one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
+  dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those
+  that roll dice about it (swimmers paddle four ticks in five, flyers go where they like) are
+  compared by how often each change of speed comes up.
 - **Boats.** [`tools/parity/entity_run.py`](../tools/parity/entity_run.py) plays the same
   scenario on a vanilla 26.4.1 server and on Flint over RCON, stepping the game one tick at
   a time and reading every entity's position and velocity
@@ -1778,7 +1819,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (338 checks) and `bplugin.js` (179 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (424 checks) and `bplugin.js` (188 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1825,6 +1866,8 @@ identity, so a login naming a player who is already on the console is taken as a
   own is drawn, its arrow flies and is known by its mark where it hits, and the bow wears,
   rests, and shoots nothing when it is only tugged; a wind rose has another picture on each
   side, turns its arrow to the side that is clicked and is lit from above, each by itself;
+  a ruby knight, a zombie underneath, is a person with the skin of the pack, comes when it is
+  called, strikes down the pig it is set on and leaves rubies;
   a bakery takes its coins from the bank, stays off while the bank is switched off, with the
   reason in `/plugins`, and comes back with it; the server is stopped and started without the
   gems plugin, whose blocks then stand as bedrock, and once more with it, and they are what

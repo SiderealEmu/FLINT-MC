@@ -297,8 +297,9 @@ fn resolve_tags(reg: &str, names: &[&'static str], id: &dyn Fn(&str) -> Option<u
         .collect()
 }
 
-/// Blocks plugins add are in the tags that say how they are mined, and in no other:
-/// their tool's, and the ones a vanilla block of the same tool material is in.
+/// Blocks plugins add are in the tags that say how they are mined (their tool's, and the
+/// ones a vanilla block of the same tool material is in), plants in the one of what water
+/// washes away, and in no other.
 fn add_plugin_blocks(block: &mut [(&'static str, Bits)]) {
     let r = super::blocks::registry();
     let witness = |name: &str| r.block(name).map(|b| r.block_index(b.default));
@@ -307,7 +308,8 @@ fn add_plugin_blocks(block: &mut [(&'static str, Bits)]) {
         for (name, bits) in block.iter_mut() {
             let tool = name.strip_prefix("mineable/").is_some_and(|t| c.tool == Some(t));
             let tier = (name.starts_with("needs_") || name.starts_with("incorrect_for_")) && needs.is_some_and(|w| bits.contains(w));
-            if tool || tier {
+            let washed = c.plant.is_some() && *name == "washed_away_by_fluids";
+            if tool || tier || washed {
                 bits.set(r.vanilla_blocks + k);
             }
         }

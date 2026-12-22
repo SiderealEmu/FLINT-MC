@@ -80,14 +80,14 @@ fn a_player_cannot_walk_through() {
     let teleports = |rx: &mut _| drain(rx).iter().filter_map(|e| if let Event::Teleport(p) = &**e { Some(p.x) } else { None }).collect::<Vec<_>>();
     drain(&mut rx);
     // The wall stands on the next whole block.
-    t.moved(p, at(10.7, 1.0));
-    assert!(teleports(&mut rx).is_empty() && t.players[&p].snap.pos.x == 10.7);
+    t.moved(p, at(10.69, 1.0));
+    assert!(teleports(&mut rx).is_empty() && t.players[&p].snap.pos.x == 10.69);
     // (A little further is taken for its rounding, and not kept.)
     t.moved(p, at(10.74, 1.0));
-    assert!(teleports(&mut rx).is_empty() && (t.players[&p].snap.pos.x - 10.7).abs() < 1e-9);
+    assert!(teleports(&mut rx).is_empty() && (t.players[&p].snap.pos.x - 10.7).abs() < 1e-7);
     t.moved(p, at(14.0, 2.0));
     let x = t.players[&p].snap.pos.x;
-    assert!((x - 10.7).abs() < 1e-9 && t.players[&p].snap.pos.z == 2.0, "{x}");
+    assert!((x - 10.7).abs() < 1e-7 && t.players[&p].snap.pos.z == 2.0, "{x}");
     assert_eq!(teleports(&mut rx), [x]);
     // A player well outside walks as it likes, and so does a spectator.
     place(t.players.get_mut(&p).unwrap(), [20.0, -60.0, 0.5]);

@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.39.0";
+pub const API_VERSION: &str = "0.43.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -563,6 +563,8 @@ impl Runtime {
                 if !c.world_files.is_empty() {
                     out.world_files.push(PluginPack::new(&p.info.id, &p.info.name, c.world_files));
                 }
+                out.sounds.extend(c.sounds.into_iter().map(|s| (p.info.id.clone(), s)));
+                out.mobs.extend(c.mobs.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.pictures |= c.pictures;
             }
         }
@@ -1749,6 +1751,47 @@ impl server::Host for State {
         self.host().spawn_reason(id).map(str::to_string)
     }
 
+    fn walk_to(&mut self, id: i32, to: Vec3, speed: f64) -> Result<bool, String> {
+        if ![to.x, to.y, to.z, speed].iter().all(|c| c.is_finite()) {
+            return Err("that is no place or speed".into());
+        }
+        self.host().walk_to(id, to, speed.clamp(0.0, 10.0))
+    }
+
+    fn is_walking(&mut self, id: i32) -> bool {
+        self.host().is_walking(id)
+    }
+
+    fn stop_walking(&mut self, id: i32) {
+        self.host().stop_walking(id)
+    }
+
+    fn look_at(&mut self, id: i32, at: Vec3) -> Result<(), String> {
+        if ![at.x, at.y, at.z].iter().all(|c| c.is_finite()) {
+            return Err("that is no place".into());
+        }
+        self.host().look_at(id, at)
+    }
+
+    fn attack_target(&mut self, id: i32) -> Option<i32> {
+        self.host().attack_target(id)
+    }
+
+    fn set_attack_target(&mut self, id: i32, target: Option<i32>) -> Result<(), String> {
+        self.host().set_attack_target(id, target)
+    }
+
+    fn attribute(&mut self, entity: i32, name: String) -> Option<f64> {
+        self.host().attribute(entity, &name)
+    }
+
+    fn set_attribute(&mut self, entity: i32, name: String, base: f64) -> Result<(), String> {
+        if !base.is_finite() {
+            return Err("that is no value".into());
+        }
+        self.host().set_attribute(entity, &name, base)
+    }
+
     fn add_velocity(&mut self, id: i32, by: Vec3) {
         if [by.x, by.y, by.z].iter().all(|c| c.is_finite()) {
             let c = |c: f64| c.clamp(-10.0, 10.0);
@@ -1976,6 +2019,21 @@ impl server::Host for State {
         self.host().set_redstone_output(pos, power)
     }
 
+    fn set_side_redstone_output(&mut self, pos: BlockPos, side: Direction, power: u8) -> Result<(), String> {
+        if power > 15 {
+            return Err(format!("redstone power is 0 to 15, not {power}"));
+        }
+        let block = self.host().get_block(pos);
+        if !block.split('[').next().is_some_and(|id| id.split_once(':').is_some_and(|(ns, _)| ns == self.id)) {
+            return Err(format!("{block} is not a block of this plugin's own"));
+        }
+        self.host().set_side_redstone_output(pos, side, power)
+    }
+
+    fn side_redstone_power(&mut self, pos: BlockPos, side: Direction) -> u8 {
+        self.host().side_redstone_power(pos, side).min(15)
+    }
+
     fn biome(&mut self, pos: BlockPos) -> String {
         self.host().biome(pos)
     }
@@ -2124,6 +2182,10 @@ impl server::Host for State {
         if sane(at) && volume.is_finite() && pitch.is_finite() {
             self.host().play_sound(&sound, at, volume.clamp(0.0, 64.0), pitch.clamp(0.0, 2.0), only)
         }
+    }
+
+    fn stop_sound(&mut self, player: i32, sound: Option<String>) {
+        self.host().stop_sound(player, sound.as_deref())
     }
 
     fn spawn_particle(&mut self, particle: String, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {

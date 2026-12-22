@@ -51,6 +51,11 @@ pub(super) struct Tune {
 }
 
 impl Tune {
+    /// Every mob update passes as it is: nothing is thinned out or held back.
+    pub fn full_detail(&self) -> bool {
+        self.tuner.profile().entity_every <= 1 && self.throttle.is_empty()
+    }
+
     pub fn new(cfg: &Config, peer: std::net::IpAddr, view: i32, particles: i32) -> Self {
         let mut tuner = Tuner::new(crate::net::tune::Limits::of(cfg), crate::net::tune::Device::java(), crate::net::tune::is_local(peer));
         tuner.request(view.min(MAX_VIEW), 0);

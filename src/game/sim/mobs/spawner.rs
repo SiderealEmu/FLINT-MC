@@ -6,7 +6,7 @@ use super::{Env, Saved};
 use crate::game::mob::spawn::{self, Entry, Group, Level, List, Rand};
 use crate::game::mob::types::{self, Category, Heightmap, MobType};
 use crate::game::mob::view::{self, BlockView, Region};
-use crate::game::mob::{self, Cx, Difficulty, Mob, Rng, SpawnReason};
+use crate::game::mob::{self, Cx, Difficulty, Mob, Rng, SpawnReason, own};
 use crate::game::physics::Aabb;
 use crate::game::sim::Sim;
 use crate::game::sim::near::{ChunkSet, NearestFrom, Nearby};
@@ -295,7 +295,7 @@ impl Sim {
                 if !can_create(t, &cx) {
                     return;
                 }
-                let mut m = Mob::new(e.ty, 0, [xx, y0 as f64, zz], SpawnReason::Natural);
+                let mut m = Mob::new_of(e.ty, e.own, 0, [xx, y0 as f64, zz], SpawnReason::Natural);
                 let yaw = mob::wrap_degrees(rng.float() * 360.0);
                 m.yaw = yaw;
                 m.head_yaw = yaw;
@@ -312,8 +312,7 @@ impl Sim {
                     m.id = self.alloc_id();
                     cx = env.cx(region, scene, out);
                 }
-                let b = m.b;
-                b.finalize_spawn(&mut m, &mut cx, &mut group);
+                own::finalize_spawn(&mut m, &mut cx, &mut group);
                 cluster += 1;
                 size += 1;
                 let bp = m.block_pos();
@@ -385,14 +384,13 @@ impl Sim {
                         {
                             continue; // vanilla retries the same spot
                         }
-                        let mut m = Mob::new(e.ty, 0, [fx, p[1] as f64, fz], SpawnReason::ChunkGeneration);
+                        let mut m = Mob::new_of(e.ty, e.own, 0, [fx, p[1] as f64, fz], SpawnReason::ChunkGeneration);
                         let yaw = mob::wrap_degrees(r.float() * 360.0);
                         m.yaw = yaw;
                         m.head_yaw = yaw;
                         m.body_yaw = yaw;
                         if spawn::mob_spawn_rules(&m, &cx) && spawn::spawn_obstruction_ok(&m, &cx, &fresh) {
-                            let b = m.b;
-                            b.finalize_spawn(&mut m, &mut cx, &mut group);
+                            own::finalize_spawn(&mut m, &mut cx, &mut group);
                             log::debug!("chunk generation spawn: {} at {fx} {} {fz} in {cx_} {cz_}", t.name, p[1]);
                             fresh.push(m.bb());
                             drop(cx);

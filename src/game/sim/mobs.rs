@@ -16,10 +16,12 @@ pub(super) use spawner::spawn_box;
 
 use super::*;
 use crate::game::mob::kinds::Interact;
-use crate::game::mob::scene::Ent;
+use crate::game::mob::own::OwnMob;
+use crate::game::mob::scene::{Collision, Ent, TeamRule, Teams};
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene, SpawnReason, combat};
+use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Every mob in the world and who sees which.
@@ -39,8 +41,8 @@ pub(super) struct Mobs {
     pub moving: BTreeMap<i32, i32>,
     /// Item frames by the block they hang in (`sim/decor.rs`: comparators look them up).
     pub frames: BTreeMap<[i32; 3], Vec<i32>>,
-    /// The mobs each player has been shown.
-    pub seen: HashMap<i32, HashSet<i32>>,
+    /// The mobs each player has been shown, lowest id first.
+    pub seen: FxHashMap<i32, Vec<i32>>,
     /// The items, orbs, falling blocks and lit TNT each player has been shown
     /// (`Sim::track_entities`). Kept here so that it goes with the level.
     pub seen_entities: HashMap<i32, HashSet<i32>>,
@@ -63,7 +65,7 @@ pub(super) struct Mobs {
     /// Entity region files (opened on first use).
     store: Option<mob::store::Store>,
     /// Chunks whose saved entities are being read or are in the world.
-    chunks: HashMap<(i32, i32), Saved>,
+    chunks: FxHashMap<(i32, i32), Saved>,
     /// The level's random for spawning.
     rng: mob::Rng,
     /// Points of interest (job blocks, beds, bells...) of the chunks whose entities are in
@@ -158,6 +160,12 @@ impl Env {
     }
 }
 
+/// Whether a weapon cooks the loot of what it kills (`#smelts_loot`: Fire Aspect).
+fn smelts_loot(held: &ItemStack) -> bool {
+    use crate::game::enchant;
+    held.components.is_some() && enchant::read(held, "enchantments").iter().any(|(id, _)| enchant::tag("smelts_loot").contains(id))
+}
+
 /// A mob as other entities see it this tick.
 pub(super) fn mob_ent(m: &Mob) -> Ent {
     let mut flags = 0;
@@ -168,7 +176,9 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     };
     set(Ent::ALIVE, m.alive());
     set(Ent::LIVING, m.t.has(mob::MobType::LIVING));
-    set(Ent::PUSHABLE, m.b.pushable(m));
+    let climbs = m.b.climbing(m);
+    set(Ent::PUSHABLE, m.b.pushable(m) && climbs != Some(true));
+    set(Ent::NO_LADDERS, climbs.is_some() || m.ty == mob::types_gen::id::PARROT);
     set(Ent::INVISIBLE, m.has_effect(crate::game::effect::INVISIBILITY));
     set(Ent::BABY, m.is_baby());
     set(Ent::ON_GROUND, m.on_ground);
@@ -176,6 +186,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::ON_FIRE, m.on_fire());
     set(Ent::TAME, m.tame());
     set(Ent::PERSISTENT, m.persistent);
+    set(Ent::SMELTS_LOOT, smelts_loot(&m.equipment[slot::MAINHAND]));
     set(Ent::SPRINTING, m.sprinting);
     set(Ent::CROUCHING, m.crouching);
     set(Ent::NOT_TARGETABLE, m.invulnerable);
@@ -298,6 +309,9 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         flags |= Ent::RETALIATES;
     }
     let held = p.inv.held();
+    if smelts_loot(held) {
+        flags |= Ent::SMELTS_LOOT;
+    }
     Ent {
         id: p.snap.id,
         uuid: p.snap.uuid,
@@ -305,8 +319,8 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         player: true,
         pos,
         vel: [0.0; 3],
-        bb: Aabb::at(pos, PLAYER_WIDTH, PLAYER_HEIGHT),
-        eye_height: 1.62,
+        bb: p.bb(),
+        eye_height: p.eye_height(),
         yaw: p.snap.pos.yaw,
         head_yaw: p.snap.pos.yaw,
         pitch: p.snap.pos.pitch,
@@ -318,7 +332,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         owner: None,
         target: None,
         looting: held.enchantment_level("looting") as u8,
-        team: None,
+        team: p.team.clone(),
         // LivingEntity.baseTick forgets an attacker after 100 ticks.
         hurt_by: p.hurt_by.filter(|&(_, t)| now.saturating_sub(t) <= 100),
         hurt_mob: p.hurt_mob,
@@ -367,8 +381,12 @@ impl Sim {
         let mut lead_holders = Vec::new();
         // Leads that still look for their holder (for a tick after a load, as a rule).
         let mut waiting = Vec::new();
+        let teams = !self.cmd.scores.teams.is_empty();
         for m in self.mobs.list.values().filter(|m| !m.removed) {
             ents.push(mob_ent(m));
+            if teams {
+                self.lend_team(m, ents.last_mut().expect("just added"));
+            }
             match m.leash {
                 Some(mob::Leash::Entity(h, _)) if h < m.id && self.mobs.list.contains_key(&h) => lead_holders.push(h),
                 Some(mob::Leash::Uuid(u)) => waiting.push((m.id, u)),
@@ -384,6 +402,7 @@ impl Sim {
         lead_holders.sort_unstable();
         lead_holders.dedup();
         s.lead_holders = lead_holders;
+        s.teams = self.scene_teams();
         s.sequences = Some(self.sequences.clone());
         s.open = self.openers.keys().copied().collect();
         s.full_hives = self.eng.spawners.hive.iter().filter(|(_, h)| h.full()).map(|(p, _)| *p).collect();
@@ -416,6 +435,71 @@ impl Sim {
             s.set_items(items);
         }
         s
+    }
+
+    /// `TamableAnimal.getTeam`: a tamed animal on no team counts for its owner's.
+    fn lend_team(&self, m: &Mob, e: &mut Ent) {
+        if e.team.is_none() && m.owner.is_some() && m.t.is_a(mob::types_gen::base::TAMABLEANIMAL) {
+            e.team = self.players.all().find(|p| Some(p.snap.uuid) == m.owner).and_then(|p| p.team.clone());
+        }
+    }
+
+    /// What the teams of the scoreboard say about shoving and harming.
+    fn scene_teams(&self) -> Teams {
+        let rules = self
+            .cmd
+            .scores
+            .teams
+            .iter()
+            .map(|t| TeamRule { name: Arc::from(t.name.as_str()), collision: Collision::by_name(&t.collision), friendly_fire: t.friendly_fire })
+            .filter(|r| r.collision != Collision::Always || !r.friendly_fire)
+            .collect();
+        Teams { pvp: self.s.pvp, rules }
+    }
+
+    /// `ServerPlayer.pushEntities`: each player shoves the mobs and players it touches, and
+    /// is shoved back. Vanilla does it at the end of the player's own tick, from where the
+    /// server's copy of the player got to (`Player::slid`): somebody shoved hard enough no
+    /// longer touches what shoves them. Not while the game is frozen.
+    fn players_push(&mut self, scene: &Scene, region: &Region) {
+        let ids: Vec<i32> = self.players.values().filter(|p| !p.dead && p.gamemode != 3).map(|p| p.snap.id).collect();
+        for id in ids {
+            let Some(p) = self.players.get(&id) else { continue };
+            let slid = p.melee.slid;
+            let at = [0, 1, 2].map(|a| p.feet()[a] + slid[a]);
+            let bb = Aabb::at(at, p.width(), p.height());
+            let me = scene.get(id);
+            let root = scene.root(id, p.vehicle);
+            let moves = p.is_flying() || !mob::motion::climbs_at(region, at.map(|v| v.floor() as i32));
+            let mut pushed = [0.0; 3];
+            for e in scene.near(&bb) {
+                // Boats and carts see to both sides themselves.
+                if e.id == id || !e.pushable() || !e.living() || !e.bb.intersects(&bb) || mob::motion::climbing(e, region) {
+                    continue;
+                }
+                if scene.root(e.id, e.vehicle) == root || me.is_some_and(|me| !scene.teams.may_push(&me.team, &e.team)) {
+                    continue;
+                }
+                // `Shulker.push`, and sleepers: nothing comes of it.
+                if e.ty == mob::types_gen::id::SHULKER || e.has(Ent::SLEEPING) {
+                    continue;
+                }
+                let Some([x, z]) = mob::motion::shove(e.pos, at) else { continue };
+                if !e.has(Ent::RIDDEN) {
+                    if let Some(m) = self.mobs.list.get_mut(&e.id) {
+                        m.vel = [m.vel[0] + x, m.vel[1], m.vel[2] + z];
+                    } else if let Some(o) = self.players.get_mut(&e.id) {
+                        o.pushed([x, 0.0, z]);
+                    }
+                }
+                pushed = [pushed[0] - x, 0.0, pushed[2] - z];
+            }
+            if moves && pushed != [0.0; 3]
+                && let Some(p) = self.players.get_mut(&id)
+            {
+                p.pushed(pushed);
+            }
+        }
     }
 
     /// Put a new mob into the world. Players in range see it at the end of the tick.
@@ -526,8 +610,19 @@ impl Sim {
     /// A new mob of a type at a position, set up as vanilla's `EntityType.spawn` does
     /// (random facing, `finalizeSpawn`). Returns its id.
     pub(crate) fn spawn_mob(&mut self, ty: u16, pos: [f64; 3], reason: SpawnReason, yaw: Option<f32>) -> i32 {
+        self.spawn_mob_of(ty, None, pos, reason, yaw)
+    }
+
+    /// The same for a mob that may be one of a plugin's own.
+    pub(crate) fn spawn_mob_of(&mut self, ty: u16, own: Option<&'static OwnMob>, pos: [f64; 3], reason: SpawnReason, yaw: Option<f32>) -> i32 {
+        self.spawn_mob_with((ty, own), pos, reason, yaw, |m| m)
+    }
+
+    /// The same with a last step before the mob is in the world (`PostSpawnProcessor`: what
+    /// the item it comes from gives it).
+    pub(super) fn spawn_mob_with(&mut self, (ty, own): (u16, Option<&'static OwnMob>), pos: [f64; 3], reason: SpawnReason, yaw: Option<f32>, last: impl FnOnce(Mob) -> Mob) -> i32 {
         let id = self.alloc_id();
-        let mut m = Mob::new(ty, id, pos, reason);
+        let mut m = Mob::new_of(ty, own, id, pos, reason);
         if let Some(y) = yaw {
             m.yaw = mob::wrap_degrees(y);
             m.head_yaw = m.yaw;
@@ -540,84 +635,29 @@ impl Sim {
         let mut out = Vec::new();
         // EntityType.spawn: only a Mob gets finalizeSpawn (markers, display entities and the
         // like have no mob data to set up).
-        if m.t.is_a(mob::types_gen::base::MOB) {
+        let is_mob = m.t.is_a(mob::types_gen::base::MOB);
+        if is_mob {
             let mut cx = env.cx(&region, &scene, &mut out);
-            let b = m.b;
-            b.finalize_spawn(&mut m, &mut cx, &mut mob::spawn::Group::default());
-            if reason == SpawnReason::SpawnItemUse || reason == SpawnReason::Command {
-                mob::tick::play_ambient_sound(&mut m, &mut cx);
-            }
+            mob::own::finalize_spawn(&mut m, &mut cx, &mut mob::spawn::Group::default());
+        }
+        m = last(m);
+        if is_mob && (matches!(reason, SpawnReason::SpawnItemUse | SpawnReason::Dispenser | SpawnReason::Command)) {
+            mob::tick::play_ambient_sound(&mut m, &mut env.cx(&region, &scene, &mut out));
         }
         let id = self.add_mob(m);
         self.run_mob_actions(&env, &scene, &region, out);
         id
     }
 
-    /// `/summon`: a mob of a type by name ("pig" or "minecraft:pig") at a position.
+    /// `/summon`: a mob of a type by name ("pig" or "minecraft:pig") or a plugin's own
+    /// ("gems:ruby_knight") at a position.
     #[allow(dead_code)] // the commands thread calls it
     pub(crate) fn summon(&mut self, name: &str, pos: [f64; 3]) -> Option<i32> {
-        let ty = mob::types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
+        let (ty, own) = mob::own::named(name)?;
         if !mob::types::get(ty).has(mob::MobType::SUMMON) {
             return None;
         }
-        Some(self.spawn_mob(ty, pos, SpawnReason::Command, None))
-    }
-
-    /// A spawn egg used on a block (vanilla `SpawnEggItem.useOn` and `EntityType.spawn`
-    /// with an aligned position): the mob stands in the clicked block if it has no
-    /// collision shape, else in front of the clicked face, dropped onto what is below.
-    pub(super) fn use_spawn_egg(&mut self, id: i32, slot: usize, clicked: [i32; 3], state: u16, face: u8) {
-        let Some(p) = self.players.get(&id) else { return };
-        let stack = p.inv.slots[slot].clone();
-        let name = stack.info().name;
-        let Some(ty) = name.strip_suffix("_spawn_egg").and_then(mob::types::by_name) else { return };
-        self.used_stat(id, slot);
-        if self.egg_on_spawner(id, slot, clicked, state) {
-            return;
-        }
-        let reg = registry();
-        let empty = reg.shapes[reg.info(state).shape as usize].is_empty();
-        const OFF: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
-        let pos = if empty { clicked } else { [0, 1, 2].map(|a| clicked[a] + OFF[face as usize][a]) };
-        let invert = pos != clicked && face == 1;
-        // getYOffset: drop the mob's box from the top of the block onto what is in it (and
-        // in the block below when placed on top of one).
-        let t = mob::types::get(ty);
-        let at = [pos[0] as f64 + 0.5, pos[1] as f64 + 1.0, pos[2] as f64 + 0.5];
-        let bb = Aabb::at(at, t.width as f64, t.height as f64);
-        let fall = physics::move_box(&self.world, &bb, [0.0, if invert { -2.0 } else { -1.0 }, 0.0]);
-        let y = pos[1] as f64 + 1.0 + fall.delta[1];
-        self.spawn_mob(ty, [at[0], y, at[2]], SpawnReason::SpawnItemUse, Some(fastrand::f32() * 360.0));
-        self.game_event_at(GameEvent::EntityPlace, pos, GameCtx::by(id));
-        let Some(p) = self.players.get_mut(&id) else { return };
-        if p.gamemode != 1 {
-            let mut s = p.inv.slots[slot].clone();
-            s.shrink(1);
-            p.inv.set(slot, s);
-        }
-        self.broadcast(Event::Swing { id });
-    }
-
-    /// `SpawnEggItem.use`: on still water (or lava) in view the mob comes out in it.
-    pub(super) fn use_spawn_egg_on_water(&mut self, id: i32, hand: u8) {
-        let Some(p) = self.players.get(&id) else { return };
-        let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
-        let stack = p.inv.slots[slot].clone();
-        let Some(ty) = stack.info().name.strip_suffix("_spawn_egg").and_then(mob::types::by_name) else { return };
-        let (at, creative) = (p.snap.pos, p.gamemode == 1);
-        let Some((pos, _)) = self.clip_view(p.eye(), at.yaw, at.pitch, if creative { 5.0 } else { 4.5 }, true) else { return };
-        if !matches!(registry().block_of(self.bs(pos)).name, "water" | "lava") || !self.may_interact(id, pos) {
-            return;
-        }
-        self.used_stat(id, slot);
-        self.spawn_mob(ty, [pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5], SpawnReason::SpawnItemUse, Some(fastrand::f32() * 360.0));
-        self.game_event_at(GameEvent::EntityPlace, pos, GameCtx::by(id));
-        if let Some(p) = self.players.get_mut(&id).filter(|_| !creative) {
-            let mut s = p.inv.slots[slot].clone();
-            s.shrink(1);
-            p.inv.set(slot, s);
-        }
-        self.broadcast(Event::Swing { id });
+        Some(self.spawn_mob_of(ty, own, pos, SpawnReason::Command, None))
     }
 
     pub(super) fn mob_store(&mut self) -> &mob::store::Store {
@@ -919,6 +959,7 @@ impl Sim {
         let Some(old) = self.mobs.list.get(&id) else { return false };
         let uuid = old.uuid;
         let mut c = c.clone();
+        // (Which mob of a plugin's own it is comes along next to this, see `mob::own`.)
         c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", old.t.name)));
         // `Entity.load` ignores Passengers: who rides what stays as it is.
         c.remove("Passengers");
@@ -947,7 +988,8 @@ impl Sim {
             return true;
         }
         for (pid, seen) in self.mobs.seen.iter_mut() {
-            if seen.remove(&id) {
+            if let Ok(at) = seen.binary_search(&id) {
+                seen.remove(at);
                 if let Some(p) = self.players.get(pid) {
                     p.send(Event::MobsHidden(vec![id]));
                 }
@@ -963,12 +1005,14 @@ impl Sim {
         if nbt.0.is_empty() {
             return self.summon(name, pos);
         }
-        let ty = mob::types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
+        let (ty, own) = mob::own::named(name)?;
         if !mob::types::get(ty).has(mob::MobType::SUMMON) {
             return None;
         }
-        let mut c = nbt.clone();
-        c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", mob::types::get(ty).name)));
+        // What a plugin gives every new one of its mobs, and over it what is asked for here.
+        let mut c = own.map_or_else(Default::default, |o| o.data.clone());
+        crate::game::spawner::merge(&mut c, nbt);
+        c.insert("id", crate::nbt::Tag::String(own.map_or_else(|| format!("minecraft:{}", mob::types::get(ty).name), |o| o.id.clone())));
         // `loadEntityRecursive`: every mob of the stack is read where its data says (at the
         // origin if it says nothing, which is where such a turtle then has its home), and all of
         // it starts at the summon position. The passengers are then put on their seats.
@@ -1034,6 +1078,7 @@ impl Sim {
         let dist = self.s.simulation_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let mut out = Vec::new();
+        self.players_push(&scene, &region);
         self.players_touch_mobs(&env, &region, &scene, &mut out);
         let forced = &*self.cmd.forced;
         let mut riding_ticking: HashSet<i32> = HashSet::new();
@@ -1592,9 +1637,10 @@ impl Sim {
                 }
                 Action::SoundExcept { except, java, bedrock, pos, volume, pitch } => {
                     let java_player = self.players.get(&except).is_some_and(|p| p.snap.edition == crate::game::Edition::Java);
+                    let ev = Arc::new(Event::Sound { java, bedrock, pos, volume, pitch });
                     for (pid, p) in &self.players {
-                        if *pid != except || !java_player {
-                            p.send(Event::Sound { java, bedrock, pos, volume, pitch });
+                        if (*pid != except || !java_player) && super::in_earshot(p, &ev) {
+                            let _ = p.tx.send(ev.clone());
                         }
                     }
                 }
@@ -1793,7 +1839,7 @@ impl Sim {
             queue.extend(more);
         }
         if !updates.is_empty() {
-            self.broadcast(Event::MobUpdates(updates));
+            self.broadcast(Event::MobUpdates(updates.into()));
         }
     }
 
@@ -1817,12 +1863,7 @@ impl Sim {
         if m.removed {
             return;
         }
-        // isWithinEntityInteractionRange(box, 3.0): the interaction range (3) plus 3 blocks
-        // from the eyes to the nearest point of the mob's box.
-        let eye = [p.snap.pos.x, p.snap.pos.y + 1.62, p.snap.pos.z];
-        let bb = m.bb();
-        let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
-        if d2 >= 6.0 * 6.0 {
+        if !p.reaches_entity(&m.bb(), 3.0) {
             return;
         }
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
@@ -1880,6 +1921,22 @@ impl Sim {
         if !by_lead && !matches!(r, Interact::Pass) && self.mobs.list.get(&target).is_some_and(|m| m.t.is_a(mob::types_gen::base::MOB)) {
             self.entity_game_event_by(GameEvent::EntityInteract, target, Some(id));
         }
+        // `ItemStack.interactLivingEntity`: what goes on with a click goes on anybody it fits,
+        // whatever the type itself does (a wild skeleton horse takes a saddle).
+        let r = if matches!(r, Interact::Pass) && mob::gear::equips_on_interact(&item) {
+            let mut out = Vec::new();
+            let r = match self.mobs.list.get_mut(&target).filter(|m| !m.removed && m.t.is_a(mob::types_gen::base::LIVINGENTITY)) {
+                Some(m) => mob::gear::equip_on_target(m, &mut env.cx(&region, &scene, &mut out), &item),
+                None => Interact::Pass,
+            };
+            self.run_mob_actions(&env, &scene, &region, out);
+            if !matches!(r, Interact::Pass) {
+                self.entity_game_event_by(GameEvent::EntityInteract, target, Some(id));
+            }
+            r
+        } else {
+            r
+        };
         // Advancements (commands/triggers.rs): a mob the click tamed, then the interaction.
         if !matches!(r, Interact::Pass) {
             self.adv_interacted(id, target, owner_before, pe.uuid, &item);
@@ -2101,43 +2158,52 @@ impl Sim {
     /// changed (vanilla `ChunkMap.tick`: `updatePlayers`, then `sendChanges`).
     pub(super) fn track_mobs(&mut self) {
         self.eject_from_removed();
+        self.track_mount_effects();
+        // `ServerEntity.sendChanges` calls `updateDataBeforeSync`: only now is a mob seen to be
+        // invisible or to glow.
+        for m in self.mobs.list.values_mut().filter(|m| m.effects_dirty) {
+            m.effects_dirty = false;
+            m.refresh_look();
+        }
         let players = self.watchers();
         self.mobs.seen.retain(|id, _| players.iter().any(|p| p.id == *id));
         let gone: Vec<i32> = self.mobs.list.iter().filter(|(_, m)| m.removed).map(|(id, _)| *id).collect();
-        let mut shown: HashMap<i32, Vec<MobSpawn>> = HashMap::new();
-        let mut hidden: HashMap<i32, Vec<i32>> = HashMap::new();
         for id in &gone {
             if let Some(m) = self.mobs.list.remove(id) {
                 // A destroyed mob's scores and team place go with it (commands/scores.rs).
                 self.scores_mob_gone(*id, m.uuid, m.team.is_some());
             }
         }
-        // `TrackedEntity.getEffectiveRange`: what carries someone is seen as far as they are.
-        let mut carriers: HashMap<i32, i32> = HashMap::new();
-        for (&id, m) in &self.mobs.list {
-            if !m.passengers.is_empty() {
-                let far = |p: i32| self.mobs.list.get(&p).map_or(PLAYER_TRACKING, |m| m.t.tracking as i32);
-                carriers.insert(id, self.indirect_passengers(id).into_iter().map(far).fold(m.t.tracking as i32, i32::max));
-            }
-        }
+        // What the test below needs of each mob, in one flat list (in id order, as the lists of
+        // who sees which are, so that one walk through both finds what changed).
+        let marks: Vec<Mark> = self
+            .mobs
+            .list
+            .iter()
+            .map(|(&id, m)| {
+                let mut tracking = m.t.tracking as i32;
+                // `TrackedEntity.getEffectiveRange`: what carries someone is seen as far as
+                // they are.
+                if !m.passengers.is_empty() {
+                    let far = |p: i32| self.mobs.list.get(&p).map_or(PLAYER_TRACKING, |m| m.t.tracking as i32);
+                    tracking = self.indirect_passengers(id).into_iter().map(far).fold(tracking, i32::max);
+                }
+                Mark::new(id, m.pos, tracking)
+            })
+            .collect();
+        let mut shown: Vec<(i32, Vec<MobSpawn>)> = Vec::new();
+        let mut hidden: Vec<(i32, Vec<i32>)> = Vec::new();
+        let mut now = Vec::new();
         for w in &players {
-            let pid = w.id;
-            let seen = self.mobs.seen.entry(pid).or_default();
-            seen.retain(|mid| {
-                let keep = !gone.contains(mid) && self.mobs.list.contains_key(mid);
-                if !keep {
-                    hidden.entry(pid).or_default().push(*mid);
-                }
-                keep
-            });
-            for (&mid, m) in self.mobs.list.iter() {
-                let tracking = if m.passengers.is_empty() { m.t.tracking as i32 } else { carriers.get(&mid).copied().unwrap_or(0) };
-                let inside = w.sees(tracking, m.pos);
-                if inside && seen.insert(mid) {
-                    shown.entry(pid).or_default().push(track::spawn(m));
-                } else if !inside && seen.remove(&mid) {
-                    hidden.entry(pid).or_default().push(mid);
-                }
+            let seen = self.mobs.seen.entry(w.id).or_default();
+            let (mut new, mut lost) = (Vec::new(), Vec::new());
+            w.look(&marks, seen, &mut now, &mut new, &mut lost);
+            std::mem::swap(seen, &mut now);
+            if !new.is_empty() {
+                shown.push((w.id, new.iter().map(|id| track::spawn(&self.mobs.list[id])).collect()));
+            }
+            if !lost.is_empty() {
+                hidden.push((w.id, lost));
             }
         }
         for (pid, list) in hidden {
@@ -2172,7 +2238,7 @@ impl Sim {
             }
         }
         if !updates.is_empty() {
-            self.broadcast(Event::MobUpdates(updates));
+            self.broadcast(Event::MobUpdates(updates.into()));
         }
         self.track_boss_bars();
     }
@@ -2222,9 +2288,93 @@ impl Watcher {
             return false;
         }
         let range = self.reach(tracking);
-        let (dx, dz) = (pos[0] - self.pos[0], pos[2] - self.pos[2]);
-        let (cx, cz) = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
-        dx * dx + dz * dz <= range * range && (cx - self.chunk.0).abs() <= self.view && (cz - self.chunk.1).abs() <= self.view
+        let m = Mark::new(0, pos, tracking);
+        self.in_chunks(&m) && self.dist_sqr(&m) <= range * range
+    }
+
+    #[inline]
+    fn in_chunks(&self, m: &Mark) -> bool {
+        (m.chunk.0 - self.chunk.0).abs() <= self.view && (m.chunk.1 - self.chunk.1).abs() <= self.view
+    }
+
+    #[inline]
+    fn dist_sqr(&self, m: &Mark) -> f64 {
+        let (dx, dz) = (m.x - self.pos[0], m.z - self.pos[2]);
+        dx * dx + dz * dz
+    }
+
+    /// Go through all mobs (`marks`) and those this player saw (`seen`), both lowest id first:
+    /// which are in sight `now`, which of them are `new`, and which are `lost`.
+    fn look(&self, marks: &[Mark], seen: &[i32], now: &mut Vec<i32>, new: &mut Vec<i32>, lost: &mut Vec<i32>) {
+        now.clear();
+        let mut old = seen.iter().copied().peekable();
+        // Few kinds of mob have a range of their own: keep the last one worked out.
+        let (mut tracking, mut range_sqr) = (0, -1.0);
+        for m in marks {
+            // Nearly all mobs are out of sight and were before.
+            if !self.in_chunks(m) && old.peek().is_none_or(|&o| o > m.id) {
+                continue;
+            }
+            while let Some(o) = old.next_if(|&o| o < m.id) {
+                lost.push(o);
+            }
+            let had = old.next_if_eq(&m.id).is_some();
+            if m.tracking != tracking {
+                tracking = m.tracking;
+                // Markers are for the server alone (a tracking range of nothing).
+                range_sqr = if tracking <= 0 { -1.0 } else { self.reach(tracking).powi(2) };
+            }
+            if self.in_chunks(m) && self.dist_sqr(m) <= range_sqr {
+                now.push(m.id);
+                if !had {
+                    new.push(m.id);
+                }
+            } else if had {
+                lost.push(m.id);
+            }
+        }
+        lost.extend(old);
+    }
+}
+
+/// What deciding who sees a mob needs of it.
+struct Mark {
+    id: i32,
+    tracking: i32,
+    chunk: (i32, i32),
+    x: f64,
+    z: f64,
+}
+
+impl Mark {
+    fn new(id: i32, pos: [f64; 3], tracking: i32) -> Mark {
+        Mark { id, tracking, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), x: pos[0], z: pos[2] }
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    /// One walk through both lists finds the same as asking about every mob on its own.
+    #[test]
+    fn a_look_finds_what_changed() {
+        let mut r = fastrand::Rng::with_seed(5);
+        for _ in 0..300 {
+            let at = |r: &mut fastrand::Rng| [(r.f64() - 0.5) * 300.0, 64.0, (r.f64() - 0.5) * 300.0];
+            let pos = at(&mut r);
+            let w = Watcher { id: 1, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view: r.i32(2..12), range_pct: [100, 50, 250][r.usize(..3)] };
+            let ids: Vec<i32> = (0..60).filter(|_| r.bool()).collect();
+            let mobs: Vec<(i32, [f64; 3], i32)> = ids.into_iter().map(|id| (id, at(&mut r), [0, 4, 5, 8, 10, 32][r.usize(..6)])).collect();
+            let seen: Vec<i32> = (0..70).filter(|_| r.bool()).collect();
+            let marks: Vec<Mark> = mobs.iter().map(|&(id, p, t)| Mark::new(id, p, t)).collect();
+            let (mut now, mut new, mut lost) = (vec![9], Vec::new(), Vec::new());
+            w.look(&marks, &seen, &mut now, &mut new, &mut lost);
+            let want: Vec<i32> = mobs.iter().filter(|m| w.sees(m.2, m.1)).map(|m| m.0).collect();
+            assert_eq!(now, want);
+            assert_eq!(new, want.iter().copied().filter(|i| !seen.contains(i)).collect::<Vec<_>>());
+            assert_eq!(lost, seen.iter().copied().filter(|i| !want.contains(i)).collect::<Vec<_>>());
+        }
     }
 }
 
@@ -2266,7 +2416,7 @@ impl Sim {
             return;
         }
         let player_in = self.players.values().any(|p| {
-            p.gamemode != 3 && !p.dead && Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&cell)
+            p.gamemode != 3 && !p.dead && p.bb().intersects(&cell)
         });
         if player_in {
             return;

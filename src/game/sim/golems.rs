@@ -205,12 +205,7 @@ impl Sim {
         let bb = m.bb().inflate(near, near, near);
         let id = self.add_mob(m);
         // `SUMMONED_ENTITY` for the players around it.
-        let mut near: Vec<i32> = self
-            .players
-            .iter()
-            .filter(|(_, p)| Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&bb))
-            .map(|(id, _)| *id)
-            .collect();
+        let mut near: Vec<i32> = self.players.iter().filter(|(_, p)| p.bb().intersects(&bb)).map(|(id, _)| *id).collect();
         near.sort_unstable();
         for p in near {
             self.adv_entity(p, super::commands::triggers::kind::SUMMONED_ENTITY, id);

@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.39.0;
+package flint:plugin@0.43.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -171,8 +171,8 @@ interface types {
         /// Names the entity while it is loaded. Players' ids are their `player.id`.
         id: s32,
         uuid: string,
-        /// The vanilla entity type: `minecraft:zombie`, `minecraft:item`,
-        /// `minecraft:player`.
+        /// The entity type: `minecraft:zombie`, `minecraft:item`, `minecraft:player`, or a
+        /// plugin's own mob, `gems:ruby_knight`.
         kind: string,
         location: location,
         /// Health in half hearts (0 for things that have none, such as items).
@@ -764,6 +764,46 @@ interface types {
         /// Plugins can keep data on it (`set-data`), as they can on every block that holds
         /// items: how fast it runs, whose it is. Pistons cannot push such a block.
         keeps-data: bool,
+        /// It is a plant: a flower, a sapling, a crop.
+        plant: option<plant-spec>,
+        /// It grows by itself, through the values of one of its properties.
+        growth: option<block-growth>,
+    }
+
+    /// What makes a block of a plugin's own a plant. It is drawn as two crossed sheets with
+    /// its picture (or with its model), nobody bumps into it, it breaks at a touch, and it
+    /// comes off when what it stands on is gone, when a piston pushes it or water reaches it.
+    /// Its `material`, `hardness`, `blast-resistance`, `needs`, `look` and `shape` do not
+    /// matter: it sounds like grass and burns like a flower. It cannot turn, hold items or
+    /// stand in water.
+    ///
+    /// Java players see a plant as a state of a vanilla one that their game never uses, and
+    /// there are 72 of those on one server: a plant takes one for each way to combine the
+    /// values of its properties.
+    record plant-spec {
+        /// The blocks it can stand on (`minecraft:sand`, `gems:ruby_soil`), and tags of blocks
+        /// (`#minecraft:dirt`). Empty: what vanilla's flowers stand on, which is grass, dirt
+        /// and farmland.
+        grows-on: list<string>,
+        /// Another block can be put right in its place, as with vanilla's short grass.
+        replaceable: bool,
+        /// The picture of its item: seeds, a bulb. Without one the item looks like the plant.
+        item-texture: option<list<u8>>,
+    }
+
+    /// How a block of a plugin's own grows by itself: one of its properties goes from one of
+    /// its values to the next, in the order they are given, until it has the last. That is
+    /// `age` for a crop, and any block may do it (a crystal, a cheese).
+    record block-growth {
+        /// The property's name.
+        property: string,
+        /// One in this many random ticks makes it grow. A block gets a random tick every 68
+        /// seconds on average (by the game rule `random_tick_speed`).
+        one-in: u32,
+        /// The least light it grows in, 0 to 15 (vanilla's crops want 9).
+        light: u8,
+        /// Bone meal makes it grow too, by as much of the way as it does wheat.
+        bone-meal: bool,
     }
 
     /// A property a block of a plugin's own has beside the way it is turned: `lit` with
@@ -798,6 +838,10 @@ interface types {
         model: option<string>,
         /// The light it gives off then.
         light: option<u8>,
+        /// What it drops then, each of these, in place of the block's own `drops`: a ripe crop
+        /// gives its harvest and seeds. (The block's own id is among the items to name; an
+        /// empty list drops nothing.)
+        drops: option<list<block-drop>>,
     }
 
     /// Items a block of a plugin's own holds, as a chest or a furnace does. The world keeps
@@ -887,6 +931,43 @@ interface types {
         /// The picture: the bytes of a PNG file, at most 64x64 and no wider than it is
         /// tall. It is shown as tall as a line of text.
         texture: list<u8>,
+    }
+
+    /// Which volume slider a sound goes by. (Bedrock has no master and voice sounds of their
+    /// own: they go by the sliders for friendly creatures and for players.)
+    enum sound-category {
+        master,
+        music,
+        %record,
+        weather,
+        block,
+        hostile,
+        neutral,
+        player,
+        ambient,
+        voice,
+        ui,
+    }
+
+    /// A sound of the plugin's own, for `server.play-sound`. The recordings go to the
+    /// players of both editions with the pack the server sends them.
+    record custom-sound {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin
+        /// `gems` with a sound named `chime` makes `gems:chime`.
+        name: string,
+        /// The recordings, 1 to 16: the bytes of Ogg Vorbis files (not Opus), at most 4 MiB
+        /// each. One of them is picked at random each time. A recording should have one
+        /// channel: one with two is as loud from everywhere, which suits music and little
+        /// else.
+        files: list<list<u8>>,
+        /// What a Java player with subtitles on reads: `A gem rings`.
+        subtitle: option<string>,
+        /// How many blocks away it can be heard at volume 1 (16 unless said, up to 256).
+        range: option<u32>,
+        category: sound-category,
+        /// It takes longer than a few seconds: it is then read while it plays, not all at
+        /// once.
+        long: bool,
     }
 
     /// A model of the plugin's own. A block can be drawn with it (`custom-block.model`),
@@ -1132,6 +1213,78 @@ interface types {
         part: land-part,
     }
 
+    /// What a mob of the plugin's own looks like, to players of both editions.
+    variant mob-look {
+        /// As the mob it is made like.
+        same,
+        /// A person with this skin, a PNG laid out as a player's (64x64, arms four pixels
+        /// wide). It walks, swings and holds things as a player does.
+        person(list<u8>),
+        /// The same with arms three pixels wide.
+        slim-person(list<u8>),
+    }
+
+    /// What a mob of the plugin's own sounds like: ids of the game's sounds
+    /// (`minecraft:entity.villager.ambient`) or the plugins' own (`gems:growl`). None keeps
+    /// what the mob it is made like has, an empty text is silence.
+    record mob-sounds {
+        /// Now and then.
+        ambient: option<string>,
+        /// When it is hurt.
+        hurt: option<string>,
+        /// When it dies.
+        death: option<string>,
+    }
+
+    /// Where a mob of the plugin's own turns up by itself. It does so when, where and in what
+    /// numbers the game lets the mob it is made like: monsters in the dark, animals on grass.
+    record mob-spawn {
+        /// The biomes (`minecraft:plains`, `#minecraft:is_forest`), at least one.
+        biomes: list<string>,
+        /// How often it is picked among the others of its kind there. In most of the
+        /// overworld a zombie has 90, a skeleton, spider or creeper 100, an enderman 10.
+        weight: u16,
+        /// How many come at once.
+        min: u8,
+        max: u8,
+    }
+
+    /// A mob of the plugin's own. It is one of the game's mobs in how it moves, thinks and is
+    /// hit, with a name, a look, strengths, drops and sounds of its own. Commands and
+    /// `server.spawn-entity` know it by its id, events name it, and the world keeps it. It
+    /// does not turn into another mob, as a zombie does in water; its young are of its kind.
+    record custom-mob {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin `gems`
+        /// with a mob `ruby_knight` makes `gems:ruby_knight`.
+        name: string,
+        /// What players read: `Ruby Knight`.
+        display-name: string,
+        /// The game's mob it is made like: `minecraft:zombie`. Any that `/summon` makes and
+        /// that lives, but players, armour stands, mannequins and the ender dragon.
+        made-like: string,
+        look: mob-look,
+        /// Attributes by id with their base values: `minecraft:max_health`,
+        /// `minecraft:movement_speed`, `minecraft:attack_damage`, `minecraft:scale`.
+        attributes: list<tuple<string, f64>>,
+        /// More that every new one is given, as `/summon` takes it (SNBT):
+        /// `{equipment:{mainhand:{id:"minecraft:iron_sword"}}}`.
+        data: option<string>,
+        /// What it drops: between `min` and `max` of each item. None: what the mob it is
+        /// made like drops. An empty list: nothing.
+        drops: option<list<block-drop>>,
+        /// The experience it gives; none for what the mob it is made like gives.
+        experience: option<u32>,
+        /// Neither fire nor lava hurts it, and daylight does not set it on fire.
+        fireproof: bool,
+        /// Whether daylight sets it on fire; none for as the mob it is made like.
+        burns-in-daylight: option<bool>,
+        sounds: mob-sounds,
+        spawns: list<mob-spawn>,
+        /// The picture of its spawn egg (PNG, square, 16x16 to 64x64). None: it has no egg.
+        /// The egg is an item of the plugin's own, `gems:ruby_knight_spawn_egg`.
+        egg: option<list<u8>>,
+    }
+
     /// What becomes of the game's own file at a world file's path.
     enum world-file-mode {
         /// This file takes its place, as a data pack's would. (A tag's file adds to the
@@ -1184,6 +1337,10 @@ interface types {
         /// leaves dimensions alone that are not made of noise (superflat, debug) or have
         /// just one biome or a checkerboard of them.
         world-files: list<world-file>,
+        /// Sounds to play (`server.play-sound`).
+        sounds: list<custom-sound>,
+        /// Mobs to spawn (`server.spawn-entity`).
+        mobs: list<custom-mob>,
     }
 
     // ----- forms -----
@@ -1925,8 +2082,8 @@ interface server {
     /// chance as it was (0.085 for most mobs). Fails for an unknown item, and for players
     /// and anything that is not alive.
     set-equipment: func(id: s32, slot: equipment-slot, item: option<item-stack>, drop-chance: option<f32>) -> result<_, string>;
-    /// Spawn an entity (`minecraft:zombie`), with vanilla entity data as SNBT if wanted
-    /// (`{NoAI:1b,CustomName:"Bob"}`). Returns its id.
+    /// Spawn an entity (`minecraft:zombie`, or a plugin's own mob, `gems:ruby_knight`), with
+    /// vanilla entity data as SNBT if wanted (`{NoAI:1b,CustomName:"Bob"}`). Returns its id.
     spawn-entity: func(kind: string, at: location, data: option<string>) -> result<s32, string>;
     /// Drop an item stack into the world. Returns the item entity's id.
     drop-item: func(item: item-stack, at: location) -> result<s32, string>;
@@ -1939,6 +2096,36 @@ interface server {
     entity-data: func(id: s32) -> option<string>;
     /// Merge SNBT into an entity's data (what `/data merge entity` does). Not for players.
     merge-entity-data: func(id: s32, data: string) -> result<_, string>;
+
+    // ----- telling mobs what to do -----
+
+    /// Send a mob somewhere: it finds its way there by itself, round walls and over steps,
+    /// and wanders nowhere else until it is there, until it cannot get any closer, or until
+    /// it is told something else. `speed` is times its usual speed (1.0; a hurried villager
+    /// has 0.7 to 1.0, a fleeing animal 1.25 to 2.0). A mob that has someone to fight goes on
+    /// doing that. True when there is a way there, false when it only gets closer. Fails for
+    /// what is no mob (players, items) and for one that does not think (`NoAI`).
+    walk-to: func(id: s32, to: vec3, speed: f64) -> result<bool, string>;
+    /// Whether it is still on the way `walk-to` sent it.
+    is-walking: func(id: s32) -> bool;
+    /// Let it do as it likes again.
+    stop-walking: func(id: s32);
+    /// Turn a mob's head to a place, at the speed it turns it by itself. It looks elsewhere
+    /// again when it wants to, so call this each tick to keep it looking.
+    look-at: func(id: s32, at: vec3) -> result<_, string>;
+    /// Whom a mob is after.
+    attack-target: func(id: s32) -> option<s32>;
+    /// Set a mob on someone (none: it lets go). Mobs that never fight only follow orders to
+    /// walk; the others attack as they do anyone, and look for others again by themselves
+    /// when that one is dead or out of reach.
+    set-attack-target: func(id: s32, target: option<s32>) -> result<_, string>;
+    /// What an attribute (`minecraft:max_health`, `minecraft:attack_damage`) comes to for a
+    /// player or a mob, with what they wear and effects counted in. None when they have none
+    /// such.
+    attribute: func(entity: s32, name: string) -> option<f64>;
+    /// Set an attribute's base value, before what they wear and effects are counted in. The
+    /// world keeps it. Fails for an unknown attribute or one the entity does not have.
+    set-attribute: func(entity: s32, name: string, base: f64) -> result<_, string>;
     /// Give an entity a name shown above it, or take it away.
     set-entity-name: func(id: s32, name: option<string>);
     /// Blocks per tick.
@@ -2088,6 +2275,15 @@ interface server {
     /// keeps giving it until told otherwise or until the block goes. Fails for any other
     /// block.
     set-redstone-output: func(pos: block-pos, power: u8) -> result<_, string>;
+    /// Make one side of such a block give `power`, 0 to 15, to the block on that side only,
+    /// as a repeater gives from its front. A side given this way gives the stronger of this
+    /// and what `set-redstone-output` gives; 0 takes it back. Like `set-redstone-output` it
+    /// holds until told otherwise or until the block goes.
+    set-side-redstone-output: func(pos: block-pos, side: direction, power: u8) -> result<_, string>;
+    /// The redstone power reaching a position from the block on one side of it, 0 to 15, as
+    /// a repeater hears its back: what that block gives towards it (dust pointing at it,
+    /// a powered block, a torch, a lever), 0 where nothing is loaded.
+    side-redstone-power: func(pos: block-pos, side: direction) -> u8;
     /// The biome at a position, `minecraft:plains`.
     biome: func(pos: block-pos) -> string;
     /// Whether the chunk holding a position is loaded.
@@ -2156,9 +2352,13 @@ interface server {
     explode: func(at: location, power: f32, fire: bool, break-blocks: bool);
     /// A lightning bolt; `effect-only` bolts start no fire and hurt nothing.
     strike-lightning: func(at: location, effect-only: bool);
-    /// Play a sound (`minecraft:entity.experience_orb.pickup`) at a point for everyone
-    /// near, or for `only` this player.
+    /// Play a sound (`minecraft:entity.experience_orb.pickup`, or one of a plugin's own,
+    /// `gems:chime`) at a point for everyone near, or for `only` this player. A volume above
+    /// 1 carries further and is no louder; the pitch goes from 0.5 to 2, and changes how long
+    /// it takes too.
     play-sound: func(sound: string, at: location, volume: f32, pitch: f32, only: option<s32>);
+    /// Stop a sound for a player, wherever it came from, or all there are.
+    stop-sound: func(player: s32, sound: option<string>);
     /// Show `count` particles (`minecraft:flame`, `minecraft:heart`) around a point,
     /// spread out by `spread` blocks, for everyone near or for `only` this player.
     spawn-particle: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<s32>) -> result<_, string>;

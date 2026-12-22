@@ -103,7 +103,7 @@ impl BlocksAttacks {
                 .filter_map(|t| t.as_compound())
                 .map(|r| Reduction {
                     angle: f(r, "horizontal_blocking_angle", 90.0),
-                    types: r.get("type").map(holder_set),
+                    types: r.get("type").map(DamageKind::holder_set),
                     base: f(r, "base", 0.0),
                     factor: f(r, "factor", 0.0),
                 })
@@ -124,7 +124,7 @@ impl BlocksAttacks {
             disable_scale: f(c, "disable_cooldown_scale", 1.0),
             reductions,
             item_damage,
-            bypassed_by: c.get("bypassed_by").map(holder_set),
+            bypassed_by: c.get("bypassed_by").map(DamageKind::holder_set),
             block_sound: sound("block_sound"),
             disabled_sound: sound("disabled_sound"),
         }
@@ -155,22 +155,6 @@ impl BlocksAttacks {
         let (threshold, base, factor) = self.item_damage;
         if dealt < threshold { 0 } else { (base + factor * dealt).floor() as i32 }
     }
-}
-
-/// A holder set of damage types as saved: `#tag`, one id, or a list of ids.
-fn holder_set(t: &Tag) -> Vec<String> {
-    match t {
-        Tag::String(s) => vec![s.clone()],
-        Tag::List(_, l) => l.iter().filter_map(|x| if let Tag::String(s) = x { Some(s.clone()) } else { None }).collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// `ItemStack.canBeHurtBy`: whether the stack's `damage_resistant` component lists the kind
-/// (netherite resists `#is_fire`).
-pub(super) fn resists(stack: &ItemStack, kind: DamageKind) -> bool {
-    let Some(Tag::Compound(c)) = stack.component("damage_resistant") else { return false };
-    c.get("types").is_some_and(|t| kind.is_in(&holder_set(t)))
 }
 
 /// `Weapon.disableBlockingForSeconds` of a weapon: axes 5, others 0, unless it says.

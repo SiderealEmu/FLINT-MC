@@ -50,15 +50,16 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockHolds, BlockInfo, BlockLook,
-    BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges,
-    ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe,
-    DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid,
-    FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack,
-    LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, ModelAxis, ModelPose,
-    Ore, OreSpread, OreTarget, Outcome, PermissionSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, ProjectileHit, RayBlock, RayHit,
-    RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, Structure, StructureBlock,
-    StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
+    Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockGrowth, BlockHolds, BlockInfo,
+    BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks,
+    ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob,
+    CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchantment, Entity,
+    EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse,
+    InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool,
+    MapMarker, MenuClick, MenuItem, MobLook, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec, PlantSpec, Player,
+    PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner,
+    ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField,
+    Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
@@ -87,11 +88,11 @@ pub mod prelude {
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial,
         BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation,
-        CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition, Effect, Enchantment,
-        Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu,
-        ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player, PlayerItems,
-        PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome, StructureBlock,
-        StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
+        CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition,
+        Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest,
+        HttpResponse, ItemMenu, ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome,
+        Player, PlayerItems, PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome,
+        SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
     pub use crate::{BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, Shot, TagKind};
     pub use crate::{block_property, db, http, permission};
@@ -706,6 +707,14 @@ impl Player {
     pub fn play_sound(&self, sound: &str) {
         server::play_sound(sound, self.location, 1.0, 1.0, Some(self.id))
     }
+    /// Stop a sound for this player, wherever it came from.
+    pub fn stop_sound(&self, sound: &str) {
+        server::stop_sound(self.id, Some(sound))
+    }
+    /// Stop all sounds this player hears.
+    pub fn stop_sounds(&self) {
+        server::stop_sound(self.id, None)
+    }
     /// Give a status effect (`minecraft:speed`) for some seconds; amplifier 0 is level I.
     pub fn add_effect(&self, effect: &str, seconds: u32, amplifier: u8) -> bool {
         server::add_effect(self.id, &Effect::new(effect, seconds, amplifier))
@@ -801,7 +810,8 @@ impl Entity {
 }
 
 impl Content {
-    /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land` and `world_file`.
+    /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land`,
+    /// `world_file`, `sound` and `mob`.
     pub fn new() -> Content {
         Content {
             items: Vec::new(),
@@ -813,6 +823,8 @@ impl Content {
             pictures: false,
             land: Vec::new(),
             world_files: Vec::new(),
+            sounds: Vec::new(),
+            mobs: Vec::new(),
         }
     }
     /// A data pack file, by its path below `data/` (`gems/worldgen/biome/cave.json`). It
@@ -835,6 +847,16 @@ impl Content {
     /// A model to put into the world with `server::spawn_model`.
     pub fn model(mut self, model: CustomModel) -> Content {
         self.models.push(model);
+        self
+    }
+    /// A sound to play with `server::play_sound`.
+    pub fn sound(mut self, sound: CustomSound) -> Content {
+        self.sounds.push(sound);
+        self
+    }
+    /// A mob of the plugin's own, to spawn with `server::spawn_entity`.
+    pub fn mob(mut self, mob: CustomMob) -> Content {
+        self.mobs.push(mob);
         self
     }
     /// Something to put into newly made land: ore, flowers and the like.
@@ -884,6 +906,147 @@ impl CustomIcon {
     /// [`icon`] gives the text that shows it.
     pub fn new(name: &str, texture: &[u8]) -> CustomIcon {
         CustomIcon { name: name.to_string(), texture: texture.to_vec() }
+    }
+}
+
+impl CustomSound {
+    /// A sound of this plugin's own: its name within the plugin (`chime` makes
+    /// `<plugin id>:chime`) and a recording, an Ogg Vorbis file with one channel
+    /// (`include_bytes!("chime.ogg")`). It is heard 16 blocks away and goes by the volume
+    /// slider for blocks, unless said otherwise.
+    pub fn new(name: &str, ogg: &[u8]) -> CustomSound {
+        CustomSound { name: name.to_string(), files: vec![ogg.to_vec()], subtitle: None, range: None, category: SoundCategory::Block, long: false }
+    }
+    /// Another recording of it: one of them is picked at random each time.
+    pub fn or(mut self, ogg: &[u8]) -> CustomSound {
+        self.files.push(ogg.to_vec());
+        self
+    }
+    /// What Java players with subtitles on read: `A gem rings`.
+    pub fn subtitle(mut self, text: &str) -> CustomSound {
+        self.subtitle = Some(text.to_string());
+        self
+    }
+    /// How many blocks away it can be heard at volume 1, up to 256.
+    pub fn range(mut self, blocks: u32) -> CustomSound {
+        self.range = Some(blocks);
+        self
+    }
+    /// The volume slider it goes by.
+    pub fn category(mut self, category: SoundCategory) -> CustomSound {
+        self.category = category;
+        self
+    }
+    /// It takes longer than a few seconds, as music does.
+    pub fn long(mut self) -> CustomSound {
+        self.long = true;
+        self
+    }
+}
+
+impl CustomMob {
+    /// A mob of this plugin's own: its name within the plugin (`ruby_knight` makes
+    /// `<plugin id>:ruby_knight`), what players read, and the game's mob it moves, thinks and
+    /// is hit as (`"minecraft:zombie"`). It is that mob in every way until you say otherwise.
+    pub fn new(name: &str, display_name: &str, made_like: &str) -> CustomMob {
+        CustomMob {
+            name: name.to_string(),
+            display_name: display_name.to_string(),
+            made_like: made_like.to_string(),
+            look: MobLook::Same,
+            attributes: Vec::new(),
+            data: None,
+            drops: None,
+            experience: None,
+            fireproof: false,
+            burns_in_daylight: None,
+            sounds: MobSounds { ambient: None, hurt: None, death: None },
+            spawns: Vec::new(),
+            egg: None,
+        }
+    }
+    /// It looks like a person with this skin: PNG file bytes laid out as a player's skin
+    /// (64x64, with arms four pixels wide).
+    pub fn person(mut self, skin: &[u8]) -> CustomMob {
+        self.look = MobLook::Person(skin.to_vec());
+        self
+    }
+    /// The same with arms three pixels wide.
+    pub fn slim_person(mut self, skin: &[u8]) -> CustomMob {
+        self.look = MobLook::SlimPerson(skin.to_vec());
+        self
+    }
+    /// The base value of any attribute (`"minecraft:follow_range"`).
+    pub fn attribute(mut self, name: &str, base: f64) -> CustomMob {
+        self.attributes.push((name.to_string(), base));
+        self
+    }
+    /// How much it takes to kill it, in half hearts (a zombie has 20).
+    pub fn health(self, half_hearts: f64) -> CustomMob {
+        self.attribute("minecraft:max_health", half_hearts)
+    }
+    /// How fast it walks (a zombie 0.23, an iron golem 0.25, a horse about 0.225).
+    pub fn speed(self, speed: f64) -> CustomMob {
+        self.attribute("minecraft:movement_speed", speed)
+    }
+    /// How hard it hits with its bare hands, in half hearts, for a mob that does (a zombie 3).
+    pub fn damage(self, half_hearts: f64) -> CustomMob {
+        self.attribute("minecraft:attack_damage", half_hearts)
+    }
+    /// How big it is, times its usual size (0.0625 to 16).
+    pub fn size(self, times: f64) -> CustomMob {
+        self.attribute("minecraft:scale", times)
+    }
+    /// More that every new one is given, as `/summon` takes it:
+    /// `{equipment:{mainhand:{id:"minecraft:iron_sword"}}}`.
+    pub fn data(mut self, snbt: &str) -> CustomMob {
+        self.data = Some(snbt.to_string());
+        self
+    }
+    /// It drops between `min` and `max` of this item, in place of what the mob it is made
+    /// like drops. Say it once for each item.
+    pub fn drops(mut self, item: &str, min: u8, max: u8) -> CustomMob {
+        self.drops.get_or_insert_default().push(BlockDrop { item: item.to_string(), min, max });
+        self
+    }
+    /// It drops nothing but what it holds and wears.
+    pub fn drops_nothing(mut self) -> CustomMob {
+        self.drops = Some(Vec::new());
+        self
+    }
+    /// The experience a player gets for killing it.
+    pub fn experience(mut self, points: u32) -> CustomMob {
+        self.experience = Some(points);
+        self
+    }
+    /// Neither fire nor lava hurts it, and daylight does not set it on fire.
+    pub fn fireproof(mut self) -> CustomMob {
+        self.fireproof = true;
+        self
+    }
+    /// Whether daylight sets it on fire, as it does zombies.
+    pub fn burns_in_daylight(mut self, burns: bool) -> CustomMob {
+        self.burns_in_daylight = Some(burns);
+        self
+    }
+    /// The sounds it makes now and then, when it is hurt and when it dies: the game's
+    /// (`"minecraft:entity.villager.ambient"`) or your own (`"gems:growl"`); `""` is silence.
+    pub fn sounds(mut self, ambient: &str, hurt: &str, death: &str) -> CustomMob {
+        self.sounds = MobSounds { ambient: Some(ambient.to_string()), hurt: Some(hurt.to_string()), death: Some(death.to_string()) };
+        self
+    }
+    /// It turns up by itself in these biomes (`"minecraft:plains"`, `"#minecraft:is_forest"`),
+    /// `min` to `max` at once, when and where the game lets the mob it is made like. `weight`
+    /// is how often it is picked among the others there (a zombie has 90, an enderman 10).
+    pub fn spawns(mut self, biomes: &[&str], weight: u16, min: u8, max: u8) -> CustomMob {
+        self.spawns.push(MobSpawn { biomes: biomes.iter().map(|b| b.to_string()).collect(), weight, min, max });
+        self
+    }
+    /// It has a spawn egg with this picture (PNG file bytes, square, 16x16 to 64x64): an item
+    /// `<plugin id>:<name>_spawn_egg`.
+    pub fn egg(mut self, texture: &[u8]) -> CustomMob {
+        self.egg = Some(texture.to_vec());
+        self
     }
 }
 
@@ -972,6 +1135,7 @@ impl BlockValue {
             right: None,
             model: None,
             light: None,
+            drops: None,
         }
     }
     /// Another picture for the sides then (PNG file bytes).
@@ -1019,6 +1183,17 @@ impl BlockValue {
         self.light = Some(level);
         self
     }
+    /// What the block drops then in place of its own drops: between `min` and `max` of an item
+    /// (the block's own id is its item). Call it again for more items.
+    pub fn drops(mut self, item: &str, min: u8, max: u8) -> BlockValue {
+        self.drops.get_or_insert_default().push(BlockDrop { item: item.to_string(), min, max });
+        self
+    }
+    /// The block drops nothing then.
+    pub fn drops_nothing(mut self) -> BlockValue {
+        self.drops = Some(Vec::new());
+        self
+    }
 }
 
 /// The value one property of a block has, from its id as events and
@@ -1064,7 +1239,81 @@ impl CustomBlock {
             properties: Vec::new(),
             waterlogs: false,
             keeps_data: false,
+            plant: None,
+            growth: None,
         }
+    }
+    /// A plant of this plugin's own: a flower, a sapling, a crop. It is drawn as two crossed
+    /// sheets with the picture, which has holes around the plant. Nobody bumps into it, it
+    /// breaks at a touch and drops itself, and it stands where vanilla's flowers do until
+    /// [`CustomBlock::grows_on`] says otherwise.
+    ///
+    /// A crop has a property `age` with a picture for each value, and grows through them:
+    ///
+    /// ```ignore
+    /// CustomBlock::plant("ruby_wheat", "Ruby Seeds", small)
+    ///     .item_texture(seeds)
+    ///     .grows_on(["minecraft:farmland"])
+    ///     .property("age", [
+    ///         BlockValue::new("0"),
+    ///         BlockValue::new("1").texture(big),
+    ///         BlockValue::new("2").texture(ripe).drops("gems:ruby_wheat", 1, 2).drops("gems:ruby", 1, 1),
+    ///     ])
+    ///     .grows("age", 10)
+    ///     .least_light(9)
+    ///     .bone_meal();
+    /// ```
+    pub fn plant(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock {
+            hardness: 0.0,
+            blast_resistance: 0.0,
+            look: BlockLook::SeeThrough,
+            plant: Some(PlantSpec { grows_on: Vec::new(), replaceable: false, item_texture: None }),
+            ..CustomBlock::new(name, display_name, texture)
+        }
+    }
+    /// The blocks a plant can stand on (`"minecraft:sand"`, `"gems:ruby_soil"`) and tags of
+    /// blocks (`"#minecraft:dirt"`). Only for a [`CustomBlock::plant`].
+    pub fn grows_on<S: Into<String>>(mut self, blocks: impl IntoIterator<Item = S>) -> CustomBlock {
+        if let Some(p) = &mut self.plant {
+            p.grows_on = blocks.into_iter().map(Into::into).collect();
+        }
+        self
+    }
+    /// Another block can be put right in a plant's place, as with vanilla's short grass.
+    pub fn replaceable(mut self) -> CustomBlock {
+        if let Some(p) = &mut self.plant {
+            p.replaceable = true;
+        }
+        self
+    }
+    /// The picture of a plant's item (seeds, a bulb), which otherwise looks like the plant.
+    pub fn item_texture(mut self, texture: &[u8]) -> CustomBlock {
+        if let Some(p) = &mut self.plant {
+            p.item_texture = Some(texture.to_vec());
+        }
+        self
+    }
+    /// It grows by itself: the property ([`CustomBlock::property`]) goes from one of its
+    /// values to the next until it has the last, at one in `one_in` random ticks. A block gets
+    /// a random tick every 68 seconds on average. Any block may grow, not only a plant.
+    pub fn grows(mut self, property: &str, one_in: u32) -> CustomBlock {
+        self.growth = Some(BlockGrowth { property: property.to_string(), one_in, light: 0, bone_meal: false });
+        self
+    }
+    /// The least light it grows in (vanilla's crops want 9). Call it after `grows`.
+    pub fn least_light(mut self, light: u8) -> CustomBlock {
+        if let Some(g) = &mut self.growth {
+            g.light = light;
+        }
+        self
+    }
+    /// Bone meal makes it grow too. Call it after `grows`.
+    pub fn bone_meal(mut self) -> CustomBlock {
+        if let Some(g) = &mut self.growth {
+            g.bone_meal = true;
+        }
+        self
     }
     /// What it is made of, which also sets how hard it is to that material's usual
     /// (stone 1.5, wood 2, metal 5, dirt 0.5, wool 0.8). Call `hardness` after this to
@@ -1862,6 +2111,10 @@ impl Location {
     pub fn direction(&self) -> Vec3 {
         let (yaw, pitch) = ((self.yaw as f64).to_radians(), (self.pitch as f64).to_radians());
         Vec3 { x: -yaw.sin() * pitch.cos(), y: -pitch.sin(), z: yaw.cos() * pitch.cos() }
+    }
+    /// The point alone, for calls that know the dimension (`server::walk_to`).
+    pub fn point(&self) -> Vec3 {
+        Vec3 { x: self.x, y: self.y, z: self.z }
     }
     /// The block this point is in.
     pub fn block(&self) -> BlockPos {

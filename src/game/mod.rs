@@ -176,18 +176,69 @@ pub struct BedrockProfile {
     pub sub: u8,
 }
 
-/// Packets encoded once for every connection of one edition: packet bodies (id + payload)
-/// back to back, and where each one is (an empty span: nothing to send for that entry).
+/// Packets encoded once for every Java connection, one entry per thing to tell (maybe
+/// none for an entry). They lie back to back, framed as they go on the wire, so that a
+/// connection copies a whole stretch of them at once (`FrameWriter::shared`).
 #[derive(Debug, Default)]
 pub struct Wire {
     pub bytes: Vec<u8>,
-    pub spans: Vec<(u32, u32)>,
+    pub spans: Vec<Span>,
+    /// The compression threshold the frames are for.
+    pub threshold: Option<usize>,
+}
+
+/// Where a packet of a [`Wire`] is: its frame header, its body (id + payload; empty: nothing
+/// to send) and its end. No header: the packet is to be compressed.
+#[derive(Clone, Copy, Debug)]
+pub struct Span {
+    pub frame: u32,
+    pub body: u32,
+    pub end: u32,
 }
 
 impl Wire {
-    pub fn get(&self, i: usize) -> Option<&[u8]> {
-        let (a, b) = *self.spans.get(i)?;
-        (a < b).then(|| &self.bytes[a as usize..b as usize])
+    pub fn new(threshold: Option<usize>, packets: usize, bytes_each: usize) -> Wire {
+        Wire { bytes: Vec::with_capacity(packets * bytes_each), spans: Vec::with_capacity(packets), threshold }
+    }
+
+    /// The next entry: what `write` adds is the packet's body.
+    pub fn add(&mut self, write: impl FnOnce(&mut Vec<u8>)) {
+        use crate::net::buf::Put;
+        let frame = self.bytes.len();
+        write(&mut self.bytes);
+        let len = self.bytes.len() - frame;
+        let mut body = frame;
+        if len > 0 && self.threshold.is_none_or(|t| len < t) {
+            // As `FrameWriter::frame`.
+            self.bytes.uvar(len as u32 + self.threshold.is_some() as u32);
+            if self.threshold.is_some() {
+                self.bytes.push(0);
+            }
+            body = self.bytes.len() - len;
+            self.bytes[frame..].rotate_right(body - frame);
+        }
+        self.spans.push(Span { frame: frame as u32, body: body as u32, end: self.bytes.len() as u32 });
+    }
+}
+
+/// What changed on mobs in a tick, and its Java packets, made once by the first connection
+/// that needs them.
+#[derive(Debug)]
+pub struct MobUpdates {
+    pub list: Vec<mob::track::MobUpdate>,
+    pub wire: std::sync::OnceLock<Wire>,
+}
+
+impl From<Vec<mob::track::MobUpdate>> for MobUpdates {
+    fn from(list: Vec<mob::track::MobUpdate>) -> MobUpdates {
+        MobUpdates { list, wire: Default::default() }
+    }
+}
+
+impl std::ops::Deref for MobUpdates {
+    type Target = [mob::track::MobUpdate];
+    fn deref(&self) -> &Self::Target {
+        &self.list
     }
 }
 
@@ -550,6 +601,8 @@ pub enum Event {
     /// `update_mob_effect` has them (ambient 1, particles 2, icon 4).
     EffectSet { effect: u8, amplifier: u8, duration: i32, flags: u8, new: bool },
     EffectRemoved { effect: u8 },
+    /// An effect of the mount this Java player rides: amplifier, ticks and flags, or gone.
+    MountEffect { mount: i32, effect: u8, now: Option<(u8, i32, u8)> },
     /// Attributes that changed (Java `update_attributes`) and the movement speed now.
     Attributes { list: Vec<attribute::Attr>, speed: f32 },
     /// The server moved the player.
@@ -625,7 +678,7 @@ pub enum Event {
     Weather(time::WeatherUpdate),
     /// What changed on mobs this tick (every player gets the list and keeps the updates
     /// for mobs it was shown).
-    MobUpdates(Vec<mob::track::MobUpdate>),
+    MobUpdates(MobUpdates),
     /// A mob's own sound: Java plays the event in the mob's sound source, Bedrock plays
     /// the level sound event `bedrock` for the actor identifier `entity`.
     MobSound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32, source: u8, entity: &'static str, baby: bool, block: u16 },

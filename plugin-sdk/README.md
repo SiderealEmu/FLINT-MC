@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.39.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.43.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -326,7 +326,7 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   player.give_stack(&sword)?;
   ```
 - **Entities:** `entities(dimension)`, `entities_near(center, radius)`, `get_entity`,
-  `spawn_entity(kind, at, data)` (any vanilla entity, with optional NBT such as
+  `spawn_entity(kind, at, data)` (any vanilla entity or a mob of a plugin's own, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
   `velocity`, `set_velocity` and `add_velocity` (on top of how it moves already: a player
   who walks goes on walking), `on_ground`, `set_on_fire` and `fire_ticks`, `eye_location`,
@@ -339,6 +339,9 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   `item` (a plugin item keeps its own id), and `set_item_entity` changes that stack in
   place (count 0 removes it). `spawn_model`, `pose_model` and `spin_model` put models of
   your own into the world and turn them (see [models](#models-that-turn-and-spin)).
+- **Telling mobs what to do:** `walk_to`, `is_walking`, `stop_walking`, `look_at`,
+  `attack_target` and `set_attack_target`; `attribute` and `set_attribute` for the strengths
+  of mobs and players: see [mobs of your own](#mobs-of-your-own).
 - **Riding:** `mount(entity, vehicle)` seats a player or mob on any entity that takes
   riders (a display or a model of your own too), `dismount` gets it off, `vehicle` and
   `passengers` say who rides what. `held_keys(player)` gives the movement keys a rider
@@ -358,6 +361,8 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   `highest_block`, `biome`, `is_loaded`, `load_chunk` (asks for a chunk nobody is near; it
   is there a moment later), `redstone_power` (the power a block there would receive, 0 to
   15), `set_redstone_output` (the signal a block of your own gives off),
+  `set_side_redstone_output` and `side_redstone_power` (the same for one side only, as a
+  repeater gives from its front and hears its back),
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
   state), `show_cracks`, `clicked` (the side of a block being clicked). Many blocks at once:
   `read_chunk`, `changed_chunks`, `saved_chunks`, see "Whole chunks" below.
@@ -373,7 +378,7 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   entity on a line, with the point where it meets it and the side of the block.
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
   `set_weather`, `game_rule` and `set_game_rule`, `spawn_location`, `explode`,
-  `strike_lightning`, `play_sound`, `spawn_particle`.
+  `strike_lightning`, `play_sound`, `stop_sound`, `spawn_particle`.
 - **Server:** `get_server_info` (versions, seed, view distance, player limit) and
   `plugins` (what else is loaded).
 - **Commands:** `register_command` (or the `Command` builder) adds a command to both
@@ -1084,15 +1089,15 @@ declines the pack sees note blocks that dig like the plugin's blocks.
 Good to know:
 
 - Blocks are fixed when the server starts, like items. A world remembers a plugin block
-  by name: start the server without the plugin and its blocks are gone from the chunks
-  that are loaded and saved after that. Keep the plugin if you keep the world.
+  by name: start the server without the plugin and its blocks stay in the world, as [said
+  above](#running-plugins).
 - A block that breaks a rule (the rules for items, and light above 15) is left out with
   an error in the log. A block told to drop an item nobody knows drops itself instead,
   also with an error. Vanilla items are named in full: `minecraft:diamond`.
 - A solid block whose picture has clear places gets a warning in the log: it probably
   wants `see_through()`.
-- Not yet: shapes other than the cube, slab and rod, more than one property of a block's
-  own, slabs in the upper half, and a block's own behaviour beyond the events.
+- Not yet: shapes other than the cube, slab, rod and [plant](#plants-and-crops), slabs in the
+  upper half, and a block's own behaviour beyond the events.
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
   collect the drops, and one plays the
@@ -1100,6 +1105,58 @@ Good to know:
   been seen in a real game yet, the mod has not run in a real game yet, and the Bedrock block definitions follow the form the
   official server uses for its own blocks and, for the ones light goes through, for an
   add-on's blocks, not a custom block seen working in a game.
+
+### Plants and crops
+
+A flower, a sapling, a mushroom, a crop: `CustomBlock::plant` makes a block that is two
+crossed sheets with its picture on them. Nobody bumps into it, it breaks at a touch, and it
+comes off by itself when what it stands on is gone or water reaches it.
+
+```rust
+// A flower: it stands where the game's own do.
+CustomBlock::plant("ruby_rose", "Ruby Rose", include_bytes!("../assets/ruby_rose.png")).light(3)
+
+// A crop: planted with seeds on farmland, ripe after a while, and the seeds come back.
+CustomBlock::plant("ruby_wheat", "Ruby Seeds", include_bytes!("../assets/ruby_wheat_0.png"))
+    .item_texture(include_bytes!("../assets/ruby_seeds.png"))
+    .grows_on(["minecraft:farmland"])
+    .property("age", [
+        BlockValue::new("0"),
+        BlockValue::new("1").texture(include_bytes!("../assets/ruby_wheat_1.png")),
+        BlockValue::new("2").texture(include_bytes!("../assets/ruby_wheat_2.png"))
+            .drops("gems:ruby", 1, 2)
+            .drops("gems:ruby_wheat", 1, 3),
+    ])
+    .grows("age", 8)
+    .least_light(9)
+    .bone_meal()
+```
+
+- `grows_on` names the blocks it can stand on, vanilla's, your own (`gems:ruby_soil`) or all in
+  a `#tag`. Without it that is grass, dirt and farmland. Commands and data packs' features ask
+  the same question, so land you make with `LandAddition` has no flowers on stone.
+  A plant that can stand on farmland keeps it from turning back to dirt.
+- `replaceable()` lets another block be put right in its place, as with short grass.
+- The item is a flat picture: the plant's, or the one `item_texture` gives.
+- `grows(property, one_in)` lets a block go through the values of one of its
+  [properties](#blocks-of-your-own) by itself, from each to the next up to the last. A block
+  gets a random tick every 68 seconds on average (the game rule `random_tick_speed`), and at one in
+  `one_in` of those it takes a step. `least_light` is what it needs for that (vanilla's crops
+  want 9), and `bone_meal()` lets bone meal help. Any block can grow, not only a plant.
+  `server::set_block_property` changes its age as well, and never waits for light.
+- `drops` on a value says what the block drops then, in place of its own drops: say it once for
+  each item (the plant's own id is its seeds). `drops_nothing()` is for one picked too early.
+- A plant can have a [model](#models-that-turn-and-spin), light, tags, redstone and data like any other
+  block. It cannot turn, hold items or stand in water, and its material, hardness and tool do
+  not matter: it sounds like grass and burns like a flower.
+- **Java** players see a plant as a state of a vanilla one that their game does not need:
+  sugar canes of other ages, saplings, then tripwires that hang free. There are 72 of those,
+  and a plant takes one for each way to combine the values of its properties, so 72 flowers or
+  18 crops with four ages fit on one server. More are left out, and `/plugins` says so. The
+  first 24 sound like grass to break, the others like stone; the real canes, saplings and
+  tripwires keep working and look as always. **Bedrock** players get real plants of
+  the plugin's, as many as there are.
+- Checked with unit tests and scripted clients of both editions; not yet seen in a real game.
 
 ### Models that turn and spin
 
@@ -1528,6 +1585,99 @@ player.set_sidebar("§6Bank", &[&format!("§f{coin} §e12")]);
 - Checked so far by reading both packs back (the font entry and file for Java, the
   glyph sheet for Bedrock). They have not been seen in a real game yet.
 
+### Sounds of your own
+
+```rust
+fn content() -> Content {
+    Content::new().sound(
+        CustomSound::new("chime", include_bytes!("../assets/chime.ogg"))
+            .subtitle("A gem rings")
+            .range(24)
+            .category(SoundCategory::Player),
+    )
+}
+```
+
+Play it like any of the game's: `server::play_sound("gems:chime", at, 1.0, 1.0, None)` for
+everyone near, `player.play_sound("gems:chime")` for one player. `/playsound` and
+`/stopsound` know it too, and `player.stop_sound("gems:chime")` ends it. The recordings
+travel in the pack Flint sends to players of both editions.
+
+- A recording is an **Ogg Vorbis** file with **one channel**, at most 4 MiB. With two
+  channels it is as loud from everywhere, which only suits music. To make
+  one from any other file: `ffmpeg -i in.wav -c:a libvorbis -ac 1 chime.ogg`. Neither game
+  plays Opus, which many `.ogg` files are; Flint says so in the log.
+- `or(...)` adds another recording. One of them is picked at random each time, so steps or
+  hammer blows do not all sound the same.
+- `range` is how many blocks away it is heard at volume 1: 16 like most of the game's
+  sounds, up to 256.
+- `category` is the volume slider it goes by, `long()` is for music and anything else that
+  takes longer than a few seconds, and `subtitle` is what Java players with subtitles on
+  read.
+
+### Mobs of your own
+
+```rust
+fn content() -> Content {
+    Content::new().mob(
+        CustomMob::new("ruby_knight", "Ruby Knight", "minecraft:zombie")
+            .person(include_bytes!("../assets/ruby_knight.png"))
+            .health(40.0)
+            .damage(4.0)
+            .burns_in_daylight(false)
+            .data(r#"{IsBaby:0b,equipment:{mainhand:{id:"gems:ruby_sword"}},drop_chances:{mainhand:0.0f}}"#)
+            .drops("gems:ruby", 1, 3)
+            .experience(12)
+            .sounds("gems:chime", "minecraft:entity.iron_golem.hurt", "minecraft:entity.iron_golem.death")
+            .spawns(&["#minecraft:is_forest"], 15, 1, 2)
+            .egg(include_bytes!("../assets/ruby_knight_egg.png")),
+    )
+}
+```
+
+A mob of your own is one of the game's mobs underneath: it moves, thinks, fights, breeds and
+is hit as the one it is made like, until you say otherwise. `server::spawn_entity`,
+`/summon`, `/kill @e[type=gems:ruby_knight]`, spawners and trial spawners know it by its id,
+events give that id as the entity's `kind`, and the world keeps it.
+
+- **Its look** is that of the mob it is made like, or with `person` (`slim_person` for thin
+  arms) a player's shape with a skin you draw, 64x64 pixels like any player's skin. It holds
+  and wears what it is given. Some zombies are young, which shows as a small person: say
+  `{IsBaby:0b}` in its `data` to have grown ones only.
+- **Its strengths** are attributes: `health`, `speed`, `damage`, `size`, or `attribute` with
+  any the game's mob has (`"minecraft:follow_range"`, `"minecraft:armor"`).
+- `data` is what every new one gets, written as for `/summon`: what it holds, a name over its
+  head, `{PersistenceRequired:1b}`. What `/summon` or a plugin gives a single one goes first.
+- `drops` replaces what the game's mob drops; say it once for each item. What it holds and
+  wears still drops by the game's chances (`drop_chances`).
+- `spawns` lets it turn up by itself in some biomes, in the light and on the ground the game's
+  mob needs, counted against the same limit. Mobs that never do so in the game (golems,
+  villagers) don't here either.
+- It does not turn into another mob: no drowned zombie, no zombified piglin. Its young, and
+  the zombies that come to help one, are of its own kind.
+- `egg` makes `gems:ruby_knight_spawn_egg`, an item for hands, dispensers and spawners.
+- Without the plugin its mobs stay in the world as plain ones, and are themselves again when
+  it is back.
+
+**Telling mobs what to do** works for every mob, the game's too:
+
+```rust
+let id = server::spawn_entity("gems:ruby_knight", at, None)?;
+let there_is_a_way = server::walk_to(id, player.location.point(), 1.2)?;
+server::set_attack_target(id, Some(intruder.id))?;
+```
+
+- `walk_to` sends it somewhere, 1.2 times as fast as it usually walks. It finds the way
+  itself and forgets about wandering until it is there or gets no closer (`is_walking` says
+  whether it is still on its way). `stop_walking` calls it off. A mob with somebody to fight
+  does that first and goes on afterwards. Slimes, squid, bats, shulkers, phantoms, ghasts and
+  vexes find no ways, so it fails for them. The order does not outlast a restart.
+- `set_attack_target` sets it on a player or mob, or has it let go (`None`), and
+  `attack_target` says whom it is after. What cannot fight only looks.
+- `look_at` turns its head; call it each tick to keep it there.
+- `attribute` and `set_attribute` read and change strengths of players and mobs
+  (`"minecraft:scale"`, `"minecraft:attack_damage"`). The world keeps them.
+
 ### Menus and the screen
 
 A plugin says what it wants on a player's screen, never how. Flint shows it with what
@@ -1909,8 +2059,9 @@ The [`examples/`](examples) folder shows all of this.
   you point at, `/gems water`, which tells what you stand in and where it flows, and `/gems
   pump`, which brings the water you look at to you, `/gems lift`, which takes the blocks you
   look at (all of that kind that hang together) five blocks up, and `/gems swing`, which tips
-  them over, away from you. New land has its ruby ore in it, and `/gems ore` tells where
-  the nearest is. `/gems note` leaves words on the pedestal, chest or mob you look at and reads
+  them over, away from you. It has a ruby rose that glows, and ruby wheat that grows on
+  farmland and gives rubies. New land has its ruby ore in it, and `/gems ore` tells where
+  the nearest is. Its wand rings with a chime of its own (`/gems chime`, `/gems hush`). Its ruby knights live in forests: `/gems knight` calls one to you, `/gems duel` sets it on the nearest other mob. `/gems note` leaves words on the pedestal, chest or mob you look at and reads
   them again. The grate, the rod and the pedestal can stand in water. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies

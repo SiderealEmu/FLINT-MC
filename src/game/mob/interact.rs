@@ -4,8 +4,7 @@
 use super::kinds::Interact;
 use super::kinds::animal::ItemRef;
 use super::scene::Ent;
-use super::types_gen::base;
-use super::{Action, Cx, Mob, MobType, Spawned, combat, slot};
+use super::{Action, Cx, Mob, MobType, Spawned, combat, own, slot};
 use crate::game::ItemStack;
 use crate::game::gameevent::GameEvent;
 use crate::nbt::Tag;
@@ -66,8 +65,8 @@ pub fn important(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) -> In
             return r;
         }
     }
-    if let Some(egg) = item.info().name.strip_suffix("_spawn_egg") {
-        return spawn_egg(m, cx, player, item, egg);
+    if own::hatched_by(item).is_some() {
+        return spawn_egg(m, cx, player, item);
     }
     Interact::Pass
 }
@@ -88,10 +87,10 @@ pub fn mob_interact(m: &mut Mob, cx: &mut Cx, player: &Ent, hand: u8, item: &Ite
 }
 
 /// `NameTagItem.interactLivingEntity`: a named tag names the mob and keeps it from
-/// despawning.
+/// despawning. (Not a frame, a boat or anything else that does not live.)
 fn name_tag(m: &mut Mob, item: &ItemStack) -> Interact {
     let Some(name) = item.component("custom_name") else { return Interact::Pass };
-    if !m.t.has(MobType::SAVE) {
+    if !m.t.has(MobType::SAVE) || !m.t.has(MobType::LIVING) {
         return Interact::Pass;
     }
     m.set_custom_name(Some(Arc::new(name.clone())));
@@ -101,25 +100,11 @@ fn name_tag(m: &mut Mob, item: &ItemStack) -> Interact {
     Interact::Consume(left)
 }
 
-/// `SpawnEggItem.spawnOffspringFromSpawnEgg`: an egg of the mob's own kind used on it makes
+/// `Mob.checkAndHandleImportantInteractions`: an egg of the mob's own kind used on it makes
 /// a baby.
-fn spawn_egg(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack, egg: &str) -> Interact {
-    if super::types::by_name(egg) != Some(m.ty) {
-        return Interact::Pass;
-    }
-    // Only ageable mobs have babies so far (zombie-like babies come with those types).
-    if !m.t.is_a(base::AGEABLEMOB) {
-        return Interact::Pass;
-    }
-    let b = m.b;
-    let Some(mut child) = b.offspring(m, None, cx) else { return Interact::Pass };
-    child.set_baby_age(child.b.baby_start_age());
-    child.pos = m.pos;
-    child.old_pos = m.pos;
-    if let Some(name) = item.component("custom_name") {
-        child.set_custom_name(Some(Arc::new(name.clone())));
-    }
-    b.egg_child(m, &mut child, player);
+fn spawn_egg(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) -> Interact {
+    let Some(mut child) = super::from_item::egg_baby(m, cx, item) else { return Interact::Pass };
+    m.b.egg_child(m, &mut child, player);
     cx.push(Action::Spawn(Spawned(Box::new(child))));
     let mut left = item.clone();
     left.shrink(1);

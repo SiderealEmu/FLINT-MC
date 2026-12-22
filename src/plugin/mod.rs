@@ -24,12 +24,14 @@ pub mod db;
 pub mod item_uses;
 pub mod land;
 pub mod loot;
+pub mod mobs;
 pub mod models;
 pub mod net;
 pub mod perms;
 pub mod pictures;
 pub mod recipes;
 mod runtime;
+pub mod sounds;
 pub mod web;
 mod zip;
 pub use runtime::{Ready, Runtime, Standing};
@@ -174,7 +176,13 @@ fn install(s: &Settings, mut rt: Runtime, mut declared: content::Declared) {
         if let Err(e) = saved {
             log::warn!("cannot save the resource packs in {}: {e}", dir.display());
         }
+        let mobs = reg.mobs().len();
         content::install(reg);
+        if mobs > 0 {
+            log::info!("Plugins add {mobs} mob(s)");
+            // Made now and not with the first mob, to tell of a biome there is none of.
+            content::get().map(content::Registry::mob_settings);
+        }
     }
     // After the content: recipes make plugin items' stacks.
     if !recipes.is_empty() {
@@ -433,6 +441,28 @@ pub trait Host {
     fn spawn_reason(&mut self, id: i32) -> Option<&'static str> {
         None
     }
+    fn walk_to(&mut self, id: i32, to: Vec3, speed: f64) -> Result<bool, String> {
+        Err("not supported".into())
+    }
+    fn is_walking(&mut self, id: i32) -> bool {
+        false
+    }
+    fn stop_walking(&mut self, id: i32) {}
+    fn look_at(&mut self, id: i32, at: Vec3) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn attack_target(&mut self, id: i32) -> Option<i32> {
+        None
+    }
+    fn set_attack_target(&mut self, id: i32, target: Option<i32>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn attribute(&mut self, entity: i32, name: &str) -> Option<f64> {
+        None
+    }
+    fn set_attribute(&mut self, entity: i32, name: &str, base: f64) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn velocity(&mut self, id: i32) -> Option<Vec3> {
         None
     }
@@ -556,6 +586,13 @@ pub trait Host {
     fn set_redstone_output(&mut self, pos: BlockPos, power: u8) -> Result<(), String> {
         Err("not supported".into())
     }
+    /// The same for one side of the block only.
+    fn set_side_redstone_output(&mut self, pos: BlockPos, side: Direction, power: u8) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn side_redstone_power(&mut self, pos: BlockPos, side: Direction) -> u8 {
+        0
+    }
     fn biome(&mut self, pos: BlockPos) -> String {
         "minecraft:plains".into()
     }
@@ -641,6 +678,7 @@ pub trait Host {
     fn explode(&mut self, at: Location, power: f32, fire: bool, break_blocks: bool) {}
     fn strike_lightning(&mut self, at: Location, effect_only: bool) {}
     fn play_sound(&mut self, sound: &str, at: Location, volume: f32, pitch: f32, only: Option<i32>) {}
+    fn stop_sound(&mut self, player: i32, sound: Option<&str>) {}
     fn spawn_particle(&mut self, particle: &str, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
         Ok(())
     }
@@ -877,6 +915,9 @@ pub struct Redstone {
     pub heard: HashMap<(crate::world::dim::Dim, [i32; 3]), u8>,
     /// The power plugins make their blocks give (`set-redstone-output`).
     pub given: HashMap<(crate::world::dim::Dim, [i32; 3]), u8>,
+    /// The power plugins make one side of their blocks give (`set-side-redstone-output`),
+    /// by side: down, up, north, south, west, east.
+    pub sides: HashMap<(crate::world::dim::Dim, [i32; 3]), [u8; 6]>,
 }
 
 impl Plugins {

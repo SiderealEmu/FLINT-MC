@@ -302,22 +302,8 @@ pub(super) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
         }
     };
     if let Some(c) = &s.components {
-        for (k, v) in parse_snbt(c)?.0 {
-            let k = if k.starts_with('!') { k } else { namespaced(&k) };
-            match (&mut stack.components, v) {
-                // A plugin's data joins what marks the stack as a plugin item.
-                (Some(have), Tag::Compound(data)) if custom.is_some() && k == "minecraft:custom_data" => {
-                    if let Some(Tag::Compound(marked)) = have.get_mut(&k) {
-                        for (dk, dv) in data.0 {
-                            if dk != content::MARK {
-                                marked.insert(dk, dv);
-                            }
-                        }
-                    }
-                }
-                (comps, v) => comps.get_or_insert_with(Default::default).insert(k, v),
-            }
-        }
+        let named = parse_snbt(c)?.0.into_iter().map(|(k, v)| (if k.starts_with('!') { k } else { namespaced(&k) }, v));
+        stack.add_components(Compound(named.collect()));
     }
     if let Some(n) = &s.name {
         stack.set_component("custom_name", Tag::String(n.clone()));
@@ -615,7 +601,7 @@ impl Sim {
             Some(Body::Item { stack, .. }) => api_stack(stack),
             _ => None,
         };
-        Some(pl::Entity { id, uuid: e.uuid.to_string(), kind: e.ty.to_string(), location, health, max_health, name, item })
+        Some(pl::Entity { id, uuid: e.uuid.to_string(), kind: e.kind.to_string(), location, health, max_health, name, item })
     }
 
     /// The plugin model entity `id` shows, with its level made the active one.
@@ -649,6 +635,17 @@ impl Sim {
         }
         self.enter(back);
         false
+    }
+
+    /// Find a mob for a plugin to tell something: not a player, an item or an armour stand.
+    fn plug_mob(&mut self, id: i32) -> Result<(), String> {
+        if !self.plug_find(id) {
+            return Err("no such entity".into());
+        }
+        match self.mobs.list.get(&id) {
+            Some(m) if m.t.is_a(mob::types_gen::base::MOB) => Ok(()),
+            _ => Err(format!("entity {id} is not a mob")),
+        }
     }
 
     /// Make a dimension the active level if it is open (plugins that only look do not
@@ -1282,7 +1279,7 @@ impl Sim {
             if p.dead || p.gamemode == 3 {
                 continue;
             }
-            let reach = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).inflate(1.0, 0.5, 1.0);
+            let reach = p.bb().inflate(1.0, 0.5, 1.0);
             for (&eid, e) in self.entities.iter() {
                 let Body::Item { stack, pickup_delay: 0 } = &e.body else { continue };
                 if e.owner().is_none_or(|o| o == p.snap.uuid) && Aabb::at(e.pos, ITEM_SIZE, ITEM_SIZE).intersects(&reach) && p.inv.can_take(stack) {
@@ -1532,6 +1529,11 @@ impl Sim {
         let key = (self.dim(), p);
         self.plugins.redstone.heard.remove(&key);
         self.plugins.redstone.given.remove(&key);
+        // As when a repeater goes: what it powered through the block in front hears of it.
+        for (d, _) in self.plugins.redstone.sides.remove(&key).iter().flatten().enumerate().filter(|(_, power)| **power > 0) {
+            let next = super::update::rel(p, d as u8);
+            self.update_neighbors_at(next, crate::game::kind::block(self.bs(next)));
+        }
     }
 
     /// `isSignalSource` for a plugin block: one its plugin said gives off redstone.
@@ -1539,10 +1541,20 @@ impl Sim {
         crate::plugin::content::get().and_then(|c| c.block_at(state)).is_some_and(|b| b.emits_redstone)
     }
 
-    /// `getSignal` of a plugin block that gives off redstone: what its plugin set, to
-    /// every side (as a block of redstone gives).
-    pub(super) fn plugin_signal(&self, p: [i32; 3]) -> i32 {
-        self.plugins.redstone.given.get(&(self.dim(), p)).copied().unwrap_or(0) as i32
+    /// `getSignal` of a plugin block that gives off redstone: what its plugin set for every
+    /// side (as a block of redstone gives), or for the side facing the block that asks
+    /// (`dir` points from that block to this one), whichever is stronger.
+    pub(super) fn plugin_signal(&self, p: [i32; 3], dir: u8) -> i32 {
+        let key = (self.dim(), p);
+        let all = self.plugins.redstone.given.get(&key).copied().unwrap_or(0);
+        let side = self.plugins.redstone.sides.get(&key).map_or(0, |s| s[super::update::opposite(dir) as usize]);
+        all.max(side) as i32
+    }
+
+    /// `getDirectSignal` of a plugin block: what its plugin set for the one side facing the
+    /// block that asks, strong as a repeater's output.
+    pub(super) fn plugin_side_signal(&self, p: [i32; 3], dir: u8) -> i32 {
+        self.plugins.redstone.sides.get(&(self.dim(), p)).map_or(0, |s| s[super::update::opposite(dir) as usize]) as i32
     }
 
     /// Run plugin timers that are due (every tick, also while nobody is online).
@@ -1747,7 +1759,7 @@ impl Sim {
         self.plugins.replace(None);
         // What plugins add to the game is fixed when the server starts.
         if rt.as_mut().is_some_and(|r| pl::content_differs(r)) {
-            let note = "What plugins add to the game (items, blocks, recipes, loot, ores, data pack files) has changed: restart the server to apply that. Until then it keeps what it started with";
+            let note = "What plugins add to the game (items, blocks, sounds, recipes, loot, ores, data pack files) has changed: restart the server to apply that. Until then it keeps what it started with";
             log::warn!("{note}");
             self.send_to(origin, Text::plain(format!("§e{note}")));
         }
@@ -2311,7 +2323,7 @@ impl pl::Host for Sim {
 
     fn spawn_entity(&mut self, kind: &str, at: pl::Location, data: Option<&str>) -> Result<i32, String> {
         let short = kind.strip_prefix("minecraft:").unwrap_or(kind);
-        let ty = mob::types::by_name(short).ok_or_else(|| format!("unknown entity {kind}"))?;
+        let ty = mob::own::type_named(short).ok_or_else(|| format!("unknown entity {kind}"))?;
         if !mob::types::get(ty).has(mob::MobType::SUMMON) {
             return Err(format!("{kind} cannot be spawned"));
         }
@@ -2443,6 +2455,56 @@ impl pl::Host for Sim {
             return None;
         }
         self.mobs.list.get(&id).filter(|m| m.t.has(mob::MobType::LIVING)).map(|m| m.spawn_reason.name())
+    }
+
+    fn walk_to(&mut self, id: i32, to: pl::Vec3, speed: f64) -> Result<bool, String> {
+        self.plug_mob(id)?;
+        self.with_mob(id, |m, cx| mob::errand::send(m, cx, [to.x, to.y, to.z], speed)).unwrap_or_else(|| Err("no such entity".into()))
+    }
+
+    fn is_walking(&mut self, id: i32) -> bool {
+        self.plug_find(id) && self.mobs.list.get(&id).is_some_and(|m| m.errand.is_some())
+    }
+
+    fn stop_walking(&mut self, id: i32) {
+        if self.plug_find(id) {
+            if let Some(m) = self.mobs.list.get_mut(&id) {
+                mob::errand::call_off(m);
+            }
+        }
+    }
+
+    fn look_at(&mut self, id: i32, at: pl::Vec3) -> Result<(), String> {
+        self.plug_mob(id)?;
+        let m = self.mobs.list.get_mut(&id).unwrap();
+        if m.no_ai {
+            return Err("it does not think (NoAI)".into());
+        }
+        mob::nav::look_at(m, [at.x, at.y, at.z]);
+        Ok(())
+    }
+
+    fn attack_target(&mut self, id: i32) -> Option<i32> {
+        self.plug_find(id).then(|| self.mobs.list.get(&id)?.target).flatten()
+    }
+
+    fn set_attack_target(&mut self, id: i32, target: Option<i32>) -> Result<(), String> {
+        self.plug_mob(id)?;
+        self.with_mob(id, |m, cx| mob::errand::set_target(m, cx, target)).unwrap_or_else(|| Err("no such entity".into()))
+    }
+
+    fn attribute(&mut self, id: i32, name: &str) -> Option<f64> {
+        if !self.plug_find(id) {
+            return None;
+        }
+        self.attr_value(id, name)
+    }
+
+    fn set_attribute(&mut self, id: i32, name: &str, base: f64) -> Result<(), String> {
+        if !self.plug_find(id) {
+            return Err("no such entity".into());
+        }
+        self.set_attr_base(id, name, base)
     }
 
     fn velocity(&mut self, id: i32) -> Option<pl::Vec3> {
@@ -2926,6 +2988,38 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn set_side_redstone_output(&mut self, pos: pl::BlockPos, side: pl::Direction, power: u8) -> Result<(), String> {
+        let at = self.plug_block(pos)?;
+        let state = self.bs(at);
+        if !registry().is_custom(state) || !Sim::plugin_emits(state) {
+            return Err(format!("{} does not give off redstone", state_string(state)));
+        }
+        let key = (self.dim(), at);
+        let d = game_direction(side);
+        let mut sides = self.plugins.redstone.sides.get(&key).copied().unwrap_or([0; 6]);
+        if sides[d as usize] == power.min(15) {
+            return Ok(());
+        }
+        sides[d as usize] = power.min(15);
+        if sides == [0; 6] {
+            self.plugins.redstone.sides.remove(&key);
+        } else {
+            self.plugins.redstone.sides.insert(key, sides);
+        }
+        // The block on that side hears of it, and what it powers through itself.
+        let next = super::update::rel(at, d);
+        self.update_neighbors_at(at, crate::game::kind::block(state));
+        self.update_neighbors_at(next, crate::game::kind::block(self.bs(next)));
+        self.send_block_changes();
+        Ok(())
+    }
+
+    fn side_redstone_power(&mut self, pos: pl::BlockPos, side: pl::Direction) -> u8 {
+        let Ok(at) = self.plug_block(pos) else { return 0 };
+        let d = game_direction(side);
+        self.get_signal(super::update::rel(at, d), d).clamp(0, 15) as u8
+    }
+
     fn highest_block(&mut self, dimension: pl::Dimension, x: i32, z: i32) -> Option<i32> {
         if !self.plug_peek(dimension) {
             return None;
@@ -3159,11 +3253,19 @@ impl pl::Host for Sim {
         }
     }
 
+    fn stop_sound(&mut self, player: i32, sound: Option<&str>) {
+        if let Some(p) = self.players.get(&player) {
+            p.send(Event::Cmd(Arc::new(CmdEvent::StopSound { category: None, id: sound.map(namespaced) })));
+        }
+    }
     fn play_sound(&mut self, sound: &str, at: pl::Location, volume: f32, pitch: f32, only: Option<i32>) {
         let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
-        let ev = Arc::new(CmdEvent::Sound { id: namespaced(sound), category: 0, pos, volume, pitch, seed: fastrand::i64(..) });
+        let id = namespaced(sound);
+        let own = pl::content::get().and_then(|c| c.sound(&id));
+        let category = own.map_or(0, |s| pl::sounds::category(s.category));
         // Louder sounds carry further, as vanilla's do.
-        let range = 16.0 * (volume as f64).max(1.0);
+        let range = own.map_or(16.0, |s| s.range as f64) * (volume as f64).max(1.0);
+        let ev = Arc::new(CmdEvent::Sound { id, category, pos, volume, pitch, seed: fastrand::i64(..) });
         for p in self.players.all() {
             let d: f64 = [p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]].iter().map(|v| v * v).sum();
             if p.snap.dim == dim && only.is_none_or(|o| o == p.snap.id) && (only.is_some() || d <= range * range) {
@@ -3451,6 +3553,18 @@ impl pl::Host for Sim {
     }
 }
 
+/// The game direction (down, up, north, south, west, east: 0 to 5) for a plugin's.
+fn game_direction(d: pl::Direction) -> u8 {
+    match d {
+        pl::Direction::Down => 0,
+        pl::Direction::Up => 1,
+        pl::Direction::North => 2,
+        pl::Direction::South => 3,
+        pl::Direction::West => 4,
+        pl::Direction::East => 5,
+    }
+}
+
 /// The direction plugins see for a game direction (down, up, north, south, west, east).
 fn api_direction(d: u8) -> pl::Direction {
     match d {
@@ -3467,7 +3581,7 @@ impl Sim {
     /// A mob as plugins see it, from the mob itself (a projectile is out of the list
     /// during its own tick).
     fn api_mob(&self, m: &mob::Mob) -> pl::Entity {
-        let kind = mob::types_gen::TYPES.get(m.ty as usize).map_or_else(|| "minecraft:pig".to_string(), |t| format!("minecraft:{}", t.name));
+        let kind = m.kind_id().to_string();
         let location = pl::Location { dimension: api_dim(self.dim()), x: snap(m.pos[0]), y: snap(m.pos[1]), z: snap(m.pos[2]), yaw: m.yaw, pitch: m.pitch };
         let name = m.custom_name.as_ref().map(|t| Text((**t).clone()).to_legacy());
         pl::Entity { id: m.id, uuid: m.uuid.to_string(), kind, location, health: m.health, max_health: m.max_health(), name, item: None }

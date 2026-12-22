@@ -15,7 +15,7 @@ use super::super::nav::{MoveKind, Op};
 use super::super::scene::Ent;
 use super::super::spawn::{self, Group};
 use super::super::types_gen::{attr, id as ty, meta};
-use super::super::{Action, Cx, Damage, HitSound, Mob, OnHit, SpawnReason, Spawned, rotlerp};
+use super::super::{Action, Cx, Damage, HitSound, Mob, OnHit, SpawnReason, Spawned, own, rotlerp};
 use super::{Behavior, Kind};
 use crate::game::DamageKind;
 use crate::game::effect;
@@ -189,7 +189,7 @@ impl Cube {
     }
     /// `dealDamage`: a touch hurts if the cube can reach and see its victim.
     fn deal_damage(&self, m: &mut Mob, cx: &mut Cx, t: &Ent) {
-        if !m.alive() || !teams_allow(m, t) || !within_melee_range(m, t) || !line_of_sight(m, cx, t) {
+        if !m.alive() || !cx.scene.teams.may_harm(&t.team, &m.team) || !within_melee_range(m, t) || !line_of_sight(m, cx, t) {
             return;
         }
         let amount = self.attack_damage(m);
@@ -212,11 +212,6 @@ impl Cube {
             on_hit: OnHit { sound, ..OnHit::default() },
         });
     }
-}
-
-/// `doTeamsAllowDamage`.
-pub fn teams_allow(m: &Mob, t: &Ent) -> bool {
-    !(m.team.is_some() && m.team == t.team)
 }
 
 fn iron_golem(_m: &Mob, _cx: &Cx, e: &Ent) -> bool {
@@ -495,6 +490,7 @@ pub(super) fn split(m: &mut Mob, cx: &mut Cx, count: i32, set_up: fn(&mut Mob)) 
         let mut to = Mob::new(m.ty, 0, m.pos, SpawnReason::Triggered);
         convert::common(m, &mut to, false);
         set_size(&mut to, size / 2, true);
+        own::like(m, &mut to);
         to.pos = [m.pos[0] + xd as f64, m.pos[1] + 0.5, m.pos[2] + zd as f64];
         to.old_pos = to.pos;
         to.yaw = m.rng.float() * 360.0;

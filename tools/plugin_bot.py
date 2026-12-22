@@ -598,31 +598,34 @@ def gems(op, user, out, host, port):
     # grate on leaves, with its own picture (its holes are holes on any client); thin rods on
     # waxed lightning rods, turned as a log is; the pedestal, half a block high, on a sculk
     # sensor. Every other state looks as the game has it.
-    game = {'spruce_leaves': {'spruce_leaves'}, 'waxed_lightning_rod': {'lightning_rod'}, 'sculk_sensor': {'sculk_sensor_active', 'sculk_sensor_inactive'}}
+    game = {'sugar_cane': {'sugar_cane'}, 'spruce_leaves': {'spruce_leaves'}, 'waxed_lightning_rod': {'lightning_rod'}, 'sculk_sensor': {'sculk_sensor_active', 'sculk_sensor_inactive'}}
     sizes, others = {}, {}
     try:
         model = lambda n: json.loads(z.read(f'assets/gems/{n}.json'))
         for block in game:
             all_ = json.loads(z.read(f'assets/minecraft/blockstates/{block}.json')).get('variants', {})
-            for table, water in ((SPARE, 'waterlogged=false'), (WET, 'waterlogged=true')):
-                table[block] = {(v['model'], v.get('x', 0), v.get('y', 0)): k for k, v in all_.items() if v['model'].startswith('gems:') and water in k}
+            for table, water in ((SPARE, False), (WET, True)):
+                table[block] = {(v['model'], v.get('x', 0), v.get('y', 0)): k for k, v in all_.items() if v['model'].startswith('gems:') and ('waterlogged=true' in k) == water}
             sizes[block] = len(all_)
             others[block] = {v['model'].split('/')[1] for v in all_.values() if not v['model'].startswith('gems:')}
+        rose, seeds = model('models/block/ruby_rose'), (model('items/ruby_wheat'), model('models/item/ruby_wheat'))
         nothing, grate, item, drawn, box, stand = (model(n) for n in ('models/block/unseen/drive_shaft', 'models/block/ruby_grate', 'items/drive_shaft', 'models/block/drive_shaft', 'models/block/ruby_rod', 'models/block/pedestal'))
     except Exception as e:
-        nothing = grate = item = drawn = box = stand = repr(e)
+        rose = seeds = nothing = grate = item = drawn = box = stand = repr(e)
     lies = lambda m: [(m, 0, 0), (m, 90, 0), (m, 90, 90)]
-    want = {'spruce_leaves': [('gems:block/ruby_grate', 0, 0)], 'waxed_lightning_rod': lies('gems:block/ruby_rod') + [('gems:block/unseen/drive_shaft', 0, 0)],
+    want = {'sugar_cane': [(f'gems:block/{n}', 0, 0) for n in ('ruby_rose', 'ruby_wheat', 'ruby_wheat-1', 'ruby_wheat-2')], 'spruce_leaves': [('gems:block/ruby_grate', 0, 0)], 'waxed_lightning_rod': lies('gems:block/ruby_rod') + [('gems:block/unseen/drive_shaft', 0, 0)],
             'sculk_sensor': [('gems:block/pedestal', 0, y) for y in (0, 90, 180, 270)]}
-    wet = {**want, 'waxed_lightning_rod': lies('gems:block/ruby_rod')}
+    wet = {**want, 'sugar_cane': [], 'waxed_lightning_rod': lies('gems:block/ruby_rod')}
     expect({b: sorted(v) for b, v in WET.items()} == wet, f'those that can stand in water are on as many states that are in water, and look the same ({WET})')
-    expect({b: sorted(v) for b, v in SPARE.items()} == want and sizes == {'spruce_leaves': 28, 'waxed_lightning_rod': 24, 'sculk_sensor': 96} and others == game
+    expect({b: sorted(v) for b, v in SPARE.items()} == want and sizes == {'sugar_cane': 16, 'spruce_leaves': 28, 'waxed_lightning_rod': 24, 'sculk_sensor': 96} and others == game
            and grate == {'parent': 'minecraft:block/cube_all', 'textures': {'all': 'gems:block/ruby_grate'}}
            and sorted(n for n in names if n.startswith('assets/minecraft/blockstates/') and n.endswith('.json')) == sorted(f'assets/minecraft/blockstates/{n}.json' for n in ('note_block', *game)),
            f'blocks light goes through are on spare states of vanilla blocks of their shape ({SPARE}, {sizes}, {others}, {grate})')
     expect(nothing == {'textures': {'particle': 'gems:block/drive_shaft'}} and item == {'model': {'type': 'minecraft:model', 'model': 'gems:block/drive_shaft'}}
            and drawn == {'parent': 'gems:model/shaft', 'textures': {'particle': 'gems:block/drive_shaft'}},
            f'a block that is not drawn has an empty model, and its item the plugin\'s model ({nothing}, {item}, {drawn})')
+    expect(rose == {'parent': 'minecraft:block/cross', 'textures': {'cross': 'gems:block/ruby_rose'}} and seeds[1] == {'parent': 'minecraft:item/generated', 'textures': {'layer0': 'gems:item/ruby_wheat'}},
+           f'a plant is drawn as two pictures that cross, and its item as a flat picture ({rose}, {seeds})')
     faces = lambda m: [(e['from'], e['to'], len(e['faces'])) for e in m.get('elements', [])] if isinstance(m, dict) else m
     expect(faces(box) == [([6, 0, 6], [10, 16, 10], 6)] and all(box['textures'][s] == 'gems:block/ruby_rod' for s in ('front', 'back', 'left', 'right')) and stand == {'parent': 'gems:model/pedestal', 'textures': {'particle': 'gems:block/pedestal'}}
            and len(json.loads(z.read('assets/gems/models/model/pedestal.json')).get('elements', [])) == 4,
@@ -690,8 +693,32 @@ def gems(op, user, out, host, port):
     op.pump(0.8)
     used = bars(op)
     expect(any('Rubies left: 15' in b for b in used) and op.slots.get((0, 37)) == (carrier, 15), f'using the wand spends a ruby ({used}, {op.slots.get((0, 37))})')
-    expect(passed(op, 'if entity @s[nbt={active_effects:[{id:"minecraft:speed"}]}]') and any(n == 'minecraft:block.amethyst_block.chime' for n, *_ in op.sounds),
+    expect(passed(op, 'if entity @s[nbt={active_effects:[{id:"minecraft:speed"}]}]') and any(n == 'gems:chime' for n, *_ in op.sounds),
            f'the wand gives its effect and sound ({[n for n, *_ in op.sounds][-3:]})')
+    # That sound is the plugin's own: its recording is in the pack, under the name that is
+    # sent, and it goes by the slider and as far as the plugin says.
+    status, body, _ = http(op.pack['url']) if op.pack else (0, b'', {})
+    listed, recording = {}, b''
+    try:
+        z = zipfile.ZipFile(io.BytesIO(body))
+        listed = json.loads(z.read('assets/gems/sounds.json'))['chime']
+        recording = z.read('assets/gems/sounds/%s.ogg' % listed['sounds'][0]['name'].split(':')[1])
+    except Exception as e:
+        print('ERR sounds', repr(e))
+    expect(listed.get('subtitle') == 'A gem rings' and listed['sounds'][0]['attenuation_distance'] == 24 and recording[:4] == b'OggS' and recording[28:35] == b'\x01vorbis',
+           f'the pack has the sound and its recording ({listed}, {len(recording)} bytes)')
+    user.catch_up(); op.sounds.clear(); user.sounds.clear()
+    here = op.pos
+    for off, near in ((20, True), (30, False)):
+        op.run(f'tp PlugUser {here[0] + off} {here[1]} {here[2]}', 0.3)
+        user.pump(0.3); user.sounds.clear()
+        op.run('gems chime', 0.3); user.pump(0.3)
+        heard = [(n, src) for n, src, *_ in user.sounds if n == 'gems:chime']
+        expect(heard == ([('gems:chime', 7)] if near else []), f'a sound that carries 24 blocks is {"heard" if near else "not heard"} {off} blocks away ({user.sounds})')
+    op.run('tp PlugUser PlugOp', 0.3)
+    op.pk.clear()
+    op.run('gems hush', 0.3)
+    expect([d for p, d in op.pk if p == 122] == [b'\x02' + st('gems:chime')], f'and a plugin can stop it ({[d for p, d in op.pk if p == 122]})')
     # A ruby in the hand is not a wand.
     op.send(54, struct.pack('>h', 1))
     op.pump(0.2); op.pk.clear()
@@ -732,6 +759,7 @@ def gems(op, user, out, host, port):
     holders(op)
     taps(op)
     wind_rose(op)
+    plants(op)
 
     # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
@@ -856,6 +884,7 @@ def gem_ride(op):
 # The properties of the blocks that carry plugin blocks, in the order that numbers states.
 FLAG = ['true', 'false']
 PROPS = {
+    'sugar_cane': [('age', [str(i) for i in range(16)])],
     'spruce_leaves': [('distance', list('1234567')), ('persistent', FLAG), ('waterlogged', FLAG)],
     'waxed_lightning_rod': [('facing', ['north', 'east', 'south', 'west', 'up', 'down']), ('powered', FLAG), ('waterlogged', FLAG)],
     'sculk_sensor': [('power', [str(i) for i in range(16)]), ('sculk_sensor_phase', ['inactive', 'active', 'cooldown']), ('waterlogged', FLAG)],
@@ -1094,6 +1123,66 @@ def wind_rose(op):
     expect(seen == want and there, f'a block has several properties of its own, each changed alone ({seen}, {want}, {there})')
     op.run('setblock %d %d %d minecraft:air' % at)
 
+def plants(op):
+    """Plants of a plugin's own (API 0.41): the ruby rose stands where flowers do, ruby seeds
+    go on farmland only, grow with bone meal, and a ripe one gives rubies and seeds."""
+    x, fy, z = 90, int(round(op.pos[1])), 122
+    rose, crop, cane, stone = (x + 2, fy, z), (x + 2, fy, z + 1), (x + 2, fy, z - 1), (x + 1, fy, z + 1)
+    op.run('tp PlugOp %d.5 %d %d.5 -90 30' % (x, fy, z), 0.5); op.run('clear'); op.run('kill @e[type=item]')
+    op.events.clear()
+    for age in (0, 5, 1):
+        op.run('setblock %d %d %d minecraft:sugar_cane[age=%d]' % (*cane, age))
+    # (0: without water next to it a cane does not stay)
+    real = [s for s in updates(op, cane) if s]
+    plain = real[0] if real else -1000
+    want = {m: plain + offset('sugar_cane', s) for (m, _, _), s in SPARE['sugar_cane'].items()}
+    expect(set(real) == {plain} and plain not in want.values(), f'real sugar canes are never sent as a state that shows a plugin\'s plant ({real}, {want})')
+    op.run('setblock %d %d %d minecraft:air' % cane)
+
+    here = lambda at, block: passed(op, 'if block %d %d %d %s' % (*at, block))
+    def plant(at, sounds=True):
+        op.events.clear(); op.sounds.clear()
+        op.use_on(at[0], at[1] - 1, at[2], 1); op.pump(0.4)
+        return updates(op, at), [n for n, *_ in op.sounds if n.endswith(('.place', '.plant'))]
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_rose 4')
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    sent, placed = plant(rose)
+    expect(set(sent) == {want.get('gems:block/ruby_rose')} and placed == ['minecraft:block.grass.place'] and here(rose, 'gems:ruby_rose'),
+           f'a plant of a plugin is sent as the cane state the pack shows it on, and sounds like one ({sent}, {want}, {placed})')
+    op.run('setblock %d %d %d minecraft:stone' % (stone[0], stone[1] - 1, stone[2]))
+    bare = plant(stone)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_wheat 4')
+    grass = plant(crop)
+    none = here(stone, 'minecraft:air') and here(crop, 'minecraft:air')
+    op.run('setblock %d %d %d minecraft:farmland[moisture=7]' % (crop[0], crop[1] - 1, crop[2]))
+    sent, _ = plant(crop)
+    expect(none and set(sent) == {want.get('gems:block/ruby_wheat')} and here(crop, 'gems:ruby_wheat[age=0]'),
+           f'a flower does not stand on stone nor seeds on grass, and seeds do on farmland ({bare}, {grass}, {sent})')
+
+    # Bone meal, until it is ripe; then no more.
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:bone_meal 16')
+    op.events.clear(); grew = []
+    for _ in range(4):
+        op.use_on(*crop, 1); op.pump(0.3); grew.append([k for k in range(3) if here(crop, 'gems:ruby_wheat[age=%d]' % k)])
+    seen, ages = updates(op, crop), [want.get('gems:block/ruby_wheat' + end) for end in ('', '-1', '-2')]
+    expect(grew[-1] == [2] and seen and seen[-1] == ages[2] and set(seen) <= set(ages[1:]) and here((crop[0], crop[1] - 1, crop[2]), 'minecraft:farmland'),
+           f'bone meal ripens the crop, and its farmland stays farmland ({grew}, {seen}, {ages})')
+
+    # A ripe one gives its harvest at once, by hand; a rose falls when its ground goes.
+    op.run('gamemode survival'); op.run('item replace entity PlugOp hotbar.0 with minecraft:stick')
+    lies = lambda item: passed(op, 'if entity @e[type=item,nbt={Item:{components:{"minecraft:custom_data":{"flint:item":"%s"}}}}]' % item)
+    op.run('tp PlugOp %d.5 %d %d.5 -90 30' % (x - 1, fy, z), 0.3)
+    op.dig(*crop); op.pump(0.5)
+    gone = here(crop, 'minecraft:air')
+    harvest = [lies(n) for n in ('gems:ruby', 'gems:ruby_wheat', 'gems:ruby_rose')]
+    op.run('setblock %d %d %d minecraft:air' % (rose[0], rose[1] - 1, rose[2])); op.pump(0.5)
+    fell = here(rose, 'minecraft:air') and lies('gems:ruby_rose')
+    expect(gone and harvest == [True, True, False] and fell, f'a ripe crop breaks at a touch and gives rubies and seeds, and a rose without ground falls ({gone}, {harvest}, {fell})')
+    op.run('gamemode creative'); op.run('kill @e[type=item]'); op.run('clear')
+    for at in (rose, crop, stone):
+        op.run('setblock %d %d %d minecraft:air' % at)
+        op.run('setblock %d %d %d minecraft:grass_block' % (at[0], at[1] - 1, at[2]))
+
 def land(op):
     """Newly made land has the plugin's ore in it, where the plugin says."""
     home = op.pos
@@ -1169,6 +1258,60 @@ def gem_crown(op, host, port):
     expect(crown.get('custom_data', {}).get('flint:item') == 'gems:ruby_crown' and eq and eq[0] == 4 and eq[2] == 'gems:ruby_crown',
            f'a zombie shows the ruby crown on its head ({r}, {worn})')
     op.run('kill @e[type=zombie]')
+
+def gem_knight(op, host, port):
+    """A mob of the plugin's own, a zombie underneath: the client is shown a mannequin with the
+    skin out of the pack. /gems knight calls one that walks to the player, /gems duel sets
+    it on another mob with twice its strength."""
+    KNIGHT, MANNEQUIN = 'gems:ruby_knight', 86
+    status, body, _ = http(op.pack['url']) if op.pack else (0, b'', {})
+    skin = b''
+    try: skin = zipfile.ZipFile(io.BytesIO(body)).read('assets/gems/textures/entity/ruby_knight.png')
+    except (zipfile.BadZipFile, KeyError): pass
+    expect(skin[:4] == b'\x89PNG' and struct.unpack('>II', skin[16:24]) == (64, 64), f"the Java pack holds the knight's skin ({len(skin)} bytes)")
+    # On the ground, with nothing in the way.
+    op.run('tp PlugOp 72.5 -60 100.5 0 0', 0.5)
+    op.pk.clear()
+    r = list(op.run('gems knight', 0.8))
+    m = [re.search(r'entity (\d+)\) is on the way', t) for t in r]
+    eid = next((int(k.group(1)) for k in m if k), None)
+    spawned = [rvi(d, rvi(d, 0)[1] + 16)[0] for d in op.got(1) if rvi(d, 0)[0] == eid]
+    told = [d for p, d in op.pk if b'gems:entity/ruby_knight' in d and rvi(d, 0)[0] == eid]
+    expect(spawned == [MANNEQUIN] and told, f'the ruby knight is a person with the skin of the pack ({r}, {spawned}, {len(told)})')
+    worn = {}
+    for d in op.got(105):
+        e, j = rvi(d, 0)
+        while e == eid:
+            at = d[j]; one, j = stack_at(d, j + 1)
+            worn[at & 0x7f] = one
+            if not at & 0x80: break
+    expect(worn.get(0, (0, 0, {}))[2].get('custom_data', {}).get('flint:item') == 'gems:ruby_sword', f'and holds the ruby sword its plugin gives it ({worn})')
+    for _ in range(24):
+        if passed(op, f'if entity @e[type={KNIGHT},distance=..1.2]'): break
+        op.pump(0.5)
+    expect(passed(op, f'if entity @e[type={KNIGHT},distance=..1.2]') and passed(op, 'unless entity @e[type=zombie]'), 'it walks to the player, and is no plain zombie to commands')
+    health = op.run(f'attribute @e[type={KNIGHT},limit=1] max_health get')
+    expect(any('Ruby Knight is 40' in t for t in health), f'its name and strength are its own ({health})')
+    op.run('summon pig ~5 ~ ~ {PersistenceRequired:1b,Tags:["foe"]}', 0.5)   # tagged: the land has pigs of its own
+    r = list(op.run('gems duel', 0.3))
+    for _ in range(24):
+        if passed(op, 'unless entity @e[tag=foe]'): break
+        op.pump(0.5)
+    expect(any('goes after minecraft:pig' in t for t in r) and passed(op, 'unless entity @e[tag=foe]'), f'set on a pig, it strikes it down ({r})')
+    op.sounds.clear()
+    op.run(f'damage @e[type={KNIGHT},limit=1] 1', 0.4)
+    expect(any(n.endswith('entity.iron_golem.hurt') for n, *_ in op.sounds), f'it sounds as its plugin says ({op.sounds})')
+    op.run('kill @e[type=item]', 0.3)
+    r = list(op.run(f'kill @e[type={KNIGHT}]', 1.5))
+    expect(any('Ruby Knight' in t for t in r) and lying(op, 'gems:ruby') and passed(op, 'unless entity @e[type=item,nbt={Item:{id:"minecraft:rotten_flesh"}}]'), f'it leaves rubies and no rotten flesh ({r})')
+    op.run('kill @e[type=item]', 0.3)
+    r = list(op.run(f'summon {KNIGHT} ~3 ~ ~', 0.4))
+    listed = suggestions(op, 'summon gems:')
+    expect(any('Summoned new Ruby Knight' in t for t in r) and KNIGHT in str(listed), f'/summon knows it ({r}, {listed})')
+    op.run('give @s gems:ruby_knight_spawn_egg', 0.3)
+    expect(holds(op, 'gems:ruby_knight_spawn_egg'), 'it has a spawn egg')
+    op.run('clear @s gems:ruby_knight_spawn_egg', 0.2)
+    op.run(f'kill @e[type={KNIGHT}]', 0.3); op.run('kill @e[type=item]', 0.2)
 
 SET_PASSENGERS, MOVE_POS, POSITION_SYNC, BLOCK_DISPLAY = 110, 55, 36, 15
 
@@ -2188,16 +2331,16 @@ def companion(op, out, ore_state, block_state, grate_state, shaft_states, shaped
     t = op.table
     rows = {b['id']: b for b in t['blocks']} if t else {}
     ore, blk = rows.get('gems:ruby_ore'), rows.get('gems:ruby_block')
-    expect(t and t['version'] == 3 and t['rest'] == 0 and ore and blk and (ore['carrier'], blk['carrier']) == (ore_state, block_state),
+    expect(t and t['version'] == 4 and t['rest'] == 0 and ore and blk and (ore['carrier'], blk['carrier']) == (ore_state, block_state),
            f'every Java client is sent a table of the plugin blocks and the note block states that carry them ({t}, {ore_state}, {block_state})')
     # Stone (state 1) and a block of iron; an iron pickaxe for the ore (its tool material is
     # diamond ore's), a stone one for the block (iron ore's).
     cutters = [b['carrier'] for b in (t['blocks'] if t else []) if b['id'] == 'gems:gem_cutter']
     expect(len(cutters) == 6 and len(set(cutters)) == 6, f'a block that turns has a row for each way it stands ({cutters})')
-    # Version 3 of the table: leaves, lightning rods and sculk sensors carry blocks too.
+    # Version 4 of the table: leaves, lightning rods, sculk sensors and plants carry blocks too.
     rows_of = lambda n: sorted(b['carrier'] for b in (t['blocks'] if t else []) if b['id'] == n)
     others = {n: rows_of(n) for n in ('gems:ruby_grate', 'gems:drive_shaft', *shaped)}
-    expect(others['gems:ruby_grate'] == sorted(grate_state) and len(others['gems:drive_shaft']) == 3 and set(shaft_states) <= set(others['gems:drive_shaft']) and all(others[n] == v for n, v in shaped.items()),
+    expect(others['gems:ruby_grate'] == sorted(grate_state) and len(others['gems:drive_shaft']) == 3 and set(shaft_states) <= set(others['gems:drive_shaft']) and all(others[n] == v for n, v in shaped.items()) and len(rows_of('gems:ruby_rose')) == 1 and len(set(rows_of('gems:ruby_wheat'))) == 3,
            f'the table has the blocks light goes through with the states that carry them ({others}, {grate_state}, {shaft_states}, {shaped})')
     expect(ore and blk and (ore['hardness'], ore['light'], ore['tool'], ore['requires'], ore['template']) == (3.0, 0, 'pickaxe', True, 1)
            and (blk['hardness'], blk['light'], blk['tool'], blk['requires']) == (5.0, 6, 'pickaxe', True) and blk['template'] not in (1, ore_state)
@@ -2894,9 +3037,9 @@ def staff(op, user, out):
     op.run('perm player PlugLate add staff.vanish')
     third.run('vanish'); fresh(user)
     third.sock.close(); user.pump(0.8)
-    third = join('PlugLate', out); user.pump(0.4); op.pump(0.2)
+    third = join('PlugLate', out); user.pump(0.4); op.pump(0.6)
     expect(not any('PlugLate' in c for c in user.chat) and not came(user, third.id) and came(op, third.id),
-           f'a vanished player leaves and comes back without a word, seen only by the staff ({user.chat})')
+           f'a vanished player leaves and comes back without a word, seen only by the staff ({user.chat}, {came(user, third.id)}, {came(op, third.id)})')
     third.run('vanish'); third.sock.close(); op.pump(0.6); fresh(user)
     op.run('perm player PlugLate remove staff.vanish')
 
@@ -3198,6 +3341,7 @@ def main():
         gem_cog(op, host, port)
         gem_ride(op)
         gem_crown(op, host, port)
+        gem_knight(op, host, port)
     if 'permissions' in parts:
         permissions(op, user, folder)
         vanilla_permissions(op, user, folder)

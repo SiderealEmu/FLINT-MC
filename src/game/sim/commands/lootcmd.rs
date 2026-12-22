@@ -7,7 +7,8 @@ use crate::command::args::IdOrInline;
 use crate::data::{blocks, items};
 use crate::game::item::ItemStack;
 use crate::game::loot;
-use crate::game::mob::MobType;
+use crate::game::mob::kinds::raider;
+use crate::game::mob::{MobType, combat};
 
 /// Vanilla `CommandResponseTracker<ItemStack>`: the drops used, counted each time.
 #[derive(Default)]
@@ -182,14 +183,27 @@ impl Sim {
         let Some(table) = self.mob(target).and_then(|m| m.loot_table()).map(|t| t.strip_prefix("minecraft:").unwrap_or(t).to_string()) else {
             return Err(CmdError::tr("commands.drop.no_loot_table.entity", vec![self.display_name(target)]));
         };
-        let killer = src.entity.and_then(|id| self.players.get(&id));
-        let looting = killer.map_or(0, |p| p.inv.held().enchantment_level("looting"));
-        let raids = self.raid_infos();
-        let this = self.mob(target).map(|m| {
-            let raid = crate::game::mob::kinds::raider::in_raid(m) || crate::game::mob::raid::raid_at(&raids, m.block_pos()).is_some();
-            crate::game::mob::combat::loot_this(m, raid)
+        let killer = src.entity.and_then(|id| match self.players.get(&id) {
+            Some(p) => Some(crate::game::sim::mobs::player_ent(p, self.world.game_time())),
+            None => self.mob(id).map(crate::game::sim::mobs::mob_ent),
         });
-        let ctx = loot::Ctx { killed_by_player: killer.is_some(), looting, origin: Some(src.pos), this: this.as_ref(), random: self.sequences.dice(), keep_empty: true, ..Default::default() };
+        let by = killer.as_ref().map(combat::attacker_view);
+        let this = self.mob(target).map(|m| {
+            let raided = m.raider.is_some() && (raider::in_raid(m) || crate::game::mob::raid::raid_at(&self.raid_infos(), m.block_pos()).is_some());
+            combat::loot_view(m, m.vehicle.and_then(|v| self.mob(v)).map(|v| v.ty), raided)
+        });
+        let ctx = loot::Ctx {
+            killed_by_player: killer.as_ref().is_some_and(|k| k.player),
+            looting: killer.as_ref().map_or(0, |k| k.looting),
+            origin: Some(src.pos),
+            this: this.as_ref(),
+            attacker: by.as_ref(),
+            direct: by.as_ref(),
+            damage: Some(crate::game::DamageKind::Magic),
+            random: self.sequences.dice(),
+            keep_empty: true,
+            ..Default::default()
+        };
         let name = if table.contains(':') { table.clone() } else { format!("minecraft:{table}") };
         Ok((loot::roll(&table, &ctx), Some(name)))
     }

@@ -180,7 +180,7 @@ impl Sim {
         // `EntitySelector.CAN_BE_PICKED`: a living thing, a vehicle or something hanging on
         // a wall between the eye and the block takes the brush's aim.
         let area = Aabb { min: std::array::from_fn(|a| from[a].min(hit.pos[a]) - 1.0), max: std::array::from_fn(|a| from[a].max(hit.pos[a]) + 1.0) };
-        let other = self.players.values().any(|o| o.snap.id != id && !o.dead && o.gamemode != 3 && crosses(&Aabb::at([o.snap.pos.x, o.snap.pos.y, o.snap.pos.z], 0.6, 1.8), from, hit.pos));
+        let other = self.players.values().any(|o| o.snap.id != id && !o.dead && o.gamemode != 3 && crosses(&o.bb(), from, hit.pos));
         if other {
             return None;
         }

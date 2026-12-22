@@ -316,7 +316,7 @@ impl Sim {
                 // for players.
                 if !l.shown {
                     self.trial_ensure_next(l, *ominous);
-                    l.shown = l.now.next.as_ref().and_then(|n| n.entity_name()).and_then(types::by_name).is_some();
+                    l.shown = l.now.next.as_ref().and_then(|n| n.entity_name()).and_then(mob::own::type_named).is_some();
                 }
                 if l.shown {
                     State::WaitingForPlayers
@@ -562,7 +562,7 @@ impl Sim {
     fn trial_spawn_mob(&mut self, p: P, ominous: bool, l: &mut TrialLive) -> Option<(Uuid, i32)> {
         self.trial_ensure_next(l, ominous);
         let data = l.now.next.clone()?;
-        let ty = data.entity_name().and_then(types::by_name)?;
+        let ty = data.entity_name().and_then(mob::own::type_named)?;
         let t = types::get(ty);
         let spawn_range = l.now.active(ominous).spawn_range as f64;
         let mut rng = mob::Rng::seeded(fastrand::u64(..));
@@ -615,8 +615,7 @@ impl Sim {
                 return None;
             }
             if data.only_id() {
-                let b = m.b;
-                b.finalize_spawn(&mut m, &mut cx, &mut Group::default());
+                mob::own::finalize_spawn(&mut m, &mut cx, &mut Group::default());
             }
             m.persistent = true;
             if let Some(table) = &data.equipment {
@@ -751,7 +750,7 @@ impl Sim {
             .iter()
             .filter_map(|u| self.players.values().find(|q| q.snap.uuid == *u))
             .filter(|q| q.gamemode != 1 && q.gamemode != 3 && !q.dead)
-            .map(|q| ([q.snap.pos.x, q.snap.pos.y, q.snap.pos.z], PLAYER_HEIGHT as f64))
+            .map(|q| ([q.snap.pos.x, q.snap.pos.y, q.snap.pos.z], q.height()))
             .filter(|e| dist2f(e.0, c) <= r2)
             .collect();
         if players.is_empty() {

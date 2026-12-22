@@ -145,6 +145,10 @@ pub fn support_center(l: &impl View, p: P, d: Dir) -> bool {
 /// `VegetationBlock.mayPlaceOn` and its overrides, for the block below at `below`.
 fn may_place_on(l: &impl View, cls: &str, plant: u16, below: P) -> bool {
     let s = l.get(below);
+    // A plugin's plant that says what it stands on.
+    if let Some(stands) = crate::data::blocks::stands_on(plant, s) {
+        return stands;
+    }
     let tg = t();
     match cls {
         "DryVegetationBlock" | "ShortDryGrassBlock" | "TallDryGrassBlock" => in_tag(s, tg.dry),
