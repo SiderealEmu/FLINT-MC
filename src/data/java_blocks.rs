@@ -34,6 +34,14 @@
 //!   its player clicks, and plays its sound, so one is shown as a vanilla one that opens and
 //!   sounds like it: of the woods that sound like oak (eight of them), of waxed copper (four, and
 //!   all their states: the real ones are shown without wax), or of iron (just the one).
+//! - Panes borrow waxed copper bars, as stairs do waxed copper ones: four kinds.
+//! - Fences and walls borrow walls without a post that joins nothing, or that joins one side, a
+//!   corner, three sides, or two across from each other of which only one is tall: by themselves
+//!   walls never stand so (the last but under a block that covers half of them, and such a one
+//!   is then shown as tall on both sides). A client goes by the sides alone for what it walks
+//!   against, so any of the states that join the same sides will do, of any kind of wall. A wall
+//!   alone has one state only, which the real ones need: a fence or wall that joins nothing
+//!   borrows a waxed lightning rod that stands.
 //! - A plant borrows one of a vanilla plant's: nobody bumps into those either, they break at a
 //!   touch, and they are drawn with their holes. A sugar cane and a sapling look the same at
 //!   every age and stage, and a tripwire that hangs free (its outline is half a block high)
@@ -43,7 +51,7 @@
 //!
 //! Without plugin blocks nothing is translated.
 
-use super::blocks::{BlockDef, Body, Look, Opens, Registry, Shape, Stand, registry};
+use super::blocks::{BlockDef, Body, Look, Opens, Registry, SIDES, Shape, Stand, registry};
 use std::sync::OnceLock;
 
 /// The vanilla block whose spare states carry solid plugin blocks.
@@ -96,6 +104,49 @@ const GATES: [&str; 8] = [
     "pale_oak_fence_gate",
 ];
 
+/// The ones that carry panes.
+const PANE_CARRIERS: [&str; 4] = ["waxed_copper_bars", "waxed_exposed_copper_bars", "waxed_weathered_copper_bars", "waxed_oxidized_copper_bars"];
+
+/// The walls that carry fences and walls, the ones people build least with first. (Those of
+/// ice and snow are left out: what a client walks over there is not what a wall is.)
+const WALL_CARRIERS: [&str; 35] = [
+    "calcite_wall",
+    "polished_calcite_wall",
+    "polished_calcite_brick_wall",
+    "tuff_wall",
+    "polished_tuff_wall",
+    "tuff_brick_wall",
+    "sulfur_wall",
+    "polished_sulfur_wall",
+    "sulfur_brick_wall",
+    "cinnabar_wall",
+    "polished_cinnabar_wall",
+    "cinnabar_brick_wall",
+    "resin_brick_wall",
+    "prismarine_wall",
+    "red_sandstone_wall",
+    "red_nether_brick_wall",
+    "granite_wall",
+    "diorite_wall",
+    "andesite_wall",
+    "end_stone_brick_wall",
+    "polished_blackstone_wall",
+    "blackstone_wall",
+    "polished_blackstone_brick_wall",
+    "polished_deepslate_wall",
+    "deepslate_tile_wall",
+    "mud_brick_wall",
+    "nether_brick_wall",
+    "sandstone_wall",
+    "deepslate_brick_wall",
+    "cobbled_deepslate_wall",
+    "mossy_stone_brick_wall",
+    "mossy_cobblestone_wall",
+    "brick_wall",
+    "stone_brick_wall",
+    "cobblestone_wall",
+];
+
 /// The wooden trapdoors whose picture lies the same whichever way they face, as that of metal
 /// ones does. That of the others turns with them.
 const PLAIN_TRAPDOORS: [&str; 2] = ["oak_trapdoor", "dark_oak_trapdoor"];
@@ -113,7 +164,8 @@ fn like_carriers(shape: Shape) -> (&'static [&'static str], &'static [bool]) {
         Shape::Trapdoor(Opens::Copper) => (&COPPER_TRAPDOORS, &[true, false]),
         Shape::Trapdoor(Opens::Iron) => (&["iron_trapdoor"], &[true]),
         Shape::Gate => (&GATES, &[true]),
-        Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant => (&[], &[]),
+        Shape::Pane => (&PANE_CARRIERS, &[true]),
+        Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Fence | Shape::Wall => (&[], &[]),
     }
 }
 
@@ -157,6 +209,24 @@ pub enum Form {
     /// One of the states of blocks like a kind of vanilla ones (stairs, doors), by vanilla's
     /// order; with redstone power, for those that look the same with it and without.
     Like(Shape, usize),
+    /// Fences and walls that go on to these of the four `SIDES`, one at least.
+    Barrier([bool; 4]),
+}
+
+/// The state of a fence or wall that one of its states is drawn as: a wall stands without a post
+/// only between two sides, or two pairs of them, that are as high as each other.
+pub fn drawn(shape: Shape, state: usize) -> usize {
+    if shape != Shape::Wall {
+        return state;
+    }
+    let wall = Shape::Wall;
+    let [north, east, south, west] = wall.joins(state);
+    if north != south || east != west || !(north || east) {
+        return wall.with(state, "up", "true");
+    }
+    [["north", "south"], ["east", "west"]]
+        .into_iter()
+        .fold(state, |s, [a, b]| if wall.says(s, a) == wall.says(s, b) { s } else { wall.with(wall.with(s, a, "tall"), b, "tall") })
 }
 
 impl Pool {
@@ -168,6 +238,10 @@ impl Pool {
             (_, Shape::Slab) => Form::Slab,
             (_, Shape::Rod) => Form::Rod(body.axis(stand.way)),
             (_, Shape::Plant) => Form::Plant,
+            (_, Shape::Fence | Shape::Wall) => match body.shape.joins(stand.way) {
+                [false, false, false, false] => Form::Rod(1),
+                sides => Form::Barrier(sides),
+            },
             (_, shape) => Form::Like(shape, shape.powered(stand.way, true)),
         };
         Pool { form, wet: stand.wet }
@@ -191,6 +265,16 @@ impl Pool {
                 let (names, powers) = like_carriers(shape);
                 names.len() * powers.len()
             }
+            // Those without a post, of which there is one for each way its sides can be low or
+            // tall, less the ones that stand so by themselves (`drawn`).
+            Form::Barrier([north, east, south, west]) => {
+                let of_a_kind = match (north != south || east != west, north, east) {
+                    (true, ..) => 1 << [north, east, south, west].iter().filter(|side| **side).count(),
+                    (false, true, true) => 16 - 4,
+                    (false, ..) => 4 - 2,
+                };
+                WALL_CARRIERS.len() * of_a_kind
+            }
         }
     }
 
@@ -207,6 +291,11 @@ impl Pool {
                 let of = move |b: &BlockDef| powers.iter().map(|&p| b.base + shape.powered(state, p) as u16).collect::<Vec<_>>();
                 Box::new(names.iter().filter_map(|name| reg.block(name)).flat_map(of))
             }
+            Form::Barrier(sides) => {
+                let of = move |b: &BlockDef| (0..b.state_count()).filter(|&s| Shape::Wall.joins(s as usize) == sides).map(|s| b.base + s).collect::<Vec<_>>();
+                let is_spare = move |s: &u16| kept(reg, reg.block_of(*s), *s) != *s && (reg.prop(*s, "waterlogged") == Some("true")) == wet;
+                Box::new(WALL_CARRIERS.iter().filter_map(|name| reg.block(name)).flat_map(of).filter(is_spare))
+            }
             Form::Rod(axis) => {
                 let ways: [&str; 2] = [["west", "east"], ["down", "up"], ["north", "south"]][axis];
                 Box::new(
@@ -217,23 +306,45 @@ impl Pool {
     }
 }
 
-/// Whether states of a block that take the same pool share one state of it, for they look the
-/// same.
-fn shares(body: Body) -> bool {
-    body.look == Look::Unseen || body.shape.has_power()
+/// Which of the looks of its block a state has. Those of one look that take the same pool share
+/// a state of it: one for each value of its own properties in a block that is not drawn (which
+/// may give off different light), and one for a door with redstone power and without.
+fn look_of(body: Body, stand: Stand) -> usize {
+    match body.shape {
+        _ if body.look == Look::Unseen => stand.value,
+        Shape::Fence => 0,
+        Shape::Wall => drawn(Shape::Wall, stand.way),
+        shape if shape.has_power() => 0,
+        _ => stand.way * body.values.max(1) as usize + stand.value,
+    }
 }
 
-/// The pools a plugin block takes a state from: one for each of its states, or, for a block
-/// that is not drawn, for each shape it has with each value of its own property (which may
-/// give off different light), and for a door for each way it looks.
+/// The pools a plugin block takes a state from: one for each of its looks.
 pub fn pools(body: Body) -> Vec<Pool> {
-    let stands = (0..body.states()).map(|state| body.stand(state));
-    let mut out: Vec<(Pool, usize)> = stands.map(|stand| (Pool::of(body, stand), stand.value)).collect();
-    if shares(body) {
-        out.sort();
-        out.dedup();
+    let looks = (0..body.states()).map(|state| body.stand(state)).map(|stand| (Pool::of(body, stand), look_of(body, stand)));
+    looks.collect::<std::collections::BTreeSet<_>>().into_iter().map(|(pool, _)| pool).collect()
+}
+
+/// Which of these blocks find a spare state for each of their looks: the first ones do. The
+/// others have a look of their own in none of their states. (Fences and walls come after all
+/// other blocks: they can take the last of the rods, but those cannot do without.)
+pub fn find_room(blocks: &[Body]) -> Vec<bool> {
+    let mut used = std::collections::BTreeMap::new();
+    let mut out = vec![false; blocks.len()];
+    let mut order: Vec<usize> = (0..blocks.len()).collect();
+    order.sort_by_key(|&k| blocks[k].shape.is_barrier());
+    for k in order {
+        let mut after = used.clone();
+        out[k] = pools(blocks[k]).into_iter().all(|pool| {
+            let n: &mut usize = after.entry(pool).or_default();
+            *n += 1;
+            *n <= pool.capacity()
+        });
+        if out[k] {
+            used = after;
+        }
     }
-    out.into_iter().map(|(pool, _)| pool).collect()
+    out
 }
 
 /// The state real blocks of a carrier's kind are shown as, for one of its states: itself
@@ -243,8 +354,10 @@ fn kept(reg: &Registry, carrier: &BlockDef, state: u16) -> u16 {
         let harp = reg.with_prop(state, "instrument", "harp");
         reg.with_prop(harp, "powered", "false")
     } else if let Some(bare) = carrier.name.strip_prefix("waxed_") {
-        // The same rod, stairs, slab or door without wax, which has the same properties.
+        // The same rod, stairs, slab, door or bars without wax, which has the same properties.
         reg.block(bare).map_or(state, |bare| bare.base + (state - carrier.base))
+    } else if WALL_CARRIERS.contains(&carrier.name) {
+        if reg.prop(state, "up") == Some("true") { state } else { carrier.base + drawn(Shape::Wall, (state - carrier.base) as usize) as u16 }
     } else if carrier.name == SLAB_CARRIER {
         // (An active one gives off particles by itself; its states are left alone.)
         if reg.prop(state, "sculk_sensor_phase") == Some("active") { state } else { reg.with_prop(state, "power", "0") }
@@ -273,17 +386,17 @@ fn spare<'a>(reg: &'a Registry, name: &str, wet: bool) -> impl Iterator<Item = u
 }
 
 /// The state that carries each plugin state, in the order of the plugin states, for blocks
-/// given as how they stand. None past the last spare state.
+/// given as how they stand. None for all those of a block there is no room for.
 fn assign(reg: &Registry, blocks: impl Iterator<Item = Body>) -> Vec<Option<u16>> {
+    let blocks: Vec<Body> = blocks.collect();
     let mut left = std::collections::BTreeMap::new();
     let mut out = Vec::new();
-    for body in blocks {
+    for (&body, room) in blocks.iter().zip(find_room(&blocks)) {
         let mut one = std::collections::BTreeMap::new();
-        for state in 0..body.states() {
-            let stand = body.stand(state);
+        for stand in (0..body.states()).map(|state| body.stand(state)) {
             let pool = Pool::of(body, stand);
-            let mut next = || left.entry(pool).or_insert_with(|| pool.states(reg)).next();
-            out.push(if shares(body) { *one.entry((pool, stand.value)).or_insert_with(next) } else { next() });
+            let next = || if room { left.entry(pool).or_insert_with(|| pool.states(reg)).next() } else { None };
+            out.push(*one.entry((pool, look_of(body, stand))).or_insert_with(next));
         }
     }
     out
@@ -324,8 +437,7 @@ fn table() -> Option<&'static [u16]> {
 /// stairs, doors and the like as vanilla's of about the same material, another block as the one
 /// it was made from.
 fn look_alike(reg: &Registry, state: u16) -> u16 {
-    let like = if reg.kin_of(reg.block_index(state)).is_some() { reg.form_of(state) } else { reg.template_of(state) };
-    like.unwrap_or(0)
+    reg.like(state).or_else(|| reg.template_of(state)).unwrap_or(0)
 }
 
 /// Whether a Java client sees the block's own look for this state of a plugin block. (Not for
@@ -381,6 +493,8 @@ fn variant(reg: &Registry, state: u16) -> String {
 /// A vanilla block that carries plugin blocks, for the resource pack.
 pub struct Carrier {
     pub name: &'static str,
+    /// The shape it has if it is put together from more than one model: a wall or a pane.
+    pub joined: Option<Shape>,
     pub variants: Vec<Variant>,
 }
 
@@ -391,8 +505,9 @@ pub struct Variant {
     /// The plugin state it carries, if any (its index among all plugin states; the first,
     /// for a block that is not drawn).
     pub carries: Option<usize>,
-    /// The model the state has in the game itself.
-    pub own: Model,
+    /// The models the state has in the game itself: more than one for a wall, which is put
+    /// together.
+    pub own: Vec<Model>,
 }
 
 /// A model, and how it stands.
@@ -454,8 +569,51 @@ pub fn swing_model(shape: Shape, state: usize, turns: bool) -> (&'static str, (u
     }
 }
 
-/// The model the game itself draws a carrier's state with. (Waxed rods are never sent as
-/// themselves, so which way theirs points does not matter.)
+/// How a wall is put together in one of its states: what the names of its models have after the
+/// block's own, and how far each is turned about y.
+pub fn wall_models(state: usize) -> Vec<(&'static str, u32)> {
+    let post = (Shape::Wall.says(state, "up") == "true").then_some(("_post", 0));
+    let side = |(side, y)| match Shape::Wall.says(state, side) {
+        "low" => Some(("_side", y)),
+        "tall" => Some(("_side_tall", y)),
+        _ => None,
+    };
+    post.into_iter().chain(SIDES.into_iter().zip([0, 90, 180, 270]).filter_map(side)).collect()
+}
+
+/// The states of a wall, fence or pane in as few conditions as say which they are: in each, the
+/// values that some of the properties may have. (The game's `when` in a `multipart`.)
+pub fn conditions(shape: Shape, states: impl Iterator<Item = usize>) -> Vec<Vec<(&'static str, Vec<&'static str>)>> {
+    let all = shape.properties().unwrap_or_default();
+    let exact = |state| all.iter().map(|(name, _)| vec![shape.says(state, name)]).collect::<Vec<_>>();
+    let mut out: std::collections::BTreeSet<Vec<Vec<&str>>> = states.map(exact).collect();
+    for i in 0..all.len() {
+        // Those that differ in this property alone are one.
+        let mut by_rest = std::collections::BTreeMap::new();
+        for mut one in out {
+            let mine = std::mem::take(&mut one[i]);
+            by_rest.entry(one).or_insert_with(Vec::new).extend(mine);
+        }
+        out = by_rest.into_iter().map(|(rest, values)| [&rest[..i], &[values], &rest[i + 1..]].concat()).collect();
+    }
+    let said = |one: Vec<Vec<&'static str>>| all.iter().zip(one).filter(|((_, values), some)| some.len() < values.len()).map(|((name, _), some)| (*name, some));
+    out.into_iter().map(|one| said(one).collect()).collect()
+}
+
+/// The models the game itself draws a carrier's state with. (Waxed rods and bars are never sent
+/// as themselves, so which way those point does not matter.)
+fn own_models(reg: &Registry, carrier: &BlockDef, state: u16) -> Vec<Model> {
+    if WALL_CARRIERS.contains(&carrier.name) {
+        let part = |(model, y)| Model { name: format!("{}{model}", carrier.name), turned: (0, y), locked: true };
+        return wall_models((state - carrier.base) as usize).into_iter().map(part).collect();
+    }
+    if PANE_CARRIERS.contains(&carrier.name) {
+        return Vec::new();
+    }
+    vec![own_model(reg, carrier, state)]
+}
+
+/// The one of those that are drawn with a single model.
 fn own_model(reg: &Registry, carrier: &BlockDef, state: u16) -> Model {
     let is = |k: &str, v: &str| reg.prop(state, k) == Some(v);
     let doors = [Shape::Door(Opens::Wood), Shape::Door(Opens::Copper), Shape::Door(Opens::Iron)];
@@ -508,7 +666,12 @@ pub fn carriers(blocks: impl Iterator<Item = Body>) -> Vec<Carrier> {
         .map(|b| &reg.blocks[b as usize])
         .map(|b| Carrier {
             name: b.name,
-            variants: states_of(b).map(|s| Variant { name: variant(reg, s), carries: by_state.get(&s).copied(), own: own_model(reg, b, s) }).collect(),
+            joined: match b.name {
+                name if WALL_CARRIERS.contains(&name) => Some(Shape::Wall),
+                name if PANE_CARRIERS.contains(&name) => Some(Shape::Pane),
+                _ => None,
+            },
+            variants: states_of(b).map(|s| Variant { name: variant(reg, s), carries: by_state.get(&s).copied(), own: own_models(reg, b, s) }).collect(),
         })
         .collect()
 }
@@ -516,7 +679,8 @@ pub fn carriers(blocks: impl Iterator<Item = Body>) -> Vec<Carrier> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::blocks::{TEST_AXLE, TEST_DOOR, TEST_GATE, TEST_HALVES, TEST_HATCH, TEST_HERB, TEST_SHAFT, TEST_STAIRS, TEST_STEP, TEST_WINDOW, Turn};
+    use crate::data::blocks::{TEST_AXLE, TEST_DOOR, TEST_FENCE, TEST_GATE, TEST_HALVES, TEST_HATCH, TEST_HERB, TEST_PANE, TEST_SHAFT, TEST_STAIRS, TEST_STEP};
+    use crate::data::blocks::{TEST_WALL, TEST_WINDOW, Turn};
 
     /// The blocks every test build has, as `assign` takes them.
     fn blocks() -> impl Iterator<Item = Body> {
@@ -616,11 +780,14 @@ mod tests {
         assert_eq!(
             all.iter().map(|c| c.name).collect::<std::collections::BTreeSet<_>>(),
             [CARRIER, "spruce_leaves", rod, SLAB_CARRIER, "sugar_cane", STAIR_CARRIERS[0], HALF_CARRIERS[0], "oak_door", "oak_fence_gate", "iron_trapdoor"]
-                .into()
+                .into_iter()
+                .chain([PANE_CARRIERS[0]])
+                .chain(WALL_CARRIERS[..3].iter().copied())
+                .collect()
         );
         let sensor = &all.iter().find(|c| c.name == SLAB_CARRIER).unwrap().variants;
         let own: Vec<_> = ["inactive", "active", "cooldown"]
-            .map(|p| sensor.iter().find(|v| v.name.contains(&format!("power=0,sculk_sensor_phase={p}"))).map(|v| (v.own.name.as_str(), v.carries)))
+            .map(|p| sensor.iter().find(|v| v.name.contains(&format!("power=0,sculk_sensor_phase={p}"))).map(|v| (v.own[0].name.as_str(), v.carries)))
             .to_vec();
         assert_eq!(own, [Some(("sculk_sensor_inactive", None)), Some(("sculk_sensor_active", None)), Some(("sculk_sensor_active", None))]);
         // One that is not drawn needs a state for each shape it has: a rod lies three ways.
@@ -714,7 +881,7 @@ mod tests {
         let own = |name: &str, with: &[(&str, &str)]| {
             let state = reg.state(name, |k| Some(with.iter().find(|w| w.0 == k).map_or("false", |w| w.1))).unwrap();
             let v = all.iter().find(|c| c.name == name).unwrap().variants.iter().find(|v| v.name == variant(reg, state)).unwrap();
-            (v.own.name.clone(), v.own.turned, v.own.locked)
+            (v.own[0].name.clone(), v.own[0].turned, v.own[0].locked)
         };
         let door = own("oak_door", &[("facing", "south"), ("half", "upper"), ("hinge", "left"), ("open", "true")]);
         assert_eq!(door, ("oak_door_top_left_open".into(), (0, 180), false));
@@ -726,7 +893,104 @@ mod tests {
         let spruce = two.iter().find(|c| c.name == "spruce_trapdoor").unwrap();
         let state = reg.state("spruce_trapdoor", |k| Some(open.iter().find(|w| w.0 == k).map_or("false", |w| w.1))).unwrap();
         let v = spruce.variants.iter().find(|v| v.name == variant(reg, state)).unwrap();
-        assert_eq!((v.own.name.as_str(), v.own.turned), ("spruce_trapdoor_open", (180, 90)), "the picture of this one turns with it");
+        assert_eq!((v.own[0].name.as_str(), v.own[0].turned), ("spruce_trapdoor_open", (180, 90)), "the picture of this one turns with it");
+    }
+
+    /// Panes borrow waxed copper bars, state by state. Fences and walls borrow walls that go on to
+    /// the same sides without a post, as no real one stands, and rods where they join nothing.
+    #[test]
+    fn fences_and_walls_borrow_walls_without_a_post() {
+        let reg = registry();
+        let bars = reg.block(PANE_CARRIERS[0]).unwrap();
+        for (i, s) in states_of(reg.block(TEST_PANE).unwrap()).enumerate() {
+            assert_eq!((shown(s), has_own_look(s)), (bars.base + i as u16, true));
+            assert_eq!((reg.info(s).shape, reg.info(s).dampening), (reg.info(shown(s)).shape, reg.info(shown(s)).dampening));
+            assert_eq!(reg.block_of(shown(bars.base + i as u16)).name, "copper_bars");
+        }
+        let sides = |s: u16| SIDES.map(|side| reg.prop(s, side).is_some_and(|v| v != "none" && v != "false"));
+        let water = |s: u16| reg.prop(s, "waterlogged");
+        for (name, looks) in [(TEST_FENCE, 32), (TEST_WALL, 146)] {
+            let b = reg.block(name).unwrap();
+            for s in states_of(b) {
+                let sent = shown(s);
+                assert!(has_own_look(s) && water(s) == water(sent));
+                assert_eq!(
+                    (reg.info(s).shape, reg.info(s).dampening),
+                    (reg.info(sent).shape, reg.info(sent).dampening),
+                    "one walks against what the client sees"
+                );
+                if sides(s) == [false; 4] {
+                    assert_eq!(reg.block_of(sent).name, "waxed_lightning_rod");
+                } else {
+                    assert!(WALL_CARRIERS.contains(&reg.block_of(sent).name) && reg.prop(sent, "up") == Some("false"));
+                    assert_eq!(sides(s), sides(sent));
+                }
+            }
+            assert_eq!(states_of(b).map(shown).collect::<std::collections::BTreeSet<_>>().len(), looks, "{name}");
+            assert_ne!(look_alike(reg, b.default), 0);
+        }
+        // Real walls of those kinds stay what they are, but for the few looks that are borrowed.
+        let wall = |props: [&'static str; 5]| {
+            let [north, east, south, west, up] = props;
+            let of = |k: &str| [("north", north), ("east", east), ("south", south), ("west", west), ("up", up)].iter().find(|p| p.0 == k).map(|p| p.1);
+            reg.state(WALL_CARRIERS[0], |k| Some(of(k).unwrap_or("false"))).unwrap()
+        };
+        for by_itself in [
+            ["none", "none", "none", "none", "true"],
+            ["low", "none", "low", "none", "false"],
+            ["low", "none", "tall", "none", "true"],
+            ["low", "tall", "none", "none", "true"],
+            ["tall", "low", "tall", "low", "false"],
+            ["low", "tall", "low", "low", "true"],
+        ] {
+            assert_eq!(shown(wall(by_itself)), wall(by_itself), "{by_itself:?}");
+        }
+        assert_eq!(shown(wall(["low", "tall", "none", "none", "false"])), wall(["low", "tall", "none", "none", "true"]));
+        assert_eq!(shown(wall(["low", "low", "tall", "low", "false"])), wall(["tall", "low", "tall", "low", "false"]));
+        // There are as many of each as is said, and all of them join the same sides.
+        let all: Vec<[bool; 4]> = (1..16).map(|k| [0, 1, 2, 3].map(|i| k >> i & 1 == 1)).collect();
+        for &joined in &all {
+            for wet in [false, true] {
+                let pool = Pool { form: Form::Barrier(joined), wet };
+                assert_eq!(pool.states(reg).count(), pool.capacity(), "{pool:?}");
+                assert!(pool.states(reg).all(|s| sides(s) == joined && (water(s) == Some("true")) == wet));
+            }
+        }
+        // Sixteen of them find room, whatever they are: that is how many rods stand. A seventeenth
+        // has a look of its own in none of its states, and rods come before them.
+        let body = |shape| Body { look: Look::SeeThrough, shape, wet: true, ..Default::default() };
+        let rod = Body { turn: Turn::Axis, ..body(Shape::Rod) };
+        for of in [Shape::Fence, Shape::Wall] {
+            let many = vec![body(of); 17];
+            assert_eq!(find_room(&many), (0..17).map(|i| i < 16).collect::<Vec<_>>());
+            let given = assign(reg, many.iter().copied());
+            let states = body(of).states();
+            assert!(given[..16 * states].iter().all(|s| s.is_some()) && given[16 * states..].iter().all(|s| s.is_none()));
+            let distinct: std::collections::BTreeSet<u16> = given.into_iter().flatten().collect();
+            assert_eq!(distinct.len(), 16 * if of == Shape::Fence { 32 } else { 146 });
+            assert!(distinct.iter().all(|&s| kept(reg, reg.block_of(s), s) != s), "a real one is not shown as that");
+        }
+        let mixed: Vec<Body> = std::iter::repeat_n(body(Shape::Wall), 16).chain([rod, body(Shape::Pane)]).collect();
+        assert_eq!(find_room(&mixed).iter().position(|room| !room), Some(15), "the rod takes the place of the last wall");
+        assert_eq!(find_room(&vec![body(Shape::Pane); 5]), [true, true, true, true, false]);
+        // The game's own models for a wall, as its `blockstates` put it together.
+        assert_eq!(wall_models(Shape::Wall.with(0, "up", "false")), []);
+        let state = (wall(["low", "none", "tall", "none", "true"]) - reg.block(WALL_CARRIERS[0]).unwrap().base) as usize;
+        assert_eq!(wall_models(state), [("_post", 0), ("_side", 0), ("_side_tall", 180)]);
+        // States as conditions: exactly those that were asked for, and few conditions.
+        let count = body(Shape::Wall).states();
+        let holds =
+            |all: &[Vec<(&str, Vec<&str>)>], s: usize| all.iter().any(|one| one.iter().all(|(name, values)| values.contains(&Shape::Wall.says(s, name))));
+        for (wanted, most) in [
+            ((0..count).filter(|&s| Shape::Wall.says(s, "north") == "low").collect::<Vec<_>>(), 1),
+            ((0..count).filter(|&s| drawn(Shape::Wall, s) != s).collect(), 30),
+            ((0..count).collect(), 1),
+            (vec![7, 90, 311], 3),
+        ] {
+            let said = conditions(Shape::Wall, wanted.iter().copied());
+            assert!(said.len() <= most, "{} conditions", said.len());
+            assert!((0..count).all(|s| holds(&said, s) == wanted.contains(&s)));
+        }
     }
 
     /// Plants borrow vanilla's: nobody bumps into those, they break at a touch, and the real
@@ -770,7 +1034,7 @@ mod tests {
             });
             let v = wires.iter().find(|v| v.name == variant(reg, state.unwrap())).unwrap();
             assert_eq!(v.carries, None);
-            (v.own.name.as_str(), v.own.turned.1)
+            (v.own[0].name.as_str(), v.own[0].turned.1)
         };
         // (As the game's own blockstates/tripwire.json has it.)
         let (y, n) = ("true", "false");
@@ -796,7 +1060,8 @@ mod tests {
         for s in 0..reg.vanilla_states as u16 {
             let carry =
                 [CARRIER, "spruce_leaves", "waxed_lightning_rod", SLAB_CARRIER, "sugar_cane", STAIR_CARRIERS[0], HALF_CARRIERS[0], WOOD_DOORS[0], GATES[0]];
-            if !carry.contains(&reg.block_of(s).name) && reg.block_of(s).name != "iron_trapdoor" {
+            let others = ["iron_trapdoor", PANE_CARRIERS[0], WALL_CARRIERS[0], WALL_CARRIERS[1], WALL_CARRIERS[2]];
+            if !carry.contains(&reg.block_of(s).name) && !others.contains(&reg.block_of(s).name) {
                 assert_eq!(shown(s), s);
             }
         }
@@ -833,7 +1098,7 @@ mod tests {
             // the pack gives the plugin block's model to the state the block is sent as
             assert_eq!(all.iter().find(|v| v.carries == Some(k)).unwrap().name, variant(reg, s));
         }
-        assert!(all.iter().any(|v| v.name == "instrument=harp,note=0,powered=false" && v.carries.is_none() && v.own.name == CARRIER));
+        assert!(all.iter().any(|v| v.name == "instrument=harp,note=0,powered=false" && v.carries.is_none() && v.own[0].name == CARRIER));
     }
 
     /// Blocks that light goes through borrow leaves; one that is not drawn needs a single
