@@ -77,7 +77,7 @@ impl World {
     /// chunks may stay only if they still are, asked after it was put down: a block that
     /// changes later finds it there and forgets it.
     pub fn is_now(&self, pos: ChunkPos, chunk: &Arc<Chunk>) -> bool {
-        self.shards[pos.shard()].read().get(&pos).is_some_and(|l| Arc::ptr_eq(&l.chunk.read(), chunk))
+        self.shards[pos.shard()].read().get(&pos).is_some_and(|l| l.chunk.is(chunk))
     }
 
     /// An answer that must not stay after all.

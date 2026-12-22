@@ -19,8 +19,10 @@ pub mod missing;
 pub mod movers;
 pub mod far;
 pub mod flat;
+mod packing;
 pub mod pipeline;
 pub mod ready;
+mod stow;
 pub mod region;
 pub mod sites;
 pub mod ticks;
@@ -90,11 +92,18 @@ impl ChunkPos {
     }
 }
 
+/// How long a chunk's network encodings are kept after a player was sent one.
+const ENCODED_SECS: u32 = 60;
+
 /// A loaded chunk plus its lazily built network encodings (one per edition).
 pub struct LiveChunk {
-    chunk: RwLock<Arc<Chunk>>,
+    chunk: stow::Keep,
     java: RwLock<Option<Arc<JavaChunk>>>,
     bedrock: RwLock<Option<Arc<BedrockChunk>>>,
+    /// When one of the encodings was last asked for.
+    sent: AtomicU32,
+    /// How often the contents have changed.
+    edits: AtomicU32,
     /// Shares the template's encodings (never modified since it was generated).
     generated: AtomicBool,
     dirty: AtomicBool,
@@ -115,15 +124,26 @@ impl LiveChunk {
     fn new(chunk: Arc<Chunk>, now: u32) -> LiveChunk {
         LiveChunk {
             inhabited: AtomicU64::new(0),
-            chunk: RwLock::new(chunk),
+            chunk: stow::Keep::new(chunk),
             java: RwLock::new(None),
             bedrock: RwLock::new(None),
+            sent: AtomicU32::new(now),
+            edits: AtomicU32::new(0),
             generated: AtomicBool::new(false),
             dirty: AtomicBool::new(false),
             last_used: AtomicU32::new(now),
             wg_heights: Mutex::new([None, None]),
             sites: Default::default(),
             walks: RwLock::new(None),
+        }
+    }
+
+    /// Keep an encoding of the chunk as it was after so many `edits`, unless it has changed
+    /// since then.
+    fn keep_encoded<T>(&self, place: &RwLock<Option<Arc<T>>>, encoded: &Arc<T>, edits: u32) {
+        let mut place = place.write();
+        if self.edits.load(Ordering::Acquire) == edits {
+            *place = Some(encoded.clone());
         }
     }
 
@@ -224,6 +244,8 @@ pub struct World {
     pending: Vec<Mutex<HashMap<ChunkPos, Option<u32>>>>,
     /// What players are being sent (see `Viewer`).
     views: view::Views,
+    /// The chunks on their way to players.
+    packing: packing::Packing,
     /// Which chunks have their neighbours.
     ready: ready::Ready,
     store: Mutex<RegionStore>,
@@ -732,6 +754,7 @@ impl World {
         );
         let seed = dimgen::seed(gen_settings.as_ref());
         let Terrain { template, pipeline, flat, flat_generator, flat_pipeline } = terrain;
+        let packing = packing::Packing::new(pipeline.as_ref().or(flat_pipeline.as_ref()).map(|p| p.ready.clone()));
         let world = Self {
             dim: dim::Dim::Overworld,
             flat_world: flat.is_some(),
@@ -748,6 +771,7 @@ impl World {
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
+            packing,
             ready: Default::default(),
             saving: Mutex::new(()),
             store: Mutex::new(RegionStore::new(region_dir)),
@@ -819,6 +843,7 @@ impl World {
             Terrain::new(None, d, threads, false).expect("an empty dimension")
         });
         let Terrain { template, pipeline, flat, flat_generator, flat_pipeline } = terrain;
+        let packing = packing::Packing::new(pipeline.as_ref().or(flat_pipeline.as_ref()).map(|p| p.ready.clone()));
         let world = Self {
             lids: Default::default(),
             movers: Default::default(),
@@ -837,6 +862,7 @@ impl World {
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
+            packing,
             ready: Default::default(),
             saving: Mutex::new(()),
             store: Mutex::new(RegionStore::new(d.folder(dir).join("region"))),
@@ -1007,10 +1033,9 @@ impl World {
         self.read_chunk(ChunkPos::of_block(x, z), |c| respawn_pos_in(c, x, z))
     }
 
-    /// Positions of generated chunks as they become ready (None for superflat worlds whose
-    /// chunks are all the template).
-    pub fn chunks_ready(&self) -> Option<tokio::sync::broadcast::Receiver<ChunkPos>> {
-        self.gen_pipeline().map(|p| p.ready.subscribe())
+    /// Positions of chunks as they become ready to be sent, or have been generated.
+    pub fn chunks_ready(&self) -> tokio::sync::broadcast::Receiver<ChunkPos> {
+        self.packing.ready.subscribe()
     }
 
     /// The pipeline new chunks come from: the terrain generator, or a superflat world's
@@ -1054,7 +1079,8 @@ impl World {
     }
 
     fn load(&self, pos: ChunkPos) -> Option<Chunk> {
-        let bytes = match self.store.lock().read(pos.x, pos.z) {
+        let raw = self.store.lock().read_raw(pos.x, pos.z);
+        let bytes = match raw.and_then(|r| r.map(region::Raw::unpack).transpose()) {
             Ok(b) => b?,
             Err(e) => {
                 log::warn!("chunk {} {}: {e}", pos.x, pos.z);
@@ -1078,9 +1104,15 @@ impl World {
     }
 
     /// Put a chunk into the loaded set (or return the one already there).
-    fn insert(&self, w: &mut rustc_hash::FxHashMap<ChunkPos, Arc<LiveChunk>>, pos: ChunkPos, chunk: Arc<Chunk>, generated: bool, dirty: bool) -> Arc<LiveChunk> {
+    fn insert(&self, w: &mut rustc_hash::FxHashMap<ChunkPos, Arc<LiveChunk>>, pos: ChunkPos, mut chunk: Arc<Chunk>, generated: bool, dirty: bool) -> Arc<LiveChunk> {
         if let Some(l) = w.get(&pos) {
             return l.clone();
+        }
+        self.ticks.lock().load_chunk(pos, &chunk.extra, self.game_time());
+        // (They are kept there from now on: as saved lists they weigh more than the blocks.)
+        if ticks::SAVED.iter().any(|k| chunk.extra.get(k).is_some()) {
+            let extra = &mut Arc::make_mut(&mut chunk).extra;
+            ticks::SAVED.iter().for_each(|k| drop(extra.remove(k)));
         }
         let found = if generated { Vec::new() } else { find_tickers(&chunk) };
         let portals = if generated { Vec::new() } else { find_portals(pos, &chunk) };
@@ -1095,7 +1127,6 @@ impl World {
         if generated || dirty {
             self.changes.mark(pos);
         }
-        self.ticks.lock().load_chunk(pos, &live.chunk.read().extra, self.game_time());
         if live.chunk.read().extra.list("PostProcessing").is_some_and(|l| l.iter().any(|s| matches!(s, crate::nbt::Tag::List(_, v) if !v.is_empty()))) {
             self.post_pending.lock().push(pos);
         }
@@ -1294,26 +1325,23 @@ impl World {
         self.java_encode(self.live(pos))
     }
 
-    /// Java chunk packet tail for `pos` if the chunk is ready (else it is queued).
-    pub fn java_chunk_ready(&self, pos: ChunkPos) -> Option<Arc<JavaChunk>> {
-        self.try_live_viewed(pos).map(|l| self.java_encode(l))
-    }
-
-    /// Bedrock chunk packet tail for `pos` if the chunk is ready (else it is queued).
-    pub fn bedrock_chunk_ready(&self, pos: ChunkPos) -> Option<Arc<BedrockChunk>> {
-        self.try_live_viewed(pos).map(|l| self.bedrock_encode(l, pos))
+    /// The Java encoding of a chunk, if there is one of it as it is now.
+    fn java_encoded(&self, live: &LiveChunk) -> Option<Arc<JavaChunk>> {
+        if live.generated.load(Ordering::Acquire) {
+            return Some(self.template_java.get_or_init(|| Arc::new(JavaChunk::build(&self.template, self.compression_level, self.java_raw_below))).clone());
+        }
+        live.sent.store(self.now(), Ordering::Relaxed);
+        live.java.read().clone()
     }
 
     fn java_encode(&self, live: Arc<LiveChunk>) -> Arc<JavaChunk> {
-        if live.generated.load(Ordering::Acquire) {
-            return self.template_java.get_or_init(|| Arc::new(JavaChunk::build(&self.template, self.compression_level, self.java_raw_below))).clone();
+        if let Some(e) = self.java_encoded(&live) {
+            return e;
         }
-        if let Some(e) = live.java.read().as_ref() {
-            return e.clone();
-        }
-        let chunk = live.chunk.read().clone();
+        let edits = live.edits.load(Ordering::Acquire);
+        let chunk = live.chunk.glance();
         let e = Arc::new(JavaChunk::build(&chunk, self.compression_level, self.java_raw_below));
-        *live.java.write() = Some(e.clone());
+        live.keep_encoded(&live.java, &e, edits);
         e
     }
 
@@ -1323,16 +1351,23 @@ impl World {
         self.bedrock_encode(self.live(pos), pos)
     }
 
-    fn bedrock_encode(&self, live: Arc<LiveChunk>, pos: ChunkPos) -> Arc<BedrockChunk> {
+    /// The Bedrock encoding of a chunk, if there is one of it as it is now.
+    fn bedrock_encoded(&self, live: &LiveChunk, pos: ChunkPos) -> Option<Arc<BedrockChunk>> {
         if live.generated.load(Ordering::Acquire) {
-            return self.template_bedrock.get_or_init(|| Arc::new(BedrockChunk::build(&self.template, self.compression_level, pos))).clone();
+            return Some(self.template_bedrock.get_or_init(|| Arc::new(BedrockChunk::build(&self.template, self.compression_level, pos))).clone());
         }
-        if let Some(e) = live.bedrock.read().as_ref() {
-            return e.clone();
+        live.sent.store(self.now(), Ordering::Relaxed);
+        live.bedrock.read().clone()
+    }
+
+    fn bedrock_encode(&self, live: Arc<LiveChunk>, pos: ChunkPos) -> Arc<BedrockChunk> {
+        if let Some(e) = self.bedrock_encoded(&live, pos) {
+            return e;
         }
-        let chunk = live.chunk.read().clone();
+        let edits = live.edits.load(Ordering::Acquire);
+        let chunk = live.chunk.glance();
         let e = Arc::new(BedrockChunk::build(&chunk, self.compression_level, pos));
-        *live.bedrock.write() = Some(e.clone());
+        live.keep_encoded(&live.bedrock, &e, edits);
         e
     }
 
@@ -1396,10 +1431,7 @@ impl World {
         }
         if n > 0 {
             self.changes.mark(pos);
-            l.dirty.store(true, Ordering::Relaxed);
-            l.generated.store(false, Ordering::Release);
-            *l.java.write() = None;
-            *l.bedrock.write() = None;
+            self.changed(&l);
         }
         Some(n)
     }
@@ -1724,7 +1756,7 @@ impl World {
                 if i == 4 { Some(center_live.clone()) } else { self.loaded(p) }
             })
             .collect();
-        let mut guards: Vec<Option<parking_lot::RwLockWriteGuard<'_, Arc<Chunk>>>> = lives.iter().map(|l| l.as_ref().map(|l| l.chunk.write())).collect();
+        let mut guards: Vec<Option<parking_lot::MappedRwLockWriteGuard<'_, Arc<Chunk>>>> = lives.iter().map(|l| l.as_ref().map(|l| l.chunk.write())).collect();
         let mut area = Area { cx: center.x, cz: center.z, slots: guards.iter_mut().map(|g| g.as_deref_mut()).collect(), touched: [false; 9] };
 
         let ly = y - min_y() + 16;
@@ -1756,6 +1788,7 @@ impl World {
     fn changed(&self, l: &LiveChunk) {
         l.dirty.store(true, Ordering::Relaxed);
         l.generated.store(false, Ordering::Release);
+        l.edits.fetch_add(1, Ordering::AcqRel);
         *l.java.write() = None;
         *l.bedrock.write() = None;
     }
@@ -1894,10 +1927,7 @@ impl World {
         c.insert("z", Tag::Int(z));
         let l = self.live(ChunkPos::of_block(x, z));
         Arc::make_mut(&mut *l.chunk.write()).block_entities.insert(chunk::be_key(x, y, z), c);
-        l.dirty.store(true, Ordering::Relaxed);
-        l.generated.store(false, Ordering::Release);
-        *l.java.write() = None;
-        *l.bedrock.write() = None;
+        self.changed(&l);
         self.be_epoch.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -1951,13 +1981,13 @@ impl World {
         if !l.dirty.swap(false, Ordering::AcqRel) {
             return;
         }
-        let chunk = l.chunk.read().clone();
+        let chunk = l.chunk.glance();
         let mut buf = Vec::with_capacity(16 * 1024);
         let mut c = chunk.to_nbt(pos.x, pos.z);
         c.insert("InhabitedTime", Tag::Long(l.inhabited.load(Ordering::Relaxed) as i64));
         self.ticks.lock().save_chunk(pos, &mut c, self.game_time());
         nbt::write_root(&c, &mut buf);
-        if let Err(e) = self.store.lock().write(pos.x, pos.z, &buf) {
+        if let Err(e) = region::Raw::pack(&buf).and_then(|r| self.store.lock().write_raw(pos.x, pos.z, r)) {
             log::error!("saving chunk {} {} failed: {e}", pos.x, pos.z);
             l.dirty.store(true, Ordering::Relaxed);
         }
@@ -2023,6 +2053,34 @@ impl World {
             }
         }
         n
+    }
+
+    /// Make the chunks smaller that nobody has looked into since this was called last
+    /// (`stow`), and drop the encodings nobody has been sent for a while: they are made again
+    /// for the next player who comes along. Returns how many chunks were stowed away.
+    pub fn stow_idle(&self) -> usize {
+        let now = self.now();
+        let mut n = 0;
+        for shard in &self.shards {
+            let all: Vec<Arc<LiveChunk>> = shard.read().values().cloned().collect();
+            for l in all {
+                n += l.chunk.stow() as usize;
+                if now.saturating_sub(l.sent.load(Ordering::Relaxed)) >= ENCODED_SECS {
+                    l.java.write().take();
+                    l.bedrock.write().take();
+                }
+            }
+        }
+        n
+    }
+
+    /// Give memory that was freed back to the system: what other threads freed of the chunks
+    /// a generator thread made is only given back by that thread.
+    pub fn release_memory(&self) {
+        if let Some(p) = self.gen_pipeline() {
+            p.release_memory();
+        }
+        crate::release_free_memory();
     }
 }
 
@@ -2096,7 +2154,7 @@ fn fix_block_entity(c: &mut Chunk, x: i32, y: i32, z: i32, prev: u16, state: u16
 impl pipeline::Host for World {
     fn existing(&self, pos: ChunkPos) -> Option<Chunk> {
         if let Some(l) = self.loaded(pos) {
-            return Some((**l.chunk.read()).clone());
+            return Some(Arc::unwrap_or_clone(l.chunk.glance()));
         }
         self.load(pos)
     }
@@ -2564,7 +2622,7 @@ mod tests {
         for cz in area[1]..=area[3] {
             for cx in area[0]..=area[2] {
                 let f = regions.entry((cx >> 5, cz >> 5)).or_insert_with(|| region::RegionFile::open(&Path::new(&region).join(format!("r.{}.{}.mca", cx >> 5, cz >> 5)), false).unwrap());
-                let Some(bytes) = f.read(cx, cz).unwrap() else { continue };
+                let Some(bytes) = f.read(cx, cz).unwrap().map(|r| r.unpack().unwrap()) else { continue };
                 let nbt = nbt::read_root(&bytes).unwrap();
                 if nbt.str("status").or(nbt.str("Status")) != Some("minecraft:full") {
                     continue;

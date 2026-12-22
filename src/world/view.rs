@@ -141,7 +141,7 @@ mod tests {
     }
 
     /// Ask once for every chunk of the view, as a connection does. How many were ready.
-    fn ask(w: &World, c: ChunkPos, r: i32) -> usize {
+    fn ask(w: &Arc<World>, c: ChunkPos, r: i32) -> usize {
         square(c, r).into_iter().filter(|p| w.java_chunk_ready(*p).is_some()).count()
     }
 
@@ -277,7 +277,7 @@ mod tests {
         let Some((dir, w)) = world("flight", 3) else { return };
         let arg = std::env::var("FLINT_FLIGHT").unwrap_or("10,40".into());
         let (n, speed) = arg.split_once(',').map(|(n, s)| (n.parse::<usize>().unwrap(), s.parse::<f64>().unwrap() / 16.0)).unwrap();
-        let mut ready = w.chunks_ready().unwrap();
+        let mut ready = w.chunks_ready();
         let mut players: Vec<(Viewer, ChunkPos)> = (0..n).map(|_| (Viewer::default(), ChunkPos { x: i32::MAX, z: 0 })).collect();
         let report = |what: String| {
             let (slots, wanted) = stats(&w);

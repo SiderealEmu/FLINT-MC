@@ -94,9 +94,13 @@ pub struct Packed {
 }
 
 impl Packed {
+    /// How many longs `len` values take.
+    #[inline]
+    pub fn words(bits: u8, len: usize) -> usize {
+        len.div_ceil(64 / bits as usize)
+    }
     pub fn new(bits: u8, len: usize) -> Self {
-        let per = 64 / bits as usize;
-        Self { bits, data: vec![0u64; len.div_ceil(per)].into_boxed_slice() }
+        Self { bits, data: vec![0u64; Self::words(bits, len)].into_boxed_slice() }
     }
     #[inline]
     pub fn get(&self, i: usize) -> u32 {
@@ -112,9 +116,33 @@ impl Packed {
         let w = &mut self.data[i / per];
         *w = (*w & !(mask << sh)) | ((v as u64 & mask) << sh);
     }
+    /// All of these values, each of which fits in `bits`.
+    pub fn pack(bits: u8, values: &[u16]) -> Self {
+        let word = |c: &[u16]| c.iter().rev().fold(0u64, |w, &v| w << bits | v as u64);
+        Self { bits, data: values.chunks(64 / bits as usize).map(word).collect() }
+    }
+    /// The first `out.len()` values.
+    pub fn unpack(&self, out: &mut [u16]) {
+        // (For the usual widths the compiler gets to see how many values a word has.)
+        #[inline(always)]
+        fn words(bits: usize, data: &[u64], out: &mut [u16]) {
+            let mask = (1u64 << bits) - 1;
+            for (o, &w) in out.chunks_mut(64 / bits).zip(data) {
+                o.iter_mut().enumerate().for_each(|(i, o)| *o = (w >> (i * bits) & mask) as u16);
+            }
+        }
+        match self.bits {
+            1 => words(1, &self.data, out),
+            2 => words(2, &self.data, out),
+            3 => words(3, &self.data, out),
+            4 => words(4, &self.data, out),
+            5 => words(5, &self.data, out),
+            6 => words(6, &self.data, out),
+            b => words(b as usize, &self.data, out),
+        }
+    }
     pub fn from_longs(bits: u8, longs: &[i64], len: usize) -> Option<Self> {
-        let per = 64 / bits as usize;
-        if longs.len() != len.div_ceil(per) {
+        if longs.len() != Self::words(bits, len) {
             return None;
         }
         Some(Self { bits, data: longs.iter().map(|&l| l as u64).collect() })
@@ -195,15 +223,16 @@ impl Blocks {
             Blocks::Single(s) => (vec![*s], None),
             Blocks::Paletted { palette, idx } => {
                 let mut remap = vec![u16::MAX; palette.len()];
-                let mut pal = Vec::new();
-                let mut out = Vec::with_capacity(4096);
-                for i in 0..4096 {
-                    let p = idx.get(i) as usize;
+                let mut pal = Vec::with_capacity(palette.len());
+                let mut out = vec![0; 4096];
+                idx.unpack(&mut out);
+                for v in &mut out {
+                    let p = *v as usize;
                     if remap[p] == u16::MAX {
                         remap[p] = pal.len() as u16;
                         pal.push(palette[p]);
                     }
-                    out.push(remap[p]);
+                    *v = remap[p];
                 }
                 if pal.len() == 1 { (pal, None) } else { (pal, Some(out)) }
             }
@@ -214,11 +243,8 @@ impl Blocks {
         match idx {
             None => Blocks::Single(pal[0]),
             Some(v) => {
-                let mut p = Packed::new(bits_for(pal.len()).max(min_bits), 4096);
-                for (i, &x) in v.iter().enumerate() {
-                    p.set(i, x as u32);
-                }
-                Blocks::Paletted { palette: pal, idx: p }
+                let idx = Packed::pack(bits_for(pal.len()).max(min_bits), &v);
+                Blocks::Paletted { palette: pal, idx }
             }
         }
     }
@@ -357,35 +383,35 @@ impl Section {
         Self { blocks: Blocks::Single(ids::AIR), biomes: Blocks::Single(biome as u16), non_air: 0, fluids: 0, ticking: 0, ticking_layers: 0 }
     }
     pub fn recount(&mut self) {
+        // The three numbers beside each other in one, so that a block is one addition.
+        const FLUID: u32 = 16;
+        const TICKS: u32 = 32;
         let r = registry();
-        let (pal, idx) = self.blocks.compact();
-        let mut counts = vec![0u16; pal.len()];
-        match &idx {
-            None => counts[0] = 4096,
-            Some(v) => v.iter().for_each(|&i| counts[i as usize] += 1),
-        }
-        self.non_air = 0;
-        self.fluids = 0;
-        self.ticking = 0;
-        let mut ticks = vec![false; pal.len()];
-        for (n, (p, c)) in pal.iter().zip(counts).enumerate() {
-            let i = r.info(*p);
-            if random_ticks(*p) {
-                self.ticking += c;
-                ticks[n] = true;
-            }
-            if !i.has(flag::AIR) {
-                self.non_air += c;
-            }
-            if i.has(flag::HAS_FLUID) {
-                self.fluids += c;
-            }
-        }
-        self.ticking_layers = match &idx {
-            _ if self.ticking == 0 => 0,
-            None => u16::MAX,
-            Some(v) => (0..16).filter(|y| v[y << 8..(y + 1) << 8].iter().any(|&i| ticks[i as usize])).fold(0, |l, y| l | 1 << y),
+        let what = |&s: &u16| {
+            let i = r.info(s);
+            !i.has(flag::AIR) as u64 | (i.has(flag::HAS_FLUID) as u64) << FLUID | (random_ticks(s) as u64) << TICKS
         };
+        let (mut sum, mut layers) = (0, 0);
+        match &self.blocks {
+            Blocks::Single(s) => {
+                sum = what(s) * 4096;
+                layers = if sum >> TICKS == 0 { 0 } else { u16::MAX };
+            }
+            Blocks::Paletted { palette, idx } => {
+                let what: Vec<u64> = palette.iter().map(what).collect();
+                let mut all = [0u16; 4096];
+                idx.unpack(&mut all);
+                for (y, layer) in all.chunks_exact(256).enumerate() {
+                    let n: u64 = layer.iter().map(|&i| what[i as usize]).sum();
+                    sum += n;
+                    layers |= ((n >> TICKS != 0) as u16) << y;
+                }
+            }
+        }
+        self.non_air = sum as u16;
+        self.fluids = (sum >> FLUID) as u16;
+        self.ticking = (sum >> TICKS) as u16;
+        self.ticking_layers = layers;
     }
     pub fn is_empty(&self) -> bool {
         self.non_air == 0
@@ -600,6 +626,11 @@ impl Chunk {
                     Some(d) if pal.len() > 1 => {
                         let bits = bits_for(pal.len()).max(4);
                         let idx = Packed::from_longs(bits, d, 4096).ok_or("bad block data length")?;
+                        let mut all = [0; 4096];
+                        idx.unpack(&mut all);
+                        if all.iter().any(|&i| i as usize >= pal.len()) {
+                            return Err("a block that is not in its palette");
+                        }
                         if !strange.is_empty() {
                             for i in 0..4096 {
                                 if let Some(&(_, k)) = strange.iter().find(|(p, _)| *p == idx.get(i) as usize) {
@@ -625,7 +656,10 @@ impl Chunk {
                     let bits = bits_for(pal.len());
                     let clamp = |v: u32| (v as usize).min(pal.len() - 1) as u16;
                     if let Some(p) = Packed::from_longs(bits, d, 4096) {
-                        sec.biomes = Blocks::from_compact(pal.clone(), Some((0..4096).map(|i| clamp(p.get(i))).collect()), BIOME_MIN_BITS);
+                        let mut all = vec![0; 4096];
+                        p.unpack(&mut all);
+                        all.iter_mut().for_each(|v| *v = clamp(*v as u32));
+                        sec.biomes = Blocks::from_compact(pal, Some(all), BIOME_MIN_BITS);
                     } else if let Some(p) = Packed::from_longs(bits, d, 64) {
                         // Pre-26 worlds: one biome per 4x4x4 cell.
                         let idx = (0..4096usize).map(|i| clamp(p.get(((i >> 10) << 4) | (((i >> 6) & 3) << 2) | ((i >> 2) & 3)))).collect();
@@ -689,11 +723,8 @@ impl Chunk {
         if !missing.is_empty() {
             ch.missing = Some(Box::new(missing));
         }
-        let mut extra = c.clone();
-        for k in ["sections", "Heightmaps", "block_entities", "isLightOn", "DataVersion", "flint:light"] {
-            extra.remove(k);
-        }
-        ch.extra = extra;
+        let known = ["sections", "Heightmaps", "block_entities", "isLightOn", "DataVersion", "flint:light"];
+        ch.extra = Compound(c.0.iter().filter(|(k, _)| !known.contains(&k.as_str())).cloned().collect());
         // Light written by vanilla (isLightOn) or by Flint itself is trusted.
         let lit = c.int("isLightOn").unwrap_or(0) != 0 || c.get("flint:light").is_some();
         if !lit || (dim.has_skylight() && !any_sky) {
@@ -742,10 +773,7 @@ impl Chunk {
                 let mut bs = Compound::new();
                 bs.insert("palette", Tag::List(10, pal));
                 if let Some(idx) = idx {
-                    let mut p = Packed::new(bits_for(entries).max(4), 4096);
-                    for (i, &v) in idx.iter().enumerate() {
-                        p.set(i, v as u32);
-                    }
+                    let p = Packed::pack(bits_for(entries).max(4), &idx);
                     bs.insert("data", Tag::LongArray(p.data.iter().map(|&l| l as i64).collect()));
                 }
                 st.insert("block_states", Tag::Compound(bs));
@@ -753,10 +781,7 @@ impl Chunk {
                 let mut bm = Compound::new();
                 bm.insert("palette", Tag::List(8, bpal.iter().map(|&b| Tag::String(crate::data::start_files::full(r.biomes[b as usize].0))).collect()));
                 if let Some(bidx) = bidx {
-                    let mut p = Packed::new(bits_for(bpal.len()), 4096);
-                    for (i, &v) in bidx.iter().enumerate() {
-                        p.set(i, v as u32);
-                    }
+                    let p = Packed::pack(bits_for(bpal.len()), &bidx);
                     bm.insert("data", Tag::LongArray(p.data.iter().map(|&l| l as i64).collect()));
                 }
                 st.insert("biomes", Tag::Compound(bm));
