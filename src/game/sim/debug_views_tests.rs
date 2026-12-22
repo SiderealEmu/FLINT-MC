@@ -75,22 +75,28 @@ fn operators_are_told_what_is_in_a_brain() {
     t.console_command(&format!("op {name}"), false);
     t.handle(ToGame::DebugSubscriptions { id, asked: 1 << 2 });
     while rx.try_recv().is_ok() {}
-    (0..200).for_each(|_| t.run_tick());
-    let mut ran = Vec::new();
-    while let Ok(e) = rx.try_recv() {
-        let Event::DebugValue { of, what: 2, value: Some(value) } = &*e else { continue };
-        assert_eq!(*of, DebugOf::Entity(goat));
-        let mut r = Reader::new(value);
-        assert_eq!((r.str(255).unwrap(), r.str(255).unwrap(), r.i32_be().unwrap()), ("goat", "", 0));
-        assert_eq!((r.f32_be().unwrap(), r.f32_be().unwrap()), (10.0, 10.0));
-        assert_eq!((r.str(255).unwrap(), r.bool().unwrap(), r.i32_be().unwrap()), ("", false, -1));
-        let mut list = || (0..r.var().unwrap()).map(|_| r.str(1024).unwrap().to_string()).collect::<Vec<_>>();
-        let (activities, tasks, memories, gossips) = (list(), list(), list(), list());
-        assert_eq!(activities, ["core", "idle"]);
-        assert!(memories.contains(&"attack_target: -".to_string()) || memories.contains(&"ram_target: -".to_string()), "{memories:?}");
-        assert!(memories.is_sorted() && gossips.is_empty());
-        ran.extend(tasks);
-        assert_eq!((r.var().unwrap(), r.var().unwrap(), r.remaining()), (0, 0, 0));
+    let mut ran: Vec<String> = Vec::new();
+    // Until the goat goes somewhere: it may well stand about for ten seconds first.
+    for _ in 0..4000 {
+        t.run_tick();
+        while let Ok(e) = rx.try_recv() {
+            let Event::DebugValue { of, what: 2, value: Some(value) } = &*e else { continue };
+            assert_eq!(*of, DebugOf::Entity(goat));
+            let mut r = Reader::new(value);
+            assert_eq!((r.str(255).unwrap(), r.str(255).unwrap(), r.i32_be().unwrap()), ("goat", "", 0));
+            assert_eq!((r.f32_be().unwrap(), r.f32_be().unwrap()), (10.0, 10.0));
+            assert_eq!((r.str(255).unwrap(), r.bool().unwrap(), r.i32_be().unwrap()), ("", false, -1));
+            let mut list = || (0..r.var().unwrap()).map(|_| r.str(1024).unwrap().to_string()).collect::<Vec<_>>();
+            let (activities, tasks, memories, gossips) = (list(), list(), list(), list());
+            assert_eq!(activities, ["core", "idle"]);
+            assert!(memories.contains(&"attack_target: -".to_string()) || memories.contains(&"ram_target: -".to_string()), "{memories:?}");
+            assert!(memories.is_sorted() && gossips.is_empty());
+            ran.extend(tasks);
+            assert_eq!((r.var().unwrap(), r.var().unwrap(), r.remaining()), (0, 0, 0));
+        }
+        if ran.iter().any(|t| t == "MoveToTargetSink") {
+            break;
+        }
     }
     ran.sort();
     ran.dedup();
