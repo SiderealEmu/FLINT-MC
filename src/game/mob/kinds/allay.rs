@@ -344,7 +344,7 @@ impl Behavior for Allay {
         let rest = std::mem::take(&mut st(m).inventory);
         combat::drop_item(m, cx, rest);
         let held = hand(m).clone();
-        if !held.is_empty() && held.enchantment("vanishing_curse") == 0 {
+        if !held.is_empty() && !crate::game::enchant_fx::prevents_drop(&held) {
             combat::drop_item(m, cx, held);
             m.set_item(slot::MAINHAND, ItemStack::EMPTY);
         }

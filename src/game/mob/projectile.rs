@@ -13,6 +13,8 @@ use super::types_gen::{base, id, meta};
 use super::vehicle::minecart::angle_of;
 use super::{Cx, DEG, Damage, Difficulty, Mob, SpawnReason, cos, sin};
 use crate::game::ItemStack;
+use crate::game::enchant_fx::What;
+use crate::game::sim::enchant_fx::of_item;
 use crate::nbt::{Compound, Tag};
 use uuid::Uuid;
 
@@ -245,6 +247,12 @@ pub fn proj(m: &Mob) -> Option<&Proj> {
     }
 }
 
+/// `getWeaponItem`: what it was shot with. Tridents and snowballs are their own weapon.
+pub fn weapon(m: &Mob) -> Option<&ItemStack> {
+    let p = proj(m)?;
+    if m.ty == id::TRIDENT || m.ty == id::SNOWBALL || m.t.name == "ice_ball" { Some(&p.item) } else { p.weapon.as_ref() }
+}
+
 pub fn proj_mut(m: &mut Mob) -> Option<&mut Proj> {
     match &mut m.kind {
         Kind::Projectile(p) => Some(p),
@@ -294,10 +302,15 @@ pub fn new(ty: u16, pos: [f64; 3]) -> Mob {
 pub fn from_shooter(ty: u16, s: &Shooter, item: ItemStack, weapon: Option<ItemStack>) -> Mob {
     let pos = [s.pos[0], s.pos[1] + s.eye_height - 0.1_f32 as f64, s.pos[2]];
     let mut m = new(ty, pos);
-    set_item(&mut m, item);
+    let intangible = item.component("intangible_projectile").is_some();
+    set_item(&mut m, item.with_count(1));
+    if let Some(p) = proj_mut(&mut m).filter(|_| intangible && class(ty) == Some(Class::Arrow)) {
+        p.pickup = Pickup::CreativeOnly;
+    }
     if let Some(w) = weapon.filter(|w| !w.is_empty()) {
         // `EnchantmentHelper.getPiercingCount` (projectile_piercing: piercing adds its level).
-        let pierce = w.enchantment("piercing");
+        let ammo = proj(&m).map_or(ItemStack::EMPTY, |p| p.item.clone());
+        let pierce = of_item(What::Piercing, &w, &ammo, 0.0, &mut || m.rng.float()).map_or(w.enchantment("piercing"), |v| v as u8);
         if class(ty) == Some(Class::Arrow) && pierce > 0 {
             set_pierce_level(&mut m, pierce);
         }
@@ -330,24 +343,16 @@ pub fn set_owner(m: &mut Mob, owner: Option<(i32, Uuid, bool)>) {
     }
 }
 
-/// The carried item: an arrow's pickup item (an intangible one is creative-only), or a
-/// thrown item's (shown by the client as entity data).
+/// The carried item: what an arrow gives when picked up, or a thrown item's (shown by the
+/// client as entity data).
 pub fn set_item(m: &mut Mob, item: ItemStack) {
     let ty = m.ty;
     match class(ty) {
         Some(Class::Arrow) => {
-            let mut item = item.with_count(1);
-            let intangible = item.component("intangible_projectile").is_some();
-            item.remove_component("intangible_projectile");
-            if item.is_empty() {
-                item = default_item(ty);
-            }
+            let item = if item.is_empty() { default_item(ty) } else { item };
             let color = if ty == id::ARROW { potion_color(item.component("potion_contents")) } else { None };
             if let Some(p) = proj_mut(m) {
                 p.item = item;
-                if intangible {
-                    p.pickup = Pickup::CreativeOnly;
-                }
             }
             if ty == id::ARROW {
                 m.data.set_int(meta::ARROW_ID_EFFECT_COLOR, color.unwrap_or(-1));
@@ -999,8 +1004,10 @@ impl Behavior for ProjectileBehavior {
                 p.duration = c.int("Duration").unwrap_or(200) as i32;
                 p.dealt_damage = flag("DealtDamage");
                 if ty == id::TRIDENT {
-                    let loyalty = p.item.enchantment("loyalty").min(127);
-                    let foil = p.item.components.as_ref().is_some_and(|c| c.get("minecraft:enchantments").is_some() || c.get("enchantments").is_some());
+                    let item = p.item.clone();
+                    let loyalty = of_item(What::TridentReturn, &item, &item, 0.0, &mut || m.rng.float()).map_or(item.enchantment("loyalty"), |v| v as u8);
+                    let loyalty = loyalty.min(127);
+                    let foil = item.components.as_ref().is_some_and(|c| c.get("minecraft:enchantments").is_some() || c.get("enchantments").is_some());
                     m.data.set_byte(meta::THROWN_TRIDENT_ID_LOYALTY, loyalty);
                     m.data.set_bool(meta::THROWN_TRIDENT_ID_FOIL, foil);
                 }
