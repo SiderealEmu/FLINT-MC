@@ -1940,6 +1940,12 @@ identity, so a login naming a player who is already on the console is taken as a
   in holes and under roofs, tadpoles, scaled mobs, puffers, salmon, phantoms, slimes and
   armour stands).
   1,872 lines, and no line differs from vanilla.
+- **Fast flight.** [`tools/fly_bot.py`](../tools/fly_bot.py) flies Java players over new ground at any
+  speed and render distance and reports who was put back and how long the game took to answer.
+  `FLY_HITCH=0.6` makes their game stand still now and then and catch up with ten moves at
+  once, as Minecraft does after a slow frame. Vanilla takes those for one jump ("moved too
+  quickly!") and puts the player back; Flint looks at each by itself as long as there was time
+  for it. Unit tests in `sim/player_moves_tests.rs`.
 - **Blocks on the way.** Unit tests in `sim/way_tests.rs` (6), and two scenarios:
   `blocks_across.txt` (258 scenes: mobs, armour stands, items, orbs, TNT, falling blocks,
   arrows, tridents, snowballs, pearls, fireballs, shulker bullets, rockets and llama spit going
@@ -2237,6 +2243,7 @@ tools/
   nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
   tune_bot.py        scripted Java players for the device-aware tuning checks
   far_bot.py         scripted Java player for the far terrain checks
+  fly_bot.py         fast flight at large render distances, with slow frames
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```

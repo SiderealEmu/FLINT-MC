@@ -165,7 +165,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   are: through fire and then powder snow, over plates and tripwires, bubble columns, cauldrons
 - [x] The same for players, however fast they run or fall, and vanilla's checks of where Java
   players say they are: too far in one move, into a block or a boat, over an edge while
-  sneaking (put back)
+  sneaking (put back). Moves a client makes up for after a slow frame are not held against it
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
 - [x] Riding for them too, on each other and with mobs and players (`/ride`, `Passengers`),

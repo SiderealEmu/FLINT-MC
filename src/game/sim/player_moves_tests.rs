@@ -139,6 +139,46 @@ fn ten_blocks_a_tick_are_the_most() {
     assert!(w.goes([20.5, -60.0, 0.5]), "the rule turns it off");
 }
 
+/// After a slow frame Minecraft makes up to ten moves at once: 10.9 blocks in fast flight.
+#[test]
+fn moves_made_up_after_a_slow_frame_are_believed() {
+    let mut w = one("moves-made-up");
+    w.me().gamemode = 1;
+    w.t.tick += 1;
+    for i in 1..=10 {
+        assert!(w.says([0.5 + 1.09 * i as f64, -60.0, 0.5]), "move {i}");
+    }
+    // Each has to be a possible one.
+    assert!(!w.says([22.0, -60.0, 0.5]));
+    // Without the time for them it is as in vanilla: more than five count as one.
+    w.at([0.5, -60.0, 0.5]);
+    w.t.tick += 1;
+    let (mut n, mut x) = (0, 0.5);
+    while w.says([x + 1.09, -60.0, 0.5]) {
+        (n, x) = (n + 1, x + 1.09);
+        assert!(n < 40, "no end of moves");
+    }
+    assert!(n >= 20, "{n}");
+}
+
+#[test]
+fn moves_are_paid_for_with_time() {
+    use player_moves::Budget;
+    use std::time::{Duration, Instant};
+    let (mut b, mut now) = (Budget::default(), Instant::now());
+    // A game that runs as it should never runs out, whatever its hitches of up to 5 seconds.
+    for i in 0..2000 {
+        let hitch = [1, 1, 12, 1, 1, 95, 1][i % 7];
+        now += Duration::from_millis(50) * hitch;
+        for _ in 0..hitch {
+            assert!(b.spend(now), "{i}");
+        }
+    }
+    // One that runs at twice the speed does, soon.
+    let had = (0..400).take_while(|_| { now += Duration::from_millis(25); b.spend(now) }).count();
+    assert!((100..250).contains(&had), "{had}");
+}
+
 #[test]
 fn sneaking_ends_at_the_edge() {
     let mut w = one("moves-edge");
