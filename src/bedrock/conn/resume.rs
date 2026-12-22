@@ -90,6 +90,8 @@ pub struct Record {
     device: Option<crate::net::tune::Device>,
     view_asked: i32,
     view_max: i32,
+    /// The client has the pack that gives it Java's look.
+    java_look: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
@@ -419,6 +421,7 @@ impl Conn {
             device: Some(self.tune.tuner.device.clone()),
             view_asked: self.tune.tuner.asked().0,
             view_max: self.tune.tuner.asked().1,
+            java_look: self.java_look,
         }
     }
 
@@ -438,6 +441,8 @@ impl Conn {
         self.chunks_rx = join.world.chunks_ready();
         self.world = join.world.clone();
         self.events = Some(events);
+        self.java_look = rec.java_look;
+        self.tell_look();
         if rec.dim != join.dim.key() {
             // The save puts the player somewhere the client is not: only a fresh join
             // can show that.
