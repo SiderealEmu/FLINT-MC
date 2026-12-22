@@ -83,7 +83,7 @@ impl Sim {
             dolphin::treasure_found(m, found);
         }
         if found.is_some() {
-            self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id, event: 38 }]));
+            self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id, event: 38 }].into()));
         }
     }
 

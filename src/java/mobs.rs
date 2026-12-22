@@ -254,6 +254,20 @@ pub fn equipment(b: &mut Vec<u8>, id: i32, slots: &[(u8, crate::game::ItemStack)
     true
 }
 
+/// The packets for `list`, once for every connection.
+pub fn updates(list: &[MobUpdate], threshold: Option<usize>) -> crate::game::Wire {
+    let mut w = crate::game::Wire::new(threshold, list.len(), 18);
+    for u in list {
+        w.add(|b| {
+            if let Some((pid, body)) = update(u) {
+                b.var(pid);
+                b.extend_from_slice(&body);
+            }
+        });
+    }
+    w
+}
+
 /// One tracked change as a Java packet: (packet id, body). None when Java has nothing for it.
 pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
     let mut b = Vec::with_capacity(32);
