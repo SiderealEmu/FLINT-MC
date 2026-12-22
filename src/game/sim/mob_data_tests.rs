@@ -290,3 +290,29 @@ fn summoned_mobs_lack_what_their_type_has_by_itself() {
         assert_eq!((took(&t, a), took(&t, b)), (summoned, spawned), "{name}");
     }
 }
+
+#[test]
+fn who_hurt_a_mob_is_saved() {
+    let mut t = sim("mob-hurt-by");
+    calm(&mut t);
+    let (p, _rx) = join(&mut t, [2.5, -60.0, 0.5]);
+    let uuid = t.players[&p].snap.uuid;
+    let cow = t.summon_nbt("cow", [0.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+    assert!(t.mob_nbt(cow).unwrap().get("last_hurt_by_mob").is_none());
+    t.hurt_mob(cow, 1.0, DamageKind::PlayerAttack, Some(p));
+    run(&mut t, 5);
+    let mut data = t.mob_nbt(cow).unwrap();
+    assert_eq!(data.int("last_hurt_by_player_memory_time"), Some(95));
+    assert_eq!(data.int("ticks_since_last_hurt_by_mob"), Some(5));
+    // Another one made from the data knows them again, and for as long.
+    data.remove("UUID");
+    data.remove("Pos");
+    let twin = t.summon_nbt("cow", [0.5, -60.0, 4.5], &data).unwrap();
+    run(&mut t, 1);
+    let m = &t.mobs.list[&twin];
+    assert_eq!((m.last_hurt_by_mob, m.last_hurt_by_player, m.last_hurt_by_player_time), (Some(p), Some((p, uuid)), 94));
+    run(&mut t, 100);
+    let m = &t.mobs.list[&twin];
+    assert!(m.last_hurt_by_mob.is_none() && m.last_hurt_by_player.is_none());
+    assert!(t.mob_nbt(twin).unwrap().get("last_hurt_by_player").is_none());
+}

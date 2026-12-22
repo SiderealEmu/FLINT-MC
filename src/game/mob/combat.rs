@@ -230,6 +230,7 @@ pub fn blame(m: &mut Mob, cx: &Cx, d: &Damage) -> Option<(i32, uuid::Uuid, bool)
     let mut hurt_by = None;
     if e.living() && !d.kind.no_anger() && !(d.kind == DamageKind::WindCharge && m.tagged("no_anger_from_wind_charge")) {
         m.last_hurt_by_mob = Some(a);
+        m.last_hurt_by_uuid = Some(e.uuid);
         m.last_hurt_by_mob_time = m.age;
         hurt_by = Some((a, e.uuid, e.player));
     }

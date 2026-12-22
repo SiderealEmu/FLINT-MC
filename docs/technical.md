@@ -1644,6 +1644,11 @@ identity, so a login naming a player who is already on the console is taken as a
   everything that lives, boats and carts, shot by nobody, by another of their kind, by a zombie
   and by a pet of the same owner: 4,800 pairs a scene in half a minute. It reads health, speed,
   place, fire and effects of the target, the shooter and what is left of the shot.
+- **Being hit by a player.** [`tools/parity/attack_sweep.py`](../tools/parity/attack_sweep.py)
+  joins as a player and hits every kind of mob with 55 weapons (each material, spears, the mace,
+  every enchantment that counts, strength, weakness, blindness and the like): standing,
+  sprinting, falling and with a tired arm, and mobs that are young, burning or tame. It compares
+  what each mob saves afterwards, its push, the sounds and what became of the player.
 - **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
   one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
   dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those

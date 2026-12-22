@@ -130,10 +130,13 @@ impl Sim {
             let to_player = m.leash.and_then(|l| l.holder()) == Some(id);
             return to_player || (matches!(r, Interact::Success) && name != "shears" && self.players.get(&id).is_some_and(|p| p.env.sneaking));
         }
-        if name.ends_with("_spawn_egg") {
-            return true;
-        }
         let used = matches!(r, Interact::Consume(_));
+        if name.ends_with("_spawn_egg") {
+            return used;
+        }
+        if matches!(name, "name_tag" | "golden_dandelion") {
+            return false;
+        }
         let wore = matches!(r, Interact::Damage(_));
         match m.ty {
             ty::ARMOR_STAND | ty::MINECART | ty::WANDERING_TRADER | ty::CUSHION => true,
@@ -141,7 +144,7 @@ impl Sim {
             ty::SULFUR_CUBE => wore && name != "shears" || used && !m.is_baby(),
             ty::SHEEP if wore => true,
             ty::WOLF if used && name == "bone" => true,
-            ty::NAUTILUS | ty::ZOMBIE_NAUTILUS if used && !before.0 => true,
+            ty::NAUTILUS | ty::ZOMBIE_NAUTILUS if used && !before.0 && !m.is_baby() => true,
             ty::PANDA | ty::ZOMBIE_VILLAGER => used,
             ty::HORSE | ty::DONKEY | ty::MULE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE | ty::LLAMA | ty::TRADER_LLAMA | ty::CAMEL | ty::CAMEL_HUSK => {
                 used && m.b.is_food(m, item)

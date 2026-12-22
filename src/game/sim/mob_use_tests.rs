@@ -104,3 +104,32 @@ fn name_tags_turn_the_item_in_a_frame() {
     assert_eq!(t.players[&p].inv.held().count, 2);
     assert!(t.mob_nbt(cow).unwrap().get("CustomName").is_some());
 }
+
+#[test]
+fn whose_arm_the_server_swings() {
+    let mut t = sim("mob-use-arm");
+    calm(&mut t);
+    let (p, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    let mut own = |t: &mut TestSim, item: &str, ty: &str, data: &str| {
+        let m = t.summon_nbt(ty, [0.5, -60.0, 2.5], &nbt(data)).unwrap();
+        t.console_command(&format!("item replace entity @p weapon.mainhand with {item}"), false);
+        t.tick += 20;
+        while rx.try_recv().is_ok() {}
+        t.interact_mob(p, m, 0);
+        t.mobs.list.get_mut(&m).unwrap().removed = true;
+        let mut told = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            if let Event::Swing { id, own, .. } = &*e
+                && *id == p
+            {
+                told.push(*own);
+            }
+        }
+        told.contains(&true)
+    };
+    // What the client foresees it swings for itself.
+    assert!(!own(&mut t, "name_tag[custom_name=Bo]", "cow", "{NoAI:1b}"));
+    assert!(own(&mut t, "cow_spawn_egg", "cow", "{NoAI:1b}"), "a calf");
+    assert!(!own(&mut t, "pig_spawn_egg", "cow", "{NoAI:1b}"), "another kind's egg makes no young");
+    assert!(!own(&mut t, "golden_dandelion", "cow", "{NoAI:1b,Age:-9000}"));
+}

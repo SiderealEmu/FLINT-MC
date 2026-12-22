@@ -523,3 +523,31 @@ fn block_reach_is_measured_from_the_eyes_to_the_block() {
     assert!(break_at(&mut t, 13), "Bedrock creative, 12.5 blocks away");
     assert!(!break_at(&mut t, 14), "Bedrock creative, 13.5 blocks away");
 }
+
+#[test]
+fn impaling_hurts_what_lives_in_water() {
+    let mut t = sim("melee-impaling");
+    let trident = enchanted("trident", "impaling", 5);
+    let bonus = |t: &TestSim, id: i32| melee::enchant_bonus(t.s.combat.damage, &trident, Some(t.mobs.list[&id].ty));
+    let (turtle, cow) = (t.summon("turtle", [0.5, -60.0, 2.5]).unwrap(), t.summon("cow", [2.5, -60.0, 0.5]).unwrap());
+    assert_eq!((bonus(&t, turtle), bonus(&t, cow)), (12.5, 0.0));
+}
+
+#[test]
+fn blows_at_the_dying_are_heard() {
+    let mut t = sim("melee-dying");
+    let (a, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    let cow = t.summon("cow", [0.5, -60.0, 2.0]).unwrap();
+    t.players.get_mut(&a).unwrap().inv.set(0, stack("netherite_axe", 1));
+    t.players.get_mut(&a).unwrap().refresh_attrs();
+    t.mobs.list.get_mut(&cow).unwrap().health = 1.0;
+    let mut blow = |t: &mut TestSim| {
+        t.players.get_mut(&a).unwrap().attack_ticker = 100;
+        drain(&mut rx);
+        t.attack(a, cow);
+        sounds(&drain(&mut rx)).into_iter().filter(|s| !s.contains('.')).collect::<Vec<_>>()
+    };
+    let first = blow(&mut t);
+    assert!(t.mobs.list[&cow].health <= 0.0 && !first.contains(&"nodamage"), "{first:?}");
+    assert_eq!(blow(&mut t), ["nodamage"]);
+}

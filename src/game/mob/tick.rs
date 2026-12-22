@@ -178,6 +178,18 @@ fn living_base_tail(m: &mut Mob, cx: &mut Cx) {
     } else {
         m.last_hurt_by_player = None;
     }
+    // What was read from data names them by UUID.
+    if let Some((id @ 0, uuid)) = &mut m.last_hurt_by_player {
+        *id = cx.scene.player_by_uuid(*uuid).map_or(0, |p| p.id);
+    }
+    if m.last_hurt_by_mob.is_none()
+        && let Some(uuid) = m.last_hurt_by_uuid
+    {
+        m.last_hurt_by_mob = cx.scene.by_uuid(uuid).map(|e| e.id);
+        if m.last_hurt_by_mob.is_none() && m.age.wrapping_sub(m.last_hurt_by_mob_time) > 100 {
+            m.last_hurt_by_uuid = None;
+        }
+    }
     if let Some(id) = m.last_hurt_mob {
         if !cx.scene.get(id).is_some_and(|e| e.alive()) {
             m.last_hurt_mob = None;
@@ -187,6 +199,7 @@ fn living_base_tail(m: &mut Mob, cx: &mut Cx) {
         let alive = cx.scene.get(id).is_some_and(|e| e.alive());
         if !alive || m.age.wrapping_sub(m.last_hurt_by_mob_time) > 100 {
             m.last_hurt_by_mob = None;
+            m.last_hurt_by_uuid = None;
         }
     }
     combat::tick_effects(m, cx);
