@@ -273,10 +273,10 @@ fn a_dispenser_shears_what_stands_in_front() {
     let mut t = setup("dispenser-shear", NOON);
     let (_p, _rp) = join(&mut t, [8.5, -60.0, 0.5]);
     let sheep = put(&mut t, "sheep", [2.5, -60.0, 0.5], "{Color:0b}");
-    assert!(!t.dispenser_shears([6, -60, 6]));
-    assert!(t.dispenser_shears([2, -60, 0]));
+    assert!(!t.dispenser_shears([6, -60, 6], &crate::game::item::ItemStack::EMPTY));
+    assert!(t.dispenser_shears([2, -60, 0], &crate::game::item::ItemStack::EMPTY));
     assert!(mob::kinds::animal::sheep_sheared(m(&t, sheep)));
-    assert!(!t.dispenser_shears([2, -60, 0]), "nothing left");
+    assert!(!t.dispenser_shears([2, -60, 0], &crate::game::item::ItemStack::EMPTY), "nothing left");
     assert!((1..=3).contains(&dropped(&t, "white_wool")));
 }
 

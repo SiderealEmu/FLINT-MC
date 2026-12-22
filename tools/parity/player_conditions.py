@@ -282,4 +282,5 @@ def main():
         print(f"{f.__name__}: {p.asked - before[0]} asked, {p.passed - before[2]} passed on vanilla, {p.differ - before[1]} differ", flush=True)
 
 
-main()
+if __name__ == "__main__":
+    main()

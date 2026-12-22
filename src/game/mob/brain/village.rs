@@ -6,6 +6,7 @@
 //! Vanilla draws some of these random numbers from the level's random; here every one
 //! comes from the villager's own.
 
+use crate::game::mob::drops::{self, About};
 use super::animal::swim;
 use super::memory::{Mem, Status, Tracker, Val, WalkTarget, block_of};
 use super::sense::{self, Sense};
@@ -1756,13 +1757,12 @@ impl Run for GiveGiftToHero {
         let d2 = (0..3).map(|i| ((a[i] - b[i]) as i64).pow(2)).sum::<i64>();
         if d2 < 25 {
             if cx.tick as i64 - self.started > 20 {
-                // `dropFromGiftLootTable`: the gift loot context (origin and this villager).
-                let this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
-                let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
                 let target = hero.pos;
-                for stack in crate::game::loot::roll(&Self::table(m), &ctx) {
-                    tasks::throw_item(m, cx, stack, target);
-                }
+                drops::roll(m, cx, &Self::table(m), About::Gift, move |m, cx, got| {
+                    for stack in got {
+                        tasks::throw_item(m, cx, stack, target);
+                    }
+                });
                 self.given = true;
             }
         } else {
