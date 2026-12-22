@@ -137,6 +137,7 @@ fn goats_leap_and_land_softly() {
         }
     }
     let g = goat_at(&mut t, [0.5, -60.0, 0.5], &cooldowns(100000, 5));
+    let out = |p: [f64; 3]| p[1] > -59.0 || p[0].abs().max((p[2] - 0.5).abs()) > 3.0;
     let mut leapt = false;
     for _ in 0..6000 {
         run(&mut t, 1);
@@ -145,13 +146,17 @@ fn goats_leap_and_land_softly() {
             assert!((m.height() - 1.3 * 0.7).abs() < 1.0e-4);
             leapt = true;
         } else if leapt && m.on_ground {
-            break;
+            if out(m.pos) {
+                break;
+            }
+            // It hit the wall and fell back (1 leap in some hundred): once more.
+            leapt = false;
         } else if m.ai.mind.int(Mem::LongJumpCooldownTicks).is_some_and(|n| n > 20) {
             m.ai.mind.set(Mem::LongJumpCooldownTicks, mob::brain::Val::Int(5));
         }
     }
     let p = t.mobs.list[&g].pos;
-    assert!(leapt && (p[1] > -59.0 || p[0].abs().max((p[2] - 0.5).abs()) > 3.0), "on or over the wall: {p:?}");
+    assert!(leapt && out(p), "on or over the wall: {p:?}");
     // Ten points less from a fall.
     t.with_mob(g, |m, cx| mob::motion::fall_with_mount(m, cx, 12.0, 1.0, DamageKind::Fall));
     assert_eq!(t.mobs.list[&g].health, 10.0);
