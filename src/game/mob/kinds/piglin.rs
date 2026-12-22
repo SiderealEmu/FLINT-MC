@@ -970,18 +970,6 @@ fn make_brain(m: &mut Mob) {
     b.install(m);
 }
 
-/// `getTopPassenger(vehicle, counter)`: up the stack of riders, at most `counter` high.
-fn top_passenger(cx: &Cx, vehicle: i32, counter: i32) -> i32 {
-    if counter == 1 {
-        return vehicle;
-    }
-    let Some(v) = cx.scene.get(vehicle).filter(|v| v.has(Ent::RIDDEN)) else { return vehicle };
-    match cx.scene.near(&v.bb.inflate(4.0, 4.0, 4.0)).filter(|e| e.vehicle == Some(vehicle)).min_by_key(|e| e.id) {
-        Some(p) => top_passenger(cx, p.id, counter - 1),
-        None => vehicle,
-    }
-}
-
 impl Behavior for Piglin {
     fn create(&self, m: &mut Mob) {
         m.xp_reward = 5;
@@ -1029,11 +1017,6 @@ impl Behavior for Piglin {
     }
     fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
         if m.is_baby() { (0.49, 0.98, 0.78) } else { (m.t.width, m.t.height, m.t.eye) }
-    }
-    /// `startRiding`: a baby getting on a hoglin sits on top of whoever rides it already,
-    /// at most three high.
-    fn vehicle_to_ride(&self, m: &Mob, cx: &Cx, vehicle: i32) -> i32 {
-        if m.is_baby() && cx.scene.get(vehicle).is_some_and(|v| v.ty == ty::HOGLIN) { top_passenger(cx, vehicle, 3) } else { vehicle }
     }
     /// `customServerAiStep`: the brain, then the time outside the Nether. Before it turns
     /// into a zombified piglin it drops what it admired and what it carried.

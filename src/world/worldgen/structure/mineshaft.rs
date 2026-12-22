@@ -3,6 +3,7 @@
 
 use super::piece::{PieceBase, bs};
 use super::{BoundingBox, Gc, Piece};
+use crate::data::reloaded::Reloaded;
 use crate::nbt::{Compound, Tag};
 use crate::world::worldgen::feature::level::{Dir, P, Region, block_name, block_of, facts, is_air, liquid, solid_render, with_prop};
 use crate::world::worldgen::rand::Random;
@@ -443,7 +444,7 @@ impl MPiece {
         let y1 = (bb.max_y + 1).min(cbb.max_y);
         let z1 = (bb.max_z + 1).min(cbb.max_z);
         let mid = P::new((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-        static BLOCKING: std::sync::OnceLock<super::BiomeSet> = std::sync::OnceLock::new();
+        static BLOCKING: Reloaded<super::BiomeSet> = Reloaded::new();
         let blocking = BLOCKING.get_or_init(|| super::BiomeSet::parse(&serde_json::Value::String("#minecraft:mineshaft_blocking".into())));
         if blocking.contains(w.biome(mid)) {
             return true;

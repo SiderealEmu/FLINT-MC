@@ -4,8 +4,8 @@
 //! Vanilla records the blocks a tree places in `HashSet<BlockPos>`s and walks them while
 //! drawing random numbers, so the sets are [`JSet`]s that iterate in Java's order.
 
+use crate::data::reloaded::BlockTag;
 use super::super::mth;
-use crate::data::items::Bits;
 use super::super::providers::{IntP, between_inclusive};
 use super::super::rand::Random;
 use super::basic::between_closed;
@@ -31,15 +31,12 @@ pub fn parse(t: &str, v: &Value) -> R<Option<Arc<Feature>>> {
     }))
 }
 
-fn replaceable_by_trees() -> &'static Bits {
-    static T: OnceLock<&'static Bits> = OnceLock::new();
-    T.get_or_init(|| tag("replaceable_by_trees"))
-}
+static REPLACEABLE_BY_TREES: BlockTag = BlockTag::new("replaceable_by_trees");
 
 /// `TreeFeature.validTreePos`.
 pub fn valid_tree_pos(l: &Region, p: P) -> bool {
     let s = l.get(p);
-    is_air(s) || in_tag(s, replaceable_by_trees())
+    is_air(s) || REPLACEABLE_BY_TREES.has(block_of(s))
 }
 
 fn is_logs(s: u16) -> bool {
@@ -207,12 +204,12 @@ impl Place for Tree {
 
 /// `LeavesBlock.getOptionalDistanceAt`.
 fn optional_leaf_distance(s: u16) -> Option<i32> {
-    static T: OnceLock<(&'static Bits, u16)> = OnceLock::new();
-    let (prevents, scaffolding) = *T.get_or_init(|| (tag("prevents_nearby_leaf_decay"), block_index("scaffolding")));
-    if in_tag(s, prevents) {
+    static PREVENTS: BlockTag = BlockTag::new("prevents_nearby_leaf_decay");
+    static SCAFFOLDING: OnceLock<u16> = OnceLock::new();
+    if PREVENTS.has(block_of(s)) {
         return Some(0);
     }
-    if block_of(s) == scaffolding {
+    if block_of(s) == *SCAFFOLDING.get_or_init(|| block_index("scaffolding")) {
         return None;
     }
     prop_int(s, "distance")

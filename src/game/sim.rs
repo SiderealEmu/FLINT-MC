@@ -16,6 +16,7 @@ use crate::game::kind::{self, Kind};
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::items::{self, block_extra, tags};
+use crate::data::reloaded::ItemTag;
 use crate::world::{ChunkPos, Near, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
@@ -459,6 +460,8 @@ mod dragon_fight;
 mod dragon_fight_tests;
 #[cfg(test)]
 mod loot_place_tests;
+#[cfg(test)]
+mod tag_tests;
 #[cfg(test)]
 mod trigger_tests;
 #[cfg(test)]
@@ -3681,6 +3684,9 @@ impl Sim {
         } else {
             false
         };
+        // `NoteBlock.useItemOn`: a mob's head goes on top of a note block, which stays as tuned.
+        static NOTE_BLOCK_TOPS: ItemTag = ItemTag::new("noteblock_top_instruments");
+        let pass = pass || face == 1 && NOTE_BLOCK_TOPS.has(stack.id) && kind::of(clicked) == kind::Kind::NoteBlock;
         // Block interactions first (doors, gates...), unless sneaking with something in hand.
         if (!sneaking || both_empty) && !pass {
             if self.use_on_fire_block(id, slot, [x, y, z], clicked) {
