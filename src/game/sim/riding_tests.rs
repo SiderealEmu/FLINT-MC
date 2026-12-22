@@ -83,7 +83,9 @@ fn villagers_sit_low_in_minecarts() {
     let mut t = sim("riding-low");
     for (i, (name, y)) in [("villager", 0.0), ("wandering_trader", 0.0), ("cow", 0.1875), ("zombie_villager", 0.1875)].into_iter().enumerate() {
         let at = [i as f64 * 4.0 + 0.5, -60.0, 0.5];
-        let (cart, mob) = (mob_at(&mut t, "minecart", at), mob_at(&mut t, name, at));
+        let cart = mob_at(&mut t, "minecart", at);
+        // (Grown: one summoned without data may be a baby.)
+        let mob = t.summon_nbt(name, at, &nbt("{NoAI:1b}")).unwrap();
         assert!(t.start_riding(mob, cart, true));
         let want = y - t.mobs.list[&mob].t.vehicle[1] as f64;
         assert!((mpos(&t, mob)[1] + 60.0 - want).abs() < 1e-6, "{name}: {:?}, not {want}", mpos(&t, mob));
