@@ -939,11 +939,27 @@ impl View<'_> {
         if matches!(self.rule(i), Rule::CraftResult | Rule::Out) {
             self.crafted(&mut out);
         }
-        // `ItemStack.onCraftedBy`: what comes out of a result slot counts as crafted.
-        if matches!(self.rule(i), Rule::CraftResult | Rule::Out | Rule::FurnaceResult) && !out.is_empty() {
-            self.fx.push(Fx::Stat(super::stats::Stat::item(super::stats::CRAFTED, out.id), out.count as i32));
+        if self.taking_counts(i) {
+            self.count_crafted(&out, out.count);
         }
         if out.is_empty() { None } else { Some(out) }
+    }
+
+    /// Whether what is taken out of this slot counts as crafted (`ItemStack.onCraftedBy`):
+    /// not what an anvil, a grindstone, a loom or a cartography table gives.
+    fn taking_counts(&self, i: usize) -> bool {
+        match self.rule(i) {
+            Rule::CraftResult | Rule::FurnaceResult => true,
+            Rule::Out => matches!(self.menu.kind, MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Merchant),
+            _ => false,
+        }
+    }
+
+    /// The statistic of things made: `n` of this item.
+    fn count_crafted(&mut self, s: &ItemStack, n: u8) {
+        if !s.is_empty() && n > 0 {
+            self.fx.push(Fx::Stat(super::stats::Stat::item(super::stats::CRAFTED, s.id), n as i32));
+        }
     }
 
     /// `Item.onCraftedBy`: a map result with `map_post_processing` becomes a new map.
@@ -1315,6 +1331,12 @@ impl View<'_> {
             }
             return ItemStack::EMPTY;
         }
+        // `Slot.onQuickCraft`: what went over counts as crafted. A stonecutter and a smithing
+        // table have none and count only what found no room.
+        if self.taking_counts(i) {
+            let left = matches!(self.menu.kind, MenuKind::Stonecutter | MenuKind::Smithing);
+            self.count_crafted(&clicked, if left { stack.count } else { clicked.count - stack.count });
+        }
         if !is_result {
             self.set(i, stack.clone());
         }
@@ -1429,6 +1451,10 @@ impl View<'_> {
                         self.inv.set(src_slot, target.clone());
                         let t = self.remove(i, 99);
                         let _ = t;
+                        // `Slot.onSwapCraft`: a furnace and a trader do not count this way.
+                        if self.taking_counts(i) && self.rule(i) != Rule::FurnaceResult && self.menu.kind != MenuKind::Merchant {
+                            self.count_crafted(&target, target.count);
+                        }
                         self.on_take(i, &target, &mut drops);
                     }
                 } else if target.is_empty() {
@@ -1965,6 +1991,7 @@ impl View<'_> {
                                 }
                                 if v.rule(i) == Rule::FurnaceResult {
                                     v.fx.push(Fx::FurnaceOutput);
+                                    v.count_crafted(&src, count);
                                 }
                                 // A potion taken out of a brewing stand (`PotionSlot.onTake`).
                                 if v.rule(i) == Rule::Potion && !matches!(to, ReqSlot::Menu(t) if v.rule(t as usize) == Rule::Potion) {
@@ -2049,6 +2076,9 @@ impl View<'_> {
                             _ => WorkReq::Recipe(recipe, times),
                         };
                         created = v.work_request(&req)?;
+                        if matches!(v.menu.kind, MenuKind::Stonecutter | MenuKind::Smithing) {
+                            v.count_crafted(&created, created.count);
+                        }
                         work = true;
                     }
                     StackAction::Work(ref req) => {
@@ -2056,6 +2086,9 @@ impl View<'_> {
                             return Err("one craft per request");
                         }
                         created = v.work_request(req)?;
+                        if v.menu.kind == MenuKind::Merchant {
+                            v.count_crafted(&created, created.count);
+                        }
                         work = true;
                     }
                     StackAction::Consume { count, from } if work => {
@@ -2159,6 +2192,7 @@ impl View<'_> {
 
     /// Check what a craft consumed and leave the remainders behind.
     fn finish_craft(&mut self, c: &Craft, drops: &mut Drops) -> Result<(), &'static str> {
+        self.count_crafted(&c.made, c.made.count);
         let r = recipes();
         if c.auto {
             // Every repeat must be makeable from what was consumed.
@@ -2235,6 +2269,35 @@ mod tests {
 
     fn stack(name: &str, n: u8) -> ItemStack {
         ItemStack::new(item_id(name).unwrap(), n)
+    }
+
+    /// How many of an item the screen counted as crafted since the last look.
+    fn counted(v: &mut View, name: &str) -> i32 {
+        let want = crate::game::stats::Stat::item(crate::game::stats::CRAFTED, item_id(name).unwrap());
+        v.fx.drain(..).map(|f| if let Fx::Stat(s, n) = f { if s == want { n } else { 0 } } else { 0 }).sum()
+    }
+
+    #[test]
+    fn every_way_out_of_a_result_counts_as_crafted() {
+        let mut inv = Inventory::default();
+        let mut cont = vec![ItemStack::EMPTY; 3];
+        let mut menu = Menu::storage(MenuKind::Furnace, 1, [0, 0, 0], vec![Store::Block([0, 0, 0])]);
+        let mut v = View::new(&mut inv, &mut cont, &mut menu, false);
+        let iron = stack("iron_ingot", 7);
+        // Shift-clicked, by half, by the drop key: counted. By a number key: not from a furnace.
+        v.set(2, iron.clone());
+        v.click(2, 0, mode::QUICK_MOVE);
+        assert_eq!(counted(&mut v, "iron_ingot"), 7);
+        v.set(2, iron.clone());
+        v.click(2, 1, mode::PICKUP);
+        assert_eq!(counted(&mut v, "iron_ingot"), 4);
+        v.set_carried(ItemStack::EMPTY);
+        v.set(2, iron.clone());
+        v.click(2, 0, mode::THROW);
+        assert_eq!(counted(&mut v, "iron_ingot"), 1);
+        v.set(2, iron);
+        v.click(2, 0, mode::SWAP);
+        assert_eq!(counted(&mut v, "iron_ingot"), 0);
     }
 
     #[test]

@@ -256,6 +256,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   wounded or enchanted players and followed tick by tick (`tools/parity/hold_fuzz.py`): clicks
   in the middle of a meal, when bites are heard, bows called off, bundles, snowballs that
   burst at once
+- [x] What counts in the statistics after thousands of random clicks, uses and broken blocks, on
+  Flint and on vanilla (`tools/parity/stats_diff.py`): things put up on walls, whatever is
+  shift-clicked out of a crafting, furnace or trading result, spears lowered without a blow
 - [x] What rolls dice, by numbers: crops, trees, vines, copper, ice, dripstone, coral, bone meal,
   rain and snow in 118 scenes, each a few hundred times over on Flint and on vanilla
   (`tools/parity/growth_stats.py`): everything grows, spreads, melts and weathers as often

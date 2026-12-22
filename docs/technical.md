@@ -1751,6 +1751,9 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Items held in use.** [`tools/parity/hold_fuzz.py`](../tools/parity/hold_fuzz.py) lets players
   eat, drink, draw, blow and throw at random, let go, drop or swap hands halfway, and compares
   health, hunger, effects and belongings tick by tick, and what the player and a watcher are sent.
+- **What is counted.** [`tools/parity/stats_diff.py`](../tools/parity/stats_diff.py) runs any of
+  these random tests and compares how much every statistic of the players grew on both servers and
+  which advancement criteria they met.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often
