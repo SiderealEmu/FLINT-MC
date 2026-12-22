@@ -768,14 +768,6 @@ impl News {
     }
 }
 
-/// Whom a mob went after when plugins last heard (`on-target`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Hunt {
-    pub target: i32,
-    /// A plugin called it off: until this tick the mob leaves them alone.
-    pub until: Option<u64>,
-}
-
 /// An event that happened while plugins were busy, delivered once they return.
 #[derive(Debug)]
 pub enum Queued {
@@ -904,8 +896,6 @@ pub struct Plugins {
     pub queue: Vec<Queued>,
     /// What plugins hear of at their next turn.
     pub news: Vec<News>,
-    /// Whom mobs go after, while a plugin wants to know, by level and mob.
-    pub targets: std::collections::BTreeMap<(crate::world::dim::Dim, i32), Hunt>,
     /// The `/plugins` command exists (plugins are switched on).
     pub enabled: bool,
     /// Forms, boss bars and sidebars plugins are showing.

@@ -9,6 +9,7 @@
 use super::plugins::{api_dim, api_pos, api_stack};
 use super::*;
 use crate::game::menu::{MenuKind, Store};
+use crate::game::mob::errand::{self, Hunt};
 use crate::plugin::{self as pl, Ev, News, Weather};
 use crate::world::dim::Dim;
 
@@ -217,40 +218,35 @@ impl Sim {
     }
 
     /// After this level's mobs had their turn: plugins hear whom each goes after now, and
-    /// may call it off.
+    /// may call it off (`errand::waits` keeps a mob from hitting anybody before that).
     pub(super) fn plugin_targets(&mut self) {
         if !self.plugins.wants(Ev::Target) {
-            return self.plugins.targets.clear();
+            return;
         }
-        let (dim, now) = (self.dim(), self.tick);
-        let known = std::mem::take(&mut self.plugins.targets);
-        // Other levels' mobs stay as they are.
-        let (mine, mut next): (std::collections::BTreeMap<_, _>, std::collections::BTreeMap<_, _>) = known.into_iter().partition(|((d, _), _)| *d == dim);
-        let after: Vec<(i32, i32)> = self.mobs.list.values().filter(|m| !m.removed && !m.dead).filter_map(|m| Some((m.id, m.target?))).collect();
-        for (id, target) in after {
-            let before = mine.get(&(dim, id)).copied();
-            let hunt = match before {
-                // It was told to leave them alone and goes after them again.
-                Some(pl::Hunt { target: t, until: Some(until) }) if t == target && now < until => pl::Hunt { target, until: Some(until) },
-                Some(pl::Hunt { target: t, until: None }) if t == target => pl::Hunt { target, until: None },
-                _ => {
-                    let (Some(m), Some(t)) = (self.api_entity(id), self.api_entity(target)) else { continue };
-                    let go = self.with_plugins(|rt, h| rt.on_target(h, &m, &t)).unwrap_or(true);
-                    pl::Hunt { target, until: (!go).then_some(now + LEFT_ALONE) }
+        let now = self.world.game_time();
+        let mut found = Vec::new();
+        for m in self.mobs.list.values_mut().filter(|m| !m.removed && !m.dead) {
+            match (m.target, m.hunt) {
+                // Whoever is to be left alone stays so while the mob looks elsewhere.
+                (None, Some(h)) if h.until.is_none_or(|u| now >= u) => m.hunt = None,
+                (Some(t), Some(h)) if h.on(t) => {}
+                (Some(t), h) => found.push((m.id, t, h.is_some_and(|h| h.off(t, now)))),
+                _ => {}
+            }
+        }
+        for (id, target, off) in found {
+            let mut stays = !off;
+            if !off {
+                let (Some(m), Some(t)) = (self.api_entity(id), self.api_entity(target)) else { continue };
+                stays = self.with_plugins(|rt, h| rt.on_target(h, &m, &t)).unwrap_or(true);
+                if let Some(m) = self.mobs.list.get_mut(&id) {
+                    m.hunt = Some(Hunt { target, until: (!stays).then_some(now + LEFT_ALONE) });
                 }
-            };
-            if hunt.until.is_some() {
-                self.with_mob(id, |m, cx| crate::game::mob::errand::set_target(m, cx, None));
             }
-            next.insert((dim, id), hunt);
-        }
-        // Whoever is to be left alone stays so while the mob looks elsewhere.
-        for (key, hunt) in mine {
-            if hunt.until.is_some_and(|u| now < u) && !next.contains_key(&key) && self.mobs.list.contains_key(&key.1) {
-                next.insert(key, hunt);
+            if !stays {
+                self.with_mob(id, |m, cx| errand::set_target(m, cx, None));
             }
         }
-        self.plugins.targets = next;
     }
 
     // ---------- weather ----------

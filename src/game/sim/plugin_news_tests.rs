@@ -238,12 +238,18 @@ fn plugins_may_call_mobs_off() {
     let health = s.players[&id].health;
     console(&mut s, "herald forbid hunting");
     // It goes on after whom it was after already; when it looks for someone again it is told.
-    s.plugins.targets.clear();
+    s.mobs.list.get_mut(&zombie).unwrap().hunt = None;
     assert_eq!(hunts(&mut s, 90), 0);
     let line = "a zombie goes after p1000, but that is forbidden";
     assert_eq!(told(&mut s, &mut rx), [line], "not asked again for five seconds");
     assert_eq!(hunts(&mut s, 90), 0);
     assert_eq!(told(&mut s, &mut rx), [line]);
+    // Next to them by now, it has no time for a blow before anybody is asked.
+    for _ in 0..5 {
+        s.mobs.list.get_mut(&zombie).unwrap().hunt = None;
+        assert_eq!(hunts(&mut s, 40), 0);
+        assert_eq!(told(&mut s, &mut rx), [line]);
+    }
     assert_eq!(s.players[&id].health, health);
 }
 

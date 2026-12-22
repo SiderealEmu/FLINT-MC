@@ -1005,6 +1005,9 @@ pub struct Cx<'a> {
     /// hands damage to the simulation as an `Action::Hurt`, which asks first. False where
     /// the simulation already asked.
     pub ask_damage: bool,
+    /// A plugin wants to hear of (and may call off) whom mobs go after: that is asked after
+    /// their turn, and until then nobody new is gone at (`errand::waits`).
+    pub ask_targets: bool,
     /// What data packs' enchantments make of the damage being dealt; without it `combat::hurt`
     /// hands damage to a mob that wears any to the simulation (`Sim::fx_guard`).
     pub guard: Option<crate::game::enchant_fx::Guard>,
@@ -1241,6 +1244,8 @@ pub struct Mob {
     pub missing_own: Option<Box<str>>,
     /// Where a plugin sent it.
     pub errand: Option<Box<errand::Errand>>,
+    /// Whom it was after when plugins last heard, while one listens (`Cx::ask_targets`).
+    pub hunt: Option<errand::Hunt>,
     pub rng: Rng,
 
     // ----- position and motion (Entity) -----
@@ -1541,6 +1546,7 @@ impl Mob {
             own: None,
             missing_own: None,
             errand: None,
+            hunt: None,
             rng: Rng::new(),
             pos,
             old_pos: pos,

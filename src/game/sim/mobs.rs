@@ -127,6 +127,8 @@ pub(super) struct Env {
     fight: Option<mob::dragon::FightInfo>,
     /// A plugin listens for mobs being hurt (`Cx::ask_damage`).
     ask_damage: bool,
+    /// A plugin listens for whom mobs go after (`Cx::ask_targets`).
+    ask_targets: bool,
 }
 
 impl Env {
@@ -155,6 +157,7 @@ impl Env {
             poi: &mob::poi::NONE,
             out,
             ask_damage: self.ask_damage,
+            ask_targets: self.ask_targets,
             guard: None,
         }
     }
@@ -371,6 +374,7 @@ impl Sim {
             sea_level: self.world.sea_level(),
             fight: self.fight_info(),
             ask_damage: self.plugins.wants(crate::plugin::Ev::EntityDamage),
+            ask_targets: self.plugins.wants(crate::plugin::Ev::Target),
         }
     }
 

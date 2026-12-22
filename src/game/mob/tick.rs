@@ -227,13 +227,15 @@ pub fn server_ai_step(m: &mut Mob, cx: &mut Cx) {
         targets.tick_running(m, cx, false)
     }
     m.ai.targets = targets;
-    let mut goals = std::mem::take(&mut m.ai.goals);
-    if full {
-        goals.tick(m, cx)
-    } else {
-        goals.tick_running(m, cx, false)
+    if !(cx.ask_targets && super::errand::waits(m, cx)) {
+        let mut goals = std::mem::take(&mut m.ai.goals);
+        if full {
+            goals.tick(m, cx)
+        } else {
+            goals.tick_running(m, cx, false)
+        }
+        m.ai.goals = goals;
     }
-    m.ai.goals = goals;
     if m.errand.is_some() {
         super::errand::tick(m, cx);
     }
