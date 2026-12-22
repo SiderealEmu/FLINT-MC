@@ -235,7 +235,7 @@ impl Sim {
         }
         self.load_container(chest);
         // Looking into a loot chest fills it (`unpackLootTable`).
-        self.unpack_loot(chest);
+        self.unpack_loot(chest, None);
         if !self.ticking.contains(&chest) {
             self.hopper_used.insert(chest, self.tick);
         }

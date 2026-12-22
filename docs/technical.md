@@ -432,6 +432,19 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   sprinting or riding players and whoever hit them, peek out now and then, and come out four
   seconds after the danger has gone; the shell takes more than half of a blow. They shed
   scutes, and give one to a brush in a hand or a dispenser.
+- Copper golems (both editions), ported from vanilla 26.4.1: they take up to 16 items from
+  the nearest copper chest and look for a chest or trapped chest that is empty or holds the
+  same item, remembering where they were (ten chests) and what they could not reach; the
+  chest's lid goes up for a second or two, and comes down also when the golem dies or is
+  startled. They queue at a chest someone has open and leave locked and blocked ones alone.
+  They rust over 7 hours a stage and in the end stand still as a statue; honeycomb stops
+  that, an axe takes off wax and rust, lightning rust. A pumpkin on any copper block builds
+  one (also from a dispenser) and turns the copper into a copper chest. Statues are posed by
+  hand, read by comparators and woken with an axe. An iron golem sometimes gives one a poppy,
+  which shears take off again. Code: `src/game/mob/kinds/copper_golem.rs`,
+  `src/game/sim/copper_golem.rs`.
+- Copper chests keep their contents when they rust, are waxed or scraped, and join copper
+  chests of another age, both becoming the less rusted one (`src/game/place.rs`).
 - Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
   voice, a bee's nectar and the like, defined and sent as Mojang's server does
   (src/bedrock/properties.rs).
@@ -861,6 +874,7 @@ level_type = "normal"     # terrain for a new world: normal (vanilla's) or flat
 seed = ""                 # seed for a new world; empty picks a random one
 generation_threads = 0    # terrain threads; 0 = one fewer than the CPU cores
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
+enforce_secure_profile = true   # Java players' chat must be signed with their account's key
 compression_level = 4     # 1-9; chunks are precompressed once, so this mainly affects other packets
 worker_threads = 0        # 0 = one per CPU core
 op_permission_level = 4   # level /op gives (1-4)
@@ -1117,6 +1131,15 @@ identity, so a login naming a player who is already on the console is taken as a
   its online mode no longer works against Flint. The real Mojang and Xbox Live
   services could not be reached from the test machine, so a login with real accounts is
   still to be confirmed.
+- **Signed chat.** [`tools/signed_chat_bot.py`](../tools/signed_chat_bot.py) plays three
+  accounts against [`tools/fake_services.py`](../tools/fake_services.py), a local stand-in for
+  Mojang's session and key services that a vanilla server can be pointed at too. They send
+  chat keys, sign what they say in chat and in commands, and break the rules in every way
+  the server has an answer for (forged, expired and older keys, wrong, missing, repeated and
+  reordered signatures, wrong claims about the messages they saw). Each checks what it gets
+  like the real client: signatures, order, the signature cache. Vanilla 26.4.1 and Flint gave
+  the same 322 lines with `enforce_secure_profile` on, the same 327 with it off, and the same
+  log. With `upgrade` it chats across a live update.
 - **Independent Bedrock client.** The PrismarineJS `bedrock-protocol` client for 1.26.70
   logged in, spawned, decoded all 317 chunks and the StartGame packet, and exchanged chat
   with a Java player. Two of these clients saw each other (player list with their 256×256
@@ -1518,6 +1541,15 @@ identity, so a login naming a player who is already on the console is taken as a
 - Item components: [`tools/item_bot.py`](../tools/item_bot.py) gives an operator one item per
   case with `/give` and records the bytes it arrives as; its `diff` holds Flint's against a
   real vanilla server's. The layouts are in `src/game/wire.rs`, one table for both ways.
+- Every block and item: [`tools/sweep_bot.py`](../tools/sweep_bot.py) has sixteen robot
+  players place every item and click, dig, power, wet, shoot at, cover and stack every block,
+  bare-handed and with every tool, and records the blocks, sounds, level events and entities
+  that come of it; its `diff` holds Flint's file against vanilla's. A full run is about 40,000
+  cases. [`tools/data_bot.py`](../tools/data_bot.py) does the like for items that carry data
+  (placed, picked, broken) and for loot: 70 loot tables with five seeds each fill a barrel
+  with the same items in the same slots on both. `src/game/block_data.rs` holds what a block
+  entity and its item share. Middle clicks (`src/game/sim/pick.rs`) are compared with BDS by
+  the `pick` script of `tools/bedrock_diff`.
 - **Statistics.** Unit tests cover the counters and their save file, the four clocks and
   what a death resets, each way of moving, scores following a statistic, the answer to a
   request, and clicks, kills and sleep counted by the game itself.
@@ -1576,7 +1608,9 @@ identity, so a login naming a player who is already on the console is taken as a
   states the pack gives their models, real leaves never are, and a rod turns in the
   shaft's place until it is broken; a gem crusher opens as a chest with its name, crushes
   the ore put into it while its screen is open and glows meanwhile, is filled and emptied by hoppers and goes on
-  with its work after a reload; on Bedrock the blocks are in StartGame's block list
+  with its work after a reload; logs picked up as one go up and tip over, as block displays
+  riding one entity on Java and falling blocks on Bedrock, and are blocks again where they
+  end, turned, or back where they were when something is in the way; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For

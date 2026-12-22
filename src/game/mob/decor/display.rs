@@ -11,7 +11,7 @@
 //!   last one to click it (`/execute on attacker` and `on target` read those).
 //! - A marker is a position with tags and data for commands; no client ever hears of it.
 
-use super::super::data::Value;
+use super::super::data::{Data, Value};
 use super::super::kinds::{Behavior, Interact, Kind};
 use super::super::scene::Ent;
 use super::super::types_gen::{base, id, meta};
@@ -234,6 +234,25 @@ fn read_brightness(t: Option<&Tag>) -> i32 {
     }
 }
 
+/// `Display.defineSynchedData`: what a new display's data is, which clients know.
+pub fn define(d: &mut Data, ty: u16) {
+    // Vanilla sends only values that differ from the defaults: the air these
+    // entities never use is not one of them.
+    d.define(meta::ENTITY_AIR_SUPPLY, Value::Int(300));
+    d.define(meta::DISPLAY_SCALE, Value::Vec3([1.0; 3]));
+    d.define(meta::DISPLAY_LEFT_ROTATION, Value::Quat([0.0, 0.0, 0.0, 1.0]));
+    d.define(meta::DISPLAY_RIGHT_ROTATION, Value::Quat([0.0, 0.0, 0.0, 1.0]));
+    d.define(meta::DISPLAY_BRIGHTNESS_OVERRIDE, Value::Int(-1));
+    d.define(meta::DISPLAY_VIEW_RANGE, Value::Float(1.0));
+    d.define(meta::DISPLAY_SHADOW_STRENGTH, Value::Float(1.0));
+    d.define(meta::DISPLAY_GLOW_COLOR_OVERRIDE, Value::Int(-1));
+    if ty == id::TEXT_DISPLAY {
+        d.define(meta::TEXT_DISPLAY_LINE_WIDTH, Value::Int(DEFAULT_LINE_WIDTH));
+        d.define(meta::TEXT_DISPLAY_BACKGROUND_COLOR, Value::Int(DEFAULT_BACKGROUND));
+        d.define(meta::TEXT_DISPLAY_TEXT_OPACITY, Value::Byte(255));
+    }
+}
+
 pub struct Display;
 pub static DISPLAY: Display = Display;
 
@@ -241,22 +260,7 @@ impl Behavior for Display {
     fn create(&self, m: &mut Mob) {
         m.no_physics = true;
         m.solid = false;
-        // Vanilla sends only values that differ from the defaults: the air these
-        // entities never use is not one of them.
-        m.data.define(meta::ENTITY_AIR_SUPPLY, Value::Int(300));
-        let d = &mut m.data;
-        d.define(meta::DISPLAY_SCALE, Value::Vec3([1.0; 3]));
-        d.define(meta::DISPLAY_LEFT_ROTATION, Value::Quat([0.0, 0.0, 0.0, 1.0]));
-        d.define(meta::DISPLAY_RIGHT_ROTATION, Value::Quat([0.0, 0.0, 0.0, 1.0]));
-        d.define(meta::DISPLAY_BRIGHTNESS_OVERRIDE, Value::Int(-1));
-        d.define(meta::DISPLAY_VIEW_RANGE, Value::Float(1.0));
-        d.define(meta::DISPLAY_SHADOW_STRENGTH, Value::Float(1.0));
-        d.define(meta::DISPLAY_GLOW_COLOR_OVERRIDE, Value::Int(-1));
-        if m.ty == id::TEXT_DISPLAY {
-            d.define(meta::TEXT_DISPLAY_LINE_WIDTH, Value::Int(DEFAULT_LINE_WIDTH));
-            d.define(meta::TEXT_DISPLAY_BACKGROUND_COLOR, Value::Int(DEFAULT_BACKGROUND));
-            d.define(meta::TEXT_DISPLAY_TEXT_OPACITY, Value::Byte(255));
-        }
+        define(&mut m.data, m.ty);
     }
 
     fn pushable(&self, _m: &Mob) -> bool {
@@ -293,7 +297,10 @@ impl Behavior for Display {
             c.insert("brightness", Tag::Compound(b));
         }
         match m.ty {
-            id::BLOCK_DISPLAY => c.insert("block_state", write_block(block_state(m))),
+            id::BLOCK_DISPLAY => {
+                c.insert("block_state", write_block(block_state(m)));
+                super::moving::save(m, c);
+            }
             id::ITEM_DISPLAY => {
                 let stack = item(m);
                 if !stack.is_empty() {
@@ -344,6 +351,7 @@ impl Behavior for Display {
             id::BLOCK_DISPLAY => {
                 let state = c.get("block_state").map_or(0, read_block);
                 m.data.set(meta::BLOCK_DISPLAY_BLOCK_STATE, Value::State(state));
+                super::moving::load(m, c);
             }
             id::ITEM_DISPLAY => {
                 set_item(m, c.compound("item").map_or(ItemStack::EMPTY, ItemStack::from_nbt));
@@ -395,6 +403,10 @@ pub fn carry_over(old: &Mob, new: &mut Mob) {
         if let Some(c) = clicks_mut(new) {
             c.sized = sized;
         }
+    }
+    // A moving structure is what it was: its viewers have its blocks.
+    if super::moving::of(old).is_some() {
+        new.kind = old.kind.clone();
     }
     new.data = data;
     new.tracker = old.tracker.clone();

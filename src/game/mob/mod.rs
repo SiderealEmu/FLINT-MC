@@ -268,6 +268,15 @@ pub enum Action {
     /// The push of a ram (`RamTarget`), after its `Hurt`: a target that holds a shield against
     /// the goat is flung half as far, and the shield wears a second time.
     RamKnockback { id: i32, target: i32, amount: f32, power: f64, direction: [f64; 2] },
+    /// A copper golem looks for the next chest to visit (sim/copper_golem.rs).
+    GolemSeeksChest { id: i32 },
+    /// A copper golem at a chest: the lid goes up, it looks, and a second later the lid
+    /// comes down and items change hands (`tick`: how long it has been there).
+    GolemAtChest { id: i32, pos: [i32; 3], tick: i32 },
+    /// An iron golem's poppy goes on a copper golem's antenna, if that is bare.
+    GolemGift { to: i32 },
+    /// `CopperGolem.turnToStatue`.
+    GolemBecomesStatue { id: i32 },
     /// `propagateFallToPassengers`: what carried these riders landed after a fall, and they
     /// take it like a fall of their own.
     PassengersFall {
@@ -874,8 +883,8 @@ pub enum Action {
     Spill {
         pos: [i32; 3],
         items: Vec<ItemStack>,
-        /// A loot table that was never opened: its roll scatters with the items.
-        loot: Option<String>,
+        /// A loot table that was never opened, and its seed: its roll scatters with the items.
+        loot: Option<(String, i64)>,
     },
     /// `PiglinAi.angerNearbyPiglins`: the piglins around a player turn on them (a chest
     /// vehicle broken by hand; blocks and screens call `Sim::anger_nearby_piglins` at once).

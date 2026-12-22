@@ -90,11 +90,10 @@ dead, drying out, buckets, helping players who fight beside them), frogs and tad
 (croaking, long leaps, tongues, frogspawn, froglights, growing up, buckets), allays
 (collecting items, note blocks, dancing, duplicating), sniffers (sniffing, digging up
 seeds, laying eggs), goats (ramming, horns, milk, long jumps), armadillos (rolling up,
-scutes), the ender dragon, natural spawning, riding and jockeys.
+scutes), copper golems (sorting chests, rusting, waxing, turning into statues, built from
+a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
-- [ ] Allays: the "You've Got a Friend in Me" advancement (dropped items do not remember who threw them)
-- [ ] `DeathLootTableSeed` (kept with a mob, but its loot is always random)
+- [x] `DeathLootTableSeed`: a mob's own loot table and seed decide what it drops
 - [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
 - [ ] A shulker box's lid pushes what is on it when it opens
 - [ ] Dust from the block that a mob or player lands on after a long fall
@@ -206,7 +205,18 @@ scutes), the ender dragon, natural spawning, riding and jockeys.
 - [x] Bedrock: blocks a piston moves are shown on their way, with the arm
 - [x] Item components Java clients were never sent (fireworks, player heads, container
   contents, custom model data, attributes, foods, tools, mob variants and the rest)
-- [ ] Go through every vanilla block and item and list anything still missing here
+- [x] Every vanilla block and item tried on Flint and on vanilla side by side, about 40,000
+  cases: placed, clicked, dug, powered, wetted, shot at, covered, stacked, and clicked with
+  every tool (`tools/sweep_bot.py`)
+- [x] Pick block (middle click) on both editions, on blocks and entities, with the block's data
+  when a creative player asks for it
+- [x] Items that carry data (names, contents, locks, loot, block states) placed, picked and
+  broken as in vanilla
+- [x] Loot chests: a chest's seed gives the same items in the same slots as in vanilla, and
+  luck and biome-only finds count
+- [ ] Loot without a seed (mobs, blocks, trades) follows the world's random sequences
+  (`random_sequence`, `/random`); Flint rolls plain dice, so the odds are right but the
+  order is not vanilla's
 
 ## Players
 
@@ -267,8 +277,12 @@ scutes), the ender dragon, natural spawning, riding and jockeys.
   biome features; the flat world's Nether and End follow `generate_structures`
 - [x] Light stopped by block shapes: sky and block light do not pass a face a block covers
   whole (a snow layer's or bottom slab's underside, stairs, dirt paths), as in vanilla
-- [ ] server.properties settings Flint still lacks: enforce-secure-profile. Done:
-  generator-settings (layers, biome and structure overrides of a new superflat world, with
+- [x] Signed chat (enforce-secure-profile): players' chat keys, message signatures and the
+  messages each player had seen are checked and passed on as vanilla does, for chat and for
+  /msg, /me, /say and /teammsg. Compared with vanilla in about 65 situations
+- [ ] server.properties settings Flint still lacks: text-filtering-config (it needs an
+  outside filter service). Done:
+  enforce-secure-profile, generator-settings (layers, biome and structure overrides of a new superflat world, with
   vanilla's error lines and half-read settings), the management server (vanilla's JSON-RPC API over
   WebSocket with every method and notification, TLS from a PKCS12 keystore made by keytool or
   OpenSSL 3, status-heartbeat-interval), entity-broadcast-range-percentage,
@@ -302,8 +316,7 @@ scutes), the ender dragon, natural spawning, riding and jockeys.
   boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
   pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with
   Mojang's own texts, kept up to date while the player points and changes what they hold
-  - [ ] Touch button gaps: the mobs Flint does not have yet (copper golems and
-    the like get their buttons with them), dyeing sheep and collars, curing zombie
+  - [ ] Touch button gaps: the mobs Flint does not have yet, dyeing sheep and collars, curing zombie
     villagers, leash knots, furnace and command minecarts
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
   the player, the Nether and the End, vehicles.
@@ -369,7 +382,12 @@ side ([guide](plugin-sdk/README.md)).
   out of the ones that leave room for it, and buckets fill and empty them, on both editions.
   Plugins read what water or lava is somewhere and which way it flows, and take and pour it
   as a bucket does. Tested with scripted clients of both editions.
-- [ ] Plugin entities that hoppers can feed, fluids of a plugin's own, moving structures
+- [x] Blocks that move and turn as one: a plugin picks blocks up from the world with what
+  they hold, moves and turns them smoothly, and puts them down again, turned (lifts,
+  drawbridges, doors, sails), on both editions. Bedrock shows each block at the nearest
+  quarter turn. Tested with scripted clients; the official games still to be tried.
+- [ ] Moving structures one can stand on, ride and bump into
+- [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
 - [ ] More shapes for plugin blocks (upper slabs, posts, panels), more than one property
   of a block's own, blocks that keep data other than items
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the

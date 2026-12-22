@@ -120,7 +120,7 @@ fn values(d: &Synced) -> Vec<i32> {
         ty::CAT => vec![sound("cat_sound_variant", m::CAT_SOUND_VARIANT, CAT_SOUNDS)],
         ty::CHICKEN => vec![climate("chicken_variant", m::CHICKEN_VARIANT), sound("chicken_sound_variant", m::CHICKEN_SOUND_VARIANT, CHICKEN_SOUNDS)],
         ty::COPPER_GOLEM => {
-            vec![d.get(m::COPPER_GOLEM_COPPER_GOLEM_STATE).as_int().clamp(0, 4), 0, d.get(m::COPPER_GOLEM_WEATHER_STATE).as_int().clamp(0, 3)]
+            vec![d.get(m::COPPER_GOLEM_COPPER_GOLEM_STATE).as_int().clamp(0, 4), d.saddled as i32, d.get(m::COPPER_GOLEM_WEATHER_STATE).as_int().clamp(0, 3)]
         }
         ty::COW => vec![climate("cow_variant", m::COW_VARIANT), sound("cow_sound_variant", m::COW_SOUND_VARIANT, COW_SOUNDS)],
         ty::CREAKING => {

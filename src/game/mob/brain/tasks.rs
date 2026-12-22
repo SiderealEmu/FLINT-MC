@@ -614,7 +614,7 @@ pub fn throw_item_with(m: &Mob, cx: &mut Cx, stack: crate::game::ItemStack, targ
     let d = [target[0] - m.pos[0], target[1] - m.pos[1], target[2] - m.pos[2]];
     let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     let vel = if len < 1.0e-5_f32 as f64 { [0.0; 3] } else { [0, 1, 2].map(|i| d[i] / len * velocity[i]) };
-    cx.push(Action::DropItem { pos: [m.pos[0], m.eye()[1] - below_eyes, m.pos[2]], stack, vel: Some(vel) });
+    cx.push(Action::TossItem { pos: [m.pos[0], m.eye()[1] - below_eyes, m.pos[2]], stack, vel, delay: 10, by: m.uuid });
 }
 
 impl Run for MakeLove {

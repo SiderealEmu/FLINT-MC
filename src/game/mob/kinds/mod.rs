@@ -38,6 +38,7 @@ pub mod panda;
 pub mod piglin;
 pub mod piglin_base;
 pub mod piglin_brute;
+pub mod copper_golem;
 pub mod creeper;
 pub mod cube;
 pub mod enderman;
@@ -234,6 +235,8 @@ pub enum Kind {
     Mannequin(Box<super::decor::mannequin::Mannequin>),
     /// Interaction entities: the last hit and the last click (`mob::decor::display`).
     Interaction(Box<super::decor::display::Clicks>),
+    /// A block display that is a moving structure.
+    Moving(Box<super::decor::moving::Moving>),
     /// Pillagers: the loot they carry (`Pillager.inventory`, five slots).
     Pillager {
         inventory: Vec<crate::game::ItemStack>,
@@ -260,6 +263,7 @@ pub enum Kind {
     Guardian(guardian::State),
     Allay(allay::State),
     Armadillo(armadillo::State),
+    CopperGolem(Box<copper_golem::State>),
     /// The wither's heads, its next bout of block breaking and its boss bar.
     Wither(wither::State),
     /// A breeze: whether it is in a leap (`shouldDiscardFriction`).
@@ -1160,6 +1164,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::FROG => return &frog::FROG,
         id::SNIFFER => return &sniffer::SNIFFER,
         id::ARMADILLO => return &armadillo::ARMADILLO,
+        id::COPPER_GOLEM => return &copper_golem::COPPER_GOLEM,
         id::GOAT => return &goat::GOAT,
         id::TADPOLE => return &tadpole::TADPOLE,
         id::BEE => return &bee::BEE,

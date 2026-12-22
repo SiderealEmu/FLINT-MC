@@ -1,10 +1,12 @@
 //! Chat messages as vanilla sends them. A Java client decorates a chat message itself from
 //! the chat type (`minecraft:chat_type`, one of the registries sent at configuration): a
-//! player's own message comes as a player chat packet, what commands say (/say, /me, /msg,
-//! /teammsg) as a disguised one. Bedrock players and the server log get the same decoration
+//! player's own words come as a player chat packet, what a command says for somebody else as
+//! a disguised one. Bedrock players and the server log get the same decoration
 //! done here.
 
+use crate::java::signed::{EXPIRES_AFTER_MS, Signature, now_ms};
 use crate::text::Text;
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// Vanilla's chat types (`ChatType`), by registry name.
@@ -54,8 +56,8 @@ impl Kind {
     }
 }
 
-/// A player's own chat message (Java's player chat packet). Flint does not sign chat, so
-/// it goes out unsigned, as from an offline-mode vanilla server.
+/// A message as its sender wrote it (`PlayerChatMessage`; Java's player chat packet), with
+/// their signature when their client signs chat (java/signed.rs).
 #[derive(Clone, Debug)]
 pub struct Signed {
     pub sender: Uuid,
@@ -63,7 +65,23 @@ pub struct Signed {
     /// Milliseconds since the epoch and the salt (0 for an unsigned message).
     pub timestamp: i64,
     pub salt: i64,
+    /// Its number in the sender's chat session (0 for an unsigned message).
+    pub index: i32,
+    pub signature: Option<Signature>,
+    /// The messages its sender had seen last.
+    pub last_seen: Arc<[Signature]>,
 }
+
+impl Signed {
+    /// `PlayerChatMessage.unsigned`: said now, with salt 0.
+    pub fn unsigned(sender: Uuid, body: String, now: i64) -> Signed {
+        Signed { sender, body, timestamp: now, salt: 0, index: 0, signature: None, last_seen: Arc::new([]) }
+    }
+}
+
+/// The signed message arguments of a command, by argument name. None for a command that
+/// came without any word on signatures.
+pub type SignedArgs = Option<Vec<(Box<str>, Signed)>>;
 
 /// One chat message for one or more players.
 #[derive(Clone, Debug)]
@@ -74,14 +92,36 @@ pub struct Line {
     /// Whom a /msg went to, or the team of a /teammsg.
     pub target: Option<Text>,
     pub content: Text,
-    /// Set for a player's chat message (a player chat packet on Java); commands' messages
-    /// go out disguised.
+    /// Set for a player's own words, in chat or in a command their client signed (a player
+    /// chat packet on Java); other commands' messages go out disguised.
     pub player: Option<Signed>,
 }
 
 impl Line {
     pub fn new(kind: Kind, name: Text, target: Option<Text>, content: Text) -> Line {
         Line { kind, name, target, content, player: None }
+    }
+
+    /// With the words of the player who said it, if their client sent them signed.
+    pub fn signed(self, player: Option<Signed>) -> Line {
+        Line { player, ..self }
+    }
+
+    /// What the server shows instead of the signed text, if it differs (selectors filled in,
+    /// a plugin's changes).
+    pub fn unsigned_content(&self) -> Option<&Text> {
+        self.player.as_ref().and_then(|p| (self.content != Text::plain(p.body.clone())).then_some(&self.content))
+    }
+
+    /// `PlayerList.verifyChatTrusted`: signed, and not long ago. The log marks the rest.
+    pub fn trusted(&self, now: i64) -> bool {
+        self.player.as_ref().is_some_and(|p| p.signature.is_some() && now <= p.timestamp + EXPIRES_AFTER_MS)
+    }
+
+    /// The message in the log (`logChatMessage`).
+    pub fn log(&self) {
+        let mark = if self.trusted(now_ms()) { "" } else { "[Not Secure] " };
+        log::info!("{mark}{}", self.text().to_plain());
     }
 
     /// What Bedrock players and the log see.

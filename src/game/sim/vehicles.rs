@@ -280,7 +280,7 @@ impl Sim {
         let at = m.pos;
         // The screen's title is the entity's display name (hover and insertion included).
         let title = self.display_name(vehicle).0;
-        self.unpack_vehicle_loot(vehicle);
+        self.unpack_vehicle_loot(vehicle, Some(player));
         self.close_screen(player, false);
         let Some(p) = self.players.get_mut(&player) else { return };
         let window = p.next_window();
@@ -299,20 +299,16 @@ impl Sim {
 
     /// `unpackChestVehicleLootTable`: a vehicle chest with a loot table fills when first
     /// opened (or broken).
-    pub(super) fn unpack_vehicle_loot(&mut self, vehicle: i32) {
+    pub(super) fn unpack_vehicle_loot(&mut self, vehicle: i32, by: Option<i32>) {
         let Some(m) = self.mobs.list.get_mut(&vehicle) else { return };
         let pos = m.pos;
         let Some(chest) = mob::vehicle::chest_mut(m) else { return };
         let Some(table) = chest.loot_table.take() else { return };
-        chest.loot_seed = 0;
-        let rolled = {
-            let sim = std::cell::RefCell::new(&mut *self);
-            let explore = |req: &crate::game::loot::ExploreMap| sim.borrow_mut().explore_map(req);
-            let ctx = crate::game::loot::Ctx { origin: Some(pos), explore: Some(&explore), ..Default::default() };
-            crate::game::loot::roll(&table, &ctx)
-        };
+        let seed = std::mem::take(&mut chest.loot_seed);
+        let mut items = std::mem::take(&mut chest.items);
+        self.fill_loot(&mut items, &table, seed, pos, by);
         if let Some(chest) = self.mobs.list.get_mut(&vehicle).and_then(|m| mob::vehicle::chest_mut(m)) {
-            crate::game::loot::fill(&mut chest.items, rolled);
+            chest.items = items;
             chest.version = chest.version.wrapping_add(1);
         }
     }
