@@ -96,7 +96,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] `DeathLootTableSeed`: a mob's own loot table and seed decide what it drops
 - [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
 - [ ] A shulker box's lid pushes what is on it when it opens
-- [ ] Dust from the block that a mob or player lands on after a long fall
+- [x] Dust from the block that a mob or player lands on after a long fall
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
   shears), a donkey's chest, the horse's screen, steering and jumping on both editions, the
@@ -263,7 +263,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   and traded, but do nothing yet)
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
-- [ ] Vanilla's third experiment for new worlds, `redstone_experiments`
+- [x] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and

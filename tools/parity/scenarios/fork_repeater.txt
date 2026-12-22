@@ -1,0 +1,80 @@
+# A wire that a repeater drives forks, in all four directions; each arm fires a piston,
+# and the two pistons want the same cell: the arm that was told first gets it.
+# (Vanilla decides by where in the world it stands; with redstone_experiments always the left.)
+origin 4096 0 0
+area 0 -60 0 31 -60 31
+set 7 -60 10 redstone_wire
+set 8 -60 10 redstone_wire
+set 9 -60 10 redstone_wire
+set 7 -60 9 repeater[facing=north]
+set 10 -60 10 piston[facing=north]
+set 10 -60 9 stone
+set 7 -60 6 redstone_wire
+set 8 -60 6 redstone_wire
+set 9 -60 6 redstone_wire
+set 7 -60 7 repeater[facing=south]
+set 10 -60 6 piston[facing=south]
+set 10 -60 7 stone
+set 5 -60 8 redstone_wire
+set 6 -60 8 redstone_wire
+set 7 -60 8 redstone_wire
+set 4 -60 8 repeater[facing=west]
+set 21 -60 7 redstone_wire
+set 21 -60 8 redstone_wire
+set 21 -60 9 redstone_wire
+set 22 -60 7 repeater[facing=east]
+set 21 -60 10 piston[facing=east]
+set 22 -60 10 stone
+set 25 -60 7 redstone_wire
+set 25 -60 8 redstone_wire
+set 25 -60 9 redstone_wire
+set 24 -60 7 repeater[facing=west]
+set 25 -60 10 piston[facing=west]
+set 24 -60 10 stone
+set 23 -60 5 redstone_wire
+set 23 -60 6 redstone_wire
+set 23 -60 7 redstone_wire
+set 23 -60 4 repeater[facing=north]
+set 24 -60 21 redstone_wire
+set 23 -60 21 redstone_wire
+set 22 -60 21 redstone_wire
+set 24 -60 22 repeater[facing=south]
+set 21 -60 21 piston[facing=south]
+set 21 -60 22 stone
+set 24 -60 25 redstone_wire
+set 23 -60 25 redstone_wire
+set 22 -60 25 redstone_wire
+set 24 -60 24 repeater[facing=north]
+set 21 -60 25 piston[facing=north]
+set 21 -60 24 stone
+set 26 -60 23 redstone_wire
+set 25 -60 23 redstone_wire
+set 24 -60 23 redstone_wire
+set 27 -60 23 repeater[facing=east]
+set 10 -60 24 redstone_wire
+set 10 -60 23 redstone_wire
+set 10 -60 22 redstone_wire
+set 9 -60 24 repeater[facing=west]
+set 10 -60 21 piston[facing=west]
+set 9 -60 21 stone
+set 6 -60 24 redstone_wire
+set 6 -60 23 redstone_wire
+set 6 -60 22 redstone_wire
+set 7 -60 24 repeater[facing=east]
+set 6 -60 21 piston[facing=east]
+set 7 -60 21 stone
+set 8 -60 26 redstone_wire
+set 8 -60 25 redstone_wire
+set 8 -60 24 redstone_wire
+set 8 -60 27 repeater[facing=south]
+step 1
+set 3 -60 8 redstone_block
+set 23 -60 3 redstone_block
+set 28 -60 23 redstone_block
+set 8 -60 28 redstone_block
+step 8
+set 3 -60 8 air
+set 23 -60 3 air
+set 28 -60 23 air
+set 8 -60 28 air
+step 6

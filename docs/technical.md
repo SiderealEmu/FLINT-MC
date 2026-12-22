@@ -534,8 +534,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   as they join, `/datapack` lists only packs whose experiments are on and refuses the
   others with vanilla's words. The `trade_rebalance` experiment works the same way: its
   villager trades by biome and its chest loot come out of the server jar with the rest of
-  vanilla's data. The third one, `redstone_experiments`, is not played yet: a world asked
-  for with it is made without it, with a warning in the log.
+  vanilla's data. The third one is `redstone_experiments`
+  (`sim/wire_experiment.rs`): one wire works out a whole line at once, each wire in it
+  changes only once, and block updates know which way they travel. Whatever a line powers
+  then hears of it in the order the signal runs, left before right, instead of in an order
+  that depends on where in the world the line lies.
 - What lands after a fall with someone on it passes the fall on, as in vanilla: riders of
   carts and of most mobs take it like a fall of their own, a horse's rider only when it
   hurt the horse, and a boat's never.

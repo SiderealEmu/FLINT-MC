@@ -312,6 +312,9 @@ mod redstone;
 #[cfg(test)]
 mod redstone_tests;
 mod tripwire;
+mod wire_experiment;
+#[cfg(test)]
+mod wire_experiment_tests;
 mod update;
 mod work;
 mod levels;
