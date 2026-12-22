@@ -354,7 +354,7 @@ fn dispensers_feed_light_and_shear_it() {
     assert_eq!((stack.count, inside(&t, c)), (2, "tnt"));
     assert!(!t.dispense_into_cube([0, -60, 0], &mut stack), "it has one");
     run(&mut t, 1);
-    assert!(t.dispenser_shears([0, -60, 0]));
+    assert!(t.dispenser_shears([0, -60, 0], &crate::game::item::ItemStack::EMPTY));
     assert_eq!((inside(&t, c), dropped(&t, "tnt")), ("air", 1));
     run(&mut t, 1);
     assert!(!t.dispense_ignites_cube([0, -60, 0]), "nothing to light");
@@ -362,7 +362,7 @@ fn dispensers_feed_light_and_shear_it() {
     run(&mut t, 1);
     assert!(t.dispense_ignites_cube([0, -60, 0]));
     assert!(sulfur::primed(at(&t, c)));
-    assert!(!t.dispenser_shears([0, -60, 0]), "too late");
+    assert!(!t.dispenser_shears([0, -60, 0], &crate::game::item::ItemStack::EMPTY), "too late");
 }
 
 #[test]

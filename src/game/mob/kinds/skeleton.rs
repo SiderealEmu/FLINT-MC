@@ -5,6 +5,7 @@
 //! wither skeletons fight with stone swords that wither, and set their arrows on fire.
 //! Skeletons in powder snow turn into strays.
 
+use crate::game::mob::drops::{self, About};
 use super::super::difficulty::{self, Local};
 use super::super::goals::basic::{LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
 use super::super::goals::combat::{AvoidEntity, MeleeAttack};
@@ -260,15 +261,15 @@ impl Behavior for Skeleton {
         }
         combat::do_hurt_target_then(m, cx, target, on_hit);
     }
-    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8) -> bool {
+    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8, tool: &ItemStack) -> bool {
         let ready = self.kind == Sk::Bogged && !m.data.bool(meta::BOGGED_SHEARED);
         if ready {
-            shear_bogged(m, cx, source);
+            shear_bogged(m, cx, source, tool);
         }
         ready
     }
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
-        if super::animal::is_shears(item.id) && self.shear(m, cx, 7) {
+        if super::animal::is_shears(item.id) && self.shear(m, cx, 7, item) {
             super::animal::shorn(m, cx, player);
             return Interact::Damage(1);
         }
@@ -343,12 +344,13 @@ pub fn sheared(m: &Mob) -> bool {
 }
 
 /// `Bogged.shear`: mushrooms from the shearing loot table pop off its head.
-pub fn shear_bogged(m: &mut Mob, cx: &mut Cx, source: u8) {
+pub fn shear_bogged(m: &mut Mob, cx: &mut Cx, source: u8, tool: &ItemStack) {
     cx.push(Action::SoundFrom { id: m.id, java: "entity.bogged.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None, except: None });
-    let ctx = crate::game::loot::Ctx { origin: Some(m.pos), random: cx.scene.loot_dice(0), ..Default::default() };
-    let y = m.pos[1] + m.bb().max[1] - m.bb().min[1];
-    for drop in crate::game::loot::roll("shearing/bogged", &ctx) {
-        cx.push(Action::DropItem { pos: [m.pos[0], y, m.pos[2]], stack: drop, vel: None });
-    }
-    m.data.set_bool(meta::BOGGED_SHEARED, true);
+    drops::roll(m, cx, "shearing/bogged", About::Shearing(tool.clone()), |m, cx, got| {
+        let y = m.pos[1] + m.bb().max[1] - m.bb().min[1];
+        for stack in got {
+            cx.push(Action::DropItem { pos: [m.pos[0], y, m.pos[2]], stack, vel: None });
+        }
+        m.data.set_bool(meta::BOGGED_SHEARED, true);
+    });
 }

@@ -2,6 +2,7 @@
 //! and protection, knockback, death and drops, healing, and effects.
 
 use super::types_gen::{attr, base};
+use super::drops::{self, About};
 use super::{Action, Cx, Damage, Mob, MobType, OnHit, slot};
 use crate::game::DamageKind;
 use crate::game::ItemStack;
@@ -476,12 +477,13 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
     // creeper: the first victim whose table gives something).
     if let Some(k) = killer.and_then(|k| cx.scene.get(k)).filter(|k| k.has(super::scene::Ent::CHARGED)) {
         if cx.mob_drops {
-            let this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
-            let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
-            let items = crate::game::loot::roll("charged_creeper/root", &ctx);
-            if !items.is_empty() {
-                cx.push(Action::ChargedKill { creeper: k.id, pos: m.pos, items });
-            }
+            let creeper = k.id;
+            let seed = m.death_loot.as_ref().map_or(0, |l| l.1);
+            drops::roll(m, cx, "charged_creeper/root", About::Death { damage: d, killer: None, seed }, move |m, cx, items| {
+                if !items.is_empty() {
+                    cx.push(Action::ChargedKill { creeper, pos: m.pos, items });
+                }
+            });
         }
     }
     // A wither kill grows a wither rose (`createWitherRose`).
@@ -499,26 +501,11 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
     let by_player = m.last_hurt_by_player_time > 0;
     let looting = d.attacker.and_then(|a| cx.scene.get(a)).map_or(0, |e| e.looting);
     if m.b.drops_loot(m) && cx.mob_drops {
-        if m.loot_table().is_some() {
-            let raided = m.raider.is_some() && super::kinds::raider::has_raid(m, cx);
-            let this = loot_view(m, m.vehicle.and_then(|v| cx.scene.get(v)).map(|v| v.ty), raided);
-            let attacker = d.attacker.and_then(|a| cx.scene.get(a)).map(attacker_view);
-            let direct = d.direct.filter(|_| d.direct != d.attacker).and_then(|a| cx.scene.get(a)).map(attacker_view);
-            let ctx = loot::Ctx {
-                killed_by_player: by_player,
-                looting,
-                origin: Some(m.pos),
-                this: Some(&this),
-                attacker: attacker.as_ref(),
-                direct: if d.direct == d.attacker { attacker.as_ref() } else { direct.as_ref() },
-                damage: Some(d.kind),
-                random: cx.scene.loot_dice(m.death_loot.as_ref().map_or(0, |l| l.1)),
-                ..Default::default()
-            };
-            let drops = m.loot_table().map(|t| loot::roll(t, &ctx)).unwrap_or_default();
-            for s in drops {
-                drop_item(m, cx, s);
-            }
+        if let Some(table) = m.loot_table().map(str::to_string) {
+            // (A player who has left gets no credit.)
+            let killer = m.last_hurt_by_player.filter(|_| by_player).and_then(|p| cx.scene.player_by_uuid(p.1)).map(|p| p.id);
+            let seed = m.death_loot.as_ref().map_or(0, |l| l.1);
+            drops::drop(m, cx, &table, About::Death { damage: *d, killer, seed });
         }
         m.b.drop_custom_loot(m, cx, d, by_player, looting);
         // Looting works on this for players alone (and by the tables in `cx.guard`, on a

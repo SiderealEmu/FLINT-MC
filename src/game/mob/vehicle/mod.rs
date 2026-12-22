@@ -190,13 +190,13 @@ impl Chest {
         if !cx.entity_drops {
             return;
         }
-        let items: Vec<ItemStack> = self.items.iter_mut().map(std::mem::take).filter(|s| !s.is_empty()).collect();
+        let items: Vec<ItemStack> = self.items.iter_mut().map(std::mem::take).collect();
         self.version = self.version.wrapping_add(1);
         // getChestVehicleItem unpacks the loot table first: a chest that was never opened
         // spills its loot.
         let loot = self.loot_table.take().map(|t| (t, std::mem::take(&mut self.loot_seed)));
-        if !items.is_empty() || loot.is_some() {
-            cx.push(Action::Spill { pos: m.block_pos(), items, loot });
+        if items.iter().any(|s| !s.is_empty()) || loot.is_some() {
+            cx.push(Action::Spill { pos: m.pos, items, loot });
         }
     }
 }

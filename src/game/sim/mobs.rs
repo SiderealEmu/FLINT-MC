@@ -1373,6 +1373,12 @@ impl Sim {
                         }
                     }
                 }
+                Action::Roll(r) => {
+                    let got = self.mob_loot(&r);
+                    if let Some(m) = self.mobs.list.get_mut(&r.id) {
+                        (r.then.0)(m, &mut env.cx(region, scene, &mut more), got);
+                    }
+                }
                 Action::DropItem { pos, stack, vel } => {
                     if !stack.is_empty() {
                         let vel = vel.unwrap_or_else(|| [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1]);
@@ -1757,11 +1763,9 @@ impl Sim {
                 Action::Eject { vehicle } => self.eject_passengers(vehicle),
                 Action::Spill { pos, mut items, loot } => {
                     if let Some((table, seed)) = loot {
-                        let mut slots = vec![ItemStack::EMPTY; 27];
-                        self.fill_loot(&mut slots, &table, seed, [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5], None);
-                        items.extend(slots.into_iter().filter(|s| !s.is_empty()));
+                        self.fill_loot(&mut items, &table, seed, pos, None);
                     }
-                    self.drop_contents(pos, items)
+                    self.drop_contents(pos.map(|v| v.floor() as i32), items)
                 }
                 Action::OpenVehicle { player, vehicle } => self.open_vehicle(player, vehicle),
                 Action::AngerPiglins { player, only_if_seen } => {

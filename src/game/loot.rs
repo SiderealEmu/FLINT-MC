@@ -288,7 +288,66 @@ pub type PackFiles = HashMap<String, Option<Arc<Value>>>;
 /// Replace the data packs' loot tables and item modifiers (at startup and on `/reload`),
 /// returning the ones they replace.
 pub fn replace_pack_files(files: PackFiles) -> PackFiles {
-    std::mem::replace(&mut *packs().write(), files)
+    let before = std::mem::replace(&mut *packs().write(), files);
+    outsiders().lock().clear();
+    before
+}
+
+/// The tables `from_outside` has looked at, by the plugins' changes and their id.
+fn outsiders() -> &'static Mutex<HashMap<(usize, String), bool>> {
+    static O: OnceLock<Mutex<HashMap<(usize, String), bool>>> = OnceLock::new();
+    O.get_or_init(Default::default)
+}
+
+/// Whether a table, or anything it names, is a data pack's or a plugin's. Those may ask for
+/// anything there is in the world (`Ctx.world`); vanilla's get by with what else a `Ctx` holds.
+pub fn from_outside(table: &str) -> bool {
+    let changes = crate::plugin::loot::get();
+    let id = strip(table);
+    if !id.contains(':') && changes.is_empty() && packs().read().is_empty() {
+        return false;
+    }
+    let key = (changes.as_ptr() as usize, id.to_string());
+    if let Some(known) = outsiders().lock().get(&key) {
+        return *known;
+    }
+    let outside = is_outside(id, &mut Vec::new());
+    outsiders().lock().insert(key, outside);
+    outside
+}
+
+fn is_outside(table: &str, seen: &mut Vec<String>) -> bool {
+    let id = strip(table);
+    if id.contains(':') || crate::plugin::loot::changes(id) || packs().read().contains_key(&format!("loot_table/minecraft:{id}")) {
+        return true;
+    }
+    if seen.iter().any(|s| s == id) {
+        return false;
+    }
+    seen.push(id.to_string());
+    load_file("loot_table", id).is_some_and(|t| names_outside(&t, seen))
+}
+
+/// Whether part of one of vanilla's tables names something that a data pack replaced.
+fn names_outside(v: &Value, seen: &mut Vec<String>) -> bool {
+    match v {
+        Value::String(s) if s.starts_with('#') => false,
+        Value::String(s) => {
+            let id = strip(s);
+            let p = packs().read();
+            ["predicate", "item_modifier", "slot_source"].iter().any(|kind| p.contains_key(&format!("{kind}/minecraft:{id}")))
+        }
+        Value::Array(l) => l.iter().any(|v| names_outside(v, seen)),
+        Value::Object(o) => {
+            let table = o.get("type").and_then(Value::as_str).is_some_and(|t| strip(t) == "loot_table");
+            let named = |v: &Value, seen: &mut Vec<String>| v.as_str().is_some_and(|t| is_outside(t, seen));
+            table && o.get("value").is_some_and(|v| match v {
+                Value::Array(l) => l.iter().any(|v| named(v, seen)),
+                v => named(v, seen),
+            }) || o.values().any(|v| names_outside(v, seen))
+        }
+        _ => false,
+    }
 }
 
 /// Every id of a kind ("loot_table", "item_modifier"): vanilla's and the data packs', sorted.
@@ -673,7 +732,13 @@ fn produce(e: &Value, ctx: &Ctx, out: Out) {
                 }
             }
         }
-        _ => {} // empty, other dynamic drops (shulker contents go through copy_components)
+        // What is in a shulker box (`ShulkerBoxBlock.getDrops`).
+        "dynamic" if strip(e["name"].as_str().unwrap_or("")) == "contents" => {
+            if let Some(be) = ctx.block_entity.filter(|_| ctx.block_state.is_some_and(|s| crate::data::blocks::registry().block_of(s).name.ends_with("shulker_box"))) {
+                super::container::read_items(be.list("Items"), 27).into_iter().for_each(|s| out(Rolled::new(s)));
+            }
+        }
+        _ => {} // empty, and what this block does not have
     }
 }
 
