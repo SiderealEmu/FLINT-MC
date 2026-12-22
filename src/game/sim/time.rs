@@ -4,6 +4,7 @@
 use super::Sim;
 use crate::game::time::{self, Clocks, MoveResult, TimeSync};
 use crate::game::Event;
+use std::sync::Arc;
 
 #[allow(dead_code)] // the /time and /weather calls are used by the commands
 impl Sim {
@@ -19,12 +20,23 @@ impl Sim {
             self.send_time(clocks);
         }
         if let Some(w) = changes.weather {
-            self.broadcast(Event::Weather(w));
+            let ev = Arc::new(Event::Weather(w));
+            for p in self.players.all().filter(|p| p.own_weather.is_none()) {
+                let _ = p.tx.send(ev.clone());
+            }
         }
     }
 
     fn send_time(&self, clocks: Clocks) {
-        self.broadcast(Event::Time(TimeSync { game_time: self.world.game_time() as i64, clocks }));
+        let t = TimeSync { game_time: self.world.game_time() as i64, clocks };
+        let ev = Arc::new(Event::Time(t.clone()));
+        for p in self.players.all() {
+            if p.own_time.is_some() {
+                p.send(Event::Time(Self::time_for(p, t.clone())));
+            } else {
+                let _ = p.tx.send(ev.clone());
+            }
+        }
     }
 
     /// Everything a joining player needs to know about the time.

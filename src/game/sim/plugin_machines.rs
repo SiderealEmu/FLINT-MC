@@ -124,9 +124,60 @@ impl Sim {
         met
     }
 
+    /// Set one slot of the block at `pos` (its items are live), by the block's own rules: a
+    /// disc starts to play, food to cook, a bookshelf shows its books, a furnace given
+    /// another thing to smelt starts over. An error says what may not go in.
+    pub(super) fn fill_slot(&mut self, pos: [i32; 3], slot: usize, stack: ItemStack) -> Result<(), String> {
+        let c = self.containers.get_mut(&pos).ok_or("that block holds no items")?;
+        let (ty, n) = (c.ty, c.items.len());
+        if slot >= n {
+            return Err(format!("slot {slot} is not 0..{n}"));
+        }
+        if stack.count > 1 && matches!(ty, "jukebox" | "chiseled_bookshelf" | "lectern" | "campfire") {
+            return Err(format!("a {} holds one item in a slot", ty.replace('_', " ")));
+        }
+        match ty {
+            "jukebox" if stack.is_empty() || crate::game::blockfx::tables::song_of(&stack).is_some() => self.jukebox_set(pos, stack),
+            "jukebox" => return Err("only music discs go into a jukebox".into()),
+            "chiseled_bookshelf" if stack.is_empty() || super::bookshelf::is_book(&stack) => self.bookshelf_set(pos, slot, stack),
+            "chiseled_bookshelf" => return Err("only books go into a chiseled bookshelf".into()),
+            "shelf" => self.shelf_set(pos, slot, stack),
+            "lectern" => return if self.lectern_put(pos, stack) { Ok(()) } else { Err("only written books and books and quills go on a lectern".into()) },
+            "campfire" => return if self.campfire_set(pos, slot, stack) { Ok(()) } else { Err("that does not cook on a campfire".into()) },
+            _ => {
+                if let Some(m) = &mut c.machine {
+                    m.slot_set(slot, &c.items[slot], &stack);
+                    c.machine_dirty = true;
+                }
+                c.items[slot] = stack;
+                c.version = c.version.wrapping_add(1);
+                // Comparators read containers.
+                self.contents_changed(pos);
+            }
+        }
+        Ok(())
+    }
+
+    /// The kind of a block that a hand puts things on and no hopper reaches, its items live.
+    fn by_hand(&mut self, pos: [i32; 3]) -> Option<&'static str> {
+        let ty = crate::data::block_entities::of_block(registry().block_of(self.bs(pos)).name).filter(|t| matches!(*t, "campfire" | "lectern"))?;
+        self.load_container(pos);
+        Some(ty)
+    }
+
     /// Put a stack into the container at `pos` as a hopper would, through `face` (None: any
     /// slot): what is left. None when nothing there holds items.
     pub(super) fn put_into(&mut self, pos: [i32; 3], mut stack: ItemStack, face: Option<Face>) -> Option<ItemStack> {
+        if let (None, Some(ty)) = (face, self.by_hand(pos)) {
+            if ty == "campfire" {
+                while !stack.is_empty() && self.campfire_place_food(pos, &stack) {
+                    stack.shrink(1);
+                }
+            } else if self.containers.get(&pos).is_some_and(|c| c.items[0].is_empty()) && !stack.is_empty() && self.lectern_put(pos, stack.with_count(1)) {
+                stack.shrink(1);
+            }
+            return Some(stack);
+        }
         let inv = self.container_at(pos)?;
         // A slot takes a stack at a time: more than that goes in piece by piece.
         while !stack.is_empty() {
@@ -144,6 +195,17 @@ impl Sim {
     /// through `face` (None: any slot): the first item `wanted` says yes to. None when
     /// nothing there holds items.
     pub(super) fn take_out_of(&mut self, pos: [i32; 3], count: u8, face: Option<Face>, wanted: impl Fn(&ItemStack) -> bool) -> Option<ItemStack> {
+        if let (None, Some(_)) = (face, self.by_hand(pos)) {
+            let items = self.containers.get(&pos)?.items.clone();
+            let mut out = ItemStack::EMPTY;
+            for (slot, s) in items.into_iter().enumerate() {
+                if !s.is_empty() && wanted(&s) && out.count < count.min(s.max_stack()) && (out.is_empty() || out.stacks_with(&s)) {
+                    self.fill_slot(pos, slot, ItemStack::EMPTY).ok()?;
+                    out = s.with_count(out.count + 1);
+                }
+            }
+            return Some(out);
+        }
         let inv = self.container_at(pos)?;
         let slots: Vec<usize> = match face {
             Some(f) => inv.slots(f).to_vec(),

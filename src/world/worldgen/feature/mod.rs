@@ -5,6 +5,7 @@
 //! A configured feature is a `dyn Place`; a placed feature is a feature plus placement
 //! modifiers (`placement.rs`). Both come from the datapack and are parsed once.
 
+pub mod added;
 pub mod basic;
 pub mod cave;
 pub mod dripstone;
@@ -86,6 +87,18 @@ pub fn unported_types() -> Vec<String> {
     let mut v: Vec<String> = unported().lock().unwrap().iter().cloned().collect();
     v.sort();
     v
+}
+
+/// The first feature type in a feature's JSON that is not ported, once it was read.
+fn unported_in(v: &Value) -> Option<String> {
+    match v {
+        Value::Object(m) => {
+            let own = m.get("type").and_then(|t| t.as_str()).map(strip).filter(|t| unported().lock().unwrap().contains(*t));
+            own.map(String::from).or_else(|| m.values().find_map(unported_in))
+        }
+        Value::Array(a) => a.iter().find_map(unported_in),
+        _ => None,
+    }
 }
 
 fn unported() -> &'static Mutex<HashSet<String>> {
@@ -439,13 +452,20 @@ impl Decorator {
     /// `applyBiomeDecoration` for the region's centre chunk. `structures` (when structures
     /// are on): the generator and the chunk's references (`structure::chunk_references`).
     pub fn decorate(&self, l: &mut Region, structures: Option<(&super::terrain::Generator, &[(usize, Vec<super::structure::Shared>)])>) {
-        self.decorate_steps(l, structures, u32::MAX)
+        self.decorate_steps(l, structures, u32::MAX, &[])
     }
 
     /// `decorate` for the generation steps whose bit is set in `steps` only. Each feature's
     /// random is seeded from its own index and step, so the features of the steps that do
-    /// run land where they would have with every step running.
-    pub fn decorate_steps(&self, l: &mut Region, structures: Option<(&super::terrain::Generator, &[(usize, Vec<super::structure::Shared>)])>, steps: u32) {
+    /// run land where they would have with every step running. `added`: features no biome has,
+    /// each at the end of its step (`added`).
+    pub fn decorate_steps(
+        &self,
+        l: &mut Region,
+        structures: Option<(&super::terrain::Generator, &[(usize, Vec<super::structure::Shared>)])>,
+        steps: u32,
+        added: &[Arc<added::Added>],
+    ) {
         let f: &Features = match &self.features {
             Some(f) => f,
             None => Features::get(),
@@ -473,11 +493,9 @@ impl Decorator {
             if let Some((g, refs)) = structures {
                 super::structure::place_step(g, l, refs, step, &mut random, dec);
             }
-            if step >= self.steps.len() {
-                continue;
-            }
-            let (ids, map) = &self.steps[step];
             todo.clear();
+            let none = Default::default();
+            let (ids, map) = self.steps.get(step).unwrap_or(&none);
             for &b in &biomes {
                 if let Some(list) = f.steps[b].get(step) {
                     for id in list {
@@ -506,6 +524,10 @@ impl Decorator {
                     #[cfg(test)]
                     super::rand::TRACE_RNG.with(|t| t.set(false));
                 }
+            }
+            for a in added.iter().filter(|a| a.step == step) {
+                random.set_feature_seed(dec, a.index(), step as i32);
+                a.placed.place(f, l, &mut random, origin, false);
             }
         }
     }
@@ -825,7 +847,8 @@ mod tests {
         errors.dedup();
         assert!(errors.is_empty(), "{errors:#?}");
         let unported = super::unported().lock().unwrap().clone();
-        let unported: Vec<_> = unported.into_iter().collect();
+        // (But for the one the tests of `added` make up.)
+        let unported: Vec<_> = unported.into_iter().filter(|t| t != "volcano").collect();
         assert!(unported.is_empty(), "{unported:?}");
     }
 

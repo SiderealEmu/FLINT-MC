@@ -17,7 +17,7 @@ impl Sim {
             return;
         }
         // Only a player that may fly flies (`Abilities.flying` needs `mayfly`).
-        let flying = p.flying && matches!(p.gamemode, 1 | 3);
+        let flying = p.is_flying();
         let passenger = p.vehicle.is_some();
         let sprinting = p.sprinting;
         let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];

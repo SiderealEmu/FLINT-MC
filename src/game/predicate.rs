@@ -555,6 +555,24 @@ pub fn tag_members(dir: &str, id: &str) -> Option<Vec<String>> {
     r
 }
 
+/// Whether a tag of a registry lists an id.
+pub fn in_tag(dir: &str, tag: &str, id: &str) -> bool {
+    if let Some(members) = tag_cache().read().get(&format!("{dir}#{tag}")) {
+        return members.as_ref().is_some_and(|m| m.iter().any(|e| e == id));
+    }
+    tag_members(dir, tag).is_some_and(|m| m.iter().any(|e| e == id))
+}
+
+#[test]
+fn tags_list_ids() {
+    // Twice: the first lookup reads the tag, the next finds it read.
+    for _ in 0..2 {
+        assert!(in_tag("block", "minecraft:logs", "minecraft:oak_log") && !in_tag("block", "minecraft:logs", "minecraft:stone"));
+        assert!(in_tag("entity_type", "minecraft:skeletons", "minecraft:stray") && !in_tag("item", "minecraft:no_such_tag", "minecraft:stick"));
+    }
+    assert!(tag_members("worldgen/biome", "minecraft:is_forest").is_some_and(|m| m.contains(&"minecraft:birch_forest".to_string())));
+}
+
 /// Whether a registry has an element (the registries predicates name).
 pub fn element_exists(reg: &str, id: &str) -> bool {
     let Some(short) = id.strip_prefix("minecraft:") else {
