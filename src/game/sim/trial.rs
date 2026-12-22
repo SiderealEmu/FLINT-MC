@@ -643,7 +643,8 @@ impl Sim {
                 self.start_riding(r, id, true);
             }
         }
-        self.run_mob_actions(&env, &scene, &region, out);
+        drop(scene);
+        self.run_mob_actions(&env, &region, out);
         // `FlameParticle.encode`: ordinary flames or soul fire.
         self.trial_event(p, 3011, ominous as i32);
         self.trial_event(bp, 3012, ominous as i32);

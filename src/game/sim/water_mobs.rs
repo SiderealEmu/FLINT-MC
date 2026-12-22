@@ -132,7 +132,8 @@ impl Sim {
         bucket::pour_out(&mut m, bucket);
         mob::tick::play_ambient_sound(&mut m, &mut cx);
         self.add_mob(m);
-        self.run_mob_actions(&env, &scene, &region, out);
+        drop(scene);
+        self.run_mob_actions(&env, &region, out);
         self.game_event_at(GameEvent::EntityPlace, p, GameCtx::maybe(user));
     }
 }

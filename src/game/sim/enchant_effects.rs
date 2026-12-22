@@ -181,55 +181,38 @@ impl Sim {
         tags().block("soul_speed_blocks").is_some_and(|t| t.contains(kind::block(s)))
     }
 
-    /// The same for the boots of mobs, and for sulfur cubes with blue ice inside: where a
-    /// mob is before it moves this tick (`baseTick`).
-    pub(super) fn mob_boots_tick(&mut self) {
-        let mut frozen = Vec::new();
-        let mut souls = Vec::new();
-        for m in self.mobs.list.still_mut() {
-            let id = m.id;
-            let boots = &m.equipment[mob::slot::FEET];
-            let cold = sulfur_cube::freezes_water(m);
-            if boots.is_empty() && cold.is_none() || m.removed {
-                continue;
-            }
-            let (frost, soul) = (boots.enchantment("frost_walker"), boots.enchantment("soul_speed"));
-            let here = block_of(m.pos);
-            if m.boots_at.replace(here) == Some(here) {
-                continue;
-            }
-            if m.on_ground && m.vehicle.is_none() {
-                frozen.extend(cold.map(|r| (id, m.pos, r)));
-                if frost > 0 {
-                    frozen.push((id, m.pos, frost_radius(frost)));
-                }
-            }
-            if soul > 0 {
-                souls.push((id, soul));
-            }
-        }
-        if self.rules.bool("mob_griefing") {
-            for (id, pos, r) in frozen {
+    /// The same for the boots of mobs, and for sulfur cubes with blue ice inside: a mob is on
+    /// another block than in its last tick, and has not moved yet in this one (`baseTick`).
+    pub(super) fn mob_boots(&mut self, id: i32) {
+        let Some(m) = self.mobs.list.get_mut(&id) else { return };
+        let boots = &m.equipment[mob::slot::FEET];
+        let (frost, soul) = (boots.enchantment("frost_walker"), boots.enchantment("soul_speed"));
+        let cold = sulfur_cube::freezes_water(m);
+        m.boots_at = Some(block_of(m.pos));
+        let (pos, afoot) = (m.pos, m.on_ground && m.vehicle.is_none());
+        if afoot && (cold.is_some() || frost > 0) && self.rules.bool("mob_griefing") {
+            for r in cold.into_iter().chain((frost > 0).then(|| frost_radius(frost))) {
                 self.freeze_disk(id, pos, r);
             }
         }
+        if soul <= 0 {
+            return;
+        }
         const ID: &str = "minecraft:enchantment.soul_speed/feet";
-        for (id, level) in souls {
-            let on_soul = self.mobs.list.get(&id).is_some_and(|m| self.on_soul_blocks(m.pos));
-            let Some(m) = self.mobs.list.get_mut(&id) else { continue };
-            let was = m.attrs.modifier(attr::MOVEMENT_SPEED, ID).is_some();
-            if m.vehicle.is_none() && (on_soul || was && !m.on_ground) {
-                for (a, amount) in attr::soul_speed(level) {
-                    m.attrs.set_equipment_modifier(a, ID, amount, 0);
-                }
-            } else if was {
-                for (a, _) in attr::soul_speed(level) {
-                    m.attrs.remove_modifier(a, ID);
-                }
+        let on_soul = self.on_soul_blocks(pos);
+        let Some(m) = self.mobs.list.get_mut(&id) else { return };
+        let was = m.attrs.modifier(attr::MOVEMENT_SPEED, ID).is_some();
+        if m.vehicle.is_none() && (on_soul || was && !m.on_ground) {
+            for (a, amount) in attr::soul_speed(soul) {
+                m.attrs.set_equipment_modifier(a, ID, amount, 0);
             }
-            if on_soul && m.on_ground && m.rng.float() < 0.04 {
-                self.wear_mob_item(id, mob::slot::FEET, 1);
+        } else if was {
+            for (a, _) in attr::soul_speed(soul) {
+                m.attrs.remove_modifier(a, ID);
             }
+        }
+        if on_soul && m.on_ground && m.rng.float() < 0.04 {
+            self.wear_mob_item(id, mob::slot::FEET, 1);
         }
     }
 
@@ -244,6 +227,7 @@ impl Sim {
             let mut cx = env.cx(&region, &scene, &mut out);
             mob::combat::damage_item(m, &mut cx, slot, amount);
         }
-        self.run_mob_actions(&env, &scene, &region, out);
+        drop(scene);
+        self.run_mob_actions(&env, &region, out);
     }
 }

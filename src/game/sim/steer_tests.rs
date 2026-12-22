@@ -68,10 +68,13 @@ fn a_mount_its_client_lets_fall_hurts_itself_and_its_rider() {
     let (mut t, p, _rx, h) = mounted("client-fall", "horse", SADDLED, G + 14.0);
     let full = (m(&t, h).health, t.players[&p].health);
     let (mut y, mut v) = (14.0, 0.0);
-    while y > 0.0 {
+    loop {
         v = (v - 0.08) * 0.98;
         y = f64::max(y + v, 0.0);
         t.move_vehicle(p, [10.5, G + y, 8.5], 0.0, 0.0, Some(y == 0.0));
+        if y == 0.0 {
+            break; // Before the horse's own tick, in which it may heal by one (1 in 900).
+        }
         let now = t.world.game_time() + 1;
         t.world.set_game_time(now);
         t.tick_mobs();

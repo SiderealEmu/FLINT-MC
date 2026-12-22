@@ -25,13 +25,16 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-/// Flint's own key exchange.
+/// Flint's own stream cipher and key exchange.
+#[path = "../../../src/java/cfb8.rs"]
+#[allow(dead_code)] // what only a server needs
+mod cfb8;
 #[path = "../../../src/java/keys.rs"]
 #[allow(dead_code)] // the server's half
 mod keys;
 mod login;
 
-use keys::Cfb8;
+use cfb8::Cfb8;
 
 const PROTOCOL: i32 = 779;
 

@@ -922,7 +922,8 @@ impl Sim {
         }
         self.raid_update_bar(id, None);
         self.mobs.raids.dirty = true;
-        self.run_mob_actions(env, &scene, &region, out);
+        drop(scene);
+        self.run_mob_actions(env, &region, out);
     }
 
     /// `joinRaid` for a raider made for a wave: into the world (which puts it in its wave,
@@ -1131,7 +1132,7 @@ impl Sim {
     /// `Raider.pickUpItem` for the ominous banner: a raider of an active raid whose wave
     /// has no leader takes it up and leads. Returns false when the item is not for it
     /// (the usual pickup goes on).
-    pub(in crate::game::sim) fn take_raid_banner(&mut self, id: i32, item: i32, env: &Env, scene: &Scene, region: &Region, more: &mut Vec<Action>) -> bool {
+    pub(in crate::game::sim) fn take_raid_banner(&mut self, id: i32, item: i32, env: &Env, region: &Region, more: &mut Vec<Action>) -> bool {
         let Some(stack) = self.entities.get(&item).and_then(|e| match &e.body {
             crate::game::sim::Body::Item { stack, .. } if !stack.is_empty() => Some(stack.clone()),
             _ => None,
@@ -1147,8 +1148,9 @@ impl Sim {
         if !self.mobs.raids.list.get(&rid).is_some_and(|r| r.active && !r.leaders.contains_key(&wave)) {
             return false;
         }
+        let scene = self.scene_now();
         let m = self.mobs.list.get_mut(&id).unwrap();
-        let mut cx = env.cx(region, scene, more);
+        let mut cx = env.cx(region, &scene, more);
         raider::take_banner(m, &mut cx, stack.clone());
         if let Some(r) = self.raid_mut(rid) {
             r.leaders.insert(wave, id);

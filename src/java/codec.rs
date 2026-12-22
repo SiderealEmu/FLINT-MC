@@ -13,7 +13,7 @@ pub struct FrameReader {
     pub buf: BytesMut,
     compression: bool,
     scratch: Vec<u8>,
-    cipher: Option<super::keys::Cfb8>,
+    cipher: Option<super::cfb8::Cfb8>,
 }
 
 impl FrameReader {
@@ -23,7 +23,7 @@ impl FrameReader {
 
     /// Decrypt everything from here on, including bytes already buffered.
     pub fn enable_encryption(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
-        self.cipher = Some(super::keys::Cfb8::new(key, iv));
+        self.cipher = Some(super::cfb8::Cfb8::new(key, iv));
         self.decrypt_from(0);
     }
 
@@ -53,7 +53,7 @@ impl FrameReader {
     pub fn resume(buffered: &[u8], compression: bool, cipher: Option<([u8; 16], [u8; 16])>) -> Self {
         let mut buf = BytesMut::with_capacity(buffered.len().max(1024));
         buf.extend_from_slice(buffered);
-        Self { buf, compression, scratch: Vec::new(), cipher: cipher.map(|(k, iv)| super::keys::Cfb8::new(&k, &iv)) }
+        Self { buf, compression, scratch: Vec::new(), cipher: cipher.map(|(k, iv)| super::cfb8::Cfb8::new(&k, &iv)) }
     }
 
     /// Try to take one complete packet out of the buffer. Returns the packet bytes
@@ -116,7 +116,7 @@ impl PacketBytes<'_> {
 /// Outgoing frame buffer: packets are appended and flushed with a single write.
 pub struct FrameWriter {
     pub out: Vec<u8>,
-    cipher: Option<super::keys::Cfb8>,
+    cipher: Option<super::seal::Sealer>,
     threshold: Option<usize>,
     level: u32,
     body: Vec<u8>,
@@ -129,22 +129,21 @@ impl FrameWriter {
     }
 
     pub fn enable_encryption(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
-        self.cipher = Some(super::keys::Cfb8::new(key, iv));
+        self.cipher = Some(super::seal::Sealer::new(super::cfb8::Cfb8::new(key, iv)));
     }
 
     /// Continue a connection another process wrote up to here.
     pub fn resume(level: u32, threshold: Option<usize>, cipher: Option<([u8; 16], [u8; 16])>) -> Self {
         let mut w = Self::new(level);
         w.threshold = threshold;
-        w.cipher = cipher.map(|(k, iv)| super::keys::Cfb8::new(&k, &iv));
+        w.cipher = cipher.map(|(k, iv)| super::seal::Sealer::new(super::cfb8::Cfb8::new(&k, &iv)));
         w
     }
 
     /// Encrypt the queued output in place (just before it is written).
-    #[inline]
-    pub fn seal(&mut self) {
+    pub async fn seal(&mut self) {
         if let Some(c) = &mut self.cipher {
-            c.encrypt(&mut self.out);
+            c.seal(&mut self.out).await;
         }
     }
 
@@ -168,7 +167,7 @@ impl FrameWriter {
 
     /// Where the encryption stream is. Only meaningful with nothing left to write.
     pub fn cipher_state(&self) -> Option<([u8; 16], [u8; 16])> {
-        self.cipher.as_ref().map(|c| c.state())
+        self.cipher.as_ref().and_then(|c| c.state())
     }
 
     /// Start building a packet; write the payload into the returned buffer, then `finish`.
