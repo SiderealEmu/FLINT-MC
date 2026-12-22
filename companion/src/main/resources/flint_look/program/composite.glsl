@@ -122,6 +122,8 @@ void main() {
             vec3 to = reflect(dir, n);
             if (isEyeInWater == 1 && water) f = vec3(1.0 - smoothstep(0.55, 0.75, grazing));
             vec3 m = mirrored(view, to, n, rough, facing.z, noise);
+            // A blue sky would turn gold green.
+            if (metal) m = mix(vec3(luma(m)), m, 0.35);
             #ifdef HAS_SUN
             if (water) {
                 // The sun on the waves.
