@@ -708,11 +708,20 @@ pub struct Guard {
     pub protection: Option<f32>,
     /// `modifyArmorEffectiveness`: what the weapon makes of the share armour takes.
     pub armor: Vec<(&'static Change, i32)>,
+    /// `processEquipmentDropChance`: what both sides' equipment makes of a mob's chances to
+    /// drop its own.
+    pub drops: Vec<(&'static Change, i32)>,
+    /// The attacker's weapon carries the packs', so its Looting is among these.
+    pub weapon: bool,
 }
 
 impl Guard {
     pub fn armor(&self, share: f32, rng: &mut dyn FnMut() -> f32) -> f32 {
         self.armor.iter().fold(share, |v, (c, level)| c.apply(*level, v, rng))
+    }
+
+    pub fn drop_chance(&self, chance: f32, rng: &mut dyn FnMut() -> f32) -> f32 {
+        self.drops.iter().fold(chance, |v, (c, level)| c.apply(*level, v, rng))
     }
 }
 

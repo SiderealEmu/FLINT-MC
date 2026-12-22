@@ -114,7 +114,10 @@ impl Functions {
             None => packs::select(&found, &enabled, &disabled, self.features),
         };
         let first = self.generation == 0;
-        if let Err(errors) = self.load_packs(&found, &sel) {
+        let loaded = self.load_packs(&found, &sel);
+        // The tags its conditions name may be others now.
+        crate::game::enchant_fx::reload();
+        if let Err(errors) = loaded {
             log::error!("Registry loading errors:\n{}", errors.join("\n"));
             if !first {
                 log::warn!("Failed to execute reload: keeping the old data");

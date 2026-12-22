@@ -1031,8 +1031,9 @@ impl Run for CrossbowAttack {
                 let pulled = m.ticks_using_item();
                 let Some(s) = m.using.map(|u| u.slot) else { return };
                 let cb = m.equipment[s].clone();
-                crossbow::loading_sounds(m, cx, &cb, pulled, &mut self.start_sound, &mut self.mid_sound);
-                if pulled >= crossbow::charge_ticks(&cb) {
+                let full = crossbow::charge_ticks(&cb, &mut || m.rng.float());
+                crossbow::loading_sounds(m, cx, &cb, pulled, full, &mut self.start_sound, &mut self.mid_sound);
+                if pulled >= full {
                     // `releaseUsingItem`.
                     crossbow::load(m, cx, s);
                     m.stop_using_item();

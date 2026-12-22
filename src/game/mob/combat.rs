@@ -187,8 +187,8 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
             cx.push(Action::Infested(out.into_iter().map(|m| super::Spawned(Box::new(m))).collect()));
         }
     }
-    if let Some(attacker) = d.attacker.filter(|_| crate::game::sim::enchant_effects::pricks(m, &d)) {
-        cx.push(Action::Struck { id: m.id, kind: d.kind, attacker });
+    if crate::game::sim::enchant_effects::pricks(m, &d) {
+        cx.push(Action::Struck { id: m.id, damage: d });
     }
     true
 }
@@ -508,7 +508,11 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
             }
         }
         m.b.drop_custom_loot(m, cx, d, by_player, looting);
-        drop_equipment(m, cx, by_player, looting);
+        // Looting works on this for players alone (and by the tables in `cx.guard`, on a
+        // weapon that has enchantments of a data pack).
+        let player = d.attacker.and_then(|a| cx.scene.get(a)).is_some_and(|e| e.player);
+        let counts = player && !cx.guard.as_ref().is_some_and(|g| g.weapon);
+        drop_equipment(m, cx, by_player, if counts { looting } else { 0 });
     }
     let b = m.b;
     b.drop_belongings(m, cx);
@@ -543,6 +547,9 @@ fn drop_equipment(m: &mut Mob, cx: &mut Cx, by_player: bool, looting: u8) {
         }
         let preserve = chance > 1.0;
         chance += 0.01 * looting as f32;
+        if let Some(g) = &cx.guard {
+            chance = g.drop_chance(chance, &mut || m.rng.float());
+        }
         if crate::game::enchant_fx::prevents_drop(&st) {
             continue;
         }
@@ -827,6 +834,7 @@ pub fn do_hurt_target_then(m: &mut Mob, cx: &mut Cx, target: i32, mut on_hit: On
     if fire > 0 {
         on_hit.ignite = on_hit.ignite.max(80 * fire as i32);
     }
+    on_hit.weapon = true;
     cx.push(Action::Hurt {
         target,
         amount: dmg,

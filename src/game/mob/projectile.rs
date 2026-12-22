@@ -13,6 +13,8 @@ use super::types_gen::{base, id, meta};
 use super::vehicle::minecart::angle_of;
 use super::{Cx, DEG, Damage, Difficulty, Mob, SpawnReason, cos, sin};
 use crate::game::ItemStack;
+use crate::game::enchant_fx::What;
+use crate::game::sim::enchant_fx::of_item;
 use crate::nbt::{Compound, Tag};
 use uuid::Uuid;
 
@@ -245,6 +247,12 @@ pub fn proj(m: &Mob) -> Option<&Proj> {
     }
 }
 
+/// `getWeaponItem`: what it was shot with. A trident is its own weapon.
+pub fn weapon(m: &Mob) -> Option<&ItemStack> {
+    let p = proj(m)?;
+    if m.ty == id::TRIDENT { Some(&p.item) } else { p.weapon.as_ref() }
+}
+
 pub fn proj_mut(m: &mut Mob) -> Option<&mut Proj> {
     match &mut m.kind {
         Kind::Projectile(p) => Some(p),
@@ -297,7 +305,8 @@ pub fn from_shooter(ty: u16, s: &Shooter, item: ItemStack, weapon: Option<ItemSt
     set_item(&mut m, item);
     if let Some(w) = weapon.filter(|w| !w.is_empty()) {
         // `EnchantmentHelper.getPiercingCount` (projectile_piercing: piercing adds its level).
-        let pierce = w.enchantment("piercing");
+        let ammo = proj(&m).map_or(ItemStack::EMPTY, |p| p.item.clone());
+        let pierce = of_item(What::Piercing, &w, &ammo, 0.0, &mut || m.rng.float()).map_or(w.enchantment("piercing"), |v| v as u8);
         if class(ty) == Some(Class::Arrow) && pierce > 0 {
             set_pierce_level(&mut m, pierce);
         }
@@ -999,8 +1008,10 @@ impl Behavior for ProjectileBehavior {
                 p.duration = c.int("Duration").unwrap_or(200) as i32;
                 p.dealt_damage = flag("DealtDamage");
                 if ty == id::TRIDENT {
-                    let loyalty = p.item.enchantment("loyalty").min(127);
-                    let foil = p.item.components.as_ref().is_some_and(|c| c.get("minecraft:enchantments").is_some() || c.get("enchantments").is_some());
+                    let item = p.item.clone();
+                    let loyalty = of_item(What::TridentReturn, &item, &item, 0.0, &mut || m.rng.float()).map_or(item.enchantment("loyalty"), |v| v as u8);
+                    let loyalty = loyalty.min(127);
+                    let foil = item.components.as_ref().is_some_and(|c| c.get("minecraft:enchantments").is_some() || c.get("enchantments").is_some());
                     m.data.set_byte(meta::THROWN_TRIDENT_ID_LOYALTY, loyalty);
                     m.data.set_bool(meta::THROWN_TRIDENT_ID_FOIL, foil);
                 }

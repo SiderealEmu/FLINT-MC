@@ -3732,7 +3732,8 @@ impl Sim {
     fn hurt(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, fell: f64) -> bool {
         let from = self.eng.damage_from.take();
         let direct = self.take_direct();
-        let breach = self.breach_of(kind, attacker);
+        let shot = from.and_then(|f| f.shot);
+        let breach = from.map_or(0, |f| f.breach).max(self.breach_of(kind, attacker));
         let Some(p) = self.players.get_mut(&id) else { return false };
         if p.dead || amount <= 0.0 {
             return false;
@@ -3761,7 +3762,6 @@ impl Sim {
             return false;
         }
         // What data packs' enchantments make of it.
-        let shot = self.eng.shot_weapon.as_ref().map(|s| s.0).filter(|_| kind.is_projectile());
         let guard = self.fx_guard(id, &mob::Damage { direct: shot.or(attacker.filter(|_| !kind.is_projectile())), attacker, ..mob::Damage::of(kind) });
         if guard.as_ref().is_some_and(|g| g.immune) {
             return false;
@@ -3885,7 +3885,7 @@ impl Sim {
             }
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
-        self.struck(id, kind, attacker);
+        self.struck(id, &mob::Damage { direct: shot.or(blow.direct), ..blow });
         self.player_infested(id);
         true
     }

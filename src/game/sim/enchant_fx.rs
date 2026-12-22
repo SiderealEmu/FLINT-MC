@@ -8,6 +8,7 @@
 use super::commands::predicate::{LootCtx, test_cond};
 use super::explosion::Interaction;
 use super::*;
+use crate::game::attribute as attr;
 use crate::game::command_out::CmdEvent;
 use crate::game::enchant_fx::{self as ef, Act, Fx, Guard, SLOTS, Side, What, Worn};
 use crate::game::kind;
@@ -30,8 +31,18 @@ pub(super) struct InUse {
     pub loose: Option<ItemStack>,
 }
 
+/// What a weapon's enchantments make of a player's attack.
+pub(super) struct Melee {
+    /// Damage on top of the attack's own.
+    pub bonus: f32,
+    /// A smash's for each block fallen.
+    pub per_block: f32,
+    /// `getKnockback`, in half blocks a tick.
+    pub knock: f32,
+}
+
 impl InUse {
-    fn worn(owner: i32, slot: usize) -> InUse {
+    pub fn worn(owner: i32, slot: usize) -> InUse {
         InUse { owner: Some(owner), slot: Some(slot), loose: None }
     }
 }
@@ -163,7 +174,7 @@ impl Sim {
     // ---------- who and what ----------
 
     /// Players, mobs, armour stands and the like (`LivingEntity`).
-    fn is_alive_being(&self, id: i32) -> bool {
+    pub(super) fn is_alive_being(&self, id: i32) -> bool {
         self.players.contains_key(&id) || self.mobs.list.get(&id).is_some_and(|m| m.t.has(MobType::LIVING))
     }
 
@@ -226,6 +237,43 @@ impl Sim {
         (!list.is_empty()).then(|| fold(Some(self), &list, what, &mut self.entity_ctx(id), v, &mut fastrand::f32))
     }
 
+    /// What a player's weapon makes of a melee attack on `target`. `spin`: the damage and the
+    /// trident of a spin attack.
+    pub(super) fn fx_melee(&self, id: i32, target: i32, spin: Option<&(f32, ItemStack)>) -> Option<Melee> {
+        let p = self.players.get(&id)?;
+        let weapon = spin.map_or_else(|| p.inv.held(), |s| &s.1);
+        if !ef::has_any(weapon) {
+            return None;
+        }
+        let base = spin.map_or_else(|| p.attr(attr::ATTACK_DAMAGE) as f32, |s| s.0);
+        let smash = spin.is_none() && weapon.info().name == "mace" && super::mace::can_smash(p);
+        let d = Damage::by(if smash { DamageKind::MaceSmash } else { DamageKind::PlayerAttack }, id);
+        Some(Melee {
+            bonus: self.fx_blow(What::Damage, weapon, target, &d, base)? - base,
+            per_block: if smash { self.fx_blow(What::SmashPerBlock, weapon, target, &d, 0.0)? } else { 0.0 },
+            knock: self.fx_blow(What::Knockback, weapon, target, &d, p.attr(attr::ATTACK_KNOCKBACK) as f32)?,
+        })
+    }
+
+    /// The same for a mob's (`Mob.doHurtTarget`): its damage and how it throws the target.
+    pub(super) fn fx_mob_blow(&mut self, id: i32, target: i32, d: &Damage, amount: f32, knock: Option<(f64, f64, f64)>) -> (f32, Option<(f64, f64, f64)>) {
+        let weapon = self.in_slot(id, 0);
+        let Some(m) = self.mobs.list.get(&id).filter(|_| ef::has_any(&weapon)) else { return (amount, knock) };
+        let (base, yaw) = (m.attr(mob::types_gen::attr::ATTACK_KNOCKBACK) as f32, (m.yaw as f64).to_radians());
+        let amount = self.fx_blow(What::Damage, &weapon, target, d, amount).unwrap_or(amount);
+        let push = self.fx_blow(What::Knockback, &weapon, target, d, base).unwrap_or(base);
+        if push <= 0.0 {
+            return (amount, None);
+        }
+        if base <= 0.0
+            && let Some(m) = self.mobs.list.get_mut(&id)
+        {
+            // `causeExtraKnockback` slows the attacker down.
+            (m.vel[0], m.vel[2]) = (m.vel[0] * 0.6, m.vel[2] * 0.6);
+        }
+        (amount, Some((push as f64 * 0.5, yaw.sin(), -yaw.cos())))
+    }
+
     /// `EnchantmentHelper.processMobExperience`: by everything the killer holds and wears.
     pub(super) fn fx_mob_xp(&self, killer: i32, killed: i32, xp: i32) -> i32 {
         if !ef::any() || !self.is_alive_being(killer) {
@@ -243,7 +291,8 @@ impl Sim {
         }
         let wears = self.fx_wears(victim);
         let weapon = ef::on(&self.weapon_of(d));
-        if !wears && weapon.is_empty() {
+        let attacker = d.attacker.filter(|a| self.fx_wears(*a));
+        if !wears && weapon.is_empty() && attacker.is_none() {
             return None;
         }
         let mut ctx = self.damage_ctx(victim, d);
@@ -273,6 +322,14 @@ impl Sim {
             ctx.level = level;
             g.armor.extend(fx.values(What::Armor).iter().filter(|w| holds(Some(self), &w.cond, &ctx)).map(|w| (&w.fx, level)));
         }
+        g.weapon = attacker.is_some_and(|a| ef::has_any(&self.in_slot(a, 0)));
+        for (who, side) in [(Some(victim).filter(|_| wears), Side::Victim), (attacker, Side::Attacker)] {
+            for (_, fx, level) in who.map_or(Vec::new(), |w| self.fx_worn(w)) {
+                ctx.level = level;
+                let of = fx.drops.iter().filter(|e| e.enchanted == side && holds(Some(self), &e.when.cond, &ctx));
+                g.drops.extend(of.map(|e| (&e.when.fx, level)));
+            }
+        }
         Some(g)
     }
 
@@ -280,10 +337,10 @@ impl Sim {
     /// what it was shot with.
     fn weapon_of(&self, d: &Damage) -> ItemStack {
         let Some(id) = d.direct else { return ItemStack::EMPTY };
-        if let Some((_, w)) = self.eng.shot_weapon.as_ref().filter(|w| w.0 == id) {
-            return w.clone();
+        match self.mobs.list.get(&id).filter(|m| mob::projectile::proj(m).is_some()) {
+            Some(m) => mob::projectile::weapon(m).cloned().unwrap_or(ItemStack::EMPTY),
+            None => self.in_slot(id, 0),
         }
-        self.in_slot(id, 0)
     }
 
     // ---------- blows ----------
@@ -303,8 +360,14 @@ impl Sim {
         let attacker = d.attacker.filter(|a| self.is_alive_being(*a));
         match (weapon, attacker) {
             (Some(w), Some(a)) => {
-                (w.owner, w.slot) = (Some(a), Some(0));
-                for (fx, level) in w.loose.as_ref().map_or(Vec::new(), ef::on) {
+                let list = match (&w.loose, w.slot) {
+                    (Some(s), _) => ef::on(s),
+                    (None, slot) => ef::on(&self.in_slot(a, slot.unwrap_or(0))),
+                };
+                if w.loose.is_some() {
+                    (w.owner, w.slot) = (Some(a), Some(0));
+                }
+                for (fx, level) in list {
                     if fx.works_in(0) {
                         self.strike_fx(fx, level, w, Side::Attacker, victim, d);
                     }
@@ -348,6 +411,9 @@ impl Sim {
 
     /// `EnchantmentHelper.doPostPiercingAttackEffects`: a spear was thrust.
     pub(super) fn post_piercing(&mut self, id: i32) {
+        if !ef::any() {
+            return;
+        }
         for (fx, level) in ef::on(&self.in_slot(id, 0)) {
             if fx.works_in(0) {
                 self.run_all(&fx.post_piercing, level, &mut InUse::worn(id, 0), id, None);

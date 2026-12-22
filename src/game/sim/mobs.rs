@@ -865,10 +865,12 @@ impl Sim {
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
+        let guard = self.fx_guard(id, &d);
         let hurt = {
             let m = self.mobs.list.get_mut(&id).unwrap();
             let mut cx = env.cx(&region, &scene, &mut out);
             cx.ask_damage = false; // asked above
+            cx.guard = guard;
             combat::hurt(m, &mut cx, d, amount)
         };
         self.run_mob_actions(&env, &scene, &region, out);
@@ -1211,10 +1213,16 @@ impl Sim {
                 Action::Hurt { target, amount, damage, knockback, event_only, on_hit } => {
                     let source = damage.attacker;
                     let mut hit = false;
+                    let packs = crate::game::enchant_fx::any();
+                    let (amount, knockback) = match source.filter(|_| packs && on_hit.weapon) {
+                        Some(id) => self.fx_mob_blow(id, target, &damage, amount, knockback),
+                        None => (amount, knockback),
+                    };
                     // What plugins make of a mob's damage (None: cancelled); a player's is
                     // asked about in `hurt`.
                     let is_mob = !event_only && self.mobs.list.contains_key(&target);
                     let asked = if is_mob { self.plugin_entity_damage(target, amount, damage.kind, damage.attacker) } else { Some(amount) };
+                    let guard = if is_mob { self.fx_guard(target, &damage) } else { None };
                     if event_only {
                         let at = self.mobs.list.get(&target).map(|m| m.pos);
                         updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos, at });
@@ -1223,6 +1231,7 @@ impl Sim {
                     } else if let Some(m) = self.mobs.list.get_mut(&target) {
                         let mut cx = env.cx(region, scene, &mut more);
                         cx.ask_damage = false; // asked above
+                        cx.guard = guard;
                         if let Some(amount) = asked && combat::hurt(m, &mut cx, damage, amount) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
@@ -1269,6 +1278,15 @@ impl Sim {
                             self.push_target(target, v);
                         }
                     }
+                    if packs {
+                        if hit && matches!(damage.kind, DamageKind::MobAttack | DamageKind::MobAttackNoAggro | DamageKind::Sting | DamageKind::Spear) {
+                            self.post_attack(target, &damage, None);
+                        }
+                        if let Some(id) = source.filter(|_| on_hit.weapon) {
+                            self.post_piercing(id);
+                        }
+                        region.forget();
+                    }
                 }
                 Action::SpearCharge { id } => self.mob_spear_charge(id),
                 Action::RamKnockback { id, target, amount, power, direction } => {
@@ -1284,7 +1302,8 @@ impl Sim {
                     }
                 }
                 Action::Spawn(s) => {
-                    self.add_mob(*s.0);
+                    let id = self.add_mob(*s.0);
+                    self.mob_shot_fx(id);
                 }
                 Action::SpawnInTeam { team, mob } => {
                     self.join_team(&mob.0.uuid.to_string(), &team);
@@ -1335,7 +1354,12 @@ impl Sim {
                         e.more_mut().thrower = Some(by);
                     }
                 }
-                Action::Struck { id, kind, attacker } => self.struck(id, kind, Some(attacker)),
+                Action::Struck { id, damage } => {
+                    self.struck(id, &damage);
+                    if crate::game::enchant_fx::any() {
+                        region.forget();
+                    }
+                }
                 Action::Xp { pos, amount } => self.award_xp(pos, amount),
                 // Game events (gameevent.rs): what sculk and wardens hear.
                 Action::GameEvent { event, pos, by, state } => self.game_event(event, pos, super::gameevent::GameCtx { source: by, state }),
@@ -1363,6 +1387,8 @@ impl Sim {
                     Some((ty, baby)) => {
                         self.broadcast(Event::MobSound { java, bedrock, pos, volume, pitch, source, entity: mob::types::get(ty).bedrock, baby, block })
                     }
+                    // (A data pack's own sound, by its full name.)
+                    None if java.contains(':') => self.fx_sound(java, source, pos, volume, pitch),
                     None => self.broadcast(Event::Sound { java, bedrock, pos, volume, pitch }),
                 },
                 Action::Decor(note) => self.decor_note(note),
@@ -1966,7 +1992,7 @@ impl Sim {
         let bb = dragon_box.unwrap_or_else(|| m.bb());
         let living = !part_hit && m.t.has(mob::types::MobType::LIVING);
         // The swing by the server's combat rules (sim/melee.rs), shared with player targets.
-        let Some(h) = self.melee_begin(id, &bb, Some(tid), living) else { return };
+        let Some(h) = self.melee_begin(id, target, &bb, Some(tid), living) else { return self.post_piercing(id) };
         let fire = if part_hit { 0 } else { h.fire };
         let blow = mob::Damage { breach: h.weapon.enchantment("breach"), ..mob::Damage::by(h.kind, id) };
         let push = |m: &mut Mob, hurt: bool, by: Option<combat::Blow>| {
@@ -1976,6 +2002,7 @@ impl Sim {
         };
         let Some((hurt, dealt, total)) = self.strike_mob(id, target, part, blow, h.sw.total, fire, push) else { return };
         self.melee_end(id, &h, hurt, target, &bb);
+        self.post_piercing(id);
         if !hurt {
             return;
         }
@@ -2011,12 +2038,14 @@ impl Sim {
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
+        let guard = self.fx_guard(target, &blow);
         let m = self.mobs.list.get_mut(&target)?;
         if let (Some(i), Some(d)) = (part, mob::dragon::dragon_mut(m)) {
             d.hit_part = i;
         }
         let mut cx = env.cx(&region, &scene, &mut out);
         cx.ask_damage = false; // asked above
+        cx.guard = guard;
         let before = m.health;
         let hurt = !denied && combat::hurt(m, &mut cx, blow, amount);
         let dealt = before - m.health.max(0.0);

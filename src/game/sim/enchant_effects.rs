@@ -39,14 +39,30 @@ fn thorny(m: &Mob) -> impl Iterator<Item = (usize, u8)> + '_ {
     m.equipment.iter().enumerate().filter(|(_, s)| !s.is_empty()).map(|(i, s)| (i, s.enchantment("thorns"))).filter(|t| t.1 > 0)
 }
 
+/// The same for what flies and is no arrow or trident: nothing else happens between the hurt
+/// and what data packs' enchantments do about it. (Blows see to it themselves.)
+fn thrown(kind: DamageKind) -> bool {
+    use DamageKind::*;
+    matches!(kind, MobProjectile | Spit | Thrown | Fireball | UnattributedFireball | WitherSkull | WindCharge)
+}
+
 /// Whether a blow of this kind on a mob is worth an `Action::Struck`.
 pub(crate) fn pricks(m: &Mob, d: &mob::Damage) -> bool {
-    d.attacker.is_some() && strikes(d.kind) && thorny(m).next().is_some()
+    thrown(d.kind) && crate::game::enchant_fx::any() || d.attacker.is_some() && strikes(d.kind) && thorny(m).next().is_some()
 }
 
 impl Sim {
     /// Someone was hurt by a blow: Thorns on what they wear or hold strikes back.
-    pub(super) fn struck(&mut self, victim: i32, kind: DamageKind, attacker: Option<i32>) {
+    pub(super) fn struck(&mut self, victim: i32, d: &mob::Damage) {
+        self.thorns(victim, d.kind, d.attacker);
+        // (A wither skull's shooter gets health out of who it kills instead.)
+        let gone = || self.players.get(&victim).map_or_else(|| self.mobs.list.get(&victim).is_none_or(|m| !m.alive()), |p| p.dead || p.health <= 0.0);
+        if thrown(d.kind) && !(d.kind == DamageKind::WitherSkull && gone()) {
+            self.post_attack(victim, d, None);
+        }
+    }
+
+    fn thorns(&mut self, victim: i32, kind: DamageKind, attacker: Option<i32>) {
         let Some(attacker) = attacker.filter(|_| strikes(kind)) else { return };
         let list: Vec<(usize, u8)> = if let Some(p) = self.players.get(&victim) {
             [p.inv.selected, inventory::OFFHAND, inventory::FEET, inventory::LEGS, inventory::CHEST, inventory::HEAD]

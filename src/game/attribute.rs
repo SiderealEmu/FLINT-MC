@@ -12,6 +12,7 @@ use crate::nbt::Tag;
 // Registry ids (`minecraft:attribute`, also the Java network id).
 pub const ARMOR: u8 = 1;
 pub const ARMOR_TOUGHNESS: u8 = 2;
+pub const ATTACK_KNOCKBACK: u8 = 4;
 pub const ATTACK_DAMAGE: u8 = 3;
 pub const ATTACK_SPEED: u8 = 5;
 pub const BURNING_TIME: u8 = 10;

@@ -174,6 +174,9 @@ pub const DROP_CHANCE: f32 = 0.085;
 pub struct OnHit {
     /// Set the target on fire for this many ticks (fire aspect, burning zombies).
     pub ignite: i32,
+    /// The blow of a weapon (`Mob.doHurtTarget`): what data packs' enchantments on it make of
+    /// the blow is found out when it lands.
+    pub weapon: bool,
     /// Give the target an effect (husks: hunger).
     pub effect: Option<Effect>,
     /// Play a sound (a slime's attack).
@@ -249,8 +252,9 @@ pub enum Action {
     /// A living mob lost health (`CombatTracker.recordDamage`, for its death message;
     /// sim/commands/deaths.rs): the damage after absorption, its fall distance, in water.
     Damaged { id: i32, damage: Damage, amount: f32, fall: f32, in_water: bool },
-    /// A mob that wears Thorns was struck (sim/enchant_effects.rs).
-    Struck { id: i32, kind: crate::game::DamageKind, attacker: i32 },
+    /// A mob that wears Thorns or an enchantment of a data pack was struck
+    /// (sim/enchant_effects.rs).
+    Struck { id: i32, damage: Damage },
     /// A dead mob's body is gone: what its effects leave behind (sim/effect_ends.rs).
     EffectsEnd(crate::game::sim::effect_ends::Fallen, Vec<u8>),
     /// Silverfish out of an infested mob.

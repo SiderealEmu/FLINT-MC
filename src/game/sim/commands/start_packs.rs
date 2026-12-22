@@ -125,6 +125,7 @@ pub fn check() -> Result<(), String> {
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let records = crate::data::entry_check::check_packs();
     let mut world = crate::world::worldgen::check_packs();
+    world.extend(crate::game::enchant_fx::check_packs().into_iter().map(|(id, e)| ("enchantment", id, e)));
     // What is wrong with an entry is said once.
     world.retain(|(reg, id, _)| !records.iter().any(|(r, i, _)| r == reg && i == id));
     for (reg, id, e) in records.into_iter().chain(world) {
