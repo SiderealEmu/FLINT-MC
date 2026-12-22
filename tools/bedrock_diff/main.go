@@ -107,7 +107,7 @@ func run(args []string) int {
 	out := fs.String("out", "bedrock_diff_out", "directory for server folders, packet dumps and the report")
 	expected := fs.String("expected", "", "file of expected differences (default: expected_diffs.txt beside the sources, if there)")
 	port := fs.Int("port", 19250, "first of four ports to use")
-	shard := fs.String("shard", "", "play only one part of the scripts, such as 2/4")
+	shard := fs.String("shard", "", "play only one part of the scripts, such as 2/6")
 	verbose := fs.Bool("v", false, "log library messages")
 	_ = fs.Parse(args)
 	if *flintBin == "" && *bdsDir == "" {
@@ -158,7 +158,7 @@ func run(args []string) int {
 	if *shard != "" {
 		var i, n int
 		if _, err := fmt.Sscanf(*shard, "%d/%d", &i, &n); err != nil || i < 1 || i > n {
-			fmt.Println("FAIL: -shard wants a part such as 2/4, not", *shard)
+			fmt.Println("FAIL: -shard wants a part such as 2/6, not", *shard)
 			return 2
 		}
 		chosen = share(chosen, i, n)
@@ -358,29 +358,30 @@ func twice(w *bufio.Writer, all []Diff, again []*Scenario, exp *Expected, play f
 
 // slow lists the scripts that take long, in seconds (the others take about fifteen).
 var slow = map[string]int{
-	"brush":             24,
-	"conduit":           46,
-	"containers":        70,
-	"frame":             32,
-	"stand":             27,
-	"lead":              21,
-	"equip":             26,
-	"mount_happy_ghast": 27,
-	"hornlodestone":     79,
-	"itemuse":           43,
-	"landing":           126,
-	"mount_camel":       21,
-	"mount_nautilus":    42,
-	"sounds":            30,
 	"touch":             145,
-	"boat":              25,
-	"minecart":          33,
+	"landing":           127,
+	"hornlodestone":     79,
+	"containers":        71,
+	"smelting":          57,
+	"conduit":           46,
+	"itemuse":           44,
+	"mount_nautilus":    42,
+	"beacon":            40,
+	"minecart":          35,
 	"riders":            35,
-	"water":             22,
-	"workshop":          70,
-	"smelting":          70,
-	"beacon":            45,
-	"dimensions":        30,
+	"frame":             32,
+	"sounds":            30,
+	"workshop":          29,
+	"stand":             28,
+	"mount_happy_ghast": 27,
+	"dimensions":        27,
+	"equip":             27,
+	"boat":              26,
+	"brush":             25,
+	"mount_camel":       22,
+	"water":             21,
+	"lead":              21,
+	"chestboat":         19,
 }
 
 // share picks part i of n (from 1) of the scripts, so that every part takes about as long.
@@ -394,6 +395,7 @@ func share(list []*Scenario, i, n int) (mine []*Scenario) {
 	byLength := append([]*Scenario(nil), list...)
 	sort.SliceStable(byLength, func(a, b int) bool { return secs(byLength[a]) > secs(byLength[b]) })
 	load := make([]int, n)
+	load[0] = 50 // in CI, part 1 also plays pvpj and border on Flint alone
 	part := map[*Scenario]int{}
 	for _, s := range byLength {
 		least := 0
