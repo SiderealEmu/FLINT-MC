@@ -67,7 +67,11 @@ fn llama(m: &Mob) -> Option<mob::scene::LlamaEnt> {
 }
 fn item(id: i32, e: &Entity) -> Option<ItemEnt> {
     match &e.body {
-        Body::Item { stack, pickup_delay } if !stack.is_empty() => Some(ItemEnt { id, pos: e.pos, stack: stack.clone(), delayed: *pickup_delay > 0 }),
+        Body::Item { stack, pickup_delay } if !stack.is_empty() => {
+            let delayed = *pickup_delay > 0;
+            let before = if e.ticks == 0 { (e.pos, delayed) } else { e.before };
+            Some(ItemEnt { id, pos: e.pos, stack: stack.clone(), delayed, before })
+        }
         _ => None,
     }
 }

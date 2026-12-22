@@ -7,6 +7,7 @@
 use super::decor::stand;
 use super::kinds::animal::entity_in;
 
+use super::scene::ItemEnt;
 use super::types_gen::id as ty;
 use super::{Action, Cx, Mob, combat, slot};
 use crate::game::attribute;
@@ -23,8 +24,11 @@ pub fn look_for_loot(m: &mut Mob, cx: &mut Cx) {
     let reach = b.pickup_reach(m);
     let area = m.bb().inflate(reach[0], reach[1], reach[2]);
     let scene = cx.scene;
-    for it in scene.items_near(&area) {
-        if !it.delayed && b.wants_to_pick_up(m, cx, &it.stack) {
+    // Items tick before the mobs here. In vanilla only older ones do: a newer one has not moved
+    // yet when the mob looks (one from a dispenser is off on its way up over a small mob).
+    for it in scene.items_near(&area.inflate(1.0, 1.0, 1.0)) {
+        let (at, delayed) = if it.id > m.id { it.before } else { (it.pos, it.delayed) };
+        if !delayed && ItemEnt::bb_at(at).intersects(&area) && b.wants_to_pick_up(m, cx, &it.stack) {
             cx.push(Action::PickUp { id: m.id, item: it.id });
         }
     }

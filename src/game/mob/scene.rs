@@ -220,12 +220,17 @@ pub struct ItemEnt {
     pub stack: crate::game::item::ItemStack,
     /// `ItemEntity.hasPickUpDelay`: too fresh to be picked up.
     pub delayed: bool,
+    /// `pos` and `delayed` before the item's tick.
+    pub before: ([f64; 3], bool),
 }
 
 impl ItemEnt {
     /// The item's box (a quarter block wide and high).
     pub fn bb(&self) -> Aabb {
-        Aabb::at(self.pos, 0.25, 0.25)
+        Self::bb_at(self.pos)
+    }
+    pub fn bb_at(pos: [f64; 3]) -> Aabb {
+        Aabb::at(pos, 0.25, 0.25)
     }
 }
 

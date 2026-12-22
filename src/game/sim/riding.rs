@@ -15,6 +15,7 @@ use crate::game::collide::Who;
 use crate::game::mob::free_spot::{around, free_spot};
 use crate::game::mob::view::Region;
 use crate::game::mob::kinds::animal::ItemRef;
+use crate::game::mob::types_gen::id as ty;
 use crate::game::mob::{self, Mob, MobType, ride};
 
 /// `Entity.boardingCooldown` after getting off.
@@ -89,7 +90,15 @@ impl Sim {
 
     /// `start_riding`; `heard`: sculk hears it and it counts for advancements (not when a stack
     /// comes into the world as it was saved, or arrives in another dimension).
-    pub(super) fn get_on(&mut self, passenger: i32, vehicle: i32, force: bool, heard: bool) -> bool {
+    pub(super) fn get_on(&mut self, passenger: i32, mut vehicle: i32, force: bool, heard: bool) -> bool {
+        // `Piglin.startRiding`: a baby getting on a hoglin sits on top of whoever rides it already,
+        // at most three high.
+        let is = |id: i32, ty: u16| self.mobs.list.get(&id).filter(|m| m.ty == ty);
+        if is(vehicle, ty::HOGLIN).is_some() && is(passenger, ty::PIGLIN).is_some_and(|m| m.is_baby()) {
+            for _ in 0..2 {
+                vehicle = self.riders(vehicle).first().copied().unwrap_or(vehicle);
+            }
+        }
         let is_player = self.players.contains_key(&passenger);
         let light = self.entities.contains_key(&passenger);
         if !is_player && !light && !self.mobs.list.get(&passenger).is_some_and(|m| !m.removed) {

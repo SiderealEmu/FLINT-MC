@@ -631,6 +631,17 @@ fn baby_piglins_ride_baby_hoglins_one_on_top_of_the_other() {
 }
 
 #[test]
+fn baby_piglins_put_on_a_hoglin_sit_on_each_other() {
+    let mut t = sim("piglin-stack");
+    calm(&mut t);
+    let h = t.summon_nbt("hoglin", [0.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+    let [a, b, c, d] = [0; 4].map(|_| t.summon_nbt("piglin", [2.5, -60.0, 0.5], &nbt(BABY)).unwrap());
+    assert!([a, b, c].iter().all(|&p| t.start_riding(p, h, true)) && t.start_riding(d, h, true));
+    // At most three high, so the last one shares the second one's head.
+    assert_eq!([a, b, c, d].map(|p| t.mobs.list[&p].vehicle), [Some(h), Some(a), Some(b), Some(b)]);
+}
+
+#[test]
 fn piglins_mind_their_gold_and_chests() {
     let mut t = sim("piglin-guard");
     calm(&mut t);

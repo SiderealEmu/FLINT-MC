@@ -246,6 +246,7 @@ impl Sim {
             e.invulnerable_time -= 1;
         }
         e.ticks = e.ticks.wrapping_add(1);
+        e.before = (e.pos, matches!(e.body, Body::Item { pickup_delay, .. } if pickup_delay > 0));
         self.in_room(id, pass, |s, room| match s.entities[&id].body {
             Body::Falling(_) => s.tick_falling_block(id, room),
             Body::Tnt(_) => s.tick_tnt(id, room),

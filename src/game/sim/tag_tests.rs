@@ -2,6 +2,7 @@
 //! with vanilla by tools/parity/tag_shuffle.py.
 
 use super::commands::start_packs::own_process;
+use super::brain_tests::nbt;
 use super::environment_tests::join;
 use super::interact_tests::click_at;
 use super::redstone_tests::{TestSim, sim, stack, st};
@@ -20,7 +21,7 @@ fn run(s: &mut Sim, c: &str) -> String {
 }
 
 /// The only member each of these tags has in the pack.
-const PACK: [(&str, &str); 23] = [
+const PACK: [(&str, &str); 24] = [
     ("block/climbable", "stone"),
     ("block/fall_damage_resetting", "stone"),
     ("block/pathfinding/damaging", "stone"),
@@ -36,6 +37,7 @@ const PACK: [(&str, &str); 23] = [
     ("item/noteblock_top_instruments", "stone"),
     ("entity_type/beehive_inhabitors", "pig"),
     ("entity_type/non_controlling_rider", "zombie"),
+    ("entity_type/deflects_projectiles", "pig"),
     ("potion/douses_fire", "awkward"),
     ("point_of_interest_type/village", "beehive"),
     ("worldgen/biome/produces_corals_from_bonemeal", "plains"),
@@ -92,6 +94,16 @@ fn answers(s: &mut TestSim) -> Vec<(&'static str, bool, bool)> {
         assert_eq!(note, s.bs([1, -59, 8]) == ids::AIR, "{item}");
         note
     };
+    // Shots are turned back; a wind charge so soon after its start flies on.
+    let misses = |s: &mut TestSim, who: &str, shot: &str| {
+        let at = [5.5, -60.0, -5.5];
+        s.summon_nbt(who, at, &nbt("{NoAI:1b}")).unwrap();
+        let shot = s.summon_nbt(shot, [at[0] - 2.9, at[1] + 0.3, at[2]], &nbt("{Motion:[3d,0d,0d]}")).unwrap();
+        super::shulker_tests::run(s, 1);
+        let missed = s.mobs.list.get(&shot).is_some_and(|m| m.vel[0] < 0.0 || m.ty == ty::WIND_CHARGE);
+        s.mobs.list.retain(|_, _| false);
+        missed
+    };
     let enchants = |tag: &str, name: &str| crate::game::enchant::tag(tag).iter().any(|&e| crate::game::enchant::all()[e as usize].key == name);
     vec![
         ("climbable", blocks::climbable(of("ladder")), blocks::climbable(of("stone"))),
@@ -110,6 +122,8 @@ fn answers(s: &mut TestSim) -> Vec<(&'static str, bool, bool)> {
         ("hives", bee::lives_in_hives(ty::BEE), bee::lives_in_hives(ty::PIG)),
         ("riders", !steered(s, "slime"), !steered(s, "zombie")),
         ("riders by name", types::is(ty::SLIME, "non_controlling_rider"), types::is(ty::ZOMBIE, "non_controlling_rider")),
+        ("arrows turned back", misses(s, "breeze", "arrow"), misses(s, "pig", "arrow")),
+        ("wind charges", !misses(s, "pig", "wind_charge"), misses(s, "pig", "wind_charge")),
         ("potions", potion("water"), potion("awkward")),
         ("village", poi::Kind::Home.is_village(), poi::Kind::Beehive.is_village()),
         ("corals", biome("warm_ocean"), biome("plains")),

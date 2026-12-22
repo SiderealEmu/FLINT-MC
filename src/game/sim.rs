@@ -550,6 +550,8 @@ struct Entity {
     body: Body,
     sent_pos: [f64; 3],
     sent_vel: [f64; 3],
+    /// Where it was before its last tick, and whether it could not be picked up yet.
+    before: ([f64; 3], bool),
     /// The portal it is in and the wait after a trip (sim/travel.rs).
     portal: crate::game::mob::portal::Portal,
     /// Vanilla `Entity.isNoGravity` (NoGravity): `applyGravity` adds nothing.
@@ -607,6 +609,7 @@ impl Entity {
             body,
             sent_pos: [0.0; 3],
             sent_vel: [0.0; 3],
+            before: ([0.0; 3], false),
             portal: Default::default(),
             no_gravity: false,
             health: 5,

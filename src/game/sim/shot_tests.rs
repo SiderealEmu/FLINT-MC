@@ -4,7 +4,7 @@
 use super::brain_tests::{calm, nbt};
 use super::environment_tests::join;
 use super::explosion::Interaction;
-use super::redstone_tests::{TestSim, sim};
+use super::redstone_tests::{TestSim, sim, st, stack};
 use super::shulker_tests::run;
 
 const AT: [f64; 3] = [0.5, -60.0, 0.5];
@@ -127,4 +127,19 @@ fn rockets_stop_at_boats() {
     let harm = 7.0 * ((5.0 - far) / 5.0).sqrt();
     let health = t.mobs.list[&cow].health as f64;
     assert!((10.0 - harm - health).abs() < 0.01, "{harm} {health}");
+}
+
+#[test]
+fn small_mobs_catch_what_a_dispenser_drops() {
+    let mut t = scene("shot-dispenser");
+    // An item flies off over an axolotl's head: it takes it before the item moves.
+    for x in 0..12 {
+        t.summon_nbt("axolotl", [x as f64 * 3.0 + 1.5, -60.0, 5.5], &nbt("{NoAI:1b,CanPickUpLoot:1b}")).unwrap();
+        t.put_container([x * 3, -60, 5], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("iron_sword", 1)]);
+        t.set_block_flags([x * 3, -60, 6], st("redstone_block", &[]), 3);
+    }
+    (0..6).for_each(|_| t.run_tick());
+    assert_eq!(t.count_of([0, -60, 5], "iron_sword"), 0);
+    let armed = t.mobs.list.values().filter(|m| !m.equipment[crate::game::mob::slot::MAINHAND].is_empty()).count();
+    assert!(armed >= 10, "{armed} of 12");
 }
