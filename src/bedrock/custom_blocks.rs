@@ -21,7 +21,7 @@
 use crate::data::blocks::{Look, Shape};
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{Put, Reader};
-use crate::plugin::content::{self, Block, FULL_CUBE};
+use crate::plugin::content::{self, Block, Drawn, FULL_CUBE};
 use crate::plugin::{BlockMaterial, ToolLevel};
 
 /// Vanilla's own block ids end far below this; a plugin block needs one no other has.
@@ -90,9 +90,9 @@ fn geometry(identifier: &str) -> Tag {
     ])
 }
 
-/// A block's pictures on its faces.
-fn pictures(b: &Block) -> Tag {
-    materials(b.pictures.iter().map(|(name, texture)| (name.as_str(), material(texture, b.render))).collect())
+/// A block's pictures on its faces, in one of the ways it is drawn.
+fn pictures(d: &Drawn) -> Tag {
+    materials(d.pictures.iter().map(|(name, texture)| (name.as_str(), material(texture, d.render))).collect())
 }
 
 /// What one walks against and what one points at, for a block smaller than a cube, before
@@ -126,8 +126,8 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     // A block that is not drawn has holes for faces; its item and its bits have its pictures
     // (laid out as BDS writes the components `item_visual` and `destruction_particles`).
     let unseen = b.look == Look::Unseen;
-    let faces = if unseen { materials(vec![("*", material(content::UNSEEN, "alpha_test_single_sided"))]) } else { pictures(b) };
-    let bits = if unseen || b.model.is_some() { b.textures[0].as_str() } else { "" };
+    let first = &b.drawn[0];
+    let faces = if unseen { materials(vec![("*", material(content::UNSEEN, "alpha_test_single_sided"))]) } else { pictures(first) };
     // Light loses one level in a cube one can see through and none in anything smaller, as on
     // Java (see `data::blocks::Look`).
     let small = b.shape != Shape::Cube;
@@ -142,16 +142,18 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     }
     components.extend([
         ("minecraft:destructible_by_mining", compound(vec![("value", Tag::Float(b.hardness))])),
-        ("minecraft:destruction_particles", compound(vec![("particle_count", Tag::Int(100)), ("texture", text(bits)), ("tint_method", text("none"))])),
-        ("minecraft:geometry", geometry(if unseen { FULL_CUBE } else { &b.geometry })),
+        ("minecraft:destruction_particles", bits(b, first)),
+        ("minecraft:geometry", geometry(if unseen { FULL_CUBE } else { &first.geometry })),
     ]);
     if unseen {
-        components
-            .push(("minecraft:item_visual", compound(vec![("geometryDescription", geometry(&b.geometry)), ("materialInstancesDescription", pictures(b))])));
+        components.push((
+            "minecraft:item_visual",
+            compound(vec![("geometryDescription", geometry(&first.geometry)), ("materialInstancesDescription", pictures(first))]),
+        ));
     }
     components.push(("minecraft:light_dampening", compound(vec![("lightLevel", Tag::Byte(dampening))])));
-    if b.light > 0 {
-        components.push(("minecraft:light_emission", compound(vec![("emission", Tag::Byte(b.light as i8))])));
+    if first.light > 0 {
+        components.push(("minecraft:light_emission", emission(first)));
     }
     components.push(("minecraft:material_instances", faces));
     components.push(("minecraft:redstone_conductivity", compound(vec![("allowsWireToStepDown", flag(true)), ("redstoneConductor", flag(!b.look.open()))])));
@@ -171,24 +173,59 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     root.insert("components", compound(components));
     root.insert("menu_category", compound(vec![("category", text("construction")), ("group", text("")), ("is_hidden_in_commands", flag(false))]));
     root.insert("molangVersion", Tag::Int(13));
-    if let Some((name, values, _)) = b.turn.property() {
+    // Its states: the way it is turned, and the property of its own. What is different with
+    // a value of either is a permutation, and those for both hold at once.
+    let (mut permutations, mut properties) = (Vec::new(), Vec::new());
+    let mut property = |name: &str, values: Vec<&str>, components: &dyn Fn(usize) -> Vec<(&'static str, Tag)>| {
         let name = format!("flint:{name}");
-        let permutations = values
-            .iter()
-            .filter(|v| turn(v) != [0, 0, 0])
-            .map(|v| {
-                compound(vec![
-                    ("components", compound(vec![("minecraft:transformation", transformation(turn(v)))])),
-                    ("condition", text(&format!("query.block_state('{name}') == '{v}'"))),
-                ])
-            })
-            .collect();
+        for (i, v) in values.iter().enumerate() {
+            let components = components(i);
+            if !components.is_empty() {
+                let when = format!("query.block_state('{name}') == '{v}'");
+                permutations.push(compound(vec![("components", compound(components)), ("condition", text(&when))]));
+            }
+        }
+        properties.push(compound(vec![("enum", Tag::List(8, values.into_iter().map(text).collect())), ("name", text(&name))]));
+    };
+    if let Some((name, values, _)) = b.turn.property() {
+        property(name, values.to_vec(), &|i| match turn(values[i]) {
+            [0, 0, 0] => Vec::new(),
+            turned => vec![("minecraft:transformation", transformation(turned))],
+        });
+    }
+    if let Some((name, values)) = &b.own {
+        property(name, values.iter().map(String::as_str).collect(), &|i| {
+            let d = &b.drawn[i];
+            let mut components = Vec::new();
+            if !unseen && !d.looks_like(first) {
+                components.extend([
+                    ("minecraft:destruction_particles", bits(b, d)),
+                    ("minecraft:geometry", geometry(&d.geometry)),
+                    ("minecraft:material_instances", pictures(d)),
+                ]);
+            }
+            if d.light != first.light {
+                components.push(("minecraft:light_emission", emission(d)));
+            }
+            components
+        });
+    }
+    if !properties.is_empty() {
         root.insert("permutations", Tag::List(10, permutations));
-        let values = values.iter().map(|v| text(v)).collect();
-        root.insert("properties", Tag::List(10, vec![compound(vec![("enum", Tag::List(8, values)), ("name", text(&name))])]));
+        root.insert("properties", Tag::List(10, properties));
     }
     root.insert("vanilla_block_data", compound(vanilla));
     root
+}
+
+/// The bits that fly when a block breaks: a picture of its own where its faces do not say.
+fn bits(b: &Block, d: &Drawn) -> Tag {
+    let texture = if b.look == Look::Unseen || d.model.is_some() { d.textures[0].as_str() } else { "" };
+    compound(vec![("particle_count", Tag::Int(100)), ("texture", text(texture)), ("tint_method", text("none"))])
+}
+
+fn emission(d: &Drawn) -> Tag {
+    compound(vec![("emission", Tag::Byte(d.light as i8))])
 }
 
 /// How a block turned to a way is turned on Bedrock, in quarter turns about x, y and z: the
@@ -315,19 +352,16 @@ mod tests {
             material: BlockMaterial::Dirt,
             hardness: 0.5,
             blast_resistance: 0.5,
-            light: 0,
             needs: ToolLevel::Wood,
             drops: content::Drops::Itself,
-            textures: ["snow_bricks".into(), "snow_bricks".into(), "snow_bricks".into(), "snow_bricks".into()],
             turn: crate::data::blocks::Turn::Fixed,
             emits_redstone: false,
             fireproof: false,
             look: Look::Solid,
             shape: Shape::Cube,
-            model: None,
-            geometry: FULL_CUBE.into(),
-            pictures: vec![("*".into(), "snow_bricks".into())],
-            render: "opaque",
+            holds: None,
+            own: None,
+            drawn: vec![Drawn::cube("snow_bricks")],
             item: 0,
         };
         let mut b = Vec::new();
@@ -358,7 +392,7 @@ mod tests {
         let mut b = Vec::new();
         write_definitions(&mut b, VANILLA);
         let list = read_list(&b);
-        assert_eq!(list.len(), 125 + 7);
+        assert_eq!(list.len(), 125 + 8);
         assert_eq!(list[124].0, "minecraft:green_concrete_stairs", "vanilla's come first, untouched");
         let has = |lines: &[String], l: &str| assert!(lines.iter().any(|x| x == l), "no {l} in {lines:#?}");
         // A block that turns: a property of its own with the Java values, and a turn for
@@ -499,6 +533,29 @@ mod tests {
             has(step, want);
         }
 
+        // One with a property of its own beside the way it turns: what is different when it
+        // is lit is a permutation, which holds whichever way it is turned.
+        let (name, bin) = &list[132];
+        assert_eq!(name, "flint_test:wood_bin");
+        for want in [
+            "/properties=[2 of 10]",
+            "/properties/0/name=flint:facing",
+            "/properties/1/name=flint:lit",
+            "/properties/1/enum/0=false",
+            "/properties/1/enum/1=true",
+            "/permutations=[4 of 10]",
+            "/permutations/2/condition=query.block_state('flint:facing') == 'east'",
+            "/permutations/3/condition=query.block_state('flint:lit') == 'true'",
+            "/permutations/3/components/minecraft:light_emission/emission=9",
+            "/permutations/3/components/minecraft:geometry/identifier=minecraft:geometry.full_block",
+            "/permutations/3/components/minecraft:material_instances/materials/north/texture=flint_flint_test_wood_bin-1_front",
+            "/permutations/3/components/minecraft:material_instances/materials/*/texture=flint_flint_test_wood_bin",
+            "/components/minecraft:material_instances/materials/north/texture=flint_flint_test_wood_bin_front",
+        ] {
+            has(bin, want);
+        }
+        assert!(!bin.iter().any(|l| l.starts_with("/components/minecraft:light_emission")), "dark by itself");
+
         // The block's network id is the hash of its name, in chunks and on its item.
         let reg = crate::data::blocks::registry();
         let block = c.block("flint_test:glow_stone").unwrap();
@@ -513,12 +570,17 @@ mod tests {
         let furnace = reg.state("furnace", |k| Some(if k == "facing" { "east" } else { "false" })).unwrap();
         assert_eq!(
             crate::data::java_to_bedrock()[furnace as usize],
-            crate::data::bedrock_state_hash("minecraft:furnace", Some(("minecraft:cardinal_direction", "east")))
+            crate::data::bedrock_state_hash("minecraft:furnace", &[("minecraft:cardinal_direction", "east")])
         );
         let krate = reg.block("flint_test:crate").unwrap();
         let hashes: Vec<u32> = (krate.base..krate.base + 6).map(|s| crate::data::java_to_bedrock()[s as usize]).collect();
-        assert_eq!(hashes[4], crate::data::bedrock_state_hash("flint_test:crate", Some(("flint:facing", "up"))));
+        assert_eq!(hashes[4], crate::data::bedrock_state_hash("flint_test:crate", &[("flint:facing", "up")]));
         assert_eq!(hashes.iter().collect::<std::collections::BTreeSet<_>>().len(), 6);
+        // With a property of its own, of both, in the order of their names.
+        let lit = reg.state("flint_test:wood_bin", |k| Some(if k == "facing" { "west" } else { "true" })).unwrap();
+        let both = [("flint:lit", "true"), ("flint:facing", "west")];
+        assert_eq!(crate::data::java_to_bedrock()[lit as usize], crate::data::bedrock_state_hash("flint_test:wood_bin", &both));
+        assert_eq!(crate::data::bedrock_state_hash("a:b", &both), crate::data::bedrock_state_hash("a:b", &[both[1], both[0]]));
         let crate_item = c.block_item(c.block("flint_test:crate").unwrap());
         assert_eq!(super::super::item::ids(&crate_item).2, hashes[0], "its item places it facing north, as it is by default");
         // and its item is listed as vanilla's block items are: no components

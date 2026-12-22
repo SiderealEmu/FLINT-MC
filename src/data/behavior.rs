@@ -86,6 +86,10 @@ fn table() -> &'static Table {
             if let Some(template) = r.template_of(s as u16) {
                 states[s].instrument = states[template as usize].instrument;
                 states[s].flags &= !(8 | 16);
+                // A comparator reads how full one that holds items is.
+                if r.info(s as u16).has(crate::data::blocks::flag::BLOCK_ENTITY) {
+                    states[s].flags |= 16;
+                }
             }
         }
         for (custom, template, _) in r.custom() {

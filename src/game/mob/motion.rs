@@ -1231,6 +1231,9 @@ fn freeze_for(m: &mut Mob, t: i32) {
 
 /// `Entity.makeStuckInBlock`.
 fn stuck_in(m: &mut Mob, mult: [f64; 3]) {
+    if !m.b.gets_stuck(m) {
+        return;
+    }
     m.fall_distance = 0.0;
     m.stuck = mult;
 }
@@ -1704,7 +1707,7 @@ pub fn fall_damage(m: &Mob, fd: f64, modifier: f32) -> i32 {
     }
     let safe = m.attr(attr::SAFE_FALL_DISTANCE);
     let mul = m.attr(attr::FALL_DAMAGE_MULTIPLIER);
-    ((fd + 1.0e-6 - safe) * modifier as f64 * mul).floor() as i32
+    ((fd + 1.0e-6 - safe) * modifier as f64 * mul).floor() as i32 - m.b.fall_damage_relief(m)
 }
 
 /// `propagateFallToPassengers`: whoever sits on it falls as far (on types that never mind a
@@ -2017,7 +2020,10 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     if cram > 0 && count > (cram - 1) as usize && m.rng.int(4) == 0 {
         combat::hurt(m, cx, Damage::of(DamageKind::Cramming), 6.0);
     }
-    m.vel = add(m.vel, imp);
+    // Whoever is ridden stays put (`Entity.push`: `!isVehicle()`).
+    if m.passengers.is_empty() {
+        m.vel = add(m.vel, imp);
+    }
 }
 
 /// `LivingEntity.isPushable`.

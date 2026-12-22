@@ -9,6 +9,7 @@ mod spells;
 mod sulfur;
 mod spawner;
 mod traders;
+mod withers;
 #[cfg(test)]
 pub(super) use traders::TraderData;
 pub(super) use spawner::spawn_box;
@@ -59,9 +60,16 @@ pub(super) struct Mobs {
     patrols: patrols::PatrolSpawner,
     /// The level's raids (`mobs/raids.rs`).
     pub(super) raids: raids::Raids,
+    /// The boss bars of the level's withers, by mob (`mobs/withers.rs`).
+    pub(super) bars: BTreeMap<i32, withers::Bar>,
 }
 
 impl Mobs {
+    /// The chunks whose entities are in the world, or about to be (in no order).
+    pub(super) fn chunks_in_play(&self) -> Vec<(i32, i32)> {
+        self.chunks.keys().copied().collect()
+    }
+
     /// No mob and no chunk's entities in the world.
     pub fn is_settled(&self) -> bool {
         self.chunks.is_empty() && self.list.is_empty()
@@ -446,6 +454,7 @@ impl Sim {
             self.start_riding(r, id, false);
         }
         self.raider_entered(id);
+        self.boss_entered(id);
         self.plugin_mob_spawn(id);
         id
     }
@@ -1211,6 +1220,13 @@ impl Sim {
                         self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
                     }
                 }
+                Action::DropLasting { pos, stack } => {
+                    let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
+                    let id = self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
+                    if let Some(e) = self.entities.get_mut(&id) {
+                        e.age = -DESPAWN_AGE;
+                    }
+                }
                 Action::PopResource { pos: [x, y, z], stack } => self.pop_resource(x, y, z, stack),
                 Action::EnterHive { bee, pos } => self.bee_enters_hive(bee, pos),
                 Action::BeeGrow { bee, pos } => self.bee_grows(bee, pos),
@@ -1247,6 +1263,7 @@ impl Sim {
                 Action::Decor(note) => self.decor_note(note),
                 Action::Leash(note) => self.leash_note(note),
                 Action::LevelEvent { pos: [x, y, z], java, bedrock, data } => self.broadcast(Event::LevelEvent { x, y, z, java, bedrock, data }),
+                Action::GlobalEvent { pos, java, bedrock } => self.global_level_event(java, pos, 0, bedrock),
                 Action::Remove(id) => {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
                         m.removed = true;
@@ -1431,6 +1448,7 @@ impl Sim {
                     }
                 }
                 Action::ElderCurse { pos, silent } => self.elder_curse(pos, silent),
+                Action::AxolotlSupport { id, target } => self.axolotl_support(id, target),
                 Action::FindTreasure { id } => self.dolphin_treasure(id),
                 Action::SitOnShoulder { parrot, player } => self.land_on_shoulder(player, parrot),
                 Action::Ignite { target, ticks } => {
@@ -1578,8 +1596,11 @@ impl Sim {
                 Action::StopTrading { villager } => self.stop_trading(villager),
                 Action::TradesChanged { id } => self.trades_changed(id),
                 Action::DrawOffers { id } => self.ensure_offers(id),
-                Action::Pickup { .. }
-                | Action::WitherRose { .. } => {}
+                Action::Pickup { .. } => {}
+                Action::WitherRose { pos, .. } => {
+                    self.wither_rose(pos);
+                    region.invalidate(pos[0].floor() as i32, pos[2].floor() as i32);
+                }
             }
             queue.extend(more);
         }
@@ -1945,6 +1966,7 @@ impl Sim {
         if !updates.is_empty() {
             self.broadcast(Event::MobUpdates(updates));
         }
+        self.track_boss_bars();
     }
 }
 
