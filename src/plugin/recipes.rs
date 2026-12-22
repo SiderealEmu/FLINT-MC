@@ -472,8 +472,8 @@ pub fn java_update_recipes(vanilla: &[u8], recipes: &[Recipe]) -> Vec<u8> {
                 add("smithing_addition", addition.as_ref().map_or(&[][..], |i| i.items()));
             }
             Kind::Brewing { input, reagent, .. } => {
-                add("brewing_input", &[*input]);
-                add("brewing_reagent", reagent.items());
+                add("brewing_input", input.item.items());
+                add("brewing_reagent", reagent.item.items());
             }
             _ => {}
         }
@@ -691,7 +691,9 @@ pub mod tests {
         tail.var(2);
         tail.var(vanilla_item("minecraft:stone").unwrap() as i32);
         tail.var(SLOT_DISPLAY_ITEM_STACK);
-        stack("flint_test:shard", 2).write_java_template(&mut tail);
+        let Kind::Stonecutting { result, .. } = &r.get(cuts[0]).kind else { panic!() };
+        assert!(result.count == 2 && result.stacks_with(&shard));
+        result.write_java_template(&mut tail);
         assert!(body.ends_with(&tail));
         assert_eq!(body.len(), vanilla_body.len() + tail.len() + (end - at) - (stonecutter_count(&vanilla_body).unwrap().2 - at));
 
