@@ -713,6 +713,7 @@ mod tests {
             equipment: Arc::new(Default::default()),
             look: Default::default(),
             shoulders: [None; 2],
+            chat_key: None,
             dim: Default::default(),
         };
         Player::new(snap, tokio::sync::mpsc::unbounded_channel().0, 0)

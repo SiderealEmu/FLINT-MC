@@ -34,6 +34,9 @@ pub(super) struct Mobs {
     /// The vehicles with a chest among them (chest and hopper minecarts, chest boats), for
     /// hoppers looking for one; kept like `carts`.
     pub chests: std::collections::BTreeSet<i32>,
+    /// The moving structures among them, and how many client entities each has beside its
+    /// own (`mob::decor::moving`).
+    pub moving: BTreeMap<i32, i32>,
     /// Item frames by the block they hang in (`sim/decor.rs`: comparators look them up).
     pub frames: BTreeMap<[i32; 3], Vec<i32>>,
     /// The mobs each player has been shown.
@@ -422,6 +425,17 @@ impl Sim {
             for _ in 0..mob::dragon::part::COUNT {
                 self.alloc_id();
             }
+        }
+        let parts = mob::decor::moving::parts(&m);
+        if parts > 0 {
+            // A structure's blocks are numbered after it on clients: the same goes for them.
+            if m.id.wrapping_add(1) != self.next_id {
+                m.id = self.alloc_id();
+            }
+            for _ in 0..parts {
+                self.alloc_id();
+            }
+            self.mobs.moving.insert(m.id, parts);
         }
         mob::kinds::shulker::placed(&mut m);
         m.tracker = track::Tracker::start(&m);
@@ -1070,6 +1084,7 @@ impl Sim {
         if self.tick % 10 == 0 {
             self.tick_framed_maps();
         }
+        self.structures_tick();
         self.send_player_motions();
         self.track_mobs();
     }
@@ -1620,15 +1635,9 @@ impl Sim {
                 }
                 Action::Eject { vehicle } => self.eject_passengers(vehicle),
                 Action::Spill { pos, mut items, loot } => {
-                    if let Some(table) = loot {
-                        let rolled = {
-                            let sim = std::cell::RefCell::new(&mut *self);
-                            let explore = |req: &crate::game::loot::ExploreMap| sim.borrow_mut().explore_map(req);
-                            let ctx = crate::game::loot::Ctx { origin: Some([pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5]), explore: Some(&explore), ..Default::default() };
-                            crate::game::loot::roll(&table, &ctx)
-                        };
+                    if let Some((table, seed)) = loot {
                         let mut slots = vec![ItemStack::EMPTY; 27];
-                        crate::game::loot::fill(&mut slots, rolled);
+                        self.fill_loot(&mut slots, &table, seed, [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5], None);
                         items.extend(slots.into_iter().filter(|s| !s.is_empty()));
                     }
                     self.drop_contents(pos, items)
@@ -1648,6 +1657,18 @@ impl Sim {
                 Action::Plant { by, pos, state } => {
                     self.mob_plant(by, pos, state);
                     region.invalidate(pos[0], pos[2]);
+                }
+                Action::GolemSeeksChest { id } => self.golem_seeks_chest(id),
+                Action::GolemAtChest { id, pos, tick } => self.golem_at_chest(id, pos, tick),
+                Action::GolemGift { to } => {
+                    if let Some(m) = self.mobs.list.get_mut(&to).filter(|m| !m.removed) {
+                        mob::kinds::copper_golem::take_flower(m);
+                    }
+                }
+                Action::GolemBecomesStatue { id } => {
+                    if let Some([x, _, z]) = self.golem_becomes_statue(id) {
+                        region.invalidate(x, z);
+                    }
                 }
                 Action::GrowCrop { pos } => {
                     if self.grow_crop(pos) {
@@ -2026,7 +2047,12 @@ impl Sim {
                 }
             }
         }
-        for (pid, list) in hidden {
+        for (pid, mut list) in hidden {
+            // A moving structure goes with the blocks clients have of it.
+            if !self.mobs.moving.is_empty() {
+                let parts: Vec<i32> = list.iter().filter_map(|id| Some((*id, *self.mobs.moving.get(id)?))).flat_map(|(id, n)| id + 1..id + 1 + n).collect();
+                list.extend(parts);
+            }
             if let Some(p) = self.players.get(&pid) {
                 p.send(Event::MobsHidden(list));
             }
@@ -2037,10 +2063,19 @@ impl Sim {
                     self.fill_riding(Some(s), None);
                 }
             }
+            if !self.mobs.moving.is_empty() {
+                let mut parts = Vec::new();
+                for m in list.iter().filter_map(|s| self.mobs.list.get(&s.id)) {
+                    mob::decor::moving::show_parts(m, &mut parts);
+                }
+                list.append(&mut parts);
+            }
             if let Some(p) = self.players.get(&pid) {
                 p.send(Event::MobsShown(list));
             }
         }
+        let list = &self.mobs.list;
+        self.mobs.moving.retain(|id, _| list.contains_key(id));
         let mut updates = Vec::new();
         for m in self.mobs.list.values_mut() {
             track::changes(m, &mut updates);

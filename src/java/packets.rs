@@ -164,11 +164,13 @@ pub mod sb {
     pub const ACCEPT_TELEPORTATION: i32 = 0;
     pub const ATTACK: i32 = 1;
     pub const INTERACT: i32 = 26;
+    pub const CHAT_ACK: i32 = 6;
     pub const CHAT_COMMAND: i32 = 7;
     pub const CHAT_COMMAND_SIGNED: i32 = 8;
     pub const CUSTOM_CLICK_ACTION: i32 = 68;
     pub const COMMAND_SUGGESTION: i32 = 15;
     pub const CHAT: i32 = 9;
+    pub const CHAT_SESSION_UPDATE: i32 = 10;
     pub const CHUNK_BATCH_RECEIVED: i32 = 11;
     pub const CLIENT_COMMAND: i32 = 12;
     pub const CLIENT_INFORMATION: i32 = 14;
@@ -188,6 +190,7 @@ pub mod sb {
     pub const MOVE_VEHICLE: i32 = 34;
     pub const PADDLE_BOAT: i32 = 35;
     pub const PICK_ITEM_FROM_BLOCK: i32 = 36;
+    pub const PICK_ITEM_FROM_ENTITY: i32 = 37;
     pub const PLACE_RECIPE: i32 = 39;
     pub const PLAYER_ABILITIES: i32 = 40;
     pub const PLAYER_ACTION: i32 = 41;
@@ -279,7 +282,7 @@ pub fn angle(deg: f32) -> u8 {
 
 /// The status reply in vanilla's field order (`ServerStatus.CODEC`): fields that are empty or
 /// false are left out, as vanilla does.
-pub fn status_json(motd: &str, online: usize, max: usize, sample: Option<&[(Uuid, std::sync::Arc<str>)]>, favicon: Option<&str>, contact: &str) -> String {
+pub fn status_json(motd: &str, online: usize, max: usize, sample: Option<&[(Uuid, std::sync::Arc<str>)]>, favicon: Option<&str>, secure_chat: bool, contact: &str) -> String {
     let mut players = format!(r#"{{"max":{max},"online":{online}"#);
     if let Some(sample) = sample.filter(|s| !s.is_empty()) {
         let list: Vec<String> = sample.iter().map(|(id, name)| format!(r#"{{"id":"{}","name":{}}}"#, id.hyphenated(), serde_json::to_string(&**name).unwrap())).collect();
@@ -289,6 +292,9 @@ pub fn status_json(motd: &str, online: usize, max: usize, sample: Option<&[(Uuid
     let mut json = format!(r#"{{"description":{},"players":{players},"version":{{"name":"{}","protocol":{}}}"#, serde_json::to_string(motd).unwrap(), super::VERSION_NAME, super::PROTOCOL);
     if let Some(icon) = favicon {
         json.push_str(&format!(r#","favicon":"data:image/png;base64,{icon}""#));
+    }
+    if secure_chat {
+        json.push_str(r#","enforcesSecureChat":true"#);
     }
     if !contact.is_empty() {
         json.push_str(&format!(r#","contact":{}"#, serde_json::to_string(contact).unwrap()));

@@ -18,6 +18,19 @@ pub struct ItemStack {
     pub components: Option<Box<Compound>>,
 }
 
+/// A component as vanilla writes it, where it can be read in a shorter form: a potion is
+/// `{potion: id}`. (Two items stack only when their components are equal.)
+pub fn full_form(name: &str, v: Tag) -> Tag {
+    match (name, v) {
+        ("potion_contents", Tag::String(id)) => {
+            let mut c = Compound::new();
+            c.insert("potion", Tag::String(if id.contains(':') { id } else { format!("minecraft:{id}") }));
+            Tag::Compound(c)
+        }
+        (_, v) => v,
+    }
+}
+
 impl ItemStack {
     pub const EMPTY: ItemStack = ItemStack { id: 0, count: 0, components: None };
 
@@ -126,7 +139,7 @@ impl ItemStack {
     pub fn set_component(&mut self, name: &str, v: Tag) {
         let c = self.components.get_or_insert_with(Default::default);
         c.remove(&format!("!minecraft:{name}"));
-        c.insert(format!("minecraft:{name}"), v);
+        c.insert(format!("minecraft:{name}"), full_form(name, v));
     }
 
     pub fn remove_component(&mut self, name: &str) {
@@ -168,7 +181,13 @@ impl ItemStack {
         let Some(id) = c.str("id").and_then(items::item_id) else { return Self::EMPTY };
         // Pre-1.20.5 saves use "Count" (byte).
         let count = c.int("count").or_else(|| c.int("Count")).unwrap_or(1).clamp(0, 99) as u8;
-        let components = c.compound("components").filter(|c| !c.0.is_empty()).map(|c| Box::new(c.clone()));
+        let components = c.compound("components").filter(|c| !c.0.is_empty()).map(|c| {
+            let mut c = Box::new(c.clone());
+            for (k, v) in c.0.iter_mut().filter(|(k, _)| k == "minecraft:potion_contents") {
+                *v = full_form(&k[10..], std::mem::replace(v, Tag::Byte(0)));
+            }
+            c
+        });
         if count == 0 { Self::EMPTY } else { ItemStack { id, count, components } }
     }
 
@@ -812,7 +831,7 @@ pub(super) fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
         }
         "dyed_color" => Tag::Int(r.i32_be()?),
         "rarity" => Tag::String(["common", "uncommon", "rare", "epic"].get(r.var()? as usize).copied().unwrap_or("common").into()),
-        "potion_contents" => read_potion_contents(r)?,
+        "potion_contents" => full_form(name, read_potion_contents(r)?),
         "trim" => {
             let mut c = Compound::new();
             for (reg, k) in [("trim_material", "material"), ("trim_pattern", "pattern")] {

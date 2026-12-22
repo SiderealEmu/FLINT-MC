@@ -11,6 +11,7 @@
 
 pub mod advancement;
 pub mod banner;
+pub mod block_data;
 pub mod blockfx;
 pub mod chat;
 pub mod collide;
@@ -48,6 +49,7 @@ pub mod command_out;
 pub mod time;
 pub mod trade;
 pub mod transform;
+pub mod turn;
 pub mod spawner;
 pub mod stats;
 pub mod trial;
@@ -103,6 +105,8 @@ pub struct PlayerSnapshot {
     pub dim: crate::world::dim::Dim,
     /// Parrots riding on the left and right shoulder.
     pub shoulders: [Option<Shoulder>; 2],
+    /// The key a Java player's chat messages are signed with.
+    pub chat_key: Option<Arc<crate::java::signed::ChatKey>>,
 }
 
 /// A parrot on a player's shoulder: its variant, and the entity id Bedrock clients draw it
@@ -515,6 +519,8 @@ pub enum Event {
     Message { text: Arc<crate::text::Text>, overlay: bool },
     /// A chat message: a player's, or what /say, /me, /msg and /teammsg say (chat.rs).
     ChatLine(Arc<chat::Line>),
+    /// The key this player's messages are signed with from now on (Java clients).
+    ChatKey { uuid: Uuid, key: Arc<crate::java::signed::ChatKey> },
     /// The commands this player may use: send the command tree for this permission level.
     /// `tree` is vanilla's with plugin commands added (None: vanilla's).
     Commands { level: u8, tree: Option<Arc<crate::command::tree::Tree>> },
@@ -605,8 +611,10 @@ pub enum ToGame {
     /// properties Java viewers get.
     SetSkin { id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>> },
     Move { id: i32, pos: Pos },
-    /// A chat message, with the client's timestamp (milliseconds) and salt.
-    Chat { id: i32, msg: String, sent: (i64, i64) },
+    /// A chat message (`signed`: as the player's client signed it).
+    Chat { id: i32, msg: String, signed: Option<Box<chat::Signed>> },
+    /// The player's client announced the key it signs chat with (checked already).
+    ChatKey { id: i32, key: Arc<crate::java::signed::ChatKey> },
     /// An arm swing. `reset` restarts the attack cooldown: Java's punch packet does (as in
     /// vanilla), and a Bedrock swing that hit nothing; a Bedrock swing that comes with an
     /// attack arrives before it and must not, or every Bedrock hit would count as a spam hit.
@@ -681,7 +689,9 @@ pub enum ToGame {
     CreativeSet { id: i32, slot: Option<u8>, item: ItemStack },
     /// A Bedrock item stack request (applied whole or not at all).
     StackRequest { id: i32, req: i32, actions: Vec<inventory::StackAction> },
-    PickBlock { id: i32, x: i32, y: i32, z: i32 },
+    /// The middle mouse button on a block or an entity; `data` asks for all it holds.
+    PickBlock { id: i32, x: i32, y: i32, z: i32, data: bool },
+    PickEntity { id: i32, target: i32, data: bool },
     Attack { id: i32, target: i32 },
     /// Right-click on an entity with `hand` (0 main, 1 off). `at` is the point clicked,
     /// relative to the entity's position (armor stands tell their parts apart by it).
@@ -732,8 +742,9 @@ pub enum ToGame {
     Thaw,
     /// The next process owns the world now: end the game loop without saving anything.
     Discard { reply: oneshot::Sender<()> },
-    /// A player ran a command (the line without its leading `/`).
-    Command { id: i32, line: String },
+    /// A player ran a command (the line without its leading `/`), with the message
+    /// arguments their client signed.
+    Command { id: i32, line: String, signed: chat::SignedArgs },
     /// The console or RCON ran a command; the output lines come back.
     ServerCommand { line: String, rcon: bool, reply: oneshot::Sender<Vec<String>> },
     /// Java tab completion for `text` (the chat box contents, with the `/`).
@@ -752,7 +763,7 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),

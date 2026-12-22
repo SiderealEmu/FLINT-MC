@@ -256,7 +256,7 @@ fn bedrock_no_item() -> Compound {
 /// client cannot work it out from the block (a sign's text, a pot's sherds, what lies on a
 /// shelf, the book on a lectern).
 pub fn in_bedrock_chunk(actor: &Compound) -> bool {
-    matches!(actor.str("id"), Some("Sign" | "HangingSign" | "DecoratedPot" | "Shelf" | "Lectern"))
+    matches!(actor.str("id"), Some("Sign" | "HangingSign" | "DecoratedPot" | "Shelf" | "Lectern" | "CopperGolemStatue"))
 }
 
 /// What a block needs from these features on Bedrock.
@@ -274,6 +274,7 @@ enum BedrockKind {
     Lectern,
     Brushable,
     Conduit,
+    GolemStatue,
 }
 
 /// By block: one array read tells that a block is none of these.
@@ -291,6 +292,7 @@ fn bedrock_kind(state: u16) -> BedrockKind {
                 Some("lectern") => BedrockKind::Lectern,
                 Some("brushable_block") => BedrockKind::Brushable,
                 Some("conduit") => BedrockKind::Conduit,
+                Some("copper_golem_statue") => BedrockKind::GolemStatue,
                 _ if b.name == "flower_pot" => BedrockKind::Pot,
                 _ if tables::potted(b.default).is_some() => BedrockKind::Potted,
                 _ => BedrockKind::None,
@@ -315,7 +317,27 @@ pub fn bedrock_block_actor(state: u16, x: i32, y: i32, z: i32, be: Option<&Compo
         BedrockKind::Pot | BedrockKind::Potted => Some(flower_pot_actor(state, x, y, z)),
         // Sent with what the game knows of the conduit; a bare block update carries none.
         BedrockKind::Conduit => be.map(|be| conduit_actor(x, y, z, be)),
+        BedrockKind::GolemStatue => Some(golem_statue_actor(state, x, y, z)),
     }
+}
+
+/// Bedrock's `CopperGolemStatue` block actor, as Mojang's server (1.26.71) sends it: the
+/// pose is in here, not in the block, and so is the golem that would wake.
+fn golem_statue_actor(state: u16, x: i32, y: i32, z: i32) -> Compound {
+    let pose = crate::data::blocks::registry().prop(state, "copper_golem_pose");
+    let pose = ["standing", "sitting", "running", "star"].iter().position(|p| pose == Some(p)).unwrap_or(0);
+    let mut actor = Compound::new();
+    actor.insert("ActorIdentifier", Tag::String("minecraft:copper_golem<>".into()));
+    actor.insert("SaveData", Tag::Compound(Compound::new()));
+    let mut c = Compound::new();
+    c.insert("id", Tag::String("CopperGolemStatue".into()));
+    c.insert("x", Tag::Int(x));
+    c.insert("y", Tag::Int(y));
+    c.insert("z", Tag::Int(z));
+    c.insert("BlockEntityVersion", Tag::Int(0));
+    c.insert("Actor", Tag::Compound(actor));
+    c.insert("Pose", Tag::Int(pose as i32));
+    c
 }
 
 /// Bedrock's `Conduit` block actor, as Mojang's server (1.26.71) sends it: whether it is

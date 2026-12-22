@@ -365,10 +365,16 @@ pub struct Shown {
 impl Shown {
     pub fn of(s: &MobSpawn) -> Shown {
         let display = super::display::bedrock_type(s.ty).map(|_| s.data.clone());
-        let shift = super::display::shift(&s.data, s.yaw, s.pitch);
+        let mut shift = super::display::shift(&s.data, s.yaw, s.pitch);
+        let mut pos = shown_pos(s.ty, s.pos);
+        // A block of a moving structure is told where it is itself, from here on.
+        if s.data.piece.is_some() {
+            pos = [pos[0] + shift[0], pos[1] + shift[1], pos[2] + shift[2]];
+            shift = [0.0; 3];
+        }
         Shown {
             ty: s.ty,
-            pos: shown_pos(s.ty, s.pos),
+            pos,
             yaw: s.yaw,
             pitch: shown_pitch(&s.data, s.pitch),
             head_yaw: s.head_yaw,
@@ -656,7 +662,8 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let fish = t.is_a(base::ABSTRACTFISH);
     set(bf::HAS_GRAVITY, !fish && d.ty != ty::HAPPY_GHAST && d.ty != ty::ALLAY && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
     set(bf::RIDING, d.riding);
-    set(bf::SADDLED, d.saddled);
+    // A copper golem's flower is a property of its own (properties.rs).
+    set(bf::SADDLED, d.saddled && d.ty != ty::COPPER_GOLEM);
     set(bf::LEASHED, d.leash != 0);
     // The server sends every mob sound, so the client must not play its own (boats aside:
     // their paddle splashes are the client's; and cushions, which BDS leaves unsilenced
@@ -1968,6 +1975,24 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             b.vec3(vel[0] as f32, vel[1] as f32, vel[2] as f32);
             b.uvar64(0);
             out.push((SET_ACTOR_MOTION, b));
+        }
+        // A block of a moving structure: the rest of its data is how Java clients turn it.
+        MobUpdate::Data { id, data, .. } if data.piece.is_some() => {
+            use crate::game::mob::decor::moving::Piece;
+            let state = |d: &Synced| match d.piece {
+                Some(Piece::Block { state, .. }) => Some(state),
+                _ => None,
+            };
+            if shown.display.as_deref().and_then(state) != state(data) {
+                let mut b = Vec::new();
+                b.uvar64(*id as u64);
+                metadata(data, *id, [0.0; 2]).write(&mut b);
+                b.uvar(0);
+                b.uvar(0);
+                b.uvar64(0);
+                out.push((SET_ACTOR_DATA, b));
+            }
+            shown.display = Some(data.clone());
         }
         MobUpdate::Data { id, data, health, max_health, .. } => {
             let mut b = Vec::new();

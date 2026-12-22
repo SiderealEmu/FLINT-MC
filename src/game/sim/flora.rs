@@ -285,6 +285,12 @@ impl Sim {
         one
     }
 
+    /// `PathBlock.canSurvive`: nothing solid on it but a fence gate.
+    fn path_survives(&self, p: P) -> bool {
+        let above = self.bs(rel(p, UP));
+        !crate::data::behavior::solid(above) || class_of(above) == "FenceGateBlock"
+    }
+
     /// `ChorusPlantBlock.canSurvive`.
     fn chorus_plant_survives(&self, p: P) -> bool {
         let plant = kind::block(def("chorus_plant"));
@@ -328,10 +334,17 @@ impl Sim {
             "ChorusPlantBlock" => {
                 if !self.chorus_plant_survives(p) {
                     self.schedule_block(p, kind::block(state), 1, 0);
+                    return Some(state);
                 }
                 let b = kind::block(state);
                 let c = kind::block(nstate) == b || name_of(nstate) == "chorus_flower" || (dir == DOWN && in_tag("supports_chorus_plant", nstate));
                 kind::set_bool(state, crate::game::place::DIR_NAMES[dir as usize], c)
+            }
+            "PathBlock" => {
+                if dir == UP && !self.path_survives(p) {
+                    self.schedule_block(p, kind::block(state), 1, 0);
+                }
+                state
             }
             "BigDripleafBlock" => {
                 if dir == DOWN && !self.big_dripleaf_survives(p) {
@@ -362,6 +375,7 @@ impl Sim {
             "EyeblossomBlock" => {
                 self.eyeblossom_change(state, p, false);
             }
+            "PathBlock" => self.turn_to_dirt(p),
             "ChorusFlowerBlock" => {
                 if !self.chorus_flower_survives(p) {
                     self.destroy_block_world(p, true, UPDATE_LIMIT);

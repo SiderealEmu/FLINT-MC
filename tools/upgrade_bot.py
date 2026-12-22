@@ -46,7 +46,8 @@ def chat(c, text):
     c.send(9, st(text) + struct.pack('>q', int(time.time() * 1000)) + struct.pack('>q', 0) + b'\x00' + vi(0) + b'\x00\x00\x00' + b'\x00')
 
 def saw_chat(c, since, text):
-    return any(text.encode() in d for d in packets(c, since, 125))
+    # As player chat, or as a system message from versions that sent chat that way.
+    return any(text.encode() in d for pid in (67, 125) for d in packets(c, since, pid))
 
 def server_pid():
     """The process that runs the game now: the last one the log names."""

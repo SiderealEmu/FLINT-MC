@@ -140,7 +140,7 @@ impl Sim {
         for &p in inv.cells() {
             self.load_container(p);
             // Touching a loot chest fills it (vanilla `unpackLootTable`).
-            self.unpack_loot(p);
+            self.unpack_loot(p, None);
             if !self.ticking.contains(&p) {
                 self.hopper_used.insert(p, self.tick);
             }
@@ -183,7 +183,7 @@ impl Sim {
             1 => found[0],
             n => found[fastrand::usize(..n)],
         };
-        self.unpack_vehicle_loot(id);
+        self.unpack_vehicle_loot(id, None);
         let slots = self.mobs.list.get(&id).and_then(|m| mob::vehicle::chest(m)).map(|c| c.items.len())?;
         Some(Inv::of_vehicle(id, slots))
     }

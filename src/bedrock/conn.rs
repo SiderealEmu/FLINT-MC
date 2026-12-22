@@ -1107,8 +1107,7 @@ impl Conn {
                     let msg = r.str(512).map_err(derr)?;
                     let msg = msg.trim();
                     if !msg.is_empty() {
-                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
-                        self.game.send(ToGame::Chat { id: self.id, msg: msg.chars().take(256).collect(), sent: (now, 0) });
+                        self.game.send(ToGame::Chat { id: self.id, msg: msg.chars().take(256).collect(), signed: None });
                     }
                 }
             }
@@ -1117,7 +1116,7 @@ impl Conn {
                 let line = r.str(32767).map_err(derr)?;
                 let line = line.trim().trim_start_matches('/').to_string();
                 if !line.is_empty() {
-                    self.game.send(ToGame::Command { id: self.id, line });
+                    self.game.send(ToGame::Command { id: self.id, line, signed: None });
                 }
             }
             // The answer to a form: its number, then the answer as JSON if there is one,
@@ -1148,6 +1147,8 @@ impl Conn {
                 }
             }
             (Stage::Playing, INTERACT) => self.interact(r).map_err(derr)?,
+            (Stage::Playing, BLOCK_PICK_REQUEST) => self.pick_block(r).map_err(derr)?,
+            (Stage::Playing, ACTOR_PICK_REQUEST) => self.pick_actor(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, CONTAINER_CLOSE) => self.container_close(r).map_err(derr)?,
             (Stage::Playing, MAP_INFO_REQUEST) => {
                 // The pixels the client lists are only a checksum of what it has; it gets
@@ -1456,6 +1457,7 @@ impl Conn {
             look: Default::default(),
             dim: self.dim,
             shoulders: [None; 2],
+            chat_key: None,
         };
         let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
         self.player_list_add(std::iter::once(&me).chain(others.iter()));
@@ -2051,6 +2053,10 @@ impl Conn {
                     MobUpdate::Head { head_yaw, .. } => p.head_yaw = *head_yaw,
                     MobUpdate::Flight { pos, yaw, pitch, .. } => {
                         p.pos = *pos;
+                        // (A structure's block is shown this far from where it is said to be.)
+                        if let Some(crate::game::mob::decor::moving::Piece::Block { at, .. }) = p.data.piece {
+                            p.pos = [pos[0] - at[0] as f64, pos[1] - at[1] as f64, pos[2] - at[2] as f64];
+                        }
                         p.yaw = *yaw;
                         p.pitch = *pitch;
                     }

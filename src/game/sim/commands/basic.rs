@@ -56,33 +56,33 @@ impl Sim {
     }
 
     pub(super) fn cmd_say(&mut self, a: &Args, src: &Source) -> CResult<i32> {
-        let msg = self.arg_message(a, "message", src)?;
+        let (msg, signed) = self.arg_chat(a, "message", src)?;
         let name = self.source_name(src);
-        self.broadcast_chat(chat::Line::new(chat::Kind::Say, name, None, msg));
+        self.broadcast_chat(chat::Line::new(chat::Kind::Say, name, None, msg).signed(signed));
         Ok(1)
     }
 
     pub(super) fn cmd_me(&mut self, a: &Args, src: &Source) -> CResult<i32> {
-        let msg = self.arg_message(a, "action", src)?;
+        let (msg, signed) = self.arg_chat(a, "action", src)?;
         let name = self.source_name(src);
-        self.broadcast_chat(chat::Line::new(chat::Kind::Emote, name, None, msg));
+        self.broadcast_chat(chat::Line::new(chat::Kind::Emote, name, None, msg).signed(signed));
         Ok(1)
     }
 
     pub(super) fn cmd_msg(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let targets = self.arg_players(a, "targets", src)?;
-        let msg = self.arg_message(a, "message", src)?;
+        let (msg, signed) = self.arg_chat(a, "message", src)?;
         let from = self.source_name(src);
         // `MsgCommand.sendMessage`: what the sender sees, then the target, for each target.
         for &id in &targets {
             let to = self.display_name(id);
-            let out = chat::Line::new(chat::Kind::MsgOutgoing, from.clone(), Some(to), msg.clone());
+            let out = chat::Line::new(chat::Kind::MsgOutgoing, from.clone(), Some(to), msg.clone()).signed(signed.clone());
             match src.entity.and_then(|e| self.players.get(&e)) {
                 Some(p) => p.send(Event::ChatLine(Arc::new(out))),
                 None => self.tell(src, out.text()),
             }
             if let Some(p) = self.players.get(&id) {
-                p.send(Event::ChatLine(Arc::new(chat::Line::new(chat::Kind::MsgIncoming, from.clone(), None, msg.clone()))));
+                p.send(Event::ChatLine(Arc::new(chat::Line::new(chat::Kind::MsgIncoming, from.clone(), None, msg.clone()).signed(signed.clone()))));
             }
         }
         Ok(targets.len() as i32)
@@ -91,7 +91,7 @@ impl Sim {
     pub(super) fn cmd_teammsg(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let Some(me) = src.entity else { return Err(CmdError::key("permissions.requires.entity")) };
         let Some(team) = self.team_of(me) else { return Err(CmdError::key("commands.teammsg.failed.noteam")) };
-        let msg = self.arg_message(a, "message", src)?;
+        let (msg, signed) = self.arg_chat(a, "message", src)?;
         let tm = self.cmd.scores.team(&team).cloned().expect("team exists");
         let mut team_name = Text::empty().append(Text::plain("[")).append(tm.display.clone()).append(Text::plain("]"));
         if tm.color < 16 {
@@ -103,7 +103,7 @@ impl Sim {
         for &id in &receivers {
             let kind = if id == me { chat::Kind::TeamOutgoing } else { chat::Kind::TeamIncoming };
             if let Some(p) = self.players.get(&id) {
-                p.send(Event::ChatLine(Arc::new(chat::Line::new(kind, from.clone(), Some(team_name.clone()), msg.clone()))));
+                p.send(Event::ChatLine(Arc::new(chat::Line::new(kind, from.clone(), Some(team_name.clone()), msg.clone()).signed(signed.clone()))));
             }
         }
         Ok(receivers.len() as i32)

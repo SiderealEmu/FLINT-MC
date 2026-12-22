@@ -1,9 +1,10 @@
 //! Golems built from blocks, ported from vanilla 26.4.1 `CarvedPumpkinBlock` and
 //! `BlockPattern`: a carved pumpkin or jack o'lantern put on two snow blocks makes a snow
 //! golem, on a T of four iron blocks an iron golem (one a player built, so it never turns
-//! on players). The shape can face any way, lying down or upside down too, as in vanilla.
+//! on players), and on one block of copper a copper golem, whose copper turns into a chest
+//! (copper_golem.rs). The shape can face any way, lying down or upside down too, as in vanilla.
 //! Dispensers put pumpkins down only where they would finish a golem
-//! (`SpawnGolemFromCarvedPumpkinDispenseBehavior`). Copper golems wait for their mob.
+//! (`SpawnGolemFromCarvedPumpkinDispenseBehavior`).
 //! Withers are built the same way (`WitherSkullBlock`): three wither skeleton skulls on a T
 //! of soul sand or soul soil, the last skull put there by a player or a dispenser.
 
@@ -21,6 +22,8 @@ type Rows = &'static [&'static str];
 enum Made {
     /// A pumpkin on this block.
     Golem(&'static str),
+    /// On a block of copper of any age, waxed or not.
+    CopperGolem,
     /// Wither skeleton skulls on `#wither_summon_base_blocks`.
     Wither,
 }
@@ -29,10 +32,13 @@ const SNOW_FULL: Rows = &["^", "#", "#"];
 const SNOW_BASE: Rows = &[" ", "#", "#"];
 const IRON_FULL: Rows = &["~^~", "###", "~#~"];
 const IRON_BASE: Rows = &["~ ~", "###", "~#~"];
+const COPPER_FULL: Rows = &["^", "#"];
+const COPPER_BASE: Rows = &[" ", "#"];
 const WITHER_FULL: Rows = &["^^^", "###", "~#~"];
 const WITHER_BASE: Rows = &["   ", "###", "~#~"];
 
 static WITHER_BODY: BlockTag = BlockTag::new("wither_summon_base_blocks");
+static COPPER_BODY: BlockTag = BlockTag::new("copper");
 
 /// `Direction.values()` in vanilla order: down, up, north, south, west, east.
 const DIRS: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
@@ -47,9 +53,10 @@ fn is_wither_skull(state: u16) -> bool {
 
 fn cell_ok(c: u8, made: Made, state: u16) -> bool {
     match (c, made) {
-        (b'^', Made::Golem(_)) => is_pumpkin(state),
+        (b'^', Made::Golem(_) | Made::CopperGolem) => is_pumpkin(state),
         (b'^', Made::Wither) => is_wither_skull(state),
         (b'#', Made::Golem(body)) => registry().block_of(state).name == body,
+        (b'#', Made::CopperGolem) => COPPER_BODY.has(registry().block_index(state)),
         (b'#', Made::Wither) => WITHER_BODY.has(registry().block_index(state)),
         (b'~', _) => registry().info(state).has(flag::AIR),
         _ => true,
@@ -120,10 +127,13 @@ impl Sim {
 
     /// `CarvedPumpkinBlock.canSpawnGolem`: the body of a golem waits below `top`.
     pub(super) fn can_spawn_golem(&self, top: P) -> bool {
-        self.find_pattern(SNOW_BASE, Made::Golem("snow_block"), top).is_some() || self.find_pattern(IRON_BASE, Made::Golem("iron_block"), top).is_some()
+        self.find_pattern(SNOW_BASE, Made::Golem("snow_block"), top).is_some()
+            || self.find_pattern(IRON_BASE, Made::Golem("iron_block"), top).is_some()
+            || self.find_pattern(COPPER_BASE, Made::CopperGolem, top).is_some()
     }
 
-    /// `CarvedPumpkinBlock.trySpawnGolem`: a snow golem first, then an iron one.
+    /// `CarvedPumpkinBlock.trySpawnGolem`: a snow golem first, then an iron one, then
+    /// a copper one.
     fn try_spawn_golem(&mut self, top: P) {
         if let Some(found) = self.find_pattern(SNOW_FULL, Made::Golem("snow_block"), top) {
             let at = found.block(0, 2);
@@ -133,6 +143,14 @@ impl Sim {
         if let Some(found) = self.find_pattern(IRON_FULL, Made::Golem("iron_block"), top) {
             let at = found.block(1, 2);
             self.spawn_built_golem(&found, id::IRON_GOLEM, at);
+            return;
+        }
+        if let Some(found) = self.find_pattern(COPPER_FULL, Made::CopperGolem, top) {
+            let (at, chest) = (found.block(0, 0), found.block(0, 1));
+            let (pumpkin, copper) = (self.bs(at), self.bs(chest));
+            let golem = self.spawn_built_golem(&found, id::COPPER_GOLEM, at);
+            self.copper_golem_built(golem, chest, copper, kind::value(pumpkin, "facing"));
+            self.send_block_changes();
         }
     }
 
