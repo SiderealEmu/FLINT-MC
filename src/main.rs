@@ -34,6 +34,7 @@ mod data;
 mod game;
 mod java;
 mod logger;
+mod looks;
 mod management;
 mod nbt;
 mod net;
@@ -165,6 +166,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     if cfg.bedrock.enabled {
         bedrock::warm(&cfg);
     }
+    looks::prepare(&cfg);
     // Started by a running server to replace it (a live update)? Then that server holds the
     // ports and the players, and hands both over now that this process is ready: it pauses
     // its game, saves, and says who is online.

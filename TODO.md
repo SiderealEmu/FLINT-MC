@@ -241,6 +241,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Piles of blocks at random (fluids, sand, redstone, pistons, rails, doors, plants, any block
   in any state), put down and changed on Flint and on vanilla and compared block by block for
   50 ticks (`tools/parity/block_fuzz.py`): the last 640 piles are the same to the last block
+- [x] Items, orbs, falling blocks, TNT, minecarts, boats, armour stands and arrows thrown into
+  such piles, on Flint and on vanilla: they bounce, get stuck, are pushed and swept along the
+  same way. Left is what depends on who has its turn first within a tick
 - [x] What sculk hears: every game event of the same session on Flint and on vanilla, from
   pistons, tripwires and dispensers to eating, armour, fishing rods, boats and `/kill`
 - [x] Every vanilla block and item tried on Flint and on vanilla side by side, about 40,000
@@ -264,6 +267,12 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
   Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
   get a cooldown meter, since their game has none.
+- [x] Under Java's rules Bedrock players get Java's look with a resource pack Flint makes and
+  sends (`[looks]` in `flint.toml`): the sword that fills up under the crosshair, sweeps, damage
+  hearts. Not yet seen in a real game
+- [ ] The rest of Java's look on Bedrock: armor stands posed freely, illusioners, the world
+  border's wall, particles Bedrock lacks
+- [ ] Bedrock's look for Java players under Bedrock's rules
 - [x] Knockback starts from the speed vanilla's server keeps for a player (jumping, falling, on a
   ladder, in water), and whatever hurts a player pushes them or stops them short as in vanilla
   (mobs, thorns, potions, falling blocks, fire, poison, `/damage`)

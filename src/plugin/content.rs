@@ -290,6 +290,36 @@ pub struct BedrockPack {
     pub version: &'static str,
 }
 
+impl BedrockPack {
+    /// The pack with these files in it, and a manifest. Its ids come from what is in it: the
+    /// client keeps packs by id and version, so the same content is downloaded once and
+    /// changed content is fetched again.
+    pub fn seal(name: &str, about: &str, files: &[(String, Vec<u8>)]) -> BedrockPack {
+        let mut hash = Sha256::new();
+        for (name, data) in files {
+            hash.update((name.len() as u32).to_le_bytes());
+            hash.update(name.as_bytes());
+            hash.update((data.len() as u32).to_le_bytes());
+            hash.update(data);
+        }
+        let hash = hash.finalize();
+        let (id, module) = (uuid_of(&hash[..16]), uuid_of(&hash[16..]));
+        let version = [1, 0, 0];
+        let manifest = serde_json::json!({
+            "format_version": 2,
+            "header": { "name": name, "description": about, "uuid": id.to_string(), "version": version, "min_engine_version": [1, 21, 0] },
+            "modules": [{ "type": "resources", "uuid": module.to_string(), "description": about, "version": version }],
+        });
+        let mut zip = Zip::new();
+        zip.file("manifest.json", manifest.to_string().as_bytes());
+        for (name, data) in files {
+            zip.file(name, data);
+        }
+        let zip = zip.finish();
+        BedrockPack { sha256: Sha256::digest(&zip).into(), id, version: "1.0.0", zip }
+    }
+}
+
 /// Everything the plugins added, and the packs built from it.
 pub struct Registry {
     /// By id; a block's item is among them.
@@ -2309,31 +2339,7 @@ fn bedrock_pack(
     }
     sounds::bedrock_files(added_sounds, &mut files);
     files.push(("texts/en_US.lang".into(), lang.into_bytes()));
-    // The pack's ids come from its content: the client keeps packs by id and version, so
-    // the same content is downloaded once and changed content is fetched again.
-    let mut hash = Sha256::new();
-    for (name, data) in &files {
-        hash.update((name.len() as u32).to_le_bytes());
-        hash.update(name.as_bytes());
-        hash.update((data.len() as u32).to_le_bytes());
-        hash.update(data);
-    }
-    let hash = hash.finalize();
-    let (id, module) = (uuid_of(&hash[..16]), uuid_of(&hash[16..]));
-    let version = [1, 0, 0];
-    let about = "What this server's plugins add";
-    let manifest = serde_json::json!({
-        "format_version": 2,
-        "header": { "name": "Flint plugin content", "description": about, "uuid": id.to_string(), "version": version, "min_engine_version": [1, 21, 0] },
-        "modules": [{ "type": "resources", "uuid": module.to_string(), "description": about, "version": version }],
-    });
-    let mut zip = Zip::new();
-    zip.file("manifest.json", &json(manifest));
-    for (name, data) in &files {
-        zip.file(name, data);
-    }
-    let zip = zip.finish();
-    BedrockPack { sha256: Sha256::digest(&zip).into(), id, version: "1.0.0", zip }
+    BedrockPack::seal("Flint plugin content", "What this server's plugins add", &files)
 }
 
 #[cfg(test)]

@@ -322,6 +322,7 @@ impl Conn {
         // The same console as the primary, whatever the sub-client's own login says of it.
         sub.tune.tuner.set_device(self.tune.tuner.device.clone());
         sub.level = sub.tune.tuner.profile().compression;
+        sub.java_look = self.java_look;
         // No key exchange and no resource packs for a sub-client: login success, then the game.
         sub.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
         sub.want_join = true;

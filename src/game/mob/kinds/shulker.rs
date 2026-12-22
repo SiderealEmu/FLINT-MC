@@ -192,7 +192,7 @@ fn holds(cx: &Cx, m: &Mob, p: [i32; 3], side: u8) -> bool {
     let (u, v) = ((a + 1) % 3, (a + 2) % 3);
     let at = if side & 1 == 1 { 0.999_999_9 } else { 1.0e-7 };
     let rects: Vec<[f32; 4]> =
-        collide::boxes(state, p[1], &Who::mob(m)).iter().filter(|b| b[a] <= at && b[a + 3] >= at).map(|b| [b[u], b[v], b[u + 3], b[v + 3]]).collect();
+        collide::boxes(state, p, &Who::mob(m)).iter().filter(|b| b[a] <= at && b[a + 3] >= at).map(|b| [b[u], b[v], b[u + 3], b[v + 3]]).collect();
     collide::covers_unit_square(&rects)
 }
 

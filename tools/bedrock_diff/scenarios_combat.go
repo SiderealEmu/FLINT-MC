@@ -780,7 +780,9 @@ func init() {
 			a.Hold(Controls{Jump: true})
 			a.Ticks(2)
 			a.Hold(Controls{})
-			// Early on the way down: a tick or two late must still be in the air.
+			// Early on the way down, but with one move down sent. On the last tick before it lands
+			// the server's own copy of the player may already stand when the blow comes, and then
+			// it is no critical hit, on Mojang's Java server either.
 			a.WaitFor(20, func() bool { return a.Vel[1] < -0.05 })
 			a.Ticks(1)
 			line("iron sword while falling", d.hit(12), "damage 9.00 push 0.00 0.36 0.40")

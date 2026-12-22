@@ -196,9 +196,11 @@ jobs:
           fi
           # Fights between two Bedrock clients under Flint's default (Java) combat rules must
           # give vanilla Java's damage and knockback (docs/combat.md). Bedrock has no world
-          # border to compare with, so Flint's stand-in is checked alone too.
+          # border to compare with, so Flint's stand-in is checked alone too, and so is the
+          # resource pack with Java's look (src/looks).
           if [ ${{ matrix.part }} = 1 ]; then
             ./bedrock_diff run -flint "$FLINT" -only pvpj,border -out out_pvpj
+            BEDROCK_DIFF_FLINT_CONFIG=$'[looks]\nstyle = "java"' ./bedrock_diff run -flint "$FLINT" -only look -out out_look
           fi
       - uses: actions/upload-artifact@v4
         if: always()

@@ -117,10 +117,9 @@ fn has_anchor_below(v: &dyn BlockView, b: &Aabb) -> bool {
 /// in.
 fn is_anchor_buried(v: &dyn BlockView, b: &Aabb) -> bool {
     let slice = deflated(&Aabb { min: b.min, max: [b.max[0], b.min[1] + 0.015625, b.max[2]] });
-    let reg = registry();
     let mut boxes: Vec<Aabb> = Vec::new();
     blocks_in(&slice, |p| {
-        for s in &reg.shapes[reg.info(v.block(p[0], p[1], p[2])).shape as usize] {
+        for s in crate::game::collide::shape_at(v.block(p[0], p[1], p[2]), p) {
             let o = Aabb {
                 min: [p[0] as f64 + s[0] as f64, p[1] as f64 + s[1] as f64, p[2] as f64 + s[2] as f64],
                 max: [p[0] as f64 + s[3] as f64, p[1] as f64 + s[4] as f64, p[2] as f64 + s[5] as f64],
@@ -204,13 +203,12 @@ pub fn destroy_if_in_fire(m: &mut Mob, cx: &mut Cx) {
 /// `VoxelShape.clip` against a block's collision boxes: where a line from outside first
 /// meets them, and the face it meets (vanilla's direction numbers).
 pub fn clip_collision(state: u16, pos: [i32; 3], from: [f64; 3], to: [f64; 3]) -> Option<([f64; 3], u8)> {
-    let reg = registry();
     let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 1.0e-7 {
         return None;
     }
     let mut best: Option<(f64, u8)> = None;
-    for s in &reg.shapes[reg.info(state).shape as usize] {
+    for s in crate::game::collide::shape_at(state, pos) {
         let min = [pos[0] as f64 + s[0] as f64, pos[1] as f64 + s[1] as f64, pos[2] as f64 + s[2] as f64];
         let max = [pos[0] as f64 + s[3] as f64, pos[1] as f64 + s[4] as f64, pos[2] as f64 + s[5] as f64];
         // AABB.clip: the nearest face plane the line crosses inside the box's other bounds.

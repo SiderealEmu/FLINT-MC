@@ -164,7 +164,7 @@ pub fn try_find_land(range: i32, speed: f32) -> Box<dyn Task> {
             let found = manhattan_find(o, range, range, range, 3 * range, |p| {
                 (p[0], p[2]) != (o[0], o[2])
                     && fluid_at(cx, p).is_empty()
-                    && collide::boxes(state(cx, p), p[1], &who).is_empty()
+                    && collide::boxes(state(cx, p), p, &who).is_empty()
                     && behavior::sturdy(state(cx, [p[0], p[1] - 1, p[2]]), 1, Support::Full)
             });
             if let Some(p) = found {
@@ -189,8 +189,8 @@ pub fn try_find_land_near_liquid(range: i32, speed: f32, tag: &'static FluidTag)
             let found = manhattan_find(o, range, range, range, 3 * range, |p| {
                 let [x, y, z] = p;
                 (x, z) != (o[0], o[2])
-                    && collide::boxes(state(cx, p), y, &who).is_empty()
-                    && !collide::boxes(state(cx, [x, y - 1, z]), y, &who).is_empty()
+                    && collide::boxes(state(cx, p), p, &who).is_empty()
+                    && !collide::boxes(state(cx, [x, y - 1, z]), [x, y - 1, z], &who).is_empty()
                     && HORIZONTAL.iter().any(|d| behavior::air(state(cx, [x + d[0], y, z + d[1]])) && is_source_in(cx, [x + d[0], y - 1, z + d[1]], tag))
             });
             if let Some(p) = found {

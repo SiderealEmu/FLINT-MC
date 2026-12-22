@@ -44,7 +44,7 @@ fn is_water_block(state: u16) -> bool {
 
 /// `isGeyserPassableBlock`, seen from height `from`.
 fn passable(state: u16, y: i32, from: i32) -> bool {
-    registry().info(state).has(crate::data::blocks::flag::AIR) || is_water_block(state) || collide::boxes(state, y, &Who::thing(from as f64)).is_empty()
+    registry().info(state).has(crate::data::blocks::flag::AIR) || is_water_block(state) || collide::boxes(state, [0, y, 0], &Who::thing(from as f64)).is_empty()
 }
 
 /// `validBlockState`: what a spring at `p` in state `state` is with what lies around it

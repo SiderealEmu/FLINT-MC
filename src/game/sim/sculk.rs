@@ -975,10 +975,12 @@ impl Sim {
                 continue;
             }
             let sp = rel(p, dir_of(support));
-            if !wl::in_tag(self.bs(sp), x.replaceable) {
+            let was = self.bs(sp);
+            if !wl::in_tag(was, x.replaceable) {
                 continue;
             }
             self.set_and_update(sp, x.sculk);
+            self.push_entities_up(sp, was, x.sculk);
             self.sound_at(pos_f(sp), "block.sculk.spread", "block.sculk.spread", 1.0, 1.0);
             self.vein_spread_all(x.sculk, sp, false);
             let skip = support.opposite();

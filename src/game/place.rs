@@ -1278,7 +1278,8 @@ pub fn bell_shape(world: &World, [x, y, z]: [i32; 3], state: u16, d: u8, neighbo
         return ids::AIR;
     }
     if d >> 1 == facing >> 1 {
-        if attachment == "double_wall" && !sturdy(neighbour, opposite(d)) {
+        // (Vanilla asks the wall's far face here.)
+        if attachment == "double_wall" && !sturdy(neighbour, d) {
             // It hangs on from the wall that is left.
             return r.with_prop(r.with_prop(state, "attachment", "single_wall"), "facing", DIR_NAMES[opposite(d) as usize]);
         }

@@ -262,7 +262,7 @@ pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64
     let diff = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let test = |p: P| -> Option<BlockHit> {
         let s = world.get_block(p[0], p[1], p[2]);
-        let mut boxes = collide::boxes(s, p[1], who);
+        let mut boxes = collide::boxes(s, p, who);
         let moving;
         if boxes.is_empty() {
             moving = world.movers.boxes_at(p);
@@ -877,10 +877,9 @@ impl Sim {
         let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
         let state = self.world.get_block(bp[0], bp[1], bp[2]);
         if !crate::data::behavior::air(state) && physics {
-            let reg = registry();
             let o = [bp[0] as f64, bp[1] as f64, bp[2] as f64];
             let within = |b: &[f32; 6]| (0..3).all(|a| m.pos[a] >= o[a] + b[a] as f64 && m.pos[a] < o[a] + b[a + 3] as f64);
-            if reg.shapes[reg.info(state).shape as usize].iter().any(within) || self.world.movers.boxes_at(bp).iter().any(within) {
+            if collide::shape_at(state, bp).iter().any(within) || self.world.movers.boxes_at(bp).iter().any(within) {
                 m.vel = [0.0; 3];
                 pj::set_in_ground(m, true);
             }
