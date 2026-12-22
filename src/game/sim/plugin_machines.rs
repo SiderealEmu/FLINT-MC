@@ -6,7 +6,7 @@ use super::hopper::Face;
 use super::projectile::{clip_aabb, contains, facing_back};
 use super::*;
 use crate::game::mob::view::{self, Region};
-use crate::plugin::{Cracks, MACHINE};
+use crate::plugin::{self as pl, Cracks, MACHINE};
 
 /// The first thing on a line.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,6 +45,39 @@ fn face_met(state: u16, at: [i32; 3], p: [f64; 3], d: [f64; 3]) -> u8 {
 }
 
 impl Sim {
+    /// The water or lava in a block's place, for plugins: also the water a block stands in.
+    pub(super) fn fluid_facts(&self, [x, y, z]: [i32; 3]) -> Option<pl::Fluid> {
+        let region = Region::new(&self.world);
+        let f = mob::fluid::of(self.world.get_block(x, y, z));
+        if f.is_empty() {
+            return None;
+        }
+        let [fx, fy, fz] = mob::motion::flow(&region, f, x, y, z);
+        Some(pl::Fluid {
+            id: if f.is_water() { "minecraft:water" } else { "minecraft:lava" }.into(),
+            source: crate::game::fluid::of(self.world.get_block(x, y, z)).source,
+            falling: f.falling,
+            height: mob::motion::fluid_height(&region, f, x, y, z),
+            flow: pl::Vec3 { x: fx, y: fy, z: fz },
+        })
+    }
+
+    /// Take a source of water or lava as an empty bucket does (vanilla
+    /// `BucketPickup.pickupBlock`); its id, or None when there is none to take.
+    pub(super) fn scoop(&mut self, p: [i32; 3]) -> Option<&'static str> {
+        let state = self.world.get_block(p[0], p[1], p[2]);
+        // (Powder snow goes in a bucket too, but is no fluid.)
+        let id = match crate::game::fluid::of(state).kind {
+            crate::data::behavior::WATER => "minecraft:water",
+            crate::data::behavior::LAVA => "minecraft:lava",
+            _ => return None,
+        };
+        let (_, java, bedrock) = self.pickup_block(p, state)?;
+        self.bucket_sound(None, p.map(|c| c as f64 + 0.5), java, bedrock);
+        self.game_event_at(GameEvent::FluidPickup, p, GameCtx::NONE);
+        Some(id)
+    }
+
     /// The first block (by its outline; the surface of fluids too with `fluids`) or entity
     /// on the line from `from` to `to` in the active level, and where it is met.
     pub(super) fn first_on_line(
