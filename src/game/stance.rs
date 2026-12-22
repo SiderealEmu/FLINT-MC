@@ -39,27 +39,29 @@ impl Stance {
     }
 }
 
-/// A player's box height in a pose (`Avatar.POSES`).
+/// A player's box height in a pose (`Avatar.POSES`, whose numbers are floats).
 pub fn height(p: u8) -> f64 {
-    match p {
+    let h: f32 = match p {
         pose::CROUCHING => 1.5,
         pose::SWIMMING | pose::FALL_FLYING | pose::SPIN_ATTACK => 0.6,
         pose::SLEEPING => 0.2,
         _ => 1.8,
-    }
+    };
+    h as f64
 }
 
 /// A player's box width in a pose.
 pub fn width(p: u8) -> f64 {
-    if p == pose::SLEEPING { 0.2 } else { 0.6 }
+    (if p == pose::SLEEPING { 0.2_f32 } else { 0.6 }) as f64
 }
 
 /// How high a player's eyes are in a pose.
 pub fn eye_height(p: u8) -> f64 {
-    match p {
+    let h: f32 = match p {
         pose::CROUCHING => 1.27,
         pose::SWIMMING | pose::FALL_FLYING | pose::SPIN_ATTACK => 0.4,
         pose::SLEEPING => 0.2,
         _ => 1.62,
-    }
+    };
+    h as f64
 }

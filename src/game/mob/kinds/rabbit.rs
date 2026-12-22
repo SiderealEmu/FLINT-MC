@@ -285,9 +285,6 @@ impl Behavior for Rabbit {
     fn sound_source(&self, m: &Mob) -> u8 {
         if evil(m) { 5 } else { 6 }
     }
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        120
-    }
     fn do_hurt_target(&self, m: &mut Mob, cx: &mut Cx, target: i32) {
         // playAttackSound
         let sound = (evil(m) && !m.silent).then(|| HitSound {

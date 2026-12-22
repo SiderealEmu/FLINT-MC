@@ -156,7 +156,7 @@ impl Sim {
         }
         // `ServerEntity.sendPairingData`: who sits on the vehicle, in case the viewer had it first.
         if let Some(v) = p.vehicle {
-            let mut u = mob::track::MobUpdate::Passengers { id: v, list: self.passengers_of(v), seats: Default::default() };
+            let mut u = mob::track::MobUpdate::Passengers { id: v, list: self.passengers_shown(v), seats: Default::default() };
             self.fill_riding(None, Some(&mut u));
             to.send(Event::MobUpdates(vec![u].into()));
         }

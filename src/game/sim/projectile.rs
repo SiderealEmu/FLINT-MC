@@ -586,9 +586,7 @@ impl Sim {
             if p.dead || p.gamemode == 3 || p.snap.dim != self.players.dim {
                 return None;
             }
-            let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-            let h = if p.env.sneaking { 1.5 } else { PLAYER_HEIGHT };
-            return Some(Target { id, player: true, bb: Aabb::at(pos, PLAYER_WIDTH, h), pos });
+            return Some(Target { id, player: true, bb: p.bb(), pos: p.feet() });
         }
         let Some(m) = self.mobs.list.get(&id) else {
             // One of the dragon's body parts (the dragon itself can't be hit, its parts can).
@@ -723,14 +721,12 @@ impl Sim {
         hit
     }
 
-    /// `Player.canHarmPlayer`: false for teammates on a team without friendly fire.
+    /// `ServerPlayer.canHarmPlayer`, also of players and themselves (their own arrows and
+    /// blasts): not without the `pvp` rule, nor on one team without friendly fire. True
+    /// where one of the two is no player.
     pub(super) fn players_may_harm(&self, a: i32, b: i32) -> bool {
-        let (Some(pa), Some(pb)) = (self.players.get(&a), self.players.get(&b)) else { return true };
-        let (ta, tb) = (self.cmd.scores.team_of(&pa.snap.name), self.cmd.scores.team_of(&pb.snap.name));
-        match (ta, tb) {
-            (Some(x), Some(y)) if x.name == y.name => x.friendly_fire,
-            _ => true,
-        }
+        let (Some(a), Some(b)) = (self.players.get(&a), self.players.get(&b)) else { return true };
+        self.s.pvp && (a.team.is_none() || a.team != b.team || self.cmd.scores.team_of(&a.snap.name).is_none_or(|t| t.friendly_fire))
     }
 
     /// `ProjectileUtil.computeMargin`: how much entity boxes grow for a projectile of this age.
@@ -1129,9 +1125,6 @@ impl Sim {
         // (`calculateHorizontalHurtKnockbackDirection`).
         let (kx, kz) = if pj::class(m.ty) == Some(Class::Firework) { (t.pos[0] - m.pos[0], t.pos[2] - m.pos[2]) } else { (m.vel[0], m.vel[2]) };
         if t.player {
-            if owner.is_some_and(|o| o.player) && !self.s.pvp && attacker != Some(t.id) {
-                return false;
-            }
             // A rocket's blast pushes away from it (`FireworkRocketEntity`).
             let along = (kind != DamageKind::Fireworks).then_some([kx, kz]);
             // A shield faces the projectile, not whoever shot it; Piercing gets through.
@@ -1761,7 +1754,7 @@ impl Sim {
         }
         let (eye, width) = if o.player {
             let pl = &self.players[&o.id];
-            ([pl.snap.pos.x, pl.snap.pos.y + 1.62, pl.snap.pos.z], PLAYER_WIDTH)
+            (pl.eye(), pl.width())
         } else {
             let om = &self.mobs.list[&o.id];
             ([om.pos[0], om.pos[1] + om.eye_height(), om.pos[2]], om.bb().max[0] - om.bb().min[0])
@@ -2482,7 +2475,7 @@ impl Sim {
             .map(|p| {
                 (
                     p.snap.id,
-                    Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).inflate(1.0, 0.5, 1.0),
+                    p.bb().inflate(1.0, 0.5, 1.0),
                     p.gamemode == 1,
                     p.snap.uuid,
                 )
@@ -2549,7 +2542,7 @@ impl Sim {
             uuid: p.snap.uuid,
             player: true,
             pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z],
-            eye_height: if p.env.sneaking { 1.27 } else { 1.62 },
+            eye_height: p.eye_height(),
             vel: p.env.last_pos.map_or([0.0; 3], |l| [p.snap.pos.x - l[0], p.snap.pos.y - l[1], p.snap.pos.z - l[2]]),
             on_ground: p.snap.pos.on_ground,
             yaw: p.snap.pos.yaw,
@@ -2779,8 +2772,7 @@ impl Sim {
         spin.ticks -= 1;
         let (damage, item) = (spin.damage, spin.item.clone());
         let Some(p) = self.players.get(&id).filter(|p| !p.dead) else { return self.stop_spin(id) };
-        let from = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        let way = mob::motion::expand_towards(&Aabb::at(from, PLAYER_WIDTH, PLAYER_WIDTH), moved);
+        let way = mob::motion::expand_towards(&p.bb(), moved);
         let hit = self.targets_in(&way).into_iter().find(|t| t.id != id && self.spin_target(t));
         if let Some(t) = &hit {
             self.eng.spin_attack = Some((damage, item));
@@ -2813,9 +2805,9 @@ impl Sim {
     fn player_in_water_or_rain(&self, id: i32) -> bool {
         let Some(p) = self.players.get(&id) else { return false };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        touching_fluid(&self.world, &Aabb::at(pos, PLAYER_WIDTH, PLAYER_HEIGHT), true)
+        touching_fluid(&self.world, &p.bb(), true)
             || self.is_raining_at([pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32])
-            || self.is_raining_at([pos[0].floor() as i32, (pos[1] + PLAYER_HEIGHT).floor() as i32, pos[2].floor() as i32])
+            || self.is_raining_at([pos[0].floor() as i32, (pos[1] + p.height()).floor() as i32, pos[2].floor() as i32])
     }
 
     /// Letting go of the use button (`releaseUsing` of bows and tridents). True when the

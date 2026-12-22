@@ -5,6 +5,8 @@ use super::brain_tests::nbt;
 use super::environment_tests::join;
 use super::redstone_tests::sim;
 use crate::game::damage::DamageKind;
+use crate::game::effect::{self, Effect};
+use crate::game::mob::combat::can_be_affected;
 use crate::game::mob::types_gen::attr;
 use crate::nbt::Tag;
 
@@ -79,4 +81,28 @@ fn dragons_shrug_off_what_no_player_does() {
     assert_eq!(hit(DamageKind::Fall), (true, 200.0));
     // A quarter and one, on the body.
     assert_eq!(hit(DamageKind::Explosion), (true, 196.5));
+}
+
+/// `canBeAffected`: what each kind shrugs off comes from the tags.
+#[test]
+fn some_effects_never_take_hold_of_some_mobs() {
+    let mut t = sim("mob-data-immune");
+    let immune = [
+        ("wither_skeleton", "wither"),
+        ("zombie", "poison"),
+        ("zombie", "regeneration"),
+        ("spider", "poison"),
+        ("nautilus", "poison"),
+        ("parched", "weakness"),
+        ("polar_bear", "freezing"),
+        ("slime", "oozing"),
+        ("silverfish", "infested"),
+    ];
+    for (i, (ty, effect)) in immune.into_iter().enumerate() {
+        let m = t.summon_nbt(ty, [i as f64 * 3.0 + 0.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+        let pig = t.summon_nbt("pig", [i as f64 * 3.0 + 0.5, -60.0, 4.5], &nbt("{NoAI:1b}")).unwrap();
+        let e = Effect::new(effect::by_name(effect).unwrap(), 100, 0);
+        let takes = |id: i32| can_be_affected(&t.mobs.list[&id], &e);
+        assert_eq!((takes(m), takes(pig)), (false, true), "{effect} on {ty}");
+    }
 }

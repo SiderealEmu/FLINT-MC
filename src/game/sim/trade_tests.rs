@@ -239,6 +239,10 @@ fn offers_are_drawn_once_and_kept_through_a_save() {
     let mut saved = t.mob_nbt(v).unwrap();
     saved.remove("UUID");
     assert_eq!(saved.compound("Offers").and_then(|o| o.list("Recipes")).map(|l| l.len()), Some(2));
+    // One without a trade has none to save.
+    let idle = t.summon_nbt("villager", [0.5, GROUND, -1.5], &nbt("{}")).unwrap();
+    t.interact_mob_at(p, idle, 0, [0.0; 3]);
+    assert!(t.mob_nbt(idle).unwrap().compound("Offers").unwrap().0.is_empty());
     let again = t.summon_nbt("villager", [3.5, GROUND, 2.5], &saved).unwrap();
     assert_eq!(offers(&t, again), first);
 }

@@ -120,14 +120,20 @@ fn a_wandering_trader_drinks_invisibility_at_dusk_and_milk_at_dawn() {
     assert!(run_until(&mut t, 40, |t| t.mobs.list[&v].effect(effect::INVISIBILITY).is_some()), "it never drank");
     let m = &t.mobs.list[&v];
     assert!(m.effect(effect::INVISIBILITY).is_some_and(|e| e.duration > 3590), "{:?}", m.effect(effect::INVISIBILITY));
-    assert!(m.invisible());
+    // The flag goes up at the end of the tick, so it may start on a second potion first, as
+    // on vanilla.
+    run(&mut t, 1);
+    assert!(t.mobs.list[&v].invisible());
+    let done = |t: &Sim| !t.mobs.list[&v].is_using_item() && t.mobs.list[&v].equipment[crate::game::mob::slot::MAINHAND].is_empty();
+    assert!(run_until(&mut t, 40, done), "it never stopped drinking");
     run(&mut t, 2);
-    assert!(t.mobs.list[&v].equipment[crate::game::mob::slot::MAINHAND].is_empty());
     let heard = sounds(&events(&mut rx));
     // Every fourth tick after the first seven (six times), once more when done, then the
     // goal's own sound.
-    assert_eq!(heard.iter().filter(|s| **s == "entity.wandering_trader.drink_potion").count(), 7, "{heard:?}");
-    assert_eq!(heard.iter().filter(|s| **s == "entity.wandering_trader.disappeared").count(), 1, "{heard:?}");
+    let times = |name: &str| heard.iter().filter(|s| **s == name).count();
+    let rounds = times("entity.wandering_trader.disappeared");
+    assert!((1..=2).contains(&rounds), "{heard:?}");
+    assert_eq!(times("entity.wandering_trader.drink_potion"), 7 * rounds, "{heard:?}");
     // Not again while it is invisible.
     run(&mut t, 20);
     assert!(!t.mobs.list[&v].is_using_item());
@@ -137,12 +143,16 @@ fn a_wandering_trader_drinks_invisibility_at_dusk_and_milk_at_dawn() {
     let milk = item("milk_bucket");
     assert!(run_until(&mut t, 5, |t| t.mobs.list[&v].equipment[crate::game::mob::slot::MAINHAND].id == milk), "it never took the milk");
     assert!(run_until(&mut t, 40, |t| t.mobs.list[&v].effects.is_empty()), "the milk did nothing");
+    // A second bucket, for the same reason.
+    run(&mut t, 1);
     assert!(!t.mobs.list[&v].invisible());
+    assert!(run_until(&mut t, 40, done), "it never stopped drinking");
     run(&mut t, 2);
     let heard = sounds(&events(&mut rx));
     assert!(heard.contains(&"entity.wandering_trader.drink_milk"), "{heard:?}");
     assert!(heard.contains(&"entity.wandering_trader.reappeared"), "{heard:?}");
-    assert!(t.mobs.list[&v].equipment[crate::game::mob::slot::MAINHAND].is_empty());
+    run(&mut t, 20);
+    assert!(done(&t), "it drinks no more once it is seen");
 }
 
 #[test]

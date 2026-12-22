@@ -3065,6 +3065,24 @@ impl Play {
                     b.var(e as i32);
                 });
             }
+            Event::MountEffect { mount, effect, now } => {
+                if !self.mobs.contains(mount) {
+                    return;
+                }
+                match *now {
+                    Some((amplifier, duration, flags)) => self.c.send(cb::UPDATE_MOB_EFFECT, |b| {
+                        b.var(*mount);
+                        b.var(*effect as i32);
+                        b.var(amplifier as i32);
+                        b.var(duration);
+                        b.u8(flags);
+                    }),
+                    None => self.c.send(cb::REMOVE_MOB_EFFECT, |b| {
+                        b.var(*mount);
+                        b.var(*effect as i32);
+                    }),
+                }
+            }
             Event::Attributes { list, .. } => {
                 if !list.is_empty() {
                     let id = self.id;

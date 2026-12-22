@@ -227,7 +227,7 @@ impl Sim {
         let Some(p) = self.players.get(&id).filter(|p| p.gamemode != 3) else { return to };
         let from = p.snap.pos;
         let mv = [to.x - from.x, to.y - from.y, to.z - from.z];
-        let body = Aabb::at([from.x, from.y, from.z], PLAYER_WIDTH, 1.8);
+        let body = p.bb();
         let area = motion::expand_towards(&body, mv);
         let walls: Vec<Aabb> = Who::player(p).walls(self.world.border(), &area).collect();
         let goes = motion::collide_with(mv, &body, &walls);

@@ -6,6 +6,7 @@ use super::{Action, Cx, Damage, Mob, MobType, OnHit, slot};
 use crate::game::DamageKind;
 use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
+use crate::game::loot;
 
 /// A sound made by a mob, heard by players near it. `bedrock` is the Bedrock level sound
 /// event name ("hurt", "ambient"...), played with the mob's identifier.
@@ -473,46 +474,28 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
     m.set_pose(super::data::pose::DYING);
 }
 
-/// What the loot table of a mob can ask about it.
-pub fn loot_this(m: &Mob, has_raid: bool) -> crate::game::loot::This {
-    let mut this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
-    if m.raider.is_some() {
-        this.raider = Some((has_raid, super::kinds::raider::is_captain(m)));
-    }
-    m.b.loot_this(m, &mut this);
-    this
-}
-
 /// `dropAllDeathLoot`: loot table, equipment, experience.
 fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
     let by_player = m.last_hurt_by_player_time > 0;
     let looting = d.attacker.and_then(|a| cx.scene.get(a)).map_or(0, |e| e.looting);
     if m.b.drops_loot(m) && cx.mob_drops {
         if m.loot_table().is_some() {
-            let this = loot_this(m, super::kinds::raider::has_raid(m, cx));
-            let attacker = d.attacker.and_then(|a| cx.scene.get(a)).map(|e| crate::game::loot::This {
-                on_fire: e.has(super::scene::Ent::ON_FIRE),
-                entity_type: Some(e.ty),
-                components: super::kinds::frog::loot_components(e),
-                ..Default::default()
-            });
-            let ctx = crate::game::loot::Ctx {
+            let raided = m.raider.is_some() && super::kinds::raider::has_raid(m, cx);
+            let this = loot_view(m, m.vehicle.and_then(|v| cx.scene.get(v)).map(|v| v.ty), raided);
+            let attacker = d.attacker.and_then(|a| cx.scene.get(a)).map(attacker_view);
+            let direct = d.direct.filter(|_| d.direct != d.attacker).and_then(|a| cx.scene.get(a)).map(attacker_view);
+            let ctx = loot::Ctx {
                 killed_by_player: by_player,
                 looting,
                 origin: Some(m.pos),
                 this: Some(&this),
                 attacker: attacker.as_ref(),
+                direct: if d.direct == d.attacker { attacker.as_ref() } else { direct.as_ref() },
+                damage: Some(d.kind),
                 random: cx.scene.loot_dice(m.death_loot.as_ref().map_or(0, |l| l.1)),
                 ..Default::default()
             };
-            let mut drops = m.loot_table().map(|t| crate::game::loot::roll(t, &ctx)).unwrap_or_default();
-            if m.on_fire() {
-                for s in &mut drops {
-                    if let Some(c) = cooked(s) {
-                        *s = c;
-                    }
-                }
-            }
+            let drops = m.loot_table().map(|t| loot::roll(t, &ctx)).unwrap_or_default();
             for s in drops {
                 drop_item(m, cx, s);
             }
@@ -532,19 +515,39 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
     cx.push(Action::Died { id: m.id, pos: m.pos, xp, drop: by_player && cx.mob_drops });
 }
 
-/// Meat dropped by a burning mob comes out cooked (`furnace_smelt` on `is_on_fire`).
-fn cooked(s: &ItemStack) -> Option<ItemStack> {
-    let to = match s.info().name {
-        "beef" => "cooked_beef",
-        "porkchop" => "cooked_porkchop",
-        "chicken" => "cooked_chicken",
-        "mutton" => "cooked_mutton",
-        "rabbit" => "cooked_rabbit",
-        "cod" => "cooked_cod",
-        "salmon" => "cooked_salmon",
-        _ => return None,
+/// A dying mob as its loot table sees it: what it rides, and for a raider whether there is a
+/// raid.
+pub fn loot_view(m: &Mob, vehicle: Option<u16>, raided: bool) -> loot::This {
+    let mut this = loot::This {
+        on_fire: m.on_fire(),
+        baby: m.is_baby(),
+        entity_type: Some(m.ty),
+        vehicle,
+        raider: m.raider.is_some().then(|| (raided, super::kinds::raider::is_captain(m))),
+        ..Default::default()
     };
-    crate::data::items::item_id(to).map(|id| ItemStack::new(id, s.count))
+    m.b.loot_this(m, &mut this);
+    this
+}
+
+/// What the loot table can ask about who killed it (or the arrow that did).
+pub fn attacker_view(e: &super::scene::Ent) -> loot::This {
+    use super::scene::Ent;
+    let mainhand = (e.hands[0] != 0).then(|| {
+        let mut st = ItemStack::new(e.hands[0], 1);
+        let enchants = [("looting", e.looting as i32), ("fire_aspect", e.has(Ent::SMELTS_LOOT) as i32)];
+        let list: Vec<_> = enchants.iter().filter(|(_, l)| *l > 0).filter_map(|(k, l)| Some((crate::game::enchant::by_key(k)?.id, *l))).collect();
+        crate::game::enchant::write(&mut st, "enchantments", &list);
+        st
+    });
+    loot::This {
+        on_fire: e.has(Ent::ON_FIRE),
+        baby: e.has(Ent::BABY),
+        entity_type: Some(e.ty),
+        components: super::kinds::frog::loot_components(e),
+        mainhand,
+        ..Default::default()
+    }
 }
 
 /// `Mob.dropCustomDeathLoot`'s equipment part.
@@ -615,13 +618,17 @@ pub fn heal(m: &mut Mob, amount: f32) {
 
 /// Whether an effect can be given to the mob (`canBeAffected`).
 pub fn can_be_affected(m: &Mob, e: &Effect) -> bool {
-    if m.tagged("immune_to_infested") && e.id == effect::INFESTED {
-        return false;
-    }
-    if m.tagged("immune_to_oozing") && e.id == effect::OOZING {
-        return false;
-    }
-    if m.tagged("ignores_poison_and_regen") && (e.id == effect::REGENERATION || e.id == effect::POISON) {
+    let immune = match e.id {
+        effect::INFESTED => "immune_to_infested",
+        effect::FREEZING => "immune_to_freezing",
+        effect::OOZING => "immune_to_oozing",
+        effect::REGENERATION => "immune_to_regeneration",
+        effect::POISON => "immune_to_poison",
+        effect::WITHER => "immune_to_wither",
+        effect::WEAKNESS => "immune_to_weakness",
+        _ => return m.b.can_be_affected(m, e),
+    };
+    if m.tagged(immune) {
         return false;
     }
     m.b.can_be_affected(m, e)
@@ -673,10 +680,10 @@ pub fn remove_all_effects(m: &mut Mob) -> bool {
     true
 }
 
+/// What others see of it follows at the end of the tick (`updateDirtyEffects`).
 fn effects_changed(m: &mut Mob) {
     m.effects_dirty = true;
     refresh_effect_attrs(m);
-    m.refresh_look();
 }
 
 /// Attribute modifiers from effects (speed, slowness, strength...).

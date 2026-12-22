@@ -95,7 +95,7 @@ pub(crate) fn wears_when_hurt(s: &ItemStack, kind: crate::game::DamageKind) -> b
             !removed && s.info().equip_slot != crate::data::items::slot::NONE && s.info().name != "elytra"
         }
     };
-    equippable && s.is_damageable() && !super::entity_fire::item_resists(s, kind)
+    equippable && s.is_damageable() && !s.resists(kind)
 }
 
 /// How much of so much wear an item takes (`ItemStack.processDurabilityChange`): Unbreaking

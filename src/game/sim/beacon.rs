@@ -6,6 +6,7 @@
 use super::*;
 use crate::game::effect::Effect;
 use crate::game::machine::{Beacon, Machine};
+use crate::game::physics::Aabb;
 
 /// The beacon's sounds. Java only: a Bedrock client works them out from the beacon it sees
 /// (Mojang's Bedrock server sends none of them).
@@ -62,16 +63,11 @@ impl Sim {
             // `ConstructBeaconTrigger` for the players (not spectators) whose box touches
             // AABB(x, y - 4, z, x, y, z).inflate(10, 5, 10).
             let (bx, by, bz) = (x as f64, y as f64, z as f64);
+            let around = Aabb { min: [bx - 10.0, by - 9.0, bz - 10.0], max: [bx + 10.0, by + 5.0, bz + 10.0] };
             let mut near: Vec<i32> = self
                 .players
                 .values()
-                .filter(|p| {
-                    let (px, py, pz) = (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z);
-                    if p.gamemode == 3 {
-                        return false;
-                    }
-                    px + 0.3 > bx - 10.0 && px - 0.3 < bx + 10.0 && py + 1.8 > by - 9.0 && py < by + 5.0 && pz + 0.3 > bz - 10.0 && pz - 0.3 < bz + 10.0
-                })
+                .filter(|p| p.gamemode != 3 && p.bb().intersects(&around))
                 .map(|p| p.snap.id)
                 .collect();
             near.sort_unstable();
@@ -120,17 +116,13 @@ impl Sim {
         let range = (levels * 10 + 10) as f64;
         let [bx, by, bz] = pos.map(|v| v as f64);
         let top = self.dim().height() as f64;
-        let (min, max) = ([bx - range, by - range, bz - range], [bx + 1.0 + range, by + 1.0 + range + top, bz + 1.0 + range]);
+        let reach = Aabb { min: [bx - range, by - range, bz - range], max: [bx + 1.0 + range, by + 1.0 + range + top, bz + 1.0 + range] };
         let amp = if levels >= 4 && Some(primary) == secondary { 1 } else { 0 };
         let duration = (9 + levels * 2) * 20;
         let ids: Vec<i32> = self
             .players
             .values()
-            .filter(|p| p.gamemode != 3 && !p.dead)
-            .filter(|p| {
-                let q = &p.snap.pos;
-                q.x - 0.3 < max[0] && q.x + 0.3 > min[0] && q.y < max[1] && q.y + 1.8 > min[1] && q.z - 0.3 < max[2] && q.z + 0.3 > min[2]
-            })
+            .filter(|p| p.gamemode != 3 && !p.dead && p.bb().intersects(&reach))
             .map(|p| p.snap.id)
             .collect();
         let effect = |id: u8, amplifier: u8| Effect { ambient: true, ..Effect::new(id, duration, amplifier) };

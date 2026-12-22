@@ -285,8 +285,18 @@ func runLead(e *Env) {
 	e.Measure("knot x", float64(at[0])-x, 0.01)
 	e.Measure("knot y", float64(at[1]), 0.01)
 	e.Measure("knot z", float64(at[2])-z, 0.01)
-	e.Phase("untie")
+	// The button a touch screen shows for it.
 	c.selectSlot(8)
+	c.Send(&packet.Interact{ActionType: packet.InteractActionMouseOverEntity, TargetEntityRuntimeID: knot, Position: protocol.Option(at)})
+	var text any
+	c.WaitFor(20, func() bool {
+		text = c.Meta[protocol.EntityDataKeyInteractText]
+		return text == "action.interact.retrieve"
+	})
+	e.Check("the button for the knot", text == "action.interact.retrieve", "%v", text)
+	c.Send(&packet.Interact{ActionType: packet.InteractActionMouseOverEntity, TargetEntityRuntimeID: 0})
+	c.Ticks(5)
+	e.Phase("untie")
 	c.useOn(knot)
 	c.Ticks(20)
 	e.Phase("off")

@@ -43,20 +43,6 @@ pub fn knot_pos(p: [i32; 3]) -> [f64; 3] {
     [p[0] as f64 + 0.5, p[1] as f64 + 0.375, p[2] as f64 + 0.5]
 }
 
-/// A player's width and height in its pose (`Player.getDefaultDimensions`), as the floats
-/// vanilla keeps them.
-pub fn player_size(crouching: bool, gliding: bool, sleeping: bool) -> (f64, f64) {
-    if sleeping {
-        (0.2_f32 as f64, 0.2_f32 as f64)
-    } else if gliding {
-        (0.6_f32 as f64, 0.6_f32 as f64)
-    } else if crouching {
-        (0.6_f32 as f64, 1.5_f32 as f64)
-    } else {
-        (0.6_f32 as f64, 1.8_f32 as f64)
-    }
-}
-
 /// Something only the simulation can do for a lead (`Action::Leash`).
 #[derive(Clone, Debug)]
 pub enum Note {
@@ -214,7 +200,8 @@ impl Holder {
             return Holder::knot([e.pos[0].floor() as i32, e.pos[1].floor() as i32, e.pos[2].floor() as i32]);
         }
         if e.player {
-            let (width, height) = player_size(e.has(Ent::CROUCHING), e.has(Ent::GLIDING), e.has(Ent::SLEEPING));
+            // The box's size without its rounding: vanilla keeps the floats.
+            let [width, height] = [0, 1].map(|a| (e.bb.max[a] - e.bb.min[a]) as f32 as f64);
             return Holder {
                 pos: e.pos,
                 center: [e.pos[0], e.pos[1] + height / 2.0, e.pos[2]],

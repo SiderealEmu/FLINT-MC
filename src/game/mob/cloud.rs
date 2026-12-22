@@ -188,8 +188,11 @@ pub fn breath(pos: [f64; 3], owner: Option<(Uuid, i32)>, radius: f32, duration: 
     c.radius_per_tick = radius_per_tick;
     let mut effect = Compound::new();
     effect.insert("id", Tag::String("minecraft:instant_damage".into()));
-    effect.insert("amplifier", Tag::Byte(amplifier as i8));
+    if amplifier != 0 {
+        effect.insert("amplifier", Tag::Byte(amplifier as i8));
+    }
     effect.insert("duration", Tag::Int(effect_duration));
+    effect.insert("show_icon", Tag::Byte(1));
     let mut contents = Compound::new();
     contents.insert("custom_effects", Tag::List(10, vec![Tag::Compound(effect)]));
     set_radius(&mut m, radius);

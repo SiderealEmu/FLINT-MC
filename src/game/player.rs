@@ -3,7 +3,7 @@
 
 use super::inventory::{self, Inventory};
 use super::item::ItemStack;
-use super::{EventTx, PlayerSnapshot, Pos};
+use super::{Edition, EventTx, PlayerSnapshot, Pos};
 use crate::nbt::{self, Compound, Tag};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -57,6 +57,8 @@ pub struct Player {
     /// Bumped when the ender chest inventory changes (screens skip unchanged sources).
     pub ender_version: u32,
     pub gamemode: u8,
+    /// The scoreboard team the player is on.
+    pub team: Option<Arc<str>>,
     /// The game mode before this one, if it ever was another (F3+F4 offers it).
     pub previous_gamemode: Option<u8>,
     /// Where the player last died: a dimension's id and a block.
@@ -78,6 +80,8 @@ pub struct Player {
     pub spear: super::sim::spear::SpearState,
     /// The mob this player rides (sim/riding.rs).
     pub vehicle: Option<i32>,
+    /// What the client knows of the mount's effects (sim/rider_news.rs).
+    pub mount_news: super::sim::rider_news::MountNews,
     /// `boardingCooldown`: ticks before the player may get on something again.
     pub boarding_cooldown: i32,
     /// The walking keys the client holds (`mob::vehicle::boat::key` bits), as it last told
@@ -384,6 +388,7 @@ impl Player {
             window: 0,
             book: Default::default(),
             gamemode,
+            team: None,
             health: 20.0,
             absorption: 0.0,
             effects: Vec::new(),
@@ -406,6 +411,7 @@ impl Player {
             fx: None,
             spear: Default::default(),
             vehicle: None,
+            mount_news: Default::default(),
             boarding_cooldown: 0,
             ride_keys: 0,
             ride_stick: [0.0; 2],
@@ -513,8 +519,73 @@ impl Player {
         l
     }
 
+    /// Where the feet are.
+    pub fn feet(&self) -> [f64; 3] {
+        [self.snap.pos.x, self.snap.pos.y, self.snap.pos.z]
+    }
+
+    /// `getDimensions(pose)`: the width of the box; sleepers are small cubes, not scaled.
+    pub fn width(&self) -> f64 {
+        super::stance::width(self.stance.pose) * self.scale()
+    }
+
+    /// The height of the box: lower for sneaking, crawling, swimming and gliding players.
+    pub fn height(&self) -> f64 {
+        super::stance::height(self.stance.pose) * self.scale()
+    }
+
+    pub fn eye_height(&self) -> f64 {
+        super::stance::eye_height(self.stance.pose) * self.scale()
+    }
+
+    /// The `scale` attribute (a sleeper's box ignores it).
+    pub fn scale(&self) -> f64 {
+        if self.stance.pose == super::stance::pose::SLEEPING { 1.0 } else { self.attr(super::attribute::SCALE) }
+    }
+
+    /// The player's box, which follows its pose.
+    pub fn bb(&self) -> super::physics::Aabb {
+        super::physics::Aabb::at(self.feet(), self.width(), self.height())
+    }
+
     pub fn eye(&self) -> [f64; 3] {
-        [self.snap.pos.x, self.snap.pos.y + 1.62, self.snap.pos.z]
+        [self.snap.pos.x, self.snap.pos.y + self.eye_height(), self.snap.pos.z]
+    }
+
+    /// `entityInteractionRange`: how far it reaches to mobs. (Vanilla gives creative players
+    /// +2 on the attribute, and +0.5 for blocks.)
+    pub fn entity_reach(&self) -> f64 {
+        self.attr(super::mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + if self.gamemode == 1 { 2.0 } else { 0.0 }
+    }
+
+    /// `blockInteractionRange`. A Bedrock client reaches further than a Java one by itself (5
+    /// blocks, and 12 in creative): what its own client lets it do must not be refused.
+    pub fn block_reach(&self) -> f64 {
+        let creative = self.gamemode == 1;
+        let reach = self.attr(super::mob::types_gen::attr::BLOCK_INTERACTION_RANGE) + if creative { 0.5 } else { 0.0 };
+        match self.snap.edition {
+            Edition::Bedrock => reach.max(if creative { 12.0 } else { 5.0 }),
+            Edition::Java => reach,
+        }
+    }
+
+    /// `isWithinEntityInteractionRange(box, buffer)`: from the eyes to the nearest point of the
+    /// box.
+    pub fn reaches_entity(&self, bb: &super::physics::Aabb, buffer: f64) -> bool {
+        self.near(bb, self.entity_reach() + buffer)
+    }
+
+    /// `isWithinBlockInteractionRange(pos, buffer)`.
+    pub fn reaches_block(&self, pos: [i32; 3], buffer: f64) -> bool {
+        let min = pos.map(|c| c as f64);
+        self.near(&super::physics::Aabb { min, max: min.map(|c| c + 1.0) }, self.block_reach() + buffer)
+    }
+
+    /// Whether the box is less than this far from the eyes.
+    fn near(&self, bb: &super::physics::Aabb, far: f64) -> bool {
+        let eye = self.eye();
+        let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
+        d2 < far * far
     }
 
     /// Award a statistic at the player's next tick (for code without the game at hand).

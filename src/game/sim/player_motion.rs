@@ -8,7 +8,6 @@
 //! (`Entity.applyMovementEmissionAndPlaySound`): the player's own client makes those sounds
 //! itself. Bedrock clients make them for the other players too.
 
-use super::environment::height;
 use super::update::P;
 use super::*;
 use crate::data::blocks::{flag, registry};
@@ -185,6 +184,7 @@ impl Sim {
     fn server_moves(&mut self, id: i32) -> ([f64; 3], bool) {
         const NOT: ([f64; 3], bool) = ([0.0; 3], false);
         let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return NOT };
+        p.melee.slid = [0.0; 3];
         // `Entity.rideTick`; somebody asleep does not go anywhere either.
         if p.vehicle.is_some() || p.sleep.bed.is_some() {
             p.melee.server_vel = [0.0; 3];
@@ -210,6 +210,7 @@ impl Sim {
         let pos = [p.snap.pos.x + m.moved[0], p.snap.pos.y + m.moved[1], p.snap.pos.z + m.moved[2]];
         let Some(p) = self.players.get_mut(&id) else { return NOT };
         p.melee.server_vel = m.vel;
+        p.melee.slid = m.moved;
         p.melee.grounded = m.grounded;
         // Its steps count as well: somebody on a ladder slides down in the server's eyes,
         // and is heard more than their climb alone would be.
@@ -258,7 +259,7 @@ impl Sim {
         // `Entity.move`.
         let mut moved = v;
         if p.gamemode != 3 && v != [0.0; 3] {
-            let bb = Aabb::at(at, PLAYER_WIDTH, height(p));
+            let bb = p.bb();
             let mut boxes = Vec::new();
             let (who, area) = (crate::game::collide::Who::player(p), motion::expand_towards(&bb, v));
             boxes.extend(who.walls(self.world.border(), &area));
@@ -362,11 +363,11 @@ impl Sim {
             return;
         }
         let (sneaking, swimming, in_water, vel) = (p.env.sneaking, p.stance.swimming, p.env.in_water, p.melee.server_vel);
-        let mut e = p.emit;
+        let (mut e, width) = (p.emit, p.width());
         let mut support = None;
         let mut climbed = 0.0;
         if d[1] != 0.0 {
-            let s = self.player_support(at, grounded);
+            let s = self.player_support(at, width, grounded);
             if motion::climbable_state(s.1) {
                 climbed = d[1];
             }
@@ -375,7 +376,7 @@ impl Sim {
         e.move_dist += ((d[0] * d[0] + d[2] * d[2] + climbed * climbed).sqrt() * 0.6_f32 as f64) as f32;
         let mut step = None;
         if e.move_dist > e.next_step {
-            let (on, state) = support.unwrap_or_else(|| self.player_support(at, grounded));
+            let (on, state) = support.unwrap_or_else(|| self.player_support(at, width, grounded));
             if !registry().info(state).has(flag::AIR) {
                 let walks = |s: u16| (grounded || motion::climbable_state(s) || sneaking && d[1] == 0.0) && !swimming && !registry().info(s).has(flag::AIR);
                 // `getOnPosLegacy`: the block a little further down (under a carpet) sounds.

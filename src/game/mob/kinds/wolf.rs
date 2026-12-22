@@ -27,6 +27,7 @@ static WOLF_ARMOR: ItemRef = ItemRef::new("wolf_armor");
 static ARMADILLO_SCUTE: ItemRef = ItemRef::new("armadillo_scute");
 static WOLF_FOOD: ItemTag = ItemTag::new("wolf_food");
 static COLLAR_DYES: ItemTag = ItemTag::new("wolf_collar_dyes");
+static CAT_DYES: ItemTag = ItemTag::new("cat_collar_dyes");
 
 const VARIANTS: &str = "wolf_variant";
 const SOUNDS: &str = "wolf_sound_variant";
@@ -88,6 +89,27 @@ fn llama(m: &Mob, _cx: &Cx, e: &Ent) -> bool {
     // Vanilla also needs llama.getStrength() >= random(5); llama strength is not in the
     // entity snapshot yet, so every llama counts as strong enough.
     !m.tame() && matches!(e.ty, ty::LLAMA | ty::TRADER_LLAMA)
+}
+
+/// Whether the owner's dye would give the collar of this wolf or cat another colour.
+pub fn takes_dye(m: &Mob, item: &ItemStack) -> bool {
+    let (dyes, collar) = match m.ty {
+        ty::WOLF => (&COLLAR_DYES, m.data.int(meta::WOLF_COLLAR_COLOR)),
+        ty::CAT => (&CAT_DYES, m.data.int(meta::CAT_COLLAR_COLOR)),
+        _ => return false,
+    };
+    dyes.has(item.id) && crate::game::recipe::dye_color(item).is_some_and(|c| c as i32 != collar)
+}
+
+/// Whether the owner's wolf armour goes on.
+pub fn takes_armor(m: &Mob, item: &ItemStack) -> bool {
+    m.ty == ty::WOLF && WOLF_ARMOR.is(item.id) && m.equipment[slot::BODY].is_empty() && !m.is_baby()
+}
+
+/// Whether the owner's armadillo scute mends the armour of this (sitting) wolf.
+pub fn mends_armor(m: &Mob, item: &ItemStack) -> bool {
+    let armor = &m.equipment[slot::BODY];
+    m.ty == ty::WOLF && m.in_sitting_pose() && WOLF_ARMOR.is(armor.id) && armor.damage() > 0 && ARMADILLO_SCUTE.is(item.id)
 }
 
 fn set_collar(m: &mut Mob, c: i32) {
@@ -268,10 +290,7 @@ impl Behavior for Wolf {
         if t.ty == ty::WOLF && !t.player {
             return !t.has(Ent::TAME) || t.owner != Some(owner.uuid);
         }
-        if t.player && owner.player {
-            // Player.canHarmPlayer: teams without friendly fire protect each other.
-            return !matches!((&t.team, &owner.team), (Some(a), Some(b)) if a == b);
-        }
+        // (What teams and `pvp` have to say about players is up to the goal.)
         // Tamed horses and other tamed animals are left alone.
         !t.has(Ent::TAME)
     }
@@ -304,22 +323,21 @@ impl Behavior for Wolf {
             }
             if COLLAR_DYES.has(item.id) && owned {
                 if let Some(c) = crate::game::recipe::dye_color(item) {
-                    if c as i32 != m.data.int(meta::WOLF_COLLAR_COLOR) {
+                    if takes_dye(m, item) {
                         cx.push(Action::SoundExcept { except: player.id, java: "item.dye.use", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0 });
                         set_collar(m, c as i32);
                         return Interact::Consume(use_item(item, player));
                     }
                 }
             } else {
-                if WOLF_ARMOR.is(item.id) && m.equipment[slot::BODY].is_empty() && owned && !m.is_baby() {
+                if owned && takes_armor(m, item) {
                     m.set_item(slot::BODY, item.with_count(1));
                     m.drop_chances[slot::BODY] = 2.0;
                     m.persistent = true;
                     return Interact::Consume(use_item(item, player));
                 }
-                let armor = &m.equipment[slot::BODY];
-                if m.in_sitting_pose() && WOLF_ARMOR.is(armor.id) && owned && armor.damage() > 0 && ARMADILLO_SCUTE.is(item.id) {
-                    let mut a = armor.clone();
+                if owned && mends_armor(m, item) {
+                    let mut a = m.equipment[slot::BODY].clone();
                     let unit = (a.max_damage() as f32 * 0.125) as u16;
                     a.set_damage(a.damage().saturating_sub(unit));
                     m.set_item(slot::BODY, a);

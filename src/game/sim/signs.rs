@@ -247,10 +247,7 @@ impl Sim {
     /// player's block reach plus four blocks.
     fn sign_editor_gone(&self, editor: i32, pos: P) -> bool {
         let Some(p) = self.players.get(&editor).filter(|p| p.snap.dim == self.players.dim) else { return true };
-        let e = p.eye();
-        let d = |a: usize| (pos[a] as f64 - e[a]).max(e[a] - (pos[a] + 1) as f64).max(0.0);
-        let reach = p.attr(8) + 4.0;
-        d(0) * d(0) + d(1) * d(1) + d(2) * d(2) >= reach * reach
+        !p.reaches_block(pos, 4.0)
     }
 
     /// `SignBlock.openTextEdit`.
