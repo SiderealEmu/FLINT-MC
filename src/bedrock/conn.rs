@@ -376,6 +376,8 @@ struct Conn {
     absorption: f32,
     max_health: f32,
     speed: f32,
+    /// Its sprint modifier counts in that speed.
+    sprint_boost: bool,
     /// The player's own breath and look (burning, freezing) as the client last heard them.
     air: i32,
     look: std::sync::Arc<crate::game::effect::Look>,
@@ -488,6 +490,7 @@ impl Conn {
             absorption: 0.0,
             max_health: 20.0,
             speed: 0.1,
+            sprint_boost: false,
             air: MAX_AIR,
             look: Default::default(),
             inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
@@ -2970,7 +2973,7 @@ impl Conn {
             Event::Health { health, max, food, saturation, absorption } => self.health_event(*health, *max, *food, *saturation, *absorption),
             Event::EffectSet { effect, amplifier, duration, flags, new } => self.effect_event(*effect, *amplifier, *duration, *flags, *new),
             Event::EffectRemoved { effect } => self.effect_removed(*effect),
-            Event::Attributes { speed, .. } => self.speed_event(*speed),
+            Event::Attributes { list, speed } => self.speed_event(*speed, list),
             Event::Look { id, look } => self.look_event(*id, look.clone()),
             Event::Air { air } => self.air_event(*air),
             Event::Totem { id } => self.totem_event(*id),

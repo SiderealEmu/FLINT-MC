@@ -240,7 +240,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
   rules: crouching or crawling where there is no room to stand, the box and eyes follow)
 - [x] Players hear each other get hurt and die
-- [ ] Flying into a wall with an elytra hurts
+- [x] Flying into a wall with an elytra hurts
 - [x] The locator bar on Bedrock: other players' dots by distance; sneaking hides them
 - [x] A position that crosses a teleport on its way no longer counts as a fall
 - [x] Statistics (the Statistics screen, the saved file, scoreboard criteria; "time since last rest" is there for phantoms)
@@ -334,7 +334,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
-  entity properties, camera presets, other players' sprint flags.
+  entity properties, camera presets.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
 - [x] Putting armour on by using it from the hand (right click), swapping with what is worn, and
