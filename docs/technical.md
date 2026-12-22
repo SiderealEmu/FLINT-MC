@@ -1380,6 +1380,13 @@ identity, so a login naming a player who is already on the console is taken as a
   player tripping the string, rails, a spawn egg hatching, pouring and picking up water)
   and `bredstone.js` (29 checks, with Bedrock's own sounds, note particles, piston arm,
   dispenser smoke, tripwire and buckets) drive it from real clients' packets.
+- **Every mob at once.** [`tools/parity/mob_sweep.py`](../tools/parity/mob_sweep.py) goes over
+  all 161 types `/summon` knows, on a vanilla server and on Flint over RCON, and compares the
+  answers: what each saves (`data`, 6 seconds), what is left of its health after each of the
+  51 kinds of damage (`damage`, half a minute) and what lightning and `/damage` do to things
+  that are not alive (`lightning`, 2 seconds). Damage and lightning give the same for every
+  type; the saved data differs only in timers and random values, and in one known detail: a
+  mob that never moved does not burn from a bolt on vanilla, whose fire counter starts at -1.
 - **Boats.** [`tools/parity/entity_run.py`](../tools/parity/entity_run.py) plays the same
   scenario on a vanilla 26.4.1 server and on Flint over RCON, stepping the game one tick at
   a time and reading every entity's position and velocity
