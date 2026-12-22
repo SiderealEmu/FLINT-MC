@@ -171,8 +171,8 @@ interface types {
         /// Names the entity while it is loaded. Players' ids are their `player.id`.
         id: s32,
         uuid: string,
-        /// The vanilla entity type: `minecraft:zombie`, `minecraft:item`,
-        /// `minecraft:player`.
+        /// The entity type: `minecraft:zombie`, `minecraft:item`, `minecraft:player`, or a
+        /// plugin's own mob, `gems:ruby_knight`.
         kind: string,
         location: location,
         /// Health in half hearts (0 for things that have none, such as items).
@@ -1213,6 +1213,77 @@ interface types {
         part: land-part,
     }
 
+    /// What a mob of the plugin's own looks like, to players of both editions.
+    variant mob-look {
+        /// As the mob it is made like.
+        same,
+        /// A person with this skin, a PNG laid out as a player's (64x64, arms four pixels
+        /// wide). It walks, swings and holds things as a player does.
+        person(list<u8>),
+        /// The same with arms three pixels wide.
+        slim-person(list<u8>),
+    }
+
+    /// What a mob of the plugin's own sounds like: ids of the game's sounds
+    /// (`minecraft:entity.villager.ambient`) or the plugins' own (`gems:growl`). None keeps
+    /// what the mob it is made like has, an empty text is silence.
+    record mob-sounds {
+        /// Now and then.
+        ambient: option<string>,
+        /// When it is hurt.
+        hurt: option<string>,
+        /// When it dies.
+        death: option<string>,
+    }
+
+    /// Where a mob of the plugin's own turns up by itself. It does so when, where and in what
+    /// numbers the game lets the mob it is made like: monsters in the dark, animals on grass.
+    record mob-spawn {
+        /// The biomes (`minecraft:plains`, `#minecraft:is_forest`), at least one.
+        biomes: list<string>,
+        /// How often it is picked among the others of its kind there. In most of the
+        /// overworld a zombie has 90, a skeleton, spider or creeper 100, an enderman 10.
+        weight: u16,
+        /// How many come at once.
+        min: u8,
+        max: u8,
+    }
+
+    /// A mob of the plugin's own. It is one of the game's mobs in how it moves, thinks and is
+    /// hit, with a name, a look, strengths, drops and sounds of its own. Commands and
+    /// `server.spawn-entity` know it by its id, events name it, and the world keeps it.
+    record custom-mob {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin `gems`
+        /// with a mob `ruby_knight` makes `gems:ruby_knight`.
+        name: string,
+        /// What players read: `Ruby Knight`.
+        display-name: string,
+        /// The game's mob it is made like: `minecraft:zombie`. Any that `/summon` makes and
+        /// that lives, but players, armour stands, mannequins and the ender dragon.
+        made-like: string,
+        look: mob-look,
+        /// Attributes by id with their base values: `minecraft:max_health`,
+        /// `minecraft:movement_speed`, `minecraft:attack_damage`, `minecraft:scale`.
+        attributes: list<tuple<string, f64>>,
+        /// More that every new one is given, as `/summon` takes it (SNBT):
+        /// `{equipment:{mainhand:{id:"minecraft:iron_sword"}}}`.
+        data: option<string>,
+        /// What it drops: between `min` and `max` of each item. None: what the mob it is
+        /// made like drops. An empty list: nothing.
+        drops: option<list<block-drop>>,
+        /// The experience it gives; none for what the mob it is made like gives.
+        experience: option<u32>,
+        /// Neither fire nor lava hurts it, and daylight does not set it on fire.
+        fireproof: bool,
+        /// Whether daylight sets it on fire; none for as the mob it is made like.
+        burns-in-daylight: option<bool>,
+        sounds: mob-sounds,
+        spawns: list<mob-spawn>,
+        /// The picture of its spawn egg (PNG, square, 16x16 to 64x64). None: it has no egg.
+        /// The egg is an item of the plugin's own, `gems:ruby_knight_spawn_egg`.
+        egg: option<list<u8>>,
+    }
+
     /// What becomes of the game's own file at a world file's path.
     enum world-file-mode {
         /// This file takes its place, as a data pack's would. (A tag's file adds to the
@@ -1267,6 +1338,8 @@ interface types {
         world-files: list<world-file>,
         /// Sounds to play (`server.play-sound`).
         sounds: list<custom-sound>,
+        /// Mobs to spawn (`server.spawn-entity`).
+        mobs: list<custom-mob>,
     }
 
     // ----- forms -----
@@ -2008,8 +2081,8 @@ interface server {
     /// chance as it was (0.085 for most mobs). Fails for an unknown item, and for players
     /// and anything that is not alive.
     set-equipment: func(id: s32, slot: equipment-slot, item: option<item-stack>, drop-chance: option<f32>) -> result<_, string>;
-    /// Spawn an entity (`minecraft:zombie`), with vanilla entity data as SNBT if wanted
-    /// (`{NoAI:1b,CustomName:"Bob"}`). Returns its id.
+    /// Spawn an entity (`minecraft:zombie`, or a plugin's own mob, `gems:ruby_knight`), with
+    /// vanilla entity data as SNBT if wanted (`{NoAI:1b,CustomName:"Bob"}`). Returns its id.
     spawn-entity: func(kind: string, at: location, data: option<string>) -> result<s32, string>;
     /// Drop an item stack into the world. Returns the item entity's id.
     drop-item: func(item: item-stack, at: location) -> result<s32, string>;
@@ -2022,6 +2095,36 @@ interface server {
     entity-data: func(id: s32) -> option<string>;
     /// Merge SNBT into an entity's data (what `/data merge entity` does). Not for players.
     merge-entity-data: func(id: s32, data: string) -> result<_, string>;
+
+    // ----- telling mobs what to do -----
+
+    /// Send a mob somewhere: it finds its way there by itself, round walls and over steps,
+    /// and wanders nowhere else until it is there, until it cannot get any closer, or until
+    /// it is told something else. `speed` is times its usual speed (1.0; a hurried villager
+    /// has 0.7 to 1.0, a fleeing animal 1.25 to 2.0). A mob that has someone to fight goes on
+    /// doing that. True when there is a way there, false when it only gets closer. Fails for
+    /// what is no mob (players, items) and for one that does not think (`NoAI`).
+    walk-to: func(id: s32, to: vec3, speed: f64) -> result<bool, string>;
+    /// Whether it is still on the way `walk-to` sent it.
+    is-walking: func(id: s32) -> bool;
+    /// Let it do as it likes again.
+    stop-walking: func(id: s32);
+    /// Turn a mob's head to a place, at the speed it turns it by itself. It looks elsewhere
+    /// again when it wants to, so call this each tick to keep it looking.
+    look-at: func(id: s32, at: vec3) -> result<_, string>;
+    /// Whom a mob is after.
+    attack-target: func(id: s32) -> option<s32>;
+    /// Set a mob on someone (none: it lets go). Mobs that never fight only follow orders to
+    /// walk; the others attack as they do anyone, and look for others again by themselves
+    /// when that one is dead or out of reach.
+    set-attack-target: func(id: s32, target: option<s32>) -> result<_, string>;
+    /// What an attribute (`minecraft:max_health`, `minecraft:attack_damage`) comes to for a
+    /// player or a mob, with what they wear and effects counted in. None when they have none
+    /// such.
+    attribute: func(entity: s32, name: string) -> option<f64>;
+    /// Set an attribute's base value, before what they wear and effects are counted in. The
+    /// world keeps it. Fails for an unknown attribute or one the entity does not have.
+    set-attribute: func(entity: s32, name: string, base: f64) -> result<_, string>;
     /// Give an entity a name shown above it, or take it away.
     set-entity-name: func(id: s32, name: option<string>);
     /// Blocks per tick.
