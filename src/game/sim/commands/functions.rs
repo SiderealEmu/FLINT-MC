@@ -13,6 +13,7 @@ use super::packtags;
 use super::*;
 use crate::command::args::NbtPath;
 use crate::game::features::Features;
+use crate::game::plugin_packs;
 use crate::nbt::{Compound, Tag};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -265,7 +266,7 @@ impl Functions {
         crate::game::recipe::install((tags_changed || !recipes.is_empty()).then_some(recipes));
 
         let tree = tree();
-        let ctx = ParseCtx { level: self.level };
+        let ctx = ParseCtx::new(self.level);
         self.fns.clear();
         for (fid, text) in sources {
             match parse_function(&fid, &text, tree, &ctx) {
@@ -651,7 +652,7 @@ impl Sim {
             }
         }
         let tree = tree();
-        let ctx = ParseCtx { level: self.cmd.admin.settings.function_permission_level };
+        let ctx = ParseCtx::new(self.cmd.admin.settings.function_permission_level);
         let mut out = Vec::with_capacity(f.entries.len());
         for e in &f.entries {
             match e {
@@ -987,7 +988,7 @@ impl Sim {
                 let id = a.str("name").unwrap_or("").to_string();
                 let Some(pack) = self.cmd.fns.packs.iter().find(|p| p.id == id) else { return Err(CmdError::tr("commands.datapack.unknown", vec![t(&id)])) };
                 let link = pack.chat_link(true);
-                let (wants, feature_pack) = (pack.features, pack.feature_pack);
+                let (wants, feature_pack, of_plugin) = (pack.features, pack.feature_pack, pack.of_plugin());
                 let mut sel = self.cmd.fns.selected.clone();
                 let on = sel.contains(&id);
                 // Vanilla `DataPackCommand.getPack`: the state first, then the experiments.
@@ -996,6 +997,10 @@ impl Sim {
                     return Err(CmdError::tr(key, vec![t(&id)]));
                 }
                 let world = self.cmd.fns.features;
+                if op == "disable" && of_plugin {
+                    let plugin = &id[plugin_packs::PREFIX.len()..];
+                    return Err(CmdError::new(Text::plain(format!("The pack '{id}' belongs to a plugin: /plugins off {plugin} leaves it out from the next start on"))));
+                }
                 if op == "disable" && feature_pack && wants != Features::VANILLA {
                     return Err(CmdError::tr("commands.datapack.disable.failed.feature", vec![t(&id)]));
                 }
@@ -1102,7 +1107,7 @@ mod tests {
     #[test]
     fn parses_functions() {
         let tree = tree();
-        let ctx = ParseCtx { level: 2 };
+        let ctx = ParseCtx::new(2);
         let f = parse_function("t:a", "# comment\n\nsay hi\nscoreboard players \\\n  set x y 1\n$say $(v)\n", tree, &ctx).unwrap();
         assert!(f.is_macro());
         assert_eq!(f.params, vec!["v"]);

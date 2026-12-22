@@ -7,6 +7,7 @@
 use super::packs::{self, Pack};
 use super::packtags;
 use crate::data::start_files::{self, Files};
+use crate::game::plugin_packs;
 use crate::game::features::Features;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -17,9 +18,12 @@ pub use super::packs::set_safe_mode;
 
 /// Read the packs the world in `world` starts with and put their files in place. `fresh`:
 /// the world does not exist yet, and these are its initially enabled and disabled packs.
-/// Err: files that cannot be read; vanilla does not start with them.
-pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<(), String> {
+/// Ok: what the owner may want to know about the plugins whose files these are (it is in
+/// the log already). Err: files that cannot be read; vanilla does not start with them.
+pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<String>, String> {
     let found = packs::discover(world);
+    let old = fresh.is_none();
+    let mut notes = Vec::new();
     let (selected, features) = match fresh {
         Some((enabled, disabled)) => {
             let f = Features::from_packs(enabled);
@@ -27,22 +31,46 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<(), S
         }
         None => {
             let (enabled, disabled) = packs::read_selection(world);
+            // The plugins the world was last open with stand in its list of packs.
+            for id in enabled.iter().filter(|id| id.starts_with(plugin_packs::PREFIX) && !found.iter().any(|p| &p.id == *id)) {
+                notes.push(format!(
+                    "this world was made with {}, which does not run now: new land will not have what it adds, and will not fit the land next to it if the plugin shaped that",
+                    &id[plugin_packs::PREFIX.len()..]
+                ));
+                log::warn!("plugins: {}", notes[notes.len() - 1]);
+            }
+            for p in found.iter().filter(|p| p.of_plugin() && !enabled.contains(&p.id)) {
+                log::warn!(
+                    "plugins: {} is new to this world: land that is already there stays as it is, only new land has what the plugin adds",
+                    &p.id[plugin_packs::PREFIX.len()..]
+                );
+            }
             let f = crate::game::features::saved(world);
             (packs::select(&found, &enabled, &disabled, f), f)
         }
     };
     log::debug!("starting with the data packs {} ({} experiments)", selected.join(", "), features.names().len() - 1);
-    let (files, structures) = gather(&found, &selected)?;
+    if old && packs::safe_mode() && !plugin_packs::get().is_empty() {
+        log::warn!("Safe mode leaves out what plugins add to the world too: new land will not have it");
+    }
+    let (files, patches, structures) = gather(&found, &selected)?;
     crate::world::worldgen::structure::template::set_sources(world.join("generated"), structures);
-    start_files::install(files);
-    Ok(())
+    start_files::install(files, patches);
+    // (A plugin may have asked for a tag before its packs were there.)
+    crate::game::predicate::clear_tag_cache();
+    Ok(notes)
 }
+
+/// What the selected packs hold for the start: the files, the patches for dimensions no pack
+/// has a file for (`start_files::patches`) and the structure templates.
+type Gathered = (Files, BTreeMap<String, Vec<Value>>, std::collections::HashMap<String, Vec<u8>>);
 
 /// The selected packs' files for the start-time registries, later packs replacing earlier
 /// ones, and their structure templates.
-fn gather(found: &[Pack], selected: &[String]) -> Result<(Files, std::collections::HashMap<String, Vec<u8>>), String> {
+fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
     let vanilla = crate::vanilla::datapack();
     let mut files = Files::new();
+    let mut patches: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut structures = std::collections::HashMap::new();
     let mut tags: BTreeMap<(String, String), Vec<(usize, Value)>> = BTreeMap::new();
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
@@ -78,9 +106,39 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<(Files, std::collection
             }
             match serde_json::from_slice::<Value>(&bytes) {
                 Ok(v) => {
+                    // A whole file takes the place of what was made of the one before.
+                    patches.remove(&key);
                     files.insert(key, Some(Arc::new(v)));
                 }
                 Err(e) => errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): {e}")),
+            }
+        }
+        for (path, bytes) in pack.merges() {
+            let at = path.split_once('/').and_then(|(ns, rest)| Some((ns, registry_of(rest.strip_suffix(".json")?)?)));
+            let Some((ns, (reg, name))) = at else {
+                errors.entry("worldgen").or_default().push(format!("{path} (data pack {id}): only files that are read at the start can be merged into"));
+                continue;
+            };
+            let patch = match serde_json::from_slice::<Value>(bytes) {
+                Ok(v) => v,
+                Err(e) => {
+                    errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): {e}"));
+                    continue;
+                }
+            };
+            let key = format!("{reg}/{}", start_files::key(ns, name));
+            let have = match files.get(&key) {
+                Some(v) => v.as_deref().cloned(),
+                None => vanilla.get(&key).and_then(|b| serde_json::from_slice(&b).ok()),
+            };
+            match have {
+                Some(mut v) => {
+                    plugin_packs::merge(&mut v, &patch);
+                    files.insert(key, Some(Arc::new(v)));
+                }
+                // Vanilla's dimensions stand in the world's settings, not in a file.
+                None if reg == "dimension" => patches.entry(key).or_default().push(patch),
+                None => errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): there is no such file to merge into")),
             }
         }
     }
@@ -95,7 +153,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<(Files, std::collection
     };
     let merged = packtags::merge_checked(tags, vanilla_at, &exists);
     files.extend(merged);
-    Ok((files, structures))
+    Ok((files, patches, structures))
 }
 
 /// A file's registry and its name in it, from its path below the namespace without `.json`.
@@ -129,7 +187,10 @@ pub fn check() -> Result<(), String> {
     // What is wrong with an entry is said once.
     world.retain(|(reg, id, _)| !records.iter().any(|(r, i, _)| r == reg && i == id));
     for (reg, id, e) in records.into_iter().chain(world) {
-        errors.entry(reg).or_default().push(format!("{}: {e}", if id.contains(':') { id } else { format!("minecraft:{id}") }));
+        // Which plugins had a hand in it, as `gather` says for a file it cannot read.
+        let who: Vec<String> = plugin_packs::who_has(reg, &id).iter().map(|p| format!("{}{p}", plugin_packs::PREFIX)).collect();
+        let by = if who.is_empty() { String::new() } else { format!(" (data pack {})", who.join(", ")) };
+        errors.entry(reg).or_default().push(format!("{}{by}: {e}", if id.contains(':') { id } else { format!("minecraft:{id}") }));
     }
     if errors.is_empty() { Ok(()) } else { Err(report(&errors)) }
 }
@@ -506,6 +567,133 @@ mod tests {
         assert_eq!(Host::set_block(&mut *t, nether, "minecraft:stone").unwrap_err(), "this world has no minecraft:the_nether");
         assert!(!t.open_levels().contains(&Dim::Nether));
         t.enter(Dim::Overworld);
+    }
+
+    /// What plugins bring: files of their own, tags, and changes to parts of vanilla's files
+    /// and of the world's own settings, all of it below the world's data packs.
+    #[test]
+    fn plugins_files_reach_the_world() {
+        use crate::game::plugin_packs::{self, PluginPack};
+        use crate::plugin::{WorldFile, WorldFileMode};
+        let Some(dir) = own_process("plugins_files_reach_the_world") else { return };
+        let file = |path: &str, v: Value, mode| WorldFile { path: path.into(), contents: v.to_string().into_bytes(), mode };
+        let (whole, part) = (WorldFileMode::Replace, WorldFileMode::Merge);
+        let source = json!({"type": "minecraft:multi_noise", "preset": null, "biomes": [
+            {"biome": "one:moor", "parameters": {"temperature": 0, "humidity": 0, "continentalness": 0, "erosion": 0, "depth": 0, "weirdness": 0, "offset": 0}},
+        ]});
+        plugin_packs::install(vec![
+            PluginPack::new(
+                "one",
+                "One",
+                vec![
+                    file("one/worldgen/biome/moor.json", changed("worldgen/biome/plains", json!({"temperature": 0.3})), whole),
+                    file("minecraft/tags/worldgen/biome/is_forest.json", json!({"values": ["one:moor"]}), whole),
+                    file("minecraft/dimension/overworld.json", json!({"generator": {"biome_source": source}}), part),
+                    file("minecraft/worldgen/noise_settings/overworld.json", json!({"material_rule": {"type": "minecraft:block", "result_state": "minecraft:gold_block"}}), part),
+                    file("minecraft/worldgen/noise/ridge.json", changed("worldgen/noise/ridge", json!({"base_octave": -3})), whole),
+                    file("one/loot_table/chests/moor.json", json!({"type": "minecraft:chest", "pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:diamond"}]}]}), whole),
+                ],
+            ),
+            PluginPack::new(
+                "two",
+                "Two",
+                vec![
+                    file("minecraft/worldgen/noise_settings/overworld.json", json!({"sea_level": 40, "noise_router": {"temperature": 0.25}}), part),
+                    file("minecraft/tags/worldgen/biome/is_forest.json", json!({"values": ["minecraft:desert"]}), whole),
+                ],
+            ),
+        ]);
+        pack(&dir, &[("minecraft/worldgen/noise/ridge.json", changed("worldgen/noise/ridge", json!({"base_octave": -5})))]);
+
+        read(&dir, Some((&[], &[]))).unwrap();
+        check().unwrap();
+        // Both plugins' changes to the one file, and the rest of it as it was.
+        let vanilla: Value = serde_json::from_slice(&crate::vanilla::datapack().get("worldgen/noise_settings/overworld").unwrap()).unwrap();
+        let s = data::items::datapack_json("worldgen/noise_settings/overworld").unwrap();
+        assert_eq!((&s["sea_level"], &s["noise_router"]["temperature"], &s["material_rule"]["type"]), (&json!(40), &json!(0.25), &json!("minecraft:block")));
+        assert_eq!((&s["noise_router"]["erosion"], &s["noise"]), (&vanilla["noise_router"]["erosion"], &vanilla["noise"]));
+        // Tags gather what every pack says.
+        let forest = start_files::tag_ids("worldgen/biome", "is_forest").unwrap();
+        assert!(["forest", "one:moor", "desert"].iter().all(|b| forest.iter().any(|f| f == b)), "{forest:?}");
+        // The world's own pack is above the plugins.
+        assert_eq!(data::items::datapack_json("worldgen/noise/ridge").unwrap()["base_octave"], json!(-5));
+
+        let w = World::open_with(&dir, 1, 256, &normal()).unwrap();
+        let p = ChunkPos { x: 3, z: -2 };
+        let t = std::time::Instant::now();
+        while !w.load_if_ready(p) {
+            assert!(t.elapsed().as_secs() < 60, "no chunk");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut biomes = std::collections::BTreeSet::new();
+        w.fill_biomes(p, |_, _, _, b| {
+            biomes.insert(b);
+            b
+        });
+        assert_eq!(biomes.into_iter().collect::<Vec<_>>(), [data::blocks::registry().biome("one:moor").unwrap()]);
+        // The world's saved settings do not know of it.
+        let saved = crate::world::read_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat")).unwrap();
+        assert!(!format!("{saved:?}").contains("moor"));
+
+        // The packs are listed and on, right above vanilla's, and stay on.
+        let mut t = crate::game::sim::redstone_tests::sim_of(w, dir.clone());
+        t.run_tick();
+        let said = t.console_command("datapack list enabled", false).concat();
+        assert!(said.contains("[vanilla (built-in)], [plugin/one (built-in)], [plugin/two (built-in)], [file/p (world)]"), "{said}");
+        let said = t.console_command("datapack disable \"plugin/one\"", false).concat();
+        assert!(said.contains("belongs to a plugin: /plugins off one "), "{said}");
+        assert_eq!(t.console_command("loot spawn 0 100 0 loot one:chests/moor", false), ["Dropped 1 [Diamond]"]);
+
+        // Commands take ids of any namespace, as long as there is such an entry.
+        let said = t.console_command("locate biome one:moor", false).concat();
+        assert!(said.contains("one:moor"), "{said}");
+        let said = t.console_command("locate biome one:bog", false).concat();
+        assert!(said.contains("Can't find element 'one:bog'"), "{said}");
+
+        // Worlds that are not made of noise, or have one biome, are left alone.
+        for (preset, takes) in [("normal", true), ("amplified", true), ("flat", false), ("debug_all_block_states", false), ("single_biome_surface", false)] {
+            let mut ws = crate::nbt::Compound::new();
+            ws.insert("dimensions", crate::nbt::Tag::Compound(crate::world::dimgen::new_dimensions(preset, None).unwrap()));
+            let has = match crate::world::dimgen::terrain(Some(&ws), crate::world::dim::Dim::Overworld).unwrap().unwrap() {
+                crate::world::dimgen::Terrain::Noise(n) => n.source.possible_biomes() == [data::blocks::registry().biome("one:moor").unwrap()],
+                _ => false,
+            };
+            assert_eq!(has, takes, "{preset}");
+        }
+    }
+
+    #[test]
+    fn a_plugins_broken_file_stops_the_start() {
+        use crate::game::plugin_packs::{self, PluginPack};
+        use crate::plugin::{WorldFile, WorldFileMode};
+        let Some(dir) = own_process("a_plugins_broken_file_stops_the_start") else { return };
+        let merge = |path: &str, text: &str| WorldFile { path: path.into(), contents: text.into(), mode: WorldFileMode::Merge };
+        plugin_packs::install(vec![PluginPack::new(
+            "bad",
+            "Bad",
+            vec![merge("minecraft/worldgen/biome/plains.json", "{"), merge("minecraft/worldgen/biome/plain.json", "{}"), merge("minecraft/loot_table/chests/igloo_chest.json", "{}")],
+        )]);
+        let e = read(&dir, None).unwrap_err();
+        for want in ["minecraft:plains (data pack plugin/bad): EOF", "minecraft:plain (data pack plugin/bad): there is no such file", "igloo_chest.json (data pack plugin/bad): only files"] {
+            assert!(e.contains(want), "{e}");
+        }
+    }
+
+    /// A file that reads well and still is of no use: the report says whose doing it is.
+    #[test]
+    fn the_report_names_the_plugins() {
+        use crate::game::plugin_packs::{self, PluginPack};
+        use crate::plugin::{WorldFile, WorldFileMode};
+        let Some(dir) = own_process("the_report_names_the_plugins") else { return };
+        let merge = |v: Value| WorldFile { path: "minecraft/worldgen/noise_settings/overworld.json".into(), contents: v.to_string().into(), mode: WorldFileMode::Merge };
+        plugin_packs::install(vec![
+            PluginPack::new("good", "Good", vec![merge(json!({"sea_level": 50}))]),
+            PluginPack::new("idle", "Idle", vec![]),
+            PluginPack::new("bad", "Bad", vec![merge(json!({"noise_router": {"erosion": {"type": "minecraft:nonsense"}}}))]),
+        ]);
+        read(&dir, None).unwrap();
+        let e = check().unwrap_err();
+        assert!(e.contains("minecraft:overworld (data pack plugin/good, plugin/bad): "), "{e}");
     }
 
     /// Two biomes that want the same two features in opposite orders.

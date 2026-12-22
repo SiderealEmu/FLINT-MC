@@ -54,7 +54,7 @@ impl Sim {
         // Bedrock players hear a burp; Java's cake is silent.
         self.play(pos, "", "burp", 1.0, 1.0);
         self.broadcast(Event::Swing { id });
-        Use::Done
+        Use::Bare
     }
 
     /// `CandleCakeBlock.useItemOn`, then `useWithoutItem` for the main hand.
@@ -80,7 +80,7 @@ impl Sim {
         // Eaten as a whole cake: what is left is a cake with one bite, and the candle drops.
         let Some(cake) = r.block("cake") else { return Use::Pass };
         let eaten = self.cake_eat(id, pos, cake.default);
-        if eaten == Use::Done {
+        if eaten == Use::Bare {
             self.drop_block_resources(state, pos);
         }
         eaten

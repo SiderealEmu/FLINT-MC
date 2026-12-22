@@ -17,8 +17,11 @@ use std::sync::OnceLock;
 /// What a block makes of a right-click.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Use {
-    /// The block took the click (vanilla `SUCCESS` or `CONSUME`): nothing else happens.
+    /// The block took the click with what is in the hand (vanilla `useItemOn` with `SUCCESS`
+    /// or `CONSUME`): nothing else happens.
     Done,
+    /// The block took the click, whatever the hand holds (vanilla `useWithoutItem`).
+    Bare,
     /// The block passes (vanilla `PASS`): the held item is used on it.
     Pass,
 }
@@ -219,7 +222,7 @@ impl Sim {
             // One left behind without its block entity goes at a touch.
             Ib::MovingPiston if self.world.block_entity(pos[0], pos[1], pos[2]).is_none() => {
                 self.remove_block(pos, false);
-                Use::Done
+                Use::Bare
             }
             Ib::MovingPiston => Use::Pass,
             Ib::DragonEgg => self.dragon_egg_use(id, pos, state),

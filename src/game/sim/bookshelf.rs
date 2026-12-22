@@ -42,7 +42,7 @@ impl Sim {
         let Some(n) = hit else { return Use::Pass };
         if !kind::get_bool(state, SLOTS[n]) {
             // An empty slot takes the click and nothing happens.
-            return Use::Done;
+            return Use::Bare;
         }
         // `removeBook`.
         let book = self.stored(pos).map(|c| c.items[n].clone()).unwrap_or_default();
@@ -52,7 +52,7 @@ impl Sim {
         self.give_or_drop(id, book);
         self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by(id));
         self.broadcast(Event::Swing { id });
-        Use::Done
+        Use::Bare
     }
 
     /// `setItem` and `removeItem`: a book goes into a slot, or the slot is emptied. Anything

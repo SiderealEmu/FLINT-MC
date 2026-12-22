@@ -4,7 +4,8 @@ is let go in a glass shaft filled with air, water, lava, cobweb and so on, and i
 and health are read tick by tick.
 
 usage: fall_sweep.py run OUT_JSON RCON_PORT PASSWORD [shafts=a,b] [mobs=a,b] [runs=N] [data=SNBT]
-       fall_sweep.py compare VANILLA_JSON FLINT_JSON
+       fall_sweep.py compare VANILLA_JSON FLINT_JSON   (values at each tick)
+       fall_sweep.py steps VANILLA_JSON FLINT_JSON     (what each tick adds to the speed, for those who roll dice)
 
 Both servers: a flat world, RCON on, nobody online. The mobs have their wits but no legs
 (movement speed 0) and nobody to fight; what they do of their own (swim up, flap) rolls dice, so
@@ -28,7 +29,7 @@ SHAFTS = {
     "slow_falling": {"effect": "slow_falling"}, "levitation": {"effect": "levitation"}, "slow_water": {"fill": "water", "effect": "slow_falling"},
     "heavy": {"attribute": "gravity base set 0.2"}, "safe": {"attribute": "safe_fall_distance base set 20"},
 }
-WHEN = [*range(1, 31), 35, 40, 50, 60]
+WHEN = range(1, 61)
 
 
 class Shafts(Stage):
@@ -114,8 +115,37 @@ def compare(a, b):
     print(n, "differences")
 
 
+def steps(a, b):
+    """What a tick adds to the speed once the drag of the shaft is taken out: a few numbers for each
+    mob, each at its own rate, whatever the dice said before."""
+    a, b = json.load(open(a)), json.load(open(b))
+    n = 0
+    for shaft in a:
+        fill = SHAFTS[shaft].get("fill", "")
+        drag = 0.8 if "water" in fill else 0.5 if "lava" in fill else 0.98
+        for t in a[shaft][0] if shaft in b else ():
+            seen, sizes = [], []
+            for runs in (a[shaft], b[shaft]):
+                c = collections.Counter()
+                for run in runs:
+                    v = run.get(t, {}).get("speed", [])
+                    c.update(round(q - drag * p, 3) + 0.0 for p, q in zip(v, v[1:]) if p is not None and q is not None)
+                seen.append(c)
+                sizes.append(max(1, sum(c.values())))
+            odd = []
+            for k in seen[0] | seen[1]:
+                x, y = (seen[i][k] / sizes[i] for i in (0, 1))
+                both = (seen[0][k] + seen[1][k]) / sum(sizes)
+                if abs(x - y) > 5 * (both * (1 - both) * (1 / sizes[0] + 1 / sizes[1])) ** 0.5 + 0.02:
+                    odd.append(f"{k:+.3f}: {x:.0%} | {y:.0%}")
+            if odd:
+                n += 1
+                print(f"{shaft} {t}: {', '.join(sorted(odd))}")
+    print(n, "differences")
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "compare":
-        compare(sys.argv[2], sys.argv[3])
+    if sys.argv[1] in ("compare", "steps"):
+        {"compare": compare, "steps": steps}[sys.argv[1]](sys.argv[2], sys.argv[3])
     else:
         run(sys.argv[2], int(sys.argv[3]), sys.argv[4], dict(o.split("=", 1) for o in sys.argv[5:]))

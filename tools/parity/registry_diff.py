@@ -108,18 +108,23 @@ def differences(a, b, at=''):
     elif a != b: yield '%s: %r | %r' % (at, a, b)
 
 
-(ra, ta), (rb, tb) = join(int(sys.argv[1])), join(int(sys.argv[2]))
-bad = 0
-for name in sorted(set(ra) | set(rb)):
-    a, b = ra.get(name), rb.get(name)
-    if a is None or b is None:
-        print(name, 'only in', 'B' if a is None else 'A'); bad += 1; continue
-    if [k for k, _ in a] != [k for k, _ in b]:
-        print(name, 'ids differ:', [k for k, _ in a], [k for k, _ in b]); bad += 1; continue
-    for (k, x), (_, y) in zip(a, b):
-        for d in differences(x, y, '%s %s' % (name, k)): print(d[:400]); bad += 1
-own = sum(v is not None for l in ra.values() for _, v in l)
-for k in sorted(set(ta) | set(tb)):
-    if sorted(ta.get(k, ['none'])) != sorted(tb.get(k, ['none'])):
-        print('tag', k, ta.get(k), tb.get(k)); bad += 1
-print('%d registries, %d entries spelled out, %d tags; %d differences' % (len(ra), own, len(ta), bad))
+def main():
+    (ra, ta), (rb, tb) = join(int(sys.argv[1])), join(int(sys.argv[2]))
+    bad = 0
+    for name in sorted(set(ra) | set(rb)):
+        a, b = ra.get(name), rb.get(name)
+        if a is None or b is None:
+            print(name, 'only in', 'B' if a is None else 'A'); bad += 1; continue
+        if [k for k, _ in a] != [k for k, _ in b]:
+            print(name, 'ids differ:', [k for k, _ in a], [k for k, _ in b]); bad += 1; continue
+        for (k, x), (_, y) in zip(a, b):
+            for d in differences(x, y, '%s %s' % (name, k)): print(d[:400]); bad += 1
+    own = sum(v is not None for l in ra.values() for _, v in l)
+    for k in sorted(set(ta) | set(tb)):
+        if sorted(ta.get(k, ['none'])) != sorted(tb.get(k, ['none'])):
+            print('tag', k, ta.get(k), tb.get(k)); bad += 1
+    print('%d registries, %d entries spelled out, %d tags; %d differences' % (len(ra), own, len(ta), bad))
+
+
+if __name__ == '__main__':
+    main()

@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.38.0;
+package flint:plugin@0.39.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1132,6 +1132,28 @@ interface types {
         part: land-part,
     }
 
+    /// What becomes of the game's own file at a world file's path.
+    enum world-file-mode {
+        /// This file takes its place, as a data pack's would. (A tag's file adds to the
+        /// tag unless it says `"replace": true`, also as in a data pack.)
+        replace,
+        /// Only what this file names changes: a JSON merge patch (RFC 7396). Objects are
+        /// merged key by key, a `null` takes its key out, and anything else (lists too)
+        /// takes the old value's place. Several plugins can so change different parts of
+        /// one file.
+        merge,
+    }
+
+    /// A data pack file the plugin brings: world generation, dimensions, structures, the
+    /// loot in their chests, tags.
+    record world-file {
+        /// Where it would be below a data pack's `data/`:
+        /// `minecraft/worldgen/noise_settings/overworld.json`, `gems/structure/shrine.nbt`.
+        path: string,
+        contents: list<u8>,
+        mode: world-file-mode,
+    }
+
     /// What a plugin adds to the game itself.
     record content {
         items: list<custom-item>,
@@ -1148,6 +1170,20 @@ interface types {
         pictures: bool,
         /// What newly made land has besides vanilla's: ores, plants and the like.
         land: list<land-addition>,
+        /// Data pack files: a plugin can bring all that a data pack can. They count as a
+        /// pack of their own right above vanilla's, in the order the plugins start (what a
+        /// plugin needs or can use comes before it), so the world's own data packs win over
+        /// them. Where two plugins set the same thing, the owner is told.
+        ///
+        /// World generation is read once, before the world opens. A file the game cannot
+        /// use stops the server with a report, as a data pack's does: land made from half
+        /// of them would stay for good. Land that was made before stays as it is.
+        ///
+        /// A `merge` into `dimension/<id>.json` changes what the world's own settings say
+        /// of that dimension while the server runs, and is never saved in the world. It
+        /// leaves dimensions alone that are not made of noise (superflat, debug) or have
+        /// just one biome or a checkerboard of them.
+        world-files: list<world-file>,
     }
 
     // ----- forms -----

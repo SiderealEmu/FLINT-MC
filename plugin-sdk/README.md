@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.38.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.39.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -42,6 +42,9 @@ What Flint sorts out by itself:
   blocks and scripts that way.
 - **Two plugins with the same recipe.** `/plugins` names both, and says which one players
   get.
+- **Two plugins that shape the land.** They work together as long as they change different
+  things: hills from one, biomes from another. Where both set the same thing, `/plugins`
+  says what, and whose counts.
 - **Who has the first say.** Plugins that protect things are asked before the others, and
   plugins that only watch come last, so a shop does not sell in somebody's claim and a log
   holds what really happened.
@@ -49,7 +52,9 @@ What Flint sorts out by itself:
   Until it is back they stand as bedrock, which nobody breaks by accident, and then they are
   what they were, with what was in them. Its items stay where they are too, only without
   their looks. Plugins that are there but do not run keep their blocks and items as they
-  are; only their recipes, loot and ores are left out.
+  are; only their recipes, loot, ores and world generation are left out. When a plugin that
+  helped to make a world's land does not run, `/plugins` says so, because land that is made
+  meanwhile does not fit the rest.
 
 ## Writing a plugin in Rust
 
@@ -1440,6 +1445,56 @@ Content::new()
 - Checked with unit tests and with a scripted Java client that finds the ore in the Nether;
   not yet in a real game.
 
+### World generation and other data pack files
+
+A plugin can bring everything a data pack can: terrain, biomes, features, carvers,
+structures and their templates, dimensions, the loot in chests, tags. The files go into
+`content`, by their path below a data pack's `data/`:
+
+```rust
+Content::new()
+    // A file of its own, or one in place of the game's.
+    .world_file("gems/worldgen/biome/ruby_cave.json", include_str!("../data/ruby_cave.json"))
+    .world_file("gems/structure/shrine.nbt", include_bytes!("../data/shrine.nbt").as_slice())
+    // Tags add to what is there, as in a data pack.
+    .world_file("minecraft/tags/worldgen/biome/is_overworld.json", r#"{"values": ["gems:ruby_cave"]}"#)
+    // Only a part of one of the game's files.
+    .merge_world_file("minecraft/worldgen/noise_settings/overworld.json", r#"{"sea_level": 100}"#)
+```
+
+- `merge_world_file` takes a JSON merge patch: objects are merged key by key, `null` takes
+  a key out, and anything else, a list too, takes the old value's place. So one plugin can
+  shape the terrain (`noise_router`) while another lays its biomes over it (`material_rule`,
+  the biome source), and they work together. It is for the files read at the start: world
+  generation, dimensions and the other registries `/reload` leaves alone.
+  Tags go in with `world_file`, which adds to them already.
+- To lay out biomes in the overworld, merge into `minecraft/dimension/overworld.json`:
+  `{"generator": {"biome_source": {...}}}`. This changes what the world's own settings say
+  for as long as the plugin is there, and is never saved in the world. (When the old source
+  names a `preset`, take it out with `"preset": null`.) Superflat and debug worlds
+  and worlds of a single biome are left alone.
+- Each plugin's files are a data pack of their own, `plugin/<id>` in `/datapack list`,
+  right above the vanilla one, in the order the plugins start: the files of a plugin that
+  yours `needs` or `can_use` come before yours, so yours can build on them. The world's own
+  data packs come after and win. A plugin's pack cannot be disabled: switch the plugin off
+  instead.
+- Flint compares the files. When two plugins bring the same file, or set the same key of one
+  to different things, `/plugins` says which file and key, and whose counts. A plugin that
+  names the other with `needs` or `can_use` means to, and nothing is said.
+- Vanilla builds ocean monuments at y 39 however deep the sea is. Where a plugin makes it
+  deeper, `"flint:on_sea_floor": true` in `minecraft/worldgen/structure/monument.json`
+  (a key only Flint knows) sets them on its floor.
+- `content` runs before the world opens, and can read the plugin's data folder: files can
+  depend on its config. They are fixed until the server restarts.
+- Land that was made before stays as it is, so a plugin that shapes terrain is best there
+  from the start: new land will not fit the old at its edge. The log warns when a plugin is
+  new to a world, and the log and `/plugins` when one the world was made with does not run.
+  Without it the world still opens: biomes it does not know become plains.
+- A file the game cannot use stops the server with a report that names it and the plugins
+  that had a hand in it, as a data pack's does, because land made from half of the files
+  would stay for good. The owner can start without the plugin (its id in `plugins/off.txt`),
+  or with vanilla's files alone (`--safeMode`).
+
 ### Icons in text
 
 An icon is a small picture that goes wherever text goes: a chat line, a title, a boss
@@ -1877,6 +1932,8 @@ The [`examples/`](examples) folder shows all of this.
   so after coming back), other players' inventories, workstations and a trash chest
   anywhere, a sky of one's own, fire and frost, names in the player list, and its own
   lines for joining, leaving and dying.
+- [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
+  plugin that changes world generation.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 

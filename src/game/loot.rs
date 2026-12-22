@@ -281,6 +281,11 @@ pub fn float_value(v: &Value, ctx: &Ctx) -> f32 {
     number(v, ctx)
 }
 
+/// A loot table, item modifier or predicate as it is used.
+pub fn file(kind: &str, name: &str) -> Option<Arc<Value>> {
+    load(kind, name)
+}
+
 fn load(kind: &str, name: &str) -> Option<Arc<Value>> {
     let file = load_file(kind, name);
     // Plugins may change any loot table (`plugin::loot`).
