@@ -77,10 +77,15 @@ func (c *Client) physics() (jumped bool) {
 			c.Vel[i] = 0
 		}
 	}
-	if c.Flag(protocol.EntityDataFlagHasGravity) {
-		c.Vel[1] -= gravity
+	// Water holds a player back and lets them sink slowly.
+	fall, slow := gravity, drag
+	if waterHashes[c.World.Block(int(math.Floor(c.Pos[0])), int(math.Floor(c.Pos[1])), int(math.Floor(c.Pos[2])))] {
+		fall, slow = 0.02, 0.8
 	}
-	c.Vel[1] *= drag
+	if c.Flag(protocol.EntityDataFlagHasGravity) {
+		c.Vel[1] -= fall
+	}
+	c.Vel[1] *= slow
 	c.Vel[0] *= friction
 	c.Vel[2] *= friction
 	for i := range c.Vel {

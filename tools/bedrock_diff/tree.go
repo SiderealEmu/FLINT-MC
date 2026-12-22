@@ -218,10 +218,20 @@ func keyed(list []any) any {
 					}
 					k = fmt.Sprintf("%s~%d", base, n)
 				}
+				// The order is part of the list: the ids count up from one.
+				m["Place"] = m["CreativeItemNetworkID"]
 				delete(m, "CreativeItemNetworkID")
 				out[k] = m
 			}
 			return out
+		}
+	}
+	// Creative groups: in the order the items name them by.
+	if first, ok := list[0].(map[string]any); ok && first["Category"] != nil && first["Icon"] != nil {
+		for i, e := range list {
+			if m, isMap := e.(map[string]any); isMap {
+				m["Place"] = int64(i)
+			}
 		}
 	}
 	for _, key := range []string{"Name", "Identifier", "Username", "RecipeID", "Type"} {

@@ -1063,6 +1063,77 @@ fn a_reload_does_not_hold_up_the_game() {
     let _ = std::fs::remove_dir_all(&settings.folder);
 }
 
+/// What a player is told after a command, also when the plugins have to be made ready first.
+fn asked(s: &mut Sim, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>, id: i32, line: &str) -> Vec<String> {
+    while rx.try_recv().is_ok() {}
+    s.player_command(id, line);
+    for _ in 0..6000 {
+        if s.plugins.reloading.is_none() {
+            break;
+        }
+        s.plugin_tick();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let said = |e: Arc<Event>| if let Event::Message { text, .. } = &*e { Some(plugins::strip_codes(&text.to_plain())) } else { None };
+    std::iter::from_fn(|| rx.try_recv().ok()).filter_map(said).collect()
+}
+
+/// An owner keeps the plugins in order from inside the game: what runs and why something
+/// does not, what a changed folder would bring, and switching them on and off.
+#[test]
+fn owners_look_after_plugins_from_inside_the_game() {
+    let mut s = sim("plugin_care");
+    let Some(settings) = pl::runtime_tests::settings_with("sim-care", &["bakery", "bank", "showcase"]) else { return };
+    s.start_plugins(&settings);
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let rx = &mut rx;
+    let runs = |s: &Sim, name: &str| s.plugins.list().iter().any(|(n, _, runs)| n == name && *runs);
+
+    // Everyone sees which there are, and no more.
+    assert_eq!(asked(&mut s, rx, id, "plugins"), ["Plugins (3): bank 0.1.0, bakery 0.1.0, showcase 0.1.0"]);
+    for line in ["plugins off bank", "plugins check", "plugins bank"] {
+        assert_eq!(asked(&mut s, rx, id, line), ["Usage: /plugins"]);
+    }
+    assert!(runs(&s, "bank") && s.plugins_words(id, &["".into()]).is_empty());
+
+    let (uuid, name) = (s.players[&id].snap.uuid, s.players[&id].snap.name.clone());
+    s.cmd.admin.ops.push(commands::admin::OpEntry { uuid, name: name.to_string(), level: 4, bypasses_limit: false });
+    assert_eq!(asked(&mut s, rx, id, "plugins check"), ["Nothing would change: the plugins that run are the ones in the folder, and they go together"]);
+    let about = asked(&mut s, rx, id, "plugins bakery");
+    assert_eq!(about[0], "bakery 0.1.0 by SiderealEmu, from bakery.wasm");
+    assert_eq!(about[2..], ["It runs", "Needs: economy (bank 0.1.0 is here)", "Commands: /bread"]);
+    assert_eq!(asked(&mut s, rx, id, "plugins bank")[2..], ["It runs", "Used by: bakery", "Commands: /bank"]);
+    s.tell_of_plugin_troubles(id);
+    assert!(rx.try_recv().is_err(), "nothing to tell");
+
+    // Off: the one that needs it says so, and whoever has the say is told when they join.
+    let told = asked(&mut s, rx, id, "plugins off bank");
+    assert!(told.iter().any(|t| t.contains("Reloaded 1 plugin(s)")), "{told:?}");
+    assert!(!runs(&s, "bank") && !runs(&s, "bakery") && runs(&s, "showcase"));
+    let why = "it needs economy, and bank is switched off. Switch it on with /plugins on bank";
+    let list = asked(&mut s, rx, id, "plugins");
+    assert_eq!(list, ["Plugins (3): showcase 0.1.0, bakery 0.1.0, bank 0.1.0".to_string(), format!("bakery does not run: {why}")]);
+    assert_eq!(asked(&mut s, rx, id, "plugins bakery")[2], format!("It does not run: {why}"));
+    assert_eq!(asked(&mut s, rx, id, "plugins bank")[2], "It is switched off (/plugins on bank)");
+    assert_eq!(asked(&mut s, rx, id, "plugins off bank"), ["bank is off already"]);
+    assert_eq!(asked(&mut s, rx, id, "plugins on nothing"), ["There is no plugin nothing"]);
+    assert_eq!(s.plugins_words(id, &["on".into(), "".into()]), ["bank"]);
+    s.tell_of_plugin_troubles(id);
+    let told = rx.try_recv().unwrap();
+    assert!(matches!(&*told, Event::Message { text, .. } if text.to_plain() == "§eA plugin is not running as it should: /plugins says why"));
+
+    assert_eq!(asked(&mut s, rx, id, "plugins check"), ["Nothing would change. /plugins says what is wrong with the ones there are"]);
+
+    // Something is taken out of the folder: a look at what that does changes nothing yet.
+    std::fs::rename(settings.folder.join("showcase.wasm"), settings.folder.join("showcase.txt")).unwrap();
+    let told = asked(&mut s, rx, id, "plugins check");
+    assert_eq!(told, ["What /plugins reload would do:", "showcase 0.1.0 is gone: its file is not there any more or cannot be loaded"]);
+    assert!(runs(&s, "showcase"));
+    asked(&mut s, rx, id, "plugins on bank");
+    assert!(runs(&s, "bank") && runs(&s, "bakery") && !runs(&s, "showcase"));
+    let _ = std::fs::remove_dir_all(&settings.folder);
+}
+
 /// The example plugin's bow in the game: drawn, let go, worn and resting, and its arrow is
 /// known by what the plugin keeps on it when it hits.
 #[test]

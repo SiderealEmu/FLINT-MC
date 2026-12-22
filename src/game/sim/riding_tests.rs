@@ -145,7 +145,11 @@ fn summon_with_passengers() {
     assert_eq!(t.mobs.list[&chicken].t.name, "chicken");
     assert_eq!(t.root_vehicle(chicken), cow);
     assert_eq!(t.indirect_passengers(cow), vec![pig, chicken]);
-    assert!(mpos(&t, chicken)[1] > mpos(&t, pig)[1]);
+    // They all start at the same place and are on their seats a tick later.
+    assert_eq!(mpos(&t, chicken), mpos(&t, cow));
+    join(&mut t, [8.5, -60.0, 0.5]);
+    t.tick_mobs();
+    assert!(mpos(&t, chicken)[1] > mpos(&t, pig)[1] && mpos(&t, pig)[1] > mpos(&t, cow)[1]);
 }
 
 #[test]
@@ -297,3 +301,52 @@ fn markers_carry_nobody_but_can_ride() {
     assert_eq!(t.vehicle_of(marker), Some(cow));
 }
 
+
+/// `LivingEntity.dismountVehicle` when the vehicle is gone: nobody ends up below its feet,
+/// where a boat's seat puts a player, or in a block.
+#[test]
+fn riders_of_a_broken_boat_stand_on_the_ground() {
+    let mut t = sim("riding-broken");
+    let (id, _rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    let boat = mob_at(&mut t, "oak_boat", [2.5, -60.0, 0.5]);
+    assert!(t.start_riding(id, boat, true));
+    t.tick_mobs();
+    assert!(ppos(&t, id)[1] < -60.3, "{:?}", ppos(&t, id));
+    t.mobs.list.get_mut(&boat).unwrap().removed = true;
+    t.tick_mobs();
+    assert_eq!((t.vehicle_of(id), ppos(&t, id)), (None, [2.5, -60.0, 0.5]));
+    // A pig on an item in the corner of two walls: out of both.
+    for p in [[11, -60, 0], [10, -60, 1]] {
+        t.set_block_flags(p, registry().block("stone").unwrap().default, 2);
+    }
+    let pig = mob_at(&mut t, "pig", [10.5, -60.0, 0.5]);
+    let item = t.spawn_entity([10.8, -60.0, 0.8], [0.0; 3], Body::Item { stack: super::redstone_tests::stack("stick", 1), pickup_delay: 32767 });
+    assert!(t.start_riding(pig, item, true));
+    t.remove_light(item);
+    let half = t.mobs.list[&pig].width() / 2.0;
+    assert_eq!(t.vehicle_of(pig), None);
+    assert!(near(mpos(&t, pig), [11.0 - half, -59.75, 1.0 - half]), "{:?}", mpos(&t, pig));
+}
+
+/// Water around a boat touches who sits in it only above the boat's sides
+/// (`getFluidInteractionBox`).
+#[test]
+fn a_boat_keeps_its_riders_dry() {
+    for (deep, wet) in [(1, false), (3, true)] {
+        let mut t = sim(&format!("riding-dry-{deep}"));
+        let (id, _rx) = join(&mut t, [0.5, -60.0, 0.5]);
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            for y in 0..deep {
+                t.set_block_flags([x, -61 + y, z], registry().block("water").unwrap().default, 2);
+            }
+        }
+        let boat = mob_at(&mut t, "oak_boat", [0.5, -60.4, 0.5]);
+        let pig = mob_at(&mut t, "pig", [0.5, -60.4, 0.5]);
+        assert!(t.start_riding(id, boat, true) && t.start_riding(pig, boat, true));
+        for _ in 0..3 {
+            t.tick_mobs();
+            t.player_environment(id);
+        }
+        assert_eq!((t.mobs.list[&pig].in_water(), t.players[&id].env.in_water), (wet, wet), "{deep} deep");
+    }
+}

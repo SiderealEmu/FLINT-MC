@@ -1920,6 +1920,7 @@ impl View<'_> {
                         if craft.is_some() || work || times == 0 {
                             return Err("one craft per request");
                         }
+                        let recipe = recipe.ok_or("no recipe")?;
                         let req = match v.menu.kind {
                             MenuKind::Enchanting => WorkReq::Enchant(recipe.min(255) as u8),
                             _ => WorkReq::Recipe(recipe, times),
@@ -1949,6 +1950,10 @@ impl View<'_> {
                         }
                         let (grid, w, _) = v.menu.grid().ok_or("no crafting grid here")?;
                         let items: Vec<ItemStack> = grid.iter().map(|&a| v.at(a).clone()).collect();
+                        let recipe = match recipe {
+                            Some(r) => r,
+                            None => recipes().craft(&items, w).ok_or("the grid makes nothing")?.0,
+                        };
                         let out = if auto {
                             // The recipe book: ingredients come straight from the inventory
                             // (the consume actions); check them once all are known.
@@ -2234,7 +2239,7 @@ mod tests {
         let r = v.apply_request(&[StackAction::Move { count: 2, from: ReqSlot::Slot(0), to: ReqSlot::Slot(CRAFT as u8) }]);
         assert!(r.is_ok());
         let r = v.apply_request(&[
-            StackAction::Craft { recipe: planks, times: 2, auto: false },
+            StackAction::Craft { recipe: Some(planks), times: 2, auto: false },
             StackAction::Consume { count: 2, from: ReqSlot::Slot(CRAFT as u8) },
             StackAction::Move { count: 8, from: ReqSlot::Created, to: ReqSlot::Slot(5) },
         ]);
@@ -2243,12 +2248,32 @@ mod tests {
         // Asking for more crafts than the grid holds is refused and changes nothing.
         v.inv.slots[CRAFT] = stack("oak_log", 1);
         let r = v.apply_request(&[
-            StackAction::Craft { recipe: planks, times: 2, auto: false },
+            StackAction::Craft { recipe: Some(planks), times: 2, auto: false },
             StackAction::Consume { count: 1, from: ReqSlot::Slot(CRAFT as u8) },
             StackAction::Move { count: 8, from: ReqSlot::Created, to: ReqSlot::Slot(6) },
         ]);
         assert!(r.is_err());
         assert_eq!(v.inv.slots[CRAFT].count, 1);
         assert!(v.inv.slots[6].is_empty());
+        // Without a recipe the grid says what is made: two worn swords are one better one.
+        let worn = |damage: u16| {
+            let mut s = stack("iron_sword", 1);
+            s.set_damage(damage);
+            s
+        };
+        let mend = |v: &mut View| {
+            v.apply_request(&[
+                StackAction::Craft { recipe: None, times: 1, auto: false },
+                StackAction::Consume { count: 1, from: ReqSlot::Slot(CRAFT as u8) },
+                StackAction::Consume { count: 1, from: ReqSlot::Slot(CRAFT as u8 + 1) },
+                StackAction::Move { count: 1, from: ReqSlot::Created, to: ReqSlot::Slot(7) },
+            ])
+        };
+        (v.inv.slots[CRAFT], v.inv.slots[CRAFT + 1]) = (worn(200), worn(200));
+        assert!(mend(&mut v).is_ok());
+        // 50 + 50 left, and a twentieth of 250.
+        assert_eq!(v.inv.slots[7].damage(), 138);
+        (v.inv.slots[CRAFT], v.inv.slots[CRAFT + 1]) = (worn(200), stack("dirt", 1));
+        assert!(mend(&mut v).is_err(), "a sword and dirt make nothing");
     }
 }

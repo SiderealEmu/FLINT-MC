@@ -51,7 +51,7 @@ impl Sim {
         let experiment = self.experimental_carts().then(|| self.rules.int("max_minecart_speed"));
         for id in ids {
             // Out of the list while it ticks, so it can reach the other carts.
-            let Some(mut m) = self.mobs.list.remove(&id) else {
+            let Some(m) = self.mobs.list.remove(&id) else {
                 self.mobs.carts.remove(&id);
                 continue;
             };
@@ -65,37 +65,7 @@ impl Sim {
                 self.mobs.list.insert(id, m);
                 continue;
             }
-            // setOldPosAndRot, tickCount++
-            m.old_pos = m.pos;
-            m.old_yaw = m.yaw;
-            m.age = m.age.wrapping_add(1);
-            self.living_push_cart(&mut m, scene);
-            let intent = self.rider_intent(&m);
-            let alive = {
-                let mut cx = env.cx(&region, scene, &mut out);
-                let alive = mc::tick_start(&mut m, &mut cx);
-                if alive && experiment.is_none() {
-                    mc::tick_move(&mut m, &mut cx, intent);
-                }
-                alive
-            };
-            if let Some(rule) = experiment
-                && alive
-            {
-                // The experiment's carts push and pick up as they go.
-                m = self.cart_track_tick(m, env, &region, scene, &mut out, intent, rule);
-            } else if alive && !m.removed {
-                m = self.cart_push_and_pickup(m, scene);
-            }
-            if alive && !m.removed {
-                let mut cx = env.cx(&region, scene, &mut out);
-                mc::tick_end(&mut m, &mut cx);
-            }
-            scene.update(mob_ent(&m));
-            self.mobs.list.insert(id, m);
-            self.cart_blasts(id);
-            self.cart_command(id);
-            self.cart_spawner(id);
+            self.tick_cart(m, env, &region, scene, &mut out, experiment);
             if !out.is_empty() {
                 let actions = std::mem::take(&mut out);
                 self.run_mob_actions(env, scene, &region, actions);
@@ -109,6 +79,53 @@ impl Sim {
                 self.hopper_cart_suck(id);
             }
         }
+    }
+
+    /// `rideTick` of a cart on something: it ticks like any other, standing still at first.
+    pub(super) fn tick_riding_cart(&mut self, id: i32, env: &Env, region: &Region, scene: &mut Scene, out: &mut Vec<Action>) {
+        let experiment = self.experimental_carts().then(|| self.rules.int("max_minecart_speed"));
+        let Some(mut m) = self.mobs.list.remove(&id) else { return };
+        m.vel = [0.0; 3];
+        self.tick_cart(m, env, region, scene, out, experiment);
+        if self.mobs.list.get(&id).is_some_and(|m| !m.removed && mc::hopper_enabled(m)) {
+            self.hopper_cart_suck(id);
+        }
+    }
+
+    /// The tick of one cart, out of the list, which it goes back to.
+    fn tick_cart(&mut self, mut m: Box<Mob>, env: &Env, region: &Region, scene: &mut Scene, out: &mut Vec<Action>, experiment: Option<i32>) {
+        let id = m.id;
+        // setOldPosAndRot, tickCount++
+        m.old_pos = m.pos;
+        m.old_yaw = m.yaw;
+        m.age = m.age.wrapping_add(1);
+        self.living_push_cart(&mut m, scene);
+        let intent = self.rider_intent(&m);
+        let alive = {
+            let mut cx = env.cx(region, scene, out);
+            let alive = mc::tick_start(&mut m, &mut cx);
+            if alive && experiment.is_none() {
+                mc::tick_move(&mut m, &mut cx, intent);
+            }
+            alive
+        };
+        if let Some(rule) = experiment
+            && alive
+        {
+            // The experiment's carts push and pick up as they go.
+            m = self.cart_track_tick(m, env, region, scene, out, intent, rule);
+        } else if alive && !m.removed {
+            m = self.cart_push_and_pickup(m, scene);
+        }
+        if alive && !m.removed {
+            let mut cx = env.cx(region, scene, out);
+            mc::tick_end(&mut m, &mut cx);
+        }
+        scene.update(mob_ent(&m));
+        self.mobs.list.insert(id, m);
+        self.cart_blasts(id);
+        self.cart_command(id);
+        self.cart_spawner(id);
     }
 
     /// `LivingEntity.pushEntities` -> `AbstractMinecart.push(entity)`: each living thing

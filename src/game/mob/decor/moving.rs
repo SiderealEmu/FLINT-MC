@@ -22,11 +22,12 @@ use super::super::track::{MobSpawn, MobUpdate};
 use super::super::types_gen::{id, meta};
 use super::super::{Mob, slot};
 use super::display::read_block;
-use crate::world::chunk::state_tag;
 use crate::data::behavior;
 use crate::game::ItemStack;
 use crate::game::turn::{self, NO_TURN, Quarter, Quat};
 use crate::nbt::{Compound, Tag};
+use crate::world::chunk::{palette_entry, state_tag};
+use crate::world::missing;
 use std::ops::Range;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -55,6 +56,8 @@ pub struct Part {
     pub state: u16,
     /// What the block held where it was picked up (its block entity, without place and id).
     pub data: Option<Box<Compound>>,
+    /// The block as it was saved, when its plugin is not here: `state` stands in for it.
+    pub was: Option<Box<Tag>>,
 }
 
 /// What a structure is doing.
@@ -410,7 +413,7 @@ pub fn save(m: &Mob, c: &mut Compound) {
     let part = |p: &Part| {
         let mut o = Compound::new();
         o.insert("at", Tag::IntArray(p.at.to_vec()));
-        o.insert("block", state_tag(p.state));
+        o.insert("block", p.was.as_deref().cloned().unwrap_or_else(|| state_tag(p.state)));
         if let Some(d) = &p.data {
             o.insert("data", Tag::Compound((**d).clone()));
         }
@@ -440,9 +443,15 @@ pub fn load(m: &mut Mob, c: &Compound) {
     let part = |t: &Tag| {
         let o = t.as_compound()?;
         let Some(Tag::IntArray(at)) = o.get("at") else { return None };
-        // (A block that is not known any more is left out.)
-        let state = o.get("block").map(read_block).filter(|&s| !behavior::air(s))?;
-        Some(Part { at: at.as_slice().try_into().ok()?, state, data: o.compound("data").map(|d| Box::new(d.clone())) })
+        // (A block that is not known any more is left out, but not one of a plugin that is
+        // missing.)
+        let block = o.get("block")?;
+        let was = (palette_entry(block).is_none() && missing::stranger(block).is_some()).then(|| Box::new(block.clone()));
+        let state = if was.is_some() { missing::STAND_IN } else { read_block(block) };
+        if behavior::air(state) {
+            return None;
+        }
+        Some(Part { at: at.as_slice().try_into().ok()?, state, data: o.compound("data").map(|d| Box::new(d.clone())), was })
     };
     let Some(Tag::List(_, blocks)) = o.get("blocks") else { return };
     let parts: Vec<Part> = blocks.iter().filter_map(part).take(MAX_PARTS).collect();
@@ -470,7 +479,7 @@ mod tests {
     }
 
     fn part(at: [i32; 3], name: &str) -> Part {
-        Part { at, state: block(name), data: None }
+        Part { at, state: block(name), data: None, was: None }
     }
 
     fn structure(parts: Vec<Part>) -> Mob {

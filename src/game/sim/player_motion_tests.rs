@@ -232,6 +232,37 @@ fn others_hear_climbing_swimming_and_splashes() {
 }
 
 #[test]
+fn bedrock_is_told_of_dives_the_divers_own_too() {
+    let mut w = two("pm_dive");
+    for y in [-60, -59, -58] {
+        w.t.command_setblock([4, y, 0], "water");
+    }
+    w.go([12.5, -40.0, 0.5], false);
+    w.t.players.get_mut(&w.a).unwrap().melee.server_vel = [0.0; 3];
+    w.tick(10);
+    let told = |rx: &mut Rx| {
+        let mut v = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            if let Event::PlayerSound { name, extra, .. } = *e {
+                v.push((name, extra));
+            }
+        }
+        v
+    };
+    (told(&mut w.own), told(&mut w.other));
+    w.go([4.5, -59.9, 0.5], false);
+    w.tick(1);
+    let (own, other) = (told(&mut w.own), told(&mut w.other));
+    assert_eq!(own, other, "the diver hears it as well");
+    let speed = 3.92 * (1.0 - 0.98_f64.powi(10)) * 0.2;
+    assert!(own[0].0 == "splash" && (own[0].1 as f64 / 16_777_216.0 - speed).abs() < 1.0e-3, "{own:?} {speed}");
+    assert_eq!(own[1..], [("ambient.underwater.enter", -1)]);
+    w.go([4.5, -58.5, 0.5], false);
+    w.tick(1);
+    assert_eq!(told(&mut w.other), [("ambient.underwater.exit", -1)]);
+}
+
+#[test]
 fn gliding_into_a_wall_hurts() {
     let mut w = two("pm_glide");
     for y in -45..-34 {

@@ -34,6 +34,9 @@
 # player: flying in survival, hiding from everyone but the staff, another player's inventory
 # open and editable, workstations and a trash chest with no block, a sky of one's own, fire
 # and frost, names in the player list, and its own words for joining, leaving and dying.
+# With the bakery plugin (plugin-sdk/examples/bakery) too, it looks after the plugins as an
+# owner does: what needs what, /plugins check, off and on, and, when FLINT_RESTART holds a
+# command that starts the server again with the same world, a plugin that is away for a while.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
 # table of plugin blocks while it joins, the mod answers it, and then digs them itself.
 #
@@ -41,8 +44,8 @@
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
-# The parts are warden, gems, permissions, items, menus, bank and staff; all of them when none is
-# named. Each needs only what it names, so with a server each they can run at the same time.
+# The parts are warden, gems, permissions, items, menus, bank, staff and care; all of them when
+# none is named. Each needs only what it names, so with a server each they can run at the same time.
 import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
 import javabot
@@ -2995,6 +2998,85 @@ def staff(op, user, out):
     user.send(12, vi(0)); user.pump(0.6)
     op.run('gamemode creative PlugUser'); op.run('gamerule spawn_mobs true')
 
+def care(op, user, out, folder):
+    """An owner looks after the plugins in the game: which of them go together, switching
+    them, and what becomes of a plugin's blocks while it is away. The last part needs
+    FLINT_RESTART, a command that starts the server again with the same world."""
+    def plugins(what, end):
+        op.chat.clear()
+        op.run('plugins ' + what, 0.3)
+        wait(op, end, 20.0)
+        return list(op.chat)
+    user.catch_up(); op.catch_up()
+    r = list(user.run('plugins'))
+    expect(len(r) == 1 and 'bakery 0.1.0' in r[0] and 'bank 0.1.0' in r[0], f'everyone sees which plugins there are ({r})')
+    r = plugins('check', 'would')
+    expect(any('Nothing would change' in c for c in r), f'/plugins check finds nothing to change ({r})')
+    r = list(op.run('plugins bakery'))
+    expect(any('It runs' in c for c in r) and any('Needs: economy (bank 0.1.0 is here)' in c for c in r), f'/plugins bakery says what it needs and who has it ({r})')
+
+    # Two plugins at work together: the bakery's bread, the bank's coins.
+    op.run('clear')
+    r = list(op.run('bread 2', 0.8))
+    expect(any('2 bread for 6 coins' in c for c in r) and any('Removed 2 item' in c for c in op.run('clear PlugOp minecraft:bread')), f'the bakery sells for the coins of the bank ({r})')
+    r = list(op.run('bread 64', 0.8))
+    expect(any('You do not have 192 coins' in c for c in r), f'and not without them ({r})')
+    r = list(op.run('showcase:hello'))
+    expect(any('Hello, PlugOp!' in c for c in r), f'a command goes by its plugin\'s name too ({r})')
+
+    # Without the bank there is no bakery, and that is said, not only logged.
+    op.pk.clear()
+    r = plugins('off bank', 'Reloaded')
+    trees = op.got(17)
+    said = list(op.run('plugins'))
+    expect(trees and st('bread') not in trees[-1] and any("it needs economy, and bank is switched off. Switch it on with /plugins on bank" in c for c in r + said),
+           f'a plugin whose need is switched off stays off and says why ({r}, {said})')
+    r = list(op.run('bread'))
+    expect(any('Unknown or incomplete command' in c for c in r), f'its command is gone ({r})')
+    late = join('PlugLate', out)
+    expect(not any('/plugins' in c for c in late.chat), f'a player who cannot do anything about it is not told ({late.chat})')
+    late.sock.close()
+    op.pk.clear()
+    r = plugins('on bank', 'Reloaded')
+    trees = op.got(17)
+    expect(trees and st('bread') in trees[-1] and any('2 bread' in c for c in op.run('bread 2', 0.8)), f'and is back with it ({r}, {op.chat})')
+
+    again = os.environ.get('FLINT_RESTART')
+    if not again: return
+    # A world with a plugin's blocks is started without the plugin, and then with it again.
+    gems = os.path.join(folder, 'plugins', 'gems.wasm')
+    x, y, z = int(op.pos[0]) + 3, int(op.pos[1]) + 6, int(op.pos[2])
+    blocks = ['gems:ruby_block', 'gems:wind_rose[points=east,lit=true]', 'gems:ruby_grate[waterlogged=true]', 'gems:ruby_pillar[axis=x]', 'gems:pedestal[facing=south]']
+    for i, b in enumerate(blocks):
+        op.run(f'setblock {x + i} {y} {z} {b}')
+    op.run('clear'); op.run('gems')
+    had = list(op.run('clear PlugOp minecraft:recovery_compass 0'))
+    here = [passed(op, f'if block {x + i} {y} {z} {b}') for i, b in enumerate(blocks)]
+    def restart():
+        nonlocal op, user
+        for b in (op, user):
+            try: b.sock.close()
+            except OSError: pass
+        import subprocess
+        subprocess.run(again, shell=True, timeout=60, stdout=subprocess.DEVNULL)
+        op = join('PlugOp', out); user = join('PlugUser', out)
+    os.rename(gems, gems + '.away')
+    try:
+        restart()
+        gone = [passed(op, f'if block {x + i} {y} {z} minecraft:bedrock') for i in range(len(blocks))]
+        r = list(op.run('plugins'))
+        expect(all(here) and all(gone), f'blocks of a plugin that is not here stand as bedrock ({here}, {gone})')
+        expect(any('gems' in c and 'bedrock' in c for c in r), f'and /plugins says whose they are ({r})')
+        op.run(f'setblock {x} {y} {z} minecraft:glass')
+    finally:
+        os.rename(gems + '.away', gems)
+    restart()
+    back = [passed(op, f'if block {x + i} {y} {z} {b}') for i, b in enumerate(blocks)]
+    expect(back == [False] + [True] * 4 and passed(op, f'if block {x} {y} {z} minecraft:glass'), f'with the plugin they are what they were, and what was built there meanwhile stays ({back})')
+    has = list(op.run('clear PlugOp minecraft:recovery_compass 0'))
+    expect(had == has and any('Found' in c for c in had), f'its items stayed with the player ({had}, {has})')
+    op.sock.close(); user.sock.close()
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -3029,7 +3111,7 @@ def main():
     s = suggestions(op, '/hello Plug')
     expect(s and s[0] == 7 and s[1] == ['PlugOp', 'PlugUser'], f'tab completion asks the plugin ({s})')
     s = suggestions(op, '/plugins ')
-    expect(s and s[1] == ['list', 'reload'], f'/plugins completes its subcommands ({s})')
+    expect(s and {'check', 'list', 'off', 'on', 'reload', 'stopped', 'showcase'} <= set(s[1]), f'/plugins completes its words and the plugins ({s})')
 
     r = op.run('where')
     expect(any(x.startswith('You are at ') and 'Creative' in x for x in r), f'/where reads the player ({r})')
@@ -3098,7 +3180,8 @@ def main():
     has_bank = any('bank' in x for x in r)
     has_atlas = any('atlas' in x for x in r)
     has_staff = any('staff' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff
+    has_bakery = any('bakery' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -3106,7 +3189,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'staff']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'staff', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -3182,6 +3265,8 @@ def main():
         starts = [int(x.rsplit('#', 1)[1]) for x in r if 'start #' in x]
         expect(starts and starts[0] >= 2, f'the plugin counts its starts in its store ({r})')
 
+    if has_bakery and 'care' in parts:
+        return care(op, user, out, folder)
     op.sock.close(); user.sock.close()
 
 if __name__ == '__main__':

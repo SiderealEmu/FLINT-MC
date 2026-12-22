@@ -157,7 +157,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
     does not count as a move for its block effects
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
-  - [ ] Riding for them (`/ride`, `Passengers`), and the fall distance of items, orbs and TNT
+- [x] Riding for them too, on each other and with mobs and players (`/ride`, `Passengers`),
+  and their falls, which count for what rides them and for the ground they land on
 - [x] The world border as part of the world, one for each dimension: a wall for players, mobs,
   items and vehicles, arrows bouncing off it, pistons, hoppers, furnaces, beds, spawning and
   teleports staying inside; Bedrock players, whose game has none, get an unseen wall,
@@ -334,8 +335,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
-  entity properties, camera presets,
-  other players' sprint flags, the splash of a player in flowing water.
+  entity properties, camera presets, other players' sprint flags.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
 - [x] Putting armour on by using it from the hand (right click), swapping with what is worn, and
@@ -352,7 +352,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] `bedrock_diff` scripts for combat, every block with a screen, crafting and the other work
   blocks, smelting, brewing, beacons and travel between the dimensions (`containers`,
   `workshop`, `smelting`, `beacon`, `dimensions`)
-- [ ] More `bedrock_diff` scripts: commands typed by the player.
+- [x] `bedrock_diff` scripts for everything players do, the last one for commands they type
+- [x] Scoreboards on Bedrock: scores under players' names and in the player list
+- [x] Bedrock's creative inventory and recipe list as on Mojang's server: all 2,015 items in
+  its order; smelting, tipped arrows, stews and fireworks in the recipe book; mending,
+  fireworks, decorated pots, banners on shields and copies in the crafting grid
 - [x] Recovery compasses point to where the player died last, on both editions
 - [x] Players are sent to others only within range and, as spectators, only to spectators,
   on both editions; everything is seen as far as the view reaches (it was a chunk less)
@@ -371,6 +375,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugin format, sandbox, Rust SDK, `/plugins`, reload
 - [x] Plugins start in milliseconds: their machine code is kept in `cache/plugins`, and a
   reload is made ready beside the running game.
+- [x] Plugins that fit together by themselves: they say what they need, can use and clash
+  with, and Flint orders them; one that does not fit stays off with the reason; clashes of
+  commands and recipes are found; `/plugins check`, `on`, `off`, `stopped`; the world keeps
+  the blocks of a plugin that is missing. Tested with scripted clients.
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
 - [x] Item events and calls: dropping, picking up, eating, swapping hands; inventories,
@@ -506,6 +514,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins change how much a hit hurts (not only cancel it), what comes up on a fishing
   rod, and how long a fish takes to bite.
 - [x] Moving mobs and other entities between dimensions
+- [x] Data packs' own dimensions for plugins: listed by id with their heights, blocks and
+  entities in them, teleports there, plugin ores in their land. Tested in unit tests.
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance

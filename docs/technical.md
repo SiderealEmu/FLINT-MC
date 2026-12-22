@@ -165,6 +165,20 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   the same letter for letter (tools/parity/entity_saves.py compares both servers before and
   after a restart). Reads and writes run on a thread of their own; each read has a number, so
   a chunk left and wanted again before the disk caught up gets the newest answer.
+- Those four can ride and be ridden like any other entity: on each other, on mobs, vehicles
+  and players, and with mobs and players on them (`/ride`, `/summon` with `Passengers`),
+  saved as one stack. They keep how far they fell: water and lava, ladders, cobwebs and
+  honey change it as for a mob, a rider is hurt by the fall of what it sits on, and sculk
+  hears them land. All four move by one piece of code (src/game/sim/item_motion.rs), with
+  the blocks they are in and stand on (src/game/sim/stacks.rs has the stacks). While a run
+  of them ticks, the chunks they are in are kept at hand, so reading a block takes no search
+  for its chunk: 5,000 falling blocks take 11.5 ms a tick instead of 17, resting items 11
+  instead of 17.5.
+- When a mount goes away (a boat broken, a mob dead, a landed falling block), its riders are
+  set down as in vanilla: at the height of the mount, at the nearest place where they fit.
+  The same search (src/game/mob/free_spot.rs) finds the spot for whoever leaves a portal and
+  for new experience orbs. Passengers of a boat stay dry up to its
+  rim until it goes under.
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
   under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two
@@ -183,13 +197,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   default or Bedrock's ([Combat and reach](combat.md)). Player data (inventory, health,
   food, XP, position) is saved in vanilla's `players/data/<uuid>.dat` format, and vanilla
   26.4.1 reads Flint's saves.
-- Creative mode: Java creative inventory, and Bedrock's creative inventory with vanilla's
-  1,930 entries in 124 groups (enchanted books, potions, goat horns and so on).
+- Creative mode: Java creative inventory, and Bedrock's creative inventory with
+  Mojang's 2,015 entries in 124 groups, in its order (enchanted books, potions, stews,
+  fireworks, goat horns and so on; its potion of decay, which Java lacks, is a potion with
+  Wither II for 40 seconds).
 - Bedrock uses server-authoritative inventory (item stack requests): moves, swaps, drops,
   creative picks and creative destroy are checked by the server and answered per request.
 - Crafting (both editions): all 1,815 vanilla crafting, cooking, stonecutting and smithing recipes, the 2×2 grid and the crafting table,
   shift-crafting, the recipe book (unlocks, ghost recipes, filling the grid or a furnace)
-  and Bedrock's recipe list and auto-craft.
+  and Bedrock's recipe list and auto-craft. That list names smelting and campfire recipes,
+  tipped arrows, stews and fireworks too, and turns on the recipes built into the Bedrock
+  game: mending two tools, fireworks, decorated pots, banners on shields, and copying
+  banners, books and maps.
 - Storage (both editions): chests, trapped and copper chests, double chests, barrels, ender
   chests, shulker boxes, hoppers, dispensers and droppers. Several players can share one
   screen, lids and sounds play, a block on top keeps a chest shut, locks and loot tables are
@@ -899,6 +918,15 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
+  Which plugins run together, and in which order, is worked out by Flint
+  (`src/plugin/fit.rs`) from what each says about itself: the plugins it needs or can use
+  with their versions, what it does not go with, what it offers, and whether it wants to be
+  asked first (protection) or last (logs). A plugin whose needs are not met stays off with
+  the reason and what to do about it, and the rest run. The plan is made from the files alone, so `/plugins check` can say what a changed
+  folder would do. Commands go by `/<plugin>:<name>` as well, so a name two plugins want is
+  never lost. Blocks of a plugin that is not there are kept: a chunk holds them as bedrock
+  beside a list of what they were (`src/world/missing.rs`), and saving writes them back
+  under their own names.
   Turning a plugin's WebAssembly into code for the processor takes about 0.7 s, so the result
   is kept in `cache/plugins` (`src/plugin/compiled.rs`): a plugin that has not changed is
   ready in milliseconds, and its code is mapped from the file, so what it never runs takes no
@@ -1631,6 +1659,16 @@ identity, so a login naming a player who is already on the console is taken as a
   pool, powder snow, honey's top and side, netherite in flowing lava, two orbs, stacks that
   merge and stacks that cannot, an item and an orb dropped on boats and an item slid into
   one; about 5,000 values, tick by tick) match vanilla on every value.
+- **Stacks and falls of items, orbs, falling blocks and TNT.** Unit tests in
+  `sim/stacks_tests.rs` (12) and three scenarios: `passengers.txt` (16 scenes: stacks of
+  the four with each other, mobs, carts and boats, `/ride`, teleports, blasts, saving),
+  `loose_falls.txt` (40 scenes: each of them falling onto and into every block that does
+  something about it) and `gone_mounts.txt` (41 scenes: mounts that break, die, land or are
+  killed under their riders in the open, in water, in portals, beside walls and under
+  ceilings, and boats in water and lava). Together 86,500 lines, tick by tick, and no line
+  differs from vanilla. [`tools/stack_bot.py`](../tools/stack_bot.py) (17 checks: what a Java
+  client is told when a stack is made, comes into sight, moves and falls apart) passes
+  against Flint and against the vanilla server alike.
 - **Redstone ore.** Unit tests in `sim/redstone_ore_tests.rs` (5), one scenario
   (`redstone_ore.txt`: an item, an orb, a pig, a boat, an armour stand, a minecart, falling
   sand, primed TNT and a cushion over ore, and one left alone; 464 values, tick by tick)
@@ -1691,17 +1729,19 @@ identity, so a login naming a player who is already on the console is taken as a
   client and reads the saved file (16 checks). Vanilla's codecs decoded all 2,759 packets
   of the Java run.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
-  commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
+  commands, command clashes, timers, saved files, plugins that need each other (and what
+  happens without the one that is needed), and a plugin that misbehaves on purpose
   ([`misbehave`](../plugin-sdk/examples/misbehave/src/lib.rs): an endless loop, a 1 GiB
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (324 checks) and `bplugin.js` (174 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (338 checks) and `bplugin.js` (179 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
   [`menus`](../plugin-sdk/examples/menus/src/lib.rs),
   [`bank`](../plugin-sdk/examples/bank/src/lib.rs),
+  [`bakery`](../plugin-sdk/examples/bakery/src/lib.rs),
   [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) and
   [`staff`](../plugin-sdk/examples/staff/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
@@ -1742,6 +1782,10 @@ identity, so a login naming a player who is already on the console is taken as a
   own is drawn, its arrow flies and is known by its mark where it hits, and the bow wears,
   rests, and shoots nothing when it is only tugged; a wind rose has another picture on each
   side, turns its arrow to the side that is clicked and is lit from above, each by itself;
+  a bakery takes its coins from the bank, stays off while the bank is switched off, with the
+  reason in `/plugins`, and comes back with it; the server is stopped and started without the
+  gems plugin, whose blocks then stand as bedrock, and once more with it, and they are what
+  they were;
   on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
@@ -1893,15 +1937,14 @@ environment variables:
   `tools/bedrock_states.py` adds what those tables lack (blocks new in 26.4, connections, corners).
 - `DRAGONFLY`: a df-mc/dragonfly checkout, for the Bedrock item table.
 
-`tools/gen_items.py` regenerates the item data (`src/data/items_gen.rs`, item tags and
-`assets/bedrock_creative.bin`) from:
+`tools/gen_items.py` regenerates the item data (`src/data/items_gen.rs` and item tags) from:
 
 - `VANILLA_REPORTS` and `VANILLA_DATA`: the reports and the `data/` folder of the vanilla
   server jar.
 - `VANILLA_LANG`: the `en_us.json` language file from the vanilla client assets, for item
   names (the anvil compares a new name against the item's own).
 - `GEYSER_MAPPINGS`: a GeyserMC/mappings checkout, for Java-to-Bedrock item ids.
-- `DRAGONFLY`: a df-mc/dragonfly checkout, for the layout of Bedrock's creative inventory.
+- `DRAGONFLY`: a df-mc/dragonfly checkout, for Bedrock's item tags and which items have a meta.
 
 `tools/gen_interact.py` regenerates `src/data/interact_gen.rs` (what a composter takes and
 with which chance, each potted plant as a Bedrock block state, and the song each music disc
@@ -1910,6 +1953,9 @@ plays) from `VANILLA_REPORTS`, `VANILLA_DATA` and `MINECRAFT_DATA`.
 `tools/gen_voxel_shapes.py` regenerates `assets/bedrock_voxel_shapes.bin`, the block collision
 shapes Bedrock games get before StartGame, from dragonfly's
 `server/world/voxel_shapes.nbt` (vanilla's shapes, captured from Bedrock Dedicated Server).
+
+`tools/gen_bedrock_creative.py` regenerates `assets/bedrock_creative.bin`, Bedrock's creative
+inventory as Java items, from a `bedrock_diff` recording of Mojang's Bedrock server.
 
 `tools/gen_bedrock_item_blocks.py` regenerates `assets/bedrock_item_blocks.txt`, the block
 id each Bedrock block item carries, from a `bedrock_diff` recording of Mojang's Bedrock
