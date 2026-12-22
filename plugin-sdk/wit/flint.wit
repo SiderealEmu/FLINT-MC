@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.45.0;
+package flint:plugin@0.46.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -55,11 +55,12 @@ interface types {
 
     enum log-level { trace, debug, info, warn, error }
 
-    /// A dimension: one of vanilla's three, or one that a data pack adds. The number in
-    /// `other` stands for that one until the server stops, and may stand for another after
-    /// that: what a plugin writes down is the id (see `server.dimensions`). A number that
-    /// stands for none is taken for the overworld. A world can be made without the Nether or
-    /// the End: nothing is in them then, and nothing can be put there.
+    /// A dimension: one of vanilla's three, one that a data pack adds, or a world a plugin made
+    /// (`server.create-world`). The number in `other` stands for that one until the server
+    /// stops, and may stand for another after that: what a plugin writes down is the id (see
+    /// `server.dimensions`). A number that stands for none is taken for the overworld. A world
+    /// can be made without the Nether or the End, and a plugin can remove one it made: nothing
+    /// is in them then, and nothing can be put there.
     variant dimension { overworld, nether, the-end, other(u32) }
 
     /// What a dimension of the world is like.
@@ -77,6 +78,49 @@ interface types {
         ceiling: bool,
         /// How many blocks of the overworld one of its blocks stands for: 8 in the Nether.
         scale: f64,
+    }
+
+    /// What a world a plugin makes is made of (`server.create-world`).
+    variant world-ground {
+        /// Nothing at all: for a plugin to build in (an arena, a lobby, an island in the sky).
+        empty,
+        /// The same everywhere: layers, from the lowest block up.
+        flat(list<flat-layer>),
+        /// Terrain like that of a dimension there is, by the seed that one has unless another
+        /// is given. With a `biome` it is that biome everywhere.
+        like(dimension),
+        /// What a data pack's `dimension/<id>.json` says as its `generator`, as JSON. It can
+        /// name noise settings and biomes of data packs, this plugin's own too.
+        generator(string),
+    }
+
+    /// A layer of a flat world.
+    record flat-layer {
+        /// A block's id (`minecraft:grass_block`).
+        block: string,
+        /// How many blocks thick it is.
+        height: u32,
+    }
+
+    /// A world a plugin wants (`server.create-world`).
+    record new-world {
+        /// Its name: up to 64 of a to z, 0 to 9, `_` and `-`. The dimension's id is the
+        /// plugin's id and this one: `arenas:spleef`.
+        name: string,
+        ground: world-ground,
+        /// The dimension type: `minecraft:overworld`, `minecraft:the_nether`,
+        /// `minecraft:the_end` or a data pack's. It decides about the sky, how high the
+        /// world is, beds, water, which clock it goes by. None: that of the dimension it is
+        /// like, else the overworld's.
+        dimension-type: option<string>,
+        /// The biome of an empty or a flat world (none: `minecraft:the_void`,
+        /// `minecraft:plains`), or the only one of a world like another.
+        biome: option<string>,
+        /// Decides about the terrain. None: the seed of the dimension it is like, else the
+        /// server's.
+        seed: option<s64>,
+        /// Whether villages, temples and the like are built.
+        structures: bool,
     }
 
     enum weather { clear, rain, thunder }
@@ -1867,7 +1911,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list};
+    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1878,8 +1922,30 @@ interface server {
     /// The plugins that are running, this one included.
     plugins: func() -> list<plugin-info>;
     /// The dimensions the world has: vanilla's three first (a world can be made without the
-    /// Nether or the End), then those its data packs add.
+    /// Nether or the End), then those its data packs add, then those plugins made.
     dimensions: func() -> list<dimension-info>;
+    /// A world of this plugin's own, there at once, while everybody plays on: a dimension
+    /// like any other. If the plugin made one of this name before, that one is what comes back,
+    /// as it is, however long ago that was: made worlds are saved and are there after a
+    /// restart, until `remove-world`. An error says why there is none. Plugins can have 64
+    /// worlds in all.
+    ///
+    /// The weather, the time and the game rules are the server's. Terrain takes a moment to
+    /// get ready (some tenths of a second), and whoever is sent into the world before that
+    /// makes the server wait; an empty or a flat world is ready right away.
+    create-world: func(%world: new-world) -> result<dimension, string>;
+    /// Remove a world this plugin made, and everything that was built in it, for good. It goes
+    /// at the end of the tick; whoever is in it then is put at the world spawn, and who left the
+    /// server in it comes back there. Its name is free again a tick later. An error says why
+    /// it stays (it is not this plugin's, or the world spawn is in it).
+    remove-world: func(%world: dimension) -> result<_, string>;
+    /// Keep chunks loaded and running while nobody is near, as `/forceload` does, until
+    /// `release-chunks` or until the plugin stops. New ones are made if need be. The event
+    /// `on-chunks-ready` says when they are there: then blocks can be read and changed in them.
+    /// At most 1,024 chunks for each plugin.
+    hold-chunks: func(chunks: list<chunk-pos>) -> result<_, string>;
+    /// Let go of chunks this plugin kept (`hold-chunks`).
+    release-chunks: func(chunks: list<chunk-pos>);
 
     // ----- players -----
 
@@ -2327,6 +2393,11 @@ interface server {
     /// Set a block state (`minecraft:stone`, `oak_stairs[facing=east]`). Fails for an
     /// unknown block or a position outside the world or not loaded.
     set-block: func(pos: block-pos, block: string) -> result<_, string>;
+    /// Set every block of a box, from one corner to the other, to the same block state, as
+    /// `/fill` does, and say how many changed. At most 32,768 blocks at a time. Fails for an
+    /// unknown block, and when part of the box is outside the world or not loaded (nothing is
+    /// changed then).
+    fill-blocks: func(%from: block-pos, to: block-pos, block: string) -> result<u32, string>;
     /// Change one property of the block at a position and leave the rest of it as it is, the
     /// items it holds included: `("lit", "true")` for a furnace or a block of the plugin's
     /// own. Fails when the block there has no such property or value, or nothing is loaded
@@ -2381,6 +2452,7 @@ interface server {
     /// Ask for a chunk to be read, or generated if it never was, without anyone going
     /// there. The game does not wait for it: true when the chunk is ready now, otherwise
     /// ask again some ticks later. It stays in memory for a while after the last ask.
+    /// (`hold-chunks` keeps many, and tells when they are there.)
     load-chunk: func(chunk: chunk-pos) -> bool;
     /// A block's hardness, as vanilla digs it (`minecraft:stone` 1.5, `minecraft:obsidian`
     /// 50, -1 for blocks that cannot be dug), a plugin's own blocks included. Takes a
@@ -2808,6 +2880,9 @@ interface events {
     /// in which its place was not loaded it goes on its way by itself, and this still comes
     /// when it is there: the moment to put it down (`land-structure`).
     on-structure-arrive: func(id: s32) -> outcome;
+    /// Chunks this plugin asked for (`hold-chunks`, with the same list) are all there. Only
+    /// that plugin hears of it.
+    on-chunks-ready: func(chunks: list<chunk-pos>) -> outcome;
 
     // ----- forms -----
 

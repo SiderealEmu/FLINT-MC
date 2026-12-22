@@ -531,6 +531,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] World generation from plugins: terrain, biomes, structures, dimensions and every other
   data pack file, whole or as a change to a part of one, so that several plugins shape the
   same land together. Tested in unit tests and on real servers without players.
+- [x] Worlds plugins make and remove while the server runs (empty, flat, like another
+  dimension by another seed, or a generator of their own), kept over a restart; chunks a
+  plugin keeps loaded; a box filled at once. Tested with scripted clients.
+- [ ] A world as a copy of another (an arena built once and played in many times)
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
   click, taught and taken away by plugins. Tested with scripted clients.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need

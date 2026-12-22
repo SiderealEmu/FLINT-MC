@@ -9,17 +9,28 @@
 use serde_json::Value;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering::*};
 
 /// A dimension: its place in the list of the world's dimensions, which is settled as the
-/// world opens. Vanilla's three always come first.
+/// world opens. Vanilla's three always come first; after the list come places for the worlds
+/// plugins make while the server runs (`put`, `take_away`).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Dim(u8);
 
-/// What is settled about a dimension as the world opens.
-#[derive(Clone, Debug, PartialEq)]
+/// How many worlds plugins can have made at a time.
+pub const SPARE: usize = 64;
+
+/// As many places as a `Dim` can name.
+const PLACES: usize = 256;
+
+/// What is settled about a dimension as it comes to be.
+#[derive(Clone, Debug)]
 struct Info {
+    /// No two of these are the same, also of dimensions that had the same place.
+    serial: u32,
     key: &'static str,
+    /// The dimension type's id, without `minecraft:`.
+    type_id: &'static str,
     min_y: i32,
     height: i32,
     skylight: bool,
@@ -32,6 +43,8 @@ struct Info {
     custom: Option<Custom>,
     /// The world has it: one can be made without the Nether or the End.
     there: bool,
+    /// Which of the worlds plugins ever made here it is (`Made::number`); 0 for all others.
+    made: u64,
 }
 
 /// A dimension of a server's own, as Bedrock clients are told about it (`DimensionData`).
@@ -68,16 +81,55 @@ enum Bedrock {
 }
 
 static VANILLA: [Info; 3] = [
-    Info { key: "minecraft:overworld", min_y: -64, height: 384, skylight: true, dragon: false, bedrock: Bedrock::Overworld, custom: None, there: true },
-    Info { key: "minecraft:the_nether", min_y: 0, height: 256, skylight: false, dragon: false, bedrock: Bedrock::Nether, custom: None, there: true },
-    Info { key: "minecraft:the_end", min_y: 0, height: 256, skylight: true, dragon: true, bedrock: Bedrock::End, custom: None, there: true },
+    Info { serial: 1, key: "minecraft:overworld", type_id: "overworld", min_y: -64, height: 384, skylight: true, dragon: false, bedrock: Bedrock::Overworld, custom: None, there: true, made: 0 },
+    Info { serial: 2, key: "minecraft:the_nether", type_id: "the_nether", min_y: 0, height: 256, skylight: false, dragon: false, bedrock: Bedrock::Nether, custom: None, there: true, made: 0 },
+    Info { serial: 3, key: "minecraft:the_end", type_id: "the_end", min_y: 0, height: 256, skylight: true, dragon: true, bedrock: Bedrock::End, custom: None, there: true, made: 0 },
 ];
 
-/// The world's dimensions, where they are not just vanilla's as vanilla has them.
-static OWN: OnceLock<Vec<Info>> = OnceLock::new();
+/// A place where no dimension is.
+static NOTHING: Info = Info { serial: 0, key: "flint:nothing", there: false, ..VANILLA_OVERWORLD };
+const VANILLA_OVERWORLD: Info =
+    Info { serial: 0, key: "", type_id: "overworld", min_y: -64, height: 384, skylight: true, dragon: false, bedrock: Bedrock::Overworld, custom: None, there: true, made: 0 };
 
-fn infos() -> &'static [Info] {
-    OWN.get().map_or(&VANILLA, |v| v)
+/// Every place's dimension. An `Info` in here is never changed and never freed, so whoever
+/// has one can keep it.
+static INFOS: [AtomicPtr<Info>; PLACES] = {
+    const EMPTY: AtomicPtr<Info> = AtomicPtr::new(&raw const NOTHING as *mut Info);
+    let mut all = [EMPTY; PLACES];
+    let mut i = 0;
+    while i < VANILLA.len() {
+        all[i] = AtomicPtr::new((&raw const VANILLA as *mut Info).wrapping_add(i));
+        i += 1;
+    }
+    all
+};
+/// How many of the places are in use, those for plugins' worlds with them.
+static COUNT: AtomicUsize = AtomicUsize::new(3 + SPARE);
+/// Where the places for plugins' worlds begin.
+static FIRST_SPARE: AtomicUsize = AtomicUsize::new(3);
+static SERIAL: AtomicU32 = AtomicU32::new(4);
+
+/// Something worked out once for each dimension, by whoever asks for it first.
+pub struct PerDim<T: 'static>([AtomicPtr<(u32, T)>; PLACES]);
+
+impl<T: Send + Sync> PerDim<T> {
+    pub const fn new() -> Self {
+        PerDim([const { AtomicPtr::new(std::ptr::null_mut()) }; PLACES])
+    }
+
+    #[inline]
+    pub fn get(&self, d: Dim, make: impl FnOnce(Dim) -> T) -> &'static T {
+        let serial = d.info().serial;
+        // Safety: only `Box::leak`ed pointers are ever stored, so one that is there stays good.
+        match unsafe { self.0[d.index()].load(Acquire).as_ref() } {
+            Some((s, v)) if *s == serial => v,
+            _ => {
+                let made: &'static (u32, T) = Box::leak(Box::new((serial, make(d))));
+                self.0[d.index()].store(&raw const *made as *mut _, Release);
+                &made.1
+            }
+        }
+    }
 }
 
 /// The build range a dimension type gives. Vanilla's rules for it (-2032 to 2032 at the most,
@@ -88,7 +140,8 @@ pub fn build_range(ty: &Value) -> Result<(i32, i32), String> {
 }
 
 impl Info {
-    fn new(at: usize, key: &str, ty: &Value, there: bool) -> Result<Info, String> {
+    fn new(at: usize, l: &super::dimgen::Listed) -> Result<Info, String> {
+        let super::dimgen::Listed { key, type_id, ty, there, made } = l;
         let flag = |k: &str| ty.get(k).and_then(Value::as_bool).unwrap_or(false);
         let (min_y, height) = build_range(ty)?;
         let skylight = flag("has_skylight");
@@ -104,26 +157,56 @@ impl Info {
             _ if skybox == "none" && !skylight && ty.get("logical_height").and_then(Value::as_i64).unwrap_or(384) <= 128 && min_y == 0 => Bedrock::Nether,
             _ => Bedrock::Overworld,
         };
-        let own = known.is_none() && bedrock == Bedrock::Overworld;
+        // Clients are told of a server's own dimensions as they join, so a world that a plugin
+        // makes while they play is shown as the one of their three that it is like.
+        let own = known.is_none() && bedrock == Bedrock::Overworld && *made == 0;
         let custom = own.then(|| Custom::new(Custom::FIRST + at.saturating_sub(VANILLA.len()) as i32, min_y, height, ty)).flatten();
-        let key = known.map_or_else(|| &*Box::leak(key.to_string().into_boxed_str()), |k| k.key);
-        Ok(Info { key, min_y, height, skylight, dragon: flag("has_ender_dragon_fight"), bedrock, custom, there })
+        let keep = |s: &str| &*Box::leak(s.to_string().into_boxed_str());
+        let key = known.map_or_else(|| keep(key), |k| k.key);
+        let type_id = VANILLA.iter().map(|i| i.type_id).find(|t| *t == type_id).unwrap_or_else(|| keep(type_id));
+        Ok(Info { serial: SERIAL.fetch_add(1, Relaxed), key, type_id, min_y, height, skylight, dragon: flag("has_ender_dragon_fight"), bedrock, custom, there: *there, made: *made })
     }
 }
 
 /// Settle the world's dimensions, before anything asks about them.
 pub fn install(dims: &[super::dimgen::Listed]) -> Result<(), String> {
-    let list = dims.iter().enumerate().map(|(i, l)| Info::new(i, &l.key, &l.ty, l.there).map_err(|e| format!("{}: {e}", l.key))).collect::<Result<Vec<_>, _>>()?;
-    if list.len() > u8::MAX as usize {
+    let list = dims.iter().enumerate().map(|(i, l)| Info::new(i, l).map_err(|e| format!("{}: {e}", l.key))).collect::<Result<Vec<_>, _>>()?;
+    if list.len() + SPARE > PLACES {
         return Err(format!("{} dimensions are more than Flint can run", list.len()));
     }
-    if list != VANILLA {
-        let low = list.iter().map(|i| i.min_y).min().unwrap_or(0);
-        let high = list.iter().map(|i| i.min_y + i.height).max().unwrap_or(0);
-        super::make_room(low, high);
-        let _ = OWN.set(list);
+    let low = list.iter().map(|i| i.min_y).min().unwrap_or(0);
+    let high = list.iter().map(|i| i.min_y + i.height).max().unwrap_or(0);
+    super::make_room(low, high);
+    COUNT.store(list.len() + SPARE, Release);
+    FIRST_SPARE.store(list.len(), Release);
+    for (i, info) in list.into_iter().enumerate() {
+        INFOS[i].store(Box::leak(Box::new(info)), Release);
     }
     Ok(())
+}
+
+/// A dimension made while the server runs, in a place `free` agrees to (nobody may have kept
+/// anything of the one that was there before): it is there from now on.
+pub fn put(l: &super::dimgen::Listed, mut free: impl FnMut(Dim) -> bool) -> Result<Dim, String> {
+    let info = Info::new(0, l)?; // (its number is for Bedrock dimensions, which these are not)
+    let (low, high) = (super::min_y(), super::min_y() + super::height());
+    if info.min_y < low || info.min_y + info.height > high {
+        return Err(format!("{} is as high as {} to {}: this server's worlds reach from {low} to {high} at the most", l.type_id, info.min_y, info.min_y + info.height));
+    }
+    let places = Dim::every().skip(FIRST_SPARE.load(Acquire)).filter(|d| !d.there());
+    // One that was never used, else the one that was given up first.
+    let d = places.filter(|&d| free(d)).min_by_key(|d| d.info().serial).ok_or_else(|| format!("plugins have {SPARE} worlds already"))?;
+    INFOS[d.index()].store(Box::leak(Box::new(info)), Release);
+    Ok(d)
+}
+
+/// The dimension is not there any more. What asks about it is told the same as before, until
+/// another gets its place.
+pub fn take_away(d: Dim) {
+    if d.is_spare() && d.there() {
+        let gone = Info { there: false, serial: SERIAL.fetch_add(1, Relaxed), ..d.info().clone() };
+        INFOS[d.index()].store(Box::leak(Box::new(gone)), Release);
+    }
 }
 
 impl std::fmt::Debug for Dim {
@@ -142,7 +225,8 @@ impl Dim {
 impl Dim {
     #[inline]
     fn info(self) -> &'static Info {
-        &infos()[self.0 as usize]
+        // Safety: what is in there is a static or `Box::leak`ed, and never changed.
+        unsafe { &*INFOS[self.0 as usize].load(Acquire) }
     }
 
     /// The dimension's id (`minecraft:the_nether`...).
@@ -158,7 +242,7 @@ impl Dim {
             "1" => Some(Dim::End),
             _ => {
                 let found = |k: &str| k == s || k.strip_prefix("minecraft:") == Some(s);
-                infos().iter().position(|i| found(i.key)).map(|i| Dim(i as u8))
+                Dim::all().find(|d| found(d.key()))
             }
         }
         .filter(|d| d.there())
@@ -169,14 +253,36 @@ impl Dim {
         Dim::every().filter(|d| d.there())
     }
 
-    /// `all`, with those of vanilla's three the world was made without: what tables by
-    /// `index` are made for.
+    /// `all`, with those of vanilla's three the world was made without and the places for
+    /// plugins' worlds: what tables by `index` are made for.
     pub fn every() -> impl DoubleEndedIterator<Item = Dim> + ExactSizeIterator + Clone {
-        (0..infos().len()).map(|i| Dim(i as u8))
+        (0..COUNT.load(Acquire)).map(|i| Dim(i as u8))
+    }
+
+    /// The dimension with a number (`index`), if the world has one with it.
+    pub fn from_index(i: usize) -> Option<Dim> {
+        Dim::all().find(|d| d.index() == i)
+    }
+
+    /// Whether this is a place for the worlds plugins make while the server runs.
+    pub fn is_spare(self) -> bool {
+        self.index() >= FIRST_SPARE.load(Acquire)
+    }
+
+    /// Which of the worlds plugins ever made here this is, 0 for a dimension of the game's or a
+    /// data pack's: a world can have the id of one that was removed, but never its number.
+    pub fn made(self) -> u64 {
+        self.info().made
+    }
+
+    /// The dimension type's id, without `minecraft:`.
+    pub fn type_id(self) -> &'static str {
+        self.info().type_id
     }
 
     /// Whether the world has the dimension: it always has the overworld, and the Nether and
-    /// the End unless the world preset it was made with has none.
+    /// the End unless the world preset it was made with has none. One a plugin made is there
+    /// until it is removed.
     pub fn there(self) -> bool {
         self.info().there
     }

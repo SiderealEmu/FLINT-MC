@@ -1733,6 +1733,37 @@ async function news(c, run, eye, me) {
   await run('/clear')
 }
 
+// Worlds made and thrown away while everybody plays (API 0.46), with the arena plugin. For
+// the game they look like the overworld, so going there leads through another dimension.
+async function worlds(c, run) {
+  const went = () => (c.got.change_dimension || []).map(p => p.dimension)
+  const go = async (cmd, n) => {
+    c.got.change_dimension = []; c.got.level_chunk = []
+    const said = await run(cmd)
+    for (let i = 0; i < 80 && went().length < n; i++) await sleep(100)
+    await sleep(2000)
+    const last = (c.got.change_dimension || []).slice(-1)[0]
+    const near = new Set((c.got.level_chunk || []).filter(k => k.sub_chunk_count !== 0 && Math.abs(k.x) <= 2 && Math.abs(k.z) <= 2).map(k => k.x + ' ' + k.z))
+    return { ways: went(), at: last && last.position, near: near.size, said }
+  }
+  const is = async (test) => (await run('/execute ' + test)).some(t => t.includes('Test passed'))
+  const inWorld = id => is(`if dimension ${id}`)
+  await run('/gamemode creative'); await run('/tp BedPlug 30.5 -60 30.5', 800)
+  let g = await go('/arena', 2)
+  check('a Bedrock player goes into a world that was made on the spot', short(g.ways) === '[2,0]' && g.at && Math.abs(g.at.x - 0.5) < 0.6 && Math.abs(g.at.y - 65) < 2 && await inWorld('arena:arena'), short(g))
+  check('with a floor of glass, and its chunks', await is('if block 0 64 0 glass') && await is('if block 0 -64 0 air') && g.near > 8, short(g))
+  g = await go('/leave', 2)
+  check('/leave brings them back', short(g.ways) === '[2,0]' && await is('positioned 30.5 -60 30.5 if entity @s[distance=..1]'), short(g))
+  await go('/arena', 2)
+  await run('/setblock 3 65 3 gold_block')
+  g = await go('/arena new', 4)
+  check('/arena new on Bedrock: out of the old one and into the new', short(g.ways) === '[2,0,2,0]' && await inWorld('arena:arena') && await is('if block 3 65 3 air') && await is('if block 0 64 0 glass'), short(g))
+  g = await go('/wild 7', 2)
+  check('a world with land on Bedrock', short(g.ways) === '[2,0]' && await inWorld('arena:wild') && await is('if block 0 -64 0 bedrock') && g.near > 8, short(g))
+  g = await go('/wild end', 2)
+  check('whoever is in a world that goes lands at the spawn', short(g.ways) === '[2,0]' && await inWorld('minecraft:overworld'), short(g))
+}
+
 async function main() {
   fs.appendFileSync(consoleFile, 'deop BedPlug\n') // a clean start after an earlier run
   await sleep(300)
@@ -1894,6 +1925,7 @@ async function main() {
   if ((await run('/plugins')).some(t => t.includes('atlas'))) await atlas(c, run)
   if ((await run('/plugins')).some(t => t.includes('staff'))) await staff(c, run)
   if ((await run('/plugins')).some(t => t.includes('herald'))) await news(c, run, eye, BigInt(start.runtime_entity_id))
+  if ((await run('/plugins')).some(t => t.includes('arena'))) await worlds(c, run)
   if ((await run('/plugins')).some(t => t.includes('bakery'))) await care(c, run, cmds)
 
   report()
@@ -1906,4 +1938,4 @@ function report () {
   console.log(`${pass}/${results.length} passed`)
 }
 main()
-setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 420000)
+setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 480000)

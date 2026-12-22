@@ -432,6 +432,12 @@ impl Sim {
         }
     }
 
+    /// The active level goes for good: no raid of it is shown to anyone any more.
+    pub(super) fn raid_bars_go(&mut self) {
+        let raids: Vec<i32> = self.mobs.raids.list.keys().copied().collect();
+        raids.into_iter().for_each(|id| self.raid_bar_visible(id, false));
+    }
+
     /// `ServerBossEvent.setVisible`: hidden bars are taken off every screen.
     fn raid_bar_visible(&mut self, id: i32, v: bool) {
         let Some(r) = self.raid_mut(id) else { return };

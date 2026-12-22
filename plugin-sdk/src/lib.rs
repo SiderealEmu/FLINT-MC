@@ -63,8 +63,8 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{
-    BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, HeldStage, ItemUse, MessagePart, NameTag, ServerList, Shot,
-    TagKind, TeleportCause, TextColour,
+    BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemUse, MessagePart, NameTag,
+    NewWorld, ServerList, Shot, TagKind, TeleportCause, TextColour, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -96,8 +96,8 @@ pub mod prelude {
         SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
     pub use crate::{
-        BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MessagePart, NameTag, ServerList, Shot,
-        TagKind, TeleportCause, TextColour,
+        BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MessagePart, NameTag, NewWorld, ServerList,
+        Shot, TagKind, TeleportCause, TextColour,
     };
     pub use crate::{block_property, db, http, permission};
 }
@@ -442,6 +442,11 @@ pub trait Plugin: 'static {
     /// A moving structure got to where [`server::move_structure`] sent it: the moment to put
     /// it down ([`server::land_structure`]). It comes after a restart on the way too.
     fn on_structure_arrive(&mut self, id: i32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Chunks this plugin asked for with [`server::hold_chunks`] are all there (the same list
+    /// comes back): now blocks can be read and changed in them.
+    fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) -> Outcome {
         Outcome::Unhandled
     }
     /// A task from [`server::schedule`] is due.
@@ -2384,6 +2389,79 @@ impl Dimension {
     pub fn info(self) -> Option<DimensionInfo> {
         server::dimensions().into_iter().find(|d| d.dimension == self)
     }
+    /// Remove this world, which the plugin made ([`NewWorld::open`]), with everything in it.
+    /// It goes at the end of the tick; who is in it then is put at the world spawn.
+    pub fn remove(self) -> Result<(), String> {
+        server::remove_world(self)
+    }
+    /// A place in this dimension.
+    pub fn at(self, x: f64, y: f64, z: f64) -> Location {
+        Location { dimension: self, x, y, z, yaw: 0.0, pitch: 0.0 }
+    }
+    /// A block of this dimension.
+    pub fn block(self, x: i32, y: i32, z: i32) -> BlockPos {
+        BlockPos { dimension: self, x, y, z }
+    }
+    /// The chunks a box of blocks reaches into, to have them ready before building there
+    /// ([`server::hold_chunks`]): from one corner (x, z) to the other.
+    pub fn chunks(self, from: (i32, i32), to: (i32, i32)) -> Vec<ChunkPos> {
+        let range = |a: i32, b: i32| a.min(b) >> 4..=a.max(b) >> 4;
+        range(from.0, to.0).flat_map(|x| range(from.1, to.1).map(move |z| ChunkPos { dimension: self, x, z })).collect()
+    }
+}
+
+/// A world of the plugin's own:
+///
+/// ```ignore
+/// let arena = NewWorld::empty("arena").open()?;
+/// let plots = NewWorld::flat("plots", &[("bedrock", 1), ("dirt", 3), ("grass_block", 1)]).open()?;
+/// let mine = NewWorld::like("mine", Dimension::Overworld).seed(7).structures().open()?;
+/// ```
+impl NewWorld {
+    fn of(name: &str, ground: WorldGround) -> NewWorld {
+        NewWorld { name: name.into(), ground, dimension_type: None, biome: None, seed: None, structures: false }
+    }
+    /// A world with nothing in it. (Names: a to z, 0 to 9, `_` and `-`.)
+    pub fn empty(name: &str) -> NewWorld {
+        NewWorld::of(name, WorldGround::Empty)
+    }
+    /// A world of layers, from the lowest block up: a block's id and how many of it.
+    pub fn flat(name: &str, layers: &[(&str, u32)]) -> NewWorld {
+        NewWorld::of(name, WorldGround::Flat(layers.iter().map(|&(block, height)| FlatLayer { block: block.into(), height }).collect()))
+    }
+    /// A world with the terrain of a dimension there is; give it a [`seed`](NewWorld::seed),
+    /// or it is the same land once more.
+    pub fn like(name: &str, dimension: Dimension) -> NewWorld {
+        NewWorld::of(name, WorldGround::Like(dimension))
+    }
+    /// A world made by a `generator` as data packs write it in `dimension/<id>.json`.
+    pub fn generator(name: &str, json: &str) -> NewWorld {
+        NewWorld::of(name, WorldGround::Generator(json.into()))
+    }
+    /// What the terrain goes by.
+    pub fn seed(mut self, seed: i64) -> NewWorld {
+        self.seed = Some(seed);
+        self
+    }
+    /// Villages, temples and the like are built too.
+    pub fn structures(mut self) -> NewWorld {
+        self.structures = true;
+        self
+    }
+    /// The biome of an empty or flat world, or the only one of a world like another.
+    pub fn biome(mut self, id: &str) -> NewWorld {
+        self.biome = Some(id.into());
+        self
+    }
+    /// The dimension type (`the_nether`, or a data pack's): sky, height, beds, water.
+    pub fn dimension_type(mut self, id: &str) -> NewWorld {
+        self.dimension_type = Some(id.into());
+        self
+    }
+    /// The world: the one the plugin has of this name, as it is, or else a new one.
+    pub fn open(&self) -> Result<Dimension, String> {
+        server::create_world(self)
+    }
 }
 
 /// Dimensions can be compared, and be keys of a map.
@@ -3041,6 +3119,9 @@ pub mod rt {
         }
         fn on_structure_arrive(id: i32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_structure_arrive(id))
+        }
+        fn on_chunks_ready(chunks: Vec<ChunkPos>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_chunks_ready(chunks))
         }
         fn on_entity_spawn(entity: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_entity_spawn(entity))

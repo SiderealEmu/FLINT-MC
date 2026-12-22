@@ -165,6 +165,12 @@ impl Borders {
         self.0.iter_mut().for_each(Border::save);
     }
 
+    /// Another dimension has this one's place: its border is its own.
+    pub fn renew(&mut self, world: &Path, d: Dim) {
+        let b = &mut self.0[d.index()];
+        *b = Border::load(world, d, b.max);
+    }
+
     pub fn of(&self, d: Dim) -> &Border {
         &self.0[d.index()]
     }
