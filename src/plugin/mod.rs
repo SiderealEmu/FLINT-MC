@@ -557,6 +557,13 @@ pub trait Host {
     fn set_redstone_output(&mut self, pos: BlockPos, power: u8) -> Result<(), String> {
         Err("not supported".into())
     }
+    /// The same for one side of the block only.
+    fn set_side_redstone_output(&mut self, pos: BlockPos, side: Direction, power: u8) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn side_redstone_power(&mut self, pos: BlockPos, side: Direction) -> u8 {
+        0
+    }
     fn biome(&mut self, pos: BlockPos) -> String {
         "minecraft:plains".into()
     }
@@ -879,6 +886,9 @@ pub struct Redstone {
     pub heard: HashMap<(crate::world::dim::Dim, [i32; 3]), u8>,
     /// The power plugins make their blocks give (`set-redstone-output`).
     pub given: HashMap<(crate::world::dim::Dim, [i32; 3]), u8>,
+    /// The power plugins make one side of their blocks give (`set-side-redstone-output`),
+    /// by side: down, up, north, south, west, east.
+    pub sides: HashMap<(crate::world::dim::Dim, [i32; 3]), [u8; 6]>,
 }
 
 impl Plugins {

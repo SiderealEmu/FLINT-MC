@@ -1532,6 +1532,11 @@ impl Sim {
         let key = (self.dim(), p);
         self.plugins.redstone.heard.remove(&key);
         self.plugins.redstone.given.remove(&key);
+        // As when a repeater goes: what it powered through the block in front hears of it.
+        for (d, _) in self.plugins.redstone.sides.remove(&key).iter().flatten().enumerate().filter(|(_, power)| **power > 0) {
+            let next = super::update::rel(p, d as u8);
+            self.update_neighbors_at(next, crate::game::kind::block(self.bs(next)));
+        }
     }
 
     /// `isSignalSource` for a plugin block: one its plugin said gives off redstone.
@@ -1539,10 +1544,20 @@ impl Sim {
         crate::plugin::content::get().and_then(|c| c.block_at(state)).is_some_and(|b| b.emits_redstone)
     }
 
-    /// `getSignal` of a plugin block that gives off redstone: what its plugin set, to
-    /// every side (as a block of redstone gives).
-    pub(super) fn plugin_signal(&self, p: [i32; 3]) -> i32 {
-        self.plugins.redstone.given.get(&(self.dim(), p)).copied().unwrap_or(0) as i32
+    /// `getSignal` of a plugin block that gives off redstone: what its plugin set for every
+    /// side (as a block of redstone gives), or for the side facing the block that asks
+    /// (`dir` points from that block to this one), whichever is stronger.
+    pub(super) fn plugin_signal(&self, p: [i32; 3], dir: u8) -> i32 {
+        let key = (self.dim(), p);
+        let all = self.plugins.redstone.given.get(&key).copied().unwrap_or(0);
+        let side = self.plugins.redstone.sides.get(&key).map_or(0, |s| s[super::update::opposite(dir) as usize]);
+        all.max(side) as i32
+    }
+
+    /// `getDirectSignal` of a plugin block: what its plugin set for the one side facing the
+    /// block that asks, strong as a repeater's output.
+    pub(super) fn plugin_side_signal(&self, p: [i32; 3], dir: u8) -> i32 {
+        self.plugins.redstone.sides.get(&(self.dim(), p)).map_or(0, |s| s[super::update::opposite(dir) as usize]) as i32
     }
 
     /// Run plugin timers that are due (every tick, also while nobody is online).
@@ -2926,6 +2941,38 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn set_side_redstone_output(&mut self, pos: pl::BlockPos, side: pl::Direction, power: u8) -> Result<(), String> {
+        let at = self.plug_block(pos)?;
+        let state = self.bs(at);
+        if !registry().is_custom(state) || !Sim::plugin_emits(state) {
+            return Err(format!("{} does not give off redstone", state_string(state)));
+        }
+        let key = (self.dim(), at);
+        let d = game_direction(side);
+        let mut sides = self.plugins.redstone.sides.get(&key).copied().unwrap_or([0; 6]);
+        if sides[d as usize] == power.min(15) {
+            return Ok(());
+        }
+        sides[d as usize] = power.min(15);
+        if sides == [0; 6] {
+            self.plugins.redstone.sides.remove(&key);
+        } else {
+            self.plugins.redstone.sides.insert(key, sides);
+        }
+        // The block on that side hears of it, and what it powers through itself.
+        let next = super::update::rel(at, d);
+        self.update_neighbors_at(at, crate::game::kind::block(state));
+        self.update_neighbors_at(next, crate::game::kind::block(self.bs(next)));
+        self.send_block_changes();
+        Ok(())
+    }
+
+    fn side_redstone_power(&mut self, pos: pl::BlockPos, side: pl::Direction) -> u8 {
+        let Ok(at) = self.plug_block(pos) else { return 0 };
+        let d = game_direction(side);
+        self.get_signal(super::update::rel(at, d), d).clamp(0, 15) as u8
+    }
+
     fn highest_block(&mut self, dimension: pl::Dimension, x: i32, z: i32) -> Option<i32> {
         if !self.plug_peek(dimension) {
             return None;
@@ -3456,6 +3503,18 @@ impl pl::Host for Sim {
 
     fn has_permission(&self, id: i32, node: &str) -> bool {
         self.players.get(&id).is_some_and(|p| self.plugins.perms.has(p.snap.uuid, self.cmd.admin.level(p.snap.uuid, &p.snap.name), node))
+    }
+}
+
+/// The game direction (down, up, north, south, west, east: 0 to 5) for a plugin's.
+fn game_direction(d: pl::Direction) -> u8 {
+    match d {
+        pl::Direction::Down => 0,
+        pl::Direction::Up => 1,
+        pl::Direction::North => 2,
+        pl::Direction::South => 3,
+        pl::Direction::West => 4,
+        pl::Direction::East => 5,
     }
 }
 

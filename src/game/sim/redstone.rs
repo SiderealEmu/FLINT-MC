@@ -183,7 +183,7 @@ impl Sim {
     pub(super) fn signal(&self, state: u16, p: P, dir: u8) -> i32 {
         if registry().is_custom(state) {
             // What its plugin makes a plugin block give (sim/plugins.rs).
-            return self.plugin_signal(p);
+            return self.plugin_signal(p, dir);
         }
         match kind::of(state) {
             Kind::Wire => {
@@ -238,6 +238,10 @@ impl Sim {
 
     /// `BlockState.getDirectSignal`: strong power into the block in direction `-dir`.
     pub(super) fn direct_signal(&self, state: u16, p: P, dir: u8) -> i32 {
+        if registry().is_custom(state) {
+            // What a plugin block gives from one side is strong, as a repeater's output.
+            return self.plugin_side_signal(p, dir);
+        }
         match kind::of(state) {
             Kind::Wire => {
                 if self.eng.no_wire_signal {
