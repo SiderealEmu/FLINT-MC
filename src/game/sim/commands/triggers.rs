@@ -1064,6 +1064,7 @@ impl Sim {
     pub(in crate::game::sim) fn adv_interacted(&mut self, id: i32, target: i32, owner_before: Option<uuid::Uuid>, player: uuid::Uuid, item: &ItemStack) {
         if owner_before.is_none() && self.mobs.list.get(&target).and_then(|m| m.owner) == Some(player) {
             self.adv_entity(id, kind::TAME_ANIMAL, target);
+            self.plugin_tame(id, target);
         }
         self.adv_item_entity(id, kind::PLAYER_INTERACTED_WITH_ENTITY, item, Some(target));
     }

@@ -75,7 +75,7 @@ impl Sim {
         let Some(o) = self.pearl_thrower(m) else { return };
         let (here, to) = (self.dim(), m.old_pos);
         self.enter(o.dim);
-        let allowed = self.pearl_moves(o, here);
+        let allowed = self.pearl_moves(o, here) && (!o.player || self.plugin_teleport(o.id, here, to, crate::plugin::TeleportCause::EnderPearl));
         self.enter(here);
         if !allowed {
             return;

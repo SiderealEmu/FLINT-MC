@@ -1848,15 +1848,16 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (424 checks) and `bplugin.js` (188 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (442 checks) and `bplugin.js` (196 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
   [`menus`](../plugin-sdk/examples/menus/src/lib.rs),
   [`bank`](../plugin-sdk/examples/bank/src/lib.rs),
   [`bakery`](../plugin-sdk/examples/bakery/src/lib.rs),
-  [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) and
-  [`staff`](../plugin-sdk/examples/staff/src/lib.rs) plugins from a Java and a Bedrock
+  [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs),
+  [`staff`](../plugin-sdk/examples/staff/src/lib.rs) and
+  [`herald`](../plugin-sdk/examples/herald/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and
@@ -1938,6 +1939,11 @@ identity, so a login naming a player who is already on the console is taken as a
   reaches its owner and a view-only screen moves nothing, opens all seven workstations
   without a block (on Bedrock on a block only that player is shown) and a chest that
   forgets, and gives one player a midnight and a storm while the other keeps their day.
+  With the herald plugin a player teleports, throws an ender pearl, changes the slot in the
+  hand, gains levels and an advancement, crafts, enchants, trades, looks into a chest, sleeps,
+  rides a boat, tames a wolf, breeds cows, starves, is hunted by a zombie and sees rain come:
+  the plugin tells of each once, and what it forbids does not happen (on Bedrock: teleports,
+  slots, a chest, a bed, a boat and crafting).
   The gems plugin's recipes craft a wand
   and nine rubies in the inventory grid (on Bedrock from the recipe in CraftingData, with
   an empty grid refused), a real recovery compass does not stand in for a ruby, a blast

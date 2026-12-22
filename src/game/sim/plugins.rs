@@ -183,7 +183,7 @@ fn same_picture(a: &pl::ScreenPicture, b: &pl::ScreenPicture) -> bool {
 
 /// A dimension as plugins are told of it: vanilla's three by name, a data pack's by its place
 /// in the world's list.
-fn api_dim(d: Dim) -> pl::Dimension {
+pub(super) fn api_dim(d: Dim) -> pl::Dimension {
     match d {
         Dim::Overworld => pl::Dimension::Overworld,
         Dim::Nether => pl::Dimension::Nether,
@@ -344,7 +344,7 @@ fn api_loc(p: Pos, d: Dim) -> pl::Location {
     pl::Location { dimension: api_dim(d), x: snap(p.x), y: snap(p.y), z: snap(p.z), yaw: p.yaw, pitch: p.pitch }
 }
 
-fn api_pos([x, y, z]: [i32; 3], d: Dim) -> pl::BlockPos {
+pub(super) fn api_pos([x, y, z]: [i32; 3], d: Dim) -> pl::BlockPos {
     pl::BlockPos { dimension: api_dim(d), x, y, z }
 }
 
@@ -587,7 +587,7 @@ impl Sim {
     }
 
     /// An entity of the active level (or a player anywhere) as plugins see it.
-    fn api_entity(&self, id: i32) -> Option<pl::Entity> {
+    pub(super) fn api_entity(&self, id: i32) -> Option<pl::Entity> {
         let e = self.ent(id)?;
         let (dim, health, max_health, name) = if let Some(p) = self.players.get(&id) {
             (p.snap.dim, p.health, p.max_health(), Some(p.snap.name.to_string()))
@@ -1559,6 +1559,9 @@ impl Sim {
 
     /// Run plugin timers that are due (every tick, also while nobody is online).
     pub(super) fn plugin_tick(&mut self) {
+        if !self.plugins.news.is_empty() {
+            self.plugin_news();
+        }
         if self.plugins.timers {
             self.with_plugins(|rt, h| rt.tick(h));
             if let Some((ready, asked)) = self.plugins.reload_ready() {

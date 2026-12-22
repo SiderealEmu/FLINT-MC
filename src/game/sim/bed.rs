@@ -574,6 +574,9 @@ impl Sim {
         if !creative && self.monster_prevents_rest(pos, uuid) {
             return Err(Some(Text::key("block.minecraft.bed.not_safe")));
         }
+        if !self.plugin_sleep(id, pos) {
+            return Err(None);
+        }
         let slept = self.start_sleeping(id, pos);
         if slept {
             // `ServerPlayer.startSleeping` and `startSleepInBed`: rested, and one more night in a bed.
@@ -652,6 +655,7 @@ impl Sim {
             p.sleep.counter = if forceful { 0 } else { 100 };
             p.send(Event::Teleport(p.snap.pos));
         }
+        self.plugin_wake(id, bed);
         self.enter(back);
     }
 
@@ -871,7 +875,9 @@ impl Sim {
             self.stop_sleep_in_bed(id, false, false);
         }
         if self.rules.bool("advance_weather") && self.is_raining() {
+            let was = self.time.weather;
             self.time.reset_weather_cycle();
+            self.plugin_weather(was);
         }
     }
 

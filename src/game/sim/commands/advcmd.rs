@@ -548,6 +548,8 @@ impl Sim {
         pa.changed.insert(i);
         if !was_done && pa.progress.is_done(i) {
             pa.roots.insert(tree.root(i));
+            let title = tree.list[i].display.as_ref().map(|d| d.title.to_plain());
+            self.plugin_advancement(id, &tree.list[i].id, title);
             self.grant_rewards(id, i);
             if let Some(d) = &tree.list[i].display {
                 if d.announce && self.rules.bool("show_advancement_messages") {

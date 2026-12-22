@@ -96,6 +96,8 @@ mod plugin_block_tests;
 #[cfg(test)]
 mod plugin_host_tests;
 #[cfg(test)]
+mod plugin_news_tests;
+#[cfg(test)]
 mod plugin_player_tests;
 #[cfg(test)]
 mod plugin_screen_tests;
@@ -204,6 +206,7 @@ mod growth_tests;
 mod plugin_care;
 mod plugin_items;
 mod plugin_machines;
+mod plugin_news;
 mod plugin_perms;
 mod plugin_plants;
 #[cfg(test)]
@@ -1007,6 +1010,9 @@ impl Sim {
             }
             return;
         }
+        if !self.plugin_open(id, kind, Some(block), None) {
+            return;
+        }
         // Loot chests fill when first opened (vanilla `unpackLootTable`).
         for s in &sources {
             if let Store::Block(pos) = *s {
@@ -1354,6 +1360,7 @@ impl Sim {
 
     /// Close a player's screen; `tell` when the server (not the client) closes it.
     fn close_screen(&mut self, id: i32, tell: bool) {
+        let screen = self.plugin_screen(id);
         self.plugin_menu_closing(id);
         self.lectern_closed(id);
         let merchant = self.trading_with(id);
@@ -1372,6 +1379,9 @@ impl Sim {
         }
         if closed.is_none() {
             return;
+        }
+        if let Some(s) = screen {
+            self.plugin_closed(id, s);
         }
         if !spectator {
             let lids: Vec<[i32; 3]> = match (kind, block) {
@@ -1685,12 +1695,12 @@ impl Sim {
                 if let Some(p) = self.players.get_mut(&id) {
                     let slot = (slot as usize).min(8);
                     // `handleSetCarriedItem`: what the main hand was using is used no longer.
-                    let ends = slot != p.inv.selected && p.using.as_ref().is_some_and(|u| u.hand == 0);
-                    p.inv.selected = slot;
-                    if ends {
+                    let was = std::mem::replace(&mut p.inv.selected, slot);
+                    if slot != was && p.using.as_ref().is_some_and(|u| u.hand == 0) {
                         p.using = None;
                         self.broadcast(Event::Using { id, hand: None });
                     }
+                    self.plugin_hold_slot(id, was);
                 }
             }
             ToGame::SwapHands { id } => {
@@ -2383,6 +2393,7 @@ impl Sim {
             self.mob_boots_tick();
             self.fx_tick_mobs();
             self.tick_mobs();
+            self.plugin_targets();
             self.tick_touch();
             self.send_dragon_parts();
             self.entities_inside_blocks();
@@ -2747,6 +2758,7 @@ impl Sim {
         }
 
         // Hunger and natural regeneration (vanilla FoodData.tick).
+        let hungrier = difficulty != 0 && self.plugin_hunger(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let mut hurt_by_hunger = false;
         if p.survival_like() {
@@ -2754,7 +2766,7 @@ impl Sim {
                 p.exhaustion -= 4.0;
                 if p.saturation > 0.0 {
                     p.saturation = (p.saturation - 1.0).max(0.0);
-                } else if difficulty != 0 {
+                } else if hungrier {
                     p.food = p.food.saturating_sub(1);
                 }
                 p.health_dirty = true;
@@ -2817,7 +2829,7 @@ impl Sim {
         let mut equip = Vec::new();
         let mut attributes = Vec::new();
         let mut looks = Vec::new();
-        let mut level_ups = Vec::new();
+        let (mut level_ups, mut levels) = (Vec::new(), Vec::new());
         let mut inv_changed = Vec::new();
         // Screens over another player's items (that player may be in another dimension).
         let guests: HashMap<i32, Vec<ItemStack>> = self.players.values().filter(|p| matches!(p.menu.sources.first(), Some(Store::Player { .. }))).map(|p| (p.snap.id, self.guest_items(p.snap.id))).collect();
@@ -2930,6 +2942,9 @@ impl Sim {
             }
             if std::mem::take(&mut p.xp_dirty) {
                 p.send(Event::Experience { progress: p.xp_progress, level: p.xp_level, total: p.xp_total });
+                if let Some(was) = p.level_told.replace(p.xp_level).filter(|&l| l != p.xp_level) {
+                    levels.push((p.snap.id, p.xp_level, was));
+                }
                 if let Some(volume) = p.level_up.take() {
                     level_ups.push(([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], volume));
                 }
@@ -2937,6 +2952,9 @@ impl Sim {
         }
         for (pos, volume) in level_ups {
             self.level_up_sound(pos, volume);
+        }
+        for (id, level, was) in levels {
+            self.plugin_level(id, level, was);
         }
         for (id, list, speed) in attributes {
             self.broadcast(Event::Attributes { id, list, speed });

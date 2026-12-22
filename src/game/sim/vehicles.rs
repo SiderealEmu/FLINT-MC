@@ -243,6 +243,9 @@ impl Sim {
                 return;
             }
             let kind = menu::MenuKind::Mount { mount: m.ty, columns: mob::gear::columns(m) as u8 };
+            if !self.plugin_open(player, kind, None, Some(vehicle)) {
+                return;
+            }
             self.close_screen(player, false);
             let Some(p) = self.players.get_mut(&player) else { return };
             let window = p.next_window();
@@ -262,11 +265,14 @@ impl Sim {
         let at = m.pos;
         // The screen's title is the entity's display name (hover and insertion included).
         let title = self.display_name(vehicle).0;
+        let kind = if hopper { menu::MenuKind::Hopper } else { menu::MenuKind::Chest(3) };
+        if !self.plugin_open(player, kind, None, Some(vehicle)) {
+            return;
+        }
         self.unpack_vehicle_loot(vehicle, Some(player));
         self.close_screen(player, false);
         let Some(p) = self.players.get_mut(&player) else { return };
         let window = p.next_window();
-        let kind = if hopper { menu::MenuKind::Hopper } else { menu::MenuKind::Chest(3) };
         p.menu = menu::Menu::entity_storage(kind, window, vehicle);
         p.using = None;
         p.send(Event::OpenScreen { window, kind, block: None, title: Some(title), entity: Some(vehicle) });

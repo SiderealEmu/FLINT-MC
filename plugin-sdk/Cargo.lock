@@ -43,7 +43,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "flint-plugin"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "wit-bindgen",
 ]
@@ -85,6 +85,13 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hello"
+version = "0.1.0"
+dependencies = [
+ "flint-plugin",
+]
+
+[[package]]
+name = "herald"
 version = "0.1.0"
 dependencies = [
  "flint-plugin",
