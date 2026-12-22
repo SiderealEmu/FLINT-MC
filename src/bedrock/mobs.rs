@@ -168,6 +168,8 @@ mod bf {
     pub const HIDDEN_WHEN_INVISIBLE: u32 = 89;
     pub const RENDER_WHEN_INVISIBLE: u32 = 119;
     pub const BODY_ROTATION_AXIS_ALIGNED: u32 = 120;
+    pub const BODY_ROTATION_BLOCKED: u32 = 118;
+    pub const TIMER_FLAG_1: u32 = 115;
     pub const DOES_SERVER_AUTH_ONLY_DISMOUNT: u32 = 123;
     pub const HAS_GRAVITY: u32 = 49;
     pub const FIRE_IMMUNE: u32 = 50;
@@ -891,6 +893,17 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         set(bf::JUMP_GOAL, matches!(now, pose::INHALING | pose::LONG_JUMPING));
         out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
         out.put(key::FALL_DAMAGE_MULTIPLIER, META_T_F32, |b| b.f32_le(0.0));
+    }
+    if d.ty == ty::CREAKING {
+        // BDS 1.26.71; how it looks and sways are entity properties (properties.rs).
+        let heart_bound = matches!(d.get(m::CREAKING_HOME_POS), Value::Pos(Some(_)));
+        let twitching = d.get(m::CREAKING_IS_TEARING_DOWN).as_bool();
+        set(bf::HIDDEN_WHEN_INVISIBLE, true);
+        set(bf::RENDER_WHEN_INVISIBLE, true);
+        set(bf::FIRE_IMMUNE, heart_bound);
+        set(bf::BODY_ROTATION_BLOCKED, twitching || !d.get(m::CREAKING_CAN_MOVE).as_bool());
+        set(bf::TIMER_FLAG_1, twitching);
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
     }
     if d.ty == ty::EVOKER_FANGS {
         out.put(key::LIFETIME_TICKS, META_T_I32, |b| b.zz32(d.lifetime));
@@ -1855,7 +1868,9 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
                     out.push((super::display::PRIMITIVE_SHAPES, super::display::text_shape(*id, data, shown.yaw, shown.pitch, shown.dim)));
                 }
             }
-            if types::get(data.ty).has(types::MobType::LIVING) {
+            // A creaking whose heart broke twitches before it goes: BDS keeps its health up.
+            let twitches = data.ty == ty::CREAKING && data.get(m::CREAKING_IS_TEARING_DOWN).as_bool();
+            if types::get(data.ty).has(types::MobType::LIVING) && !twitches {
                 out.push(health_attr(*id, *health, *max_health));
             }
             // Geyser: a dying dragon at no health starts the death animation.
@@ -1908,6 +1923,7 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             }
         }
         // Broken thrown items: `Event::BedrockItemBreak`.
+        MobUpdate::JavaEvent { .. } => {}
         MobUpdate::Event { event: 3, .. } if !types::get(shown.ty).has(types::MobType::LIVING) => {}
         MobUpdate::Event { id, event } => {
             if let Some(e) = actor_event(*event) {

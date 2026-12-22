@@ -362,7 +362,8 @@ impl Sim {
         if !self.shrieker_can_respond(state) || level <= 0 {
             return;
         }
-        let summoned = level >= 4 && self.spawn_on_collider(crate::game::mob::types_gen::id::WARDEN, crate::game::mob::SpawnReason::Triggered, p, 20, 5, 6).is_some();
+        let warden = crate::game::mob::types_gen::id::WARDEN;
+        let summoned = level >= 4 && self.spawn_on_collider(warden, crate::game::mob::SpawnReason::Triggered, p, 20, [5, 6], false).is_some();
         if !summoned {
             let sound = match level {
                 1 => "entity.warden.nearby_close",
@@ -445,11 +446,22 @@ impl Sim {
         Some(top.warning_level)
     }
 
-    /// `SpawnUtil.trySpawnMob` with `Strategy.ON_TOP_OF_COLLIDER` and no collision check:
-    /// a mob on solid ground near a block (wardens by shriekers).
-    pub(super) fn spawn_on_collider(&mut self, ty: u16, reason: crate::game::mob::SpawnReason, start: P, attempts: i32, range_xz: i32, range_y: i32) -> Option<i32> {
+    /// `SpawnUtil.trySpawnMob`: a mob on solid ground near a block, as far to the sides and
+    /// up or down as `range` says. Wardens are put there by shriekers wherever it is
+    /// (`Strategy.ON_TOP_OF_COLLIDER`); the creakings of creaking hearts (`picky`) need room
+    /// and don't stand on leaves (`ON_TOP_OF_COLLIDER_NO_LEAVES`, `checkCollisions`).
+    pub(super) fn spawn_on_collider(
+        &mut self,
+        ty: u16,
+        reason: crate::game::mob::SpawnReason,
+        start: P,
+        attempts: i32,
+        [range_xz, range_y]: [i32; 2],
+        picky: bool,
+    ) -> Option<i32> {
         use crate::game::mob::{Mob, spawn};
         let f = wl::facts();
+        let leaves = |s: u16| picky && tags().block("leaves").is_some_and(|t| t.contains(registry().block_index(s)));
         for _ in 0..attempts {
             let dx = fastrand::i32(-range_xz..=range_xz);
             let dz = fastrand::i32(-range_xz..=range_xz);
@@ -464,7 +476,7 @@ impl Sim {
             for _ in -range_y..=range_y {
                 q[1] -= 1;
                 let cur = self.bs(q);
-                if !crate::game::mob::view::has_shape(above) && f.collision_face_full(cur, Dir::Up) {
+                if !crate::game::mob::view::has_shape(above) && !leaves(cur) && f.collision_face_full(cur, Dir::Up) {
                     q[1] += 1;
                     found = true;
                     break;
@@ -487,7 +499,8 @@ impl Sim {
             let mut out = Vec::new();
             let ok = {
                 let mut cx = env.cx(&region, &scene, &mut out);
-                if spawn::mob_spawn_rules(&m, &cx) && spawn::spawn_obstruction_ok(&m, &cx, &[]) {
+                let fits = !picky || !crate::game::mob::view::has_collision(&region, &m.bb());
+                if fits && spawn::mob_spawn_rules(&m, &cx) && spawn::spawn_obstruction_ok(&m, &cx, &[]) {
                     let b = m.b;
                     b.finalize_spawn(&mut m, &mut cx, &mut spawn::Group::default());
                     crate::game::mob::tick::play_ambient_sound(&mut m, &mut cx);

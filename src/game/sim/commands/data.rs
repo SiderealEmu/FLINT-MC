@@ -1027,6 +1027,7 @@ impl Sim {
                 if ty == "command_block" {
                     self.command_block_loaded(*pos, was_auto);
                 }
+                self.creaking_heart_loaded(*pos);
                 if matches!(ty, "structure_block" | "jigsaw") {
                     // Stores what vanilla's `loadAdditional` makes of it and tells clients.
                     self.game_master_block_loaded(*pos);

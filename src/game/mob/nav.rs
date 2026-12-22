@@ -133,6 +133,7 @@ impl Navigation {
             max_fall,
             min_y: cx.dim.min_y,
             sea_level: 63,
+            home: m.b.path_home(m),
         }
     }
 

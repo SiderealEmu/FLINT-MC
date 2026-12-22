@@ -338,7 +338,7 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
             }
             id::SET_EQUIPMENT
         }
-        MobUpdate::Event { id, event } => {
+        MobUpdate::Event { id, event } | MobUpdate::JavaEvent { id, event } => {
             b.i32_be(*id);
             b.u8(*event);
             super::packets::cb::ENTITY_EVENT

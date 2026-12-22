@@ -1193,6 +1193,7 @@ impl Sim {
                     self.add_mob(*mob.0);
                 }
                 Action::Wololo { id } => self.wololo(id),
+                Action::Creaking { id, ask } => self.creaking_asks(id, ask),
                 Action::LidPush { by, area, step } => self.push_by_lid(by, &area, step),
                 Action::ChargedKill { creeper, pos, items } => {
                     let fresh = self.mobs.list.get_mut(&creeper).and_then(|c| match &mut c.kind {
@@ -1289,7 +1290,8 @@ impl Sim {
                         // The death animation: plugins hear of a mob's death here.
                         self.plugin_entity_death(id);
                     }
-                    updates.push(MobUpdate::Event { id, event })
+                    let crumbles = event == 3 && self.mobs.list.get(&id).is_some_and(|m| m.b.crumbles(m));
+                    updates.push(if crumbles { MobUpdate::JavaEvent { id, event } } else { MobUpdate::Event { id, event } })
                 }
                 Action::Swing { id, offhand } => updates.push(MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } }),
                 Action::SetTarget { id, target } => {

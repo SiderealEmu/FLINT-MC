@@ -377,6 +377,7 @@ impl Sim {
             "end_portal_frame" => return if kind::get_bool(state, "eye") { 15 } else { 0 },
             "respawn_anchor" => return ((int("charges") as f32 / 4.0) * 15.0).floor() as i32,
             "beehive" | "bee_nest" => return int("honey_level"),
+            "creaking_heart" => return self.creaking_heart_signal(state, p),
             n if n.ends_with("candle_cake") => return 14,
             _ => {}
         }
@@ -2010,7 +2011,7 @@ impl Sim {
             Kind::NoteBlock => self.note_placement(state, p),
             Kind::Tripwire => super::tripwire::wire_connections(state, |d| self.bs(rel(p, d))),
             Kind::Shelf => self.shelf_placement_state(state, p),
-            _ => state,
+            _ => self.creaking_heart_state(p, state),
         }
     }
 

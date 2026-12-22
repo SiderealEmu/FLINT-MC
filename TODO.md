@@ -69,9 +69,11 @@ new shulkers behind), withers (built from soul sand and three skulls by hand or 
 charging up and blowing up, three heads that each pick a target, blue skulls, breaking
 blocks, the shield against arrows at half health, wither roses, the boss bar), breezes
 (leaping behind their target and sliding around it, wind charges, turning back arrows and
-everything else shot at them), mobs and doors (raiders opening them, vindicators on normal
-and hard and zombies on hard breaking them down), zombies walking through villages at
-night and stamping on turtle eggs, mobs picking up better weapons and armour, cod, salmon,
+everything else shot at them), creakings (frozen while you look at them) and creaking
+hearts (sending one out at night, bleeding resin when it is hit, a creaking that crumbles
+when its heart breaks), mobs and doors (raiders opening them, vindicators on normal and
+hard and zombies on hard breaking them down), zombies walking through villages at night
+and stamping on turtle eggs, mobs picking up better weapons and armour, cod, salmon,
 pufferfish (puffing up, stinging) and tropical fish (schools, flopping on land, every
 colour and pattern, water buckets that keep the fish as it was), squid and glow squid
 (tentacle strokes, ink), dolphins (leaping, coming up for air, drying out, Dolphin's
@@ -92,7 +94,7 @@ dragon, natural spawning, riding and jockeys.
   but nothing more: camels and camel husks, goats, armadillos,
   sniffers, happy ghasts
 - [ ] Allays
-- [ ] The warden, creakings
+- [ ] The warden
 - [ ] `DeathLootTableSeed` (kept with a mob, but its loot is always random)
 - [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
 - [ ] A shulker box's lid pushes what is on it when it opens

@@ -664,6 +664,9 @@ impl Sim {
         }
         self.hive_neighbour_changed(state, p, nstate);
         self.scaffolding_update_shape(state, p);
+        if super::interact::ib(state) == super::interact::Ib::CreakingHeart {
+            self.schedule_block(p, kind::block(state), 1, 0);
+        }
         // Fluids inside the block flow again (waterlogged blocks, liquids).
         let (fk, _, _) = behavior::fluid(state);
         if fk != 0 {

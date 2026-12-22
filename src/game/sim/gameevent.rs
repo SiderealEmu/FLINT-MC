@@ -1093,7 +1093,7 @@ const BEDROCK_VIBRATION_SIGNAL: i32 = 2027;
 
 /// The data of a Bedrock `LevelEventGeneric`: the compound's tags without the root's type
 /// and name.
-fn bedrock_nbt_body(tag: &Compound) -> Arc<[u8]> {
+pub(super) fn bedrock_nbt_body(tag: &Compound) -> Arc<[u8]> {
     let mut nbt = Vec::new();
     crate::nbt::write_bedrock_network(tag, &mut nbt);
     nbt[2..].into()

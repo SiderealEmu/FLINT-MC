@@ -44,6 +44,8 @@ pub(super) enum Ib {
     Brushable,
     /// Conduits (conduit.rs).
     Conduit,
+    /// Creaking hearts (creaking_heart.rs).
+    CreakingHeart,
     // item_use.rs
     Cauldron,
     /// Beehives and bee nests (hives.rs).
@@ -92,6 +94,7 @@ fn table() -> &'static [Ib] {
                 "LecternBlock" => Ib::Lectern,
                 "BrushableBlock" => Ib::Brushable,
                 "ConduitBlock" => Ib::Conduit,
+                "CreakingHeartBlock" => Ib::CreakingHeart,
                 "CauldronBlock" | "LayeredCauldronBlock" | "LavaCauldronBlock" => Ib::Cauldron,
                 "BeehiveBlock" => Ib::Hive,
                 "PumpkinBlock" => Ib::Pumpkin,
@@ -157,6 +160,9 @@ pub(super) struct State {
     pub brush_sound_of: Vec<(i32, u64)>,
     /// Conduits that were checked (conduit.rs). Only looked up by position.
     pub conduits: HashMap<P, super::conduit::Conduit>,
+    /// Creaking hearts in range, and those of creakings in range (creaking_heart.rs). Only
+    /// looked up by position.
+    pub hearts: HashMap<P, super::creaking_heart::Heart>,
 }
 
 impl Sim {
@@ -177,7 +183,7 @@ impl Sim {
             Ib::Shelf => self.shelf_use(id, hand, slot, pos, state, face, cursor),
             Ib::Lectern => self.lectern_use(id, hand, slot, pos, state),
             // A suspicious block has no click of its own: the brush does the work.
-            Ib::Brushable | Ib::Conduit | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce => Use::Pass,
+            Ib::Brushable | Ib::Conduit | Ib::CreakingHeart | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce => Use::Pass,
             Ib::Cauldron => self.cauldron_use(id, slot, pos, state),
             Ib::Hive => self.hive_use(id, slot, pos, state),
             Ib::Pumpkin => self.pumpkin_use(id, slot, pos, state, face),
@@ -203,6 +209,10 @@ impl Sim {
             }
             Ib::FrostedIce => {
                 self.frosted_ice_tick(state, pos);
+                true
+            }
+            Ib::CreakingHeart => {
+                self.creaking_heart_updated(pos, state);
                 true
             }
             // Only the pause between two steps.
@@ -319,6 +329,10 @@ impl Sim {
         } else if k == Ib::Conduit {
             if kind::block(old) != kind::block(new) {
                 self.conduit_replaced(pos);
+            }
+        } else if k == Ib::CreakingHeart {
+            if kind::block(old) != kind::block(new) {
+                self.creaking_heart_replaced(pos, old);
             }
         } else if k.stores() && kind::block(old) != kind::block(new) {
             if let Some(c) = self.containers.remove(&pos) {

@@ -8,6 +8,7 @@
 
 use super::update::*;
 use super::*;
+use crate::game::mob::Damage;
 use crate::game::mob::types_gen::id as ty;
 use crate::game::mob::view::{self, BlockView};
 use std::collections::HashSet;
@@ -120,6 +121,13 @@ fn in_world(p: P) -> bool {
     (MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&p[1]) && p[0].abs() < 30_000_000 && p[2].abs() < 30_000_000
 }
 
+/// The damage source of an explosion: its own, or the usual one (`damageSources.explosion`),
+/// blamed on whoever caused it.
+fn blast_damage(own: Option<DamageKind>, by: Option<i32>) -> Damage {
+    let usual = if by.is_some() { DamageKind::PlayerExplosion } else { DamageKind::Explosion };
+    Damage { attacker: by, ..Damage::of(own.unwrap_or(usual)) }
+}
+
 /// `PrimedTnt.getRandomShortFuse`.
 fn short_fuse(fuse: i32) -> i32 {
     fastrand::i32(0..(fuse / 4).max(1)) + fuse / 8
@@ -180,7 +188,7 @@ impl Sim {
                 }
             }
         } else if mode != Mode::Keep {
-            self.explosion_break_blocks(&blocks, power, mode, by, drives_bees_out);
+            self.explosion_break_blocks(&blocks, power, mode, by, special.damage, drives_bees_out);
         }
         if fire {
             for &p in &blocks {
@@ -258,7 +266,7 @@ impl Sim {
         found.sort_by_key(|t| match t.0 {
             Target::Player(i) | Target::Mob(i) | Target::Simple(i) => i,
         });
-        let kind = damage.unwrap_or(if by.is_some() { DamageKind::PlayerExplosion } else { DamageKind::Explosion });
+        let kind = blast_damage(damage, by).kind;
         let difficulty = self.s.difficulty;
         for (t, pos, bb, from) in found {
             let d = (pos[0] - center[0]).powi(2) + (pos[1] - center[1]).powi(2) + (pos[2] - center[2]).powi(2);
@@ -320,6 +328,10 @@ impl Sim {
                     if push != 0.0 && dir != [0.0; 3] && self.knock_off_hanging(id) {
                         continue;
                     }
+                    // `Creaking.push`: not one that stands still.
+                    if self.mobs.list.get(&id).is_some_and(|m| m.b.frozen(m)) {
+                        continue;
+                    }
                     if let Some(v) = self.entity_velocity(id) {
                         self.set_entity_velocity(id, [v[0] + dir[0] * push, v[1] + dir[1] * push, v[2] + dir[2] * push]);
                     }
@@ -357,7 +369,7 @@ impl Sim {
 
     /// `ServerExplosion.interactWithBlocks`: in random order each block breaks with
     /// explosion loot (merged into stacks of up to 16 per spot), TNT lights.
-    fn explosion_break_blocks(&mut self, blocks: &[P], power: f32, mode: Mode, by: Option<i32>, drives_bees_out: bool) {
+    fn explosion_break_blocks(&mut self, blocks: &[P], power: f32, mode: Mode, by: Option<i32>, damage: Option<DamageKind>, drives_bees_out: bool) {
         // Plugins may keep some of the blocks (they are asked here, once, before the drops).
         let (blocks, cause) = self.plugin_blast_blocks(blocks);
         let mut order = blocks.to_vec();
@@ -370,6 +382,7 @@ impl Sim {
                 continue;
             }
             let tnt = kind::of(state) == Kind::Tnt;
+            self.creaking_heart_broken(p, state, blast_damage(damage, by));
             let be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.take_block_entity(p) } else { None };
             if !tnt {
                 let ctx = super::super::loot::Ctx { block_state: Some(state), explosion_radius: radius, block_entity: be.as_ref(), ..Default::default() };

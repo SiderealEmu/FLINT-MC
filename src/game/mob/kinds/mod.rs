@@ -73,6 +73,7 @@ pub mod drowned;
 pub mod frostbite;
 pub mod evoker;
 pub mod breeze;
+pub mod creaking;
 pub mod wither;
 pub mod zoglin;
 pub mod zombie;
@@ -249,6 +250,7 @@ pub enum Kind {
     Wither(wither::State),
     /// A breeze: whether it is in a leap (`shouldDiscardFriction`).
     Breeze(bool),
+    Creaking(creaking::State),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -453,6 +455,15 @@ pub trait Behavior: Sync + Send {
     fn move_tick(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `LookKind::Custom` look control.
     fn look_tick(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// A creaking somebody looks at: it finds no way, does not walk, look or jump, and no
+    /// blast pushes it.
+    fn frozen(&self, m: &Mob) -> bool {
+        false
+    }
+    /// The block the mob's paths stay around (a creaking's heart).
+    fn path_home(&self, m: &Mob) -> Option<[i32; 3]> {
+        None
+    }
     /// Whether the body turns after the head and the walk (`createBodyControl`).
     fn turns_body(&self, m: &Mob) -> bool {
         true
@@ -617,6 +628,10 @@ pub trait Behavior: Sync + Send {
     fn immune_to(&self, m: &Mob, kind: DamageKind) -> bool {
         false
     }
+    /// `fireImmune`.
+    fn fire_immune(&self, m: &Mob) -> bool {
+        m.t.has(super::MobType::FIRE_IMMUNE)
+    }
     /// An `isInvulnerableTo` override that needs the whole damage source: `Some(answer)`
     /// replaces the usual checks (a ghast's own fireball, batted back, gets past its fire
     /// immunity).
@@ -683,6 +698,11 @@ pub trait Behavior: Sync + Send {
     fn player_touch(&self, m: &mut Mob, cx: &mut Cx, player: &Ent) {}
     /// A `tickDeath` override (the ender dragon rises and drops experience); true when handled.
     fn tick_death(&self, m: &mut Mob, cx: &mut Cx) -> bool {
+        false
+    }
+    /// A heart-bound creaking whose heart broke twitches and crumbles: Bedrock clients are
+    /// not told that it died, or it would fall over.
+    fn crumbles(&self, m: &Mob) -> bool {
         false
     }
     /// Whether `knockback` moves the mob (a perched ender dragon does not budge).
@@ -1069,6 +1089,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::SHULKER => return &shulker::SHULKER,
         id::WITHER => return &wither::WITHER,
         id::BREEZE => return &breeze::BREEZE,
+        id::CREAKING => return &creaking::CREAKING,
         id::GHAST => return &ghast::GHAST,
         id::STRIDER => return &strider::STRIDER,
         id::ZOGLIN => return &zoglin::ZOGLIN,

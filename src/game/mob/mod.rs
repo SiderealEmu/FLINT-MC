@@ -165,6 +165,9 @@ impl Damage {
     }
 }
 
+/// `DEFAULT_EQUIPMENT_DROP_CHANCE`: how often a dead mob drops a piece of gear it was born with.
+pub const DROP_CHANCE: f32 = 0.085;
+
 /// What a melee hit does once it lands (vanilla runs these only when the hurt succeeds).
 #[derive(Clone, Debug, Default)]
 pub struct OnHit {
@@ -324,6 +327,11 @@ pub enum Action {
         by: i32,
         area: Aabb,
         step: [f64; 3],
+    },
+    /// What a creaking needs of its heart (sim/creaking_heart.rs).
+    Creaking {
+        id: i32,
+        ask: kinds::creaking::Ask,
     },
     /// `EvokerWololoSpellGoal.performSpellCasting`: a blue sheep turns red.
     Wololo {
@@ -1452,7 +1460,7 @@ impl Mob {
             effects: Vec::new(),
             effects_dirty: false,
             equipment: Default::default(),
-            drop_chances: [0.085, 0.085, 0.085, 0.085, 0.085, 0.085, 0.085, 0.085],
+            drop_chances: [DROP_CHANCE; slot::COUNT],
             gear_version: 0,
             equipment_dirty: false,
             swing_time: 0,
@@ -1626,7 +1634,10 @@ impl Mob {
         self.effect(id).map_or(0, |e| e.amplifier as i32 + 1)
     }
     pub fn on_fire(&self) -> bool {
-        self.fire_ticks > 0 && !self.t.has(MobType::FIRE_IMMUNE)
+        self.fire_ticks > 0 && !self.fire_immune()
+    }
+    pub fn fire_immune(&self) -> bool {
+        self.b.fire_immune(self)
     }
     pub fn in_water(&self) -> bool {
         self.water.height > 0.0

@@ -31,7 +31,7 @@ pub(in crate::game::sim) struct Spawners {
     pub(in crate::game::sim) vault: BTreeMap<P, super::vault::VaultLive>,
     pub(in crate::game::sim) hive: BTreeMap<P, super::hives::HiveLive>,
     /// Mobs made last tick, due their puff of smoke now that clients have been shown them.
-    poofs: Vec<i32>,
+    poofs: Vec<MobUpdate>,
     /// The world's block entity epoch when the working copies last agreed with it.
     epoch: u32,
 }
@@ -114,6 +114,12 @@ impl Sim {
         true
     }
 
+    /// The creaking a heart sent out appears in a puff of its own (entity event 60; Bedrock
+    /// has a level event for it).
+    pub(super) fn mob_appears(&mut self, id: i32) {
+        self.eng.spawners.poofs.push(MobUpdate::JavaEvent { id, event: 60 });
+    }
+
     /// Start of a tick, before block entities work: last tick's new mobs puff.
     pub(super) fn spawners_tick_start(&mut self) {
         if self.eng.spawners.poofs.is_empty() {
@@ -123,7 +129,7 @@ impl Sim {
         // sends it right behind the mob's spawn packet; here players are shown new mobs at
         // the end of the tick, so it follows a tick later.
         let ids = std::mem::take(&mut self.eng.spawners.poofs);
-        let updates: Vec<MobUpdate> = ids.into_iter().filter(|id| self.mobs.list.contains_key(id)).map(|id| MobUpdate::Event { id, event: 20 }).collect();
+        let updates: Vec<MobUpdate> = ids.into_iter().filter(|u| self.mobs.list.contains_key(&u.id())).collect();
         if !updates.is_empty() {
             self.broadcast(Event::MobUpdates(updates));
         }
@@ -354,7 +360,7 @@ impl Sim {
             self.broadcast(Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 2004, bedrock: BEDROCK_MOB_BLOCK_SPAWN, data: 0 });
             self.game_event_at(GameEvent::EntityPlace, bp, GameCtx::by(id));
             if is_mob {
-                self.eng.spawners.poofs.push(id);
+                self.eng.spawners.poofs.push(MobUpdate::Event { id, event: 20 });
             }
             made = true;
         }

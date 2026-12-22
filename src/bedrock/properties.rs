@@ -121,8 +121,9 @@ fn values(d: &Synced) -> Vec<i32> {
         }
         ty::COW => vec![climate("cow_variant", m::COW_VARIANT), sound("cow_sound_variant", m::COW_SOUND_VARIANT, COW_SOUNDS)],
         ty::CREAKING => {
+            use crate::game::mob::kinds::creaking::CRUMBLES;
             let state = if d.get(m::CREAKING_IS_TEARING_DOWN).as_bool() {
-                4
+                if d.lifetime == CRUMBLES { 4 } else { 3 }
             } else if !d.get(m::CREAKING_IS_ACTIVE).as_bool() {
                 0
             } else if d.get(m::CREAKING_CAN_MOVE).as_bool() {
@@ -130,7 +131,7 @@ fn values(d: &Synced) -> Vec<i32> {
             } else {
                 1
             };
-            vec![state, 0]
+            vec![state, if d.lifetime < CRUMBLES { d.lifetime } else { 0 }]
         }
         // Which chicken laid it.
         ty::EGG => vec![match d.get(m::THROWABLE_ITEM_PROJECTILE_ITEM_STACK) {
