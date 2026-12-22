@@ -231,7 +231,7 @@ async function gems(c, run, pack, eye, start) {
   await run('/effect clear BedPlug')
   if (blockSlot) await gemRecipes(c, run, { ruby: ruby.runtime_id, wand: wand.runtime_id, block: blockItem.runtime_id, blockSlot })
   if (oreSlot && blockSlot) await gemBlocks(c, run, eye, { ore: oreSlot, block: blockSlot, oreHash, rubyBlockHash, ruby: ruby.runtime_id, blockItem: blockItem.runtime_id, rid: BigInt(start.runtime_entity_id) })
-  await gemUses(c, run, reg, files, use, BigInt(start.runtime_entity_id))
+  await gemUses(c, run, reg, files, eye, use, BigInt(start.runtime_entity_id))
   await gemBow(c, run, reg, files, eye, use, BigInt(start.runtime_entity_id))
   await gemSmithBrewLoot(c, run)
   await gemTurns(c, run, eye, defs, reg, BigInt(start.runtime_entity_id))
@@ -263,7 +263,7 @@ async function gems(c, run, pack, eye, start) {
 // The gems plugin's items that do things by themselves: the item list tells the game
 // what each one is (a pickaxe that digs like iron, a sword, a helmet worn on the head, a
 // food), the pack draws the helmet on whoever wears it, and the candied ruby is eaten.
-async function gemUses(c, run, reg, files, use, rid) {
+async function gemUses(c, run, reg, files, eye, use, rid) {
   const full = v => JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x.toString() : x)
   const item = n => reg.find(i => i.name === `gems:${n}`)
   const [pick, sword, helmet, sweet] = ['ruby_pickaxe', 'ruby_sword', 'ruby_helmet', 'candied_ruby'].map(item)
@@ -292,6 +292,7 @@ async function gemUses(c, run, reg, files, use, rid) {
   await run('/kill @e[type=zombie]')
   // A mob of the plugin's own that looks like a person: to Bedrock it is a player, whose skin
   // comes on a player list entry. It walks to whoever called it.
+  await run(`/tp BedPlug ${eye.x} ${eye.y - 1.62} ${eye.z}`, 400)
   c.got.add_player = []; skins.length = 0
   const knight = await run('/gems knight', 900)
   // Its skin goes out with the client's next movements (a game sends one each tick).

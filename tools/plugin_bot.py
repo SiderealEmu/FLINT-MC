@@ -1292,12 +1292,12 @@ def gem_knight(op, host, port):
     expect(passed(op, f'if entity @e[type={KNIGHT},distance=..1.2]') and passed(op, 'unless entity @e[type=zombie]'), 'it walks to the player, and is no plain zombie to commands')
     health = op.run(f'attribute @e[type={KNIGHT},limit=1] max_health get')
     expect(any('Ruby Knight is 40' in t for t in health), f'its name and strength are its own ({health})')
-    op.run('summon pig ~5 ~ ~ {PersistenceRequired:1b}', 0.5)
+    op.run('summon pig ~5 ~ ~ {PersistenceRequired:1b,Tags:["foe"]}', 0.5)   # tagged: the land has pigs of its own
     r = list(op.run('gems duel', 0.3))
     for _ in range(24):
-        if passed(op, 'unless entity @e[type=pig]'): break
+        if passed(op, 'unless entity @e[tag=foe]'): break
         op.pump(0.5)
-    expect(any('goes after minecraft:pig' in t for t in r) and passed(op, 'unless entity @e[type=pig]'), f'set on a pig, it strikes it down ({r})')
+    expect(any('goes after minecraft:pig' in t for t in r) and passed(op, 'unless entity @e[tag=foe]'), f'set on a pig, it strikes it down ({r})')
     op.sounds.clear()
     op.run(f'damage @e[type={KNIGHT},limit=1] 1', 0.4)
     expect(any(n.endswith('entity.iron_golem.hurt') for n, *_ in op.sounds), f'it sounds as its plugin says ({op.sounds})')
