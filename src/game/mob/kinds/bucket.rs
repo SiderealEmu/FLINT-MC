@@ -54,16 +54,7 @@ pub fn full_bucket(m: &Mob) -> Option<ItemStack> {
 /// (`Entity.applyComponentsFromItemStack`), then `loadFromBucketTag`.
 pub fn pour_out(m: &mut Mob, bucket: &ItemStack) {
     let b = m.b;
-    if let Some(name) = bucket.component("custom_name") {
-        m.set_custom_name(Some(std::sync::Arc::new(name.clone())));
-    }
-    if let Some(c) = &bucket.components {
-        for (key, value) in &c.0 {
-            if let Some(name) = key.strip_prefix("minecraft:") {
-                b.apply_component(m, name, value);
-            }
-        }
-    }
+    crate::game::mob::from_item::apply_components(m, bucket);
     let empty = Compound::new();
     let tag = bucket.component("bucket_entity_data").and_then(|t| t.as_compound()).unwrap_or(&empty);
     // `Bucketable.loadDefaultDataFromBucketTag`.

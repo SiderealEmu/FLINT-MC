@@ -398,9 +398,6 @@ impl Behavior for Llama {
     fn sound_volume(&self, _m: &Mob) -> f32 {
         0.8
     }
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        400
-    }
     fn ambient_sound(&self, _m: &mut Mob) -> (&'static str, &'static str) {
         ("entity.llama.ambient", "ambient")
     }

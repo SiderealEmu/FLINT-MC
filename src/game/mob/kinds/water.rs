@@ -5,9 +5,6 @@ use crate::game::DamageKind;
 use crate::game::mob::blocks::PathType;
 use crate::game::mob::{Cx, Damage, Mob, combat, motion};
 
-/// `WaterAnimal.AMBIENT_SOUND_INTERVAL`.
-pub const AMBIENT_INTERVAL: i32 = 120;
-
 /// The `WaterAnimal` and `AgeableWaterCreature` constructors: water costs nothing to cross.
 pub fn at_home_in_water(m: &mut Mob) {
     m.ai.set_malus(PathType::Water, 0.0);

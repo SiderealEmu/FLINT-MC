@@ -111,7 +111,7 @@ fn check_can_move(m: &mut Mob, cx: &mut Cx) -> bool {
     let mut prey = false;
     for id in m.ai.mind.entities(Mem::NearestPlayers).to_vec() {
         let Some(p) = cx.scene.get(id) else { continue };
-        if !tasks::can_attack(m, cx, p) || goals::allied(m, p) {
+        if !tasks::can_attack(m, cx, p) || goals::allied(m, cx.scene, p) {
             continue;
         }
         prey = true;

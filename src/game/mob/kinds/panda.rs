@@ -468,9 +468,6 @@ impl Behavior for Panda {
         Some(c)
     }
 
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        120
-    }
     fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
         match variant(m) {
             AGGRESSIVE => ("entity.panda.aggressive_ambient", "ambient.aggressive"),

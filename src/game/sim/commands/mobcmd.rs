@@ -96,11 +96,15 @@ impl Sim {
 
     // ---------------------------------------------------------------- teams
 
-    /// Keep a mob's team (used by its AI for allies) in step with the scoreboard after
-    /// its UUID joins or leaves a team.
-    pub(in crate::game::sim) fn sync_mob_team(&mut self, holder: &str) {
-        let Ok(u) = Uuid::parse_str(holder) else { return };
+    /// Keep the team of a player or a mob (allies, pushes) in step with the scoreboard after
+    /// its name or UUID joins or leaves a team, or a player joins the game.
+    pub(in crate::game::sim) fn sync_team(&mut self, holder: &str) {
         let team: Option<Arc<str>> = self.cmd.scores.team_of(holder).map(|t| Arc::from(t.name.as_str()));
+        if let Some(p) = self.players.all_mut().find(|p| &*p.snap.name == holder) {
+            p.team = team;
+            return;
+        }
+        let Ok(u) = Uuid::parse_str(holder) else { return };
         if let Some(m) = self.mobs.list.values_mut().find(|m| m.uuid == u) {
             m.team = team;
         }
@@ -125,7 +129,6 @@ impl Sim {
         if changed {
             m.effects_dirty = true;
             mob::combat::refresh_effect_attrs(m);
-            m.refresh_look();
         }
         changed
     }

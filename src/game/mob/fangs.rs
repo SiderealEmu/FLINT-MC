@@ -66,7 +66,7 @@ fn bite(m: &Mob, cx: &mut Cx, t: &Ent, owner: Option<&Ent>) {
     let damage = match owner {
         None => Damage::of(DamageKind::Magic),
         Some(o) => {
-            if super::kinds::raider::ents_allied(o, t) {
+            if super::goals::ents_allied(o, t) {
                 return;
             }
             Damage { kind: DamageKind::IndirectMagic, attacker: Some(o.id), direct: Some(m.id), pos: Some(m.pos), breach: 0 }

@@ -264,7 +264,7 @@ impl Sim {
         t.members.push(holder.to_string());
         self.cmd.scores.dirty = true;
         self.sb_send(CmdEvent::Team { name: team.to_string(), method: 3, info: None, members: vec![holder.to_string()] });
-        self.sync_mob_team(holder);
+        self.sync_team(holder);
         self.waypoint_team_changed(holder);
         true
     }
@@ -276,7 +276,7 @@ impl Sim {
         let name = t.name.clone();
         self.cmd.scores.dirty = true;
         self.sb_send(CmdEvent::Team { name, method: 4, info: None, members: vec![holder.to_string()] });
-        self.sync_mob_team(holder);
+        self.sync_team(holder);
         self.waypoint_team_changed(holder);
         true
     }
@@ -927,7 +927,7 @@ impl Sim {
                 self.cmd.scores.dirty = true;
                 self.sb_send(CmdEvent::Team { name, method: 1, info: None, members: Vec::new() });
                 for m in &tm.members {
-                    self.sync_mob_team(m);
+                    self.sync_team(m);
                     self.waypoint_team_changed(m);
                 }
                 self.ok(src, Text::tr("commands.team.remove.success", vec![Self::team_text(&tm)]), true);

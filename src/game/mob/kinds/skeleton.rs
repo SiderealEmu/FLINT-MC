@@ -337,6 +337,11 @@ fn add_arrow_effect(arrow: &mut Mob, e: Effect) {
     pj::set_item(arrow, item);
 }
 
+/// Whether a bogged has lost its mushrooms.
+pub fn sheared(m: &Mob) -> bool {
+    m.data.bool(meta::BOGGED_SHEARED)
+}
+
 /// `Bogged.shear`: mushrooms from the shearing loot table pop off its head.
 pub fn shear_bogged(m: &mut Mob, cx: &mut Cx, source: u8) {
     cx.push(Action::Sound { java: "entity.bogged.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None, block: 0 });

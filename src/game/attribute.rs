@@ -25,6 +25,7 @@ pub const MINING_EFFICIENCY: u8 = 24;
 pub const MOVEMENT_SPEED: u8 = 26;
 pub const OXYGEN_BONUS: u8 = 28;
 pub const SAFE_FALL_DISTANCE: u8 = 29;
+pub const SCALE: u8 = 30;
 pub const SNEAKING_SPEED: u8 = 31;
 pub const SUBMERGED_MINING_SPEED: u8 = 34;
 pub const SWEEPING_DAMAGE_RATIO: u8 = 35;

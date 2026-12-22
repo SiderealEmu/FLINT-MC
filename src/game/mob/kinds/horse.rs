@@ -1046,9 +1046,6 @@ impl Behavior for Horse {
     fn sound_volume(&self, _m: &Mob) -> f32 {
         0.8
     }
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        400
-    }
     fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
         let java = match m.ty {
             ty::HORSE if m.is_baby() => "entity.baby_horse.ambient",

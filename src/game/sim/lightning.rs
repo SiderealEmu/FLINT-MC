@@ -173,7 +173,7 @@ impl Sim {
         let area = Aabb { min: [at[0] - 15.0, at[1] - 15.0, at[2] - 15.0], max: [at[0] + 15.0, at[1] + 6.0 + 15.0, at[2] + 15.0] };
         let mut viewers = Vec::new();
         for p in self.players.values() {
-            if !p.dead && Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], 0.6, 1.8).intersects(&area) {
+            if !p.dead && p.bb().intersects(&area) {
                 viewers.push(p.snap.id);
             }
         }
@@ -203,8 +203,7 @@ impl Sim {
             if p.dead || p.gamemode == 3 {
                 continue;
             }
-            let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-            if Aabb::at(pos, 0.6, 1.8).intersects(area) {
+            if p.bb().intersects(area) {
                 out.push(Struck::Player(p.snap.id));
             }
         }
@@ -473,7 +472,7 @@ impl Sim {
         for pl in self.players.values() {
             let pos = [pl.snap.pos.x, pl.snap.pos.y, pl.snap.pos.z];
             let bp = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];
-            if !pl.dead && Aabb::at(pos, 0.6, 1.8).intersects(&area) && self.world.sky_light(bp[0], bp[1], bp[2]) >= 15 {
+            if !pl.dead && pl.bb().intersects(&area) && self.world.sky_light(bp[0], bp[1], bp[2]) >= 15 {
                 found.push(bp);
             }
         }

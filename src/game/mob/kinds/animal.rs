@@ -643,9 +643,6 @@ impl Behavior for Cow {
     fn death_sound(&self, m: &Mob) -> (&'static str, &'static str) {
         (death_or_default(self.0.sounds(m).death), "death")
     }
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        120
-    }
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
         milk_with_bucket(m, cx, player, item).unwrap_or_else(|| animal_interact(m, cx, player, item))
     }
@@ -717,9 +714,6 @@ impl Behavior for Pig {
     }
     fn death_sound(&self, m: &Mob) -> (&'static str, &'static str) {
         (death_or_default(self.0.sounds(m).death), "death")
-    }
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        120
     }
     fn can_use_slot(&self, m: &Mob, s: usize) -> bool {
         s != slot::SADDLE || (m.alive() && !m.is_baby())
@@ -832,9 +826,6 @@ impl Behavior for Chicken {
     fn death_sound(&self, m: &Mob) -> (&'static str, &'static str) {
         (death_or_default(self.0.sounds(m).death), "death")
     }
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        120
-    }
     fn xp_reward(&self, m: &mut Mob, _cx: &mut Cx) -> i32 {
         if chicken_jockey(m) { 10 } else { 1 + m.rng.int(3) }
     }
@@ -923,6 +914,11 @@ pub fn set_sheep_sheared(m: &mut Mob, on: bool) {
     m.data.set_byte(meta::SHEEP_WOOL, if on { cur | 16 } else { cur & !16 });
 }
 
+/// Whether this dye would give the sheep's wool another colour.
+pub fn sheep_takes_dye(m: &Mob, item: &ItemStack) -> bool {
+    SHEEP_WOOL_DYES.has(item.id) && !sheep_sheared(m) && crate::game::recipe::dye_color(item).is_some_and(|c| c != sheep_color(m))
+}
+
 /// `SheepColorSpawnRules.getSheepColor`: mostly the biome's common colour.
 fn spawn_color(m: &mut Mob, cx: &Cx) -> u8 {
     let p = m.block_pos();
@@ -993,9 +989,6 @@ impl Behavior for Sheep {
         let color = mixed_color(mine, b.map_or(mine, sheep_color), &mut a.rng);
         set_sheep_color(&mut c, color);
         Some(c)
-    }
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        120
     }
     /// `Sheep.ate`: the wool grows back, and a baby grows up a minute sooner.
     fn ate(&self, m: &mut Mob, _cx: &mut Cx) {

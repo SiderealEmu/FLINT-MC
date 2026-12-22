@@ -374,7 +374,7 @@ impl Sim {
                 let Some(p) = self.players.get_mut(&id) else { break };
                 let left = p.inv.add(stack);
                 // The pickup sound comes from the player's head.
-                let pos = [p.snap.pos.x, p.snap.pos.y + 1.62, p.snap.pos.z];
+                let pos = p.eye();
                 if left.is_empty() {
                     let pitch = ((fastrand::f32() - fastrand::f32()) * 0.7 + 1.0) * 2.0;
                     self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.item.pickup", bedrock: "pop", pos, volume: 0.2, pitch });

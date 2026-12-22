@@ -324,13 +324,13 @@ impl Sim {
     /// box if that has a shape, else the nearest block under the box that has. Fences and
     /// walls hold a player up from the block below. In the air it is whatever is right
     /// under the feet (`getOnPos`).
-    pub(super) fn player_support(&self, pos: [f64; 3], on_ground: bool) -> (P, u16) {
+    pub(super) fn player_support(&self, pos: [f64; 3], width: f64, on_ground: bool) -> (P, u16) {
         let y = (pos[1] - 1.0e-5_f32 as f64).floor() as i32;
         let mid = [pos[0].floor() as i32, y, pos[2].floor() as i32];
         if !on_ground {
             return (mid, self.bs(mid));
         }
-        let half = PLAYER_WIDTH / 2.0;
+        let half = width / 2.0;
         let (x0, x1) = ((pos[0] - half).floor() as i32, (pos[0] + half).floor() as i32);
         let (z0, z1) = ((pos[2] - half).floor() as i32, (pos[2] + half).floor() as i32);
         let mut best: Option<(f64, P, u16)> = None;
@@ -359,7 +359,7 @@ impl Sim {
             return;
         }
         let Some(p) = self.players.get(&id).filter(|p| p.gamemode != 3) else { return };
-        let (dy, flying, mut fall) = (new.y - old.y, p.is_flying(), p.emit.fall);
+        let (dy, flying, mut fall, width) = (new.y - old.y, p.is_flying(), p.emit.fall, p.width());
         let at = [new.x, new.y, new.z];
         // `updateFallDistanceAndCheckFallDamage`, then `handleMovePlayer`'s resets.
         if dy < 0.0 {
@@ -374,7 +374,7 @@ impl Sim {
             p.emit.fall = if new.on_ground || dy > 0.0 { 0.0 } else { fall };
         }
         if landed {
-            let (_, support) = self.player_support(at, true);
+            let (_, support) = self.player_support(at, width, true);
             self.game_event(GameEvent::HitGround, at, GameCtx::by_block(Some(id), support));
         }
     }

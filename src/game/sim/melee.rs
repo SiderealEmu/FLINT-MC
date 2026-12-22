@@ -74,10 +74,7 @@ pub(super) fn distance_to_box(p: [f64; 3], b: &Aabb) -> f64 {
 /// `Player.isWithinEntityInteractionRange(box, buffer)`: from the eyes to the target's box,
 /// within the player's entity reach (3 blocks, creative 5) plus the rules' buffer.
 pub(super) fn in_entity_reach(p: &Player, bb: &Aabb, rules: &Rules) -> bool {
-    // Vanilla gives creative players a +2 modifier on the attribute.
-    let creative = if p.gamemode == 1 { 2.0 } else { 0.0 };
-    let reach = p.attr(mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + creative + rules.reach_buffer;
-    distance_to_box(p.eye(), bb) < reach
+    p.reaches_entity(bb, rules.reach_buffer)
 }
 
 /// A player moved: what vanilla's server remembers of it for knockback and sweeping.
@@ -325,7 +322,7 @@ impl Sim {
 
     /// A player hits another (vanilla `Player.attack` against a player).
     pub(super) fn attack_player(&mut self, id: i32, target: i32) {
-        if id == target || !self.s.pvp {
+        if id == target {
             return;
         }
         let Some(dim) = self.players.get(&id).map(|a| a.snap.dim) else { return };
@@ -333,7 +330,7 @@ impl Sim {
         if t.dead || t.gamemode == 3 || t.snap.dim != dim {
             return;
         }
-        let bb = Aabb::at([t.snap.pos.x, t.snap.pos.y, t.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
+        let bb = t.bb();
         let (old, before) = (t.melee.server_vel, t.health);
         let Some(h) = self.melee_begin(id, target, &bb, None, true) else { return self.post_piercing(id) };
         let hurt = self.hurt(target, h.sw.total, h.kind, Some(id), 0.0);
@@ -410,7 +407,7 @@ impl Sim {
                     && p.gamemode != 3
                     && p.snap.dim == dim
                     && near(pos)
-                    && Aabb::at(pos, PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&area)
+                    && p.bb().intersects(&area)
             })
             .filter(|p| my_team.is_none() || self.cmd.scores.team_of(&p.snap.name).map(|t| &t.name) != my_team.as_ref())
             .map(|p| p.snap.id)
@@ -457,7 +454,8 @@ impl Sim {
             && let Ok(p) = particle::parse(ty, None)
         {
             let (dx, dz) = (-h.look[0], -h.look[1]);
-            let pos = [h.apos[0] + dx, h.apos[1] + PLAYER_HEIGHT * 0.5, h.apos[2] + dz];
+            let tall = self.players.get(&id).map_or(1.8, |p| p.height());
+            let pos = [h.apos[0] + dx, h.apos[1] + tall * 0.5, h.apos[2] + dz];
             self.broadcast_near(
                 pos,
                 32.0,

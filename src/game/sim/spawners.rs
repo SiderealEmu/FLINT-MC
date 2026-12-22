@@ -400,6 +400,7 @@ impl Sim {
             self.mob_spawner(p).now.set_entity(types::get(ty).name, data.as_ref(), roll);
             self.spawner_show(p);
         }
+        self.used_stat(id, slot);
         self.game_event_at(GameEvent::BlockChange, p, GameCtx::by(id));
         if let Some(pl) = self.players.get_mut(&id) {
             if pl.gamemode != 1 {
