@@ -11,7 +11,6 @@ use crate::world::chunk::HM_MOTION_BLOCKING;
 use crate::world::worldgen::biome;
 
 /// The overworld's sea level, as the rest of the sim uses it for temperatures.
-const SEA_LEVEL: i32 = 63;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Precip {
@@ -76,7 +75,7 @@ impl Sim {
                 self.set_and_update(top, def("snow"));
             }
         }
-        let precip = precipitation_at(b, below);
+        let precip = precipitation_at(b, below, self.world.sea_level());
         if precip != Precip::None {
             let s = self.bs(below);
             self.handle_precipitation(s, below, precip);
@@ -86,7 +85,7 @@ impl Sim {
     /// `Biome.shouldFreeze` (checking neighbours): still water under the open cold sky, not
     /// surrounded by water on all four sides, freezes.
     fn should_freeze(&self, b: biome::BiomeId, p: P) -> bool {
-        if !biome::cold_enough_to_snow(b, p[0], p[1], p[2], SEA_LEVEL) {
+        if !biome::cold_enough_to_snow(b, p[0], p[1], p[2], self.world.sea_level()) {
             return false;
         }
         if !in_height(p[1]) || self.world.block_light(p[0], p[1], p[2]) >= 10 {
@@ -103,7 +102,7 @@ impl Sim {
 
     /// `Biome.shouldSnow`.
     fn should_snow(&self, b: biome::BiomeId, p: P) -> bool {
-        if precipitation_at(b, p) != Precip::Snow {
+        if precipitation_at(b, p, self.world.sea_level()) != Precip::Snow {
             return false;
         }
         if !in_height(p[1]) || self.world.block_light(p[0], p[1], p[2]) >= 10 {
@@ -153,10 +152,10 @@ impl Sim {
 }
 
 /// `Biome.getPrecipitationAt`.
-fn precipitation_at(b: biome::BiomeId, p: P) -> Precip {
+fn precipitation_at(b: biome::BiomeId, p: P, sea_level: i32) -> Precip {
     if !biome::data().get(b as usize).is_some_and(|d| d.precipitation) {
         Precip::None
-    } else if biome::cold_enough_to_snow(b, p[0], p[1], p[2], SEA_LEVEL) {
+    } else if biome::cold_enough_to_snow(b, p[0], p[1], p[2], sea_level) {
         Precip::Snow
     } else {
         Precip::Rain

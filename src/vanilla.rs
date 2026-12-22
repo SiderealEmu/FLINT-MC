@@ -19,10 +19,11 @@ pub const VERSION: &str = "26.4.1";
 const JAR_URL: &str = "https://piston-data.mojang.com/v1/objects/20079a472e74225dc17f924ae69eb7710b372f58/server.jar";
 const JAR_SHA1: &str = "20079a472e74225dc17f924ae69eb7710b372f58";
 /// Bump when what goes into the packs changes, so older caches are rebuilt.
-const FORMAT: u32 = 4;
+const FORMAT: u32 = 5;
 
 const DATAPACK: &str = "datapack.pack";
 const STRUCTURES: &str = "structures.pack";
+const EXPERIMENTS: &str = "experiments.pack";
 const LANG: &str = "lang_en.json";
 const STAMP: &str = "ready";
 
@@ -106,11 +107,12 @@ fn build(jar: &[u8], d: &Path) -> Result<(), String> {
     }
 
     // data pack: every JSON file of the vanilla pack (tags included: predicates and
-    // selectors read entity type, item and other tags) except structure templates and the
-    // optional feature packs
+    // selectors read entity type, item and other tags) except structure templates; the
+    // optional feature packs' files go into a pack of their own
     const ROOT: &str = "data/minecraft/";
     let mut files = Vec::new();
     let mut templates = Vec::new();
+    let mut experiments = Vec::new();
     for e in &zip.entries {
         let Some(rel) = e.name.strip_prefix(ROOT) else { continue };
         if let Some(name) = rel.strip_prefix("structure/").and_then(|n| n.strip_suffix(".nbt")) {
@@ -120,8 +122,11 @@ fn build(jar: &[u8], d: &Path) -> Result<(), String> {
             continue;
         }
         let Some(name) = rel.strip_suffix(".json") else { continue };
-        let skip = ["structure/", "datapacks/"].iter().any(|p| name.starts_with(p));
-        if !skip {
+        if let Some(rest) = name.strip_prefix("datapacks/") {
+            if let Some((pack, file)) = rest.split_once("/data/") {
+                experiments.push((format!("{pack}/{file}"), zip.read(e)?));
+            }
+        } else if !name.starts_with("structure/") {
             files.push((name.to_string(), zip.read(e)?));
         }
     }
@@ -130,6 +135,7 @@ fn build(jar: &[u8], d: &Path) -> Result<(), String> {
     }
     write_pack(&d.join(DATAPACK), files)?;
     write_pack(&d.join(STRUCTURES), templates)?;
+    write_pack(&d.join(EXPERIMENTS), experiments)?;
 
     let en = zip.find("assets/minecraft/lang/en_us.json").ok_or("the server jar has no en_us.json")?;
     let mut all: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&zip.read(en)?).map_err(|e| format!("en_us.json: {e}"))?;
@@ -248,6 +254,13 @@ fn open(name: &str) -> Pack {
 pub fn datapack() -> &'static Pack {
     static P: OnceLock<Pack> = OnceLock::new();
     P.get_or_init(|| open(DATAPACK))
+}
+
+/// The JSON files of vanilla's experiments (the built-in feature packs), by pack, namespace
+/// and path without extension ("trade_rebalance/minecraft/loot_table/chests/ancient_city").
+pub fn experiments() -> &'static Pack {
+    static P: OnceLock<Pack> = OnceLock::new();
+    P.get_or_init(|| open(EXPERIMENTS))
 }
 
 /// The vanilla structure templates as uncompressed NBT, by name without namespace or extension.

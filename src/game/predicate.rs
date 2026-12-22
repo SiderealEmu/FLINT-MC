@@ -60,7 +60,7 @@ pub fn registry_entry(dir: &str, id: &str) -> Option<Tag> {
     if let Some(t) = packs().read().get(&format!("{dir}/{full}")) {
         return Some(t.clone());
     }
-    let short = full.strip_prefix("minecraft:")?;
+    let short = full.strip_prefix("minecraft:").unwrap_or(&full);
     crate::data::items::datapack_json(&format!("{dir}/{short}")).map(|v| json_tag(&v))
 }
 
@@ -75,7 +75,8 @@ pub fn registry_has(dir: &str, id: &str) -> bool {
     if packs().read().contains_key(&format!("{dir}/{full}")) {
         return true;
     }
-    full.strip_prefix("minecraft:").is_some_and(|s| crate::vanilla::datapack().get(&format!("{dir}/{s}.json")).is_some() || crate::data::items::datapack_json(&format!("{dir}/{s}")).is_some())
+    let path = format!("{dir}/{}", full.strip_prefix("minecraft:").unwrap_or(&full));
+    crate::data::start_files::get(&path).is_some_and(|f| f.is_some()) || crate::vanilla::datapack().contains(&path)
 }
 
 fn full(id: &str) -> String {
@@ -557,7 +558,7 @@ pub fn tag_members(dir: &str, id: &str) -> Option<Vec<String>> {
 pub fn element_exists(reg: &str, id: &str) -> bool {
     let Some(short) = id.strip_prefix("minecraft:") else {
         // Other namespaces only come from data packs.
-        return matches!(reg, "worldgen/biome" | "worldgen/structure" | "enchantment" | "damage_type") && registry_has(reg, id);
+        return crate::data::start_files::REGISTRIES.contains(&reg) && registry_has(reg, id);
     };
     match reg {
         "item" => crate::data::items::item_id(short).is_some(),

@@ -13,8 +13,9 @@
 //! plugin for the length of one call (see [`HostPtr`]); events a plugin's own actions
 //! cause while it runs are queued and delivered after it returns.
 //!
-//! A plugin may keep a SQL database ([`db`]) and send web requests to the hosts the owner
-//! allowed it ([`net`]); neither goes through the simulation.
+//! A plugin may keep a SQL database ([`db`]), send web requests to the hosts the owner
+//! allowed it ([`net`]) and show a web site where the owner lets it ([`web`]); none of
+//! these goes through the simulation.
 
 pub mod content;
 pub mod db;
@@ -23,10 +24,14 @@ pub mod loot;
 pub mod models;
 pub mod net;
 pub mod perms;
+pub mod pictures;
 pub mod recipes;
 mod runtime;
+pub mod web;
 mod zip;
 pub use runtime::Runtime;
+#[cfg(test)]
+pub(crate) use runtime::tests as runtime_tests;
 
 use crate::command::tree::{Extra, Tree};
 use std::collections::HashMap;
@@ -188,14 +193,26 @@ pub enum Ev {
     ChunkUnload,
     Redstone,
     ContentsChange,
+    StructureArrive,
+    Fish,
+    FishWait,
 }
 
-pub const ALL_EVENTS: u64 = (1 << 37) - 1;
+pub const ALL_EVENTS: u64 = (1 << 40) - 1;
 
 impl Ev {
     pub fn bit(self) -> u64 {
         1 << self as u32
     }
+}
+
+/// What plugins made of something a player fished up.
+#[derive(Clone, Debug)]
+pub enum Catch {
+    Keep,
+    /// An empty hook.
+    Nothing,
+    Other(ItemStack),
 }
 
 /// What a plugin said about an explosion.
@@ -287,12 +304,36 @@ pub trait Host {
         Err("not supported".into())
     }
     fn set_entity_name(&mut self, id: i32, name: Option<&str>) {}
+    fn equipment(&mut self, id: i32) -> Vec<Option<ItemStack>> {
+        Vec::new()
+    }
+    fn set_equipment(&mut self, id: i32, slot: EquipmentSlot, item: Option<&ItemStack>, drop_chance: Option<f32>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn spawn_reason(&mut self, id: i32) -> Option<&'static str> {
+        None
+    }
     fn velocity(&mut self, id: i32) -> Option<Vec3> {
         None
     }
     fn set_velocity(&mut self, id: i32, velocity: Vec3) {}
     fn set_item_entity(&mut self, id: i32, item: &ItemStack) -> Result<(), String> {
         Err("not supported".into())
+    }
+    fn mount(&mut self, id: i32, vehicle: i32) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn dismount(&mut self, id: i32) -> bool {
+        false
+    }
+    fn vehicle(&mut self, id: i32) -> Option<i32> {
+        None
+    }
+    fn passengers(&mut self, id: i32) -> Vec<i32> {
+        Vec::new()
+    }
+    fn held_keys(&mut self, player: i32) -> Option<HeldKeys> {
+        None
     }
     /// Put a model in the world (`id` is the calling plugin's, checked by the runtime).
     fn spawn_model(&mut self, model: &str, at: Location, pose: ModelPose) -> Result<i32, String> {
@@ -313,6 +354,30 @@ pub trait Host {
     fn set_block(&mut self, pos: BlockPos, block: &str) -> Result<(), String>;
     fn set_block_property(&mut self, pos: BlockPos, name: &str, value: &str) -> Result<(), String> {
         Err("not supported".into())
+    }
+    fn spawn_structure(&mut self, blocks: &[StructureBlock], at: Location) -> Result<i32, String> {
+        Err("not supported".into())
+    }
+    fn lift_structure(&mut self, blocks: &[BlockPos], middle: BlockPos) -> Result<i32, String> {
+        Err("not supported".into())
+    }
+    fn drive_structure(&mut self, id: i32, motion: StructureMotion) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn move_structure(&mut self, id: i32, to: Vec3, turn: Turn, ticks: u32) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn land_structure(&mut self, id: i32) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn structure(&mut self, id: i32) -> Option<Structure> {
+        None
+    }
+    fn structure_blocks(&mut self, id: i32) -> Vec<StructureBlock> {
+        Vec::new()
+    }
+    fn structures(&mut self) -> Vec<i32> {
+        Vec::new()
     }
     fn fluid(&mut self, pos: BlockPos) -> Option<Fluid> {
         None
@@ -351,6 +416,36 @@ pub trait Host {
     }
     fn block_hardness(&mut self, block: &str) -> Option<f32> {
         None
+    }
+    fn read_chunk(&mut self, chunk: ChunkPos) -> Option<ChunkBlocks> {
+        None
+    }
+    fn saved_regions(&mut self, dimension: Dimension) -> Vec<(i32, i32)> {
+        Vec::new()
+    }
+    fn saved_chunks(&mut self, dimension: Dimension, rx: i32, rz: i32) -> Vec<ChunkPos> {
+        Vec::new()
+    }
+    fn changed_chunks(&mut self, dimension: Dimension, since: u64) -> ChunkChanges {
+        ChunkChanges { upto: since, chunks: Vec::new() }
+    }
+    /// Put a picture (checked by the runtime) on player `id`'s screen on behalf of `plugin`.
+    fn show_picture(&mut self, plugin: &str, id: i32, name: &str, picture: &ScreenPicture) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn hide_picture(&mut self, plugin: &str, id: i32, name: &str) {}
+    fn can_show_pictures(&self, id: i32) -> bool {
+        false
+    }
+    fn new_map(&mut self, plugin: &str) -> Result<i32, String> {
+        Err("not supported".into())
+    }
+    /// Draw on a map `plugin` made (the runtime checked the rectangle and the pixels).
+    fn draw_map(&mut self, plugin: &str, map: i32, x: u8, y: u8, width: u8, pixels: &[u32]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn set_map_markers(&mut self, plugin: &str, map: i32, markers: &[MapMarker]) -> Result<(), String> {
+        Err("not supported".into())
     }
     fn block_info(&mut self, block: &str) -> Option<BlockInfo> {
         None
@@ -489,6 +584,9 @@ pub struct Screens {
     /// by, and how it looks.
     pub bars: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), (uuid::Uuid, BossBar)>>,
     pub sidebars: std::collections::BTreeMap<i32, Sidebar>,
+    /// Pictures by (plugin, the plugin's name for it). One boss bar carries all of a
+    /// player's (`pictures`); it is there as long as there are any.
+    pub pictures: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), ScreenPicture>>,
     /// Counts forms and bars, for their numbers and ids.
     pub next: u32,
 }
@@ -550,6 +648,8 @@ pub struct Plugins {
     pub contents: std::collections::BTreeSet<(crate::world::dim::Dim, [i32; 3])>,
     /// Models that spin, by entity id (ticked in id order).
     pub spinning: std::collections::BTreeMap<i32, Spin>,
+    /// Moving structures that got to where they were sent, for `on-structure-arrive`.
+    pub arrived: Vec<(crate::world::dim::Dim, i32)>,
     /// Cracks plugins show on blocks their machines dig, the oldest first.
     pub cracks: Vec<Cracks>,
     /// Counts cracks, for their numbers.

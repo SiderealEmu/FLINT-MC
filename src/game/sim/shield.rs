@@ -290,7 +290,9 @@ impl Sim {
         } else {
             ItemStack::EMPTY
         };
-        let seconds = disable_seconds(&weapon) * ba.disable_scale;
+        // `getSecondsToDisableBlocking`: a warden breaks through with its bare hands.
+        let own = self.mobs.list.get(&attacker).map_or(0.0, |m| m.b.disables_blocking());
+        let seconds = if own > 0.0 { own } else { disable_seconds(&weapon) } * ba.disable_scale;
         let ticks = if seconds > 0.0 { (seconds * 20.0).round() as i32 } else { 0 };
         if ticks <= 0 {
             return;

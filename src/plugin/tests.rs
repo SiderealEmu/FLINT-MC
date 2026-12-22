@@ -9,7 +9,7 @@ use std::time::Duration;
 
 fn wasm_dir() -> Option<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/wasm32-wasip2/release");
-    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
+    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
         return Some(d);
     }
     let how = "build the example plugins: cd plugin-sdk && cargo build --release --target wasm32-wasip2 --workspace";
@@ -34,6 +34,13 @@ fn folder(test: &str, plugins: &[&str]) -> Option<PathBuf> {
 
 fn settings(folder: &Path) -> Settings {
     Settings { enabled: true, folder: folder.to_path_buf(), max_memory_mb: 32, timeout_ms: 300, ..Default::default() }
+}
+
+/// The named example plugins, loaded but not yet enabled, for tests of the real game (None:
+/// they are not built).
+pub(crate) fn load(test: &str, plugins: &[&str]) -> Option<Box<Runtime>> {
+    let rt = Runtime::load(&settings(&folder(test, plugins)?)).expect("plugins load");
+    Some(Box::new(rt))
 }
 
 fn start(folder: &Path, host: &mut Mock) -> Runtime {
@@ -99,6 +106,10 @@ struct Mock {
     perms: Vec<(i32, String, bool)>,
     /// Models put into the world: (entity id, model, where).
     models: Vec<(i32, String, Location)>,
+    /// Who sees pictures, and the last picture and map drawn.
+    pack: Vec<i32>,
+    picture: Option<ScreenPicture>,
+    map: Vec<u32>,
     /// Items lying in the world: (entity id, stack, where).
     lying: Vec<(i32, ItemStack, Location)>,
     /// What a line meets, whoever draws it.
@@ -297,6 +308,22 @@ impl Host for Mock {
         self.lying.retain(|i| i.0 != id || item.count > 0);
         Ok(())
     }
+    fn lift_structure(&mut self, blocks: &[BlockPos], middle: BlockPos) -> Result<i32, String> {
+        self.log.push(format!("lift {} round {} {} {}", blocks.len(), middle.x, middle.y, middle.z));
+        Ok(600)
+    }
+    fn move_structure(&mut self, id: i32, to: Vec3, turn: Turn, ticks: u32) -> Result<(), String> {
+        self.log.push(format!("send {id} to {} {} {} turned {:.2} {:.2} {:.2} {:.2} in {ticks}", to.x, to.y, to.z, turn.x, turn.y, turn.z, turn.w));
+        Ok(())
+    }
+    fn land_structure(&mut self, id: i32) -> Result<(), String> {
+        self.log.push(format!("land {id}"));
+        if self.blocks.contains_key(&(0, 0, 0)) { Err("no room".into()) } else { Ok(()) }
+    }
+    fn structure(&mut self, id: i32) -> Option<Structure> {
+        let at = Location { dimension: Dimension::Overworld, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0 };
+        (id == 600).then_some(Structure { at, turn: Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, moving: true, blocks: 3 })
+    }
     fn fluid(&mut self, pos: BlockPos) -> Option<Fluid> {
         let id = self.blocks.get(&(pos.x, pos.y, pos.z)).filter(|b| ["minecraft:water", "minecraft:lava"].contains(&b.as_str()))?;
         Some(Fluid { id: id.clone(), source: true, falling: false, height: 8.0 / 9.0, flow: Vec3 { x: 0.0, y: 0.0, z: -1.0 } })
@@ -339,6 +366,43 @@ impl Host for Mock {
     }
     fn game_rule(&self, name: &str) -> Option<String> {
         (name == "keep_inventory").then(|| "false".into())
+    }
+    /// Grass at y 64 under glass at 65, all of one chunk; no other chunk was ever made.
+    fn read_chunk(&mut self, c: ChunkPos) -> Option<ChunkBlocks> {
+        (c.x == 0 && c.z == 0).then(|| ChunkBlocks {
+            min_y: 64,
+            palette: ["air", "grass_block[snowy=false]", "glass"].map(|b| format!("minecraft:{b}")).to_vec(),
+            map_colors: vec![0, 0x7f_b238, 0],
+            blocks: (0..4096).map(|i| if i < 256 { 1 } else if i < 512 { 2 } else { 0 }).collect(),
+            light: vec![0xf0; 4096],
+            surface: vec![65; 256],
+            biomes: vec!["minecraft:plains".into()],
+            surface_biomes: vec![0; 256],
+        })
+    }
+    fn can_show_pictures(&self, id: i32) -> bool {
+        self.pack.contains(&id)
+    }
+    fn show_picture(&mut self, plugin: &str, id: i32, name: &str, picture: &ScreenPicture) -> Result<(), String> {
+        self.log.push(format!("picture {id} {plugin}/{name} {}x{}", picture.width, picture.height));
+        self.picture = Some(picture.clone());
+        Ok(())
+    }
+    fn hide_picture(&mut self, plugin: &str, id: i32, name: &str) {
+        self.log.push(format!("hide {id} {plugin}/{name}"));
+    }
+    fn new_map(&mut self, plugin: &str) -> Result<i32, String> {
+        self.log.push(format!("new map {plugin}"));
+        Ok(7)
+    }
+    fn draw_map(&mut self, plugin: &str, map: i32, x: u8, y: u8, width: u8, pixels: &[u32]) -> Result<(), String> {
+        self.log.push(format!("draw {plugin} {map} {x},{y} {width}"));
+        self.map = pixels.to_vec();
+        Ok(())
+    }
+    fn set_map_markers(&mut self, _plugin: &str, map: i32, markers: &[MapMarker]) -> Result<(), String> {
+        self.log.push(format!("markers {map} {} {},{}", markers[0].icon, markers[0].x, markers[0].y));
+        Ok(())
     }
     fn show_form(&mut self, plugin: &str, id: i32, form: Form) -> Result<u32, String> {
         self.forms.push((plugin.to_string(), id, form));
@@ -464,9 +528,21 @@ fn plugins_handle_events_and_commands() {
     assert!(rt.on_block_break(&mut g, &steve, p, "minecraft:stone"));
     assert!(!rt.on_block_place(&mut g, &steve, p, "minecraft:tnt[unstable=false]", Direction::Up));
     assert!(rt.on_block_place(&mut g, &steve, p, "minecraft:stone", Direction::Up));
-    assert!(!rt.on_damage(&mut g, &steve, 3.0, "minecraft:fall", None));
-    assert!(rt.on_damage(&mut g, &steve, 3.0, "minecraft:player_attack", Some(2)));
+    assert_eq!(rt.on_damage(&mut g, &steve, 3.0, "minecraft:fall", None), None);
+    assert_eq!(rt.on_damage(&mut g, &steve, 3.0, "minecraft:player_attack", Some(2)), Some(3.0));
     g.take();
+
+    // Damage and catches a plugin changes.
+    assert_eq!(rt.on_damage(&mut g, &steve, 3.0, "minecraft:cactus", None), Some(1.5));
+    assert_eq!(rt.on_damage(&mut g, &steve, 0.0, "minecraft:cactus", None), Some(0.0), "half of nothing is no cancel");
+    let bobber = at(4.0, -60.5, 0.5);
+    let Catch::Other(caught) = rt.on_fish(&mut g, &steve, bobber, &stack("minecraft:cod", 1)) else { panic!() };
+    assert_eq!((caught.id.as_str(), caught.count), ("minecraft:cooked_cod", 2));
+    assert!(matches!(rt.on_fish(&mut g, &steve, bobber, &stack("minecraft:pufferfish", 1)), Catch::Nothing));
+    assert_eq!(g.take(), ["bar 1 §eThe pufferfish got away"]);
+    assert!(matches!(rt.on_fish(&mut g, &steve, bobber, &stack("minecraft:salmon", 1)), Catch::Keep));
+    assert_eq!(rt.on_fish_wait(&mut g, &steve, bobber, 300), 150);
+    assert_eq!(rt.on_fish_wait(&mut g, &steve, bobber, 1), 1, "never less than a tick");
 
     // Events no plugin handles stop being sent.
     assert_ne!(rt.wanted() & Ev::Move.bit(), 0);
@@ -540,9 +616,14 @@ fn plugins_rule_on_entities_blocks_and_items() {
     assert!(!rt.on_entity_spawn(&mut g, &entity(10, "minecraft:creeper", None)));
     assert!(rt.on_entity_spawn(&mut g, &entity(11, "minecraft:zombie", None)));
     let pet = entity(12, "minecraft:wolf", Some("Steve's pet"));
-    assert!(!rt.on_entity_damage(&mut g, &pet, 4.0, "minecraft:player_attack", Some(2)));
+    assert_eq!(rt.on_entity_damage(&mut g, &pet, 4.0, "minecraft:player_attack", Some(2)), None);
     assert_eq!(g.take(), ["bar 2 §cPets cannot be hurt"]);
-    assert!(rt.on_entity_damage(&mut g, &entity(11, "minecraft:zombie", None), 4.0, "minecraft:player_attack", Some(2)));
+    assert_eq!(rt.on_entity_damage(&mut g, &entity(11, "minecraft:zombie", None), 4.0, "minecraft:player_attack", Some(2)), Some(4.0));
+    assert_eq!(rt.on_entity_damage(&mut g, &entity(11, "minecraft:iron_golem", None), 4.0, "minecraft:player_attack", Some(2)), Some(1.0));
+    // The showcase halves what a cactus does, and the warden, asked after it, sees the half.
+    assert_eq!(rt.on_damage(&mut g, &steve, 4.0, "minecraft:cactus", None), Some(2.0));
+    assert_eq!(rt.on_damage(&mut g, &steve, 1.0, "minecraft:cactus", None), None);
+    assert_eq!(rt.on_damage(&mut g, &steve, 1.0, "minecraft:generic", None), Some(1.0));
     assert!(rt.on_interact_entity(&mut g, &steve, &pet, Hand::MainHand));
     assert_eq!(g.take(), ["bar 1 §aSteve's pet is happy to see you"]);
     rt.on_entity_death(&mut g, &entity(11, "minecraft:zombie", None), Some(2));
@@ -616,6 +697,7 @@ fn plugins_bring_their_own_items() {
             ("gems", "ruby_pickaxe", "Ruby Pickaxe"),
             ("gems", "ruby_sword", "Ruby Sword"),
             ("gems", "ruby_helmet", "Ruby Helmet"),
+            ("gems", "ruby_crown", "Ruby Crown"),
             ("gems", "candied_ruby", "Candied Ruby"),
             ("gems", "ruby_upgrade", "Ruby Upgrade"),
             ("gems", "ruby_tonic", "Ruby Tonic")
@@ -753,6 +835,11 @@ fn plugins_bring_their_own_items() {
     let attachable: serde_json::Value = serde_json::from_slice(&attachable.1).unwrap();
     assert_eq!(attachable["minecraft:attachable"]["description"]["identifier"], "gems:ruby_helmet");
     assert_eq!(attachable["minecraft:attachable"]["description"]["textures"]["default"], "textures/models/armor/iron_1");
+    // The crown has a worn picture of its own, for both.
+    assert!(!reg.item("gems:ruby_crown").unwrap().uses.as_ref().unwrap().shades);
+    assert_eq!(picture(&java, "assets/gems/textures/entity/equipment/humanoid/ruby_crown.png"), Some(true));
+    assert!(java.iter().any(|(n, _)| n == "assets/gems/equipment/ruby_crown.json"));
+    assert_eq!(picture(&bedrock, "textures/models/armor/flint_gems_ruby_crown.png"), Some(true));
 
     // From then on the plugin uses its items by id like any other.
     let _content = content::tests::with_content(reg);
@@ -978,6 +1065,31 @@ fn plugins_bring_their_own_items() {
     let back = ["take 0 -59 4", "pour minecraft:water 0 -60 0", "pour minecraft:water 0 -59 4", "msg 1 §dThere is no room for it here"];
     assert_eq!(run(&mut rt, &mut g, "pump")[1..], back);
     g.blocks.remove(&(0, -60, 0));
+
+    // The blocks of one kind they look at, on their way as one: up, or over (they look south,
+    // so round the line from west to east), and back when there is no room.
+    g.blocks.extend([(4, 0, 4), (4, 1, 4), (5, 1, 4), (7, 0, 4)].map(|p| (p, "minecraft:oak_log[axis=y]".to_string())));
+    g.blocks.insert((4, 2, 4), "minecraft:oak_planks".into());
+    g.ahead = Some(RayHit {
+        target: RayTarget::Block(RayBlock { pos: block(4, 1, 4), block: "minecraft:oak_log[axis=y]".into(), face: Direction::Up }),
+        x: 4.5,
+        y: 1.5,
+        z: 4.0,
+        distance: 3.5,
+    });
+    let on_way = "msg 1 §d3 blocks are on their way";
+    assert_eq!(run(&mut rt, &mut g, "lift")[1..], ["lift 3 round 4 1 4", "send 600 to 4.5 6.5 4.5 turned 0.00 0.00 0.00 1.00 in 40", on_way]);
+    rt.on_structure_arrive(&mut g, 601);
+    assert!(g.take().is_empty(), "not one it sent");
+    rt.on_structure_arrive(&mut g, 600);
+    rt.on_structure_arrive(&mut g, 600);
+    assert_eq!(g.take(), ["land 600"], "once");
+    assert_eq!(run(&mut rt, &mut g, "swing")[1..], ["lift 3 round 4 1 4", "send 600 to 4.5 1.5 4.5 turned 0.71 0.00 0.00 0.71 in 40", on_way]);
+    g.blocks.insert((0, 0, 0), "minecraft:stone".into());
+    rt.on_structure_arrive(&mut g, 600);
+    g.blocks.remove(&(0, 0, 0));
+    rt.on_structure_arrive(&mut g, 600);
+    assert_eq!(g.take(), ["land 600", "send 600 to 4.5 1.5 4.5 turned 0.00 0.00 0.00 1.00 in 40", "land 600"]);
     // A drive shaft is not drawn itself: a rod that lies along it turns in its place, and
     // goes with it.
     let shaft = block(12, -60, 8);
@@ -1103,6 +1215,40 @@ fn plugins_put_forms_and_bars_on_screens() {
         ["book 1 Server rules by Flint: §lRules§r//1. Be kind./2. No griefing./3. Have fun. // Kits//\
           /kits hands out a starter kit.//leave-kit gives it back. // That is all.//§2Close the book to play."]
     );
+}
+
+/// A plugin reads whole chunks and shows what it drew on the screen of a player who can see
+/// pictures, on a map for anyone else, and on its web site.
+#[test]
+fn plugins_draw_the_land() {
+    let Some(dir) = folder("atlas", &["atlas"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = start(&dir, &mut g);
+    assert!(rt.content().pictures, "the plugin says it shows pictures");
+    let cmds = rt.take_commands().expect("commands");
+    let (steve, alex) = (g.get(1).unwrap(), g.get(2).unwrap());
+    let mut run = |g: &mut Mock, who: &Player, a: &[&str]| {
+        g.take();
+        assert!(rt.on_command(g, command(&cmds, "atlas"), CommandSender::Player(who.clone()), &args(a)));
+        g.take()
+    };
+    g.pack.push(1);
+    assert_eq!(run(&mut g, &steve, &[]), ["picture 1 atlas/atlas 64x64"]);
+    let drawn = g.picture.take().unwrap().pixels;
+    let grass = drawn.iter().filter(|c| **c == 0xff7f_b238).count();
+    assert!((200..=256).contains(&grass), "one chunk, seen through the glass: {grass}");
+    assert_eq!(drawn[32 * 64 + 32], 0xffff_ffff);
+    assert_eq!(run(&mut g, &steve, &["off"]), ["hide 1 atlas/atlas"]);
+    // The map is made once.
+    let log = run(&mut g, &alex, &[]);
+    assert_eq!(log[..3], ["new map atlas", "draw atlas 7 0,0 128", "markers 7 minecraft:player 64,64"]);
+    assert!(log[3].starts_with("give 2 minecraft:filled_map"), "{log:?}");
+    assert_eq!(g.map.len(), 128 * 128);
+    assert_eq!(run(&mut g, &alex, &[])[0], "draw atlas 7 0,0 128");
+    assert_eq!(web::site("atlas").page_body("/map.bmp").map(|b| b.len()), Some(54 + 64 * 64 * 4));
+    rt.disable_all(&mut g);
+    assert!(web::site("atlas").page_body("/").is_none(), "the site ends with the plugin");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1326,7 +1472,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.22.0", b"flint:plugin/server@0.22.9");
+    let (from, to) = (b"flint:plugin/server@0.28.0", b"flint:plugin/server@0.28.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1342,7 +1488,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.22.9, but this server has 0.22.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.28.9, but this server has 0.28.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

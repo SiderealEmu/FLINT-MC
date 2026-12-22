@@ -183,15 +183,16 @@ impl Goal for MoveTowardsTarget {
 }
 
 /// `OfferFlowerGoal`: on a bright day, once in a long while (1 in 8000 tries), hold out a
-/// poppy to the nearest villager within 6 blocks for 20 seconds.
+/// poppy to the nearest villager or copper golem within 6 blocks for 20 seconds. A copper
+/// golem then wears it on its antenna.
 pub struct OfferFlower {
-    villager: Option<i32>,
+    to: Option<i32>,
     ticks: i32,
 }
 
 impl OfferFlower {
     pub fn new() -> OfferFlower {
-        OfferFlower { villager: None, ticks: 0 }
+        OfferFlower { to: None, ticks: 0 }
     }
 }
 
@@ -206,10 +207,10 @@ impl Goal for OfferFlower {
         let area = m.bb().inflate(6.0, 2.0, 6.0);
         let cond = Targeting::non_combat().range(6.0);
         let mut cands: Vec<(f64, Ent)> =
-            cx.scene.near(&area).filter(|e| e.ty == ty::VILLAGER && e.bb.intersects(&area)).map(|e| (e.dist_sqr(m.pos), e.clone())).collect();
+            cx.scene.near(&area).filter(|e| types::is(e.ty, "candidate_for_iron_golem_gift") && e.bb.intersects(&area)).map(|e| (e.dist_sqr(m.pos), e.clone())).collect();
         cands.sort_by(|a, b| a.0.total_cmp(&b.0));
-        self.villager = cands.into_iter().find(|(_, e)| cond.test(m, cx, e)).map(|(_, e)| e.id);
-        self.villager.is_some()
+        self.to = cands.into_iter().find(|(_, e)| cond.test(m, cx, e)).map(|(_, e)| e.id);
+        self.to.is_some()
     }
     fn can_continue(&mut self, _m: &mut Mob, _cx: &mut Cx) -> bool {
         self.ticks > 0
@@ -220,10 +221,15 @@ impl Goal for OfferFlower {
     }
     fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
         offer_flower(m, cx, false);
-        self.villager = None;
+        let to = self.to.take().filter(|_| self.ticks == 0);
+        let area = m.bb().inflate(6.0, 2.0, 6.0);
+        if let Some(e) = to.and_then(|id| cx.scene.get(id)).filter(|e| types::is(e.ty, "accepts_iron_golem_gift") && e.bb.intersects(&area)) {
+            let to = e.id;
+            cx.push(Action::GolemGift { to });
+        }
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
-        if let Some(e) = self.villager.and_then(|id| cx.scene.get(id)) {
+        if let Some(e) = self.to.and_then(|id| cx.scene.get(id)) {
             let eye = e.eye();
             m.ai.look.set_with(eye, 30.0, 30.0);
         }
@@ -346,7 +352,7 @@ impl Behavior for IronGolem {
             damage: Damage { kind: crate::game::damage::DamageKind::MobAttack, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos), breach: 0 },
             knockback: None,
             event_only: false,
-            on_hit: OnHit { lift: 0.4_f32 as f64, ..OnHit::default() },
+            on_hit: OnHit { push: Some([0.0, 0.4_f32 as f64, 0.0]), ..OnHit::default() },
         });
         // BDS 1.26.71 plays "throw" for the golem's swing (and the generic "attack" every
         // mob hit plays there, which Flint does not send for any mob yet).

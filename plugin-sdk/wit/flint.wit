@@ -27,8 +27,8 @@
 // player and a Java dialog for the next.
 //
 // A plugin can keep data (a small key-value store, files in its own folder, a SQL
-// database) and, where the server's owner allows it, talk to web services. Both are at
-// the end of the `server` interface.
+// database) and, where the server's owner allows it, talk to web services and show web
+// pages of its own. All of it is at the end of the `server` interface.
 //
 // Permissions are named rights such as `gems.give`: a plugin declares the ones it uses
 // (`register-permission`), asks whether a player has one (`has-permission`), and can make a
@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.22.0;
+package flint:plugin@0.28.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -49,6 +49,9 @@ interface types {
     enum game-mode { survival, creative, adventure, spectator }
 
     enum hand { main-hand, off-hand }
+
+    /// Where a mob wears or holds something.
+    enum equipment-slot { main-hand, off-hand, feet, legs, chest, head }
 
     enum log-level { trace, debug, info, warn, error }
 
@@ -254,6 +257,44 @@ interface types {
         flow: vec3,
     }
 
+    /// How something is turned in space, as a quaternion of length 1; `0 0 0 1` is not at all.
+    /// `d` degrees round an axis of length 1 is the axis times sin(d / 2), and cos(d / 2)
+    /// for `w`: anticlockwise for who looks at it from where the axis points to. (The SDK's
+    /// `Turn::about` works it out.)
+    record turn { x: f64, y: f64, z: f64, w: f64 }
+
+    /// One block of a moving structure.
+    record structure-block {
+        /// Its place before any turn, counted from the block the structure turns round.
+        x: s32,
+        y: s32,
+        z: s32,
+        /// Its id, with its state: `minecraft:oak_log[axis=x]`.
+        block: string,
+    }
+
+    /// How a structure keeps moving (`drive-structure`).
+    record structure-motion {
+        /// Blocks each tick (at most 10 along each axis).
+        velocity: vec3,
+        /// The line through its middle it turns round, in the world's directions and of any
+        /// length (`0 1 0` is upright), and how many degrees each tick (at most 180),
+        /// anticlockwise for who looks at it from where the axis points to.
+        axis: vec3,
+        degrees: f64,
+    }
+
+    /// Where a moving structure is (`get-structure`).
+    record structure {
+        /// The middle of the block it turns round.
+        at: location,
+        turn: turn,
+        /// Whether it is moving, or on its way but waiting for the world to be loaded.
+        moving: bool,
+        /// How many blocks it is made of (`structure-blocks` lists them).
+        blocks: u32,
+    }
+
     /// What a block is like (`get-block-info`).
     record block-info {
         /// How long it takes to dig, as vanilla counts it: 1.5 is stone, 50 obsidian; -1
@@ -444,6 +485,30 @@ interface types {
         knockback-resistance: option<f32>,
         /// Hits it takes before it breaks, 1 to 65535. None: the vanilla piece's.
         durability: option<u16>,
+        /// A look of the plugin's own when worn, in place of the vanilla look's. Players
+        /// and mobs with a body like a player's (zombies, skeletons, piglins) show it.
+        worn: option<worn-look>,
+        /// An undead mob with this on its head does not burn in daylight, as with any
+        /// helmet. False for a mask or a hairstyle: the mob burns as if its head were
+        /// bare. Means nothing for the other pieces.
+        shades: bool,
+    }
+
+    /// How an armour piece looks when worn, drawn the way the game's own armour is: the
+    /// wearer's body a little bigger, with this picture on it. See-through parts show the
+    /// wearer (a pixel is drawn or it is not: nothing is half see-through).
+    record worn-look {
+        /// The picture, a PNG laid out as the game's armour pictures are: twice as wide as
+        /// it is tall, 64x32 (or 128x64, 256x128, 512x256 for finer pictures). A helmet,
+        /// chestplate or boots use the layout of
+        /// `textures/entity/equipment/humanoid/iron.png`, leggings the layout of
+        /// `humanoid_leggings/iron.png`. Only the part the piece covers is shown.
+        texture: list<u8>,
+        /// The picture for baby mobs, whose body has another shape on Java: a square PNG,
+        /// 64x64 (or 128x128 and so on), laid out as `humanoid_baby/iron.png`. Without one
+        /// a Java player sees nothing of the piece on a baby. Bedrock draws babies with
+        /// `texture`.
+        baby: option<list<u8>>,
     }
 
     /// What a block of a plugin's own is made of. In everything not said about the block
@@ -531,6 +596,9 @@ interface types {
         turns: block-turn,
         /// It can give off redstone (`set-redstone-output`), and redstone dust leads to it.
         emits-redstone: bool,
+        /// Fire and lava never set it alight, though its material would burn (a machine
+        /// that sounds like wood but does not burn).
+        fireproof: bool,
         /// Whether one can see through it.
         look: block-look,
         /// The name of one of this plugin's models (`content.models`) to draw it with, in
@@ -702,6 +770,16 @@ interface types {
         y: f32,
     }
 
+    /// The movement keys a player holds (or the stick, on Bedrock).
+    record held-keys {
+        forward: bool,
+        backward: bool,
+        left: bool,
+        right: bool,
+        jump: bool,
+        sprint: bool,
+    }
+
     /// A block that cooks.
     enum cooking-station {
         furnace,
@@ -849,6 +927,10 @@ interface types {
         loot: list<loot-change>,
         /// Models to put into the world (`server.spawn-model`).
         models: list<custom-model>,
+        /// The plugin shows pictures on players' screens (`server.show-picture`): the
+        /// resource pack then carries what draws them. A plugin that leaves this off
+        /// cannot show any.
+        pictures: bool,
     }
 
     // ----- forms -----
@@ -1024,6 +1106,73 @@ interface types {
         style: bar-style,
     }
 
+    /// Where on the screen a picture goes.
+    enum screen-corner { top-left, top, top-right }
+
+    /// A small picture on a player's screen, drawn over the game like the hotbar is.
+    record screen-picture {
+        /// 1 to 96 each. One pixel is one pixel of the game's own interface, so a picture
+        /// grows with the player's GUI scale.
+        width: u8,
+        height: u8,
+        /// `width` times `height` pixels, row by row from the top left: 0xAARRGGBB, seen
+        /// through where the alpha (AA) is below 0x80 and solid elsewhere. At most 128
+        /// different colours; the fewer colours and the longer the runs of one colour, the
+        /// less there is to send.
+        pixels: list<u32>,
+        corner: screen-corner,
+        /// How far from the corner, in the same pixels: inwards from the side (for `top`:
+        /// to the right of the middle, negative to the left), and down from the top.
+        x: s32,
+        y: u8,
+    }
+
+    /// A pointer or a sign on a map picture (`server.set-map-markers`).
+    record map-marker {
+        /// The vanilla marker: `minecraft:player`, `minecraft:red_x`,
+        /// `minecraft:banner_blue`, `minecraft:village_plains`.
+        icon: string,
+        /// Where on the picture, in its pixels (0 to 128 from the top left).
+        x: f32,
+        y: f32,
+        /// Which way it points, in degrees (0 is down, as a player who looks south).
+        rotation: f32,
+        /// Text under it.
+        label: option<string>,
+    }
+
+    /// The blocks of a chunk, all at once.
+    record chunk-blocks {
+        /// The y of the lowest layer in `blocks`.
+        min-y: s32,
+        /// Every block state in the chunk, as `get-block` names it.
+        palette: list<string>,
+        /// The colour vanilla's maps give each of them, 0xRRGGBB (0: maps look through it,
+        /// as through glass).
+        map-colors: list<u32>,
+        /// The place in `palette` of every block, by `x + z * 16 + (y - min-y) * 256` with
+        /// x and z from 0 to 15. It ends above the highest layer of sixteen that holds
+        /// anything; all above it is air.
+        blocks: list<u16>,
+        /// The light at each of those places: the light of blocks in the low four bits, the
+        /// light of the sky in the high four.
+        light: list<u8>,
+        /// The y of the highest block that is not air in each column, by `x + z * 16`
+        /// (below `min-y`: the column is empty).
+        surface: list<s32>,
+        /// The names of the biomes in `surface-biomes`.
+        biomes: list<string>,
+        /// The place in `biomes` of the biome at the surface of each column.
+        surface-biomes: list<u8>,
+    }
+
+    /// Chunks that changed (`server.changed-chunks`).
+    record chunk-changes {
+        /// Pass this next time to hear only of what changes from here on.
+        upto: u64,
+        chunks: list<chunk-pos>,
+    }
+
     /// A plugin's answer to an event.
     enum outcome {
         /// The plugin does not handle this kind of event, so Flint stops sending it.
@@ -1061,6 +1210,37 @@ interface types {
         allow,
         /// Refuse them, with this reason on their screen.
         deny(string),
+    }
+
+    /// A plugin's answer to a player or mob about to be hurt.
+    variant damage-outcome {
+        unhandled,
+        allow,
+        /// It is not hurt at all.
+        cancel,
+        /// It is hurt this much instead, before armor, shields and effects count, as the
+        /// amount in the event is. Plugins asked after this one see the new amount. Zero
+        /// or less is the same as `cancel`, except for a hit that did no damage to begin
+        /// with (a snowball), which then goes on as it was.
+        change(f32),
+    }
+
+    /// A plugin's answer to something a player fished up.
+    variant fish-outcome {
+        unhandled,
+        allow,
+        /// Nothing is on the hook, and there is no experience for it.
+        cancel,
+        /// This is on the hook instead.
+        replace(item-stack),
+    }
+
+    /// A plugin's answer to how long a fish takes to notice a bobber.
+    variant fish-wait-outcome {
+        unhandled,
+        allow,
+        /// It takes this many ticks instead (at least 1).
+        change(u32),
     }
 
     /// A plugin's answer to an explosion.
@@ -1132,7 +1312,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1214,6 +1394,35 @@ interface server {
     /// `content`, which runs before there are any).
     icon: func(id: string) -> option<string>;
 
+    // ----- pictures and maps -----
+
+    /// Put a picture on a player's screen, or change the one that is there. `id` is the
+    /// plugin's own name for it. Changing it sends the whole picture again, so change it no
+    /// more than a few times a second, and only when it looks different.
+    ///
+    /// Java only, for players who took the server's resource pack: the pack draws it (say
+    /// so in `content`: `pictures`). Bedrock cannot draw pictures sent by a server on the
+    /// screen; there, and for everyone else, a map in the hand does the same work
+    /// (`new-map`). Fails when the player cannot see pictures (`can-show-pictures`), or
+    /// says what is wrong with the picture.
+    show-picture: func(player: s32, id: string, picture: screen-picture) -> result<_, string>;
+    hide-picture: func(player: s32, id: string);
+    /// Whether `show-picture` works for this player.
+    can-show-pictures: func(player: s32) -> bool;
+    /// Make a map whose picture this plugin draws, 128 by 128 pixels: returns its map id.
+    /// Give it to players as a filled map that carries the id,
+    /// `minecraft:filled_map` with the components `{"minecraft:map_id":7}`. Players of both
+    /// editions see it in the hand, in the off hand and in item frames. The game draws
+    /// nothing on it, and the world keeps it, so remember the id and use it again.
+    new-map: func() -> result<s32, string>;
+    /// Draw a rectangle of a map this plugin made: `width` times `height` pixels,
+    /// 0xAARRGGBB row by row, blank where the alpha is below 0x80. Maps have about 240
+    /// colours: each pixel gets the nearest. Players who carry the map see it at the next
+    /// tick; only what changed is sent.
+    draw-map: func(id: s32, x: u8, y: u8, width: u8, height: u8, pixels: list<u32>) -> result<_, string>;
+    /// Set the markers on a map this plugin made (at most 64), in place of those it had.
+    set-map-markers: func(id: s32, markers: list<map-marker>) -> result<_, string>;
+
     // ----- the player's state -----
 
     /// Move a player or any other entity, to another dimension too. (There it gets a new id,
@@ -1282,6 +1491,24 @@ interface server {
     entities: func(dimension: dimension) -> list<entity>;
     /// The entities within `radius` blocks of a point.
     entities-near: func(center: location, radius: f64) -> list<entity>;
+    /// Why a mob is in the world, by the game's own names: `natural`, `chunk_generation`,
+    /// `spawner`, `trial_spawner`, `structure`, `breeding`, `mob_summoned`, `jockey`,
+    /// `event`, `conversion`, `reinforcement`, `triggered`, `bucket`, `spawn_item_use` (a
+    /// spawn egg), `command` (`/summon` and `spawn-entity`), `dispenser`, `patrol`. Known
+    /// from `on-entity-spawn` until the mob is put away with its chunk; after that `load`
+    /// (`dimension_travel` for one that came through a portal). None for anything that is
+    /// not a mob or is gone.
+    spawn-reason: func(id: s32) -> option<string>;
+    /// What a mob holds and wears, in the order of `equipment-slot`: main hand, off hand,
+    /// feet, legs, chest, head. An empty list for players (`inventory` has theirs) and for
+    /// anything that is not alive.
+    equipment: func(id: s32) -> list<option<item-stack>>;
+    /// Give a mob something to hold or wear (none: nothing), a plugin's own items too.
+    /// `drop-chance` is how likely it drops when a player kills the mob: 0 never, 1 always
+    /// (worn down, as vanilla does it), 2 always and undamaged; none leaves the slot's
+    /// chance as it was (0.085 for most mobs). Fails for an unknown item, and for players
+    /// and anything that is not alive.
+    set-equipment: func(id: s32, slot: equipment-slot, item: option<item-stack>, drop-chance: option<f32>) -> result<_, string>;
     /// Spawn an entity (`minecraft:zombie`), with vanilla entity data as SNBT if wanted
     /// (`{NoAI:1b,CustomName:"Bob"}`). Returns its id.
     spawn-entity: func(kind: string, at: location, data: option<string>) -> result<s32, string>;
@@ -1318,6 +1545,62 @@ interface server {
     /// Change the stack a dropped item (`minecraft:item`) holds, in place: it keeps its
     /// position, motion and age. A count of 0 removes it. Fails for other entities.
     set-item-entity: func(id: s32, item: item-stack) -> result<_, string>;
+
+    // ----- riding -----
+
+    /// Seat a player or mob on another entity (what `/ride ... mount` does): a mob, a boat,
+    /// a display, one of the plugin's models. The rider goes where it goes, `teleport`
+    /// included. It gets off what it rode before. Fails when either is not there, they are
+    /// in different dimensions, or the vehicle takes no riders (players, markers).
+    mount: func(entity: s32, vehicle: s32) -> result<_, string>;
+    /// Get a player or mob off what it rides. False when it rides nothing. (Players also
+    /// get off by sneaking, as from any mount.)
+    dismount: func(entity: s32) -> bool;
+    /// What a player or mob rides, if anything.
+    vehicle: func(entity: s32) -> option<s32>;
+    /// Who rides an entity, the first seat first.
+    passengers: func(entity: s32) -> list<s32>;
+    /// The movement keys a player holds right now, for steering a vehicle of the plugin's
+    /// own. They are followed on both editions while the player rides something, in any seat; on
+    /// foot a Bedrock player holds none. Nothing for anyone who is not online.
+    held-keys: func(player: s32) -> option<player-keys>;
+
+    // ----- moving structures -----
+
+    /// Make a moving structure out of nothing: these blocks, the middle of the one at 0 0 0
+    /// at `at` (the middle of a block is at x.5 y.5 z.5). Returns its entity id. It stands
+    /// still until it is told to move. At most 2048 blocks.
+    ///
+    /// A structure is one entity, saved with the world wherever it is. Players see its
+    /// blocks move and turn smoothly, lit as the place they are in, and pass through them:
+    /// it is not solid, nobody can stand on it, and its blocks do nothing until they are
+    /// put down.
+    spawn-structure: func(blocks: list<structure-block>, at: location) -> result<s32, string>;
+    /// Pick blocks up from the world as a moving structure, with what they hold (a chest
+    /// keeps its items). They all are in `middle`'s dimension; `middle` is the block it
+    /// turns round, one of them or not. Places with nothing in them are left out, and water
+    /// that stood in a block stays behind. Nothing drops, but what was fixed to one of the
+    /// blocks and is not picked up with it falls off as usual.
+    lift-structure: func(blocks: list<block-pos>, middle: block-pos) -> result<s32, string>;
+    /// Keep a structure moving and turning like this until it is told something else. All
+    /// zeros stops it. It waits where the world ahead of it is not loaded.
+    drive-structure: func(id: s32, motion: structure-motion) -> result<_, string>;
+    /// Send a structure to a place (of the middle of the block it turns round) and a turn,
+    /// evenly and the short way round, there in `ticks` ticks; then `on-structure-arrive`
+    /// comes. 0 puts it there at once, without the event.
+    move-structure: func(id: s32, to: vec3, turn: turn, ticks: u32) -> result<_, string>;
+    /// Put a structure's blocks back into the world where it is now, each on the nearest
+    /// place and turned the nearest way it can stand, with what they hold; the structure is
+    /// gone then. Grass, water and the like make way. Fails, and leaves the structure as it
+    /// is, when another block is in the way of one of them.
+    land-structure: func(id: s32) -> result<_, string>;
+    /// Where a structure is now. None for any other entity.
+    get-structure: func(id: s32) -> option<structure>;
+    /// The blocks of a structure as they were before any turn.
+    structure-blocks: func(id: s32) -> list<structure-block>;
+    /// The moving structures in the loaded world, whoever made them. (Entity ids change with
+    /// a restart, `get-entity`'s uuid does not: keep that to find one again.)
+    structures: func() -> list<s32>;
 
     // ----- models -----
 
@@ -1398,6 +1681,25 @@ interface server {
     /// breaking or changing, and 20 seconds without a call. Only a look: breaking the block
     /// at the end is `break-block`.
     show-cracks: func(pos: block-pos, progress: option<f32>) -> result<_, string>;
+
+    // ----- whole chunks -----
+
+    /// Every block of a chunk at once, with light, heights and biomes: for maps, scans and
+    /// copies, where asking block by block would take far too long. Reads the chunk from
+    /// the world's files when it is not in memory (which takes a millisecond or two). None
+    /// for a chunk that has not been made yet; this never makes one.
+    read-chunk: func(chunk: chunk-pos) -> option<chunk-blocks>;
+    /// The parts of a dimension that were ever saved, as (x, z) of regions: squares of 32
+    /// by 32 chunks (chunk coordinates divided by 32, rounded down).
+    saved-regions: func(dimension: dimension) -> list<tuple<s32, s32>>;
+    /// The chunks of a region that are in the world's files.
+    saved-chunks: func(dimension: dimension, region-x: s32, region-z: s32) -> list<chunk-pos>;
+    /// The chunks in which a block changed, whatever changed it, and the ones that were just
+    /// made, since the call that returned `since` (0 the first time: Flint starts keeping
+    /// count then, and the answer is empty). The count begins again when the server starts, so
+    /// do not store it: begin with 0 whenever the plugin is enabled. (A `since` above the
+    /// count is taken as 0.) Much cheaper than hearing of every change (`on-block-change`).
+    changed-chunks: func(dimension: dimension, since: u64) -> chunk-changes;
 
     // ----- the world -----
 
@@ -1518,6 +1820,30 @@ interface server {
     /// Whether the owner allowed this plugin to send requests to this address.
     http-allowed: func(url: string) -> bool;
 
+    // ----- a web site -----
+    //
+    // A plugin can show web pages: a map, a shop, statistics. The server answers the
+    // browsers, on threads of its own, with files from the plugin's folder and pages the
+    // plugin set; no visitor ever makes the plugin run. It listens only where the server's
+    // owner says so in flint.toml:
+    //
+    //     [plugins.web]
+    //     maps = "0.0.0.0:8123"
+    //
+    // Everyone who can reach that address can read what the plugin puts there.
+
+    /// The address the owner gave this plugin's web site (`0.0.0.0:8123`); none when the
+    /// owner gave it none. The calls below work either way.
+    web-address: func() -> option<string>;
+    /// Show the files under `folder` (in the plugin's own folder) at `path`: with
+    /// `/tiles` and `web/tiles`, the file `web/tiles/a/b.png` is at `/tiles/a/b.png`. Files
+    /// may come, change and go at any time. Names that start with a dot are not shown.
+    web-folder: func(path: string, folder: string) -> result<_, string>;
+    /// Set the page at `path` (`/`, `/app.js`, `/live.json`) to this text or data, or take
+    /// it away (`body` none). It comes before a file at the same path. At most 16 MiB of
+    /// pages in all.
+    web-page: func(path: string, content-type: string, body: option<list<u8>>) -> result<_, string>;
+
     // ----- other plugins -----
 
     /// Send a message to every other plugin's `on-message` event, once this call into
@@ -1528,7 +1854,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, form-response, menu-click, http-response};
+    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response};
 
     // ----- players coming and going -----
 
@@ -1592,11 +1918,21 @@ interface events {
     /// it was).
     on-book-sign: func(player: player, title: string, pages: list<string>) -> outcome;
 
+    /// A player reels in a catch; `at` is where the bobber floats. Sent for each stack the
+    /// catch holds (one, with vanilla's loot tables), before it appears. Can be cancelled
+    /// or replaced.
+    on-fish: func(player: player, at: location, item: item-stack) -> fish-outcome;
+    /// A player's bobber starts to wait for a fish; `ticks` is how long until one comes
+    /// near (it then takes 1 to 4 seconds to reach the hook). Lure is already counted,
+    /// and rain and a roof over the water still change the pace. Can be changed.
+    on-fish-wait: func(player: player, at: location, ticks: u32) -> fish-wait-outcome;
+
     // ----- life and death -----
 
     /// A player is about to take damage (`cause` is the vanilla damage type, such as
-    /// `minecraft:fall`; `attacker` is the entity id of who did it). Can be cancelled.
-    on-damage: func(player: player, amount: f32, cause: string, attacker: option<s32>) -> outcome;
+    /// `minecraft:fall`; `attacker` is the entity id of who did it). `amount` is before
+    /// armor, shields and effects. Can be cancelled or changed.
+    on-damage: func(player: player, amount: f32, cause: string, attacker: option<s32>) -> damage-outcome;
     /// A player died, with the death message shown to everyone.
     on-death: func(player: player, message: string) -> outcome;
     /// A player came back to life.
@@ -1610,8 +1946,8 @@ interface events {
     on-entity-spawn: func(entity: entity) -> outcome;
     /// A mob is about to take damage, from anything: a player, another mob, an
     /// explosion, a fall, fire, lava, drowning (players have `on-damage`). Can be
-    /// cancelled.
-    on-entity-damage: func(entity: entity, amount: f32, cause: string, attacker: option<s32>) -> outcome;
+    /// cancelled or changed.
+    on-entity-damage: func(entity: entity, amount: f32, cause: string, attacker: option<s32>) -> damage-outcome;
     /// A mob died (players have `on-death`).
     on-entity-death: func(entity: entity, killer: option<s32>) -> outcome;
     /// A projectile (an arrow, trident, snowball, egg, potion, fireball, wind charge...)
@@ -1660,6 +1996,10 @@ interface events {
     /// such a block with items in it comes into play, after a restart too, so that a
     /// machine can go on with its work.
     on-contents-change: func(pos: block-pos, block: string) -> outcome;
+    /// A moving structure got to where `move-structure` sent it. After a restart or a time
+    /// in which its place was not loaded it goes on its way by itself, and this still comes
+    /// when it is there: the moment to put it down (`land-structure`).
+    on-structure-arrive: func(id: s32) -> outcome;
 
     // ----- forms -----
 

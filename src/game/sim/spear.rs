@@ -354,7 +354,7 @@ impl Sim {
             if st.hurts {
                 let blow = mob::Damage { breach: weapon.enchantment("breach"), ..mob::Damage::by(DamageKind::Spear, id) };
                 let living = self.mobs.list.get(&body).is_some_and(|m| m.t.has(MobType::LIVING)) && part.is_none();
-                let Some((h, dealt)) = self.strike_mob(id, body, part, blow, total, if living { fire } else { 0 }, push) else { return false };
+                let Some((h, dealt, total)) = self.strike_mob(id, body, part, blow, total, if living { fire } else { 0 }, push) else { return false };
                 hurt = h;
                 if hurt {
                     self.dealt_stats(id, dealt);

@@ -124,9 +124,6 @@ static VOXEL_SHAPES_RAW: &[u8] = include_bytes!("../../assets/bedrock_voxel_shap
 /// wool and concrete slabs and stairs, ...), which the game only knows from the server.
 /// Recorded from Bedrock Dedicated Server 1.26.71.1 with `tools/nethernet_bot blocks`.
 static BLOCK_DEFINITIONS: &[u8] = include_bytes!("../../assets/bedrock_block_definitions.bin");
-/// The body of BiomeDefinitionList: vanilla's 90 biomes by name, recorded from Bedrock
-/// Dedicated Server 1.26.71.1 with `tools/nethernet_bot payload <dump> 122`.
-static BIOME_DEFINITIONS: &[u8] = include_bytes!("../../assets/bedrock_biome_definitions.bin");
 
 /// Data shared by all Bedrock connections, built once.
 pub struct Shared {
@@ -152,9 +149,9 @@ impl Shared {
         item_registry.uvar(ITEM_REGISTRY);
         item_registry.extend_from_slice(&items);
 
-        let mut biomes = Vec::with_capacity(BIOME_DEFINITIONS.len() + 2);
+        let mut biomes = Vec::new();
         biomes.uvar(BIOME_DEFINITION_LIST);
-        biomes.extend_from_slice(BIOME_DEFINITIONS);
+        biomes.extend_from_slice(&super::biomes::body());
 
         let mut d = Deflater::new(9);
         let oidc = cfg.online_mode.then(|| Arc::new(super::auth::OidcKeys::new(super::VERSION_NAME)));
@@ -890,7 +887,7 @@ impl Conn {
         self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
         // The resource pack built from what plugins add (their items' icons and names),
         // if they add anything: the client downloads it over this connection.
-        let pack = content::get().map(|c| &c.bedrock);
+        let pack = content::get().and_then(|c| c.bedrock_pack());
         let required = pack.is_some() && self.cfg.plugins.require_pack;
         self.send(RESOURCE_PACKS_INFO, |b| {
             b.bool(required);
@@ -920,7 +917,7 @@ impl Conn {
     /// ResourcePackStack: the packs the client applies, in order (the plugin pack if
     /// there is one), which ends the pack exchange.
     fn pack_stack(&mut self) {
-        let pack = content::get().map(|c| &c.bedrock);
+        let pack = content::get().and_then(|c| c.bedrock_pack());
         let required = pack.is_some() && self.cfg.plugins.require_pack;
         self.send(RESOURCE_PACK_STACK, |b| {
             b.bool(required);
@@ -941,7 +938,7 @@ impl Conn {
     /// how the plugin pack will arrive. The client then asks for it piece by piece.
     /// False when it asked for nothing this server has.
     fn pack_offer(&mut self, wanted: &[String]) -> bool {
-        let Some(p) = content::get().map(|c| &c.bedrock) else { return false };
+        let Some(p) = content::get().and_then(|c| c.bedrock_pack()) else { return false };
         let id = p.id.to_string();
         if !wanted.iter().any(|w| w.split('_').next().is_some_and(|u| u.eq_ignore_ascii_case(&id))) {
             log::debug!("bedrock {}: asked for packs {wanted:?}, not the server's {id}", self.link.peer());
@@ -962,7 +959,7 @@ impl Conn {
 
     /// One piece of the plugin pack, as the client asked for it.
     fn pack_chunk(&mut self, pack_id: &str, index: u32) -> io::Result<()> {
-        let Some(p) = content::get().map(|c| &c.bedrock) else { return Err(err("no pack to send")) };
+        let Some(p) = content::get().and_then(|c| c.bedrock_pack()) else { return Err(err("no pack to send")) };
         let start = index as usize * PACK_CHUNK;
         if start >= p.zip.len() || !pack_id.split('_').next().is_some_and(|u| u.eq_ignore_ascii_case(&p.id.to_string())) {
             return Err(err("bad resource pack chunk request"));
@@ -1146,6 +1143,8 @@ impl Conn {
                 }
             }
             (Stage::Playing, INTERACT) => self.interact(r).map_err(derr)?,
+            (Stage::Playing, BLOCK_PICK_REQUEST) => self.pick_block(r).map_err(derr)?,
+            (Stage::Playing, ACTOR_PICK_REQUEST) => self.pick_actor(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, CONTAINER_CLOSE) => self.container_close(r).map_err(derr)?,
             (Stage::Playing, MAP_INFO_REQUEST) => {
                 // The pixels the client lists are only a checksum of what it has; it gets
@@ -1284,7 +1283,7 @@ impl Conn {
             b.u8(0);
         });
         self.send(VOXEL_SHAPES, |b| b.extend_from_slice(VOXEL_SHAPES_RAW));
-        let flat = self.dim == Dim::Overworld && self.world.is_flat();
+        let flat = self.world.is_flat_world();
         let dim = self.dim.bedrock_id();
         let hardcore = self.cfg.hardcore;
         let difficulty = if hardcore { 3 } else { self.cfg.difficulty_id() as i32 };
@@ -1843,8 +1842,11 @@ impl Conn {
             self.predicts_vehicle = false;
             self.paddles_sent = (false, false);
             self.steer_sent = None;
-            self.ride_sent = None;
             self.ride_jump = None;
+            // The keys are followed only while riding: none stays held for whoever gets off.
+            if self.ride_sent.take().is_some() {
+                self.game.send(ToGame::Input { id: self.id, keys: 0, stick: [0.0; 2], server: false });
+            }
         }
         self.vehicle = v;
     }
@@ -1853,32 +1855,50 @@ impl Conn {
     /// client when it predicts its vehicle (the input then carries where the boat is), and by
     /// the server from the keys held when it does not.
     fn vehicle_input(&mut self, has: impl Fn(u32) -> bool, at: [f32; 3], stick: [f32; 2], touch_classic: bool, rot: Option<(f32, f32)>) {
-        let Some((v, true)) = self.vehicle else {
+        let Some((v, first)) = self.vehicle else {
             self.predicts_vehicle = false;
             return;
         };
-        let Some(ty) = self.mobs.get(&v).map(|m| m.ty) else { return };
-        if !super::mobs::is_boat(ty) {
-            // Anything else gets the walking keys, as Java's PLAYER_INPUT gives them (a
-            // minecart is nudged along its rails by them), and the stick itself: a living
-            // mount is moved by the server from these, unless the client says that it
-            // moves the mount.
-            use crate::game::mob::vehicle::boat::key;
-            let jump = has(INPUT_JUMP_DOWN) || has(INPUT_JUMP_CURRENT_RAW);
-            let mut keys = if jump { key::JUMP } else { 0 };
-            for (on, k) in [(stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT)] {
-                if on {
-                    keys |= k;
-                }
+        let ty = self.mobs.get(&v).map(|m| m.ty);
+        let boat = ty.is_some_and(super::mobs::is_boat);
+        // In a boat, the two paddle buttons of the classic touch controls stand for the stick
+        // (both row ahead).
+        let stick = if boat && touch_classic {
+            match (has(INPUT_PADDLE_LEFT), has(INPUT_PADDLE_RIGHT)) {
+                (true, true) => [0.0, 1.0],
+                (true, false) => [-1.0, 0.0],
+                (false, true) => [1.0, 0.0],
+                _ => [0.0, 0.0],
             }
-            let living = crate::game::mob::types::get(ty).is_a(crate::game::mob::types_gen::base::MOB);
-            let predicted = living && has(INPUT_CLIENT_PREDICTED_VEHICLE);
+        } else {
+            stick
+        };
+        // Every rider's walking keys, as Java's PLAYER_INPUT gives them, whatever the seat (a
+        // minecart is nudged along its rails by them, plugins read them), and the stick
+        // itself: a living mount is moved by the server from its first rider's, unless the
+        // client says that it moves the mount.
+        use crate::game::mob::vehicle::boat::key;
+        let jump = has(INPUT_JUMP_DOWN) || has(INPUT_JUMP_CURRENT_RAW);
+        let mut keys = if jump { key::JUMP } else { 0 };
+        for (on, k) in [(stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT), (has(INPUT_SPRINT_DOWN), key::SPRINT)] {
+            if on {
+                keys |= k;
+            }
+        }
+        let living = ty.is_some_and(|ty| crate::game::mob::types::get(ty).is_a(crate::game::mob::types_gen::base::MOB));
+        let predicted = first && living && has(INPUT_CLIENT_PREDICTED_VEHICLE);
+        let sent = (keys, stick, first && !boat && !predicted);
+        if self.ride_sent != Some(sent) {
+            self.ride_sent = Some(sent);
+            self.game.send(ToGame::Input { id: self.id, keys, stick, server: sent.2 });
+        }
+        if !first {
+            self.predicts_vehicle = false;
+            return;
+        }
+        let Some(ty) = ty else { return };
+        if !boat {
             self.predicts_vehicle = predicted;
-            let sent = (keys, stick, !predicted);
-            if self.ride_sent != Some(sent) {
-                self.ride_sent = Some(sent);
-                self.game.send(ToGame::Input { id: self.id, keys, stick, server: !predicted });
-            }
             if !predicted {
                 self.ride_jump = None;
                 return;
@@ -1926,19 +1946,8 @@ impl Conn {
             }
             self.steer_sent = None;
         } else {
-            // The keys, as Geyser's own boat simulation reads them: the move vector, or the
-            // two paddle buttons of the classic touch controls (both row ahead).
-            use crate::game::mob::vehicle::boat::key;
-            let (x, y) = if touch_classic {
-                match (has(INPUT_PADDLE_LEFT), has(INPUT_PADDLE_RIGHT)) {
-                    (true, true) => (0.0, 1.0),
-                    (true, false) => (-1.0, 0.0),
-                    (false, true) => (1.0, 0.0),
-                    _ => (0.0, 0.0),
-                }
-            } else {
-                (stick[0], stick[1])
-            };
+            // The keys, as Geyser's own boat simulation reads them.
+            let [x, y] = stick;
             let mut keys = 0;
             if y > 0.35 {
                 keys |= key::UP;
@@ -2060,6 +2069,10 @@ impl Conn {
                     MobUpdate::Head { head_yaw, .. } => p.head_yaw = *head_yaw,
                     MobUpdate::Flight { pos, yaw, pitch, .. } => {
                         p.pos = *pos;
+                        // (A structure's block is shown this far from where it is said to be.)
+                        if let Some(crate::game::mob::decor::moving::Piece::Block { at, .. }) = p.data.piece {
+                            p.pos = [pos[0] - at[0] as f64, pos[1] - at[1] as f64, pos[2] - at[2] as f64];
+                        }
                         p.yaw = *yaw;
                         p.pitch = *pitch;
                     }
@@ -3226,17 +3239,6 @@ mod voxel_shape_tests {
         assert_eq!(r.uvar().unwrap(), 125);
         assert_eq!(r.str(256).unwrap(), "minecraft:black_concrete_double_slab");
         assert_eq!(r.u8().unwrap(), 10); // a compound follows
-    }
-
-    /// The biome list holds vanilla's 90 biomes (each with the "keep the game's id" -1).
-    #[test]
-    fn biome_definitions_are_vanilla() {
-        let mut r = Reader::new(super::BIOME_DEFINITIONS);
-        assert_eq!(r.uvar().unwrap(), 90);
-        r.take(2).unwrap(); // name index
-        assert_eq!(r.u16_le().unwrap(), 0xffff);
-        let names = String::from_utf8_lossy(super::BIOME_DEFINITIONS);
-        assert!(names.contains("minecraft:plains") && names.contains("minecraft:cherry_grove"));
     }
 }
 

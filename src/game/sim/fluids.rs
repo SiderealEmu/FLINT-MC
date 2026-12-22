@@ -209,7 +209,7 @@ impl Sim {
 
     /// `EnvironmentAttributes.FAST_LAVA`: the Nether.
     pub(super) fn fast_lava(&self) -> bool {
-        self.dim() == crate::world::dim::Dim::Nether
+        crate::world::dimtype::get(self.dim()).fast_lava
     }
 
     /// Vanilla `getTickDelay`.
@@ -541,8 +541,11 @@ impl Sim {
 
     /// A fluid inside a block hears that a neighbour changed. Liquid blocks tick when they or
     /// the neighbour are a source (`LiquidBlock.updateShape`); waterlogged blocks, kelp,
-    /// seagrass and bubble columns always do.
+    /// seagrass and bubble columns always do, tall seagrass never (it has no `updateShape`).
     pub(super) fn fluid_shape_update(&mut self, state: u16, p: P, fluid: u8, dir: u8, nstate: u16) {
+        if kind::block(state) == names().tall_seagrass {
+            return;
+        }
         let liquid = kind::of(state) == Kind::Liquid;
         if !liquid || fluid::of(state).source || fluid::of(nstate).source {
             let d = self.fluid_tick_delay(fluid);

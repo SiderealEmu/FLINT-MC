@@ -272,8 +272,8 @@ impl Sim {
         }
         match self.strike_mob(player, target, None, mob::Damage::by(DamageKind::PlayerAttack, player), 0.0, 0, |_, _, _| {}) {
             // Bedrock's frames are blocks: nobody hears a blow there.
-            Some((true, _)) if !frame => self.attached_hit_sound(player),
-            Some((false, _)) => return false,
+            Some((true, ..)) if !frame => self.attached_hit_sound(player),
+            Some((false, ..)) => return false,
             _ => {}
         }
         true

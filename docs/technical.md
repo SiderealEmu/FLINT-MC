@@ -432,6 +432,19 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   sprinting or riding players and whoever hit them, peek out now and then, and come out four
   seconds after the danger has gone; the shell takes more than half of a blow. They shed
   scutes, and give one to a brush in a hand or a dispenser.
+- Copper golems (both editions), ported from vanilla 26.4.1: they take up to 16 items from
+  the nearest copper chest and look for a chest or trapped chest that is empty or holds the
+  same item, remembering where they were (ten chests) and what they could not reach; the
+  chest's lid goes up for a second or two, and comes down also when the golem dies or is
+  startled. They queue at a chest someone has open and leave locked and blocked ones alone.
+  They rust over 7 hours a stage and in the end stand still as a statue; honeycomb stops
+  that, an axe takes off wax and rust, lightning rust. A pumpkin on any copper block builds
+  one (also from a dispenser) and turns the copper into a copper chest. Statues are posed by
+  hand, read by comparators and woken with an axe. An iron golem sometimes gives one a poppy,
+  which shears take off again. Code: `src/game/mob/kinds/copper_golem.rs`,
+  `src/game/sim/copper_golem.rs`.
+- Copper chests keep their contents when they rust, are waxed or scraped, and join copper
+  chests of another age, both becoming the less rusted one (`src/game/place.rs`).
 - Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
   voice, a bee's nectar and the like, defined and sent as Mojang's server does
   (src/bedrock/properties.rs).
@@ -519,9 +532,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   cart where each way ends. The world keeps its experiments in level.dat
   (`enabled_features`, as vanilla does; `game/features.rs`), Java clients are told of them
   as they join, `/datapack` lists only packs whose experiments are on and refuses the
-  others with vanilla's words. Vanilla's other two experiments (`trade_rebalance`,
-  `redstone_experiments`) are not played yet: a world asked for with them is made without
-  them, with a warning in the log.
+  others with vanilla's words. The `trade_rebalance` experiment works the same way: its
+  villager trades by biome and its chest loot come out of the server jar with the rest of
+  vanilla's data. The third one, `redstone_experiments`, is not played yet: a world asked
+  for with it is made without it, with a warning in the log.
 - What lands after a fall with someone on it passes the fall on, as in vanilla: riders of
   carts and of most mobs take it like a fall of their own, a horse's rider only when it
   hurt the horse, and a boat's never.
@@ -683,9 +697,27 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   arguments from NBT, storage, blocks or entities), `return`, `return run`, `execute if
   function`, function tags with `#minecraft:load` and `#minecraft:tick`, `/schedule` (saved
   in `scheduled_events.dat`), `/datapack` and `/reload`, within `max_command_sequence_length`.
-  Other data pack contents (recipes, loot tables, advancements, worldgen) still come from
-  the built-in vanilla data. The remaining commands (locate, place,
-  advancement and the rest) are being added.
+  Recipes, loot tables, item modifiers, predicates, advancements, tags and structure
+  templates come from the packs too, and `/reload` puts all of it in place or, when a file
+  is broken, none of it.
+- What vanilla reads from data packs once, before the world opens, Flint reads then too
+  (`game/sim/commands/start_packs.rs`, `data/start_files.rs`): world generation (noise
+  settings, density functions, material rules, biomes, features, carvers, structures and
+  their pools and processors, world presets), `dimension/` files for the Overworld, the
+  Nether and the End, dimension types, enchantments, paintings, jukebox songs, trims, banner
+  patterns, damage types, villager trades, animal variants and the other registries.
+  Joining Java players are told of the new entries exactly as vanilla tells them. Bedrock
+  players get new biomes with their colours; a pack's own enchantment is a line of text on
+  the item there, its songs and paintings are shown by vanilla ones. A file that cannot be
+  used stops the start with vanilla's report of every error, since half a pack would leave
+  its mark on the world for good; `--safeMode` starts with vanilla's data alone. These files
+  never change while the server runs: `/reload` leaves them alone, and a live update is
+  refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
+  vanilla and Flint and compares blocks, biomes and structures.
+  Not there yet: dimensions besides the three, heights other than vanilla's, and what a
+  pack's own enchantments do.
+- World types (`level_type`): any world preset, vanilla's or a pack's, the debug world with
+  every block state among them.
 - The default game mode is survival, on easy difficulty, with PvP on.
 - Plugins: WebAssembly plugins in Flint's own format ([`plugin-sdk/`](../plugin-sdk)). Drop a
   `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
@@ -790,6 +822,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `equippable`, `attribute_modifiers`, `max_damage`, `enchantable`), made once per item
   and added to the stack as it is sent, not saved with it; Bedrock clients get the
   matching components in the item list and, for armour, an attachable in the pack.
+  Armour with a look of its own (`worn-look`) brings its picture: Java gets an equipment
+  asset of its own in the pack (`assets/<plugin>/equipment/<item>.json`, with a second
+  picture for babies, whose model has another layout) and Bedrock an attachable that puts
+  the picture on the armour geometry. Undead mobs wearing a head piece that does not shade
+  (`shades: false`: masks, hair) burn in daylight as if bare-headed. Mobs wear what
+  `set-equipment` gives them through the same slots as vanilla gear, so both editions
+  see it, it wears down, and it drops by the slot's drop chance.
   Permissions: a plugin declares rights of its own (`gems.give`) with a default operator
   level, and its commands may name one instead of a level; the owner gives and takes
   them per player and per group with `/perm`, kept in `permissions.json` (groups inherit
@@ -906,6 +945,9 @@ max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped
 require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
+
+[plugins.web]             # where a plugin may show its web site, by plugin id (nowhere by default)
+# maps = "0.0.0.0:8123"
 
 [tuning]                  # device-aware tuning, see below
 enabled = true
@@ -1540,6 +1582,15 @@ identity, so a login naming a player who is already on the console is taken as a
 - Item components: [`tools/item_bot.py`](../tools/item_bot.py) gives an operator one item per
   case with `/give` and records the bytes it arrives as; its `diff` holds Flint's against a
   real vanilla server's. The layouts are in `src/game/wire.rs`, one table for both ways.
+- Every block and item: [`tools/sweep_bot.py`](../tools/sweep_bot.py) has sixteen robot
+  players place every item and click, dig, power, wet, shoot at, cover and stack every block,
+  bare-handed and with every tool, and records the blocks, sounds, level events and entities
+  that come of it; its `diff` holds Flint's file against vanilla's. A full run is about 40,000
+  cases. [`tools/data_bot.py`](../tools/data_bot.py) does the like for items that carry data
+  (placed, picked, broken) and for loot: 70 loot tables with five seeds each fill a barrel
+  with the same items in the same slots on both. `src/game/block_data.rs` holds what a block
+  entity and its item share. Middle clicks (`src/game/sim/pick.rs`) are compared with BDS by
+  the `pick` script of `tools/bedrock_diff`.
 - **Statistics.** Unit tests cover the counters and their save file, the four clocks and
   what a death resets, each way of moving, scores following a statistic, the answer to a
   request, and clicks, kills and sleep counted by the game itself.
@@ -1560,12 +1611,13 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (229 checks) and `bplugin.js` (129 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (275 checks) and `bplugin.js` (153 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
-  [`menus`](../plugin-sdk/examples/menus/src/lib.rs) and
-  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) plugins from a Java and a Bedrock
+  [`menus`](../plugin-sdk/examples/menus/src/lib.rs),
+  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) and
+  [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and
@@ -1598,7 +1650,9 @@ identity, so a login naming a player who is already on the console is taken as a
   states the pack gives their models, real leaves never are, and a rod turns in the
   shaft's place until it is broken; a gem crusher opens as a chest with its name, crushes
   the ore put into it while its screen is open and glows meanwhile, is filled and emptied by hoppers and goes on
-  with its work after a reload; on Bedrock the blocks are in StartGame's block list
+  with its work after a reload; logs picked up as one go up and tip over, as block displays
+  riding one entity on Java and falling blocks on Bedrock, and are blocks again where they
+  end, turned, or back where they were when something is in the way; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For

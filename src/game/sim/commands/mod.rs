@@ -32,6 +32,7 @@ mod mobcmd;
 mod packcheck;
 mod packs;
 mod packtags;
+pub mod start_packs;
 mod place;
 mod props;
 pub(super) use props::face_step;
@@ -49,7 +50,7 @@ mod spectate;
 mod tick;
 pub(in crate::game::sim) mod triggers;
 mod visual;
-mod world;
+pub(in crate::game::sim) mod world;
 
 pub(super) use admin::Admin;
 

@@ -77,6 +77,8 @@ pub struct Proj {
     pub owner_id: i32,
     pub owner_player: bool,
     pub left_owner: bool,
+    /// The entity that turned it back last (`lastDeflectedBy`).
+    pub last_deflected_by: Option<i32>,
     pub left_owner_checked: bool,
     pub has_been_shot: bool,
     /// `Entity.firstTick`.
@@ -644,6 +646,13 @@ pub fn large_fireball(s: &Shooter, dir: [f64; 3], power: i32) -> Mob {
 /// A blaze's fireball (`SmallFireball(level, mob, direction)`).
 pub fn small_fireball(s: &Shooter, dir: [f64; 3]) -> Mob {
     hurting_from(id::SMALL_FIREBALL, s, dir)
+}
+
+/// A breeze's wind charge (`BreezeWindCharge(breeze, level)`), to be shot from `pos`.
+pub fn breeze_wind_charge(s: &Shooter, pos: [f64; 3]) -> Mob {
+    let mut m = new(id::BREEZE_WIND_CHARGE, pos);
+    set_owner(&mut m, Some((s.id, s.uuid, s.player)));
+    m
 }
 
 /// A wither's skull (`WitherSkull(level, mob, direction)`); blue skulls are dangerous.

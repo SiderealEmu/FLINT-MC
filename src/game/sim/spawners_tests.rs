@@ -228,8 +228,7 @@ fn a_spawn_egg_sets_the_mob() {
     assert_eq!(s.players[&id].inv.slots[slot].count, 2, "and is used up");
     let be = saved(&s);
     assert_eq!(be.compound("SpawnData").and_then(|d| d.compound("entity")).and_then(|e| e.str("id")), Some("minecraft:skeleton"));
-    let first = be.list("SpawnPotentials").and_then(|l| l.first()).and_then(|t| t.as_compound()).and_then(|c| c.compound("data")).and_then(|d| d.compound("entity")).and_then(|e| e.str("id"));
-    assert_eq!(first, Some("minecraft:skeleton"), "the spawner's one list entry changes with it");
+    assert_eq!(be.list("SpawnPotentials").map(|l| l.len()), Some(0), "the list of a spawner just placed stays empty");
     assert!(drain(&mut rx).iter().any(|e| matches!(&**e, Event::BlockEntityData { ty: "mob_spawner", .. })));
     // Creative players keep the egg; with the game rule off nothing happens.
     s.players.get_mut(&id).unwrap().gamemode = 1;

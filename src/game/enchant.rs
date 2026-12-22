@@ -6,6 +6,7 @@
 use super::item::ItemStack;
 use crate::data::items::{self, tags};
 use crate::nbt::{Compound, Tag};
+use crate::text::Text;
 use std::sync::OnceLock;
 
 /// Which items an enchantment applies to: an item tag or a list of items.
@@ -50,6 +51,17 @@ pub struct Ench {
 }
 
 impl Ench {
+    /// Vanilla `Enchantment.getFullname`.
+    pub fn full_name(&self, level: i32) -> Text {
+        // A data pack's enchantment names itself.
+        let own = crate::data::start_files::get(&format!("enchantment/{}", self.key)).flatten().and_then(|j| j.get("description"));
+        let mut name = own.map_or_else(|| Text::key(&format!("enchantment.minecraft.{}", self.key)), |d| Text(super::predicate::json_tag(d)));
+        if level != 1 || self.max_level != 1 {
+            name = name.append(Text::plain(" ")).append(Text::key(&format!("enchantment.level.{level}")));
+        }
+        Text::empty().append(name).color(if is_curse(self.id) { "red" } else { "gray" })
+    }
+
     pub fn min_cost(&self, level: i32) -> i32 {
         self.min_cost.0 + self.min_cost.1 * (level - 1)
     }
@@ -200,7 +212,7 @@ pub fn write(s: &mut ItemStack, component: &str, list: &[(u16, i32)]) {
     let e = all();
     let mut c = Compound::new();
     for &(id, lvl) in list {
-        c.insert(format!("minecraft:{}", e[id as usize].key), Tag::Int(lvl.clamp(1, 255)));
+        c.insert(crate::data::start_files::full(e[id as usize].key), Tag::Int(lvl.clamp(1, 255)));
     }
     s.set_component(component, Tag::Compound(c));
 }
@@ -258,6 +270,10 @@ impl JavaRandom {
                 return val;
             }
         }
+    }
+
+    pub fn next_bool(&mut self) -> bool {
+        self.next(1) != 0
     }
 
     pub fn next_float(&mut self) -> f32 {

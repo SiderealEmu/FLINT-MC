@@ -5,6 +5,7 @@ use super::*;
 use crate::game::command_out::{BorderOp, BossOp, CmdEvent, TitleKind};
 use crate::game::{JigsawRequest, SbRequest, TibRequest};
 use crate::nbt::Tag;
+use crate::plugin::{content, pictures};
 use crate::text::Text;
 
 /// Number formats are sent by their registry id (blank 0, styled 1, fixed 2).
@@ -521,7 +522,7 @@ impl Play {
                 self.c.send(cb::LEVEL_PARTICLES, |b| {
                     b.bytes(&particle.java);
                     b.bool(*force);
-                    b.bool(false);
+                    b.bool(particle.always);
                     for v in pos {
                         b.f64_be(*v);
                     }
@@ -660,43 +661,53 @@ impl Play {
                 }
             }
             CmdEvent::BossBar { uuid, op } => {
-                match op {
-                    BossOp::Remove => self.bossbars.remove(uuid),
-                    _ => self.bossbars.insert(*uuid),
-                };
-                self.c.send(cb::BOSS_EVENT, |b| {
-                    b.uuid(uuid);
-                    match op {
-                        BossOp::Add { name, progress, color, style, flags } => {
-                            b.var(0);
-                            put_text(b, name);
-                            b.f32_be(*progress);
-                            b.var(*color as i32);
-                            b.var(*style as i32);
-                            b.u8(*flags);
-                        }
-                        BossOp::Remove => b.var(1),
-                        BossOp::Progress(p) => {
-                            b.var(2);
-                            b.f32_be(*p);
-                        }
-                        BossOp::Name(n) => {
-                            b.var(3);
-                            put_text(b, n);
-                        }
-                        BossOp::Style { color, style } => {
-                            b.var(4);
-                            b.var(*color as i32);
-                            b.var(*style as i32);
-                        }
-                        BossOp::Flags(f) => {
-                            b.var(5);
-                            b.u8(*f);
-                        }
-                    }
-                });
+                let again = self.bossbars.apply(uuid, op);
+                for (bar, _) in &again {
+                    self.boss_bar(bar, &BossOp::Remove);
+                }
+                self.boss_bar(uuid, op);
+                for (bar, op) in &again {
+                    self.boss_bar(bar, op);
+                }
             }
         }
+    }
+
+    fn boss_bar(&mut self, uuid: &Uuid, op: &BossOp) {
+        // A pack with pictures blanks one colour of bar (`plugin::pictures`).
+        let blanked = self.has_pack && !pictures::is_picture(uuid) && content::get().is_some_and(|c| c.pictures);
+        let shown = |color: u8| if blanked && color == pictures::BLANK_BAR { pictures::BLANK_BAR_SHOWN } else { color };
+        self.c.send(cb::BOSS_EVENT, |b| {
+            b.uuid(uuid);
+            match op {
+                BossOp::Add { name, progress, color, style, flags } => {
+                    b.var(0);
+                    put_text(b, name);
+                    b.f32_be(*progress);
+                    b.var(shown(*color) as i32);
+                    b.var(*style as i32);
+                    b.u8(*flags);
+                }
+                BossOp::Remove => b.var(1),
+                BossOp::Progress(p) => {
+                    b.var(2);
+                    b.f32_be(*p);
+                }
+                BossOp::Name(n) => {
+                    b.var(3);
+                    put_text(b, n);
+                }
+                BossOp::Style { color, style } => {
+                    b.var(4);
+                    b.var(shown(*color) as i32);
+                    b.var(*style as i32);
+                }
+                BossOp::Flags(f) => {
+                    b.var(5);
+                    b.u8(*f);
+                }
+            }
+        });
     }
 }
 

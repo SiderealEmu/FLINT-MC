@@ -1,6 +1,6 @@
 # Every item and every block, tried the same way on a real vanilla server and on Flint, to find
 # what is missing: a few robot players place or use each item, and click, unsupport, power, wet,
-# hit and break each block, and record what the server says happened (blocks, block data, sounds,
+# hit and break each block, use tools on it, and record what the server says happened (blocks, block data, sounds,
 # level events, things spawned, what is left in the hand). The two records are then compared.
 #
 #   python3 tools/sweep_bot.py ops > <server folder>/ops.json              (both servers)
@@ -22,13 +22,21 @@ BOTS = 16
 ENTITY_NAME = {v: k for k, v in ENTITY.items()}
 BLOCKS = sorted({n for n, _ in STATE.values()} - {'air', 'cave_air', 'void_air'})
 ITEMS = sorted(set(ITEM) - {'air'})
+BLOCK_ITEMS = sorted(set(ITEMS) & set(BLOCKS))
 Y = 120     # high above the flat ground, so nothing else is near
 SCREEN = {v['protocol_id']: k.split(':')[1] for k, v in interactbot._reg['minecraft:menu']['entries'].items()}
 
 # What is done, and how long it is watched for (seconds).
 ITEM_MODES = {'place': 0.35, 'grass': 0.35, 'water': 0.35, 'side': 0.35, 'air': 0.35}
 BLOCK_MODES = {'click': 0.35, 'unsupport': 0.5, 'power': 0.5, 'wet': 0.6, 'arrow': 0.7, 'drop': 0.7, 'break': 0.4}
-MODES = {**ITEM_MODES, **BLOCK_MODES}
+# Placed where something is already there: under a block, high on a wall, beside redstone, in
+# water, beside the same block, on the same block.
+PUT_MODES = {'under': 0.35, 'upper': 0.35, 'powered': 0.4, 'soak': 0.4, 'pair': 0.35, 'stack': 0.35}
+BLOCK_MODES.update({'unpower': 0.5, 'cap': 0.4})
+# Every block clicked with a tool.
+TOOL_MODES = {'axe': 'diamond_axe', 'shovel': 'diamond_shovel', 'hoe': 'diamond_hoe', 'shears': 'shears', 'bone_meal': 'bone_meal',
+              'lighter': 'flint_and_steel', 'honeycomb': 'honeycomb', 'bucket': 'bucket', 'water_bucket': 'water_bucket', 'bottle': 'glass_bottle'}
+MODES = {**ITEM_MODES, **BLOCK_MODES, **PUT_MODES, **{m: 0.35 for m in TOOL_MODES}}
 
 class Sweeper(Bot):
     def __init__(self, i):
@@ -129,15 +137,31 @@ class Sweeper(Bot):
             if mode == 'water': self.cmds(f'setblock {self.at(0, -1, 0)} water strict')
             if mode == 'side': self.cmds(f'setblock {self.at(0, 0, 0)} stone strict')
             self.cmds(f'item replace entity @s weapon.mainhand with {what} 2')
+        elif mode in PUT_MODES:
+            if mode == 'under': self.cmds(f'setblock {self.at(0, 1, 0)} stone strict')
+            if mode == 'upper': self.cmds(f'setblock {self.at(0, 0, 0)} stone strict')
+            if mode == 'powered': self.cmds(f'setblock {self.at(1, 0, 0)} redstone_block strict')
+            if mode == 'soak': self.cmds(f'fill {self.at(-1, 0, -1)} {self.at(1, 0, 1)} glass strict', f'setblock {self.at(0, 0, 0)} water strict')
+            if mode == 'pair': self.cmds(f'setblock {self.at(1, 0, 0)} {what} strict')
+            if mode == 'stack': self.cmds(f'setblock {self.at(0, 0, 0)} {what} strict')
+            self.cmds(f'item replace entity @s weapon.mainhand with {what} 2')
         else:
+            if mode == 'unpower': self.cmds(f'setblock {self.at(1, 0, 0)} redstone_block strict')
             self.cmds(f'setblock {self.at(0, 0, 0)} {what} strict')
+            if mode in TOOL_MODES: self.cmds(f'item replace entity @s weapon.mainhand with {TOOL_MODES[mode]}')
             if mode == 'break': self.cmds('item replace entity @s weapon.mainhand with netherite_pickaxe')
         if self.window: self.close()
         self.pump(0.06)
         before = {r: s for r, s in self.world.items()}
         self.log.clear(); self.lines.clear()
         t = (x, Y - 1, z)
-        if mode in ('place', 'grass'): self.click(t, 1, (0.5, 1.0, 0.5))
+        if mode in ('place', 'grass', 'powered', 'soak', 'pair'): self.click(t, 1, (0.5, 1.0, 0.5))
+        elif mode == 'under': self.click((x, Y + 1, z), 0, (0.5, 0.0, 0.5))
+        elif mode == 'upper': self.click((x, Y, z), 3, (0.5, 0.9, 1.0))
+        elif mode == 'stack': self.click((x, Y, z), 1, (0.5, 0.5, 0.5))
+        elif mode in TOOL_MODES: self.click((x, Y, z), 3, (0.5, 0.5, 1.0))
+        elif mode == 'unpower': self.send(7, st(f'setblock {self.at(1, 0, 0)} air'))
+        elif mode == 'cap': self.send(7, st(f'setblock {self.at(0, 1, 0)} snow_block'))
         elif mode == 'side': self.click((x, Y, z), 3, (0.5, 0.5, 1.0))
         elif mode == 'water': self.look_at(x + 0.5, Y - 0.2, z + 0.5); self.use_item(*self.rot)
         elif mode == 'air': self.look(180.0, -60.0); self.use_item(180.0, -60.0)
@@ -153,7 +177,7 @@ class Sweeper(Bot):
         changed = {str(r): name(s) for r, s in sorted(self.world.items()) if before.get(r, 0) != s}
         self.lines.clear()
         ask = [f'execute as @e[type=item,x={x},y={Y},z={z},distance=..12] run data get entity @s Item']
-        if mode in ITEM_MODES: ask += ['data get entity @s SelectedItem']
+        if mode in ITEM_MODES or mode in PUT_MODES or mode in TOOL_MODES: ask += ['data get entity @s SelectedItem']
         for r in changed: ask.append('data get block %s' % self.at(*eval(r)))
         self.cmds(*ask)
         if self.window: self.close()
@@ -187,7 +211,7 @@ def run(host, port, out, modes='', names=''):
     javabot.setup(host, int(port), '/tmp/cap', ITEM)
     modes = modes.split(',') if modes else list(MODES)
     only = set(names.split(',')) if names else None
-    todo = [(m, w) for m in modes if m in MODES for w in (ITEMS if m in ITEM_MODES else BLOCKS) if not only or w in only]
+    todo = [(m, w) for m in modes if m in MODES for w in (ITEMS if m in ITEM_MODES else BLOCK_ITEMS if m in PUT_MODES else BLOCKS) if not only or w in only]
     if modes[0].startswith('@'):    # a file of cases, one a line: `place stone`
         todo = [tuple(l.split()) for l in open(modes[0][1:]) if l.strip()]
     todo.reverse()

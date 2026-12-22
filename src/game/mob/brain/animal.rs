@@ -50,13 +50,18 @@ impl Sense for Tempting {
 
 /// `Swim`: keep its head above water (and lava).
 pub fn swim(chance: f32) -> Box<dyn Task> {
-    struct Swim(f32);
+    swim_if(chance, |_| true)
+}
+
+/// The same, only while `can` holds.
+pub fn swim_if(chance: f32, can: fn(&Mob) -> bool) -> Box<dyn Task> {
+    struct Swim(f32, fn(&Mob) -> bool);
     impl Run for Swim {
         fn conds(&self) -> &[(Mem, Status)] {
             &[]
         }
         fn can_start(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
-            (m.in_water() && m.water.height > m.fluid_jump_threshold()) || m.in_lava()
+            self.1(m) && ((m.in_water() && m.water.height > m.fluid_jump_threshold()) || m.in_lava())
         }
         fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
             self.can_start(m, cx)
@@ -67,7 +72,7 @@ pub fn swim(chance: f32) -> Box<dyn Task> {
             }
         }
     }
-    timed(Swim(chance))
+    timed(Swim(chance, can))
 }
 
 /// `AnimalPanic`: hurt by something frightening, it runs from spot to spot for five to six

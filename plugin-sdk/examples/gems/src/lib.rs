@@ -37,7 +37,13 @@
 //!   counts rubies, `/gems cog` puts a spinning cog over the player's head, `/gems look`
 //!   tells what the player points at (`Player::looking_at`), `/gems water` what water or
 //!   lava they stand in and which way it flows (`get_fluid`), and `/gems pump` brings the
-//!   water they look at to where they stand (`take_fluid`, `place_fluid`).
+//!   water they look at to where they stand (`take_fluid`, `place_fluid`);
+//! - `/gems lift` picks up the blocks of one kind the player looks at, takes them five
+//!   blocks up as one and puts them down there; `/gems swing` tips them over a quarter turn,
+//!   away from the player, as a drawbridge (`lift_structure`, `move_structure`,
+//!   `on_structure_arrive`, `land_structure`);
+//! - `/gems ride` seats the player on a cog they steer with the movement keys
+//!   (`server::mount`, `held_keys`), and `/gems keys` tells which of those keys they hold.
 //!
 //! The cog is a model of the plugin's own (`content`): a shape made in Blockbench, put
 //! into the world on its own, standing any way and spinning round its axle
@@ -74,6 +80,7 @@ const GEM_ICON: &str = "gems:gem";
 const RUBY_PICKAXE: &str = "gems:ruby_pickaxe";
 const RUBY_SWORD: &str = "gems:ruby_sword";
 const RUBY_HELMET: &str = "gems:ruby_helmet";
+const RUBY_CROWN: &str = "gems:ruby_crown";
 const CANDIED_RUBY: &str = "gems:candied_ruby";
 const RUBY_UPGRADE: &str = "gems:ruby_upgrade";
 const RUBY_TONIC: &str = "gems:ruby_tonic";
@@ -93,10 +100,14 @@ struct Gems {
     cutting: HashMap<u32, BlockPos>,
     /// Cogs that spin while their cutter cuts, by the timer that stops them.
     spinning: HashMap<u32, i32>,
+    /// Cogs players ride, by the timer that moves them.
+    rides: HashMap<u32, Ride>,
     /// Gem cutters digging the block in front of them, by the timer that keeps them going.
     digging: HashMap<u32, Dig>,
     /// Gem crushers with an ore in the works, by the timer that finishes it.
     crushing: HashMap<u32, BlockPos>,
+    /// Where the structures on their way came from: they go back when there is no room.
+    moving: HashMap<i32, Vec3>,
 }
 
 impl Gems {
@@ -224,6 +235,30 @@ fn cog_of(pos: BlockPos, block: &str) -> Option<i32> {
     server::entities_near(at, 0.1).into_iter().find(|e| e.kind == "minecraft:item_display").map(|e| e.id)
 }
 
+/// A cog somebody rides.
+struct Ride {
+    cog: i32,
+    at: Location,
+}
+
+impl Ride {
+    /// One tick: where the keys held say, a fifth of a block along each way (forward is
+    /// where the rider looks), jump up and sprint down.
+    fn steer(&mut self, p: &Player) {
+        let Some(k) = server::held_keys(p.id) else { return };
+        let way = |plus: bool, minus: bool| (plus as i32 - minus as i32) as f64 * 0.2;
+        let (ahead, left, up) = (way(k.forward, k.backward), way(k.left, k.right), way(k.jump, k.sprint));
+        if (ahead, left, up) == (0.0, 0.0, 0.0) {
+            return;
+        }
+        let (sin, cos) = (p.location.yaw as f64).to_radians().sin_cos();
+        self.at.x += left * cos - ahead * sin;
+        self.at.z += left * sin + ahead * cos;
+        self.at.y += up;
+        server::teleport(self.cog, self.at);
+    }
+}
+
 /// The middle of a block.
 fn middle(pos: BlockPos) -> Location {
     Location { dimension: pos.dimension, x: pos.x as f64 + 0.5, y: pos.y as f64 + 0.5, z: pos.z as f64 + 0.5, yaw: 0.0, pitch: 0.0 }
@@ -259,6 +294,47 @@ fn pump(p: &Player) -> String {
     }
 }
 
+/// The blocks of one kind that hang together with the one at `start`, 64 at most.
+fn same_kind(start: BlockPos) -> Vec<BlockPos> {
+    let kind = |p: BlockPos| server::get_block(p).split('[').next().unwrap_or("").to_string();
+    let wanted = kind(start);
+    let mut found = vec![start];
+    let mut next = 0;
+    while next < found.len() && found.len() < 64 {
+        for side in Direction::ALL {
+            let p = found[next].next(side);
+            if !found.contains(&p) && found.len() < 64 && kind(p) == wanted {
+                found.push(p);
+            }
+        }
+        next += 1;
+    }
+    found
+}
+
+/// Pick up what the player looks at and send it on its way: five blocks up in two seconds,
+/// or a quarter turn over in as long. Its entity id, and the middle it turns round.
+fn set_off(p: &Player, swing: bool) -> Result<(i32, Vec3), String> {
+    let Some(at) = p.target_block(20.0) else { return Err("Nothing within 20 blocks".into()) };
+    let id = server::lift_structure(&same_kind(at.pos), at.pos)?;
+    let from = at.pos.center();
+    let from = Vec3::new(from.x, from.y, from.z);
+    if swing {
+        // Round the line that goes from the player's right to their left: over, away from
+        // them.
+        let left = match p.facing() {
+            Direction::North => Direction::West,
+            Direction::South => Direction::East,
+            Direction::West => Direction::South,
+            _ => Direction::North,
+        };
+        server::move_structure(id, from, Turn::about(left, 90.0), 40)?;
+    } else {
+        server::move_structure(id, Vec3 { y: from.y + 5.0, ..from }, Turn::NONE, 40)?;
+    }
+    Ok((id, from))
+}
+
 impl Plugin for Gems {
     fn content() -> Content {
         Content::new()
@@ -279,6 +355,13 @@ impl Plugin for Gems {
             .item(
                 CustomItem::new("ruby_helmet", "Ruby Helmet", include_bytes!("../assets/ruby_helmet.png"))
                     .armour(ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Iron).protection(3)),
+            )
+            // A crown with a picture of its own when worn. It is open at the top, so a
+            // zombie that wears it still burns in the sun.
+            .item(
+                CustomItem::new("ruby_crown", "Ruby Crown", include_bytes!("../assets/ruby_crown.png")).armour(
+                    ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Gold).protection(1).worn(include_bytes!("../assets/ruby_crown_worn.png")).no_shade(),
+                ),
             )
             .item(
                 CustomItem::new("candied_ruby", "Candied Ruby", include_bytes!("../assets/candied_ruby.png"))
@@ -457,8 +540,8 @@ impl Plugin for Gems {
 
     fn enable() -> Result<Self, String> {
         Command::new("gems")
-            .description("Get a magic wand and rubies, count your rubies, or see a cog spin")
-            .usage("/gems [count|cog|look|water|pump]")
+            .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a zombie with a crown")
+            .usage("/gems [count|cog|look|water|pump|lift|swing|ride|keys|crown]")
             .register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
@@ -498,6 +581,15 @@ impl Plugin for Gems {
             }),
             // Bring the water or lava the player looks at to where they stand.
             Some("pump") if p.has_permission("gems.give") => server::reply(&pump(&p)),
+            // Move the blocks the player looks at as one.
+            Some(how @ ("lift" | "swing")) if p.has_permission("gems.give") => match set_off(&p, how == "swing") {
+                Ok((id, from)) => {
+                    self.moving.insert(id, from);
+                    let blocks = server::get_structure(id).map_or(0, |s| s.blocks);
+                    server::reply(&format!("§d{blocks} blocks are on their way"));
+                }
+                Err(e) => server::reply(&format!("§c{e}")),
+            },
             // A cog two blocks over the player's head, standing on its edge (its axle
             // east-west) and spinning.
             Some("cog") if p.has_permission("gems.give") => {
@@ -506,6 +598,33 @@ impl Plugin for Gems {
                     server::spawn_model(COG, at, ModelPose::along(ModelAxis::X)).and_then(|id| server::spin_model(id, ModelAxis::Y, COG_SPIN).map(|_| id));
                 match spun {
                     Ok(id) => server::reply(&format!("§dA spinning cog (entity {id})")),
+                    Err(e) => server::reply(&format!("§c{e}")),
+                }
+            }
+            // The same cog lying flat, to ride: `on_timer` moves it, its rider goes along.
+            Some("ride") if p.has_permission("gems.give") => {
+                let at = Location { y: p.location.y + 1.0, yaw: 0.0, pitch: 0.0, ..p.location };
+                let seated = server::spawn_model(COG, at, ModelPose::along(ModelAxis::Y)).and_then(|id| server::mount(p.id, id).map(|_| id));
+                match seated {
+                    Ok(cog) => {
+                        self.rides.insert(server::schedule(1, 1), Ride { cog, at });
+                        server::reply(&format!("§dYou ride a cog (entity {cog}): steer it with the movement keys, jump and sprint"));
+                    }
+                    Err(e) => server::reply(&format!("§c{e}")),
+                }
+            }
+            Some("keys") => {
+                let Some(k) = server::held_keys(p.id) else { return Outcome::Allow };
+                let all = [("forward", k.forward), ("backward", k.backward), ("left", k.left), ("right", k.right), ("jump", k.jump), ("sprint", k.sprint)];
+                let held: Vec<&str> = all.iter().filter(|k| k.1).map(|k| k.0).collect();
+                server::reply(&format!("§dKeys: {}", if held.is_empty() { "none".to_string() } else { held.join(" ") }));
+            }
+            // A zombie that stands still three blocks south of the player, wearing the crown.
+            Some("crown") if p.has_permission("gems.give") => {
+                let zombie = server::spawn_entity("minecraft:zombie", p.location.offset(0.0, 0.0, 3.0), Some("{NoAI:1b}"));
+                let crowned = zombie.and_then(|id| server::set_equipment(id, EquipmentSlot::Head, Some(&ItemStack::new(RUBY_CROWN, 1)), Some(0.0)).map(|_| id));
+                match crowned {
+                    Ok(id) => server::reply(&format!("§dThe king of zombies (entity {id})")),
                     Err(e) => server::reply(&format!("§c{e}")),
                 }
             }
@@ -522,8 +641,25 @@ impl Plugin for Gems {
         Outcome::Allow
     }
 
+    /// Blocks on their way are there: down they go, or back when something is in the way.
+    /// (Not this plugin's own, or from before a restart: it does not know where from.)
+    fn on_structure_arrive(&mut self, id: i32) -> Outcome {
+        if let Some(from) = self.moving.remove(&id) {
+            if let Err(e) = server::land_structure(id) {
+                server::log(flint_plugin::LogLevel::Info, &format!("back again: {e}"));
+                self.moving.insert(id, from);
+                let _ = server::move_structure(id, from, Turn::NONE, 40);
+            }
+        }
+        Outcome::Allow
+    }
+
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
-        Some(if args.len() == 1 { ["count", "cog", "look", "water", "pump"].map(String::from).to_vec() } else { Vec::new() })
+        Some(if args.len() == 1 {
+            ["count", "cog", "look", "water", "pump", "lift", "swing", "ride", "keys", "crown"].map(String::from).to_vec()
+        } else {
+            Vec::new()
+        })
     }
 
     /// Redstone ore holds rubies; a gem cutter takes its cog with it, a drive shaft its rod.
@@ -610,6 +746,18 @@ impl Plugin for Gems {
     }
 
     fn on_timer(&mut self, task: u32) -> Outcome {
+        if let Some(ride) = self.rides.get_mut(&task) {
+            let rider = server::passengers(ride.cog).first().copied();
+            match rider.and_then(server::get_player) {
+                Some(p) => ride.steer(&p),
+                // Whoever rode it got off.
+                None => {
+                    server::remove_entity(ride.cog);
+                    self.rides.remove(&task);
+                    server::cancel_task(task);
+                }
+            }
+        }
         if let Some(pos) = self.cutting.remove(&task) {
             let _ = server::set_redstone_output(pos, 0);
         }

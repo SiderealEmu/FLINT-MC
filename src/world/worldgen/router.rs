@@ -34,10 +34,15 @@ pub struct NoiseSettings {
 }
 
 impl NoiseSettings {
-    /// Loads a preset such as `minecraft:overworld` from the embedded data pack.
+    /// Loads a preset such as `minecraft:overworld` from the data packs.
     pub fn load(loader: &mut Loader, id: &str) -> Result<Self, String> {
         let path = id.strip_prefix("minecraft:").unwrap_or(id);
         let json = crate::data::items::datapack_json(&format!("worldgen/noise_settings/{path}")).ok_or_else(|| format!("unknown noise settings {id}"))?;
+        Self::parse(loader, json)
+    }
+
+    /// `load`, from the settings themselves.
+    pub fn parse(loader: &mut Loader, json: Value) -> Result<Self, String> {
         let noise = json.get("noise").ok_or("noise settings without noise")?;
         let int = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_i64()).map(|x| x as i32).ok_or_else(|| format!("missing {k}"));
         let r = json.get("noise_router").ok_or("noise settings without router")?;
@@ -67,6 +72,12 @@ impl NoiseSettings {
             aquifers,
             json,
         })
+    }
+
+    /// Whether the settings say where the surface is (not one height everywhere, as caves
+    /// and floating islands have it).
+    pub fn surface_varies(&self) -> bool {
+        !matches!(*self.router[SURFACE_LEVEL], super::df::Df::Const(_))
     }
 
     pub fn anchors(&self) -> Anchors {

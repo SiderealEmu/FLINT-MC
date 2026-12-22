@@ -8,6 +8,8 @@
 
 pub mod chunk;
 pub mod dim;
+pub mod dimgen;
+pub mod dimtype;
 pub mod encode;
 pub mod light;
 pub mod far;
@@ -81,7 +83,8 @@ pub type WgHeights = [Option<Box<[i32; 256]>>; 2];
 /// How new terrain is made.
 #[derive(Clone, Debug)]
 pub struct GenOptions {
-    /// "normal" (vanilla terrain) or "flat" (superflat), for new worlds.
+    /// The world preset of new worlds: "normal", "flat" (superflat), "amplified",
+    /// "large_biomes", "single_biome_surface"..., or a data pack's own.
     pub level_type: String,
     /// Seed for new worlds: a number, any text (hashed like vanilla), or empty for random.
     pub seed: String,
@@ -103,11 +106,6 @@ impl GenOptions {
         GenOptions { structures: false, level_type: "flat".into(), seed: String::new(), threads: 1, far: None, generator_settings: None }
     }
 
-    /// Whether new worlds are superflat: vanilla's level-type "flat" or "minecraft:flat".
-    pub fn is_flat(&self) -> bool {
-        let t = self.level_type.trim();
-        t.eq_ignore_ascii_case("flat") || t.eq_ignore_ascii_case("minecraft:flat")
-    }
 }
 
 /// `WorldOptions.parseSeed`: a number, else Java's `String.hashCode`, else random.
@@ -122,40 +120,6 @@ pub fn parse_seed(s: &str) -> i64 {
     s.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(c as i32)) as i64
 }
 
-/// The overworld generator a world's settings describe, if Flint can make that terrain.
-fn generator_for(gen_settings: &Compound) -> Option<(String, i64)> {
-    generator_in(gen_settings, dim::Dim::Overworld).map(|(p, _, seed)| (p, seed))
-}
-
-/// A dimension's generator in the world's settings, if Flint can make that terrain: the
-/// noise settings id, the biome source and the seed.
-fn generator_in(gen_settings: &Compound, d: dim::Dim) -> Option<(String, worldgen::biome::Source, i64)> {
-    let data = gen_settings.compound("data").or(Some(gen_settings))?;
-    let seed = data.int("seed")?;
-    let g = data.compound("dimensions")?.compound(d.key())?.compound("generator")?;
-    if g.str("type")? != "minecraft:noise" {
-        return None;
-    }
-    let settings = g.str("settings")?.strip_prefix("minecraft:")?.to_string();
-    let bs = g.compound("biome_source")?;
-    let source = match (bs.str("type")?, bs.str("preset")) {
-        ("minecraft:multi_noise", Some(preset)) => {
-            let want = match d {
-                dim::Dim::Overworld => "minecraft:overworld",
-                dim::Dim::Nether => "minecraft:nether",
-                dim::Dim::End => return None,
-            };
-            if preset != want {
-                return None;
-            }
-            worldgen::biome::Source::MultiNoise(worldgen::biome::preset(want.trim_start_matches("minecraft:"))?)
-        }
-        ("minecraft:the_end", _) if d == dim::Dim::End => worldgen::biome::Source::the_end(),
-        _ => return None,
-    };
-    Some((settings, source, seed))
-}
-
 fn gen_settings_of(dir: &Path) -> Option<Compound> {
     read_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"))
         .ok()
@@ -165,12 +129,16 @@ fn gen_settings_of(dir: &Path) -> Option<Compound> {
 pub struct World {
     /// Which dimension this is.
     pub dim: dim::Dim,
+    /// `WorldData.isFlatWorld`: the overworld is a superflat one.
+    flat_world: bool,
+    /// See `is_debug`.
+    debug: bool,
     template: Arc<Chunk>,
     /// Terrain generation for worlds with vanilla terrain (None: superflat template).
     pipeline: Option<Arc<pipeline::Pipeline>>,
     /// What `structure_generator` answers with in a superflat world (made on first use).
     flat_generator: OnceLock<Option<worldgen::terrain::Generator>>,
-    /// A superflat overworld's settings.
+    /// A superflat dimension's settings.
     flat: Option<flat::FlatSettings>,
     /// A superflat world with structures, lakes or features: the generator of the chunks
     /// that are not just the template (`flat_needs`).
@@ -219,7 +187,30 @@ pub struct World {
     /// Generator threads and whether structures generate (for the other dimensions).
     gen_threads: usize,
     structures: bool,
+    /// Which chunks changed when, once a plugin asked (`changed_chunks`).
+    changes: Changes,
     _lock: Option<std::fs::File>,
+}
+
+/// Counts chunk changes for plugins that keep up with the world (maps). Off, and free but
+/// for one load, until the first question.
+#[derive(Default)]
+struct Changes {
+    on: AtomicBool,
+    /// The number of the last change, and the last change of each chunk that had one.
+    seen: Mutex<(u64, HashMap<ChunkPos, u64>)>,
+}
+
+impl Changes {
+    #[inline]
+    fn mark(&self, pos: ChunkPos) {
+        if self.on.load(Ordering::Relaxed) {
+            let mut g = self.seen.lock();
+            g.0 += 1;
+            let n = g.0;
+            g.1.insert(pos, n);
+        }
+    }
 }
 
 /// The nether portal block states (one per axis).
@@ -334,7 +325,6 @@ impl World {
     /// `open_with`, with the terrain generator built ahead (`prepare`) if there is one.
     pub fn open_prepared(dir: &Path, compression_level: u32, java_threshold: i32, opts: &GenOptions, prepared: Option<Prepared>) -> io::Result<Arc<Self>> {
         let level_path = dir.join("level.dat");
-        let normal = !opts.is_flat();
         let mut created = false;
         if !level_path.exists() {
             std::fs::create_dir_all(dir.join("data/minecraft"))?;
@@ -352,80 +342,43 @@ impl World {
                 data.insert("Time", Tag::Long(0));
             }
             write_gzip_nbt(&level_path, &level)?;
-            if normal {
-                let mut ws = {
-                    let mut out = Vec::new();
-                    flate2::read::GzDecoder::new(NEW_WORLD_GEN).read_to_end(&mut out)?;
-                    nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
-                };
-                if let Some(Tag::Compound(data)) = ws.get_mut("data") {
+            let mut ws = {
+                let mut out = Vec::new();
+                flate2::read::GzDecoder::new(NEW_WORLD_GEN).read_to_end(&mut out)?;
+                nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+            };
+            if let Some(Tag::Compound(data)) = ws.get_mut("data") {
+                let preset = dimgen::preset_id(&opts.level_type);
+                let dims = dimgen::new_dimensions(&preset, opts.generator_settings.as_ref()).map_err(io::Error::other)?;
+                data.insert("dimensions", Tag::Compound(dims));
+                // A superflat world has a seed too (slime chunks, where structures go); an
+                // unset one stays the template's, as nothing random shows in most of them.
+                if preset != "flat" || !opts.seed.trim().is_empty() {
                     data.insert("seed", Tag::Long(parse_seed(&opts.seed)));
-                    data.insert("generate_structures", Tag::Byte(opts.structures as i8));
-                    if let Some(Tag::Compound(dims)) = data.get_mut("dimensions") {
-                        if let Some(Tag::Compound(ow)) = dims.get_mut("minecraft:overworld") {
-                            let mut bs = Compound::new();
-                            bs.insert("preset", Tag::String("minecraft:overworld".into()));
-                            bs.insert("type", Tag::String("minecraft:multi_noise".into()));
-                            let mut g = Compound::new();
-                            g.insert("settings", Tag::String("minecraft:overworld".into()));
-                            g.insert("biome_source", Tag::Compound(bs));
-                            g.insert("type", Tag::String("minecraft:noise".into()));
-                            ow.insert("generator", Tag::Compound(g));
-                        }
-                    }
                 }
-                write_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"), &ws)?;
-            } else {
-                // Vanilla's generator-settings (None: the default preset, already in the file).
-                let flat = opts.generator_settings.as_ref().and_then(|v| {
-                    let parsed = flat::FlatSettings::from_json(v);
-                    for e in &parsed.errors {
-                        log::error!("{e}");
-                    }
-                    parsed.settings
-                });
-                {
-                    let mut ws = {
-                        let mut out = Vec::new();
-                        flate2::read::GzDecoder::new(NEW_WORLD_GEN).read_to_end(&mut out)?;
-                        nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
-                    };
-                    if let Some(Tag::Compound(data)) = ws.get_mut("data") {
-                        // A superflat world has a seed too (slime chunks, where structures go),
-                        // and follows generate-structures like any other.
-                        if !opts.seed.trim().is_empty() {
-                            data.insert("seed", Tag::Long(parse_seed(&opts.seed)));
-                        }
-                        data.insert("generate_structures", Tag::Byte(opts.structures as i8));
-                        if let (Some(f), Some(Tag::Compound(dims))) = (&flat, data.get_mut("dimensions")) {
-                            if let Some(Tag::Compound(ow)) = dims.get_mut("minecraft:overworld") {
-                                if let Some(Tag::Compound(g)) = ow.get_mut("generator") {
-                                    g.insert("settings", Tag::Compound(f.to_nbt()));
-                                }
-                            }
-                        }
-                    }
-                    write_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"), &ws)?;
-                }
+                data.insert("generate_structures", Tag::Byte(opts.structures as i8));
             }
+            write_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"), &ws)?;
             created = true;
         }
-        let Prepared { gen_settings, threads, structures, pipeline, far } = match prepared {
+        let prepared = match prepared {
             Some(p) if !created => p,
-            _ => Prepared::new(dir, opts),
+            _ => Prepared::new(dir, opts).map_err(io::Error::other)?,
         };
-        // A superflat world's chunks start as its layers; other worlds keep the default
-        // template for chunks their generator cannot make.
-        let flat = if pipeline.is_none() { gen_settings.as_ref().and_then(flat::FlatSettings::of_world) } else { None };
-        let template = Arc::new(flat.as_ref().map_or_else(chunk::flat_template, flat::FlatSettings::template));
-        if created && pipeline.is_none() {
-            let f = flat.unwrap_or_else(flat::FlatSettings::default_preset);
-            let pos = f.spawn(&template);
-            update_level_dat(dir, |d| {
-                if let Some(Tag::Compound(sp)) = d.get_mut("spawn") {
-                    sp.insert("pos", Tag::IntArray(pos.to_vec()));
-                }
-            })?;
+        // The other dimensions open when someone first goes there: what is wrong with them
+        // has to come out now.
+        for d in [dim::Dim::Nether, dim::Dim::End] {
+            dimgen::terrain(prepared.gen_settings.as_ref(), d).map_err(io::Error::other)?;
+        }
+        if created {
+            if let Some(f) = &prepared.terrain.flat {
+                let pos = f.spawn(&prepared.terrain.template);
+                update_level_dat(dir, |d| {
+                    if let Some(Tag::Compound(sp)) = d.get_mut("spawn") {
+                        sp.insert("pos", Tag::IntArray(pos.to_vec()));
+                    }
+                })?;
+            }
         }
         let level = read_gzip_nbt(&level_path)?;
         let data = level.compound("Data").cloned().unwrap_or_default();
@@ -433,11 +386,85 @@ impl World {
             Some(Tag::IntArray(p)) if p.len() == 3 => (p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5),
             _ => match (data.int("SpawnX"), data.int("SpawnY"), data.int("SpawnZ")) {
                 (Some(x), Some(y), Some(z)) => (x as f64 + 0.5, y as f64, z as f64 + 0.5),
-                _ => (0.5, (template.top_y() + 1) as f64, 0.5),
+                _ => (0.5, (prepared.terrain.template.top_y() + 1) as f64, 0.5),
             },
         };
         let region_dir = dim::Dim::Overworld.folder(dir).join("region");
-        Self::open_rest(dir, compression_level, java_threshold, created, template, level_path, data, spawn, region_dir, gen_settings, threads, structures, pipeline, far)
+        Self::open_rest(dir, compression_level, java_threshold, created, level_path, data, spawn, region_dir, prepared)
+    }
+}
+
+/// What makes a dimension's chunks, ready to go.
+struct Terrain {
+    /// What a chunk without a generator starts as: a superflat world's layers.
+    template: Arc<Chunk>,
+    /// The terrain generator (None in a superflat dimension).
+    pipeline: Option<Arc<pipeline::Pipeline>>,
+    flat: Option<flat::FlatSettings>,
+    /// See `World::flat_generator` and `World::flat_pipeline`.
+    flat_generator: OnceLock<Option<worldgen::terrain::Generator>>,
+    flat_pipeline: Option<Arc<pipeline::Pipeline>>,
+}
+
+impl Terrain {
+    fn new(gen_settings: Option<&Compound>, d: dim::Dim, threads: usize, structures: bool) -> Result<Terrain, String> {
+        let seed = dimgen::seed(gen_settings);
+        let main = d == dim::Dim::Overworld;
+        let empty = || {
+            let biome = registry().biome(match d {
+                dim::Dim::Overworld => "plains",
+                dim::Dim::Nether => "nether_wastes",
+                dim::Dim::End => "the_end",
+            });
+            let mut c = Chunk::empty_in(biome.unwrap_or(0), d);
+            c.extra.insert("status", Tag::String("minecraft:full".into()));
+            c
+        };
+        let mut t = Terrain { template: Arc::new(if main { chunk::flat_template() } else { empty() }), pipeline: None, flat: None, flat_generator: OnceLock::new(), flat_pipeline: None };
+        let title = if main { "Terrain".to_string() } else { d.key().to_string() };
+        match dimgen::terrain(gen_settings, d)? {
+            Some(dimgen::Terrain::Noise(n)) => {
+                let g = n.generator(seed, d).map_err(|e| format!("cannot generate \"{}\" terrain: {e}", n.name()))?;
+                log::info!("{title}: vanilla \"{}\", seed {seed}, {threads} generator thread(s)", n.name());
+                if main && !structures {
+                    log::info!("Structures are off (generate_structures)");
+                }
+                if crate::data::start_files::any() {
+                    g.check_features().map_err(|e| format!("cannot generate \"{}\" terrain: {e}", n.name()))?;
+                }
+                t.pipeline = Some(pipeline::Pipeline::for_dim(g, threads, structures, d));
+            }
+            Some(dimgen::Terrain::Debug) => {
+                log::info!("{title}: every block state (the debug world)");
+                t.pipeline = Some(pipeline::Pipeline::for_dim(worldgen::terrain::Generator::debug(seed, d.min_y(), d.height())?, threads, false, d));
+            }
+            Some(dimgen::Terrain::Flat(f)) => t.flat = Some(f),
+            // A world from before Flint saved its settings is a default superflat one.
+            None if main => t.flat = Some(flat::FlatSettings::default_preset()),
+            None => log::warn!("{} is not in the world's settings: its new chunks will be empty", d.key()),
+        }
+        if let Some(f) = &t.flat {
+            t.template = Arc::new(f.template(d));
+            match f.generator(seed, d) {
+                Ok(g) => {
+                    let builds = structures && !g.structure_state().possible.is_empty();
+                    if builds || f.lakes || f.features {
+                        log::info!(
+                            "{} with {}{}{}",
+                            if main { "Superflat world".to_string() } else { format!("{title}: superflat") },
+                            if builds { "structures" } else { "no structures" },
+                            if f.lakes { ", lava lakes" } else { "" },
+                            if f.features { ", biome features" } else { "" }
+                        );
+                        t.flat_pipeline = Some(pipeline::Pipeline::for_dim(g, threads, builds, d));
+                    } else {
+                        let _ = t.flat_generator.set(Some(g));
+                    }
+                }
+                Err(e) => log::warn!("no generator for the superflat world: {e}"),
+            }
+        }
+        Ok(t)
     }
 }
 
@@ -447,62 +474,45 @@ pub struct Prepared {
     gen_settings: Option<Compound>,
     threads: usize,
     structures: bool,
-    pipeline: Option<Arc<pipeline::Pipeline>>,
+    terrain: Terrain,
     far: Option<far::Far>,
 }
 
 impl Prepared {
-    fn new(dir: &Path, opts: &GenOptions) -> Prepared {
+    fn new(dir: &Path, opts: &GenOptions) -> Result<Prepared, String> {
         // The terrain generator: from data/minecraft/world_gen_settings.dat, or level.dat's
         // WorldGenSettings in worlds older than 26.x.
         let gen_settings = gen_settings_of(dir);
+        if cfg!(not(test)) {
+            dimtype::install(dimgen::type_ids(gen_settings.as_ref()));
+        }
         let threads = if opts.threads > 0 { opts.threads } else { std::thread::available_parallelism().map(|n| n.get().saturating_sub(1)).unwrap_or(1).max(1) };
         let structures =
             gen_settings.as_ref().and_then(|s| s.compound("data").or(Some(s))?.get("generate_structures").cloned()).is_none_or(|t| !matches!(t, Tag::Byte(0)));
-        let pipeline = match gen_settings.as_ref().and_then(generator_for) {
-            Some((preset, seed)) => {
-                let source = worldgen::biome::Source::MultiNoise(worldgen::biome::preset("overworld").expect("overworld biome preset"));
-                match worldgen::terrain::Generator::new(&preset, source, seed, MIN_Y, HEIGHT) {
-                    Ok(g) => {
-                        log::info!("Terrain: vanilla \"{preset}\", seed {seed}, {threads} generator thread(s)");
-                        if !structures {
-                            log::info!("Structures are off (generate_structures)");
-                        }
-                        Some(pipeline::Pipeline::with_structures(g, threads, structures))
-                    }
-                    Err(e) => {
-                        log::warn!("cannot generate \"{preset}\" terrain ({e}); new chunks will be superflat");
-                        None
-                    }
-                }
-            }
-            None => None,
-        };
+        let terrain = Terrain::new(gen_settings.as_ref(), dim::Dim::Overworld, threads, structures)?;
         // Surface chunks for the far view: for terrain that is seen from above.
-        let far = match (&pipeline, opts.far, gen_settings.as_ref().and_then(generator_for)) {
-            (Some(p), Some(o), Some((preset, seed))) if ["overworld", "amplified", "large_biomes"].contains(&preset.as_str()) => {
-                let source = worldgen::biome::Source::MultiNoise(worldgen::biome::preset("overworld").expect("overworld biome preset"));
-                let g = worldgen::terrain::Generator::new(&preset, source, seed, MIN_Y, HEIGHT).ok();
-                if g.is_some() {
-                    log::info!("Far terrain: real chunks within {} chunks of a player, surface chunks out to {}", o.real_distance, o.view_distance);
-                }
-                g.map(|g| far::Far::new(g, threads, p, o))
+        let far = match (&terrain.pipeline, opts.far, dimgen::terrain(gen_settings.as_ref(), dim::Dim::Overworld)?) {
+            (Some(p), Some(o), Some(dimgen::Terrain::Noise(n))) if p.generator.seen_from_above() => {
+                let g = n.generator(dimgen::seed(gen_settings.as_ref()), dim::Dim::Overworld)?;
+                log::info!("Far terrain: real chunks within {} chunks of a player, surface chunks out to {}", o.real_distance, o.view_distance);
+                Some(far::Far::new(g, threads, p, o))
             }
             (_, Some(_), _) => {
-                log::info!("Far terrain is off: this world's terrain is not vanilla overworld terrain");
+                log::info!("Far terrain is off: this world's terrain has no surface to show from afar");
                 None
             }
             _ => None,
         };
-        Prepared { gen_settings, threads, structures, pipeline, far }
+        Ok(Prepared { gen_settings, threads, structures, terrain, far })
     }
 }
 
 impl World {
     /// Build the terrain generator of the world in `dir` ahead of opening it. None when
-    /// there is no such world yet (opening creates it).
+    /// there is no such world yet (opening creates it), or when its settings cannot be used
+    /// (opening says why).
     pub fn prepare(dir: &Path, opts: &GenOptions) -> Option<Prepared> {
-        dir.join("level.dat").exists().then(|| Prepared::new(dir, opts))
+        dir.join("level.dat").exists().then(|| Prepared::new(dir, opts).ok()).flatten()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -511,17 +521,13 @@ impl World {
         compression_level: u32,
         java_threshold: i32,
         created: bool,
-        template: Arc<chunk::Chunk>,
         level_path: std::path::PathBuf,
         data: Compound,
         spawn: (f64, f64, f64),
         region_dir: std::path::PathBuf,
-        gen_settings: Option<Compound>,
-        threads: usize,
-        structures: bool,
-        pipeline: Option<Arc<pipeline::Pipeline>>,
-        far: Option<far::Far>,
+        prepared: Prepared,
     ) -> io::Result<Arc<Self>> {
+        let Prepared { gen_settings, threads, structures, terrain, far } = prepared;
         // Hold vanilla's session lock so two servers never write the same world.
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("session.lock"))?;
         if lock.try_lock().is_err() {
@@ -538,32 +544,12 @@ impl World {
             spawn.1,
             spawn.2
         );
-        let seed = gen_settings.as_ref().and_then(|g| g.compound("data").or(Some(g))?.int("seed")).unwrap_or(0);
-        // A superflat world: structures (when on) and features come from its generator.
-        let flat = if pipeline.is_none() { Some(gen_settings.as_ref().and_then(flat::FlatSettings::of_world).unwrap_or_else(flat::FlatSettings::default_preset)) } else { None };
-        let flat_generator = OnceLock::new();
-        let mut flat_pipeline = None;
-        if let Some(f) = &flat {
-            match f.generator(seed) {
-                Ok(g) => {
-                    let builds = structures && !g.structure_state().possible.is_empty();
-                    if builds || f.lakes || f.features {
-                        log::info!(
-                            "Superflat world with {}{}{}",
-                            if builds { "structures" } else { "no structures" },
-                            if f.lakes { ", lava lakes" } else { "" },
-                            if f.features { ", biome features" } else { "" }
-                        );
-                        flat_pipeline = Some(pipeline::Pipeline::with_structures(g, threads, builds));
-                    } else {
-                        let _ = flat_generator.set(Some(g));
-                    }
-                }
-                Err(e) => log::warn!("no generator for the superflat world: {e}"),
-            }
-        }
+        let seed = dimgen::seed(gen_settings.as_ref());
+        let Terrain { template, pipeline, flat, flat_generator, flat_pipeline } = terrain;
         let world = Self {
             dim: dim::Dim::Overworld,
+            flat_world: flat.is_some(),
+            debug: pipeline.as_ref().is_some_and(|p| p.generator.is_debug()),
             template,
             pipeline,
             flat_generator,
@@ -592,6 +578,7 @@ impl World {
             seed,
             gen_threads: threads,
             structures,
+            changes: Changes::default(),
             _lock: Some(lock),
         };
         world.load_map_references();
@@ -621,30 +608,24 @@ impl World {
     pub fn open_dimension(overworld: &World, d: dim::Dim) -> Arc<Self> {
         assert_ne!(d, dim::Dim::Overworld);
         let dir = &overworld.dir;
-        let pipeline = match gen_settings_of(dir).as_ref().and_then(|g| generator_in(g, d)) {
-            Some((preset, source, seed)) => match worldgen::terrain::Generator::new(&preset, source, seed, d.min_y(), d.height()) {
-                Ok(g) => {
-                    log::info!("{}: vanilla \"{preset}\" terrain, {} generator thread(s)", d.key(), overworld.gen_threads);
-                    Some(pipeline::Pipeline::for_dim(g, overworld.gen_threads, overworld.structures, d))
-                }
-                Err(e) => {
-                    log::warn!("cannot generate {} terrain ({e}); new chunks will be empty", d.key());
-                    None
-                }
-            },
-            None => None,
-        };
-        let r = registry();
-        let biome = r.biome(if d == dim::Dim::Nether { "nether_wastes" } else { "the_end" }).unwrap_or(0);
-        let mut template = Chunk::empty_in(biome, d);
-        template.extra.insert("status", Tag::String("minecraft:full".into()));
+        let settings = gen_settings_of(dir);
+        // Its settings were read when the world opened, so a failure here is a rare one
+        // (material rules or density functions a pack broke): no terrain rather than wrong
+        // terrain that would stay.
+        let terrain = Terrain::new(settings.as_ref(), d, overworld.gen_threads, overworld.structures).unwrap_or_else(|e| {
+            log::error!("{e}; new chunks there will be empty");
+            Terrain::new(None, d, overworld.gen_threads, false).expect("an empty dimension")
+        });
+        let Terrain { template, pipeline, flat, flat_generator, flat_pipeline } = terrain;
         let world = Self {
             dim: d,
-            template: Arc::new(template),
+            flat_world: overworld.flat_world,
+            debug: pipeline.as_ref().is_some_and(|p| p.generator.is_debug()),
+            template,
             pipeline,
-            flat_generator: OnceLock::new(),
-            flat: None,
-            flat_pipeline: None,
+            flat_generator,
+            flat,
+            flat_pipeline,
             far: None,
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
@@ -668,6 +649,8 @@ impl World {
             seed: overworld.seed,
             gen_threads: overworld.gen_threads,
             structures: overworld.structures,
+            // A plugin that keeps up with the world hears of the first chunks here too.
+            changes: Changes { on: AtomicBool::new(overworld.changes.on.load(Ordering::Relaxed)), ..Changes::default() },
             _lock: None,
         };
         world.load_map_references();
@@ -710,15 +693,37 @@ impl World {
         }
     }
 
-    /// Superflat world (clients draw a flat-world horizon).
+    /// This dimension is a superflat one.
     pub fn is_flat(&self) -> bool {
-        self.pipeline.is_none()
+        self.flat.is_some()
+    }
+
+    /// The world counts as superflat (clients draw a flat-world horizon): its overworld is.
+    pub fn is_flat_world(&self) -> bool {
+        self.flat_world
+    }
+
+    /// Vanilla's debug world: every block state side by side, and nothing ever changes.
+    pub fn is_debug(&self) -> bool {
+        self.debug
+    }
+
+    /// `ChunkGenerator.getSeaLevel`.
+    pub fn sea_level(&self) -> i32 {
+        match &self.pipeline {
+            Some(p) => p.generator.settings.sea_level,
+            None if self.flat.is_some() => -63,
+            None => [63, 32, 0][self.dim.index()],
+        }
     }
 
     /// Vanilla's initial spawn: the climate-based origin, then the first chunk of an 11x11
     /// spiral around it with a dry spot to stand on.
     fn find_spawn(&self) -> (i32, i32, i32) {
         let p = self.pipeline.as_ref().unwrap();
+        if self.debug {
+            return (0, 80, 0);
+        }
         let (ox, oz) = p.generator.spawn_origin();
         let center = ChunkPos::of_block(ox, oz);
         let mut spawn = (center.x * 16 + 8, 64, center.z * 16 + 8);
@@ -848,6 +853,9 @@ impl World {
             wg_heights: Mutex::new([None, None]),
         });
         w.insert(pos, live.clone());
+        if generated || dirty {
+            self.changes.mark(pos);
+        }
         self.ticks.lock().load_chunk(pos, &live.chunk.read().extra, self.game_time());
         if live.chunk.read().extra.list("PostProcessing").is_some_and(|l| l.iter().any(|s| matches!(s, crate::nbt::Tag::List(_, v) if !v.is_empty()))) {
             self.post_pending.lock().push(pos);
@@ -989,6 +997,34 @@ impl World {
         self.shards[pos.shard()].read().get(&pos).cloned()
     }
 
+    /// The chunks that changed or were made after change number `since`, by position, and
+    /// the number of the last change. Counting starts with the first call, from 0 every time
+    /// the server starts: a number above the count is of an earlier time, and means 0.
+    fn changed_chunks(&self, since: u64) -> (u64, Vec<ChunkPos>) {
+        self.changes.on.store(true, Ordering::Relaxed);
+        let g = self.changes.seen.lock();
+        let since = if since > g.0 { 0 } else { since };
+        let mut list: Vec<ChunkPos> = g.1.iter().filter(|(_, n)| **n > since).map(|(p, _)| *p).collect();
+        list.sort_by_key(|p| (p.z, p.x));
+        (g.0, list)
+    }
+
+    /// A chunk to read, from memory or else from the world's files. It is not kept in
+    /// memory, so reading a whole world does not fill it; nothing is ever generated.
+    pub fn peek_chunk(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
+        self.chunk_if_loaded(pos).or_else(|| self.load(pos).map(Arc::new))
+    }
+
+    /// The regions (squares of 32 by 32 chunks) that have a file, sorted.
+    pub fn saved_regions(&self) -> Vec<(i32, i32)> {
+        self.store.lock().regions()
+    }
+
+    /// The chunks of a region that are in its file.
+    pub fn saved_chunks(&self, rx: i32, rz: i32) -> Vec<ChunkPos> {
+        self.store.lock().chunks(rx, rz).into_iter().map(|(x, z)| ChunkPos { x, z }).collect()
+    }
+
     /// A snapshot of a chunk that is in memory (never loads or generates). Mobs read blocks
     /// through these so a tick takes no locks per block.
     pub fn chunk_if_loaded(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
@@ -1102,6 +1138,7 @@ impl World {
             }
         }
         if n > 0 {
+            self.changes.mark(pos);
             l.dirty.store(true, Ordering::Relaxed);
             l.generated.store(false, Ordering::Release);
             *l.java.write() = None;
@@ -1135,15 +1172,12 @@ impl World {
         if let Some(p) = &self.pipeline {
             return Some(&p.generator);
         }
-        if self.dim != dim::Dim::Overworld {
-            return None;
-        }
         if let Some(p) = &self.flat_pipeline {
             return Some(&p.generator);
         }
+        let settings = self.flat.as_ref()?;
         let flat = self.flat_generator.get_or_init(|| {
-            let f = self.flat.clone().unwrap_or_else(flat::FlatSettings::default_preset);
-            f.generator(self.seed).map_err(|e| log::warn!("no structure generator for the flat world: {e}")).ok()
+            settings.generator(self.seed, self.dim).map_err(|e| log::warn!("no structure generator for the flat world: {e}")).ok()
         });
         flat.as_ref()
     }
@@ -1189,7 +1223,7 @@ impl World {
     /// `StructureStart.references`), from the saved chunk if it exists, else from the start
     /// held for generation. None when there is no such start.
     pub fn start_references(&self, pos: ChunkPos, structure: usize) -> Option<i32> {
-        let key = format!("minecraft:{}", worldgen::structure::registry().defs[structure].id);
+        let key = worldgen::structure::registry().defs[structure].full_id();
         if let Some(l) = self.existing(pos) {
             let c = l.chunk.read();
             let start = c.extra.compound("structures").and_then(|s| s.compound("starts")).and_then(|s| s.compound(&key))?;
@@ -1206,7 +1240,7 @@ impl World {
     /// chunk is generated.
     pub fn add_start_reference(&self, pos: ChunkPos, structure: usize) {
         use crate::nbt::Tag;
-        let key = format!("minecraft:{}", worldgen::structure::registry().defs[structure].id);
+        let key = worldgen::structure::registry().defs[structure].full_id();
         if let Some(l) = self.existing(pos) {
             let mut w = l.chunk.write();
             let has = w.extra.compound("structures").and_then(|s| s.compound("starts")).is_some_and(|s| s.compound(&key).is_some());
@@ -1347,7 +1381,7 @@ impl World {
     /// range or unchanged.
     pub fn set_block(&self, x: i32, y: i32, z: i32, state: u16) -> Option<u16> {
         let r = registry();
-        if !self.dim.contains_y(y) || state as usize >= r.state_count() {
+        if !self.dim.contains_y(y) || state as usize >= r.state_count() || self.debug {
             return None;
         }
         let center = ChunkPos::of_block(x, z);
@@ -1368,6 +1402,7 @@ impl World {
             fix_block_entity(c, x, y, z, prev, state);
             drop(g);
             self.changed(&center_live);
+            self.changes.mark(center);
             self.after_set(x, y, z, prev, state);
             return Some(prev);
         }
@@ -1399,6 +1434,7 @@ impl World {
                 self.changed(l);
             }
         }
+        self.changes.mark(center);
         let _ = r;
         self.after_set(x, y, z, prev, state);
         Some(prev)
@@ -1711,7 +1747,8 @@ fn fix_block_entity(c: &mut Chunk, x: i32, y: i32, z: i32, prev: u16, state: u16
     let r = registry();
     let key = chunk::be_key(x, y, z);
     let name = r.block_of(state).name;
-    if r.block_of(prev).name != name || !r.info(state).has(flag::BLOCK_ENTITY) {
+    let kept = crate::game::container::keeps_block_entity(r.block_of(prev).name, name);
+    if !kept || !r.info(state).has(flag::BLOCK_ENTITY) {
         c.block_entities.remove(&key);
     }
     if r.info(state).has(flag::BLOCK_ENTITY) && !c.block_entities.contains_key(&key) {
@@ -1864,6 +1901,25 @@ impl Worlds {
             dim::Dim::Overworld => Some(self.overworld.clone()),
             _ => self.others[d.index() - 1].get().cloned(),
         }
+    }
+
+    /// The world of a dimension to read what is saved of it: opened now if nobody was there
+    /// since the server started but there are files of it; None if it was never made.
+    pub fn saved(&self, d: dim::Dim) -> Option<Arc<World>> {
+        self.opened(d).or_else(|| {
+            let mut files = std::fs::read_dir(d.folder(&self.overworld.dir).join("region")).ok()?;
+            files.any(|f| f.is_ok_and(|f| f.path().extension().is_some_and(|e| e == "mca"))).then(|| self.get(d))
+        })
+    }
+
+    /// The changes of a dimension's chunks after number `since` (`World::changed_chunks`).
+    /// From the first question on they are counted in every dimension, those that open later
+    /// from their first chunk.
+    pub fn changed_chunks(&self, d: dim::Dim, since: u64) -> (u64, Vec<ChunkPos>) {
+        for w in self.open() {
+            w.changes.on.store(true, Ordering::Relaxed);
+        }
+        self.opened(d).map_or((0, Vec::new()), |w| w.changed_chunks(since))
     }
 
     /// Every open world, the overworld first.

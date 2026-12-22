@@ -924,12 +924,14 @@ impl Sim {
     /// A block entity's full data (with id and position), flushing an open container first.
     /// A block entity's data as vanilla's `saveWithFullMetadata` gives it: with its
     /// (possibly empty) components, keys in Java `HashMap` order.
-    pub(super) fn block_entity_data(&mut self, pos: [i32; 3]) -> Option<Compound> {
+    pub(in crate::game::sim) fn block_entity_data(&mut self, pos: [i32; 3]) -> Option<Compound> {
         if self.containers.contains_key(&pos) {
             self.store_container(pos, false);
         }
         // A working spawner, trial spawner or vault writes its countdowns back first.
         self.flush_spawner(pos);
+        // And a sculk block what it last heard.
+        self.store_listener(pos);
         self.block_entity_view(pos)
     }
 
@@ -940,13 +942,29 @@ impl Sim {
         let mut c = self.world.block_entity(pos[0], pos[1], pos[2])?;
         // Containers whose `saveAdditional` always writes the list (`saveAllItems` with
         // `alwaysPutTag`), unless a loot table is still waiting.
-        const ALWAYS_ITEMS: [&str; 13] = ["chest", "trapped_chest", "barrel", "dispenser", "dropper", "hopper", "furnace", "blast_furnace", "smoker", "brewing_stand", "crafter", "chiseled_bookshelf", "campfire"];
+        const ALWAYS_ITEMS: [&str; 14] = ["chest", "trapped_chest", "barrel", "dispenser", "dropper", "hopper", "furnace", "blast_furnace", "smoker", "brewing_stand", "crafter", "chiseled_bookshelf", "campfire", "shelf"];
         let id = c.str("id").map(|i| i.strip_prefix("minecraft:").unwrap_or(i).to_string()).unwrap_or_default();
         if c.get("Items").is_none() && c.get("LootTable").is_none() && ALWAYS_ITEMS.contains(&id.as_str()) {
             c.insert("Items", Tag::List(0, Vec::new()));
         }
         // Fields vanilla always writes, at their defaults when Flint has not stored them.
+        let empty = || Tag::List(0, Vec::new());
+        // A `VibrationSystem.Data` that has heard nothing.
+        let quiet = || {
+            let (mut listener, mut selector) = (Compound::new(), Compound::new());
+            selector.insert("tick", Tag::Long(-1));
+            listener.insert("event_delay", Tag::Int(0));
+            listener.insert("selector", Tag::Compound(selector));
+            Tag::Compound(listener)
+        };
         let defaults: &[(&str, fn() -> Tag)] = match id.as_str() {
+            "shelf" => &[("align_items_to_bottom", || Tag::Byte(0))],
+            "beacon" => &[("Levels", || Tag::Int(0))],
+            "beehive" => &[("bees", empty)],
+            "potent_sulfur" => &[("countdown", || Tag::Int(-1))],
+            "sculk_catalyst" => &[("cursors", empty)],
+            "sculk_sensor" | "calibrated_sculk_sensor" => &[("last_vibration_frequency", || Tag::Int(0)), ("listener", quiet)],
+            "sculk_shrieker" => &[("warning_level", || Tag::Int(0)), ("listener", quiet)],
             "hopper" => &[("TransferCooldown", || Tag::Int(-1))],
             "furnace" | "blast_furnace" | "smoker" => &[
                 ("cooking_time_spent", || Tag::Int(0)),
@@ -1026,10 +1044,13 @@ impl Sim {
                     c.remove(k);
                 }
                 let was_auto = self.command_block_auto(*pos, state);
+                // A sculk block reads its data anew.
+                self.forget_listener(*pos);
                 self.world.set_block_entity(x, y, z, ty, c.clone());
                 if ty == "command_block" {
                     self.command_block_loaded(*pos, was_auto);
                 }
+                self.creaking_heart_loaded(*pos);
                 if matches!(ty, "structure_block" | "jigsaw") {
                     // Stores what vanilla's `loadAdditional` makes of it and tells clients.
                     self.game_master_block_loaded(*pos);

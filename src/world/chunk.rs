@@ -590,7 +590,7 @@ impl Chunk {
                 st.insert("block_states", Tag::Compound(bs));
                 let (bpal, bidx) = sec.biomes.compact();
                 let mut bm = Compound::new();
-                bm.insert("palette", Tag::List(8, bpal.iter().map(|&b| Tag::String(format!("minecraft:{}", r.biomes[b as usize].0))).collect()));
+                bm.insert("palette", Tag::List(8, bpal.iter().map(|&b| Tag::String(crate::data::start_files::full(r.biomes[b as usize].0))).collect()));
                 if let Some(bidx) = bidx {
                     let mut p = Packed::new(bits_for(bpal.len()), 4096);
                     for (i, &v) in bidx.iter().enumerate() {
