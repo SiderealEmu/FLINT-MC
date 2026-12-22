@@ -10,6 +10,8 @@ Both servers: a superflat world that does not pause when empty. No player is nee
 frozen and stepped (`/tick step`), so both do the same number of ticks. Every pile stands in a
 bedrock box in a chunk of its own; a round has 32 of them and is the same for the same seed.
 Left out is what rolls dice within these ticks: random ticks, drops, fire, TNT, dying corals.
+Known: a falling block caught inside an anvil that is put down around it breaks on the anvil's
+neck in vanilla (its shapes stop what is inside them at every edge) and falls on in Flint.
 """
 import json
 import os

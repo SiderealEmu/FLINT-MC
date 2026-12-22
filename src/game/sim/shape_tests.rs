@@ -95,6 +95,20 @@ fn things_lean_on_a_piston_that_pulls_back() {
     assert_eq!((name(&s, [0, 0, 0]), name(&s, [0, 1, 0])), ("piston", "redstone_wire"));
 }
 
+/// A bell between two walls looks at their far sides, as vanilla's does.
+#[test]
+fn a_bell_between_two_walls() {
+    let mut s = sim("shape-bell");
+    let bell = "bell[attachment=double_wall,facing=north]";
+    // The open side of the stairs is towards the bell, their back away from it.
+    strict(&mut s, &[([0, 0, 0], bell)]);
+    told(&mut s, SOUTH, "oak_stairs[facing=south]");
+    assert_eq!(s.prop(P0, "attachment"), "double_wall");
+    strict(&mut s, &[([0, 0, 0], bell)]);
+    told(&mut s, SOUTH, "oak_stairs[facing=north]");
+    assert_eq!((s.prop(P0, "attachment"), s.prop(P0, "facing")), ("single_wall", "north"));
+}
+
 /// Water taken out of a block that hung on only as long as nobody touched it, and out of a
 /// barrier, which only a player in creative mode can do.
 #[test]
