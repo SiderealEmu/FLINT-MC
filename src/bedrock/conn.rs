@@ -246,6 +246,7 @@ struct Conn {
     uuid: Uuid,
     name: Arc<str>,
     gamemode: u8,
+    flight: crate::game::Flight,
     pos: Pos,
     radius: i32,
     sneaking: bool,
@@ -446,6 +447,7 @@ impl Conn {
             uuid: Uuid::nil(),
             name: "".into(),
             gamemode,
+            flight: Default::default(),
             pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
             radius,
             sneaking: false,
@@ -1454,6 +1456,7 @@ impl Conn {
             look: Default::default(),
             dim: self.dim,
             shoulders: [None; 2],
+            list_name: None,
             chat_key: None,
         };
         let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
@@ -2175,6 +2178,7 @@ impl Conn {
                 self.game.send(ToGame::Sprint { id: self.id, on: false });
             }
             if has(INPUT_START_FLYING) {
+                self.flight.flying = true;
                 self.game.send(ToGame::Flying { id: self.id, on: true });
             }
             if has(INPUT_START_GLIDING) {
@@ -2184,6 +2188,7 @@ impl Conn {
                 self.game.send(ToGame::Glide { id: self.id, on: false });
             }
             if has(INPUT_STOP_FLYING) {
+                self.flight.flying = false;
                 self.game.send(ToGame::Flying { id: self.id, on: false });
             }
             if has(INPUT_MISSED_SWING) {
@@ -2874,6 +2879,12 @@ impl Conn {
             }
             Event::Velocity(v) => self.velocity_event(*v),
             Event::GameMode(gm) => self.game_mode_event(*gm),
+            Event::Flight(f) => {
+                self.flight = *f;
+                self.send_abilities();
+            }
+            // Bedrock's player list shows the names players are known by.
+            Event::ListName { .. } => {}
             Event::Time(t) => {
                 if let Some(c) = t.overworld() {
                     let tick_itself = c.rate == 1.0;

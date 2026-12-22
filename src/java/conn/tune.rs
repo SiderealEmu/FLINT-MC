@@ -246,7 +246,9 @@ impl Play {
 
     /// A keep-alive came back: one latency sample.
     pub(super) fn keepalive_answered(&mut self) {
-        self.tune.tuner.latency(self.tune.keepalive_sent.elapsed());
+        let rtt = self.tune.keepalive_sent.elapsed();
+        self.tune.tuner.latency(rtt);
+        self.game.send(ToGame::Ping { id: self.id, ms: rtt.as_millis().min(u32::MAX as u128) as u32 });
     }
 
     /// How many of `count` particles this player gets; None: none at all (a client set to

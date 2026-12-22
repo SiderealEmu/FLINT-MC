@@ -9,7 +9,7 @@ use std::time::Duration;
 
 fn wasm_dir() -> Option<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/wasm32-wasip2/release");
-    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
+    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas", "staff"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
         return Some(d);
     }
     let how = "build the example plugins: cd plugin-sdk && cargo build --release --target wasm32-wasip2 --workspace";
@@ -110,6 +110,7 @@ struct Mock {
     pack: Vec<i32>,
     picture: Option<ScreenPicture>,
     map: Vec<u32>,
+    flight: HashMap<i32, Flight>,
     /// Items lying in the world: (entity id, stack, where).
     lying: Vec<(i32, ItemStack, Location)>,
     /// What a line meets, whoever draws it.
@@ -180,6 +181,57 @@ impl Host for Mock {
     }
     fn set_game_mode(&mut self, id: i32, mode: GameMode) {
         self.log.push(format!("mode {id} {mode:?}"));
+    }
+    fn set_flight(&mut self, id: i32, f: Flight) {
+        self.log.push(format!("flight {id} {} {} {}", f.allowed, f.flying, f.speed));
+        self.flight.insert(id, f);
+    }
+    fn flight(&self, id: i32) -> Option<Flight> {
+        self.flight.get(&id).copied()
+    }
+    fn hide_player(&mut self, id: i32, seen_by: Option<String>) {
+        self.log.push(format!("hide {id} {seen_by:?}"));
+    }
+    fn show_player(&mut self, id: i32) {
+        self.log.push(format!("show {id}"));
+    }
+    fn ping(&self, id: i32) -> Option<u32> {
+        (id == 1).then_some(42)
+    }
+    fn set_player_time(&mut self, id: i32, time: Option<PlayerTime>) {
+        self.log.push(format!("time {id} {:?}", time.map(|t| (t.ticks, t.moving))));
+    }
+    fn set_player_weather(&mut self, id: i32, weather: Option<Weather>) {
+        self.log.push(format!("weather {id} {weather:?}"));
+    }
+    fn set_on_fire(&mut self, id: i32, ticks: u32) -> bool {
+        self.log.push(format!("fire {id} {ticks}"));
+        true
+    }
+    fn set_frozen_ticks(&mut self, id: i32, ticks: u32) {
+        self.log.push(format!("frost {id} {ticks}"));
+    }
+    fn set_list_name(&mut self, id: i32, name: Option<&str>) {
+        self.log.push(format!("list name {id} {name:?}"));
+    }
+    fn open_workstation(&mut self, id: i32, station: Workstation) -> Result<(), String> {
+        self.log.push(format!("open {id} {station:?}"));
+        Ok(())
+    }
+    fn open_inventory(&mut self, viewer: i32, owner: i32, items: PlayerItems, can_change: bool) -> Result<(), String> {
+        if viewer == owner {
+            return Err("that is your own".into());
+        }
+        self.log.push(format!("peek {viewer} {owner} {items:?} {can_change}"));
+        Ok(())
+    }
+    fn open_disposal(&mut self, id: i32, title: &str, rows: u8) -> Result<(), String> {
+        self.log.push(format!("disposal {id} {title} {rows}"));
+        Ok(())
+    }
+    fn load_chunk(&mut self, chunk: ChunkPos) -> bool {
+        self.log.push(format!("chunk {} {}", chunk.x, chunk.z));
+        self.log.iter().filter(|l| l.starts_with("chunk")).count() > 1
     }
     fn set_health(&mut self, id: i32, health: f32) {
         self.log.push(format!("health {id} {health}"));
@@ -1100,6 +1152,51 @@ fn plugins_bring_their_own_items() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What a plugin does to one player: flying, hiding, screens over others' items, a sky of
+/// their own, and the lines said about them.
+#[test]
+fn plugins_look_after_single_players() {
+    let Some(dir) = folder("staff", &["staff"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = start(&dir, &mut g);
+    let cmds = rt.take_commands().expect("commands");
+    let steve = g.get(1).unwrap();
+    let mut run = |rt: &mut Runtime, g: &mut Mock, name: &str, a: &[&str]| {
+        assert!(rt.on_command(g, command(&cmds, name), CommandSender::Player(steve.clone()), &args(a)));
+        g.take()
+    };
+    assert_eq!(run(&mut rt, &mut g, "fly", &[]), ["flight 1 true false 1", "msg 1 You can fly: jump twice."]);
+    // More than ten times creative's speed is cut to that, and a speed that is no number is 1.
+    assert_eq!(run(&mut rt, &mut g, "fly", &["99"]), ["flight 1 true true 10", "msg 1 Flying at speed 10."]);
+    assert_eq!(run(&mut rt, &mut g, "fly", &["NaN"]), ["flight 1 true true 1", "msg 1 Flying at speed 1."]);
+    assert_eq!(run(&mut rt, &mut g, "fly", &[]), ["flight 1 false true 1", "msg 1 Back on your feet."]);
+    assert_eq!(run(&mut rt, &mut g, "peek", &["Alex"]), ["peek 1 2 PlayerItems::Inventory true"]);
+    assert_eq!(run(&mut rt, &mut g, "peek", &["Alex", "ender", "look"]), ["peek 1 2 PlayerItems::EnderChest false"]);
+    assert_eq!(run(&mut rt, &mut g, "peek", &["Steve"]), ["msg 1 §cthat is your own"]);
+    assert_eq!(run(&mut rt, &mut g, "bench", &["loom"]), ["open 1 Workstation::Loom"]);
+    assert_eq!(run(&mut rt, &mut g, "trash", &[]), ["disposal 1 Trash 3"]);
+    assert_eq!(run(&mut rt, &mut g, "sky", &["18000"]), ["time 1 Some((18000, false))", "msg 1 Your sky: 18000."]);
+    assert_eq!(run(&mut rt, &mut g, "sky", &["rain"]), ["weather 1 Some(Weather::Rain)", "msg 1 Your sky: rain."]);
+    assert_eq!(run(&mut rt, &mut g, "sky", &["reset"])[..2], ["time 1 None", "weather 1 None"]);
+    assert_eq!(run(&mut rt, &mut g, "burn", &["Alex", "3"]), ["fire 2 60", "msg 1 Alex burns."]);
+    assert_eq!(run(&mut rt, &mut g, "chill", &["Alex", "999999"]), ["frost 2 72000", "msg 1 Alex shivers."]);
+    assert_eq!(run(&mut rt, &mut g, "far", &[]), ["msg 1 42 ms"]);
+    assert_eq!(run(&mut rt, &mut g, "tag", &["&6Boss"]), ["list name 1 Some(\"§6Boss\")", "msg 1 Changed."]);
+
+    // The lines about players: the plugin's words, and nothing at all about the vanished.
+    let say = |t: &str| Announce::Say(t.into());
+    assert_eq!(rt.on_announce(&mut g, &steve, Announcement::Join, "Steve joined the game"), say("§a+ §7Steve"));
+    assert_eq!(rt.on_announce(&mut g, &steve, Announcement::Death, "Steve drowned"), say("§4Steve drowned"));
+    assert!(g.take().is_empty());
+    let gone = run(&mut rt, &mut g, "vanish", &[]);
+    assert_eq!(gone[0], "hide 1 Some(\"staff.vanish\")");
+    assert_eq!(rt.on_announce(&mut g, &steve, Announcement::Quit, "Steve left the game"), Announce::Silent);
+    assert_eq!(rt.on_announce(&mut g, &steve, Announcement::Join, "Steve joined the game"), Announce::Silent);
+    assert_eq!(g.take(), ["hide 1 Some(\"staff.vanish\")"], "hidden again before anyone sees them");
+    assert_eq!(run(&mut rt, &mut g, "vanish", &[]), ["show 1", "msg 1 Everyone sees you again."]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Forms, boss bars and the sidebar: the plugin says what it wants on a player's screen,
 /// and hears the answer to a form whichever game the player has.
 #[test]
@@ -1472,7 +1569,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.28.0", b"flint:plugin/server@0.28.9");
+    let (from, to) = (b"flint:plugin/server@0.29.0", b"flint:plugin/server@0.29.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1488,7 +1585,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.28.9, but this server has 0.28.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.29.9, but this server has 0.29.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

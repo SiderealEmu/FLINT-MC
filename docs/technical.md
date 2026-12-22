@@ -1604,8 +1604,9 @@ identity, so a login naming a player who is already on the console is taken as a
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
   [`menus`](../plugin-sdk/examples/menus/src/lib.rs),
-  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) and
-  [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) plugins from a Java and a Bedrock
+  [`bank`](../plugin-sdk/examples/bank/src/lib.rs),
+  [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) and
+  [`staff`](../plugin-sdk/examples/staff/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and
@@ -1670,7 +1671,14 @@ identity, so a login naming a player who is already on the console is taken as a
   is empty again after the changes are undone. `minecraft.command.time` gives a player of
   level 0 `/time` (in their list and in their hands, on both editions) and no other
   command, and a refusal of `minecraft.command.difficulty` takes it from an operator,
-  also through `/execute`. The gems plugin's recipes craft a wand
+  also through `/execute`. The staff plugin lets a survival player fly at its speed
+  through game mode changes, takes a player out of the world and the list of everyone
+  without its permission (someone who joins later included) and gives them back, announces
+  joins, quits and deaths in its own words, opens another player's inventory, where a move
+  reaches its owner and a view-only screen moves nothing, opens all seven workstations
+  without a block (on Bedrock on a block only that player is shown) and a chest that
+  forgets, and gives one player a midnight and a storm while the other keeps their day.
+  The gems plugin's recipes craft a wand
   and nine rubies in the inventory grid (on Bedrock from the recipe in CraftingData, with
   an empty grid refused), a real recovery compass does not stand in for a ruby, a blast
   furnace smelts ruby ore, and Java's stonecutter lists the plugin's cut and the server

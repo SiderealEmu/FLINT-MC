@@ -50,15 +50,15 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos,
-    BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandSender,
-    CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue,
-    Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Fluid, FoodSpec, Form, FormField, FormResponse,
-    FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome,
-    LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player, PluginInfo,
-    ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField,
-    SmithingInput, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
-    WornLook,
+    Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial,
+    BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos,
+    CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows,
+    DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form,
+    FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel,
+    LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player,
+    PlayerItems, PlayerTime, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo,
+    ShapedInput, SignOutcome, SliderField, SmithingInput, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel,
+    ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{DamageOutcome, FishOutcome, FishWaitOutcome};
@@ -83,12 +83,13 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockShape,
-        BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon,
-        CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome,
-        Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, LootChange,
-        LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player, Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner,
-        ScreenPicture, SignOutcome, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WornLook,
+        Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial,
+        BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation,
+        CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition, Effect, Enchantment, Entity,
+        EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack,
+        Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin,
+        ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome, StructureBlock, StructureMotion, Toast, ToolKind,
+        ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
     pub use crate::{DamageOutcome, FishOutcome, FishWaitOutcome};
     pub use crate::{block_property, db, http, permission};
@@ -163,6 +164,12 @@ pub trait Plugin: 'static {
     /// A player left (still listed online during this call).
     fn on_quit(&mut self, player: Player) -> Outcome {
         Outcome::Unhandled
+    }
+    /// The server is about to tell everyone that a player joined, left or died: allow the
+    /// line, cancel it, or rewrite it. A join comes before anyone sees the player and
+    /// before [`Plugin::on_join`], so a player hidden here never shows.
+    fn on_announce(&mut self, player: Player, kind: Announcement, message: String) -> ChatOutcome {
+        ChatOutcome::Unhandled
     }
     /// A chat message: allow it, cancel it, or rewrite it.
     fn on_chat(&mut self, player: Player, message: String) -> ChatOutcome {
@@ -592,6 +599,44 @@ impl Player {
     /// Text above and below the player list (Java only).
     pub fn set_tab_list(&self, header: &str, footer: &str) {
         server::set_tab_list(self.id, header, footer)
+    }
+    /// The name the player list shows for them (Java only); none: their own.
+    pub fn set_list_name(&self, name: Option<&str>) {
+        server::set_list_name(self.id, name)
+    }
+    /// Let them fly in any game mode, or take it back.
+    pub fn allow_flight(&self, allowed: bool) {
+        let now = self.flight();
+        server::set_flight(self.id, Flight { allowed, ..now })
+    }
+    /// Set how they may fly, whether they fly now, and how fast.
+    pub fn set_flight(&self, flight: Flight) {
+        server::set_flight(self.id, flight)
+    }
+    pub fn flight(&self) -> Flight {
+        server::get_flight(self.id).unwrap_or(Flight { allowed: false, flying: false, speed: 1.0 })
+    }
+    /// Take them out of the sight of everyone without a permission (none: of everybody).
+    pub fn hide(&self, seen_by: Option<&str>) {
+        server::hide_player(self.id, seen_by)
+    }
+    pub fn show(&self) {
+        server::show_player(self.id)
+    }
+    pub fn can_see(&self, other: &Player) -> bool {
+        server::can_see(self.id, other.id)
+    }
+    /// Milliseconds a message takes to them and back.
+    pub fn ping(&self) -> Option<u32> {
+        server::ping(self.id)
+    }
+    /// Open a work block's screen for them without the block.
+    pub fn open_workstation(&self, station: Workstation) -> Result<(), String> {
+        server::open_workstation(self.id, station)
+    }
+    /// Show them another player's items, to change or only to look at.
+    pub fn open_inventory(&self, owner: &Player, items: PlayerItems, can_change: bool) -> Result<(), String> {
+        server::open_inventory(self.id, owner.id, items, can_change)
     }
     pub fn send_message(&self, message: &str) {
         server::send_message(self.id, message)
@@ -2008,6 +2053,9 @@ pub mod rt {
         }
         fn on_quit(player: Player) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_quit(player))
+        }
+        fn on_announce(player: Player, kind: Announcement, message: String) -> ChatOutcome {
+            with(ChatOutcome::Unhandled, |p| p.on_announce(player, kind, message))
         }
         fn on_chat(player: Player, message: String) -> ChatOutcome {
             with(ChatOutcome::Unhandled, |p| p.on_chat(player, message))

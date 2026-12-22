@@ -30,6 +30,10 @@
 # With the atlas plugin (plugin-sdk/examples/atlas) too, it checks what plugins draw: a map
 # of the land on the screen, in the title of a boss bar that is always the client's first,
 # and the same map as an item in the hand.
+# With the staff plugin (plugin-sdk/examples/staff) too, it checks what a plugin does to one
+# player: flying in survival, hiding from everyone but the staff, another player's inventory
+# open and editable, workstations and a trash chest with no block, a sky of one's own, fire
+# and frost, names in the player list, and its own words for joining, leaving and dying.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
 # table of plugin blocks while it joins, the mod answers it, and then digs them itself.
 #
@@ -37,9 +41,9 @@
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
-# The parts are warden, gems, permissions, items, menus and bank; all of them when none is
+# The parts are warden, gems, permissions, items, menus, bank and staff; all of them when none is
 # named. Each needs only what it names, so with a server each they can run at the same time.
-import sys, os, io, re, json, math, struct, time, hashlib, zipfile, urllib.request, urllib.error
+import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
 import javabot
 from javabot import vi, rvi, st
@@ -308,7 +312,7 @@ def warden(op, user, out, folder):
     # World facts and plugin-to-plugin messages.
     r = list(op.run('report'))
     line = ''.join(r)
-    expect('for Java 26.4.1 and Bedrock' in line and 'biome minecraft:' in line and f'top y={gy}' in line and re.search(r'plugins: (\w+,)*showcase,warden', line) and 'keep_inventory=false' in line, f'/report reads the server and the world ({r})')
+    expect('for Java 26.4.1 and Bedrock' in line and 'biome minecraft:' in line and f'top y={gy}' in line and re.search(r'plugins: (\w+,)*showcase,(\w+,)*warden', line) and 'keep_inventory=false' in line, f'/report reads the server and the world ({r})')
     user.chat.clear()
     r = list(op.run('ping-plugins', 0.8))
     expect(wait(user, 'Pong from showcase to warden (PlugOp)'), f'plugins send each other messages ({r}, {user.chat})')
@@ -2499,6 +2503,183 @@ def bank(op, user, folder):
     finally:
         srv.shutdown()
 
+def staff(op, user, out):
+    """The staff plugin: what a plugin does to one player."""
+    global EXTRA_JOINS
+    EXTRA_JOINS += 3  # PlugLate, below
+    apple, helmet, pane = (item_id(n) for n in ('apple', 'iron_helmet', 'gray_stained_glass_pane'))
+    abilities = lambda b: [(d[0], round(struct.unpack('>f', d[1:5])[0], 4)) for d in b.got(66)]
+    def gone(b, who):
+        ids = []
+        for d in b.got(79):
+            n, j = rvi(d, 0)
+            for _ in range(n):
+                i, j = rvi(d, j); ids.append(i)
+        return who in ids
+    came = lambda b, who: any(rvi(d, 0)[0] == who for d in b.got(1))
+    def fresh(b):
+        b.catch_up(); b.chat.clear(); b.pk.clear()
+
+    # Nothing wild hurts the players or leaves things around meanwhile.
+    # (Big slimes split when they die, and the small ones would kill PlugUser.)
+    op.run('gamerule spawn_mobs false')
+    op.run('execute as @e[type=slime] run data merge entity @s {Size:0}')
+    op.run('kill @e[type=!player]')
+
+    # Flying: the client is told it may, how fast, and falling no longer hurts.
+    op.run('gamemode survival PlugOp')
+    op.run('fly')
+    may = abilities(op)
+    op.run('fly 4')
+    fast = abilities(op)
+    op.run('gamemode creative'); op.run('gamemode survival')
+    still = abilities(op)
+    op.run('fly')
+    no = abilities(op)
+    expect(may[-1:] == [(4, 0.05)] and fast[-1:] == [(6, 0.2)] and still[-1:] == [(6, 0.2)] and no[-1:] and no[-1][0] == 0,
+           f'/fly lets a survival player fly, at the speed asked for, through game modes, until it is taken back ({may}, {fast}, {still}, {no})')
+    op.run('gamemode creative')
+
+    # Vanishing: the other player loses sight of the operator, whatever happens to them.
+    # (On the locator bar: 0 a new dot, 1 a dot taken away, 2 one that moves.)
+    dots = lambda b: [d[0] for d in b.got(142) if uuid.UUID(offline_uuid('PlugOp')).bytes in d]
+    op.run('tp PlugUser PlugOp', 0.4); fresh(user)
+    r = list(op.run('vanish')); user.pump(0.3)
+    taken = dots(user)
+    left = gone(user, op.id); unlisted = bool(user.got(71))
+    fresh(user)
+    op.run('tp PlugOp ~3 ~ ~'); op.run('gamemode survival'); op.run('gamemode creative'); user.pump(0.3)
+    moved = dots(user)
+    fresh(user); op.say('still listening'); op.pump(0.4); user.pump(0.3)
+    said = [p for p, d in user.pk if p in (34, 67) and b'still listening' in d]
+    expect(r == ['You are gone. 0 still see you.'] and left and unlisted and not came(user, op.id) and not user.got(72),
+           f'/vanish takes a player out of the world and the player list of others ({r}, {left}, {unlisted}, {came(user, op.id)})')
+    # Player chat (67) of someone who is not in its list is an error to a client; the
+    # disguised kind (34) is not.
+    expect(said == [34] and any('still listening' in c for c in user.chat), f'what they say still reaches the others, as chat that needs no player ({said}, {user.chat})')
+    third = join('PlugLate', out)
+    expect(not came(third, op.id) and came(third, user.id), f'who joins later does not see them either')
+    fresh(user); fresh(third)
+    fresh(op)
+    r = list(op.run('vanish')); user.pump(0.3); third.pump(0.3)
+    expect(r == ['Everyone sees you again.'] and came(user, op.id) and came(third, op.id), f'and back they are, for everyone ({r})')
+    expect((taken, moved, dots(user)) == ([1], [], [0]), f'the locator bar does not give them away meanwhile ({taken}, {moved}, {dots(user)})')
+
+    # The plugin's words for coming and going, and nothing about the vanished.
+    fresh(user)
+    third.sock.close(); user.pump(1.0)
+    quit = list(user.chat); fresh(user)
+    third = join('PlugLate', out); user.pump(0.3)
+    joined = list(user.chat)
+    expect(quit == ['§c- §7PlugLate'] and joined == ['§a+ §7PlugLate'] and not any('PlugLate' in c and '+' in c for c in third.chat),
+           f'the plugin has its own lines for joining and leaving ({quit}, {joined}, {third.chat})')
+    op.run('perm player PlugLate add staff.vanish')
+    third.run('vanish'); fresh(user)
+    third.sock.close(); user.pump(0.8)
+    third = join('PlugLate', out); user.pump(0.4); op.pump(0.2)
+    expect(not any('PlugLate' in c for c in user.chat) and not came(user, third.id) and came(op, third.id),
+           f'a vanished player leaves and comes back without a word, seen only by the staff ({user.chat})')
+    third.run('vanish'); third.sock.close(); op.pump(0.6); fresh(user)
+    op.run('perm player PlugLate remove staff.vanish')
+
+    # Another player's inventory, open on this player's screen.
+    user.run('gamemode survival'); op.run('gamemode survival PlugUser'); op.run('clear PlugUser'); op.run('clear')
+    op.run('item replace entity PlugUser container.0 with minecraft:apple 5')
+    op.run('item replace entity PlugUser armor.head with minecraft:iron_helmet')
+    op.run('peek PlugUser', 0.6)
+    opened = [(rvi(d, rvi(d, 0)[1])[0], text(d, rvi(d, rvi(d, 0)[1])[1])[0]) for d in op.got(61)]
+    win, stacks, _ = screen(op)
+    look = [stacks[i][:2] for i in (27, 36, 41, 44)] if len(stacks) == 81 else len(stacks)
+    expect(opened and opened[0][0] == 4 and 'PlugUser' in opened[0][1] and look == [(apple, 5), (helmet, 1), (pane, 1), (pane, 1)],
+           f'/peek opens another player\'s things: backpack, hotbar, armour ({opened}, {look})')
+    fresh(user)
+    op.click(27); op.pump(0.2); op.click(0); op.pump(0.2); op.click(36, 0, 1); op.pump(0.4); user.pump(0.3)
+    r = list(op.run('clear PlugUser minecraft:apple 0')); r2 = list(op.run('execute if items entity PlugUser container.9 minecraft:apple')); r3 = list(op.run('clear PlugOp minecraft:iron_helmet 0'))
+    told = [s for w in (0, -2) for s in slot_updates(user, w)]
+    expect(any('Found 5' in x for x in r) and any('Test passed' in x for x in r2) and any('Found 1' in x for x in r3) and (told or user.got(19) or user.got(108)),
+           f'moving things there moves them for their owner, and a shift-click takes them ({r}, {r2}, {r3}, {told})')
+    op.pk.clear()
+    op.run('item replace entity PlugUser container.10 with minecraft:apple 2', 0.5)
+    shown = [(i, s[:2]) for i, s in slot_updates(op, win)]
+    expect((1, (apple, 2)) in shown, f'what changes for the owner shows on the screen ({shown})')
+    op.close(); op.pump(0.2)
+    op.run('peek PlugUser look', 0.5)
+    op.click(0); op.pump(0.2); op.click(0, 0, 1); op.pump(0.4)
+    _, _, cur = screen(op)
+    r = list(op.run('clear PlugUser minecraft:apple 0')); r2 = list(op.run('clear PlugOp minecraft:apple 0'))
+    expect(cur == (0, 0, {}) and any('Found 7' in x for x in r) and not any('Found' in x for x in r2), f'only looking moves nothing ({cur}, {r}, {r2})')
+    op.close(); op.pump(0.2)
+
+    # Workstations with no block, and a chest that forgets.
+    kinds = {}
+    for name in ('crafting', 'anvil', 'grindstone', 'cartography', 'loom', 'smithing', 'stonecutter'):
+        op.run(f'bench {name}', 0.3)
+        kinds[name] = [rvi(d, rvi(d, 0)[1])[0] for d in op.got(61)]
+        op.close(); op.pump(0.1)
+    want = {'crafting': [13], 'anvil': [9], 'grindstone': [16], 'cartography': [24], 'loom': [19], 'smithing': [22], 'stonecutter': [25]}
+    expect(kinds == want, f'/bench opens every workstation without its block ({kinds})')
+    op.run('clear'); op.run('item replace entity PlugOp container.0 with minecraft:oak_log 1')
+    op.run('bench crafting', 0.3)
+    op.click(37); op.pump(0.1); op.click(1); op.pump(1.4); op.click(0, 0, 1); op.pump(0.3); op.close(); op.pump(0.2)
+    r = list(op.run('clear PlugOp minecraft:oak_planks 0'))
+    expect(any('Found 4' in x for x in r), f'the crafting table crafts ({r})')
+    op.run('trash', 0.3)
+    slot = next((i for i, s in enumerate(screen(op)[1]) if s[0] == item_id('oak_planks')), 0)
+    op.click(slot, 0, 1); op.pump(0.2); op.close(); op.pump(0.3)
+    r = list(op.run('clear PlugOp minecraft:oak_planks 0')); r2 = list(op.run('execute if entity @e[type=item,distance=..5]'))
+    expect(slot and not any('Found' in x for x in r) and not any('passed' in x for x in r2), f'/trash forgets what is put into it ({slot}, {r}, {r2})')
+
+    # A sky of one\'s own: the player sees midnight standing still, the other their own day.
+    def overworld(b):
+        out = []
+        for d in b.got(116):
+            n, j = rvi(d, 8)
+            for _ in range(n):
+                _, j = rvi(d, j); total = shift = 0
+                while True:
+                    c = d[j]; j += 1; total |= (c & 0x7f) << shift; shift += 7
+                    if not c & 0x80: break
+                rate = struct.unpack('>f', d[j+4:j+8])[0]; j += 8
+                out.append((total % 24000, rate))
+        return out
+    op.run('time set 1000'); fresh(user)
+    op.run('sky 18000', 0.5); user.pump(0.2)
+    mine, theirs = overworld(op), overworld(user)
+    op.pk.clear(); op.pump(1.5); later = overworld(op)
+    expect((18000, 0.0) in mine and not any(t == 18000 for t, _ in theirs) and all(t != 18000 or r == 0 for t, r in later),
+           f'/sky 18000 is midnight for one player ({mine}, {theirs})')
+    fresh(user)
+    op.run('sky thunder', 0.4); user.pump(0.2)
+    rain = [d[0] for d in op.got(40)]; dry = [d[0] for d in user.got(40)]
+    op.run('sky reset', 0.4)
+    back = overworld(op); clear = [d[0] for d in op.got(40)]
+    expect(1 in rain and 8 in rain and not dry and any(900 < t < 3000 and r > 0 for t, r in back) and 2 in clear,
+           f'a storm for one player, and the world\'s sky again ({rain}, {dry}, {back}, {clear})')
+
+    # Fire and frost, a name in the list, how far away, and a far chunk.
+    op.run('effect give PlugUser minecraft:resistance 20 4'); op.run('burn PlugUser 5')
+    r = list(op.run('data get entity PlugUser Fire'))
+    op.run('burn PlugUser 0'); op.run('chill PlugUser 5')
+    r2 = list(op.run('data get entity PlugUser TicksFrozen'))
+    num = lambda lines: int((re.findall(r'(-?\d+)s?$', ' '.join(lines)) or ['-1'])[0])
+    expect(50 < num(r) <= 100 and 200 < num(r2) <= 340, f'/burn and /chill ({r}, {r2})')
+    op.run('chill PlugUser 0'); op.run('effect clear PlugUser'); fresh(user)
+    op.run('tag &6The Boss'); user.pump(0.2)
+    named = any(b'The Boss' in d for d in user.got(72))
+    op.run('tag'); op.pump(0.1)
+    expect(named, 'a name of the plugin\'s choosing in the player list')
+    r = list(op.run('far'))
+    expect(len(r) == 1 and re.match(r'\d+ ms$', r[0]), f'/far knows the ping ({r})')
+    op.chat.clear(); op.run('scout 300 300', 0.1)
+    expect(wait(op, 'Chunk 300 300 is there', 10.0), f'/scout has a far chunk made ({op.chat})')
+
+    # Dying, in the plugin\'s colour.
+    fresh(op)
+    r = list(op.run('kill PlugUser', 0.6))
+    expect('§4PlugUser was killed' in r, f'the plugin words a death ({r})')
+    user.send(12, vi(0)); user.pump(0.6)
+    op.run('gamemode creative PlugUser'); op.run('gamerule spawn_mobs true')
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -2601,15 +2782,16 @@ def main():
     has_menus = any('menus' in x for x in r)
     has_bank = any('bank' in x for x in r)
     has_atlas = any('atlas' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas
+    has_staff = any('staff' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
     expect(any('Whoosh!' in x for x in r) and op.pos and abs(op.pos[0] - 20) > 5, f'/spawn teleports ({r}, {op.pos})')
 
     # Every part, or those named after the server's folder: with a server each, two halves
-    # run at the same time (`gems`, and `warden permissions items menus bank`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank']
+    # run at the same time (`gems`, and `warden permissions items menus bank staff`).
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'staff']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -2633,6 +2815,8 @@ def main():
         bank(op, user, folder)
     if has_atlas:
         atlas(op, out)
+    if has_staff and 'staff' in parts:
+        staff(op, user, out)
 
     fishing(op)
 

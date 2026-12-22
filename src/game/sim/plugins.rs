@@ -507,6 +507,7 @@ impl Sim {
             match q {
                 Queued::Join(id) => self.plugin_join(id),
                 Queued::Death(id, msg) => self.plugin_death(id, &msg),
+                Queued::AnnounceDeath(id, line) => self.plugin_announce_death(id, line),
                 Queued::Respawn(id) => self.plugin_respawn(id),
                 Queued::EntityDeath(e, killer) => self.plugin_entity_dead(&e, killer),
                 Queued::ChangeDimension(id, from) => self.plugin_changed_dimension(id, from),
@@ -525,7 +526,7 @@ impl Sim {
         Some(r)
     }
 
-    fn api_player(&self, id: i32) -> Option<pl::Player> {
+    pub(super) fn api_player(&self, id: i32) -> Option<pl::Player> {
         self.players.get(&id).map(|p| self.to_api(p))
     }
 
@@ -899,6 +900,7 @@ impl Sim {
             self.sidebar_gone(*id);
         }
         self.plugins.screens.next = sc.next;
+        self.plugin_players_clear();
     }
 
     /// A plugin's sidebar is no longer shown to this player: its objective goes, and the
@@ -1795,6 +1797,69 @@ impl pl::Host for Sim {
         };
         self.enter_player(id);
         self.set_gamemode(id, g);
+    }
+
+    fn set_flight(&mut self, id: i32, flight: pl::Flight) {
+        self.plug_set_flight(id, flight)
+    }
+
+    fn flight(&self, id: i32) -> Option<pl::Flight> {
+        self.plug_flight(id)
+    }
+
+    fn hide_player(&mut self, id: i32, seen_by: Option<String>) {
+        self.plug_hide(id, Some(seen_by))
+    }
+
+    fn show_player(&mut self, id: i32) {
+        self.plug_hide(id, None)
+    }
+
+    fn can_see(&self, viewer: i32, id: i32) -> bool {
+        self.players.get(&viewer).is_none_or(|p| !p.cannot_see.contains(&id))
+    }
+
+    fn ping(&self, id: i32) -> Option<u32> {
+        self.players.get(&id)?.ping
+    }
+
+    fn set_player_time(&mut self, id: i32, time: Option<pl::PlayerTime>) {
+        self.plug_player_time(id, time)
+    }
+
+    fn set_player_weather(&mut self, id: i32, weather: Option<pl::Weather>) {
+        self.plug_player_weather(id, weather)
+    }
+
+    fn set_frozen_ticks(&mut self, id: i32, ticks: u32) {
+        if self.plug_find(id) {
+            self.plug_freeze(id, ticks)
+        }
+    }
+
+    fn set_list_name(&mut self, id: i32, name: Option<&str>) {
+        self.plug_list_name(id, name)
+    }
+
+    fn open_workstation(&mut self, id: i32, station: pl::Workstation) -> Result<(), String> {
+        self.plug_workstation(id, station)
+    }
+
+    fn open_inventory(&mut self, viewer: i32, owner: i32, items: pl::PlayerItems, can_change: bool) -> Result<(), String> {
+        self.plug_open_inventory(viewer, owner, items, can_change)
+    }
+
+    fn open_disposal(&mut self, id: i32, title: &str, rows: u8) -> Result<(), String> {
+        self.plug_disposal(id, title, rows)
+    }
+
+    fn load_chunk(&mut self, chunk: pl::ChunkPos) -> bool {
+        // Past the world's edge there is nothing to load.
+        if chunk.x.abs() > 1_875_000 || chunk.z.abs() > 1_875_000 {
+            return false;
+        }
+        self.enter(game_dim(chunk.dimension));
+        self.world.load_if_ready(ChunkPos { x: chunk.x, z: chunk.z })
     }
 
     fn set_health(&mut self, id: i32, health: f32) {

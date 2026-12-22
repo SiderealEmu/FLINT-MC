@@ -138,8 +138,12 @@ impl Play {
         self.raw_system_chat(&Text::key(why).color("red"), false);
     }
 
-    /// A player's messages are signed with this key from now on.
+    /// A player's messages are signed with this key from now on. (One hidden from this
+    /// player comes with it when they are shown.)
     pub(super) fn chat_key(&mut self, uuid: &uuid::Uuid, key: &signed::ChatKey) {
+        if !self.tab.contains(uuid) {
+            return;
+        }
         self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
             b.u8(0x02); // initialize_chat
             b.var(1);
@@ -161,8 +165,10 @@ impl Play {
         let ty = ty + 1; // a registry entry, not an inline chat type
         match &line.player {
             // A client that was told chat is secure takes no unsigned player chat: what
-            // Bedrock players say comes disguised, like the console's messages.
-            Some(p) if p.signature.is_some() || !self.chat.secure => {
+            // Bedrock players say comes disguised, like the console's messages. So does what a
+            // player says who is hidden from this one: a client shows an error in place of
+            // player chat from someone who is not in its player list.
+            Some(p) if (p.signature.is_some() || !self.chat.secure) && self.tab.contains(&p.sender) => {
                 let index = self.chat_index;
                 self.chat_index += 1;
                 let cache = &self.chat.cache;

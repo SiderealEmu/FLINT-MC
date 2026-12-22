@@ -196,9 +196,10 @@ pub enum Ev {
     StructureArrive,
     Fish,
     FishWait,
+    Announce,
 }
 
-pub const ALL_EVENTS: u64 = (1 << 40) - 1;
+pub const ALL_EVENTS: u64 = (1 << 41) - 1;
 
 impl Ev {
     pub fn bit(self) -> u64 {
@@ -213,6 +214,16 @@ pub enum Catch {
     /// An empty hook.
     Nothing,
     Other(ItemStack),
+}
+
+/// What plugins made of a line the game is about to announce.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Announce {
+    /// Nobody touched it.
+    Keep,
+    Silent,
+    /// This text instead (with `§` codes).
+    Say(String),
 }
 
 /// What a plugin said about an explosion.
@@ -245,6 +256,37 @@ pub trait Host {
     fn set_game_mode(&mut self, id: i32, mode: GameMode);
     fn set_health(&mut self, id: i32, health: f32);
     fn set_food(&mut self, id: i32, food: u8);
+    /// (The speed is finite and 0 to 10.)
+    fn set_flight(&mut self, id: i32, flight: Flight) {}
+    fn flight(&self, id: i32) -> Option<Flight> {
+        None
+    }
+    fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
+    fn show_player(&mut self, id: i32) {}
+    fn can_see(&self, viewer: i32, id: i32) -> bool {
+        true
+    }
+    fn ping(&self, id: i32) -> Option<u32> {
+        None
+    }
+    fn set_player_time(&mut self, id: i32, time: Option<PlayerTime>) {}
+    fn set_player_weather(&mut self, id: i32, weather: Option<Weather>) {}
+    fn set_frozen_ticks(&mut self, id: i32, ticks: u32) {}
+    fn set_list_name(&mut self, id: i32, name: Option<&str>) {}
+    fn open_workstation(&mut self, id: i32, station: Workstation) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// Show `viewer` the items of player `owner`.
+    fn open_inventory(&mut self, viewer: i32, owner: i32, items: PlayerItems, can_change: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn open_disposal(&mut self, id: i32, title: &str, rows: u8) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// Ask for a chunk without waiting for it: whether it is there now.
+    fn load_chunk(&mut self, chunk: ChunkPos) -> bool {
+        true
+    }
     fn add_exhaustion(&mut self, id: i32, amount: f32) {}
     fn set_experience(&mut self, id: i32, level: i32, progress: f32) {}
     fn give_experience(&mut self, id: i32, points: i32) {}
@@ -535,6 +577,8 @@ pub trait Host {
 pub enum Queued {
     Join(i32),
     Death(i32, String),
+    /// Someone's death is to be announced with this line.
+    AnnounceDeath(i32, crate::text::Text),
     Respawn(i32),
     /// A mob died (what it was, and who killed it).
     EntityDeath(Box<Entity>, Option<i32>),

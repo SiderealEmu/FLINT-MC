@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.28.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.29.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -102,6 +102,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | --- | --- | --- |
 | `on_login` | someone is about to join (name, UUID, edition, address) | `LoginOutcome::Deny(reason)` |
 | `on_join`, `on_quit` | a player joined or is leaving | |
+| `on_announce` | the server is about to tell everyone that a player joined, left or died (`Announcement`) | yes (nothing is said), or other words (`ChatOutcome::Rewrite`) |
 | `on_chat` | a chat message | yes, or rewrite it (`ChatOutcome::Rewrite`) |
 | `on_command`, `on_complete` | one of your commands is used, or tab-completed (Java) | `Cancel` shows the usage |
 | `on_player_command` | a player runs any command, vanilla ones too | yes |
@@ -192,9 +193,14 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 
 - **Players:** `online_players`, `get_player`, `find_player`, `player_by_uuid`, `kick`,
   `teleport` (also across dimensions), `set_game_mode`, `set_health`, `set_food`,
-  `add_exhaustion` (tires them, which costs hunger), `set_experience`, `give_experience`.
+  `add_exhaustion` (tires them, which costs hunger), `set_experience`, `give_experience`,
+  `set_frozen_ticks` (mobs too), `ping`.
   `Player::looking_at(range)`, `target_block` and `target_entity` tell what they point
   at.
+- **One player at a time:** `set_flight` and `get_flight`, `hide_player`, `show_player` and
+  `can_see`, `set_player_time` and `set_player_weather`, `set_list_name`,
+  `open_inventory`, `open_workstation`, `open_disposal`: see
+  "Looking after players" below.
 - **Text:** `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
   answer whoever ran the current command (a player or the console). Text is a plain string
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
@@ -244,8 +250,9 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   `container` and `set_container_slot` (chests, barrels, hoppers, furnaces, and blocks of
   your own that hold items),
   `insert_item` and `extract_item` (as a hopper does; see [machines](#machines)),
-  `highest_block`, `biome`, `is_loaded`, `redstone_power` (the power a block there would
-  receive, 0 to 15), `set_redstone_output` (the signal a block of your own gives off),
+  `highest_block`, `biome`, `is_loaded`, `load_chunk` (asks for a chunk nobody is near; it
+  is there a moment later), `redstone_power` (the power a block there would receive, 0 to
+  15), `set_redstone_output` (the signal a block of your own gives off),
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
   state), `show_cracks`. Many blocks at once:
   `read_chunk`, `changed_chunks`, `saved_chunks`, see "Whole chunks" below.
@@ -341,6 +348,47 @@ editions, also through `/execute`. Inside a command vanilla's own rules still ho
 player below level 2 cannot use entity selectors such as `@p`, so they give names or
 coordinates. A `*` entry covers vanilla's commands as well. The console, RCON, command
 blocks and functions keep their own levels.
+
+### Looking after players
+
+What a server's staff needs is about one player at a time. All of it works for Java and
+Bedrock players, and ends when the plugins stop or the player leaves.
+
+```rust
+p.allow_flight(true);                                   // fly in survival
+p.set_flight(Flight { allowed: true, flying: true, speed: 4.0 });
+p.hide(Some("staff.vanish"));                           // seen only with that permission
+p.show();
+p.open_inventory(&other, PlayerItems::Inventory, true)?; // move things in and out of it
+p.open_workstation(Workstation::Anvil)?;                 // an anvil, with no anvil
+server::open_disposal(p.id, "Trash", 3)?;                // a chest that forgets
+server::set_player_time(p.id, Some(PlayerTime { ticks: 18000, moving: false }));
+server::set_player_weather(p.id, Some(Weather::Clear));
+p.set_list_name(Some("§c[Admin] §fSteve"));
+```
+
+- **Flying:** a player who may fly takes no fall damage. `speed` is a multiple of creative
+  mode's, 0 to 10. It outlives a change of game mode; creative and spectator players may
+  always fly.
+- **Hiding:** other players lose the hidden one from the world and from the player list,
+  and are not told when they come or go in it. With a permission named, whoever has it
+  sees them still, and that follows `/perm` within a second. A player who joins is shown
+  to the others *after* `on_announce`, so hide them there to have nobody catch a glimpse.
+  Mobs, commands and selectors still find a hidden player, and `online_players` lists
+  them: ask `can_see` before you tell one player about another. What a hidden player does
+  to blocks can be seen, and some sounds they make can be heard.
+- **Another player's things:** `open_inventory` shows the real inventory (backpack, then
+  hotbar, then armour from the head down and the offhand) or ender chest, wherever its
+  owner is. Changes go both ways at once. With `can_change` false nothing can be moved.
+  It closes when the owner leaves.
+- **Workstations:** crafting table, anvil, grindstone, cartography table, loom, smithing
+  table and stonecutter. What is left in them goes back to the player, and an anvil opened
+  this way never wears down.
+- **A sky of their own:** `ticks` is the time of day it starts at. It goes on from there as
+  the world's time does when `moving` is true, and stands still when it is false.
+- **The player list:** names set with `set_list_name` show in Java's list (Tab). Bedrock's
+  list keeps the player's own name, since the game ties it to who they are.
+- **Lines about players:** answer `on_announce` with other words or with silence.
 
 ### Items of your own
 
@@ -1562,6 +1610,10 @@ The [`examples/`](examples) folder shows all of this.
   to a web address, such as a Discord webhook, once the owner allows its host.
 - [`atlas`](examples/atlas/src/lib.rs) draws the land around a player from whole chunks:
   on a Java player's screen, on a map in anyone's hand and on a web page.
+- [`staff`](examples/staff/src/lib.rs) looks after players: flying, vanishing (and staying
+  so after coming back), other players' inventories, workstations and a trash chest
+  anywhere, a sky of one's own, fire and frost, names in the player list, and its own
+  lines for joining, leaving and dying.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 

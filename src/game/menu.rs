@@ -112,6 +112,9 @@ pub enum Store {
     Ender,
     /// The chest of a vehicle (chest boats; minecarts with chests and hoppers): the mob's id.
     Entity(i32),
+    /// Another player's backpack, hotbar, armour and offhand (`guest_slot`), or their
+    /// ender chest: a plugin shows them to someone.
+    Player { id: i32, ender: bool },
     /// What a mount wears and carries (`mob::gear::items`): the mob's id.
     Mount(i32),
 }
@@ -299,6 +302,23 @@ impl MenuKind {
     }
 }
 
+/// How many of a player's slots a screen over their inventory shows.
+pub const GUEST_SLOTS: usize = 41;
+
+/// The inventory slot shown at place `i` of a screen over a player's inventory: the
+/// backpack, the hotbar, helmet to boots, the offhand.
+pub fn guest_slot(i: usize) -> usize {
+    match i {
+        0..27 => i + 9,
+        27..36 => i - 27,
+        36 => HEAD,
+        37 => inventory::CHEST,
+        38 => inventory::LEGS,
+        39 => FEET,
+        _ => OFFHAND,
+    }
+}
+
 /// Whether an item may go inside a shulker box (vanilla `canFitInsideContainerItems`).
 pub fn fits_in_shulker(s: &ItemStack) -> bool {
     !s.info().name.ends_with("shulker_box")
@@ -398,6 +418,53 @@ impl Menu {
             *slot = item;
         }
         m
+    }
+
+    /// A screen of `rows` rows to throw things away in: the items are the screen's own and
+    /// go with it.
+    pub fn disposal(rows: u8, window: u8) -> Menu {
+        let mut m = Menu::display(rows, window, Vec::new());
+        for s in m.slots.iter_mut().filter(|s| s.rule == Rule::Preview) {
+            s.rule = Rule::Any;
+        }
+        m
+    }
+
+    /// Another player's items: their ender chest, or what they carry and wear in five rows
+    /// (`guest_slot`; the four places left over hold panes). `change`: the viewer may move
+    /// them, not only look.
+    pub fn guest(window: u8, source: Store, change: bool) -> Menu {
+        let ender = matches!(source, Store::Ender | Store::Player { ender: true, .. });
+        let kind = if ender { MenuKind::EnderChest } else { MenuKind::Chest(5) };
+        let mut m = Menu::storage(kind, window, [0; 3], vec![source]);
+        m.block = None;
+        for (i, s) in m.slots.iter_mut().take(kind.own_count()).enumerate() {
+            if !ender && i >= GUEST_SLOTS {
+                *s = Slot { at: At::Own(i - GUEST_SLOTS), rule: Rule::Preview };
+            } else if !change {
+                s.rule = Rule::Preview;
+            } else if !ender {
+                s.rule = match guest_slot(i) {
+                    HEAD => Rule::Armor(slot::HEAD),
+                    inventory::CHEST => Rule::Armor(slot::CHEST),
+                    inventory::LEGS => Rule::Armor(slot::LEGS),
+                    FEET => Rule::Armor(slot::FEET),
+                    _ => Rule::Any,
+                };
+            }
+        }
+        if !ender {
+            let mut pane = ItemStack::new(crate::data::items::item_id("gray_stained_glass_pane").unwrap_or(1), 1);
+            pane.set_component("custom_name", crate::nbt::Tag::String(" ".into()));
+            m.own = vec![pane; kind.own_count() - GUEST_SLOTS];
+        }
+        m
+    }
+
+    /// A screen of slots that belong to it, opened without a block.
+    pub fn without_block(mut self) -> Menu {
+        self.block = None;
+        self
     }
 
     /// A storage screen over a vehicle's chest: no block behind it.
