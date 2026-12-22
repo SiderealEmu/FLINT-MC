@@ -413,6 +413,15 @@ impl Sim {
             if st.pushes || hurt {
                 self.stab_push_player(target, from, look, st, level, old);
             }
+        } else if let Some(e) = self.entities.get_mut(&target) {
+            // A falling block or lit TNT is only pushed (`Entity.push`).
+            hurt = false;
+            if st.pushes {
+                for f in [0.4, level as f64 * 0.5].into_iter().filter(|f| *f > 0.0) {
+                    e.vel = [e.vel[0] - look[0] * f, e.vel[1] + 0.1, e.vel[2] - look[1] * f];
+                }
+                e.sent_vel = [f64::INFINITY; 3];
+            }
         } else {
             let (body, part) = match self.dragon_part(target) {
                 Some((d, i)) if !self.mobs.list.contains_key(&target) => (d, Some(i)),
@@ -424,7 +433,9 @@ impl Sim {
                     return;
                 }
                 if !m.t.has(MobType::LIVING) {
-                    m.vel = [m.vel[0] - look[0] * 0.4, m.vel[1] + 0.1, m.vel[2] - look[1] * 0.4];
+                    for f in [0.4, level as f64 * 0.5].into_iter().filter(|f| *f > 0.0) {
+                        m.vel = [m.vel[0] - look[0] * f, m.vel[1] + 0.1, m.vel[2] - look[1] * f];
+                    }
                     return;
                 }
                 match rules.knockback {
@@ -712,6 +723,7 @@ impl Sim {
     /// The boxes a spear can hit in an area: what projectiles hit, those that can be batted
     /// back, and interaction entities.
     fn stabbable_in(&self, area: &Aabb) -> Vec<(i32, Aabb)> {
-        self.targets_with(area, |m| m.ty == ty::INTERACTION || shot_to_hit(m.ty)).into_iter().map(|t| (t.id, t.bb)).collect()
+        let out = self.targets_with(area, |m| m.ty == ty::INTERACTION || shot_to_hit(m.ty));
+        self.and_fallers(out, area).into_iter().map(|t| (t.id, t.bb)).collect()
     }
 }

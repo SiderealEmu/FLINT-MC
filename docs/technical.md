@@ -1677,14 +1677,20 @@ identity, so a login naming a player who is already on the console is taken as a
   killed. It counts how far they walk, how often they rest, what they are heard and seen doing
   and what they do to the player. Mobs roll dice, so it compares averages and only names what
   differs by far more than the scatter from run to run.
-- **Crowds.** Mobs, boats, minecarts and their riders have their turns one after another, in the
-  order they joined the world (`tick_mobs` in src/game/sim/mobs.rs). Whoever touches another in its
-  turn shoves it at once, so one that comes later moves on with it in the same tick, and runs into
-  those before it where they are by then (`Scene::touching_now`; what mobs think goes by the picture
-  from the start of the tick). A mob that a boat or a cart picks up has its turn as a rider right
-  there. [`shoves.txt`](../tools/parity/entities/shoves.txt) and the end of
+- **Crowds.** All entities but players have their turns one after another, whatever they are
+  (mobs, vehicles, shots, dropped items, falling blocks, lit TNT), in the order they joined the
+  world (src/game/sim/turns.rs). What one does in its turn is done before the next one's: a shove,
+  a hit, a blast, a block it breaks or sets, an item it picks up. So one that comes later moves on
+  with it in the same tick, and sees the others where they are by then. A mob that a boat or a
+  cart picks up has its turn as a rider right there. [`shoves.txt`](../tools/parity/entities/shoves.txt) and the end of
   [`tools/parity/search_order.py`](../tools/parity/search_order.py), 360 entities in each other for
   40 ticks, come out the same as in vanilla to the last digit.
+- **Hits and blasts.** [`turns.txt`](../tools/parity/entities/turns.txt) sets 48 groups of
+  things on each other, summoned in random order: TNT, creepers, fireballs, wind charges, arrows,
+  tridents, potions, evoker fangs, falling anvils and clouds among mobs, vehicles, items and
+  falling sand. Place, motion, health and hurt time are read each tick. Vanilla itself comes out
+  differently from run to run in some groups (which way an item slips out of a block, the power
+  of a TNT cart): Flint is the same as one of vanilla's runs up to the tick at which those part.
 - **Shoves.** [`tools/parity/push_sweep.py`](../tools/parity/push_sweep.py) has a player and mobs
   without AI touch in 31 ways (on a ladder, over a sneaker's head, shulkers, bats, sleeping foxes,
   mounts, small and large players, teams with each collision rule) and reads what each mob is

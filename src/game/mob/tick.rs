@@ -40,7 +40,8 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         return;
     }
     b.pre_tick(m, cx);
-    if m.removed {
+    // (Also a creeper that blew up: it moves and shoves no more.)
+    if m.removed || matches!(cx.out.last(), Some(super::Action::Remove(id)) if *id == m.id) {
         return;
     }
     if m.ty == super::types_gen::id::PUFFERFISH {

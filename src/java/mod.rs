@@ -1,6 +1,7 @@
 //! Java Edition (TCP) front end: 26.4.1, protocol 779.
 
 pub mod auth;
+mod cfb8;
 mod codec;
 mod conn;
 mod http;
@@ -8,6 +9,7 @@ mod keys;
 mod lan;
 mod mobs;
 pub mod packets;
+mod seal;
 mod services;
 pub mod signed;
 

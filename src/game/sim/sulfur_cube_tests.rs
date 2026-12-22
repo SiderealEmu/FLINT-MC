@@ -20,9 +20,7 @@ fn run(s: &mut Sim, n: u32) {
         let g = s.world.game_time() + 1;
         s.world.set_game_time(g);
         s.tick += 1;
-        s.mob_boots_tick();
         s.tick_mobs();
-        s.tick_projectiles();
         s.mobs.list.retain(|_, m| !m.removed);
     }
 }

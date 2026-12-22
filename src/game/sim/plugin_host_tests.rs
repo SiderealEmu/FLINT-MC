@@ -321,9 +321,9 @@ fn plugins_change_how_much_a_hit_hurts() {
     assert!(s.hurt_mob(golem, 8.0, DamageKind::Generic, None));
     assert_eq!(health(&s), 98.0);
     rest(&mut s);
-    let (env, scene, world) = (s.mob_env(), s.mob_scene(), s.world.clone());
+    let (env, world) = (s.mob_env(), s.world.clone());
     let hit = Action::Hurt { target: golem, amount: 8.0, damage: mob::Damage::of(DamageKind::Generic), knockback: None, event_only: false, on_hit: Default::default() };
-    s.run_mob_actions(&env, &scene, &Region::new(&world), vec![hit]);
+    s.run_mob_actions(&env, &Region::new(&world), vec![hit]);
     assert_eq!(health(&s), 96.0);
     rest(&mut s);
     s.attack_mob(id, golem);

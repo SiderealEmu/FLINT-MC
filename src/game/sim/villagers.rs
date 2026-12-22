@@ -86,7 +86,8 @@ impl Sim {
             };
             if ok {
                 let golem = self.add_mob(m);
-                self.run_mob_actions(&env, &scene, &region, out);
+                drop(scene);
+                self.run_mob_actions(&env, &region, out);
                 return Some(golem);
             }
         }
@@ -133,6 +134,9 @@ impl Sim {
         for parent in [id, partner] {
             if let Some(m) = self.mobs.list.get_mut(&parent) {
                 m.set_baby_age(6000);
+                if parent == id {
+                    m.rests_on();
+                }
             }
         }
         let mut child = villager::baby(ty, pos);
