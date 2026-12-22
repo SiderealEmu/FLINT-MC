@@ -2993,6 +2993,8 @@ impl Play {
                     });
                 }
             }
+            // (Java draws its own.)
+            Event::AttackMeter(_) => {}
             Event::HoneyDrops { id, landed } => {
                 if *id == self.id || self.entities.contains(id) {
                     self.entity_event(*id, if *landed { 54 } else { 53 });

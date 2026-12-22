@@ -24,6 +24,34 @@ pub enum Indicator {
     Title,
 }
 
+/// Java's attack indicator, as its client draws it (`Gui.extractCrosshair`, `extractItemHotbar`):
+/// what a Bedrock player with the look's pack is shown (src/looks).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Meter {
+    #[default]
+    Off,
+    /// Recharging: how many of the 16 columns under the crosshair are filled, and how many of
+    /// the 18 rows beside the hotbar.
+    Filling { columns: u8, rows: u8 },
+    /// Recharged, and pointing at something alive.
+    Ready,
+}
+
+impl Meter {
+    /// `aims`: something alive that is within reach is in the crosshair.
+    pub fn at(ticker: u32, attack_speed: f64, aims: bool) -> Meter {
+        let delay = recharge_ticks(attack_speed);
+        let f = ticker as f32 / delay;
+        if f < 1.0 {
+            Meter::Filling { columns: (f * 17.0) as u8, rows: (f * 19.0) as u8 }
+        } else if aims && delay > 5.0 {
+            Meter::Ready
+        } else {
+            Meter::Off
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Rules {
     /// Java's attack cooldown: a swing before the weapon has recharged does less damage.
@@ -118,6 +146,10 @@ pub struct MeleeState {
     pub meter_shown: bool,
     /// The meter's last drawing (steps filled), so that it is only sent when it changes.
     pub meter_step: u8,
+    /// Java's indicator as last sent to a Bedrock player with the look's pack, and the
+    /// player's age then.
+    pub drawn: Meter,
+    pub drawn_at: u32,
     /// The rules have no attack cooldown (set when the player joins): an attack speed
     /// modifier then recharges the weapon at once.
     pub no_cooldown: bool,
@@ -409,6 +441,17 @@ mod tests {
         assert!(!s.full && !s.crit && !s.sweep);
         // Without the cooldown every swing is a full one.
         assert_eq!(charge(&Rules::bedrock(), 0, 1.6), 1.0);
+    }
+
+    #[test]
+    fn the_indicator_fills_like_javas() {
+        // An iron sword (speed 1.6) recharges in 12.5 ticks.
+        assert_eq!(Meter::at(0, 1.6, true), Meter::Filling { columns: 0, rows: 0 });
+        assert_eq!(Meter::at(6, 1.6, true), Meter::Filling { columns: 8, rows: 9 });
+        assert_eq!(Meter::at(12, 1.6, true), Meter::Filling { columns: 16, rows: 18 });
+        assert_eq!((Meter::at(13, 1.6, true), Meter::at(13, 1.6, false)), (Meter::Ready, Meter::Off));
+        // A fist is ready after 5 ticks, which is too fast for the sword to say so.
+        assert_eq!(Meter::at(5, 4.0, true), Meter::Off);
     }
 
     #[test]

@@ -1,0 +1,113 @@
+// Java's attack indicator. The server says how far the weapon has recharged as a tip text
+// (src/looks/bedrock.rs, `sword_text`): a mark for the picture meant, then how many of its
+// steps are filled. Each picture hears the tip itself and shows only on its own mark.
+{
+  "namespace": "flint_sword",
+
+  "picture": {
+    "type": "image",
+    "layer": 4,
+    "bindings": [
+      { "binding_name": "#tip_text", "binding_condition": "always" },
+      {
+        "binding_type": "view",
+        "source_property_name": "(not ((#tip_text - $mark) = #tip_text))",
+        "target_property_name": "#visible"
+      }
+    ]
+  },
+
+  "filling@flint_sword.picture": {
+    "layer": 5,
+    "clip_pixelperfect": true,
+    "bindings": [
+      { "binding_name": "#tip_text", "binding_condition": "always" },
+      {
+        "binding_type": "view",
+        "source_property_name": "(not ((#tip_text - $mark) = #tip_text))",
+        "target_property_name": "#visible"
+      },
+      {
+        "binding_type": "view",
+        "source_property_name": "(#tip_text - $mark)",
+        "target_property_name": "#steps_text"
+      },
+      {
+        "binding_type": "view",
+        "source_property_name": "(#steps_text * 1)",
+        "target_property_name": "#steps_done"
+      },
+      {
+        "binding_type": "view",
+        "source_property_name": "(($steps - #steps_done) / $steps)",
+        "target_property_name": "#clip_ratio"
+      }
+    ]
+  },
+
+  // Java draws it 9 pixels under the middle of the screen.
+  "under_crosshair": {
+    "type": "panel",
+    "size": [16, 16],
+    "anchor_from": "center",
+    "anchor_to": "center",
+    "offset": [0, 17],
+    "$mark": "flint:sword:crosshair:",
+    "$steps": 16.0,
+    "controls": [
+      {
+        "empty@flint_sword.picture": {
+          "size": [16, 4],
+          "anchor_from": "top_middle",
+          "anchor_to": "top_middle",
+          "alpha": 0.5,
+          "texture": "textures/flint/ui/crosshair_attack_indicator_background"
+        }
+      },
+      {
+        "filled@flint_sword.filling": {
+          "size": [16, 4],
+          "anchor_from": "top_middle",
+          "anchor_to": "top_middle",
+          "alpha": 0.85,
+          "clip_direction": "left",
+          "texture": "textures/flint/ui/crosshair_attack_indicator_progress"
+        }
+      },
+      {
+        "ready@flint_sword.picture": {
+          "$mark": "flint:sword:ready:",
+          "size": [16, 16],
+          "alpha": 0.85,
+          "texture": "textures/flint/ui/crosshair_attack_indicator_full"
+        }
+      }
+    ]
+  },
+
+  // The other place Java can show it: beside the hotbar, filling from below.
+  "beside_hotbar": {
+    "type": "panel",
+    "size": [18, 18],
+    "anchor_from": "right_middle",
+    "anchor_to": "left_middle",
+    "offset": [5, 0],
+    "$mark": "flint:sword:hotbar:",
+    "$steps": 18.0,
+    "controls": [
+      {
+        "empty@flint_sword.picture": {
+          "size": [18, 18],
+          "texture": "textures/flint/ui/hotbar_attack_indicator_background"
+        }
+      },
+      {
+        "filled@flint_sword.filling": {
+          "size": [18, 18],
+          "clip_direction": "down",
+          "texture": "textures/flint/ui/hotbar_attack_indicator_progress"
+        }
+      }
+    ]
+  }
+}

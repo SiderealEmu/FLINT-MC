@@ -188,7 +188,13 @@ bind = "0.0.0.0:%d"
 lan_visibility = false
 `, port+1, port)
 	// More settings for a run, such as "[combat]\nrules = \"bedrock\"" for the pvp scenarios.
-	cfg += os.Getenv("BEDROCK_DIFF_FLINT_CONFIG") + "\n"
+	more := os.Getenv("BEDROCK_DIFF_FLINT_CONFIG")
+	// Mojang's server has no resource pack to compare Java's look with: it is on only where a
+	// run asks for it (the look scenario).
+	if !strings.Contains(more, "[looks]") {
+		cfg += "\n[looks]\nstyle = \"off\"\n\n"
+	}
+	cfg += more + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "flint.toml"), []byte(cfg), 0o644); err != nil {
 		return nil, err
 	}
