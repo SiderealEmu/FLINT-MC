@@ -626,7 +626,7 @@ for what Flint already does):
 - [x] Path finding remembers what the ground is between searches (a path costs about half)
 - [ ] Skip repeated work: per-section counts of ticking blocks, incremental heightmaps and light
 - [ ] SIMD noise for world generation
-- [ ] Faster encryption: hardware AES and pipelined decryption
+- [x] Faster encryption: hardware AES, eight Java players side by side, pipelined decryption
 - [ ] Compressed storage for idle chunks and zero-copy region file reads
 - [ ] A game loop that never waits on chunk generation
 - [x] Device-aware tuning: each player's view distance, chunk pacing, far-away mob
