@@ -258,10 +258,14 @@ func runRiders(e *Env) {
 			jm := strings.TrimSuffix(m, "_v2")
 			if flint {
 				e.Console("summon %s %.1f -60 %.1f {NoAI:1b}", java, x, z+5.5)
-				e.Console("summon %s %.1f -60 %.1f {NoAI:1b,Age:0}", jm, x+2, z+5.5)
+				e.Console("summon %s %.1f -60 %.1f {NoAI:1b,Age:0,IsBaby:0b}", jm, x+2, z+5.5)
 			} else {
 				e.Console("summon %s %.1f -60 %.1f", v, x, z+5.5)
-				e.Console("summon %s %.1f -60 %.1f", jm, x+2, z+5.5)
+				grown := ""
+				if m == "zombie" {
+					grown = " 0 0 minecraft:as_adult" // now and then it is a baby, which sits higher
+				}
+				e.Console("summon %s %.1f -60 %.1f%s", jm, x+2, z+5.5, grown)
 			}
 			ride := e.entity(c, v)
 			mob := e.entity(c, m)

@@ -92,6 +92,9 @@ type Client struct {
 	Health      float32
 	Dead        bool
 	Dimension   int32
+	Changes     int // how often it was sent to another dimension
+	entering    *packet.ChangeDimension
+	left        bool // the loading screen of `entering` has opened
 	Corrections int
 	Teleports   int
 	Disconnect  string
@@ -442,6 +445,14 @@ func (c *Client) handle(p packet.Packet) {
 	case *packet.ChangeDimension:
 		c.Dimension = pk.Dimension
 		c.World = NewWorld()
+		if _, ok := pk.LoadingScreenID.Value(); ok {
+			// The feet, unlike in the other packets. (A respawn on Mojang's server has a place
+			// high up here instead and no loading screen; Respawn follows with the real one.)
+			c.Pos = [3]float64{float64(pk.Position[0]), float64(pk.Position[1]), float64(pk.Position[2])}
+		}
+		c.Vel = [3]float64{}
+		c.Changes++
+		c.entering, c.left = pk, false
 	case *packet.AddActor:
 		e := &Ent{RuntimeID: pk.EntityRuntimeID, UniqueID: pk.EntityUniqueID, Type: pk.EntityType, Pos: pk.Position, Meta: protocol.EntityMetadata{}, Attributes: map[string]protocol.AttributeValue{}}
 		for k, v := range pk.EntityMetadata {
@@ -594,6 +605,21 @@ func (c *Client) tickLoop() {
 		c.mu.Lock()
 		reqs := c.World.requests(int(math.Floor(c.Pos[0])), int(math.Floor(c.Pos[1])), int(math.Floor(c.Pos[2])))
 		pk := c.step()
+		// The loading screen closes when there is ground to stand on.
+		if ch := c.entering; ch != nil {
+			_, screen := ch.LoadingScreenID.Value()
+			if screen && !c.left {
+				reqs = append(reqs, &packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeStart, LoadingScreenID: ch.LoadingScreenID})
+			}
+			c.left = true
+			if c.World.Loaded(int(math.Floor(c.Pos[0])), int(math.Floor(c.Pos[2]))) {
+				c.entering = nil
+				if screen {
+					reqs = append(reqs, &packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeEnd, LoadingScreenID: ch.LoadingScreenID})
+				}
+				reqs = append(reqs, &packet.PlayerAction{EntityRuntimeID: c.RuntimeID, ActionType: protocol.PlayerActionDimensionChangeDone})
+			}
+		}
 		c.mu.Unlock()
 		for _, r := range reqs {
 			_ = c.conn.WritePacket(r)

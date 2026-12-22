@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -106,6 +107,7 @@ func run(args []string) int {
 	out := fs.String("out", "bedrock_diff_out", "directory for server folders, packet dumps and the report")
 	expected := fs.String("expected", "", "file of expected differences (default: expected_diffs.txt beside the sources, if there)")
 	port := fs.Int("port", 19250, "first of four ports to use")
+	shard := fs.String("shard", "", "play only one part of the scripts, such as 2/4")
 	verbose := fs.Bool("v", false, "log library messages")
 	_ = fs.Parse(args)
 	if *flintBin == "" && *bdsDir == "" {
@@ -152,6 +154,14 @@ func run(args []string) int {
 		if (*only == "" && !s.Measure) || strings.Contains(","+*only+",", ","+s.Name+",") {
 			chosen = append(chosen, s)
 		}
+	}
+	if *shard != "" {
+		var i, n int
+		if _, err := fmt.Sscanf(*shard, "%d/%d", &i, &n); err != nil || i < 1 || i > n {
+			fmt.Println("FAIL: -shard wants a part such as 2/4, not", *shard)
+			return 2
+		}
+		chosen = share(chosen, i, n)
 	}
 
 	*port = freePorts(*port, 4)
@@ -215,7 +225,8 @@ func run(args []string) int {
 	var warnings []string
 	w := bufio.NewWriter(os.Stdout)
 	defer w.Flush()
-	for _, s := range chosen {
+	// play runs one script on both servers at once and compares them.
+	play := func(s *Scenario) (found []Diff) {
 		fmt.Fprintf(w, "== %s: %s\n", s.Name, s.What)
 		w.Flush()
 		var fr, br *Result
@@ -240,7 +251,7 @@ func run(args []string) int {
 			d, _ := Compare(s, br, fr)
 			for _, x := range d {
 				if x.Kind == "strict" || x.Kind == "check" {
-					all = append(all, x)
+					found = append(found, x)
 				}
 			}
 		} else {
@@ -248,7 +259,7 @@ func run(args []string) int {
 			d, wn := Compare(s, br, fr)
 			for _, x := range d {
 				if !s.Measure || x.Kind == "strict" || x.Kind == "check" {
-					all = append(all, x)
+					found = append(found, x)
 				}
 			}
 			if !s.Measure {
@@ -283,6 +294,24 @@ func run(args []string) int {
 			fmt.Fprintf(w, "  FAIL on Flint: %s\n", fr.Err)
 		}
 		w.Flush()
+		return found
+	}
+	var again []*Scenario
+	for _, s := range chosen {
+		found := play(s)
+		for _, d := range found {
+			if d.Kind != "strict" && !exp.Match(d) {
+				again = append(again, s)
+				break
+			}
+		}
+		all = append(all, found...)
+	}
+	// Two servers never tick in step, so now and then a packet falls into the next phase or
+	// a mob does something else. A script with an unexpected difference is played once more,
+	// and only what differs both times counts. (What cannot be decoded always counts.)
+	if len(again) > 0 && bds != nil {
+		all = twice(w, all, again, exp, play)
 	}
 	fmt.Fprintln(w)
 	for _, wn := range warnings {
@@ -297,7 +326,91 @@ func run(args []string) int {
 	if raw, err := json.Marshal(all); err == nil {
 		_ = os.WriteFile(filepath.Join(*out, "diffs.json"), raw, 0o644)
 	}
-	return finish(w, all, exp, bds != nil && *only == "")
+	return finish(w, all, exp, bds != nil && *only == "" && *shard == "")
+}
+
+// twice plays the scripts of `again` once more and leaves out of `all` the unexpected
+// differences that did not come back.
+func twice(w *bufio.Writer, all []Diff, again []*Scenario, exp *Expected, play func(*Scenario) []Diff) []Diff {
+	fmt.Fprintf(w, "\n%d script(s) differ unexpectedly and are played again\n", len(again))
+	seen := map[string]bool{}
+	for _, s := range again {
+		for _, d := range play(s) {
+			seen[d.Group()] = true
+			if d.Kind == "strict" {
+				all = append(all, d)
+			}
+		}
+	}
+	fmt.Fprintln(w)
+	kept := all[:0]
+	told := map[string]bool{}
+	for _, d := range all {
+		if d.Kind == "strict" || seen[d.Group()] || exp.Match(d) {
+			kept = append(kept, d)
+		} else if !told[d.Group()] {
+			told[d.Group()] = true
+			fmt.Fprintf(w, "note: differed the first time only: %s: mojang %s | flint %s\n", d.Group(), d.BDS, d.Flint)
+		}
+	}
+	return kept
+}
+
+// slow lists the scripts that take long, in seconds (the others take about fifteen).
+var slow = map[string]int{
+	"brush":             24,
+	"conduit":           46,
+	"containers":        70,
+	"frame":             32,
+	"stand":             27,
+	"lead":              21,
+	"equip":             26,
+	"mount_happy_ghast": 27,
+	"hornlodestone":     79,
+	"itemuse":           43,
+	"landing":           126,
+	"mount_camel":       21,
+	"mount_nautilus":    42,
+	"sounds":            30,
+	"touch":             145,
+	"boat":              25,
+	"minecart":          33,
+	"riders":            35,
+	"water":             22,
+	"workshop":          70,
+	"smelting":          70,
+	"beacon":            45,
+	"dimensions":        30,
+}
+
+// share picks part i of n (from 1) of the scripts, so that every part takes about as long.
+func share(list []*Scenario, i, n int) (mine []*Scenario) {
+	secs := func(s *Scenario) int {
+		if t := slow[s.Name]; t > 0 {
+			return t
+		}
+		return 15
+	}
+	byLength := append([]*Scenario(nil), list...)
+	sort.SliceStable(byLength, func(a, b int) bool { return secs(byLength[a]) > secs(byLength[b]) })
+	load := make([]int, n)
+	part := map[*Scenario]int{}
+	for _, s := range byLength {
+		least := 0
+		for k := range load {
+			if load[k] < load[least] {
+				least = k
+			}
+		}
+		load[least] += secs(s)
+		part[s] = least + 1
+	}
+	for _, s := range list {
+		if part[s] == i {
+			mine = append(mine, s)
+		}
+	}
+	return mine
 }
 
 // dump writes what each client saw as one JSON object per packet, for looking into a

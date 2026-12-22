@@ -433,31 +433,49 @@ pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate
     }
     if name == "beacon" {
         // The chosen effects by Bedrock id (the client works out the levels and the beam).
-        // Geyser and PocketMine name them in lower case, Dragonfly capitalised: both go out.
         let mut c = crate::nbt::Compound::new();
         c.insert("id", Tag::String("Beacon".into()));
         c.insert("x", Tag::Int(x));
         c.insert("y", Tag::Int(y));
         c.insert("z", Tag::Int(z));
-        for (key, keys) in [("primary_effect", ["primary", "Primary"]), ("secondary_effect", ["secondary", "Secondary"])] {
+        c.insert("BlockEntityVersion", Tag::Int(0));
+        for (key, k) in [("primary_effect", "primary"), ("secondary_effect", "secondary")] {
             let id = be.and_then(|be| be.str(key)).and_then(crate::game::effect::by_name).map_or(0, crate::game::effect::bedrock_id);
-            for k in keys {
-                c.insert(k, Tag::Int(id));
-            }
+            c.insert(k, Tag::Int(id));
         }
         if let Some(n) = be.and_then(|be| be.get("CustomName")) {
             c.insert("CustomName", n.clone());
         }
         return Some(c);
     }
-    if !(name == "chest" || name == "trapped_chest" || name.ends_with("copper_chest")) {
-        return None;
-    }
+    let id = match name {
+        n if n.contains(':') => return None, // a plugin's block
+        "chest" | "trapped_chest" => "Chest",
+        "ender_chest" => "EnderChest",
+        "barrel" => "Barrel",
+        "enchanting_table" => "EnchantTable",
+        n if n.ends_with("copper_chest") => "Chest",
+        n if n.ends_with("shulker_box") => "ShulkerBox",
+        _ => return None,
+    };
     let mut c = crate::nbt::Compound::new();
-    c.insert("id", Tag::String("Chest".into()));
+    c.insert("id", Tag::String(id.into()));
     c.insert("x", Tag::Int(x));
     c.insert("y", Tag::Int(y));
     c.insert("z", Tag::Int(z));
+    c.insert("BlockEntityVersion", Tag::Int(0));
+    match id {
+        // The way the box faces: Bedrock's block has no state for it.
+        "ShulkerBox" => {
+            let facing = ["down", "up", "north", "south", "west", "east"].iter().position(|f| registry().prop(state, "facing") == Some(f));
+            c.insert("facing", Tag::Byte(facing.unwrap_or(1) as i8));
+            c.insert("Findable", Tag::Byte(0));
+            c.insert("Items", Tag::List(10, Vec::new()));
+            return Some(c);
+        }
+        "EnchantTable" => c.insert("rott", Tag::Float(0.0)),
+        _ => {}
+    }
     if let Some((px, pz)) = chest_partner(x, z, state) {
         c.insert("pairx", Tag::Int(px));
         c.insert("pairz", Tag::Int(pz));
@@ -559,7 +577,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
             continue;
         }
         if let Some(a) = bedrock_block_actor(x, y, z, state, Some(be)) {
-            if a.get("pairx").is_some() || matches!(a.str("id"), Some("Banner" | "Beacon" | "Crafter")) || crate::game::blockfx::in_bedrock_chunk(&a) || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
+            if a.get("pairx").is_some() || matches!(a.str("id"), Some("Banner" | "Beacon" | "Crafter" | "ShulkerBox")) || crate::game::blockfx::in_bedrock_chunk(&a) || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
                 crate::nbt::write_bedrock_network(&a, &mut out);
             }
         }

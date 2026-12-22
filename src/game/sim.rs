@@ -183,6 +183,7 @@ mod plugin_perms;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
+mod player_tracking;
 mod plugins;
 mod rails;
 mod shoulders;
@@ -233,6 +234,8 @@ mod display_tests;
 mod minecart_tests;
 #[cfg(test)]
 mod cart_track_tests;
+#[cfg(test)]
+mod player_tracking_tests;
 #[cfg(test)]
 mod riding_tests;
 #[cfg(test)]
@@ -336,6 +339,9 @@ mod spawners_tests;
 #[cfg(test)]
 mod trial_tests;
 mod sculk;
+mod player_sounds;
+#[cfg(test)]
+mod player_sounds_tests;
 #[cfg(test)]
 mod gameevent_tests;
 #[cfg(test)]
@@ -771,7 +777,7 @@ fn broadcast_to(players: &Players, ev: Event) {
 fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
-        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
+        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
         Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. }),
         _ => false,
     }
@@ -881,7 +887,7 @@ impl Sim {
                 }
             }
             MenuKind::ShulkerBox => {
-                if self.openers.get(&block).copied().unwrap_or(0) == 0 && shulker_blocked(&world, x, y, z, state) {
+                if !self.eng.box_lids.contains_key(&block) && self.lid_blocked(block, state) {
                     return;
                 }
                 sources.push(Store::Block(block));
@@ -1030,13 +1036,16 @@ impl Sim {
         }
         self.trapped_chest_opened(pos, state);
         let Some(snd) = lid_sounds(name) else { return };
-        if snd.block_event {
+        if snd.block_event || name == "barrel" && (prev == 0 || now == 0) {
             self.broadcast(Event::BlockAction { x, y, z, action: 1, param: now.min(255) as u8, block: r.block_index(state) });
         }
         if prev != 0 && now != 0 {
             return;
         }
         let open = now > 0;
+        if name.ends_with("shulker_box") {
+            self.shulker_box_lid(pos, open);
+        }
         // `ContainerOpenersCounter`: the first opener and the last one to leave are heard.
         self.game_event_at(if open { GameEvent::ContainerOpen } else { GameEvent::ContainerClose }, pos, GameCtx::maybe(by));
         let mut at = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
@@ -1053,14 +1062,17 @@ impl Sim {
                 _ => {}
             }
         }
+        let middle = at;
         if name == "barrel" {
             let (dx, dy, dz) = place::facing_step(r.prop(state, "facing").unwrap_or("up"));
             at = [at[0] + dx as f64 / 2.0, at[1] + dy as f64 / 2.0, at[2] + dz as f64 / 2.0];
         }
         let (java, bedrock) = if open { (snd.open, snd.bedrock_open) } else { (snd.close, snd.bedrock_close) };
         self.after_lid(pos, open, Some(Event::Sound { java, bedrock: "", pos: at, volume: 0.5, pitch: fastrand::f32() * 0.1 + 0.9 }));
-        // Bedrock: the same sound with the block it comes from, as Mojang's server sends it.
-        self.broadcast_near(pos_f(pos), 16.0, Event::LevelSound { pos: at, name: bedrock, extra: -1, state, entity: "" });
+        // Bedrock: the same sound with the block it comes from (a barrel's as it is by now),
+        // from the middle of the block, as Mojang's server sends it.
+        let state = self.world.get_block(x, y, z);
+        self.broadcast_near(pos_f(pos), 16.0, Event::LevelSound { pos: middle, name: bedrock, extra: -1, state, entity: "" });
     }
 
     fn after_lid(&mut self, pos: [i32; 3], open: bool, sound: Option<Event>) {
@@ -1073,6 +1085,11 @@ impl Sim {
             let s = registry().with_prop(state, "open", if open { "true" } else { "false" });
             self.set_block(x, y, z, s, true);
         }
+    }
+
+    /// A sound only Bedrock's server makes: a Java client makes it by itself.
+    pub(super) fn bedrock_sound(&self, pos: [i32; 3], name: &'static str) {
+        self.broadcast_near(pos_f(pos), 16.0, Event::LevelSound { pos: pos_f(pos), name, extra: -1, state: 0, entity: "" });
     }
 
     /// Send an event to players within `range` blocks of `pos`.
@@ -1489,7 +1506,11 @@ impl Sim {
                 }
                 self.update_sleeping_list();
             }
-            ToGame::Move { id, pos } => self.moved(id, pos),
+            ToGame::Move { id, pos, placed } => {
+                if self.players.get_mut(&id).is_some_and(|p| !p.stale_move(placed)) {
+                    self.moved(id, pos);
+                }
+            }
             ToGame::Chat { id, msg, signed } => {
                 if let Some(msg) = self.plugin_chat(id, msg) {
                     self.player_chat(id, msg, signed);
@@ -1534,7 +1555,9 @@ impl Sim {
                 self.use_item_on(id, hand, x, y, z, face, cursor, sneaking);
                 self.plugin_clicked(None);
                 self.eng.actor = None;
-                if resend {
+                // Bedrock's server sends nothing back when the click opened a screen.
+                let screen = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock && p.menu.kind != MenuKind::Inventory && p.menu.block == Some([x, y, z]));
+                if resend && !screen {
                     self.resend_block(id, [x, y, z]);
                     // (A frame that hangs there now is a block to a Bedrock player, who gets it
                     // at the end of the tick: the air would only make it flicker.)
@@ -1909,7 +1932,7 @@ impl Sim {
             self.world.spawn()
         };
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2], list_name: None, chat_key: None };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, gamemode: self.s.gamemode, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2], list_name: None, chat_key: None };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -1919,6 +1942,7 @@ impl Sim {
         // The player comes back in the dimension they left from.
         self.enter(p.snap.dim);
         p.last_held = (p.inv.selected, p.inv.held().id);
+        p.snap.gamemode = p.gamemode;
         p.snap.equipment = Arc::new(p.equipment());
         p.melee.no_cooldown = !self.s.combat.cooldown;
         p.refresh_attrs();
@@ -1930,7 +1954,7 @@ impl Sim {
         // In the order they joined, as vanilla lists them.
         let mut others: Vec<PlayerSnapshot> = self.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id)).map(|o| o.snap.clone()).collect();
         others.sort_unstable_by_key(|o| o.id);
-        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, time: self.full_time_sync(), weather: self.join_weather() };
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, time: self.full_time_sync(), weather: self.join_weather(), last_death: p.last_death() };
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
             p.env.sneaking = r.sneaking;
@@ -1966,7 +1990,7 @@ impl Sim {
             p.send(Event::RecipesUnlocked(new));
         }
         if p.dead {
-            p.send(Event::YouDied { message: Arc::new(crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())])) });
+            p.send(Event::YouDied { message: Arc::new(crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())])), at: p.last_death().unwrap_or_default() });
         }
         let level = self.cmd.admin.level(uuid, &name);
         p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level) });
@@ -1996,6 +2020,7 @@ impl Sim {
         if resume.is_none() {
             self.cmd.control.notify().send("players/joined", || crate::management::player_json(uuid, &name));
         }
+        self.track_players();
         if let Some(mount) = mount {
             self.restore_root_vehicle(id, &mount);
         }
@@ -2208,6 +2233,8 @@ impl Sim {
             // Last: a portal may take the player to another level.
             self.player_portal_tick(id);
         }
+        // Before the mobs, which come with who rides them.
+        self.track_players();
         if runs {
             // The End's dragon fight (vanilla ticks it between block and entity ticks).
             self.fight_tick();
@@ -2230,6 +2257,7 @@ impl Sim {
         if runs {
             self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
             self.tick_pistons();
+            self.tick_box_lids();
             self.plugins.cause = Some(crate::plugin::BlockCause::BlockTick);
             self.tick_machines();
             self.tick_bells();
@@ -2380,6 +2408,22 @@ impl Sim {
             }
             let before = m.data();
             let out = m.tick(&mut c.items);
+            // A lit furnace crackles every one to five seconds (a Java client does that itself).
+            let mut crackles = "";
+            if let super::machine::Machine::Furnace(f) = m {
+                if f.lit_remaining <= 0 {
+                    f.crackle = 0;
+                } else if f.crackle > 0 {
+                    f.crackle -= 1;
+                } else {
+                    f.crackle = fastrand::u8(19..99);
+                    crackles = match f.station {
+                        super::recipe::Station::Blast => "block.blastfurnace.fire_crackle",
+                        super::recipe::Station::Smoker => "block.smoker.smoke",
+                        _ => "block.furnace.lit",
+                    };
+                }
+            }
             if out.changed {
                 c.version = c.version.wrapping_add(1);
             }
@@ -2388,6 +2432,9 @@ impl Sim {
             }
             if out.changed {
                 self.contents_changed(pos);
+            }
+            if !crackles.is_empty() {
+                self.bedrock_sound(pos, crackles);
             }
             if let Some(lit) = out.lit {
                 let state = self.world.get_block(x, y, z);
@@ -2445,12 +2492,8 @@ impl Sim {
             p.death_ticks += 1;
             if p.death_ticks == 20 {
                 // The body vanishes for everyone else in a puff of smoke (`tickDeath`).
-                let poof = Arc::new(Event::Poof { id });
-                let ev = Arc::new(Event::EntitiesRemoved(vec![id]));
-                for o in self.players.values().filter(|o| o.snap.id != id) {
-                    let _ = o.tx.send(poof.clone());
-                    let _ = o.tx.send(ev.clone());
-                }
+                self.broadcast(Event::Poof { id });
+                self.body_vanishes(id);
                 self.player_effects_end(id);
             }
             return;
@@ -2625,6 +2668,7 @@ impl Sim {
         self.send_block_changes();
         let mut equip = Vec::new();
         let mut looks = Vec::new();
+        let mut level_ups = Vec::new();
         let mut inv_changed = Vec::new();
         // Screens over another player's items (that player may be in another dimension).
         let guests: HashMap<i32, Vec<ItemStack>> = self.players.values().filter(|p| matches!(p.menu.sources.first(), Some(Store::Player { .. }))).map(|p| (p.snap.id, self.guest_items(p.snap.id))).collect();
@@ -2731,7 +2775,13 @@ impl Sim {
             }
             if std::mem::take(&mut p.xp_dirty) {
                 p.send(Event::Experience { progress: p.xp_progress, level: p.xp_level, total: p.xp_total });
+                if let Some(volume) = p.level_up.take() {
+                    level_ups.push(([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], volume));
+                }
             }
+        }
+        for (pos, volume) in level_ups {
+            self.level_up_sound(pos, volume);
         }
         for (id, equipment) in equip {
             self.broadcast(Event::Equipment { id, equipment });
@@ -3754,12 +3804,18 @@ impl Sim {
             Some(b) if full => self.on_blocked(id, b),
             _ => self.broadcast(Event::Hurt { id, kind, attacker, pos }),
         }
+        if full && !dead {
+            self.player_hurt_sound(id, kind, false);
+        }
         if dealt != 0.0 {
             self.record_damage(id, kind, dealt, attacker, direct, fell);
             self.entity_game_event(GameEvent::EntityDamage, id);
         }
         if dead {
             self.die(id, kind, attacker);
+            if full && self.players.get(&id).is_some_and(|p| p.dead) {
+                self.player_hurt_sound(id, kind, true);
+            }
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
         self.struck(id, kind, attacker);
@@ -3802,7 +3858,8 @@ impl Sim {
         p.using = None;
         p.fall_distance = 0.0;
         p.health_dirty = true;
-        p.send(Event::YouDied { message: Arc::new(message.clone()) });
+        let at = p.died_here();
+        p.send(Event::YouDied { message: Arc::new(message.clone()), at });
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let mut drops = Vec::new();
         let mut xp = 0;
@@ -3892,11 +3949,9 @@ impl Sim {
         p.send(Event::YouRespawned { pos: p.snap.pos });
         // The new body's data for the player itself, as vanilla's new player sends it.
         p.send(Event::Look { id, look: p.snap.look.clone() });
-        let snap = p.snap.clone();
-        let ev = Arc::new(Event::PlayerRespawned(snap));
-        for o in self.players.values().filter(|o| o.snap.id != id && !o.cannot_see.contains(&id)) {
-            let _ = o.tx.send(ev.clone());
-        }
+        // A new body, also for those who still have the old one (`PlayerList.respawn`).
+        self.take_body(id);
+        self.track_players();
         self.reset_post_effects(id);
         self.respawn_anchor_sound(id);
         self.plugin_respawn(id);
@@ -4127,7 +4182,7 @@ impl Sim {
                             thrown.push((p.snap.id, t, stack.clone()));
                         }
                         p.stat_later(super::stats::Stat::item(super::stats::PICKED_UP, stack.id), taken as i32);
-                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: taken });
+                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: taken, orb: None });
                         if rest.is_empty() {
                             removed.push(eid);
                         } else {
@@ -4156,7 +4211,7 @@ impl Sim {
                         if left > 0 {
                             p.give_xp(left);
                         }
-                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: 1 });
+                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: 1, orb: Some(e.pos) });
                         *count -= 1;
                         if *count == 0 {
                             removed.push(eid);
@@ -4294,25 +4349,6 @@ fn source_versions(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collect
 /// Vanilla `ChestBlock.isBlockedChestByBlock`: a solid block on top keeps the lid shut.
 fn conductor_above(world: &World, x: i32, y: i32, z: i32) -> bool {
     registry().info(world.get_block(x, y + 1, z)).has(flag::CONDUCTOR)
-}
-
-/// Vanilla `ShulkerBoxBlock.canOpen`: the lid needs half a block of room in front.
-fn shulker_blocked(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
-    let r = registry();
-    let (dx, dy, dz) = place::facing_step(r.prop(state, "facing").unwrap_or("up"));
-    let n = world.get_block(x + dx, y + dy, z + dz);
-    // The lid's sweep inside the neighbour: the half next to the box.
-    let mut lo = [0.0f32; 3];
-    let mut hi = [1.0f32; 3];
-    for (i, d) in [dx, dy, dz].into_iter().enumerate() {
-        if d > 0 {
-            hi[i] = 0.5;
-        } else if d < 0 {
-            lo[i] = 0.5;
-        }
-    }
-    let e = 1.0e-6;
-    r.shapes[r.info(n).shape as usize].iter().any(|b| (0..3).all(|i| b[i] < hi[i] - e && b[i + 3] > lo[i] + e))
 }
 
 /// Vanilla `LockCode.canUnlock`: no lock, or the held item matches the lock's predicate
