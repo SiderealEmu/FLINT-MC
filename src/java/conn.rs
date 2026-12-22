@@ -796,7 +796,8 @@ async fn login(
     // ---- play ----
     let (tx, rx) = mpsc::unbounded_channel();
     let properties: Arc<[super::auth::Property]> = properties.into();
-    let skin = skin_for_bedrock(&properties);
+    let look = crate::skin::Look::new(&properties, uuid, worn.0);
+    let skin = skin_for_bedrock(&look);
     let join = match game.join_as(uuid, name.clone().into(), Edition::Java, properties.clone(), None, skin.clone().flatten(), Some(peer.ip()), None, tx).await {
         Ok(j) => j,
         Err(reason) => {
@@ -807,7 +808,7 @@ async fn login(
     };
     let id = join.id;
     if skin.is_none() {
-        fetch_skin_for_bedrock(&game, id, properties.clone());
+        fetch_skin_for_bedrock(&game, id, look);
     }
     let _seen_by_java = crate::skin::service().map(|s| s.java_player());
     log::debug!("{name} ({peer}) is entity {id}");
@@ -991,7 +992,8 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     let properties: Arc<[super::auth::Property]> = rec.properties.iter().map(|(n, v, s)| super::auth::Property { name: n.clone(), value: v.clone(), signature: s.clone() }).collect();
     resume_game.id = rec.entity_id;
     let (tx, rx) = mpsc::unbounded_channel();
-    let skin = skin_for_bedrock(&properties);
+    let look = crate::skin::Look::new(&properties, uuid, rec.skin.0);
+    let skin = skin_for_bedrock(&look);
     let join = match game.join_as(uuid, name.clone(), Edition::Java, properties.clone(), None, skin.clone().flatten(), Some(peer.ip()), Some(resume_game), tx).await {
         Ok(j) => j,
         Err(reason) => {
@@ -1000,7 +1002,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
         }
     };
     if skin.is_none() {
-        fetch_skin_for_bedrock(&game, join.id, properties.clone());
+        fetch_skin_for_bedrock(&game, join.id, look);
     }
     let _seen_by_java = crate::skin::service().map(|s| s.java_player());
     let view = rec.view.clamp(2, cfg.max_view().max(2));
@@ -1027,17 +1029,17 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
 
 /// A Java player's skin as Bedrock viewers get it, if it is at hand: `Some(None)` when the
 /// player has none to show, `None` when it has to be fetched first.
-fn skin_for_bedrock(properties: &[super::auth::Property]) -> Option<Option<Arc<[u8]>>> {
-    crate::skin::service().map_or(Some(None), |s| s.bedrock_skin_cached(properties))
+fn skin_for_bedrock(look: &crate::skin::Look) -> Option<Option<Arc<[u8]>>> {
+    crate::skin::service().map_or(Some(None), |s| s.bedrock_skin_cached(look))
 }
 
 /// Download and convert a Java player's skin off this task, and hand it to the game when
 /// it is ready (`ToGame::SetSkin`): Bedrock viewers see the built-in skin until then.
-fn fetch_skin_for_bedrock(game: &GameHandle, id: i32, properties: Arc<[super::auth::Property]>) {
+fn fetch_skin_for_bedrock(game: &GameHandle, id: i32, look: crate::skin::Look) {
     let Some(skins) = crate::skin::service() else { return };
     let game = game.clone();
     tokio::spawn(async move {
-        if let Ok(Some(skin)) = tokio::task::spawn_blocking(move || skins.bedrock_skin(&properties)).await {
+        if let Ok(Some(skin)) = tokio::task::spawn_blocking(move || skins.bedrock_skin(&look)).await {
             game.send(ToGame::SetSkin { id, bedrock: Some(skin), java: None });
         }
     });
@@ -2221,6 +2223,15 @@ impl Play {
                 let _locale = r.str(16)?;
                 let (v, allows, particles, chat, skin) = tune::client_information(&mut r)?;
                 if self.skin != skin {
+                    if self.skin.0 != skin.0 {
+                        // Bedrock viewers get a skin without the parts that are hidden now.
+                        let look = crate::skin::Look::new(&self.properties, self.uuid, skin.0);
+                        match skin_for_bedrock(&look) {
+                            Some(None) => {}
+                            Some(skin) => self.game.send(ToGame::SetSkin { id: me, bedrock: skin, java: None }),
+                            None => fetch_skin_for_bedrock(&self.game, me, look),
+                        }
+                    }
                     self.skin = skin;
                     self.game.send(ToGame::SkinLayers { id: me, parts: skin.0, left_handed: skin.1 });
                 }

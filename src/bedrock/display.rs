@@ -176,7 +176,7 @@ pub fn look(d: &Synced, pitch: f32) -> Option<Look> {
 /// The PrimitiveShapes packet that shows a text display's text, fastened to its actor.
 pub fn text_shape(id: i32, d: &Synced, yaw: f32, pitch: f32, dim: i32) -> Vec<u8> {
     let raw = match d.get(m::TEXT_DISPLAY_TEXT) {
-        Value::Text(Some(t)) => crate::text::Text((**t).clone()).to_legacy(),
+        Value::Text(Some(t)) => crate::text::Text((**t).clone()).to_bedrock(),
         _ => String::new(),
     };
     let raw = raw.strip_prefix("§r").unwrap_or(&raw).to_string();

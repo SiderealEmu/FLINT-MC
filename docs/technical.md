@@ -701,7 +701,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   list entry that is taken off the list again at once, so the mannequin never shows among
   the players. The skin is found the way a Java client finds it: the profile's own skin, or
   a name or an id alone looked up at Mojang (off the game loop, kept an hour); otherwise
-  the default skin. A new profile sends the new skin.
+  the one of the game's own skins that Java picks by the id. A `texture`, `cape` or `model`
+  in the profile goes before those, and hidden layers are cut out of the picture. Another
+  profile or other layers send the new skin. The description stands where Bedrock has a
+  player's score, a left-handed one holds its things in the other hand (Bedrock's players
+  are all right-handed), and one posed asleep is told that it sleeps in the block it is in.
 - Dropped items and experience orbs in fire, lava and cactus, as in vanilla 26.4.1: both
   have 5 health; fire sets them alight for 8 seconds and lava for 15, burning takes a
   point every second, fire a point a tick (soul fire two), lava four, cactus one, so an
@@ -1009,6 +1013,9 @@ Flint does not ship Mojang's game files. On its first start it downloads Minecra
 `cache/vanilla-26.4.1/` (about 6 MB): the structure templates, the vanilla data pack (loot
 tables, recipes, world generation) and the English text. The jar is not kept. To use a jar you
 already have, set `FLINT_SERVER_JAR=/path/to/server.jar`; `FLINT_VANILLA_DIR` moves the cache.
+The skins Java clients have built in are not in the server jar: the first time a Bedrock
+player is to see one, Flint reads that picture (about 1 KB) out of the client jar at Mojang,
+after its table of contents (3.5 MB, once). `FLINT_CLIENT_JAR` names a jar to take them from.
 Tests read the same cache, so the first `cargo test` downloads the jar too.
 
 Players then join the server in one of two ways:

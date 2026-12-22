@@ -116,6 +116,7 @@ pub const ITEM_REGISTRY: u32 = 162;
 /// AvailableActorIdentifiers: the entity types the client knows (sent only when plugin
 /// models add their own).
 pub const AVAILABLE_ACTOR_IDENTIFIERS: u32 = 119;
+pub const CAMERA_PRESETS: u32 = 198;
 /// SyncActorProperty: one entity type's property definitions.
 pub const SYNC_ACTOR_PROPERTY: u32 = 165;
 pub const RESOURCE_PACK_DATA_INFO: u32 = 82;
@@ -127,6 +128,8 @@ pub const JIGSAW_STRUCTURE_DATA: u32 = 313;
 pub const VOXEL_SHAPES: u32 = 337;
 pub const OPEN_SIGN: u32 = 303;
 pub const TRIM_DATA: u32 = 302;
+pub const CAMERA_AIM_ASSIST_PRESETS: u32 = 320;
+pub const CAMERA_SPLINE: u32 = 338;
 pub const PLAYER_LOCATION: u32 = 326;
 pub const LOCATOR_BAR: u32 = 341;
 pub const BOOK_EDIT: u32 = 97;

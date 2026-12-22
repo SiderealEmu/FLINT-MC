@@ -11,6 +11,7 @@ use crate::game::ItemStack;
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::plugin::content;
+use crate::text::{Style, Text};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -257,23 +258,11 @@ fn shield_id() -> i16 {
     *ID.get_or_init(|| items::item_id("shield").map_or(i16::MIN, |i| items::item(i).bedrock_id))
 }
 
-/// Plain text of a Java text component (as saved: a string or a compound with text/extra).
-pub fn plain_text(t: &Tag, out: &mut String) {
-    match t {
-        Tag::String(s) => out.push_str(s),
-        Tag::Compound(c) => {
-            if let Some(s) = c.str("text") {
-                out.push_str(s);
-            }
-            if let Some(extra) = c.list("extra") {
-                for e in extra {
-                    plain_text(e, out);
-                }
-            }
-        }
-        Tag::List(_, l) => l.iter().for_each(|e| plain_text(e, out)),
-        _ => {}
-    }
+/// Whether Bedrock clients know an item's `item_name` by themselves: a plugin item's own, and
+/// that of the ominous banner. With a name such a stack would not go onto one from the menu.
+fn own_name(s: &ItemStack, name: &Tag) -> bool {
+    let plugin = || content::get().and_then(|c| c.of(s)).is_some_and(|i| name.as_str() == Some(i.display.as_str()));
+    name.as_compound().is_some_and(|c| c.str("translate") == Some("block.minecraft.ominous_banner")) || plugin()
 }
 
 /// What Mojang's server puts even on a plain item of these kinds. The game looks for a recipe's
@@ -316,7 +305,7 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
                 ench.push(Tag::Compound(en));
             } else if let Some(e) = crate::game::enchant::by_key(strip(name)).filter(|e| e.key.contains(':')) {
                 // A data pack's enchantment, which Bedrock does not know: a line of text.
-                let text = e.full_name(lvl.as_i64().unwrap_or(1) as i32).to_legacy();
+                let text = e.full_name(lvl.as_i64().unwrap_or(1) as i32).to_bedrock();
                 lines.push(Tag::String(format!("§r{text}")));
             }
         }
@@ -339,16 +328,13 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     }
     let mut display = Compound::new();
     if let Some(name) = s.component("custom_name") {
-        let mut text = String::new();
-        plain_text(name, &mut text);
-        display.insert("Name", Tag::String(text));
+        display.insert("Name", Tag::String(Text(name.clone()).to_bedrock_on(Style::ITEM_NAME)));
+    } else if let Some(name) = s.component("item_name").filter(|n| !own_name(s, n)) {
+        // The item's name as it is, not one that was given to it: not leaning.
+        display.insert("Name", Tag::String(format!("§r{}", Text(name.clone()).to_bedrock())));
     }
     if let Some(Tag::List(_, lore)) = s.component("lore") {
-        lines.extend(lore.iter().map(|l| {
-            let mut t = String::new();
-            plain_text(l, &mut t);
-            Tag::String(t)
-        }));
+        lines.extend(lore.iter().map(|l| Tag::String(Text(l.clone()).to_bedrock_on(Style::ITEM_LORE))));
     }
     if !lines.is_empty() {
         display.insert("Lore", Tag::List(8, lines));
@@ -1083,6 +1069,22 @@ pub fn trim_data(b: &mut Vec<u8>) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// Names and lore keep their colours; names of the game itself are translated.
+    #[test]
+    fn names_and_lore_in_bedrocks_codes() {
+        let show = |parts: &[(&str, &str)]| {
+            let mut s = ItemStack::new(items::item_id("diamond_sword").unwrap(), 1);
+            parts.iter().for_each(|(k, v)| s.set_component(k, crate::command::snbt::parse_str(v).ok().unwrap()));
+            let c = user_nbt(&s).unwrap();
+            let d = c.compound("display").unwrap().clone();
+            (d.str("Name").unwrap_or("").to_string(), d.list("Lore").map(|l| l.iter().map(|t| t.as_str().unwrap().to_string()).collect::<Vec<_>>()).unwrap_or_default())
+        };
+        assert_eq!(show(&[("custom_name", "'Bob'")]).0, "Bob");
+        assert_eq!(show(&[("custom_name", "{text:Blade,color:gold,italic:0b}")]).0, "§r§6Blade");
+        assert_eq!(show(&[("item_name", "{translate:'filled_map.bamboo_camp_map'}")]).0, "§rBamboo Camp Map");
+        assert_eq!(show(&[("lore", "['Old',{text:x,color:'#ff5050'}]")]).1, ["Old", "§r§c§ox"]);
+    }
 
     /// The kind of tag at each place in the component-based items of a list.
     fn kinds(list: &[u8]) -> std::collections::BTreeMap<String, u8> {

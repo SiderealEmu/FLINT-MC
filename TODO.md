@@ -142,10 +142,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   resource pack could draw them); none of it has been seen on a real Bedrock client yet
 - [x] Mannequins (26.x player figures: profile, hidden skin layers, main hand, pose,
   immovable, description; posed with `/data merge`)
-  - [ ] Mannequin gaps on Bedrock (shown as players with the profile's skin): the description
-    line, the sleeping pose (Bedrock lays a player down only in a bed), hidden skin layers,
-    a left main hand, and Java's built-in skins set by `texture` or `model` (the default skin
-    is shown); not yet seen on a real Bedrock client
+  - [x] On Bedrock (shown as players with the profile's skin) the description line, the
+    sleeping pose, hidden skin layers, a left main hand, and Java's built-in skins set by
+    `texture` or `model`; not yet seen on a real Bedrock client
 - [x] Cushions (new in 26.x: placing them on top of blocks, sitting on them, breaking them,
   the Sit button on Bedrock touch screens)
 - [x] Dropped items and experience orbs burning in fire, lava and cactus (vanilla timing),
@@ -350,7 +349,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
-  entity properties, camera presets.
+  the player's own sounds from the server, a sitter's shield flags, stands posed by a
+  sneaking tap, haggles tied to the villager. (Entity properties, the list of entities and the
+  camera presets are done.)
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
 - [x] Putting armour on by using it from the hand (right click), swapping with what is worn, and

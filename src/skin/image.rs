@@ -165,6 +165,29 @@ pub fn java_skin(img: &Image) -> Option<Image> {
     Some(out)
 }
 
+/// The cape's bit among the shown parts of a skin.
+pub const CAPE: u8 = 1;
+
+/// Where each hideable part of a skin is on the picture (x, y, width, height), by its bit
+/// (vanilla `PlayerModelPart`): the outer layers of body, arms, legs and head.
+const PARTS: [(u8, [u32; 4]); 6] = [
+    (2, [16, 32, 24, 16]),   // jacket
+    (4, [48, 48, 16, 16]),   // left sleeve
+    (8, [40, 32, 16, 16]),   // right sleeve
+    (16, [0, 48, 16, 16]),   // left trouser leg
+    (32, [0, 32, 16, 16]),   // right trouser leg
+    (64, [32, 0, 32, 16]),   // hat
+];
+
+/// Take the parts that are not shown off a 64×64 skin.
+pub fn hide_parts(img: &mut Image, shown: u8) {
+    for (bit, [x, y, w, h]) in PARTS {
+        if shown & bit == 0 {
+            img.clear(x, y, x + w, y + h);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,5 +258,17 @@ mod tests {
         // Out of range requests change nothing.
         out.blit(&src, [126, 0, 4, 4], [0, 0, 4, 4], false);
         assert_eq!(out.get(0, 0), src.get(3, 0));
+    }
+
+    #[test]
+    fn hidden_parts_leave_the_body() {
+        let mut img = gradient(64, 64);
+        hide_parts(&mut img, 0x7f);
+        assert_eq!(img, gradient(64, 64));
+        hide_parts(&mut img, 0x7f & !64 & !4);
+        // The hat and the left sleeve are gone, the head, the left arm and the jacket are not.
+        for (x, y, there) in [(32, 0, false), (63, 15, false), (48, 48, false), (31, 0, true), (47, 48, true), (16, 32, true), (40, 32, true)] {
+            assert_eq!(img.get(x, y)[3] != 0, there, "{x} {y}");
+        }
     }
 }
