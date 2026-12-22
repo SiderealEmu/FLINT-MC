@@ -2,7 +2,7 @@
 //! in the current fight, where each fall started and who was behind each hit. The Sim
 //! records the entries (sim/commands/deaths.rs); this file turns them into the message.
 
-use super::damage::DamageKind;
+use super::damage::{DamageKind, DeathType};
 use crate::text::Text;
 
 /// Damage is forgotten this many ticks after the last hit, or `COMBAT_RESET` ticks while
@@ -96,7 +96,7 @@ impl CombatLog {
         let mut alt_damage = 0.0f32;
         let mut best_fall = 0.0f32;
         for (i, e) in self.entries.iter().enumerate() {
-            let fake = always_most_significant_fall(e.kind);
+            let fake = e.kind.always_most_significant_fall();
             let fall = if fake { f32::MAX } else { e.fall_distance };
             if (e.kind.is_fall() || fake) && fall > 0.0 && (result.is_none() || fall > best_fall) {
                 result = Some(if i > 0 { &self.entries[i - 1] } else { e });
@@ -120,10 +120,10 @@ impl CombatLog {
             return Text::tr("death.attack.generic", vec![victim]);
         };
         let knock = self.most_significant_fall();
-        match (death_type(last.kind), knock) {
+        match (last.kind.death_type(), knock) {
             (DeathType::FallVariants, Some(k)) => fall_message(k, last.causing.as_ref(), victim),
             (DeathType::Intentional, _) => {
-                let key = format!("death.attack.{}", msg_id(last.kind));
+                let key = format!("death.attack.{}", last.kind.message_id());
                 let link = Text::tr("chat.square_brackets", vec![Text::key(&format!("{key}.link"))]).open_url(INTENTIONAL_GAME_DESIGN_BUG).hover(Text::plain("MCPE-28723"));
                 Text::tr(&format!("{key}.message"), vec![victim, link])
             }
@@ -134,7 +134,7 @@ impl CombatLog {
 
 /// `getFallMessage`.
 fn fall_message(knock: &Entry, killer: Option<&Who>, victim: Text) -> Text {
-    if knock.kind.is_fall() || always_most_significant_fall(knock.kind) {
+    if knock.kind.is_fall() || knock.kind.always_most_significant_fall() {
         let from = knock.fell_from.unwrap_or("generic");
         return Text::tr(&format!("death.fell.accident.{from}"), vec![victim]);
     }
@@ -152,7 +152,7 @@ fn fall_message(knock: &Entry, killer: Option<&Who>, victim: Text) -> Text {
 
 /// `DamageSource.getLocalizedDeathMessage`.
 fn localized(e: &Entry, victim: Text, credit: Option<Text>) -> Text {
-    let key = format!("death.attack.{}", msg_id(e.kind));
+    let key = format!("death.attack.{}", e.kind.message_id());
     if let Some(who) = &e.causing {
         return match &who.item {
             Some(item) => Text::tr(&format!("{key}.item"), vec![victim, who.name.clone(), item.clone()]),
@@ -168,82 +168,10 @@ fn localized(e: &Entry, victim: Text, credit: Option<Text>) -> Text {
     }
 }
 
-/// `DeathMessageType`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum DeathType {
-    Default,
-    FallVariants,
-    Intentional,
-}
-
-pub fn death_type(k: DamageKind) -> DeathType {
-    match k {
-        DamageKind::Fall | DamageKind::EnderPearl => DeathType::FallVariants,
-        DamageKind::BadRespawnPoint => DeathType::Intentional,
-        _ => DeathType::Default,
-    }
-}
-
-/// The `always_most_significant_fall` damage type tag.
-pub fn always_most_significant_fall(k: DamageKind) -> bool {
-    k == DamageKind::Void
-}
-
-/// The damage type's `message_id`.
-pub fn msg_id(k: DamageKind) -> &'static str {
-    use DamageKind::*;
-    match k {
-        Generic => "generic",
-        Fall | EnderPearl => "fall",
-        Void => "outOfWorld",
-        Starve => "starve",
-        PlayerAttack => "player",
-        Kill => "genericKill",
-        Campfire | InFire => "inFire",
-        Magic => "magic",
-        Wither => "wither",
-        Arrow => "arrow",
-        BadRespawnPoint => "badRespawnPoint",
-        Cactus => "cactus",
-        Cramming => "cramming",
-        DragonBreath => "dragonBreath",
-        Drown => "drown",
-        DryOut => "dryout",
-        Explosion => "explosion",
-        FallingAnvil => "anvil",
-        FallingBlock => "fallingBlock",
-        FallingStalactite => "fallingStalactite",
-        Fireball => "fireball",
-        Fireworks => "fireworks",
-        FlyIntoWall => "flyIntoWall",
-        Freeze => "freeze",
-        HotFloor => "hotFloor",
-        InWall => "inWall",
-        IndirectMagic => "indirectMagic",
-        Lava => "lava",
-        LightningBolt => "lightningBolt",
-        MaceSmash => "mace_smash",
-        MobAttack | MobAttackNoAggro | MobProjectile | Spit | WindCharge => "mob",
-        OnFire | UnattributedFireball => "onFire",
-        OutsideBorder => "outsideBorder",
-        PlayerExplosion => "explosion.player",
-        SonicBoom => "sonic_boom",
-        Spear => "spear",
-        Stalagmite => "stalagmite",
-        Sting => "sting",
-        SulfurCubeHot => "sulfurCubeHot",
-        SweetBerryBush => "sweetBerryBush",
-        Thorns => "thorns",
-        Thrown => "thrown",
-        Trident => "trident",
-        WitherSkull => "witherSkull",
-    }
-}
-
 /// The entity type that deals a kind of damage directly, for when the Sim doesn't say
 /// which one did (it had already left: TNT, a flying projectile).
 pub fn usual_direct(k: DamageKind) -> Option<&'static str> {
-    use DamageKind::*;
+    use super::damage::kinds::*;
     Some(match k {
         Arrow => "arrow",
         Trident => "trident",

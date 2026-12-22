@@ -1284,6 +1284,8 @@ pub struct Mob {
     /// Moves of this tick (from, to), for the blocks the mob passed through.
     pub moves: Vec<([f64; 3], [f64; 3])>,
     pub no_physics: bool,
+    /// The width and height it last found room for (`refit`), 0 before its first tick.
+    pub fitted: [f32; 2],
     /// Entities whose boxes others collide with (boats, shulkers).
     pub solid: bool,
 
@@ -1569,6 +1571,7 @@ impl Mob {
             crouching: false,
             moves: Vec::new(),
             no_physics: false,
+            fitted: [0.0; 2],
             solid: false,
             jumping: false,
             no_jump_delay: 0,
@@ -1712,6 +1715,29 @@ impl Mob {
         let (w, h, e) = self.b.dimensions(self);
         let s = self.scale();
         (w as f64 * s, h as f64 * s, e as f64 * s)
+    }
+    /// `Entity.refreshDimensions`: one that has grown moves to where it has room, if there is any.
+    pub fn refit(&mut self, v: &dyn BlockView) {
+        let (w, h, _) = self.dims();
+        let now = [w as f32, h as f32];
+        if self.fitted == [0.0; 2] {
+            // It comes without its scale, which only its first tick gives it.
+            let s = if self.pose() == data::pose::SLEEPING { 1.0 } else { self.scale() / self.b.age_scale(self) };
+            self.fitted = [(w / s) as f32, (h / s) as f32];
+        }
+        let was = std::mem::replace(&mut self.fitted, now);
+        let grown = now[0] > was[0] || now[1] > was[1];
+        if !grown || self.no_physics || now[0] > 4.0 || now[1] > 4.0 {
+            return;
+        }
+        // Slimes, armour stands and what hangs on a wall stay where they are.
+        let ty = self.ty;
+        if self.t.is_a(types_gen::base::ABSTRACTCUBEMOB) || ty == types_gen::id::ARMOR_STAND || ty == types_gen::id::SHULKER || self.t.is_a(types_gen::base::BLOCKATTACHEDENTITY) {
+            return;
+        }
+        if let Some(to) = free_spot::after_growth(v, &crate::game::collide::Who::mob(self), self.pos, was, now) {
+            self.pos = to;
+        }
     }
     pub fn width(&self) -> f64 {
         self.dims().0

@@ -19,14 +19,7 @@ impl Sim {
         let amount = a.float("amount").unwrap_or(0.0);
         let kind = match a.str("damageType") {
             None => DamageKind::Generic,
-            Some(id) => {
-                let short = id.strip_prefix("minecraft:").unwrap_or(id);
-                DamageKind::ALL
-                    .iter()
-                    .copied()
-                    .find(|k| k.name() == short)
-                    .ok_or_else(|| CmdError::tr("argument.resource.not_found", vec![t(id), t("minecraft:damage_type")]))?
-            }
+            Some(id) => DamageKind::by_name(id).ok_or_else(|| CmdError::tr("argument.resource.not_found", vec![t(id), t("minecraft:damage_type")]))?,
         };
         // `by <entity>` deals it, `from <cause>` is behind it (`DamageSource.getEntity`).
         let entity = if a.has("entity") { Some(self.arg_entity(a, "entity", src)?) } else { None };

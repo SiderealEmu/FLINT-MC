@@ -58,7 +58,7 @@ pub use bindings::flint::plugin::types::{
     LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, ModelAxis, ModelPose,
     Ore, OreSpread, OreTarget, Outcome, PermissionSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, ProjectileHit, RayBlock, RayHit,
     RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, Structure, StructureBlock,
-    StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
+    StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
@@ -801,7 +801,7 @@ impl Entity {
 }
 
 impl Content {
-    /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model` and `land`.
+    /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land` and `world_file`.
     pub fn new() -> Content {
         Content {
             items: Vec::new(),
@@ -812,7 +812,20 @@ impl Content {
             models: Vec::new(),
             pictures: false,
             land: Vec::new(),
+            world_files: Vec::new(),
         }
+    }
+    /// A data pack file, by its path below `data/` (`gems/worldgen/biome/cave.json`). It
+    /// takes the place of the game's own file there, if there is one.
+    pub fn world_file(mut self, path: &str, contents: impl Into<Vec<u8>>) -> Content {
+        self.world_files.push(WorldFile { path: path.into(), contents: contents.into(), mode: WorldFileMode::Replace });
+        self
+    }
+    /// Change a part of one of the game's data pack files: objects are merged key by key,
+    /// `null` takes a key out, anything else takes the old value's place.
+    pub fn merge_world_file(mut self, path: &str, json: impl Into<Vec<u8>>) -> Content {
+        self.world_files.push(WorldFile { path: path.into(), contents: json.into(), mode: WorldFileMode::Merge });
+        self
     }
     /// The plugin shows pictures on players' screens (`server::show_picture`).
     pub fn pictures(mut self) -> Content {

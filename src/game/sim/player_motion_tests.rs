@@ -319,7 +319,7 @@ fn hurts_push_players_or_stop_them_short() {
         (p.health, p.invulnerable) = (20.0, 0);
         p.melee.server_vel = [0.0, -G0, 0.0];
     };
-    use DamageKind::*;
+    use crate::game::damage::kinds::*;
     for (kind, attacker, want) in [
         (OnFire, None, STOP),
         (Generic, None, STOP),

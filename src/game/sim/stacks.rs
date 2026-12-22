@@ -136,11 +136,16 @@ impl Sim {
         let mut solids: Vec<(i32, i32, Aabb)> =
             self.mobs.list.values().filter(|m| m.solid && m.alive()).map(|m| (m.id, self.root_vehicle(m.id), m.bb())).collect();
         solids.sort_unstable_by_key(|s| s.0);
+        self.pass_with(solids.into_iter().map(|s| (s.1, s.2)).collect())
+    }
+
+    /// The same with these only: the bottoms of the stacks they are in, and their boxes.
+    fn pass_with(&self, solids: Vec<(i32, Aabb)>) -> Pass {
         Pass {
             world: self.world.clone(),
             near: Near::default(),
-            boxes: solids.iter().map(|s| s.2).collect(),
-            solids: solids.into_iter().map(|s| (s.1, s.2)).collect(),
+            boxes: solids.iter().map(|s| s.1).collect(),
+            solids,
             room: Vec::new(),
             gone: Vec::new(),
         }
@@ -241,21 +246,33 @@ impl Sim {
             e.invulnerable_time -= 1;
         }
         e.ticks = e.ticks.wrapping_add(1);
+        self.in_room(id, pass, |s, room| match s.entities[&id].body {
+            Body::Falling(_) => s.tick_falling_block(id, room),
+            Body::Tnt(_) => s.tick_tnt(id, room),
+            Body::Item { .. } => s.tick_item(id, room),
+            Body::Xp { .. } => s.tick_orb(id, room),
+        });
+    }
+
+    /// Runs `f` with what is around a light entity.
+    fn in_room(&mut self, id: i32, pass: &mut Pass, f: impl FnOnce(&mut Sim, &mut Room)) {
         let mut room = Room { v: Live(&pass.world, &pass.near), solids: &pass.boxes, boxes: &mut pass.room, gone: &mut pass.gone };
         // `Entity.canCollideWith`: a boat does not stop what is in the same stack.
         let mut others = Vec::new();
-        if e.ride.is_some() && !pass.solids.is_empty() {
+        if !pass.solids.is_empty() && self.entities.get(&id).is_some_and(|e| e.ride.is_some()) {
             let root = self.root_vehicle(id);
             others.extend(pass.solids.iter().filter(|s| s.0 != root).map(|s| s.1));
             room.solids = &others;
         }
+        f(self, &mut room);
+    }
+
+    /// The same for one that something moves by `d` outside of its own tick.
+    pub(super) fn with_room(&mut self, id: i32, d: [f64; 3], f: impl FnOnce(&mut Sim, &mut Room)) {
         let Some(e) = self.entities.get(&id) else { return };
-        match e.body {
-            Body::Falling(_) => self.tick_falling_block(id, &mut room),
-            Body::Tnt(_) => self.tick_tnt(id, &mut room),
-            Body::Item { .. } => self.tick_item(id, &mut room),
-            Body::Xp { .. } => self.tick_orb(id, &mut room),
-        }
+        let mut pass = self.pass_with(self.solids_in_box(&super::around::around_move(&e.bb(), d)));
+        self.in_room(id, &mut pass, f);
+        self.light_pass_over(pass);
     }
 
     /// The light entities with mobs or players on them, in stacks that `tick_lights` took this
