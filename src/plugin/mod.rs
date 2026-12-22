@@ -134,7 +134,7 @@ impl Collected {
     }
 }
 
-fn install(s: &Settings, rt: Runtime, mut declared: content::Declared) {
+fn install(s: &Settings, mut rt: Runtime, mut declared: content::Declared) {
     let declared_recipes = std::mem::take(&mut declared.recipes);
     let declared_loot = std::mem::take(&mut declared.loot);
     let declared_land = std::mem::take(&mut declared.land);
