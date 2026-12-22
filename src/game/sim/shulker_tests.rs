@@ -296,3 +296,31 @@ fn a_mob_drops_what_its_own_loot_table_says() {
         assert!(expect != Some("iron_ingot") || got.contains(&"iron_ingot"), "{got:?}");
     }
 }
+
+#[test]
+fn an_opening_shulker_box_pushes_what_lies_on_it() {
+    let mut t = calm("box-lid");
+    put(&mut t, [0, -60, 0], "shulker_box");
+    t.set_block(3, -60, 0, st("shulker_box", &[("facing", "east")]), false);
+    let stack = || ItemStack::new(crate::data::items::item_id("apple").unwrap(), 1);
+    let on = t.spawn_entity([0.5, -59.0, 0.5], [0.0; 3], Body::Item { stack: stack(), pickup_delay: 10 });
+    let beside = t.spawn_entity([4.2, -60.0, 0.5], [0.0; 3], Body::Item { stack: stack(), pickup_delay: 10 });
+    for p in [[0, -60, 0], [3, -60, 0]] {
+        t.lid(p, 1, None);
+    }
+    for _ in 0..10 {
+        t.tick_box_lids();
+    }
+    let (a, b) = (t.entities[&on].pos, t.entities[&beside].pos);
+    assert!((a[1] - -58.0).abs() < 0.15, "{a:?}");
+    assert!((b[0] - 5.13).abs() < 0.15 && b[1] == -60.0, "{b:?}");
+    // It stays open without moving anything, and closing moves nothing either.
+    t.tick_box_lids();
+    t.lid([0, -60, 0], -1, None);
+    t.lid([3, -60, 0], -1, None);
+    for _ in 0..12 {
+        t.tick_box_lids();
+    }
+    assert_eq!((t.entities[&on].pos, t.entities[&beside].pos), (a, b));
+    assert!(t.eng.box_lids.is_empty());
+}

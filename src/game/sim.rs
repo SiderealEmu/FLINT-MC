@@ -329,6 +329,9 @@ mod spawners_tests;
 #[cfg(test)]
 mod trial_tests;
 mod sculk;
+mod player_sounds;
+#[cfg(test)]
+mod player_sounds_tests;
 #[cfg(test)]
 mod gameevent_tests;
 #[cfg(test)]
@@ -1016,6 +1019,9 @@ impl Sim {
             return;
         }
         let open = now > 0;
+        if name.ends_with("shulker_box") {
+            self.shulker_box_lid(pos, open);
+        }
         // `ContainerOpenersCounter`: the first opener and the last one to leave are heard.
         self.game_event_at(if open { GameEvent::ContainerOpen } else { GameEvent::ContainerClose }, pos, GameCtx::maybe(by));
         let mut at = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
@@ -1433,7 +1439,11 @@ impl Sim {
                 }
                 self.update_sleeping_list();
             }
-            ToGame::Move { id, pos } => self.moved(id, pos),
+            ToGame::Move { id, pos, placed } => {
+                if self.players.get_mut(&id).is_some_and(|p| !p.stale_move(placed)) {
+                    self.moved(id, pos);
+                }
+            }
             ToGame::Chat { id, msg, signed } => {
                 if let Some(msg) = self.plugin_chat(id, msg) {
                     self.player_chat(id, msg, signed);
@@ -2191,6 +2201,7 @@ impl Sim {
         if runs {
             self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
             self.tick_pistons();
+            self.tick_box_lids();
             self.plugins.cause = Some(crate::plugin::BlockCause::BlockTick);
             self.tick_machines();
             self.tick_bells();
@@ -3697,12 +3708,18 @@ impl Sim {
             Some(b) if full => self.on_blocked(id, b),
             _ => self.broadcast(Event::Hurt { id, kind, attacker }),
         }
+        if full && !dead {
+            self.player_hurt_sound(id, kind, false);
+        }
         if dealt != 0.0 {
             self.record_damage(id, kind, dealt, attacker, direct, fell);
             self.entity_game_event(GameEvent::EntityDamage, id);
         }
         if dead {
             self.die(id, kind, attacker);
+            if full && self.players.get(&id).is_some_and(|p| p.dead) {
+                self.player_hurt_sound(id, kind, true);
+            }
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
         self.struck(id, kind, attacker);

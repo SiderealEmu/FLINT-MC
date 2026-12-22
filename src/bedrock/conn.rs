@@ -23,6 +23,7 @@ mod blockfx;
 mod bundle;
 mod cmd;
 mod decor;
+mod locator;
 mod plugin_menu;
 mod resume;
 mod split;
@@ -326,6 +327,8 @@ struct Conn {
     /// go out (`mannequin_skin`).
     skins_found: (mpsc::UnboundedSender<FoundSkin>, mpsc::UnboundedReceiver<FoundSkin>),
     delayed_skins: Vec<(Instant, FoundSkin)>,
+    /// Who is on this client's locator bar.
+    locator: locator::Locator,
     /// Who rides each shown mob according to the server: (passengers, seat offsets).
     rides: HashMap<i32, (Vec<i32>, Vec<[f32; 3]>)>,
     /// The riders this client has seated on each mob (SetActorLink sent).
@@ -361,6 +364,8 @@ struct Conn {
     /// A teleport the client has not shown it took yet: where to, and how many inputs came
     /// since (`auth_input` ignores their positions meanwhile).
     tp_wait: Option<(Pos, u8)>,
+    /// How often the game put the player somewhere (`Event::places`), as told by its events.
+    placed: u32,
     /// Absorption, maximum health and movement speed the client was last told about.
     absorption: f32,
     max_health: f32,
@@ -496,6 +501,7 @@ impl Conn {
             mannequins: HashMap::new(),
             skins_found: mpsc::unbounded_channel(),
             delayed_skins: Vec::new(),
+            locator: Default::default(),
             rides: HashMap::new(),
             linked: HashMap::new(),
             vehicle: None,
@@ -513,6 +519,7 @@ impl Conn {
             cracking: HashMap::new(),
             attacked: None,
             tp_wait: None,
+            placed: 0,
             punches: 0,
             view: cmd::CmdView::default(),
             spawn_sent: false,
@@ -1182,7 +1189,7 @@ impl Conn {
                 let kind = r.zz32().map_err(derr)?;
                 let screen = if r.bool().map_err(derr)? { Some(r.u32_le().map_err(derr)?) } else { None };
                 if kind == 2 && screen == Some(self.loading_screen) {
-                    self.game.send(ToGame::Move { id: self.id, pos: self.pos });
+                    self.game.send(ToGame::Move { id: self.id, pos: self.pos, placed: self.placed });
                 }
             }
             // The client says it is leaving (some clients send this instead of RakNet's own notice).
@@ -1418,6 +1425,8 @@ impl Conn {
         }
         let bio = self.shared.biomes.clone();
         self.send_raw_batch(bio);
+        // What armour can be trimmed with (the smithing table, and trims worn by anyone).
+        self.send(TRIM_DATA, super::item::trim_data);
         if !models.is_empty() {
             // Mojang's list with the models' own types added.
             self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(models), b));
@@ -2145,6 +2154,7 @@ impl Conn {
         self.flush_delayed_links();
         self.flush_shield_turns();
         self.flush_mannequin_skins();
+        self.refresh_locator();
         let pitch = r.f32_le()?;
         let yaw = r.f32_le()?;
         let (x, y, z) = (r.f32_le()?, r.f32_le()?, r.f32_le()?);
@@ -2222,7 +2232,7 @@ impl Conn {
         let turned = (pos.yaw - self.pos.yaw).abs() > 0.01 || (pos.pitch - self.pos.pitch).abs() > 0.01;
         if self.stage == Stage::Playing && !stale && (moved || turned || on_ground != self.pos.on_ground) {
             self.pos = pos;
-            self.game.send(ToGame::Move { id: self.id, pos });
+            self.game.send(ToGame::Move { id: self.id, pos, placed: self.placed });
             if moved {
                 self.update_chunks();
             }
@@ -2520,6 +2530,7 @@ impl Conn {
     }
 
     fn event(&mut self, ev: &Event) {
+        self.placed = self.placed.wrapping_add(ev.places() as u32);
         if matches!(self.stage, Stage::Login | Stage::Verifying | Stage::Handshake | Stage::Packs) {
             return;
         }
@@ -2795,6 +2806,7 @@ impl Conn {
                     self.hide_shoulders(*id);
                     self.send(REMOVE_ACTOR, |b| b.zz64(*id as i64));
                 }
+                self.waypoint_left(uuid);
                 self.player_list_remove(uuid);
             }
             Event::Moves { moved, .. } => {

@@ -95,7 +95,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 
 - [x] `DeathLootTableSeed`: a mob's own loot table and seed decide what it drops
 - [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
-- [ ] A shulker box's lid pushes what is on it when it opens
+- [x] A shulker box's lid pushes what is on it when it opens
+- [ ] An open shulker box: what hangs on its sides falls off, and things rest on the raised lid
 - [ ] Dust from the block that a mob or player lands on after a long fall
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
@@ -227,6 +228,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Bedrock players see other players' raised shields, and what an arriving player wears
 - [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
   rules: crouching or crawling where there is no room to stand, the box and eyes follow)
+- [x] Players hear each other get hurt and die
+- [ ] Flying into a wall with an elytra hurts
+- [x] The locator bar on Bedrock: other players' dots by distance; sneaking hides them
+- [x] A position that crosses a teleport on its way no longer counts as a fall
 - [x] Statistics (the Statistics screen, the saved file, scoreboard criteria; "time since last rest" is there for phantoms)
 - [x] Advancement progress: vanilla's criteria triggers fire at their game events (inventory,
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
@@ -306,7 +311,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
-  armour trim data, entity properties, camera presets, the locator bar for players,
+  entity properties, camera presets,
   other players' sprint flags and landing sounds, the splash of a player in flowing water.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.

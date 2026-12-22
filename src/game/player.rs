@@ -34,6 +34,10 @@ pub struct Using {
 pub struct Player {
     pub snap: PlayerSnapshot,
     pub tx: EventTx,
+    /// How many times the game put the player somewhere (`Event::places`), and the moves
+    /// ignored since because its connection had not heard of the last one.
+    pub placed: std::sync::atomic::AtomicU32,
+    pub stale_moves: u8,
     pub moved: bool,
     /// The tick the player last moved more than a hundredth of a block in one step (0: its
     /// last step was smaller); Bedrock shows others as moving from it (stance.rs).
@@ -324,6 +328,8 @@ impl Player {
         Player {
             snap,
             tx,
+            placed: Default::default(),
+            stale_moves: 0,
             moved: false,
             move_tick: 0,
             tracker: Default::default(),
@@ -411,7 +417,19 @@ impl Player {
 
     #[inline]
     pub fn send(&self, ev: super::Event) {
+        if ev.places() {
+            self.placed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         let _ = self.tx.send(Arc::new(ev));
+    }
+
+    /// Whether a position the client's connection took after `placed` teleports is from before
+    /// the last one: the two crossed on their way. It would put the player back, and the next
+    /// one would look like a fall. (After two seconds of it the client is believed.)
+    pub fn stale_move(&mut self, placed: u32) -> bool {
+        let stale = placed != self.placed.load(std::sync::atomic::Ordering::Relaxed) && self.stale_moves < 40;
+        self.stale_moves = if stale { self.stale_moves + 1 } else { 0 };
+        stale
     }
 
     /// Survival or adventure: takes damage, gets hungry, drops what it mines.

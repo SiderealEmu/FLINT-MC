@@ -97,6 +97,9 @@ func toTree(v reflect.Value, r *roles, field string) any {
 		return metadataTree(m, r)
 	case fmt.Stringer:
 		if t.Kind() == reflect.Array && t.Elem().Kind() == reflect.Uint8 {
+			if field == "GroupHandle" {
+				return "a-waypoint" // the server makes these up
+			}
 			return m.String() // UUIDs
 		}
 	}

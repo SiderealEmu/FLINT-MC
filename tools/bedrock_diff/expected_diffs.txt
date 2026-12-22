@@ -62,7 +62,6 @@ join/join/AvailableActorIdentifiers (never-sent)  # TODO: the list of entity ids
 join/join/CameraPresets (never-sent)  # TODO: camera presets (only /camera needs them)
 join/join/CameraAimAssistPresets (never-sent)  # TODO: aim assist presets (controller aim assist)
 join/join/CameraSpline (never-sent)  # TODO: camera splines (only /camera needs them)
-join/join/TrimData (never-sent)  # TODO: armour trim patterns and materials for the smithing table
 */UnlockedRecipes (never-sent)  # Flint leaves every recipe unlocked (recipesUnlock is false)
 join/join/CreativeContent:* (*)  # TODO: Flint's creative inventory is built from Java's item list; groups and a few items differ
 */CreativeContent (only-flint)  # Flint sends the creative list to every player; Mojang only when it changes
@@ -120,8 +119,13 @@ falldamage/fall/UpdateAttributes[self]:Attributes.@*.Value (value)  # fall damag
 */LevelSoundEvent[player:* fall*] (never-sent)  # TODO: other players' landing sounds
 */LevelSoundEvent[player:* land] (never-sent)  # TODO: as above
 */LevelSoundEvent[player:* disappeared] (never-sent)  # no sound is heard for it
-*/PlayerLocation[player:*] (never-sent)  # TODO: the Bedrock locator bar does not show other players yet
-*/LocatorBar (never-sent)  # TODO: as above
+*/LocatorBar:Waypoints[*].Waypoint.Colour (value)  # each player's colour comes from its id, which differs between the servers
+players@*/arrive/LocatorBar* (*)  # both show the far dot first and the near one once the players are together, in packets of their own making
+players@*/arrive/PlayerLocation[player:*]* (*)  # as above
+players@*/join/LocatorBar* (*)  # as above
+players@*/join/PlayerLocation[player:*]* (*)  # as above
+move@*/*/PlayerLocation[player:*] (never-sent)  # as above
+move@*/*/LocatorBar* (*)  # as above
 */MobEquipment[player:*] (only-flint)  # Flint sends what a player holds when it appears, even an empty hand
 */MobArmourEquipment[player:*] (only-flint)  # as above for armour
 players@*/shield/*:NewItem.Stack.NBTData.Damage (missing)  # Mojang writes "no damage" on a new item, Flint leaves it out: the game takes both the same

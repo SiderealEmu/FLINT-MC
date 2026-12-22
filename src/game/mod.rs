@@ -551,6 +551,13 @@ pub enum Event {
     Fx(blockfx::Fx),
 }
 
+impl Event {
+    /// The player is put somewhere else: what its client said before it knew no longer counts.
+    pub fn places(&self) -> bool {
+        matches!(self, Event::Teleport(_) | Event::TeleportBy { .. } | Event::ChangeDimension(_) | Event::YouRespawned { .. })
+    }
+}
+
 pub type EventTx = mpsc::UnboundedSender<Arc<Event>>;
 pub type EventRx = mpsc::UnboundedReceiver<Arc<Event>>;
 
@@ -607,7 +614,9 @@ pub enum ToGame {
     /// `bedrock` is what Bedrock viewers get (`PlayerSnapshot::skin`), `java` the profile
     /// properties Java viewers get.
     SetSkin { id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>> },
-    Move { id: i32, pos: Pos },
+    /// `placed`: how many times the client's connection had been put somewhere by the game
+    /// (`Event::places`) when it took this position.
+    Move { id: i32, pos: Pos, placed: u32 },
     /// A chat message (`signed`: as the player's client signed it).
     Chat { id: i32, msg: String, signed: Option<Box<chat::Signed>> },
     /// The player's client announced the key it signs chat with (checked already).

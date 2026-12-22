@@ -1106,6 +1106,8 @@ struct Play {
     teleport_id: i32,
     /// A teleport the client has not confirmed yet: its moves are stale until it does.
     awaiting_tp: i32,
+    /// How often the game put the player somewhere (`Event::places`), as told by its events.
+    placed: u32,
     keepalive_pending: Option<i64>,
     /// Kicked: the disconnect packet is queued; close once it is written.
     kicked: bool,
@@ -1182,6 +1184,7 @@ impl Play {
             screen: None,
             teleport_id: 1,
             awaiting_tp: 0,
+            placed: 0,
             keepalive_pending: None,
             kicked: false,
             chat_mode: 0,
@@ -2028,7 +2031,7 @@ impl Play {
                     return Ok(());
                 }
                 self.pos = Pos { x, y, z, yaw, pitch, on_ground: flags & 1 != 0 };
-                self.game.send(ToGame::Move { id: me, pos: self.pos });
+                self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                 self.update_chunks(false);
             }
             sb::MOVE_PLAYER_ROT if self.awaiting_tp == 0 => {
@@ -2036,14 +2039,14 @@ impl Play {
                 self.pos.pitch = r.f32_be()?;
                 self.pos.on_ground = r.u8()? & 1 != 0;
                 if !self.dead {
-                    self.game.send(ToGame::Move { id: me, pos: self.pos });
+                    self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                 }
             }
             sb::MOVE_PLAYER_STATUS_ONLY if self.awaiting_tp == 0 => {
                 let on_ground = r.u8()? & 1 != 0;
                 if on_ground != self.pos.on_ground && !self.dead {
                     self.pos.on_ground = on_ground;
-                    self.game.send(ToGame::Move { id: me, pos: self.pos });
+                    self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                 }
             }
             sb::KEEP_ALIVE => {
@@ -2280,7 +2283,7 @@ impl Play {
                     if (yaw, pitch) != (self.pos.yaw, self.pos.pitch) && yaw.is_finite() && pitch.is_finite() && self.awaiting_tp == 0 && !self.dead {
                         self.pos.yaw = yaw;
                         self.pos.pitch = pitch.clamp(-90.0, 90.0);
-                        self.game.send(ToGame::Move { id: me, pos: self.pos });
+                        self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                     }
                 }
                 if (0..2).contains(&hand) {
@@ -2407,7 +2410,7 @@ impl Play {
                         && !self.dead
                     {
                         (self.pos.yaw, self.pos.pitch) = (yaw, pitch.clamp(-90.0, 90.0));
-                        self.game.send(ToGame::Move { id: me, pos: self.pos });
+                        self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                     }
                 }
             }
@@ -2444,6 +2447,7 @@ impl Play {
     }
 
     fn event(&mut self, ev: &Event) {
+        self.placed = self.placed.wrapping_add(ev.places() as u32);
         match ev {
             Event::PlayerJoined(p) => {
                 self.player_info_add(std::iter::once(p));

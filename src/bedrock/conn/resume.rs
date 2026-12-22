@@ -58,6 +58,8 @@ pub struct Record {
     next_stack_id: i32,
     /// Every actor the client was shown.
     actors: Vec<i64>,
+    /// Who is on the client's locator bar.
+    dots: Vec<String>,
     /// Player list entries besides its own.
     list: Vec<String>,
     /// Objectives on display, and whether a boss bar shows.
@@ -389,6 +391,7 @@ impl Conn {
             loading_screen: self.loading_screen,
             next_stack_id: self.next_stack_id,
             actors,
+            dots: self.locator.dots.keys().map(|u| u.to_string()).collect(),
             list,
             objectives,
             boss,
@@ -440,6 +443,9 @@ impl Conn {
                 b.u8(ty);
                 b.bool(true); // server initiated
             });
+        }
+        for uuid in rec.dots.iter().filter_map(|u| Uuid::parse_str(u).ok()) {
+            self.forget_waypoint(&uuid);
         }
         for &id in &rec.actors {
             self.send(REMOVE_ACTOR, |b| b.zz64(id));
