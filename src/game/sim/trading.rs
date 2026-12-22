@@ -143,6 +143,12 @@ impl Sim {
             villager::sync_trade(m);
         }
         let title = self.display_name(villager).0;
+        if !self.plugin_open(player, MenuKind::Merchant, None, Some(villager)) {
+            if let Some(m) = self.mobs.list.get_mut(&villager) {
+                villager::st(m).trading = None;
+            }
+            return;
+        }
         self.close_screen(player, false);
         let Some(m) = self.mobs.list.get(&villager) else { return };
         let (offers, level, xp) = (villager::offers(m).to_vec(), villager::get(m).level, villager::xp(m));
@@ -244,6 +250,7 @@ impl Sim {
                 // `notifyTrade`: the trade trigger sees the offer's result.
                 if let Some(sell) = self.mobs.list.get(&villager).and_then(|m| villager::offers(m).get(index as usize).map(|o| o.sell.clone())) {
                     self.adv_trade(player, villager, &sell);
+                    self.plugin_trade(player, villager, &sell);
                 }
                 let Some(who) = self.players.get(&player).map(|p| p.snap.uuid) else { return };
                 let trader = self.is_wandering_trader(villager);

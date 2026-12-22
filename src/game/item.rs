@@ -237,7 +237,17 @@ impl ItemStack {
     }
 
     pub fn from_nbt(c: &Compound) -> ItemStack {
-        let Some(id) = c.str("id").and_then(items::item_id) else { return Self::EMPTY };
+        let Some(name) = c.str("id") else { return Self::EMPTY };
+        // A plugin's own item can be named too (`gems:ruby_sword` in a mob's equipment); it
+        // is saved as the vanilla item it is made of, with what makes it the plugin's.
+        let own = || crate::plugin::content::get().and_then(|r| Some((r, r.item(name)?)));
+        let (id, own) = match items::item_id(name) {
+            Some(id) => (id, None),
+            None => match own() {
+                Some((r, item)) => (r.stack(item, 1).id, Some((r, item))),
+                None => return Self::EMPTY,
+            },
+        };
         // Pre-1.20.5 saves use "Count" (byte).
         let count = match c.whole("count") {
             Some(n) if (1..=99).contains(&n) => n as u8,
@@ -262,7 +272,34 @@ impl ItemStack {
             }
             c
         });
-        if count == 0 { Self::EMPTY } else { ItemStack { id, count, components } }
+        match own {
+            _ if count == 0 => Self::EMPTY,
+            Some((r, item)) => {
+                let mut stack = r.stack(item, count);
+                stack.add_components(components.map(|c| *c).unwrap_or_default());
+                stack
+            }
+            None => ItemStack { id, count, components },
+        }
+    }
+
+    /// Put these components on the stack. What a plugin's item is marked with stays: other
+    /// custom data joins it.
+    pub fn add_components(&mut self, given: Compound) {
+        use crate::plugin::content::MARK;
+        let marked = matches!(self.component("custom_data"), Some(Tag::Compound(d)) if d.get(MARK).is_some());
+        for (k, v) in given.0 {
+            match v {
+                Tag::Compound(data) if marked && k == "minecraft:custom_data" => {
+                    if let Some(Tag::Compound(have)) = self.components.as_mut().and_then(|c| c.get_mut(&k)) {
+                        for (dk, dv) in data.0.into_iter().filter(|(dk, _)| dk != MARK) {
+                            have.insert(dk, dv);
+                        }
+                    }
+                }
+                v => self.components.get_or_insert_with(Default::default).insert(k, v),
+            }
+        }
     }
 
     // ---------- Java network format ----------

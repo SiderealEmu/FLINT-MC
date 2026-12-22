@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.42.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.44.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -198,10 +198,25 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_item_release` | a player lets go of an item they held in use for `ticks` ticks: one of your own that is held, or a bow, a trident, a shield, a meal they did not finish (see [items held in use](#items-held-in-use)) | |
 | `on_game_mode_change` | a player's game mode is about to change | yes |
 | `on_change_dimension` | a player arrived in another dimension | |
+| `on_teleport` | a command, an ender pearl or a chorus fruit is about to put a player somewhere else (`TeleportCause`; portals: `on_portal`) | yes (they stay) |
+| `on_sleep`, `on_wake` | a player lies down in a bed, or got up from it | sleeping: yes (they stay up) |
+| `on_hold_slot` | a player turned to another slot of the hotbar | |
+| `on_hunger` | a player is about to lose a point of food | yes |
+| `on_level_change` | a player's experience level changed | |
+| `on_craft` | a player crafted something, at any table that makes things from a recipe (`item` with how many; `recipe` is its id) | |
+| `on_enchant` | a player enchanted an item at an enchanting table | |
+| `on_trade` | a player bought something from a villager or a wandering trader | |
+| `on_advancement` | a player finished an advancement (its id, and its title when it has a place on the screen) | |
+| `on_open_container`, `on_close_container` | a player looks into a block or an entity: a chest, a furnace, a cart, a villager's trades (`screen` is the game's name for it, `minecraft:generic_9x3`); or closed that screen | opening: yes (it stays shut) |
 | `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type, `amount` is before armor) | `DamageOutcome::Cancel`, or another amount (`Change`) |
 | `on_death`, `on_respawn` | a player died or came back | |
 | `on_entity_spawn` | a mob, dropped item, projectile or other entity appears | yes |
 | `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: `Cancel`, or another amount (`Change`) |
+| `on_target` | a mob goes after someone now | yes (it leaves them alone, and asks again after five seconds at the earliest) |
+| `on_mount`, `on_dismount` | a player or a mob is about to get on something, or got off | getting on: yes |
+| `on_tame` | a player tamed an animal | |
+| `on_breed` | two animals had a young one, or laid eggs (`player` fed them) | (cancel the young one's `on_entity_spawn`) |
+| `on_weather_change` | the weather is about to turn: by itself, by a command, or after a night's sleep | yes (it stays as it is) |
 | `on_fish` | a player reels in a catch | `FishOutcome::Cancel` (an empty hook), or another item (`Replace`) |
 | `on_fish_wait` | a bobber starts to wait for a fish (`ticks`, with Lure counted) | another wait (`FishWaitOutcome::Change`) |
 | `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | |
@@ -224,6 +239,11 @@ sending an event that no plugin handles, so unused events cost nothing.
 Return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
 plugins handle the same event, they are asked in file-name order and the first `Cancel`
 wins.
+
+What cannot be cancelled is told a moment later, when the plugins have their turn in the
+same tick or the next: the player or the entity is as it was when it happened, and the
+world as it is by then. What a plugin does itself (its teleports, `set_weather`, seats it
+puts someone on) does not ask any plugin.
 
 `on_block_change` is how a plugin controls what the world does on its own. It carries the
 block before and after and a `BlockCause`:
@@ -326,7 +346,7 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   player.give_stack(&sword)?;
   ```
 - **Entities:** `entities(dimension)`, `entities_near(center, radius)`, `get_entity`,
-  `spawn_entity(kind, at, data)` (any vanilla entity, with optional NBT such as
+  `spawn_entity(kind, at, data)` (any vanilla entity or a mob of a plugin's own, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
   `velocity`, `set_velocity` and `add_velocity` (on top of how it moves already: a player
   who walks goes on walking), `on_ground`, `set_on_fire` and `fire_ticks`, `eye_location`,
@@ -339,6 +359,9 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   `item` (a plugin item keeps its own id), and `set_item_entity` changes that stack in
   place (count 0 removes it). `spawn_model`, `pose_model` and `spin_model` put models of
   your own into the world and turn them (see [models](#models-that-turn-and-spin)).
+- **Telling mobs what to do:** `walk_to`, `is_walking`, `stop_walking`, `look_at`,
+  `attack_target` and `set_attack_target`; `attribute` and `set_attribute` for the strengths
+  of mobs and players: see [mobs of your own](#mobs-of-your-own).
 - **Riding:** `mount(entity, vehicle)` seats a player or mob on any entity that takes
   riders (a display or a model of your own too), `dismount` gets it off, `vehicle` and
   `passengers` say who rides what. `held_keys(player)` gives the movement keys a rider
@@ -1612,6 +1635,69 @@ travel in the pack Flint sends to players of both editions.
   takes longer than a few seconds, and `subtitle` is what Java players with subtitles on
   read.
 
+### Mobs of your own
+
+```rust
+fn content() -> Content {
+    Content::new().mob(
+        CustomMob::new("ruby_knight", "Ruby Knight", "minecraft:zombie")
+            .person(include_bytes!("../assets/ruby_knight.png"))
+            .health(40.0)
+            .damage(4.0)
+            .burns_in_daylight(false)
+            .data(r#"{IsBaby:0b,equipment:{mainhand:{id:"gems:ruby_sword"}},drop_chances:{mainhand:0.0f}}"#)
+            .drops("gems:ruby", 1, 3)
+            .experience(12)
+            .sounds("gems:chime", "minecraft:entity.iron_golem.hurt", "minecraft:entity.iron_golem.death")
+            .spawns(&["#minecraft:is_forest"], 15, 1, 2)
+            .egg(include_bytes!("../assets/ruby_knight_egg.png")),
+    )
+}
+```
+
+A mob of your own is one of the game's mobs underneath: it moves, thinks, fights, breeds and
+is hit as the one it is made like, until you say otherwise. `server::spawn_entity`,
+`/summon`, `/kill @e[type=gems:ruby_knight]`, spawners and trial spawners know it by its id,
+events give that id as the entity's `kind`, and the world keeps it.
+
+- **Its look** is that of the mob it is made like, or with `person` (`slim_person` for thin
+  arms) a player's shape with a skin you draw, 64x64 pixels like any player's skin. It holds
+  and wears what it is given. Some zombies are young, which shows as a small person: say
+  `{IsBaby:0b}` in its `data` to have grown ones only.
+- **Its strengths** are attributes: `health`, `speed`, `damage`, `size`, or `attribute` with
+  any the game's mob has (`"minecraft:follow_range"`, `"minecraft:armor"`).
+- `data` is what every new one gets, written as for `/summon`: what it holds, a name over its
+  head, `{PersistenceRequired:1b}`. What `/summon` or a plugin gives a single one goes first.
+- `drops` replaces what the game's mob drops; say it once for each item. What it holds and
+  wears still drops by the game's chances (`drop_chances`).
+- `spawns` lets it turn up by itself in some biomes, in the light and on the ground the game's
+  mob needs, counted against the same limit. Mobs that never do so in the game (golems,
+  villagers) don't here either.
+- It does not turn into another mob: no drowned zombie, no zombified piglin. Its young, and
+  the zombies that come to help one, are of its own kind.
+- `egg` makes `gems:ruby_knight_spawn_egg`, an item for hands, dispensers and spawners.
+- Without the plugin its mobs stay in the world as plain ones, and are themselves again when
+  it is back.
+
+**Telling mobs what to do** works for every mob, the game's too:
+
+```rust
+let id = server::spawn_entity("gems:ruby_knight", at, None)?;
+let there_is_a_way = server::walk_to(id, player.location.point(), 1.2)?;
+server::set_attack_target(id, Some(intruder.id))?;
+```
+
+- `walk_to` sends it somewhere, 1.2 times as fast as it usually walks. It finds the way
+  itself and forgets about wandering until it is there or gets no closer (`is_walking` says
+  whether it is still on its way). `stop_walking` calls it off. A mob with somebody to fight
+  does that first and goes on afterwards. Slimes, squid, bats, shulkers, phantoms, ghasts and
+  vexes find no ways, so it fails for them. The order does not outlast a restart.
+- `set_attack_target` sets it on a player or mob, or has it let go (`None`), and
+  `attack_target` says whom it is after. What cannot fight only looks.
+- `look_at` turns its head; call it each tick to keep it there.
+- `attribute` and `set_attribute` read and change strengths of players and mobs
+  (`"minecraft:scale"`, `"minecraft:attack_damage"`). The world keeps them.
+
 ### Menus and the screen
 
 A plugin says what it wants on a player's screen, never how. Flint shows it with what
@@ -1995,8 +2081,10 @@ The [`examples/`](examples) folder shows all of this.
   look at (all of that kind that hang together) five blocks up, and `/gems swing`, which tips
   them over, away from you. It has a ruby rose that glows, and ruby wheat that grows on
   farmland and gives rubies. New land has its ruby ore in it, and `/gems ore` tells where
-  the nearest is. Its wand rings with a chime of its own (`/gems chime`, `/gems hush`). `/gems note` leaves words on the pedestal, chest or mob you look at and reads
-  them again. The grate, the rod and the pedestal can stand in water. Who may hand out
+  the nearest is. Its wand rings with a chime of its own (`/gems chime`, `/gems hush`). Its
+  ruby knights live in forests: `/gems knight` calls one to you, `/gems duel` sets it on the
+  nearest other mob. `/gems note` leaves words on the pedestal, chest or mob you look at and
+  reads them again. The grate, the rod and the pedestal can stand in water. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
   from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic.
@@ -2017,6 +2105,9 @@ The [`examples/`](examples) folder shows all of this.
   so after coming back), other players' inventories, workstations and a trash chest
   anywhere, a sky of one's own, fire and frost, names in the player list, and its own
   lines for joining, leaving and dying.
+- [`herald`](examples/herald/src/lib.rs) tells whoever listens (`/herald listen`) what
+  players and their animals get up to, from a bed to a storm, and `/herald forbid containers` (or `sleeping`, `riding`,
+  `hunting`...) keeps it from happening: a short example of each of those events.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
   plugin that changes world generation.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by

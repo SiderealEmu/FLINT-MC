@@ -156,6 +156,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   shulkers, happy ghasts and the world border in their way
 - [x] Entities around pistons as in vanilla: blocks are solid on their way, what they push
   meets cobwebs, fire, water and the like at once, and honey takes along what stands on it
+- [x] Blocks on the way of mobs, items and shots in vanilla's exact order, however fast they
+  are: through fire and then powder snow, over plates and tripwires, bubble columns, cauldrons
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
 - [x] Riding for them too, on each other and with mobs and players (`/ride`, `Passengers`),
@@ -214,6 +216,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Bedrock: blocks a piston moves are shown on their way, with the arm
 - [x] Item components Java clients were never sent (fireworks, player heads, container
   contents, custom model data, attributes, foods, tools, mob variants and the rest)
+- [x] A session of about 180 actions by two Java players on Flint and on vanilla, compared
+  packet by packet (`tools/parity/java_diff.py`): arm swings, the outer layer of skins,
+  creative reach, damage hearts, the sounds of a player's own death and of whoever moves
+  while making them, `/data` on a mob in sight
 - [x] Every vanilla block and item tried on Flint and on vanilla side by side, about 40,000
   cases: placed, clicked, dug, powered, wetted, shot at, covered, stacked, and clicked with
   every tool (`tools/sweep_bot.py`)
@@ -284,7 +290,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   tridents, fishing, wear, experience and drops
 - [x] Data packs: damage types of their own, changes to vanilla's and to the tags that say how
   damage is applied, and the `damage_type` of an item in the hand
-- [ ] Values typed for item components are checked as vanilla does, with its messages
+- [x] Values typed for item components, item tests, texts and dialogs are checked as vanilla
+  does, with its messages, and stored in the form vanilla gives them
+- [ ] Item modifiers for data packs and `/item modify`: Flint runs 24 of vanilla's 42 kinds
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
@@ -452,18 +460,22 @@ side ([guide](plugin-sdk/README.md)).
   they hold, moves and turns them smoothly, and puts them down again, turned (lifts,
   drawbridges, doors, sails), on both editions. Bedrock shows each block at the nearest
   quarter turn. Tested with scripted clients; the official games still to be tried.
+- [x] Mobs of a plugin's own: one of the game's mobs underneath, with a name, a player's shape
+  with its own skin, strengths, drops, sounds, a spawn egg and biomes to turn up in; and
+  plugins tell any mob where to walk and whom to fight, on both editions. Tested with
+  scripted clients; the official games still to be tried.
+- [ ] Mobs of a plugin's own with a shape and movements of their own
 - [ ] Moving structures one can stand on, ride and bump into
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
-- [ ] More shapes for plugin blocks (upper slabs, posts, panels), more than one property
-  of a block's own
+- [ ] More shapes for plugin blocks (upper slabs, posts, panels)
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
 - [x] Armour of a plugin's own with its own picture when worn, by players and mobs, on both
   editions; plugins see and change what mobs hold and wear, and why a mob is in the world.
   Tested with scripted clients; the official games still to be tried.
-- [ ] Plugin items with other uses (bows, shields, throwables), and plugin tools the
-  enchanting table, anvil and grindstone know
+- [ ] Shields of a plugin's own, and plugin tools the enchanting table, anvil and grindstone
+  know
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1
@@ -520,6 +532,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunks coming into play.
   Tested with scripted clients.
+- [x] More of what players and their animals do as events: beds, teleports, hotbar slots,
+  hunger, levels, crafting, enchanting, trades, advancements, containers opened and
+  closed, taming, breeding, riding, whom mobs go after, and the weather. Tested in unit
+  tests and with scripted clients
 - [x] Plugins change how much a hit hurts (not only cancel it), what comes up on a fishing
   rod, and how long a fish takes to bite.
 - [x] Moving mobs and other entities between dimensions

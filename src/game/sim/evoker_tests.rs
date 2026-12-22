@@ -46,9 +46,9 @@ fn spawn(t: &mut Sim, name: &str, at: [f64; 3]) -> i32 {
 /// creative one alone.
 fn watcher(t: &mut Sim, at: [f64; 3]) -> Rx {
     let (p, rx) = join(t, at);
-    let pl = t.players.get_mut(&p).unwrap();
-    // (Bedrock players are sent every sound, others only what is within earshot.)
-    (pl.gamemode, pl.snap.edition) = (1, Edition::Bedrock);
+    let p = t.players.get_mut(&p).unwrap();
+    p.gamemode = 1;
+    p.all_ears = true;
     rx
 }
 

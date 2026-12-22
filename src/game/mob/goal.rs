@@ -246,6 +246,12 @@ pub struct Ai {
 }
 
 impl Ai {
+    /// Whether another mob of the kind has the same goals (they depend on its saved data).
+    pub fn same_goals(&self, o: &Ai) -> bool {
+        let of = |s: &GoalSelector| s.goals.iter().map(|g| (g.prio, (*g.goal).type_id())).collect::<Vec<_>>();
+        of(&self.goals) == of(&o.goals) && of(&self.targets) == of(&o.targets)
+    }
+
     pub fn malus(&self, t: super::blocks::PathType) -> f32 {
         if self.nav.waded && t == super::blocks::PathType::Water {
             return 0.0;

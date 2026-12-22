@@ -1,0 +1,221 @@
+//! Tells whoever listens what players and their animals get up to, and stops what may not be.
+//!
+//! - `/herald` lists what is forbidden;
+//! - `/herald listen [player]` has you (or them) told of everything, until the same again;
+//! - `/herald forbid <what>` has it stopped from now on, `/herald allow <what>` lets it be
+//!   again. What can be forbidden: sleeping, teleporting, hunger, containers, riding, hunting
+//!   (mobs going after players) and weather (rain and thunder).
+//!
+//! Each event is one method: this is what a plugin that counts, rewards or forbids any of
+//! them starts from.
+
+use flint_plugin::prelude::*;
+use flint_plugin::storage;
+
+const RULES: [&str; 7] = ["sleeping", "teleporting", "hunger", "containers", "riding", "hunting", "weather"];
+
+struct Herald {
+    forbidden: Vec<String>,
+    /// Who hears of it all, by UUID.
+    listeners: Vec<String>,
+}
+
+/// `minecraft:oak_boat` is an oak boat, and `gems:ruby_knight` a ruby knight.
+fn plain(id: &str) -> String {
+    id.rsplit(':').next().unwrap_or(id).replace('_', " ")
+}
+
+/// Whoever or whatever it is, by its name.
+fn who(e: &Entity) -> String {
+    let kind = plain(&e.kind);
+    let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+    e.name.clone().unwrap_or_else(|| format!("{article} {kind}"))
+}
+
+fn at(pos: &BlockPos) -> String {
+    format!("{} {} {}", pos.x, pos.y, pos.z)
+}
+
+impl Herald {
+    fn say(&self, line: &str) {
+        for uuid in &self.listeners {
+            if let Some(p) = server::player_by_uuid(uuid) {
+                p.send_message(&format!("§e* {line}"));
+            }
+        }
+    }
+
+    /// Lets it happen and tells of it, or stops it if it is forbidden.
+    fn judge(&self, rule: &str, line: &str) -> Outcome {
+        if self.forbidden.iter().any(|f| f == rule) {
+            self.say(&format!("{line}, but that is forbidden"));
+            Outcome::Cancel
+        } else {
+            self.say(line);
+            Outcome::Allow
+        }
+    }
+}
+
+impl Plugin for Herald {
+    fn enable() -> Result<Self, String> {
+        Command::new("herald").description("What may not happen here").usage("/herald [forbid <what>|allow <what>|listen [player]]").op_level(2).register()?;
+        let forbidden = storage::get("forbidden").map(|f| f.split_whitespace().map(String::from).collect()).unwrap_or_default();
+        Ok(Herald { forbidden, listeners: Vec::new() })
+    }
+
+    fn on_command(&mut self, sender: CommandSender, _command: String, args: Vec<String>) -> Outcome {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        match args[..] {
+            [] if self.forbidden.is_empty() => server::reply("§eNothing is forbidden."),
+            [] => server::reply(&format!("§eForbidden: {}.", self.forbidden.join(", "))),
+            [word @ ("forbid" | "allow"), rule] if RULES.contains(&rule) => {
+                self.forbidden.retain(|f| f != rule);
+                if word == "forbid" {
+                    self.forbidden.push(rule.into());
+                }
+                if let Err(e) = storage::set("forbidden", self.forbidden.join(" ")) {
+                    server::reply(&format!("§cThat is forgotten when the server stops: {e}"));
+                }
+                server::reply(&format!("§e{} is {}.", rule, if word == "forbid" { "forbidden" } else { "allowed" }));
+            }
+            ["listen", ref name @ ..] => {
+                let who = match (name, sender) {
+                    ([name], _) => server::find_player(name),
+                    ([], CommandSender::Player(p)) => Some(p),
+                    _ => None,
+                };
+                let Some(p) = who else { return Outcome::Cancel };
+                let heard = self.listeners.iter().any(|u| *u == p.uuid);
+                if heard {
+                    self.listeners.retain(|u| *u != p.uuid);
+                } else {
+                    self.listeners.push(p.uuid.clone());
+                }
+                server::reply(&format!("§e{} hears {}.", p.name, if heard { "no more" } else { "of everything now" }));
+            }
+            _ => return Outcome::Cancel,
+        }
+        Outcome::Allow
+    }
+
+    fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
+        let words: &[&str] = match args.len() {
+            0 | 1 => &["allow", "forbid", "listen"],
+            2 => &RULES,
+            _ => &[],
+        };
+        Some(words.iter().map(|w| w.to_string()).collect())
+    }
+
+    fn on_sleep(&mut self, player: Player, bed: BlockPos) -> Outcome {
+        self.judge("sleeping", &format!("{} lies down at {}", player.name, at(&bed)))
+    }
+
+    fn on_wake(&mut self, player: Player, bed: BlockPos) -> Outcome {
+        self.say(&format!("{} gets up from {}", player.name, at(&bed)));
+        Outcome::Allow
+    }
+
+    fn on_teleport(&mut self, player: Player, to: Location, cause: TeleportCause) -> Outcome {
+        let how = match cause {
+            TeleportCause::Command => "a command",
+            TeleportCause::EnderPearl => "an ender pearl",
+            TeleportCause::ChorusFruit => "a chorus fruit",
+        };
+        self.judge("teleporting", &format!("{how} takes {} to {:.0} {:.0} {:.0}", player.name, to.x, to.y, to.z))
+    }
+
+    fn on_hold_slot(&mut self, player: Player, slot: u32, was: u32) -> Outcome {
+        self.say(&format!("{} turns from slot {was} to {slot}", player.name));
+        Outcome::Allow
+    }
+
+    fn on_level_change(&mut self, player: Player, level: u32, was: u32) -> Outcome {
+        self.say(&format!("{} goes from level {was} to {level}", player.name));
+        Outcome::Allow
+    }
+
+    fn on_hunger(&mut self, player: Player, food: u32) -> Outcome {
+        self.judge("hunger", &format!("{} gets hungrier ({food} left)", player.name))
+    }
+
+    fn on_craft(&mut self, player: Player, item: ItemStack, recipe: String) -> Outcome {
+        self.say(&format!("{} makes {} {} ({recipe})", player.name, item.count, plain(&item.id)));
+        Outcome::Allow
+    }
+
+    fn on_enchant(&mut self, player: Player, item: ItemStack, levels: u32) -> Outcome {
+        let spells: Vec<String> = item.enchantments.iter().map(|e| format!("{} {}", plain(&e.id), e.level)).collect();
+        self.say(&format!("{} puts {} on a {} for {levels} levels", player.name, spells.join(" and "), plain(&item.id)));
+        Outcome::Allow
+    }
+
+    fn on_trade(&mut self, player: Player, trader: Entity, item: ItemStack) -> Outcome {
+        self.say(&format!("{} buys {} {} from {}", player.name, item.count, plain(&item.id), who(&trader)));
+        Outcome::Allow
+    }
+
+    fn on_advancement(&mut self, player: Player, advancement: String, title: Option<String>) -> Outcome {
+        // The game gives recipes as advancements too: those have no title.
+        if let Some(title) = title {
+            self.say(&format!("{} has done {title} ({advancement})", player.name));
+        }
+        Outcome::Allow
+    }
+
+    fn on_open_container(&mut self, player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
+        let what = match (&block, entity.and_then(server::get_entity)) {
+            (Some(pos), _) => format!("the {} at {}", plain(&server::get_block(*pos)), at(pos)),
+            (None, Some(e)) => who(&e),
+            (None, None) => "something".into(),
+        };
+        self.judge("containers", &format!("{} looks into {what} ({screen})", player.name))
+    }
+
+    fn on_close_container(&mut self, player: Player, screen: String, _block: Option<BlockPos>, _entity: Option<i32>) -> Outcome {
+        self.say(&format!("{} closes it ({screen})", player.name));
+        Outcome::Allow
+    }
+
+    fn on_tame(&mut self, player: Player, entity: Entity) -> Outcome {
+        self.say(&format!("{} is a friend of {} now", who(&entity), player.name));
+        Outcome::Allow
+    }
+
+    fn on_breed(&mut self, player: Option<Player>, parent: Entity, other: Entity, child: Option<Entity>) -> Outcome {
+        let thanks = player.map(|p| format!(", thanks to {}", p.name)).unwrap_or_default();
+        let what = if child.is_some() { "a young one" } else { "eggs" };
+        self.say(&format!("{} and {} have {what}{thanks}", who(&parent), who(&other)));
+        Outcome::Allow
+    }
+
+    fn on_mount(&mut self, rider: Entity, vehicle: Entity) -> Outcome {
+        self.judge("riding", &format!("{} gets on {}", who(&rider), who(&vehicle)))
+    }
+
+    fn on_dismount(&mut self, rider: Entity, vehicle: Option<Entity>) -> Outcome {
+        self.say(&format!("{} gets off {}", who(&rider), vehicle.as_ref().map(who).unwrap_or("what is gone".into())));
+        Outcome::Allow
+    }
+
+    fn on_target(&mut self, mob: Entity, target: Entity) -> Outcome {
+        if target.kind != "minecraft:player" {
+            return Outcome::Allow;
+        }
+        self.judge("hunting", &format!("{} goes after {}", who(&mob), who(&target)))
+    }
+
+    fn on_weather_change(&mut self, weather: Weather) -> Outcome {
+        match weather {
+            Weather::Clear => {
+                self.say("the sky clears");
+                Outcome::Allow
+            }
+            Weather::Rain => self.judge("weather", "rain is coming"),
+            Weather::Thunder => self.judge("weather", "a storm is coming"),
+        }
+    }
+}
+
+flint_plugin::export!(Herald);

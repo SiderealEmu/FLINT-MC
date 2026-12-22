@@ -13,6 +13,8 @@ pub(in crate::game::sim) struct Ent {
     pub uuid: Uuid,
     /// Entity type id with namespace.
     pub ty: &'static str,
+    /// The id its kind goes by: `ty`, or that of a plugin's own mob (`gems:ruby_knight`).
+    pub kind: &'static str,
     pub pos: [f64; 3],
     /// Yaw then pitch.
     pub rot: [f32; 2],
@@ -45,7 +47,7 @@ pub(in crate::game::sim) fn ints_uuid(a: &[i32]) -> Option<Uuid> {
 }
 
 /// Vanilla `NbtUtils.compareNbt` with partial lists: everything in `expected` is in `actual`.
-pub(in crate::game::sim) fn nbt_matches(expected: &Tag, actual: &Tag) -> bool {
+pub(in crate::game) fn nbt_matches(expected: &Tag, actual: &Tag) -> bool {
     match (expected, actual) {
         (Tag::Compound(e), Tag::Compound(a)) => e.0.iter().all(|(k, v)| a.get(k).is_some_and(|av| nbt_matches(v, av))),
         (Tag::List(_, e), Tag::List(_, a)) => {
@@ -73,12 +75,7 @@ fn type_in_tag(tag: &str, ty: &str, depth: u8) -> bool {
     })
 }
 
-/// An entity type's namespaced id ("minecraft:pig") from the mob registry.
-pub(in crate::game::sim) fn mob_type_id(ty: u16) -> &'static str {
-    static IDS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-    let ids = IDS.get_or_init(|| crate::game::mob::types_gen::TYPES.iter().map(|t| &*Box::leak(format!("minecraft:{}", t.name).into_boxed_str())).collect());
-    ids.get(ty as usize).copied().unwrap_or("minecraft:pig")
-}
+pub(in crate::game::sim) use crate::game::mob::own::type_id as mob_type_id;
 
 impl Sim {
     /// A live mob (not removed) by id.
@@ -108,6 +105,7 @@ impl Sim {
                 id,
                 uuid: p.snap.uuid,
                 ty: "minecraft:player",
+                kind: "minecraft:player",
                 pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z],
                 rot: [p.snap.pos.yaw, p.snap.pos.pitch],
                 width: p.width(),
@@ -123,6 +121,7 @@ impl Sim {
                 id,
                 uuid: m.uuid,
                 ty: mob_type_id(m.ty),
+                kind: m.kind_id(),
                 pos: m.pos,
                 rot: [m.yaw, m.pitch],
                 width: m.width(),
@@ -133,7 +132,7 @@ impl Sim {
         }
         let e = self.entities.get(&id)?;
         let size = e.size();
-        Some(Ent { id, uuid: e.uuid, ty: e.type_id(), pos: e.pos, rot: e.rot, width: size, height: size, eye: size * 0.85, alive: true })
+        Some(Ent { id, uuid: e.uuid, ty: e.type_id(), kind: e.type_id(), pos: e.pos, rot: e.rot, width: size, height: size, eye: size * 0.85, alive: true })
     }
 
     /// `ent` for an entity in any level (selectors may name entities in other levels).
@@ -420,7 +419,7 @@ impl Sim {
             return false;
         }
         if let Some(ty) = &sel.only_type {
-            if crate::command::reader::short_id(ty) != crate::command::reader::short_id(e.ty) {
+            if crate::command::reader::short_id(ty) != crate::command::reader::short_id(e.kind) {
                 return false;
             }
         }
@@ -464,7 +463,7 @@ impl Sim {
                     let hit = if team.is_empty() { t.is_none() } else { t.as_deref() == Some(team.as_str()) };
                     hit != *inv
                 }
-                Filter::Type(ty, inv) => (crate::command::reader::short_id(ty) == crate::command::reader::short_id(e.ty)) != *inv,
+                Filter::Type(ty, inv) => (crate::command::reader::short_id(ty) == crate::command::reader::short_id(e.kind)) != *inv,
                 Filter::TypeTag(tag, inv) => type_in_tag(tag, e.ty, 0) != *inv,
                 Filter::Tag(tag, inv) => {
                     let tags = self.ent_tags(e.id);
@@ -606,25 +605,38 @@ fn wrapped_in(lo: Option<f32>, hi: Option<f32>, v: f32) -> bool {
     }
 }
 
-/// An item stack's name (custom name, else the item's translated name).
+/// An item stack's name (`getHoverName`): the custom one, a written book's title or the
+/// item's own.
 pub(in crate::game::sim) fn item_name(stack: &ItemStack) -> Text {
-    if let Some(c) = &stack.components {
-        if let Some(n) = c.get("minecraft:custom_name") {
-            return Text(n.clone());
-        }
+    if let Some(n) = stack.component("custom_name") {
+        return Text(n.clone());
     }
-    plain_item_name(stack)
+    let title = stack.component("written_book_content").and_then(|t| t.as_compound()?.get("title")).and_then(|t| match t {
+        Tag::Compound(c) => c.str("raw"),
+        t => t.as_str(),
+    });
+    match title {
+        Some(title) if !title.trim().is_empty() => Text::plain(title),
+        _ => plain_item_name(stack),
+    }
 }
 
 /// `ItemStack.getItemName`: the name without a custom one.
 fn plain_item_name(stack: &ItemStack) -> Text {
-    if let Some(c) = &stack.components {
-        if let Some(n) = c.get("minecraft:item_name") {
-            return Text(n.clone());
+    if stack.is_empty() {
+        return Text::key("block.minecraft.air");
+    }
+    let key = |tail: &str| Text::key(&format!("{}.{tail}", item_key(stack.id)));
+    match crate::data::items::item(stack.id).name {
+        "potion" | "splash_potion" | "lingering_potion" | "tipped_arrow" => {
+            if let Some(c) = stack.whole("potion_contents").as_ref().and_then(|t| t.as_compound()) {
+                let potion = c.str("potion").map(|p| p.strip_prefix("minecraft:").unwrap_or(p));
+                let base = potion.map(|p| p.strip_prefix("long_").or(p.strip_prefix("strong_")).unwrap_or(p));
+                return key(&format!("effect.{}", c.str("custom_name").or(base).unwrap_or("empty")));
+            }
         }
-        // `PlayerHeadItem.getName`: "Steve's Head".
-        if crate::data::items::item(stack.id).name == "player_head" {
-            let name = match c.get("minecraft:profile") {
+        "player_head" => {
+            let name = match stack.component("profile") {
                 Some(Tag::Compound(p)) => p.str("name"),
                 Some(Tag::String(s)) => Some(s.as_str()),
                 _ => None,
@@ -633,12 +645,19 @@ fn plain_item_name(stack: &ItemStack) -> Text {
                 return Text::tr("block.minecraft.player_head.named", vec![Text::plain(name)]);
             }
         }
+        "shield" => {
+            if let Some(color) = stack.component("base_color").and_then(|t| t.as_str()) {
+                return key(color);
+            }
+        }
+        "compass" if stack.component("lodestone_tracker").is_some() => return Text::key("item.minecraft.lodestone_compass"),
+        _ => {}
     }
-    Text::key(&item_key(stack.id))
+    stack.whole("item_name").map_or_else(Text::empty, |n| Text(n.into_owned()))
 }
 
 /// The translation key of an item (`block.minecraft.stone` or `item.minecraft.diamond`).
-pub(in crate::game::sim) fn item_key(id: u16) -> String {
+pub(in crate::game) fn item_key(id: u16) -> String {
     let name = crate::data::items::item(id).name;
     let block = format!("block.minecraft.{name}");
     // Three blocks whose item goes by its own name (`useItemDescriptionPrefix`); for the
@@ -686,6 +705,7 @@ fn world_limited(sel: &Selector) -> bool {
 pub(in crate::game::sim) fn mob_name(m: &mob::Mob) -> Text {
     match &m.custom_name {
         Some(n) => Text((**n).clone()),
+        None if m.own.is_some() => Text::plain(m.own.map_or("", |o| o.display.as_str())),
         // `Villager.getTypeName`: the profession's name.
         None if m.ty == mob::types_gen::id::VILLAGER => {
             let prof = mob::kinds::villager::get(m).profession as usize;

@@ -452,8 +452,12 @@ impl Behavior for Llama {
     fn can_fall_in_love(&self, m: &Mob) -> bool {
         m.in_love <= 0
     }
+    /// `BreedGoal` looks for animals of its own animal's class: a trader llama is a llama, but a
+    /// llama is no trader llama. So a trader's llama never goes to a plain one; the plain one
+    /// goes to it, and theirs is a plain young one.
     fn can_mate(&self, m: &Mob, partner: &Ent) -> bool {
-        partner.id != m.id && matches!(partner.ty, ty::LLAMA | ty::TRADER_LLAMA) && horse::can_parent(m) && partner.has(Ent::CAN_PARENT)
+        let class = partner.ty == ty::TRADER_LLAMA || partner.ty == ty::LLAMA && m.ty == ty::LLAMA;
+        partner.id != m.id && class && horse::can_parent(m) && partner.has(Ent::CAN_PARENT)
     }
     fn offspring(&self, a: &mut Mob, b: Option<&Mob>, _cx: &mut Cx) -> Option<Mob> {
         let mut c = Mob::new(a.ty, 0, a.pos, SpawnReason::Breeding);

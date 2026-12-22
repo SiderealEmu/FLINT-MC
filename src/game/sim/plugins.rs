@@ -183,7 +183,7 @@ fn same_picture(a: &pl::ScreenPicture, b: &pl::ScreenPicture) -> bool {
 
 /// A dimension as plugins are told of it: vanilla's three by name, a data pack's by its place
 /// in the world's list.
-fn api_dim(d: Dim) -> pl::Dimension {
+pub(super) fn api_dim(d: Dim) -> pl::Dimension {
     match d {
         Dim::Overworld => pl::Dimension::Overworld,
         Dim::Nether => pl::Dimension::Nether,
@@ -302,22 +302,8 @@ pub(super) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
         }
     };
     if let Some(c) = &s.components {
-        for (k, v) in parse_snbt(c)?.0 {
-            let k = if k.starts_with('!') { k } else { namespaced(&k) };
-            match (&mut stack.components, v) {
-                // A plugin's data joins what marks the stack as a plugin item.
-                (Some(have), Tag::Compound(data)) if custom.is_some() && k == "minecraft:custom_data" => {
-                    if let Some(Tag::Compound(marked)) = have.get_mut(&k) {
-                        for (dk, dv) in data.0 {
-                            if dk != content::MARK {
-                                marked.insert(dk, dv);
-                            }
-                        }
-                    }
-                }
-                (comps, v) => comps.get_or_insert_with(Default::default).insert(k, v),
-            }
-        }
+        let named = parse_snbt(c)?.0.into_iter().map(|(k, v)| (if k.starts_with('!') { k } else { namespaced(&k) }, v));
+        stack.add_components(Compound(named.collect()));
     }
     if let Some(n) = &s.name {
         stack.set_component("custom_name", Tag::String(n.clone()));
@@ -358,7 +344,7 @@ fn api_loc(p: Pos, d: Dim) -> pl::Location {
     pl::Location { dimension: api_dim(d), x: snap(p.x), y: snap(p.y), z: snap(p.z), yaw: p.yaw, pitch: p.pitch }
 }
 
-fn api_pos([x, y, z]: [i32; 3], d: Dim) -> pl::BlockPos {
+pub(super) fn api_pos([x, y, z]: [i32; 3], d: Dim) -> pl::BlockPos {
     pl::BlockPos { dimension: api_dim(d), x, y, z }
 }
 
@@ -601,7 +587,7 @@ impl Sim {
     }
 
     /// An entity of the active level (or a player anywhere) as plugins see it.
-    fn api_entity(&self, id: i32) -> Option<pl::Entity> {
+    pub(super) fn api_entity(&self, id: i32) -> Option<pl::Entity> {
         let e = self.ent(id)?;
         let (dim, health, max_health, name) = if let Some(p) = self.players.get(&id) {
             (p.snap.dim, p.health, p.max_health(), Some(p.snap.name.to_string()))
@@ -615,7 +601,7 @@ impl Sim {
             Some(Body::Item { stack, .. }) => api_stack(stack),
             _ => None,
         };
-        Some(pl::Entity { id, uuid: e.uuid.to_string(), kind: e.ty.to_string(), location, health, max_health, name, item })
+        Some(pl::Entity { id, uuid: e.uuid.to_string(), kind: e.kind.to_string(), location, health, max_health, name, item })
     }
 
     /// The plugin model entity `id` shows, with its level made the active one.
@@ -649,6 +635,17 @@ impl Sim {
         }
         self.enter(back);
         false
+    }
+
+    /// Find a mob for a plugin to tell something: not a player, an item or an armour stand.
+    fn plug_mob(&mut self, id: i32) -> Result<(), String> {
+        if !self.plug_find(id) {
+            return Err("no such entity".into());
+        }
+        match self.mobs.list.get(&id) {
+            Some(m) if m.t.is_a(mob::types_gen::base::MOB) => Ok(()),
+            _ => Err(format!("entity {id} is not a mob")),
+        }
     }
 
     /// Make a dimension the active level if it is open (plugins that only look do not
@@ -1562,6 +1559,9 @@ impl Sim {
 
     /// Run plugin timers that are due (every tick, also while nobody is online).
     pub(super) fn plugin_tick(&mut self) {
+        if !self.plugins.news.is_empty() {
+            self.plugin_news();
+        }
         if self.plugins.timers {
             self.with_plugins(|rt, h| rt.tick(h));
             if let Some((ready, asked)) = self.plugins.reload_ready() {
@@ -2115,10 +2115,8 @@ impl pl::Host for Sim {
             remaining -= stack.count as u32;
             let Some(p) = self.players.get_mut(&id) else { break };
             let left = p.inv.add(stack);
-            let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
             if left.is_empty() {
-                let pitch = ((fastrand::f32() - fastrand::f32()) * 0.7 + 1.0) * 2.0;
-                self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.item.pickup", bedrock: "pop", pos, volume: 0.2, pitch });
+                self.gift_sound(id);
             } else {
                 self.drop_gift(id, left);
             }
@@ -2326,7 +2324,7 @@ impl pl::Host for Sim {
 
     fn spawn_entity(&mut self, kind: &str, at: pl::Location, data: Option<&str>) -> Result<i32, String> {
         let short = kind.strip_prefix("minecraft:").unwrap_or(kind);
-        let ty = mob::types::by_name(short).ok_or_else(|| format!("unknown entity {kind}"))?;
+        let ty = mob::own::type_named(short).ok_or_else(|| format!("unknown entity {kind}"))?;
         if !mob::types::get(ty).has(mob::MobType::SUMMON) {
             return Err(format!("{kind} cannot be spawned"));
         }
@@ -2458,6 +2456,56 @@ impl pl::Host for Sim {
             return None;
         }
         self.mobs.list.get(&id).filter(|m| m.t.has(mob::MobType::LIVING)).map(|m| m.spawn_reason.name())
+    }
+
+    fn walk_to(&mut self, id: i32, to: pl::Vec3, speed: f64) -> Result<bool, String> {
+        self.plug_mob(id)?;
+        self.with_mob(id, |m, cx| mob::errand::send(m, cx, [to.x, to.y, to.z], speed)).unwrap_or_else(|| Err("no such entity".into()))
+    }
+
+    fn is_walking(&mut self, id: i32) -> bool {
+        self.plug_find(id) && self.mobs.list.get(&id).is_some_and(|m| m.errand.is_some())
+    }
+
+    fn stop_walking(&mut self, id: i32) {
+        if self.plug_find(id) {
+            if let Some(m) = self.mobs.list.get_mut(&id) {
+                mob::errand::call_off(m);
+            }
+        }
+    }
+
+    fn look_at(&mut self, id: i32, at: pl::Vec3) -> Result<(), String> {
+        self.plug_mob(id)?;
+        let m = self.mobs.list.get_mut(&id).unwrap();
+        if m.no_ai {
+            return Err("it does not think (NoAI)".into());
+        }
+        mob::nav::look_at(m, [at.x, at.y, at.z]);
+        Ok(())
+    }
+
+    fn attack_target(&mut self, id: i32) -> Option<i32> {
+        self.plug_find(id).then(|| self.mobs.list.get(&id)?.target).flatten()
+    }
+
+    fn set_attack_target(&mut self, id: i32, target: Option<i32>) -> Result<(), String> {
+        self.plug_mob(id)?;
+        self.with_mob(id, |m, cx| mob::errand::set_target(m, cx, target)).unwrap_or_else(|| Err("no such entity".into()))
+    }
+
+    fn attribute(&mut self, id: i32, name: &str) -> Option<f64> {
+        if !self.plug_find(id) {
+            return None;
+        }
+        self.attr_value(id, name)
+    }
+
+    fn set_attribute(&mut self, id: i32, name: &str, base: f64) -> Result<(), String> {
+        if !self.plug_find(id) {
+            return Err("no such entity".into());
+        }
+        self.set_attr_base(id, name, base)
     }
 
     fn velocity(&mut self, id: i32) -> Option<pl::Vec3> {
@@ -3534,7 +3582,7 @@ impl Sim {
     /// A mob as plugins see it, from the mob itself (a projectile is out of the list
     /// during its own tick).
     fn api_mob(&self, m: &mob::Mob) -> pl::Entity {
-        let kind = mob::types_gen::TYPES.get(m.ty as usize).map_or_else(|| "minecraft:pig".to_string(), |t| format!("minecraft:{}", t.name));
+        let kind = m.kind_id().to_string();
         let location = pl::Location { dimension: api_dim(self.dim()), x: snap(m.pos[0]), y: snap(m.pos[1]), z: snap(m.pos[2]), yaw: m.yaw, pitch: m.pitch };
         let name = m.custom_name.as_ref().map(|t| Text((**t).clone()).to_legacy());
         pl::Entity { id: m.id, uuid: m.uuid.to_string(), kind, location, health: m.health, max_health: m.max_health(), name, item: None }

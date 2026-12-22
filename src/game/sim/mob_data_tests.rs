@@ -204,6 +204,11 @@ fn effects_change_attributes_as_long_as_they_last() {
     live(&mut t, p, 25);
     assert_eq!((saved(&t, z), saved(&t, p)), (vec![], vec![]));
     assert_eq!((speed(&t), t.mobs.list[&z].absorption, t.players[&p].absorption), (usual, 0.0, 0.0));
+    // What was changed once is saved, also back at its usual value.
+    let c = t.mob_nbt(z).unwrap();
+    let mut names: Vec<_> = c.list("attributes").unwrap().iter().filter_map(|a| a.as_compound()?.str("id")).collect();
+    names.sort();
+    assert_eq!(names, ["minecraft:max_absorption", "minecraft:movement_speed"]);
     let fast = t.summon_nbt("zombie", [0.5, -60.0, 4.5], &nbt("{NoAI:1b,active_effects:[{id:\"minecraft:speed\",duration:100,amplifier:4}]}")).unwrap();
     assert_eq!((t.mobs.list[&fast].effects.len(), t.mobs.list[&fast].attr(attr::MOVEMENT_SPEED)), (1, usual));
 }
@@ -224,4 +229,44 @@ fn instant_effects_with_a_duration_act_as_long() {
     assert_eq!((t.mobs.list[&cow].health, t.mobs.list[&z].health, t.players[&p].health), (4.0, 14.0, 14.0));
     live(&mut t, p, 18);
     assert_eq!((t.mobs.list[&cow].health, t.mobs.list[&z].health, t.players[&p].health.floor()), (4.0, 8.0, 14.0));
+}
+
+/// Once an animal walks to its mate, only the mate's love counts (`BreedGoal.canContinueToUse`):
+/// one that was hurt on the way, or is still resting from the last time, breeds all the same.
+#[test]
+fn an_animal_out_of_love_breeds_when_already_on_its_way() {
+    let mut t = sim("mob-breed-on");
+    calm(&mut t);
+    let _p = join(&mut t, [0.5, -60.0, 16.5]);
+    let a = t.summon_nbt("cow", [0.5, -60.0, 0.5], &nbt("{InLove:600,Age:100}")).unwrap();
+    let b = t.summon_nbt("cow", [2.5, -60.0, 0.5], &nbt("{InLove:600}")).unwrap();
+    // Neither wants anything of these two.
+    let c = t.summon_nbt("sheep", [0.5, -60.0, 9.5], &nbt("{InLove:600}")).unwrap();
+    let d = t.summon_nbt("sheep", [2.5, -60.0, 9.5], &nbt("{}")).unwrap();
+    run(&mut t, 4);
+    assert_eq!((t.mobs.list[&a].in_love, t.mobs.list[&b].in_love > 0), (0, true));
+    run(&mut t, 80);
+    let calves = t.mobs.list.values().filter(|m| m.baby_age < 0).count();
+    assert_eq!(calves, 1);
+    assert!([a, b].iter().all(|id| t.mobs.list[id].baby_age > 5900 && t.mobs.list[id].in_love == 0), "both rest");
+    assert_eq!((t.mobs.list[&c].baby_age, t.mobs.list[&d].baby_age), (0, 0));
+}
+
+/// A llama goes to a trader's llama, never the other way round: their young one is a llama.
+#[test]
+fn a_llama_and_a_traders_llama_have_a_llama() {
+    let mut t = sim("mob-breed-llamas");
+    calm(&mut t);
+    let _p = join(&mut t, [0.5, -60.0, 16.5]);
+    for i in 0..4 {
+        // Either first, on even and on odd ticks.
+        let (a, b) = if i < 2 { ("trader_llama", "llama") } else { ("llama", "trader_llama") };
+        for (ty, x) in [(a, 0.5), (b, 2.5)] {
+            t.summon_nbt(ty, [x + i as f64 * 20.0 - 30.0, -60.0, 0.5], &nbt("{Tame:1b,InLove:600}")).unwrap();
+        }
+        t.summon_nbt("marker", [0.5, -60.0, 0.5], &nbt("{}")).unwrap();
+    }
+    run(&mut t, 80);
+    let young: Vec<_> = t.mobs.list.values().filter(|m| m.baby_age < 0).map(|m| m.ty).collect();
+    assert_eq!(young, [crate::game::mob::types_gen::id::LLAMA; 4]);
 }

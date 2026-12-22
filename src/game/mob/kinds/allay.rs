@@ -312,7 +312,9 @@ impl Behavior for Allay {
     }
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, offhand: u8, item: &ItemStack) -> Interact {
         let sound =
-            |m: &Mob, cx: &mut Cx, java, bedrock| cx.push(Action::SoundExcept { except: player.id, java, bedrock, pos: m.pos, volume: 2.0, pitch: 1.0 });
+            |m: &Mob, cx: &mut Cx, java, bedrock| {
+                cx.push(Action::SoundFrom { id: m.id, java, bedrock, pos: m.pos, volume: 2.0, pitch: 1.0, source: 6, mob: None, except: Some(player.id) })
+            };
         if duplicates(m, item) {
             let mut twin = Mob::new(m.ty, 0, m.pos, SpawnReason::Breeding);
             twin.persistent = true;

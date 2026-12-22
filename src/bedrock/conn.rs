@@ -11,6 +11,7 @@ use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, with_defla
 use crate::plugin::content;
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::Arc;
@@ -252,7 +253,7 @@ struct Conn {
     radius: i32,
     sneaking: bool,
     center: Option<ChunkPos>,
-    loaded: HashSet<ChunkPos>,
+    loaded: FxHashSet<ChunkPos>,
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
     /// real chunk follows when the player comes near.
     far_sent: HashSet<ChunkPos>,
@@ -281,11 +282,11 @@ struct Conn {
     /// Everyone else online. They are in this client's player list from the start and
     /// spawned as entities once the client is in the world (Stage::Playing).
     /// The players this client is shown (a body in its world).
-    others: HashMap<i32, PlayerSnapshot>,
+    others: FxHashMap<i32, PlayerSnapshot>,
     /// The other players on its player list, which holds all who are online.
     listed: HashMap<i32, Uuid>,
     /// Other players' bodies as this client was last told (survival.rs other_data).
-    bodies: HashMap<i32, survival::Shown>,
+    bodies: FxHashMap<i32, survival::Shown>,
     /// What this client was last told each inventory slot (and the cursor) holds, with the
     /// stack network id it was given.
     inv: Vec<(ItemStack, i32)>,
@@ -304,13 +305,13 @@ struct Conn {
     fake_chest: Option<plugin_menu::FakeChest>,
     dead: bool,
     /// Item and experience-orb entities spawned on this client.
-    entities: HashSet<i32>,
+    entities: FxHashSet<i32>,
     /// Primed TNT shown on this client: Bedrock places it 0.49 higher (Geyser's offset).
     tnt: HashSet<i32>,
     /// Entities that exist while the client is still loading in.
     pending_entities: HashMap<i32, EntitySnapshot>,
     /// Mobs shown on this client, as it sees them.
-    mobs: HashMap<i32, super::mobs::Shown>,
+    mobs: FxHashMap<i32, super::mobs::Shown>,
     /// The item frames (shown as blocks) and paintings this client has.
     decor: decor::Decors,
     /// Mobs shown while the client is still loading in (kept up to date until then).
@@ -470,7 +471,7 @@ impl Conn {
             radius,
             sneaking: false,
             center: None,
-            loaded: HashSet::new(),
+            loaded: Default::default(),
             far_sent: HashSet::new(),
             viewer: Default::default(),
             chunks_rx,
@@ -484,9 +485,9 @@ impl Conn {
             unsigned_skin: None,
             skin_task: None,
             skin_changed: None,
-            others: HashMap::new(),
+            others: Default::default(),
             listed: HashMap::new(),
-            bodies: HashMap::new(),
+            bodies: Default::default(),
             absorption: 0.0,
             max_health: 20.0,
             speed: 0.1,
@@ -503,10 +504,10 @@ impl Conn {
             screen_block: [0; 3],
             fake_chest: None,
             dead: false,
-            entities: HashSet::new(),
+            entities: Default::default(),
             tnt: HashSet::new(),
             pending_entities: HashMap::new(),
-            mobs: HashMap::new(),
+            mobs: Default::default(),
             decor: Default::default(),
             pending_mobs: HashMap::new(),
             shoulders: HashMap::new(),
@@ -1484,6 +1485,7 @@ impl Conn {
             skin: self.profile.as_ref().and_then(|p| super::skin::own_view(&p.skin)).map(Arc::from),
             equipment: Arc::new(Default::default()),
             look: Default::default(),
+            attrs: Default::default(),
             dim: self.dim,
             shoulders: [None; 2],
             list_name: None,
@@ -1717,7 +1719,8 @@ impl Conn {
                 let _ = tx.send((id, profile, skin));
             });
         } else {
-            self.delayed_skins.push((Instant::now() + super::mannequin::SKIN_DELAY, (id, profile, None)));
+            let skin = if let super::mannequin::Lookup::Own(skin) = lookup { Some(skin) } else { None };
+            self.delayed_skins.push((Instant::now() + super::mannequin::SKIN_DELAY, (id, profile, skin)));
         }
     }
 
@@ -2183,7 +2186,7 @@ impl Conn {
 
     /// Someone's arm swing (of the main hand), with what it is for (`SWING_SOURCES`, or
     /// nothing). `own`: this client is to swing its own arm too.
-    fn swing_event(&mut self, id: i32, source: &str, own: bool) {
+    fn swing_event(&mut self, id: i32, source: &str, own: bool, offhand: bool) {
         let sees = if id == self.id { own } else { self.others.contains_key(&id) };
         if !sees || self.stage != Stage::Playing {
             return;
@@ -2196,7 +2199,7 @@ impl Conn {
             if !source.is_empty() {
                 b.str(source);
             }
-            b.u8(0); // main hand
+            b.u8(offhand as u8);
         });
     }
 
@@ -2973,7 +2976,7 @@ impl Conn {
             Event::Health { health, max, food, saturation, absorption } => self.health_event(*health, *max, *food, *saturation, *absorption),
             Event::EffectSet { effect, amplifier, duration, flags, new } => self.effect_event(*effect, *amplifier, *duration, *flags, *new),
             Event::EffectRemoved { effect } => self.effect_removed(*effect),
-            Event::Attributes { list, speed } => self.speed_event(*speed, list),
+            Event::Attributes { id, list, speed } if *id == self.id => self.speed_event(*speed, list),
             Event::Look { id, look } => self.look_event(*id, look.clone()),
             Event::Air { air } => self.air_event(*air),
             Event::Totem { id } => self.totem_event(*id),
@@ -3169,7 +3172,7 @@ impl Conn {
                     });
                 }
             }
-            Event::Equipment { id, equipment } => {
+            Event::Equipment { id, equipment, .. } => {
                 if let Some(o) = self.others.get_mut(id) {
                     o.equipment = equipment.clone();
                 }
@@ -3221,8 +3224,8 @@ impl Conn {
             Event::ChangeDimension(c) => self.change_dimension(c),
             Event::BlockBroken { by, x, y, z, state } => self.block_broken(*by, *x, *y, *z, *state),
             Event::BreakProgress { by, x, y, z, stage, ticks } => self.break_progress(*by, *x, *y, *z, *stage, *ticks),
-            Event::Swing { id } => self.swing_event(*id, "", false),
-            Event::SwingFor { id, source, own } => self.swing_event(*id, source, *own),
+            Event::Swing { id, offhand, .. } => self.swing_event(*id, "", false, *offhand),
+            Event::SwingFor { id, source, own } => self.swing_event(*id, source, *own, false),
             _ => {}
         }
     }

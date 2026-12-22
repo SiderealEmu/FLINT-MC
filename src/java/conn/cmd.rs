@@ -249,6 +249,8 @@ impl Play {
     }
 
     pub(super) fn send_suggestions(&mut self, transaction: i32, start: u32, len: u32, list: &[(String, Option<Text>)]) {
+        // (`Suggestions.EMPTY`.)
+        let (start, len) = if list.is_empty() { (0, 0) } else { (start, len) };
         self.c.send(cb::COMMAND_SUGGESTIONS, |b| {
             b.var(transaction);
             b.var(start as i32);
@@ -456,23 +458,22 @@ impl Play {
                 }
             }),
             CmdEvent::Waypoints { batch, picks } => {
+                let threshold = self.c.wr.threshold();
                 let wire = batch.wire.get_or_init(|| {
-                    let mut w = crate::game::Wire { bytes: Vec::with_capacity(batch.msgs.len() * 56), spans: Vec::with_capacity(batch.msgs.len()) };
+                    let mut w = crate::game::Wire::new(threshold, batch.msgs.len(), 58);
                     for m in &batch.msgs {
-                        let a = w.bytes.len() as u32;
-                        write_waypoint(&mut w.bytes, m);
-                        w.spans.push((a, w.bytes.len() as u32));
+                        w.add(|b| write_waypoint(b, m));
                     }
                     w
                 });
+                let mut run = 0..0;
                 for &i in picks {
-                    if let Some(body) = wire.get(i as usize) {
-                        self.c.wr.frame(body);
-                    }
+                    self.c.wr.shared(wire, i as usize, &mut run);
                 }
+                self.c.wr.end_shared(wire, &mut run);
             }
             CmdEvent::SwingArm { id, hand, kind, duration } => {
-                if *id == self.id || self.entities.contains_key(id) {
+                if *id == self.id || self.entities.contains(id) {
                     self.c.send(cb::SWING_ANIMATION, |b| {
                         b.var(*id);
                         b.var(*hand as i32);
@@ -551,6 +552,22 @@ impl Play {
                     }
                     b.var(count);
                     b.var(0);
+                })
+            }
+            CmdEvent::Drifting { particle, pos, spread, speed, random } => {
+                let Some(count) = self.particle_count(1, false) else { return };
+                self.c.send(cb::LEVEL_PARTICLES, |b| {
+                    b.bytes(&particle.java);
+                    b.bool(false);
+                    b.bool(particle.always);
+                    for v in pos {
+                        b.f64_be(*v);
+                    }
+                    for v in spread.iter().chain(speed) {
+                        b.f32_be(*v);
+                    }
+                    b.var(count);
+                    b.var(*random as i32);
                 })
             }
             CmdEvent::WorldSpawn(at) => self.world_spawn(at),

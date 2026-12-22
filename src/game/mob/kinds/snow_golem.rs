@@ -141,7 +141,8 @@ impl Behavior for SnowGolem {
 /// players 7, blocks 4).
 pub fn shear(m: &mut Mob, cx: &mut Cx, source: u8) {
     // BDS 1.26.71 plays "shear" by the golem.
-    cx.push(Action::Sound {
+    cx.push(Action::SoundFrom {
+        id: m.id,
         java: "entity.snow_golem.shear",
         bedrock: "shear",
         pos: m.pos,
@@ -149,7 +150,7 @@ pub fn shear(m: &mut Mob, cx: &mut Cx, source: u8) {
         pitch: 1.0,
         source,
         mob: Some((m.ty, false)),
-        block: 0,
+        except: None,
     });
     set_pumpkin(m, false);
     let ctx = crate::game::loot::Ctx { origin: Some(m.pos), random: cx.scene.loot_dice(0), ..Default::default() };

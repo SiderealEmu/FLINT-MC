@@ -30,6 +30,8 @@ pub enum Lookup {
     Properties(Vec<Property>),
     Name(String),
     Id(Uuid),
+    /// The skin of a mob of a plugin's own, here already.
+    Own(Arc<[u8]>),
 }
 
 /// The profile a mannequin's data holds (as `mob::decor::mannequin::read_profile` keeps it).
@@ -44,6 +46,10 @@ pub fn profile(d: &Synced) -> Option<Arc<Tag>> {
 /// with both a name and an id is whole as it is; one with only one of them is looked up).
 pub fn lookup(profile: &Tag) -> Lookup {
     let Tag::Compound(c) = profile else { return Lookup::Default };
+    // Java clients take this one from the pack.
+    if let Some(skin) = c.str("texture").and_then(own_skin) {
+        return Lookup::Own(skin);
+    }
     let props: Vec<Property> = match c.get("properties") {
         Some(Tag::List(_, l)) => l
             .iter()
@@ -77,9 +83,17 @@ pub fn lookup(profile: &Tag) -> Lookup {
     }
 }
 
+/// The skin a plugin gave its mob, by the picture's name in the Java pack
+/// (`gems:entity/ruby_knight`).
+fn own_skin(texture: &str) -> Option<Arc<[u8]>> {
+    let (ns, name) = texture.split_once(":entity/")?;
+    let skin = crate::game::mob::own::find(&format!("{ns}:{name}"))?.skin.as_ref()?;
+    Some(skin.bedrock.clone())
+}
+
 /// Whether a skin has to be looked up off the connection's task (a network or disk call).
 pub fn needs_service(l: &Lookup) -> bool {
-    *l != Lookup::Default && crate::skin::service().is_some_and(|s| s.java_to_bedrock())
+    !matches!(l, Lookup::Default | Lookup::Own(_)) && crate::skin::service().is_some_and(|s| s.java_to_bedrock())
 }
 
 /// The Bedrock skin for a profile, or `None` for the default skin. Blocks on the network
@@ -87,7 +101,7 @@ pub fn needs_service(l: &Lookup) -> bool {
 pub fn resolve(l: &Lookup) -> Option<Arc<[u8]>> {
     let s = crate::skin::service().filter(|s| s.java_to_bedrock())?;
     let props: Arc<[Property]> = match l {
-        Lookup::Default => return None,
+        Lookup::Default | Lookup::Own(_) => return None,
         Lookup::Properties(p) => p.clone().into(),
         Lookup::Name(n) => s.offline_properties(n),
         Lookup::Id(id) => s.properties_by_id(*id),

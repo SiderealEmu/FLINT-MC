@@ -106,18 +106,6 @@ impl Conn {
                     b.bool(*front);
                 });
             }
-            // Bedrock clients swing on their own; others see it through `Event::Swing`.
-            Fx::Swing { id, offhand } => {
-                if *id != self.id && self.stage == Stage::Playing && self.others.contains_key(id) {
-                    self.send(ANIMATE, |b| {
-                        b.u8(1); // swing arm
-                        b.uvar64(*id as u64);
-                        b.f32_le(0.0);
-                        b.bool(false); // no swing source
-                        b.u8(*offhand as u8);
-                    });
-                }
-            }
             Fx::BlockActor { pos, state, data } => {
                 if self.loaded.contains(&ChunkPos::of_block(pos[0], pos[2])) {
                     if let Some(a) = crate::world::encode::bedrock_block_actor(pos[0], pos[1], pos[2], *state, Some(data)) {

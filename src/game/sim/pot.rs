@@ -36,7 +36,7 @@ impl Sim {
             self.play_named(pos, "block.decorated_pot.insert", "block.decorated_pot.insert", 1.0, 0.7 + 0.5 * bend);
             self.send_particles("minecraft:dust_plume", [pos[0] as f64 + 0.5, pos[1] as f64 + 1.2, pos[2] as f64 + 0.5], 7, [0.0; 3], 0.0);
             self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(Some(id), state));
-            self.broadcast(Event::Swing { id });
+            self.swing(id);
             return Use::Done;
         }
         if hand != 0 {
@@ -45,7 +45,7 @@ impl Sim {
         self.play(pos, "block.decorated_pot.insert_fail", "block.decorated_pot.insert_fail", 1.0, 1.0);
         self.pot_wobble(pos, state, false);
         self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(Some(id), state));
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         Use::Bare
     }
 

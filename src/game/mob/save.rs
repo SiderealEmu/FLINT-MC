@@ -3,7 +3,7 @@
 //! fields through `Behavior::save`/`load`), as entity region files hold them.
 
 use super::types_gen::{base, meta};
-use super::{DROP_CHANCE, Leash, Mob, MobType, SpawnReason, slot, types};
+use super::{DROP_CHANCE, Leash, Mob, MobType, SpawnReason, own, slot, types};
 use crate::game::ItemStack;
 use crate::nbt::{Compound, Tag};
 use std::sync::Arc;
@@ -46,6 +46,9 @@ fn byte(on: bool) -> Tag {
 pub fn save(m: &Mob) -> Compound {
     let mut c = Compound::new();
     c.insert("id", Tag::String(format!("minecraft:{}", m.t.name)));
+    if let Some(own) = m.own.map(|o| o.id.as_str()).or(m.missing_own.as_deref()) {
+        c.insert(own::KEY, Tag::String(own.into()));
+    }
     // Entity
     c.insert("Pos", doubles(m.pos));
     c.insert("Motion", doubles(m.vel));
@@ -132,7 +135,7 @@ fn save_living(m: &Mob, c: &mut Compound) {
     c.insert("HurtTime", Tag::Short(m.hurt_time as i16));
     c.insert("DeathTime", Tag::Short(m.death_time as i16));
     c.insert("AbsorptionAmount", Tag::Float(m.absorption));
-    c.insert("attributes", m.attrs.to_nbt(m.t));
+    c.insert("attributes", m.attrs.to_nbt(m.t, |a| m.usual_attr(a)));
     if !m.effects.is_empty() {
         c.insert("active_effects", Tag::List(10, m.effects.iter().map(|e| Tag::Compound(e.write())).collect()));
     }
@@ -208,20 +211,22 @@ fn save_living(m: &Mob, c: &mut Compound) {
 /// A saved mob back as a live one with a new entity id. None for types Flint does not keep
 /// as mobs, for players and fishing bobbers, and for broken data.
 pub fn load(c: &Compound, id: i32) -> Option<Mob> {
-    let name = c.str("id")?;
-    let ty = types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
-    let t = types::get(ty);
+    let t = types::get(own::named(c.str("id")?)?.0);
     // Lightning and leash knots are never saved, but come from `/summon` data all the same.
     if t.has(MobType::SAVE) || t.has(MobType::SUMMON) { read(c, id) } else { None }
 }
 
 /// `load` for any type, also those that are never saved to disk.
 pub fn read(c: &Compound, id: i32) -> Option<Mob> {
-    let name = c.str("id")?;
-    let ty = types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
+    let (ty, mut kind) = own::named(c.str("id")?)?;
+    // One of a plugin's own, saved as what it is made like. Its plugin may be gone, or have
+    // made it like something else meanwhile.
+    let saved = c.str(own::KEY).filter(|_| kind.is_none());
+    kind = kind.or_else(|| own::find(saved?).filter(|o| o.ty == ty));
     // Vanilla reads a missing position as the origin (/summon passengers have none).
     let pos = read_doubles(c, "Pos").unwrap_or([0.0; 3]);
-    let mut m = Mob::new(ty, id, pos, SpawnReason::Load);
+    let mut m = Mob::new_of(ty, kind, id, pos, SpawnReason::Load);
+    m.missing_own = saved.filter(|_| kind.is_none()).map(Into::into);
     m.old_pos = pos;
     if let Some(v) = read_doubles(c, "Motion") {
         m.vel = v.map(|x| if x.abs() > 10.0 { 0.0 } else { x });
@@ -276,6 +281,45 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
     Some(m)
 }
 
+/// `Entity.load` on a mob that is there already (`/data merge entity`): `new` was made from
+/// the data and takes the place of `old`. What is not in the data goes on as it was, and the
+/// viewers hear of what changed, nothing else.
+pub fn carry_on(mut old: Mob, new: &mut Mob) {
+    new.data = {
+        let mut data = std::mem::replace(&mut old.data, super::data::Data::new(new.ty));
+        data.become_like(&new.data);
+        data
+    };
+    new.attrs.told_like(&old.attrs);
+    new.tracker = std::mem::take(&mut old.tracker);
+    new.tracker.equipment |= new.equipment != old.equipment;
+    new.equipment_dirty = old.equipment_dirty;
+    new.tracker.leash |= new.leash.as_ref().and_then(|l| l.holder()) != old.leash.as_ref().and_then(|l| l.holder());
+    new.tracker.force |= new.pos != old.pos;
+    new.viewers = std::mem::take(&mut old.viewers);
+    new.rng = old.rng.clone();
+    new.age = old.age;
+    (new.water, new.lava, new.in_powder_snow) = (old.water, old.lava, old.in_powder_snow);
+    (new.h_collision, new.v_collision, new.v_collision_below, new.support) = (old.h_collision, old.v_collision, old.v_collision_below, old.support);
+    (new.move_dist, new.fly_dist, new.next_step) = (old.move_dist, old.fly_dist, old.next_step);
+    (new.jumping, new.no_jump_delay, new.speed) = (old.jumping, old.no_jump_delay, old.speed);
+    (new.xxa, new.yya, new.zza) = (old.xxa, old.yya, old.zza);
+    (new.invulnerable_time, new.last_hurt) = (old.invulnerable_time, old.last_hurt);
+    (new.last_hurt_by_mob, new.last_hurt_by_mob_time) = (old.last_hurt_by_mob, old.last_hurt_by_mob_time);
+    (new.last_hurt_by_player, new.last_hurt_by_player_time) = (old.last_hurt_by_player, old.last_hurt_by_player_time);
+    (new.last_hurt_mob, new.last_hurt_mob_time) = (old.last_hurt_mob, old.last_hurt_mob_time);
+    (new.last_damage, new.last_damage_tick) = (old.last_damage, old.last_damage_tick);
+    (new.no_action_time, new.ambient_sound_time, new.swing_time) = (old.no_action_time, old.ambient_sound_time, old.swing_time);
+    (new.spawn_reason, new.xp_reward) = (old.spawn_reason, old.xp_reward);
+    new.team = old.team;
+    // The goals it is busy with. (A brain is made anew from its memories in vanilla too, and
+    // other gear can mean other goals.)
+    if new.ai.brain.is_none() && new.equipment == old.equipment && new.ai.same_goals(&old.ai) {
+        new.ai = old.ai;
+        (new.target, new.unfit_target) = (old.target, old.unfit_target);
+    }
+}
+
 fn load_living(m: &mut Mob, c: &Compound) {
     if let Some(l) = c.list("attributes") {
         m.attrs.load_nbt(l);
@@ -285,9 +329,13 @@ fn load_living(m: &mut Mob, c: &Compound) {
     }
     m.effects = c.list("active_effects").map_or_else(Vec::new, |l| l.iter().filter_map(|t| crate::game::effect::Effect::read(t.as_compound()?)).collect());
     m.effects_dirty = !m.effects.is_empty();
-    if let Some(h) = c.float("Health") {
-        m.set_health(h as f32);
+    if m.effects_dirty {
+        // Clients see their particles. (What they do to its attributes is saved with those.)
+        m.refresh_look();
     }
+    // (One that says nothing of its health has all of it.)
+    let health = c.float("Health").map_or(m.max_health(), |h| h as f32);
+    m.set_health(health);
     m.hurt_time = c.int("HurtTime").unwrap_or(0).max(0) as u16;
     m.death_time = c.int("DeathTime").unwrap_or(0).max(0) as u16;
     m.set_shared_flag(super::data::flag::FALL_FLYING, flag(c, "FallFlying"));

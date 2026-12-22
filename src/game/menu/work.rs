@@ -62,7 +62,7 @@ pub enum Fx {
     Brewed(Option<String>),
     /// The result of this recipe was taken, made from these stacks
     /// (`RecipeCraftingHolder.awardUsedRecipes`: the recipe_crafted trigger).
-    Crafted(u16, Vec<ItemStack>),
+    Crafted(u16, Vec<ItemStack>, ItemStack),
 }
 
 /// A trading screen's side of the merchant (`MerchantContainer` and `MerchantMenu`): a copy
@@ -275,6 +275,14 @@ fn smithing_assemble(r: u16, b: &ItemStack, a: &ItemStack) -> ItemStack {
             out.set_component("trim", trim);
             out
         }
+        _ => ItemStack::EMPTY,
+    }
+}
+
+/// What a stonecutter's recipe gives.
+fn stonecut(r: u16) -> ItemStack {
+    match &recipes().get(r).kind {
+        recipe::Kind::Stonecutting { result, .. } => result.clone(),
         _ => ItemStack::EMPTY,
     }
 }
@@ -774,10 +782,7 @@ impl View<'_> {
     fn stonecutter_result(&mut self) {
         let w = &self.menu.work;
         let out = match usize::try_from(w.selected).ok().and_then(|i| w.recipes.get(i)) {
-            Some(&r) if !self.own(0).is_empty() => match &recipes().get(r).kind {
-                recipe::Kind::Stonecutting { result, .. } => result.clone(),
-                _ => ItemStack::EMPTY,
-            },
+            Some(&r) if !self.own(0).is_empty() => stonecut(r),
             _ => ItemStack::EMPTY,
         };
         self.set_own(1, out);
@@ -804,7 +809,8 @@ impl View<'_> {
             MenuKind::Stonecutter => {
                 let w = &self.menu.work;
                 if let Some(&r) = usize::try_from(w.selected).ok().and_then(|i| w.recipes.get(i)) {
-                    self.fx.push(Fx::Crafted(r, vec![self.own(0)]));
+                    let made = stonecut(r);
+                    self.fx.push(Fx::Crafted(r, vec![self.own(0)], made));
                 }
                 let mut input = self.own(0);
                 input.shrink(1);
@@ -817,8 +823,8 @@ impl View<'_> {
             }
             MenuKind::Smithing => {
                 let used = vec![self.own(0), self.own(1), self.own(2)];
-                if let Some((r, _)) = smithing(&used[0], &used[1], &used[2]) {
-                    self.fx.push(Fx::Crafted(r, used));
+                if let Some((r, made)) = smithing(&used[0], &used[1], &used[2]) {
+                    self.fx.push(Fx::Crafted(r, used, made));
                 }
                 for i in 0..3 {
                     let mut s = self.own(i);

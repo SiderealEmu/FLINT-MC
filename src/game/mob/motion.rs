@@ -9,7 +9,7 @@ use super::fluid::{self, Fluid};
 use super::kinds::steps;
 use super::types_gen::{attr, base};
 use super::view::{self, BlockView};
-use super::way::{Cells, Move};
+use super::way::{self, Deed, Effects, Kind as EffectKind, Met, Move};
 use super::{Cx, DEG, Damage, FluidContact, Mob, combat, cos, sin};
 use crate::data::blocks::{flag as bflag, registry};
 use crate::data::items::block_extra;
@@ -26,7 +26,7 @@ const EPS: f64 = 1e-7;
 // ----- small vector and box helpers -----
 
 #[inline]
-fn len2(v: [f64; 3]) -> f64 {
+pub fn len2(v: [f64; 3]) -> f64 {
     v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
 }
 #[inline]
@@ -608,7 +608,7 @@ pub fn piston_move(m: &mut Mob, cx: &mut Cx, d: Option<[f64; 3]>, after: impl Fn
     super::vehicle::minecart::piston_moved(m, cx, m.pos[1] - from[1]);
     after(m);
     let to = m.pos;
-    block_effects_with(m, cx, Some(vec![Move { from, to, asked: None }]), true);
+    block_effects_with(m, cx, Some(vec![Move::straight(from, to)]), true);
     m.moves.pop();
 }
 
@@ -633,12 +633,7 @@ fn move_by(m: &mut Mob, cx: &mut Cx, mut d: [f64; 3], piston: bool) {
     if l > 1.0e-7 || len2(d) - l < 1.0e-7 {
         let from = m.pos;
         m.pos = add(m.pos, mv);
-        if m.moves.len() >= 100 {
-            let a = m.moves.remove(0);
-            let b = m.moves.remove(0);
-            m.moves.insert(0, Move { from: a.from, to: b.to, asked: None });
-        }
-        m.moves.push(Move { from, to: m.pos, asked: Some(d) });
+        way::record(&mut m.moves, Move { from, to: m.pos, asked: Some(d) });
     }
     let xc = !mth_equal(d[0], mv[0]);
     let zc = !mth_equal(d[2], mv[2]);
@@ -957,7 +952,7 @@ pub fn jump_power_of(m: &Mob, cx: &Cx, multiplier: f32) -> f32 {
 // ----- fluids -----
 
 /// `FluidState.getHeight`: a full block when the same fluid is above.
-pub fn fluid_height(v: &dyn BlockView, f: Fluid, x: i32, y: i32, z: i32) -> f32 {
+pub fn fluid_height<V: BlockView + ?Sized>(v: &V, f: Fluid, x: i32, y: i32, z: i32) -> f32 {
     if f.is_empty() {
         return 0.0;
     }
@@ -1043,8 +1038,18 @@ pub fn flow(v: &dyn BlockView, f: Fluid, x: i32, y: i32, z: i32) -> [f64; 3] {
     normalize(fl)
 }
 
-/// `EntityFluidInteraction.update` plus `applyCurrentsTo` and entering splashes.
 fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
+    let (v, fast_lava, pushed) = (cx.view, cx.dim.ultrawarm, m.b.pushed_by_fluid(m));
+    fluid_contact(m, v, fast_lava, pushed, &mut |m| {
+        if !first_tick {
+            water_splash(m, cx);
+        }
+    });
+}
+
+/// `Entity.updateFluidInteraction`: `EntityFluidInteraction.update`, `splash` for who comes
+/// into water, then `applyCurrentsTo` for who is `pushed`.
+pub fn fluid_contact(m: &mut Mob, v: &dyn BlockView, fast_lava: bool, pushed: bool, splash: &mut dyn FnMut(&mut Mob)) {
     let reset = |c: &mut FluidContact| {
         c.was_in = c.height > 0.0 || c.eyes;
         c.height = 0.0;
@@ -1064,10 +1069,9 @@ fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
     }
     let (x0, y0, z0) = (bb.min[0].floor() as i32, bb.min[1].floor() as i32, bb.min[2].floor() as i32);
     let (x1, y1, z1) = (bb.max[0].ceil() as i32 - 1, bb.max[1].ceil() as i32 - 1, bb.max[2].ceil() as i32 - 1);
-    if !cx.view.loaded(x0 - 1, z0 - 1) || !cx.view.loaded(x1 + 1, z1 + 1) {
+    if !v.loaded(x0 - 1, z0 - 1) || !v.loaded(x1 + 1, z1 + 1) {
         return;
     }
-    let pushed = m.b.pushed_by_fluid(m);
     let entity_y = m.pos[1];
     let (ex, ez) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
     let eye_y = m.pos[1] + m.eye_height();
@@ -1076,23 +1080,23 @@ fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
     for x in x0..=x1 {
         for y in y0..=y1 {
             for z in z0..=z1 {
-                let f = fluid::of(cx.view.block(x, y, z));
+                let f = fluid::of(v.block(x, y, z));
                 if f.is_empty() {
                     continue;
                 }
                 let bottom = y as f64;
-                let top = bottom + fluid_height(cx.view, f, x, y, z) as f64;
+                let top = bottom + fluid_height(v, f, x, y, z) as f64;
                 if top < bb.min[1] {
                     continue;
                 }
                 let (c, ci) = if f.is_water() { (&mut m.water, 0) } else { (&mut m.lava, 1) };
                 c.pos = Some([x, y, z]);
-                if x == ex && z == ez && eye_y >= bottom && eye_y <= camera_top(cx.view, f.is_source(), y, top, [x, z]) {
+                if x == ex && z == ez && eye_y >= bottom && eye_y <= camera_top(v, f.is_source(), y, top, [x, z]) {
                     c.eyes = true;
                 }
                 c.height = c.height.max(top - entity_y);
                 if pushed {
-                    let mut fl = flow(cx.view, f, x, y, z);
+                    let mut fl = flow(v, f, x, y, z);
                     let acc = &mut cur[ci];
                     acc.0 = acc.0.max(c.height);
                     if acc.0 < 0.4 {
@@ -1104,8 +1108,8 @@ fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
             }
         }
     }
-    if !first_tick && !m.water.was_in && m.water.height > 0.0 {
-        water_splash(m, cx);
+    if !m.water.was_in && m.water.height > 0.0 {
+        splash(m);
     }
     if pushed {
         let mut impulse = [0.0; 3];
@@ -1113,7 +1117,7 @@ fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
             if acc.2 != 0 && len2(acc.1) >= 1.0e-5_f32 as f64 {
                 let s = if i == 0 {
                     0.014
-                } else if cx.dim.ultrawarm {
+                } else if fast_lava {
                     0.007
                 } else {
                     0.0023333333333333335
@@ -1171,87 +1175,47 @@ pub fn in_water_or_rain(m: &Mob, cx: &Cx) -> bool {
 
 // ----- block effects -----
 
-/// What touching blocks does this tick, applied in vanilla's `InsideBlockEffectType` order:
-/// freeze, clear freeze, fire ignite, lava ignite, extinguish.
-#[derive(Default)]
-struct Inside {
-    on: [bool; 5],
-    after: Vec<(usize, After)>,
-    before: Vec<(usize, After)>,
-}
-
-const FREEZE: usize = 0;
-const CLEAR_FREEZE: usize = 1;
-const FIRE_IGNITE: usize = 2;
-const LAVA_IGNITE: usize = 3;
-const EXTINGUISH: usize = 4;
-
-enum After {
-    Hurt(DamageKind, f32),
-    LavaHurt,
-    /// Burning mobs melt powder snow (when griefing is on).
-    MeltPowderSnow([i32; 3]),
-    /// Burning mobs put out by a water cauldron lower its level.
-    Cauldron([i32; 3]),
-}
-
-impl Inside {
-    fn apply(self, m: &mut Mob, cx: &mut Cx) {
-        let run = |m: &mut Mob, cx: &mut Cx, a: &After| match *a {
-            After::Hurt(kind, amount) => {
-                combat::hurt(m, cx, Damage::of(kind), amount);
+/// `applyAndClear`: what the blocks on the way do to who is still alive.
+fn apply_effects(m: &mut Mob, cx: &mut Cx, effects: Effects) {
+    for deed in effects.take() {
+        if !m.alive() {
+            return;
+        }
+        match deed {
+            Deed::Is(EffectKind::Freeze) => {
+                m.in_powder_snow = true;
+                freeze_for(m, 1);
             }
-            After::LavaHurt => {
+            Deed::Is(EffectKind::ClearFreeze) => set_frozen(m, 0),
+            // `BaseFireBlock.fireIgnite`.
+            Deed::Is(EffectKind::FireIgnite) if !m.fire_immune() => {
+                if m.fire_ticks < 0 {
+                    m.fire_ticks += 1;
+                }
+                if m.fire_ticks >= 0 {
+                    ignite_for_ticks(m, 160);
+                }
+            }
+            Deed::Is(EffectKind::LavaIgnite) if !m.fire_immune() => ignite_for_ticks(m, 300),
+            Deed::Is(EffectKind::Extinguish) => m.fire_ticks = m.fire_ticks.min(0),
+            Deed::Is(_) => {}
+            Deed::Burn(amount) => {
+                combat::hurt(m, cx, Damage::of(DamageKind::InFire), amount);
+            }
+            Deed::LavaHurt => {
                 if !m.fire_immune() && combat::hurt(m, cx, Damage::of(DamageKind::Lava), 4.0) && !m.silent {
                     let p = 2.0 + m.rng.float() * 0.4;
                     combat::mob_sound(m, cx, "entity.generic.burn", "fizz", 0.4, p);
                 }
             }
-            After::MeltPowderSnow(p) => {
+            Deed::MeltPowderSnow(p) => {
                 if m.on_fire() && cx.mob_griefing {
                     cx.push(super::Action::DestroyBlock { pos: p, drop: false, by: m.id });
                 }
             }
-            After::Cauldron(p) => {
+            Deed::LowerCauldron(p) => {
                 if m.on_fire() {
                     cx.push(super::Action::LowerCauldron { pos: p });
-                }
-            }
-        };
-        for t in 0..5 {
-            for (tt, a) in &self.before {
-                if *tt == t && m.alive() {
-                    run(m, cx, a);
-                }
-            }
-            if self.on[t] && m.alive() {
-                match t {
-                    FREEZE => {
-                        m.in_powder_snow = true;
-                        freeze_for(m, 1);
-                    }
-                    CLEAR_FREEZE => set_frozen(m, 0),
-                    FIRE_IGNITE => {
-                        if !m.fire_immune() {
-                            if m.fire_ticks < 0 {
-                                m.fire_ticks += 1;
-                            }
-                            if m.fire_ticks >= 0 {
-                                ignite_for_ticks(m, 160);
-                            }
-                        }
-                    }
-                    LAVA_IGNITE => {
-                        if !m.fire_immune() {
-                            ignite_for_ticks(m, 300);
-                        }
-                    }
-                    _ => m.fire_ticks = m.fire_ticks.min(0),
-                }
-            }
-            for (tt, a) in &self.after {
-                if *tt == t && m.alive() {
-                    run(m, cx, a);
                 }
             }
         }
@@ -1285,55 +1249,19 @@ pub fn set_frozen(m: &mut Mob, t: i32) {
     m.data.set_int(super::types_gen::meta::ENTITY_TICKS_FROZEN, t);
 }
 
-fn freeze_for(m: &mut Mob, t: i32) {
+pub fn freeze_for(m: &mut Mob, t: i32) {
     if can_freeze(m) {
         set_frozen(m, TICKS_TO_FREEZE.min(m.frozen_ticks + t));
     }
 }
 
 /// `Entity.makeStuckInBlock`.
-fn stuck_in(m: &mut Mob, mult: [f64; 3]) {
+pub fn stuck_in(m: &mut Mob, mult: [f64; 3]) {
     if !m.b.gets_stuck(m) {
         return;
     }
     m.fall_distance = 0.0;
     m.stuck = mult;
-}
-
-/// Whether a swept box (from `bb` along `d`) meets `o` (vanilla `AABB.collidedAlongVector`).
-pub fn swept_hits(bb: &Aabb, d: [f64; 3], o: &Aabb) -> bool {
-    // A hair less than half its size: what only touches is not met.
-    let half: [f64; 3] = std::array::from_fn(|a| (bb.max[a] - bb.min[a]) * 0.5 - 1.0e-7);
-    let grown = o.inflate(half[0], half[1], half[2]);
-    let c = [(bb.min[0] + bb.max[0]) / 2.0, (bb.min[1] + bb.max[1]) / 2.0, (bb.min[2] + bb.max[2]) / 2.0];
-    if (0..3).all(|a| c[a] > grown.min[a] && c[a] < grown.max[a]) {
-        return true;
-    }
-    segment_hits(c, add(c, d), &grown)
-}
-
-/// Whether the segment from `a` to `b` passes through a box (slab test).
-pub fn segment_hits(a: [f64; 3], b: [f64; 3], o: &Aabb) -> bool {
-    let (mut t0, mut t1) = (0.0f64, 1.0f64);
-    for i in 0..3 {
-        let d = b[i] - a[i];
-        if d.abs() < 1e-12 {
-            if a[i] < o.min[i] || a[i] > o.max[i] {
-                return false;
-            }
-        } else {
-            let (mut lo, mut hi) = ((o.min[i] - a[i]) / d, (o.max[i] - a[i]) / d);
-            if lo > hi {
-                std::mem::swap(&mut lo, &mut hi);
-            }
-            t0 = t0.max(lo);
-            t1 = t1.min(hi);
-            if t0 > t1 {
-                return false;
-            }
-        }
-    }
-    true
 }
 
 /// The box of an inside-effect shape for blocks that do not use the full block.
@@ -1346,6 +1274,9 @@ pub fn inside_shape(state: u16, sp: Special) -> Option<[f64; 6]> {
             Some([2.0 / 16.0, 4.0 / 16.0, 2.0 / 16.0, 14.0 / 16.0, (6.0 + level * 3.0) / 16.0, 14.0 / 16.0])
         }
         Special::EndPortal => Some([0.0, 6.0 / 16.0, 0.0, 1.0, 12.0 / 16.0, 1.0]),
+        // `TripWireBlock.getShape`: low when attached.
+        Special::Tripwire if registry().prop(state, "attached") == Some("true") => Some([0.0, 1.0 / 16.0, 0.0, 1.0, 2.5 / 16.0, 1.0]),
+        Special::Tripwire => Some([0.0, 0.0, 0.0, 1.0, 0.5, 1.0]),
         _ => None,
     }
 }
@@ -1354,14 +1285,6 @@ pub fn inside_shape(state: u16, sp: Special) -> Option<[f64; 6]> {
 /// little lower than its top, and is not in it yet.
 pub fn inside_shape_for(state: u16, sp: Special, fallen: f64) -> Option<[f64; 6]> {
     if sp == Special::PowderSnow && fallen > 2.5 { Some([0.0, 0.0, 0.0, 1.0, 0.9_f32 as f64, 1.0]) } else { inside_shape(state, sp) }
-}
-
-/// Vanilla `1.0E-5F`, the shrink of the box that checks the blocks an entity is inside.
-const INSIDE_EPS: f64 = 1.0e-5_f32 as f64;
-
-fn only_air(v: &dyn BlockView, b: &Aabb) -> bool {
-    let (lo, hi) = (b.min.map(|c| c.floor() as i32), b.max.map(|c| c.floor() as i32));
-    (lo[1]..=hi[1]).all(|y| (lo[2]..=hi[2]).all(|z| (lo[0]..=hi[0]).all(|x| registry().info(v.block(x, y, z)).has(bflag::AIR))))
 }
 
 /// `Entity.checkInsideBlocks` and `applyEffectsFromBlocks`.
@@ -1377,18 +1300,9 @@ pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<Move>>, ac
         return;
     }
     let recorded = given.is_none();
-    let mut moves = match given {
-        Some(g) => g,
-        None => std::mem::take(&mut m.moves),
-    };
-    if !recorded {
-    } else if moves.is_empty() {
-        moves.push(Move { from: m.old_pos, to: m.pos, asked: None });
-    } else {
-        let last = moves.last().unwrap().to;
-        if len2([last[0] - m.pos[0], last[1] - m.pos[1], last[2] - m.pos[2]]) > 9.9999994e-11_f32 as f64 {
-            moves.push(Move { from: last, to: m.pos, asked: None });
-        }
+    let mut moves = given.unwrap_or_else(|| std::mem::take(&mut m.moves));
+    if recorded {
+        way::complete(&mut moves, m.old_pos, m.pos);
     }
     let ep = on_pos_legacy(m, cx.view);
     let es = state_at(cx.view, ep);
@@ -1398,75 +1312,14 @@ pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<Move>>, ac
     let was_on_fire = m.on_fire();
     let was_freezing = m.frozen_ticks > 0;
     let prev_fire = m.fire_ticks;
-    let mut inside = Inside::default();
-    let mut visited: Vec<[i32; 3]> = Vec::new();
-    let (w, h) = (m.width(), m.height());
-    for part in &moves {
-        // Most of the time there is nothing but air on the way.
-        let whole = [part.to[0] - part.from[0], part.to[1] - part.from[1], part.to[2] - part.from[2]];
-        if only_air(cx.view, &expand_towards(&Aabb::at(part.from, w, h), whole)) {
-            continue;
-        }
-        for (from, to) in part.parts() {
-            let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-            let at_to = deflate(&Aabb::at(to, w, h), INSIDE_EPS);
-            let at_from = Aabb::at(from, w, h);
-            let moved_far = len2(d) > 0.9999900000002526f64.powi(2);
-            let straight = d.iter().filter(|&&c| c != 0.0).count() <= 1;
-            for [x, y, z] in Cells::on_way(&at_to, d).into_iter().flatten() {
-                let p = [x, y, z];
-                let s = cx.view.block(x, y, z);
-                if registry().info(s).has(bflag::AIR) || visited.contains(&p) {
-                    continue;
-                }
-                let cell = Aabb { min: [x as f64, y as f64, z as f64], max: [x as f64 + 1.0, y as f64 + 1.0, z as f64 + 1.0] };
-                if !straight && !swept_hits(&deflate(&at_from, INSIDE_EPS), d, &cell) && !cell.intersects(&at_to) {
-                    continue;
-                }
-                let sp = blocks::special(s);
-                let in_block = match inside_shape_for(s, sp, m.fall_distance) {
-                    None => true,
-                    Some(b) => {
-                        let o = Aabb { min: [x as f64 + b[0], y as f64 + b[1], z as f64 + b[2]], max: [x as f64 + b[3], y as f64 + b[4], z as f64 + b[5]] };
-                        swept_hits(&at_from, d, &o)
-                    }
-                };
-                let f = fluid::of(s);
-                let in_fluid = !f.is_empty() && {
-                    let top = fluid_height(cx.view, f, x, y, z) as f64;
-                    let o = Aabb { min: cell.min, max: [cell.max[0], y as f64 + top, cell.max[2]] };
-                    swept_hits(&at_from, d, &o)
-                };
-                if !(in_block || in_fluid) {
-                    continue;
-                }
-                visited.push(p);
-                if in_block {
-                    let precise = moved_far || at_to.intersects(&cell);
-                    entity_inside(m, cx, &mut inside, p, s, sp, precise);
-                    // Falling through ladders, vines, cobwebs and berry bushes resets falls.
-                    if (blocks::climbable(s) || matches!(sp, Special::SweetBerryBush | Special::Cobweb)) && segment_hits(from, to, &cell) {
-                        m.fall_distance = 0.0;
-                    }
-                }
-                if in_fluid {
-                    if f.is_water() {
-                        m.water.touched = true;
-                        inside.on[EXTINGUISH] = true;
-                    } else {
-                        m.lava.touched = true;
-                        inside.on[CLEAR_FREEZE] = true;
-                        inside.on[LAVA_IGNITE] = true;
-                        inside.after.push((LAVA_IGNITE, After::LavaHurt));
-                    }
-                }
-            }
-        }
-    }
-    inside.apply(m, cx);
+    let (v, size) = (cx.view, [m.width(), m.height()]);
+    let mut on_way = OnWay { m, cx, effects: Effects::default() };
+    way::walk(v, &moves, size, &mut on_way);
+    let effects = on_way.effects;
+    apply_effects(m, cx, effects);
     if accumulate_fall {
         // updateFallDistanceAndCheckFallDamage
-        let dy: f64 = moves.iter().map(|v| v.to[1] - v.from[1]).sum();
+        let dy: f64 = moves.iter().map(|w| w.to[1] - w.from[1]).sum();
         if dy < 0.0 {
             m.fall_distance -= dy;
         }
@@ -1489,6 +1342,36 @@ pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<Move>>, ac
     }
 }
 
+/// A mob on its way through blocks.
+struct OnWay<'m, 'a> {
+    m: &'m mut Mob,
+    cx: &'m mut Cx<'a>,
+    effects: Effects,
+}
+
+impl way::Walker for OnWay<'_, '_> {
+    fn alive(&self) -> bool {
+        self.m.alive()
+    }
+    fn fallen(&self) -> f64 {
+        self.m.fall_distance
+    }
+    fn meet(&mut self, met: &Met) {
+        if met.block {
+            entity_inside(self.m, self.cx, met);
+            self.effects.meet_block(met);
+            if met.breaks_fall {
+                self.m.fall_distance = 0.0;
+            }
+        }
+        if let Some(f) = met.fluid {
+            let contact = if f.is_water() { &mut self.m.water } else { &mut self.m.lava };
+            contact.touched = true;
+            self.effects.meet_fluid(met, f);
+        }
+    }
+}
+
 fn extinguish_sound(m: &mut Mob, cx: &mut Cx) {
     if m.extinguish_cooldown <= 0 {
         m.extinguish_cooldown = 20;
@@ -1500,7 +1383,7 @@ fn extinguish_sound(m: &mut Mob, cx: &mut Cx) {
 }
 
 /// `EntityFluidInteraction.getFallDistanceMultiplier`.
-fn fall_distance_multiplier(m: &Mob) -> f64 {
+pub fn fall_distance_multiplier(m: &Mob) -> f64 {
     if m.water.touched {
         return 0.0;
     }
@@ -1514,8 +1397,9 @@ fn fall_distance_multiplier(m: &Mob) -> f64 {
     f
 }
 
-/// Vanilla `Block.entityInside` for the blocks that do something.
-fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: u16, sp: Special, precise: bool) {
+/// Vanilla `Block.entityInside` for the blocks that do something at once.
+fn entity_inside(m: &mut Mob, cx: &mut Cx, met: &Met) {
+    let (p, s, sp) = (met.pos, met.state, met.special);
     match sp {
         // Spider.makeStuckInBlock: spiders walk through cobwebs.
         Special::Cobweb if m.t.is_a(super::types_gen::base::SPIDER) => {}
@@ -1523,7 +1407,7 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
             let mult = if m.has_effect(effect::WEAVING) { [0.5, 0.25, 0.5] } else { [0.25, 0.05_f32 as f64, 0.25] };
             stuck_in(m, mult);
         }
-        Special::SweetBerryBush => {
+        Special::SweetBerryBush if m.t.has(super::MobType::LIVING) => {
             use super::types_gen::id;
             if m.ty != id::FOX && m.ty != id::BEE {
                 stuck_in(m, [0.8_f32 as f64, 0.75, 0.8_f32 as f64]);
@@ -1536,20 +1420,17 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
             }
         }
         Special::PowderSnow => {
-            // Frostbite.makeStuckInBlock: frostbites wade through as if it were nothing.
-            if m.ty != super::types_gen::id::FROSTBITE && block_name(state_at(cx.view, m.block_pos())) == "powder_snow" {
-                stuck_in(m, [0.9_f32 as f64, 1.5, 0.9_f32 as f64]);
+            if !m.t.has(super::MobType::LIVING) || block_name(state_at(cx.view, m.block_pos())) == "powder_snow" {
+                // Frostbite.makeStuckInBlock: frostbites wade through as if it were nothing.
+                if m.ty != super::types_gen::id::FROSTBITE {
+                    stuck_in(m, [0.9_f32 as f64, 1.5, 0.9_f32 as f64]);
+                }
+                if (m.vel[0] != 0.0 || m.vel[2] != 0.0) && m.rng.bool() {
+                    cx.push(super::Action::Snowflake { pos: [m.pos[0], p[1] as f64 + 1.0, m.pos[2]] });
+                }
             }
-            inside.before.push((EXTINGUISH, After::MeltPowderSnow(p)));
-            inside.on[FREEZE] = true;
-            inside.on[EXTINGUISH] = true;
         }
-        Special::Fire | Special::SoulFire => {
-            inside.on[CLEAR_FREEZE] = true;
-            inside.on[FIRE_IGNITE] = true;
-            inside.after.push((FIRE_IGNITE, After::Hurt(DamageKind::InFire, if sp == Special::SoulFire { 2.0 } else { 1.0 })));
-        }
-        Special::Campfire | Special::SoulCampfire => {
+        Special::Campfire | Special::SoulCampfire if m.t.has(super::MobType::LIVING) => {
             if registry().prop(s, "lit") == Some("true") {
                 combat::hurt(m, cx, Damage::of(DamageKind::Campfire), if sp == Special::SoulCampfire { 2.0 } else { 1.0 });
             }
@@ -1557,7 +1438,7 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
         Special::Cactus => {
             combat::hurt(m, cx, Damage::of(DamageKind::Cactus), 1.0);
         }
-        Special::WitherRose => {
+        Special::WitherRose if m.t.has(super::MobType::LIVING) => {
             if cx.difficulty != super::Difficulty::Peaceful && !combat::invulnerable_to(m, cx, DamageKind::Wither) {
                 combat::add_effect(m, crate::game::effect::Effect::new(effect::WITHER, 40, 0));
             }
@@ -1574,7 +1455,7 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
             }
         }
         Special::BubbleColumn => {
-            if precise {
+            if met.precise {
                 let above = state_at(cx.view, [p[0], p[1] + 1, p[2]]);
                 let down = registry().prop(s, "drag") == Some("true");
                 let nothing_above = registry().shapes[registry().info(above).shape as usize].is_empty() && fluid::of(above).is_empty();
@@ -1585,20 +1466,12 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
                 let v = &mut m.vel;
                 if nothing_above {
                     v[1] = if down { (-0.9f64).max(v[1] - 0.03) } else { (1.8f64).min(v[1] + 0.1) };
+                    cx.push(super::Action::BubbleBurst { pos: p });
                 } else {
                     v[1] = if down { (-0.3f64).max(v[1] - 0.03) } else { (0.7f64).min(v[1] + 0.06) };
                     m.fall_distance = 0.0;
                 }
             }
-        }
-        Special::LavaCauldron => {
-            inside.on[CLEAR_FREEZE] = true;
-            inside.on[LAVA_IGNITE] = true;
-            inside.after.push((LAVA_IGNITE, After::LavaHurt));
-        }
-        Special::WaterCauldron => {
-            inside.before.push((EXTINGUISH, After::Cauldron(p)));
-            inside.on[EXTINGUISH] = true;
         }
         Special::NetherPortal => super::portal::touch(m, cx, PortalKind::Nether, p),
         Special::EndPortal => super::portal::touch(m, cx, PortalKind::End, p),
@@ -1625,7 +1498,7 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
 }
 
 /// `HoneyBlock.isSlidingDown`.
-fn honey_sliding(m: &Mob, p: [i32; 3]) -> bool {
+pub fn honey_sliding(m: &Mob, p: [i32; 3]) -> bool {
     if m.on_ground {
         return false;
     }
@@ -1647,7 +1520,7 @@ fn honey_old_dy(dy: f64) -> f64 {
 }
 
 /// `HoneyBlock.doSlideMovement`: a slide of 0.05 a tick, as gravity and drag will leave it.
-fn honey_slide(m: &mut Mob) {
+pub fn honey_slide(m: &mut Mob) {
     let v = m.vel;
     let old = honey_old_dy(v[1]);
     let new_dy = (-0.05 - 0.08) * 0.98_f32 as f64;
@@ -2218,13 +2091,5 @@ mod tests {
         let wall2 = bx(1.0, 1.0, 0.0, 2.0, 2.0, 1.0);
         let r = collide_with([0.5, 0.0, 0.0], &mob, &[wall2]);
         assert!((r[0] - 0.2).abs() < 1e-9);
-    }
-
-    #[test]
-    fn swept_box_tests() {
-        let b = bx(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
-        assert!(swept_hits(&b, [2.0, 0.0, 0.0], &bx(2.5, 0.0, 0.0, 3.0, 1.0, 1.0)));
-        assert!(!swept_hits(&b, [2.0, 0.0, 0.0], &bx(2.5, 2.0, 0.0, 3.0, 3.0, 1.0)));
-        assert!(swept_hits(&b, [0.0, 0.0, 0.0], &bx(0.5, 0.5, 0.5, 2.0, 2.0, 2.0)));
     }
 }

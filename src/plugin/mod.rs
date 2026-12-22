@@ -24,6 +24,7 @@ pub mod db;
 pub mod item_uses;
 pub mod land;
 pub mod loot;
+pub mod mobs;
 pub mod models;
 pub mod net;
 pub mod perms;
@@ -175,7 +176,13 @@ fn install(s: &Settings, mut rt: Runtime, mut declared: content::Declared) {
         if let Err(e) = saved {
             log::warn!("cannot save the resource packs in {}: {e}", dir.display());
         }
+        let mobs = reg.mobs().len();
         content::install(reg);
+        if mobs > 0 {
+            log::info!("Plugins add {mobs} mob(s)");
+            // Made now and not with the first mob, to tell of a biome there is none of.
+            content::get().map(content::Registry::mob_settings);
+        }
     }
     // After the content: recipes make plugin items' stacks.
     if !recipes.is_empty() {
@@ -262,12 +269,30 @@ pub enum Ev {
     Announce,
     BlockHit,
     ItemRelease,
+    Sleep,
+    Wake,
+    Teleport,
+    HoldSlot,
+    LevelChange,
+    Hunger,
+    Craft,
+    Enchant,
+    Trade,
+    Advancement,
+    OpenContainer,
+    CloseContainer,
+    Tame,
+    Breed,
+    Mount,
+    Dismount,
+    Target,
+    WeatherChange,
 }
 
-pub const ALL_EVENTS: u64 = (1 << 43) - 1;
+pub const ALL_EVENTS: u128 = (1 << 61) - 1;
 
 impl Ev {
-    pub fn bit(self) -> u64 {
+    pub fn bit(self) -> u128 {
         1 << self as u32
     }
 }
@@ -433,6 +458,28 @@ pub trait Host {
     }
     fn spawn_reason(&mut self, id: i32) -> Option<&'static str> {
         None
+    }
+    fn walk_to(&mut self, id: i32, to: Vec3, speed: f64) -> Result<bool, String> {
+        Err("not supported".into())
+    }
+    fn is_walking(&mut self, id: i32) -> bool {
+        false
+    }
+    fn stop_walking(&mut self, id: i32) {}
+    fn look_at(&mut self, id: i32, at: Vec3) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn attack_target(&mut self, id: i32) -> Option<i32> {
+        None
+    }
+    fn set_attack_target(&mut self, id: i32, target: Option<i32>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn attribute(&mut self, entity: i32, name: &str) -> Option<f64> {
+        None
+    }
+    fn set_attribute(&mut self, entity: i32, name: &str, base: f64) -> Result<(), String> {
+        Err("not supported".into())
     }
     fn velocity(&mut self, id: i32) -> Option<Vec3> {
         None
@@ -687,6 +734,40 @@ pub trait Host {
     }
 }
 
+/// Something that happened and that plugins only hear of, kept until their turn in the tick
+/// (`sim/plugin_news.rs`). Players and entities are as they were when it happened.
+#[derive(Debug)]
+pub enum News {
+    Wake(Player, BlockPos),
+    /// The slot they turned to, and the one before.
+    HoldSlot(Player, u32, u32),
+    /// Their new level, and the one before.
+    Level(Player, u32, u32),
+    /// What they made, and the recipe's id.
+    Craft(Player, ItemStack, String),
+    Enchant(Player, ItemStack, u32),
+    /// The trader and what was bought.
+    Trade(Player, Entity, ItemStack),
+    /// Its id and title.
+    Advancement(Player, String, Option<String>),
+    /// The kind of screen, and the block or entity it showed.
+    Close(Player, &'static str, Option<BlockPos>, Option<i32>),
+    Tame(Player, Entity),
+    Breed { by: Option<Player>, parent: Entity, other: Entity, child: Option<i32> },
+    Dismount(Entity, Option<Entity>),
+}
+
+impl News {
+    /// Whose doing it was: nobody hears of someone who is gone.
+    pub fn player(&self) -> Option<i32> {
+        match self {
+            News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) => Some(p.id),
+            News::Trade(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
+            News::Breed { .. } | News::Dismount(..) => None,
+        }
+    }
+}
+
 /// An event that happened while plugins were busy, delivered once they return.
 #[derive(Debug)]
 pub enum Queued {
@@ -788,7 +869,7 @@ pub struct Plugins {
     rt: Option<Box<Runtime>>,
     busy: bool,
     /// Events some plugin wants (bits of `Ev`).
-    wanted: u64,
+    wanted: u128,
     /// Why blocks are changing right now (the tick phase the game is in; None: a player's
     /// action or a command), for `on-block-change`.
     pub cause: Option<BlockCause>,
@@ -813,6 +894,8 @@ pub struct Plugins {
     pub reloading: Option<Reloading>,
     /// Events that happened while plugins were busy.
     pub queue: Vec<Queued>,
+    /// What plugins hear of at their next turn.
+    pub news: Vec<News>,
     /// The `/plugins` command exists (plugins are switched on).
     pub enabled: bool,
     /// Forms, boss bars and sidebars plugins are showing.

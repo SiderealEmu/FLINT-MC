@@ -203,6 +203,7 @@ pub enum Special {
     TurtleEgg,
     BrittleIce,
     LavaCauldron,
+    /// Of water or of powder snow.
     WaterCauldron,
     EndPortal,
     NetherPortal,
@@ -218,6 +219,7 @@ pub enum Special {
     Sculk,
     /// Takes dropped items that move into it.
     Hopper,
+    Tripwire,
 }
 
 /// What a block does to entities (by block class).
@@ -231,6 +233,7 @@ pub fn special(state: u16) -> Special {
                 let name = reg.blocks[b as usize].name;
                 match crate::data::items::block_extra(b).class {
                     "WebBlock" => Special::Cobweb,
+                    "TripWireBlock" => Special::Tripwire,
                     "SweetBerryBushBlock" => Special::SweetBerryBush,
                     "PowderSnowBlock" => Special::PowderSnow,
                     "FireBlock" => Special::Fire,
@@ -251,7 +254,7 @@ pub fn special(state: u16) -> Special {
                     "TurtleEggBlock" => Special::TurtleEgg,
                     "BrittleIceBlock" => Special::BrittleIce,
                     "LavaCauldronBlock" => Special::LavaCauldron,
-                    "LayeredCauldronBlock" if name == "water_cauldron" => Special::WaterCauldron,
+                    "LayeredCauldronBlock" => Special::WaterCauldron,
                     "EndPortalBlock" => Special::EndPortal,
                     "NetherPortalBlock" => Special::NetherPortal,
                     "EndGatewayBlock" => Special::EndGateway,
@@ -280,6 +283,11 @@ pub fn special(state: u16) -> Special {
 /// Climbable (the `climbable` tag, plus powder snow for movement sounds).
 pub fn climbable(state: u16) -> bool {
     matches!(special(state), Special::Ladder | Special::Scaffolding | Special::Climbable)
+}
+
+/// The `fall_damage_resetting` tag: climbable blocks, cobwebs and berry bushes.
+pub fn breaks_fall(state: u16) -> bool {
+    climbable(state) || matches!(special(state), Special::SweetBerryBush | Special::Cobweb)
 }
 
 /// Blocks that react to an entity inside them in ways the sim applies to the world

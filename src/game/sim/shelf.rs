@@ -269,7 +269,7 @@ impl Sim {
                 }
                 self.play_block(pos, "block.shelf.place_item", "place_item", state, 1.0, 1.0);
             }
-            self.swing_server(id, hand);
+            self.swing_server(id);
             return Use::Done;
         }
         // `swapHotbar`: the row of shelves and the right end of the hotbar change places.
@@ -298,7 +298,7 @@ impl Sim {
             return Use::Done;
         }
         self.play_block(pos, "block.shelf.multi_swap", "multi_swap", state, 1.0, 1.0);
-        self.swing_server(id, hand);
+        self.swing_server(id);
         Use::Done
     }
 

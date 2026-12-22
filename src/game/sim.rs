@@ -19,6 +19,7 @@ use crate::world::{ChunkPos, Near, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
+pub mod arm;
 mod beacon;
 mod hives;
 mod bonemeal;
@@ -94,6 +95,8 @@ mod jukebox_tests;
 mod plugin_block_tests;
 #[cfg(test)]
 mod plugin_host_tests;
+#[cfg(test)]
+mod plugin_news_tests;
 #[cfg(test)]
 mod plugin_player_tests;
 #[cfg(test)]
@@ -203,8 +206,11 @@ mod growth_tests;
 mod plugin_care;
 mod plugin_items;
 mod plugin_machines;
+mod plugin_news;
 mod plugin_perms;
 mod plugin_plants;
+#[cfg(test)]
+mod plugin_mob_tests;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
@@ -239,6 +245,8 @@ mod stacks_tests;
 mod pistons_tests;
 #[cfg(test)]
 mod growing_tests;
+#[cfg(test)]
+mod way_tests;
 mod leash;
 #[cfg(test)]
 mod boat_tests;
@@ -381,6 +389,8 @@ mod trial_tests;
 mod sculk;
 mod player_sounds;
 #[cfg(test)]
+mod session_tests;
+#[cfg(test)]
 mod player_sounds_tests;
 #[cfg(test)]
 mod gameevent_tests;
@@ -435,6 +445,7 @@ pub struct Settings {
 }
 
 pub use commands::CmdSettings;
+pub(in crate::game) use commands::{item_key, macro_template, nbt_matches};
 pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
 pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedrock_structure_actor};
@@ -448,6 +459,10 @@ impl Default for Settings {
 const ITEM_SIZE: f64 = 0.25;
 const ORB_SIZE: f64 = 0.5;
 const DESPAWN_AGE: i32 = 6000;
+/// `ItemEntity.setNeverPickUp`.
+const NEVER_PICKED_UP: i16 = 32767;
+/// The age of an item that is only shown for a moment (`makeFakeItem`).
+const GIFT_AGE: i32 = DESPAWN_AGE - 1;
 const SAVE_INTERVAL: u64 = 6000;
 
 #[derive(Clone)]
@@ -553,6 +568,12 @@ impl Entity {
         }
     }
 
+    /// An item that nobody can take and that is gone in a moment (`makeFakeItem`): only Java
+    /// players are shown it.
+    fn is_gift(&self) -> bool {
+        self.age >= GIFT_AGE && matches!(self.body, Body::Item { pickup_delay: NEVER_PICKED_UP, .. })
+    }
+
     /// How far players are sent it, in chunks: its type's vanilla `clientTrackingRange`
     /// (items and orbs 6, falling blocks and lit TNT 10).
     fn tracking(&self) -> i32 {
@@ -626,6 +647,8 @@ struct Sim {
     sequences: Arc<super::sequences::Sequences>,
     /// The click on a block being handled did something (`use_item_on`).
     block_answered: bool,
+    /// The hand of the right click being handled, for the swing it ends in (sim/arm.rs).
+    click: arm::Click,
     /// World clocks (day/night) and weather.
     time: super::time::Time,
     /// Every mob and which players see it.
@@ -799,7 +822,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: false, time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
+        let mut sim = Sim { rules, sequences, block_answered: false, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
         Dim::every().for_each(|d| sim.border_moved(d));
@@ -829,6 +852,10 @@ fn broadcast_to(players: &Players, ev: Event) {
 fn in_earshot(p: &Player, ev: &Event) -> bool {
     let (Event::Sound { pos, volume, .. } | Event::MobSound { pos, volume, .. }) = ev else { return true };
     if p.snap.edition != super::Edition::Java {
+        return true;
+    }
+    #[cfg(test)]
+    if p.all_ears {
         return true;
     }
     let range = 16.0 * volume.max(1.0) as f64;
@@ -981,6 +1008,9 @@ impl Sim {
             if let Some(p) = self.players.get(&id) {
                 p.send(Event::Sound { java: "block.chest.locked", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
             }
+            return;
+        }
+        if !self.plugin_open(id, kind, Some(block), None) {
             return;
         }
         // Loot chests fill when first opened (vanilla `unpackLootTable`).
@@ -1182,6 +1212,14 @@ impl Sim {
         }
     }
 
+    /// `playSound(except, entity, ..)`: a sound Java clients hear coming from the entity,
+    /// also when it moves on. A player's own Java client has made the sound of its own acts.
+    #[allow(clippy::too_many_arguments)]
+    fn sound_from(&self, except: Option<i32>, id: i32, at: [f64; 3], java: &'static str, volume: f32, pitch: f32, source: u8) {
+        let range = 16.0 * volume.max(1.0) as f64;
+        self.broadcast_near_except(except, at, range, Event::SoundFrom { id, pos: at, java, volume, pitch, source });
+    }
+
     /// A player put a block down (`BlockItem.place`): the place sound of its sound group.
     fn place_sound(&self, by: i32, p: [i32; 3], state: u16) {
         let at = pos_f(p);
@@ -1322,6 +1360,7 @@ impl Sim {
 
     /// Close a player's screen; `tell` when the server (not the client) closes it.
     fn close_screen(&mut self, id: i32, tell: bool) {
+        let screen = self.plugin_screen(id);
         self.plugin_menu_closing(id);
         self.lectern_closed(id);
         let merchant = self.trading_with(id);
@@ -1340,6 +1379,9 @@ impl Sim {
         }
         if closed.is_none() {
             return;
+        }
+        if let Some(s) = screen {
+            self.plugin_closed(id, s);
         }
         if !spectator {
             let lids: Vec<[i32; 3]> = match (kind, block) {
@@ -1514,6 +1556,18 @@ impl Sim {
                     p.view = view;
                 }
             }
+            ToGame::SkinLayers { id, parts, left_handed } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    let hat = |parts: u8| parts & 0x40 != 0;
+                    let changed = hat(p.skin_parts) != hat(parts);
+                    (p.skin_parts, p.left_handed) = (parts, left_handed);
+                    p.effects_dirty = true;
+                    let uuid = p.snap.uuid;
+                    if changed {
+                        self.broadcast(Event::HatShown { uuid, on: hat(parts) });
+                    }
+                }
+            }
             ToGame::ChunkRadius { id, radius } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.chunk_radius = radius.clamp(2, 128);
@@ -1588,11 +1642,12 @@ impl Sim {
                 // A Bedrock spear's jab restarts the recharge itself (spear.rs); its swing at
                 // nothing may arrive first.
                 let jabs = |p: &Player| p.snap.edition == Edition::Bedrock && spear::is_spear(p.inv.held().info().name);
+                let Some(motion) = self.players.get(&id).map(|p| arm::Motion::attack(p.inv.held())) else { return };
+                self.arm_swing(id, false, motion, false);
                 if let Some(p) = self.players.get_mut(&id).filter(|p| reset && !jabs(p)) {
                     p.attack_ticker = 0;
                     p.melee.meter_armed = true;
                 }
-                self.broadcast(Event::Swing { id });
             }
             ToGame::SwingFor { id, source } => self.broadcast(Event::SwingFor { id, source, own: false }),
             ToGame::Dig { id, action, x, y, z, face, seq } => {
@@ -1611,6 +1666,7 @@ impl Sim {
                 let resend = resend && !self.brush_keeps_blocks(id, hand);
                 // Whoever clicks is behind the game events the click causes.
                 self.eng.actor = Some(id);
+                self.arm_click(id, hand);
                 self.plugin_clicked(Some(([x, y, z], face, cursor)));
                 self.use_item_on(id, hand, x, y, z, face, cursor, sneaking);
                 self.plugin_clicked(None);
@@ -1630,6 +1686,7 @@ impl Sim {
                 self.ack(id, seq);
             }
             ToGame::UseItem { id, hand, seq } => {
+                self.arm_click(id, hand);
                 self.use_item(id, hand);
                 self.ack(id, seq);
             }
@@ -1638,12 +1695,12 @@ impl Sim {
                 if let Some(p) = self.players.get_mut(&id) {
                     let slot = (slot as usize).min(8);
                     // `handleSetCarriedItem`: what the main hand was using is used no longer.
-                    let ends = slot != p.inv.selected && p.using.as_ref().is_some_and(|u| u.hand == 0);
-                    p.inv.selected = slot;
-                    if ends {
+                    let was = std::mem::replace(&mut p.inv.selected, slot);
+                    if slot != was && p.using.as_ref().is_some_and(|u| u.hand == 0) {
                         p.using = None;
                         self.broadcast(Event::Using { id, hand: None });
                     }
+                    self.plugin_hold_slot(id, was);
                 }
             }
             ToGame::SwapHands { id } => {
@@ -1658,7 +1715,9 @@ impl Sim {
                     let sel = p.inv.selected;
                     p.inv.set(sel, o);
                     p.inv.set(inventory::OFFHAND, h);
-                    p.using = None;
+                    if p.using.take().is_some() {
+                        self.broadcast(Event::Using { id, hand: None });
+                    }
                 }
             }
             ToGame::DropHeld { id, all } => {
@@ -1670,6 +1729,7 @@ impl Sim {
                     let n = if all { 64 } else { 1 };
                     let s = p.inv.remove(sel, n);
                     if !s.is_empty() {
+                        p.attack_ticker = 0;
                         self.toss(id, s);
                     }
                 }
@@ -1863,6 +1923,7 @@ impl Sim {
             ToGame::Attack { id, target } if self.within_border(target) => self.attack(id, target),
             ToGame::Attack { .. } => {}
             ToGame::InteractEntity { id, target, hand, at } => {
+                self.arm_click(id, hand);
                 if self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
                     self.interact_mob_at(id, target, hand, at)
                 }
@@ -2001,7 +2062,7 @@ impl Sim {
             self.world.spawn()
         };
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: world_spawn.yaw, pitch: world_spawn.pitch, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, gamemode: self.s.gamemode, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: world_spawn.dim, shoulders: [None; 2], list_name: None, chat_key: None };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, gamemode: self.s.gamemode, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), attrs: Default::default(), dim: world_spawn.dim, shoulders: [None; 2], list_name: None, chat_key: None };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -2332,6 +2393,7 @@ impl Sim {
             self.mob_boots_tick();
             self.fx_tick_mobs();
             self.tick_mobs();
+            self.plugin_targets();
             self.tick_touch();
             self.send_dragon_parts();
             self.entities_inside_blocks();
@@ -2696,6 +2758,7 @@ impl Sim {
         }
 
         // Hunger and natural regeneration (vanilla FoodData.tick).
+        let hungrier = difficulty != 0 && self.plugin_hunger(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let mut hurt_by_hunger = false;
         if p.survival_like() {
@@ -2703,7 +2766,7 @@ impl Sim {
                 p.exhaustion -= 4.0;
                 if p.saturation > 0.0 {
                     p.saturation = (p.saturation - 1.0).max(0.0);
-                } else if difficulty != 0 {
+                } else if hungrier {
                     p.food = p.food.saturating_sub(1);
                 }
                 p.health_dirty = true;
@@ -2764,8 +2827,9 @@ impl Sim {
     fn flush(&mut self) {
         self.send_block_changes();
         let mut equip = Vec::new();
+        let mut attributes = Vec::new();
         let mut looks = Vec::new();
-        let mut level_ups = Vec::new();
+        let (mut level_ups, mut levels) = (Vec::new(), Vec::new());
         let mut inv_changed = Vec::new();
         // Screens over another player's items (that player may be in another dimension).
         let guests: HashMap<i32, Vec<ItemStack>> = self.players.values().filter(|p| matches!(p.menu.sources.first(), Some(Store::Player { .. }))).map(|p| (p.snap.id, self.guest_items(p.snap.id))).collect();
@@ -2846,8 +2910,11 @@ impl Sim {
             }
             let now = p.equipment();
             if *p.snap.equipment != now {
-                p.snap.equipment = Arc::new(now);
-                equip.push((p.snap.id, p.snap.equipment.clone()));
+                let old = std::mem::replace(&mut p.snap.equipment, Arc::new(now));
+                let now = &p.snap.equipment;
+                let changed = (0..6).filter(|&i| old[i] != now[i]).fold(0u8, |m, i| m | 1 << i);
+                let swapped = changed & 3 == 3 && now[0] == old[1] && now[1] == old[0];
+                equip.push(Event::Equipment { id: p.snap.id, equipment: now.clone(), changed, swapped });
                 p.refresh_attrs();
             }
             if std::mem::take(&mut p.attrs_changed) {
@@ -2855,12 +2922,15 @@ impl Sim {
                 let speed = p.attr(super::attribute::MOVEMENT_SPEED) as f32;
                 let sent_speed = p.attrs_sent.iter().find(|a| a.id == super::attribute::MOVEMENT_SPEED).map(|a| a.value() as f32);
                 if !list.is_empty() || sent_speed != Some(speed) {
-                    p.send(Event::Attributes { list, speed });
+                    attributes.push((p.snap.id, list, speed));
+                    p.snap.attrs = Arc::new(p.attrs.iter().filter(|a| a.synced() && !a.is_default()).cloned().collect());
                 }
                 p.attrs_sent = p.attrs.clone();
             }
             // Others see the health too (in the look).
-            if std::mem::take(&mut p.effects_dirty) || p.health.max(0.0) != p.snap.look.health {
+            let seen = &p.snap.look;
+            let moved = p.health.max(0.0) != seen.health || p.absorption != seen.absorption || p.score != seen.score;
+            if std::mem::take(&mut p.effects_dirty) || moved {
                 let look = p.look();
                 if *p.snap.look != look {
                     p.snap.look = Arc::new(look);
@@ -2872,6 +2942,9 @@ impl Sim {
             }
             if std::mem::take(&mut p.xp_dirty) {
                 p.send(Event::Experience { progress: p.xp_progress, level: p.xp_level, total: p.xp_total });
+                if let Some(was) = p.level_told.replace(p.xp_level).filter(|&l| l != p.xp_level) {
+                    levels.push((p.snap.id, p.xp_level, was));
+                }
                 if let Some(volume) = p.level_up.take() {
                     level_ups.push(([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], volume));
                 }
@@ -2880,8 +2953,14 @@ impl Sim {
         for (pos, volume) in level_ups {
             self.level_up_sound(pos, volume);
         }
-        for (id, equipment) in equip {
-            self.broadcast(Event::Equipment { id, equipment });
+        for (id, level, was) in levels {
+            self.plugin_level(id, level, was);
+        }
+        for (id, list, speed) in attributes {
+            self.broadcast(Event::Attributes { id, list, speed });
+        }
+        for ev in equip {
+            self.broadcast(ev);
         }
         for (id, look) in looks {
             self.broadcast(Event::Look { id, look });
@@ -2966,7 +3045,9 @@ impl Sim {
                 if per_tick >= 1.0 {
                     self.destroy_block(id, x, y, z);
                 } else {
-                    p.dig = Some(DigState { x, y, z, state, start: self.tick, face: 1, stage: -1, finishing: false });
+                    let stage = (per_tick * 10.0) as i8;
+                    p.dig = Some(DigState { x, y, z, state, start: self.tick, face: 1, stage, finishing: false });
+                    self.broadcast(Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
                 }
             }
             Dig::Abort => {
@@ -3133,8 +3214,7 @@ impl Sim {
     }
 
     /// What a removed block's block entity leaves (vanilla `preRemoveSideEffects`): a
-    /// container's items spill, campfire food falls off, a furnace pops its experience, a
-    /// beacon powers down.
+    /// container's items spill, campfire food falls off, a furnace pops its experience.
     fn spill_block_entity(&mut self, [x, y, z]: [i32; 3], state: u16, be: &crate::nbt::Compound) {
         let name = registry().block_of(state).name;
         if let Some((_, holds)) = crate::data::blocks::holds(name) {
@@ -3151,10 +3231,7 @@ impl Sim {
                 self.drop_contents([x, y, z], items);
                 return;
             }
-            if name == "beacon" {
-                // Vanilla `setRemoved`.
-                self.broadcast_near(pos_f([x, y, z]), 16.0, beacon::sound([x, y, z], beacon::DEACTIVATE));
-            } else if campfire::is_campfire(name) {
+            if campfire::is_campfire(name) {
                 // Food on a campfire falls off (vanilla `preRemoveSideEffects`).
                 self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), 4));
             } else if name == "jukebox" {
@@ -3337,7 +3414,7 @@ impl Sim {
             // `FenceBlock.useWithoutItem`: a click on a fence ties what the player holds on
             // leads to it.
             if hand == 0 && mob::decor::knot::is_fence(clicked) && self.bind_player_mobs(id, [x, y, z]) {
-                self.broadcast(Event::Swing { id });
+                self.swing(id);
                 return self.adv_block_answers(id, [x, y, z]);
             }
             // Signs and the other blocks of interact.rs answer the click themselves.
@@ -3348,26 +3425,32 @@ impl Sim {
             }
             // Command blocks hand their data to operators in creative mode (cmdblock.rs).
             if self.command_block_use(id, [x, y, z], clicked) || self.game_master_block_use(id, [x, y, z], clicked) {
+                self.swing_java(id);
                 return self.adv_block_answers(id, [x, y, z]);
             }
             if let Some(kind) = menu::screen_of(registry().block_of(clicked).name) {
                 self.open_screen(id, kind, [x, y, z]);
+                self.swing_java(id);
                 return self.adv_block_answers(id, [x, y, z]);
             }
             let may_build = self.players.get(&id).is_some_and(|p| p.gamemode != 2);
             if self.redstone_use([x, y, z], clicked, may_build) {
+                // (A button that is in already takes the click without an answer.)
+                if kind::of(clicked) != Kind::Button || !kind::get_bool(clicked, "powered") {
+                    self.swing_java(id);
+                }
                 return self.adv_block_answers(id, [x, y, z]);
             }
             if self.vault_use(id, slot, [x, y, z], clicked) {
-                self.broadcast(Event::Swing { id });
+                self.swing_server(id);
                 return self.adv_used_on_block(id, [x, y, z], &stack);
             }
             if self.bell_use([x, y, z], clicked, face, cursor[1] as f64) {
-                self.broadcast(Event::Swing { id });
+                self.swing(id);
                 return self.adv_block_answers(id, [x, y, z]);
             }
             if self.plant_use([x, y, z], clicked, &stack) {
-                self.broadcast(Event::Swing { id });
+                self.swing(id);
                 return self.adv_block_answers(id, [x, y, z]);
             }
             // `RedStoneOreBlock.useItemOn`: the ore lights up; a block in hand is still
@@ -3375,7 +3458,7 @@ impl Sim {
             if redstone_ore::is_redstone_ore(clicked) {
                 self.redstone_ore_interact([x, y, z]);
                 if stack.info().block == crate::data::items::NONE {
-                    self.broadcast(Event::Swing { id });
+                    self.swing(id);
                     return self.adv_used_on_block(id, [x, y, z], &stack);
                 }
             }
@@ -3399,6 +3482,7 @@ impl Sim {
                     self.swing_sound(Some(id), clicked, [x, y, z], open);
                     self.game_event_at(if open { GameEvent::BlockOpen } else { GameEvent::BlockClose }, [x, y, z], GameCtx::by(id));
                 }
+                self.swing_java(id);
                 return self.adv_block_answers(id, [x, y, z]);
             }
         }
@@ -3410,7 +3494,7 @@ impl Sim {
             return;
         }
         if self.map_on_banner(&stack, [x, y, z], clicked) {
-            self.broadcast(Event::Swing { id });
+            self.swing(id);
             return self.adv_used_on_block(id, [x, y, z], &stack);
         }
         let info = stack.info();
@@ -3432,7 +3516,7 @@ impl Sim {
             self.brush_use_on(id, hand, [x, y, z], face);
             return self.adv_used_on_block(id, [x, y, z], &stack);
         }
-        if info.name.ends_with("_spawn_egg") {
+        if mob::own::hatched_by(&stack).is_some() {
             self.use_spawn_egg(id, slot, [x, y, z], clicked, face);
             return self.adv_used_on_block(id, [x, y, z], &stack);
         }
@@ -3461,7 +3545,7 @@ impl Sim {
         if info.name == "lead" && mob::decor::knot::is_fence(clicked) {
             // `LeadItem.useOn` (the fence itself passed: sneaking, or the off hand).
             if self.bind_player_mobs(id, [x, y, z]) {
-                self.broadcast(Event::Swing { id });
+                self.swing_server(id);
                 self.adv_used_on_block(id, [x, y, z], &stack);
             }
             return;
@@ -3533,7 +3617,7 @@ impl Sim {
                         p.inv.set(slot, s);
                     }
                 }
-                self.broadcast(Event::Swing { id });
+                self.swing_server(id);
             }
             return;
         }
@@ -3549,11 +3633,11 @@ impl Sim {
             }
             return;
         }
-        self.place_block_item(id, hand, slot, c, stack);
+        self.place_block_item(id, slot, c, stack);
     }
 
     /// `BlockItem.useOn`: the block in inventory slot `slot` goes where `c` says.
-    fn place_block_item(&mut self, id: i32, hand: u8, slot: usize, c: Ctx, stack: ItemStack) {
+    fn place_block_item(&mut self, id: i32, slot: usize, c: Ctx, stack: ItemStack) {
         let world = self.world.clone();
         let info = stack.info();
         // A plugin block's item places its block (the item itself is a plain carrier).
@@ -3615,10 +3699,10 @@ impl Sim {
                 let ev = Event::Sound { java: snd.place, bedrock: "", pos: pos_f([main.0, main.1, main.2]), volume: (snd.volume + 1.0) / 2.0, pitch: snd.pitch * 0.8 };
                 self.broadcast_near(pos_f([main.0, main.1, main.2]), 16.0, ev);
             }
-            self.swing_server(id, hand);
+            self.swing_server(id);
             return;
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
     }
 
     fn use_item(&mut self, id: i32, hand: u8) {
@@ -3655,7 +3739,7 @@ impl Sim {
             return;
         }
         let info = stack.info();
-        let item = stack.id;
+        let (item, hatches) = (stack.id, mob::own::hatched_by(stack).is_some());
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
@@ -3668,7 +3752,7 @@ impl Sim {
         if info.class == "PlaceOnFluidBlockItem" {
             return self.place_on_water(id, hand, None);
         }
-        if info.name.ends_with("_spawn_egg") {
+        if hatches {
             return self.use_spawn_egg_on_water(id, hand);
         }
         if info.consume_ticks == 0 && self.swap_equipment(id, hand) {
@@ -3710,7 +3794,7 @@ impl Sim {
     /// the eater get the sound (`Player.playSound` leaves the player itself out).
     fn bite(&mut self, id: i32, stack: ItemStack, drink: bool) {
         let Some(p) = self.players.get(&id) else { return };
-        let pos = [p.snap.pos.x, p.snap.pos.y + 1.5, p.snap.pos.z];
+        let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let sound = if drink {
             Event::Sound { java: "entity.generic.drink", bedrock: "", pos, volume: 0.5, pitch: fastrand::f32() * 0.1 + 0.9 }
         } else {
@@ -3752,10 +3836,11 @@ impl Sim {
         }
         p.send(Event::UseFinished { stack: stack.clone(), drink: info.use_anim == 2 });
         if info.food.is_some() {
-            // `FoodProperties.onConsume`: the burp, for everyone around and the eater.
+            // `FoodProperties.onConsume`: the burp, for everyone around (the eater's Java
+            // client makes its own).
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
             let pitch = 0.9 + fastrand::f32() * 0.1;
-            self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.player.burp", bedrock: "", pos, volume: 0.5, pitch });
+            self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java: "entity.player.burp", bedrock: "", pos, volume: 0.5, pitch });
             // Mojang's Bedrock server places it at the mouth.
             let mouth = [pos[0], pos[1] + 1.52, pos[2]];
             self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos: mouth, name: "burp", extra: -1 });
@@ -4063,7 +4148,7 @@ impl Sim {
             self.plugin_announce_death(id, message.clone());
         }
         let ev = Arc::new(Event::Died { id });
-        for o in self.players.values().filter(|o| o.snap.id != id) {
+        for o in self.players.values().filter(|o| o.snap.id != id || o.snap.edition == super::Edition::Java) {
             let _ = o.tx.send(ev.clone());
         }
         for s in drops {
@@ -4092,9 +4177,14 @@ impl Sim {
         // Back before the body was gone: its effects end now (`Player.remove`).
         self.player_effects_end(id);
         self.clear_effects(id);
+        let keep = self.s.keep_inventory;
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
         p.age = 0;
+        // (`restoreFrom`: the score goes with the inventory.)
+        if !keep && p.gamemode != 3 {
+            p.score = 0;
+        }
         // Breath, burning and freezing start over (crouching stays as the client has it).
         p.env = super::player::Env { sneaking: p.env.sneaking, air_sent: p.env.air_sent, ..Default::default() };
         p.effects_dirty = true;
@@ -4130,6 +4220,8 @@ impl Sim {
         p.send(Event::YouRespawned { pos: p.snap.pos, own: Box::new(p.spawn_info()) });
         // The new body's data for the player itself, as vanilla's new player sends it.
         p.send(Event::Look { id, look: p.snap.look.clone() });
+        self.border_sync(id);
+        self.tick_rate_sync(id);
         // A new body, also for those who still have the old one (`PlayerList.respawn`).
         self.take_body(id);
         self.track_players();
@@ -4167,9 +4259,9 @@ impl Sim {
     /// at the end of the tick (`track_entities`).
     pub(super) fn show_entity(&mut self, id: i32) {
         let Some(e) = self.entities.get(&id) else { return };
-        let (tracking, pos, snap) = (e.tracking(), e.pos, e.snapshot(id));
+        let (tracking, pos, snap, gift) = (e.tracking(), e.pos, e.snapshot(id), e.is_gift());
         for w in self.watchers() {
-            if w.sees(tracking, pos) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
+            if w.sees(tracking, pos) && !(gift && !w.java) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
                 if let Some(p) = self.players.get(&w.id) {
                     p.send(Event::EntitySpawned(snap.clone()));
                 }
@@ -4195,7 +4287,7 @@ impl Sim {
             seen.retain(|id| self.entities.contains_key(id));
             let (mut shown, mut hidden) = (Vec::new(), Vec::new());
             for (&id, e) in &self.entities {
-                let inside = w.sees(e.tracking(), e.pos);
+                let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift());
                 if inside && seen.insert(id) {
                     shown.push(e.snapshot(id));
                 } else if !inside && seen.remove(&id) {
@@ -4244,7 +4336,10 @@ impl Sim {
     pub(super) fn toss(&mut self, id: i32, stack: ItemStack) {
         self.drop_stats(id, &stack);
         let Some(stack) = self.plugin_drop_item(id, stack, false) else { return };
-        let Some(uuid) = self.players.get(&id).map(|p| p.snap.uuid) else { return };
+        let Some((uuid, java)) = self.players.get(&id).map(|p| (p.snap.uuid, p.snap.edition == Edition::Java)) else { return };
+        if java {
+            self.arm_swing(id, false, Default::default(), false);
+        }
         if let Some(e) = self.throw_item(id, stack, false).and_then(|i| self.entities.get_mut(&i)) {
             e.more_mut().thrower = Some(uuid);
         }
@@ -4262,9 +4357,38 @@ impl Sim {
         }
     }
 
+    /// `ItemEntity.makeFakeItem`: `/give` lets an item that nobody can pick up jump out of
+    /// the player for a moment. Mojang's Bedrock server shows nothing (`Entity::is_gift`).
+    pub(super) fn show_gift(&mut self, id: i32, stack: ItemStack) {
+        let Some((pos, vel)) = self.leaves_hand(id, false) else { return };
+        let mut e = Entity::new(Body::Item { stack, pickup_delay: NEVER_PICKED_UP });
+        (e.pos, e.vel, e.rot) = (pos, vel, [fastrand::f32() * 360.0, 0.0]);
+        (e.sent_pos, e.sent_vel) = (pos, vel);
+        e.age = GIFT_AGE;
+        self.add_entity(e);
+    }
+
+    /// Something given went into the inventory: heard at the player's feet on Java, at the
+    /// head on Bedrock.
+    pub(super) fn gift_sound(&mut self, id: i32) {
+        let Some(p) = self.players.get(&id) else { return };
+        let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        let head = [pos[0], pos[1] + 1.62, pos[2]];
+        let pitch = ((fastrand::f32() - fastrand::f32()) * 0.7 + 1.0) * 2.0;
+        self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.item.pickup", bedrock: "", pos, volume: 0.2, pitch });
+        self.broadcast_near(pos, 16.0, Event::LevelSound { pos: head, name: "pop", extra: -1, state: 0, entity: "" });
+    }
+
     /// `LivingEntity.createItemStackToDrop`: the item leaves the player the way they look,
     /// or any way (`scatter`). Its entity id.
     fn throw_item(&mut self, id: i32, stack: ItemStack, scatter: bool) -> Option<i32> {
+        let (pos, vel) = self.leaves_hand(id, scatter)?;
+        let item = self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 40 });
+        self.entities.contains_key(&item).then_some(item)
+    }
+
+    /// Where such an item starts, and how fast.
+    fn leaves_hand(&self, id: i32, scatter: bool) -> Option<([f64; 3], [f64; 3])> {
         let p = self.players.get(&id)?;
         let pp = p.snap.pos;
         let pos = [pp.x, p.eye()[1] - 0.3_f32 as f64, pp.z];
@@ -4278,8 +4402,7 @@ impl Sim {
             let r = 0.02 * fastrand::f64();
             [-yaw.sin() * pitch.cos() * 0.3 + a.cos() * r, -pitch.sin() * 0.3 + 0.1 + (fastrand::f64() - fastrand::f64()) * 0.1, yaw.cos() * pitch.cos() * 0.3 + a.sin() * r]
         };
-        let item = self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 40 });
-        self.entities.contains_key(&item).then_some(item)
+        Some((pos, vel))
     }
 
     /// Experience orbs worth `amount` in total (vanilla `ExperienceOrb.award`).

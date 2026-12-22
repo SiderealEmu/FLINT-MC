@@ -136,10 +136,10 @@ pub fn is_instant(id: u8) -> bool {
 /// 0 add / 2 multiply total).
 pub fn modifier(id: u8) -> Option<(&'static str, &'static str, f64, u8)> {
     Some(match id {
-        SPEED => ("movement_speed", "effect.speed", 0.2, 2),
-        SLOWNESS => ("movement_speed", "effect.slowness", -0.15, 2),
-        HASTE => ("attack_speed", "effect.haste", 0.1, 2),
-        MINING_FATIGUE => ("attack_speed", "effect.mining_fatigue", -0.1, 2),
+        SPEED => ("movement_speed", "effect.speed", 0.2f32 as f64, 2),
+        SLOWNESS => ("movement_speed", "effect.slowness", -0.15f32 as f64, 2),
+        HASTE => ("attack_speed", "effect.haste", 0.1f32 as f64, 2),
+        MINING_FATIGUE => ("attack_speed", "effect.mining_fatigue", -0.1f32 as f64, 2),
         STRENGTH => ("attack_damage", "effect.strength", 3.0, 0),
         JUMP_BOOST => ("safe_fall_distance", "effect.jump_boost", 1.0, 0),
         WEAKNESS => ("attack_damage", "effect.weakness", -4.0, 0),
@@ -354,6 +354,8 @@ impl Effect {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Look {
     pub invisible: bool,
+    /// In spectator mode: Java's own body is invisible then.
+    pub spectator: bool,
     pub glowing: bool,
     /// Every visible effect is ambient (a beacon's): fewer, fainter particles.
     pub ambient: bool,
@@ -375,6 +377,13 @@ pub struct Look {
     /// Arrows and bee stingers stuck in it (Java entity data 12 and 13).
     pub arrows: i32,
     pub stingers: i32,
+    /// What a player's settings say (Java entity data 15 and 16): the main hand, and which
+    /// layers of the skin show, a bit each.
+    pub left_handed: bool,
+    pub skin_parts: u8,
+    /// Absorption hearts and the score on the death screen (Java entity data 17 and 18).
+    pub absorption: f32,
+    pub score: i32,
 }
 
 /// `LivingEntity.arrowCount` and `stingerCount`: what sticks in a player or a mob falls out

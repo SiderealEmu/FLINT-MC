@@ -27,7 +27,7 @@ impl Sim {
             _ => return Err(CmdError::key("commands.summon.failed")),
         };
         let short = crate::command::reader::short_id(&name).to_string();
-        let Some(ty) = mob::types::by_name(&short) else {
+        let Some(ty) = mob::own::type_named(&short) else {
             return Err(CmdError::tr("argument.resource.not_found", vec![t(&name), t("minecraft:entity_type")]));
         };
         let info = mob::types::get(ty);
@@ -42,10 +42,11 @@ impl Sim {
         if self.s.difficulty == 0 && !info.has(MobType::PEACEFUL) {
             return Err(CmdError::key("commands.summon.failed.peaceful"));
         }
-        let data = match a.get("nbt") {
+        let mut data = match a.get("nbt") {
             Some(Arg::Compound(c)) => c.clone(),
             _ => crate::nbt::Compound::new(),
         };
+        crate::game::container::settle_entity(&mut data);
         // `tryAddFreshEntityWithPassengers` refuses a UUID already in the level.
         if let Some(Tag::IntArray(u)) = data.get("UUID")
             && super::select::ints_uuid(u).is_some_and(|u| self.ent_by_uuid(u).is_some())
@@ -65,8 +66,8 @@ impl Sim {
         if matches!(name, "item" | "experience_orb" | "tnt" | "falling_block") {
             return self.summon_simple(name, pos, &crate::nbt::Compound::new());
         }
-        let ty = mob::types::by_name(name).filter(|ty| mob::types::get(*ty).has(MobType::SUMMON))?;
-        Some(self.spawn_mob(ty, pos, mob::SpawnReason::Triggered, Some(fastrand::f32() * 360.0)))
+        let (ty, own) = mob::own::named(name).filter(|(ty, _)| mob::types::get(*ty).has(MobType::SUMMON))?;
+        Some(self.spawn_mob_of(ty, own, pos, mob::SpawnReason::Triggered, Some(fastrand::f32() * 360.0)))
     }
 
     // ---------------------------------------------------------------- movement

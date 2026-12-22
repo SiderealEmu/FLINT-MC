@@ -5,6 +5,7 @@
 use super::blocks::{SpawnClass, pathfindable_land, valid_spawn};
 use super::scene::Ent;
 use super::types::{Category, MobType, Placement};
+use super::own::OwnMob;
 use super::types_gen::base;
 use super::view::{BlockView, HM_WORLD_SURFACE};
 use super::{Cx, Difficulty, Mob, SpawnReason, attr, fluid};
@@ -12,6 +13,7 @@ use crate::data::behavior;
 use crate::data::blocks::{flag, registry};
 use crate::data::items::{Bits, datapack_json, tags};
 use crate::game::physics::Aabb;
+use crate::world::worldgen::feature::predicate::parse_biomes;
 use std::sync::OnceLock;
 
 /// The random numbers spawning draws: the level's random, or world generation's seeded one.
@@ -68,6 +70,8 @@ impl Count {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Entry {
     pub ty: u16,
+    /// The mob of a plugin's own that comes, made like `ty`.
+    pub own: Option<&'static OwnMob>,
     pub count: Count,
     pub weight: i32,
 }
@@ -101,7 +105,7 @@ impl List {
     }
     /// `WeightedList.contains`: the same type and group size (weights are not compared).
     pub fn contains(&self, e: &Entry) -> bool {
-        self.entries.iter().any(|x| x.ty == e.ty && x.count == e.count)
+        self.entries.iter().any(|x| x.ty == e.ty && x.count == e.count && x.own.map(|o| &o.id) == e.own.map(|o| &o.id))
     }
 
     fn parse(j: &serde_json::Value) -> List {
@@ -127,7 +131,7 @@ impl List {
             };
             let weight = e.get("weight").and_then(|v| v.as_i64()).unwrap_or(1) as i32;
             l.total += weight;
-            l.entries.push(Entry { ty, count, weight });
+            l.entries.push(Entry { ty, own: None, count, weight });
         }
         l
     }
@@ -141,7 +145,7 @@ pub struct Cost {
 }
 
 /// A biome's `natural_mob_spawns` and `creature_world_gen_spawn_probability` attributes.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Settings {
     lists: [Option<List>; 8],
     costs: Vec<(u16, Cost)>,
@@ -196,8 +200,43 @@ const CATEGORIES: [Category; 8] = [
     Category::Misc,
 ];
 
+/// The spawn settings of every biome with the plugins' own mobs among them; None when none of
+/// those turns up by itself.
+pub fn settings_with(mobs: &'static [OwnMob]) -> Option<Vec<Settings>> {
+    if mobs.iter().all(|m| m.spawns.is_empty()) {
+        return None;
+    }
+    let mut all: Vec<Settings> = (0..registry().biomes.len()).map(|b| plain_settings(b as u8).clone()).collect();
+    for (own, s) in mobs.iter().flat_map(|m| m.spawns.iter().map(move |s| (m, s))) {
+        let mut biomes = Vec::new();
+        for name in &s.biomes {
+            match parse_biomes(&serde_json::json!([name])) {
+                Ok(some) => biomes.extend(some),
+                Err(why) => log::error!("the mob {} does not turn up there: {why}", own.id),
+            }
+        }
+        biomes.sort_unstable();
+        biomes.dedup();
+        let count = if s.min == s.max { Count::Const(s.min) } else { Count::Uniform(s.min, s.max) };
+        for b in biomes {
+            let list = all[b as usize].lists[own.base().category.index()].get_or_insert_default();
+            list.total += s.weight;
+            list.entries.push(Entry { ty: own.ty, own: Some(own), count, weight: s.weight });
+        }
+    }
+    Some(all)
+}
+
 /// The spawn settings of a biome (by registry index).
 pub fn biome_settings(biome: u8) -> &'static Settings {
+    match crate::plugin::content::get().and_then(|c| c.mob_settings()) {
+        Some(all) if (biome as usize) < all.len() => &all[biome as usize],
+        _ => plain_settings(biome),
+    }
+}
+
+/// A biome's spawn settings as the data packs have them.
+fn plain_settings(biome: u8) -> &'static Settings {
     static S: OnceLock<Vec<Settings>> = OnceLock::new();
     let all = S.get_or_init(|| registry().biomes.iter().map(|(name, _)| Settings::parse(datapack_json(&format!("worldgen/biome/{name}")).as_ref())).collect());
     static NONE: OnceLock<Settings> = OnceLock::new();
@@ -739,7 +778,7 @@ mod tests {
 
     #[test]
     fn weighted_pick() {
-        let l = List { entries: vec![Entry { ty: 1, count: Count::Const(1), weight: 3 }, Entry { ty: 2, count: Count::Const(1), weight: 1 }], total: 4 };
+        let l = List { entries: vec![Entry { ty: 1, own: None, count: Count::Const(1), weight: 3 }, Entry { ty: 2, own: None, count: Count::Const(1), weight: 1 }], total: 4 };
         struct Seq(Vec<i32>);
         impl Rand for Seq {
             fn int(&mut self, _n: i32) -> i32 {

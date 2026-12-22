@@ -76,6 +76,7 @@ pub(super) enum Ib {
     Skull,
     /// Potent sulfur (springs.rs).
     Spring,
+    Beacon,
 }
 
 impl Ib {
@@ -132,6 +133,7 @@ fn table() -> &'static [Ib] {
                 "MovingPistonBlock" => Ib::MovingPiston,
                 c if c.ends_with("SkullBlock") || c.ends_with("HeadBlock") => Ib::Skull,
                 "PotentSulfurBlock" => Ib::Spring,
+                "BeaconBlock" => Ib::Beacon,
                 _ => Ib::None,
             })
             .collect()
@@ -217,7 +219,7 @@ impl Sim {
             Ib::Shelf => self.shelf_use(id, hand, slot, pos, state, face, cursor),
             Ib::Lectern => self.lectern_use(id, hand, slot, pos, state),
             // A suspicious block has no click of its own: the brush does the work.
-            Ib::Brushable | Ib::Conduit | Ib::CreakingHeart | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce | Ib::CoralBlock | Ib::Coral | Ib::SnifferEgg | Ib::Spring | Ib::MossCarpet | Ib::DriedGhast | Ib::Skull => Use::Pass,
+            Ib::Brushable | Ib::Conduit | Ib::CreakingHeart | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce | Ib::CoralBlock | Ib::Coral | Ib::SnifferEgg | Ib::Spring | Ib::Beacon | Ib::MossCarpet | Ib::DriedGhast | Ib::Skull => Use::Pass,
             Ib::Cauldron => self.cauldron_use(id, slot, pos, state),
             // One left behind without its block entity goes at a touch.
             Ib::MovingPiston if self.world.block_entity(pos[0], pos[1], pos[2]).is_none() => {
@@ -228,7 +230,7 @@ impl Sim {
             Ib::DragonEgg => self.dragon_egg_use(id, pos, state),
             Ib::Hive => self.hive_use(id, slot, pos, state),
             Ib::Pumpkin => self.pumpkin_use(id, slot, pos, state, face),
-            Ib::Light => self.light_use(id, hand, pos, state),
+            Ib::Light => self.light_use(id, pos, state),
             Ib::GolemStatue => self.statue_use(id, slot, pos, state),
         }
     }
@@ -414,6 +416,11 @@ impl Sim {
             if kind::block(old) != kind::block(new) {
                 self.spring_replaced(pos);
             }
+        } else if k == Ib::Beacon {
+            // `BeaconBlockEntity.setRemoved`, lit or not.
+            if kind::block(old) != kind::block(new) {
+                self.broadcast_near(pos_f(pos), 16.0, beacon::sound(pos, beacon::DEACTIVATE));
+            }
         } else if k.stores() && kind::block(old) != kind::block(new) {
             if let Some(c) = self.containers.remove(&pos) {
                 if flags & super::update::fl::SKIP_BE_SIDE_EFFECTS == 0 {
@@ -527,11 +534,6 @@ impl Sim {
                 p.inv.set(slot, s);
             }
         }
-    }
-
-    /// The arm swing of an outcome the server decided (vanilla `SUCCESS_SERVER`).
-    pub(super) fn swing_server(&self, id: i32, hand: u8) {
-        self.broadcast(Event::Fx(Fx::Swing { id, offhand: hand != 0 }));
     }
 
     /// A sound at a block: Java's sound event and Bedrock's resource pack sound name.

@@ -300,16 +300,19 @@ pub fn animal_interact(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack)
 }
 
 /// `Animal.spawnChildFromBreeding` and `finalizeSpawnChildFromBreeding`: `a` found `b`.
-/// Nothing happens if either already bred this tick (love is used up).
-pub fn spawn_child_from_breeding(a: &mut Mob, b: &mut Mob, cx: &mut Cx) {
-    if a.in_love <= 0 || b.in_love <= 0 || !a.alive() || !b.alive() {
-        return;
+/// Only the partner's love counts, as in `BreedGoal.canContinueToUse`: an animal that lost its
+/// own on the way (it was hurt) still breeds. Nothing happens if the two already bred this tick
+/// (the love is used up). Tells if they bred.
+pub fn spawn_child_from_breeding(a: &mut Mob, b: &mut Mob, cx: &mut Cx) -> bool {
+    if b.in_love <= 0 || !a.alive() || !b.alive() {
+        return false;
     }
     let beh = a.b;
     if beh.breed(a, b, cx) {
-        return;
+        return true;
     }
-    let Some(mut child) = beh.offspring(a, Some(b), cx) else { return };
+    let Some(mut child) = beh.offspring(a, Some(b), cx) else { return false };
+    super::super::own::like(a, &mut child);
     child.set_baby_age(child.b.baby_start_age());
     child.pos = a.pos;
     child.old_pos = a.pos;
@@ -326,6 +329,7 @@ pub fn spawn_child_from_breeding(a: &mut Mob, b: &mut Mob, cx: &mut Cx) {
         cx.push(Action::Xp { pos: a.pos, amount: xp });
     }
     cx.push(Action::Spawn(Spawned(Box::new(child))));
+    true
 }
 
 /// The goals of cows, chickens and other plain farm animals (`AbstractCow.registerGoals`).
@@ -1030,7 +1034,7 @@ impl Behavior for Sheep {
         if SHEEP_WOOL_DYES.has(item.id) && m.alive() && !sheep_sheared(m) {
             let Some(c) = crate::game::recipe::dye_color(item) else { return Interact::Pass };
             if c != sheep_color(m) {
-                cx.push(Action::SoundExcept { except: player.id, java: "item.dye.use", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0 });
+                cx.push(Action::SoundFrom { id: m.id, java: "item.dye.use", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 7, mob: None, except: Some(player.id) });
                 set_sheep_color(m, c);
                 return Interact::Consume(use_item(item, player));
             }
@@ -1057,7 +1061,7 @@ impl Behavior for Sheep {
 /// `Sheep.shear`: wool from the shearing loot table pops off, and the sheep is bare.
 /// `source` is the sound source (players 7, blocks 4 for dispensers).
 pub fn shear_sheep(m: &mut Mob, cx: &mut Cx, source: u8) {
-    cx.push(Action::Sound { java: "entity.sheep.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None, block: 0 });
+    cx.push(Action::SoundFrom { id: m.id, java: "entity.sheep.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None, except: None });
     let mut this = This::default();
     SHEEP.loot_this(m, &mut this);
     let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };

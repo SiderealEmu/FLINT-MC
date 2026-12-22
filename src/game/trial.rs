@@ -450,7 +450,7 @@ pub fn bedrock_trial_spawner(x: i32, y: i32, z: i32, be: Option<&Compound>) -> C
     c.insert("z", Tag::Int(z));
     c.insert("isMovable", Tag::Byte(1));
     let next = be.and_then(|b| b.compound("spawn_data")).and_then(SpawnData::load);
-    if let Some(t) = next.as_ref().and_then(|d| d.entity_name()).and_then(crate::game::mob::types::by_name).map(crate::game::mob::types::get) {
+    if let Some(t) = next.as_ref().and_then(|d| d.entity_name()).and_then(crate::game::mob::own::type_named).map(crate::game::mob::types::get) {
         if !t.bedrock.is_empty() {
             let mut d = Compound::new();
             d.insert("TypeId", Tag::String(t.bedrock.into()));

@@ -21,7 +21,7 @@ impl Sim {
             self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by(id));
             self.award_custom(id, crate::game::stats::custom::POT_FLOWER, 1);
             self.consume_one(id, slot);
-            self.broadcast(Event::Swing { id });
+            self.swing(id);
             return Use::Done;
         }
         if hand != 0 {
@@ -40,7 +40,7 @@ impl Sim {
             self.set_block(pos[0], pos[1], pos[2], pot.default, true);
             self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by(id));
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         Use::Bare
     }
 }

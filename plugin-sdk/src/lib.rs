@@ -52,18 +52,18 @@ pub mod bindings {
 pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockGrowth, BlockHolds, BlockInfo,
     BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks,
-    ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel,
-    CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot,
-    ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm,
-    ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker,
-    MenuClick, MenuItem, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash,
-    PluginInfo, PluginNeed, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
-    SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel,
-    ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
+    ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob,
+    CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchantment, Entity,
+    EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse,
+    InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool,
+    MapMarker, MenuClick, MenuItem, MobLook, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec, PlantSpec, Player,
+    PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner,
+    ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField,
+    Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
-    BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, HeldStage, ItemUse, Shot, TagKind,
+    BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, HeldStage, ItemUse, Shot, TagKind, TeleportCause,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -88,13 +88,13 @@ pub mod prelude {
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial,
         BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation,
-        CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition, Effect,
-        Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse,
-        ItemMenu, ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player,
-        PlayerItems, PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome,
+        CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition,
+        Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest,
+        HttpResponse, ItemMenu, ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome,
+        Player, PlayerItems, PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome,
         SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
-    pub use crate::{BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, Shot, TagKind};
+    pub use crate::{BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, Shot, TagKind, TeleportCause};
     pub use crate::{block_property, db, http, permission};
 }
 
@@ -266,6 +266,56 @@ pub trait Plugin: 'static {
     fn on_change_dimension(&mut self, player: Player, from: Dimension) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player is lying down in a bed (cancellable: they stay up).
+    fn on_sleep(&mut self, player: Player, bed: BlockPos) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player got up from a bed.
+    fn on_wake(&mut self, player: Player, bed: BlockPos) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is about to be teleported by a command, an ender pearl or a chorus fruit
+    /// (cancellable: they stay).
+    fn on_teleport(&mut self, player: Player, to: Location, cause: TeleportCause) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player turned to another slot of their hotbar (0 to 8).
+    fn on_hold_slot(&mut self, player: Player, slot: u32, was: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player's experience level changed.
+    fn on_level_change(&mut self, player: Player, level: u32, was: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is about to get hungrier, with `food` left (cancellable).
+    fn on_hunger(&mut self, player: Player, food: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player crafted something with the recipe `recipe` (once for each time it was used).
+    fn on_craft(&mut self, player: Player, item: ItemStack, recipe: String) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player enchanted an item at an enchanting table for `levels` levels.
+    fn on_enchant(&mut self, player: Player, item: ItemStack, levels: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player bought something from a villager or a wandering trader.
+    fn on_trade(&mut self, player: Player, trader: Entity, item: ItemStack) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player finished an advancement. `title`: what the screen calls it, if it is there.
+    fn on_advancement(&mut self, player: Player, advancement: String, title: Option<String>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is about to open the screen of a block or an entity: a chest, a furnace, a
+    /// villager's trades (cancellable: it stays shut).
+    fn on_open_container(&mut self, player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player closed the screen of a block or an entity.
+    fn on_close_container(&mut self, player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A player finished writing on a sign (`front` or back; the four lines). Cancel to
     /// keep the sign's text, or rewrite the lines.
     fn on_sign_change(&mut self, player: Player, pos: BlockPos, front: bool, lines: Vec<String>) -> SignOutcome {
@@ -311,6 +361,26 @@ pub trait Plugin: 'static {
     fn on_entity_death(&mut self, entity: Entity, killer: Option<i32>) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player tamed an animal.
+    fn on_tame(&mut self, player: Player, entity: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Two animals had a young one (or laid eggs: no `child`).
+    fn on_breed(&mut self, player: Option<Player>, parent: Entity, other: Entity, child: Option<Entity>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Someone is about to get on something (cancellable).
+    fn on_mount(&mut self, rider: Entity, vehicle: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Someone got off what they sat on (none: that is gone).
+    fn on_dismount(&mut self, rider: Entity, vehicle: Option<Entity>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A mob goes after someone (cancellable: it leaves them alone for five seconds).
+    fn on_target(&mut self, mob: Entity, target: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A projectile hit a block or an entity (`shooter`: who shot or threw it). Plugins
     /// only hear of it.
     fn on_projectile_hit(&mut self, projectile: Entity, shooter: Option<i32>, hit: ProjectileHit) -> Outcome {
@@ -324,6 +394,10 @@ pub trait Plugin: 'static {
     /// Something is about to explode: allow it, cancel it, or keep it from breaking blocks.
     fn on_explode(&mut self, at: Location, power: f32, source: Option<Entity>) -> ExplodeOutcome {
         ExplodeOutcome::Unhandled
+    }
+    /// The weather is about to turn (cancellable).
+    fn on_weather_change(&mut self, weather: Weather) -> Outcome {
+        Outcome::Unhandled
     }
     /// A block is about to change without a player placing or breaking it (cancellable
     /// unless the cause is a piston or `Other`). Called very often in busy worlds.
@@ -811,7 +885,7 @@ impl Entity {
 
 impl Content {
     /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land`,
-    /// `world_file` and `sound`.
+    /// `world_file`, `sound` and `mob`.
     pub fn new() -> Content {
         Content {
             items: Vec::new(),
@@ -824,6 +898,7 @@ impl Content {
             land: Vec::new(),
             world_files: Vec::new(),
             sounds: Vec::new(),
+            mobs: Vec::new(),
         }
     }
     /// A data pack file, by its path below `data/` (`gems/worldgen/biome/cave.json`). It
@@ -851,6 +926,11 @@ impl Content {
     /// A sound to play with `server::play_sound`.
     pub fn sound(mut self, sound: CustomSound) -> Content {
         self.sounds.push(sound);
+        self
+    }
+    /// A mob of the plugin's own, to spawn with `server::spawn_entity`.
+    pub fn mob(mut self, mob: CustomMob) -> Content {
+        self.mobs.push(mob);
         self
     }
     /// Something to put into newly made land: ore, flowers and the like.
@@ -934,6 +1014,112 @@ impl CustomSound {
     /// It takes longer than a few seconds, as music does.
     pub fn long(mut self) -> CustomSound {
         self.long = true;
+        self
+    }
+}
+
+impl CustomMob {
+    /// A mob of this plugin's own: its name within the plugin (`ruby_knight` makes
+    /// `<plugin id>:ruby_knight`), what players read, and the game's mob it moves, thinks and
+    /// is hit as (`"minecraft:zombie"`). It is that mob in every way until you say otherwise.
+    pub fn new(name: &str, display_name: &str, made_like: &str) -> CustomMob {
+        CustomMob {
+            name: name.to_string(),
+            display_name: display_name.to_string(),
+            made_like: made_like.to_string(),
+            look: MobLook::Same,
+            attributes: Vec::new(),
+            data: None,
+            drops: None,
+            experience: None,
+            fireproof: false,
+            burns_in_daylight: None,
+            sounds: MobSounds { ambient: None, hurt: None, death: None },
+            spawns: Vec::new(),
+            egg: None,
+        }
+    }
+    /// It looks like a person with this skin: PNG file bytes laid out as a player's skin
+    /// (64x64, with arms four pixels wide).
+    pub fn person(mut self, skin: &[u8]) -> CustomMob {
+        self.look = MobLook::Person(skin.to_vec());
+        self
+    }
+    /// The same with arms three pixels wide.
+    pub fn slim_person(mut self, skin: &[u8]) -> CustomMob {
+        self.look = MobLook::SlimPerson(skin.to_vec());
+        self
+    }
+    /// The base value of any attribute (`"minecraft:follow_range"`).
+    pub fn attribute(mut self, name: &str, base: f64) -> CustomMob {
+        self.attributes.push((name.to_string(), base));
+        self
+    }
+    /// How much it takes to kill it, in half hearts (a zombie has 20).
+    pub fn health(self, half_hearts: f64) -> CustomMob {
+        self.attribute("minecraft:max_health", half_hearts)
+    }
+    /// How fast it walks (a zombie 0.23, an iron golem 0.25, a horse about 0.225).
+    pub fn speed(self, speed: f64) -> CustomMob {
+        self.attribute("minecraft:movement_speed", speed)
+    }
+    /// How hard it hits with its bare hands, in half hearts, for a mob that does (a zombie 3).
+    pub fn damage(self, half_hearts: f64) -> CustomMob {
+        self.attribute("minecraft:attack_damage", half_hearts)
+    }
+    /// How big it is, times its usual size (0.0625 to 16).
+    pub fn size(self, times: f64) -> CustomMob {
+        self.attribute("minecraft:scale", times)
+    }
+    /// More that every new one is given, as `/summon` takes it:
+    /// `{equipment:{mainhand:{id:"minecraft:iron_sword"}}}`.
+    pub fn data(mut self, snbt: &str) -> CustomMob {
+        self.data = Some(snbt.to_string());
+        self
+    }
+    /// It drops between `min` and `max` of this item, in place of what the mob it is made
+    /// like drops. Say it once for each item.
+    pub fn drops(mut self, item: &str, min: u8, max: u8) -> CustomMob {
+        self.drops.get_or_insert_default().push(BlockDrop { item: item.to_string(), min, max });
+        self
+    }
+    /// It drops nothing but what it holds and wears.
+    pub fn drops_nothing(mut self) -> CustomMob {
+        self.drops = Some(Vec::new());
+        self
+    }
+    /// The experience a player gets for killing it.
+    pub fn experience(mut self, points: u32) -> CustomMob {
+        self.experience = Some(points);
+        self
+    }
+    /// Neither fire nor lava hurts it, and daylight does not set it on fire.
+    pub fn fireproof(mut self) -> CustomMob {
+        self.fireproof = true;
+        self
+    }
+    /// Whether daylight sets it on fire, as it does zombies.
+    pub fn burns_in_daylight(mut self, burns: bool) -> CustomMob {
+        self.burns_in_daylight = Some(burns);
+        self
+    }
+    /// The sounds it makes now and then, when it is hurt and when it dies: the game's
+    /// (`"minecraft:entity.villager.ambient"`) or your own (`"gems:growl"`); `""` is silence.
+    pub fn sounds(mut self, ambient: &str, hurt: &str, death: &str) -> CustomMob {
+        self.sounds = MobSounds { ambient: Some(ambient.to_string()), hurt: Some(hurt.to_string()), death: Some(death.to_string()) };
+        self
+    }
+    /// It turns up by itself in these biomes (`"minecraft:plains"`, `"#minecraft:is_forest"`),
+    /// `min` to `max` at once, when and where the game lets the mob it is made like. `weight`
+    /// is how often it is picked among the others there (a zombie has 90, an enderman 10).
+    pub fn spawns(mut self, biomes: &[&str], weight: u16, min: u8, max: u8) -> CustomMob {
+        self.spawns.push(MobSpawn { biomes: biomes.iter().map(|b| b.to_string()).collect(), weight, min, max });
+        self
+    }
+    /// It has a spawn egg with this picture (PNG file bytes, square, 16x16 to 64x64): an item
+    /// `<plugin id>:<name>_spawn_egg`.
+    pub fn egg(mut self, texture: &[u8]) -> CustomMob {
+        self.egg = Some(texture.to_vec());
         self
     }
 }
@@ -2000,6 +2186,10 @@ impl Location {
         let (yaw, pitch) = ((self.yaw as f64).to_radians(), (self.pitch as f64).to_radians());
         Vec3 { x: -yaw.sin() * pitch.cos(), y: -pitch.sin(), z: yaw.cos() * pitch.cos() }
     }
+    /// The point alone, for calls that know the dimension (`server::walk_to`).
+    pub fn point(&self) -> Vec3 {
+        Vec3 { x: self.x, y: self.y, z: self.z }
+    }
     /// The block this point is in.
     pub fn block(&self) -> BlockPos {
         BlockPos { dimension: self.dimension, x: self.x.floor() as i32, y: self.y.floor() as i32, z: self.z.floor() as i32 }
@@ -2713,6 +2903,60 @@ pub mod rt {
         }
         fn on_block_change(pos: BlockPos, old: String, new: String, cause: BlockCause) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_block_change(pos, old, new, cause))
+        }
+        fn on_sleep(player: Player, bed: BlockPos) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_sleep(player, bed))
+        }
+        fn on_wake(player: Player, bed: BlockPos) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_wake(player, bed))
+        }
+        fn on_teleport(player: Player, to: Location, cause: TeleportCause) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_teleport(player, to, cause))
+        }
+        fn on_hold_slot(player: Player, slot: u32, was: u32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_hold_slot(player, slot, was))
+        }
+        fn on_level_change(player: Player, level: u32, was: u32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_level_change(player, level, was))
+        }
+        fn on_hunger(player: Player, food: u32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_hunger(player, food))
+        }
+        fn on_craft(player: Player, item: ItemStack, recipe: String) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_craft(player, item, recipe))
+        }
+        fn on_enchant(player: Player, item: ItemStack, levels: u32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_enchant(player, item, levels))
+        }
+        fn on_trade(player: Player, trader: Entity, item: ItemStack) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_trade(player, trader, item))
+        }
+        fn on_advancement(player: Player, advancement: String, title: Option<String>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_advancement(player, advancement, title))
+        }
+        fn on_open_container(player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_open_container(player, screen, block, entity))
+        }
+        fn on_close_container(player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_close_container(player, screen, block, entity))
+        }
+        fn on_tame(player: Player, entity: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_tame(player, entity))
+        }
+        fn on_breed(player: Option<Player>, parent: Entity, other: Entity, child: Option<Entity>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_breed(player, parent, other, child))
+        }
+        fn on_mount(rider: Entity, vehicle: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_mount(rider, vehicle))
+        }
+        fn on_dismount(rider: Entity, vehicle: Option<Entity>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_dismount(rider, vehicle))
+        }
+        fn on_target(mob: Entity, target: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_target(mob, target))
+        }
+        fn on_weather_change(weather: Weather) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_weather_change(weather))
         }
         fn on_message(from: String, topic: String, payload: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_message(from, topic, payload))

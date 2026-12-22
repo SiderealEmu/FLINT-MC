@@ -14,7 +14,7 @@ use super::super::projectile as pj;
 use super::super::scene::Ent;
 use super::super::spawn::{self, Group};
 use super::super::types_gen::{attr, base, id as ty, meta};
-use super::super::{Action, Cx, Difficulty, Mob, OnHit, Spawned, combat, convert, slot};
+use super::super::{Action, Cx, Difficulty, Mob, OnHit, Spawned, combat, convert, own, slot};
 use super::zombie::{Affliction, halloween, wears_freeze_immune};
 use super::animal::ItemTag;
 use super::{Behavior, Interact, Kind};
@@ -98,7 +98,7 @@ impl Skeleton {
     /// `Skeleton.freezingTracker`: 140 ticks in powder snow without freeze-immune armour,
     /// then 300 more shaking, and the skeleton is a stray.
     fn tick_freezing(&self, m: &mut Mob, cx: &mut Cx) {
-        if self.kind != Sk::Skeleton || !m.alive() || m.no_ai {
+        if self.kind != Sk::Skeleton || !m.alive() || m.no_ai || !own::turns(m) {
             return;
         }
         let afflicted = m.in_powder_snow && !wears_freeze_immune(m);
@@ -344,7 +344,7 @@ pub fn sheared(m: &Mob) -> bool {
 
 /// `Bogged.shear`: mushrooms from the shearing loot table pop off its head.
 pub fn shear_bogged(m: &mut Mob, cx: &mut Cx, source: u8) {
-    cx.push(Action::Sound { java: "entity.bogged.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None, block: 0 });
+    cx.push(Action::SoundFrom { id: m.id, java: "entity.bogged.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None, except: None });
     let ctx = crate::game::loot::Ctx { origin: Some(m.pos), random: cx.scene.loot_dice(0), ..Default::default() };
     let y = m.pos[1] + m.bb().max[1] - m.bb().min[1];
     for drop in crate::game::loot::roll("shearing/bogged", &ctx) {
