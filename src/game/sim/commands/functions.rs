@@ -266,7 +266,7 @@ impl Functions {
         crate::game::recipe::install((tags_changed || !recipes.is_empty()).then_some(recipes));
 
         let tree = tree();
-        let ctx = ParseCtx { level: self.level };
+        let ctx = ParseCtx::new(self.level);
         self.fns.clear();
         for (fid, text) in sources {
             match parse_function(&fid, &text, tree, &ctx) {
@@ -652,7 +652,7 @@ impl Sim {
             }
         }
         let tree = tree();
-        let ctx = ParseCtx { level: self.cmd.admin.settings.function_permission_level };
+        let ctx = ParseCtx::new(self.cmd.admin.settings.function_permission_level);
         let mut out = Vec::with_capacity(f.entries.len());
         for e in &f.entries {
             match e {
@@ -1107,7 +1107,7 @@ mod tests {
     #[test]
     fn parses_functions() {
         let tree = tree();
-        let ctx = ParseCtx { level: 2 };
+        let ctx = ParseCtx::new(2);
         let f = parse_function("t:a", "# comment\n\nsay hi\nscoreboard players \\\n  set x y 1\n$say $(v)\n", tree, &ctx).unwrap();
         assert!(f.is_macro());
         assert_eq!(f.params, vec!["v"]);

@@ -364,7 +364,7 @@ fn api_pos([x, y, z]: [i32; 3], d: Dim) -> pl::BlockPos {
 
 /// The state a plugin names: a block id, or a state with some of its properties.
 fn named_state(block: &str) -> Option<u16> {
-    match crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx { level: 4 }) {
+    match crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx::new(4)) {
         Ok(Arg::Block(b)) => Some(b.state),
         _ => None,
     }
@@ -2765,7 +2765,7 @@ impl pl::Host for Sim {
 
     fn set_block(&mut self, pos: pl::BlockPos, block: &str) -> Result<(), String> {
         let at = self.plug_block(pos)?;
-        let Ok(Arg::Block(b)) = crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx { level: 4 }) else {
+        let Ok(Arg::Block(b)) = crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx::new(4)) else {
             return Err(format!("unknown block {block}"));
         };
         let old = self.world.get_block(pos.x, pos.y, pos.z);

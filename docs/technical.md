@@ -928,7 +928,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   sharing its command's, the default being vanilla's level): a player whose permissions
   give or take one reads their commands with a copy of vanilla's tree whose top-level
   levels are changed (0 given, 5 taken), so `/execute run` and completion follow it,
-  and their client is sent the same copy.
+  and their client is sent the same copy. `minecraft.command.selector` gives or takes `@a` and
+  the like inside commands.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.

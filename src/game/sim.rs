@@ -609,6 +609,8 @@ struct Sim {
     rules: super::rules::Rules,
     /// The world's random sequences (loot and `/random`).
     sequences: Arc<super::sequences::Sequences>,
+    /// The click on a block being handled did something (`use_item_on`).
+    block_answered: bool,
     /// World clocks (day/night) and weather.
     time: super::time::Time,
     /// Every mob and which players see it.
@@ -781,7 +783,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
+        let mut sim = Sim { rules, sequences, block_answered: false, time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
         Dim::every().for_each(|d| sim.border_moved(d));
@@ -3241,8 +3243,24 @@ impl Sim {
 
     // ---------- using items ----------
 
+    /// Vanilla `handleUseItemOn`: a click on a block, and the advancement trigger for one that
+    /// did anything.
     #[allow(clippy::too_many_arguments)]
     fn use_item_on(&mut self, id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool) {
+        let in_hand = |s: &Sim| s.players.get(&id).map(|p| if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }.clone()).unwrap_or_default();
+        let before = in_hand(self);
+        self.block_answered = false;
+        self.click_block(id, hand, x, y, z, face, cursor, sneaking);
+        if std::mem::take(&mut self.block_answered) {
+            // What is left of the stack that was used (nothing, if it became something else).
+            let left = in_hand(self);
+            let left = if left.id == before.id { left } else { ItemStack::EMPTY };
+            self.adv_block_used(id, commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], &left);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn click_block(&mut self, id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool) {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead || !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) || face > 5 {
@@ -3266,6 +3284,7 @@ impl Sim {
             // Spectators can look into containers, nothing else.
             if let Some(kind) = menu::screen_of(registry().block_of(world.get_block(x, y, z)).name) {
                 self.open_screen(id, kind, [x, y, z]);
+                self.block_answered = true;
             }
             return;
         }
@@ -3277,8 +3296,9 @@ impl Sim {
         // Beds and respawn anchors (bed.rs); `pass`: the block passed, the item is used.
         let pass = if !sneaking || both_empty {
             match self.respawn_block_use(id, hand, slot, [x, y, z], clicked) {
-                Some(true) => return self.adv_used_on_block(id, [x, y, z], &stack),
-                Some(false) => true,
+                Some(interact::Use::Done) => return self.adv_used_on_block(id, [x, y, z], &stack),
+                Some(interact::Use::Bare) => return self.adv_block_answers(id, [x, y, z]),
+                Some(interact::Use::Pass) => true,
                 None => false,
             }
         } else {
@@ -3287,29 +3307,31 @@ impl Sim {
         // Block interactions first (doors, gates...), unless sneaking with something in hand.
         if (!sneaking || both_empty) && !pass {
             if self.use_on_fire_block(id, slot, [x, y, z], clicked) {
-                return;
+                return self.adv_used_on_block(id, [x, y, z], &stack);
             }
             // `FenceBlock.useWithoutItem`: a click on a fence ties what the player holds on
             // leads to it.
             if hand == 0 && mob::decor::knot::is_fence(clicked) && self.bind_player_mobs(id, [x, y, z]) {
                 self.broadcast(Event::Swing { id });
-                return;
+                return self.adv_block_answers(id, [x, y, z]);
             }
             // Signs and the other blocks of interact.rs answer the click themselves.
-            if self.block_use(id, hand, slot, [x, y, z], clicked, face, cursor) == interact::Use::Done {
-                return self.adv_used_on_block(id, [x, y, z], &stack);
+            match self.block_use(id, hand, slot, [x, y, z], clicked, face, cursor) {
+                interact::Use::Done => return self.adv_used_on_block(id, [x, y, z], &stack),
+                interact::Use::Bare => return self.adv_block_answers(id, [x, y, z]),
+                interact::Use::Pass => {}
             }
             // Command blocks hand their data to operators in creative mode (cmdblock.rs).
             if self.command_block_use(id, [x, y, z], clicked) || self.game_master_block_use(id, [x, y, z], clicked) {
-                return;
+                return self.adv_block_answers(id, [x, y, z]);
             }
             if let Some(kind) = menu::screen_of(registry().block_of(clicked).name) {
                 self.open_screen(id, kind, [x, y, z]);
-                return;
+                return self.adv_block_answers(id, [x, y, z]);
             }
             let may_build = self.players.get(&id).is_some_and(|p| p.gamemode != 2);
             if self.redstone_use([x, y, z], clicked, may_build) {
-                return;
+                return self.adv_block_answers(id, [x, y, z]);
             }
             if self.vault_use(id, slot, [x, y, z], clicked) {
                 self.broadcast(Event::Swing { id });
@@ -3317,11 +3339,11 @@ impl Sim {
             }
             if self.bell_use([x, y, z], clicked, face, cursor[1] as f64) {
                 self.broadcast(Event::Swing { id });
-                return;
+                return self.adv_block_answers(id, [x, y, z]);
             }
             if self.plant_use([x, y, z], clicked, &stack) {
                 self.broadcast(Event::Swing { id });
-                return;
+                return self.adv_block_answers(id, [x, y, z]);
             }
             // `RedStoneOreBlock.useItemOn`: the ore lights up; a block in hand is still
             // placed, any other item is not used.
@@ -3329,7 +3351,7 @@ impl Sim {
                 self.redstone_ore_interact([x, y, z]);
                 if stack.info().block == crate::data::items::NONE {
                     self.broadcast(Event::Swing { id });
-                    return;
+                    return self.adv_used_on_block(id, [x, y, z], &stack);
                 }
             }
             if let Some(changes) = place::interact(&world, x, y, z, clicked, &c) {
@@ -3352,7 +3374,7 @@ impl Sim {
                     self.swing_sound(Some(id), clicked, [x, y, z], open);
                     self.game_event_at(if open { GameEvent::BlockOpen } else { GameEvent::BlockClose }, [x, y, z], GameCtx::by(id));
                 }
-                return;
+                return self.adv_block_answers(id, [x, y, z]);
             }
         }
         if stack.is_empty() || self.item_cools(id, hand) {
@@ -3364,63 +3386,80 @@ impl Sim {
         }
         if self.map_on_banner(&stack, [x, y, z], clicked) {
             self.broadcast(Event::Swing { id });
-            return;
+            return self.adv_used_on_block(id, [x, y, z], &stack);
         }
         let info = stack.info();
         if self.compass_use_on(id, slot, [x, y, z], clicked) {
             return;
         }
         if info.name == "debug_stick" {
-            return self.debug_stick(id, slot, [x, y, z], true);
+            self.debug_stick(id, slot, [x, y, z], true);
+            if self.game_master(id) {
+                self.adv_used_on_block(id, [x, y, z], &stack);
+            }
+            return;
         }
         if self.light_tnt_with_item(id, slot, [x, y, z], clicked) || self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
-            return;
+            return self.adv_used_on_block(id, [x, y, z], &stack);
         }
         if info.name == "brush" {
             // `BrushItem.useOn` (brush.rs).
             self.brush_use_on(id, hand, [x, y, z], face);
-            return;
+            return self.adv_used_on_block(id, [x, y, z], &stack);
         }
         if info.name.ends_with("_spawn_egg") {
             self.use_spawn_egg(id, slot, [x, y, z], clicked, face);
-            return;
+            return self.adv_used_on_block(id, [x, y, z], &stack);
         }
         if info.name == "end_crystal" {
-            self.use_end_crystal(id, slot, [x, y, z], clicked);
+            if self.use_end_crystal(id, slot, [x, y, z], clicked) {
+                self.adv_used_on_block(id, [x, y, z], &stack);
+            }
             return;
         }
         if info.name == "firework_rocket" {
-            self.use_firework_on(id, hand, [x, y, z], face, cursor);
+            if self.use_firework_on(id, hand, [x, y, z], face, cursor) {
+                self.adv_used_on_block(id, [x, y, z], &stack);
+            }
             return;
         }
         if info.name == "ender_eye" && self.use_ender_eye_on(id, slot, [x, y, z]) {
-            return;
+            return self.adv_used_on_block(id, [x, y, z], &stack);
         }
         if Self::hanging_of_item(info.name).is_some() {
             // `HangingEntityItem.useOn`: item frames and paintings go on the clicked face.
-            self.use_hanging_item(id, hand, [x, y, z], face);
+            if self.use_hanging_item(id, hand, [x, y, z], face) {
+                self.adv_used_on_block(id, [x, y, z], &stack);
+            }
             return;
         }
         if info.name == "lead" && mob::decor::knot::is_fence(clicked) {
             // `LeadItem.useOn` (the fence itself passed: sneaking, or the off hand).
             if self.bind_player_mobs(id, [x, y, z]) {
                 self.broadcast(Event::Swing { id });
+                self.adv_used_on_block(id, [x, y, z], &stack);
             }
             return;
         }
         if info.name == "armor_stand" {
             // `ArmorStandItem.useOn`.
-            self.use_armor_stand_item(id, hand, [x, y, z], face);
+            if self.use_armor_stand_item(id, hand, [x, y, z], face) {
+                self.adv_used_on_block(id, [x, y, z], &stack);
+            }
             return;
         }
         if info.name.ends_with("_cushion") {
             // `CushionItem.useOn`.
-            self.use_cushion_item(id, hand, [x, y, z], face, cursor);
+            if self.use_cushion_item(id, hand, [x, y, z], face, cursor) {
+                self.adv_used_on_block(id, [x, y, z], &stack);
+            }
             return;
         }
         if mob::vehicle::minecart::of_item(info.name).is_some() {
             // `MinecartItem.useOn`: on a rail it sets its cart down, elsewhere nothing.
-            self.use_minecart_item(id, hand, [x, y, z]);
+            if self.use_minecart_item(id, hand, [x, y, z]) {
+                self.adv_used_on_block(id, [x, y, z], &stack);
+            }
             return;
         }
         if let Some(ty) = Self::boat_of_item(info.name) {

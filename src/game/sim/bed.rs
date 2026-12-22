@@ -15,6 +15,7 @@
 //! places). Players only hear about it when the counts change, as in vanilla.
 
 use super::explosion::{Interaction, Special};
+use super::interact::Use;
 use super::update::*;
 use super::*;
 use crate::game::mob::view::{self, BlockView};
@@ -422,9 +423,9 @@ impl Sim {
     /// Right-click on a bed or respawn anchor (vanilla `useItemOn`, then `useWithoutItem`
     /// with the main hand). None: not one of these blocks; Some(true): done; Some(false):
     /// the block passed and the item in hand is used instead.
-    pub(super) fn respawn_block_use(&mut self, id: i32, hand: u8, slot: usize, at: P, state: u16) -> Option<bool> {
+    pub(super) fn respawn_block_use(&mut self, id: i32, hand: u8, slot: usize, at: P, state: u16) -> Option<Use> {
         match class(state) {
-            "BedBlock" | "StrawBedBlock" => Some(hand == 0 && self.bed_use(id, at, state)),
+            "BedBlock" | "StrawBedBlock" => Some(if hand == 0 && self.bed_use(id, at, state) { Use::Bare } else { Use::Pass }),
             "RespawnAnchorBlock" => Some(self.anchor_use(id, hand, slot, at, state)),
             _ => None,
         }
@@ -481,8 +482,8 @@ impl Sim {
     }
 
     /// `RespawnAnchorBlock.useItemOn` and `useWithoutItem`.
-    fn anchor_use(&mut self, id: i32, hand: u8, slot: usize, at: P, state: u16) -> bool {
-        let Some(p) = self.players.get_mut(&id) else { return true };
+    fn anchor_use(&mut self, id: i32, hand: u8, slot: usize, at: P, state: u16) -> Use {
+        let Some(p) = self.players.get_mut(&id) else { return Use::Pass };
         let charges = kind::get_int(state, "charges");
         let glowstone = |s: &ItemStack| !s.is_empty() && s.info().name == "glowstone";
         if glowstone(&p.inv.slots[slot]) && charges < 4 {
@@ -492,20 +493,20 @@ impl Sim {
                 p.inv.set(slot, s);
             }
             self.anchor_charge(at, state);
-            return true;
+            return Use::Done;
         }
         // Glowstone in the offhand: the main hand's item first, then the offhand charges it.
         if hand == 0 && glowstone(&p.inv.slots[inventory::OFFHAND]) && charges < 4 {
-            return false;
+            return Use::Pass;
         }
         if hand != 0 || charges == 0 {
-            return false;
+            return Use::Pass;
         }
         let dim = self.dim();
         if !dim_rules(dim).anchor_works {
             self.anchor_explode(at);
             self.broadcast(Event::Swing { id });
-            return true;
+            return Use::Bare;
         }
         let spawn = Spawn { dim, pos: at, yaw: 0.0, pitch: 0.0, forced: false };
         let old = self.players.get(&id).and_then(Spawn::of);
@@ -514,7 +515,7 @@ impl Sim {
             self.sound_at(center(at), "block.respawn_anchor.set_spawn", "respawn_anchor.set_spawn", 1.0, 1.0);
             self.broadcast(Event::Swing { id });
         }
-        true
+        Use::Bare
     }
 
     /// `RespawnAnchorBlock.charge`.

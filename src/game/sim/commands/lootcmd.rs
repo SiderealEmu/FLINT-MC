@@ -131,6 +131,12 @@ impl Sim {
         } else {
             src.pos
         };
+        let given = if fishing { super::lootctx::FISHING } else { super::lootctx::CHEST };
+        match a.get("loot_table") {
+            Some(Arg::Inline(IdOrInline::Inline(tag))) => super::lootctx::check("loot_table", &super::packs::tag_to_json(tag), given)?,
+            Some(Arg::Inline(IdOrInline::Id(id))) => super::lootctx::check("loot_table", &serde_json::Value::String(id.clone()), given)?,
+            _ => {}
+        }
         // Explorer maps (`exploration_map`) search for structures and make map data.
         let random = self.sequences.dice();
         let sim = std::cell::RefCell::new(&mut *self);

@@ -27,10 +27,10 @@ impl Sim {
         if hand != 0 {
             return Use::Pass;
         }
-        let Some(plant) = plant else { return Use::Done };
+        let Some(plant) = plant else { return Use::Bare };
         // The plant goes back to the player (`addItem`, else dropped at their feet); in
         // creative what does not fit is gone.
-        let Some(p) = self.players.get_mut(&id) else { return Use::Done };
+        let Some(p) = self.players.get_mut(&id) else { return Use::Bare };
         let creative = p.gamemode == 1;
         let rest = p.inv.add(ItemStack::new(plant.item, 1));
         if !rest.is_empty() && !creative {
@@ -41,6 +41,6 @@ impl Sim {
             self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by(id));
         }
         self.broadcast(Event::Swing { id });
-        Use::Done
+        Use::Bare
     }
 }
