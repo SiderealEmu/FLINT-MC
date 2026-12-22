@@ -253,11 +253,12 @@ impl Sim {
         let [x, y, z] = pos;
         let Some(mut be) = self.world.block_entity(x, y, z) else { return };
         let Some(table) = be.str("LootTable").map(str::to_string) else { return };
+        let seed = be.get("LootTableSeed").and_then(Tag::as_i64).unwrap_or(0);
         be.remove("LootTable");
         be.remove("LootTableSeed");
         let brusher = self.players.get(&id).map(|p| ((if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }).clone(), p.attr(crate::game::attribute::LUCK) as f32));
         let (tool, luck) = brusher.unwrap_or((ItemStack::EMPTY, 0.0));
-        let ctx = super::loot::Ctx { origin: Some([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]), tool: Some(&tool), luck, ..Default::default() };
+        let ctx = super::loot::Ctx { origin: Some([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]), tool: Some(&tool), luck, random: super::loot::Rand::seeded(seed), ..Default::default() };
         if let Some(item) = super::loot::roll(&table, &ctx).into_iter().find(|s| !s.is_empty()) {
             be.insert("item", Tag::Compound(item.to_nbt()));
         }

@@ -310,7 +310,6 @@ impl Sim {
             Ib::Pot => self.pot_placed(pos, stack),
             Ib::Bookshelf | Ib::Shelf => self.storage_placed(pos, stack),
             Ib::Lectern => self.lectern_placed(pos, stack),
-            Ib::GolemStatue => self.statue_placed(pos, stack),
             Ib::CoralBlock => self.coral_block_placed(pos),
             Ib::MossCarpet => self.moss_carpet_placed(pos),
             Ib::DriedGhast => {
@@ -334,7 +333,7 @@ impl Sim {
             }
             self.load_container(pos);
         }
-        self.unpack_loot(pos);
+        self.unpack_loot(pos, None);
         self.hopper_used.insert(pos, self.tick);
         self.containers.get_mut(&pos)
     }

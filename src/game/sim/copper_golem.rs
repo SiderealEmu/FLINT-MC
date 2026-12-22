@@ -290,11 +290,6 @@ impl Sim {
         self.world.set_block_entity(p[0], p[1], p[2], "copper_golem_statue", be);
     }
 
-    /// A statue placed from an item with a name.
-    pub(super) fn statue_placed(&mut self, p: P, stack: &ItemStack) {
-        self.name_statue(p, stack.component("custom_name"));
-    }
-
     /// `CopperGolemStatueBlock.useItemOn`, `WeatheringCopperGolemStatueBlock.useItemOn`: a
     /// click puts it in its next pose; an axe wakes a statue that has neither rust nor wax.
     pub(super) fn statue_use(&mut self, id: i32, slot: usize, p: P, state: u16) -> Use {

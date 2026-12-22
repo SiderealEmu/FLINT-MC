@@ -501,7 +501,7 @@ impl Sim {
         }
         for id in carts {
             if self.mobs.list.get(&id).is_some_and(|m| mob::vehicle::chest(m).is_some()) {
-                self.unpack_vehicle_loot(id);
+                self.unpack_vehicle_loot(id, None);
                 if let Some(chest) = self.mobs.list.get(&id).and_then(|m| mob::vehicle::chest(m)) {
                     return mc::fullness(&chest.items);
                 }
