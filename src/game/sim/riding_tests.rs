@@ -1,5 +1,6 @@
 //! Riding (riding.rs, mob/ride.rs).
 
+use super::brain_tests::nbt;
 use super::environment_tests::join;
 use super::redstone_tests::sim;
 use super::*;
@@ -74,6 +75,102 @@ fn turning_the_vehicle_turns_the_seat() {
     t.mobs.list.get_mut(&chicken).unwrap().yaw = 90.0;
     let at = ride::riding_position(&t.mobs.list[&chicken], 0, [0.0; 3]);
     assert!((at[0] - (0.5 - seat[2] as f64)).abs() < 1e-4, "{at:?}");
+}
+
+/// Villagers and wandering traders sit on the floor of a minecart, everybody else on its seat.
+#[test]
+fn villagers_sit_low_in_minecarts() {
+    let mut t = sim("riding-low");
+    for (i, (name, y)) in [("villager", 0.0), ("wandering_trader", 0.0), ("cow", 0.1875), ("zombie_villager", 0.1875)].into_iter().enumerate() {
+        let at = [i as f64 * 4.0 + 0.5, -60.0, 0.5];
+        let cart = mob_at(&mut t, "minecart", at);
+        // (Grown: one summoned without data may be a baby.)
+        let mob = t.summon_nbt(name, at, &nbt("{NoAI:1b}")).unwrap();
+        assert!(t.start_riding(mob, cart, true));
+        let want = y - t.mobs.list[&mob].t.vehicle[1] as f64;
+        assert!((mpos(&t, mob)[1] + 60.0 - want).abs() < 1e-6, "{name}: {:?}, not {want}", mpos(&t, mob));
+    }
+}
+
+/// The young have seats of their own, and small fish low ones.
+#[test]
+fn seats_of_the_young() {
+    let mut t = sim("riding-young");
+    let seats = [
+        ("cow", [0.0, 0.75, 0.0]),
+        ("cat", [0.0, 0.3125, 0.0]),
+        ("turtle", [0.0, 0.12, -0.075]),
+        ("nautilus", [0.0, 0.5, 0.0]),
+        ("happy_ghast", [0.0, 0.95, 0.40375]),
+        ("armadillo", [0.0, 0.39, 0.0]),
+        ("rabbit", [0.0, 0.4, 0.0]),
+        ("villager", [0.0, 0.98, 0.0]),
+        ("zombie", [0.0, 0.98, 0.0]),
+        ("horse", [0.0, 1.0325, 0.0]),
+        ("llama", [0.0, 0.81, -0.15]),
+        ("squid", [0.0, 0.5, 0.0]),
+        ("sulfur_cube", [0.0, 0.4821875, 0.0]),
+    ];
+    for (name, want) in seats {
+        let id = t.summon_nbt(name, [0.5, -60.0, 0.5], &nbt("{IsBaby:1b,Age:-24000,Size:0}")).unwrap();
+        let m = &t.mobs.list[&id];
+        let turned = ride::rotate(want, m.yaw);
+        assert!(near(m.b.seat(m, 0), turned), "{name}: {:?}, not {turned:?}", m.b.seat(m, 0));
+    }
+    let puffer = mob_at(&mut t, "pufferfish", [0.5, -60.0, 0.5]);
+    let m = &t.mobs.list[&puffer];
+    assert!(near(m.b.seat(m, 0), [0.0, 0.35, 0.0]), "{:?}", m.b.seat(m, 0));
+    // And they sit lower themselves.
+    let zombie = t.summon_nbt("husk", [0.5, -60.0, 0.5], &nbt("{IsBaby:1b}")).unwrap();
+    let m = &t.mobs.list[&zombie];
+    assert!(near(m.b.vehicle_point(m, 1.0), [0.0, 0.1875, 0.0]));
+}
+
+/// `/ride` puts anything on a chest cart, which picks up nothing by itself.
+#[test]
+fn chest_carts_carry_who_is_put_on_them() {
+    let mut t = sim("riding-chest-cart");
+    let (cart, cow) = (mob_at(&mut t, "chest_minecart", [0.5, -60.0, 0.5]), mob_at(&mut t, "cow", [3.5, -60.0, 0.5]));
+    assert!(t.start_riding(cow, cart, true));
+    assert!(near(mpos(&t, cow), [0.5, -59.8125, 0.5]), "{:?}", mpos(&t, cow));
+}
+
+/// A mob between two boats gets into the first of them and stays there.
+#[test]
+fn the_first_boat_has_the_mob() {
+    let mut t = sim("riding-two-boats");
+    super::brain_tests::calm(&mut t);
+    let (_p, _rx) = join(&mut t, [8.5, -60.0, 0.5]);
+    let boats = ["oak_boat", "oak_boat"].map(|b| mob_at(&mut t, b, [0.5, -60.0, 0.5]));
+    let cow = t.summon_nbt("cow", [0.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+    super::shulker_tests::run(&mut t, 3);
+    assert_eq!(t.mobs.list[&cow].vehicle, Some(boats[0]));
+}
+
+/// A cart that rides a wolf is not turned by it, although the wolf stands in its box.
+#[test]
+fn a_cart_on_a_wolf_keeps_its_heading() {
+    let mut t = sim("riding-cart-wolf");
+    super::brain_tests::calm(&mut t);
+    let (_p, _rx) = join(&mut t, [8.5, -60.0, 0.5]);
+    let wolf = t.summon_nbt("wolf", [0.5, -60.0, 0.5], &nbt("{NoAI:1b,Rotation:[40f,0f]}")).unwrap();
+    let cart = t.summon_nbt("chest_minecart", [0.5, -60.0, 0.5], &nbt("{Rotation:[40f,0f]}")).unwrap();
+    assert!(t.start_riding(cart, wolf, true));
+    super::shulker_tests::run(&mut t, 5);
+    assert_eq!(t.mobs.list[&cart].yaw, 40.0);
+}
+
+/// `AbstractHorse.addPassenger`: a rider looks where the horse's head does.
+#[test]
+fn riders_look_where_the_horse_looks() {
+    let mut t = sim("riding-looks");
+    let (horse, cow) = (mob_at(&mut t, "horse", [0.5, -60.0, 0.5]), mob_at(&mut t, "cow", [0.5, -60.0, 0.5]));
+    {
+        let h = t.mobs.list.get_mut(&horse).unwrap();
+        (h.yaw, h.head_yaw, h.pitch) = (10.0, 35.0, 5.0);
+    }
+    assert!(t.start_riding(cow, horse, true));
+    assert_eq!((t.mobs.list[&cow].yaw, t.mobs.list[&cow].pitch), (35.0, 5.0));
 }
 
 #[test]

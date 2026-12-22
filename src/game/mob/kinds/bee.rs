@@ -409,7 +409,7 @@ impl Behavior for Bee {
             && let Some(e) = flower_effect(item)
         {
             let left = use_item(item, player);
-            combat::add_effect(m, cx, e, None);
+            combat::add_effect(m, e);
             return Interact::Consume(left);
         }
         animal_interact(m, cx, player, item)

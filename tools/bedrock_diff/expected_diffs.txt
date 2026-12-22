@@ -57,10 +57,6 @@ join/join/CurrentStructureFeature (never-sent)  # only used for a debug overlay
 join/join/InventoryContent[window 124] (never-sent)  # Flint sends the cursor and crafting slots one by one (below)
 */InventorySlot[window 124 slot *] (only-flint)  # as above
 join/join/PlayerFog (never-sent)  # an empty fog list
-join/join/AvailableActorIdentifiers (never-sent)  # TODO: the list of entity ids is not sent; the game knows the vanilla ones
-join/join/CameraPresets (never-sent)  # TODO: camera presets (only /camera needs them)
-join/join/CameraAimAssistPresets (never-sent)  # TODO: aim assist presets (controller aim assist)
-join/join/CameraSpline (never-sent)  # TODO: camera splines (only /camera needs them)
 */UnlockedRecipes (never-sent)  # Flint leaves every recipe unlocked (recipesUnlock is false)
 */CreativeContent (only-flint)  # Flint sends the creative list to every player; Mojang only when it changes
 */CraftingData (only-flint)  # as above for recipes
@@ -214,7 +210,6 @@ summon/*/AddActor[mob zombie]:EntityMetadata.Flag.DoorBreaker (missing)  # chanc
 summon/*/AddActor[mob villager]:EntityMetadata.Variant (value)  # Mojang's villager is summoned with a random profession
 summon/*/AddActor[mob villager]:EntityMetadata.MaxTradeTier (value)  # chance, as above: a profession that trades nothing has no tiers
 summon/*/AddActor[mob villager]:EntityMetadata.TradeTarget (extra)  # as above
-summon/*/AddActor[mob wolf]:EntityMetadata.Flag.Angry (extra)  # chance: one that sees the skeleton at once is after it already as it appears
 summon/*/AddActor[mob slime]:EntityMetadata.* (value)  # slimes come in three sizes by chance
 summon/*/AddActor[mob*]:EntityMetadata.Flag.Baby (*)  # one in ten or so comes as a baby, with a baby's scale (the bodies of all kinds, grown and young, are compared by Flint's own tests with src/bedrock/mob_table.txt)
 summon/*/AddActor[mob*]:EntityMetadata.Scale (value)  # as above

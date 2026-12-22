@@ -173,8 +173,7 @@ impl Sim {
             } else {
                 Some(name.to_string())
             };
-            let v = holder.and_then(|h| self.score_of(&h, obj));
-            body = Some(Text::plain(v.map(|v| v.to_string()).unwrap_or_default()));
+            body = Some(holder.map_or(Text::empty(), |h| self.cmd.scores.shown(&h, obj)));
             c.remove("score");
         } else if let Some(path) = c.str("nbt").map(str::to_string) {
             body = Some(self.nbt_contents(&c, &path, src, target, depth)?);
@@ -397,7 +396,8 @@ impl Sim {
     }
 
     pub(super) fn cmd_seed(&mut self, src: &Source) -> CResult<i32> {
-        let seed = self.cmd.seed;
+        // (Worlds plugins make can have one of their own.)
+        let seed = if self.dim().is_spare() { self.world.seed() } else { self.cmd.seed };
         let text = Text::tr("chat.square_brackets", vec![Text::plain(seed.to_string()).color("green").copy_on_click(&seed.to_string()).hover(Text::key("chat.copy.click")).insertion(&seed.to_string())]);
         self.ok(src, Text::tr("commands.seed.success", vec![text]), false);
         Ok(seed as i32)

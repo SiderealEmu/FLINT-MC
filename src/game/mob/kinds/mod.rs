@@ -124,6 +124,8 @@ pub enum Kind {
     Chicken {
         egg_time: i32,
         jockey: bool,
+        flap_speed: f32,
+        next_flap: f32,
     },
     Parrot {
         flap_speed: f32,
@@ -325,9 +327,9 @@ pub trait Behavior: Sync + Send {
     fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
         super::ride::default_seat(m, index)
     }
-    /// `seat` for vehicles whose seats depend on who sits there (boats seat animals a
-    /// little further forward).
-    fn seat_for(&self, m: &Mob, index: usize, animal: bool) -> [f64; 3] {
+    /// `seat` for vehicles whose seats depend on who sits there, by its type (boats seat
+    /// animals a little further forward, carts have villagers on their floor).
+    fn seat_for(&self, m: &Mob, index: usize, who: u16) -> [f64; 3] {
         self.seat(m, index)
     }
     /// A player in the first seat steers (`getControllingPassenger` returns a player): the

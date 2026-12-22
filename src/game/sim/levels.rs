@@ -243,6 +243,11 @@ impl Sim {
         if from == d {
             return;
         }
+        // (A plugin can have removed the world the caller came from.)
+        let d = if d.there() { d } else { Dim::Overworld };
+        if from == d {
+            return;
+        }
         let mut l = match self.levels[d.index()].take() {
             Some(l) => l,
             None => Box::new(Level::new(self.worlds.get(d))),
@@ -264,7 +269,8 @@ impl Sim {
     /// while someone is in them or tickets (`/forceload`, portals, ender pearls) keep some
     /// of their chunks going.
     pub(super) fn level_ticks(&self, d: Dim) -> bool {
-        d == Dim::Overworld || self.players.any_in(d) || self.cmd.forced.any_in(d)
+        // (A plugin's new world is waited for only when somebody is in it.)
+        d == Dim::Overworld || self.players.any_in(d) || (self.cmd.forced.any_in(d) && !self.worlds.opening(d))
     }
 
     /// Whether a level that doesn't tick still has entities or working blocks in memory.

@@ -192,7 +192,7 @@ impl Sim {
     }
 
     /// What an entity holds and wears, in the order of `SLOTS`.
-    fn equipment_of(&self, id: i32) -> [Option<&ItemStack>; 8] {
+    pub(super) fn equipment_of(&self, id: i32) -> [Option<&ItemStack>; 8] {
         if let Some(p) = self.players.get(&id) {
             let s = |i: usize| Some(&p.inv.slots[i]);
             return [s(p.inv.selected), s(inventory::OFFHAND), s(inventory::FEET), s(inventory::LEGS), s(inventory::CHEST), s(inventory::HEAD), None, None];
@@ -705,7 +705,7 @@ impl Sim {
                 if self.players.contains_key(&id) {
                     self.add_effect(id, e);
                 } else if self.is_alive_being(id) {
-                    self.with_mob(id, |m, cx| mob::combat::add_effect(m, cx, e, None));
+                    self.with_mob(id, |m, _| mob::combat::add_effect(m, e));
                 }
             }
             Act::WearItem(n) => self.wear_in_use(item, n.at(level) as i32),

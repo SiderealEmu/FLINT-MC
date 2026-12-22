@@ -647,8 +647,22 @@ impl Sim {
         !t.player && self.mobs.list.get(&t.id).is_some_and(|o| pj::is_flown(o.ty))
     }
 
-    /// The living entities projectiles can hit whose boxes touch an area: the players, then the
-    /// mobs, the oldest first.
+    /// `getEntitiesOfClass(LivingEntity)`: who lives in an area, which boats, carts and end
+    /// crystals don't, and the dragon does as a whole.
+    fn living_in(&self, area: &Aabb) -> Vec<Target> {
+        let near = self.aims_in(area);
+        let mut out = self.targets_among(area, near.as_deref());
+        out.retain(|t| self.is_living(t.id, t.player));
+        self.each_mob_among(near.as_deref(), |m| {
+            if m.ty == ty::ENDER_DRAGON && !m.removed && m.alive() && m.bb().intersects(area) {
+                out.push(Target { id: m.id, player: false, bb: m.bb(), pos: m.pos });
+            }
+        });
+        out
+    }
+
+    /// What projectiles can hit whose boxes touch an area: the players, then the mobs, the
+    /// oldest first.
     pub(super) fn targets_in(&self, area: &Aabb) -> Vec<Target> {
         self.targets_among(area, self.aims_in(area).as_deref())
     }
@@ -1098,11 +1112,15 @@ impl Sim {
             breach: pj::weapon(m).map_or(0, |w| w.enchantment("breach")),
             name: t.player.then(|| self.mob_display_name(m)),
         };
-        if enchant_fx::any() { self.lend(m, |s| s.impact(shot, owner, t, kind, amount, push)) } else { self.impact(shot, owner, t, kind, amount, push) }
+        // (Who is hit may look at what hit it: closed shulkers and armoured withers mind arrows.)
+        if t.player && !enchant_fx::any() {
+            return self.impact(shot, owner, t, kind, amount, push);
+        }
+        self.lend(m, |s| s.impact(shot, owner, t, kind, amount, push))
     }
 
-    /// The projectile back among the entities while effects of data packs' enchantments run:
-    /// they may ask about it, or change it.
+    /// The projectile back among the entities while a mob is hit by it or effects of data packs'
+    /// enchantments run: they may ask about it, or change it.
     pub(super) fn lend<R>(&mut self, m: &mut Mob, f: impl FnOnce(&mut Sim) -> R) -> R {
         let id = m.id;
         let real = std::mem::replace(m, Mob::new(m.ty, id, m.pos, mob::SpawnReason::Triggered));
@@ -1511,9 +1529,9 @@ impl Sim {
     /// An effect on a player or a mob.
     pub(super) fn give_effect(&mut self, t: Target, e: crate::game::effect::Effect, source: Option<i32>) {
         if t.player {
-            self.apply_now_or_add(t.id, e);
+            self.add_effect_from(t.id, e, source);
         } else {
-            self.with_mob(t.id, |mm, cx| combat::add_effect(mm, cx, e, source));
+            self.with_mob(t.id, |mm, _| combat::add_effect(mm, e));
         }
     }
 
@@ -1989,7 +2007,7 @@ impl Sim {
     /// living entity within 4 blocks if there is one.
     fn dragon_breath(&mut self, m: &Mob, owner: Option<Owner>) {
         let mut at = m.pos;
-        for t in self.targets_in(&grow3(&m.bb(), 4.0, 2.0, 4.0)) {
+        for t in self.living_in(&grow3(&m.bb(), 4.0, 2.0, 4.0)) {
             if dist2(m.pos, t.pos) < 16.0 {
                 at = t.pos;
                 break;
@@ -2127,7 +2145,7 @@ impl Sim {
         // `affectEntitiesAround`: water hurts endermen, blazes, snow golems and striders and
         // puts out anything burning.
         if water {
-            for t in self.targets_in(&around) {
+            for t in self.living_in(&around) {
                 if dist2(m.pos, t.pos) >= 16.0 {
                     continue;
                 }
@@ -2141,6 +2159,13 @@ impl Sim {
                 }
             }
         }
+        if water {
+            for t in self.living_in(&around) {
+                if let Some(a) = self.mobs.list.get_mut(&t.id).filter(|a| a.ty == ty::AXOLOTL) {
+                    mob::kinds::axolotl::rehydrate(a);
+                }
+            }
+        }
         let effects = crate::game::effect::potion_effects(contents, 1.0);
         if m.ty == ty::SPLASH_POTION && !effects.is_empty() {
             let at = hit.pos();
@@ -2150,7 +2175,7 @@ impl Sim {
             };
             let duration_scale = item.component("potion_duration_scale").and_then(|t| t.as_f64()).unwrap_or(1.0);
             let margin = Self::margin(m);
-            for t in self.targets_in(&grow3(&moved, 4.0, 2.0, 4.0)) {
+            for t in self.living_in(&grow3(&moved, 4.0, 2.0, 4.0)) {
                 if !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| tm.t.name == "armor_stand") {
                     continue;
                 }
@@ -2231,7 +2256,7 @@ impl Sim {
             return;
         }
         let owner = self.cloud_owner(m);
-        for t in self.targets_in(&m.bb()) {
+        for t in self.living_in(&m.bb()) {
             if !t.player && self.mobs.list.get(&t.id).is_none_or(|tm| tm.t.name == "armor_stand" || !effects.iter().any(|e| combat::can_be_affected(tm, e))) {
                 continue;
             }

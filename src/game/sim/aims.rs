@@ -120,10 +120,12 @@ pub(super) fn shot_to_hit(m: &Mob) -> bool {
     HIT.contains(&m.ty)
 }
 
-/// Every box of a mob that a shot may hit.
+/// Every box of a mob that a shot may hit, and the dragon's whole one, for what a potion or a
+/// cloud reaches.
 fn boxes(m: &Mob, mut f: impl FnMut(Aabb)) {
     if let Some(d) = mob::dragon::dragon(m) {
         (0..mob::dragon::part::COUNT).for_each(|i| f(d.part_box(i)));
+        f(m.bb());
     } else if m.t.has(MobType::LIVING) || m.pickable_object() || shot_to_hit(m) {
         f(m.bb());
     }

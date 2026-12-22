@@ -1736,8 +1736,7 @@ impl Conn {
         });
     }
 
-    pub(super) fn velocity_event(&mut self, v: [f64; 3]) {
-        let id = self.id;
+    pub(super) fn velocity_event(&mut self, id: i32, v: [f64; 3]) {
         self.send(SET_ACTOR_MOTION, |b| {
             b.uvar64(id as u64);
             b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);
@@ -1844,11 +1843,7 @@ impl Conn {
         let (p, v) = (e.pos, e.vel);
         let gravity = entity_flags(e);
         // A name that always shows (Java shows the others only on what can be aimed at).
-        let name = e.look.as_ref().filter(|l| l.name_visible).and_then(|l| l.name.as_ref()).map(|n| {
-            let mut s = String::new();
-            item::plain_text(n, &mut s);
-            s
-        });
+        let name = e.look.as_ref().filter(|l| l.name_visible).and_then(|l| l.name.as_ref()).map(|n| crate::text::Text((**n).clone()).to_bedrock());
         match &e.kind {
             EntityKind::Item(s) => {
                 let s = s.clone();
@@ -2354,11 +2349,7 @@ impl Conn {
                         b.u8(d.rot & 15);
                         b.u8(d.x as u8);
                         b.u8(d.y as u8);
-                        let mut label = String::new();
-                        if let Some(n) = &d.name {
-                            crate::bedrock::item::plain_text(n, &mut label);
-                        }
-                        b.str(&label);
+                        b.str(&d.name.as_ref().map(|n| crate::text::Text((*n).clone()).to_bedrock()).unwrap_or_default());
                         b.i32_le(color as i32);
                     }
                 }

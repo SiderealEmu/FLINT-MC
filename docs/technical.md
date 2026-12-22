@@ -717,7 +717,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   list entry that is taken off the list again at once, so the mannequin never shows among
   the players. The skin is found the way a Java client finds it: the profile's own skin, or
   a name or an id alone looked up at Mojang (off the game loop, kept an hour); otherwise
-  the default skin. A new profile sends the new skin.
+  the one of the game's own skins that Java picks by the id. A `texture`, `cape` or `model`
+  in the profile goes before those, and hidden layers are cut out of the picture. Another
+  profile or other layers send the new skin. The description stands where Bedrock has a
+  player's score, a left-handed one holds its things in the other hand (Bedrock's players
+  are all right-handed), and one posed asleep is told that it sleeps in the block it is in.
 - Dropped items and experience orbs in fire, lava and cactus, as in vanilla 26.4.1: both
   have 5 health; fire sets them alight for 8 seconds and lava for 15, burning takes a
   point every second, fire a point a tick (soul fire two), lava four, cactus one, so an
@@ -810,7 +814,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   plugin. A patch for one of the world's own dimensions is applied to the saved entry as the
   world opens (`world/dimgen.rs`) and not saved. The packs stand in the order the plugins
   start, and `plugin_packs::clashes` finds the files and keys two of them set differently.
-- Dimensions (`world/dim.rs`) are a list settled as the world opens. Everything that differs
+- Dimensions (`world/dim.rs`) are a list settled as the world opens, with 64 places behind
+  it for worlds that plugins make while the server runs. Everything that differs
   between them (sky, weather, night, build heights, beds, portals, coordinate scale) goes by
   the dimension's type, and each has its own chunks, border, force-loaded chunks and saves.
   Bedrock clients are told of a pack's dimensions as they join (DimensionData), each with its
@@ -991,7 +996,20 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   with their versions, what it does not go with, what it offers, and whether it wants to be
   asked first (protection) or last (logs). A plugin whose needs are not met stays off with
   the reason and what to do about it, and the rest run. The plan is made from the files alone, so `/plugins check` can say what a changed
-  folder would do. Commands go by `/<plugin>:<name>` as well, so a name two plugins want is
+  folder would do. A plugin can make a world while the server runs (`world/made.rs`,
+  `game/sim/plugin_worlds.rs`): it takes one of the spare places in the list of dimensions,
+  what it is made of is written to `data/flint/plugin_worlds.json` in the form a data pack
+  has it, and its generator is set up on a thread of its own, so nobody waits. The reader of
+  a dimension's facts takes no lock: each place points at facts that are never changed or
+  freed, and everything worked out from them once (`dim::PerDim`) carries the number of the
+  world it was worked out for, so a place that is used again never shows what the last one
+  had. A world a plugin removes goes between two ticks, when nothing of the game is in the
+  middle of anything there; its files are first moved aside in one step, so nothing
+  of it is ever in a new world of that name, wherever the server is stopped. Worlds are
+  numbered as they are made, and a player's save has the number beside the name: whoever
+  left in a world that is gone is not put into the next one of its name. Chunks a plugin holds are force-loaded chunks with the
+  plugin's name beside them, and are not saved as such.
+  Commands go by `/<plugin>:<name>` as well, so a name two plugins want is
   never lost. Blocks of a plugin that is not there are kept: a chunk holds them as bedrock
   beside a list of what they were (`src/world/missing.rs`), and saving writes them back
   under their own names.
@@ -1025,6 +1043,9 @@ Flint does not ship Mojang's game files. On its first start it downloads Minecra
 `cache/vanilla-26.4.1/` (about 6 MB): the structure templates, the vanilla data pack (loot
 tables, recipes, world generation) and the English text. The jar is not kept. To use a jar you
 already have, set `FLINT_SERVER_JAR=/path/to/server.jar`; `FLINT_VANILLA_DIR` moves the cache.
+The skins Java clients have built in are not in the server jar: the first time a Bedrock
+player is to see one, Flint reads that picture (about 1 KB) out of the client jar at Mojang,
+after its table of contents (3.5 MB, once). `FLINT_CLIENT_JAR` names a jar to take them from.
 Tests read the same cache, so the first `cargo test` downloads the jar too.
 
 Players then join the server in one of two ways:
@@ -1598,6 +1619,30 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Who fights whom.** [`tools/parity/pair_sweep.py`](../tools/parity/pair_sweep.py) shuts every
   kind of mob in a dark room with every other kind (3,403 pairs, 144 rooms at a time) and compares
   who has lost how much after two, five and ten seconds, and how far apart they stand.
+- **Items, effects and armour.** [`tools/parity/grid_sweep.py`](../tools/parity/grid_sweep.py)
+  sets 400 pairs of a mob and a thing next to each other at a time, in a frozen game: 165 items at
+  the feet of every mob in six states and shot at it by a dispenser in four, all 40 effects for
+  three seconds, strong, and on one that is then killed, and one blow of each kind at 19 kinds of
+  armour. 140,000 pairs take a few minutes. Of the items it says who takes what and drops what for
+  it; the servers agree on all of them but for random drops.
+- **Breeding.** [`tools/parity/breed_sweep.py`](../tools/parity/breed_sweep.py) shuts 188 couples in
+  love in a room each (every animal, its variants, pets of two owners, sheep of every two colours,
+  and those that may not) and compares when a young one is born, its looks, genes, owner, collar and
+  attributes, how long the parents rest, the experience, eggs and spawn. A run takes half a minute;
+  what is rolled needs dozens of runs, and shows as how often each value comes up.
+- **Appearing.** [`tools/parity/spawn_sweep.py`](../tools/parity/spawn_sweep.py) summons 200 of
+  each kind with nothing said about them in 27 biomes and difficulties, in a frozen game, and
+  compares how often each variant, size, piece of gear, enchantment, health, rider and left hand
+  comes up. A scene takes about ten seconds on Flint and half a minute on vanilla.
+- **Riding.** [`tools/parity/ride_sweep.py`](../tools/parity/ride_sweep.py) sits everything that
+  lives, boats and carts on everything else (14,641 pairs), grown, young, small and large, and
+  compares who may ride whom, where each of the two is and which way it looks. A scene takes a
+  minute and a half.
+- **Being shot at.** [`tools/parity/shot_sweep.py`](../tools/parity/shot_sweep.py) lets 38 kinds
+  of arrows, potions, fireballs, wind charges, rockets, fangs, clouds and falling things go at
+  everything that lives, boats and carts, shot by nobody, by another of their kind, by a zombie
+  and by a pet of the same owner: 4,800 pairs a scene in half a minute. It reads health, speed,
+  place, fire and effects of the target, the shooter and what is left of the shot.
 - **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
   one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
   dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those
@@ -1879,7 +1924,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (448 checks) and `bplugin.js` (202 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (459 checks) and `bplugin.js` (208 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1887,8 +1932,9 @@ identity, so a login naming a player who is already on the console is taken as a
   [`bank`](../plugin-sdk/examples/bank/src/lib.rs),
   [`bakery`](../plugin-sdk/examples/bakery/src/lib.rs),
   [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs),
-  [`staff`](../plugin-sdk/examples/staff/src/lib.rs) and
-  [`herald`](../plugin-sdk/examples/herald/src/lib.rs) plugins from a Java and a Bedrock
+  [`staff`](../plugin-sdk/examples/staff/src/lib.rs),
+  [`herald`](../plugin-sdk/examples/herald/src/lib.rs) and
+  [`arena`](../plugin-sdk/examples/arena/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and
@@ -1980,6 +2026,11 @@ identity, so a login naming a player who is already on the console is taken as a
   rides a boat, tames a wolf, breeds cows, starves, is hunted by a zombie and sees rain come:
   the plugin tells of each once, and what it forbids does not happen (on Bedrock: teleports,
   slots, a chest, a bed, a boat and crafting).
+  With the arena plugin players go into a world made on the spot, with the floor the plugin
+  laid and all the chunks around them, meet there, are put out of it when it is thrown away,
+  go into the next one of the same name and into one with land of another seed; whoever left
+  the server in a world that is gone comes back at the world spawn, and after a restart of the
+  server the arena, what was built in it and who stood in it are still there.
   The gems plugin's recipes craft a wand
   and nine rubies in the inventory grid (on Bedrock from the recipe in CraftingData, with
   an empty grid refused), a real recovery compass does not stand in for a ruby, a blast

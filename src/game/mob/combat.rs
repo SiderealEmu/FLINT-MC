@@ -178,7 +178,7 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
         }
     }
     if m.health <= 0.0 {
-        if !try_totem(m, cx) {
+        if !try_totem(m, cx, d.kind) {
             if full {
                 match m.own.and_then(|o| o.death.as_deref()) {
                     Some(sound) => own_sound(m, cx, sound),
@@ -309,7 +309,8 @@ fn dealt_stat(cx: &mut Cx, d: &Damage, which: u32, amount: f32) {
     }
 }
 
-fn set_absorption(m: &mut Mob, a: f32) {
+/// `setAbsorptionAmount`: never more than its attribute allows.
+pub fn set_absorption(m: &mut Mob, a: f32) {
     m.absorption = a.clamp(0.0, m.attr(attr::MAX_ABSORPTION) as f32);
 }
 
@@ -434,19 +435,19 @@ pub fn knockback(m: &mut Mob, power: f64, mut xd: f64, mut zd: f64, blow: Option
     m.vel = [v[0] / 2.0 - kx, if m.on_ground { (0.4f64).min(v[1] / 2.0 + power) } else { v[1] }, v[2] / 2.0 - kz];
 }
 
-/// A totem of undying in either hand saves the mob (`checkTotemDeathProtection`).
-fn try_totem(m: &mut Mob, cx: &mut Cx) -> bool {
+/// A totem of undying in either hand saves the mob (`checkTotemDeathProtection`), but not from
+/// `/kill` and the void.
+fn try_totem(m: &mut Mob, cx: &mut Cx, kind: DamageKind) -> bool {
+    if kind.bypasses_invulnerability() {
+        return false;
+    }
     for s in [slot::MAINHAND, slot::OFFHAND] {
-        if m.equipment[s].info().name == "totem_of_undying" {
+        if let Some(effects) = effect::death_protection(&m.equipment[s]) {
             let mut st = m.equipment[s].clone();
-            st.count -= 1;
-            m.set_item(s, if st.count == 0 { ItemStack::EMPTY } else { st });
+            st.shrink(1);
+            m.set_item(s, st);
             m.set_health(1.0);
-            m.effects.clear();
-            m.effects_dirty = true;
-            add_effect(m, cx, Effect::new(effect::REGENERATION, 900, 1), None);
-            add_effect(m, cx, Effect::new(effect::ABSORPTION, 100, 1), None);
-            add_effect(m, cx, Effect::new(effect::FIRE_RESISTANCE, 800, 0), None);
+            super::consume::run_effects(m, cx, effects);
             cx.push(Action::EntityEvent { id: m.id, event: 35 });
             return true;
         }
@@ -656,30 +657,40 @@ pub fn can_be_affected(m: &Mob, e: &Effect) -> bool {
     m.b.can_be_affected(m, e)
 }
 
-/// Add or merge an effect (`addEffect`). Returns whether anything changed.
-pub fn add_effect(m: &mut Mob, cx: &mut Cx, new: Effect, _source: Option<i32>) -> bool {
+/// `LivingEntity.addEffect`: a new effect, or one merged into the running one. True if that
+/// changed anything. Instant effects run like the others (`/effect give` and tipped arrows
+/// give them a duration, and they act on every tick of it).
+pub fn add_effect(m: &mut Mob, new: Effect) -> bool {
     if !can_be_affected(m, &new) {
         return false;
     }
-    if effect::is_instant(new.id) {
-        apply_instant(m, cx, new.id, new.amplifier);
-        return true;
-    }
-    let changed = match m.effects.iter().position(|e| e.id == new.id) {
+    let (id, amplifier) = (new.id, new.amplifier);
+    let running = match m.effects.iter().position(|e| e.id == id) {
         None => {
-            m.effects.push(new.clone());
-            true
+            m.effects.push(new);
+            Some(amplifier)
         }
-        Some(i) => m.effects[i].update(&new),
+        Some(i) => m.effects[i].update(&new).then(|| m.effects[i].amplifier),
     };
-    if new.id == effect::ABSORPTION {
-        let a = m.absorption.max(4.0 * (new.amplifier as f32 + 1.0));
+    if let Some(amplifier) = running {
+        m.effects_dirty = true;
+        set_effect_modifier(m, id, Some(amplifier));
+    }
+    // `onEffectStarted`, with the new effect's level, merged or not.
+    if id == effect::ABSORPTION {
+        let a = m.absorption.max(4.0 * (amplifier as f32 + 1.0));
         set_absorption(m, a);
     }
-    if changed {
-        effects_changed(m);
+    running.is_some()
+}
+
+/// A potion's effect (`PotionContents.applyToLivingEntity`): instant ones act at once.
+pub fn take_potion_effect(m: &mut Mob, cx: &mut Cx, e: Effect) {
+    if effect::is_instant(e.id) {
+        apply_instant(m, cx, e.id, e.amplifier);
+    } else {
+        add_effect(m, e);
     }
-    changed
 }
 
 /// Remove an effect (milk, death); true if it was there.
@@ -688,7 +699,7 @@ pub fn remove_effect(m: &mut Mob, id: u8) -> bool {
         return false;
     };
     m.effects.remove(i);
-    effects_changed(m);
+    effect_gone(m, id);
     true
 }
 
@@ -697,36 +708,38 @@ pub fn remove_all_effects(m: &mut Mob) -> bool {
     if m.effects.is_empty() {
         return false;
     }
-    m.effects.clear();
-    effects_changed(m);
+    for e in std::mem::take(&mut m.effects) {
+        effect_gone(m, e.id);
+    }
     true
 }
 
-/// What others see of it follows at the end of the tick (`updateDirtyEffects`).
-fn effects_changed(m: &mut Mob) {
+/// `onEffectsRemoved`. What others see of it follows at the end of the tick
+/// (`updateDirtyEffects`).
+fn effect_gone(m: &mut Mob, id: u8) {
     m.effects_dirty = true;
-    refresh_effect_attrs(m);
+    set_effect_modifier(m, id, None);
 }
 
-/// Attribute modifiers from effects (speed, slowness, strength...).
-pub fn refresh_effect_attrs(m: &mut Mob) {
-    for i in 0..effect::COUNT as u8 {
-        if let Some((a, id, _, _)) = effect::modifier(i) {
-            if let Some(a) = crate::game::attribute::by_name(a) {
-                m.attrs.remove_modifier(a, &format!("minecraft:{id}"));
-            }
-        }
+/// The attribute modifier of an effect that began, changed its level or ended (speed,
+/// slowness, strength...). It is saved with the attributes, and loading an effect alone does
+/// not bring it (`MobEffect.addAttributeModifiers`).
+pub fn set_effect_modifier(m: &mut Mob, id: u8, amplifier: Option<u8>) {
+    let Some((name, modifier, amount, op)) = effect::modifier(id) else { return };
+    let Some(a) = crate::game::attribute::by_name(name).filter(|a| m.attrs.has(*a)) else { return };
+    let modifier = format!("minecraft:{modifier}");
+    m.attrs.touch(a);
+    match amplifier {
+        Some(amp) => m.attrs.set_modifier(a, modifier, amount * (amp as f64 + 1.0), op),
+        None => m.attrs.remove_modifier(a, &modifier),
     }
-    for e in m.effects.clone() {
-        if let Some((a, id, amount, op)) = effect::modifier(e.id) {
-            if let Some(a) = crate::game::attribute::by_name(a) {
-                m.attrs.set_transient(a, format!("minecraft:{id}"), amount * (e.amplifier as f64 + 1.0), op);
-            }
-        }
+    // `onAttributeUpdated`: what no longer fits is lost.
+    let (health, absorption) = (m.max_health(), m.attr(attr::MAX_ABSORPTION) as f32);
+    if a == attr::MAX_HEALTH && m.health > health {
+        m.set_health(health);
     }
-    let max = m.max_health();
-    if m.health > max {
-        m.set_health(max);
+    if a == attr::MAX_ABSORPTION && m.absorption > absorption {
+        set_absorption(m, absorption);
     }
 }
 
@@ -769,7 +782,6 @@ pub fn tick_effects(m: &mut Mob, cx: &mut Cx) {
     }
     let age = m.age as i32;
     let mut i = 0;
-    let mut changed = false;
     let mut acts: Vec<(u8, u8)> = Vec::new();
     while i < m.effects.len() {
         let e = &m.effects[i];
@@ -782,24 +794,19 @@ pub fn tick_effects(m: &mut Mob, cx: &mut Cx) {
                 acts.push((e.id, e.amplifier));
             }
         }
-        if !keep {
-            m.effects.remove(i);
-            changed = true;
-            continue;
-        }
-        let (running, switched) = m.effects[i].count_down();
+        let (running, switched) = if keep { m.effects[i].count_down() } else { (false, false) };
         if !running {
-            m.effects.remove(i);
-            changed = true;
+            let gone = m.effects.remove(i);
+            effect_gone(m, gone.id);
             continue;
         }
-        changed |= switched;
+        if switched {
+            m.effects_dirty = true;
+            let e = &m.effects[i];
+            set_effect_modifier(m, e.id, Some(e.amplifier));
+        }
         i += 1;
     }
-    if changed {
-        effects_changed(m);
-    }
-    let undead = m.tagged("inverted_healing_and_harm");
     for (id, amp) in acts {
         match id {
             effect::REGENERATION => {
@@ -818,7 +825,6 @@ pub fn tick_effects(m: &mut Mob, cx: &mut Cx) {
             effect::INSTANT_HEALTH | effect::INSTANT_DAMAGE => apply_instant(m, cx, id, amp),
             _ => {}
         }
-        let _ = undead;
     }
 }
 

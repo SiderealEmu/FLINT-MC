@@ -316,7 +316,7 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
     // other gear can mean other goals.)
     if new.ai.brain.is_none() && new.equipment == old.equipment && new.ai.same_goals(&old.ai) {
         new.ai = old.ai;
-        new.target = old.target;
+        (new.target, new.unfit_target) = (old.target, old.unfit_target);
     }
 }
 
@@ -330,8 +330,7 @@ fn load_living(m: &mut Mob, c: &Compound) {
     m.effects = c.list("active_effects").map_or_else(Vec::new, |l| l.iter().filter_map(|t| crate::game::effect::Effect::read(t.as_compound()?)).collect());
     m.effects_dirty = !m.effects.is_empty();
     if m.effects_dirty {
-        // What the effects do to its attributes is not saved, and clients see their particles.
-        super::combat::refresh_effect_attrs(m);
+        // Clients see their particles. (What they do to its attributes is saved with those.)
         m.refresh_look();
     }
     // (One that says nothing of its health has all of it.)

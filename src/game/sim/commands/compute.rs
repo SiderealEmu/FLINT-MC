@@ -18,8 +18,6 @@ impl Sim {
             Some(Arg::Inline(IdOrInline::Inline(t))) => Some(t.clone()),
             _ => None,
         };
-        // Vanilla validates the provider before making the context for floats, after it
-        // for integers.
         if float {
             let provider = self.float_provider_arg(named.as_deref(), tag.as_ref())?;
             let ctx = self.compute_ctx(a, &p, src)?;
@@ -59,32 +57,25 @@ impl Sim {
     fn float_provider_arg(&self, named: Option<&str>, tag: Option<&crate::nbt::Tag>) -> CResult<FloatP> {
         let provider = match (named, tag) {
             (Some(id), _) => pred::registry_entry("context_float_provider", id).map(|t| pred::float_provider(&t)),
-            (_, Some(t)) => Some(pred::direct_float(t)),
+            (_, Some(t)) => Some(pred::direct_float(&pred::plain(t))),
             _ => None,
         };
-        match provider {
-            Some(Ok(f)) if !f.needs_enchantment_level() => Ok(f),
-            _ => Err(CmdError::key("argument.resource.validation_failed")),
-        }
+        provider.and_then(Result::ok).ok_or_else(|| CmdError::key("argument.resource.validation_failed"))
     }
 
     fn int_provider_arg(&self, named: Option<&str>, tag: Option<&crate::nbt::Tag>) -> CResult<IntP> {
         let provider = match (named, tag) {
             (Some(id), _) => pred::registry_entry("context_int_provider", id).map(|t| pred::int_provider(&t)),
-            (_, Some(t)) => Some(pred::direct_int(t)),
+            (_, Some(t)) => Some(pred::direct_int(&pred::plain(t))),
             _ => None,
         };
-        match provider {
-            Some(Ok(f)) if !f.needs_enchantment_level() => Ok(f),
-            _ => Err(CmdError::key("argument.resource.validation_failed")),
-        }
+        provider.and_then(Result::ok).ok_or_else(|| CmdError::key("argument.resource.validation_failed"))
     }
 }
 
 /// `Mth.floor(float)`.
 fn mth_floor(v: f32) -> i32 {
-    let i = v as i32;
-    if v < i as f32 { i - 1 } else { i }
+    v.floor() as i32
 }
 
 fn exact(named: Option<&str>, v: i32) -> Text {

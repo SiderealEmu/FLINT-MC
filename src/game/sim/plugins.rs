@@ -192,8 +192,16 @@ pub(super) fn api_dim(d: Dim) -> pl::Dimension {
     }
 }
 
+/// A block state as plugins write it, with what is in it if they say so.
+pub(super) fn block_input(block: &str) -> Result<crate::command::args::BlockInput, String> {
+    match crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx::new(4)) {
+        Ok(Arg::Block(b)) => Ok(b),
+        _ => Err(format!("unknown block {block}")),
+    }
+}
+
 /// The dimension a plugin means. (A number that stands for none is the overworld.)
-fn game_dim(d: pl::Dimension) -> Dim {
+pub(super) fn game_dim(d: pl::Dimension) -> Dim {
     match d {
         pl::Dimension::Overworld => Dim::Overworld,
         pl::Dimension::Nether => Dim::Nether,
@@ -514,10 +522,11 @@ impl Sim {
         self.with_plugins(|rt, h| rt.enable_all(h));
     }
 
-    /// Stop the plugins (shutdown).
-    pub(super) fn stop_plugins(&mut self) {
+    /// Stop the plugins (shutdown). Worlds they want gone go, but for those in `in_use`.
+    pub(super) fn stop_plugins(&mut self, in_use: &[Dim]) {
         self.with_plugins(|rt, h| rt.disable_all(h));
         self.plugin_screens_clear();
+        self.plugin_worlds_go(in_use);
     }
 
     /// Lend the simulation to the plugins for one call (None: no plugins, or they are
@@ -671,7 +680,7 @@ impl Sim {
     }
 
     /// A block position plugins may change: inside the world and loaded.
-    fn plug_block(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
+    pub(super) fn plug_block(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
         let d = game_dim(pos.dimension);
         if !(d.min_y()..d.max_y()).contains(&pos.y) || pos.x.abs() >= 30_000_000 || pos.z.abs() >= 30_000_000 {
             return Err("outside the world".into());
@@ -1560,6 +1569,10 @@ impl Sim {
 
     /// Run plugin timers that are due (every tick, also while nobody is online).
     pub(super) fn plugin_tick(&mut self) {
+        // (First: a task that waits for a world to go finds its name free, however short.)
+        if !self.plugins.doomed.is_empty() {
+            self.plugin_worlds_go(&[]);
+        }
         if !self.plugins.news.is_empty() {
             self.plugin_news();
         }
@@ -1581,6 +1594,9 @@ impl Sim {
         }
         if !self.plugins.arrived.is_empty() {
             self.plugin_structures_tick();
+        }
+        if !self.plugins.awaited.is_empty() {
+            self.plugin_chunks_tick();
         }
     }
 
@@ -1754,7 +1770,7 @@ impl Sim {
     /// `/plugins reload`), and tell the player who asked for it and the log.
     pub(super) fn reload_plugins(&mut self, ready: Option<pl::Ready>, player: Option<i32>) {
         let origin = player.map_or(Origin::Quiet, Origin::Player);
-        self.stop_plugins();
+        self.stop_plugins(&[]);
         let s = self.plugin_settings.clone();
         let mut rt = ready.and_then(|r| pl::Runtime::start(&s, r)).map(Box::new);
         if let (Some(new), Some(old)) = (&mut rt, self.plugins.runtime()) {
@@ -1842,6 +1858,22 @@ impl pl::Host for Sim {
             scale: d.coordinate_scale(),
         };
         Dim::all().map(info).collect()
+    }
+
+    fn create_world(&mut self, plugin: &str, world: &pl::NewWorld) -> Result<pl::Dimension, String> {
+        self.plug_create_world(plugin, world).map(api_dim)
+    }
+
+    fn remove_world(&mut self, plugin: &str, world: pl::Dimension) -> Result<(), String> {
+        self.plug_remove_world(plugin, game_dim(world))
+    }
+
+    fn hold_chunks(&mut self, plugin: &str, chunks: &[pl::ChunkPos]) -> Result<(), String> {
+        self.plug_hold_chunks(plugin, chunks)
+    }
+
+    fn release_chunks(&mut self, plugin: &str, chunks: &[pl::ChunkPos]) {
+        self.plug_release_chunks(plugin, chunks)
     }
 
     // ---------- players ----------
@@ -2838,14 +2870,16 @@ impl pl::Host for Sim {
 
     fn set_block(&mut self, pos: pl::BlockPos, block: &str) -> Result<(), String> {
         let at = self.plug_block(pos)?;
-        let Ok(Arg::Block(b)) = crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx::new(4)) else {
-            return Err(format!("unknown block {block}"));
-        };
+        let b = block_input(block)?;
         let old = self.world.get_block(pos.x, pos.y, pos.z);
         self.place_input(&b, at, false);
         self.update_neighbours_on_block_set(at, old);
         self.send_block_changes();
         Ok(())
+    }
+
+    fn fill_blocks(&mut self, from: pl::BlockPos, to: pl::BlockPos, block: &str) -> Result<u32, String> {
+        self.plug_fill_blocks(from, to, block)
     }
 
     fn set_block_property(&mut self, pos: pl::BlockPos, name: &str, value: &str) -> Result<(), String> {

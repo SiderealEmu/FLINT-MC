@@ -36,6 +36,8 @@
 # and frost, names in the player list, and its own words for joining, leaving and dying.
 # With the herald plugin (plugin-sdk/examples/herald) too, it does what players do (sleep,
 # craft, trade, ride, tame, starve...) and checks that the plugin hears of it and can stop it.
+# With the arena plugin (plugin-sdk/examples/arena) too, it goes into worlds made and thrown
+# away on the spot, and back.
 # With the bakery plugin (plugin-sdk/examples/bakery) too, it looks after the plugins as an
 # owner does: what needs what, /plugins check, off and on, and, when FLINT_RESTART holds a
 # command that starts the server again with the same world, a plugin that is away for a while.
@@ -46,8 +48,8 @@
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
-# The parts are warden, gems, permissions, items, menus, bank, staff, news and care; all of them when
-# none is named. Each needs only what it names, so with a server each they can run at the same time.
+# The parts are warden, gems, permissions, items, menus, bank, staff, names, news, worlds and care;
+# all of them when none is named. Each needs only what it names, so with a server each they can run at the same time.
 import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
 import javabot
@@ -3490,6 +3492,8 @@ def news(op):
     expect(len(hungry) > 1 and all('PlugOp gets hungrier' in t for t in hungry) and len(left) > 1 and len(set(left)) == 1 and all(t.endswith('forbidden') for t in full),
            f'a player gets hungrier, and no more when a plugin says so ({hungry}, {full})')
     op.run('effect give PlugOp minecraft:saturation 1 20 true', 0.3)
+    # (Nobody else about who hunts the player already, or a slime to bump into.)
+    op.run('gamerule spawn_mobs false', 0.2); op.run('kill @e[type=!player]', 0.5)
     forbid('hunting'); op.chat.clear()
     summon('zombie', (x + 4, y, z), '{IsBaby:0b,PersistenceRequired:1b,Tags:["news"]}')
     life = op.health if hasattr(op, 'health') else 20.0
@@ -3498,10 +3502,10 @@ def news(op):
     for _ in range(24):   # it looks for someone again after five seconds
         if 'a zombie goes after PlugOp' in after: break
         after += heard(0.5)
-    op.run('gamemode creative', 0.3); op.run('kill @e[tag=news]', 0.3)
+    op.run('gamemode creative', 0.3); op.run('kill @e[tag=news]', 0.3); op.run('gamerule spawn_mobs true', 0.2)
     mine = lambda lines: [t for t in lines if t.startswith('a zombie goes after')]
     expect(mine(alone) and all(t.endswith('but that is forbidden') for t in mine(alone)) and len(mine(alone)) <= 2 and unhurt and mine(after)[-1:] == ['a zombie goes after PlugOp'],
-           f'a zombie leaves a player alone, or goes after them ({alone}, {after}, health {life} -> {getattr(op, "health", None)})')
+           f'a zombie leaves a player alone, or goes after them ({alone}, {after}, unhurt at first: {unhurt})')
 
     # The sky.
     op.run('time set noon', 0.2)
@@ -3515,6 +3519,101 @@ def news(op):
     quiet = do('tp PlugOp %d.5 %d %d.5 0 0' % (x + 3, y, z))
     expect(any('PlugOp hears no more' in t for t in r) and quiet == [], f'/herald listen again ends it ({r}, {quiet})')
     op.run('clear')
+
+def worlds(op, user, out):
+    """Worlds that come and go while everybody plays (API 0.46): the arena plugin makes one
+    of nothing but a floor and one like the overworld, throws them away and makes them anew.
+    With FLINT_RESTART the arena is also there after the server started again. Gives the two
+    players back, as they are other bots by then."""
+    global EXTRA_JOINS
+    def went(b):
+        """The dimensions a player's game was sent to since the last look."""
+        to = []
+        for d in b.got(85):
+            _, j = rvi(d, 0); n, j = rvi(d, j); to.append(d[j:j + n].decode())
+        return to
+    def until(b, n, secs=8.0):
+        """Waits for the n-th change of dimension, then for the chunks."""
+        end = time.time() + secs
+        while len(went(b)) < n and time.time() < end: b.pump(0.1)
+        b.pump(1.0)
+        return went(b)
+    def around(b):
+        """How many of the 9 chunks around the bot came since its last change of dimension."""
+        last = max([i for i, (p, _) in enumerate(b.pk) if p == 85], default=0)
+        have = {struct.unpack('>ii', d[:8]) for p, d in b.pk[last:] if p == 47}
+        cx, cz = int(b.pos[0] // 16), int(b.pos[2] // 16)
+        return sum((cx + i, cz + j) in have for i in (-1, 0, 1) for j in (-1, 0, 1))
+    def near(b, x, y, z): return all(abs(a - c) < 0.6 for a, c in zip(b.pos, (x, y, z)))
+    def there(what): return passed(op, what)
+    def dimension(name):
+        r = list(op.run(f'data get entity {name} Dimension'))
+        return next((c.split('"')[1] for c in r if c.count('"') > 1), str(r))
+    op.run('gamemode creative'); op.run('gamemode creative PlugUser'); op.run('clear'); user.catch_up()
+    op.run('tp PlugOp 30.5 -60 30.5', 0.5); op.run('tp PlugUser 33.5 -60 30.5', 0.5); user.pump(0.5)
+
+    op.pk.clear(); op.run('arena', 0.2)
+    to = until(op, 1); n = around(op)
+    expect(to == ['arena:arena'] and near(op, 0.5, 65, 0.5) and n == 9, f'a player goes into a world that was not there before ({to}, {op.pos}, {n} chunks)')
+    floor = [there('if block 20 64 -20 glass'), there('if block 0 64 0 glass'), there('unless block 21 64 0 glass'), there('if block 0 -64 0 air')]
+    expect(all(floor), f'with the floor the plugin laid and nothing else ({floor})')
+    user.pk.clear(); user.run('arena', 0.2)
+    to = until(user, 1)
+    user.events.clear()
+    op.run('setblock 3 65 3 gold_block', 0.3); user.pump(0.5)
+    seen = [e for e in user.events if e[0] == 'block_update' and e[1] == (3, 65, 3)]
+    expect(to == ['arena:arena'] and near(user, 0.5, 65, 0.5) and seen, f'a second one meets them there ({to}, {seen})')
+    user.pk.clear(); user.run('leave', 0.2)
+    to = until(user, 1)
+    expect(to == ['minecraft:overworld'] and near(user, 33.5, -60, 30.5), f'/leave takes them back to where they were ({to}, {user.pos})')
+
+    # A fresh one under the same name: who is in the old one leaves it first.
+    op.pk.clear(); op.run('arena new', 0.2)
+    to = until(op, 2); n = around(op)
+    clean = [there('if block 0 64 0 glass'), there('if block 3 65 3 air')]
+    expect(to == ['minecraft:overworld', 'arena:arena'] and near(op, 0.5, 65, 0.5) and n == 9 and all(clean), f'/arena new throws it away and makes another ({to}, {n} chunks, {clean})')
+
+    # A world like the overworld (a flat one, on this server), by a seed of its own.
+    op.pk.clear(); op.run('wild 7', 0.2)
+    to = until(op, 1, 20.0)
+    for _ in range(20):
+        if around(op) == 9: break
+        op.pump(0.5)
+    n = around(op)
+    land = there('if block 0 -61 0 grass_block')
+    expect(to == ['arena:wild'] and n == 9 and land, f'/wild 7 is a world with land like the overworld\'s ({to}, {n} chunks, {land})')
+    r = list(op.run('seed'))
+    expect(any('[7]' in c for c in r), f'of the seed that was asked for ({r})')
+    op.run('wild 99', 0.5); r = list(op.run('seed'))
+    expect(any('[7]' in c for c in r), f'and it stays what it is ({r})')
+    op.pk.clear(); op.run('wild end', 0.2)
+    to = until(op, 1)
+    r = list(op.run('execute in arena:wild run seed'))
+    expect(to == ['minecraft:overworld'] and any('Unknown dimension' in c for c in r), f'/wild end takes it away, and whoever was in it to the spawn ({to}, {r})')
+
+    # Whoever left the server in a world that is gone comes back at the world spawn.
+    user.pk.clear(); user.run('arena', 0.2); until(user, 1)
+    before = dimension('PlugUser')
+    user.sock.close(); op.pump(0.5)
+    op.run('arena new', 0.2); op.pump(1.5)
+    user = join('PlugUser', out); EXTRA_JOINS += 1
+    after = dimension('PlugUser')
+    expect((before, after) == ('arena:arena', 'minecraft:overworld'), f'who left in the old arena comes back at the spawn ({before}, {after})')
+
+    again = os.environ.get('FLINT_RESTART')
+    if again:
+        if dimension('PlugOp') != 'arena:arena': op.run('arena', 1.5)
+        op.run('setblock 3 65 3 diamond_block'); op.run('tp PlugOp 5.5 65 5.5', 0.4)
+        for b in (op, user): b.sock.close()
+        import subprocess
+        subprocess.run(again, shell=True, timeout=60, stdout=subprocess.DEVNULL)
+        op = join('PlugOp', out); user = join('PlugUser', out); EXTRA_JOINS += 2
+        op.pump(1.0)
+        at = dimension('PlugOp'); kept = [there('if block 3 65 3 diamond_block'), there('if block 0 64 0 glass')]
+        expect(at == 'arena:arena' and near(op, 5.5, 65, 5.5) and all(kept), f'the arena and who is in it are still there after a restart ({at}, {op.pos}, {kept})')
+    op.run('execute in overworld run tp PlugOp 0.5 -60 0.5', 1.0)
+    op.run('effect clear PlugOp')   # (/wild lets one fall slowly)
+    return op, user
 
 def main():
     if sys.argv[1] == 'ops':
@@ -3621,7 +3720,8 @@ def main():
     has_staff = any('staff' in x for x in r)
     has_bakery = any('bakery' in x for x in r)
     has_herald = any('herald' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald
+    has_arena = any('arena' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -3629,7 +3729,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'staff', 'names', 'news', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'staff', 'names', 'news', 'worlds', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -3662,6 +3762,8 @@ def main():
         names(op, user, out, host, port)
     if has_herald and 'news' in parts:
         news(op)
+    if has_arena and 'worlds' in parts:
+        op, user = worlds(op, user, out)
 
     fishing(op)
 

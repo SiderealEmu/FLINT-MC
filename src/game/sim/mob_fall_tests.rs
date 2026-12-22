@@ -53,3 +53,74 @@ fn breezes_leap_out_of_water() {
     let up = speeds(&mut t, "cow", 30);
     assert!(up.iter().all(|&v| v < 0.2), "{up:?}");
 }
+
+/// `Breeze.getFluidJumpThreshold`: only when the water is over its eyes, so it bobs up and down.
+#[test]
+fn breezes_sink_to_their_eyes_before_they_swim_up() {
+    let mut t = shaft("fall-breeze-eyes", "water", "stone");
+    let m = t.summon_nbt("breeze", [0.5, -46.5, 0.5], &nbt("{}")).unwrap();
+    let (mut leaps, mut was) = (0, 0.0);
+    for _ in 0..200 {
+        run(&mut t, 1);
+        let b = &t.mobs.list[&m];
+        if b.vel[1] > was + 0.1 {
+            assert!(b.water.height > b.eye_height(), "leaps with {} of water", b.water.height);
+            leaps += 1;
+        }
+        was = b.vel[1];
+    }
+    assert!(leaps > 3, "{leaps}");
+}
+
+/// Thrown into the air it finds no new way to its target, and stays on the one it had
+/// (`moveTo(Entity, reach, speed)`).
+#[test]
+fn a_mob_in_the_air_keeps_its_way() {
+    let mut t = sim("fall-way");
+    calm(&mut t);
+    let _ = join(&mut t, [0.5, -60.0, 14.5]);
+    let husk = t.summon_nbt("husk", [0.5, -60.0, 0.5], &nbt("{OnGround:1b,Motion:[0.0d,-0.08d,0.0d]}")).unwrap();
+    let mut chasing = 0;
+    for _ in 0..400 {
+        run(&mut t, 1);
+        let m = t.mobs.list.get_mut(&husk).unwrap();
+        if m.pos[2] > 11.0 {
+            break;
+        }
+        // (It has raised its arms once it is after the player.)
+        if m.on_ground && m.aggressive() && !m.ai.nav.done() {
+            m.vel[1] = 0.42;
+            m.on_ground = false;
+            chasing += 1;
+        } else if chasing > 0 {
+            assert!(!m.ai.nav.done(), "lost its way at {:?}", m.pos);
+        }
+    }
+    assert!(chasing > 5, "{chasing}");
+}
+
+/// What sculk hears of wings: `Chicken.isFlapping` as it falls, `Phantom.isFlapping` once
+/// in 25 ticks.
+#[test]
+fn chickens_and_phantoms_flap() {
+    let mut t = sim("flaps");
+    calm(&mut t);
+    let _ = join(&mut t, [6.5, -60.0, 0.5]);
+    let chicken = t.summon_nbt("chicken", [2.5, -40.0, 0.5], &nbt("{PersistenceRequired:1b}")).unwrap();
+    let phantom = t.summon_nbt("phantom", [0.5, -50.0, 2.5], &nbt("{NoAI:1b,PersistenceRequired:1b}")).unwrap();
+    let next = |t: &TestSim| match t.mobs.list[&chicken].kind {
+        crate::game::mob::kinds::Kind::Chicken { next_flap, .. } => next_flap,
+        _ => panic!("no chicken"),
+    };
+    let flaps = |t: &TestSim, id: i32| t.mobs.list[&id].b.is_flapping(&t.mobs.list[&id]);
+    let (mut beats, mut last, mut wings) = (0, next(&t), 0);
+    for _ in 0..100 {
+        run(&mut t, 1);
+        wings += flaps(&t, phantom) as i32;
+        if next(&t) != last {
+            (beats, last) = (beats + 1, next(&t));
+        }
+    }
+    assert_eq!(wings, 4);
+    assert!(beats > 5, "{beats} beats");
+}

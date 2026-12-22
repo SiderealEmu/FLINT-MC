@@ -324,6 +324,26 @@ impl Scoreboard {
     pub fn score(&self, holder: &str, obj: &str) -> Option<i32> {
         self.scores.get(holder)?.get(obj).map(|s| s.value)
     }
+
+    /// A score as a text shows it, in its own number format or the objective's
+    /// (`ScoreContents.getScore`); nothing where there is none.
+    pub fn shown(&self, holder: &str, obj: &str) -> Text {
+        let Some(score) = self.scores.get(holder).and_then(|s| s.get(obj)) else { return Text::empty() };
+        let number = Text::plain(score.value.to_string());
+        let default = || self.objectives.iter().find(|o| o.name == obj).and_then(|o| o.format.as_ref());
+        let Some(Tag::Compound(format)) = score.format.as_ref().or_else(default) else { return number };
+        match format.str("type").map(|t| t.strip_prefix("minecraft:").unwrap_or(t)) {
+            Some("blank") => Text::empty(),
+            Some("fixed") => format.get("value").map_or(Text::empty(), |v| Text(v.clone())),
+            _ => {
+                let mut c = number.into_compound();
+                for (k, v) in format.0.iter().filter(|(k, _)| k != "type") {
+                    c.insert(k.clone(), v.clone());
+                }
+                Text(Tag::Compound(c))
+            }
+        }
+    }
 }
 
 impl Sim {
@@ -332,7 +352,7 @@ impl Sim {
         self.entity_team(id).map(|t| t.name.clone())
     }
 
-    fn entity_team(&self, id: i32) -> Option<&Team> {
+    pub(in crate::game::sim) fn entity_team(&self, id: i32) -> Option<&Team> {
         if self.cmd.scores.teams.is_empty() {
             return None;
         }

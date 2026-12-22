@@ -23,7 +23,6 @@ use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use crate::world::dim::Dim;
 use serde_json::Value;
-use std::sync::OnceLock;
 
 /// `BedRule.Rule`: when a bed lets players sleep, or set their spawn point.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -103,8 +102,8 @@ pub(super) struct DimRules {
 }
 
 pub(super) fn dim_rules(d: Dim) -> &'static DimRules {
-    static RULES: OnceLock<Vec<DimRules>> = OnceLock::new();
-    &RULES.get_or_init(|| Dim::every().map(load_rules).collect())[d.index()]
+    static RULES: crate::world::dim::PerDim<DimRules> = crate::world::dim::PerDim::new();
+    RULES.get(d, load_rules)
 }
 
 fn load_rules(d: Dim) -> DimRules {

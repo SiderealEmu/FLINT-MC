@@ -142,10 +142,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   resource pack could draw them); none of it has been seen on a real Bedrock client yet
 - [x] Mannequins (26.x player figures: profile, hidden skin layers, main hand, pose,
   immovable, description; posed with `/data merge`)
-  - [ ] Mannequin gaps on Bedrock (shown as players with the profile's skin): the description
-    line, the sleeping pose (Bedrock lays a player down only in a bed), hidden skin layers,
-    a left main hand, and Java's built-in skins set by `texture` or `model` (the default skin
-    is shown); not yet seen on a real Bedrock client
+  - [x] On Bedrock (shown as players with the profile's skin) the description line, the
+    sleeping pose, hidden skin layers, a left main hand, and Java's built-in skins set by
+    `texture` or `model`; not yet seen on a real Bedrock client
 - [x] Cushions (new in 26.x: placing them on top of blocks, sitting on them, breaking them,
   the Sit button on Bedrock touch screens)
 - [x] Dropped items and experience orbs burning in fire, lava and cactus (vanilla timing),
@@ -295,7 +294,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   damage is applied, and the `damage_type` of an item in the hand
 - [x] Values typed for item components, item tests, texts and dialogs are checked as vanilla
   does, with its messages, and stored in the form vanilla gives them
-- [ ] Item modifiers for data packs and `/item modify`: Flint runs 24 of vanilla's 42 kinds
+- [x] Item modifiers for data packs and `/item modify`: all 42 kinds, slot sources, and conditions and numbers in vanilla's formats
+- [ ] Loot conditions and numbers that ask for an environment attribute (`environment_attribute_check`, `environment_attribute`), and tests of players' statistics, keys pressed and what they look at
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
@@ -353,7 +353,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
-  entity properties, camera presets.
+  the player's own sounds from the server, a sitter's shield flags, stands posed by a
+  sneaking tap, haggles tied to the villager. (Entity properties, the list of entities and the
+  camera presets are done.)
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
 - [x] Putting armour on by using it from the hand (right click), swapping with what is worn, and
@@ -529,6 +531,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] World generation from plugins: terrain, biomes, structures, dimensions and every other
   data pack file, whole or as a change to a part of one, so that several plugins shape the
   same land together. Tested in unit tests and on real servers without players.
+- [x] Worlds plugins make and remove while the server runs (empty, flat, like another
+  dimension by another seed, or a generator of their own), kept over a restart; chunks a
+  plugin keeps loaded; a box filled at once. Tested with scripted clients.
+- [ ] A world as a copy of another (an arena built once and played in many times)
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
   click, taught and taken away by plugins. Tested with scripted clients.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need

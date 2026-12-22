@@ -28,7 +28,9 @@ mod living;
 mod locate;
 mod management;
 mod lootcmd;
-mod lootctx;
+mod lootworld;
+#[cfg(test)]
+mod modifier_tests;
 mod mobcmd;
 mod packcheck;
 mod packs;
@@ -48,6 +50,7 @@ mod scores;
 mod select;
 pub(in crate::game::sim) use select::{item_name, mob_name};
 pub(in crate::game) use functions::template as macro_template;
+pub(in crate::game) use lootworld::{copy_data, loot_float, loot_int};
 pub(in crate::game) use select::{item_key, nbt_matches};
 mod spectate;
 mod tick;
