@@ -19,6 +19,7 @@ pub struct Zip {
     count: u16,
     /// Folders already written (packs name the folders of their files, as zip tools do).
     dirs: Vec<String>,
+    files: std::collections::BTreeSet<String>,
 }
 
 impl Zip {
@@ -38,12 +39,18 @@ impl Zip {
                 self.entry(dir, &[], &[], 0, 0x10);
             }
         }
+        self.files.insert(name.to_string());
         let mut enc = DeflateEncoder::new(Vec::new(), Compression::new(9));
         let packed = enc.write_all(data).ok().and_then(|_| enc.finish().ok()).filter(|p| p.len() < data.len());
         match packed {
             Some(p) => self.entry(name, data, &p, 8, 0),
             None => self.entry(name, data, data, 0, 0),
         }
+    }
+
+    /// The paths of the files in it so far.
+    pub fn files(&self) -> &std::collections::BTreeSet<String> {
+        &self.files
     }
 
     fn entry(&mut self, name: &str, data: &[u8], stored: &[u8], method: u16, attrs: u32) {

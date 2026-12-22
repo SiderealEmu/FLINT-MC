@@ -2114,6 +2114,37 @@ travel in the pack Flint sends to players of both editions.
   takes longer than a few seconds, and `subtitle` is what Java players with subtitles on
   read.
 
+### Files of your own in the resource packs
+
+Anything a resource pack can change, a plugin can: other pictures for the game's own blocks, how
+they take light, the colours of the sky. The two editions have packs of different kinds, so each
+file is for one of them:
+
+```rust
+Content::new()
+    // Below the pack's `assets/`.
+    .java_file("minecraft/textures/block/stone.png", include_bytes!("../assets/stone.png"))
+    // As it is in the pack.
+    .bedrock_file("textures/blocks/stone.png", include_bytes!("../assets/stone.png"))
+    .bedrock_file("lighting/global.json", include_str!("../assets/lighting.json"))
+    // For Java players with the companion mod.
+    .look("sun.strength", 3.0)
+```
+
+- Flint checks that JSON is JSON and a PNG is a PNG, and nothing more: what is in the files is
+  between the plugin and the game.
+- A file Flint makes itself (a plugin block's model, the list of its pictures) stays as it is, and
+  of two plugins that bring the same file the first one counts. The log names what was left out.
+- The pictures of a plugin block have fixed places: `gems:ruby_block` has its at
+  `gems/textures/block/ruby_block.png` on Java and `textures/blocks/gems/ruby_block.png` on
+  Bedrock, so files that belong next to them (`ruby_block_n.png`, `ruby_block.texture_set.json`)
+  go there.
+- The Bedrock pack says that it goes with Vibrant Visuals (`pbr`). Each player turns that on in
+  the video settings; a server cannot.
+- `look` settings are for shaders, which a plain Java game has none of. The
+  [companion mod](../companion/README.md#the-servers-look) hands them to its own and lists them.
+- Paths have small letters only. Consoles take at most 80 of them.
+
 ### Mobs of your own
 
 ```rust

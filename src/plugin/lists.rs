@@ -5,9 +5,9 @@ use super::content::{self, Tab};
 use super::recipes::full_id;
 use super::{CreativeTab, ItemInfo, ItemStack, RecipeInfo, RecipePlace};
 use crate::data::items::ITEMS;
+use crate::game::api_stack;
 use crate::game::item::ItemStack as Stack;
 use crate::game::recipe::{Ing, Kind, Station, recipes};
-use crate::game::api_stack;
 
 /// Every item: vanilla's as the creative inventory lists them, those that are in no tab, and
 /// the plugins' own.
@@ -164,7 +164,8 @@ mod tests {
         assert_eq!(ids(&smithed[0].ingredients[1]), ["minecraft:diamond_sword"]);
         // Brewing: the bottles say which potion they hold.
         let brewed = recipes_using("minecraft:sugar");
-        let swift = brewed.iter().find(|r| r.place == RecipePlace::BrewingStand && r.makes.components.as_ref().is_some_and(|c| c.contains("swiftness"))).unwrap();
+        let swift =
+            brewed.iter().find(|r| r.place == RecipePlace::BrewingStand && r.makes.components.as_ref().is_some_and(|c| c.contains("swiftness"))).unwrap();
         assert!(swift.ingredients[0].iter().any(|s| s.components.as_ref().is_some_and(|c| c.contains("awkward"))));
         assert_eq!(ids(&swift.ingredients[1]), ["minecraft:sugar"]);
         // What goes in, and what nobody makes or knows.

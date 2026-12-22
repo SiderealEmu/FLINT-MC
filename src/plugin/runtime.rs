@@ -586,6 +586,8 @@ impl Runtime {
                 out.sounds.extend(c.sounds.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.mobs.extend(c.mobs.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.pictures |= c.pictures;
+                out.pack_files.extend(c.pack_files.into_iter().map(|f| (p.info.id.clone(), f)));
+                out.look.extend(c.look.into_iter().map(|s| (p.info.id.clone(), s)));
             }
         }
         // As they start, not as they are asked: what a plugin needs comes before it.
@@ -2444,22 +2446,28 @@ impl server::Host for State {
     }
 
     fn items(&mut self) -> Vec<ItemInfo> {
-        super::lists::items()
+        if self.host.there() { super::lists::items() } else { Vec::new() }
     }
 
     fn recipes_for(&mut self, item: String) -> Vec<RecipeInfo> {
-        super::lists::recipes_for(&item)
+        if self.host.there() { super::lists::recipes_for(&item) } else { Vec::new() }
     }
 
     fn recipes_using(&mut self, item: String) -> Vec<RecipeInfo> {
-        super::lists::recipes_using(&item)
+        if self.host.there() { super::lists::recipes_using(&item) } else { Vec::new() }
     }
 
     fn tag_members(&mut self, kind: TagKind, tag: String) -> Option<Vec<String>> {
+        if !self.host.there() {
+            return None;
+        }
         crate::game::predicate::tag_members(tag_folder(kind), &recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag)))
     }
 
     fn has_tag(&mut self, kind: TagKind, id: String, tag: String) -> bool {
+        if !self.host.there() {
+            return false;
+        }
         // (A block's state names its block first.)
         let id = recipes::full_id(id.split('[').next().unwrap_or(""));
         let tag = recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag));

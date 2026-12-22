@@ -555,7 +555,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1
-  client and passes the bot that plays it; not yet tried in a real game.
+  client, passes the bot that plays it, and joins from the official game.
+- [x] A look for the whole server: plugins add files of their own to both resource packs (with
+  Vibrant Visuals on Bedrock) and send settings to the companion mod's own shaders (Iris) on
+  Java. Seen in the official Java game; Vibrant Visuals still to be tried on a real Bedrock game.
 - [ ] The companion mod for NeoForge, and plugin blocks with their own shapes for modded
   players
 - [x] Forms a plugin describes once for both editions (a menu of buttons, a yes-or-no

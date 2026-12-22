@@ -31,6 +31,7 @@ pub mod loot;
 pub mod mobs;
 pub mod models;
 pub mod net;
+pub mod pack_files;
 pub mod perms;
 pub mod pictures;
 pub mod recipes;
@@ -1488,6 +1489,11 @@ impl HostPtr {
     }
     pub fn clear(&mut self) {
         self.0 = None;
+    }
+    /// Whether there is a server yet. Before that nothing may read what data packs can change:
+    /// it would stay as it is without them.
+    pub fn there(&self) -> bool {
+        self.0.is_some()
     }
     pub fn get(&mut self) -> &mut dyn Host {
         match self.0 {

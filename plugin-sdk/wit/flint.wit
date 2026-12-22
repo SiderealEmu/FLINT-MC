@@ -1564,6 +1564,25 @@ interface types {
         mode: world-file-mode,
     }
 
+    enum pack-edition { java, bedrock }
+
+    /// A file of the plugin's own in the resource pack that players of one edition get.
+    record pack-file {
+        edition: pack-edition,
+        /// For Java, where it is below the pack's `assets/`:
+        /// `minecraft/textures/block/stone.png`. For Bedrock, where it is in the pack:
+        /// `textures/blocks/stone.png`, `lighting/global.json`.
+        path: string,
+        contents: list<u8>,
+    }
+
+    /// Something about how the world looks, for Java players with the Flint companion mod
+    /// (`companion/README.md` lists what it knows): `sun.strength` = `3.0`.
+    record look-setting {
+        name: string,
+        value: string,
+    }
+
     /// What a plugin adds to the game itself.
     record content {
         items: list<custom-item>,
@@ -1598,6 +1617,12 @@ interface types {
         sounds: list<custom-sound>,
         /// Mobs to spawn (`server.spawn-entity`).
         mobs: list<custom-mob>,
+        /// Files of its own in the resource packs, next to those Flint makes: other pictures
+        /// for the game's blocks, how they take light, the colours of the sky. Flint's own
+        /// files win over them, and of two plugins' the first one's.
+        pack-files: list<pack-file>,
+        /// How the world looks, for the companion mod. A game without it is told nothing.
+        look: list<look-setting>,
     }
 
     // ----- words and names -----
