@@ -76,7 +76,7 @@ impl Navigation {
             NavKind::Ground | NavKind::WallClimber => Eval::Walk,
             NavKind::Water => Eval::Swim { breach: m.ty == super::types_gen::id::DOLPHIN },
             NavKind::Fly => Eval::Fly,
-            NavKind::Amphibious => Eval::Amphibious { shallow: false },
+            NavKind::Amphibious => Eval::Amphibious { shallow: m.ty == super::types_gen::id::FROG },
         }
     }
 
@@ -116,6 +116,7 @@ impl Navigation {
             malus[PathType::Walkable as usize] = 6.0;
             malus[PathType::WaterBorder as usize] = 4.0;
         }
+        m.b.path_malus(m, &mut malus);
         let max_fall = m.b.max_fall_distance(m, cx.difficulty);
         PathMob {
             pos: m.pos,
@@ -172,6 +173,12 @@ impl Navigation {
             }
         }
         self.create(m, cx, &[pos], reach, None)
+    }
+
+    /// `createPath(BlockPos, reachRange, maxPathLength)`: a path no longer than that. Like the
+    /// next one it takes the block as it is.
+    pub fn create_path_within(&mut self, m: &Mob, cx: &Cx, pos: [i32; 3], reach: i32, max_len: f32) -> Option<Path> {
+        self.create(m, cx, &[pos], reach, Some(max_len))
     }
 
     /// `createPath(Set<BlockPos>, reachRange)`: a path to whichever of the blocks is best
@@ -419,7 +426,7 @@ impl Navigation {
         let close = (m.pos[0] - (n[0] as f64 + 0.5)).abs() < self.max_dist_to_waypoint as f64
             && (m.pos[2] - (n[2] as f64 + 0.5)).abs() < self.max_dist_to_waypoint as f64
             && (m.pos[1] - n[1] as f64).abs() < max_vertical;
-        if close || (can_cut_corner(p.next_node().ty) && self.target_next_in_direction(m, cx, mp)) {
+        if close || (can_cut_corner(m, p.next_node().ty) && self.target_next_in_direction(m, cx, mp)) {
             self.advance(m);
         }
         self.stuck_detection(m, cx, mp);
@@ -546,7 +553,11 @@ impl Navigation {
     }
 }
 
-fn can_cut_corner(t: PathType) -> bool {
+fn can_cut_corner(m: &Mob, t: PathType) -> bool {
+    // Frogs keep to the middle at the water's edge (`FrogPathNavigation`).
+    if t == PathType::WaterBorder && m.ty == super::types_gen::id::FROG {
+        return false;
+    }
     !matches!(t, PathType::FireInNeighbor | PathType::DamagingInNeighbor | PathType::WalkableDoor)
 }
 
@@ -884,7 +895,7 @@ pub fn look_tick(m: &mut Mob, cx: &mut Cx) {
             } else {
                 m.head_yaw = rotate_towards(m.head_yaw, m.body_yaw, 10.0);
             }
-            if !m.ai.nav.done() {
+            if !m.ai.nav.done() || m.b.stiff_neck(m) {
                 m.head_yaw = rotate_if_necessary(m.head_yaw, m.body_yaw, max_y);
             }
         }

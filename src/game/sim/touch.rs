@@ -48,6 +48,8 @@ const MOOSHEAR: &str = "action.interact.mooshear";
 const MOOSTEW: &str = "action.interact.moostew";
 const REPAIR: &str = "action.interact.repair";
 const FEED: &str = "action.interact.feed";
+const BRUSH: &str = "action.interact.brush";
+const ALLAY: &str = "action.interact.allay";
 /// Bamboo for a panda that is not after a mate: it sits down and eats it.
 const GIVE: &str = "action.interact.give";
 const TAME: &str = "action.interact.tame";
@@ -225,7 +227,10 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
     // Animal.mobInteract: food makes an adult fall in love or a baby grow.
     let feeds = food && ((m.baby_age == 0 && b.can_fall_in_love(m)) || animal::can_age_up(m));
     match m.ty {
-        ty::COW | ty::MOOSHROOM if BUCKET.is(item.id) && !m.is_baby() => return MILK,
+        ty::COW | ty::MOOSHROOM | ty::GOAT if BUCKET.is(item.id) && !m.is_baby() => return MILK,
+        ty::ARMADILLO if mob::kinds::armadillo::BRUSH.is(item.id) => return if m.is_baby() { "" } else { BRUSH },
+        // Rolled up it takes no food.
+        ty::ARMADILLO if mob::kinds::armadillo::scared(m) => return "",
         ty::PANDA if food && !feeds && !m.is_baby() => return GIVE,
         ty::MOOSHROOM if BOWL.is(item.id) && !m.is_baby() => return MOOSTEW,
         ty::MOOSHROOM if animal::is_shears(item.id) => return if m.is_baby() { "" } else { MOOSHEAR },
@@ -235,6 +240,9 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
         ty::SNOW_GOLEM => {
             return if animal::is_shears(item.id) && mob::kinds::snow_golem::has_pumpkin(m) && m.alive() { SHEAR } else { "" };
         }
+        // Hand it an item, or take one back.
+        ty::ALLAY => return if mob::kinds::allay::duplicates(m, item) || mob::kinds::allay::hand(m).is_empty() != item.is_empty() { ALLAY } else { "" },
+        ty::TADPOLE => return if mob::kinds::tadpole::eats(m, item) || animal::golden_dandelion_works(m, item) { FEED } else { "" },
         // Flowers that harm a bee, which it takes all the same.
         ty::BEE if mob::kinds::bee::flower_effect(item).is_some() => return FEED,
         // Mojang's server shows no button for a fish and a water bucket.
@@ -302,5 +310,5 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
         }
         _ => {}
     }
-    if m.t.is_a(base::ANIMAL) && feeds { FEED } else { "" }
+    if m.t.is_a(base::ANIMAL) && (feeds || animal::golden_dandelion_works(m, item)) { FEED } else { "" }
 }

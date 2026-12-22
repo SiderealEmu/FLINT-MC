@@ -132,6 +132,11 @@ impl Ent {
     pub const CAN_PARENT: u64 = 1 << 39;
     /// A horse that has bred (`AbstractHorse.isBred`): foals keep near it.
     pub const BRED: u64 = 1 << 40;
+    /// A frog from a warm or a cold place: which froglight a magma cube it eats leaves.
+    pub const WARM_FROG: u64 = 1 << 39;
+    pub const COLD_FROG: u64 = 1 << 40;
+    /// A sniffer at work (sniffing, searching, digging or getting up): no mate for now.
+    pub const BUSY_SNIFFER: u64 = 1 << 39;
 
     #[inline]
     pub fn has(&self, f: u64) -> bool {

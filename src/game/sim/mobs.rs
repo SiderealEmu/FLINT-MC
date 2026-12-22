@@ -9,6 +9,7 @@ mod spells;
 mod sulfur;
 mod spawner;
 mod traders;
+mod withers;
 #[cfg(test)]
 pub(super) use traders::TraderData;
 pub(super) use spawner::spawn_box;
@@ -62,6 +63,8 @@ pub(super) struct Mobs {
     patrols: patrols::PatrolSpawner,
     /// The level's raids (`mobs/raids.rs`).
     pub(super) raids: raids::Raids,
+    /// The boss bars of the level's withers, by mob (`mobs/withers.rs`).
+    pub(super) bars: BTreeMap<i32, withers::Bar>,
 }
 
 impl Mobs {
@@ -465,6 +468,7 @@ impl Sim {
             self.start_riding(r, id, false);
         }
         self.raider_entered(id);
+        self.boss_entered(id);
         self.plugin_mob_spawn(id);
         id
     }
@@ -561,7 +565,7 @@ impl Sim {
         self.broadcast(Event::Swing { id });
     }
 
-    fn mob_store(&mut self) -> &mob::store::Store {
+    pub(super) fn mob_store(&mut self) -> &mob::store::Store {
         if self.mobs.store.is_none() {
             self.mobs.store = Some(mob::store::Store::open(self.world.entities_dir()));
         }
@@ -661,6 +665,12 @@ impl Sim {
                 want.push(c);
             }
         }
+        for e in self.entities.values() {
+            let c = e.chunk();
+            if !self.mobs.chunks.contains_key(&c) && near(c, view + 2) {
+                want.push(c);
+            }
+        }
         for c in want {
             if self.mobs.chunks.contains_key(&c) {
                 continue;
@@ -680,6 +690,13 @@ impl Sim {
                 by_chunk.entry(c).or_default().push(*id);
             }
         }
+        for (id, e) in &self.entities {
+            let c = e.chunk();
+            if !near(c, view + 2) {
+                by_chunk.entry(c).or_default().push(*id);
+            }
+        }
+        by_chunk.values_mut().for_each(|ids| ids.sort_unstable());
         for (c, state) in far {
             self.mobs.chunks.remove(&c);
             if let Some(poi) = self.mobs.poi.unload_column(c.0, c.1) {
@@ -711,7 +728,7 @@ impl Sim {
         matches!(self.mobs.chunks.get(&c), Some(Saved::Loaded { .. }))
     }
 
-    /// Save mobs and take them out of the world (players stop seeing them).
+    /// Save entities and take them out of the world (players stop seeing them).
     /// A mob goes with its passengers (saved under it); a passenger goes with its vehicle, so
     /// it stays while the vehicle does.
     fn put_away(&mut self, ids: &[i32]) -> Vec<crate::nbt::Compound> {
@@ -728,17 +745,18 @@ impl Sim {
             }
             self.remove_with_passengers(*id);
         }
+        self.put_simple_away(ids, &mut out);
         out
     }
 
-    /// Write the mobs of every chunk whose entities are in the world (periodic saves and
-    /// /save-all), then wait for the disk. `shutdown` also writes mobs standing in chunks
+    /// Write the entities of every chunk whose entities are in the world (periodic saves and
+    /// /save-all), then wait for the disk. `shutdown` also writes those standing in chunks
     /// still being read, adding them to what the file holds, and takes them out of the world
     /// so a second shutdown save does not write them twice.
     pub(super) fn save_mobs(&mut self, shutdown: bool) {
         self.save_trader_data();
         self.save_raids();
-        if self.mobs.chunks.is_empty() && self.mobs.list.is_empty() {
+        if self.mobs.chunks.is_empty() && self.mobs.list.is_empty() && self.entities.is_empty() {
             return;
         }
         let mut by_chunk: HashMap<(i32, i32), Vec<crate::nbt::Compound>> = HashMap::new();
@@ -752,6 +770,14 @@ impl Sim {
             if let Some(tag) = self.save_with_passengers(m.id) {
                 by_chunk.entry(c).or_default().push(tag);
                 roots.entry(c).or_default().push(m.id);
+            }
+        }
+        let mut simple: Vec<(i32, (i32, i32))> = self.entities.iter().map(|(&id, e)| (id, e.chunk())).collect();
+        simple.sort_unstable_by_key(|s| s.0);
+        for (id, c) in simple {
+            if let Some(tag) = self.simple_nbt(id) {
+                by_chunk.entry(c).or_default().push(tag);
+                roots.entry(c).or_default().push(id);
             }
         }
         let chunks: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().map(|(c, s)| (*c, *s)).collect();
@@ -770,7 +796,9 @@ impl Sim {
         if shutdown && !by_chunk.is_empty() {
             for c in by_chunk.keys() {
                 for id in roots.remove(c).unwrap_or_default() {
-                    self.remove_with_passengers(id);
+                    if self.entities.remove(&id).is_none() {
+                        self.remove_with_passengers(id);
+                    }
                 }
             }
             for (c, list) in by_chunk {
@@ -1066,7 +1094,7 @@ impl Sim {
             return;
         }
         let Some(m) = self.mobs.list.get_mut(&id) else { return };
-        if m.removed || !m.alive() || !m.can_pick_up_loot {
+        if m.removed || !m.alive() || !m.b.can_pick_up_loot(m) {
             return;
         }
         let mut cx = env.cx(region, scene, more);
@@ -1074,11 +1102,14 @@ impl Sim {
         if !b.wants_to_pick_up(m, &cx, stack) {
             return;
         }
-        let before = stack.count;
+        let before = stack.clone();
         b.pick_up_item(m, &mut cx, stack);
-        let taken = before.saturating_sub(stack.count);
+        let taken = before.count.saturating_sub(stack.count);
         if taken == 0 {
             return;
+        }
+        if let Some(t) = e.more.as_ref().and_then(|m| m.thrower) {
+            self.thrown_item_taken(id, t, &before);
         }
         // `LivingEntity.take`: the item flies to the mob on every client.
         self.broadcast(Event::TakeItem { collector: id, item, count: taken });
@@ -1193,6 +1224,10 @@ impl Sim {
                         }
                     }
                 }
+                Action::RamKnockback { id, target, amount, power, direction } => {
+                    let blow = scene.get(id).map(|e| combat::Blow::by(e, amount, false));
+                    self.ram_knockback(id, target, blow, amount, power, direction);
+                }
                 Action::AddEffect { target, effect, source } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
                         let mut cx = env.cx(region, scene, &mut more);
@@ -1231,12 +1266,23 @@ impl Sim {
                         self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
                     }
                 }
+                Action::DropLasting { pos, stack } => {
+                    let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
+                    let id = self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
+                    if let Some(e) = self.entities.get_mut(&id) {
+                        e.age = -DESPAWN_AGE;
+                    }
+                }
                 Action::PopResource { pos: [x, y, z], stack } => self.pop_resource(x, y, z, stack),
+                Action::AllayDrop { player, pos, stack } => self.adv_block_used(player, super::commands::triggers::kind::ALLAY_DROP_ITEM_ON_BLOCK, pos, &stack),
                 Action::EnterHive { bee, pos } => self.bee_enters_hive(bee, pos),
                 Action::BeeGrow { bee, pos } => self.bee_grows(bee, pos),
                 Action::PickBerries { pos, by } => self.pick_glow_berries(pos, by),
-                Action::TossItem { pos, stack, vel, delay } => {
-                    self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: delay as u16 });
+                Action::TossItem { pos, stack, vel, delay, by } => {
+                    let item = self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: delay as i16 });
+                    if let Some(e) = self.entities.get_mut(&item) {
+                        e.more_mut().thrower = Some(by);
+                    }
                 }
                 Action::Struck { id, kind, attacker } => self.struck(id, kind, Some(attacker)),
                 Action::Xp { pos, amount } => self.award_xp(pos, amount),
@@ -1267,6 +1313,7 @@ impl Sim {
                 Action::Decor(note) => self.decor_note(note),
                 Action::Leash(note) => self.leash_note(note),
                 Action::LevelEvent { pos: [x, y, z], java, bedrock, data } => self.broadcast(Event::LevelEvent { x, y, z, java, bedrock, data }),
+                Action::GlobalEvent { pos, java, bedrock } => self.global_level_event(java, pos, 0, bedrock),
                 Action::Remove(id) => {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
                         m.removed = true;
@@ -1451,6 +1498,7 @@ impl Sim {
                     }
                 }
                 Action::ElderCurse { pos, silent } => self.elder_curse(pos, silent),
+                Action::AxolotlSupport { id, target } => self.axolotl_support(id, target),
                 Action::FindTreasure { id } => self.dolphin_treasure(id),
                 Action::SitOnShoulder { parrot, player } => self.land_on_shoulder(player, parrot),
                 Action::Ignite { target, ticks } => {
@@ -1598,8 +1646,11 @@ impl Sim {
                 Action::StopTrading { villager } => self.stop_trading(villager),
                 Action::TradesChanged { id } => self.trades_changed(id),
                 Action::DrawOffers { id } => self.ensure_offers(id),
-                Action::Pickup { .. }
-                | Action::WitherRose { .. } => {}
+                Action::Pickup { .. } => {}
+                Action::WitherRose { pos, .. } => {
+                    self.wither_rose(pos);
+                    region.invalidate(pos[0].floor() as i32, pos[2].floor() as i32);
+                }
             }
             queue.extend(more);
         }
@@ -1738,6 +1789,10 @@ impl Sim {
                 }
             }
             Interact::Swap(now) => p.inv.set(slot, now),
+            // `Player.addItem`.
+            Interact::Give(stack) => {
+                let _ = p.inv.add(stack);
+            }
         }
         if !extra.is_empty() {
             self.throw_from(id, extra, false);
@@ -1787,6 +1842,16 @@ impl Sim {
         };
         if let Some(vel) = at.and_then(|(pos, resistance)| t.push(pos, resistance)) {
             self.push_entity(target, vel);
+        }
+    }
+
+    /// The knockback of `RamTarget.tick`.
+    fn ram_knockback(&mut self, id: i32, target: i32, blow: Option<mob::combat::Blow>, amount: f32, power: f64, [x, z]: [f64; 2]) {
+        if let Some(m) = self.mobs.list.get_mut(&target) {
+            mob::combat::knockback(m, power, x, z, blow);
+        } else if self.players.contains_key(&target) {
+            let blocked = self.apply_item_blocking(target, amount, DamageKind::MobAttack, Some(id), None).is_some();
+            self.knock_player(target, if blocked { power * 0.5 } else { power }, x, z);
         }
     }
 
@@ -1979,6 +2044,7 @@ impl Sim {
         if !updates.is_empty() {
             self.broadcast(Event::MobUpdates(updates));
         }
+        self.track_boss_bars();
     }
 }
 
