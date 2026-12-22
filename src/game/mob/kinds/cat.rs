@@ -174,7 +174,7 @@ impl CatRelaxOnOwner {
         let p = m.block_pos();
         let yaw = m.body_yaw.to_radians();
         let at = [p[0] as f64 - yaw.sin() as f64, p[1] as f64, p[2] as f64 + yaw.cos() as f64];
-        let ctx = crate::game::loot::Ctx { origin: Some(m.pos), ..Default::default() };
+        let ctx = crate::game::loot::Ctx { origin: Some(m.pos), random: cx.scene.loot_dice(0), ..Default::default() };
         for stack in crate::game::loot::roll("gameplay/cat_morning_gift", &ctx) {
             cx.push(Action::DropItem { pos: at, stack, vel: None });
         }

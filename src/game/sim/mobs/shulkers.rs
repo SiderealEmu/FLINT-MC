@@ -51,17 +51,28 @@ impl Sim {
             if gone || (!lid.1 && lid.0 <= 1) {
                 self.eng.box_lids.remove(&pos);
                 self.stand_lids();
+                if !gone {
+                    self.lid_moved(pos);
+                }
                 continue;
             }
             if !lid.1 {
                 lid.0 -= 1;
+                let begins = lid.0 == 9;
                 self.stand_lids();
+                if begins {
+                    self.lid_moved(pos);
+                }
             } else if lid.0 < 10 {
                 let from = lid.0 as f32 / 10.0;
                 lid.0 += 1;
+                let turns = matches!(lid.0, 1 | 10);
                 let dir = kind::get_dir(state, "facing").unwrap_or(1);
                 let area = shell(1.0, dir, from, from + 0.1, [pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5]);
                 self.stand_lids();
+                if turns {
+                    self.lid_moved(pos);
+                }
                 self.push_by_lid(-1, &area, STEP[dir as usize].map(|c| c as f64 * (0.1 + 0.01)));
             }
         }
@@ -75,6 +86,26 @@ impl Sim {
             let b = shell(1.0, dir, -1.0, lid.0 as f32 * 0.05, [pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5]);
             [b.min, b.max]
         });
-        self.world.lids.set(boxes.collect());
+        // Only its back holds anything: a ladder's, or a slab's below or above.
+        let open = self.eng.box_lids.keys().map(|&pos| {
+            let r = registry();
+            let dir = kind::get_dir(self.bs(pos), "facing").unwrap_or(1);
+            let back = match dir {
+                0 => r.state("smooth_stone_slab", |k| (k == "type").then_some("top")),
+                1 => r.state("smooth_stone_slab", |_| None),
+                d => r.state("ladder", |k| (k == "facing").then_some(kind::DIR_NAMES[d as usize])),
+            }
+            .unwrap();
+            (pos, back)
+        });
+        self.world.lids.set(boxes.collect(), open.collect());
+    }
+
+    /// `ShulkerBoxBlockEntity.doNeighborUpdates`, as it begins to open, stands open, begins
+    /// to close and is shut: what hangs on its sides falls off, power stops or flows again.
+    fn lid_moved(&mut self, pos: [i32; 3]) {
+        let state = self.sup(pos);
+        self.update_neighbour_shapes(state, pos, 3, 512);
+        self.update_neighbors_at(pos, kind::block(self.bs(pos)));
     }
 }

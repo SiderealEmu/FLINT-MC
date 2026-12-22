@@ -400,6 +400,7 @@ impl Sim {
         lead_holders.dedup();
         s.lead_holders = lead_holders;
         s.teams = self.scene_teams();
+        s.sequences = Some(self.sequences.clone());
         s.open = self.openers.keys().copied().collect();
         s.full_hives = self.eng.spawners.hive.iter().filter(|(_, h)| h.full()).map(|(p, _)| *p).collect();
         // The list is by id, so the villagers come sorted.

@@ -918,6 +918,15 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
+  Which plugins run together, and in which order, is worked out by Flint
+  (`src/plugin/fit.rs`) from what each says about itself: the plugins it needs or can use
+  with their versions, what it does not go with, what it offers, and whether it wants to be
+  asked first (protection) or last (logs). A plugin whose needs are not met stays off with
+  the reason and what to do about it, and the rest run. The plan is made from the files alone, so `/plugins check` can say what a changed
+  folder would do. Commands go by `/<plugin>:<name>` as well, so a name two plugins want is
+  never lost. Blocks of a plugin that is not there are kept: a chunk holds them as bedrock
+  beside a list of what they were (`src/world/missing.rs`), and saving writes them back
+  under their own names.
   Turning a plugin's WebAssembly into code for the processor takes about 0.7 s, so the result
   is kept in `cache/plugins` (`src/plugin/compiled.rs`): a plugin that has not changed is
   ready in milliseconds, and its code is mapped from the file, so what it never runs takes no
@@ -1746,17 +1755,19 @@ identity, so a login naming a player who is already on the console is taken as a
   client and reads the saved file (16 checks). Vanilla's codecs decoded all 2,759 packets
   of the Java run.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
-  commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
+  commands, command clashes, timers, saved files, plugins that need each other (and what
+  happens without the one that is needed), and a plugin that misbehaves on purpose
   ([`misbehave`](../plugin-sdk/examples/misbehave/src/lib.rs): an endless loop, a 1 GiB
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (324 checks) and `bplugin.js` (174 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (338 checks) and `bplugin.js` (179 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
   [`menus`](../plugin-sdk/examples/menus/src/lib.rs),
   [`bank`](../plugin-sdk/examples/bank/src/lib.rs),
+  [`bakery`](../plugin-sdk/examples/bakery/src/lib.rs),
   [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) and
   [`staff`](../plugin-sdk/examples/staff/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
@@ -1797,6 +1808,10 @@ identity, so a login naming a player who is already on the console is taken as a
   own is drawn, its arrow flies and is known by its mark where it hits, and the bow wears,
   rests, and shoots nothing when it is only tugged; a wind rose has another picture on each
   side, turns its arrow to the side that is clicked and is lit from above, each by itself;
+  a bakery takes its coins from the bank, stays off while the bank is switched off, with the
+  reason in `/plugins`, and comes back with it; the server is stopped and started without the
+  gems plugin, whose blocks then stand as bedrock, and once more with it, and they are what
+  they were;
   on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own

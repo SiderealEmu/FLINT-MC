@@ -358,6 +358,11 @@ pub struct State {
 }
 
 impl State {
+    /// Whether the world has a biome the structure may stand in.
+    pub fn may_have(&self, d: usize) -> bool {
+        registry().defs[d].biomes.any_of(&self.possible_biomes)
+    }
+
     /// `ChunkGeneratorStructureState.createForNormal`: every structure set with a structure in
     /// one of the source's biomes.
     pub fn new(source: &Source, seed: i64) -> State {
@@ -760,20 +765,20 @@ fn builder(ty: &str) -> Option<Builder> {
     })
 }
 
+/// `Structure.generate`: one structure's start in a chunk, if the place suits it.
+pub fn generate_one(g: &Generator, d: usize, cx: i32, cz: i32) -> Option<Start> {
+    let def = &registry().defs[d];
+    let build = builder(&def.ty)?;
+    let mut gc = Gc::new(g, def, cx, cz);
+    let pieces = build(&mut gc)?;
+    (!pieces.is_empty()).then_some(Start { structure: d, cx, cz, references: 0, pieces })
+}
+
 /// `StructureSet.tryGenerateStartInChunk`.
 pub fn try_generate(g: &Generator, set: usize, cx: i32, cz: i32) -> Option<Start> {
     let reg = registry();
     let s = &reg.sets[set];
-    let generate = |d: usize| -> Option<Start> {
-        let def = &reg.defs[d];
-        let build = builder(&def.ty)?;
-        let mut gc = Gc::new(g, def, cx, cz);
-        let pieces = build(&mut gc)?;
-        if pieces.is_empty() {
-            return None;
-        }
-        Some(Start { structure: d, cx, cz, references: 0, pieces })
-    };
+    let generate = |d: usize| generate_one(g, d, cx, cz);
     if s.entries.len() == 1 {
         return generate(s.entries[0].0);
     }

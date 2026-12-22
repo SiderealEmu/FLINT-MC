@@ -187,6 +187,9 @@ class Stage:
         me, r = self.me, self.r
         extra = SCENES[self.scene]
         extra = extra % self.uuid if "%" in extra else extra
+        # (Those before them may be shown once more: ids only grow.)
+        with me.lock:
+            last = max(me.ids, default=0)
         for i in places:
             x, z = spot(i)
             r.cmd(f'summon {self.on[i]} {x} -60 {z} {{Tags:["t","t{i}"],NoAI:1b,PersistenceRequired:1b,OnGround:1b{extra}}}')
@@ -197,7 +200,7 @@ class Stage:
                 for e, (i, t) in me.ids.items():
                     if t == "item_frame":
                         self.eid["frame"] = e
-                    elif want.get(i) == t:
+                    elif want.get(i) == t and e > last:
                         self.eid[i] = e
                         del want[i]
             if not want and "frame" in self.eid:
@@ -248,9 +251,12 @@ class Stage:
         me.turned.clear()
         for i in who:
             me.touch(self.eid[i], self.scene == "sneaking")
-        me.touch(self.eid["frame"], False)
-        if not me.turned.wait(5):
-            raise RuntimeError("no answer")
+        for _ in range(5):
+            me.touch(self.eid["frame"], False)
+            if me.turned.wait(1):
+                return
+            print("asked again", me.pos, flush=True)
+        raise RuntimeError("no answer")
 
     def end(self):
         self.clear()

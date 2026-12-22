@@ -510,7 +510,7 @@ impl Behavior for Enderman {
         e.insert("minecraft:silk_touch", Tag::Int(1));
         axe.set_component("enchantments", Tag::Compound(e));
         let this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
-        for s in crate::game::loot::block_drops_by(held, Some(&axe), None, Some(&this)) {
+        for s in crate::game::loot::block_drops_by(held, Some(&axe), None, Some(&this), cx.scene.loot_dice(0)) {
             combat::drop_item(m, cx, s);
         }
     }

@@ -456,7 +456,7 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
     if let Some(k) = killer.and_then(|k| cx.scene.get(k)).filter(|k| k.has(super::scene::Ent::CHARGED)) {
         if cx.mob_drops {
             let this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
-            let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };
+            let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
             let items = crate::game::loot::roll("charged_creeper/root", &ctx);
             if !items.is_empty() {
                 cx.push(Action::ChargedKill { creeper: k.id, pos: m.pos, items });
@@ -491,7 +491,7 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
                 attacker: attacker.as_ref(),
                 direct: if d.direct == d.attacker { attacker.as_ref() } else { direct.as_ref() },
                 damage: Some(d.kind),
-                random: loot::Rand::seeded(m.death_loot.as_ref().map_or(0, |l| l.1)),
+                random: cx.scene.loot_dice(m.death_loot.as_ref().map_or(0, |l| l.1)),
                 ..Default::default()
             };
             let drops = m.loot_table().map(|t| loot::roll(t, &ctx)).unwrap_or_default();

@@ -196,6 +196,7 @@ mod plants;
 mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
+mod plugin_care;
 mod plugin_items;
 mod plugin_machines;
 mod plugin_perms;
@@ -611,6 +612,8 @@ struct Sim {
     cmd: commands::CmdState,
     /// Game rules (data/minecraft/game_rules.dat).
     rules: super::rules::Rules,
+    /// The world's random sequences (loot and `/random`).
+    sequences: Arc<super::sequences::Sequences>,
     /// World clocks (day/night) and weather.
     time: super::time::Time,
     /// Every mob and which players see it.
@@ -769,6 +772,7 @@ impl Sim {
         let maps = super::map::Maps::new(&world.dir);
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), settings.features, Arc::new(super::Control::default()));
         let mut rules = super::rules::Rules::load(&world.dir);
+        let sequences = Arc::new(super::sequences::Sequences::load(&world.dir, world.seed()));
         rules.features = settings.features;
         let mut time = super::time::Time::load(&world.dir);
         let mut settings = settings;
@@ -783,7 +787,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
+        let mut sim = Sim { rules, sequences, time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
         Dim::every().for_each(|d| sim.border_moved(d));
@@ -1058,9 +1062,10 @@ impl Sim {
     fn fill_loot(&mut self, slots: &mut [ItemStack], table: &str, seed: i64, origin: [f64; 3], by: Option<i32>) {
         let luck = by.and_then(|id| self.players.get(&id)).map_or(0.0, |p| p.attr(super::attribute::LUCK) as f32);
         let biome = self.biome_name_at(origin.map(|v| v.floor() as i32));
+        let dice = self.sequences.seeded(seed);
         let sim = std::cell::RefCell::new(self);
         let explore = |req: &super::loot::ExploreMap| sim.borrow_mut().explore_map(req);
-        let ctx = super::loot::Ctx { origin: Some(origin), explore: Some(&explore), luck, biome: Some(&biome), random: super::loot::Rand::seeded(seed), ..Default::default() };
+        let ctx = super::loot::Ctx { origin: Some(origin), explore: Some(&explore), luck, biome: Some(&biome), random: dice, ..Default::default() };
         let rolled = super::loot::roll(table, &ctx);
         super::loot::fill(slots, rolled, &ctx);
     }
@@ -2257,6 +2262,7 @@ impl Sim {
             }
             self.cmd.save();
             self.rules.save();
+            self.sequences.save(&self.world.dir);
             self.save_time();
             self.stats_save_all();
         }
@@ -3080,7 +3086,7 @@ impl Sim {
         if survival && harvest {
             // The player is the loot's "this" entity (chorus flowers and snow check for one).
             let this = super::loot::This { on_fire: self.players.get(&id).is_some_and(|p| p.env.fire > 0), ..Default::default() };
-            let drops = super::loot::block_drops_by(if whole { place::loot_half(state) } else { state }, Some(&tool), be.as_ref(), Some(&this));
+            let drops = super::loot::block_drops_by(if whole { place::loot_half(state) } else { state }, Some(&tool), be.as_ref(), Some(&this), self.sequences.dice());
             for d in drops {
                 self.pop_resource(x, y, z, d);
             }
@@ -4383,6 +4389,7 @@ impl Sim {
         self.stats_save_all();
         self.save_maps();
         self.rules.save();
+        self.sequences.save(&self.world.dir);
         self.save_time();
         self.each_level(|s| {
             s.save_mobs(false);

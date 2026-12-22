@@ -361,3 +361,61 @@ fn bedrock_is_told_which_way_a_box_faces() {
     crate::nbt::write_bedrock_network(&a, &mut nbt);
     assert!(tail.windows(nbt.len()).any(|w| w == nbt), "in the chunk too");
 }
+
+/// `ShulkerBoxBlock.getBlockSupportShape`: an open box holds things up on its back alone and
+/// is no redstone conductor.
+#[test]
+fn an_open_shulker_box_lets_go_of_what_hangs_on_it() {
+    let mut t = calm("box-sides");
+    for (at, facing, back) in [([0, -58, 0], "up", 0), ([8, -58, 0], "east", 4), ([16, -58, 0], "north", 3), ([24, -58, 0], "down", 1)] {
+        t.set_block(at[0], at[1], at[2], st("shulker_box", &[("facing", facing)]), false);
+        let around: Vec<(u8, [i32; 3], u16)> = (0..6)
+            .map(|d| {
+                let button = match d {
+                    0 => st("stone_button", &[("face", "ceiling")]),
+                    1 => st("stone_button", &[("face", "floor")]),
+                    d => st("stone_button", &[("face", "wall"), ("facing", kind::DIR_NAMES[d as usize])]),
+                };
+                (d, update::rel(at, d), button)
+            })
+            .collect();
+        for &(_, p, b) in &around {
+            t.set_block(p[0], p[1], p[2], b, false);
+        }
+        t.lid(at, 1, None);
+        t.tick_box_lids();
+        for &(d, p, b) in &around {
+            assert_eq!(t.bs(p), if d == back { b } else { ids::AIR }, "{facing}, side {d}");
+        }
+        // A new one holds on again once the box is shut.
+        let (p, b) = around.iter().find(|a| a.0 != back).map(|a| (a.1, a.2)).unwrap();
+        assert!(!place::can_survive(&t.world, p[0], p[1], p[2], b));
+        for _ in 0..12 {
+            t.tick_box_lids();
+        }
+        t.lid(at, -1, None);
+        for _ in 0..12 {
+            t.tick_box_lids();
+        }
+        assert!(place::can_survive(&t.world, p[0], p[1], p[2], b));
+    }
+    // A torch below powers the box, and the box the lamp beside it, but only while shut.
+    t.set_block_flags([0, -60, 9], st("redstone_torch", &[]), 3);
+    t.set_block_flags([0, -59, 9], st("shulker_box", &[("facing", "up")]), 3);
+    t.put([1, -59, 9], st("redstone_lamp", &[]));
+    t.run(2);
+    assert_eq!(t.prop([1, -59, 9], "lit"), "true");
+    t.lid([0, -59, 9], 1, None);
+    t.tick_box_lids();
+    t.run(6);
+    assert_eq!(t.prop([1, -59, 9], "lit"), "false");
+    for _ in 0..12 {
+        t.tick_box_lids();
+    }
+    t.lid([0, -59, 9], -1, None);
+    for _ in 0..12 {
+        t.tick_box_lids();
+    }
+    t.run(2);
+    assert_eq!(t.prop([1, -59, 9], "lit"), "true");
+}

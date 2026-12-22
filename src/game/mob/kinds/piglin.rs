@@ -276,9 +276,9 @@ fn put_in_inventory(m: &mut Mob, cx: &mut Cx, item: ItemStack) {
 }
 
 /// `getBarterResponseItems`: a roll of the bartering loot table.
-fn barter_response(m: &Mob) -> Vec<ItemStack> {
+fn barter_response(m: &Mob, cx: &Cx) -> Vec<ItemStack> {
     let this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
-    let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };
+    let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
     crate::game::loot::roll("gameplay/piglin_bartering", &ctx)
 }
 
@@ -290,7 +290,7 @@ fn stop_holding_off_hand_item(m: &mut Mob, cx: &mut Cx, bartering: bool) {
     if !m.is_baby() {
         let currency = is_barter_currency(&item);
         if bartering && currency {
-            let items = barter_response(m);
+            let items = barter_response(m, cx);
             throw_items(m, cx, items);
         } else if !currency {
             let equipped = !pickup::equip_item_if_possible(m, cx, item.clone()).is_empty();

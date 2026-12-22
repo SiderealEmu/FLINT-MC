@@ -232,6 +232,8 @@ pub struct Scene {
     pub raids: Vec<super::raid::RaidInfo>,
     /// The scoreboard's teams with rules for shoving or harming each other.
     pub teams: Teams,
+    /// The world's random sequences, which loot draws from.
+    pub sequences: Option<std::sync::Arc<crate::game::sequences::Sequences>>,
 }
 
 /// What the scoreboard's teams say about who shoves and who harms whom.
@@ -332,6 +334,14 @@ const CELL: i32 = 16;
 const REACH: f64 = 2.0;
 
 impl Scene {
+    /// Dice for a loot roll (`seed` 0: none of its own, so the world's sequences).
+    pub fn loot_dice(&self, seed: i64) -> crate::game::loot::Rand {
+        match &self.sequences {
+            Some(s) => s.seeded(seed),
+            None => crate::game::loot::Rand::seeded(seed),
+        }
+    }
+
     /// The dropped items of the tick (sorted by id, so every query answers in one order).
     pub fn set_items(&mut self, mut items: Vec<ItemEnt>) {
         items.sort_unstable_by_key(|i| i.id);

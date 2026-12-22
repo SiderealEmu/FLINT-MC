@@ -591,7 +591,7 @@ pub fn shorn(m: &Mob, cx: &mut Cx, player: &Ent) {
 pub fn drop_gift(m: &mut Mob, cx: &mut Cx, table: &str) {
     let mut this = This::default();
     m.b.loot_this(m, &mut this);
-    let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };
+    let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
     for s in crate::game::loot::roll(table, &ctx) {
         combat::drop_item(m, cx, s);
     }
@@ -846,7 +846,7 @@ impl Behavior for Chicken {
         }
         let mut this = This::default();
         self.loot_this(m, &mut this);
-        let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };
+        let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
         let drops = crate::game::loot::roll("gameplay/chicken_lay", &ctx);
         if !drops.is_empty() {
             for s in drops {
@@ -1044,7 +1044,7 @@ pub fn shear_sheep(m: &mut Mob, cx: &mut Cx, source: u8) {
     cx.push(Action::Sound { java: "entity.sheep.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None, block: 0 });
     let mut this = This::default();
     SHEEP.loot_this(m, &mut this);
-    let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };
+    let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
     for drop in crate::game::loot::roll("shearing/sheep", &ctx) {
         for _ in 0..drop.count {
             let mut vel = [m.rng.double() * 0.2 - 0.1, 0.2, m.rng.double() * 0.2 - 0.1];

@@ -20,6 +20,15 @@ pub fn upgrade_seed(seed: i64) -> (i64, i64) {
     (mix_stafford13(lo), mix_stafford13(hi))
 }
 
+/// The 128-bit start of a random sequence (`RandomSequence.createSequence`): the seed, mixed
+/// with the sequence's name if it counts.
+pub fn sequence_seed(seed: i64, name: Option<&str>) -> (i64, i64) {
+    let lo = seed ^ SILVER_RATIO_64;
+    let hi = lo.wrapping_add(GOLDEN_RATIO_64);
+    let (a, b) = name.map_or((0, 0), seed_from_hash);
+    (mix_stafford13(lo ^ a), mix_stafford13(hi ^ b))
+}
+
 /// `RandomSupport.seedFromHashOf`: the MD5 of the string as two big-endian longs.
 pub fn seed_from_hash(name: &str) -> (i64, i64) {
     let h = crate::java::packets::md5(name.as_bytes());
@@ -103,6 +112,13 @@ impl Random {
     /// `new XoroshiroRandomSource(lo, hi)`.
     pub fn xoroshiro128(lo: i64, hi: i64) -> Self {
         Self { kind: Kind::Xoro(Xoroshiro::new(lo, hi)), next_gaussian: None }
+    }
+    /// Where a Xoroshiro source is now (`XoroshiroRandomSource.CODEC`).
+    pub fn xoroshiro_state(&self) -> Option<(i64, i64)> {
+        match self.kind {
+            Kind::Xoro(x) => Some((x.lo, x.hi)),
+            _ => None,
+        }
     }
     /// `new WorldgenRandom(new XoroshiroRandomSource(seed))`, the feature decoration random.
     pub fn worldgen_xoro(seed: i64) -> Self {

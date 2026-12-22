@@ -99,7 +99,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
       water around it
 - [x] A shulker box's lid pushes what is on it when it opens
 - [x] Things rest on the raised lid of an open shulker box, and a boat in its way keeps it shut
-- [ ] An open shulker box: what hangs on its sides falls off, and it passes no redstone power
+- [x] An open shulker box: what hangs on its sides falls off, and it passes no redstone power
 - [x] Dust from the block that a mob or player lands on after a long fall
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
@@ -223,9 +223,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   broken as in vanilla
 - [x] Loot chests: a chest's seed gives the same items in the same slots as in vanilla, and
   luck and biome-only finds count
-- [ ] Loot without a seed (mobs, blocks, trades) follows the world's random sequences
-  (`random_sequence`, `/random`); Flint rolls plain dice, so the odds are right but the
-  order is not vanilla's
+- [x] Loot without a seed (mobs, blocks, trades) follows the world's random sequences
+  (`random_sequence`, `/random`): the same seed gives the same drops in the same order as in
+  vanilla
+- [ ] `/loot ... loot <table>` turns down tables made for another place (a block's table that
+  asks for the block's data): "Argument validation failed"; Flint rolls them
 
 ## Players
 
@@ -242,15 +244,15 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
   rules: crouching or crawling where there is no room to stand, the box and eyes follow)
 - [x] Players hear each other get hurt and die
-- [ ] Flying into a wall with an elytra hurts
+- [x] Flying into a wall with an elytra hurts
 - [x] The locator bar on Bedrock: other players' dots by distance; sneaking hides them
 - [x] A position that crosses a teleport on its way no longer counts as a fall
 - [x] Statistics (the Statistics screen, the saved file, scoreboard criteria; "time since last rest" is there for phantoms)
 - [x] Advancement progress: vanilla's criteria triggers fire at their game events (inventory,
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
   fishing, beacons, lightning, arrows and the rest)
-- [ ] Advancement triggers whose feature is still missing: items picked up that someone threw,
-  shearing equipment off mobs, allays
+- [x] Advancement triggers for items somebody else threw, equipment sheared off mobs, and allays
+- [ ] The advancement triggers `any_block_use` and `default_block_use`, which only data packs use
 - [x] Death messages like vanilla's: who or what was behind each hit, falls started by a hit
   or off ladders, vines and scaffolding, kill credit ("while fighting"), named weapons,
   the show_death_messages rule and each team's death message visibility; Java players also
@@ -336,7 +338,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
-  entity properties, camera presets, other players' sprint flags.
+  entity properties, camera presets.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
 - [x] Putting armour on by using it from the hand (right click), swapping with what is worn, and
@@ -376,6 +378,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugin format, sandbox, Rust SDK, `/plugins`, reload
 - [x] Plugins start in milliseconds: their machine code is kept in `cache/plugins`, and a
   reload is made ready beside the running game.
+- [x] Plugins that fit together by themselves: they say what they need, can use and clash
+  with, and Flint orders them; one that does not fit stays off with the reason; clashes of
+  commands and recipes are found; `/plugins check`, `on`, `off`, `stopped`; the world keeps
+  the blocks of a plugin that is missing. Tested with scripted clients.
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
 - [x] Item events and calls: dropping, picking up, eating, swapping hands; inventories,
@@ -511,6 +517,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins change how much a hit hurts (not only cancel it), what comes up on a fishing
   rod, and how long a fish takes to bite.
 - [x] Moving mobs and other entities between dimensions
+- [x] Data packs' own dimensions for plugins: listed by id with their heights, blocks and
+  entities in them, teleports there, plugin ores in their land. Tested in unit tests.
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance

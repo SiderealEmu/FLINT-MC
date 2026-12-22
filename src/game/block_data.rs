@@ -77,7 +77,7 @@ pub fn component(ty: &str, be: &Compound, name: &str) -> Option<Tag> {
     Some(match (ty, name) {
         ("decorated_pot", "pot_decorations") => {
             // Bricks all around is what a pot has anyway.
-            let sherds = be.compound("sherds")?;
+            let Some(sherds) = be.compound("sherds") else { return Some(Tag::Compound(Compound::new())) };
             let brick = |s: &str| sherds.get(s).is_some_and(|t| t.as_compound().and_then(|c| c.str("id")).or(t.as_str()) == Some("minecraft:brick"));
             if ["back", "left", "right", "front"].into_iter().all(brick) {
                 return None;
