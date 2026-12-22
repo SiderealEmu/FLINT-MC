@@ -254,12 +254,11 @@ fn digging_throws_particles() {
     drain(&mut rx);
     s.handle(ToGame::Dig { id, action: Dig::Start, x: B[0], y: B[1], z: B[2], face: 3, seq: 1 });
     ticks(&mut s, id, 8);
-    let e = level_events(&drain(&mut rx));
-    assert_eq!(e.iter().filter(|e| **e == (2020, 3)).count(), 2, "{e:?}");
-    assert_eq!(e.iter().filter(|e| **e == (2019, 3)).count(), 6, "{e:?}");
+    let dug = |evs: Vec<Arc<Event>>| evs.iter().filter_map(|e| if let Event::Dug { face: 3, tick, .. } = **e { Some(tick) } else { None }).collect::<Vec<_>>();
+    assert_eq!(dug(drain(&mut rx)), (1..=8).collect::<Vec<_>>());
     s.handle(ToGame::Dig { id, action: Dig::Abort, x: B[0], y: B[1], z: B[2], face: 3, seq: 2 });
     ticks(&mut s, id, 4);
-    assert!(level_events(&drain(&mut rx)).is_empty());
+    assert!(dug(drain(&mut rx)).is_empty());
 }
 
 #[test]

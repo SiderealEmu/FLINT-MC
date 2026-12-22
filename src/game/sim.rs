@@ -462,7 +462,7 @@ pub struct Settings {
 
 pub use commands::CmdSettings;
 pub(in crate::game) use commands::predicate::{provided_float, provided_int};
-pub(in crate::game) use commands::{copy_data, item_key, loot_float, loot_int, macro_template, nbt_matches};
+pub(in crate::game) use commands::{copy_data, item_key, item_name, loot_float, loot_int, macro_template, nbt_matches};
 pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
 pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedrock_structure_actor};
@@ -2706,14 +2706,13 @@ impl Sim {
                     broadcast_to(&self.players, Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
                 }
                 // `ServerPlayerGameMode.tick`: bits of the block fly off (2019), every fourth
-                // tick with the sound of the blow (2020). BDS sends its cracks instead.
+                // tick with the sound of the blow (2020).
                 if !finishing && progress <= 1.0 {
-                    let java = if (tick - start) % 4 == 0 { 2020 } else { 2019 };
-                    dug = Some(Event::LevelEvent { x, y, z, java, bedrock: 0, data: face as i32 });
+                    dug = Some(Event::Dug { by: id, x, y, z, face, tick: tick - start });
                 }
             }
         }
-        if let Some(e @ Event::LevelEvent { x, y, z, .. }) = dug {
+        if let Some(e @ Event::Dug { x, y, z, .. }) = dug {
             self.broadcast_near([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], 64.0, e);
         }
         if let Some((x, y, z)) = finish_dig {

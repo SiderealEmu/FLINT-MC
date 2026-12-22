@@ -666,8 +666,7 @@ impl Player {
                 self.xp_level -= 1;
                 self.xp_progress = 1.0 + f / Self::xp_needed(self.xp_level) as f32;
             } else {
-                self.xp_level = 0;
-                self.xp_progress = 0.0;
+                (self.xp_level, self.xp_progress, self.xp_total) = (0, 0.0, 0);
             }
         }
         while self.xp_progress >= 1.0 {

@@ -2748,6 +2748,16 @@ impl Play {
                     });
                 }
             }
+            Event::Dug { x, y, z, face, tick, .. } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.c.send(cb::LEVEL_EVENT, |b| {
+                        b.i32_be(if tick % 4 == 0 { 2020 } else { 2019 });
+                        b.block_pos(*x, *y, *z);
+                        b.i32_be(*face as i32);
+                        b.bool(false);
+                    });
+                }
+            }
             Event::GlobalLevelEvent { pos, java, data, global, .. } => {
                 self.c.send(cb::LEVEL_EVENT, |b| {
                     b.i32_be(*java);

@@ -446,6 +446,9 @@ pub enum Event {
     /// Crack overlay (0..=9, or -1 to clear) on a block someone is mining.
     /// Crack overlay stage 0..9 (-1 clears it); `ticks` is the expected total break time.
     BreakProgress { by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16 },
+    /// One tick of mining at a side of a block (the first after the click is 1): splinters, and now and then
+    /// the sound of the blow.
+    Dug { by: i32, x: i32, y: i32, z: i32, face: u8, tick: u64 },
     /// An item, orb, falling block or lit TNT came within this player's range (sent to
     /// that player only; the rest of these events go to everyone).
     EntitySpawned(EntitySnapshot),
