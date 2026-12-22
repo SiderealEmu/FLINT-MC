@@ -95,6 +95,8 @@ mod plugin_block_tests;
 #[cfg(test)]
 mod plugin_host_tests;
 #[cfg(test)]
+mod plugin_news_tests;
+#[cfg(test)]
 mod plugin_player_tests;
 #[cfg(test)]
 mod plugin_screen_tests;

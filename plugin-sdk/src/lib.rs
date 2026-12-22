@@ -373,8 +373,8 @@ pub trait Plugin: 'static {
     fn on_mount(&mut self, rider: Entity, vehicle: Entity) -> Outcome {
         Outcome::Unhandled
     }
-    /// Someone got off what they sat on.
-    fn on_dismount(&mut self, rider: Entity, vehicle: Entity) -> Outcome {
+    /// Someone got off what they sat on (none: that is gone).
+    fn on_dismount(&mut self, rider: Entity, vehicle: Option<Entity>) -> Outcome {
         Outcome::Unhandled
     }
     /// A mob goes after someone (cancellable: it leaves them alone for five seconds).
@@ -2949,7 +2949,7 @@ pub mod rt {
         fn on_mount(rider: Entity, vehicle: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_mount(rider, vehicle))
         }
-        fn on_dismount(rider: Entity, vehicle: Entity) -> Outcome {
+        fn on_dismount(rider: Entity, vehicle: Option<Entity>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_dismount(rider, vehicle))
         }
         fn on_target(mob: Entity, target: Entity) -> Outcome {

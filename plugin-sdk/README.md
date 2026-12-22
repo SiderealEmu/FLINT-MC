@@ -198,10 +198,25 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_item_release` | a player lets go of an item they held in use for `ticks` ticks: one of your own that is held, or a bow, a trident, a shield, a meal they did not finish (see [items held in use](#items-held-in-use)) | |
 | `on_game_mode_change` | a player's game mode is about to change | yes |
 | `on_change_dimension` | a player arrived in another dimension | |
+| `on_teleport` | a command, an ender pearl or a chorus fruit is about to put a player somewhere else (`TeleportCause`; portals: `on_portal`) | yes (they stay) |
+| `on_sleep`, `on_wake` | a player lies down in a bed, or got up from it | sleeping: yes (they stay up) |
+| `on_hold_slot` | a player turned to another slot of the hotbar | |
+| `on_hunger` | a player is about to lose a point of food | yes |
+| `on_level_change` | a player's experience level changed | |
+| `on_craft` | a player crafted something, at any table that makes things from a recipe (`item` with how many; `recipe` is its id) | |
+| `on_enchant` | a player enchanted an item at an enchanting table | |
+| `on_trade` | a player bought something from a villager or a wandering trader | |
+| `on_advancement` | a player finished an advancement (its id, and its title when it has a place on the screen) | |
+| `on_open_container`, `on_close_container` | a player looks into a block or an entity: a chest, a furnace, a cart, a villager's trades (`screen` is the game's name for it, `minecraft:generic_9x3`); or closed that screen | opening: yes (it stays shut) |
 | `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type, `amount` is before armor) | `DamageOutcome::Cancel`, or another amount (`Change`) |
 | `on_death`, `on_respawn` | a player died or came back | |
 | `on_entity_spawn` | a mob, dropped item, projectile or other entity appears | yes |
 | `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: `Cancel`, or another amount (`Change`) |
+| `on_target` | a mob goes after someone now | yes (it leaves them alone, and asks again after five seconds at the earliest) |
+| `on_mount`, `on_dismount` | a player or a mob is about to get on something, or got off | getting on: yes |
+| `on_tame` | a player tamed an animal | |
+| `on_breed` | two animals had a young one, or laid eggs (`player` fed them) | (cancel the young one's `on_entity_spawn`) |
+| `on_weather_change` | the weather is about to turn: by itself, by a command, or after a night's sleep | yes (it stays as it is) |
 | `on_fish` | a player reels in a catch | `FishOutcome::Cancel` (an empty hook), or another item (`Replace`) |
 | `on_fish_wait` | a bobber starts to wait for a fish (`ticks`, with Lure counted) | another wait (`FishWaitOutcome::Change`) |
 | `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | |
@@ -224,6 +239,11 @@ sending an event that no plugin handles, so unused events cost nothing.
 Return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
 plugins handle the same event, they are asked in file-name order and the first `Cancel`
 wins.
+
+What cannot be cancelled is told a moment later, when the plugins have their turn in the
+same tick or the next: the player or the entity is as it was when it happened, and the
+world as it is by then. What a plugin does itself (its teleports, `set_weather`, seats it
+puts someone on) does not ask any plugin.
 
 `on_block_change` is how a plugin controls what the world does on its own. It carries the
 block before and after and a `BlockCause`:
@@ -2061,8 +2081,10 @@ The [`examples/`](examples) folder shows all of this.
   look at (all of that kind that hang together) five blocks up, and `/gems swing`, which tips
   them over, away from you. It has a ruby rose that glows, and ruby wheat that grows on
   farmland and gives rubies. New land has its ruby ore in it, and `/gems ore` tells where
-  the nearest is. Its wand rings with a chime of its own (`/gems chime`, `/gems hush`). Its ruby knights live in forests: `/gems knight` calls one to you, `/gems duel` sets it on the nearest other mob. `/gems note` leaves words on the pedestal, chest or mob you look at and reads
-  them again. The grate, the rod and the pedestal can stand in water. Who may hand out
+  the nearest is. Its wand rings with a chime of its own (`/gems chime`, `/gems hush`). Its
+  ruby knights live in forests: `/gems knight` calls one to you, `/gems duel` sets it on the
+  nearest other mob. `/gems note` leaves words on the pedestal, chest or mob you look at and
+  reads them again. The grate, the rod and the pedestal can stand in water. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
   from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic.
@@ -2083,6 +2105,9 @@ The [`examples/`](examples) folder shows all of this.
   so after coming back), other players' inventories, workstations and a trash chest
   anywhere, a sky of one's own, fire and frost, names in the player list, and its own
   lines for joining, leaving and dying.
+- [`herald`](examples/herald/src/lib.rs) tells whoever listens (`/herald listen`) what
+  players and their animals get up to, from a bed to a storm, and `/herald forbid containers` (or `sleeping`, `riding`,
+  `hunting`...) keeps it from happening: a short example of each of those events.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
   plugin that changes world generation.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by

@@ -523,6 +523,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunks coming into play.
   Tested with scripted clients.
+- [x] More of what players and their animals do as events: beds, teleports, hotbar slots,
+  hunger, levels, crafting, enchanting, trades, advancements, containers opened and
+  closed, taming, breeding, riding, whom mobs go after, and the weather. Tested in unit
+  tests and with scripted clients
 - [x] Plugins change how much a hit hurts (not only cancel it), what comes up on a fishing
   rod, and how long a fish takes to bite.
 - [x] Moving mobs and other entities between dimensions

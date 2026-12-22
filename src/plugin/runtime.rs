@@ -1327,7 +1327,7 @@ impl Runtime {
         self.ask(host, Ev::Mount, |b, s| b.flint_plugin_events().call_on_mount(s, rider, vehicle))
     }
 
-    pub fn on_dismount(&mut self, host: &mut (dyn Host + 'static), rider: &Entity, vehicle: &Entity) {
+    pub fn on_dismount(&mut self, host: &mut (dyn Host + 'static), rider: &Entity, vehicle: Option<&Entity>) {
         self.tell(host, Ev::Dismount, |b, s| b.flint_plugin_events().call_on_dismount(s, rider, vehicle));
     }
 

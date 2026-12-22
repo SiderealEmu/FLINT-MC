@@ -2667,8 +2667,9 @@ interface events {
     /// A player or a mob is about to sit down on something: a boat, a horse, a cart, a mob. Can
     /// be cancelled.
     on-mount: func(rider: entity, vehicle: entity) -> outcome;
-    /// A player or a mob got off what it sat on.
-    on-dismount: func(rider: entity, vehicle: entity) -> outcome;
+    /// A player or a mob got off what it sat on (`vehicle` none: that is gone). Not told of a
+    /// rider who dies, leaves or goes to another dimension.
+    on-dismount: func(rider: entity, vehicle: option<entity>) -> outcome;
     /// A mob goes after someone now. Can be cancelled: it leaves them alone, and is asked about
     /// the same one again only five seconds later.
     on-target: func(mob: entity, target: entity) -> outcome;
