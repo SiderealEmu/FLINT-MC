@@ -283,11 +283,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   dimension types, enchantments, paintings, songs, trades, animal variants and the rest;
   a broken file stops the start, `--safeMode` starts without packs
 - [x] Data packs: dimensions of their own, as many as they like, each with its world border,
-  weather, saves and force-loaded chunks (Bedrock players see them as one of their three)
+  weather, saves and force-loaded chunks
 - [x] Data packs: worlds that reach below -64 or above 320, up to 4064 blocks tall (Bedrock
   players see the part between the heights their client has for the dimension)
-- [ ] Bedrock: a pack's own dimensions as custom dimensions with their own heights, instead of
-  a look-alike of the client's three
+- [x] Bedrock: a pack's own dimensions as custom dimensions with their own heights (up to -512
+  and 512) and clouds; one with the Nether's or the End's sky is still shown as that one
 - [x] Data packs: the effects of enchantments of their own: damage, protection, knockback,
   attributes, things that happen on a hit, each tick or where one walks, bows, crossbows,
   tridents, fishing, wear, experience and drops
@@ -307,7 +307,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   air, armor, experience and level; killed mobs lose their scores and leave their team
 - [x] Structure blocks (save, load, corner and data modes, by the editor or by redstone)
   and the jigsaw block editor with its Generate button, on Java and Bedrock
-- [ ] Structure blocks on Bedrock: exporting a structure to a file and the Detect button
+- [x] Structure blocks on Bedrock: exporting a structure to a file (`.mcstructure`, which
+  Mojang's server loads) and the Detect button
 - [x] Test blocks and test instance blocks: their screens on Java (mode and message, test
   id, size, rotation, run, reset, save), shown to clients once per tick like vanilla
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes

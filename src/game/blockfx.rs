@@ -257,7 +257,9 @@ fn bedrock_no_item() -> Compound {
 /// client cannot work it out from the block (a sign's text, a pot's sherds, what lies on a
 /// shelf, the book on a lectern).
 pub fn in_bedrock_chunk(actor: &Compound) -> bool {
-    matches!(actor.str("id"), Some("Sign" | "HangingSign" | "DecoratedPot" | "Shelf" | "Lectern" | "CopperGolemStatue"))
+    // (A structure block's Detect button looks for the corner blocks among the client's own
+    // block actors, and both editors are filled from them.)
+    matches!(actor.str("id"), Some("StructureBlock" | "JigsawBlock" | "Sign" | "HangingSign" | "DecoratedPot" | "Shelf" | "Lectern" | "CopperGolemStatue"))
 }
 
 /// What a block needs from these features on Bedrock.
