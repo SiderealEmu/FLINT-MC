@@ -2005,7 +2005,11 @@ pub fn ai_step(m: &mut Mob, cx: &mut Cx, ai: impl FnOnce(&mut Mob, &mut Cx)) {
         // Not `isEffectiveAi`: the mount does nothing of its own accord.
         m.jumping = false;
     } else if !m.no_ai {
+        let pose = m.pose();
         ai(m, cx);
+        if m.pose() != pose || m.ty == super::types_gen::id::SNIFFER {
+            m.refit(cx.view);
+        }
     }
     if m.jumping && m.b.affected_by_fluids(m) {
         let threshold = if m.on_ground { m.fluid_jump_threshold() } else { 0.0 };

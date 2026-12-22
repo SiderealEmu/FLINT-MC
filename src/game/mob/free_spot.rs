@@ -1,5 +1,6 @@
 //! `CollisionGetter.findFreePosition`: the nearest place where a box is clear of the blocks. Who
-//! rode something that is gone, whoever leaves a portal and new experience orbs are put there.
+//! rode something that is gone, whoever leaves a portal, what has grown and new experience orbs are
+//! put there.
 
 use super::view::{BlockView, block_boxes_for};
 use crate::game::collide::Who;
@@ -91,6 +92,25 @@ pub fn free_spot(v: &dyn BlockView, who: &Who, centers: &Aabb, want: [f64; 3], s
 /// The point of a box nearest to another.
 fn nearest(p: [f64; 3], b: &Aabb) -> [f64; 3] {
     std::array::from_fn(|a| p[a].clamp(b.min[a], b.max[a]))
+}
+
+/// `Entity.fudgePositionAfterSizeChange`: where something at `pos` that was `was` wide and high
+/// has room now that it is `now`: no farther from its old middle than half of what it has grown.
+/// None: there is no room.
+pub fn after_growth(v: &dyn BlockView, who: &Who, pos: [f64; 3], was: [f32; 2], now: [f32; 2]) -> Option<[f64; 3]> {
+    let more = [0, 1].map(|i| (now[i] - was[i]).max(0.0) as f64 + 1.0e-6);
+    let [w, h] = now.map(|s| s as f64);
+    let old = was[1] as f64;
+    let middle = [pos[0], pos[1] + (was[1] / 2.0) as f64, pos[2]];
+    if let Some(c) = free_spot(v, who, &around(middle, [more[0], more[1], more[0]]), middle, [w, h, w]) {
+        return Some([c[0], c[1] - (now[1] / 2.0) as f64, c[2]]);
+    }
+    if now[0] <= was[0] || now[1] <= was[1] {
+        return None;
+    }
+    // At least to the sides.
+    let c = free_spot(v, who, &around(middle, [more[0], 1.0e-6, more[0]]), middle, [w, old, w])?;
+    Some([c[0], c[1] + (-old / 2.0 + 1.0e-6), c[2]])
 }
 
 /// `AABB.ofSize`.
