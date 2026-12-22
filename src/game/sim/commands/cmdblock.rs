@@ -430,12 +430,11 @@ impl Sim {
         let cause = self.plugins.cause;
         // A chain of its own (vanilla starts a new execution context), inside whatever is
         // running.
-        let (forks, quota, aborted) = (self.cmd.forks, self.cmd.quota, self.cmd.aborted);
-        self.cmd.forks = 0;
+        let (quota, aborted) = (self.cmd.quota, self.cmd.aborted);
         self.begin_chain();
         self.run_command(src, command);
         self.cmd.ret = None;
-        (self.cmd.forks, self.cmd.quota, self.cmd.aborted) = (forks, quota, aborted);
+        (self.cmd.quota, self.cmd.aborted) = (quota, aborted);
         self.plugins.cause = cause;
         self.enter(dim);
         let run = std::mem::replace(&mut self.cmd.block, outer);

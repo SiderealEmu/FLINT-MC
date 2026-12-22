@@ -1,10 +1,11 @@
 //! `/compute` (vanilla `ComputeCommand`, 26.x): evaluate a number provider in a loot
 //! context made from the command source, a block or an entity.
 
-use super::predicate::LootCtx;
+use super::predicate::{LootCtx, get_float, get_int};
 use super::*;
 use crate::command::args::IdOrInline;
 use crate::game::predicate::{self as pred, FloatP, IntP};
+use crate::nbt::Tag;
 
 impl Sim {
     pub(super) fn cmd_compute(&mut self, a: &Args, src: &Source) -> CResult<i32> {
@@ -40,6 +41,24 @@ impl Sim {
             let result = self.eval_int(&provider, &ctx, 0).map_err(|e| invalid(named.as_deref(), &e))?;
             self.ok(src, exact(named.as_deref(), result), false);
             Ok(result)
+        }
+    }
+
+    /// `data modify ... compute <where> <float|integer> <provider>`: the number itself.
+    /// `p` is the command from `compute` on.
+    pub(super) fn computed(&mut self, a: &Args, p: &[&str], src: &Source) -> CResult<Tag> {
+        let ctx = self.compute_ctx(a, p, src)?;
+        let (named, tag) = match a.get("provider") {
+            Some(Arg::Inline(IdOrInline::Id(id))) => (Some(if id.contains(':') { id.clone() } else { format!("minecraft:{id}") }), None),
+            Some(Arg::Inline(IdOrInline::Inline(t))) => (None, Some(t.clone())),
+            _ => (None, None),
+        };
+        if p.contains(&"float") {
+            let provider = self.float_provider_arg(named.as_deref(), tag.as_ref())?;
+            Ok(Tag::Float(get_float(Some(self), &provider, &ctx, 0)))
+        } else {
+            let provider = self.int_provider_arg(named.as_deref(), tag.as_ref())?;
+            Ok(Tag::Int(get_int(Some(self), &provider, &ctx, 0)))
         }
     }
 

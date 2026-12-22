@@ -52,7 +52,7 @@ impl Sim {
     fn check_loaded(&self, min: (i32, i32), max: (i32, i32)) -> CResult<()> {
         for cz in min.1..=max.1 {
             for cx in min.0..=max.0 {
-                if !self.world.is_loaded(ChunkPos { x: cx, z: cz }) {
+                if !self.chunk_there(ChunkPos { x: cx, z: cz }) {
                     return Err(CmdError::key("argument.pos.unloaded"));
                 }
             }

@@ -131,6 +131,27 @@ fn read_saved(data: &Compound) -> Vec<(u8, f64, Vec<Modifier>)> {
     out
 }
 
+/// What `/attribute` added goes with a player's body, while the base values stay.
+pub fn forget_modifiers(data: &mut Compound) {
+    let Some(Tag::List(kind, list)) = data.remove("attributes") else { return };
+    let without = |mut t: Tag| {
+        if let Tag::Compound(c) = &mut t {
+            c.remove("modifiers");
+        }
+        t
+    };
+    data.insert("attributes", Tag::List(kind, list.into_iter().map(without).collect()));
+}
+
+/// `Player.readAdditionalSaveData`: who joins walks at the speed of their abilities, whatever base
+/// value they had been given.
+pub fn walk_as_able(data: &mut Compound) {
+    let speed = data.compound("abilities").and_then(|a| a.get("walkSpeed")).and_then(Tag::as_f64).map_or(0.1, |v| v as f32);
+    if let Some((_, _, mods)) = read_saved(data).into_iter().find(|s| s.0 == MOVEMENT_SPEED) {
+        save(data, MOVEMENT_SPEED, speed as f64, &mods);
+    }
+}
+
 /// Write one attribute into a player's save, in place of what it said.
 pub fn save(data: &mut Compound, a: u8, base: f64, mods: &[Modifier]) {
     let Some(name) = TRACKED.iter().find(|t| t.0 == a).map(|t| t.1) else { return };
@@ -414,5 +435,22 @@ mod tests {
         assert_eq!(b.value(), 30.0);
         let c = Attr { id: BURNING_TIME, base: 1.0, mods: vec![Modifier { id: "x".into(), amount: -0.6, op: 1 }, Modifier { id: "y".into(), amount: -0.15, op: 1 }] };
         assert!((c.value() - 0.25).abs() < 1e-9);
+    }
+
+    /// `Player.readAdditionalSaveData`: the speed somebody had been given ends as they leave.
+    #[test]
+    fn players_join_at_their_own_speed() {
+        let speed = |d: &Compound| read_saved(d).into_iter().find(|s| s.0 == MOVEMENT_SPEED).map(|s| (s.1, s.2.len()));
+        let mut d = Compound::new();
+        walk_as_able(&mut d);
+        assert_eq!(speed(&d), None);
+        save(&mut d, MOVEMENT_SPEED, 0.7, &[Modifier { id: "f:mod".into(), amount: 1.0, op: 1 }]);
+        walk_as_able(&mut d);
+        assert_eq!(speed(&d), Some((0.1f32 as f64, 1)));
+        let mut able = Compound::new();
+        able.insert("walkSpeed", Tag::Float(0.25));
+        d.insert("abilities", Tag::Compound(able));
+        walk_as_able(&mut d);
+        assert_eq!(speed(&d), Some((0.25, 1)));
     }
 }

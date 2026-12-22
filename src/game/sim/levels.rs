@@ -67,6 +67,13 @@ impl Players {
     pub fn all_ids(&self) -> Keys<'_, i32, Player> {
         self.map.keys()
     }
+    /// Everybody in the order of the list of players: as they joined, but who died and came
+    /// back since stands at the end.
+    pub fn online(&self) -> Vec<&Player> {
+        let mut all: Vec<&Player> = self.map.values().collect();
+        all.sort_unstable_by_key(|p| p.online_place());
+        all
+    }
     /// Have player `id`'s connection (None: everyone's) send what it was told so far.
     pub fn ring(&self, id: Option<i32>) {
         match id {
@@ -389,6 +396,8 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         let was = p.feet();
+        self.arrivals = self.arrivals.wrapping_add(1);
+        p.place.level = Some((self.next_id.wrapping_sub(1), self.arrivals));
         p.snap.dim = to;
         p.snap.pos = pos;
         p.moved = false;
@@ -424,9 +433,7 @@ impl Sim {
         }
         self.tick_rate_sync(id);
         self.track_players();
-        if !respawn {
-            self.send_post_effects(id);
-        }
+        self.send_post_effects(id);
         if !respawn {
             self.adv_changed_dimension(id, from, to, was);
         }

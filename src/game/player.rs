@@ -31,10 +31,22 @@ pub struct Using {
     pub item: u16,
 }
 
+/// Lists of entities are in the order in which they came, which their ids tell. But a player
+/// who comes back from death or goes to another level keeps the id, and stands at the end
+/// again: after the entity that was the newest then, in the order of such arrivals.
+#[derive(Clone, Copy, Default)]
+pub struct Place {
+    pub online: Option<(i32, u32)>,
+    pub level: Option<(i32, u32)>,
+}
+
 pub struct Player {
     pub snap: PlayerSnapshot,
     /// The chunk section they are in and since when (`sim/sections.rs`); `id` is the level's.
     pub listed: super::sim::sections::Listed,
+    /// Their place among everybody online and among the entities of their level, if that is
+    /// not the one their id gives them (`Player::online_place`, `level_place`).
+    pub place: Place,
     pub tx: EventTx,
     /// How many times the game put the player somewhere (`Event::places`), and the moves
     /// ignored since because its connection had not heard of the last one.
@@ -335,6 +347,12 @@ impl Default for Env {
 }
 
 impl Player {
+    pub fn online_place(&self) -> (i32, u32) {
+        self.place.online.unwrap_or((self.snap.id, 0))
+    }
+    pub fn level_place(&self) -> (i32, u32) {
+        self.place.level.unwrap_or((self.snap.id, 0))
+    }
     /// The player dies here (vanilla `setLastDeathLocation`).
     pub fn died_here(&mut self) -> super::DeathPlace {
         let (dim, p) = (self.snap.dim, self.snap.pos);
@@ -447,6 +465,7 @@ impl Player {
         Player {
             snap,
             listed: Default::default(),
+            place: Default::default(),
             tx,
             placed: Default::default(),
             stale_moves: 0,
@@ -844,6 +863,7 @@ impl Player {
         }
         self.warden = super::vibration::WardenTracker::load(c.compound("warden_spawn_tracker"));
         self.extra = c;
+        super::attribute::walk_as_able(&mut self.extra);
         if self.extra.int("XpSeed").unwrap_or(0) == 0 {
             self.extra.insert("XpSeed", crate::nbt::Tag::Int(fastrand::i32(..)));
         }
@@ -952,12 +972,25 @@ impl Player {
         }
         let (inv, eq) = self.inv.to_nbt();
         c.insert("Inventory", inv);
-        if eq.0.is_empty() {
+        // (`PlayerEquipment.isEmpty` asks the hand, which is not among them, as well.)
+        if eq.0.is_empty() && self.inv.held().is_empty() {
             c.remove("equipment");
         } else {
             c.insert("equipment", Tag::Compound(eq));
         }
         c.insert("recipeBook", Tag::Compound(self.book.to_nbt()));
+        // What vanilla always writes, though nothing of it is ever so for a player here.
+        let mut brain = Compound::new();
+        brain.insert("memories", Tag::Compound(Compound::new()));
+        c.insert("Brain", Tag::Compound(brain));
+        for k in ["Invulnerable", "seenCredits", "spawn_extra_particles_on_fall"] {
+            if c.get(k).is_none() {
+                c.insert(k, Tag::Byte(0));
+            }
+        }
+        if c.get("current_impulse_context_reset_grace_time").is_none() {
+            c.insert("current_impulse_context_reset_grace_time", Tag::Int(0));
+        }
         c.insert("EnderItems", super::container::write_items(&self.ender));
         let creative = self.gamemode == 1;
         let spectator = self.gamemode == 3;

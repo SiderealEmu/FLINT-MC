@@ -2025,7 +2025,7 @@ impl Sim {
 
     // ---------- ticking ----------
 
-    fn in_dim<R>(&mut self, d: Dim, f: impl FnOnce(&mut Sim) -> R) -> R {
+    pub(in crate::game::sim) fn in_dim<R>(&mut self, d: Dim, f: impl FnOnce(&mut Sim) -> R) -> R {
         let here = self.world.dim();
         if here == d {
             return f(self);

@@ -3,6 +3,8 @@
 use super::*;
 use crate::command::args::{BlockInput, BlockPredicate};
 use crate::nbt::{Compound, Tag};
+use crate::world::ChunkPos;
+use crate::world::dim::Dim;
 
 /// Clone and fill limits work on boxes given by two corners.
 fn bounds(a: [i32; 3], b: [i32; 3]) -> ([i32; 3], [i32; 3]) {
@@ -50,7 +52,7 @@ impl Laying {
 
 impl Sim {
     /// Whether the block at a position matches a block predicate (block or tag, states, data).
-    pub(in crate::game::sim) fn block_matches(&self, p: &BlockPredicate, pos: [i32; 3]) -> bool {
+    pub(in crate::game::sim) fn block_matches(&mut self, p: &BlockPredicate, pos: [i32; 3]) -> bool {
         let r = registry();
         let state = self.world.get_block(pos[0], pos[1], pos[2]);
         let name = r.block_of(state).name;
@@ -66,7 +68,7 @@ impl Sim {
             return false;
         }
         if let Some(nbt) = &p.nbt {
-            let be = self.world.block_entity(pos[0], pos[1], pos[2]);
+            let be = self.block_entity_data(pos);
             return be.is_some_and(|c| select::nbt_matches(&Tag::Compound(nbt.clone()), &Tag::Compound(c)));
         }
         true
@@ -100,14 +102,13 @@ impl Sim {
         }
         let was_auto = self.command_block_auto(pos, state);
         let mut affected = self.set_block_flags(pos, state, flags);
+        let before = if affected || b.nbt.is_none() { None } else { self.block_entity_data(pos) };
         if let Some(nbt) = &b.nbt {
             let now = self.world.get_block(pos[0], pos[1], pos[2]);
             if let Some(ty) = crate::data::block_entities::of_block(registry().block_of(now).name) {
-                // Vanilla loads the block entity from the tag alone; a command block's,
-                // structure block's or jigsaw's missing fields then take their defaults (the
-                // others keep Flint's merge).
-                let alone = matches!(ty, "command_block" | "structure_block" | "jigsaw");
-                let mut c: Compound = if alone { Compound::new() } else { self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default() };
+                // Vanilla loads the block entity from the tag alone: what is missing takes its
+                // default (a vault only reads the parts that are there).
+                let mut c: Compound = if ty == "vault" { self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default() } else { Compound::new() };
                 for (k, v) in nbt.0.iter() {
                     if !matches!(k.as_str(), "x" | "y" | "z" | "id") {
                         c.insert(k.clone(), v.clone());
@@ -130,7 +131,8 @@ impl Sim {
                     self.send_block_changes();
                     self.broadcast(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state: now, ty, data: Arc::new(c) });
                 }
-                affected = true;
+                // (The same data again changes nothing.)
+                affected = affected || self.block_entity_data(pos) != before;
             }
         }
         affected
@@ -184,7 +186,7 @@ impl Sim {
         }
         for x in [lo[0], hi[0]] {
             for z in [lo[2], hi[2]] {
-                if !self.world.is_loaded(ChunkPos::of_block(x, z)) {
+                if !self.chunk_there(ChunkPos::of_block(x, z)) {
                     return Err(CmdError::key("argument.pos.unloaded"));
                 }
             }
@@ -249,9 +251,15 @@ impl Sim {
     }
 
     pub(super) fn cmd_clone(&mut self, a: &Args, src: &Source) -> CResult<i32> {
-        let begin = self.arg_loaded_pos(a, "begin", src)?;
-        let end = self.arg_loaded_pos(a, "end", src)?;
-        let dest = self.arg_loaded_pos(a, "destination", src)?;
+        let level = |name: &str| match a.str(name) {
+            Some(key) => Dim::from_key(key).ok_or_else(|| CmdError::tr("argument.dimension.invalid", vec![t(key)])),
+            None => Ok(src.dim),
+        };
+        let from = level("sourceDimension")?;
+        let begin = self.in_dim(from, |s| s.arg_loaded_pos(a, "begin", src))?;
+        let end = self.in_dim(from, |s| s.arg_loaded_pos(a, "end", src))?;
+        let into = level("targetDimension")?;
+        let dest = self.in_dim(into, |s| s.arg_loaded_pos(a, "destination", src))?;
         let (lo, hi) = bounds(begin, end);
         let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
         let dlo = dest;
@@ -260,7 +268,7 @@ impl Sim {
         let force = path.contains(&"force");
         let moving = path.contains(&"move");
         let overlap = (0..3).all(|i| lo[i] <= dhi[i] && dlo[i] <= hi[i]);
-        if !force && overlap {
+        if !force && from == into && overlap {
             return Err(CmdError::key("commands.clone.overlap"));
         }
         let area = volume(lo, hi);
@@ -268,8 +276,13 @@ impl Sim {
         if area > limit {
             return Err(CmdError::tr("commands.clone.toobig", vec![t(limit), t(area)]));
         }
-        if !self.dim().contains_y(dhi[1]) {
-            return Err(CmdError::key("argument.pos.outofworld"));
+        let loaded = |s: &mut Sim, lo: [i32; 3], hi: [i32; 3]| {
+            let mut chunks = (lo[0] >> 4..=hi[0] >> 4).flat_map(|x| (lo[2] >> 4..=hi[2] >> 4).map(move |z| ChunkPos { x, z }));
+            chunks.all(|c| s.chunk_there(c))
+        };
+        // (As vanilla asks: nothing when the first corner is beyond the second.)
+        if !self.in_dim(from, |s| loaded(s, begin, end)) || !self.in_dim(into, |s| loaded(s, dlo, dhi)) {
+            return Err(CmdError::key("argument.pos.unloaded"));
         }
         let masked = path.contains(&"masked");
         let filter = match a.get("filter") {
@@ -281,6 +294,7 @@ impl Sim {
         // Read the source first (overlapping copies must see the original), sorted like
         // vanilla: solid blocks, then block entities, then the rest (which need support).
         let mut lay = Laying::default();
+        self.enter(from);
         for z in lo[2]..=hi[2] {
             for y in lo[1]..=hi[1] {
                 for x in lo[0]..=hi[0] {
@@ -295,7 +309,7 @@ impl Sim {
                         }
                     }
                     let to = [dlo[0] + x - lo[0], dlo[1] + y - lo[1], dlo[2] + z - lo[2]];
-                    let before = self.world.get_block(to[0], to[1], to[2]);
+                    let before = self.in_dim(into, |s| s.world.get_block(to[0], to[1], to[2]));
                     self.store_container(pos, false);
                     let be = self.world.block_entity(x, y, z);
                     lay.add(pos, Laid { pos: to, state, be, before });
@@ -306,7 +320,9 @@ impl Sim {
         if moving {
             self.clear_laid(&lay, flags, if strict { flags } else { fl::ALL });
         }
+        self.enter(into);
         let count = self.lay_blocks(lay, flags, strict);
+        self.enter(src.dim);
         if count == 0 {
             return Err(CmdError::key("commands.clone.failed"));
         }

@@ -528,6 +528,19 @@ pub fn datapack_list(prefix: &str) -> impl Iterator<Item = &'static str> + '_ {
     crate::vanilla::datapack().names().filter(move |k| k.starts_with(prefix) && !hidden(k)).chain(super::start_files::added(prefix))
 }
 
+/// The ids of the tags a registry has now, sorted.
+pub fn tag_ids(reg: &str) -> Vec<String> {
+    let prefix = format!("tags/{reg}/");
+    let o = overlay().read();
+    let packs = o.iter().filter(|(_, v)| v.is_some()).map(|(k, _)| k.as_str());
+    let named = |p: &str| p.strip_prefix(&prefix).map(|n| if n.contains(':') { n.to_string() } else { format!("minecraft:{n}") });
+    let mut out: Vec<String> = packs.filter_map(named).collect();
+    out.extend(datapack_list(&prefix).filter(|p| !o.contains_key(*p)).filter_map(named));
+    out.sort();
+    out.dedup();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

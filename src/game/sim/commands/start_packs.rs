@@ -872,7 +872,8 @@ mod tests {
         assert!(run(&mut s, "time of e:tide set e:high").contains("e:high"));
         assert_eq!(run(&mut s, "time of e:tide query time"), "Clock e:tide is at 150 tick(s)");
         assert!(Now::of(Dim::Nether, &s.time).everywhere(Attr::PIGLINS_ZOMBIFY).as_bool());
-        let shown = s.suggestions("time of e:tide set ", 4, super::super::tree(), Dim::Overworld).1;
+        let console = s.server_source(super::super::Origin::Console);
+        let shown = s.suggestions(&console, "time of e:tide set ").1;
         assert_eq!(shown.iter().filter(|(n, _)| n.contains(':')).map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["e:high"]);
     }
 

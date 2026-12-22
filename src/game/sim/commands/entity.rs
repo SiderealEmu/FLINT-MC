@@ -311,7 +311,7 @@ impl Sim {
     /// source's rotation, and go to the entity as the turn that takes.
     fn arg_turns(&self, a: &Args, src: &Source, own: [f32; 2]) -> Option<(Turn, Turn)> {
         let rot = self.arg_rot(a, "rotation", src)?;
-        let Some(Arg::Pos2([y, p], _)) = a.get("rotation") else { return None };
+        let Some(Arg::Rotation([y, p])) = a.get("rotation") else { return None };
         let turn = |i: usize, rel: bool| if rel { Turn::By(rot[i] - own[i]) } else { Turn::To(rot[i]) };
         Some((turn(0, y.is_rel()), turn(1, p.is_rel())))
     }
@@ -341,7 +341,7 @@ impl Sim {
         // Relative coordinates keep the entity's speed along them.
         let relative = match coords {
             Coords::World(c) => c.map(|c| c.is_rel()),
-            Coords::Local(_) => [true; 3],
+            Coords::Local(_) | Coords::Flat(_) => [true; 3],
         };
         let pos = self.resolve_pos(coords, src);
         let look = self.arg_look(a, src)?;
@@ -708,20 +708,21 @@ impl Sim {
             _ => {
                 let mut all: Vec<String> = Vec::new();
                 for &id in &targets {
-                    for tag in self.in_ent_level(id, |s| s.ent_tags(id)) {
+                    let tags = self.in_ent_level(id, |s| s.ent_tags(id));
+                    // (Only those with tags count: a lone entity without any is "0 entities".)
+                    tr.track(id, tags.len() as i32);
+                    for tag in tags {
                         if !all.contains(&tag) {
                             all.push(tag);
                         }
                     }
                 }
-                let list = Text::name_list(all.clone());
-                let msg = match (targets.len(), all.is_empty()) {
-                    (1, true) => Text::tr("commands.tag.list.single.empty", vec![self.name_anywhere(targets[0])]),
-                    (1, false) => Text::tr("commands.tag.list.single.success", vec![self.name_anywhere(targets[0]), t(all.len()), list]),
-                    (n, true) => Text::tr("commands.tag.list.multiple.empty", vec![t(n)]),
-                    (n, false) => Text::tr("commands.tag.list.multiple.success", vec![t(n), t(all.len()), list]),
-                };
-                self.ok(src, msg, false);
+                if all.is_empty() {
+                    self.respond(src, &tr, true, false, None, |n, _| Text::tr("commands.tag.list.single.empty", vec![n]), |c, _| Text::tr("commands.tag.list.multiple.empty", vec![t(c)]))?;
+                } else {
+                    let list = Text::name_list(all.clone());
+                    self.respond(src, &tr, true, false, None, |n, _| Text::tr("commands.tag.list.single.success", vec![n, t(all.len()), list.clone()]), |c, _| Text::tr("commands.tag.list.multiple.success", vec![t(c), t(all.len()), list.clone()]))?;
+                }
                 Ok(all.len() as i32)
             }
         }
