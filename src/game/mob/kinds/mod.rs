@@ -1013,7 +1013,11 @@ pub trait Behavior: Sync + Send {
     /// `Mob.ate`: the mob ate grass (`EatBlockGoal`).
     fn ate(&self, m: &mut Mob, cx: &mut Cx) {}
     // ----- buckets -----
-    /// `Bucketable.getPickupSound`, for mobs a water bucket catches.
+    /// `canBePickedUpWithBucket`: the bucket that catches the mob, for those one can.
+    fn bucket(&self) -> &'static str {
+        "water_bucket"
+    }
+    /// `Bucketable.getPickupSound`.
     fn bucket_sound(&self, m: &Mob) -> (&'static str, &'static str) {
         ("item.bucket.fill_fish", "bucket.fill.fish")
     }

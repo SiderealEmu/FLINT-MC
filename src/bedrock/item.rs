@@ -280,6 +280,14 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
         c.insert("map_name_index", Tag::Int(id as i32));
         c.insert("map_display_players", Tag::Byte(1));
     }
+    if let Some(t) = s.component("sulfur_cube_content") {
+        // The block in the cube in a bucket: the client puts this text under the name.
+        let name = strip(t.as_compound().map_or_else(|| t.as_str(), |c| c.str("id")).unwrap_or(""));
+        let lang = crate::text::lang();
+        if let Some(text) = lang.get(&format!("block.minecraft.{name}")).or_else(|| lang.get(&format!("item.minecraft.{name}"))) {
+            c.insert("ColorID", Tag::String(text.clone()));
+        }
+    }
     if let Some(cost) = s.component("repair_cost").and_then(Tag::as_i64) {
         c.insert("RepairCost", Tag::Int(cost as i32));
     }

@@ -2180,8 +2180,8 @@ impl Sim {
             // What entities do to blocks (plugins' `on-block-change` cause).
             self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
             self.tick_entities();
-            self.tick_mobs();
             self.mob_boots_tick();
+            self.tick_mobs();
             self.tick_touch();
             self.send_dragon_parts();
             self.entities_inside_blocks();
@@ -3252,7 +3252,7 @@ impl Sim {
             }
             return;
         }
-        if buckets::bucket_content(info.name).is_some() {
+        if buckets::is_bucket(info.name) {
             // Java clients follow up with a use-item packet (the bucket traces the view
             // itself); Bedrock clients send the block they aimed at, fluids included.
             if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
@@ -3416,7 +3416,7 @@ impl Sim {
         if self.horn_use(id, hand) || self.knowledge_book_use(id, hand) || self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
-        if buckets::bucket_content(info.name).is_some() {
+        if buckets::is_bucket(info.name) {
             return self.use_bucket(id, hand, None);
         }
         if info.class == "PlaceOnFluidBlockItem" {

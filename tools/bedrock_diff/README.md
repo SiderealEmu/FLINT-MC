@@ -126,6 +126,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `spear` | a measurement: the spear's jab, its charge and Lunge |
 | `enchants` | a measurement: Frost Walker, Soul Speed, brittle ice, Thorns |
 | `golemstatue` | a copper golem statue posed, waxed, scraped and woken, and a copper golem built from a pumpkin on copper |
+| `cubebucket` | sulfur cubes caught with an empty bucket and let out again, empty and with a block inside |
 | `hornlodestone` | the eight goat horns and their cooldown, a compass bound to a lodestone that then breaks |
 | `pistons` | a measurement: a piston and a sticky piston move two blocks, packet by packet |
 | `springs` | a measurement of four minutes: sulfur springs of all kinds, coral on dry land, sniffer eggs |

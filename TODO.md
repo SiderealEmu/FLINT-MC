@@ -94,7 +94,8 @@ scutes), copper golems (sorting chests, rusting, waxing, turning into statues, b
 a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 
 - [x] `DeathLootTableSeed`: a mob's own loot table and seed decide what it drops
-- [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
+- [x] Sulfur cubes in buckets (with the block inside), and blue ice inside one freezing the
+      water around it
 - [ ] A shulker box's lid pushes what is on it when it opens
 - [ ] Dust from the block that a mob or player lands on after a long fall
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
