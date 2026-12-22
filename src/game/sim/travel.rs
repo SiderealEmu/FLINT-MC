@@ -155,7 +155,7 @@ impl Sim {
             return self.travel_player(id, trip, as_rider).then_some(id);
         }
         if self.entities.contains_key(&id) {
-            return self.travel_simple(id, trip);
+            return self.travel_simple(id, trip, as_rider);
         }
         if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) {
             return None;
@@ -174,6 +174,9 @@ impl Sim {
         if let Some(p) = self.players.get(&id) {
             let p = p.snap.pos;
             return Some(Place { pos: [p.x, p.y, p.z], yaw: p.yaw, pitch: p.pitch });
+        }
+        if let Some(e) = self.entities.get(&id) {
+            return Some(Place { pos: e.pos, yaw: e.rot[0], pitch: e.rot[1] });
         }
         self.mobs.list.get(&id).map(|m| Place { pos: m.pos, yaw: m.yaw, pitch: m.pitch })
     }
@@ -302,7 +305,7 @@ impl Sim {
         self.enter(trip.dim);
         let new = self.arrive_in(new, trip);
         for r in along {
-            self.start_riding(r, new, true);
+            self.get_on(r, new, true, false);
         }
         self.enter(back);
         Some(new)
@@ -333,10 +336,27 @@ impl Sim {
         id
     }
 
-    /// An item, orb, falling block or lit TNT. (Nothing rides these, and they ride nothing.)
-    pub(super) fn travel_simple(&mut self, id: i32, trip: &Trip) -> Option<i32> {
+    /// An item, orb, falling block or lit TNT, with everything on it.
+    pub(super) fn travel_simple(&mut self, id: i32, trip: &Trip, as_rider: bool) -> Option<i32> {
         let back = self.dim();
         let away = trip.dim != back;
+        let mut along = Vec::new();
+        if self.mobs.stacked.contains(&id) {
+            if !as_rider {
+                self.stop_riding(id);
+            }
+            let (at, riders) = (self.place_of(id)?, self.passengers_of(id));
+            if away {
+                self.eject_passengers(id);
+            }
+            for r in riders {
+                if let Some(ra) = self.place_of(r)
+                    && let Some(n) = self.travel(r, &trip.for_rider(at, ra), true)
+                {
+                    along.push(n);
+                }
+            }
+        }
         let e = self.entities.get_mut(&id)?;
         let (yaw, pitch, vel) = trip.arrive(e.rot[0], e.rot[1], e.vel);
         e.rot = [yaw, pitch];
@@ -352,6 +372,7 @@ impl Sim {
         if away {
             // Made anew from its save over there: what isn't saved starts over.
             let mut e = self.entities.remove(&id)?;
+            e.ride = None;
             e.ticks = 0;
             e.wet = Default::default();
             (e.support, e.no_blocks, e.no_physics, e.following) = (None, false, false, None);
@@ -364,8 +385,14 @@ impl Sim {
             self.entities.insert(new, e);
             self.item_index.0 = u64::MAX;
             self.show_entity(new);
+            for r in along {
+                self.get_on(r, new, true, false);
+            }
         } else {
-            self.broadcast(Event::EntitiesMoved(vec![(id, trip.pos, vel)]));
+            if !as_rider {
+                self.broadcast(Event::EntitiesMoved(vec![(id, trip.pos, vel)]));
+            }
+            self.reseat_riders_of(id);
         }
         self.hold(trip, trip.pos);
         // `ItemEntity.teleport`: it joins the stacks lying where it arrives.
@@ -502,6 +529,10 @@ impl Sim {
             e.portal.cooldown -= 1;
         }
         let (kind, at) = e.portal.inside.take()?;
+        if e.rides() {
+            // `canUsePortal`: what rides goes only where its mount does.
+            return None;
+        }
         e.portal.cooldown = ENTITY_COOLDOWN;
         if !self.plugin_portal(id, kind) {
             return None;
@@ -510,7 +541,10 @@ impl Sim {
         let size = e.size();
         let t = Traveller { pos: e.pos, width: size, height: size, centred: false, player: None, spectator: false };
         let exit = self.portal_exit(&t, kind, at)?;
-        self.travel_simple(id, &Trip::out_of(&exit))
+        if !self.may_leave(self.riders(id), exit.dim) {
+            return None;
+        }
+        self.travel_simple(id, &Trip::out_of(&exit), false)
     }
 
     /// Items, orbs and lit TNT go through the portals they were in, at the start of the tick.

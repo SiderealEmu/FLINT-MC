@@ -1739,12 +1739,15 @@ impl Sim {
     pub(super) fn reload_plugins(&mut self, ready: Option<pl::Ready>, player: Option<i32>) {
         let origin = player.map_or(Origin::Quiet, Origin::Player);
         self.stop_plugins();
-        self.plugins.replace(None);
         let s = self.plugin_settings.clone();
         let mut rt = ready.and_then(|r| pl::Runtime::start(&s, r)).map(Box::new);
+        if let (Some(new), Some(old)) = (&mut rt, self.plugins.runtime()) {
+            new.take_over_from(old);
+        }
+        self.plugins.replace(None);
         // What plugins add to the game is fixed when the server starts.
         if rt.as_mut().is_some_and(|r| pl::content_differs(r)) {
-            let note = "What plugins add to the game (items, blocks, recipes, loot, ores) has changed: restart the server to apply that. Until then it keeps what it started with";
+            let note = "What plugins add to the game (items, blocks, sounds, recipes, loot, ores, data pack files) has changed: restart the server to apply that. Until then it keeps what it started with";
             log::warn!("{note}");
             self.send_to(origin, Text::plain(format!("§e{note}")));
         }
@@ -2357,7 +2360,7 @@ impl pl::Host for Sim {
         }
         if let Some(m) = self.mobs.list.get_mut(&id) {
             m.removed = true;
-        } else if self.entities.remove(&id).is_some() {
+        } else if self.remove_light(id).is_some() {
             Sim::broadcast(self, Event::EntitiesRemoved(vec![id]));
         }
         true
@@ -2504,7 +2507,7 @@ impl pl::Host for Sim {
             return Err(format!("entity {id} is not an item"));
         }
         if item.count == 0 {
-            self.entities.remove(&id);
+            self.remove_light(id);
             Sim::broadcast(self, Event::EntitiesRemoved(vec![id]));
             return Ok(());
         }
@@ -2531,7 +2534,7 @@ impl pl::Host for Sim {
         // A player far off in another dimension, or a mob of another one, is not here.
         let here = match self.players.get(&id) {
             Some(p) => p.snap.dim == dim,
-            None => self.mobs.list.contains_key(&id),
+            None => self.mobs.list.contains_key(&id) || self.entities.contains_key(&id),
         };
         if !here {
             return Err("no such entity in the vehicle's dimension".into());

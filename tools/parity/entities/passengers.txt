@@ -1,0 +1,200 @@
+# Items, orbs, falling blocks and TNT as riders and as mounts (`/ride`, `Passengers`):
+# where they sit, how they tick, what is left when the mount lands, dies or despawns.
+area 6000 0 6064 64
+# p1: three falling blocks on each other
+cmd summon falling_block 6004.5 -54 4.5 {Tags:["p1a"],BlockState:"minecraft:stone",Time:1,Passengers:[{id:"minecraft:falling_block",Tags:["p1b"],BlockState:"minecraft:gold_block",Time:1,Passengers:[{id:"minecraft:falling_block",Tags:["p1c"],BlockState:"minecraft:iron_block",Time:1}]}]}
+probe p1a.pos data get entity @e[tag=p1a,limit=1] Pos
+probe p1a.motion data get entity @e[tag=p1a,limit=1] Motion
+probe p1a.ground data get entity @e[tag=p1a,limit=1] OnGround
+probe p1b.pos data get entity @e[tag=p1b,limit=1] Pos
+probe p1b.motion data get entity @e[tag=p1b,limit=1] Motion
+probe p1b.ground data get entity @e[tag=p1b,limit=1] OnGround
+probe p1c.pos data get entity @e[tag=p1c,limit=1] Pos
+probe p1c.motion data get entity @e[tag=p1c,limit=1] Motion
+probe p1c.ground data get entity @e[tag=p1c,limit=1] OnGround
+probe p1.x0 execute if block 6004 -60 4 stone
+probe p1.x1 execute if block 6004 -59 4 gold_block
+probe p1.x2 execute if block 6004 -58 4 iron_block
+probe p1.x3 execute if entity @e[type=item,x=6004,y=-61,z=4,dx=1,dy=4,dz=1]
+# p2: a falling block with a stand and a cart on it
+cmd summon falling_block 6012.5 -54 4.5 {Tags:["p2a"],BlockState:"minecraft:stone",Time:1,Passengers:[{id:"minecraft:armor_stand",Tags:["p2b"]},{id:"minecraft:minecart",Tags:["p2c"]}]}
+probe p2a.pos data get entity @e[tag=p2a,limit=1] Pos
+probe p2a.motion data get entity @e[tag=p2a,limit=1] Motion
+probe p2a.ground data get entity @e[tag=p2a,limit=1] OnGround
+probe p2b.pos data get entity @e[tag=p2b,limit=1] Pos
+probe p2b.motion data get entity @e[tag=p2b,limit=1] Motion
+probe p2b.ground data get entity @e[tag=p2b,limit=1] OnGround
+probe p2c.pos data get entity @e[tag=p2c,limit=1] Pos
+probe p2c.motion data get entity @e[tag=p2c,limit=1] Motion
+probe p2c.ground data get entity @e[tag=p2c,limit=1] OnGround
+probe p2.x0 execute if block 6012 -60 4 stone
+# p3: a stand carrying an item, an orb and TNT
+cmd summon armor_stand 6020.5 -60 4.5 {Tags:["p3a"],Passengers:[{id:"minecraft:item",Tags:["p3b"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]},{id:"minecraft:experience_orb",Tags:["p3c"],Value:3s},{id:"minecraft:tnt",Tags:["p3d"],fuse:200}]}
+probe p3a.pos data get entity @e[tag=p3a,limit=1] Pos
+probe p3a.motion data get entity @e[tag=p3a,limit=1] Motion
+probe p3a.ground data get entity @e[tag=p3a,limit=1] OnGround
+probe p3b.pos data get entity @e[tag=p3b,limit=1] Pos
+probe p3b.motion data get entity @e[tag=p3b,limit=1] Motion
+probe p3b.ground data get entity @e[tag=p3b,limit=1] OnGround
+probe p3c.pos data get entity @e[tag=p3c,limit=1] Pos
+probe p3c.motion data get entity @e[tag=p3c,limit=1] Motion
+probe p3c.ground data get entity @e[tag=p3c,limit=1] OnGround
+probe p3d.pos data get entity @e[tag=p3d,limit=1] Pos
+probe p3d.motion data get entity @e[tag=p3d,limit=1] Motion
+probe p3d.ground data get entity @e[tag=p3d,limit=1] OnGround
+probe p3.x0 data get entity @e[tag=p3b,limit=1] Age
+probe p3.x1 data get entity @e[tag=p3c,limit=1] Age
+probe p3.x2 data get entity @e[tag=p3d,limit=1] fuse
+# p4: an item thrown with an item and a stand on it
+cmd summon item 6028.5 -58 4.5 {Tags:["p4a"],Item:{id:"minecraft:stone",count:1},PickupDelay:32767,Motion:[0.2,0.3,0.0],Passengers:[{id:"minecraft:item",Tags:["p4b"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]},{id:"minecraft:armor_stand",Tags:["p4c"],Small:1b}]}
+probe p4a.pos data get entity @e[tag=p4a,limit=1] Pos
+probe p4a.motion data get entity @e[tag=p4a,limit=1] Motion
+probe p4a.ground data get entity @e[tag=p4a,limit=1] OnGround
+probe p4b.pos data get entity @e[tag=p4b,limit=1] Pos
+probe p4b.motion data get entity @e[tag=p4b,limit=1] Motion
+probe p4b.ground data get entity @e[tag=p4b,limit=1] OnGround
+probe p4c.pos data get entity @e[tag=p4c,limit=1] Pos
+probe p4c.motion data get entity @e[tag=p4c,limit=1] Motion
+probe p4c.ground data get entity @e[tag=p4c,limit=1] OnGround
+# p5: an item that despawns under a stand and another item
+cmd summon item 6036.5 -58 4.5 {Tags:["p5a"],Age:5985s,Item:{id:"minecraft:stone",count:1},PickupDelay:32767,NoGravity:1b,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:armor_stand",Tags:["p5b"]},{id:"minecraft:item",Tags:["p5c"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}]}
+probe p5a.pos data get entity @e[tag=p5a,limit=1] Pos
+probe p5a.motion data get entity @e[tag=p5a,limit=1] Motion
+probe p5a.ground data get entity @e[tag=p5a,limit=1] OnGround
+probe p5b.pos data get entity @e[tag=p5b,limit=1] Pos
+probe p5b.motion data get entity @e[tag=p5b,limit=1] Motion
+probe p5b.ground data get entity @e[tag=p5b,limit=1] OnGround
+probe p5c.pos data get entity @e[tag=p5c,limit=1] Pos
+probe p5c.motion data get entity @e[tag=p5c,limit=1] Motion
+probe p5c.ground data get entity @e[tag=p5c,limit=1] OnGround
+# p6: a boat carrying an item
+cmd summon oak_boat 6044.5 -58 4.5 {Tags:["p6a"],Rotation:[30f,0f],Passengers:[{id:"minecraft:item",Tags:["p6b"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}]}
+probe p6a.pos data get entity @e[tag=p6a,limit=1] Pos
+probe p6a.motion data get entity @e[tag=p6a,limit=1] Motion
+probe p6a.ground data get entity @e[tag=p6a,limit=1] OnGround
+probe p6b.pos data get entity @e[tag=p6b,limit=1] Pos
+probe p6b.motion data get entity @e[tag=p6b,limit=1] Motion
+probe p6b.ground data get entity @e[tag=p6b,limit=1] OnGround
+# p7: a falling block whose time runs out on a stand
+cmd summon armor_stand 6052.5 -60 4.5 {Tags:["p7a"],Passengers:[{id:"minecraft:falling_block",Tags:["p7b"],BlockState:"minecraft:sand",Time:585}]}
+probe p7a.pos data get entity @e[tag=p7a,limit=1] Pos
+probe p7a.motion data get entity @e[tag=p7a,limit=1] Motion
+probe p7a.ground data get entity @e[tag=p7a,limit=1] OnGround
+probe p7b.pos data get entity @e[tag=p7b,limit=1] Pos
+probe p7b.motion data get entity @e[tag=p7b,limit=1] Motion
+probe p7b.ground data get entity @e[tag=p7b,limit=1] OnGround
+probe p7.x0 execute if entity @e[type=item,x=6052,y=-61,z=4,dx=1,dy=5,dz=1]
+probe p7.x1 data get entity @e[tag=p7b,limit=1] Time
+# p8: TNT carrying a falling block and a lit TNT
+cmd summon tnt 6004.5 -57 12.5 {Tags:["p8a"],fuse:60,explosion_power:0.0f,Motion:[0.1,0.2,0.0],Passengers:[{id:"minecraft:falling_block",Tags:["p8b"],BlockState:"minecraft:sand",Time:1}]}
+probe p8a.pos data get entity @e[tag=p8a,limit=1] Pos
+probe p8a.motion data get entity @e[tag=p8a,limit=1] Motion
+probe p8a.ground data get entity @e[tag=p8a,limit=1] OnGround
+probe p8b.pos data get entity @e[tag=p8b,limit=1] Pos
+probe p8b.motion data get entity @e[tag=p8b,limit=1] Motion
+probe p8b.ground data get entity @e[tag=p8b,limit=1] OnGround
+# p9: a mount that dies
+cmd summon armor_stand 6012.5 -60 12.5 {Tags:["p9a"],Passengers:[{id:"minecraft:item",Tags:["p9b"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]},{id:"minecraft:falling_block",Tags:["p9c"],BlockState:"minecraft:glass",Time:1}]}
+probe p9a.pos data get entity @e[tag=p9a,limit=1] Pos
+probe p9a.motion data get entity @e[tag=p9a,limit=1] Motion
+probe p9a.ground data get entity @e[tag=p9a,limit=1] OnGround
+probe p9b.pos data get entity @e[tag=p9b,limit=1] Pos
+probe p9b.motion data get entity @e[tag=p9b,limit=1] Motion
+probe p9b.ground data get entity @e[tag=p9b,limit=1] OnGround
+probe p9c.pos data get entity @e[tag=p9c,limit=1] Pos
+probe p9c.motion data get entity @e[tag=p9c,limit=1] Motion
+probe p9c.ground data get entity @e[tag=p9c,limit=1] OnGround
+probe p9.x0 execute if block 6012 -60 12 glass
+# p10: getting on and off by command
+cmd summon armor_stand 6020.5 -60 12.5 {Tags:["p10a"]}
+cmd summon item 6020.5 -58 12.5 {Tags:["p10b"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon tnt 6020.5 -60 12 {Tags:["p10c"],fuse:300}
+probe p10a.pos data get entity @e[tag=p10a,limit=1] Pos
+probe p10a.motion data get entity @e[tag=p10a,limit=1] Motion
+probe p10a.ground data get entity @e[tag=p10a,limit=1] OnGround
+probe p10b.pos data get entity @e[tag=p10b,limit=1] Pos
+probe p10b.motion data get entity @e[tag=p10b,limit=1] Motion
+probe p10b.ground data get entity @e[tag=p10b,limit=1] OnGround
+probe p10c.pos data get entity @e[tag=p10c,limit=1] Pos
+probe p10c.motion data get entity @e[tag=p10c,limit=1] Motion
+probe p10c.ground data get entity @e[tag=p10c,limit=1] OnGround
+# p11: a cart rolling with an item and an orb on it
+cmd fill 6028 -61 12 6028 -61 12 stone
+cmd fill 6028 -60 12 6028 -60 12 rail
+cmd summon minecart 6028.5 -60 12.5 {Tags:["p11a"],Motion:[0.0,0.0,0.2],Passengers:[{id:"minecraft:item",Tags:["p11b"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}]}
+probe p11a.pos data get entity @e[tag=p11a,limit=1] Pos
+probe p11a.motion data get entity @e[tag=p11a,limit=1] Motion
+probe p11a.ground data get entity @e[tag=p11a,limit=1] OnGround
+probe p11b.pos data get entity @e[tag=p11b,limit=1] Pos
+probe p11b.motion data get entity @e[tag=p11b,limit=1] Motion
+probe p11b.ground data get entity @e[tag=p11b,limit=1] OnGround
+# p12: an item riding in water
+cmd fill 6036 -61 12 6036 -61 12 stone
+cmd setblock 6036 -60 12 water
+cmd summon armor_stand 6036.5 -60 12.5 {Tags:["p12a"],Passengers:[{id:"minecraft:item",Tags:["p12b"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}]}
+probe p12a.pos data get entity @e[tag=p12a,limit=1] Pos
+probe p12a.motion data get entity @e[tag=p12a,limit=1] Motion
+probe p12a.ground data get entity @e[tag=p12a,limit=1] OnGround
+probe p12b.pos data get entity @e[tag=p12b,limit=1] Pos
+probe p12b.motion data get entity @e[tag=p12b,limit=1] Motion
+probe p12b.ground data get entity @e[tag=p12b,limit=1] OnGround
+# p13: a stack that is teleported
+cmd summon item 6044.5 -60 12.5 {Tags:["p13a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:armor_stand",Tags:["p13b"],Passengers:[{id:"minecraft:item",Tags:["p13c"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}]}]}
+probe p13a.pos data get entity @e[tag=p13a,limit=1] Pos
+probe p13a.motion data get entity @e[tag=p13a,limit=1] Motion
+probe p13a.ground data get entity @e[tag=p13a,limit=1] OnGround
+probe p13b.pos data get entity @e[tag=p13b,limit=1] Pos
+probe p13b.motion data get entity @e[tag=p13b,limit=1] Motion
+probe p13b.ground data get entity @e[tag=p13b,limit=1] OnGround
+probe p13c.pos data get entity @e[tag=p13c,limit=1] Pos
+probe p13c.motion data get entity @e[tag=p13c,limit=1] Motion
+probe p13c.ground data get entity @e[tag=p13c,limit=1] OnGround
+# p14: orbs carrying things
+cmd summon experience_orb 6052.5 -57 12.5 {Tags:["p14a"],Value:7s,Motion:[0.1,0.2,0.0],Passengers:[{id:"minecraft:item",Tags:["p14b"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]},{id:"minecraft:falling_block",Tags:["p14c"],BlockState:"minecraft:dirt",Time:1}]}
+probe p14a.pos data get entity @e[tag=p14a,limit=1] Pos
+probe p14a.motion data get entity @e[tag=p14a,limit=1] Motion
+probe p14a.ground data get entity @e[tag=p14a,limit=1] OnGround
+probe p14b.pos data get entity @e[tag=p14b,limit=1] Pos
+probe p14b.motion data get entity @e[tag=p14b,limit=1] Motion
+probe p14b.ground data get entity @e[tag=p14b,limit=1] OnGround
+probe p14c.pos data get entity @e[tag=p14c,limit=1] Pos
+probe p14c.motion data get entity @e[tag=p14c,limit=1] Motion
+probe p14c.ground data get entity @e[tag=p14c,limit=1] OnGround
+# p15: sand and an anvil of a stack hurting nobody
+cmd summon falling_block 6004.5 -50 20.5 {Tags:["p15a"],BlockState:"minecraft:anvil",Time:1,HurtEntities:1b,FallHurtAmount:2.0f,FallHurtMax:40,Passengers:[{id:"minecraft:pig",Tags:["p15b"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}]}
+probe p15a.pos data get entity @e[tag=p15a,limit=1] Pos
+probe p15a.motion data get entity @e[tag=p15a,limit=1] Motion
+probe p15a.ground data get entity @e[tag=p15a,limit=1] OnGround
+probe p15b.pos data get entity @e[tag=p15b,limit=1] Pos
+probe p15b.motion data get entity @e[tag=p15b,limit=1] Motion
+probe p15b.ground data get entity @e[tag=p15b,limit=1] OnGround
+probe p15.x0 data get entity @e[tag=p15b,limit=1] Health
+# p16: a pig carrying an item, saved form
+cmd summon pig 6012.5 -60 20.5 {Tags:["p16a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Passengers:[{id:"minecraft:item",Tags:["p16b"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}]}
+probe p16a.pos data get entity @e[tag=p16a,limit=1] Pos
+probe p16a.motion data get entity @e[tag=p16a,limit=1] Motion
+probe p16a.ground data get entity @e[tag=p16a,limit=1] OnGround
+probe p16b.pos data get entity @e[tag=p16b,limit=1] Pos
+probe p16b.motion data get entity @e[tag=p16b,limit=1] Motion
+probe p16b.ground data get entity @e[tag=p16b,limit=1] OnGround
+probe p16.x0 data get entity @e[tag=p16a,limit=1] Passengers[0].Pos
+probe p16.x1 data get entity @e[tag=p16a,limit=1] Passengers[0].Item
+probe p16.x2 execute as @e[tag=p16a] on passengers run data get entity @s Tags
+probe p16.x3 execute as @e[tag=p16b] on vehicle run data get entity @s Tags
+step 12
+cmd kill @e[tag=p9a]
+cmd ride @e[tag=p10b,limit=1] mount @e[tag=p10a,limit=1]
+cmd ride @e[tag=p10c,limit=1] mount @e[tag=p10b,limit=1]
+cmd ride @e[tag=p10a,limit=1] mount @e[tag=p10c,limit=1]
+cmd ride @e[tag=p10b,limit=1] mount @e[tag=p10a,limit=1]
+cmd execute as @e[tag=p13a] at @s run tp @s ~2 ~3 ~1
+step 12
+cmd ride @e[tag=p10b,limit=1] dismount
+cmd ride @e[tag=p10b,limit=1] dismount
+cmd execute as @e[tag=p13b] at @s run tp @s ~ ~2 ~
+step 12
+cmd ride @e[tag=p10c,limit=1] dismount
+cmd kill @e[tag=p3b]
+cmd ride @e[tag=p4c,limit=1] dismount
+cmd ride @e[tag=p2b,limit=1] mount @e[tag=p16b,limit=1]
+step 40

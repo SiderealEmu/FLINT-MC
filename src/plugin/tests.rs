@@ -9,7 +9,7 @@ use std::time::Duration;
 
 fn wasm_dir() -> Option<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/wasm32-wasip2/release");
-    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas", "staff"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
+    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas", "staff", "flood"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
         return Some(d);
     }
     let how = "build the example plugins: cd plugin-sdk && cargo build --release --target wasm32-wasip2 --workspace";
@@ -57,6 +57,22 @@ fn start(folder: &Path, host: &mut Mock) -> Runtime {
     let mut rt = Runtime::load(&settings(folder)).expect("plugins load");
     rt.enable_all(host);
     rt
+}
+
+/// A plugin's data pack files come out of its content, each plugin's as a pack.
+#[test]
+fn world_files_are_collected() {
+    let Some(dir) = folder("world-files", &["flood", "hello"]) else { return };
+    let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
+    let packs = rt.content().world_files;
+    assert_eq!(packs.len(), 1, "hello brings none");
+    assert_eq!((packs[0].id.as_str(), packs[0].name.as_str(), packs[0].files.len()), ("plugin/flood", "flood", 0));
+    assert_eq!(packs[0].merges, [("minecraft/worldgen/noise_settings/overworld.json".to_string(), br#"{"sea_level": 100}"#.to_vec())]);
+    assert!(content_differs(&mut rt), "a reload cannot bring them in");
+    // One that is switched off shapes no land.
+    std::fs::write(dir.join("off.txt"), "flood\n").unwrap();
+    let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
+    assert_eq!(rt.content().world_files, []);
 }
 
 fn player(id: i32, name: &str, edition: Edition) -> Player {
@@ -1728,7 +1744,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.39.0", b"flint:plugin/server@0.39.9");
+    let (from, to) = (b"flint:plugin/server@0.40.0", b"flint:plugin/server@0.40.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1747,7 +1763,7 @@ fn bad_plugin_files_are_refused() {
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.39.9, but this server has 0.39.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.40.9, but this server has 0.40.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.
