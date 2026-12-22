@@ -468,7 +468,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   - Bedrock's game has no world border, so its players get a stand-in
     (`src/bedrock/conn/border.rs`): near an edge the air and water just outside it are
     shown to that client as invisible barrier blocks, so it stops there by itself as at any
-    wall; particles (those of deny blocks, as Geyser uses) show where the edge is; and a
+    wall; particles (those of deny blocks, as Geyser uses) show where the edge is, or Java's wall of
+    light for players with the pack that has Java's look (docs/combat.md); and a
     red fog rises where a Java player's screen turns red. The barriers exist only on that
     client's screen. Where plants or flowing water leave a gap, or a client gets past, the
     server puts the player back at the wall. The scripted Bedrock client confirms the

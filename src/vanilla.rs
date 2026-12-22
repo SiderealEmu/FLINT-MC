@@ -15,6 +15,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+pub mod bedrock;
 pub mod client;
 
 pub const VERSION: &str = "26.4.1";

@@ -56,7 +56,7 @@ const SETTER: (&str, &str) = ("animation.player.attack.positions", "flint.set");
 
 const ONE: M3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
-fn rot_z(deg: f64) -> M3 {
+pub(super) fn rot_z(deg: f64) -> M3 {
     let (s, c) = deg.to_radians().sin_cos();
     [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]
 }
@@ -400,7 +400,7 @@ impl Drawn {
 }
 
 /// A number as Molang reads it.
-fn num(v: f64) -> String {
+pub(super) fn num(v: f64) -> String {
     let s = format!("{v:.4}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.into() }
@@ -518,7 +518,7 @@ impl Pose {
 
 /// AnimateEntity: play an animation on a controller of its own, until `until` says something
 /// else than 0 (which these never do).
-fn animate(id: i32, (animation, controller): (&str, &str), until: &str) -> (u32, Vec<u8>) {
+pub(super) fn animate(id: i32, (animation, controller): (&str, &str), until: &str) -> (u32, Vec<u8>) {
     let mut b = Vec::with_capacity(64 + until.len());
     b.str(animation);
     b.str("none");
