@@ -1118,7 +1118,11 @@ Tests read the same cache, so the first `cargo test` downloads the jar too.
 
 Players then join the server in one of two ways:
 
-- **Java:** connect to `your-host:25565`.
+- **Java:** connect to `your-host:25565`. On the same network Flint also appears in the
+  multiplayer screen, where the game scans for LAN games: it announces itself there like a
+  world opened to LAN (multicast to 224.0.2.60, UDP 4445, on every network the machine is
+  on). A firewall on the player's computer has to let UDP 4445 in. Multicast does not leave
+  a container or a virtual machine with a network of its own (NAT); connect by address there.
 - **Bedrock:** add a server with `your-host` and port `19132`. Flint also appears under
   LAN games (it answers LAN discovery on UDP 7551; another Bedrock server or game on the
   same machine can hold that port, and Flint then logs that it is not LAN-visible).
@@ -1162,6 +1166,7 @@ broadcast_rcon_to_ops = true
 enabled = true
 bind = "0.0.0.0:25565"
 compression_threshold = 256   # -1 disables compression (good on a LAN)
+lan_visibility = true         # announce the server to LAN games lists (multicast, UDP 4445)
 
 [bedrock]
 enabled = true
