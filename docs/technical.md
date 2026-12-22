@@ -1075,9 +1075,14 @@ asked for come along; how they cope is measured afresh by the new process.
 
 A long view does not mean more entities. As in vanilla, each player is sent an entity only
 within its type's tracking range (dropped items and experience orbs 6 chunks, arrows and
-other thrown things 4, falling blocks, lit TNT, armor stands and most mobs 10), never past
+other thrown things 4, falling blocks, lit TNT, armor stands and most mobs 10, players and
+whatever a player rides 32), never past
 that player's own view, and it is taken away again when the player walks off; Bedrock
-players get the same rule. Mojang's Bedrock server has no ranges by type: it sends what is
+players get the same rule. Everyone online is on the player list, but only players near
+enough have a body, spectators are sent to nobody but other spectators, and behind a Java
+player's death screen the world empties after a second
+(`src/game/sim/player_tracking.rs`; `tools/range_bot.py` plays it through on Flint or on a
+vanilla server). Mojang's Bedrock server has no ranges by type: it sends what is
 in the chunks it runs (`tick-distance`, 4 by default), so an arrow 70 blocks away reaches a
 Bedrock player there and not here.
 

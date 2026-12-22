@@ -17,15 +17,16 @@ fn drain(rx: &mut Rx) -> Vec<Arc<Event>> {
     v
 }
 
-/// The comings and goings of other players, in short.
-fn seen(rx: &mut Rx) -> Vec<String> {
+/// The comings and goings of other players, in short: on the player list and of their bodies.
+fn seen(s: &mut Sim, rx: &mut Rx) -> Vec<String> {
+    s.track_players();
     drain(rx)
         .iter()
         .filter_map(|e| match &**e {
             Event::PlayerJoined(p) => Some(format!("+{}", p.id)),
             Event::PlayerLeft { id, .. } => Some(format!("-{id}")),
-            Event::PlayerRespawned(p) => Some(format!("respawn {}", p.id)),
-            Event::PlayerDimension(p) => Some(format!("moved {}", p.id)),
+            Event::PlayerShown(p) => Some(format!("body {} in mode {}", p.id, p.gamemode)),
+            Event::PlayersHidden(l) => Some(format!("no body {l:?}")),
             Event::PlayerSkin { player, .. } => Some(format!("skin {}", player.id)),
             Event::Cmd(c) if matches!(&**c, command_out::CmdEvent::PlayerGameMode { .. }) => Some("game mode".into()),
             _ => None,
@@ -69,7 +70,7 @@ fn flight_lifts_survival_players_and_softens_their_falls() {
     // A fall does not hurt who may fly.
     let fall = |s: &mut Sim| {
         for y in [-45.0, -52.0, -60.0] {
-            s.handle(ToGame::Move { id, pos: Pos { x: 0.5, y, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: y == -60.0 } });
+            s.handle(ToGame::Move { id, pos: Pos { x: 0.5, y, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: y == -60.0 }, placed: 0 });
         }
         s.players[&id].health
     };
@@ -90,8 +91,10 @@ fn hidden_players_are_gone_for_who_may_not_see_them() {
     let mut s = sim("pp_hide");
     let (a, _ra) = join(&mut s, [0.5, -60.0, 0.5]);
     let (b, mut rb) = join(&mut s, [2.5, -60.0, 0.5]);
+    assert_eq!(seen(&mut s, &mut rb), [format!("body {a} in mode 0")]);
+    let gone = vec![format!("-{a}"), format!("no body [{a}]")];
     s.hide_player(a, None);
-    assert_eq!(seen(&mut rb), [format!("-{a}")]);
+    assert_eq!(seen(&mut s, &mut rb), gone);
     assert!(!s.can_see(b, a) && s.can_see(a, b) && s.can_see(a, a));
     // Nothing brings the body back: not a skin, another game mode, a trip to the Nether and home, or a respawn.
     s.set_skin(a, Some(Arc::new([1])), None);
@@ -101,30 +104,31 @@ fn hidden_players_are_gone_for_who_may_not_see_them() {
     s.enter(Dim::Overworld);
     s.players.get_mut(&a).unwrap().dead = true;
     s.respawn(a);
-    assert!(seen(&mut rb).is_empty());
+    assert!(seen(&mut s, &mut rb).is_empty());
     // The one who arrives where the hidden player is, is not told of them either.
     let (c, others, mut rc) = log_in(&mut s, "carol");
     assert_eq!(others, [b]);
     assert!(!s.can_see(c, a));
-    assert_eq!(seen(&mut rb), [format!("+{c}")]);
+    assert_eq!(seen(&mut s, &mut rb), [format!("+{c}"), format!("body {c} in mode 0")]);
+    assert_eq!(seen(&mut s, &mut rc), [format!("body {b} in mode 0")]);
     // Shown again, everyone gets them back, once, with the game mode they have by now.
-    let back = vec![format!("+{a}"), "game mode".into()];
+    let back = vec![format!("+{a}"), format!("body {a} in mode 1")];
     s.show_player(a);
     s.show_player(a);
-    assert_eq!((seen(&mut rb), seen(&mut rc)), (back.clone(), back.clone()));
+    assert_eq!((seen(&mut s, &mut rb), seen(&mut s, &mut rc)), (back.clone(), back.clone()));
 
     // Hidden from everyone without a permission: operators see them (it is not declared).
     let (uuid, name) = (s.players[&b].snap.uuid, s.players[&b].snap.name.clone());
     s.hide_player(a, Some("staff.vanish".into()));
-    assert_eq!(seen(&mut rb), [format!("-{a}")]);
+    assert_eq!(seen(&mut s, &mut rb), gone);
     s.cmd.admin.ops.push(commands::admin::OpEntry { uuid, name: name.to_string(), level: 4, bypasses_limit: false });
     s.tick = 20;
     s.tick_sight();
-    assert_eq!(seen(&mut rb), back);
-    assert_eq!(seen(&mut rc), [format!("-{a}")]);
+    assert_eq!(seen(&mut s, &mut rb), back);
+    assert_eq!(seen(&mut s, &mut rc), gone);
     // Plugins stopping undoes it all.
     s.plugin_screens_clear();
-    assert_eq!(seen(&mut rc), back);
+    assert_eq!(seen(&mut s, &mut rc), back);
 }
 
 #[test]

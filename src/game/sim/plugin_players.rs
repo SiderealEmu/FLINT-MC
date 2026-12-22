@@ -48,7 +48,7 @@ fn strengths(w: pl::Weather) -> (f32, f32) {
 /// screen or on the player list).
 pub(super) fn shows(ev: &Event) -> Option<i32> {
     match ev {
-        Event::PlayerJoined(p) | Event::PlayerRespawned(p) | Event::PlayerDimension(p) | Event::PlayerSkin { player: p, .. } => Some(p.id),
+        Event::PlayerJoined(p) | Event::PlayerSkin { player: p, .. } => Some(p.id),
         Event::Cmd(c) => match &**c {
             CmdEvent::PlayerGameMode { id, .. } => Some(*id),
             _ => None,
@@ -103,7 +103,8 @@ impl Sim {
         out
     }
 
-    /// Work out again who sees whom, and show and hide bodies where that changed.
+    /// Work out again who may see whom, and change the player lists where that changed (the
+    /// bodies follow: `track_players`).
     pub(super) fn refresh_sight(&mut self) {
         let now: Vec<(i32, Vec<i32>)> = self.players.all().map(|p| (p.snap.id, self.hidden_from(p.snap.id, p.snap.uuid, &p.snap.name))).filter(|(id, now)| self.players[id].cannot_see != *now).collect();
         let mut changed = Vec::new();
@@ -116,8 +117,6 @@ impl Sim {
             }
             for o in was.iter().filter(|o| !now.contains(o)).filter_map(|o| self.players.get(o)) {
                 v.send(Event::PlayerJoined(o.snap.clone()));
-                let mode = CmdEvent::PlayerGameMode { id: o.snap.id, uuid: o.snap.uuid, gamemode: o.gamemode };
-                v.send(Event::Cmd(Arc::new(mode)));
             }
         }
         for id in changed {
