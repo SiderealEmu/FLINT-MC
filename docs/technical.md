@@ -736,6 +736,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
   vanilla and Flint and compares blocks, biomes and structures.
   Not there yet: what a pack's own enchantments do.
+- Plugins bring data pack files too (`game/plugin_packs.rs`): each plugin's are a pack
+  `plugin/<id>` right above the vanilla one, and may be merge patches that change a part of
+  a file. They are collected before the packs are read, so world generation can come from a
+  plugin. A patch for one of the world's own dimensions is applied to the saved entry as the
+  world opens (`world/dimgen.rs`) and not saved.
 - Dimensions (`world/dim.rs`) are a list settled as the world opens. Everything that differs
   between them (sky, weather, night, build heights, beds, portals, coordinate scale) goes by
   the dimension's type, and each has its own chunks, border, force-loaded chunks and saves.

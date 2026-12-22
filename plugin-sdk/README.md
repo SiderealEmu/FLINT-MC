@@ -1349,6 +1349,46 @@ Content::new()
 - Checked with unit tests and with a scripted Java client that finds the ore in the Nether;
   not yet in a real game.
 
+### World generation and other data pack files
+
+A plugin can bring everything a data pack can: terrain, biomes, features, carvers,
+structures and their templates, dimensions, the loot in chests, tags. The files go into
+`content`, by their path below a data pack's `data/`:
+
+```rust
+Content::new()
+    // A file of its own, or one in place of the game's.
+    .world_file("gems/worldgen/biome/ruby_cave.json", include_str!("../data/ruby_cave.json"))
+    .world_file("gems/structure/shrine.nbt", include_bytes!("../data/shrine.nbt").as_slice())
+    // Tags add to what is there, as in a data pack.
+    .world_file("minecraft/tags/worldgen/biome/is_overworld.json", r#"{"values": ["gems:ruby_cave"]}"#)
+    // Only a part of one of the game's files.
+    .merge_world_file("minecraft/worldgen/noise_settings/overworld.json", r#"{"sea_level": 100}"#)
+```
+
+- `merge_world_file` takes a JSON merge patch: objects are merged key by key, `null` takes
+  a key out, and anything else, a list too, takes the old value's place. So one plugin can
+  shape the terrain (`noise_router`) while another lays its biomes over it (`material_rule`,
+  the biome source), and they work together. It is for the files read at the start: world
+  generation, dimensions and the other registries `/reload` leaves alone.
+- To lay out biomes in the overworld, merge into `minecraft/dimension/overworld.json`:
+  `{"generator": {"biome_source": {...}}}`. This changes what the world's own settings say
+  for as long as the plugin is there, and is never saved in the world. (When the old source
+  names a `preset`, take it out with `"preset": null`.) Superflat and debug worlds
+  and worlds of a single biome are left alone.
+- Each plugin's files are a data pack of their own, `plugin/<id>` in `/datapack list`,
+  right above the vanilla one, in the order of the plugins' file names. The world's own data
+  packs come after and win. It cannot be disabled: take the plugin out instead.
+- `content` runs before the world opens, and can read the plugin's data folder: files can
+  depend on its config. They are fixed until the server restarts.
+- Land that was made before stays as it is, so a plugin that shapes terrain is best there
+  from the start: new land will not fit the old at its edge. The log warns when a plugin is
+  new to a world, and when one the world was made with is missing. Without it the world still
+  opens: biomes it does not know become plains.
+- A file the game cannot use stops the server with a report that names it, as a data pack's
+  does, because land made from half of the files would stay for good. `--safeMode` starts
+  with vanilla's files alone.
+
 ### Icons in text
 
 An icon is a small picture that goes wherever text goes: a chat line, a title, a boss
@@ -1784,6 +1824,8 @@ The [`examples/`](examples) folder shows all of this.
   so after coming back), other players' inventories, workstations and a trash chest
   anywhere, a sky of one's own, fire and frost, names in the player list, and its own
   lines for joining, leaving and dying.
+- [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
+  plugin that changes world generation.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 

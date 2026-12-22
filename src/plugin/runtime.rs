@@ -379,6 +379,9 @@ impl Runtime {
                 out.loot.extend(c.loot.into_iter().map(|l| (p.info.id.clone(), l)));
                 out.models.extend(c.models.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.land.extend(c.land.into_iter().map(|l| (p.info.id.clone(), l)));
+                if !c.world_files.is_empty() {
+                    out.world_files.push(crate::game::plugin_packs::PluginPack::new(&p.info.id, &p.info.name, c.world_files));
+                }
                 out.pictures |= c.pictures;
             }
         }

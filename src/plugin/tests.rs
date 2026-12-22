@@ -10,7 +10,7 @@ use std::time::Duration;
 
 fn wasm_dir() -> Option<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/wasm32-wasip2/release");
-    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas", "staff"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
+    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas", "staff", "flood"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
         return Some(d);
     }
     let how = "build the example plugins: cd plugin-sdk && cargo build --release --target wasm32-wasip2 --workspace";
@@ -58,6 +58,18 @@ fn start(folder: &Path, host: &mut Mock) -> Runtime {
     let mut rt = Runtime::load(&settings(folder)).expect("plugins load");
     rt.enable_all(host);
     rt
+}
+
+/// A plugin's data pack files come out of its content, each plugin's as a pack.
+#[test]
+fn world_files_are_collected() {
+    let Some(dir) = folder("world-files", &["flood", "hello"]) else { return };
+    let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
+    let packs = rt.content().world_files;
+    assert_eq!(packs.len(), 1, "hello brings none");
+    assert_eq!((packs[0].id.as_str(), packs[0].name.as_str(), packs[0].files.len()), ("plugin/flood", "flood", 0));
+    assert_eq!(packs[0].merges, [("minecraft/worldgen/noise_settings/overworld.json".to_string(), br#"{"sea_level": 100}"#.to_vec())]);
+    assert!(content_differs(&mut rt), "a reload cannot bring them in");
 }
 
 fn player(id: i32, name: &str, edition: Edition) -> Player {

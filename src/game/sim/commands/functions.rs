@@ -971,7 +971,7 @@ impl Sim {
                 let id = a.str("name").unwrap_or("").to_string();
                 let Some(pack) = self.cmd.fns.packs.iter().find(|p| p.id == id) else { return Err(CmdError::tr("commands.datapack.unknown", vec![t(&id)])) };
                 let link = pack.chat_link(true);
-                let (wants, feature_pack) = (pack.features, pack.feature_pack);
+                let (wants, feature_pack, of_plugin) = (pack.features, pack.feature_pack, pack.of_plugin());
                 let mut sel = self.cmd.fns.selected.clone();
                 let on = sel.contains(&id);
                 // Vanilla `DataPackCommand.getPack`: the state first, then the experiments.
@@ -980,6 +980,9 @@ impl Sim {
                     return Err(CmdError::tr(key, vec![t(&id)]));
                 }
                 let world = self.cmd.fns.features;
+                if op == "disable" && of_plugin {
+                    return Err(CmdError::new(Text::plain(format!("The pack '{id}' belongs to a plugin: take the plugin out to be rid of it"))));
+                }
                 if op == "disable" && feature_pack && wants != Features::VANILLA {
                     return Err(CmdError::tr("commands.datapack.disable.failed.feature", vec![t(&id)]));
                 }

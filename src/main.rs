@@ -84,20 +84,6 @@ fn main() {
         log::error!("{e}");
         std::process::exit(1);
     }
-    // The data packs' files that are read once, before anything else looks at the game's
-    // data: world generation, dimensions, enchantments...
-    if std::env::args().skip(1).any(|a| a == SAFE_MODE_ARG) {
-        log::warn!("Safe mode active, only vanilla datapack will be loaded");
-        game::start_packs::set_safe_mode();
-    }
-    let world_dir = std::path::Path::new(&cfg.world);
-    let initial = (!world_dir.join("level.dat").exists()).then(|| (config::pack_list(&cfg.initial_enabled_packs), config::pack_list(&cfg.initial_disabled_packs)));
-    let broken_packs = |e: String| {
-        log::error!("{e}");
-        log::error!("Failed to load datapacks, can't proceed with server load. You can either fix your datapacks or reset to vanilla with {SAFE_MODE_ARG}");
-        std::process::exit(1);
-    };
-    game::start_packs::read(world_dir, initial.as_ref().map(|(e, d)| (&e[..], &d[..]))).unwrap_or_else(broken_packs);
     // Plugins load first: what they add to the game (their own items) has to be known
     // before the world opens and before anyone can connect.
     let plugins = plugin::Settings {
@@ -110,7 +96,22 @@ fn main() {
         ..Default::default()
     };
     plugin::web::configure(&cfg.plugins.web);
-    plugin::preload(&plugins);
+    let collected = plugin::collect(&plugins);
+    // The data packs' files (the plugins' among them) that are read once, before anything
+    // else looks at the game's data: world generation, dimensions, enchantments...
+    if std::env::args().skip(1).any(|a| a == SAFE_MODE_ARG) {
+        log::warn!("Safe mode active, only vanilla datapack will be loaded");
+        game::start_packs::set_safe_mode();
+    }
+    let world_dir = std::path::Path::new(&cfg.world);
+    let initial = (!world_dir.join("level.dat").exists()).then(|| (config::pack_list(&cfg.initial_enabled_packs), config::pack_list(&cfg.initial_disabled_packs)));
+    let broken_packs = |e: String| {
+        log::error!("{e}");
+        log::error!("Failed to load datapacks, can't proceed with server load. You can either fix your datapacks or reset to vanilla with {SAFE_MODE_ARG}");
+        std::process::exit(1);
+    };
+    game::start_packs::read(world_dir, initial.as_ref().map(|(e, d)| (&e[..], &d[..]))).unwrap_or_else(broken_packs);
+    collected.install(&plugins);
     game::start_packs::check().unwrap_or_else(broken_packs);
     let mut rt = tokio::runtime::Builder::new_multi_thread();
     if cfg.worker_threads > 0 {
