@@ -116,10 +116,10 @@ impl Sim {
         true
     }
 
-    /// `BiomeTags.PRODUCES_CORALS_FROM_BONEMEAL` (warm ocean).
+    /// `BiomeTags.PRODUCES_CORALS_FROM_BONEMEAL`.
     fn produces_corals(&self, p: P) -> bool {
         let b = self.world.with_loaded_chunk(ChunkPos::of_block(p[0], p[2]), |c| c.biome(p[0], p[1], p[2]));
-        b.is_some_and(|b| registry().biomes.get(b as usize).is_some_and(|(n, _)| *n == "warm_ocean"))
+        b.is_some_and(|b| crate::game::mob::spawn::biome_in(b, "produces_corals_from_bonemeal"))
     }
 
     /// Whether a state could stay at a position (`canSurvive` of the placement code).

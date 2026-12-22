@@ -859,7 +859,7 @@ fn ceiling_hanging_sign(world: &World, c: &Ctx, block: u16, [px, py, pz]: [i32; 
     let h = horizontal(c.yaw);
     let full_below = r.shapes[r.info(above).shape as usize].iter().any(|b| b[0] <= 0.0 && b[1] <= 0.0 && b[2] <= 0.0 && b[3] >= 1.0 && b[5] >= 1.0);
     let mut attached = !full_below || c.sneaking;
-    if !c.sneaking && class(above).contains("HangingSign") {
+    if !c.sneaking && in_tag("all_hanging_signs", above) {
         let axis = match r.prop(above, "facing").and_then(dir_by_name) {
             Some(f) => Some(axis_name(f)),
             None => match r.prop(above, "rotation").and_then(|v| v.parse::<i32>().ok()) {
@@ -889,7 +889,7 @@ fn wall_hanging_sign(world: &World, wall_block: u16, look: &[u8], face: u8, [px,
         let holds = |side: u8| {
             let (ax, ay, az) = step(px, py, pz, side);
             let at = world.get_block(ax, ay, az);
-            if class(at) == "WallHangingSignBlock" {
+            if in_tag("wall_hanging_signs", at) {
                 r.prop(at, "facing").and_then(dir_by_name).is_some_and(|f| axis_name(f) == axis_name(facing))
             } else {
                 sturdy(world.support(ax, ay, az), opposite(side))

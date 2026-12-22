@@ -385,9 +385,10 @@ impl Sim {
     /// (players steer only vehicles that let them).
     pub(super) fn update_controller(&mut self, vehicle: i32) {
         let first = self.mobs.list.get(&vehicle).and_then(|v| v.passengers.first().copied());
-        // Mob.getControllingPassenger: the first passenger if it is a mob (with AI or not) and
+        // Mob.getControllingPassenger: the first passenger if it is a mob (with AI or not, but no
+        // slime: `canControlVehicle`) and
         // the vehicle has AI.
-        let mob_rider = first.is_some_and(|f| self.mobs.list.contains_key(&f));
+        let mob_rider = first.and_then(|f| self.mobs.list.get(&f)).is_some_and(|m| !mob::types::is(m.ty, "non_controlling_rider"));
         let player_rider = first.is_some_and(|f| self.players.contains_key(&f));
         let hands = first.and_then(|f| self.players.get(&f)).map_or([0; 2], |p| [p.inv.held().id, p.inv.slots[inventory::OFFHAND].id]);
         if let Some(v) = self.mobs.list.get_mut(&vehicle) {

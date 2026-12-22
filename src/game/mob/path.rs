@@ -36,6 +36,8 @@ pub struct PathMob {
     pub step: f32,
     pub on_ground: bool,
     pub in_water: bool,
+    /// In what it floats on (`isInFloatableFluid`).
+    pub in_floatable: bool,
     pub malus: [f32; PATH_TYPES],
     pub can_float: bool,
     pub can_open_doors: bool,
@@ -305,7 +307,7 @@ impl<'a> Finder<'a> {
         blocks::path_type(self.state(x, y, z))
     }
     fn floatable(&self, x: i32, y: i32, z: i32) -> bool {
-        fluid::of(self.state(x, y, z)).is_water()
+        fluid::of(self.state(x, y, z)).is_in(&fluid::FLOATABLE)
     }
     fn has_collisions(&mut self, bb: &Aabb) -> bool {
         let k = [bb.min[0].to_bits(), bb.min[1].to_bits(), bb.min[2].to_bits(), bb.max[0].to_bits(), bb.max[1].to_bits(), bb.max[2].to_bits()];
@@ -573,8 +575,8 @@ impl<'a> Finder<'a> {
         let state = self.state(bx, y, bz);
         let lava = |s: u16| fluid::of(s).is_lava();
         if !(m.stands_on_lava && lava(state)) {
-            if m.can_float && m.in_water {
-                while fluid::of(self.state(bx, y, bz)).is_water() {
+            if m.can_float && m.in_floatable {
+                while self.floatable(bx, y, bz) {
                     y += 1;
                 }
                 y -= 1;
@@ -1167,6 +1169,7 @@ mod tests {
             step: 0.6,
             on_ground: true,
             in_water: false,
+            in_floatable: false,
             malus,
             can_float: false,
             can_open_doors: false,

@@ -61,7 +61,7 @@ pub fn swim_if(chance: f32, can: fn(&Mob) -> bool) -> Box<dyn Task> {
             &[]
         }
         fn can_start(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
-            self.1(m) && ((m.in_water() && m.water.height > m.fluid_jump_threshold()) || m.in_lava())
+            self.1(m) && (m.floats() || m.in_lava())
         }
         fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
             self.can_start(m, cx)

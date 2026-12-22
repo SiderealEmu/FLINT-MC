@@ -276,7 +276,7 @@ impl Sim {
                 let biome = region.biome(x, y0, z);
                 if data.is_none() {
                     // `getRandomSpawnMobAt`.
-                    let pick = if cat == Category::WaterAmbient && spawn::biome_in(biome, "reduced_water_ambient_spawns") && rng.float() < 0.98 {
+                    let pick = if cat == Category::WaterAmbient && spawn::biome_in(biome, "reduce_water_ambient_spawns") && rng.float() < 0.98 {
                         None
                     } else {
                         st.biomes[biome as usize].mobs(cat).random(rng)

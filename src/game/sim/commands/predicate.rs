@@ -780,23 +780,15 @@ impl Sim {
     }
 
     fn fluid_matches(&self, fp: &FluidPred, b: [i32; 3]) -> bool {
-        let r = registry();
-        let s = self.world.get_block(b[0], b[1], b[2]);
-        let name = r.block_of(s).name;
-        let waterlogged = r.prop(s, "waterlogged") == Some("true");
-        let level = r.prop(s, "level").and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
-        let (fluid, amount, falling) = match name {
-            "water" | "bubble_column" | "kelp" | "kelp_plant" | "seagrass" | "tall_seagrass" => (if level == 0 { "water" } else { "flowing_water" }, if level == 0 || level >= 8 { 8 } else { 8 - level }, level >= 8),
-            "lava" => (if level == 0 { "lava" } else { "flowing_lava" }, if level == 0 || level >= 8 { 8 } else { 8 - level }, level >= 8),
-            _ if waterlogged => ("water", 8, false),
-            _ => ("empty", 0, false),
-        };
-        if fp.fluids.as_ref().is_some_and(|h| !h.has(fluid)) {
+        let f = crate::game::fluid::of(self.world.get_block(b[0], b[1], b[2]));
+        if fp.fluids.as_ref().is_some_and(|h| !h.has(["empty", "water", "lava"][f.kind as usize])) {
             return false;
         }
-        fp.state.iter().all(|(k, m)| match (k.as_str(), fluid) {
-            ("falling", "flowing_water" | "flowing_lava" | "water" | "lava") => m.passes(&["true", "false"], &falling.to_string()),
-            ("level", "flowing_water" | "flowing_lava") => m.passes(&["1", "2", "3", "4", "5", "6", "7", "8"], &amount.to_string()),
+        // (`FlowingFluid.SOURCE` and `LEVEL`; no fluid has no properties.)
+        fp.state.iter().all(|(k, m)| match k.as_str() {
+            _ if f.is_empty() => false,
+            "source" => m.passes(&["false", "true"], &f.source.to_string()),
+            "level" => m.passes(&["1", "2", "3", "4", "5", "6", "7", "8"], &f.amount.to_string()),
             _ => false,
         })
     }

@@ -1,6 +1,7 @@
 //! Speleothems: pointed dripstone, icicles and sulfur spikes, alone, in clusters and as
 //! large columns (`SpeleothemFeature`, `SpeleothemClusterFeature`, `LargeSpeleothemFeature`).
 
+use crate::data::reloaded::BlockTag;
 use super::super::mth;
 use super::super::providers::{FloatP, IntP, between, between_inclusive, normal};
 use super::super::rand::Random;
@@ -9,7 +10,7 @@ use super::level::*;
 use super::predicate::*;
 use super::{Feature, Features, Place};
 use serde_json::Value;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 pub fn parse(t: &str, v: &Value) -> R<Option<Arc<Feature>>> {
     let common = || -> R<Common> {
@@ -73,10 +74,7 @@ struct Common {
     replaceable: BlockSet,
 }
 
-fn base_stone() -> &'static crate::data::items::Bits {
-    static T: OnceLock<&'static crate::data::items::Bits> = OnceLock::new();
-    T.get_or_init(|| tag("base_stone_overworld"))
-}
+static BASE_STONE: BlockTag = BlockTag::new("base_stone_overworld");
 
 /// `SpeleothemUtils.isEmptyOrWater`.
 pub fn empty_or_water(s: u16) -> bool {
@@ -268,7 +266,7 @@ impl Cluster {
         if l.fluid(p.above()).is_water() {
             return false;
         }
-        let adjacent = |q: P| in_tag(l.get(q), base_stone()) || l.fluid(q).is_water();
+        let adjacent = |q: P| BASE_STONE.has(block_of(l.get(q))) || l.fluid(q).is_water();
         Dir::HORIZONTAL.iter().all(|&d| adjacent(p.rel(d))) && adjacent(p.below())
     }
 
@@ -506,7 +504,7 @@ impl LargeSpel {
                     if empty_or_water_or_lava(l.get(q)) {
                         out = true;
                         l.set2(q, base);
-                    } else if out && in_tag(l.get(q), base_stone()) {
+                    } else if out && BASE_STONE.has(block_of(l.get(q))) {
                         break;
                     }
                     p = p.rel(if self.up { Dir::Up } else { Dir::Down });

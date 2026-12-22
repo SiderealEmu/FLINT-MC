@@ -29,6 +29,7 @@ use super::rand::Random;
 use super::sampler;
 use super::terrain::Generator;
 use super::volume::Volume;
+use crate::data::reloaded::Reloaded;
 use crate::data::items::datapack_json;
 use crate::nbt::{Compound, Tag};
 use serde_json::Value;
@@ -44,6 +45,28 @@ fn strip(s: &str) -> &str {
 /// A set of biomes (`HolderSet<Biome>`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BiomeSet([u64; 4]);
+
+/// A set of biomes as a data file writes it: what a tag has in it goes by the data packs' tags
+/// at the time.
+#[derive(Debug, Default)]
+pub struct Biomes {
+    from: Value,
+    now: Reloaded<BiomeSet>,
+}
+
+impl Biomes {
+    pub fn parse(v: &Value) -> Biomes {
+        Biomes { from: v.clone(), now: Reloaded::new() }
+    }
+}
+
+impl std::ops::Deref for Biomes {
+    type Target = BiomeSet;
+    #[inline]
+    fn deref(&self) -> &BiomeSet {
+        self.now.get_or_init(|| BiomeSet::parse(&self.from))
+    }
+}
 
 impl BiomeSet {
     pub fn parse(v: &Value) -> BiomeSet {
@@ -108,7 +131,7 @@ pub struct Def {
     pub id: String,
     /// Structure type without namespace, e.g. "jigsaw".
     pub ty: String,
-    pub biomes: BiomeSet,
+    pub biomes: Biomes,
     pub step: usize,
     pub adapt: Adapt,
     pub json: Value,
@@ -267,7 +290,7 @@ fn load() -> Registry {
     for id in ids {
         let Some(j) = datapack_json(&format!("worldgen/structure/{id}")) else { continue };
         let ty = strip(j.get("type").and_then(|t| t.as_str()).unwrap_or("")).to_string();
-        let biomes = j.get("biomes").map(BiomeSet::parse).unwrap_or_default();
+        let biomes = j.get("biomes").map(Biomes::parse).unwrap_or_default();
         let step = j.get("step").and_then(|s| s.as_str()).and_then(|s| STEPS.iter().position(|x| *x == s)).unwrap_or(4);
         let adapt = match j.get("terrain_adaptation").and_then(|s| s.as_str()).unwrap_or("none") {
             "bury" => Adapt::Bury,
@@ -568,6 +591,8 @@ pub struct Gc<'a> {
     /// The height accessor (the chunk): the dimension's build range.
     pub min_y: i32,
     pub height: i32,
+    /// `/place structure`: whatever the biome.
+    any_biome: bool,
     pub climate: sampler::Ctx<'static>,
 }
 
@@ -575,7 +600,7 @@ impl<'a> Gc<'a> {
     pub fn new(g: &'a Generator, def: &'a Def, cx: i32, cz: i32) -> Self {
         let mut random = Random::legacy(0);
         random.set_large_feature_seed(g.seed, cx, cz);
-        Gc { g, def, random, seed: g.seed, cx, cz, min_y: g.min_y, height: g.height, climate: sampler::Ctx::cached() }
+        Gc { g, def, random, seed: g.seed, cx, cz, min_y: g.min_y, height: g.height, any_biome: false, climate: sampler::Ctx::cached() }
     }
 
     pub fn max_y(&self) -> i32 {
@@ -585,7 +610,11 @@ impl<'a> Gc<'a> {
     /// `isValidBiome`: the biome at the start position (point path).
     pub fn is_valid_biome(&mut self, p: P) -> bool {
         let b = self.g.source.noise_biome(&self.g.rs, &mut self.climate, p.x >> 2, p.y >> 2, p.z >> 2);
-        self.def.biomes.contains(b)
+        self.allows(b)
+    }
+
+    fn allows(&self, b: BiomeId) -> bool {
+        self.any_biome || self.def.biomes.contains(b)
     }
 
     /// `couldStructureExistInColumn` (multi-noise sources sample the column as a volume).
@@ -597,11 +626,11 @@ impl<'a> Gc<'a> {
                 let n = qmax - qmin + 1;
                 let vol = Volume::stepped(1, n, 1, qx << 2, qmin << 2, qz << 2, 4, 4, 4);
                 let biomes = g.source.volume_biomes(&g.rs, &mut self.climate, &vol);
-                biomes.iter().any(|&b| self.def.biomes.contains(b))
+                biomes.iter().any(|&b| self.allows(b))
             }
             _ => (qmin..=qmax).any(|qy| {
                 let b = g.source.noise_biome(&g.rs, &mut self.climate, qx, qy, qz);
-                self.def.biomes.contains(b)
+                self.allows(b)
             }),
         }
     }
@@ -814,9 +843,9 @@ pub fn try_generate(g: &Generator, set: usize, cx: i32, cz: i32) -> Option<Start
 /// `Structure.generate` as `/place structure` calls it: any biome passes.
 pub fn generate_anywhere(g: &Generator, d: usize, cx: i32, cz: i32) -> Option<Start> {
     let def = &registry().defs[d];
-    let any = Def { id: def.id.clone(), ty: def.ty.clone(), biomes: BiomeSet([u64::MAX; 4]), step: def.step, adapt: def.adapt, json: def.json.clone() };
     let build = builder(&def.ty)?;
-    let mut gc = Gc::new(g, &any, cx, cz);
+    let mut gc = Gc::new(g, def, cx, cz);
+    gc.any_biome = true;
     let pieces = build(&mut gc)?;
     (!pieces.is_empty()).then_some(Start { structure: d, cx, cz, references: 0, pieces })
 }

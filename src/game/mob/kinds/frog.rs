@@ -17,6 +17,7 @@ use super::super::{Action, Cx, Mob, OnHit, combat};
 use super::animal::{BlockTag, ItemTag, PARENT_AGE_AFTER_BREEDING, animal_interact, entity_in, select_variant, variant_id, variant_name};
 use super::{Behavior, Interact, water};
 use crate::data::blocks::registry;
+use crate::data::reloaded::FluidTag;
 use crate::game::ItemStack;
 use crate::game::fluid;
 use crate::game::mob::blocks::PathType;
@@ -304,6 +305,7 @@ fn make_brain(m: &mut Mob) {
         ],
     );
     let to_look_target = || tasks::walk_to_look_target_if(|_| true, |_| 1.0, 3);
+    static LAND_NEAR: FluidTag = FluidTag::new("frog_tries_to_find_land_near");
     b.activity_with(
         Activity::Idle,
         vec![
@@ -349,7 +351,7 @@ fn make_brain(m: &mut Mob) {
         vec![
             (0, look_around()),
             (1, tasks::start_attacking(find_target)),
-            (2, aquatic::try_find_land_near_water(8, 1.0)),
+            (2, aquatic::try_find_land_near_liquid(8, 1.0, &LAND_NEAR)),
             (3, aquatic::try_lay_spawn()),
             (
                 4,

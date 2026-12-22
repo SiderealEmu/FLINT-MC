@@ -441,7 +441,7 @@ impl Sim {
             let bb = Aabb::at(at, p.width(), p.height());
             let me = scene.get(id);
             let (root, mount) = (scene.root(id, p.vehicle), p.vehicle);
-            let moves = p.is_flying() || !mob::motion::climbs_at(region, at.map(|v| v.floor() as i32));
+            let moves = p.is_flying() || !mob::motion::climbs_at(region, at.map(|v| v.floor() as i32), p.fall_flying);
             let (mut pushed, mut back) = ([0.0; 3], [0.0; 3]);
             for (e, _) in scene.touching_now(&bb, id) {
                 if !e.pushable() || mob::motion::climbing(e, e.pos, region) {

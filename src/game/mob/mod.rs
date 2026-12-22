@@ -1819,6 +1819,15 @@ impl Mob {
     pub fn under_water(&self) -> bool {
         self.water.eyes
     }
+    /// `isInFluid` for a tag of fluids.
+    pub fn in_fluid(&self, tag: &crate::data::reloaded::FluidTag) -> bool {
+        (self.in_water() && tag.has(crate::data::behavior::WATER)) || (self.in_lava() && tag.has(crate::data::behavior::LAVA))
+    }
+    /// `isFluidDeepEnoughToSwim(#entity_floatable)`: deep enough in what it keeps its head above.
+    pub fn floats(&self) -> bool {
+        let deep = |f: &FluidContact, kind: u8| f.height > 0.0 && fluid::FLOATABLE.has(kind) && f.height > self.fluid_jump_threshold();
+        deep(&self.water, crate::data::behavior::WATER) || deep(&self.lava, crate::data::behavior::LAVA)
+    }
     /// Vanilla `getFluidJumpThreshold`.
     pub fn fluid_jump_threshold(&self) -> f64 {
         if self.ty == types_gen::id::SULFUR_CUBE {

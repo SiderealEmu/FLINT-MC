@@ -2,6 +2,7 @@
 //! plants, End spikes, gateways, islands, the podium and platforms, plus the void start
 //! platform and the bonus chest.
 
+use crate::data::reloaded::BlockTag;
 use super::super::mth;
 use super::super::providers::{IntP, next_int};
 use super::super::rand::Random;
@@ -480,15 +481,16 @@ impl Place for Columns {
 struct Chorus;
 
 fn chorus_connected(l: &Region, p: P) -> u16 {
-    static B: OnceLock<(u16, u16, u16, &'static crate::data::items::Bits)> = OnceLock::new();
-    let (plant, flower, s_plant, supports) = *B.get_or_init(|| (block_index("chorus_plant"), block_index("chorus_flower"), default_state("chorus_plant"), tag("supports_chorus_plant")));
+    static B: OnceLock<(u16, u16, u16)> = OnceLock::new();
+    static SUPPORTS: BlockTag = BlockTag::new("supports_chorus_plant");
+    let (plant, flower, s_plant) = *B.get_or_init(|| (block_index("chorus_plant"), block_index("chorus_flower"), default_state("chorus_plant")));
     let is = |q: P| {
         let k = block_of(l.get(q));
         k == plant || k == flower
     };
     let down = l.get(p.below());
     let mut s = s_plant;
-    s = try_set(s, "down", bs(block_of(down) == plant || block_of(down) == flower || in_tag(down, supports)));
+    s = try_set(s, "down", bs(block_of(down) == plant || block_of(down) == flower || SUPPORTS.has(block_of(down))));
     s = try_set(s, "up", bs(is(p.above())));
     s = try_set(s, "north", bs(is(p.rel(Dir::North))));
     s = try_set(s, "east", bs(is(p.rel(Dir::East))));

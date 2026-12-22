@@ -14,6 +14,7 @@ use super::near::ChunkSet;
 use super::*;
 use crate::data::behavior::{self, Support, LAVA, WATER};
 use crate::data::blocks::{flag, registry};
+use crate::data::reloaded::FluidTag;
 use crate::game::fluid;
 use crate::game::place::DIR_NAMES;
 use std::sync::OnceLock;
@@ -577,7 +578,8 @@ impl Sim {
             let b = rel(p, DOWN);
             for d in HORIZONTAL {
                 let s = self.bs(rel(b, d));
-                if behavior::fluid(s).0 == WATER || in_tag("supports_sugar_cane_adjacently", s) {
+                static FLUIDS: FluidTag = FluidTag::new("supports_sugar_cane_adjacently");
+                if FLUIDS.has(behavior::fluid(s).0) || in_tag("supports_sugar_cane_adjacently", s) {
                     return true;
                 }
             }
