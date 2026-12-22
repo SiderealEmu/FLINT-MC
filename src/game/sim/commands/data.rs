@@ -1092,6 +1092,7 @@ impl Sim {
                     } else {
                         s.load_entity_nbt(id, &c);
                     }
+                    s.team_of_data(id, &c);
                 });
                 Ok(())
             }
@@ -1099,6 +1100,16 @@ impl Sim {
                 self.cmd.storage.set(id, c);
                 Ok(())
             }
+        }
+    }
+
+    /// `Entity.load`: the `Team` in typed data (vanilla never saves one).
+    pub(in crate::game::sim) fn team_of_data(&mut self, id: i32, c: &Compound) {
+        let (Some(team), Some(uuid)) = (c.str("Team"), self.ent(id).map(|e| e.uuid)) else { return };
+        if self.team_mut(team).is_some() {
+            self.join_team(&uuid.to_string(), team);
+        } else {
+            log::warn!("Unable to add entity to team \"{team}\" (that team probably doesn't exist)");
         }
     }
 

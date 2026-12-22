@@ -190,6 +190,7 @@ pub(super) struct Level {
     mobs: mobs::Mobs,
     any_moved: bool,
     bx: interact::State,
+    fight: Option<Box<super::dragon_fight::Fight>>,
 }
 
 impl Level {
@@ -210,6 +211,7 @@ impl Level {
             mobs,
             any_moved: false,
             bx: Default::default(),
+            fight: None,
         }
     }
 }
@@ -231,6 +233,7 @@ impl Sim {
         swap(&mut self.mobs, &mut l.mobs);
         swap(&mut self.any_moved, &mut l.any_moved);
         swap(&mut self.bx, &mut l.bx);
+        swap(&mut self.fight, &mut l.fight);
     }
 
     /// The active level.
@@ -302,6 +305,15 @@ impl Sim {
     /// Every level that is open (active or stored).
     pub(super) fn open_levels(&self) -> Vec<Dim> {
         Dim::all().filter(|&d| d == self.dim() || self.levels[d.index()].is_some()).collect()
+    }
+
+    /// The levels where players see the bar of a dragon fight.
+    pub(super) fn levels_with_fighters(&self) -> Vec<Dim> {
+        let fought = |f: &Option<Box<super::dragon_fight::Fight>>| f.as_ref().is_some_and(|f| !f.bar_players.is_empty());
+        let stored = self.levels.iter().enumerate().filter(|(_, l)| l.as_ref().is_some_and(|l| fought(&l.fight))).map(|(i, _)| i);
+        let here = fought(&self.fight).then(|| self.dim().index());
+        let on: Vec<usize> = stored.chain(here).collect();
+        if on.is_empty() { Vec::new() } else { Dim::all().filter(|d| on.contains(&d.index())).collect() }
     }
 
     /// The level entity `id` is in: a player's dimension, or the open level holding this

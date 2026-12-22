@@ -667,6 +667,9 @@ fn registry_has(reg: &str, id: &str) -> Option<bool> {
             return Some(found);
         }
     }
+    if reg == "recipe" {
+        return Some(crate::game::recipe::recipes().by_name(id).is_some());
+    }
     let Some(short) = id.strip_prefix("minecraft:") else {
         // Another namespace: only what comes from files can have entries there (data packs',
         // plugins'), and the biomes, which are listed with them.

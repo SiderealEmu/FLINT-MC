@@ -412,6 +412,9 @@ fn load_file(kind: &str, name: &str) -> Option<Arc<Value>> {
         return crate::plugin::content::datapack_json(kind, name);
     }
     let key = format!("{kind}/{name}");
+    if items::hidden(&key) {
+        return None;
+    }
     let mut c = cache().lock();
     c.entry(key.clone()).or_insert_with(|| items::datapack_json(&key).map(Arc::new)).clone()
 }

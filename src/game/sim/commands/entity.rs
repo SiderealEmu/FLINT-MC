@@ -348,7 +348,7 @@ impl Sim {
         let mut n = 0;
         for &id in &targets {
             let Some(e) = self.ent_anywhere(id) else { continue };
-            if pos[0].abs() >= 30_000_000.0 || pos[2].abs() >= 30_000_000.0 || pos[1].abs() >= 20_000_000.0 {
+            if !super::living::spawnable(pos.map(|v| v.floor() as i32)) {
                 return Err(CmdError::key("commands.teleport.invalidPosition"));
             }
             let (yaw, pitch) = self.arg_turns(a, src, e.rot).unwrap_or((Turn::By(0.0), Turn::By(0.0)));

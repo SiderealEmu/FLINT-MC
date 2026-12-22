@@ -180,6 +180,20 @@ impl Play {
         self.update_chunks(true);
     }
 
+    /// The server's view and simulation distances are others now (`PlayerList.setViewDistance`,
+    /// `setSimulationDistance`).
+    pub(super) fn new_distances(&mut self, view: i32, sim: i32) {
+        (self.max_view, self.sim_distance) = (view.min(MAX_VIEW) as u32, sim);
+        self.tune.tuner.server_view(view.min(MAX_VIEW));
+        self.sim_view = self.tune.tuner.asked().0.clamp(2, self.max_view as i32);
+        self.game.send(ToGame::ViewDistance { id: self.id, view: self.sim_view });
+        let before = self.view;
+        self.apply_view();
+        if self.view == before {
+            self.send_view();
+        }
+    }
+
     /// Tell the client and the game how far this player sees and how far the world around
     /// them is real.
     fn send_view(&mut self) {

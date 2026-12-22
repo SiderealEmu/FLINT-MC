@@ -746,6 +746,8 @@ pub enum Event {
     /// The commands this player may use: send the command tree for this permission level.
     /// `tree` is vanilla's with plugin commands added (None: vanilla's).
     Commands { level: u8, tree: Option<Arc<crate::command::tree::Tree>> },
+    /// The server's view and simulation distances are others now.
+    Distances { view: i32, sim: i32 },
     /// Java: the tags after a data pack reload (an update_tags packet body).
     Tags(Arc<Vec<u8>>),
     /// Java tab completion: replace `len` characters at `start` with one of `list`.
