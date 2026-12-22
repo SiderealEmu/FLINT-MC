@@ -223,21 +223,23 @@ fn a_vex_goes_for_its_evokers_target_and_charges_it() {
     vex::set_summoned(t.mobs.list.get_mut(&v).unwrap(), &ev, [0, -59, 0], 2400);
     t.mobs.list.insert(e, ev);
     events(&mut rx);
-    let (mut targeted, mut charged, mut heard) = (false, false, Vec::new());
+    let (mut targeted, mut charged, mut hit, mut heard) = (false, false, false, Vec::new());
     for _ in 0..1200 {
         run(&mut t, 1);
         heard.extend(sounds(&events(&mut rx)));
         let m = &t.mobs.list[&v];
         targeted |= m.target == Some(g);
         charged |= vex::charging(m);
-        if t.mobs.list[&g].health < 100.0 {
+        // (One right beside its target charges and hits within a tick.)
+        hit |= t.mobs.list[&g].health < 100.0;
+        if hit && charged {
             break;
         }
     }
     assert!(targeted, "the vex copies its evoker's target");
     assert!(charged, "and charges");
     assert!(heard.contains(&"entity.vex.charge"), "{heard:?}");
-    assert!(t.mobs.list[&g].health < 100.0, "the golem is hit");
+    assert!(hit, "the golem is hit");
 }
 
 #[test]
