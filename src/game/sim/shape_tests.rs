@@ -300,6 +300,27 @@ fn weak_blasts_wear_items_down() {
     assert_eq!(s.mobs.list[&arrow].vel, [0.0; 3]);
 }
 
+/// Who stands right at a wall does not suffocate by a rounding error, and a shulker that its
+/// boat lets go of is in the middle of a block at once.
+#[test]
+fn at_the_wall_and_out_of_the_boat() {
+    let mut s = sim("shape-wall");
+    let [x, y, z] = P0.map(|c| c as f64);
+    strict(&mut s, &[([-1, 1, 0], "stone"), ([-1, 0, 0], "stone")]);
+    let still = super::brain_tests::nbt("{NoAI:1b}");
+    let zombie = s.summon_nbt("zombie", [x + 0.24, y, z + 0.5], &still).unwrap();
+    let inside = s.summon_nbt("zombie", [x + 0.2, y, z + 0.5], &still).unwrap();
+    let region = mob::view::Region::new(&s.world);
+    assert!(!mob::motion::in_wall(&s.mobs.list[&zombie], &region) && mob::motion::in_wall(&s.mobs.list[&inside], &region));
+    drop(region);
+    let boat = s.summon("oak_boat", [x + 5.3, y, z + 5.2]).unwrap();
+    let shulker = s.summon_nbt("shulker", [x + 5.0, y, z + 5.0], &still).unwrap();
+    assert!(s.start_riding(shulker, boat, true));
+    s.stop_riding(shulker);
+    let at = s.mobs.list[&shulker].pos;
+    assert_eq!([at[0].rem_euclid(1.0), at[1].fract(), at[2].rem_euclid(1.0)], [0.5, 0.0, 0.5], "{at:?}");
+}
+
 /// A crystal that a cactus blows up pushes who stands around it, before or after their turn.
 #[test]
 fn a_blast_within_the_turn_of_mobs_pushes() {

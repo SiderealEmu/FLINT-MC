@@ -9,6 +9,7 @@
 use super::item_motion::{AIR_DRAG, Room};
 use super::update::*;
 use super::*;
+use crate::game::collide::Who;
 use crate::game::mob::Damage;
 use crate::game::mob::types::MobType;
 use crate::game::mob::types_gen::{base, id as ty};
@@ -292,7 +293,13 @@ impl Sim {
             };
             let mate = |id: i32| sparing_team.is_some() && self.team_of(id) == sparing_team;
             let damages = blast.damages_entities() && !matches!(t, Target::Player(id) | Target::Mob(id) if mate(id));
-            let exposure = seen_percent(cache, center, &bb);
+            // (Powder snow hides a falling block, or who walks on it.)
+            let who = match t {
+                Target::Player(id) => self.players.get(&id).map(Who::player),
+                Target::Simple(id) => self.entities.get(&id).map(|e| e.who()),
+                Target::Mob(id) => self.mobs.list.get(&id).map(|m| Who::mob(m)),
+            };
+            let exposure = seen_percent(cache, &who.unwrap_or(Who::NONE), center, &bb);
             // `getEntityDamageAmount`.
             let pw = (1.0 - dist) * exposure as f64;
             let damage = if damages { ((pw * pw + pw) / 2.0 * 7.0 * r2 + 1.0) as f32 } else { 0.0 };
@@ -632,7 +639,7 @@ fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, special: &Special
 
 /// `ServerExplosion.getSeenPercent`: the share of points on the box with a clear line to
 /// the centre.
-fn seen_percent(v: &Cache, center: [f64; 3], bb: &physics::Aabb) -> f32 {
+fn seen_percent(v: &Cache, who: &Who, center: [f64; 3], bb: &physics::Aabb) -> f32 {
     let xs = 1.0 / ((bb.max[0] - bb.min[0]) * 2.0 + 1.0);
     let ys = 1.0 / ((bb.max[1] - bb.min[1]) * 2.0 + 1.0);
     let zs = 1.0 / ((bb.max[2] - bb.min[2]) * 2.0 + 1.0);
@@ -641,7 +648,6 @@ fn seen_percent(v: &Cache, center: [f64; 3], bb: &physics::Aabb) -> f32 {
     if xs < 0.0 || ys < 0.0 || zs < 0.0 {
         return 0.0;
     }
-    let who = crate::game::collide::Who::thing(bb.min[1]);
     let (mut hits, mut count) = (0, 0);
     let mut xx = 0.0;
     while xx <= 1.0 {
@@ -652,7 +658,7 @@ fn seen_percent(v: &Cache, center: [f64; 3], bb: &physics::Aabb) -> f32 {
                 let x = bb.min[0] + xx * (bb.max[0] - bb.min[0]);
                 let y = bb.min[1] + yy * (bb.max[1] - bb.min[1]);
                 let z = bb.min[2] + zz * (bb.max[2] - bb.min[2]);
-                if view::clip_for(v, &who, [x + xo, y, z + zo], center, false).is_none() {
+                if view::clip_for(v, who, [x + xo, y, z + zo], center, false).is_none() {
                     hits += 1;
                 }
                 count += 1;

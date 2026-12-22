@@ -1216,7 +1216,8 @@ pub fn registry() -> &'static Registry {
                 "tnt" | "ice" | "frosted_ice" | "brittle_ice" | "glowstone" | "beacon" | "redstone_block" | "sea_lantern" | "observer" | "piston" | "sticky_piston" => full(i),
                 _ => name.ends_with("copper_bulb"),
             };
-            if more || i.flags & flag::CONDUCTOR != 0 {
+            // (Mangrove roots conduct, and let breathe.)
+            if more || i.flags & flag::CONDUCTOR != 0 && name != "mangrove_roots" {
                 i.flags |= flag::SUFFOCATES;
             }
         }

@@ -275,6 +275,7 @@ impl Sim {
                 }
                 m.pos = pos;
                 m.old_pos = pos;
+                mob::kinds::shulker::placed(m);
                 m.tracker.force = true;
             }
         }

@@ -1949,7 +1949,7 @@ pub fn in_wall(m: &Mob, v: &dyn BlockView) -> bool {
                         min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
                         max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
                     };
-                    o.intersects(&eb)
+                    o.reaches_into(&eb)
                 });
                 if hit {
                     return true;
