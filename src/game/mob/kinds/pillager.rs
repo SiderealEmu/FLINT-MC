@@ -28,7 +28,7 @@ pub static PILLAGER: Pillager = Pillager;
 static PREFERRED_WEAPONS: ItemTag = ItemTag::new("pillager_preferred_weapons");
 
 /// `INVENTORY_SIZE`.
-const INVENTORY: usize = 5;
+pub const INVENTORY: usize = 5;
 
 /// The loot a pillager carries (`SimpleContainer(5)`).
 pub fn inventory(m: &Mob) -> &[ItemStack] {
@@ -38,7 +38,7 @@ pub fn inventory(m: &Mob) -> &[ItemStack] {
     }
 }
 
-fn inventory_mut(m: &mut Mob) -> &mut Vec<ItemStack> {
+pub fn inventory_mut(m: &mut Mob) -> &mut Vec<ItemStack> {
     if !matches!(m.kind, Kind::Pillager { .. }) {
         m.kind = Kind::Pillager { inventory: Vec::new() };
     }

@@ -828,21 +828,15 @@ impl Sim {
     /// `Entity.igniteForTicks`.
     fn ignite_any(&mut self, id: i32, ticks: i32) {
         if self.players.contains_key(&id) {
-            let ticks = self.burning_time(id, ticks);
             self.ignite_player(id, ticks);
         } else if let Some(m) = self.mobs.list.get_mut(&id) {
-            let ticks = if m.t.has(MobType::LIVING) { (ticks as f64 * m.attr(mob::types_gen::attr::BURNING_TIME)).ceil() as i32 } else { ticks };
-            if m.fire_ticks < ticks {
-                m.fire_ticks = ticks;
+            mob::motion::ignite_for_ticks(m, ticks);
+            if m.fire_ticks > 0 {
                 m.data.set_flag(mob::types_gen::meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, true);
             }
         } else {
             self.entity_ignite(id, ticks);
         }
-    }
-
-    fn burning_time(&self, id: i32, ticks: i32) -> i32 {
-        self.players.get(&id).map_or(ticks, |p| (ticks as f64 * p.attr(super::attribute::BURNING_TIME)).ceil() as i32)
     }
 
     /// A sound by its Java name, for everyone near (`Level.playSound`).

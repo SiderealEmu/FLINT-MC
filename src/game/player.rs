@@ -109,6 +109,8 @@ pub struct Player {
     pub dead: bool,
     pub death_ticks: u32,
     /// Vanilla `invulnerableTime`: hits within 10 ticks of the last only deal the difference.
+    /// `hurtTime`: 10 after a blow in full, then down to nothing.
+    pub hurt_time: u8,
     pub invulnerable: u32,
     pub last_hurt: f32,
     /// Mob memories (game time): the last damage, who last hurt the player and whom the
@@ -162,6 +164,8 @@ pub struct Player {
     /// Attributes with their modifiers, each one's value (by registry id), what the client
     /// was last sent, and whether they changed since.
     pub attrs: Vec<super::attribute::Attr>,
+    /// What the attributes count as worn (`lastEquipmentItems`, in the order of `equipment`).
+    pub worn: [ItemStack; 6],
     pub attr_values: [f64; super::attribute::COUNT],
     pub attrs_sent: Vec<super::attribute::Attr>,
     pub attrs_changed: bool,
@@ -382,13 +386,18 @@ impl Player {
         self.attr(super::attribute::MAX_ABSORPTION) as f32
     }
 
-    /// Work the attributes out again after equipment, effects or sprinting changed; health
-    /// and absorption shrink to fit their new maximum (vanilla `onAttributeUpdated`).
+    /// Work the attributes out again after worn items, effects or sprinting changed.
     pub fn refresh_attrs(&mut self) {
         let list = super::attribute::snapshot(self);
         self.attr_values = super::attribute::values(&list);
         self.attrs = list;
         self.attrs_changed = true;
+    }
+
+    /// Health and absorption shrink to fit their maximum (`onAttributeUpdated` for the two):
+    /// at the end of the player's tick, or when an effect ends or changes. Until then a player
+    /// may have more than the new maximum.
+    pub fn fit_health(&mut self) {
         let (mh, ma) = (self.max_health(), self.max_absorption());
         if self.health > mh {
             self.health = mh;
@@ -398,6 +407,20 @@ impl Player {
             self.absorption = ma;
             self.health_dirty = true;
         }
+    }
+
+    /// `LivingEntity.detectEquipmentUpdates`: what is worn and held counts for the attributes
+    /// from the player's tick on, not from the moment it is put on.
+    pub fn dress(&mut self) {
+        self.worn = self.equipment();
+        self.refresh_attrs();
+    }
+
+    /// Whether `dress` has something to do.
+    pub fn changed_clothes(&self) -> bool {
+        let s = &self.inv.slots;
+        let now = [self.inv.held(), &s[inventory::OFFHAND], &s[inventory::FEET], &s[inventory::LEGS], &s[inventory::CHEST], &s[inventory::HEAD]];
+        now.iter().zip(&self.worn).any(|(a, b)| *a != b)
     }
 
     /// What goes with the login and every respawn.
@@ -431,6 +454,7 @@ impl Player {
             absorption: 0.0,
             effects: Vec::new(),
             effects_dirty: false,
+            worn: std::array::from_fn(|_| ItemStack::EMPTY),
             attrs: Vec::new(),
             attr_values: super::attribute::values(&[]),
             attrs_sent: Vec::new(),
@@ -463,6 +487,7 @@ impl Player {
             death_ticks: 0,
             previous_gamemode: None,
             last_death: None,
+            hurt_time: 0,
             invulnerable: 0,
             last_hurt: 0.0,
             last_damage: None,
@@ -866,6 +891,8 @@ impl Player {
         c.insert("fall_distance", Tag::Double(self.fall_distance));
         c.insert("Fire", Tag::Short(self.env.fire.clamp(-32768, 32767) as i16));
         c.insert("Air", Tag::Short(self.env.air as i16));
+        c.insert("HurtTime", Tag::Short(self.hurt_time as i16));
+        c.insert("DeathTime", Tag::Short(self.death_ticks.min(20) as i16));
         c.insert("FallFlying", Tag::Byte(self.fall_flying as i8));
         if self.env.frozen > 0 {
             c.insert("TicksFrozen", Tag::Int(self.env.frozen));
@@ -911,7 +938,11 @@ impl Player {
         }
         let (inv, eq) = self.inv.to_nbt();
         c.insert("Inventory", inv);
-        c.insert("equipment", Tag::Compound(eq));
+        if eq.0.is_empty() {
+            c.remove("equipment");
+        } else {
+            c.insert("equipment", Tag::Compound(eq));
+        }
         c.insert("recipeBook", Tag::Compound(self.book.to_nbt()));
         c.insert("EnderItems", super::container::write_items(&self.ender));
         let creative = self.gamemode == 1;

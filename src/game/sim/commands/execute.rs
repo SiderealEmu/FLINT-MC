@@ -374,6 +374,9 @@ impl Sim {
         }
         if let Some(m) = self.mob(id) {
             use crate::game::mob::slot as ms;
+            if let Some(s) = super::mobslots::get(m, slot) {
+                return Some(s);
+            }
             if !m.t.has(crate::game::mob::MobType::LIVING) {
                 // `ItemDisplay.getSlot(0)` and `ItemFrame.getSlot(0)`: what they show.
                 if slot == 0 && m.ty == crate::game::mob::types_gen::id::ITEM_DISPLAY {

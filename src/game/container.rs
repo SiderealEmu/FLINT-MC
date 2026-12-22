@@ -211,6 +211,13 @@ pub fn settle_items(ty: &'static str, c: &mut Compound) {
             c.insert("BrewTime", Tag::Int(0));
         }
         // A machine's timers, those that were left out too.
+        if ty == "brewing_stand" {
+            for (k, usual) in [("total_brew_time", 400), ("total_fuel", 20)] {
+                if c.get(k).is_none() {
+                    c.insert(k, Tag::Int(usual));
+                }
+            }
+        }
         if matches!(ty, "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "hopper" | "crafter" | "campfire")
             && let Some(mut m) = Machine::load(ty, c)
         {

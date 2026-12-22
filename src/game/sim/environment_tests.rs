@@ -30,7 +30,7 @@ pub(super) fn join(s: &mut Sim, at: [f64; 3]) -> (i32, tokio::sync::mpsc::Unboun
     };
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let mut p = Player::new(snap, tx.into(), 0);
-    p.refresh_attrs();
+    p.dress();
     p.spawn_protection = 0;
     s.players.insert(id, p);
     // Full hunger would heal the damage back.
@@ -40,8 +40,7 @@ pub(super) fn join(s: &mut Sim, at: [f64; 3]) -> (i32, tokio::sync::mpsc::Unboun
 
 fn tick(s: &mut Sim, id: i32, n: u32) {
     for _ in 0..n {
-        s.tick_player(id);
-        s.player_environment(id);
+        s.whole_player_tick(id);
         s.flush();
     }
 }
@@ -317,4 +316,74 @@ fn swimming_costs_food_by_the_whole_way() {
     (p.stance.swimming, p.env.in_water, p.env.under) = (true, true, true);
     t.movement_stats(id, at(-60.0), at(-62.0));
     assert!((t.players[&id].exhaustion - 0.02).abs() < 1.0e-6, "two blocks straight down");
+}
+
+/// The order within a player's tick, held to vanilla by tools/parity/player_fuzz.py.
+#[test]
+fn harm_and_armour_within_a_tick() {
+    let mut t = sim("env-order");
+    floor(&mut t, 0);
+    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    // Wither does its point of damage in the player's tick, and 10 ticks later the player is
+    // still protected: only what a stronger blow does beyond it counts.
+    t.add_effect(id, effect::Effect::new(effect::WITHER, 240, 0));
+    tick(&mut t, id, 1);
+    assert_eq!((health(&t, id), t.players[&id].invulnerable), (19.0, 20));
+    tick(&mut t, id, 9);
+    t.hurt(id, 5.0, DamageKind::Generic, None, 0.0);
+    assert_eq!(health(&t, id), 15.0);
+    t.clear_effects(id);
+    // Armour counts from the next tick on.
+    tick(&mut t, id, 20);
+    let plate = ItemStack::new(crate::data::items::item_id("diamond_chestplate").unwrap(), 1);
+    let p = t.players.get_mut(&id).unwrap();
+    p.health = 20.0;
+    p.inv.set(crate::game::inventory::CHEST, plate);
+    let hit = |t: &mut TestSim| {
+        let p = t.players.get_mut(&id).unwrap();
+        (p.health, p.invulnerable) = (20.0, 0);
+        t.hurt(id, 4.0, DamageKind::Cactus, None, 0.0);
+        20.0 - health(t, id)
+    };
+    assert_eq!(hit(&mut t), 4.0, "just put on");
+    tick(&mut t, id, 1);
+    assert!(hit(&mut t) < 3.5, "worn");
+}
+
+/// A lower maximum takes the health above it at the end of the tick, an ending effect at once.
+#[test]
+fn health_above_the_maximum() {
+    let mut t = sim("env-max");
+    floor(&mut t, 0);
+    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    t.add_effect(id, effect::Effect::new(effect::HEALTH_BOOST, 100, 1));
+    t.players.get_mut(&id).unwrap().health = 28.0;
+    tick(&mut t, id, 1);
+    assert_eq!(health(&t, id), 28.0);
+    t.remove_effect(id, effect::HEALTH_BOOST);
+    assert_eq!(health(&t, id), 20.0);
+    t.console_command("attribute p1000 max_health base set 10", false);
+    assert_eq!(health(&t, id), 20.0);
+    tick(&mut t, id, 1);
+    assert_eq!(health(&t, id), 10.0);
+}
+
+/// Fire protection cuts how long everything burns (`burning_time`), down to nothing.
+#[test]
+fn fire_protection_puts_the_fire_out() {
+    let mut t = sim("env-burning-time");
+    floor(&mut t, 0);
+    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    let burns = |t: &mut TestSim, value: f64| {
+        t.console_command(&format!("attribute p1000 burning_time base set {value}"), false);
+        t.players.get_mut(&id).unwrap().env.fire = -20;
+        t.ignite_player(id, 80);
+        t.players[&id].env.fire
+    };
+    assert_eq!([1.0, 0.4, 0.0].map(|v| burns(&mut t, v)), [80, 32, 0]);
+    // A zombie as well.
+    t.console_command("summon zombie 2 1 0 {NoAI:1b,attributes:[{id:burning_time,base:0.25}]}", false);
+    let z = t.mobs.list.values_mut().next().unwrap();
+    crate::game::mob::motion::ignite_for_ticks(z, 80);
+    assert_eq!(z.fire_ticks, 20);
 }

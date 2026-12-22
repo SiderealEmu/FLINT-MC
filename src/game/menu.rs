@@ -906,6 +906,11 @@ impl View<'_> {
         // Taking the result must not recompute it before `on_take` uses the grid up.
         let at = self.menu.slots[i].at;
         self.put(at, s);
+        // Something taken out of a crafting grid may leave another recipe, or none
+        // (`TransientCraftingContainer.removeItem`).
+        if !out.is_empty() && self.menu.grid().is_some_and(|(grid, _, _)| grid.contains(&at)) {
+            self.update_result();
+        }
         // A work screen's input taken out changes its result (`slotsChanged`; a merchant's
         // `MerchantContainer.removeItem` looks for the trade again).
         if let At::Own(o) = at {
@@ -1365,6 +1370,7 @@ impl View<'_> {
                     return drops;
                 }
                 if self.bundle_click(i, button, &mut drops) {
+                    self.clicked_on(i);
                     return drops;
                 }
                 let clicked = self.get(i);
@@ -1400,6 +1406,7 @@ impl View<'_> {
                         }
                     }
                 }
+                self.clicked_on(i);
             }
             inventory::mode::SWAP if button < 9 || button == 40 => {
                 let Some(i) = idx else { return drops };
@@ -1495,8 +1502,8 @@ impl View<'_> {
                         }
                         let s = self.get(t);
                         // `canTakeItemForPickAll`: never from a crafting, stonecutter, smithing or
-                        // cartography result.
-                        let result = matches!(self.rule(t), Rule::CraftResult | Rule::Take) || (self.rule(t) == Rule::Out && matches!(self.menu.kind, MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Cartography));
+                        // cartography result, and nothing at all while trading.
+                        let result = matches!(self.rule(t), Rule::CraftResult | Rule::Take) || (self.rule(t) == Rule::Out && matches!(self.menu.kind, MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Cartography)) || self.menu.kind == MenuKind::Merchant;
                         if s.is_empty() || !s.stacks_with(&carried) || !self.may_pickup(t) || result {
                             continue;
                         }
@@ -1513,6 +1520,14 @@ impl View<'_> {
             _ => {}
         }
         drops
+    }
+
+    /// A plain click on a slot looks at the screen again, whether it moved anything or not
+    /// (`Slot.setChanged`). Only a loom's picked pattern can tell.
+    fn clicked_on(&mut self, i: usize) {
+        if self.menu.kind == MenuKind::Loom && matches!(self.menu.slots[i].at, At::Own(0..=2)) {
+            self.work_changed();
+        }
     }
 
     /// Mouse drag across slots (QUICK_CRAFT): start, add slots, then spread the carried stack.
@@ -2287,6 +2302,81 @@ mod tests {
         // Closing returns the cursor to the inventory.
         assert!(v.close().is_empty());
         assert!(v.inv.cursor.is_empty());
+    }
+
+    /// Taking an ingredient back takes the result away with it, or shows another recipe's.
+    #[test]
+    fn taking_from_the_grid_changes_the_result() {
+        let mut inv = Inventory::default();
+        let mut table = Menu::crafting(1, [0, 0, 0]);
+        let mut v = View::new(&mut inv, &mut [], &mut table, false);
+        v.inv.set_cursor(stack("oak_log", 1));
+        v.click(1, 0, mode::PICKUP);
+        assert_eq!(v.menu.own[9], stack("oak_planks", 4));
+        v.click(1, 0, mode::PICKUP);
+        assert_eq!((v.inv.cursor.clone(), v.menu.own[9].clone()), (stack("oak_log", 1), ItemStack::EMPTY));
+        v.click(1, 0, mode::PICKUP);
+        // Swapped onto the hotbar, and thrown out of the grid.
+        v.click(1, 3, mode::SWAP);
+        assert_eq!((v.inv.slots[3].clone(), v.menu.own[9].clone()), (stack("oak_log", 1), ItemStack::EMPTY));
+        v.click(1, 3, mode::SWAP);
+        assert_eq!(v.menu.own[9], stack("oak_planks", 4));
+        assert_eq!(v.click(1, 0, mode::THROW).len(), 1);
+        assert!(v.menu.own[9].is_empty());
+        // Two hay blocks make nothing, one alone wheat.
+        v.inv.set_cursor(stack("hay_block", 2));
+        v.click(2, 1, mode::PICKUP);
+        v.click(9, 1, mode::PICKUP);
+        assert!(v.menu.own[9].is_empty());
+        v.click(9, 0, mode::PICKUP);
+        assert_eq!(v.menu.own[9], stack("wheat", 9));
+    }
+
+    /// A drag that ends up over one slot only is a click on it.
+    #[test]
+    fn drags_over_one_slot() {
+        let mut inv = Inventory::default();
+        let mut cont = vec![ItemStack::EMPTY; 27];
+        let mut menu = Menu::storage(MenuKind::Chest(3), 1, [0, 0, 0], vec![Store::Block([0, 0, 0])]);
+        let mut v = View::new(&mut inv, &mut cont, &mut menu, true);
+        v.inv.set(6, stack("oak_log", 44));
+        v.inv.set_cursor(stack("diamond_sword", 1));
+        for (s, b) in [(-999, 0), (60, 1), (23, 1), (-999, 2)] {
+            v.click(s, b, mode::QUICK_CRAFT);
+        }
+        assert_eq!((v.cont[23].clone(), v.inv.cursor.clone()), (stack("diamond_sword", 1), ItemStack::EMPTY));
+        // Air has no count (`/item replace .. with air`): there is room for a sword.
+        let mut nbt = crate::nbt::Compound::new();
+        nbt.insert("id", crate::nbt::Tag::String("minecraft:air".into()));
+        for air in [ItemStack::with_patch(0, 1, None), ItemStack::from_nbt(&nbt), ItemStack::EMPTY.with_count(1)] {
+            assert_eq!(air, ItemStack::EMPTY);
+        }
+    }
+
+    /// While trading, a double click gathers nothing (`MerchantMenu.canTakeItemForPickAll`).
+    #[test]
+    fn double_clicks_while_trading() {
+        for (kind, gathered) in [(MenuKind::Merchant, 1), (MenuKind::Anvil, 6)] {
+            let mut inv = Inventory::default();
+            let mut menu = Menu::work_screen(kind, 1, [0, 0, 0]);
+            let mut v = View::new(&mut inv, &mut [], &mut menu, false);
+            v.inv.set(20, stack("emerald", 5));
+            v.inv.set_cursor(stack("emerald", 1));
+            v.click(3 + 27, 0, mode::PICKUP_ALL);
+            assert_eq!(v.inv.cursor.count, gathered, "{kind:?}");
+        }
+    }
+
+    /// A loom shows pattern 0 until something happens in it: even a click that moves nothing.
+    #[test]
+    fn loom_number() {
+        let mut inv = Inventory::default();
+        let mut menu = Menu::work_screen(MenuKind::Loom, 1, [0, 0, 0]);
+        let mut v = View::new(&mut inv, &mut [], &mut menu, false);
+        v.click(3, 0, mode::PICKUP);
+        assert_eq!(work::data(v.menu).unwrap().0[0], 0);
+        v.click(2, 0, mode::PICKUP);
+        assert_eq!(work::data(v.menu).unwrap().0[0], -1);
     }
 
     #[test]

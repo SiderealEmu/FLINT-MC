@@ -377,7 +377,7 @@ fn a_placed_sign_takes_its_text_from_the_item_components() {
     let (id, mut rx) = join(&mut s, [0.5, -60.0, 1.5]);
     let p = s.players.get_mut(&id).unwrap();
     p.gamemode = 1;
-    p.refresh_attrs();
+    p.dress();
     let slot = s.players[&id].inv.selected;
     // `sign_text_front` and `waxed` (what picking a sign with its data gives): anyone's
     // sign takes them, and a waxed sign opens no editor.

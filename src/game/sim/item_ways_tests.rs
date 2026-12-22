@@ -153,7 +153,7 @@ fn weapons_reach_as_far_as_they_say() {
     hold(&mut s, id, "iron_sword[minimum_attack_charge=1.0]", 1);
     let near = s.summon("pig", [0.5, -60.0, 2.5]).unwrap();
     let p = s.players.get_mut(&id).unwrap();
-    p.refresh_attrs();
+    p.dress();
     p.attack_ticker = 2;
     s.attack(id, near);
     assert_eq!(s.mobs.list[&near].health, 10.0);

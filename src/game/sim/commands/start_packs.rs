@@ -356,7 +356,7 @@ mod tests {
         run(&mut s, r#"item replace entity p1000 weapon.mainhand with stick[damage_type="d:deep/frost"]"#);
         left(&mut s, "d:nothing");
         let p = s.players.get_mut(&id).unwrap();
-        p.refresh_attrs();
+        p.dress();
         p.attack_ticker = 100;
         let m = *s.mobs.list.keys().next().unwrap();
         s.attack(id, m);
@@ -419,7 +419,7 @@ mod tests {
         };
         let ready = |s: &mut Sim| {
             let p = s.players.get_mut(&id).unwrap();
-            p.refresh_attrs();
+            p.dress();
             p.attack_ticker = 100;
         };
         const T: &str = "@e[tag=t,limit=1]";
