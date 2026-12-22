@@ -111,6 +111,13 @@ enum Target {
     Simple(i32),
 }
 
+impl Target {
+    fn id(&self) -> i32 {
+        let (Target::Player(id) | Target::Mob(id) | Target::Simple(id)) = *self;
+        id
+    }
+}
+
 /// `ExplosionDamageCalculator.getBlockExplosionResistance`: none for air without fluid.
 fn resistance(state: u16) -> Option<f32> {
     let info = registry().info(state);
@@ -308,10 +315,13 @@ impl Sim {
                     if p.dead {
                         continue;
                     }
-                    // `Player.isPushedByExplosions`: neither who flies nor who rides.
-                    if !p.is_flying() && p.vehicle.is_none() {
-                        let k = push * (1.0 - p.attr(super::attribute::EXPLOSION_KNOCKBACK_RESISTANCE));
-                        let v = [dir[0] * k, dir[1] * k, dir[2] * k];
+                    let resist = p.attr(super::attribute::EXPLOSION_KNOCKBACK_RESISTANCE);
+                    // `SimpleExplosionDamageCalculator.getKnockbackMultiplier`: not who flies.
+                    let k = if blast != Blast::Normal && p.is_flying() { 0.0 } else { push * (1.0 - resist) };
+                    let v = [dir[0] * k, dir[1] * k, dir[2] * k];
+                    // `Player.isPushedByExplosions`: not who sits on something, nor who flies
+                    // in creative.
+                    if p.vehicle.is_none() && !(p.gamemode == 1 && p.is_flying()) {
                         p.pushed(v);
                         p.send(Event::Impulse(v));
                     }
@@ -331,6 +341,16 @@ impl Sim {
                     if damages {
                         self.hurt_mob(id, damage, kind, by);
                     }
+                    // A fireball or wind charge caught in a blast belongs to who caused it.
+                    if self.mobs.list.get(&id).is_some_and(|m| m.tagged("redirectable_projectile")) {
+                        let owner = by.and_then(|b| match self.players.get(&b) {
+                            Some(p) => Some((b, p.snap.uuid, true)),
+                            None => self.mobs.list.get(&b).map(|m| (b, m.uuid, false)),
+                        });
+                        if let Some(m) = self.mobs.list.get_mut(&id) {
+                            mob::projectile::set_owner(m, owner);
+                        }
+                    }
                     // `Entity.push` on something hanging on a wall knocks it off.
                     if push != 0.0 && dir != [0.0; 3] && self.knock_off_hanging(id) {
                         continue;
@@ -340,11 +360,6 @@ impl Sim {
                         continue;
                     }
                     self.push_from_explosion(id, [dir[0] * push, dir[1] * push, dir[2] * push]);
-                    // A fireball or wind charge in the blast is from now on the blaster's.
-                    if self.mobs.list.get(&id).is_some_and(|m| m.tagged("redirectable_projectile")) {
-                        let owner = by.and_then(|b| self.shooter(b)).map(|s| (s.id, s.uuid, s.player));
-                        self.mobs.list.get_mut(&id).into_iter().for_each(|m| mob::projectile::set_owner(m, owner));
-                    }
                 }
                 Target::Simple(id) => {
                     let Some(e) = self.entities.get_mut(&id) else { continue };

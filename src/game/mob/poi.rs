@@ -285,8 +285,11 @@ struct Change {
 pub struct Poi {
     cols: BTreeMap<(i32, i32), Column>,
     pending: Vec<Change>,
-    /// Sections holding a claimed job site, bed or bell (`DistanceTracker` sources).
+    /// Sections holding a claimed job site, bed or bell (`DistanceTracker` sources), as
+    /// (x, z, y). Like vanilla's they stay when their column is unloaded.
     centers: BTreeSet<(i32, i32, i32)>,
+    /// Sections that were centres once, see `sections_to_village`.
+    past_centers: BTreeSet<(i32, i32, i32)>,
 }
 
 /// No points of interest at all (what a mob sees outside the level's mob tick).
@@ -303,7 +306,7 @@ fn dist_sqr(a: [i32; 3], b: [i32; 3]) -> i64 {
 
 impl Poi {
     pub const fn empty() -> Poi {
-        Poi { cols: BTreeMap::new(), pending: Vec::new(), centers: BTreeSet::new() }
+        Poi { cols: BTreeMap::new(), pending: Vec::new(), centers: BTreeSet::new(), past_centers: BTreeSet::new() }
     }
 
     // ------------------------------------------------------------ columns
@@ -340,18 +343,18 @@ impl Poi {
         if let Some(chunk) = chunk {
             col.dirty |= check_with_blocks(&mut col, cx, cz, chunk);
         }
-        for (&sy, s) in &col.secs {
-            if s.village_center() {
-                self.centers.insert((cx, sy, cz));
-            }
-        }
+        // (Sections it was known to have before it was unloaded may be gone.)
+        let mut secs: Vec<i32> = self.centers.range((cx, cz, i32::MIN)..=(cx, cz, i32::MAX)).map(|c| c.2).collect();
+        secs.extend(col.secs.keys());
         self.cols.insert((cx, cz), col);
+        for sy in secs {
+            self.section_changed((cx, sy, cz));
+        }
     }
 
     /// Let a column go; returns what to write when it changed since it was read or saved.
     pub fn unload_column(&mut self, cx: i32, cz: i32) -> Option<Compound> {
         let col = self.cols.remove(&(cx, cz))?;
-        self.centers.retain(|&(x, _, z)| (x, z) != (cx, cz));
         col.dirty.then(|| pack(&col))
     }
 
@@ -423,10 +426,11 @@ impl Poi {
 
     fn section_changed(&mut self, at: (i32, i32, i32)) {
         let center = self.cols.get(&(at.0, at.2)).and_then(|c| c.secs.get(&at.1)).is_some_and(Section::village_center);
+        let key = (at.0, at.2, at.1);
         if center {
-            self.centers.insert(at);
-        } else {
-            self.centers.remove(&at);
+            self.centers.insert(key);
+        } else if self.centers.remove(&key) {
+            self.past_centers.insert(key);
         }
     }
 
@@ -573,14 +577,21 @@ impl Poi {
     }
 
     /// `PoiManager.sectionsToVillage`: how many sections (on the farthest axis) to the
-    /// nearest section with a claimed job site, bed or bell; 7 when farther than 6.
+    /// nearest section with a claimed job site, bed or bell, if that is five at most. What is
+    /// farther is 7 away, but 6 for sections that were within five of a village once, since
+    /// the server started: `DistanceTracker` never spreads a 6, and when a village goes it
+    /// leaves one behind where it should forget the section. So foxes and zombies still
+    /// wander about at night where a village was.
     pub fn sections_to_village(&self, sec: [i32; 3]) -> i32 {
-        let mut best = 7;
-        for &(x, y, z) in self.centers.range((sec[0] - 6, i32::MIN, i32::MIN)..=(sec[0] + 6, i32::MAX, i32::MAX)) {
-            let d = (x - sec[0]).abs().max((y - sec[1]).abs()).max((z - sec[2]).abs());
-            best = best.min(d);
-        }
-        best
+        const REACH: i32 = 5;
+        let nearest = |centers: &BTreeSet<(i32, i32, i32)>| {
+            (sec[0] - REACH..=sec[0] + REACH)
+                .flat_map(|x| centers.range((x, sec[2] - REACH, i32::MIN)..=(x, sec[2] + REACH, i32::MAX)))
+                .map(|&(x, z, y)| (x - sec[0]).abs().max((y - sec[1]).abs()).max((z - sec[2]).abs()))
+                .filter(|&d| d <= REACH)
+                .min()
+        };
+        nearest(&self.centers).unwrap_or_else(|| if nearest(&self.past_centers).is_some() { 6 } else { 7 })
     }
 
     /// `ServerLevel.isCloseToVillage`.
@@ -700,7 +711,7 @@ mod tests {
         assert!(p.is_village([20, -50, 0]) && !p.is_village([40, -60, 0]));
         assert!(p.release([3, -60, 4]));
         assert!(!p.release([3, -60, 4]), "nothing left to give back");
-        assert_eq!(p.sections_to_village([0, -4, 0]), 7);
+        assert_eq!(p.sections_to_village([0, -4, 0]), 6, "a village was here");
     }
 
     #[test]

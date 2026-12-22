@@ -21,7 +21,7 @@ pub fn held_spear(m: &Mob) -> Option<Kinetic> {
 }
 
 pub fn kinetic(item: &ItemStack) -> Option<Kinetic> {
-    if item.is_empty() { None } else { kinetic_of(item.info().name) }
+    kinetic_of(item)
 }
 
 /// `chargeSpeedModifier` of what the mob rides (a camel husk 4, a zombie horse 1.4), and how

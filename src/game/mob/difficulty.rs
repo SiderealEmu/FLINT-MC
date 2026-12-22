@@ -5,9 +5,6 @@ use super::{Cx, Difficulty, Mob, slot};
 use crate::game::ItemStack;
 use crate::game::enchant;
 
-/// `DimensionType.MOON_BRIGHTNESS_PER_PHASE`.
-const MOON_BRIGHTNESS: [f32; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
-
 /// A `DifficultyInstance`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Local {
@@ -52,11 +49,9 @@ fn effective(base: Difficulty, clock: i64, inhabited: i64, moon: f32) -> f32 {
 }
 
 /// `ServerLevel.getCurrentDifficultyAt`. Flint does not count chunk inhabited time yet, so it
-/// is 0 (as in a fresh chunk); the moon phase follows the overworld clock where the moon
-/// timeline runs (the default, a full moon, elsewhere).
-pub fn at(cx: &Cx, _pos: [i32; 3]) -> Local {
-    let moon = if cx.dim.day_cycle { MOON_BRIGHTNESS[(cx.day_time.rem_euclid(192000) / 24000) as usize] } else { MOON_BRIGHTNESS[0] };
-    Local::new(cx.difficulty, cx.day_time, 0, moon)
+/// is 0 (as in a fresh chunk).
+pub fn at(cx: &Cx, pos: [i32; 3]) -> Local {
+    Local::new(cx.difficulty, cx.day_time, 0, cx.moon_brightness(pos))
 }
 
 /// `Mob.getEquipmentForSlot`: leather, copper, gold, chainmail, iron, diamond.

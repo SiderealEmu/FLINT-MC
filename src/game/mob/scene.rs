@@ -1,6 +1,7 @@
 //! A read-only picture of every player and mob, taken at the start of a tick, so mobs can
 //! look at each other (targets, pushing, sensing) while each one changes only itself.
 
+use crate::game::item_ways::MobVisibility;
 use crate::game::physics::Aabb;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -43,6 +44,8 @@ pub struct Ent {
     pub vehicle: Option<i32>,
     /// The mob effects it has, one bit per effect id (`hasEffect`).
     pub effects: u64,
+    /// How well some types of mobs see it for what it wears (a head hides from its own kind).
+    pub hides: Option<std::sync::Arc<[MobVisibility]>>,
 }
 
 /// What llamas read of each other to walk in a caravan.

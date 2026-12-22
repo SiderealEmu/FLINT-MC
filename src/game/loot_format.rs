@@ -295,7 +295,17 @@ const CONDITION: C = By("type", &Named("loot_condition_type"), |kind| match kind
     "weather_check" => &[May("raining", Bool), May("thundering", Bool)],
     "damage_source_properties" => &[May("predicate", C::Own(|t| kept(tests::damage_source(t))))],
     "enchantment_active_check" => &[Must("active", Bool)],
-    "environment_attribute_check" => &[Must("attribute", C::Own(|t| env(t, None))), Must("value", C::Own(|t| kept(Read::ok(t.clone()))))],
+    "environment_attribute_check" => &[F::Own(|c| {
+        // (What the value has to look like goes by the attribute.)
+        super::codec::field_with("attribute", c, |t| super::env_format::attribute(t)).then(|a| {
+            super::codec::field_with("value", c, |t| kept(super::env_format::value(a, t))).map(|v| {
+                let mut out = Compound::new();
+                out.insert("attribute", Tag::String(format!("minecraft:{}", a.def().name)));
+                out.insert("value", v);
+                out
+            })
+        })
+    })],
     // killed_by_player, survives_explosion
     _ => &[],
 });
@@ -318,7 +328,7 @@ const PER_LEVELS: C = By("type", &Named("enchantment_level_based_value_type"), |
 
 fn env(t: &Tag, number: Option<&str>) -> Read {
     match predicate::env_attribute(t, number) {
-        Ok(id) => Read::ok(Tag::String(id)),
+        Ok(a) => Read::ok(Tag::String(format!("minecraft:{}", a.def().name))),
         Err(e) => Read::fail(e),
     }
 }

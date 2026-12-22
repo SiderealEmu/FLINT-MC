@@ -436,10 +436,10 @@ impl Furnace {
                     if !result.is_empty() && can_burn(&items[2], &result) {
                         if !is_lit {
                             let fuel = &items[1];
-                            let lit = if fuel.is_empty() { 0 } else { fuel.info().fuel[self.fast()] as i32 };
+                            let (lit, speed) = fuel.cooking_fuel(self.fast() == 1).unwrap_or((0, 1.0));
                             self.lit_remaining = lit;
                             self.lit_total = lit;
-                            self.speed = if fuel.is_empty() { 1.0 } else { fuel.info().fuel_speed[self.fast()] };
+                            self.speed = speed;
                             if self.cook_total > 0 && self.cook_timer < self.cook_total {
                                 let ratio = self.cook_timer as f32 / self.cook_total as f32;
                                 self.cook_total = self.scaled(time);
@@ -600,11 +600,12 @@ impl Brewing {
     /// Vanilla `BrewingStandBlockEntity.serverTick`.
     fn tick(&mut self, items: &mut [ItemStack]) -> TickOut {
         let mut out = TickOut::default();
-        let fuel = &items[4];
-        if self.fuel <= 0 && !fuel.is_empty() && fuel.info().brew_uses > 0 {
-            self.fuel = fuel.info().brew_uses as i32;
+        if self.fuel <= 0
+            && let Some((uses, speed)) = items[4].brewing_fuel()
+        {
+            self.fuel = uses;
             self.total_fuel = self.fuel;
-            self.speed = fuel.info().brew_speed;
+            self.speed = speed;
             consume_fuel(items, 4, &mut out.drops);
             out.changed = true;
         }
@@ -650,12 +651,12 @@ impl Brewing {
 
 /// Whether an item burns in a furnace (`cooking_fuel`).
 pub fn is_fuel(s: &ItemStack) -> bool {
-    !s.is_empty() && s.info().fuel[0] > 0
+    !s.is_empty() && s.has("cooking_fuel", |i| i.fuel[0] > 0)
 }
 
 /// Whether an item fuels a brewing stand (`brewing_fuel`).
 pub fn is_brewing_fuel(s: &ItemStack) -> bool {
-    !s.is_empty() && s.info().brew_uses > 0
+    !s.is_empty() && s.has("brewing_fuel", |i| i.brew_uses > 0)
 }
 
 #[cfg(test)]

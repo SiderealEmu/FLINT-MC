@@ -866,6 +866,8 @@ pub struct Record {
     /// and whether the player is left-handed.
     #[serde(default = "all_layers")]
     skin: (u8, bool),
+    /// The debug subscriptions it asked for (sim/debug_views.rs).
+    debug: u16,
     chat_mode: u8,
     chat_index: i32,
     /// Signed chat: the player's key and where client and server are in step.
@@ -1009,12 +1011,16 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     game.send(ToGame::ViewDistance { id: join.id, view: rec.sim_view.clamp(2, cfg.real_view().max(2) as i32) });
     game.set_listing(join.id, rec.allows_listing);
     game.send(ToGame::SkinLayers { id: join.id, parts: rec.skin.0, left_handed: rec.skin.1 });
+    if rec.debug != 0 {
+        game.send(ToGame::DebugSubscriptions { id: join.id, asked: rec.debug });
+    }
     // What the client asked for comes along; how it copes is measured afresh.
     let tune = tune::Tune::new(&cfg, peer.ip(), if rec.asked > 0 { rec.asked } else { view as i32 }, rec.particles);
     let mut p = Play::new(c, &cfg, &game, &join, name, uuid, properties, view, tune, rec.sim_view, rec.allows_listing);
     // The client counts chat messages: the count goes on where the old process stopped.
     (p.chat_mode, p.chat_index) = (rec.chat_mode, rec.chat_index);
     p.skin = rec.skin;
+    p.debug = rec.debug;
     // Its login packet said whether chat is secure, so that stays as it is.
     *p.chat = signed::State::restore(&rec.chat);
     if let Some(key) = p.chat.key() {
@@ -1138,6 +1144,9 @@ struct Play {
     dead: bool,
     /// Absorption hearts the client was last told about.
     absorption: f32,
+    /// The health, food and "nothing behind the food" the client was told last
+    /// (`lastSentHealth`): it hears of changes in these only.
+    told_health: Option<(f32, u8, bool)>,
     /// The open container screen: window id and its number of non-player slots.
     screen: Option<(u8, usize, usize)>,
     teleport_id: i32,
@@ -1153,6 +1162,8 @@ struct Play {
     listing: bool,
     /// What its settings say of its skin: the layers that show, and left-handedness.
     skin: (u8, bool),
+    /// The debug subscriptions the client asked for.
+    debug: u16,
     /// The client's chat setting (0 shown, 1 commands only, 2 hidden), and the number of
     /// chat messages sent so far (each player chat packet carries it; a gap disconnects).
     chat_mode: u8,
@@ -1234,6 +1245,7 @@ impl Play {
             ride_keys: 0,
             dead: false,
             absorption: 0.0,
+            told_health: None,
             screen: None,
             teleport_id: 1,
             awaiting_tp: 0,
@@ -1247,6 +1259,7 @@ impl Play {
             sim_view,
             listing,
             skin: (0, false),
+            debug: 0,
             tab: HashSet::new(),
             bossbars: Default::default(),
             objectives: HashSet::new(),
@@ -1274,6 +1287,7 @@ impl Play {
             particles: self.tune.particles,
             allows_listing: self.listing,
             skin: self.skin,
+            debug: self.debug,
             chat_mode: self.chat_mode,
             chat_index: self.chat_index,
             chat: self.chat.record(),
@@ -1486,6 +1500,7 @@ impl Play {
     /// permission level (F3 shortcuts, the game mode switcher), the difficulty, the spawn
     /// point its compass shows (vanilla `PlayerList.respawn`, `ServerPlayer.teleport`).
     fn new_body(&mut self) {
+        self.told_health = None;
         self.world_spawn(&self.game.world.spawn_point());
         let difficulty = self.difficulty;
         self.c.send(cb::CHANGE_DIFFICULTY, |b| {
@@ -1508,7 +1523,8 @@ impl Play {
         static IDS: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
         let ids = IDS.get_or_init(|| {
             let reg = crate::data::java_registry("world_clock");
-            crate::game::time::CLOCKS.iter().map(|c| reg.iter().position(|n| Some(*n) == c.strip_prefix("minecraft:")).map_or(-1, |i| i as i32)).collect()
+            let place = |c: &String| reg.iter().position(|n| *n == c.strip_prefix("minecraft:").unwrap_or(c));
+            crate::game::envattr::clocks().iter().map(|c| place(c).map_or(-1, |i| i as i32)).collect()
         });
         self.c.send(cb::SET_TIME, |b| {
             b.i64_be(t.game_time);
@@ -2519,6 +2535,18 @@ impl Play {
                 }
             }
             sb::CHUNK_BATCH_RECEIVED => self.batch_received(),
+            sb::DEBUG_SUBSCRIPTION_REQUEST => {
+                let n = r.var()?;
+                let mut asked = 0;
+                for _ in 0..n {
+                    match r.var()? {
+                        what @ 0..16 if n <= 32 => asked |= 1 << what,
+                        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "bad debug subscriptions")),
+                    }
+                }
+                self.debug = asked;
+                self.game.send(ToGame::DebugSubscriptions { id: me, asked });
+            }
             sb::PLAYER_LOADED => {
                 self.game.send(ToGame::Loaded { id: me });
             }
@@ -2926,6 +2954,11 @@ impl Play {
                     self.entity_event(*id, if *landed { 54 } else { 53 });
                 }
             }
+            Event::Drowning { id } => {
+                if *id == self.id || self.entities.contains(id) {
+                    self.entity_event(*id, 67);
+                }
+            }
             Event::KineticHit { id } => {
                 if *id == self.id || self.entities.contains(id) {
                     self.entity_event(*id, 2);
@@ -3160,11 +3193,13 @@ impl Play {
             }
             Event::Health { health, food, saturation, absorption, .. } => {
                 let (h, f, s) = (*health, *food, *saturation);
-                self.c.send(cb::SET_HEALTH, |b| {
-                    b.f32_be(h);
-                    b.var(f as i32);
-                    b.f32_be(s);
-                });
+                if self.told_health.replace((h, f, s == 0.0)) != Some((h, f, s == 0.0)) {
+                    self.c.send(cb::SET_HEALTH, |b| {
+                        b.f32_be(h);
+                        b.var(f as i32);
+                        b.f32_be(s);
+                    });
+                }
                 if *absorption != self.absorption {
                     self.absorption = *absorption;
                     let (id, a) = (self.id, *absorption);
@@ -3479,8 +3514,8 @@ impl Play {
                     b.f32_be(value);
                 });
             }
-            Event::Cooldown { item, ticks } => {
-                let (item, ticks) = (crate::plugin::content::cooldown_item(*item), *ticks);
+            Event::Cooldown { group, ticks } => {
+                let (item, ticks) = (crate::plugin::content::cooldown_id(group), *ticks);
                 self.c.send(cb::COOLDOWN, |b| {
                     b.str(&item);
                     b.var(ticks);
@@ -3491,6 +3526,23 @@ impl Play {
                 self.c.send(cb::ADD_ENTITY_MOTION, |b| {
                     b.var(id);
                     b.lp_vec3(v);
+                });
+            }
+            Event::DebugSample(sample) => {
+                self.c.send(cb::DEBUG_SAMPLE, |b| {
+                    b.var(sample.len() as i32);
+                    for v in sample {
+                        b.i64_be(*v);
+                    }
+                    b.var(0); // TICK_TIME
+                });
+            }
+            Event::DebugValue { id, what, value } => {
+                self.c.send(cb::DEBUG_ENTITY_VALUE, |b| {
+                    b.var(*id);
+                    b.var(*what as i32);
+                    b.bool(true);
+                    b.extend_from_slice(value);
                 });
             }
             Event::MountImpulse { id, push, vel: _ } => {

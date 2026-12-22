@@ -1932,7 +1932,9 @@ impl Conn {
                 self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(vehicle, p, kind)));
             }
             now.push(p);
-            self.seated.insert(p);
+            if self.seated.insert(p) {
+                self.other_data(p);
+            }
         }
         if !now.is_empty() {
             self.linked.insert(vehicle, now);
@@ -2128,6 +2130,7 @@ impl Conn {
             && let Some(o) = self.others.get(&id)
         {
             self.move_player(id, o.pos);
+            self.other_data(id);
         }
     }
 
@@ -3071,7 +3074,7 @@ impl Conn {
             Event::Air { air } => self.air_event(*air),
             Event::Totem { id } => self.totem_event(*id),
             Event::MapData(u) => self.map_event(u),
-            Event::Teleported { .. } | Event::HoneyDrops { .. } => {}
+            Event::Teleported { .. } | Event::HoneyDrops { .. } | Event::Drowning { .. } => {}
             Event::Teleport(pos) | Event::TeleportBy { pos, .. } | Event::Turned { pos, .. } | Event::LookAt { pos, .. } => {
                 self.pos = *pos;
                 self.teleport(*pos);
@@ -3190,8 +3193,8 @@ impl Conn {
             Event::Impulse(v) => self.velocity_event(self.id, *v),
             Event::MountImpulse { id, push: _, vel } => self.velocity_event(*id, *vel),
             Event::GameEvent { event, value: _ } => self.game_event(*event),
-            Event::Cooldown { item, ticks } => {
-                let (item, ticks) = (crate::plugin::content::cooldown_item(*item), *ticks);
+            Event::Cooldown { group, ticks } => {
+                let (item, ticks) = (crate::plugin::content::cooldown_id(group), *ticks);
                 self.send(CLIENT_START_ITEM_COOLDOWN, |b| {
                     b.str(item.strip_prefix("minecraft:").unwrap_or(&item));
                     b.zz32(ticks);

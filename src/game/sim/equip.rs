@@ -126,7 +126,7 @@ impl Sim {
             if before[i] == now[i] || stack.is_empty() || stand::made_for(stack).and_then(inventory_slot) != Some(slot) {
                 continue;
             }
-            let (java, bedrock) = stand::equip_sound(stack);
+            let Some((java, bedrock)) = stand::equip_sound(stack) else { continue };
             self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
             let height = match slot {
                 inventory::OFFHAND => continue,

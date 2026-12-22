@@ -34,7 +34,6 @@ pub trait Goal: Send + Any {
     fn tick(&mut self, _m: &mut Mob, _cx: &mut Cx) {}
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
-    #[cfg(test)]
     fn name(&self) -> &'static str {
         std::any::type_name::<Self>()
     }
@@ -89,6 +88,11 @@ impl GoalSelector {
 
     pub fn is_empty(&self) -> bool {
         self.goals.is_empty()
+    }
+
+    /// Every goal: its priority, whether it runs and its type.
+    pub fn list(&self) -> impl Iterator<Item = (i32, bool, &'static str)> + '_ {
+        self.goals.iter().map(|w| (w.prio, w.running, w.goal.name()))
     }
 
     /// Remove goals of a type (stopping them if running).

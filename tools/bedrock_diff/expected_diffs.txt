@@ -6,7 +6,7 @@
 # on every difference that no line here covers, and prints a note for a line that no longer
 # matches anything, so the list shrinks as Flint gets closer.
 #
-# Reasons starting with TODO are things Mojang's server does that Flint does not do yet:
+# Reasons starting with TODO would be things Mojang's server does that Flint does not do yet:
 # they are known gaps, kept here so the run stays green and the gaps stay listed.
 # Everything else is a difference by design or a value that is never the same twice.
 
@@ -35,7 +35,7 @@ join/join/ServerToClientHandshake (never-sent)  # Mojang encrypts even without s
 */StartGame[self]:PlatformBroadcastMode (value)  # as above
 */StartGame[self]:ServerBlockStateChecksum (value)  # 0 tells the client to skip the check
 */StartGame[self]:ServerJoinInformation.ManagedChatJoinInfo (value)  # Flint says outright that chat is not managed
-*/StartGame[self]:ServerAuthoritativeSound (value)  # TODO: Mojang's server now plays every sound itself; Flint leaves the player's own sounds to the client
+*/StartGame[self]:ServerAuthoritativeSound (value)  # what the game does with this is documented nowhere. The packets Flint sends for sounds are held to Mojang's by the scripts below; turning it on waits for a try with a real game (TODO.md)
 */StartGame[self]:GameRules.@*.CanBeModifiedByPlayer (value)  # players cannot change rules from the pause screen on Flint
 */StartGame[self]:GameRules.@*.Value (value)  # the test turns spawning and weather off on Mojang's server; recipes are unlocked and coordinates shown on Flint on purpose
 join/join/GameRulesChanged (never-sent)  # Mojang repeats the rules StartGame already carried
@@ -255,9 +255,6 @@ cushion@*/*/AddActor[mob]:EntityMetadata.<keys not sent> (missing)  # Mojang sen
 cushion@*/*/SetActorData[mob]:EntityMetadata.<keys not sent> (missing)  # as above
 cushion@*/place/AddActor[mob]:Yaw (value)  # Mojang turns a placed cushion to face the player, Java the way the player looks; Flint shows Java's turn (Geyser's choice) so both editions see the same cushion
 cushion@*/place/SetActorData[mob]:EntityMetadata.Scale (extra)  # Flint repeats the scale with every update of the cushion's data
-cushion@*/getup/SetActorLink:EntityLink.RiderInitiated (value)  # TODO: Mojang marks the unlink as the rider's doing even after /ride; the client shows the same either way
-cushion@Watcher/sit/SetActorData[player:Sitter*]* (*)  # Mojang sends the sitter's flags again as it sits down (and stamps the client tick); Flint sends the seat only
-cushion@Watcher/getup/SetActorData[player:Sitter*]* (*)  # TODO: Mojang raises a seated player's Blocking flags (72, 73) and leaves TransitionBlocking on when it gets up, so its updates pair up differently
 
 # ---------------------------------------------------------------- boats and minecarts
 # How vehicles look and what they send. Where Bedrock's rules differ from Java's, Flint keeps
@@ -358,7 +355,7 @@ stand@*/place/AddActor[mob]:*Yaw (value)  # Mojang turns the body first and the 
 stand@*/*/LevelSoundEvent[mob spawn] (never-sent)  # no sound is heard for it
 stand@*/*/MobEquipment[mob] (never-sent)  # Mojang repeats what the stand holds (nothing) with every piece of armour
 stand@*/stick/* (*)  # the stand takes no stick, as above
-stand@*/pose/* (*)  # TODO: a sneaking tap changes a Bedrock stand's pose; on Flint it takes a piece of armour, as in Java
+stand@*/pose/* (*)  # a sneaking tap changes a Bedrock stand's pose; on Flint it takes a piece of armour for players of both editions, as in Java, where a stand keeps the pose its maker gave it
 stand@*/undress/*MobArmourEquipment* (*)  # as above: the pose tap changed what is left on
 stand@*/undress/*LevelSoundEvent[*] (*)  # as above
 stand@*/fall/LevelSoundEvent[mob fall*] (never-sent)  # Mojang ties the thud to the stand, Flint does not
@@ -374,6 +371,11 @@ lead@*/*/LevelSoundEvent[death] (only-flint)  # as above
 lead@*/*/LevelSoundEvent[mob ambient] (*)  # as above
 cushion@Watcher/getup/LevelSoundEvent[player:Sitter land]:Position[*] (value)  # where the fall was a tick before it ended, as in the landing script
 cushion@Watcher/break/LevelSoundEvent[player:Sitter attack.strong]:Position[*] (value)  # the sitter stands on the cushion's block on Mojang's server and beside it on Flint
+
+# ---------------------------------------------------------------- things that break in the hand
+wearout@*/sword/LevelSoundEvent[ambient] (only-flint)  # the pig grunts: mob sounds are played by Flint itself (see the summon script)
+wearout@*/sword/LevelSoundEvent[hurt] (only-flint)  # as above
+wearout@*/sword/LevelSoundEvent[step] (only-flint)  # as above
 
 # ---------------------------------------------------------------- conduits
 conduit/*/MobEffect[self effect 26] (count)  # Conduit Power is renewed every 40 ticks of each server's own clock: a phase holds one renewal more or less
@@ -392,7 +394,7 @@ trade/*/UpdateTrade*:WindowID (value)  # each server numbers its screens itself;
 trade/*/ContainerClose:WindowID (value)  # as above
 trade/pay/ItemStackResponse:Responses[*].ContainerInfo[*].SlotInfo[*].Count (value)  # the first offer's price differs with the trades each server drew
 trade/*/ItemStackResponse:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
-trade/*/LevelSoundEvent[*haggle*] (*)  # TODO: Flint plays mob sounds at the mob's feet without tying them to the actor (Mojang names the villager), so the two servers' haggles do not pair up; Flint also follows Java and says yes when the payment covers an offer (notifyTradeUpdated), Mojang only after the trade
+trade/*/LevelSoundEvent[*haggle*] (*)  # Flint tells the client that mobs are silent and plays their sounds itself, at the mob's feet and not in its name (see the summon script), so the two servers' haggles do not pair up; Flint also follows Java and says yes when the payment covers an offer (notifyTradeUpdated), Mojang only after the trade
 
 # ---------------------------------------------------------------- every block with a screen
 containers@*/*/ContainerOpen:WindowID (value)  # each server numbers its screens itself; the client answers with the number it was given

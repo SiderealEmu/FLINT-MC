@@ -2,8 +2,11 @@
 //! calls behind /time and /weather. The logic itself is in `game::time`.
 
 use super::Sim;
-use crate::game::time::{self, Clocks, MoveResult, TimeSync};
+use crate::game::envattr::{self, Attr, Now, Val};
+use crate::game::time::{Clocks, MoveResult, TimeSync};
 use crate::game::Event;
+use crate::world::dim::Dim;
+use crate::world::ChunkPos;
 use std::sync::Arc;
 
 #[allow(dead_code)] // the /time and /weather calls are used by the commands
@@ -127,14 +130,32 @@ impl Sim {
         self.time.is_thundering() && self.dim().has_weather()
     }
 
-    /// The level's sky darkening right now (in the overworld 0 at noon, 11 at night, more in
-    /// storms).
-    pub(crate) fn sky_darken(&self) -> i32 {
-        crate::game::mob::sky_darken(crate::game::mob::Dim::of(self.dim()), self.time.day_time(), self.time.rain_level(), self.time.thunder_level())
+    /// What the environment attributes of the active level go by right now.
+    pub(crate) fn now(&self) -> Now {
+        Now::of(self.dim(), &self.time)
     }
 
-    /// The `sun_angle` attribute in degrees (daylight detectors).
-    pub(crate) fn sun_angle(&self) -> f32 {
-        if crate::world::dimtype::get(self.dim()).day { time::sun_angle(self.time.day_time()) } else { 0.0 }
+    /// An environment attribute at a block of the active level.
+    pub(crate) fn env(&self, a: Attr, p: [i32; 3]) -> Val {
+        self.env_in(self.dim(), a, p)
+    }
+
+    /// An environment attribute at a block of any level.
+    pub(crate) fn env_in(&self, d: Dim, a: Attr, p: [i32; 3]) -> Val {
+        let biome = || self.worlds.get(d).with_loaded_chunk(ChunkPos::of_block(p[0], p[2]), |c| c.biome(p[0], p[1], p[2])).unwrap_or(0);
+        match envattr::fixed(d, a) {
+            Some(v) => v.clone(),
+            None => Now::of(d, &self.time).at(a, biome),
+        }
+    }
+
+    /// `Level.skyDarken`: how much darker the level's sky is right now (in the overworld 0 at
+    /// noon, 11 at night, more in storms).
+    pub(crate) fn sky_darken(&self) -> i32 {
+        self.sky_darken_in(self.dim())
+    }
+
+    pub(crate) fn sky_darken_in(&self, d: Dim) -> i32 {
+        (15.0 - Now::of(d, &self.time).everywhere(Attr::SKY_LIGHT_LEVEL).as_f32()) as i32
     }
 }

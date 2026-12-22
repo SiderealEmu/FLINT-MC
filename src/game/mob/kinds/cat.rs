@@ -11,6 +11,7 @@ use super::tame;
 use super::{Behavior, Interact, own_sound};
 use crate::data::blocks::registry;
 use crate::game::ItemStack;
+use crate::game::envattr::Attr;
 use crate::game::mob::combat::voice_pitch;
 use crate::game::mob::goal::{Goal, reduced};
 use crate::game::mob::goals::animal::{Breed, Tempt};
@@ -181,15 +182,6 @@ impl CatRelaxOnOwner {
     }
 }
 
-/// The day timeline's `cat_waking_up_gift_chance`: 0.7 from tick 23667 to 362, else 0.
-fn gift_chance(cx: &Cx) -> f32 {
-    if !cx.dim.day_cycle {
-        return 0.0;
-    }
-    let t = cx.day_time.rem_euclid(24000);
-    if !(362..23667).contains(&t) { 0.7 } else { 0.0 }
-}
-
 impl Goal for CatRelaxOnOwner {
     fn flags(&self) -> u8 {
         0
@@ -235,7 +227,7 @@ impl Goal for CatRelaxOnOwner {
     }
     fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
         m.data.set_bool(meta::CAT_IS_LYING, false);
-        let chance = gift_chance(cx);
+        let chance = cx.env(Attr::CAT_WAKING_UP_GIFT_CHANCE, m.pos).as_f32();
         if self.owner_slept >= 100 && m.rng.float() < chance {
             self.morning_gift(m, cx);
         }

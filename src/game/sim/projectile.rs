@@ -2537,7 +2537,7 @@ impl Sim {
             "carrot_on_a_stick" | "warped_fungus_on_a_stick" => return self.use_food_on_a_stick(id, hand),
             _ => return false,
         };
-        if self.on_cooldown(id, stack.id) {
+        if self.on_cooldown(id, &stack) {
             return true;
         }
         let Some(s) = self.shooter(id) else { return true };
@@ -2555,10 +2555,6 @@ impl Sim {
             let mut st = stack.clone();
             st.shrink(1);
             p.inv.set(slot, st);
-        }
-        // `use_cooldown`: ender pearls 1 s, wind charges 0.5 s.
-        if name == "ender_pearl" {
-            self.start_cooldown(id, stack.id, 20);
         }
         self.swing(id);
         true
@@ -2664,9 +2660,9 @@ impl Sim {
         }
     }
 
-    /// `WindChargeItem.use` with its half-second `use_cooldown`.
+    /// `WindChargeItem.use`.
     fn throw_wind_charge(&mut self, id: i32, slot: usize, stack: &ItemStack) -> bool {
-        if self.on_cooldown(id, stack.id) {
+        if self.on_cooldown(id, stack) {
             return true;
         }
         let Some(s) = self.shooter(id) else { return true };
@@ -2682,7 +2678,6 @@ impl Sim {
             st.shrink(1);
             p.inv.set(slot, st);
         }
-        self.start_cooldown(id, stack.id, 10);
         self.swing(id);
         true
     }
@@ -3069,16 +3064,22 @@ impl Sim {
 
     // ---------- item cooldowns ----------
 
-    pub(super) fn on_cooldown(&self, id: i32, item: u16) -> bool {
-        self.item_cooldowns.get(&(id, item)).is_some_and(|&until| until > self.tick)
+    /// Whether the item, or what rests together with it, is still resting.
+    pub(super) fn on_cooldown(&self, id: i32, item: &ItemStack) -> bool {
+        !self.item_cooldowns.is_empty() && self.item_cooldowns.get(&(id, item.cooldown_group())).is_some_and(|&until| until > self.tick)
     }
 
     /// `ItemCooldowns.addCooldown`: the item can't be used for a while; the client greys it.
-    pub(super) fn start_cooldown(&mut self, id: i32, item: u16, ticks: i32) {
+    pub(super) fn start_cooldown(&mut self, id: i32, item: &ItemStack, ticks: i32) {
+        self.start_group_cooldown(id, item.cooldown_group(), ticks);
+    }
+
+    /// The same for a cooldown group by its name (`ItemStack::cooldown_group`).
+    pub(super) fn start_group_cooldown(&mut self, id: i32, group: std::borrow::Cow<'static, str>, ticks: i32) {
         self.item_cooldowns.retain(|_, &mut until| until > self.tick);
-        self.item_cooldowns.insert((id, item), self.tick + ticks as u64);
+        self.item_cooldowns.insert((id, group.clone()), self.tick + ticks as u64);
         if let Some(p) = self.players.get(&id) {
-            p.send(Event::Cooldown { item, ticks });
+            p.send(Event::Cooldown { group, ticks });
         }
     }
 }

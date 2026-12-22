@@ -48,6 +48,8 @@ pub mod cb {
     pub const CONTAINER_SET_SLOT: i32 = 21;
     pub const COOLDOWN: i32 = 23;
     pub const DAMAGE_EVENT: i32 = 26;
+    pub const DEBUG_ENTITY_VALUE: i32 = 29;
+    pub const DEBUG_SAMPLE: i32 = 31;
     pub const DISCONNECT: i32 = 33;
     pub const ENTITY_EVENT: i32 = 35;
     pub const ENTITY_POSITION_SYNC: i32 = 36;
@@ -183,6 +185,7 @@ pub mod sb {
     pub const SET_BEACON: i32 = 53;
     pub const CONTAINER_SLOT_STATE_CHANGED: i32 = 20;
     pub const CONTAINER_CLOSE: i32 = 19;
+    pub const DEBUG_SUBSCRIPTION_REQUEST: i32 = 23;
     pub const KEEP_ALIVE: i32 = 28;
     pub const MOVE_PLAYER_POS: i32 = 30;
     pub const MOVE_PLAYER_POS_ROT: i32 = 31;

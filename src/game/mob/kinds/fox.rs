@@ -96,7 +96,7 @@ fn trust(m: &mut Mob, u: Uuid) {
 
 /// `isConsumableFood`.
 fn edible(s: &ItemStack) -> bool {
-    !s.is_empty() && s.info().food.is_some() && s.info().consume_ticks > 0
+    s.food().is_some() && s.consume_ticks().is_some()
 }
 
 fn mouth(m: &Mob) -> &ItemStack {

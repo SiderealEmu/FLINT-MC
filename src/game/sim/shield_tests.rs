@@ -99,7 +99,7 @@ fn an_axe_knocks_a_shield_down_for_five_seconds() {
     assert!(s.players[&a].using.is_none(), "and went down");
     assert!(sounds(&evs).contains(&"item.shield.break"), "with the disable sound: {:?}", sounds(&evs));
     let shield = crate::data::items::item_id("shield").unwrap();
-    assert!(s.on_cooldown(a, shield), "on cooldown");
+    assert!(s.on_cooldown(a, &ItemStack::new(shield, 1)), "on cooldown");
     assert!(evs.iter().any(|e| matches!(**e, Event::Cooldown { ticks: 100, .. })), "for 100 ticks");
     s.use_item(a, 1);
     assert!(s.players[&a].using.is_none(), "can't be raised while it cools down");
@@ -151,6 +151,24 @@ fn bedrock_players_raise_a_shield_by_sneaking() {
     assert!(s.is_blocking(id));
     s.bedrock_shield_sneak(id, false);
     assert!(s.players[&id].using.is_none(), "lowered on standing up");
+}
+
+#[test]
+fn seated_bedrock_players_hold_their_shield_up() {
+    let mut s = sim("shield_seated");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let boat = s.summon("oak_boat", [0.5, -60.0, 0.5]).unwrap();
+    s.players.get_mut(&id).unwrap().inv.set(inventory::OFFHAND, stack("shield", 1));
+    assert!(s.start_riding(id, boat, true));
+    s.tick_player(id);
+    assert!(s.players[&id].using.is_none(), "a Java player uses it when it wants to");
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    s.tick_player(id);
+    assert_eq!(s.players[&id].using.as_ref().map(|u| u.hand), Some(1));
+    s.bedrock_shield_sneak(id, false);
+    assert!(s.players[&id].using.is_some(), "still up: it sits");
+    s.stop_riding(id);
+    assert!(s.players[&id].using.is_none(), "lowered on getting off");
 }
 
 #[test]

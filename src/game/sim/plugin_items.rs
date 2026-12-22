@@ -20,7 +20,7 @@ fn in_hand(p: &Player, hand: u8) -> &ItemStack {
 impl Sim {
     /// Whether the item in this hand is on cooldown (`ServerPlayerGameMode.useItem`).
     pub(super) fn item_cools(&self, id: i32, hand: u8) -> bool {
-        !self.item_cooldowns.is_empty() && self.players.get(&id).is_some_and(|p| self.on_cooldown(id, content::cooldown_of(in_hand(p, hand))))
+        self.players.get(&id).is_some_and(|p| self.on_cooldown(id, in_hand(p, hand)))
     }
 
     /// Right click with a plugin's item that is held in use: the use begins. False when the
@@ -112,7 +112,7 @@ impl Sim {
             return Err("no such player".into());
         }
         let key = content::cooldown_named(item).ok_or_else(|| format!("unknown item {item}"))?;
-        self.start_cooldown(id, key, ticks.min(i32::MAX as u32) as i32);
+        self.start_group_cooldown(id, key, ticks.min(i32::MAX as u32) as i32);
         Ok(())
     }
 

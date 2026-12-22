@@ -290,3 +290,31 @@ fn burning_to_death_says_so() {
     }
     assert_eq!(msg.as_deref(), Some("p1000 burned to death"));
 }
+
+#[test]
+fn peace_fills_health_food_and_what_lies_behind_it() {
+    let mut t = sim("env-peace");
+    let (id, _rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    (t.s.difficulty, t.s.natural_regeneration) = (0, true);
+    for gamemode in [0, 1] {
+        let p = t.players.get_mut(&id).unwrap();
+        (p.gamemode, p.age, p.health, p.food, p.saturation, p.exhaustion) = (gamemode, 0, 10.0, 5, 0.0, 0.0);
+        for age in 1..=40 {
+            t.players.get_mut(&id).unwrap().age = age;
+            t.tick_player(id);
+        }
+        let p = &t.players[&id];
+        assert_eq!((p.health, p.food, p.saturation), (12.0, 9, 2.0), "game mode {gamemode}");
+    }
+}
+
+#[test]
+fn swimming_costs_food_by_the_whole_way() {
+    let mut t = sim("env-swim");
+    let (id, _rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    let at = |y: f64| Pos { x: 0.5, y, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: false };
+    let p = t.players.get_mut(&id).unwrap();
+    (p.stance.swimming, p.env.in_water, p.env.under) = (true, true, true);
+    t.movement_stats(id, at(-60.0), at(-62.0));
+    assert!((t.players[&id].exhaustion - 0.02).abs() < 1.0e-6, "two blocks straight down");
+}

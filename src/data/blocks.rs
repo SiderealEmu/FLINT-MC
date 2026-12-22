@@ -13,6 +13,35 @@ pub struct Property {
     pub values: Vec<&'static str>,
 }
 
+/// Where a property's value stands among its values, which `values` are all of (vanilla
+/// `Property.getValue` and the order of what it gives). None if it is no value of it.
+fn value_place(values: &[&str], v: &str) -> Option<i32> {
+    // `Direction`'s own order, whatever the property's is.
+    const DIRECTIONS: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
+    let at = |l: &[&str]| l.iter().position(|x| *x == v).map(|i| i as i32);
+    if let (Ok(low), Ok(high)) = (values[0].parse::<i32>(), values[values.len() - 1].parse::<i32>()) {
+        return v.parse().ok().filter(|v| (low..=high).contains(v));
+    }
+    let place = at(values)?;
+    Some(match values {
+        ["true", "false"] => 1 - place,
+        _ if values.iter().all(|v| DIRECTIONS.contains(v)) => at(&DIRECTIONS)?,
+        _ => place,
+    })
+}
+
+/// Whether a property has value `v` (vanilla `StatePropertiesPredicate.ExactMatcher`).
+pub fn value_is(values: &[&str], have: &str, v: &str) -> bool {
+    have == v || value_place(values, v).is_some_and(|p| Some(p) == value_place(values, have))
+}
+
+/// Whether a property's value is from `low` to `high` (vanilla
+/// `StatePropertiesPredicate.RangedMatcher`): never, if one of them is no value of it.
+pub fn value_between(values: &[&str], have: &str, low: Option<&str>, high: Option<&str>) -> bool {
+    let Some(have) = value_place(values, have) else { return false };
+    low.is_none_or(|v| value_place(values, v).is_some_and(|v| have >= v)) && high.is_none_or(|v| value_place(values, v).is_some_and(|v| have <= v))
+}
+
 pub struct BlockDef {
     /// Without the `minecraft:` prefix.
     pub name: &'static str,
@@ -1013,6 +1042,11 @@ impl Registry {
         self.props(state).find(|(k, _)| *k == name).map(|(_, v)| v)
     }
 
+    /// The values the property `name` of a block can have.
+    pub fn values(&self, state: u16, name: &str) -> &[&'static str] {
+        self.block_of(state).props.iter().find(|p| p.name == name).map_or(&[], |p| &p.values)
+    }
+
     /// Same block with one property changed.
     pub fn with_prop(&self, state: u16, name: &str, value: &str) -> u16 {
         let b = self.block_of(state);
@@ -1180,5 +1214,22 @@ mod tests {
         assert_eq!(per_block[r.block_index(glow) as usize], r.block_index(ids::STONE) as u32);
         // Too late to add blocks once the registry is built.
         assert!(!install_custom(Vec::new()));
+    }
+
+    /// Ranges of values go by vanilla's order of them, and a bound that is no value of the
+    /// property lets nothing pass.
+    #[test]
+    fn ranges_of_values() {
+        let r = registry();
+        let furnace = r.state("furnace", |k| (k == "facing").then_some("west")).unwrap();
+        let facing = |low, high| value_between(r.values(furnace, "facing"), "west", low, high);
+        assert!(facing(None, None) && facing(Some("south"), None) && facing(Some("north"), Some("west")) && facing(None, Some("east")));
+        assert!(!facing(Some("east"), None) && !facing(None, Some("south")) && !facing(Some("a"), Some("z")));
+        let wheat = r.state("wheat", |k| (k == "age").then_some("5")).unwrap();
+        let ages = r.values(wheat, "age");
+        assert!(value_between(ages, "5", Some("3"), Some("7")) && value_is(ages, "5", "05") && !value_is(ages, "5", "5.0"));
+        assert!(!value_between(ages, "5", Some("3"), Some("8")) && !value_between(ages, "5", Some("6"), None));
+        let lit = r.values(furnace, "lit");
+        assert!(value_between(lit, "true", Some("false"), None) && !value_between(lit, "false", Some("true"), None));
     }
 }
