@@ -298,3 +298,19 @@ fn some_effects_have_their_own_particles() {
         assert_eq!(shown(effect).trim_start_matches("minecraft:"), particle);
     }
 }
+
+/// A client answers a teleport with "in the air": it still digs as fast as who stands, for the
+/// server moves the player itself and knows.
+#[test]
+fn who_was_teleported_stands_and_digs_as_fast() {
+    let (mut s, id, _rx) = with("ways_teleported", "stick", 1);
+    let dirt = st("dirt", &[]);
+    let at = s.players[&id].snap.pos;
+    let standing = destroy_progress(&s.world, &s.players[&id], dirt);
+    s.handle(ToGame::Move { id, pos: Pos { on_ground: false, ..at }, placed: 0 });
+    for _ in 0..3 {
+        s.run_tick();
+    }
+    assert!(!s.players[&id].snap.pos.on_ground);
+    assert_eq!(destroy_progress(&s.world, &s.players[&id], dirt), standing);
+}

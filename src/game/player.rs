@@ -405,6 +405,7 @@ impl Player {
     pub fn new(snap: PlayerSnapshot, tx: EventTx, gamemode: u8) -> Player {
         // Bedrock's skins come whole; a Java client says which layers it shows.
         let skin_parts = if snap.edition == super::Edition::Bedrock { 0x7f } else { 0 };
+        let grounded = snap.pos.on_ground;
         Player {
             snap,
             tx,
@@ -475,7 +476,7 @@ impl Player {
             using: None,
             attack_ticker: 0,
             swinging: None,
-            melee: Default::default(),
+            melee: super::combat::MeleeState { grounded, ..Default::default() },
             last_held: (0, 0),
             xp_level: 0,
             xp_progress: 0.0,
@@ -699,6 +700,13 @@ impl Player {
             self.levelled_up();
         }
         self.xp_dirty = true;
+    }
+
+    /// `Entity.onGround`: what the client last said, corrected by every tick of the server's own
+    /// copy of the player (whoever stands does so also right after a teleport, which clients
+    /// answer with "in the air").
+    pub fn on_ground(&self) -> bool {
+        self.melee.grounded
     }
 
     /// Experience dropped on death (vanilla: 7 per level, at most 100).

@@ -2484,7 +2484,7 @@ impl Sim {
             pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z],
             eye_height: p.eye_height(),
             vel: self.known_motion(id),
-            on_ground: p.snap.pos.on_ground,
+            on_ground: p.on_ground(),
             yaw: p.snap.pos.yaw,
             pitch: p.snap.pos.pitch,
         })

@@ -2606,7 +2606,7 @@ impl pl::Host for Sim {
             return false;
         }
         match self.players.get(&id) {
-            Some(p) => p.snap.pos.on_ground,
+            Some(p) => p.on_ground(),
             None => self.mobs.list.get(&id).map(|m| m.on_ground).or_else(|| self.entities.get(&id).map(|e| e.on_ground)).unwrap_or(false),
         }
     }

@@ -294,7 +294,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
     if p.gamemode == 2 || p.gamemode == 3 {
         flags |= Ent::NO_BUILD;
     }
-    if p.snap.pos.on_ground {
+    if p.on_ground() {
         flags |= Ent::ON_GROUND;
     }
     if p.sprinting {

@@ -561,7 +561,7 @@ impl Sim {
 
     fn ent_on_ground(&self, id: i32) -> bool {
         if let Some(p) = self.players.get(&id) {
-            return p.snap.pos.on_ground;
+            return p.on_ground();
         }
         if let Some(m) = self.mobs.list.get(&id) {
             return m.on_ground;
@@ -572,7 +572,7 @@ impl Sim {
     fn ent_flag(&self, id: i32, f: Flag) -> bool {
         if let Some(p) = self.players.get(&id) {
             return match f {
-                Flag::OnGround => p.snap.pos.on_ground,
+                Flag::OnGround => p.on_ground(),
                 Flag::OnFire => p.env.fire > 0,
                 Flag::Sneaking => p.env.sneaking,
                 Flag::Sprinting => p.sprinting,

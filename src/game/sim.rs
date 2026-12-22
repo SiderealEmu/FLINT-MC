@@ -2097,6 +2097,7 @@ impl Sim {
         }
         // The player comes back in the dimension they left from.
         self.enter(p.snap.dim);
+        p.melee.grounded = p.snap.pos.on_ground;
         p.last_held = (p.inv.selected, p.inv.held().id);
         p.snap.gamemode = p.gamemode;
         p.snap.equipment = Arc::new(p.equipment());
@@ -4806,7 +4807,7 @@ fn destroy_progress(world: &World, p: &Player, state: u16) -> f32 {
     if is_water(head) {
         speed *= p.attr(attribute::SUBMERGED_MINING_SPEED) as f32;
     }
-    if !p.snap.pos.on_ground {
+    if !p.on_ground() {
         speed /= 5.0;
     }
     let correct = !info.has(flag::REQUIRES_TOOL) || t.is_some_and(|t| t.correct_for_drops(block));
