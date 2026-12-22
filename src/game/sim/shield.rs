@@ -103,7 +103,7 @@ impl BlocksAttacks {
                 .filter_map(|t| t.as_compound())
                 .map(|r| Reduction {
                     angle: f(r, "horizontal_blocking_angle", 90.0),
-                    types: r.get("type").map(holder_set),
+                    types: r.get("type").map(DamageKind::holder_set),
                     base: f(r, "base", 0.0),
                     factor: f(r, "factor", 0.0),
                 })
@@ -124,7 +124,7 @@ impl BlocksAttacks {
             disable_scale: f(c, "disable_cooldown_scale", 1.0),
             reductions,
             item_damage,
-            bypassed_by: c.get("bypassed_by").map(holder_set),
+            bypassed_by: c.get("bypassed_by").map(DamageKind::holder_set),
             block_sound: sound("block_sound"),
             disabled_sound: sound("disabled_sound"),
         }
@@ -142,7 +142,7 @@ impl BlocksAttacks {
             if angle > ((std::f64::consts::PI / 180.0) as f32 * r.angle) as f64 {
                 continue;
             }
-            if r.types.as_ref().is_some_and(|t| !in_set(t, kind)) {
+            if r.types.as_ref().is_some_and(|t| !kind.is_in(t)) {
                 continue;
             }
             blocked += (r.base + r.factor * dealt).clamp(0.0, dealt);
@@ -155,39 +155,6 @@ impl BlocksAttacks {
         let (threshold, base, factor) = self.item_damage;
         if dealt < threshold { 0 } else { (base + factor * dealt).floor() as i32 }
     }
-}
-
-/// A holder set of damage types as saved: `#tag`, one id, or a list of ids.
-fn holder_set(t: &Tag) -> Vec<String> {
-    match t {
-        Tag::String(s) => vec![s.clone()],
-        Tag::List(_, l) => l.iter().filter_map(|x| if let Tag::String(s) = x { Some(s.clone()) } else { None }).collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// Whether a damage kind is in a holder set (the damage type tags Flint knows by kind).
-fn in_set(set: &[String], kind: DamageKind) -> bool {
-    set.iter().any(|e| {
-        let e = e.trim_start_matches('#');
-        let name = e.strip_prefix("minecraft:").unwrap_or(e);
-        match name {
-            "bypasses_shield" => kind.bypasses_shield(),
-            "bypasses_armor" => kind.bypasses_armor(),
-            "is_projectile" => kind.is_projectile(),
-            "is_explosion" => kind.is_explosion(),
-            "is_fire" => kind.is_fire(),
-            "is_fall" => kind.is_fall(),
-            n => n == kind.name(),
-        }
-    })
-}
-
-/// `ItemStack.canBeHurtBy`: whether the stack's `damage_resistant` component lists the kind
-/// (netherite resists `#is_fire`).
-pub(super) fn resists(stack: &ItemStack, kind: DamageKind) -> bool {
-    let Some(Tag::Compound(c)) = stack.component("damage_resistant") else { return false };
-    c.get("types").is_some_and(|t| in_set(&holder_set(t), kind))
 }
 
 /// `Weapon.disableBlockingForSeconds` of a weapon: axes 5, others 0, unless it says.
@@ -223,7 +190,7 @@ impl Sim {
     /// attacker's axe disable it.
     pub(super) fn apply_item_blocking(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, from: Option<DamageFrom>) -> Option<Blocked> {
         let (hand, stack, ba) = self.blocking_with(id)?;
-        if ba.bypassed_by.as_ref().is_some_and(|b| in_set(b, kind)) {
+        if ba.bypassed_by.as_ref().is_some_and(|b| kind.is_in(b)) {
             return None;
         }
         if from.is_some_and(|f| f.piercing) {

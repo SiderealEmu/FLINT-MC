@@ -118,7 +118,7 @@ impl Sim {
         if p.dead || fastrand::i32(0..2) != 0 {
             return false;
         }
-        let area = crate::game::physics::Aabb::at(pos, super::PLAYER_WIDTH, super::PLAYER_HEIGHT).inflate(20.0, 20.0, 20.0);
+        let area = p.bb().inflate(20.0, 20.0, 20.0);
         let near: Vec<(u16, bool)> =
             self.mobs.list.values().filter(|m| !m.removed && parrot::imitation(m.ty).is_some() && m.bb().intersects(&area)).map(|m| (m.ty, m.silent)).collect();
         if near.is_empty() {

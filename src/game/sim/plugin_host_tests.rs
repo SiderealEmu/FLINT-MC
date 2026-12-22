@@ -1064,6 +1064,43 @@ fn a_reload_does_not_hold_up_the_game() {
     let _ = std::fs::remove_dir_all(&settings.folder);
 }
 
+/// A plugin's own sound goes by its own slider and carries as far as it says, and it can be
+/// stopped.
+#[test]
+fn plugins_play_their_own_sounds() {
+    use crate::game::command_out::CmdEvent;
+    use crate::plugin::{content, sounds};
+    let mut s = sim("plugin_sound");
+    let sound = pl::CustomSound {
+        name: "horn".into(),
+        files: vec![sounds::tests::ogg(1)],
+        subtitle: None,
+        range: Some(40),
+        category: pl::SoundCategory::Record,
+        long: false,
+    };
+    let declared = content::Declared { sounds: vec![("ship".into(), sound)], ..Default::default() };
+    let registry = content::Registry::build(content::check(declared), 900).unwrap();
+    assert!(registry.bedrock_pack().is_some(), "a sound alone makes a pack");
+    let _content = content::tests::with_content(registry);
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let mut heard = |s: &mut Sim, sound: &str, away: f64, volume: f32| {
+        while rx.try_recv().is_ok() {}
+        let at = pl::Location { dimension: pl::Dimension::Overworld, x: 0.5 + away, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 };
+        Host::play_sound(&mut *s, sound, at, volume, 1.0, None);
+        std::iter::from_fn(|| rx.try_recv().ok()).find_map(|e| match &*e {
+            Event::Cmd(c) => if let CmdEvent::Sound { id, category, .. } = &**c { Some((id.clone(), *category)) } else { None },
+            _ => None,
+        })
+    };
+    let horn = Some(("ship:horn".to_string(), 2));
+    assert_eq!([heard(&mut s, "ship:horn", 39.0, 1.0), heard(&mut s, "ship:horn", 41.0, 1.0), heard(&mut s, "ship:horn", 79.0, 2.0)], [horn.clone(), None, horn]);
+    assert_eq!([heard(&mut s, "block.bell.use", 15.0, 1.0), heard(&mut s, "block.bell.use", 17.0, 1.0)], [Some(("minecraft:block.bell.use".into(), 0)), None]);
+    Host::stop_sound(&mut *s, id, Some("ship:horn"));
+    let stop = rx.try_recv().unwrap();
+    assert!(matches!(&*stop, Event::Cmd(c) if matches!(&**c, CmdEvent::StopSound { category: None, id: Some(i) } if i == "ship:horn")));
+}
+
 /// What a player is told after a command, also when the plugins have to be made ready first.
 fn asked(s: &mut Sim, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>, id: i32, line: &str) -> Vec<String> {
     while rx.try_recv().is_ok() {}

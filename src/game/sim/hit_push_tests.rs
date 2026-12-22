@@ -9,7 +9,7 @@ use super::redstone_tests::{TestSim, sim, stack};
 use super::shulker_tests::run;
 use super::*;
 
-type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+pub(super) type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
 fn sent(rx: &mut Rx) -> (Vec<[f64; 3]>, Vec<f32>) {
     let (mut motions, mut tilts) = (Vec::new(), Vec::new());
@@ -24,7 +24,7 @@ fn sent(rx: &mut Rx) -> (Vec<[f64; 3]>, Vec<f32>) {
 }
 
 /// A player on the ground at the origin, looking south, that has stood there for a while.
-fn standing(name: &str, edition: Edition) -> (TestSim, i32, Rx) {
+pub(super) fn standing(name: &str, edition: Edition) -> (TestSim, i32, Rx) {
     let mut t = sim(name);
     calm(&mut t);
     let (p, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
@@ -34,7 +34,7 @@ fn standing(name: &str, edition: Edition) -> (TestSim, i32, Rx) {
     (t, p, rx)
 }
 
-fn ticks(t: &mut TestSim, p: i32, n: u32) {
+pub(super) fn ticks(t: &mut TestSim, p: i32, n: u32) {
     for _ in 0..n {
         t.player_server_motion(p);
         run(t, 1);

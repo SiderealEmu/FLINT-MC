@@ -96,6 +96,10 @@ pub trait Walker {
 pub fn walk<V: BlockView + ?Sized>(v: &V, moves: &[Move], size: [f64; 2], who: &mut impl Walker) {
     let mut seen: Vec<P> = Vec::new();
     for m in moves {
+        // Most of the time there is nothing but air on the way.
+        if only_air(v, m, size) {
+            continue;
+        }
         let mut left = MAX_STEPS;
         let d = sub(m.to, m.from);
         match m.asked {
@@ -116,6 +120,16 @@ pub fn walk<V: BlockView + ?Sized>(v: &V, moves: &[Move], size: [f64; 2], who: &
             check(v, m.to, m.to, size, who, &mut seen, 1);
         }
     }
+}
+
+/// Whether there is nothing at all around the way. (Not looked at for the big and the fast, who
+/// go past more than they meet.)
+fn only_air<V: BlockView + ?Sized>(v: &V, m: &Move, size: [f64; 2]) -> bool {
+    let (a, b) = (Aabb::at(m.from, size[0], size[1]), Aabb::at(m.to, size[0], size[1]));
+    let lo: P = std::array::from_fn(|i| a.min[i].min(b.min[i]).floor() as i32);
+    let hi: P = std::array::from_fn(|i| a.max[i].max(b.max[i]).floor() as i32);
+    let n: i64 = (0..3).map(|i| (hi[i] - lo[i] + 1) as i64).product();
+    n <= 24 && (lo[1]..=hi[1]).all(|y| (lo[2]..=hi[2]).all(|z| (lo[0]..=hi[0]).all(|x| registry().info(v.block(x, y, z)).has(flag::AIR))))
 }
 
 /// `Direction.axisStepOrder`.

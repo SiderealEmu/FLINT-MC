@@ -1141,7 +1141,7 @@ fn place_parts(m: &mut Mob, cx: &mut Cx) {
                 .scene
                 .touching(&area)
                 .filter(|e| e.id != m.id && e.living() && no_creative_or_spectator(e))
-                .map(|e| (e.id, e.pos, recently_unhurt(e, cx) && teams_allow(m, e)))
+                .map(|e| (e.id, e.pos, recently_unhurt(e, cx) && cx.scene.teams.may_harm(&e.team, &m.team)))
                 .collect();
             for (id, p, may_hurt) in hit {
                 let (xd, zd) = (p[0] - xm, p[2] - zm);
@@ -1198,19 +1198,15 @@ fn recently_unhurt(e: &Ent, cx: &Cx) -> bool {
     }
 }
 
-/// `doTeamsAllowDamage`: teammates without friendly fire are spared.
-fn teams_allow(m: &Mob, e: &Ent) -> bool {
-    match (&m.team, &e.team) {
-        (Some(a), Some(b)) => a != b,
-        _ => true,
-    }
-}
-
 /// `EnderDragon.hurt(level, entities)`: 10 to every living thing a head or neck touches.
 fn hurt_touching(m: &Mob, cx: &mut Cx, p: usize) {
     let area = dr(m).part_box(p).inflate(1.0, 1.0, 1.0);
     let ids: Vec<i32> =
-        cx.scene.touching(&area).filter(|e| e.id != m.id && e.living() && no_creative_or_spectator(e) && teams_allow(m, e)).map(|e| e.id).collect();
+        cx.scene
+            .touching(&area)
+            .filter(|e| e.id != m.id && e.living() && no_creative_or_spectator(e) && cx.scene.teams.may_harm(&e.team, &m.team))
+            .map(|e| e.id)
+            .collect();
     for id in ids {
         cx.push(Action::Hurt { target: id, amount: 10.0, damage: Damage::by(DamageKind::MobAttack, m.id), knockback: None, event_only: false, on_hit: OnHit::default() });
     }
@@ -1425,7 +1421,7 @@ impl Behavior for DragonBehavior {
             return Some(false);
         }
         let mut amount = amount;
-        if phase.perched() && matches!(dmg.kind, DamageKind::Arrow | DamageKind::Thrown | DamageKind::Trident | DamageKind::WindCharge) {
+        if phase.perched() && dmg.kind.cannot_hurt_perching_ender_dragon() {
             if let Some(direct) = dmg.direct {
                 cx.push(Action::Ignite { target: direct, ticks: 20 });
             }
@@ -1438,7 +1434,7 @@ impl Behavior for DragonBehavior {
             return Some(false);
         }
         let by_player = dmg.attacker.and_then(|a| cx.scene.get(a)).is_some_and(|e| e.player);
-        if !by_player && !dmg.kind.is_explosion() {
+        if !by_player && !dmg.kind.always_hurts_ender_dragons() {
             return Some(true);
         }
         let before = m.health;

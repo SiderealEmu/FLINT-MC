@@ -613,7 +613,7 @@ impl Sim {
         };
         let target = following
             .and_then(|f| self.players.get(&f))
-            .map(|p| [p.snap.pos.x, p.snap.pos.y + (if p.env.sneaking { 1.27_f32 } else { 1.62_f32 }) as f64 / 2.0, p.snap.pos.z]);
+            .map(|p| [p.snap.pos.x, p.snap.pos.y + p.eye_height() / 2.0, p.snap.pos.z]);
         let Some(e) = self.entities.get_mut(&id) else { return };
         e.following = following;
         if let Some(t) = target {

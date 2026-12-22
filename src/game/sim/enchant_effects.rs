@@ -31,7 +31,7 @@ fn frost_radius(level: u8) -> i32 {
 /// Kinds of damage after which vanilla runs `doPostAttackEffects`. (Thrown balls see to it
 /// themselves: only those that do damage.)
 fn strikes(kind: DamageKind) -> bool {
-    use DamageKind::*;
+    use crate::game::damage::kinds::*;
     matches!(kind, PlayerAttack | MaceSmash | Spear | MobAttack | MobAttackNoAggro | Sting | Arrow | Trident | MobProjectile | Spit | Fireball | WitherSkull | WindCharge)
 }
 
@@ -43,19 +43,32 @@ fn thorny(m: &Mob) -> impl Iterator<Item = (usize, u8)> + '_ {
 /// The same for what flies and is no arrow or trident: nothing else happens between the hurt
 /// and what data packs' enchantments do about it. (Blows see to it themselves.)
 fn thrown(kind: DamageKind) -> bool {
-    use DamageKind::*;
+    use crate::game::damage::kinds::*;
     matches!(kind, MobProjectile | Spit | Fireball | UnattributedFireball | WitherSkull | WindCharge)
 }
 
 /// Whether a blow of this kind on a mob is worth an `Action::Struck`.
 pub(crate) fn pricks(m: &Mob, d: &mob::Damage) -> bool {
-    thrown(d.kind) && crate::game::enchant_fx::any() || d.attacker.is_some() && strikes(d.kind) && thorny(m).next().is_some()
+    thrown(d.kind) && crate::game::enchant_fx::any() || d.attacker.is_some() && (strikes(d.kind) || d.direct == d.attacker) && thorny(m).next().is_some()
 }
 
 impl Sim {
+    /// Whether an attacker holds something that says its blows are of this kind (the
+    /// `damage_type` component), so that harm of the kind is taken for a blow.
+    pub(super) fn weapon_says(&self, attacker: i32, kind: DamageKind) -> bool {
+        let held = match self.players.get(&attacker) {
+            Some(p) => p.inv.held(),
+            None => match self.mobs.list.get(&attacker) {
+                Some(m) => &m.equipment[mob::slot::MAINHAND],
+                None => return false,
+            },
+        };
+        held.component("damage_type").is_some() && held.blow_kind(None, DamageKind::Generic) == kind
+    }
+
     /// Someone was hurt by a blow: Thorns on what they wear or hold strikes back.
     pub(super) fn struck(&mut self, victim: i32, d: &mob::Damage) {
-        self.thorns(victim, d.attacker.filter(|_| strikes(d.kind)));
+        self.thorns(victim, d.attacker.filter(|a| strikes(d.kind) || self.weapon_says(*a, d.kind)));
         // (A wither skull's shooter gets health out of who it kills instead.)
         let gone = || self.players.get(&victim).map_or_else(|| self.mobs.list.get(&victim).is_none_or(|m| !m.alive()), |p| p.dead || p.health <= 0.0);
         if thrown(d.kind) && !(d.kind == DamageKind::WitherSkull && gone()) {
@@ -138,9 +151,10 @@ impl Sim {
         if p.boots.soul_speed != was {
             p.refresh_attrs();
         }
+        let width = p.width();
         let v = if self.tick.saturating_sub(p.melee.known_tick) <= 1 { p.melee.known } else { [0.0; 3] };
         if p.age % 5 == 0 && on_ground && !flying && on_soul && v[0] * v[0] + v[2] * v[2] > 0.0 {
-            let from = [pos[0] + (fastrand::f64() - 0.5) * PLAYER_WIDTH, pos[1] + 0.1, pos[2] + (fastrand::f64() - 0.5) * PLAYER_WIDTH];
+            let from = [pos[0] + (fastrand::f64() - 0.5) * width, pos[1] + 0.1, pos[2] + (fastrand::f64() - 0.5) * width];
             self.soul_puff(from, v);
         }
     }

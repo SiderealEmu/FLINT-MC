@@ -451,6 +451,9 @@ impl Host for Mock {
     fn play_sound(&mut self, sound: &str, _at: Location, _volume: f32, _pitch: f32, only: Option<i32>) {
         self.log.push(format!("sound {sound} {only:?}"));
     }
+    fn stop_sound(&mut self, player: i32, sound: Option<&str>) {
+        self.log.push(format!("quiet {player} {sound:?}"));
+    }
     fn spawn_particle(&mut self, particle: &str, _at: Location, count: u32, _spread: Vec3, _speed: f32, _only: Option<i32>) -> Result<(), String> {
         self.log.push(format!("particle {particle} x{count}"));
         Ok(())
@@ -815,7 +818,8 @@ fn plugins_bring_their_own_items() {
         [
             ("gems:ruby_ore", "minecraft:overworld", 6, "minecraft:ore"),
             ("gems:nether_ruby_ore", "minecraft:the_nether", 6, "minecraft:ore"),
-            ("gems:ruby_pillar", "minecraft:the_end", 9, "minecraft:block_column")
+            ("gems:ruby_pillar", "minecraft:the_end", 9, "minecraft:block_column"),
+            ("gems:ruby_roses", "minecraft:overworld", 9, "minecraft:simple_block")
         ]
     );
     // and its blocks: an ore that drops rubies to an iron pickaxe, a block that glows
@@ -833,7 +837,9 @@ fn plugins_bring_their_own_items() {
             ("ruby_rod", "Ruby Rod", BlockMaterial::Metal, 0.5, 14, ToolLevel::Hand),
             ("pedestal", "Pedestal", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand),
             ("crusher", "Gem Crusher", BlockMaterial::Stone, 3.5, 0, ToolLevel::Wood),
-            ("wind_rose", "Wind Rose", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand)
+            ("wind_rose", "Wind Rose", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand),
+            ("ruby_rose", "Ruby Rose", BlockMaterial::Stone, 0.0, 3, ToolLevel::Hand),
+            ("ruby_wheat", "Ruby Seeds", BlockMaterial::Stone, 0.0, 0, ToolLevel::Hand)
         ]
     );
     // the pillar lies along an axis as a log does; the cutter faces the player, with a front
@@ -850,7 +856,9 @@ fn plugins_bring_their_own_items() {
             BlockLook::Solid,
             BlockLook::Solid,
             BlockLook::Solid,
-            BlockLook::Solid
+            BlockLook::Solid,
+            BlockLook::SeeThrough,
+            BlockLook::SeeThrough
         ]
     );
     assert_eq!(
@@ -859,7 +867,7 @@ fn plugins_bring_their_own_items() {
     );
     // the crusher holds two rows of items: hoppers fill the upper one and empty the lower one
     let held: Vec<bool> = declared.blocks.iter().map(|(_, b)| b.holds.is_some()).collect();
-    assert_eq!(held, [false, false, false, false, false, false, false, false, true, false]);
+    assert_eq!(held, [false, false, false, false, false, false, false, false, true, false, false, false]);
     let holds = declared.blocks[8].1.holds.as_ref().unwrap();
     assert_eq!((holds.slots, holds.opens), (18, true));
     assert_eq!((holds.takes.as_deref(), holds.gives.as_deref()), (Some(&[0, 1, 2, 3, 4, 5, 6, 7, 8][..]), Some(&[9, 10, 11, 12, 13, 14, 15, 16, 17][..])));
@@ -899,13 +907,15 @@ fn plugins_bring_their_own_items() {
             "gems:ruby_ore",
             "gems:ruby_pillar",
             "gems:ruby_rod",
+            "gems:ruby_rose",
+            "gems:ruby_wheat",
             "gems:wind_rose"
         ]
     );
     assert_eq!(
         content::plugin_states(&reg.blocks).len(),
-        2 + 3 + 6 + 4 * 2 + 1 + 2 + 1 + 3 + 3 * 2 + 4 * 2,
-        "a state for each way a block turns, two of the crusher, as many in water, and one for each way the wind rose points, lit or not"
+        2 + 3 + 6 + 4 * 2 + 1 + 2 + 1 + 3 + 3 * 2 + 1 + 3 + 4 * 2,
+        "a state for each way a block turns, two of the crusher, as many in water, three of the wheat, and one for each way the wind rose points, lit or not"
     );
     // The wind rose has a letter on each side, and what its two properties say goes together.
     let rose = reg.block("gems:wind_rose").unwrap();
@@ -925,6 +935,10 @@ fn plugins_bring_their_own_items() {
         ("alpha_test_single_sided", "opaque")
     );
     assert!(reg.item("gems:ruby_ore").unwrap().block.is_some(), "a block comes with its item");
+    // A plant is two pictures that cross, and its item has a number and a picture of its own.
+    assert_eq!(of("gems:ruby_rose"), (Look::SeeThrough, Shape::Plant, "minecraft:geometry.cross", "alpha_test_single_sided"));
+    let seeds = reg.item("gems:ruby_wheat").unwrap();
+    assert!(seeds.block.is_some() && seeds.bedrock_id > 0 && reg.item("gems:ruby_ore").unwrap().bedrock_id < 0);
     // The pictures the plugin carries end up in each edition's pack.
     let java = zip::read(&reg.java.zip);
     let bedrock = zip::read(&reg.bedrock.zip);
@@ -964,6 +978,29 @@ fn plugins_bring_their_own_items() {
 
     // From then on the plugin uses its items by id like any other.
     let _content = content::tests::with_content(reg);
+    // (The rest is as Mojang's server writes a pickaxe and a helmet of an add-on.)
+    let not_on_vanillas = crate::bedrock::plugin_items_are_written_as_vanillas();
+    let kinds = |tags: &[(&str, u8)]| tags.iter().map(|&(at, kind)| (format!("/minecraft:{at}"), kind)).collect::<Vec<_>>();
+    assert_eq!(
+        not_on_vanillas,
+        kinds(&[
+            ("digger", 10),
+            ("digger/destroy_speeds", 9),
+            ("digger/destroy_speeds/[]", 10),
+            ("digger/destroy_speeds/[]/block", 10),
+            ("digger/destroy_speeds/[]/block/name", 8),
+            ("digger/destroy_speeds/[]/block/states", 10),
+            ("digger/destroy_speeds/[]/block/tags", 8),
+            ("digger/destroy_speeds/[]/speed", 3),
+            ("digger/use_efficiency", 1),
+            ("glint", 10),
+            ("glint/value", 1),
+            ("wearable", 10),
+            ("wearable/hides_player_location", 1),
+            ("wearable/protection", 3),
+            ("wearable/slot", 8),
+        ])
+    );
     // A stack of the pickaxe is that pickaxe to the server, and a Java client is told so
     // with the stack (the components are not saved with it).
     let c = content::get().unwrap();
@@ -1014,7 +1051,7 @@ fn plugins_bring_their_own_items() {
     assert!(!rt.on_interact(&mut g, &steve, Hand::MainHand, Some(&held), None));
     let log = g.take();
     assert!(log.contains(&"bar 1 §dRubies left: 7".to_string()), "{log:?}");
-    assert!(log.iter().any(|l| l.starts_with("sound minecraft:block.amethyst_block.chime")), "{log:?}");
+    assert!(log.iter().any(|l| l.starts_with("sound gems:chime")), "{log:?}");
     // Another item in the hand is none of its business.
     assert!(rt.on_interact(&mut g, &steve, Hand::MainHand, Some(&stack("minecraft:stick", 1)), None));
     // Without rubies the wand does nothing.
@@ -1644,6 +1681,9 @@ fn plugins_start_after_what_they_need() {
         ]
     );
     rt.disable_all(&mut g);
+    // (Here and below: let go of, as at a reload. Windows does not delete a database that an
+    // earlier start still has open.)
+    drop(rt);
     let mut rt = start(&dir, &mut g);
     let held = |id: &str, why: &str| (id.to_string(), Some(why.to_string()));
     assert_eq!(doing(&rt), [runs("showcase"), held("bakery", missing), held("gems", "off")]);
@@ -1653,6 +1693,7 @@ fn plugins_start_after_what_they_need() {
     let c = rt.content();
     assert!(c.items.len() > 3 && c.blocks.len() > 3 && c.recipes.is_empty() && c.loot.is_empty() && c.land.is_empty());
     rt.disable_all(&mut g);
+    drop(rt);
 
     // An economy that is switched off, and one that cannot start.
     std::fs::rename(dir.join("bank.txt"), dir.join("bank.wasm")).unwrap();
@@ -1664,8 +1705,14 @@ fn plugins_start_after_what_they_need() {
     drop(rt);
     switch(&settings(&dir), "bank", true).unwrap();
     let file = dir.join("sqlite.databases/bank.sqlite");
+    // (Linux would let it be deleted while it is open, and a branch is only tried there.)
+    #[cfg(target_os = "linux")]
+    assert!(!std::fs::read_dir("/proc/self/fd").unwrap().flatten().any(|f| std::fs::read_link(f.path()).is_ok_and(|open| open.starts_with(dir.join("sqlite.databases")))));
     for ext in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(dir.join(format!("sqlite.databases/bank.sqlite{ext}")));
+        let part = dir.join(format!("sqlite.databases/bank.sqlite{ext}"));
+        if part.exists() {
+            std::fs::remove_file(part).unwrap();
+        }
     }
     std::fs::create_dir_all(&file).unwrap();
     let rt = start(&dir, &mut g);
@@ -1741,7 +1788,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.39.0", b"flint:plugin/server@0.39.9");
+    let (from, to) = (b"flint:plugin/server@0.42.0", b"flint:plugin/server@0.42.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1760,7 +1807,7 @@ fn bad_plugin_files_are_refused() {
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.39.9, but this server has 0.39.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.42.9, but this server has 0.42.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.

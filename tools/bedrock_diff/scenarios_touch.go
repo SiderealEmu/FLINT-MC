@@ -88,13 +88,20 @@ var touchCases = []touchCase{
 	{what: "a waxed copper golem with an axe", item: "iron_axe", summon: "copper_golem", calls: "minecraft:wax_on", tag: `,next_weather_age:-2L`, want: "action.interact.wax_off"},
 	{what: "a copper golem's flower with shears", item: "shears", summon: "copper_golem", calls: "minecraft:on_take_flower", tag: `,equipment:{saddle:{id:"minecraft:poppy",count:1}}`, want: "action.interact.shear"},
 	{what: "a sniffer with torchflower seeds", item: "torchflower_seeds", summon: "sniffer", event: "minecraft:spawn_adult", want: "action.interact.feed"},
+	{what: "a sheep with red dye", item: "red_dye", summon: "sheep", want: "action.interact.dye"},
+	{what: "a stray cat with a cod", item: "cod", summon: "cat", event: "minecraft:spawn_wild_adult", want: "action.interact.tame"},
+	{what: "a bogged with shears", item: "shears", summon: "bogged", want: "action.interact.shear"},
+	{what: "a piglin with a gold ingot", item: "gold_ingot", summon: "piglin", want: "action.interact.barter"},
+	{what: "a cow with a cow spawn egg", item: "cow_spawn_egg", summon: "cow", event: "minecraft:spawn_adult", want: "action.interact.spawn_egg_baby"},
+	{what: "a zombie with a zombie spawn egg", item: "zombie_spawn_egg", summon: "zombie", want: "action.interact.spawn_egg_baby"},
+	{what: "a cow with a pig spawn egg", item: "pig_spawn_egg", summon: "cow", event: "minecraft:spawn_adult", want: ""},
 	{what: "a bee with a wither rose", item: "wither_rose", summon: "bee", event: "minecraft:spawn_adult", want: "action.interact.feed"},
 }
 
 func init() {
 	scenarios = append(scenarios, &Scenario{
 		Name: "touch", What: "the interact button touch screens show when the player looks at a vehicle, a cushion or a mob",
-		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand", "iron_golem", "snow_golem", "dolphin", "squid", "horse", "donkey", "llama", "camel", "happy_ghast", "nautilus", "mooshroom", "panda", "rabbit", "bee", "axolotl", "frog", "tadpole", "allay"},
+		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand", "iron_golem", "snow_golem", "dolphin", "squid", "horse", "donkey", "llama", "camel", "happy_ghast", "nautilus", "mooshroom", "panda", "rabbit", "bee", "axolotl", "frog", "tadpole", "allay", "sheep", "cat", "bogged", "piglin", "zombie"},
 		// The checks compare the button; the mobs themselves move on Mojang's server and stand
 		// still on Flint (NoAI), so no packet is compared field by field ("Interact" is one
 		// no server sends).

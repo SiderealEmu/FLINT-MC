@@ -871,7 +871,7 @@ impl Sim {
             return;
         }
         let (x, y, z) = (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z);
-        let (w, h) = (0.3 - 1.0e-5, if p.env.sneaking { 1.5 } else { 1.8 } - 1.0e-5);
+        let (w, h) = (0.3 - 1.0e-5, p.height() - 1.0e-5);
         let mut states = Vec::new();
         for bx in (x - w).floor() as i32..=(x + w).floor() as i32 {
             for by in (y + 1.0e-5).floor() as i32..=(y + h).floor() as i32 {
@@ -906,7 +906,7 @@ impl Sim {
         let Some(p) = self.players.get(&id) else { return };
         let held = p.dead || p.gamemode == 3 || p.flying || p.fall_flying || p.env.in_water || p.vehicle.is_some();
         let (x, y, z, ground) = (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z, p.snap.pos.on_ground);
-        let height = if p.env.sneaking { 1.5 } else { 1.8 };
+        let height = p.height();
         let slow = p.effects.iter().any(|e| e.id == crate::game::effect::SLOW_FALLING);
         let levitation = p.effects.iter().find(|e| e.id == crate::game::effect::LEVITATION).map(|e| e.amplifier as f64);
         let Some(t) = self.cmd.adv.track(id) else { return };

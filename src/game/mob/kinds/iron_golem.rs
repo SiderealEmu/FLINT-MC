@@ -206,8 +206,12 @@ impl Goal for OfferFlower {
         }
         let area = m.bb().inflate(6.0, 2.0, 6.0);
         let cond = Targeting::non_combat().range(6.0);
-        let mut cands: Vec<(f64, Ent)> =
-            cx.scene.near(&area).filter(|e| types::is(e.ty, "candidate_for_iron_golem_gift") && e.bb.intersects(&area)).map(|e| (e.dist_sqr(m.pos), e.clone())).collect();
+        let mut cands: Vec<(f64, Ent)> = cx
+            .scene
+            .near(&area)
+            .filter(|e| types::is(e.ty, "candidate_for_iron_golem_gift") && e.bb.intersects(&area))
+            .map(|e| (e.dist_sqr(m.pos), e.clone()))
+            .collect();
         cands.sort_by(|a, b| a.0.total_cmp(&b.0));
         self.to = cands.into_iter().find(|(_, e)| cond.test(m, cx, e)).map(|(_, e)| e.id);
         self.to.is_some()
@@ -317,10 +321,6 @@ impl Behavior for IronGolem {
     /// No idle sound on either edition (`getAmbientSound` is null).
     fn ambient_sound(&self, _m: &mut Mob) -> (&'static str, &'static str) {
         ("", "")
-    }
-    /// `AbstractGolem.getAmbientSoundInterval`.
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        120
     }
     /// `decreaseAirSupply` gives back the air it had: it never drowns.
     fn can_breathe_underwater(&self, _m: &Mob) -> bool {

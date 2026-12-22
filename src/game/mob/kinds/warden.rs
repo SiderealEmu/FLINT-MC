@@ -14,7 +14,7 @@ use super::super::scene::Ent;
 use super::super::spawn::{self, Group};
 use super::super::suspects::{Level, Suspects};
 use super::super::types_gen::{id as ty, meta};
-use super::super::{Action, Cx, Damage, Mob, OnHit, SpawnReason, combat, goals, nav};
+use super::super::{Action, Cx, Damage, Mob, OnHit, SpawnReason, combat, nav};
 use super::{Behavior, Kind};
 use crate::game::DamageKind;
 use crate::game::gameevent::GameEvent;
@@ -62,7 +62,7 @@ fn buried(m: &Mob) -> bool {
 /// `canTargetEntity`, the world border aside.
 fn prey(m: &Mob, e: &Ent) -> bool {
     let safe = Ent::CREATIVE | Ent::SPECTATOR | Ent::NOT_TARGETABLE;
-    e.living() && e.alive() && e.flags & safe == 0 && !matches!(e.ty, ty::ARMOR_STAND | ty::WARDEN) && !goals::allied(m, e)
+    e.living() && e.alive() && e.flags & safe == 0 && !matches!(e.ty, ty::ARMOR_STAND | ty::WARDEN) && (e.team.is_none() || m.team != e.team)
 }
 
 /// `canTargetEntity`.

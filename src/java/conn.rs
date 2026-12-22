@@ -1038,9 +1038,9 @@ pub(super) fn damage_type_id(kind: DamageKind) -> i32 {
     static IDS: OnceLock<Vec<i32>> = OnceLock::new();
     let ids = IDS.get_or_init(|| {
         let reg = data::java_registry("minecraft:damage_type");
-        DamageKind::ALL.iter().map(|k| reg.iter().position(|x| x.strip_prefix("minecraft:").unwrap_or(x) == k.name()).unwrap_or(0) as i32).collect()
+        DamageKind::all().map(|k| reg.iter().position(|x| x.strip_prefix("minecraft:").unwrap_or(x) == k.name()).unwrap_or(0) as i32).collect()
     });
-    ids[kind as usize]
+    ids[kind.index()]
 }
 
 /// Entity data serializer ids (vanilla `EntityDataSerializers`).
@@ -3071,6 +3071,24 @@ impl Play {
                     b.var(id);
                     b.var(e as i32);
                 });
+            }
+            Event::MountEffect { mount, effect, now } => {
+                if !self.mobs.contains(mount) {
+                    return;
+                }
+                match *now {
+                    Some((amplifier, duration, flags)) => self.c.send(cb::UPDATE_MOB_EFFECT, |b| {
+                        b.var(*mount);
+                        b.var(*effect as i32);
+                        b.var(amplifier as i32);
+                        b.var(duration);
+                        b.u8(flags);
+                    }),
+                    None => self.c.send(cb::REMOVE_MOB_EFFECT, |b| {
+                        b.var(*mount);
+                        b.var(*effect as i32);
+                    }),
+                }
             }
             Event::Attributes { list, .. } => {
                 if !list.is_empty() {

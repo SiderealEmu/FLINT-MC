@@ -3090,6 +3090,7 @@ impl Conn {
             Event::EntitiesMoved(moves) => self.entities_moved(moves),
             Event::SeatsMoved(seats) => self.seats_moved(seats),
             Event::Riders { .. } => {} // `SeatsMoved` is what this edition gets
+            Event::MountEffect { .. } => {} // for Java
             Event::Explosion { center, radius: _, blocks: _, small, blast } => self.explosion(*center, *small, *blast),
             Event::Impulse(v) => self.velocity_event(*v),
             Event::GameEvent { event, value: _ } => self.game_event(*event),

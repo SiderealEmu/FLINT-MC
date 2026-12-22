@@ -82,6 +82,11 @@ pub fn removable(m: &Mob) -> bool {
     !converting(m) && state_ref(m).is_none_or(|s| s.xp == 0)
 }
 
+/// Whether a golden apple would start the cure.
+pub fn curable(m: &Mob, item: &ItemStack) -> bool {
+    !item.is_empty() && item.info().name == "golden_apple" && m.has_effect(effect::WEAKNESS)
+}
+
 /// `mobInteract`: a golden apple starts the cure if the zombie villager has Weakness (and is
 /// used up); without Weakness the click is taken but nothing happens.
 pub fn interact(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) -> Interact {

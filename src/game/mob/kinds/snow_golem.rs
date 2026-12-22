@@ -77,10 +77,6 @@ impl Behavior for SnowGolem {
     fn ambient_sound(&self, _m: &mut Mob) -> (&'static str, &'static str) {
         ("entity.snow_golem.ambient", "")
     }
-    /// `AbstractGolem.getAmbientSoundInterval`.
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        120
-    }
     /// `AbstractGolem.removeWhenFarAway`.
     fn remove_when_far_away(&self, _m: &Mob, _dist_sqr: f64) -> bool {
         false

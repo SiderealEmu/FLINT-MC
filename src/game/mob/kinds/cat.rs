@@ -326,9 +326,6 @@ impl Behavior for Cat {
             (s.stray_ambient, "ambient")
         }
     }
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        120
-    }
     fn hurt_sound(&self, m: &Mob, _d: &Damage) -> (&'static str, &'static str) {
         (hurt_or_default(sounds(m).hurt), "hurt")
     }
@@ -386,7 +383,7 @@ impl Behavior for Cat {
             if m.owner == Some(player.uuid) {
                 if COLLAR_DYES.has(item.id) {
                     if let Some(c) = crate::game::recipe::dye_color(item) {
-                        if c as i32 != m.data.int(meta::CAT_COLLAR_COLOR) {
+                        if super::wolf::takes_dye(m, item) {
                             cx.push(Action::Sound { java: "item.dye.use", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 7, mob: None, block: 0 });
                             set_collar(m, c as i32);
                             m.persistent = true;

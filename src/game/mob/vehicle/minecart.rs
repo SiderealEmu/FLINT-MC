@@ -12,6 +12,7 @@ use super::super::kinds::{Behavior, Interact, Kind};
 use super::super::scene::Ent;
 use super::super::types_gen::{base, id, meta};
 use super::super::view::BlockView;
+use super::super::way::Move;
 use super::super::{Action, Cx, Damage, Mob, motion, ride};
 use super::{Chest, Hurt};
 use crate::data::blocks::{flag as bflag, registry};
@@ -506,7 +507,7 @@ pub fn piston_moved(m: &mut Mob, cx: &mut Cx, dy: f64) {
 /// `AbstractMinecart.applyEffectsFromBlocks`: only the blocks the cart is in now count. A
 /// cart that has just landed lands here, before the last stretch of its fall is counted.
 fn apply_effects(m: &mut Mob, cx: &mut Cx) {
-    let here = vec![super::super::way::Move::straight(m.pos, m.pos)];
+    let here = vec![Move::straight(m.pos, m.pos)];
     motion::block_effects_with(m, cx, Some(here), true);
     m.moves.clear();
 }

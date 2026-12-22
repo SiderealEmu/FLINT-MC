@@ -232,9 +232,9 @@ impl Sim {
                 continue;
             }
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-            let bb = physics::Aabb::at(pos, PLAYER_WIDTH, PLAYER_HEIGHT);
+            let bb = p.bb();
             if bb.intersects(&area) {
-                let eye = if p.env.sneaking { 1.27 } else { 1.62 };
+                let eye = p.eye_height();
                 found.push((Target::Player(p.snap.id), pos, bb, [pos[0], pos[1] + eye, pos[2]]));
             }
         }

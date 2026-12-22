@@ -95,7 +95,7 @@ pub(crate) fn wears_when_hurt(s: &ItemStack, kind: crate::game::DamageKind) -> b
             !removed && s.info().equip_slot != crate::data::items::slot::NONE && s.info().name != "elytra"
         }
     };
-    equippable && s.is_damageable() && !super::entity_fire::item_resists(s, kind)
+    equippable && s.is_damageable() && !s.resists(kind)
 }
 
 /// How much of so much wear an item takes (`ItemStack.processDurabilityChange`): Unbreaking
@@ -260,7 +260,7 @@ impl Sim {
         }
         let base = spin.map_or_else(|| p.attr(attr::ATTACK_DAMAGE) as f32, |s| s.0);
         let smash = spin.is_none() && weapon.info().name == "mace" && super::mace::can_smash(p);
-        let d = Damage::by(if smash { DamageKind::MaceSmash } else { DamageKind::PlayerAttack }, id);
+        let d = Damage::by(weapon.blow_kind(smash.then_some(DamageKind::MaceSmash), DamageKind::PlayerAttack), id);
         Some(Melee {
             bonus: self.fx_blow(What::Damage, weapon, target, &d, base)? - base,
             per_block: if smash { self.fx_blow(What::SmashPerBlock, weapon, target, &d, 0.0)? } else { 0.0 },

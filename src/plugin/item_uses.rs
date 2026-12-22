@@ -596,9 +596,10 @@ pub fn bedrock(u: &Uses, comps: &mut Compound, props: &mut Compound, tags: &mut 
         }
         Kind::Tool(k, tier) => {
             durability(comps, info.max_damage);
-            let damage = (info.attack_damage + 1.0).round().max(0.0) as i32;
-            comps.insert("minecraft:damage", value(Tag::Int(damage)));
-            props.insert("damage", Tag::Int(damage));
+            // (A short, as in Mojang's own spears.)
+            let damage = (info.attack_damage + 1.0).round().max(0.0) as i16;
+            comps.insert("minecraft:damage", value(Tag::Short(damage)));
+            props.insert("damage", Tag::Int(damage as i32));
             let slot = if k == ToolKind::Sword { "sword" } else { kind_name(k) };
             enchantable(comps, props, slot, info.enchantable);
             comps.insert("minecraft:hand_equipped", value(flag(true)));
@@ -607,6 +608,8 @@ pub fn bedrock(u: &Uses, comps: &mut Compound, props: &mut Compound, tags: &mut 
             let mut digger = Compound::new();
             let block = |tags: &str, speed: i32| {
                 let mut block = Compound::new();
+                block.insert("name", Tag::String(String::new()));
+                block.insert("states", Tag::Compound(Compound::new()));
                 block.insert("tags", Tag::String(tags.into()));
                 let mut c = Compound::new();
                 c.insert("block", Tag::Compound(block));
@@ -640,12 +643,10 @@ pub fn bedrock(u: &Uses, comps: &mut Compound, props: &mut Compound, tags: &mut 
             };
             let protection = info.armor.round() as i32;
             let mut wearable = Compound::new();
-            wearable.insert("slot", Tag::String(slot.into()));
+            wearable.insert("hides_player_location", flag(false));
             wearable.insert("protection", Tag::Int(protection));
+            wearable.insert("slot", Tag::String(slot.into()));
             comps.insert("minecraft:wearable", Tag::Compound(wearable));
-            let mut armor = Compound::new();
-            armor.insert("protection", Tag::Int(protection));
-            comps.insert("minecraft:armor", Tag::Compound(armor));
             enchantable(comps, props, enchant, info.enchantable);
             tags.push("minecraft:is_armor".into());
             let tier = match look {

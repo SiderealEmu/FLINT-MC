@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.39.0;
+package flint:plugin@0.42.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -764,6 +764,46 @@ interface types {
         /// Plugins can keep data on it (`set-data`), as they can on every block that holds
         /// items: how fast it runs, whose it is. Pistons cannot push such a block.
         keeps-data: bool,
+        /// It is a plant: a flower, a sapling, a crop.
+        plant: option<plant-spec>,
+        /// It grows by itself, through the values of one of its properties.
+        growth: option<block-growth>,
+    }
+
+    /// What makes a block of a plugin's own a plant. It is drawn as two crossed sheets with
+    /// its picture (or with its model), nobody bumps into it, it breaks at a touch, and it
+    /// comes off when what it stands on is gone, when a piston pushes it or water reaches it.
+    /// Its `material`, `hardness`, `blast-resistance`, `needs`, `look` and `shape` do not
+    /// matter: it sounds like grass and burns like a flower. It cannot turn, hold items or
+    /// stand in water.
+    ///
+    /// Java players see a plant as a state of a vanilla one that their game never uses, and
+    /// there are 72 of those on one server: a plant takes one for each way to combine the
+    /// values of its properties.
+    record plant-spec {
+        /// The blocks it can stand on (`minecraft:sand`, `gems:ruby_soil`), and tags of blocks
+        /// (`#minecraft:dirt`). Empty: what vanilla's flowers stand on, which is grass, dirt
+        /// and farmland.
+        grows-on: list<string>,
+        /// Another block can be put right in its place, as with vanilla's short grass.
+        replaceable: bool,
+        /// The picture of its item: seeds, a bulb. Without one the item looks like the plant.
+        item-texture: option<list<u8>>,
+    }
+
+    /// How a block of a plugin's own grows by itself: one of its properties goes from one of
+    /// its values to the next, in the order they are given, until it has the last. That is
+    /// `age` for a crop, and any block may do it (a crystal, a cheese).
+    record block-growth {
+        /// The property's name.
+        property: string,
+        /// One in this many random ticks makes it grow. A block gets a random tick every 68
+        /// seconds on average (by the game rule `random_tick_speed`).
+        one-in: u32,
+        /// The least light it grows in, 0 to 15 (vanilla's crops want 9).
+        light: u8,
+        /// Bone meal makes it grow too, by as much of the way as it does wheat.
+        bone-meal: bool,
     }
 
     /// A property a block of a plugin's own has beside the way it is turned: `lit` with
@@ -798,6 +838,10 @@ interface types {
         model: option<string>,
         /// The light it gives off then.
         light: option<u8>,
+        /// What it drops then, each of these, in place of the block's own `drops`: a ripe crop
+        /// gives its harvest and seeds. (The block's own id is among the items to name; an
+        /// empty list drops nothing.)
+        drops: option<list<block-drop>>,
     }
 
     /// Items a block of a plugin's own holds, as a chest or a furnace does. The world keeps
@@ -887,6 +931,43 @@ interface types {
         /// The picture: the bytes of a PNG file, at most 64x64 and no wider than it is
         /// tall. It is shown as tall as a line of text.
         texture: list<u8>,
+    }
+
+    /// Which volume slider a sound goes by. (Bedrock has no master and voice sounds of their
+    /// own: they go by the sliders for friendly creatures and for players.)
+    enum sound-category {
+        master,
+        music,
+        %record,
+        weather,
+        block,
+        hostile,
+        neutral,
+        player,
+        ambient,
+        voice,
+        ui,
+    }
+
+    /// A sound of the plugin's own, for `server.play-sound`. The recordings go to the
+    /// players of both editions with the pack the server sends them.
+    record custom-sound {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin
+        /// `gems` with a sound named `chime` makes `gems:chime`.
+        name: string,
+        /// The recordings, 1 to 16: the bytes of Ogg Vorbis files (not Opus), at most 4 MiB
+        /// each. One of them is picked at random each time. A recording should have one
+        /// channel: one with two is as loud from everywhere, which suits music and little
+        /// else.
+        files: list<list<u8>>,
+        /// What a Java player with subtitles on reads: `A gem rings`.
+        subtitle: option<string>,
+        /// How many blocks away it can be heard at volume 1 (16 unless said, up to 256).
+        range: option<u32>,
+        category: sound-category,
+        /// It takes longer than a few seconds: it is then read while it plays, not all at
+        /// once.
+        long: bool,
     }
 
     /// A model of the plugin's own. A block can be drawn with it (`custom-block.model`),
@@ -1184,6 +1265,8 @@ interface types {
         /// leaves dimensions alone that are not made of noise (superflat, debug) or have
         /// just one biome or a checkerboard of them.
         world-files: list<world-file>,
+        /// Sounds to play (`server.play-sound`).
+        sounds: list<custom-sound>,
     }
 
     // ----- forms -----
@@ -2088,6 +2171,15 @@ interface server {
     /// keeps giving it until told otherwise or until the block goes. Fails for any other
     /// block.
     set-redstone-output: func(pos: block-pos, power: u8) -> result<_, string>;
+    /// Make one side of such a block give `power`, 0 to 15, to the block on that side only,
+    /// as a repeater gives from its front. A side given this way gives the stronger of this
+    /// and what `set-redstone-output` gives; 0 takes it back. Like `set-redstone-output` it
+    /// holds until told otherwise or until the block goes.
+    set-side-redstone-output: func(pos: block-pos, side: direction, power: u8) -> result<_, string>;
+    /// The redstone power reaching a position from the block on one side of it, 0 to 15, as
+    /// a repeater hears its back: what that block gives towards it (dust pointing at it,
+    /// a powered block, a torch, a lever), 0 where nothing is loaded.
+    side-redstone-power: func(pos: block-pos, side: direction) -> u8;
     /// The biome at a position, `minecraft:plains`.
     biome: func(pos: block-pos) -> string;
     /// Whether the chunk holding a position is loaded.
@@ -2156,9 +2248,13 @@ interface server {
     explode: func(at: location, power: f32, fire: bool, break-blocks: bool);
     /// A lightning bolt; `effect-only` bolts start no fire and hurt nothing.
     strike-lightning: func(at: location, effect-only: bool);
-    /// Play a sound (`minecraft:entity.experience_orb.pickup`) at a point for everyone
-    /// near, or for `only` this player.
+    /// Play a sound (`minecraft:entity.experience_orb.pickup`, or one of a plugin's own,
+    /// `gems:chime`) at a point for everyone near, or for `only` this player. A volume above
+    /// 1 carries further and is no louder; the pitch goes from 0.5 to 2, and changes how long
+    /// it takes too.
     play-sound: func(sound: string, at: location, volume: f32, pitch: f32, only: option<s32>);
+    /// Stop a sound for a player, wherever it came from, or all there are.
+    stop-sound: func(player: s32, sound: option<string>);
     /// Show `count` particles (`minecraft:flame`, `minecraft:heart`) around a point,
     /// spread out by `spread` blocks, for everyone near or for `only` this player.
     spawn-particle: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<s32>) -> result<_, string>;

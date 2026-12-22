@@ -287,7 +287,8 @@ impl Effect {
         let particles = c.get("show_particles").and_then(Tag::as_i64).map_or(true, |v| v != 0);
         Effect {
             id,
-            amplifier: c.get("amplifier").and_then(Tag::as_i64).unwrap_or(0).clamp(0, 255) as u8,
+            // (`UNSIGNED_BYTE`: 128 and more are saved as negative bytes.)
+            amplifier: c.get("amplifier").and_then(Tag::as_i64).unwrap_or(0) as u8,
             duration: c.get("duration").and_then(Tag::as_i64).unwrap_or(0) as i32,
             ambient: c.get("ambient").and_then(Tag::as_i64).is_some_and(|v| v != 0),
             particles,
@@ -321,10 +322,19 @@ impl Effect {
     }
 
     fn write_details(&self, c: &mut Compound) {
-        c.insert("amplifier", Tag::Byte(self.amplifier as i8));
-        c.insert("duration", Tag::Int(self.duration));
-        c.insert("ambient", Tag::Byte(self.ambient as i8));
-        c.insert("show_particles", Tag::Byte(self.particles as i8));
+        // (`MobEffectInstance.Details`: what is as usual is left out, but for the icon.)
+        if self.amplifier != 0 {
+            c.insert("amplifier", Tag::Byte(self.amplifier as i8));
+        }
+        if self.duration != 0 {
+            c.insert("duration", Tag::Int(self.duration));
+        }
+        if self.ambient {
+            c.insert("ambient", Tag::Byte(1));
+        }
+        if !self.particles {
+            c.insert("show_particles", Tag::Byte(0));
+        }
         c.insert("show_icon", Tag::Byte(self.icon as i8));
         if let Some(h) = &self.hidden {
             let mut hc = Compound::new();
@@ -600,6 +610,17 @@ pub static POTIONS: &[(&str, &[(u8, i32, u8)])] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The saved form as vanilla writes it: what is as usual is left out, and strong effects
+    /// come back as strong as they were.
+    #[test]
+    fn effects_are_saved_short() {
+        let plain = Effect::new(by_name("speed").unwrap(), 600, 0).write();
+        assert_eq!((plain.0.len(), plain.int("duration"), plain.int("show_icon")), (3, Some(600), Some(1)));
+        let strong = Effect { ambient: true, particles: false, icon: false, ..Effect::new(1, -1, 200) };
+        assert_eq!(strong.write().int("amplifier"), Some(-56));
+        assert_eq!(Effect::read(&strong.write()), Some(strong));
+    }
 
     #[test]
     fn effect_tables() {

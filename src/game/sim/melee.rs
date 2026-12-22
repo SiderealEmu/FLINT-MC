@@ -74,10 +74,7 @@ pub(super) fn distance_to_box(p: [f64; 3], b: &Aabb) -> f64 {
 /// `Player.isWithinEntityInteractionRange(box, buffer)`: from the eyes to the target's box,
 /// within the player's entity reach (3 blocks, creative 5) plus the rules' buffer.
 pub(super) fn in_entity_reach(p: &Player, bb: &Aabb, rules: &Rules) -> bool {
-    // Vanilla gives creative players a +2 modifier on the attribute.
-    let creative = if p.gamemode == 1 { 2.0 } else { 0.0 };
-    let reach = p.attr(mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + creative + rules.reach_buffer;
-    distance_to_box(p.eye(), bb) < reach
+    p.reaches_entity(bb, rules.reach_buffer)
 }
 
 /// A player moved: what vanilla's server remembers of it for knockback and sweeping.
@@ -226,7 +223,7 @@ impl Sim {
             knock_level: fx.as_ref().map_or_else(|| weapon.enchantment("knockback"), |f| f.knock as u8),
             knock: fx.as_ref().map_or_else(|| a.attr(attr::ATTACK_KNOCKBACK) as f32 + weapon.enchantment("knockback") as f32, |f| f.knock),
             fire: weapon.enchantment("fire_aspect"),
-            kind: if smash.is_some() { DamageKind::MaceSmash } else { DamageKind::PlayerAttack },
+            kind: weapon.blow_kind(smash.as_ref().map(|_| DamageKind::MaceSmash), DamageKind::PlayerAttack),
             smash,
             survival: a.survival_like(),
             sharp: enchant_bonus(rules.damage, &weapon, None),
@@ -325,7 +322,7 @@ impl Sim {
 
     /// A player hits another (vanilla `Player.attack` against a player).
     pub(super) fn attack_player(&mut self, id: i32, target: i32) {
-        if id == target || !self.s.pvp {
+        if id == target {
             return;
         }
         let Some(dim) = self.players.get(&id).map(|a| a.snap.dim) else { return };
@@ -333,7 +330,7 @@ impl Sim {
         if t.dead || t.gamemode == 3 || t.snap.dim != dim {
             return;
         }
-        let bb = Aabb::at([t.snap.pos.x, t.snap.pos.y, t.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
+        let bb = t.bb();
         let (old, before) = (t.melee.server_vel, t.health);
         let Some(h) = self.melee_begin(id, target, &bb, None, true) else { return self.post_piercing(id) };
         let hurt = self.hurt(target, h.sw.total, h.kind, Some(id), 0.0);
@@ -410,7 +407,7 @@ impl Sim {
                     && p.gamemode != 3
                     && p.snap.dim == dim
                     && near(pos)
-                    && Aabb::at(pos, PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&area)
+                    && p.bb().intersects(&area)
             })
             .filter(|p| my_team.is_none() || self.cmd.scores.team_of(&p.snap.name).map(|t| &t.name) != my_team.as_ref())
             .map(|p| p.snap.id)
@@ -421,7 +418,7 @@ impl Sim {
                 let old = self.players.get(&pid).map_or([0.0; 3], |p| p.melee.server_vel);
                 let own = self.fx_blow(What::Damage, &h.weapon, pid, &d, 1.0 + ratio * h.sw.base);
                 let dmg = own.map_or_else(|| combat::sweep_damage(ratio, h.sw.base, h.sharp, h.sw.scale), |v| v * h.sw.scale);
-                if self.hurt(pid, dmg, DamageKind::PlayerAttack, Some(id), 0.0) {
+                if self.hurt(pid, dmg, h.kind, Some(id), 0.0) {
                     // The hurt's own push, then 0.4 along the swing.
                     match rules.knockback {
                         Flavor::Java => self.knock_player(pid, 0.4, h.look[0], h.look[1]),
@@ -444,7 +441,7 @@ impl Sim {
         for (mid, ty) in mobs {
             let own = self.fx_blow(What::Damage, &h.weapon, mid, &d, 1.0 + ratio * h.sw.base);
             let dmg = own.map_or_else(|| combat::sweep_damage(ratio, h.sw.base, enchant_bonus(rules.damage, &h.weapon, Some(ty)), h.sw.scale), |v| v * h.sw.scale);
-            if self.hurt_mob(mid, dmg, DamageKind::PlayerAttack, Some(id)) {
+            if self.hurt_mob(mid, dmg, h.kind, Some(id)) {
                 if let Some(m) = self.mobs.list.get_mut(&mid) {
                     let blow = me.as_ref().map(|e| mob::combat::Blow::by(e, dmg, false));
                     mob::combat::knockback(m, 0.4, h.look[0], h.look[1], blow);
@@ -457,7 +454,8 @@ impl Sim {
             && let Ok(p) = particle::parse(ty, None)
         {
             let (dx, dz) = (-h.look[0], -h.look[1]);
-            let pos = [h.apos[0] + dx, h.apos[1] + PLAYER_HEIGHT * 0.5, h.apos[2] + dz];
+            let tall = self.players.get(&id).map_or(1.8, |p| p.height());
+            let pos = [h.apos[0] + dx, h.apos[1] + tall * 0.5, h.apos[2] + dz];
             self.broadcast_near(
                 pos,
                 32.0,

@@ -119,7 +119,7 @@ def snbt(text):
             at += 1
             return d
         if t == "[":
-            at += 2 * (toks[at + 1] == ";")
+            at += 2 * (toks[at + 1 : at + 2] == [";"])
             items = []
             while toks[at] != "]":
                 items.append(value())

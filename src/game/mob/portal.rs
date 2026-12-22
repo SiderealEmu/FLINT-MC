@@ -2,10 +2,9 @@
 //! `canUsePortal`, `getDimensionChangingDelay` and `handlePortal`. The trip itself moves an
 //! entity between levels, so the simulation makes it (`sim/travel.rs`).
 
-use super::blocks::{self, Special};
+use super::blocks::Special;
 use super::types_gen::{base, id, meta};
 use super::{Action, Cx, Mob, MobType};
-use crate::game::physics::Aabb;
 use crate::game::player::PortalKind;
 
 /// What an entity remembers of portals (`portalProcess`, `portalCooldown`).

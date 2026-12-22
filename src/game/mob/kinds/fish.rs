@@ -19,7 +19,6 @@ use super::super::scene::Ent;
 use super::super::spawn::{Group, finalize_base};
 use super::super::types_gen::{attr, base, id as ty, meta};
 use super::super::{Action, Cx, Damage, HitSound, Mob, OnHit, rotlerp, types};
-use super::cube::teams_allow;
 use super::{Behavior, Interact, Kind, animal, bucket, water};
 use crate::game::banner::{DYES, dye_id};
 use crate::game::effect::{self, Effect};
@@ -310,7 +309,7 @@ fn puff(m: &mut Mob, cx: &mut Cx) {
 /// `Pufferfish.touch` and `playerTouch`: a puffed fish stings what touches it.
 fn sting(m: &mut Mob, cx: &mut Cx, e: &Ent) {
     let puffed = puff_state(m);
-    if puffed == 0 || !teams_allow(m, e) {
+    if puffed == 0 || !cx.scene.teams.may_harm(&e.team, &m.team) {
         return;
     }
     // A player alone hears its own sting, through a game event.

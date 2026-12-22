@@ -170,12 +170,14 @@ for e in ents:
 o.append('];\n')
 # Default sounds: entity.<name>.{ambient,hurt,death,step} where vanilla has them.
 REG = '/tmp/gen/out/reports/registries.json'
+# Two go by another name (`Spider.getHurtSound`, `Pufferfish.getHurtSound`).
+VOICES = {'cave_spider': 'spider', 'pufferfish': 'puffer_fish'}
 sounds = set(k[len('minecraft:'):] for k in json.load(open(REG))['minecraft:sound_event']['entries'])
 o.append('/// Each type\'s own sound events (Java names without `minecraft:`; "" if none):')
 o.append('/// ambient, hurt, death, step.')
 o.append('pub static SOUNDS: [[&str; 4]; COUNT] = [')
 for e in ents:
-    n = e['name']
+    n = VOICES.get(e['name'], e['name'])
     row = [f'entity.{n}.{k}' if f'entity.{n}.{k}' in sounds else '' for k in ('ambient', 'hurt', 'death', 'step')]
     o.append('    [' + ', '.join(f'"{x}"' for x in row) + '],')
 o.append('];\n')

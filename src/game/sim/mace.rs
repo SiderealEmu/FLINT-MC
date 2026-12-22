@@ -18,10 +18,10 @@ impl Sim {
     /// `EnchantmentHelper.modifyArmorEffectiveness`: the Breach level of the weapon a melee
     /// hit was made with.
     pub(super) fn breach_of(&self, kind: DamageKind, attacker: Option<i32>) -> u8 {
-        if !matches!(kind, DamageKind::PlayerAttack | DamageKind::MaceSmash | DamageKind::Spear | DamageKind::MobAttack) {
+        let Some(a) = attacker else { return 0 };
+        if !matches!(kind, DamageKind::PlayerAttack | DamageKind::MaceSmash | DamageKind::Spear | DamageKind::MobAttack) && !self.weapon_says(a, kind) {
             return 0;
         }
-        let Some(a) = attacker else { return 0 };
         match self.players.get(&a) {
             Some(p) => p.inv.held().enchantment("breach"),
             None => self.mobs.list.get(&a).map_or(0, |m| m.equipment[mob::slot::MAINHAND].enchantment("breach")),
@@ -43,7 +43,7 @@ impl Sim {
         a.impulse_grace = a.impulse_grace.max(40);
         a.smash_landing |= grounded;
         let v = a.melee.server_vel;
-        let eye = [h.apos[0], h.apos[1] + 1.62, h.apos[2]];
+        let eye = [h.apos[0], h.apos[1] + a.eye_height(), h.apos[2]];
         let flying = a.is_flying() || a.fall_flying;
         a.send(Event::Velocity(v));
         let (java, bedrock) = match (grounded, fall > 5.0) {
@@ -96,7 +96,7 @@ impl Sim {
                 || p.gamemode == 3
                 || p.snap.dim != dim
                 || p.gamemode == 1 && p.is_flying()
-                || !Aabb::at(pos, PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&area)
+                || !p.bb().intersects(&area)
                 || my_team.is_some() && self.cmd.scores.team_of(&p.snap.name).map(|t| &t.name) == my_team.as_ref()
             {
                 continue;

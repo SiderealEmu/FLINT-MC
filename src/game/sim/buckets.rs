@@ -269,7 +269,7 @@ impl Sim {
         let mob = mob_bucket(stack.info().name);
         let Some(content) = mob.map(|m| m.fluid).or_else(|| bucket_content(stack.info().name)) else { return };
         let creative = pl.gamemode == 1;
-        let (eye, yaw, pitch) = (pl.eye(), pl.snap.pos.yaw, pl.snap.pos.pitch);
+        let (feet, eye, yaw, pitch) = (pl.feet(), pl.eye(), pl.snap.pos.yaw, pl.snap.pos.pitch);
         if pl.gamemode == 3 {
             return;
         }
@@ -300,7 +300,7 @@ impl Sim {
                 return;
             }
             let Some((item, java, bedrock)) = self.pickup_block(pos, st) else { return };
-            let at = [eye[0], eye[1] - 1.62, eye[2]];
+            let at = feet;
             self.bucket_sound(Some(id), at, java, bedrock);
             self.game_event_at(GameEvent::FluidPickup, pos, GameCtx::by(id));
             let taken = ItemStack::new(crate::data::items::item_id(item).unwrap(), 1);

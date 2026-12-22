@@ -1938,88 +1938,106 @@ pub fn ai_step(m: &mut Mob, cx: &mut Cx, ai: impl FnOnce(&mut Mob, &mut Cx)) {
     }
 }
 
-/// `LivingEntity.pushEntities`: shove away from overlapping mobs and players. Each pair
-/// pushes twice a tick in vanilla (once from each side), so each mob applies its own half
-/// twice; cramming damage too.
+/// `Entity.push` between somebody at `a` and somebody at `b`: how `a` is shoved (`b` goes
+/// the other way), or nothing when they stand in one spot.
+pub fn shove(a: [f64; 3], b: [f64; 3]) -> Option<[f64; 2]> {
+    let (xa, za) = (a[0] - b[0], a[2] - b[2]);
+    let dd = xa.abs().max(za.abs());
+    if dd < 0.01_f32 as f64 {
+        return None;
+    }
+    let dd = dd.sqrt();
+    let pow = (1.0 / dd).min(1.0);
+    Some([xa, za].map(|d| d / dd * pow * 0.05_f32 as f64))
+}
+
+/// `LivingEntity.pushEntities`: shove away from overlapping mobs and players; cramming
+/// damage too. Each pair pushes twice a tick in vanilla, once in the tick of either: here a
+/// mob moves only itself, by its own push and by the one the other mob's tick brings. A
+/// player's push is up to the player (`Sim::players_push`).
 fn push_entities(m: &mut Mob, cx: &mut Cx) {
-    if !m.alive() || !m.b.pushable(m) {
+    use super::scene::Ent;
+    use super::types_gen::id as ty;
+    // Those with a rule of their own, or none.
+    if !m.alive() || matches!(m.ty, ty::ARMOR_STAND | ty::BAT) {
         return;
     }
-    let climbing = on_climbable(m, cx.view);
+    // `isPushable`: the others see it and shove it in their ticks.
+    let pushable = pushable(m, cx);
+    // Whoever is ridden stays put (`Entity.push`: `!isVehicle()`).
+    let moves = pushable && m.passengers.is_empty();
     let bb = m.bb();
-    let mut count = 0usize;
-    let was = m.vel;
-    let mut vel = was;
+    // Everyone it touches, and those of them who ride nothing.
+    let (mut count, mut free) = (0usize, 0usize);
     // Riders and their mounts don't shove each other (`isPassengerOfSameVehicle`).
     let root = cx.scene.root(m.id, m.vehicle);
     let stacked = m.vehicle.is_some() || !m.passengers.is_empty();
     let scene = cx.scene;
+    let team = if scene.teams.rules.is_empty() { None } else { scene.team_of(m) };
     for e in scene.near(&bb) {
-        if e.id == m.id || !e.pushable() || !e.bb.intersects(&bb) {
-            continue;
-        }
-        if (stacked || e.vehicle.is_some()) && cx.scene.root(e.id, e.vehicle) == root {
-            continue;
-        }
-        // AbstractMinecart.push, on both of them (`Sim::push_cart_from`). A cart younger than
-        // the mob gets it at the start of its own tick (`Sim::living_push_cart`).
-        let cart = super::vehicle::minecart::is_minecart(e.ty);
-        if cart && e.id < m.id && m.ty != super::types_gen::id::ARMOR_STAND {
-            cx.out.push(super::Action::PushCart { cart: e.id, by: m.id });
-        }
-        if climbing {
+        if e.id == m.id || !e.pushable() || !e.bb.intersects(&bb) || climbing(e, cx.view) || !scene.teams.may_push(&team, &e.team) {
             continue;
         }
         count += 1;
+        free += e.vehicle.is_none() as usize;
+        if (stacked || e.vehicle.is_some()) && scene.root(e.id, e.vehicle) == root {
+            continue;
+        }
         let b = m.b;
         b.do_push(m, cx, e);
+        // AbstractMinecart.push, on both of them (`Sim::push_cart_from`). A cart younger than
+        // the mob gets it at the start of its own tick (`Sim::living_push_cart`).
+        if super::vehicle::minecart::is_minecart(e.ty) {
+            if e.id < m.id {
+                cx.out.push(super::Action::PushCart { cart: e.id, by: m.id });
+            }
+            continue;
+        }
         // AbstractBoat.push: a boat and a mob shove each other only when the mob is no
         // higher than the boat's bottom.
         if bb.min[1] > e.bb.min[1] && super::vehicle::boat::is_boat(e.ty) {
             continue;
         }
-        if cart {
-            continue;
-        }
-        // Shulker.push: nothing. Others overlapping one are shoved from its side only, and
-        // it never moves.
-        if m.ty == super::types_gen::id::SHULKER {
-            continue;
-        }
-        let sides = if e.ty == super::types_gen::id::SHULKER { 1 } else { 2 };
-        let (xa, za) = (m.pos[0] - e.pos[0], m.pos[2] - e.pos[2]);
-        let mut dd = xa.abs().max(za.abs());
-        if dd >= 0.01_f32 as f64 {
-            dd = dd.sqrt();
-            let pow = (1.0 / dd).min(1.0);
-            // (Step by step as vanilla does it: another way rounds differently.)
-            let part = |a: f64| a / dd * pow * 0.05_f32 as f64;
-            for _ in 0..sides {
-                vel = [vel[0] + part(xa), vel[1], vel[2] + part(za)];
-            }
-            // A player moves out of the way by itself; the server's copy of its motion gets
-            // both halves of the shove from here.
-            if e.player && e.vehicle.is_none() {
-                cx.out.push(super::Action::Shove { player: e.id, vel: [-part(xa) * 2.0, 0.0, -part(za) * 2.0] });
+        let Some([x, z]) = shove(m.pos, e.pos) else { continue };
+        // Nothing comes of pushing a shulker (`Shulker.push`) or a sleeper, and parrots leave
+        // players alone. Vexes pass through everyone in their own tick.
+        let still = |t: u16, asleep: bool| t == ty::SHULKER || asleep;
+        let own = !m.no_physics && !still(e.ty, e.living() && e.has(Ent::SLEEPING)) && !(e.player && m.ty == ty::PARROT);
+        let others = !e.player && e.ty != ty::VEX && !still(m.ty, super::sleep::sleeping(m) || b.scene_flags(m) & Ent::SLEEPING != 0);
+        if moves && m.ty != ty::SHULKER {
+            for _ in 0..own as u8 + others as u8 {
+                m.vel = add(m.vel, [x, 0.0, z]);
             }
         }
-    }
-    if count == 0 {
-        return;
+        if !own {
+            continue;
+        }
+        if e.player {
+            // It moves out of the way by itself; this is for the server's copy of its motion.
+            if e.vehicle.is_none() {
+                cx.out.push(super::Action::Shove { player: e.id, vel: [-x, 0.0, -z] });
+            }
+        } else if !pushable && !e.has(Ent::RIDDEN) {
+            // The other one does not see this mob, so it does not make room by itself.
+            cx.out.push(super::Action::Push { target: e.id, vel: [-x, 0.0, -z] });
+        }
     }
     let cram = cx.max_cramming;
-    if cram > 0 && count > (cram - 1) as usize && m.rng.int(4) == 0 {
+    if cram > 0 && count > (cram - 1) as usize && m.rng.int(4) == 0 && free > (cram - 1) as usize {
         combat::hurt(m, cx, Damage::of(DamageKind::Cramming), 6.0);
     }
-    // Whoever is ridden stays put (`Entity.push`: `!isVehicle()`).
-    if m.passengers.is_empty() {
-        m.vel = if m.vel == was { vel } else { add(m.vel, [vel[0] - was[0], 0.0, vel[2] - was[2]]) };
-    }
+}
+
+/// `onClimbable` of an entity of the scene that says it can be pushed: whoever climbs is not.
+/// (Mobs that never climb, and spiders, which do it their own way, have said so already.)
+pub fn climbing(e: &super::scene::Ent, v: &dyn BlockView) -> bool {
+    use super::scene::Ent;
+    e.living() && !e.has(Ent::NO_LADDERS | Ent::FLYING) && climbs_at(v, e.block_pos())
 }
 
 /// `LivingEntity.isPushable`.
 pub fn pushable(m: &Mob, cx: &Cx) -> bool {
-    m.alive() && m.b.pushable(m) && !on_climbable(m, cx.view)
+    m.alive() && m.b.pushable(m) && (m.ty == super::types_gen::id::PARROT || !on_climbable(m, cx.view))
 }
 
 /// Mobs that burn in daylight (`Mob.burnUndead`).

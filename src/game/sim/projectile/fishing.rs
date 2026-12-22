@@ -184,7 +184,7 @@ impl Sim {
             if p.dead || p.gamemode == 3 || p.snap.dim != self.players.dim {
                 return None;
             }
-            let h = if p.env.sneaking { 1.5 } else { PLAYER_HEIGHT };
+            let h = p.height();
             return Some([p.snap.pos.x, p.snap.pos.y + h * 0.8, p.snap.pos.z]);
         }
         if let Some(e) = self.entities.get(&id) {
