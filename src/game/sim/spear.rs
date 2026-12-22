@@ -19,72 +19,86 @@ use crate::game::attribute as attr;
 use crate::game::collide::Who;
 use crate::game::combat::{self, Flavor};
 use crate::game::enchant_fx::What;
+use crate::game::item_ways::AttackRange;
+use crate::nbt::Compound;
 use crate::game::mob::Mob;
 use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types::{self, MobType};
 use crate::game::mob::types_gen::{attr as mob_attr, id as ty};
 
-/// `AttackRange` of every spear: nearest, farthest, farthest in creative, the margin around
-/// a target's box.
-const MIN_RANGE: f64 = 2.0;
-const MAX_RANGE: f64 = 4.5;
-const MAX_RANGE_CREATIVE: f64 = 6.5;
-const MARGIN: f64 = 0.125;
-/// Mobs reach this much of it (`mob_factor`), and need this much of the speeds of a charge.
-const MOB_REACH: f64 = 0.5;
+/// Mobs need this much of the speeds of a charge.
 const MOB_SPEED: f64 = 0.2_f32 as f64;
-/// How near and how far a mob with a spear in hand strikes from (its `AttackRange`).
-pub(crate) const MOB_RANGE: (f64, f64) = (MIN_RANGE * MOB_REACH, MAX_RANGE * MOB_REACH);
-/// How long after a charge touched something it can touch it again.
-const CONTACT_COOLDOWN: u64 = 10;
 /// Ticks a jab may come before the weapon has recharged (`handlePlayerAction`).
 const EARLY: u32 = 5;
 
-/// What a spear's charge does by its material (`Item.Properties.spear`). Times in ticks from
-/// when it is lowered, speeds in blocks a second along the view.
-pub(crate) struct Kinetic {
-    multiplier: f64,
-    delay: u64,
-    /// Until when and from which speed of the carrier it throws riders off.
-    dismount: (u64, f64),
-    /// The same for the push.
-    knockback: (u64, f64),
-    /// Until when and from which speed of the two towards each other it hurts.
-    damage: (u64, f64),
+/// When a charge does something (`KineticWeapon.Condition`): until how many ticks after the
+/// weapon is ready, and from which speeds along the view, in blocks a second, of its carrier
+/// and of the two towards each other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct When {
+    until: u64,
+    own: f64,
+    meeting: f64,
 }
 
-const fn kinetic(multiplier: f64, delay: u64, dismount: (u64, f64), knockback: u64, damage: u64) -> Kinetic {
-    Kinetic { multiplier, delay, dismount, knockback: (knockback, 5.1), damage: (damage, 4.6) }
-}
+impl When {
+    fn read(c: &Compound, name: &str) -> Option<When> {
+        let c = c.compound(name)?;
+        let f = |k| c.float(k).unwrap_or(0.0) as f32 as f64;
+        Some(When { until: c.int("max_duration_ticks").unwrap_or(0).max(0) as u64, own: f("min_speed"), meeting: f("min_relative_speed") })
+    }
 
-impl Kinetic {
-    /// How long a mob keeps the spear lowered: as long as it can hurt
-    /// (`computeDamageUseDuration`).
-    pub(crate) fn charge_ticks(&self) -> i32 {
-        (self.delay + self.damage.0) as i32
+    fn holds(this: Option<When>, ticks: u64, own: f64, meeting: f64, factor: f64) -> bool {
+        this.is_some_and(|w| ticks <= w.until && own >= w.own * factor && meeting >= w.meeting * factor)
     }
 }
 
-pub(crate) fn kinetic_of(item: &str) -> Option<Kinetic> {
-    Some(match item {
-        "wooden_spear" => kinetic(0.7, 15, (100, 14.0), 200, 300),
-        "stone_spear" => kinetic(0.82, 14, (90, 13.0), 180, 275),
-        "copper_spear" => kinetic(0.82, 13, (80, 12.0), 165, 250),
-        "iron_spear" => kinetic(0.95, 12, (50, 11.0), 135, 225),
-        "golden_spear" => kinetic(0.7, 14, (70, 13.0), 170, 275),
-        "diamond_spear" => kinetic(1.075, 10, (60, 10.0), 130, 200),
-        "netherite_spear" => kinetic(1.2, 8, (50, 9.0), 110, 175),
-        _ => return None,
+/// What a weapon does in a charge (`KineticWeapon`; a spear's by its material).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Kinetic {
+    multiplier: f64,
+    delay: u64,
+    /// How long after the charge touched something it can touch it again.
+    contact: u64,
+    /// When it throws riders off, pushes, and hurts.
+    dismount: Option<When>,
+    knockback: Option<When>,
+    damage: Option<When>,
+}
+
+impl Kinetic {
+    /// How long a mob keeps the weapon lowered: as long as it can hurt
+    /// (`computeDamageUseDuration`).
+    pub(crate) fn charge_ticks(&self) -> i32 {
+        (self.delay + self.damage.map_or(0, |w| w.until)) as i32
+    }
+}
+
+pub(crate) fn kinetic_of(item: &ItemStack) -> Option<Kinetic> {
+    if !charges(item) {
+        return None;
+    }
+    let t = item.whole("kinetic_weapon")?;
+    let c = t.as_compound()?;
+    Some(Kinetic {
+        multiplier: c.float("damage_multiplier").unwrap_or(1.0) as f32 as f64,
+        delay: c.int("delay_ticks").unwrap_or(0).max(0) as u64,
+        contact: c.int("contact_cooldown_ticks").unwrap_or(10).max(0) as u64,
+        dismount: When::read(c, "dismount_conditions"),
+        knockback: When::read(c, "knockback_conditions"),
+        damage: When::read(c, "damage_conditions"),
     })
 }
 
-/// (use, hit, attack) for Java, (use, hit, miss) for Bedrock.
-fn sounds_of(item: &str) -> ([&'static str; 3], [&'static str; 3]) {
-    let java = match item {
-        "wooden_spear" => ["item.spear_wood.use", "item.spear_wood.hit", "item.spear_wood.attack"],
-        _ => ["item.spear.use", "item.spear.hit", "item.spear.attack"],
-    };
-    let bedrock = match item {
+/// The sound a weapon's component names under `key`.
+fn sound_of(item: &ItemStack, component: &str, key: &str) -> Option<&'static str> {
+    use crate::game::item_ways::{kept_sound, sound_name};
+    kept_sound(sound_name(item.whole(component)?.as_compound()?.get(key)?)?)
+}
+
+/// (use, hit, miss) for Bedrock, which has its own sounds for each material.
+fn bedrock_sounds(item: &str) -> [&'static str; 3] {
+    match item {
         "wooden_spear" => ["item.wooden_spear.use", "item.wooden_spear.attack_hit", "item.wooden_spear.attack_miss"],
         "stone_spear" => ["item.stone_spear.use", "item.stone_spear.attack_hit", "item.stone_spear.attack_miss"],
         "copper_spear" => ["item.copper_spear.use", "item.copper_spear.attack_hit", "item.copper_spear.attack_miss"],
@@ -92,12 +106,17 @@ fn sounds_of(item: &str) -> ([&'static str; 3], [&'static str; 3]) {
         "diamond_spear" => ["item.diamond_spear.use", "item.diamond_spear.attack_hit", "item.diamond_spear.attack_miss"],
         "netherite_spear" => ["item.netherite_spear.use", "item.netherite_spear.attack_hit", "item.netherite_spear.attack_miss"],
         _ => ["item.iron_spear.use", "item.iron_spear.attack_hit", "item.iron_spear.attack_miss"],
-    };
-    (java, bedrock)
+    }
 }
 
-pub(super) fn is_spear(item: &str) -> bool {
-    item.ends_with("_spear")
+/// Whether it strikes by jabs that go through things (`piercing_weapon`).
+pub(crate) fn jabs(item: &ItemStack) -> bool {
+    !item.is_empty() && item.has("piercing_weapon", |i| i.name.ends_with("_spear"))
+}
+
+/// Whether it is lowered for a charge (`kinetic_weapon`).
+pub(crate) fn charges(item: &ItemStack) -> bool {
+    !item.is_empty() && item.has("kinetic_weapon", |i| i.name.ends_with("_spear"))
 }
 
 /// What a player's spear is doing.
@@ -138,13 +157,29 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// `AttackRange.defaultFor`: a weapon without a range of its own reaches as far as the arm.
+fn attribute_reach(far: f64) -> AttackRange {
+    AttackRange { min: 0.0, max: far, min_creative: 0.0, max_creative: far, margin: 0.0, mob_factor: 1.0 }
+}
+
+/// `getAttackRangeWith`.
+fn reach_with(p: &Player, weapon: &ItemStack) -> AttackRange {
+    weapon.attack_range().unwrap_or_else(|| attribute_reach(p.entity_reach()))
+}
+
+/// `Player.cannotAttackWithItem`: some weapons strike only once they have recharged, give or
+/// take a few ticks.
+pub(super) fn too_early(p: &Player, weapon: &ItemStack) -> bool {
+    let needs = weapon.minimum_attack_charge();
+    needs > 0.0 && p.attack_ticker.saturating_add(EARLY) as f32 / combat::recharge_ticks(p.attr(attr::ATTACK_SPEED)) < needs
+}
+
 impl Sim {
     /// A Bedrock player's attack on `target`, or a Java player's, with a spear in hand.
     /// False when it is no spear, for the ordinary attack to go on.
     pub(super) fn spear_attack(&mut self, id: i32, target: i32) -> bool {
         let Some(p) = self.players.get(&id) else { return false };
-        let item = p.inv.held().info().name;
-        if !is_spear(item) || self.eng.spin_attack.is_some() {
+        if !jabs(p.inv.held()) || self.eng.spin_attack.is_some() {
             return false;
         }
         // `handleAttack`: Java's spears only hit by jabs.
@@ -155,7 +190,7 @@ impl Sim {
         let jabbed = |s: &Sim| s.players.get(&id).and_then(|p| p.spear.jab.as_ref()).is_some_and(|j| j.hit.contains(&target));
         let Some(t) = self.target_of(target) else { return true };
         let Some(p) = self.players.get(&id) else { return true };
-        let max = if p.gamemode == 1 { MAX_RANGE_CREATIVE } else { MAX_RANGE } + self.s.combat.reach_buffer;
+        let max = reach_with(p, p.inv.held()).of_player(p.gamemode == 1).1 + self.s.combat.reach_buffer;
         if jabbed(self) || super::melee::distance_to_box(p.eye(), &t.bb) >= max || !self.can_stab(id, target) {
             return true;
         }
@@ -167,7 +202,7 @@ impl Sim {
                 j.hit.len() == 1
             });
             if fresh || first {
-                self.jab_sound(id, item, true);
+                self.jab_sound(id, true);
             }
         }
         true
@@ -176,15 +211,14 @@ impl Sim {
     /// The jab (`PiercingWeapon.attack`).
     pub(super) fn spear_jab(&mut self, id: i32) {
         let Some(p) = self.players.get(&id) else { return };
-        let item = p.inv.held().info().name;
-        if p.dead || p.gamemode == 3 || !is_spear(item) {
+        if p.dead || p.gamemode == 3 || !jabs(p.inv.held()) {
             return;
         }
         let java = p.snap.edition == Edition::Java;
         let Some((scale, _)) = self.jab_begin(id) else { return };
         let stab = self.jab_stab(id, scale);
         let mut hits = Vec::new();
-        for target in self.along_spear(id) {
+        for target in self.along_spear(id, 0) {
             if !self.players.get(&id).and_then(|p| p.spear.jab.as_ref()).is_some_and(|j| j.hit.contains(&target)) && self.stab(id, target, &stab) {
                 hits.push(target);
             }
@@ -197,7 +231,7 @@ impl Sim {
             self.post_piercing(id);
         }
         if !heard {
-            self.jab_sound(id, item, !hits.is_empty());
+            self.jab_sound(id, !hits.is_empty());
         }
         if java {
             let motion = self.players.get(&id).map(|p| super::arm::Motion::attack(p.inv.held())).unwrap_or_default();
@@ -205,20 +239,25 @@ impl Sim {
         }
     }
 
-    fn jab_sound(&self, id: i32, item: &str, hit: bool) {
+    fn jab_sound(&self, id: i32, hit: bool) {
         let Some(p) = self.players.get(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let mid = [pos[0], pos[1] + 0.9, pos[2]];
-        let (java, bedrock) = sounds_of(item);
+        let held = p.inv.held();
+        let bedrock = bedrock_sounds(held.info().name);
         let sound = |java| Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 };
         if hit {
-            self.broadcast_near(pos, 16.0, sound(java[1]));
+            if let Some(java) = sound_of(held, "piercing_weapon", "hit_sound") {
+                self.broadcast_near(pos, 16.0, sound(java));
+            }
             // The client that struck makes this one itself.
             self.broadcast_near_except(Some(id), pos, 16.0, Event::PlayerSound { id, pos: mid, name: bedrock[1], extra: -1 });
         } else {
             self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos: mid, name: bedrock[2], extra: -1 });
         }
-        self.broadcast_near_except(Some(id), pos, 16.0, sound(java[2]));
+        if let Some(java) = sound_of(held, "piercing_weapon", "sound") {
+            self.broadcast_near_except(Some(id), pos, 16.0, sound(java));
+        }
     }
 
     /// May the player jab now, and how hard: (recharge, a new jab). Starts the recharge.
@@ -232,7 +271,7 @@ impl Sim {
             return Some((j.scale, false));
         }
         let speed = p.attr(attr::ATTACK_SPEED);
-        if rules.cooldown && (p.attack_ticker.saturating_add(EARLY)) as f32 / combat::recharge_ticks(speed) < 1.0 {
+        if rules.cooldown && too_early(p, p.inv.held()) {
             return None;
         }
         let scale = combat::charge(&rules, p.attack_ticker, speed);
@@ -252,7 +291,9 @@ impl Sim {
         }
         let full = damage;
         let damage = damage * (0.2 + scale * scale * 0.8);
-        Stab { hand: 0, damage, full, scale, hurts: true, pushes: true, dismounts: false, charge: false }
+        let own = held.whole("piercing_weapon");
+        let says = |k: &str, default: bool| own.as_ref().and_then(|t| t.as_compound()?.int(k)).map_or(default, |v| v != 0);
+        Stab { hand: 0, damage, full, scale, hurts: true, pushes: says("deals_knockback", true), dismounts: says("dismounts", false), charge: false }
     }
 
     /// `PiercingWeapon.canHitEntity`, for what can be hit at all.
@@ -262,12 +303,14 @@ impl Sim {
 
     /// `ProjectileUtil.getHitEntitiesAlong`: everything the spear reaches along the view, up
     /// to the first block.
-    fn along_spear(&self, id: i32) -> Vec<i32> {
-        let (eye, look, min, max, motion, who) = if let Some(p) = self.players.get(&id) {
-            let max = if p.gamemode == 1 { MAX_RANGE_CREATIVE } else { MAX_RANGE };
-            (p.eye(), mob::motion::view_vector(p.snap.pos.pitch, p.snap.pos.yaw), MIN_RANGE, max, self.known_motion(id), Who::player(p))
+    fn along_spear(&self, id: i32, hand: u8) -> Vec<i32> {
+        let (eye, look, (min, max), margin, motion, who) = if let Some(p) = self.players.get(&id) {
+            let r = reach_with(p, if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] });
+            (p.eye(), mob::motion::view_vector(p.snap.pos.pitch, p.snap.pos.yaw), r.of_player(p.gamemode == 1), r.margin, self.known_motion(id), Who::player(p))
         } else if let Some(m) = self.mobs.list.get(&id) {
-            (m.eye(), mob::motion::view_vector(m.pitch, m.head_yaw), MOB_RANGE.0, MOB_RANGE.1, m.vel, Who::mob(m))
+            // (`getAttackRangeWith`: without a range of its own, what the attribute says.)
+            let r = m.equipment[mob::slot::MAINHAND].attack_range().unwrap_or_else(|| attribute_reach(m.attr(mob_attr::ENTITY_INTERACTION_RANGE)));
+            (m.eye(), mob::motion::view_vector(m.pitch, m.head_yaw), r.of_mob(), r.margin, m.vel, Who::mob(m))
         } else {
             return Vec::new();
         };
@@ -291,7 +334,7 @@ impl Sim {
                     return true;
                 }
                 // A near miss counts when no block is between it and the target.
-                let Some(near) = clip_aabb(&b.inflate(MARGIN, MARGIN, MARGIN), from, to) else { return false };
+                let Some(near) = clip_aabb(&b.inflate(margin, margin, margin), from, to) else { return false };
                 let center = [0, 1, 2].map(|i| (b.min[i] + b.max[i]) / 2.0);
                 let towards = clip_flight(&self.world, &who, near, center).map_or(center, |h| h.pos);
                 clip_aabb(b, near, towards).is_some()
@@ -427,9 +470,9 @@ impl Sim {
         }
         let Some(a) = self.players.get_mut(&id) else { return true };
         a.add_exhaustion(0.1);
-        let wear = weapon.info().weapon_damage;
+        let wear = weapon.wear_per_hit();
         if survival && wear > 0 && a.inv.slots[slot].id == weapon.id {
-            damage_item(a, slot, wear as u16);
+            damage_item(a, slot, wear);
         }
         true
     }
@@ -454,14 +497,16 @@ impl Sim {
         let tick = self.tick;
         let Some(p) = self.players.get_mut(&id) else { return };
         let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
-        let (item, name) = (stack.id, stack.info().name);
+        let (item, name, java) = (stack.id, stack.info().name, sound_of(stack, "kinetic_weapon", "sound"));
         p.using = Some(Using { hand, start: tick, item });
         p.spear.touched.clear();
         p.spear.vehicle_at = None;
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        let (java, bedrock) = sounds_of(name);
+        let bedrock = bedrock_sounds(name);
         self.broadcast(Event::Using { id, hand: Some(hand) });
-        self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java: java[0], bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+        if let Some(java) = java {
+            self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+        }
         self.broadcast_near_except(Some(id), pos, 16.0, Event::PlayerSound { id, pos: [pos[0], pos[1] + 0.9, pos[2]], name: bedrock[0], extra: -1 });
         self.award_item_stat(id, crate::game::stats::USED, item, 1);
     }
@@ -472,7 +517,7 @@ impl Sim {
         let Some(p) = self.players.get(&id) else { return };
         let Some(u) = &p.using else { return };
         let (hand, held_for) = (u.hand, tick - u.start);
-        let Some(k) = kinetic_of(crate::data::items::item(u.item).name) else { return };
+        let Some(k) = kinetic_of(if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }) else { return };
         self.spear_charge(id, hand, held_for, &k);
         let root = self.root_vehicle(id);
         let at = self.mobs.list.get(&root).map(|m| (root, m.pos));
@@ -485,7 +530,7 @@ impl Sim {
     pub(super) fn mob_spear_charge(&mut self, id: i32) {
         let Some(m) = self.mobs.list.get(&id).filter(|m| !m.removed) else { return };
         let Some(u) = m.using else { return };
-        if let Some(k) = kinetic_of(m.equipment[u.slot].info().name) {
+        if let Some(k) = kinetic_of(&m.equipment[u.slot]) {
             self.spear_charge(id, 0, m.ticks_using_item() as u64, &k);
         }
     }
@@ -515,12 +560,12 @@ impl Sim {
         let speed = |s: &Sim, e: i32| dot(s.known_motion(e), look) * 20.0;
         let own = speed(self, id);
         let mut affected = false;
-        for target in self.along_spear(id) {
+        for target in self.along_spear(id, hand) {
             // The dragon counts as one, whichever part is met.
             let whole = if self.mobs.list.contains_key(&target) { target } else { self.dragon_part(target).map_or(target, |d| d.0) };
             let meeting = (own - speed(self, whole)).max(0.0);
             let Some(touched) = self.touched(id) else { return };
-            if touched.iter().any(|t| t.0 == whole && now.saturating_sub(t.1) < CONTACT_COOLDOWN) {
+            if touched.iter().any(|t| t.0 == whole && now.saturating_sub(t.1) < k.contact) {
                 continue;
             }
             touched.retain(|t| t.0 != whole);
@@ -531,9 +576,9 @@ impl Sim {
                 damage,
                 full: damage,
                 scale: 1.0,
-                hurts: ticks <= k.damage.0 && meeting >= k.damage.1 * factor,
-                pushes: ticks <= k.knockback.0 && own >= k.knockback.1 * factor,
-                dismounts: ticks <= k.dismount.0 && own >= k.dismount.1 * factor,
+                hurts: When::holds(k.damage, ticks, own, meeting, factor),
+                pushes: When::holds(k.knockback, ticks, own, meeting, factor),
+                dismounts: When::holds(k.dismount, ticks, own, meeting, factor),
                 charge: true,
             };
             if st.hurts || st.pushes || st.dismounts {

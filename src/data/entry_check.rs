@@ -4,6 +4,9 @@
 //! (`world::worldgen::check_packs`). A file that fails stops the server before the world
 //! opens, as in vanilla.
 
+use super::start_files;
+use crate::game::codec::{self, Read};
+use crate::game::{env_format, envattr, predicate};
 use serde_json::Value;
 
 /// What a field may hold.
@@ -33,6 +36,8 @@ enum Is {
     Rec(&'static [Field]),
     /// A list of such records.
     Recs(&'static [Field]),
+    /// What one of vanilla's formats that is there in full says to it.
+    Exact(fn(&crate::nbt::Tag) -> Read),
 }
 
 /// A field: its name, whether an entry must have it, and what it holds.
@@ -57,6 +62,7 @@ const FORMATS: &[(&str, &[Field])] = &[
             ("temperature", true, Num(f64::MIN, f64::MAX)),
             ("temperature_modifier", false, OneOf(&["none", "frozen"])),
             ("downfall", true, Num(f64::MIN, f64::MAX)),
+            ("attributes", false, Exact(env_format::biome_map)),
             ("effects", true, Rec(&[])),
             ("features", true, List),
             ("carvers", true, Set),
@@ -130,31 +136,78 @@ const FORMATS: &[(&str, &[Field])] = &[
     ("dialog", &[("type", true, Id), ("title", true, Text)]),
     ("villager_trade", &[("wants", true, Rec(TRADE_COST)), ("additional_wants", false, Rec(TRADE_COST)), ("gives", true, Rec(&[("id", true, Id)])), ("max_uses", false, Provider), ("xp", false, Provider)]),
     ("trade_set", &[("trades", true, Set), ("amount", true, Provider), ("allow_duplicates", false, Bool), ("random_sequence", false, Id)]),
-    (
-        "dimension_type",
-        &[
-            ("has_skylight", true, Bool),
-            ("has_ceiling", true, Bool),
-            ("coordinate_scale", true, Num(1.0e-5, 3.0e7)),
-            ("min_y", true, Int(-2032, 2031)),
-            ("height", true, Int(16, 4064)),
-            ("logical_height", true, Int(0, 4064)),
-            ("infiniburn", true, Tag),
-            ("ambient_light", true, Num(f64::MIN, f64::MAX)),
-            ("monster_spawn_light_level", true, Provider),
-            ("monster_spawn_block_light_limit", true, Int(0, 15)),
-        ],
-    ),
 ];
+
+/// Those whose formats are there in full.
+const EXACT: &[(&str, fn(&crate::nbt::Tag) -> Read)] =
+    &[("world_clock", |t| codec::read(&codec::C::Unit, t)), ("timeline", env_format::timeline), ("dimension_type", env_format::dimension_type)];
 
 /// What is wrong with the packs' entries: (registry, id, the reasons).
 pub fn check_packs() -> Vec<(&'static str, String, String)> {
     let mut out = Vec::new();
     for &(reg, fields) in FORMATS {
-        for (id, v) in super::start_files::entries(reg) {
+        for (id, v) in start_files::entries(reg) {
             if let Err(e) = check(fields, v) {
                 out.push((reg, id.to_string(), e));
             }
+        }
+    }
+    for &(reg, format) in EXACT {
+        for (id, v) in start_files::entries(reg) {
+            if let Err(e) = exactly(format, v) {
+                out.push((reg, id.to_string(), e));
+            }
+        }
+    }
+    out.extend(missing());
+    if out.is_empty() { markers_there_twice() } else { out }
+}
+
+fn exactly(format: fn(&crate::nbt::Tag) -> Read, v: &Value) -> Result<(), String> {
+    codec::of_json(|| format(&predicate::json_tag(v))).result().map(|_| ())
+}
+
+/// The clocks and timelines that packs name and nobody has (`MappedRegistry.freeze`).
+fn missing() -> Vec<(&'static str, String, String)> {
+    let (mut clocks, mut timelines, mut tags) = (Vec::new(), Vec::new(), Vec::new());
+    for (_, v) in start_files::entries("timeline") {
+        clocks.extend(v.get("clock").and_then(Value::as_str));
+    }
+    for (_, v) in start_files::entries("dimension_type") {
+        clocks.extend(v.get("default_clock").and_then(Value::as_str));
+        match v.get("timelines") {
+            Some(Value::String(s)) if s.starts_with('#') => tags.push(&s[1..]),
+            Some(Value::String(s)) => timelines.push(s.as_str()),
+            Some(Value::Array(l)) => timelines.extend(l.iter().filter_map(Value::as_str)),
+            _ => {}
+        }
+    }
+    let there = |id: &str| super::items::datapack_json(&format!("timeline/{}", id.strip_prefix("minecraft:").unwrap_or(id))).is_some();
+    clocks.retain(|c| envattr::clock_by_id(c).is_none());
+    timelines.retain(|t| !there(t));
+    tags.retain(|t| start_files::tag_ids("timeline", t).is_none());
+    let mut out: Vec<(&'static str, String, String)> = Vec::new();
+    for (reg, what, names) in [("world_clock", "values", clocks), ("timeline", "values", timelines), ("timeline", "tags", tags)] {
+        let mut names: Vec<String> = names.into_iter().map(start_files::full).filter(|id| crate::command::reader::valid_id(id).is_some()).collect();
+        names.sort_by(|a, b| start_files::id_order(a, b));
+        names.dedup();
+        // (Vanilla looks at the tags of a registry only if the rest is there.)
+        if !names.is_empty() && !out.iter().any(|(_, r, _)| r == reg) {
+            out.push(("root", reg.to_string(), format!("Unbound {what} in registry ResourceKey[minecraft:root / minecraft:{reg}]: [{}]", names.join(", "))));
+        }
+    }
+    out
+}
+
+/// `Timeline.validateRegistry`: a clock has each time marker once.
+fn markers_there_twice() -> Vec<(&'static str, String, String)> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for m in envattr::markers() {
+        if !seen.insert((m.clock, &m.name)) {
+            let why = format!("ResourceKey[minecraft:clock_time_marker / {}] was defined multiple times in {}", m.name, envattr::clocks()[m.clock]);
+            out.retain(|(_, id, _)| *id != m.timeline);
+            out.push(("timeline", m.timeline.clone(), why));
         }
     }
     out
@@ -168,7 +221,7 @@ fn check(fields: &[Field], v: &Value) -> Result<(), String> {
         match o.get(key) {
             None if needed => errors.push(format!("No key {key}")),
             None => {}
-            Some(x) => errors.extend(holds(is, x).err().map(|e| format!("{key}: {e}"))),
+            Some(x) => errors.extend(holds(is, x).err().map(|e| if matches!(is, Exact(_)) { e } else { format!("{key}: {e}") })),
         }
     }
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
@@ -214,6 +267,7 @@ fn holds(is: Is, v: &Value) -> Result<(), String> {
             if names.contains(&s) { Ok(()) } else { Err(format!("Unknown element name: {s}")) }
         }
         Rec(fields) => check(fields, v),
+        Exact(format) => exactly(format, v),
         Recs(fields) => v.as_array().ok_or_else(|| format!("Not a list: {v}"))?.iter().try_for_each(|x| check(fields, x)),
     }
 }
@@ -226,13 +280,20 @@ mod tests {
     #[test]
     fn vanilla_entries_pass() {
         for (pack, root) in [(crate::vanilla::datapack(), ""), (crate::vanilla::experiments(), "trade_rebalance/minecraft/")] {
-            for &(reg, fields) in FORMATS {
+            let entries = |reg: &str| {
                 let prefix = format!("{root}{reg}/");
-                let names: Vec<&str> = pack.names().filter(|n| n.starts_with(&prefix)).collect();
-                assert!(!names.is_empty() || !root.is_empty(), "{reg}");
-                for n in names {
-                    let v: Value = serde_json::from_slice(&pack.get(n).unwrap()).unwrap();
+                let all: Vec<(&str, Value)> = pack.names().filter(|n| n.starts_with(&prefix)).map(|n| (n, serde_json::from_slice(&pack.get(n).unwrap()).unwrap())).collect();
+                assert!(!all.is_empty() || !root.is_empty(), "{reg}");
+                all
+            };
+            for &(reg, fields) in FORMATS {
+                for (n, v) in entries(reg) {
                     assert_eq!(check(fields, &v), Ok(()), "{n}");
+                }
+            }
+            for &(reg, format) in EXACT {
+                for (n, v) in entries(reg) {
+                    assert_eq!(exactly(format, &v), Ok(()), "{n}");
                 }
             }
         }

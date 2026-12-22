@@ -94,8 +94,8 @@ fn saved_creaking(be: &Compound) -> Option<Uuid> {
 impl Sim {
     /// The `creaking_active` attribute: the night of the day timeline, a little longer than for
     /// other monsters.
-    fn creakings_active(&self) -> bool {
-        crate::world::dimtype::get(self.dim()).day && (12600..23401).contains(&(self.time.day_time() % 24000))
+    fn creakings_active(&self, p: P) -> bool {
+        self.env(Attr::CREAKING_ACTIVE, p).as_bool()
     }
 
     /// What is known of the heart at `pos`, read from its block entity the first time.
@@ -185,7 +185,7 @@ impl Sim {
         }
         h.ticker = UPDATE_TICKS + fastrand::i32(0..5);
         let held = h.creaking.is_some();
-        let now = with_state(state, if !held && !self.heart_has_logs(pos, state) { "uprooted" } else { self.heart_awake_state() });
+        let now = with_state(state, if !held && !self.heart_has_logs(pos, state) { "uprooted" } else { self.heart_awake_state(pos) });
         if now != state {
             self.set_and_update(pos, now);
         }
@@ -194,15 +194,15 @@ impl Sim {
                 self.heart_sends_creaking(pos, now);
             }
         } else if let Some(id) = self.heart_creaking(pos) {
-            let day = !self.creakings_active() && !self.mobs.list.get(&id).is_some_and(|m| m.persistent);
+            let day = !self.creakings_active(pos) && !self.mobs.list.get(&id).is_some_and(|m| m.persistent);
             if day || self.heart_distance(pos, id) > TOO_FAR || self.with_mob(id, |m, cx| creaking::holds_player(m, cx)) == Some(true) {
                 self.heart_lets_go(pos, None);
             }
         }
     }
 
-    fn heart_awake_state(&self) -> &'static str {
-        if self.creakings_active() { "awake" } else { "dormant" }
+    fn heart_awake_state(&self, p: P) -> &'static str {
+        if self.creakings_active(p) { "awake" } else { "dormant" }
     }
 
     /// `hasRequiredLogs`: pale oak logs on both sides of the heart, all in line.
@@ -227,7 +227,7 @@ impl Sim {
 
     /// `updateState` of the block: a heart put between its logs, or given them, comes alive.
     pub(super) fn creaking_heart_state(&self, pos: P, state: u16) -> u16 {
-        if state_of(state) == "uprooted" && self.heart_has_logs(pos, state) { with_state(state, self.heart_awake_state()) } else { state }
+        if state_of(state) == "uprooted" && self.heart_has_logs(pos, state) { with_state(state, self.heart_awake_state(pos)) } else { state }
     }
 
     /// The scheduled tick after a neighbour changed.

@@ -233,7 +233,7 @@ impl Sim {
                 None => false,
             };
         }
-        if kind_ == WATER && self.water_evaporates() {
+        if kind_ == WATER && self.water_evaporates(p) {
             // In the Nether water boils away.
             let pos = pos_f(p);
             let pitch = 2.6 + (fastrand::f32() - fastrand::f32()) * 0.8;

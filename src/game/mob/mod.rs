@@ -62,6 +62,7 @@ pub mod way;
 
 use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
+use crate::game::envattr::{Attr, Now, Val};
 use crate::game::physics::Aabb;
 use crate::nbt::Tag;
 use attrs::Attrs;
@@ -991,20 +992,22 @@ pub struct Cx<'a> {
     pub scene: &'a Scene,
     /// Server tick count (game time).
     pub tick: u64,
-    /// Time of day in ticks (0..24000 is one day).
+    /// The overworld clock (0..24000 is its first day).
     pub day_time: i64,
+    /// What the environment attributes go by: `Cx::env`.
+    pub now: &'a Now,
     pub difficulty: Difficulty,
     pub mob_griefing: bool,
     pub raining: bool,
     pub thundering: bool,
-    /// The dimension's `ultrawarm`, `has_skylight`, `natural`...
+    /// The dimension's `has_skylight`, `has_ceiling`...
     pub dim: &'a Dim,
+    /// The `fast_lava` environment attribute (the Nether).
+    pub fast_lava: bool,
     /// The level's sea level (its generator's).
     pub sea_level: i32,
     /// `Level.skyDarken` (0 at noon, 11 at midnight, more in storms).
     pub sky_darken: i32,
-    /// The `monsters_burn` environment attribute (daytime in the overworld).
-    pub monsters_burn: bool,
     /// Game rules mobs read.
     pub max_cramming: i32,
     pub mob_drops: bool,
@@ -1038,6 +1041,18 @@ impl Cx<'_> {
     #[inline]
     pub fn push(&mut self, a: Action) {
         self.out.push(a);
+    }
+    /// An environment attribute at a place.
+    pub fn env(&self, a: Attr, pos: [f64; 3]) -> Val {
+        self.now.at(a, || self.view.biome(pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32))
+    }
+    /// An environment attribute at a block.
+    pub fn env_block(&self, a: Attr, p: [i32; 3]) -> Val {
+        self.now.at(a, || self.view.biome(p[0], p[1], p[2]))
+    }
+    /// `ServerLevel.getMoonBrightness`.
+    pub fn moon_brightness(&self, p: [i32; 3]) -> f32 {
+        self.env_block(Attr::MOON_PHASE, p).moon_brightness()
     }
     pub fn sound(&mut self, java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32) {
         self.out.push(Action::Sound { java, bedrock, pos, volume, pitch, source: 5, mob: None, block: 0 });
@@ -1084,50 +1099,23 @@ impl Cx<'_> {
     }
 }
 
-/// Level.skyDarken in a dimension: the overworld follows the day timeline and the weather
-/// (`game::time`); the others have a fixed sky light level.
-pub fn sky_darken(dim: &Dim, day_time: i64, rain: f32, thunder: f32) -> i32 {
-    if dim.day_cycle {
-        let (rain, thunder) = if dim.weather { (rain, thunder) } else { (0.0, 0.0) };
-        return crate::game::time::sky_darken(day_time, rain, thunder);
-    }
-    (15.0 - dim.sky_light_level.clamp(0.0, 15.0)) as i32
-}
-
-/// The `monsters_burn` attribute: true from tick 23460 to 12542 of an overworld day.
-pub fn monsters_burn(dim: &Dim, day_time: i64) -> bool {
-    dim.day_cycle && crate::game::time::monsters_burn(day_time)
-}
-
 /// Facts about the dimension a mob is in.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Dim {
     pub name: &'static str,
     pub has_skylight: bool,
     pub has_ceiling: bool,
-    pub ultrawarm: bool,
     pub min_y: i32,
     pub height: i32,
     pub ambient_light: f32,
-    /// Base `sky_light_level` attribute (15, the Nether 4).
-    pub sky_light_level: f32,
-    /// Has the day timeline (sky light and monsters burning follow the time of day).
-    pub day_cycle: bool,
     /// `has_fixed_time`: neither day nor night, whatever the sky light.
     pub fixed_time: bool,
     /// Rain and thunder happen here.
     pub weather: bool,
     /// `monster_spawn_block_light_limit`.
     pub monster_block_light_limit: i32,
-    /// `monster_spawn_light_level` as an inclusive range (a constant has min == max).
-    pub monster_light: (i32, i32),
-    /// The `gameplay/piglins_zombify` attribute: piglins and hoglins turn into their
-    /// zombified kinds here (everywhere but the Nether).
-    pub piglins_zombify: bool,
-    /// The dimension's `gameplay/snow_golem_melts` (the Nether); hot biomes add their own.
-    pub snow_golem_melts: bool,
-    /// `gameplay/can_start_raid`: Raid Omen starts raids here (not in the Nether).
-    pub can_start_raid: bool,
+    /// `monster_spawn_light_level`.
+    pub monster_light: crate::world::worldgen::providers::IntP,
 }
 
 impl Dim {
@@ -1141,79 +1129,15 @@ impl Dim {
                 has_skylight: d.has_skylight(),
                 min_y: d.min_y(),
                 height: d.height(),
-                day_cycle: t.day,
                 fixed_time: t.fixed_time,
                 weather: d.has_weather(),
                 has_ceiling: t.has_ceiling,
-                ultrawarm: t.water_evaporates,
                 ambient_light: t.ambient_light,
-                sky_light_level: t.sky_light_level,
                 monster_block_light_limit: t.monster_block_light_limit,
-                monster_light: t.monster_light,
-                piglins_zombify: t.piglins_zombify,
-                snow_golem_melts: t.snow_golem_melts,
-                can_start_raid: t.can_start_raid,
+                monster_light: t.monster_light.clone(),
             }
         })
     }
-
-    #[cfg(test)]
-    pub const OVERWORLD: Dim = Dim {
-        name: "minecraft:overworld",
-        has_skylight: true,
-        has_ceiling: false,
-        ultrawarm: false,
-        min_y: -64,
-        height: 384,
-        ambient_light: 0.0,
-        sky_light_level: 15.0,
-        day_cycle: true,
-        fixed_time: false,
-        weather: true,
-        monster_block_light_limit: 0,
-        monster_light: (0, 7),
-        piglins_zombify: true,
-        snow_golem_melts: false,
-        can_start_raid: true,
-    };
-    #[cfg(test)]
-    pub const NETHER: Dim = Dim {
-        name: "minecraft:the_nether",
-        has_skylight: false,
-        has_ceiling: true,
-        ultrawarm: true,
-        min_y: 0,
-        height: 256,
-        ambient_light: 0.1,
-        sky_light_level: 4.0,
-        day_cycle: false,
-        fixed_time: true,
-        weather: false,
-        monster_block_light_limit: 15,
-        monster_light: (7, 7),
-        piglins_zombify: false,
-        snow_golem_melts: true,
-        can_start_raid: false,
-    };
-    #[cfg(test)]
-    pub const END: Dim = Dim {
-        name: "minecraft:the_end",
-        has_skylight: true,
-        has_ceiling: false,
-        ultrawarm: false,
-        min_y: 0,
-        height: 256,
-        ambient_light: 0.25,
-        sky_light_level: 15.0,
-        day_cycle: false,
-        fixed_time: true,
-        weather: false,
-        monster_block_light_limit: 0,
-        monster_light: (15, 15),
-        piglins_zombify: true,
-        snow_golem_melts: false,
-        can_start_raid: true,
-    };
 }
 
 /// A fluid a mob touches: how deep it is in it and whether its eyes are under it.
@@ -1476,10 +1400,7 @@ pub struct Using {
 /// `ItemStack.getUseDuration` for the items mobs use: what drinking or eating takes (a
 /// potion, milk: 32 ticks), else 72000 (bows and other held weapons).
 pub fn use_duration(item: &ItemStack) -> i32 {
-    match item.info().consume_ticks {
-        0 => 72000,
-        t => t as i32,
-    }
+    item.consume_ticks().map_or(72000, |t| t as i32)
 }
 
 /// The mount a new mob takes when it joins the world, or the rider it brings (see

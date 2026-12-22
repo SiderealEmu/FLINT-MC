@@ -388,8 +388,7 @@ fn spawn_condition(c: &serde_json::Value, cx: &Cx, p: [i32; 3]) -> bool {
             }
         }
         "moon_brightness" => {
-            const BRIGHTNESS: [f64; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
-            let b = BRIGHTNESS[cx.day_time.div_euclid(24000).rem_euclid(8) as usize];
+            let b = cx.moon_brightness(p) as f64;
             let r = &c["range"];
             match r {
                 Value::Number(n) => n.as_f64() == Some(b),

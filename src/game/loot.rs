@@ -840,10 +840,8 @@ fn state_matches(state: u16, props: &Value) -> bool {
     m.iter().all(|(k, want)| {
         let Some(have) = reg.prop(state, k) else { return false };
         match want {
-            Value::String(s) => have == s,
-            Value::Number(n) => have == n.to_string(),
-            Value::Bool(b) => have == b.to_string(),
-            Value::Object(_) => have.parse::<f64>().is_ok_and(|v| range_ok(v, want)),
+            Value::String(s) => have == s || blocks::value_is(reg.values(state, k), have, s),
+            Value::Object(_) => blocks::value_between(reg.values(state, k), have, want["min"].as_str(), want["max"].as_str()),
             _ => false,
         }
     })

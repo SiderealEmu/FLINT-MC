@@ -9,6 +9,7 @@ use super::item::ItemStack;
 use super::physics::{self, Aabb};
 use super::place::{self, Ctx};
 use super::gameevent::GameEvent;
+use super::envattr::{self, Attr, Now, Val};
 use super::player::{self, Dig as DigState, Player, Using};
 use super::*;
 use crate::game::kind::{self, Kind};
@@ -68,6 +69,8 @@ mod equip_tests;
 mod item_use;
 #[cfg(test)]
 mod item_use_tests;
+#[cfg(test)]
+mod item_ways_tests;
 mod pick;
 #[cfg(test)]
 mod pick_tests;
@@ -238,6 +241,9 @@ mod plugin_worlds;
 mod plugin_scores;
 mod plugin_slots;
 mod player_tracking;
+mod debug_views;
+#[cfg(test)]
+mod debug_views_tests;
 mod plugins;
 mod rails;
 mod shoulders;
@@ -468,6 +474,7 @@ pub struct Settings {
 }
 
 pub use commands::CmdSettings;
+pub(in crate::game) use commands::predicate::{provided_float, provided_int};
 pub(in crate::game) use commands::{copy_data, item_key, loot_float, loot_int, macro_template, nbt_matches};
 pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
@@ -683,13 +690,15 @@ struct Sim {
     plugins: crate::plugin::Plugins,
     plugin_settings: crate::plugin::Settings,
     /// Items each player can't use yet (`ItemCooldowns`): (player, item) to the tick it ends.
-    item_cooldowns: HashMap<(i32, u16), u64>,
+    item_cooldowns: HashMap<(i32, std::borrow::Cow<'static, str>), u64>,
     /// End gateway block entities in use (gateway.rs).
     gateways: gateway::Gateways,
     /// The End's dragon fight, loaded the first time the End ticks (dragon_fight.rs).
     fight: Option<Box<dragon_fight::Fight>>,
     /// Signs being edited and other state of the block interactions (interact.rs).
     bx: interact::State,
+    /// What operators' clients asked to be told of the server's insides (debug_views.rs).
+    debug: debug_views::DebugViews,
     /// Players are being taken out for a live update, not leaving.
     parking: bool,
 }
@@ -751,8 +760,10 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                     }
                     Some(msg) => {
                         sim.cmd.control.begin();
+                        let started = std::time::Instant::now();
                         sim.handle(msg);
                         sim.flush_chat();
+                        sim.debug.between_ticks(started);
                     }
                 }
             }
@@ -848,7 +859,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: false, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
+        let mut sim = Sim { rules, sequences, block_answered: false, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), debug: Default::default(), parking: false };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -1580,6 +1591,7 @@ impl Sim {
                 self.bedrock_shield_sneak(id, sneaking);
                 self.player_sneak(id, sneaking)
             }
+            ToGame::DebugSubscriptions { id, asked } => self.debug.ask(id, asked),
             ToGame::HasPack { id } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.has_pack = true;
@@ -1626,6 +1638,7 @@ impl Sim {
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
                 self.guests_leave(id);
+                self.debug.ask(id, 0);
                 self.plugin_quit(id);
                 // `ServerGamePacketListenerImpl.removePlayerFromWorld`.
                 let line = match self.players.get(&id).map(|p| (p.snap.uuid, p.snap.name.clone())) {
@@ -1680,7 +1693,7 @@ impl Sim {
             ToGame::Swing { id, reset } => {
                 // A Bedrock spear's jab restarts the recharge itself (spear.rs); its swing at
                 // nothing may arrive first.
-                let jabs = |p: &Player| p.snap.edition == Edition::Bedrock && spear::is_spear(p.inv.held().info().name);
+                let jabs = |p: &Player| p.snap.edition == Edition::Bedrock && spear::jabs(p.inv.held());
                 let Some(motion) = self.players.get(&id).map(|p| arm::Motion::attack(p.inv.held())) else { return };
                 self.arm_swing(id, false, motion, false);
                 if let Some(p) = self.players.get_mut(&id).filter(|p| reset && !jabs(p)) {
@@ -2307,21 +2320,6 @@ impl Sim {
             p.melee.grounded = pos.on_ground;
         }
         self.movement_stats(id, old, pos);
-        if let Some(p) = self.players.get_mut(&id)
-            && p.survival_like()
-            && !p.is_flying()
-        {
-            let (dx, dy, dz) = (pos.x - old.x, pos.y - old.y, pos.z - old.z);
-            let horiz = (dx * dx + dz * dz).sqrt().min(10.0);
-            if old.on_ground && !pos.on_ground && dy > 0.0 {
-                p.add_exhaustion(if p.sprinting { 0.2 } else { 0.05 });
-            }
-            if is_water(world.get_block(pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32)) {
-                p.add_exhaustion(0.01 * horiz as f32);
-            } else if p.sprinting && pos.on_ground {
-                p.add_exhaustion(0.1 * horiz as f32);
-            }
-        }
         // Creative players and those who may fly fall too, without the harm.
         self.player_falls(id, old, pos);
     }
@@ -2333,6 +2331,7 @@ impl Sim {
         self.prof_tick_start();
         self.tick += 1;
         let started = std::time::Instant::now();
+        self.tell_tick_times(started);
         // `/tick freeze`: only players (and functions) tick while the game is frozen.
         let runs = self.tick_rate_begin();
         // Vanilla `MinecraftServer.tickChildren`: clocks and the time sync, then the
@@ -2387,6 +2386,7 @@ impl Sim {
         self.flush_chat();
         self.flush();
         self.tick_rate_end(started);
+        self.debug.tick_done(started);
         self.prof_tick_end(started);
     }
 
@@ -2676,11 +2676,19 @@ impl Sim {
     }
 
     fn tick_player(&mut self, id: i32) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        let eye = p.eye();
+        for slot in std::mem::take(&mut p.broke_later) {
+            // `LivingEntity.onEquippedItemBroken`: the player was told at once.
+            self.broadcast_near_except(Some(id), pos, 512.0, Event::ItemBroke { id, slot });
+            self.broadcast_near_except(Some(id), pos, 64.0, Event::break_sound(eye));
+        }
         self.tick_effects(id);
-        // A sneaking Bedrock player holds its shield up whenever it can: again once an axe's
+        // A sneaking or seated Bedrock player holds its shield up whenever it can: again once an axe's
         // cooldown is over, or with a shield it took in hand while sneaking (Mojang's
         // Bedrock server blocks again 5 seconds after the axe without a new sneak).
-        if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock && p.env.sneaking && p.using.is_none() && !p.dead) {
+        if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock && (p.env.sneaking || p.vehicle.is_some()) && p.using.is_none() && !p.dead) {
             self.bedrock_shield_sneak(id, true);
         }
         let difficulty = self.s.difficulty;
@@ -2775,15 +2783,15 @@ impl Sim {
                 broadcast_to(&self.players, Event::Using { id, hand: None });
             } else {
                 let info = stack.info();
-                let (total, used) = (info.consume_ticks as u64, tick - u.start);
-                if info.consume_ticks > 0 && used >= total {
-                    self.finish_using(id);
-                } else if info.consume_ticks > 0 {
-                    // `Consumable.shouldEmitParticlesAndSounds`: after the first fifth of
-                    // the time, every fourth tick.
-                    if used > (total as f32 * 0.21875) as u64 && (total - used) % 4 == 0 {
-                        let (stack, drink) = (stack.clone(), info.use_anim == 2);
-                        self.bite(id, stack, drink);
+                let used = tick - u.start;
+                if let Some(total) = stack.consume_ticks().map(u64::from) {
+                    if used >= total {
+                        self.finish_using(id);
+                    } else if used > (total as f32 * 0.21875) as u64 && (total - used) % 4 == 0 {
+                        // `Consumable.shouldEmitParticlesAndSounds`: after the first fifth of
+                        // the time, every fourth tick.
+                        let stack = stack.clone();
+                        self.bite(id, stack);
                     }
                 } else if info.name == "crossbow" {
                     self.crossbow_tick(id);
@@ -2793,7 +2801,7 @@ impl Sim {
                     self.brush_use_tick(id);
                 } else if info.name == "goat_horn" {
                     self.horn_tick(id, used);
-                } else if spear::is_spear(info.name) {
+                } else if spear::charges(stack) {
                     self.spear_charge_tick(id);
                 } else {
                     self.held_item_tick(id, used);
@@ -2805,57 +2813,61 @@ impl Sim {
         let hungrier = difficulty != 0 && self.plugin_hunger(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let mut hurt_by_hunger = false;
-        if p.survival_like() {
-            if p.exhaustion > 4.0 {
-                p.exhaustion -= 4.0;
-                if p.saturation > 0.0 {
-                    p.saturation = (p.saturation - 1.0).max(0.0);
-                } else if hungrier {
-                    p.food = p.food.saturating_sub(1);
+        let max = p.max_health();
+        // `ServerPlayer.tickRegeneration`: in peace health, food and what lies behind it
+        // come back on their own.
+        if difficulty == 0 && regen {
+            if p.age % 20 == 0 {
+                if p.health < max {
+                    p.health = (p.health + 1.0).min(max);
+                    p.health_dirty = true;
                 }
+                if p.saturation < 20.0 {
+                    p.saturation += 1.0;
+                    p.health_dirty = true;
+                }
+            }
+            if p.age % 10 == 0 && p.food < 20 {
+                p.food += 1;
                 p.health_dirty = true;
             }
-            let max = p.max_health();
-            let hurt = p.health < max;
-            if regen && p.saturation > 0.0 && hurt && p.food >= 20 {
-                p.food_timer += 1;
-                if p.food_timer >= 10 {
-                    let f = p.saturation.min(6.0);
-                    p.health = (p.health + f / 6.0).min(max);
-                    p.add_exhaustion(f);
-                    p.food_timer = 0;
-                    p.health_dirty = true;
-                }
-            } else if regen && p.food >= 18 && hurt {
-                p.food_timer += 1;
-                if p.food_timer >= 80 {
-                    p.health = (p.health + 1.0).min(max);
-                    p.add_exhaustion(6.0);
-                    p.food_timer = 0;
-                    p.health_dirty = true;
-                }
-            } else if p.food == 0 {
-                p.food_timer += 1;
-                if p.food_timer >= 80 {
-                    if p.health > 10.0 || difficulty == 3 || (p.health > 1.0 && difficulty == 2) {
-                        hurt_by_hunger = true;
-                    }
-                    p.food_timer = 0;
-                }
-            } else {
+        }
+        // `FoodData.tick` (in creative too, where nothing exhausts).
+        if p.exhaustion > 4.0 {
+            p.exhaustion -= 4.0;
+            if p.saturation > 0.0 {
+                p.saturation = (p.saturation - 1.0).max(0.0);
+            } else if hungrier {
+                p.food = p.food.saturating_sub(1);
+            }
+            p.health_dirty = true;
+        }
+        let hurt = p.health < max;
+        if regen && p.saturation > 0.0 && hurt && p.food >= 20 {
+            p.food_timer += 1;
+            if p.food_timer >= 10 {
+                let f = p.saturation.min(6.0);
+                p.health = (p.health + f / 6.0).min(max);
+                p.exhaustion = (p.exhaustion + f).min(40.0);
+                p.food_timer = 0;
+                p.health_dirty = true;
+            }
+        } else if regen && p.food >= 18 && hurt {
+            p.food_timer += 1;
+            if p.food_timer >= 80 {
+                p.health = (p.health + 1.0).min(max);
+                p.exhaustion = (p.exhaustion + 6.0).min(40.0);
+                p.food_timer = 0;
+                p.health_dirty = true;
+            }
+        } else if p.food == 0 {
+            p.food_timer += 1;
+            if p.food_timer >= 80 {
+                hurt_by_hunger = p.health > 10.0 || difficulty == 3 || (p.health > 1.0 && difficulty == 2);
                 p.food_timer = 0;
             }
-            // Peaceful: health and hunger refill on their own.
-            if difficulty == 0 && regen {
-                if tick % 20 == 0 && p.health < max {
-                    p.health = (p.health + 1.0).min(max);
-                    p.health_dirty = true;
-                }
-                if tick % 10 == 0 && p.food < 20 {
-                    p.food += 1;
-                    p.health_dirty = true;
-                }
-            }
+        } else {
+            p.food_timer = 0;
         }
         let below_world = p.snap.pos.y < (p.snap.dim.min_y() - 64) as f64;
         if hurt_by_hunger {
@@ -3060,14 +3072,12 @@ impl Sim {
                 }
                 let Some(p) = self.players.get_mut(&id) else { return };
                 if p.gamemode == 1 {
-                    let held = p.inv.held().info();
-                    let sword_like = held.name.ends_with("_sword")
-                        || matches!(held.name, "mace" | "trident" | "debug_stick")
-                        || crate::plugin::item_uses::spares_blocks_in_creative(p.inv.held());
-                    if held.name == "debug_stick" {
+                    let held = p.inv.held();
+                    let spares = !held.breaks_in_creative() || crate::plugin::item_uses::spares_blocks_in_creative(held);
+                    if held.info().name == "debug_stick" {
                         let slot = p.inv.selected;
                         self.debug_stick(id, slot, [x, y, z], false);
-                    } else if !sword_like {
+                    } else if !spares {
                         self.destroy_block(id, x, y, z);
                     }
                     return;
@@ -3150,22 +3160,21 @@ impl Sim {
         // `DecoratedPotBlock.playerWillDestroy`: a tool shatters the pot into its sherds.
         let state = if interact::ib(state) == interact::Ib::Pot { pot::cracked_by(state, &tool) } else { state };
         let block = reg.block_index(state);
-        let harvest = !reg.info(state).has(flag::REQUIRES_TOOL) || tool.info().tool.is_some_and(|t| t.correct_for_drops(block));
+        let harvest = !reg.info(state).has(flag::REQUIRES_TOOL) || tool.tool().is_some_and(|t| t.correct_for_drops(block));
         let hardness = reg.info(state).hardness;
         if survival {
             p.add_exhaustion(0.005);
             if hardness != 0.0 {
-                if let Some(t) = tool.info().tool {
-                    if t.damage_per_block > 0 {
-                        let sel = p.inv.selected;
-                        damage_item(p, sel, t.damage_per_block as u16);
-                    }
+                let wear = tool.tool().map_or(0, |t| t.damage_per_block());
+                if wear > 0 {
+                    let sel = p.inv.selected;
+                    damage_item(p, sel, wear);
                 }
             }
         }
         if survival {
             // Statistics: the tool used and, if it could harvest the block, the block mined.
-            self.mined_stats(id, block, harvest, tool.info().tool.is_some().then_some(tool.id));
+            self.mined_stats(id, block, harvest, tool.tool().is_some().then_some(tool.id));
         }
         // A creative player breaking a piston head takes the piston too (no drops).
         if !survival && kind::of(state) == Kind::PistonHead {
@@ -3396,7 +3405,12 @@ impl Sim {
         let in_hand = |s: &Sim| s.players.get(&id).map(|p| if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }.clone()).unwrap_or_default();
         let before = in_hand(self);
         self.block_answered = false;
+        (self.click.done, self.click.item) = (false, false);
         self.click_block(id, hand, x, y, z, face, cursor, sneaking);
+        if self.click.done && self.click.item {
+            let slot = self.players.get(&id).map_or(0, |p| if hand == 0 { p.inv.selected } else { inventory::OFFHAND });
+            self.after_use(id, slot, &before, false);
+        }
         if std::mem::take(&mut self.block_answered) {
             // What is left of the stack that was used (nothing, if it became something else).
             let left = in_hand(self);
@@ -3537,6 +3551,7 @@ impl Sim {
         if !self.may_use_on(id, &stack, [x, y, z]) {
             return;
         }
+        self.click.item = true;
         if self.map_on_banner(&stack, [x, y, z], clicked) {
             self.swing(id);
             return self.adv_used_on_block(id, [x, y, z], &stack);
@@ -3677,7 +3692,17 @@ impl Sim {
             }
             return;
         }
-        self.place_block_item(id, slot, c, stack);
+        let (block_item, java) = (info.block != items::NONE, self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java));
+        self.place_block_item(id, slot, c, stack.clone());
+        // `BlockItem.useOn`: what can't be placed here is eaten, if it can be (carrots,
+        // potatoes, berries). A Java client asks for nothing more after such a click.
+        if !self.click.done && block_item && java && stack.consume_ticks().is_some() && self.start_consuming(id, hand) {
+            if self.players.get(&id).is_some_and(|p| p.using.is_some()) {
+                self.click.done = true;
+                self.award_item_stat(id, super::stats::USED, stack.id, 1);
+                self.adv_used_on_block(id, [x, y, z], &stack);
+            }
+        }
     }
 
     /// `BlockItem.useOn`: the block in inventory slot `slot` goes where `c` says.
@@ -3749,7 +3774,20 @@ impl Sim {
         self.swing(id);
     }
 
+    /// A right click at nothing (`ServerPlayerGameMode.useItem`).
     fn use_item(&mut self, id: i32, hand: u8) {
+        let Some(p) = self.players.get(&id) else { return };
+        let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let before = p.inv.slots[slot].clone();
+        self.click.done = false;
+        self.use_item_in(id, hand);
+        // (`ItemStack.use`: a crossbow is one of the items that take time.)
+        if self.click.done && before.info().name != "crossbow" {
+            self.after_use(id, slot, &before, false);
+        }
+    }
+
+    fn use_item_in(&mut self, id: i32, hand: u8) {
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead || p.gamemode == 3 {
             return;
@@ -3799,28 +3837,15 @@ impl Sim {
         if hatches {
             return self.use_spawn_egg_on_water(id, hand);
         }
-        if info.consume_ticks == 0 && self.swap_equipment(id, hand) {
+        if self.start_consuming(id, hand) || self.swap_equipment(id, hand) {
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
-        if info.consume_ticks > 0 {
-            if let Some(f) = &info.food {
-                if !(f.always || p.food < 20 || p.gamemode == 1) {
-                    return;
-                }
-            }
+        if stack.is_shield() {
             p.using = Some(Using { hand, start: self.tick, item });
             self.broadcast(Event::Using { id, hand: Some(hand) });
-        } else if stack.is_shield() {
-            // `ItemCooldowns`: a shield an axe disabled stays down.
-            if self.on_cooldown(id, item) {
-                return;
-            }
-            let Some(p) = self.players.get_mut(&id) else { return };
-            p.using = Some(Using { hand, start: self.tick, item });
-            self.broadcast(Event::Using { id, hand: Some(hand) });
-        } else if spear::is_spear(info.name) {
+        } else if spear::charges(stack) {
             self.spear_lower(id, hand);
         } else if info.name == "spyglass" {
             // `SpyglassItem.use`: the sound for the others (the player's client plays its
@@ -3833,20 +3858,46 @@ impl Sim {
         }
     }
 
+    /// `Consumable.startConsuming`: eating or drinking begins, or is over at once for what
+    /// takes no time. False: the item in that hand is nothing to consume.
+    fn start_consuming(&mut self, id: i32, hand: u8) -> bool {
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let stack = &p.inv.slots[slot];
+        let Some(ticks) = stack.consume_ticks() else { return false };
+        // `canConsume`: food only by the hungry.
+        if stack.food().is_some_and(|f| !(f.always || p.food < 20 || p.gamemode == 1)) {
+            return true;
+        }
+        p.using = Some(Using { hand, start: self.tick, item: stack.id });
+        if ticks == 0 {
+            self.finish_using(id);
+        } else {
+            self.broadcast(Event::Using { id, hand: Some(hand) });
+        }
+        true
+    }
+
     /// A bite or a sip (`LivingEntity.triggerItemUseEffects`): Bedrock clients get the event
     /// that makes the crumbs and the crunch, the eater's included; Java players other than
     /// the eater get the sound (`Player.playSound` leaves the player itself out).
-    fn bite(&mut self, id: i32, stack: ItemStack, drink: bool) {
+    fn bite(&mut self, id: i32, stack: ItemStack) {
+        self.bite_sound(id, &stack);
         let Some(p) = self.players.get(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        let sound = if drink {
-            Event::Sound { java: "entity.generic.drink", bedrock: "", pos, volume: 0.5, pitch: fastrand::f32() * 0.1 + 0.9 }
-        } else {
-            let volume = 0.5 + 0.5 * fastrand::u32(0..2) as f32;
-            Event::Sound { java: "entity.generic.eat", bedrock: "", pos, volume, pitch: (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0 }
-        };
-        self.broadcast_near_except(Some(id), pos, 16.0, sound);
         self.broadcast_near(pos, 64.0, Event::Bite { id, stack });
+    }
+
+    /// What the others hear of a bite or a sip.
+    fn bite_sound(&self, id: i32, stack: &ItemStack) {
+        let (Some(p), Some(java)) = (self.players.get(&id), stack.consume_sound()) else { return };
+        let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        let (volume, pitch) = if stack.is_drunk() {
+            (0.5, fastrand::f32() * 0.1 + 0.9)
+        } else {
+            (0.5 + 0.5 * fastrand::u32(0..2) as f32, (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0)
+        };
+        self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java, bedrock: "", pos, volume, pitch });
     }
 
     fn stop_using(&mut self, id: i32) {
@@ -3871,15 +3922,19 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         let Some(u) = p.using.take() else { return };
         let slot = if u.hand == 0 { p.inv.selected } else { inventory::OFFHAND };
-        let mut stack = p.inv.slots[slot].clone();
-        let info = stack.info();
-        if let Some(f) = &info.food {
+        let stack = p.inv.slots[slot].clone();
+        let (food, drink) = (stack.food(), stack.is_drunk());
+        if let Some(f) = &food {
             p.food = (p.food as u32 + f.nutrition as u32).min(20) as u8;
             p.saturation = (p.saturation + f.saturation).clamp(0.0, p.food as f32);
             p.health_dirty = true;
         }
-        p.send(Event::UseFinished { stack: stack.clone(), drink: info.use_anim == 2 });
-        if info.food.is_some() {
+        p.send(Event::UseFinished { stack: stack.clone(), drink });
+        // `Consumable.onConsume`: the last bite is heard by the others (the eater's client
+        // makes its own of the event above).
+        self.bite_sound(id, &stack);
+        let Some(p) = self.players.get(&id) else { return };
+        if food.is_some() {
             // `FoodProperties.onConsume`: the burp, for everyone around (the eater's Java
             // client makes its own).
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
@@ -3889,43 +3944,39 @@ impl Sim {
             let mouth = [pos[0], pos[1] + 1.52, pos[2]];
             self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos: mouth, name: "burp", extra: -1 });
         }
-        // `Consumable.onConsume`: food and drink count as used.
+        // Food and drink count as used.
         self.award_item_stat(id, super::stats::USED, stack.id, 1);
         self.adv_item(id, commands::triggers::kind::CONSUME_ITEM, &stack);
         self.consume_effects(id, &stack);
-        // `Consumable.onConsume`: eating and drinking are heard.
-        if info.consume_ticks > 0 {
-            self.entity_game_event(if info.use_anim == 2 { GameEvent::Drink } else { GameEvent::Eat }, id);
-        }
-        let Some(p) = self.players.get_mut(&id) else { return };
-        if p.gamemode != 1 {
-            stack.shrink(1);
-            let remainder = if !info.remainder.is_empty() {
-                items::item_id(info.remainder)
-            } else if info.name.ends_with("_bucket") {
-                items::item_id("bucket")
-            } else if info.name == "potion" || info.name == "honey_bottle" {
-                items::item_id("glass_bottle")
-            } else {
-                None
-            };
-            if let Some(r) = remainder {
-                let r = ItemStack::new(r, 1);
-                if stack.is_empty() {
-                    stack = r;
+        // Eating and drinking are heard by what listens for vibrations.
+        self.entity_game_event(if drink { GameEvent::Drink } else { GameEvent::Eat }, id);
+        self.consume_one(id, slot);
+        self.after_use(id, slot, &stack, true);
+        self.broadcast(Event::Using { id, hand: None });
+    }
+
+    /// `ItemStack.applyAfterUseComponentSideEffects` for what was `before` in the slot: what is
+    /// left of an item that was used up, and its rest. `all`: also what vanilla's items leave
+    /// by themselves, which most uses see to in their own way.
+    pub(super) fn after_use(&mut self, id: i32, slot: usize, before: &ItemStack, all: bool) {
+        if let Some(p) = self.players.get_mut(&id) {
+            let left = p.inv.slots[slot].clone();
+            let used = p.gamemode != 1 && left.count < before.count && (all || before.has_own_remainder());
+            if let Some(r) = before.use_remainder().filter(|_| used) {
+                if left.is_empty() {
+                    p.inv.set(slot, r);
                 } else {
+                    // `Player.handleExtraItemsCreatedOnUse`.
                     let rest = p.inv.add(r);
                     if !rest.is_empty() {
-                        self.players.get_mut(&id).unwrap().inv.set(slot, stack);
                         self.throw_from(id, rest, false);
-                        self.broadcast(Event::Using { id, hand: None });
-                        return;
                     }
                 }
             }
-            p.inv.set(slot, stack);
         }
-        self.broadcast(Event::Using { id, hand: None });
+        if let Some(ticks) = before.use_cooldown() {
+            self.start_cooldown(id, before, ticks);
+        }
     }
 
     // ---------- combat ----------
@@ -4788,10 +4839,10 @@ fn destroy_progress(world: &World, p: &Player, state: u16) -> f32 {
     }
     let block = reg.block_index(state);
     let tool = p.inv.held();
-    let t = tool.info().tool;
+    let t = tool.tool();
     // Vanilla Player.getDestroySpeed.
     use super::{attribute, effect};
-    let mut speed = t.map_or(1.0, |t| t.speed(block));
+    let mut speed = t.as_ref().map_or(1.0, |t| t.speed(block));
     if speed > 1.0 {
         speed += p.attr(attribute::MINING_EFFICIENCY) as f32;
     }
@@ -4841,6 +4892,8 @@ fn wear_item(p: &mut Player, slot: usize, amount: i32) {
             _ => 0,
         };
         p.send(Event::ItemBroke { id: p.snap.id, slot: which });
+        p.send(Event::break_sound(p.eye()));
+        p.broke_later.push(which);
     } else {
         s.set_damage(d);
         p.inv.set(slot, s);

@@ -230,7 +230,7 @@ pub fn has_any(s: &ItemStack) -> bool {
 
 /// `ItemStack.isEnchantable`: enchantable and not enchanted yet.
 pub fn is_enchantable(s: &ItemStack) -> bool {
-    !s.is_empty() && s.info().enchantable > 0 && read(s, "enchantments").is_empty()
+    s.enchantability() > 0 && read(s, "enchantments").is_empty()
 }
 
 /// `ItemStack.enchant`: add an enchantment, keeping the higher level.
@@ -323,7 +323,7 @@ impl Draw for crate::world::worldgen::rand::Random {
 
 /// `EnchantmentHelper.getEnchantmentCost`.
 pub fn table_cost(rng: &mut JavaRandom, slot: usize, bookcases: i32, item: &ItemStack) -> i32 {
-    if item.info().enchantable == 0 {
+    if item.enchantability() == 0 {
         return 0;
     }
     let b = bookcases.min(15);
@@ -375,7 +375,7 @@ fn weighted(rng: &mut dyn Draw, list: &[(u16, i32)]) -> Option<(u16, i32)> {
 
 /// `EnchantmentHelper.selectEnchantment`.
 pub fn select(rng: &mut dyn Draw, item: &ItemStack, cost: i32, pool: &[u16]) -> Vec<(u16, i32)> {
-    let value = item.info().enchantable as i32;
+    let value = item.enchantability();
     let mut out = Vec::new();
     if value == 0 {
         return out;

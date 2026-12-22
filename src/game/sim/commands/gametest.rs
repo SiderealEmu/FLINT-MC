@@ -167,7 +167,7 @@ fn env_from(c: &Compound) -> Result<EnvDef, String> {
         }
         "clock_time" => {
             let clock = full(c.str("clock").ok_or("No key clock")?);
-            let i = crate::game::time::CLOCKS.iter().position(|k| *k == clock).ok_or_else(|| format!("Unknown clock {clock}"))?;
+            let i = crate::game::envattr::clock_by_id(&clock).ok_or_else(|| format!("Unknown clock {clock}"))?;
             EnvDef::ClockTime(i, int_of(c.get("time")).ok_or("No key time")?.max(0) as i64)
         }
         "difficulty" => {

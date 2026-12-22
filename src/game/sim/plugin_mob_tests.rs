@@ -251,7 +251,7 @@ fn a_plugins_mob_turns_up_where_it_says() {
     let (_s, _content) = town("own_mob_spawns");
     let biome = |name: &str| crate::data::blocks::registry().biomes.iter().position(|b| b.0 == name).unwrap() as u8;
     let has = |name: &str| {
-        spawn::biome_settings(biome(name)).mobs(mob::types::Category::Monster).entries.iter().filter(|e| e.own.is_some_and(|o| o.id == "town:guard")).count()
+        spawn::biome_settings(crate::world::dim::Dim::Overworld, None)[biome(name) as usize].mobs(mob::types::Category::Monster).entries.iter().filter(|e| e.own.is_some_and(|o| o.id == "town:guard")).count()
     };
     assert_eq!((has("plains"), has("desert")), (1, 0));
 }

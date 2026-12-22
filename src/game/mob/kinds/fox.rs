@@ -66,6 +66,10 @@ fn st(m: &mut Mob) -> &mut State {
 fn has(m: &Mob, f: u8) -> bool {
     m.data.flag(meta::FOX_FLAGS, f)
 }
+/// `Fox.isCrouching`: about to pounce.
+pub fn crouches(m: &Mob) -> bool {
+    m.ty == crate::game::mob::types_gen::id::FOX && has(m, CROUCHING)
+}
 fn set(m: &mut Mob, f: u8, on: bool) {
     m.data.set_flag(meta::FOX_FLAGS, f, on);
 }
@@ -96,7 +100,7 @@ fn trust(m: &mut Mob, u: Uuid) {
 
 /// `isConsumableFood`.
 fn edible(s: &ItemStack) -> bool {
-    !s.is_empty() && s.info().food.is_some() && s.info().consume_ticks > 0
+    s.food().is_some() && s.consume_ticks().is_some()
 }
 
 fn mouth(m: &Mob) -> &ItemStack {

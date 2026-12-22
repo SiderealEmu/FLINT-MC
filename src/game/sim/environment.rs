@@ -203,6 +203,9 @@ impl Sim {
             p.env.air = (p.env.air + 4).min(MAX_AIR);
         }
         for (kind, amount) in hurts {
+            if kind == DamageKind::Drown {
+                self.broadcast(Event::Drowning { id });
+            }
             self.hurt(id, amount, kind, None, 0.0);
         }
     }

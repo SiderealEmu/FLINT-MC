@@ -18,6 +18,7 @@ pub(in crate::game::sim) mod data;
 mod deaths;
 mod hashorder;
 mod entity;
+mod entstate;
 mod execute;
 mod fillbiome;
 mod forceload;
@@ -827,8 +828,9 @@ impl Sim {
         let (start, list) = match self.plugin_suggestions(id, line) {
             Some(r) => r,
             None => {
-                let own = self.player_source(id).and_then(|src| self.own_command_tree(&src));
-                self.suggestions(line, level, own.as_deref().unwrap_or_else(|| tree()))
+                let src = self.player_source(id);
+                let own = src.as_ref().and_then(|src| self.own_command_tree(src));
+                self.suggestions(line, level, own.as_deref().unwrap_or_else(|| tree()), src.map_or(Dim::Overworld, |s| s.dim))
             }
         };
         if let Some(p) = self.players.get(&id) {
@@ -839,7 +841,7 @@ impl Sim {
 
     /// Completions for the word being typed at the end of `line`: where it starts (in chars)
     /// and the candidates.
-    fn suggestions(&self, line: &str, level: u8, tree: &Tree) -> (u32, Vec<(String, Option<Text>)>) {
+    fn suggestions(&self, line: &str, level: u8, tree: &Tree, dim: Dim) -> (u32, Vec<(String, Option<Text>)>) {
         let chars: Vec<char> = line.chars().collect();
         let start = chars.iter().rposition(|&c| c == ' ').map_or(0, |i| i + 1);
         let word: String = chars[start..].iter().collect();
@@ -847,6 +849,11 @@ impl Sim {
         let prefix: String = chars[..start].iter().collect();
         let last = if start == 0 { ROOT } else { dispatch::parse_prefix(tree, prefix.trim_end(), &ParseCtx::new(level)).last().copied().unwrap_or(ROOT) };
         let last = tree.node(last).redirect.unwrap_or(last);
+        // The clock `/time` is about.
+        let clock = || match prefix.split(' ').collect::<Vec<_>>()[..] {
+            ["time", "of", clock, ..] => envattr::clock_by_id(clock),
+            _ => crate::world::dimtype::get(dim).clock,
+        };
         let mut out: Vec<String> = Vec::new();
         {
             for &c in &tree.node(last).children {
@@ -856,6 +863,8 @@ impl Sim {
                 }
                 match &child.kind {
                     crate::command::tree::Kind::Literal => out.push(child.name.to_string()),
+                    crate::command::tree::Kind::Argument(_) if &*child.name == "timemarker" => out.extend(clock().into_iter().flat_map(Self::time_markers)),
+                    crate::command::tree::Kind::Argument(_) if &*child.name == "timeline" => out.extend(clock().into_iter().flat_map(Self::timelines_of)),
                     crate::command::tree::Kind::Argument(parser) => out.extend(self.suggest_arg(&child.name, parser)),
                     _ => {}
                 }
@@ -876,7 +885,6 @@ impl Sim {
             P::ScoreHolder { .. } | P::Entity { .. } | P::GameProfile => self.players.all().map(|p| p.snap.name.to_string()).collect(),
             P::ResourceLocation if name == "target" || name == "source" => self.cmd.storage.keys(),
             P::ResourceLocation if name == "sequence" => self.sequences.names(),
-            P::ResourceLocation if name == "timemarker" => Self::time_markers(crate::game::time::OVERWORLD),
             P::Function => self.cmd.fns.suggestions(),
             // What `/summon` takes: clients list the game's own by themselves, and ask when there
             // are plugins' mobs among it.

@@ -69,7 +69,7 @@ fn macro_text(s: String) -> Read {
 fn compound(t: &Tag) -> Read {
     match t {
         Tag::Compound(_) => Read::ok(t.clone()),
-        _ => Read::fail(format!("Not a compound tag: {}", super::predicate::show(t))),
+        _ => Read::fail(format!("Not a compound tag: {}", crate::command::snbt::to_snbt(t))),
     }
 }
 

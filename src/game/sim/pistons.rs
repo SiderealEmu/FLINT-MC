@@ -626,12 +626,8 @@ impl Sim {
     // ---------- entities (PistonMovingBlockEntity.moveCollidedEntities) ----------
 
     /// The box an entity has now (items, orbs and mobs).
-    fn entity_box_now(&self, id: i32) -> Option<physics::Aabb> {
-        if let Some(e) = self.entities.get(&id) {
-            let sz = e.size();
-            return Some(physics::Aabb::at(e.pos, sz, sz));
-        }
-        self.mobs.list.get(&id).map(|m| m.bb())
+    pub(super) fn entity_box_now(&self, id: i32) -> Option<physics::Aabb> {
+        self.entities.get(&id).map(|e| e.bb()).or_else(|| self.mobs.list.get(&id).map(|m| m.bb()))
     }
 
     fn entity_on_ground(&self, id: i32) -> bool {

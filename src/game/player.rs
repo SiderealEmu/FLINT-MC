@@ -195,6 +195,8 @@ pub struct Player {
     /// Items worn down since the last tick: the stack before and its new damage (for the
     /// item_durability_changed advancement trigger; sim/commands/triggers.rs).
     pub wear_later: Vec<(super::item::ItemStack, u16)>,
+    /// The slots (`Event::ItemBroke`) in which something broke, to tell the others.
+    pub broke_later: Vec<u8>,
     /// Step, fall and gear state behind the player's game events (sim/gameevent.rs).
     pub emit: super::vibration::Emit,
     /// The entity a Bedrock touch-screen player points at, and what its interact button
@@ -500,6 +502,7 @@ impl Player {
             stats: Default::default(),
             stats_later: Vec::new(),
             wear_later: Vec::new(),
+            broke_later: Vec::new(),
             emit: Default::default(),
             touch: Touch::default(),
             fly_allowed: false,

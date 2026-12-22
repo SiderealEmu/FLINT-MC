@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::game::loot::Rand;
+use crate::game::envattr::{self, Attr, Val};
 use crate::game::predicate::*;
 use crate::nbt::{Compound, Tag};
 
@@ -130,7 +131,7 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
         },
         Cond::EnchantmentActive(want) => ctx.active == Some(*want),
         Cond::KilledByPlayer => ctx.killer.is_some(),
-        Cond::EnvAttribute(_) => false,
+        Cond::EnvAttribute(a, want) => env_value(s, *a, ctx).same(want),
         Cond::SurvivesExplosion => ctx.explosion.is_none_or(|r| ctx.random.f32() <= 1.0 / r),
         Cond::Location { pred, offset } => {
             let Some(o) = ctx.origin else { return false };
@@ -149,8 +150,7 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
         }
         Cond::Time { clock, period, value } => {
             let Some(sim) = s else { return false };
-            let i = crate::game::time::CLOCKS.iter().position(|c| c == clock);
-            let mut t = i.map_or(0, |i| sim.clock_ticks(i));
+            let mut t = envattr::clock_by_id(clock).map_or(0, |i| sim.clock_ticks(i));
             if let Some(p) = period {
                 if *p != 0 {
                     t %= p;
@@ -164,6 +164,19 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
             raining.is_none_or(|x| x == r) && thundering.is_none_or(|x| x == th)
         }
     }
+}
+
+/// `EnvironmentAttributeReader.getValue` for a loot context: where the origin is, or in the
+/// dimension as such if the attribute is the same all over it.
+fn env_value(s: Option<&Sim>, a: Attr, ctx: &LootCtx) -> Val {
+    let v = match (s, ctx.origin) {
+        (Some(s), _) if !a.def().positional => s.now().everywhere(a),
+        (Some(s), Some(o)) => s.env(a, o.map(|v| v.floor() as i32)),
+        _ => a.default_value(),
+    };
+    // (tools/parity/environment.py reads this.)
+    log::trace!("environment {} is {v:?}", a.def().name);
+    v
 }
 
 /// The entity a condition names.
@@ -205,6 +218,15 @@ pub(in crate::game::sim) fn get_float(s: Option<&Sim>, p: &FloatP, ctx: &LootCtx
 
 pub(in crate::game::sim) fn get_int(s: Option<&Sim>, p: &IntP, ctx: &LootCtx, d: u8) -> i32 {
     eval_int(s, p, ctx, d).unwrap_or(0)
+}
+
+/// What a number provider comes to in a block of this state, without a world around it.
+pub(in crate::game) fn provided_int(p: &IntP, state: Option<u16>) -> i32 {
+    get_int(None, p, &LootCtx { block: state.map(|s| (s, [0; 3])), ..Default::default() }, 0)
+}
+
+pub(in crate::game) fn provided_float(p: &FloatP, state: Option<u16>) -> f32 {
+    get_float(None, p, &LootCtx { block: state.map(|s| (s, [0; 3])), ..Default::default() }, 0)
 }
 
 /// `getFloatUnsafe`: errors carry the `ArithmeticException` message.
@@ -291,7 +313,7 @@ pub(in crate::game::sim) fn eval_float(s: Option<&Sim>, p: &FloatP, ctx: &LootCt
         },
         FloatP::FromInt(i) => eval_int(s, i, ctx, d)? as f32,
         FloatP::EnchantmentLevel(amount) => amount.at(ctx.level),
-        FloatP::EnvAttribute(_) => 0.0,
+        FloatP::EnvAttribute(a) => env_value(s, *a, ctx).as_f32(),
     })
 }
 
@@ -402,7 +424,6 @@ pub(in crate::game::sim) fn eval_int(s: Option<&Sim>, p: &IntP, ctx: &LootCtx, d
             }
         }
         IntP::FromFloat(x) => float_to_int(eval_float(s, x, ctx, d)?)?,
-        IntP::EnvAttribute(_) => 0,
     })
 }
 
@@ -458,23 +479,18 @@ impl Sim {
             EPart::Type(h) => h.has(e.ty),
             EPart::Location(l) => self.location_matches(l, e.pos),
             EPart::SteppingOn(l) => {
-                if !self.ent_on_ground(e.id) {
-                    return false;
-                }
-                let on = [e.pos[0].floor(), (e.pos[1] - 0.2).floor(), e.pos[2].floor()];
-                self.location_matches(l, [on[0] + 0.5, on[1] + 0.5, on[2] + 0.5])
+                self.stands_on(e.id).is_some_and(|b| self.location_matches(l, b.map(|v| v as f64 + 0.5)))
             }
             EPart::MovementAffectedBy(l) => {
-                let b = [e.pos[0].floor(), (e.pos[1] - 0.500001).floor(), e.pos[2].floor()];
-                self.location_matches(l, [b[0] + 0.5, b[1] + 0.5, b[2] + 0.5])
+                self.moves_on(e.id).is_some_and(|b| self.location_matches(l, b.map(|v| v as f64 + 0.5)))
             }
             EPart::Distance(dp) => origin.is_some_and(|o| distance_matches(dp, o, e.pos)),
             EPart::Movement(b) => {
-                let v = mob.map_or([0.0; 3], |m| m.vel);
-                let fall = player.map(|p| p.fall_distance).or(mob.map(|m| m.fall_distance)).unwrap_or(0.0);
-                let h = (v[0] * v[0] + v[2] * v[2]).sqrt();
-                let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-                b[0].matches(v[0]) && b[1].matches(v[1]) && b[2].matches(v[2]) && b[3].matches(speed) && b[4].matches(h) && b[5].matches(v[1].abs()) && b[6].matches(fall)
+                // (In a second.)
+                let v = self.known_movement(e.id).map(|v| v * 20.0);
+                let flat = v[0] * v[0] + v[2] * v[2];
+                let speed = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+                b[0].matches(v[0]) && b[1].matches(v[1]) && b[2].matches(v[2]) && b[3].matches_sqr(speed) && b[4].matches_sqr(flat) && b[5].matches(v[1].abs()) && b[6].matches(self.fallen(e.id))
             }
             EPart::Effects(list) => {
                 let effects = match (player, mob) {
@@ -489,7 +505,7 @@ impl Sim {
                 })
             }
             EPart::Nbt(c) => self.ent_compare_nbt(e.id).is_some_and(|n| select::nbt_matches(&Tag::Compound(c.clone()), &Tag::Compound(n))),
-            EPart::Flags(flags) => flags.iter().all(|(f, want)| self.ent_flag(e.id, *f) == *want),
+            EPart::Flags(flags) => flags.iter().all(|(f, want)| self.flag_is(e.id, *f, *want)),
             EPart::Equipment(slots) => living && slots.iter().all(|(n, ip)| self.item_pred_matches(ip, &self.entity_slot(e.id, *n).unwrap_or_default())),
             EPart::Periodic(n) => {
                 let age = player.map(|p| p.age).or(mob.map(|m| m.age)).or_else(|| self.entities.get(&e.id).map(|x| x.ticks)).unwrap_or(0);
@@ -550,53 +566,6 @@ impl Sim {
         Some(n)
     }
 
-    fn ent_on_ground(&self, id: i32) -> bool {
-        if let Some(p) = self.players.get(&id) {
-            return p.snap.pos.on_ground;
-        }
-        if let Some(m) = self.mobs.list.get(&id) {
-            return m.on_ground;
-        }
-        self.entities.get(&id).is_some_and(|e| e.on_ground)
-    }
-
-    fn ent_flag(&self, id: i32, f: Flag) -> bool {
-        if let Some(p) = self.players.get(&id) {
-            return match f {
-                Flag::OnGround => p.snap.pos.on_ground,
-                Flag::OnFire => p.env.fire > 0,
-                Flag::Sneaking => p.env.sneaking,
-                Flag::Sprinting => p.sprinting,
-                Flag::Flying => p.extra.compound("abilities").and_then(|a| a.int("flying")).unwrap_or(0) != 0,
-                Flag::InWater => self.in_water_at(p.snap.pos.x, p.snap.pos.y, p.snap.pos.z),
-                Flag::Swimming | Flag::Baby | Flag::FallFlying => false,
-            };
-        }
-        if let Some(m) = self.mobs.list.get(&id) {
-            return match f {
-                Flag::OnGround => m.on_ground,
-                Flag::OnFire => m.on_fire(),
-                Flag::Sneaking => m.crouching,
-                Flag::Sprinting => m.sprinting,
-                Flag::Swimming => m.swimming,
-                Flag::Baby => m.baby_age < 0,
-                Flag::InWater => self.in_water_at(m.pos[0], m.pos[1], m.pos[2]),
-                Flag::Flying | Flag::FallFlying => false,
-            };
-        }
-        match (self.entities.get(&id), f) {
-            (Some(e), Flag::OnGround) => e.on_ground,
-            (Some(e), Flag::InWater) => self.in_water_at(e.pos[0], e.pos[1], e.pos[2]),
-            _ => false,
-        }
-    }
-
-    fn in_water_at(&self, x: f64, y: f64, z: f64) -> bool {
-        let s = self.world.get_block(x.floor() as i32, y.floor() as i32, z.floor() as i32);
-        let r = registry();
-        r.block_of(s).name == "water" || r.prop(s, "waterlogged") == Some("true") || matches!(r.block_of(s).name, "kelp" | "kelp_plant" | "seagrass" | "tall_seagrass" | "bubble_column")
-    }
-
     /// The components an entity has (its name, data, `sheep/color`, variants) against exact
     /// values and tests.
     fn entity_shows(&self, id: i32, exact: Option<&Compound>, tests: &[CompPred]) -> bool {
@@ -619,7 +588,7 @@ impl Sim {
         if pp.gamemodes.as_ref().is_some_and(|g| !g.contains(&p.gamemode)) {
             return false;
         }
-        if pp.stats > 0 || !pp.input.is_empty() {
+        if !pp.stats.iter().all(|(s, b)| b.matches(p.stats.get(*s) as f64)) {
             return false;
         }
         let rs = crate::game::recipe::recipes();
@@ -638,8 +607,9 @@ impl Sim {
                 AdvCheck::Criteria(c) => c.iter().all(|(name, done)| adv.crit_state(id, i, name).unwrap_or(false) == *done),
             }
         });
-        let _ = d;
-        advancements_ok && pp.looking_at.is_none()
+        // `EntityPredicate.matches(player, seen)`: distances count from the player.
+        let sees = |want| self.looked_at(id).is_some_and(|e| self.entity_matches(want, Some(p.feet()), e, d + 1));
+        advancements_ok && pp.looking_at.as_ref().is_none_or(sees) && self.keys_are(p, &pp.input)
     }
 
     // ---------- locations and blocks ----------
@@ -777,10 +747,7 @@ impl Sim {
         if p.blocks.as_ref().is_some_and(|h| !h.has(name)) {
             return false;
         }
-        p.state.iter().all(|(k, m)| match r.prop(state, k) {
-            None => false,
-            Some(v) => state_value_matches(r, state, k, v, m),
-        })
+        StateMatch::all(&p.state, state)
     }
 
     fn block_entity_matches(&self, p: &BlockPred, pos: [i32; 3]) -> bool {
@@ -812,19 +779,10 @@ impl Sim {
         if fp.fluids.as_ref().is_some_and(|h| !h.has(fluid)) {
             return false;
         }
-        fp.state.iter().all(|(k, m)| {
-            let v = match (k.as_str(), fluid) {
-                ("falling", "flowing_water" | "flowing_lava" | "water" | "lava") => falling.to_string(),
-                ("level", "flowing_water" | "flowing_lava") => amount.to_string(),
-                _ => return false,
-            };
-            match m {
-                StateMatch::Exact(x) => *x == v,
-                StateMatch::Range(lo, hi) => {
-                    let n: i64 = v.parse().unwrap_or(0);
-                    lo.as_ref().is_none_or(|x| x.parse::<i64>().is_ok_and(|l| n >= l)) && hi.as_ref().is_none_or(|x| x.parse::<i64>().is_ok_and(|h| n <= h))
-                }
-            }
+        fp.state.iter().all(|(k, m)| match (k.as_str(), fluid) {
+            ("falling", "flowing_water" | "flowing_lava" | "water" | "lava") => m.passes(&["true", "false"], &falling.to_string()),
+            ("level", "flowing_water" | "flowing_lava") => m.passes(&["1", "2", "3", "4", "5", "6", "7", "8"], &amount.to_string()),
+            _ => false,
         })
     }
 
@@ -841,19 +799,6 @@ pub(in crate::game::sim) fn item_pred_matches(p: &ItemPred, s: &ItemStack) -> bo
 
 fn full_key(k: &str) -> String {
     if k.contains(':') { k.to_string() } else { format!("minecraft:{k}") }
-}
-
-/// `StatePropertiesPredicate` value matchers: exact (the value as written) or a range
-/// (bounds compared as the property's values: integers numerically, others by order).
-fn state_value_matches(r: &crate::data::blocks::Registry, state: u16, prop: &str, value: &str, m: &StateMatch) -> bool {
-    let _ = (r, state, prop);
-    match m {
-        StateMatch::Exact(x) => x == value,
-        StateMatch::Range(lo, hi) => match value.parse::<i64>() {
-            Ok(n) => lo.as_ref().is_none_or(|x| x.parse::<i64>().is_ok_and(|l| n >= l)) && hi.as_ref().is_none_or(|x| x.parse::<i64>().is_ok_and(|h| n <= h)),
-            Err(_) => lo.as_ref().is_none_or(|x| x.as_str() <= value) && hi.as_ref().is_none_or(|x| value <= x.as_str()),
-        },
-    }
 }
 
 pub(super) fn distance_matches(d: &Distance, o: [f64; 3], p: [f64; 3]) -> bool {
