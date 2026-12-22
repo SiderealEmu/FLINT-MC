@@ -62,8 +62,9 @@ class Place:
 
     def round(self, seen):
         r = self.r
-        r.cmd("tp @e[type=!player] 0 -300 0")
-        r.cmd("kill @e[type=!player]")
+        # (Once more for what slimes leave.)
+        for _ in range(3):
+            r.cmd("kill @e[type=!player]")
         self.step(self.ticks)
         inside = json.dumps({"type": "minecraft:location_check", "predicate": {"structures": "minecraft:" + self.structure}})
         said = r.cmd(f"execute as @e[type=!player] at @s if predicate {inside} run tag @s add inside")
@@ -83,7 +84,7 @@ def run(out, game, port, password, opts):
     r = Console(port, password)
     for c in ("gamerule advance_time false", "time set midnight", "gamerule advance_weather false", "weather clear", "gamerule spawn_mobs true", "gamerule spawn_monsters true",
               "difficulty hard", "gamerule random_tick_speed 0", "gamerule spawn_phantoms false", "gamerule spawn_patrols false", "gamerule spawn_wandering_traders false",
-              "gamerule mob_griefing false", "tick freeze", "tick rate 1000"):
+              "gamerule mob_griefing false", "gamerule mob_drops false", "tick freeze", "tick rate 1000"):
         r.cmd(c)
     javabot.setup("127.0.0.1", game, "/tmp/behave", {})
     sitter = Sitter("Sitter0", {})

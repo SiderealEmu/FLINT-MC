@@ -19,7 +19,7 @@ from loot_sweep import Console
 
 SETUP = ("gamerule advance_time false", "gamerule advance_weather false", "weather clear", "gamerule spawn_mobs true", "gamerule spawn_monsters true", "difficulty hard",
          "gamerule random_tick_speed 0", "gamerule spawn_phantoms false", "gamerule spawn_patrols false", "gamerule spawn_wandering_traders false", "gamerule mob_griefing false",
-         "gamerule max_entity_cramming 0", "tick freeze", "tick rate 1000")
+         "gamerule max_entity_cramming 0", "gamerule mob_drops false", "tick freeze", "tick rate 1000")
 
 
 class Scenes:
@@ -85,7 +85,6 @@ class Scenes:
         """How many of a kind come in so many ticks, again and again."""
         got = collections.Counter()
         for _ in range(rounds):
-            self.r.cmd(f"tp @e[type={kind}] 0 -300 0")
             self.r.cmd(f"kill @e[type={kind}]")
             self.step(ticks)
             got[self.count(f"type={kind}{area}")] += 1
@@ -133,7 +132,6 @@ class Scenes:
         got = collections.Counter()
         for _ in range(200):
             self.r.cmd("time set 6000")
-            self.r.cmd("tp @e[type=!player,type=!villager] 0 -300 0")
             self.r.cmd("kill @e[type=!player,type=!villager]")
             self.step(3)
             # So many monsters that no others come by themselves.

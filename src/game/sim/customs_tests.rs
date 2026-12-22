@@ -188,13 +188,15 @@ fn a_siege_brings_twenty_zombies_into_a_dark_village() {
     t.set_clock(OVERWORLD, MIDNIGHT + 5);
     let env = t.mob_env();
     t.mobs.customs.siege.tonight = true;
+    // (Every place is tried for its light, with dice: one zombie in 25 finds none in ten tries.)
     let mut counts = Vec::new();
-    for _ in 0..70 {
+    for tick in 0..70 {
         t.tick_village_siege(&env);
         counts.push(count(&t, ty::ZOMBIE));
+        assert!(counts[tick] <= (tick / 3 + 1).min(20), "{counts:?}");
+        assert!(tick % 3 == 0 || counts[tick] == counts[tick - 1], "{counts:?}");
     }
-    assert_eq!(counts[..4], [1, 1, 1, 2]);
-    assert_eq!((counts[56], counts[57], counts[69]), (19, 20, 20), "{counts:?}");
+    assert!(counts[56] < 20 && counts[69] >= 12, "{counts:?}");
     assert!(!t.mobs.customs.siege.tonight && t.mobs.customs.siege.zombies == 0, "and it is over");
     for m in t.mobs.list.values().filter(|m| m.ty == ty::ZOMBIE) {
         let (x, z) = (m.pos[0], m.pos[2]);
