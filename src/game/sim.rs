@@ -100,6 +100,8 @@ mod plugin_name_tests;
 #[cfg(test)]
 mod plugin_news_tests;
 #[cfg(test)]
+mod plugin_world_tests;
+#[cfg(test)]
 mod plugin_player_tests;
 #[cfg(test)]
 mod plugin_screen_tests;
@@ -225,6 +227,7 @@ mod plugin_mob_tests;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
+mod plugin_worlds;
 mod player_tracking;
 mod plugins;
 mod rails;
@@ -787,7 +790,7 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
             period = now;
         }
     }
-    sim.stop_plugins();
+    sim.stop_plugins(&[]);
     // Like vanilla's PlayerList.removeAll on shutdown: players take their pearls in the air
     // with them, riders their mounts.
     let everyone: Vec<i32> = sim.players.all_ids().copied().collect();
@@ -899,12 +902,14 @@ impl Sim {
     fn freeze(&mut self) -> super::Frozen {
         let mut players: Vec<(i32, bool, bool)> = self.players.all().map(|p| (p.snap.id, p.sprinting, p.env.sneaking)).collect();
         players.sort_unstable_by_key(|p| p.0);
+        // Their games stay in the dimensions they are in.
+        let in_use: Vec<Dim> = Dim::all().filter(|&d| self.players.any_in(d)).collect();
         self.parking = true;
         for (id, ..) in &players {
             self.handle(ToGame::Leave { id: *id });
         }
         self.parking = false;
-        self.stop_plugins();
+        self.stop_plugins(&in_use);
         self.each_level(|s| s.save_mobs(true));
         self.save_all_blocking();
         self.cmd.save();

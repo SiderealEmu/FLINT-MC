@@ -329,7 +329,7 @@ struct Conn {
     shield_turns: Vec<(Instant, i32, bool)>,
     /// Mannequins shown here (Bedrock players see them as players): their uuid and the
     /// profile their skin was last asked for.
-    mannequins: HashMap<i32, (Uuid, Arc<crate::nbt::Tag>)>,
+    mannequins: HashMap<i32, (Uuid, Arc<crate::nbt::Tag>, u8)>,
     /// Mannequin skins looked up off this task, and the ones held back a moment before they
     /// go out (`mannequin_skin`).
     skins_found: (mpsc::UnboundedSender<FoundSkin>, mpsc::UnboundedReceiver<FoundSkin>),
@@ -1458,10 +1458,11 @@ impl Conn {
         self.send_raw_batch(bio);
         // What armour can be trimmed with (the smithing table, and trims worn by anyone).
         self.send(TRIM_DATA, super::item::trim_data);
-        if !models.is_empty() {
-            // Mojang's list with the models' own types added.
-            self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(models), b));
-        }
+        // Mojang's list of entity types, with those of plugins' models added.
+        self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(models), b));
+        self.send(CAMERA_PRESETS, super::camera::presets);
+        self.send(CAMERA_AIM_ASSIST_PRESETS, super::camera::aim_assist);
+        self.send(CAMERA_SPLINE, |b| b.uvar(0)); // none
         self.send(SYNC_WORLD_CLOCKS, |b| {
             b.uvar(1); // initialise the registry
             b.uvar(1);
@@ -1754,24 +1755,25 @@ impl Conn {
     }
 
     /// Have a mannequin's skin sent: the one its profile names, looked up off this task when
-    /// that takes the network or the disk. Nothing happens when the profile is the one the
-    /// skin was last asked for.
+    /// that takes the network or the disk. Nothing happens when the profile and the layers
+    /// shown are the ones the skin was last asked for.
     fn mannequin_skin(&mut self, id: i32, uuid: Uuid, data: &crate::game::mob::data::Synced) {
         let profile = super::mannequin::profile(data).unwrap_or_else(|| Arc::new(crate::nbt::Tag::Compound(Default::default())));
-        if self.mannequins.get(&id).is_some_and(|(_, p)| **p == *profile) {
+        let parts = super::mannequin::parts(data);
+        if self.mannequins.get(&id).is_some_and(|(_, p, l)| **p == *profile && *l == parts) {
             return;
         }
-        self.mannequins.insert(id, (uuid, profile.clone()));
-        let lookup = super::mannequin::lookup(&profile);
+        self.mannequins.insert(id, (uuid, profile.clone(), parts));
+        let lookup = super::mannequin::lookup(&profile, parts);
         if super::mannequin::needs_service(&lookup) {
             let tx = self.skins_found.0.clone();
             tokio::task::spawn_blocking(move || {
                 let skin = super::mannequin::resolve(&lookup);
-                let _ = tx.send((id, profile, skin));
+                let _ = tx.send((id, profile, parts, skin));
             });
         } else {
-            let skin = if let super::mannequin::Lookup::Own(skin) = lookup { Some(skin) } else { None };
-            self.delayed_skins.push((Instant::now() + super::mannequin::SKIN_DELAY, (id, profile, skin)));
+            let skin = if let super::mannequin::Source::Own(skin) = lookup.source { Some(skin) } else { None };
+            self.delayed_skins.push((Instant::now() + super::mannequin::SKIN_DELAY, (id, profile, parts, skin)));
         }
     }
 
@@ -1787,9 +1789,9 @@ impl Conn {
         let now = Instant::now();
         let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delayed_skins).into_iter().partition(|d| d.0 <= now);
         self.delayed_skins = wait;
-        for (_, (id, profile, skin)) in due {
-            let Some((uuid, p)) = self.mannequins.get(&id) else { continue };
-            if !Arc::ptr_eq(p, &profile) || !self.mobs.contains_key(&id) {
+        for (_, (id, profile, parts, skin)) in due {
+            let Some((uuid, p, l)) = self.mannequins.get(&id) else { continue };
+            if !Arc::ptr_eq(p, &profile) || *l != parts || !self.mobs.contains_key(&id) {
                 continue;
             }
             let uuid = *uuid;
@@ -2223,9 +2225,9 @@ impl Conn {
         if shown.paddles != [false; 2] && matches!(u, MobUpdate::Data { .. }) && !self.rowing.contains(&id) {
             self.rowing.push(id);
         }
-        // A mannequin given another profile (`/data merge`) gets its new skin.
+        // A mannequin given another profile or other layers (`/data merge`) gets its new skin.
         if let MobUpdate::Data { data, .. } = u
-            && let Some(&(uuid, _)) = self.mannequins.get(&id)
+            && let Some(&(uuid, ..)) = self.mannequins.get(&id)
         {
             self.mannequin_skin(id, uuid, data);
         }
@@ -3325,9 +3327,9 @@ fn skin_of(p: &PlayerSnapshot) -> &[u8] {
     }
 }
 
-/// A mannequin's skin, found: the mannequin, the profile it was found for, and the skin
-/// (`None`: the default one).
-type FoundSkin = (i32, Arc<crate::nbt::Tag>, Option<Arc<[u8]>>);
+/// A mannequin's skin, found: the mannequin, the profile and layers it was found for, and the
+/// skin (`None`: Flint's plain one).
+type FoundSkin = (i32, Arc<crate::nbt::Tag>, u8, Option<Arc<[u8]>>);
 
 /// The background task that gets a skin signed; dropping it stops the wait.
 struct SkinTask(tokio::task::JoinHandle<()>);

@@ -1133,31 +1133,28 @@ pub struct Dim {
 impl Dim {
     /// A dimension's facts, with what its type says instead of vanilla's.
     pub fn of(d: crate::world::dim::Dim) -> &'static Dim {
-        static ALL: std::sync::OnceLock<Vec<Dim>> = std::sync::OnceLock::new();
-        let all = ALL.get_or_init(|| {
-            crate::world::dim::Dim::every().map(|d| {
-                let t = crate::world::dimtype::get(d);
-                Dim {
-                    name: d.key(),
-                    has_skylight: d.has_skylight(),
-                    min_y: d.min_y(),
-                    height: d.height(),
-                    day_cycle: t.day,
-                    fixed_time: t.fixed_time,
-                    weather: d.has_weather(),
-                    has_ceiling: t.has_ceiling,
-                    ultrawarm: t.water_evaporates,
-                    ambient_light: t.ambient_light,
-                    sky_light_level: t.sky_light_level,
-                    monster_block_light_limit: t.monster_block_light_limit,
-                    monster_light: t.monster_light,
-                    piglins_zombify: t.piglins_zombify,
-                    snow_golem_melts: t.snow_golem_melts,
-                    can_start_raid: t.can_start_raid,
-                }
-            }).collect()
-        });
-        &all[d.index()]
+        static ALL: crate::world::dim::PerDim<Dim> = crate::world::dim::PerDim::new();
+        ALL.get(d, |d| {
+            let t = crate::world::dimtype::get(d);
+            Dim {
+                name: d.key(),
+                has_skylight: d.has_skylight(),
+                min_y: d.min_y(),
+                height: d.height(),
+                day_cycle: t.day,
+                fixed_time: t.fixed_time,
+                weather: d.has_weather(),
+                has_ceiling: t.has_ceiling,
+                ultrawarm: t.water_evaporates,
+                ambient_light: t.ambient_light,
+                sky_light_level: t.sky_light_level,
+                monster_block_light_limit: t.monster_block_light_limit,
+                monster_light: t.monster_light,
+                piglins_zombify: t.piglins_zombify,
+                snow_golem_melts: t.snow_golem_melts,
+                can_start_raid: t.can_start_raid,
+            }
+        })
     }
 
     #[cfg(test)]

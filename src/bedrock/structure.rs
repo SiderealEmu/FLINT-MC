@@ -174,7 +174,7 @@ fn entity(e: &EntityInfo, i: usize, origin: [i32; 3]) -> Option<Compound> {
     c.insert("Rotation", Tag::List(5, vec![Tag::Float(turn(0)), Tag::Float(turn(1))]));
     c.insert("Persistent", Tag::Byte(1));
     if let Some(n) = e.nbt.get("CustomName") {
-        c.insert("CustomName", Tag::String(crate::text::Text(n.clone()).to_legacy()));
+        c.insert("CustomName", Tag::String(crate::text::Text(n.clone()).to_bedrock()));
         c.insert("CustomNameVisible", Tag::Byte(e.nbt.int("CustomNameVisible").is_some_and(|v| v != 0) as i8));
     }
     let baby = e.nbt.int("Age").is_some_and(|a| a < 0) || e.nbt.int("IsBaby").is_some_and(|b| b != 0);

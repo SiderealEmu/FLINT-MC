@@ -111,7 +111,7 @@ fn bar_title(name: &Text) -> String {
         "entity.minecraft.ender_dragon" => Some("entity.ender_dragon.name".to_string()),
         _ => None,
     };
-    raid_title(name).or_else(boss).unwrap_or_else(|| name.to_legacy())
+    raid_title(name).or_else(boss).unwrap_or_else(|| name.to_bedrock())
 }
 
 /// A raid's title as Mojang's server writes it, which each client reads in its own
@@ -278,7 +278,7 @@ pub(super) fn available_commands(t: &Tree, level: u8) -> Vec<u8> {
 
 impl Conn {
     pub(super) fn message_event(&mut self, text: &Text, overlay: bool) {
-        let mut msg = text.to_legacy();
+        let mut msg = text.to_bedrock();
         if msg.is_empty() {
             msg.push(' '); // the client refuses an empty message
         }
@@ -306,7 +306,7 @@ impl Conn {
     }
 
     pub(super) fn kick_event(&mut self, reason: &Text) {
-        let msg = reason.to_legacy();
+        let msg = reason.to_bedrock();
         self.send(DISCONNECT, |b| {
             b.zz32(0);
             b.uvar(0); // the message follows
@@ -633,7 +633,7 @@ impl Conn {
                     TitleKind::Subtitle => 3,
                     TitleKind::ActionBar => 4,
                 };
-                self.title(action, &text.to_legacy(), [-1; 3]);
+                self.title(action, &text.to_bedrock(), [-1; 3]);
             }
             CmdEvent::TitleTimes { fade_in, stay, fade_out } => self.title(5, "", [*fade_in, *stay, *fade_out]),
             CmdEvent::ClearTitle { reset } => self.title(if *reset { 1 } else { 0 }, "", [-1; 3]),
@@ -792,7 +792,7 @@ impl Conn {
                     self.view.scores.retain(|(o, _), _| o != name);
                     self.send(REMOVE_OBJECTIVE, |b| b.str(name));
                 } else {
-                    let old = self.view.objectives.insert(name.clone(), display.to_legacy());
+                    let old = self.view.objectives.insert(name.clone(), display.to_bedrock());
                     if old.is_some() && self.is_displayed(name) {
                         self.redisplay(name);
                     }
@@ -822,7 +822,7 @@ impl Conn {
             }
             CmdEvent::Score { holder, objective, value, display, .. } => {
                 let key = (objective.clone(), holder.clone());
-                let mut shown = display.as_ref().map_or_else(|| holder.clone(), |d| d.to_legacy());
+                let mut shown = display.as_ref().map_or_else(|| holder.clone(), |d| d.to_bedrock());
                 // Entries that read the same, or read nothing, are told apart by a reset
                 // code nobody sees, so that the client cannot take two lines for one.
                 while shown.is_empty() || self.view.scores.iter().any(|((o, h), e)| o == objective && h != holder && e.text == shown) {
