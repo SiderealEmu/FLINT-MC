@@ -13,7 +13,7 @@ use crate::game::mob::kinds::{villager, wandering_trader};
 use crate::game::mob::Mob;
 use crate::game::mob::types_gen::id as ty;
 use crate::game::stats::custom;
-use crate::game::{effect, loot, trade};
+use crate::game::{effect, trade};
 
 impl Sim {
     /// `Villager.mobInteract` after the villager's own checks (alive, not trading, not
@@ -74,28 +74,23 @@ impl Sim {
     /// draws from its three sets in turn (`WanderingTrader.updateTrades`).
     fn update_trades(&mut self, villager: i32) {
         let Some(m) = self.mobs.list.get(&villager) else { return };
-        let (sets, components) = if m.ty == ty::WANDERING_TRADER {
+        let sets = if m.ty == ty::WANDERING_TRADER {
             let sets = ["wandering_trader/buying", "wandering_trader/uncommon", "wandering_trader/common"];
-            (sets.map(String::from).to_vec(), Vec::new())
+            sets.map(String::from).to_vec()
         } else {
             let d = villager::get(m);
             let Some(set) = villager::PROFESSIONS.get(d.profession as usize).and_then(|p| trade::profession_set(p, d.level)) else { return };
-            let variant = villager::TYPES.get(d.ty as usize).copied().unwrap_or("plains");
-            (vec![set], vec![("villager/variant".into(), variant.into())])
+            vec![set]
         };
-        let this = loot::This { components, entity_type: Some(m.ty), on_fire: m.on_fire(), ..Default::default() };
-        let origin = m.pos;
+        let origin = Some(m.pos);
         let trading = villager::trading(m);
         let mut offers = villager::offers(m).to_vec();
-        let random = self.sequences.dice();
-        {
-            let sim = std::cell::RefCell::new(&mut *self);
-            let explore = |req: &loot::ExploreMap| sim.borrow_mut().explore_map(req);
-            let ctx = loot::Ctx { origin: Some(origin), explore: Some(&explore), this: Some(&this), additional_cost: true, random, ..Default::default() };
+        let at = LootCtx { this: Some(villager), origin, additional_cost: true, random: self.sequences.dice(), ..Default::default() };
+        self.with_loot(at, |ctx| {
             for set in &sets {
-                trade::roll_set(set, &ctx, &mut offers);
+                trade::roll_set(set, ctx, &mut offers);
             }
-        }
+        });
         if let Some(m) = self.mobs.list.get_mut(&villager) {
             villager::st(m).offers = Some(offers);
         }

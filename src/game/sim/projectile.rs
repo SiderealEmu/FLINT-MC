@@ -1595,14 +1595,12 @@ impl Sim {
     /// bells ring, amethyst chimes, big dripleaves tip, burning projectiles prime TNT and light
     /// campfires and candles, and impact projectiles break chorus flowers, decorated pots and
     /// (tridents only) pointed dripstone.
-    fn projectile_hit_block(&mut self, m: &Mob, owner: Option<Owner>, b: BlockHit) {
+    fn projectile_hit_block(&mut self, m: &mut Mob, owner: Option<Owner>, b: BlockHit) {
         let p = b.block;
         let state = self.world.get_block(p[0], p[1], p[2]);
         // `isOnFire` (wither skulls never are).
         let burning = m.fire_ticks > 0 && !m.t.has(MobType::FIRE_IMMUNE) && m.ty != ty::WITHER_SKULL;
         let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
-        // The projectile is the loot's "this" when it breaks a block (`destroyBlock(pos, true, projectile)`).
-        let this = crate::game::loot::This { on_fire: burning, ..Default::default() };
         match kind::of(state) {
             Kind::Target => {
                 let signal = self.target_hit(state, p, b.face, b.pos, pj::class(m.ty) == Some(Class::Arrow));
@@ -1615,7 +1613,10 @@ impl Sim {
                 self.bell_hit(state, p, b.face, b.pos[1] - p[1] as f64);
             }
             Kind::Tnt => {
-                if burning && self.projectile_may_interact(owner, p) && self.prime_tnt(p, owner.map(|o| o.id)) {
+                // (Only an arrow has an item that may name TNT.)
+                let arrow = pj::proj(m).filter(|_| pj::class(m.ty) == Some(Class::Arrow)).map(|a| a.item.clone()).unwrap_or_default();
+                let lights = |s: &Sim| owner.is_none_or(|o| !o.player || s.may_light_tnt(o.id, &arrow, p));
+                if burning && self.projectile_may_interact(owner, p) && lights(self) && self.prime_tnt(p, owner.map(|o| o.id)) {
                     self.remove_block(p, false);
                 }
             }
@@ -1637,12 +1638,14 @@ impl Sim {
                     }
                 }
                 "ChorusFlowerBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner) => {
-                    self.destroy_block_by(p, true, UPDATE_LIMIT, Some(&this));
+                    let id = m.id;
+                    self.lend(m, |s| s.destroy_block_by(p, true, UPDATE_LIMIT, Some(id)));
                 }
                 "DecoratedPotBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner) => {
                     self.set_block_flags(p, kind::set_bool(state, "cracked", true), fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
                     // `destroy_block_by` spills the item the pot holds.
-                    self.destroy_block_by(p, true, UPDATE_LIMIT, Some(&this));
+                    let id = m.id;
+                    self.lend(m, |s| s.destroy_block_by(p, true, UPDATE_LIMIT, Some(id)));
                 }
                 _ if super::speleothem::kind_of(state).is_some()
                     && m.ty == ty::TRIDENT
@@ -1914,10 +1917,11 @@ impl Sim {
 
     /// `LargeFireball.explode`: a blast of its explosion power that sets fires and breaks
     /// blocks only with mob griefing (whoever shot it).
-    fn fireball_explode(&mut self, m: &Mob, owner: Option<Owner>) {
+    fn fireball_explode(&mut self, m: &mut Mob, owner: Option<Owner>) {
         let power = pj::proj(m).map_or(1, |p| p.explosion_power) as f32;
         let grief = self.rules.bool("mob_griefing");
-        self.explode(m.pos, power, grief, super::explosion::Interaction::Mob, Some(m.id), owner.map(|o| o.id));
+        let (at, id) = (m.pos, m.id);
+        self.lend(m, |s| s.explode(at, power, grief, super::explosion::Interaction::Mob, Some(id), owner.map(|o| o.id)));
     }
 
     /// `SmallFireball.onHitEntity` / `onHitBlock`: sets what it hit on fire for 5 seconds
@@ -1980,9 +1984,10 @@ impl Sim {
     }
 
     /// `WitherSkull.explode`: a blast of 1 without fire (a blue skull's breaks more).
-    fn skull_explode(&mut self, m: &Mob, owner: Option<Owner>) {
+    fn skull_explode(&mut self, m: &mut Mob, owner: Option<Owner>) {
         let special = super::explosion::Special { wither: pj::is_dangerous(m), ..Default::default() };
-        self.explode_ext(m.pos, 1.0, false, super::explosion::Interaction::Mob, Some(m.id), owner.map(|o| o.id), special);
+        let (id, at) = (m.id, m.pos);
+        self.lend(m, |s| s.explode_ext(at, 1.0, false, super::explosion::Interaction::Mob, Some(id), owner.map(|o| o.id), special));
     }
 
     /// `DragonFireball.onHit`: a cloud of dragon's breath (instant damage II), on the first

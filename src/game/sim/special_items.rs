@@ -239,6 +239,12 @@ impl Sim {
         self.players.get(&id).is_some_and(|p| p.gamemode != 2) || self.named_block(stack, "can_place_on", clicked)
     }
 
+    /// Whether TNT at `pos` lights for this player and item (`TntBlock.prime`): in adventure mode
+    /// the item's `can_break` must name it.
+    pub(super) fn may_light_tnt(&self, id: i32, stack: &ItemStack, pos: P) -> bool {
+        self.players.get(&id).is_none_or(|p| p.gamemode != 2) || self.named_block(stack, "can_break", pos)
+    }
+
     fn named_block(&self, stack: &ItemStack, component: &str, pos: P) -> bool {
         !stack.is_empty() && block_predicates(stack, component).iter().any(|b| self.block_pred_at(b, pos))
     }

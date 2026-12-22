@@ -65,7 +65,10 @@ impl loot::World for LootWorld<'_> {
             o => o["target"].as_str()?,
         };
         let data = match of {
-            "block_entity" => self.sim.borrow_mut().block_entity_data(self.at.block?.1),
+            "block_entity" => match &self.at.block_entity {
+                Some(given) => given.clone().map(|c| self.sim.borrow().block_entity_as_saved(c, self.at.block.map_or(0, |b| b.0))),
+                None => self.sim.borrow_mut().block_entity_data(self.at.block?.1),
+            },
             of => {
                 let id = self.who(of)?;
                 self.sim.borrow().ent_compare_nbt(id)
@@ -98,9 +101,13 @@ impl Sim {
 
     /// Roll a loot table or use an item modifier with everything it may ask of the world.
     pub(in crate::game::sim) fn with_loot<T>(&mut self, at: LootCtx, f: impl FnOnce(&loot::Ctx) -> T) -> T {
-        let block_entity = at.block.and_then(|(_, p)| {
-            self.block_entity_data(p)?;
-            self.world.block_entity(p[0], p[1], p[2])
+        let block_entity = at.block_entity.clone().unwrap_or_else(|| {
+            let (state, [x, y, z]) = at.block?;
+            if !registry().info(state).has(flag::BLOCK_ENTITY) {
+                return None;
+            }
+            self.block_entity_data([x, y, z])?;
+            self.world.block_entity(x, y, z)
         });
         let world = LootWorld { sim: RefCell::new(self), at };
         let explore = |map: &ExploreMap| world.sim.borrow_mut().explore_map(map);
@@ -113,11 +120,39 @@ impl Sim {
             origin: at.origin,
             block_entity: block_entity.as_ref(),
             damage: at.damage.map(|d| d.kind),
+            luck: at.luck,
+            additional_cost: at.additional_cost,
             explore: Some(&explore),
             random: at.random.clone(),
             world: Some(&world),
             ..Default::default()
         })
+    }
+
+    /// Roll one of the game's loot tables (`at.random` is the world's dice where it says nothing
+    /// else).
+    pub(in crate::game::sim) fn roll_loot(&mut self, table: &str, at: LootCtx) -> Vec<ItemStack> {
+        self.with_loot(at, |ctx| loot::roll(table, ctx))
+    }
+
+    /// `Block.getDrops`: what a block drops that `by` broke with `tool` (nobody, with nothing in
+    /// hand, where a block breaks on its own). `taken`: its block entity where that is out of the
+    /// world by now.
+    pub(in crate::game::sim) fn block_loot(&mut self, state: u16, p: [i32; 3], by: Option<i32>, tool: ItemStack, explosion: Option<f32>, taken: Option<Option<Compound>>) -> Vec<ItemStack> {
+        // A block that a piston moves drops what it is (`MovingPistonBlock.getDrops`).
+        let state = self.moved_block(state, p);
+        let table = crate::data::items::block_extra(registry().block_index(state)).loot;
+        if table.is_empty() {
+            return Vec::new();
+        }
+        let origin = Some(p.map(|v| v as f64 + 0.5));
+        self.roll_loot(table, LootCtx { this: by, origin, block: Some((state, p)), tool: Some(tool), explosion, block_entity: taken, random: self.sequences.dice(), ..Default::default() })
+    }
+
+    /// `Block.dropFromBlockInteractLootTable`: what comes out of a block that `by` uses.
+    pub(in crate::game::sim) fn harvest_loot(&mut self, table: &str, state: u16, p: [i32; 3], tool: Option<&ItemStack>, by: Option<i32>) -> Vec<ItemStack> {
+        let origin = Some(p.map(|v| v as f64 + 0.5));
+        self.roll_loot(table, LootCtx { origin, block: Some((state, p)), tool: tool.cloned(), interacting: by, random: self.sequences.dice(), ..Default::default() })
     }
 
     /// The level of an enchantment on what an entity holds and wears, in the slots it works in

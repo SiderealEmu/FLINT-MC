@@ -342,7 +342,7 @@ impl Sim {
     // ---------- picking by hand ----------
 
     /// Right-clicking a plant with berries (`useWithoutItem` / `useItemOn`): true if used.
-    pub(super) fn plant_use(&mut self, p: P, state: u16, held: &ItemStack) -> bool {
+    pub(super) fn plant_use(&mut self, p: P, state: u16, held: &ItemStack, by: Option<i32>) -> bool {
         let (table, java, bedrock, new) = match plant(state) {
             Plant::SweetBerry => {
                 let age = int(state, "age");
@@ -363,7 +363,7 @@ impl Sim {
             }
             _ => return false,
         };
-        let drops = crate::game::loot::roll(table, &crate::game::loot::Ctx { block_state: Some(state), random: self.sequences.dice(), ..Default::default() });
+        let drops = self.harvest_loot(table, state, p, None, by);
         for d in drops {
             self.pop_resource(p[0], p[1], p[2], d);
         }

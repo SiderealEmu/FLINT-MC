@@ -510,7 +510,7 @@ impl Behavior for CopperGolem {
         }
         false
     }
-    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8) -> bool {
+    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8, _tool: &ItemStack) -> bool {
         if !has_flower(m) {
             return false;
         }
@@ -539,7 +539,7 @@ impl Behavior for CopperGolem {
             m.set_item(slot::MAINHAND, ItemStack::EMPTY);
             return Interact::Success;
         }
-        if !item.is_empty() && is_shears(item.id) && self.shear(m, cx, 7) {
+        if !item.is_empty() && is_shears(item.id) && self.shear(m, cx, 7, item) {
             cx.push(Action::GameEvent { event: GameEvent::Shear, pos: m.pos, by: Some(player.id), state: None });
             return Interact::Damage(1);
         }
