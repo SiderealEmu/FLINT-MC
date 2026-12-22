@@ -255,7 +255,6 @@ impl Sim {
         let data = s.next.clone().unwrap_or_default();
         let (count, spawn_range, max_nearby) = (s.count, s.spawn_range, s.max_nearby);
         let env = self.mob_env();
-        let scene = self.scene_now();
         let world = self.world.clone();
         let region = Region::new(&world);
         let lv = self.spawn_level();
@@ -283,6 +282,7 @@ impl Sim {
             }
             let bp = pos.map(|v| v.floor() as i32);
             let mut out = Vec::new();
+            let scene = self.scene_now();
             {
                 let cx = env.cx(&region, &scene, &mut out);
                 if let Some(rules) = &data.rules {
@@ -355,7 +355,8 @@ impl Sim {
                     self.start_riding(r, id, true);
                 }
             }
-            self.run_mob_actions(&env, &scene, &region, out);
+            drop(scene);
+            self.run_mob_actions(&env, &region, out);
             self.broadcast(Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 2004, bedrock: BEDROCK_MOB_BLOCK_SPAWN, data: 0 });
             self.game_event_at(GameEvent::EntityPlace, bp, GameCtx::by(id));
             if is_mob {

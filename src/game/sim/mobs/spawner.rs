@@ -215,7 +215,8 @@ impl Sim {
         }
         self.mobs.rng = rng;
         if !out.is_empty() {
-            self.run_mob_actions(env, &scene, &region, out);
+            drop(scene);
+            self.run_mob_actions(env, &region, out);
         }
     }
 
@@ -415,7 +416,8 @@ impl Sim {
             }
         }
         if !out.is_empty() {
-            self.run_mob_actions(env, &scene, &region, out);
+            drop(scene);
+            self.run_mob_actions(env, &region, out);
         }
         added
     }

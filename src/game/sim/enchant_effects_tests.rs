@@ -218,13 +218,13 @@ fn mobs_wear_the_boots_too() {
     let m = s.mobs.list.get_mut(&z).unwrap();
     m.equipment[mob::slot::FEET] = enchanted("iron_boots", "soul_speed", 1);
     m.on_ground = true;
-    s.mob_boots_tick();
+    s.mob_boots(z);
     assert!(speed(&s) > plain);
     fill(&mut s, -50, 4, st("water", &[("level", "0")]));
     let m = s.mobs.list.get_mut(&z).unwrap();
     m.equipment[mob::slot::FEET] = enchanted("iron_boots", "frost_walker", 1);
     m.pos[0] = 1.5;
-    s.mob_boots_tick();
+    s.mob_boots(z);
     assert_eq!(name(s.bs([1, -50, 0])), "frosted_ice");
 }
 
