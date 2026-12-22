@@ -1663,6 +1663,8 @@ impl Sim {
                     self.landing_dust(state, pos, count);
                     updates.push(MobUpdate::LandingDust { id });
                 }
+                Action::Snowflake { pos } => self.snowflake(pos),
+                Action::BubbleBurst { pos } => self.bubble_burst(pos),
                 Action::Particles { name, item, pos, spread, speed, count } => self.mob_particles(name, item, pos, spread, speed, count),
                 Action::CrackBlock { by, pos: [x, y, z], stage, ticks } => {
                     let at = [x as f64, y as f64, z as f64];
@@ -1709,7 +1711,8 @@ impl Sim {
                 Action::Touch { pos, by } => {
                     let state = self.world.get_block(pos[0], pos[1], pos[2]);
                     if Self::reacts_to_entities(state) {
-                        self.entity_inside_block(pos, state);
+                        let presses = self.mobs.list.get(&by).is_none_or(|m| !mob::decor::presses_nothing(m));
+                        self.entity_inside_block(pos, state, presses);
                     } else if super::redstone_ore::is_redstone_ore(state) {
                         // `RedStoneOreBlock.stepOn` (mob/motion.rs `step_on`).
                         self.redstone_ore_interact(pos);

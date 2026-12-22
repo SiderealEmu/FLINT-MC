@@ -413,6 +413,14 @@ pub enum Action {
         speed: f32,
         count: i32,
     },
+    /// A snowflake that drifts off whoever moves in powder snow.
+    Snowflake {
+        pos: [f64; 3],
+    },
+    /// What rises from the top of a bubble column where something is (`sendBubbleColumnParticles`).
+    BubbleBurst {
+        pos: [i32; 3],
+    },
     /// The dust of a hard landing on the block `state` (`LivingEntity.checkFallDamage`).
     LandingDust {
         id: i32,
@@ -1283,7 +1291,7 @@ pub struct Mob {
     pub swimming: bool,
     pub sprinting: bool,
     pub crouching: bool,
-    /// Moves of this tick (from, to), for the blocks the mob passed through.
+    /// Moves of this tick, for the blocks the mob passed through.
     pub moves: Vec<way::Move>,
     pub no_physics: bool,
     /// The width and height it last found room for (`refit`), 0 before its first tick.

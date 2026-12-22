@@ -28,6 +28,11 @@ use crate::game::ItemStack;
 use crate::game::gameevent::GameEvent;
 use crate::game::physics::Aabb;
 use crate::nbt::{Compound, Tag};
+
+/// `isIgnoringBlockTriggers`: no pressure plate or tripwire feels it.
+pub fn presses_nothing(m: &Mob) -> bool {
+    display::is_inert(m.ty, m.t.base) || matches!(m.ty, id::BAT | id::OMINOUS_ITEM_SPAWNER) || (m.ty == id::ARMOR_STAND && stand::is_marker(m))
+}
 use std::sync::OnceLock;
 
 // Directions as vanilla numbers them (`Direction.get3DDataValue`).

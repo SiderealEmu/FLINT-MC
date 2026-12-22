@@ -182,6 +182,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   out of the walls it would otherwise stand in, and an egg's chick hatches only where it
   has room. Passengers of a boat stay dry up to its
   rim until it goes under.
+- What blocks do to whoever passes through them is one piece of code for mobs, vehicles,
+  items, orbs, falling blocks, TNT and everything shot or thrown (src/game/mob/way.rs, a port
+  of `Entity.checkInsideBlocks`). It follows each move of the tick axis by axis and block by
+  block, so nothing is too fast for a sheet of fire or a tripwire, and it keeps the order: an
+  item flung through fire and then powder snow is cold again and has melted the snow, one
+  flung through snow and then fire burns and the snow stays. Fire, lava, water, cauldrons,
+  cobwebs, bubble columns, honey, plates, wires, buttons and portals are all met this way.
+  Shots remember how far they fell, so powder snow catches an arrow that comes from high up.
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
   under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two
@@ -1741,6 +1749,14 @@ identity, so a login naming a player who is already on the console is taken as a
   in holes and under roofs, tadpoles, scaled mobs, puffers, salmon, phantoms, slimes and
   armour stands).
   1,872 lines, and no line differs from vanilla.
+- **Blocks on the way.** Unit tests in `sim/way_tests.rs` (6), and two scenarios:
+  `blocks_across.txt` (258 scenes: mobs, armour stands, items, orbs, TNT, falling blocks,
+  arrows, tridents, snowballs, pearls, fireballs, shulker bullets, rockets and llama spit going
+  slowly and fast through fire, soul fire, cobwebs, powder snow, berries, roses, campfires,
+  cacti, water, lava and cauldrons, several in one tick, burning or not, and over plates and
+  tripwires) and `blocks_down.txt` (251 scenes: the same falling into shafts with those,
+  bubble columns, honey walls, dripleaves, magma and scaffolding). 89,000 lines, tick by tick,
+  and no line differs from vanilla.
 - **Redstone ore.** Unit tests in `sim/redstone_ore_tests.rs` (5), one scenario
   (`redstone_ore.txt`: an item, an orb, a pig, a boat, an armour stand, a minecart, falling
   sand, primed TNT and a cushion over ore, and one left alone; 464 values, tick by tick)
