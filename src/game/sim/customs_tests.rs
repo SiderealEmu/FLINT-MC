@@ -5,11 +5,11 @@
 use super::environment_tests::join;
 use super::redstone_tests::{TestSim, sim, st};
 use super::*;
-use crate::game::mob::Rng;
 use crate::game::mob::poi::Kind;
 use crate::game::mob::types::Category;
 use crate::game::mob::types_gen::{id as ty, meta};
 use crate::game::mob::view::Region;
+use crate::game::mob::{Rng, difficulty};
 use crate::game::stats::{Stat, custom};
 use crate::game::time::OVERWORLD;
 
@@ -236,4 +236,49 @@ fn structures_have_mobs_of_their_own() {
     assert!(Category::SPAWNING.iter().all(|&c| at(c, [66, -60, 66]) == Some(Vec::new())));
     assert_eq!(at(Category::Monster, [-62, -60, -62]), Some(vec![(ty::GUARDIAN, 1)]));
     assert_eq!((at(Category::Axolotls, [-62, -60, -62]), at(Category::WaterCreature, [-62, -60, -62])), (Some(Vec::new()), None));
+}
+
+/// Where people live monsters get stronger, and the chunk knows for how long they have been there.
+#[test]
+fn chunks_count_how_long_somebody_was_near() {
+    let (mut t, p) = world("inhabited", 6000);
+    let (here, far) = (ChunkPos { x: 0, z: 0 }, ChunkPos { x: 12, z: 0 });
+    let w = t.world.clone();
+    let count = |t: &mut TestSim| {
+        (4000..4200).for_each(|tick| t.count_inhabited(tick));
+        // (Asking for a block has the chunk loaded.)
+        let _ = (w.get_block(0, -60, 0), w.get_block(200, -60, 0));
+        (w.inhabited(here), w.inhabited(far))
+    };
+    count(&mut t);
+    let before = count(&mut t);
+    assert_eq!(count(&mut t), (before.0 + 200, 0));
+    // Nobody lives where only spectators are.
+    t.players.get_mut(&p).unwrap().gamemode = 3;
+    assert_eq!(count(&mut t), (before.0 + 200, 0));
+    // 50 hours count as much as they ever do.
+    w.inhabit(here, 3_600_000);
+    let env = t.mob_env();
+    let region = Region::new(&w);
+    let scene = t.scene_now();
+    let mut out = Vec::new();
+    let cx = env.cx(&region, &scene, &mut out);
+    let at = |x| difficulty::at(&cx, [x, -60, 0]).effective;
+    assert!(at(0) > at(200) + 2.9, "{} and {}", at(0), at(200));
+}
+
+#[test]
+fn how_long_is_saved_with_the_chunk() {
+    let dir = std::env::temp_dir().join(format!("flint-inhabited-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let w = crate::world::World::open(&dir, 1, 256).unwrap();
+    let here = ChunkPos { x: 0, z: 0 };
+    w.set_block(0, -60, 0, st("stone", &[]));
+    w.inhabit(here, 1234);
+    w.save_all();
+    w.unload_idle(0);
+    assert_eq!(w.inhabited(here), 0, "not loaded");
+    w.get_block(0, -60, 0);
+    assert_eq!(w.inhabited(here), 1234);
+    let _ = std::fs::remove_dir_all(&dir);
 }

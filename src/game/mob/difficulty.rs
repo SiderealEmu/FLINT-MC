@@ -48,10 +48,9 @@ fn effective(base: Difficulty, clock: i64, inhabited: i64, moon: f32) -> f32 {
     base as i32 as f32 * scale
 }
 
-/// `ServerLevel.getCurrentDifficultyAt`. Flint does not count chunk inhabited time yet, so it
-/// is 0 (as in a fresh chunk).
+/// `ServerLevel.getCurrentDifficultyAt`.
 pub fn at(cx: &Cx, pos: [i32; 3]) -> Local {
-    Local::new(cx.difficulty, cx.day_time, 0, cx.moon_brightness(pos))
+    Local::new(cx.difficulty, cx.day_time, cx.view.inhabited(pos[0], pos[2]), cx.moon_brightness(pos))
 }
 
 /// `Mob.getEquipmentForSlot`: leather, copper, gold, chainmail, iron, diamond.

@@ -116,6 +116,24 @@ impl Sim {
             && region.border().contains_chunk(c.0, c.1)
     }
 
+    /// The chunks around players count how long somebody has been near
+    /// (`ServerChunkCache.tickSpawningChunk`): what makes monsters stronger where people live.
+    /// Vanilla adds one each tick; 20 a second come to the same, for difficulty grows over 50 hours.
+    pub(in crate::game::sim) fn count_inhabited(&mut self, tick: u64) {
+        const EVERY: u64 = 20;
+        if tick % EVERY != 0 {
+            return;
+        }
+        let at: Vec<[f64; 3]> = self.players.values().filter(|p| p.gamemode != 3).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]).collect();
+        let reach = SPAWN_CHUNKS.min(self.s.simulation_distance + 1);
+        let chunk_of = |p: &[f64; 3]| ((p[0].floor() as i32) >> 4, (p[2].floor() as i32) >> 4);
+        for c in ChunkSet::around(at.iter().map(chunk_of), reach).iter() {
+            if at.iter().any(|&p| State::euclid_sqr(c, p) < 16384.0) {
+                self.world.inhabit(ChunkPos { x: c.0, z: c.1 }, EVERY);
+            }
+        }
+    }
+
     /// One tick of natural spawning (before mobs tick, as in vanilla).
     pub(in crate::game::sim) fn tick_spawning(&mut self, env: &Env) {
         if !self.rules.bool("spawn_mobs") || self.players.is_empty() {

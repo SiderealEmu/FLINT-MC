@@ -5,8 +5,7 @@ over somebody who has not slept for long, cats in a village, zombie sieges.
 usage: custom_spawners.py run OUT_JSON GAME_PORT RCON_PORT PASSWORD WORLD_DIR [scenes=phantoms,cats,siege]
        custom_spawners.py compare VANILLA_JSON FLINT_JSON
 
-Both servers: a normal world with the same seed and a village within reach, view and simulation
-distance 8, RCON on, nobody online. A scene takes a few minutes at most.
+Both servers: a normal world with the same seed, view and simulation distance 8, RCON on, nobody online. A scene takes a few minutes at most.
 """
 import collections, hashlib, json, os, re, sys, time, uuid
 
@@ -71,16 +70,6 @@ class Scenes:
         n = re.search(r"ount: (\d+)", self.r.cmd(f"execute if entity @e[{what}]"))
         return int(n[1]) if n else 0
 
-    def locate(self, what):
-        x, z = re.search(r"\[(-?\d+), [^,]+, (-?\d+)\]", self.r.cmd(f"locate structure {what}")).groups()
-        return int(x), int(z)
-
-    def ground(self, x, z):
-        self.r.cmd(f"execute positioned {x} 0 {z} positioned over world_surface run summon marker ~ ~ ~ {{Tags:[ground]}}")
-        y = re.search(r", (-?\d+)\.\d+d,", self.r.cmd("data get entity @e[tag=ground,limit=1] Pos"))
-        self.r.cmd("kill @e[tag=ground]")
-        return int(y[1])
-
     def times(self, rounds, ticks, kind, area=""):
         """How many of a kind come in so many ticks, again and again."""
         got = collections.Counter()
@@ -109,22 +98,34 @@ class Scenes:
         return out
 
     def village(self):
+        """25 beds all over a meadow high up, a villager to each, the player in a cell amid them."""
+        x, y, z = 104, 200, 104
+        if self.who and self.who.name == "Neighbour":
+            return x, y, z
         self.join("Neighbour", 0)
-        x, z = self.locate("#minecraft:village")
-        self.put(x, 120, z, "bedrock", True)
-        y = self.ground(x, z)
-        self.r.cmd(f"fill {x - 1} 119 {z - 1} {x + 1} 122 {z + 1} air")
-        self.put(x, y + 1, z, "bedrock", True)
+        self.put(x, y, z, "bedrock", True)
+        self.r.cmd("kill @e[type=!player]")
+        self.r.cmd(f"fill {x - 44} {y - 1} {z - 44} {x + 44} {y - 1} {z + 44} grass_block")
+        for i, (dx, dz) in enumerate(((44, 0), (-44, 0), (0, 44), (0, -44))):
+            wide = (0, 44) if dx else (44, 0)
+            self.r.cmd(f"fill {x + dx - wide[0]} {y} {z + dz - wide[1]} {x + dx + wide[0]} {y + 2} {z + dz + wide[1]} glass")
+        for i in range(25):
+            bx, bz = x + (i % 5 - 2) * 16, z + (i // 5 - 2) * 16 + 4
+            self.r.cmd(f"setblock {bx} {y} {bz} white_bed[part=foot,facing=east]")
+            self.r.cmd(f"setblock {bx + 1} {y} {bz} white_bed[part=head,facing=east]")
+            self.r.cmd(f"summon villager {bx} {y} {bz + 1}")
+        self.r.cmd("time set noon")
+        self.step(1200)
+        for _ in range(20):
+            if len(re.findall("I;", self.r.cmd("execute as @e[type=villager] run data get entity @s Brain.memories.minecraft:home"))) >= 20:
+                break
+            self.step(400)
         return x, y, z
 
     def cats(self):
         self.r.cmd("time set noon")
-        x, y, z = self.village()
-        # Villagers with beds of their own.
-        for i in range(12):
-            self.r.cmd(f"summon villager {x + 3 + i % 4} {y + 1} {z + 3 + i // 4}")
-        self.step(2400)
-        return {"in a village": self.times(150, 1200, "cat")}
+        self.village()
+        return {"in a village": self.times(100, 1200, "cat")}
 
     def siege(self):
         x, y, z = self.village()

@@ -1027,6 +1027,7 @@ impl Sim {
     pub(super) fn tick_mobs(&mut self) {
         let env = self.mob_env();
         self.update_entity_chunks(&env);
+        self.count_inhabited(env.tick);
         self.tick_spawning(&env);
         self.tick_phantom_spawner(&env);
         self.tick_patrol_spawner(&env);
