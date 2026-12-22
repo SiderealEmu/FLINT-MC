@@ -6,6 +6,7 @@
 
 use super::enchant;
 use super::item::ItemStack;
+use super::sequences::{Sequence, Sequences};
 use crate::data::{blocks, items};
 use crate::nbt::{Compound, Tag};
 use parking_lot::Mutex;
@@ -43,27 +44,62 @@ pub struct Ctx<'a> {
     /// `ADDITIONAL_COST_COMPONENT_ALLOWED` (villager trades): enchanting functions that ask
     /// for it put an `additional_trade_cost` on the item, which raises the trade's price.
     pub additional_cost: bool,
+    /// Give the empty stacks too (a count of nothing, something discarded), which take up a
+    /// slot in `/loot replace`.
+    pub keep_empty: bool,
     /// Where the chances come from (`LootContext.getRandom`).
     pub random: Rand,
 }
 
-/// A roll's dice: a chest's own seed (`LootTableSeed`), which gives the same loot as vanilla
-/// for the same number, or plain chance. The draws are made in vanilla's order.
+/// A roll's dice: a chest's own seed (`LootTableSeed`), the world's random sequence for the
+/// table, or plain chance. The first two give the same loot as vanilla for the same seed: the
+/// draws are made in vanilla's order.
 #[derive(Default)]
-pub struct Rand(RefCell<Option<enchant::JavaRandom>>);
+pub struct Rand {
+    /// Each table rolled takes the sequence it names from here.
+    world: Option<Arc<Sequences>>,
+    from: RefCell<Source>,
+}
+
+#[derive(Default)]
+enum Source {
+    #[default]
+    Chance,
+    Seed(enchant::JavaRandom),
+    Sequence(Sequence),
+}
 
 impl Rand {
     /// `withOptionalRandomSeed`: 0 means no seed.
     pub fn seeded(seed: i64) -> Rand {
-        Rand(RefCell::new((seed != 0).then(|| enchant::JavaRandom::new(seed))))
+        Rand { world: None, from: RefCell::new(if seed == 0 { Source::Chance } else { Source::Seed(enchant::JavaRandom::new(seed)) }) }
+    }
+
+    /// The world's random sequences.
+    pub fn world(world: Arc<Sequences>) -> Rand {
+        Rand { world: Some(world), from: RefCell::default() }
+    }
+
+    /// `LootContext.Builder.create(randomSequence)`: a new roll of a table (or a trade set)
+    /// draws from the sequence it names, or from plain chance if it names none.
+    pub fn begin(&self, table: &Value) {
+        if let Some(w) = &self.world {
+            *self.from.borrow_mut() = table["random_sequence"].as_str().map_or(Source::Chance, |id| Source::Sequence(w.get(id)));
+        }
+    }
+
+    /// Draw from whatever generator there is, None for plain chance.
+    fn draw<T>(&self, f: impl FnOnce(&mut dyn enchant::Draw) -> T) -> Option<T> {
+        match &mut *self.from.borrow_mut() {
+            Source::Chance => None,
+            Source::Seed(r) => Some(f(r)),
+            Source::Sequence(s) => Some(f(&mut *s.lock())),
+        }
     }
 
     /// 0 to `bound` - 1.
-    fn below(&self, bound: usize) -> usize {
-        match &mut *self.0.borrow_mut() {
-            Some(r) => r.next_int(bound as i32) as usize,
-            None => fastrand::usize(..bound.max(1)),
-        }
+    pub fn below(&self, bound: usize) -> usize {
+        self.draw(|r| r.below(bound as i32) as usize).unwrap_or_else(|| fastrand::usize(..bound.max(1)))
     }
 
     /// `Mth.nextInt`: both ends included.
@@ -72,17 +108,11 @@ impl Rand {
     }
 
     fn f32(&self) -> f32 {
-        match &mut *self.0.borrow_mut() {
-            Some(r) => r.next_float(),
-            None => fastrand::f32(),
-        }
+        self.draw(|r| r.float()).unwrap_or_else(fastrand::f32)
     }
 
     fn bool(&self) -> bool {
-        match &mut *self.0.borrow_mut() {
-            Some(r) => r.next_bool(),
-            None => fastrand::bool(),
-        }
+        self.draw(|r| r.flip()).unwrap_or_else(fastrand::bool)
     }
 
     /// `Util.shuffle`.
@@ -268,40 +298,36 @@ pub fn roll(table: &str, ctx: &Ctx) -> Vec<ItemStack> {
 /// Roll a loot table given in its data-pack form (an inline table in a command).
 pub fn roll_json(table: &Value, ctx: &Ctx) -> Vec<ItemStack> {
     let mut out = Vec::new();
-    roll_table(table, ctx, &mut |s| split_stack(s, &mut out), 0);
+    ctx.random.begin(table);
+    roll_table(table, ctx, &mut |s| split_stack(s, ctx.keep_empty, &mut out), 0);
     out
 }
 
 /// `createStackSplitter`: more than fits one stack comes out as several.
-fn split_stack(mut s: ItemStack, out: &mut Vec<ItemStack>) {
+fn split_stack(mut s: ItemStack, keep_empty: bool, out: &mut Vec<ItemStack>) {
     let max = s.max_stack() as u8;
     while s.count > max && max > 0 {
         out.push(s.split(max));
     }
-    if !s.is_empty() {
+    if keep_empty || !s.is_empty() {
         out.push(s);
     }
 }
 
 /// What a block drops when broken (with `tool`, or by hand).
 pub fn block_drops(state: u16, tool: Option<&ItemStack>) -> Vec<ItemStack> {
-    block_drops_with(state, tool, None)
-}
-
-/// What a block drops when broken, knowing its block entity (names, shulker contents).
-pub fn block_drops_with(state: u16, tool: Option<&ItemStack>, block_entity: Option<&Compound>) -> Vec<ItemStack> {
-    block_drops_by(state, tool, block_entity, None)
+    block_drops_by(state, tool, None, None, Rand::default())
 }
 
 /// What a block drops when an entity breaks it (`this`: the player mining it, the
 /// projectile that broke it). Chorus flowers and snow drop only then.
-pub fn block_drops_by(state: u16, tool: Option<&ItemStack>, block_entity: Option<&Compound>, this: Option<&This>) -> Vec<ItemStack> {
+pub fn block_drops_by(state: u16, tool: Option<&ItemStack>, block_entity: Option<&Compound>, this: Option<&This>, random: Rand) -> Vec<ItemStack> {
     let reg = blocks::registry();
     let table = items::block_extra(reg.block_index(state)).loot;
     if table.is_empty() {
         return Vec::new();
     }
-    roll(table, &Ctx { tool, block_state: Some(state), block_entity, this, ..Default::default() })
+    roll(table, &Ctx { tool, block_state: Some(state), block_entity, this, random, ..Default::default() })
 }
 
 /// Whether a data-pack file exists ("item_modifier", "loot_table"...).
@@ -352,12 +378,10 @@ fn block_entity_component(be: &Compound, state: Option<u16>, name: &str) -> Opti
 /// modifiers around it before the next is drawn (`LootItemFunction.decorate`).
 type Out<'o> = &'o mut dyn FnMut(ItemStack);
 
+/// Empty stacks go on like any other: the functions after them still draw their numbers.
 fn decorated(v: &Value, ctx: &Ctx, s: ItemStack, out: Out) {
     let s = apply_modifiers(&v["modifier"], ctx, s);
-    let s = apply_modifiers(&v["functions"], ctx, s);
-    if !s.is_empty() {
-        out(s);
-    }
+    out(apply_modifiers(&v["functions"], ctx, s));
 }
 
 fn roll_table(t: &Value, ctx: &Ctx, out: Out, depth: u8) {
@@ -738,7 +762,7 @@ fn apply_modifiers(m: &Value, ctx: &Ctx, mut s: ItemStack) -> ItemStack {
             None => s,
         },
         f => {
-            if s.is_empty() || !conditions(f, ctx) {
+            if !conditions(f, ctx) {
                 return s;
             }
             match strip(f["type"].as_str().or(f["function"].as_str()).unwrap_or("")) {
@@ -747,6 +771,15 @@ fn apply_modifiers(m: &Value, ctx: &Ctx, mut s: ItemStack) -> ItemStack {
                 _ => ItemStack::EMPTY,
             }
         }
+    }
+}
+
+/// The sound a goat horn makes; "ponder" is what a horn has by itself.
+pub fn set_horn(s: &mut ItemStack, instrument: &str) {
+    if instrument == "ponder_goat_horn" {
+        s.remove_component("instrument");
+    } else {
+        s.set_component("instrument", Tag::String(format!("minecraft:{instrument}")));
     }
 }
 
@@ -852,10 +885,8 @@ fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
             let cost = int_range(&f["levels"], ctx);
             let cost_component = f["include_additional_cost_component"].as_bool() == Some(true) && ctx.additional_cost;
             let pool = enchantment_set(&f["options"]);
-            let chosen = match &mut *ctx.random.0.borrow_mut() {
-                Some(rng) => enchant::select(rng, s, cost, &pool),
-                None => enchant::select(&mut enchant::JavaRandom::new(fastrand::i64(..)), s, cost, &pool),
-            };
+            let drawn = ctx.random.draw(|rng| enchant::select(rng, s, cost, &pool));
+            let chosen = drawn.unwrap_or_else(|| enchant::select(&mut enchant::JavaRandom::new(fastrand::i64(..)), s, cost, &pool));
             book_to_enchanted(s);
             let comp = enchant::component_of(s);
             let mut list = enchant::read(s, comp);
@@ -953,7 +984,10 @@ fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
                 };
                 let mut c = Compound::new();
                 c.insert("id", Tag::String(id));
-                c.insert("duration", Tag::Int(duration));
+                // The usual 160 ticks are not written down.
+                if duration != 160 {
+                    c.insert("duration", Tag::Int(duration));
+                }
                 list.push(Tag::Compound(c));
                 s.set_component("suspicious_stew_effects", Tag::List(10, list));
             }
@@ -969,7 +1003,7 @@ fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
             let options = registry_set("instrument", f["options"].as_str().unwrap_or(""));
             if !options.is_empty() {
                 let pick = &options[ctx.random.below(options.len())];
-                s.set_component("instrument", Tag::String(format!("minecraft:{pick}")));
+                set_horn(s, pick);
             }
         }
         "furnace_smelt" => {
@@ -1274,7 +1308,7 @@ mod tests {
         let regular = registry_set("instrument", "#minecraft:regular_goat_horns");
         assert_eq!(regular.len(), 4);
         for h in &horns {
-            let i = h.component("instrument").and_then(Tag::as_str).unwrap();
+            let i = h.component("instrument").and_then(Tag::as_str).unwrap_or("minecraft:ponder_goat_horn");
             assert!(regular.iter().any(|r| i == format!("minecraft:{r}")), "{i}");
         }
         // Explorer maps need structures: with none to find, `filtered` drops the map (vanilla).

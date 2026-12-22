@@ -331,7 +331,7 @@ impl Sim {
                 }
                 if let Some(table) = &data.equipment {
                     let origin = m.pos;
-                    equip_from_table(&mut m, table, origin);
+                    equip_from_table(&mut m, table, origin, self.sequences.dice());
                 }
             }
             // `tryAddFreshEntityWithPassengers` refuses an entity that is already here.
@@ -496,10 +496,10 @@ const BEDROCK_MOB_BLOCK_SPAWN: i32 = 2004;
 
 /// `Mob.equip(EquipmentTable)`: wear what the loot table gives, one item per slot (an item
 /// that is no equipment goes to the main hand), with the table's drop chances.
-pub(super) fn equip_from_table(m: &mut mob::Mob, table: &crate::nbt::Compound, origin: [f64; 3]) {
+pub(super) fn equip_from_table(m: &mut mob::Mob, table: &crate::nbt::Compound, origin: [f64; 3], random: crate::game::loot::Rand) {
     use crate::game::loot;
     let Some(name) = table.str("loot_table") else { return };
-    let ctx = loot::Ctx { origin: Some(origin), ..Default::default() };
+    let ctx = loot::Ctx { origin: Some(origin), random, ..Default::default() };
     let mut taken = [false; mob::slot::COUNT];
     for stack in loot::roll(name, &ctx) {
         if stack.is_empty() {

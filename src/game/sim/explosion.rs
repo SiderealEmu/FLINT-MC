@@ -381,7 +381,7 @@ impl Sim {
             self.creaking_heart_broken(p, state, blast_damage(damage, by));
             let be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.take_block_entity(p) } else { None };
             if !tnt {
-                let ctx = super::super::loot::Ctx { block_state: Some(state), explosion_radius: radius, block_entity: be.as_ref(), ..Default::default() };
+                let ctx = super::super::loot::Ctx { block_state: Some(state), explosion_radius: radius, block_entity: be.as_ref(), random: self.sequences.dice(), ..Default::default() };
                 let table = crate::data::items::block_extra(kind::block(state)).loot;
                 if !table.is_empty() {
                     for mut s in super::super::loot::roll(table, &ctx) {

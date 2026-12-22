@@ -2109,6 +2109,11 @@ mod tests {
         assert_eq!((pos[0], pos[2]), (-304, -1728));
         // Only the overrides: no mineshafts or ruined portals in the default preset.
         assert!(worldgen::structure::locate::find_nearest(g, &[reg.def("mineshaft").unwrap()], [0, 0, 0], 20, &mut |_, _| true).is_none());
+        // A cartographer's map to a desert village, which a world of plains cannot have: the
+        // thousands of plains villages on the way are not built to find that out.
+        let start = std::time::Instant::now();
+        assert!(worldgen::structure::locate::find_nearest(g, &[reg.def("village_desert").unwrap()], [0, 0, 0], 50, &mut |_, _| true).is_none());
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
         // Chunks a structure reaches are generated; the others are the shared template.
         let village = w.live(ChunkPos { x: 21, z: 5 });
         assert!(!Arc::ptr_eq(&village.chunk.read(), &w.template), "the village chunk is its own");

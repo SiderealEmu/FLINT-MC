@@ -457,7 +457,7 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
     if let Some(k) = killer.and_then(|k| cx.scene.get(k)).filter(|k| k.has(super::scene::Ent::CHARGED)) {
         if cx.mob_drops {
             let this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
-            let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };
+            let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
             let items = crate::game::loot::roll("charged_creeper/root", &ctx);
             if !items.is_empty() {
                 cx.push(Action::ChargedKill { creeper: k.id, pos: m.pos, items });
@@ -474,17 +474,23 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
     m.set_pose(super::data::pose::DYING);
 }
 
+/// What the loot table of a mob can ask about it.
+pub fn loot_this(m: &Mob, has_raid: bool) -> crate::game::loot::This {
+    let mut this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
+    if m.raider.is_some() {
+        this.raider = Some((has_raid, super::kinds::raider::is_captain(m)));
+    }
+    m.b.loot_this(m, &mut this);
+    this
+}
+
 /// `dropAllDeathLoot`: loot table, equipment, experience.
 fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
     let by_player = m.last_hurt_by_player_time > 0;
     let looting = d.attacker.and_then(|a| cx.scene.get(a)).map_or(0, |e| e.looting);
     if m.b.drops_loot(m) && cx.mob_drops {
         if m.loot_table().is_some() {
-            let mut this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
-            if m.raider.is_some() {
-                this.raider = Some(super::kinds::raider::loot_view(m, cx));
-            }
-            m.b.loot_this(m, &mut this);
+            let this = loot_this(m, super::kinds::raider::has_raid(m, cx));
             let attacker = d.attacker.and_then(|a| cx.scene.get(a)).map(|e| crate::game::loot::This {
                 on_fire: e.has(super::scene::Ent::ON_FIRE),
                 entity_type: Some(e.ty),
@@ -497,7 +503,7 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
                 origin: Some(m.pos),
                 this: Some(&this),
                 attacker: attacker.as_ref(),
-                random: crate::game::loot::Rand::seeded(m.death_loot.as_ref().map_or(0, |l| l.1)),
+                random: cx.scene.loot_dice(m.death_loot.as_ref().map_or(0, |l| l.1)),
                 ..Default::default()
             };
             let mut drops = m.loot_table().map(|t| crate::game::loot::roll(t, &ctx)).unwrap_or_default();
