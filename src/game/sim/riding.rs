@@ -157,7 +157,8 @@ impl Sim {
                 (m.yaw, m.pitch) = (yaw, pitch);
             }
         }
-        // ServerPlayer.startRiding: on the seat now, and the client is told where.
+        // ServerPlayer.startRiding: on the seat now, and the client is told where. Others get
+        // there with their first turn as a rider.
         if is_player {
             if let Some(pos) = self.seat_position(vehicle, passenger)
                 && let Some(p) = self.players.get_mut(&passenger)
@@ -173,17 +174,6 @@ impl Sim {
                 self.any_moved = true;
             }
             self.tell_rider(passenger, vehicle);
-        } else if heard
-            && let Some(pos) = self.seat_position(vehicle, passenger)
-            && let Some(m) = self.mobs.list.get_mut(&passenger)
-        {
-            // (One that comes into the world as a rider is seated by its first tick.)
-            m.pos = pos;
-            m.tracker.base = pos; // riders send no moves: a new viewer gets the seat
-            m.old_pos = pos;
-            m.vel = [0.0; 3];
-            m.fall_distance = 0.0;
-            self.reseat_riders_of(passenger);
         }
         // BDS 1.26.71: getting on is heard, whoever does it (on what is there already: not the
         // riders something came into the world with); Java's server makes no sound.
@@ -390,7 +380,7 @@ impl Sim {
 
     /// `getControllingPassenger` for mobs: the first passenger steers when it is a mob with AI
     /// (players steer only vehicles that let them).
-    fn update_controller(&mut self, vehicle: i32) {
+    pub(super) fn update_controller(&mut self, vehicle: i32) {
         let first = self.mobs.list.get(&vehicle).and_then(|v| v.passengers.first().copied());
         // Mob.getControllingPassenger: the first passenger if it is a mob (with AI or not) and
         // the vehicle has AI.
@@ -529,28 +519,27 @@ impl Sim {
         Some(spot.map_or(to, |c| [c[0], c[1] - h / 2.0, c[2]]))
     }
 
-    /// The riding part of a mob tick: passengers tick after the mobs they ride (vanilla
+    /// The riding part of a mob tick: passengers tick right after the mobs they ride (vanilla
     /// `tickPassenger`, vehicles first) and sit on their seats; players riding something get
-    /// off when sneaking. `ticking` says whether a mob is in a ticking chunk.
+    /// off when sneaking. `late`: the riders have no turn of their own to come.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn tick_riders(
         &mut self,
+        roots: &[i32],
+        late: bool,
         env: &super::mobs::Env,
         region: &Region,
         scene: &mut mob::Scene,
         out: &mut Vec<mob::Action>,
-        ticking: &dyn Fn(&Mob) -> bool,
+        awake: &super::mobs::Awake,
+        pass: &mut Option<super::stacks::Pass>,
     ) {
-        for p in self.players.values_mut() {
-            if p.boarding_cooldown > 0 {
-                p.boarding_cooldown -= 1;
-            }
-        }
         // (vehicle, passenger) pairs, vehicles before their passengers.
         let mut order = Vec::new();
-        let mut roots: Vec<i32> = self.mobs.list.values().filter(|m| m.vehicle.is_none() && !m.passengers.is_empty()).map(|m| m.id).collect();
-        roots.retain(|r| !self.mobs.had_turn.contains(r));
-        roots.extend(self.heavy_on_light());
-        for r in roots {
+        for &r in roots {
+            if self.mobs.had_turn.contains(&r) {
+                continue;
+            }
             // (A light entity's light riders have ticked with it.)
             let light = self.entities.contains_key(&r);
             let mut stack: Vec<(i32, i32)> = self.riders(r).iter().rev().filter(|p| !light || !self.entities.contains_key(p)).map(|&p| (r, p)).collect();
@@ -562,28 +551,8 @@ impl Sim {
                 stack.extend(self.passengers_of(p).into_iter().rev().map(|q| (p, q)));
             }
         }
-        // A saddle put on or taken off, a stick in the hand: who steers may change any time.
-        let ridden: Vec<i32> = self.players.values().filter_map(|p| p.vehicle).collect();
-        for v in ridden {
-            self.update_controller(v);
-        }
-        // Mobs whose vehicle is gone get off.
-        let orphans: Vec<i32> = self
-            .mobs
-            .list
-            .values()
-            .filter(|m| m.vehicle.is_some_and(|v| !self.riders(v).contains(&m.id)))
-            .map(|m| m.id)
-            .collect();
-        let mut quiet = orphans;
-        let mut off = Vec::new();
-        for p in self.players.values() {
-            if p.vehicle.is_some_and(|v| !self.riders(v).contains(&p.snap.id)) {
-                quiet.push(p.snap.id);
-            }
-        }
+        let (mut quiet, mut off) = (Vec::new(), Vec::new());
         let here = self.players.dim;
-        let mut pass = None;
         for (vehicle, passenger) in order {
             let vehicle_ok = self.mobs.list.get(&vehicle).map_or_else(|| self.entities.contains_key(&vehicle), |v| !v.removed);
             let light = self.entities.contains_key(&passenger);
@@ -595,17 +564,18 @@ impl Sim {
                 continue;
             }
             if light {
-                self.light_ride_tick(vehicle, passenger, vehicle_ok, &mut pass);
+                self.light_ride_tick(vehicle, passenger, vehicle_ok, pass);
                 continue;
             }
             if !vehicle_ok {
                 // Its mount went away in its tick just now. A younger rider's turn is still to
                 // come, and it takes it by itself.
                 self.stop_riding(passenger);
-                if passenger > vehicle
+                if late
+                    && passenger > vehicle
                     && let Some(m) = self.mobs.list.get_mut(&passenger)
                     && !m.removed
-                    && ticking(m)
+                    && awake.at(&self.cmd.forced, region, m.pos)
                     && !mob::vehicle::minecart::is_minecart(m.ty)
                     && !mob::projectile::sim_ticked(m.ty)
                 {
@@ -631,9 +601,11 @@ impl Sim {
                     continue;
                 }
                 // Entity.rideTick: no motion of its own, a normal tick, then the seat.
-                if ticking(m) && mob::vehicle::minecart::is_minecart(m.ty) {
+                let ticking = awake.at(&self.cmd.forced, region, m.pos);
+                self.mobs.shoves.forget(passenger);
+                if ticking && mob::vehicle::minecart::is_minecart(m.ty) {
                     self.tick_riding_cart(passenger, env, region, scene, out);
-                } else if ticking(m) && !mob::projectile::sim_ticked(m.ty) {
+                } else if ticking && !mob::projectile::sim_ticked(m.ty) {
                     // A rider steering its mount gets the mount lent for the tick: its goals
                     // plan and move with the mount's navigation (jockeys).
                     let steers = self.mobs.list.get(&vehicle).is_some_and(|v| v.controlled_by_mob && v.controller == Some(passenger));
@@ -643,10 +615,14 @@ impl Sim {
                     m.controlled = lent;
                     m.vel = [0.0; 3];
                     m.dry_below = dry_below;
+                    let start = out.len();
                     let mut cx = env.cx(region, scene, out);
                     mob::tick::tick(m, &mut cx);
                     if let Some(v) = m.controlled.take() {
                         self.mobs.list.insert(vehicle, v);
+                    }
+                    if out.len() > start && self.mobs.shoves.collect(out, start) {
+                        self.at_once(out, start, scene);
                     }
                 }
             }
@@ -664,6 +640,7 @@ impl Sim {
                     self.any_moved = true;
                 }
                 p.fall_distance = 0.0;
+                scene.player_went(passenger, pos, &p.listed);
             } else if let Some(m) = self.mobs.list.get_mut(&passenger) {
                 m.pos = pos;
                 m.tracker.base = pos; // riders send no moves: a new viewer gets the seat
@@ -701,9 +678,6 @@ impl Sim {
                 }
             }
         }
-        if let Some(p) = pass {
-            self.light_pass_over(p);
-        }
         for id in quiet {
             self.remove_vehicle(id);
         }
@@ -713,6 +687,19 @@ impl Sim {
             if self.vehicle_of(id).is_some() {
                 self.stop_riding(id);
             }
+        }
+    }
+
+    /// The end of the mobs' pass: those of `riding` whose vehicle is gone get off, as do such
+    /// players.
+    pub(super) fn riders_over(&mut self, mut riding: Vec<i32>, pass: Option<super::stacks::Pass>) {
+        if let Some(p) = pass {
+            self.light_pass_over(p);
+        }
+        riding.extend(self.players.values().filter(|p| p.vehicle.is_some()).map(|p| p.snap.id));
+        riding.retain(|&id| self.vehicle_of(id).is_some_and(|v| !self.riders(v).contains(&id)));
+        for id in riding {
+            self.remove_vehicle(id);
         }
     }
 

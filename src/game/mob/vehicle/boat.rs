@@ -433,9 +433,9 @@ fn client_moves(m: &mut Mob, b: &mut Boat, cx: &mut Cx, moves: Vec<ClientMove>) 
 
 /// `AbstractBoat.push`: boats shove only what floats at their height (other boats below
 /// their top, anything else no higher than their bottom).
-fn pushes(m: &Mob, e: &Ent) -> bool {
+fn pushes(m: &Mob, e: &Ent, there: &Aabb) -> bool {
     let bb = m.bb();
-    if is_boat(e.ty) { e.bb.min[1] < bb.max[1] } else { e.bb.min[1] <= bb.min[1] }
+    if is_boat(e.ty) { there.min[1] < bb.max[1] } else { there.min[1] <= bb.min[1] }
 }
 
 /// The end of `tick`: everything pushable that touches the boat either climbs aboard (mobs,
@@ -444,57 +444,45 @@ fn touch_entities(m: &mut Mob, cx: &mut Cx) {
     let area = m.bb().inflate(0.2_f32 as f64, -0.01_f32 as f64, 0.2_f32 as f64);
     let board = boat(m).is_none_or(|b| !client_driven(m, b));
     let mut seats = max_passengers(m).saturating_sub(m.passengers.len());
+    let mut empty = m.passengers.is_empty();
     let root = cx.scene.root(m.id, m.vehicle);
     let width = m.width();
-    let mut push = [0.0f64; 2];
-    for e in cx.scene.near(&area) {
-        if e.id == m.id || !e.pushable() || !e.bb.intersects(&area) {
+    let scene = cx.scene;
+    let team = if scene.teams.rules.is_empty() { None } else { scene.team_of(m) };
+    for (e, there) in scene.touching_now(&area, m.id) {
+        if !e.pushable() || motion::climbing(e, there.pos, cx.view) || !scene.teams.may_push(&team, &e.team) {
             continue;
         }
         // hasPassenger(this): what the boat itself rides.
         if m.vehicle == Some(e.id) {
             continue;
         }
-        let e_width = e.bb.max[0] - e.bb.min[0];
+        let e_width = there.bb.max[0] - there.bb.min[0];
         if board && seats > 0 && e.vehicle.is_none() && e_width < width && e.living() && !super::super::types::is(e.ty, "cannot_be_pushed_onto_boats") {
-            // entity.startRiding(this): the sim checks cooldowns and room again.
+            // entity.startRiding(this): right after this turn (`Sim::tick_mobs`), which checks
+            // cooldowns and room again.
             cx.push(Action::Mount { passenger: e.id, vehicle: m.id, force: false });
-            seats -= 1;
+            (seats, empty) = (seats - 1, false);
             continue;
         }
-        // Entity.push(entity): nothing between a mount and its riders, and a boat with
-        // someone aboard is not shoved.
-        if !pushes(m, e) || cx.scene.root(e.id, e.vehicle) == root {
+        // Entity.push(entity): nothing between a mount and its riders. Both move at once, but
+        // not one with somebody aboard.
+        if !pushes(m, e, &there.bb) || scene.root(e.id, e.vehicle) == root {
             continue;
         }
-        let (xa, za) = (e.pos[0] - m.pos[0], e.pos[2] - m.pos[2]);
-        let mut dd = xa.abs().max(za.abs());
-        if dd < 0.01_f32 as f64 {
-            continue;
+        let Some([x, z]) = motion::shove(there.pos, m.pos) else { continue };
+        if empty {
+            motion::nudge(m, [-x, -z]);
         }
-        dd = dd.sqrt();
-        let pow = (1.0 / dd).min(1.0);
-        let k = pow / dd * 0.05_f32 as f64;
-        let (xa, za) = (xa * k, za * k);
-        if is_boat(e.ty) {
-            // Both boats move at once, as in vanilla: the other one carries the shove into
-            // its own move if it ticks later (`Sim::tick_mobs` hands it over before that),
-            // and shoves back by the same rule in its own tick.
-            if m.passengers.is_empty() {
-                push[0] -= xa;
-                push[1] -= za;
+        if e.player {
+            // For the server's copy of its motion; its game moves it by itself.
+            if e.vehicle.is_none() {
+                cx.push(Action::Shove { player: e.id, vel: [x, 0.0, z] });
             }
-            if !e.has(Ent::RIDDEN) && e.pushable() {
-                cx.push(Action::Push { target: e.id, vel: [xa, 0.0, za] });
-            }
-        } else if m.passengers.is_empty() {
-            // A mob moves itself by the same rule in its own tick and shoves the boat back
-            // then (`push_entities`), so both halves of the boat's share land here.
-            push[0] -= xa * 2.0;
-            push[1] -= za * 2.0;
+        } else if !e.has(Ent::RIDDEN) {
+            cx.push(Action::Nudge { target: e.id, vel: [x, z] });
         }
     }
-    m.vel = [m.vel[0] + push[0], m.vel[1], m.vel[2] + push[1]];
 }
 
 pub struct BoatBehavior;

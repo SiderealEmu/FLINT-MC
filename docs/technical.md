@@ -597,9 +597,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   a comparator the fullness of a chest cart, activator rails shake riders out and switch
   hopper carts off, dispensers set carts on rails, and hoppers, droppers and crafters reach
   into chest carts, hopper carts and chest boats standing where a block inventory would be.
-  Carts tick one after another, in the order they joined the world, before the other mobs
-  (`sim/minecarts.rs`): each cart sees the carts before it where they now are, which is
-  what makes trains and collisions come out as in vanilla.
+  Carts have their turns among the mobs (`sim/minecarts.rs`), one after another, in the order
+  they joined the world: each sees those before it where they now are, which is what makes
+  trains and collisions come out as in vanilla.
 - Vanilla's `minecart_improvements` experiment, for worlds made with it
   (`initial_enabled_packs = "vanilla,minecart_improvements"` in flint.toml before the world
   is first made). Carts then follow the track rail by rail however fast they go
@@ -1626,6 +1626,14 @@ identity, so a login naming a player who is already on the console is taken as a
   killed. It counts how far they walk, how often they rest, what they are heard and seen doing
   and what they do to the player. Mobs roll dice, so it compares averages and only names what
   differs by far more than the scatter from run to run.
+- **Crowds.** Mobs, boats, minecarts and their riders have their turns one after another, in the
+  order they joined the world (`tick_mobs` in src/game/sim/mobs.rs). Whoever touches another in its
+  turn shoves it at once, so one that comes later moves on with it in the same tick, and runs into
+  those before it where they are by then (`Scene::touching_now`; what mobs think goes by the picture
+  from the start of the tick). A mob that a boat or a cart picks up has its turn as a rider right
+  there. [`shoves.txt`](../tools/parity/entities/shoves.txt) and the end of
+  [`tools/parity/search_order.py`](../tools/parity/search_order.py), 360 entities in each other for
+  40 ticks, come out the same as in vanilla to the last digit.
 - **Shoves.** [`tools/parity/push_sweep.py`](../tools/parity/push_sweep.py) has a player and mobs
   without AI touch in 31 ways (on a ladder, over a sneaker's head, shulkers, bats, sleeping foxes,
   mounts, small and large players, teams with each collision rule) and reads what each mob is
@@ -1697,9 +1705,7 @@ identity, so a login naming a player who is already on the console is taken as a
   ([`entities/`](../tools/parity/entities)): boats falling into water and settling, sliding
   on grass and ice, sunk rafts, streams, bubble columns, waterfalls, mobs boarding and
   boats being broken and two boats shoving each other apart all match vanilla tick for
-  tick, digit for digit. (A boat's shove reaches the other boat at once, as in vanilla:
-  the mob pass hands it over before that boat's own tick, and later boats see where the
-  earlier ones went.)
+  tick, digit for digit.
   [`tools/boat_bot.py`](../tools/boat_bot.py) (29 checks: placing, steering, refused moves,
   paddles, seats, breaking, the chest, a dispenser) passes against Flint and against the
   vanilla server alike, and `bboat.js` (30 checks) covers what Bedrock is shown and both
