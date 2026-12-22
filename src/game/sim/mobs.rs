@@ -830,6 +830,12 @@ impl Sim {
     /// death, drops and sounds. Returns whether it took the damage.
     #[allow(dead_code)] // the commands thread calls it
     pub(super) fn hurt_mob(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
+        self.hurt_mob_with(id, amount, attacker.map_or(mob::Damage::of(kind), |a| mob::Damage::by(kind, a)))
+    }
+
+    /// The same, for damage that comes from somewhere else than the attacker's hand.
+    pub(super) fn hurt_mob_with(&mut self, id: i32, amount: f32, d: mob::Damage) -> bool {
+        let mob::Damage { kind, attacker, .. } = d;
         if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) || !self.plugin_entity_damage(id, amount, kind, attacker) || self.breaking_denied_at(id, attacker) {
             return false;
         }
@@ -838,10 +844,6 @@ impl Sim {
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
-        let d = match attacker {
-            Some(a) => mob::Damage::by(kind, a),
-            None => mob::Damage::of(kind),
-        };
         let hurt = {
             let m = self.mobs.list.get_mut(&id).unwrap();
             let mut cx = env.cx(&region, &scene, &mut out);
@@ -1205,6 +1207,10 @@ impl Sim {
                             }
                         }
                     } else if self.players.contains_key(&target) {
+                        // (`DamageSource.getSourcePosition`: where whatever hit is.)
+                        let by_hand = damage.direct == damage.attacker;
+                        let pos = damage.pos.or_else(|| if by_hand { None } else { self.entity_pos(damage.direct?) });
+                        self.eng.damage_from = pos.map(|pos| super::shield::DamageFrom { pos, direct_living: damage.attacker.filter(|_| by_hand), piercing: false, along: None });
                         if self.hurt(target, amount, damage.kind, damage.attacker, 0.0) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
@@ -1839,23 +1845,6 @@ impl Sim {
         gear
     }
 
-    /// `LivingEntity.knockback` for a player (the client moves itself, so it gets the push).
-    pub(super) fn knock_player(&mut self, id: i32, strength: f64, mut x: f64, mut z: f64) {
-        let Some(p) = self.players.get(&id) else { return };
-        let strength = strength * (1.0 - p.attr(super::attribute::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0));
-        if strength <= 0.0 {
-            return;
-        }
-        while x * x + z * z < 1.0e-5 {
-            x = (fastrand::f64() - fastrand::f64()) * 0.01;
-            z = (fastrand::f64() - fastrand::f64()) * 0.01;
-        }
-        let len = (x * x + z * z).sqrt();
-        let (vx, vz) = (x / len * strength, z / len * strength);
-        let vy = if p.snap.pos.on_ground { strength.min(0.4) } else { 0.0 };
-        p.send(Event::Velocity([-vx, vy, -vz]));
-    }
-
     /// `HoglinBase.throwTarget`: toss a mob or a player a hoglin or zoglin hit, as far as its
     /// knockback resistance lets it go.
     pub(super) fn throw_target(&mut self, target: i32, t: mob::Throw) {
@@ -1889,7 +1878,12 @@ impl Sim {
         } else {
             return;
         };
-        self.push_entity(target, [0.0, lift * (1.0 - resistance).max(0.0), 0.0]);
+        let up = [0.0, lift * (1.0 - resistance).max(0.0), 0.0];
+        match self.players.get_mut(&target) {
+            // (Its client hears of it with the hurt.)
+            Some(p) => p.pushed(up),
+            None => self.push_entity(target, up),
+        }
     }
 
     /// A player hits a mob (vanilla `Player.attack` against a living entity).

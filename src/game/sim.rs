@@ -149,6 +149,10 @@ mod mob_shot_tests;
 #[cfg(test)]
 mod eye_tests;
 mod landing;
+mod player_motion;
+#[cfg(test)]
+mod player_motion_tests;
+pub use player_motion::Chime;
 #[cfg(test)]
 mod landing_tests;
 mod lightning;
@@ -1971,6 +1975,11 @@ impl Sim {
         melee::note_move(p, old, pos, self.tick);
         // Steps, swimming, splashes and landings are heard (`Entity.move`).
         self.player_move_events(id, old, pos);
+        let on_foot = pos.y == old.y && self.players.get(&id).is_some_and(|p| p.melee.grounded);
+        self.walked(id, [pos.x - old.x, pos.y - old.y, pos.z - old.z], [pos.x, pos.y, pos.z], on_foot);
+        if let Some(p) = self.players.get_mut(&id) {
+            p.melee.grounded = pos.on_ground;
+        }
         self.movement_stats(id, old, pos);
         let Some(p) = self.players.get_mut(&id) else { return };
         // Creative players on foot fall too, without the harm.
@@ -2090,6 +2099,8 @@ impl Sim {
             self.tick_raids();
             self.purge_tickets();
         }
+        // What hits and pushes since the last tick left players with, before they move on.
+        self.tell_speeds();
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
             self.sleep_tick(id);
@@ -2100,6 +2111,7 @@ impl Sim {
             self.player_stats_tick(id);
             self.player_fall_flying(id);
             self.player_environment(id);
+            self.player_server_motion(id);
             self.player_shoulders(id);
             self.tick_maps(id);
             self.campfire_burns(id);
@@ -2121,6 +2133,7 @@ impl Sim {
         } else {
             self.track_mobs();
         }
+        self.tell_speeds();
         self.track_entities();
         // The level's locator bar connections (vanilla updates them as entities move).
         self.tick_waypoints();
@@ -3556,6 +3569,7 @@ impl Sim {
         let rule = match kind {
             DamageKind::Drown => Some("drowning_damage"),
             DamageKind::Freeze => Some("freeze_damage"),
+            k if k.is_fall() => Some("fall_damage"),
             k if k.is_fire() => Some("fire_damage"),
             _ => None,
         };
@@ -3679,6 +3693,9 @@ impl Sim {
         match blocked {
             Some(b) if full => self.on_blocked(id, b),
             _ => self.broadcast(Event::Hurt { id, kind, attacker, pos }),
+        }
+        if full {
+            self.jolt(id, kind, attacker, from);
         }
         if dealt != 0.0 {
             self.record_damage(id, kind, dealt, attacker, direct, fell);

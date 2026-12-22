@@ -1425,6 +1425,13 @@ identity, so a login naming a player who is already on the console is taken as a
   who hears which sound and how loud, dripstone and icicle tips, sneaking on slime, landing
   on a block's edge. It passes against Flint and against the vanilla server alike; the
   Bedrock side is the script `landing` of `tools/bedrock_diff`.
+- **Players' motion.** [`tools/push_bot.py`](../tools/push_bot.py) (26 checks) looks at the
+  speed the server sends a player after each kind of damage, a zombie's blow, an arrow, a fall,
+  and another player's hit while it stands, jumps, has just landed, floats in water or climbs.
+  [`tools/steps_bot.py`](../tools/steps_bot.py) (23 checks) has one player walk over ten kinds
+  of floor, climb, wade, swim, fall into water and sneak while another listens: which sounds,
+  how loud, and that the walker is sent none of its own. Both pass against Flint and against
+  the vanilla server alike.
 - **Leads.** One scenario (`leads.txt`: 26 boats and mobs, 59 probes, 200 ticks, about
   9,500 recorded values) covers boats pulled over grass, water and ice and hanging in the
   air, a mob that cannot move being turned, leads that snap, a lead to a standing mob, four

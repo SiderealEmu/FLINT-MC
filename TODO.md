@@ -209,6 +209,11 @@ riding and jockeys.
   weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
   Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
   get a cooldown meter, since their game has none.
+- [x] Knockback starts from the speed vanilla's server keeps for a player (jumping, falling, on a
+  ladder, in water), and whatever hurts a player pushes them or stops them short as in vanilla
+  (mobs, thorns, potions, falling blocks, fire, poison, `/damage`)
+- [x] Other players hear a Java player's steps, climbing, swimming and splashes, as loud as in
+  vanilla
 - [x] Bedrock players see other players' raised shields, and what an arriving player wears
 - [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
   rules: crouching or crawling where there is no room to stand, the box and eyes follow)

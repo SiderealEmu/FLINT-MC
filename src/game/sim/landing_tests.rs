@@ -52,7 +52,7 @@ fn heard(evs: &[Arc<Event>]) -> (Vec<String>, Vec<String>) {
     let (mut java, mut bedrock) = (Vec::new(), Vec::new());
     for e in evs {
         match &**e {
-            Event::MobSound { java: j, .. } if !j.is_empty() && !j.contains("hurt") => java.push(j.to_string()),
+            Event::MobSound { java: j, .. } if !j.is_empty() && !j.contains("hurt") && !j.ends_with(".step") => java.push(j.to_string()),
             Event::PlayerBlockSound { name, block, .. } if *block == 0 => bedrock.push(name.to_string()),
             Event::PlayerBlockSound { name, block, .. } => bedrock.push(format!("{name} {}", registry().block_of(*block).name)),
             _ => {}
