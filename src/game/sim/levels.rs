@@ -385,7 +385,7 @@ impl Sim {
         // Leave the old level (and whatever the player rode there).
         self.remove_vehicle(id);
         self.close_screen(id, true);
-        self.stop_using(id);
+        self.cease_using(id);
         self.mobs.seen.remove(&id);
         self.mobs.grips.remove(&id);
         self.mobs.solids.feet.remove(&id);

@@ -19,6 +19,8 @@ pub struct Dig {
     pub face: u8,
     /// Last crack stage shown to others.
     pub stage: i8,
+    /// It ends by itself (`Dig::WhenDue`).
+    pub when_due: bool,
 }
 
 /// An item being used (eaten, drunk, a shield raised...).

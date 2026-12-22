@@ -101,8 +101,8 @@ pub struct Custom {
     pub requires_tool: bool,
     /// Its loot table, a data-pack path like vanilla's `blocks/stone` ("" drops nothing).
     pub loot: &'static str,
-    /// Whether it can be turned, and so which property its states have. (Stairs and halves
-    /// have vanilla's properties in place of that and of any of their own.)
+    /// Whether it can be turned, and so which property its states have. (Stairs, doors, rails and
+    /// the like have vanilla's properties in place of that and of any of their own.)
     pub turn: Turn,
     /// Whether it is a solid cube to look at, or lets sight and light through.
     pub look: Look,
@@ -360,6 +360,7 @@ impl Body {
             Shape::Slab => ("sculk_sensor", vec![("sculk_sensor_phase", "inactive"), ("power", "0"), wet]),
             Shape::Rod => ("lightning_rod", vec![("facing", ["east", "up", "south"][self.axis(stand.way)]), ("powered", "false"), wet]),
             Shape::Plant => ("sugar_cane", vec![("age", "0")]),
+            Shape::Thin => (FLAT, vec![("power", "0")]),
             Shape::Fence | Shape::Wall => {
                 // As the walls without a post that a Java client is shown for them, and one that
                 // joins nothing as a rod that stands: only real walls can be a post by themselves.
@@ -376,7 +377,9 @@ impl Body {
                 ("cobblestone_wall", props)
             }
             // (Theirs is that of `Shape::kin`, state by state.)
-            Shape::Stairs | Shape::Halves | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Gate | Shape::Pane => ("air", Vec::new()),
+            Shape::Stairs | Shape::Halves | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Gate | Shape::Pane | Shape::Plate(_) | Shape::Rail(_) => {
+                ("air", Vec::new())
+            }
         }
     }
 }
@@ -410,6 +413,12 @@ pub enum Shape {
     Wall,
     /// A pane, as of glass or iron bars, with the states of vanilla's.
     Pane,
+    /// A sheet on the ground, a sixteenth of a block high, that nobody bumps into: a pad, a cloth.
+    Thin,
+    /// A pressure plate with the states of vanilla's.
+    Plate(Presses),
+    /// A rail with the states of vanilla's.
+    Rail(Rails),
 }
 
 /// The four sides a fence, a wall or a pane can go on to, clockwise from the north.
@@ -424,6 +433,27 @@ pub enum Opens {
     Copper,
     /// By redstone alone, as iron does.
     Iron,
+}
+
+/// Which of vanilla's pressure plates a plugin's one is pressed like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Presses {
+    /// By anything at all, as one of wood.
+    Anything,
+    /// By players and mobs, as one of stone.
+    Beings,
+    /// By anything, with a signal as strong as there is much on it, as the one of gold.
+    Count,
+}
+
+/// Which of vanilla's rails a plugin's one works like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rails {
+    /// The plain one, which goes round corners.
+    Plain,
+    Powered,
+    Activator,
+    Detector,
 }
 
 /// The properties of vanilla's stairs, with their values, in the order of their states.
@@ -472,6 +502,35 @@ const WALL: &[(&str, &[&str])] = &[
     ("west", &["none", "low", "tall"]),
 ];
 
+/// Those of its pressure plates, and of the ones that count.
+const PLATE: &[(&str, &[&str])] = &[("powered", &["true", "false"])];
+const COUNTING_PLATE: &[(&str, &[&str])] = &[("power", &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"])];
+
+/// Those of its plain rails, and of the others, which go round no corners.
+const RAIL: &[(&str, &[&str])] = &[
+    (
+        "shape",
+        &[
+            "north_south",
+            "east_west",
+            "ascending_east",
+            "ascending_west",
+            "ascending_north",
+            "ascending_south",
+            "south_east",
+            "south_west",
+            "north_west",
+            "north_east",
+        ],
+    ),
+    ("waterlogged", &["true", "false"]),
+];
+const STRAIGHT_RAIL: &[(&str, &[&str])] = &[
+    ("powered", &["true", "false"]),
+    ("shape", &["north_south", "east_west", "ascending_east", "ascending_west", "ascending_north", "ascending_south"]),
+    ("waterlogged", &["true", "false"]),
+];
+
 impl Shape {
     /// The properties, with their values, of a shape whose blocks have the very states of a
     /// kind of vanilla block, and with them behave as that kind does. None for the others.
@@ -484,7 +543,11 @@ impl Shape {
             Shape::Gate => Some(GATE),
             Shape::Fence | Shape::Pane => Some(FENCE),
             Shape::Wall => Some(WALL),
-            _ => None,
+            Shape::Plate(Presses::Count) => Some(COUNTING_PLATE),
+            Shape::Plate(_) => Some(PLATE),
+            Shape::Rail(Rails::Plain) => Some(RAIL),
+            Shape::Rail(_) => Some(STRAIGHT_RAIL),
+            Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin => None,
         }
     }
 
@@ -505,10 +568,20 @@ impl Shape {
         self.place_of(name).map_or("", |(follow, values)| values[state / follow % values.len()])
     }
 
-    /// Whether its blocks have a property for redstone power, which changes nothing in how they
-    /// look.
+    /// Whether its blocks have a property for redstone power that changes nothing in how they
+    /// look: doors, trapdoors and fence gates.
     pub fn has_power(self) -> bool {
-        self.place_of("powered").is_some()
+        matches!(self, Shape::Door(_) | Shape::Trapdoor(_) | Shape::Gate)
+    }
+
+    /// Whether its blocks lie flat on the ground, where nobody bumps into them.
+    pub fn is_flat(self) -> bool {
+        matches!(self, Shape::Thin | Shape::Plate(_) | Shape::Rail(_))
+    }
+
+    /// Whether a plate is pressed in one of its states, or a rail has power.
+    pub fn is_on(self, state: usize) -> bool {
+        self.says(state, "powered") == "true" || !matches!(self.says(state, "power"), "" | "0")
     }
 
     /// The same state with redstone power or without; itself for a shape that has none.
@@ -562,7 +635,14 @@ impl Shape {
             Shape::Fence => Some(if template == "oak_planks" { "oak_fence" } else { "nether_brick_fence" }),
             Shape::Wall => Some("cobblestone_wall"),
             Shape::Pane => Some("iron_bars"),
-            _ => None,
+            Shape::Plate(Presses::Anything) => Some("oak_pressure_plate"),
+            Shape::Plate(Presses::Beings) => Some("stone_pressure_plate"),
+            Shape::Plate(Presses::Count) => Some("light_weighted_pressure_plate"),
+            Shape::Rail(Rails::Plain) => Some("rail"),
+            Shape::Rail(Rails::Powered) => Some("powered_rail"),
+            Shape::Rail(Rails::Activator) => Some("activator_rail"),
+            Shape::Rail(Rails::Detector) => Some("detector_rail"),
+            Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin => None,
         }
     }
 }
@@ -591,6 +671,9 @@ impl Look {
 /// The vanilla block whose form (what light, support, mobs and suffocation make of it) a
 /// plugin block has when light goes through it.
 const WINDOW: &str = "glass";
+
+/// The one whose form a sheet on the ground has.
+const FLAT: &str = "light_weighted_pressure_plate";
 
 /// How a plugin block can stand. A turned block has one state for each way, under the
 /// property vanilla's blocks of that kind have, with vanilla's values in vanilla's order.
@@ -642,7 +725,30 @@ pub fn install_custom(list: Vec<Custom>) -> bool {
 fn custom_list() -> &'static [Custom] {
     #[cfg(test)]
     {
-        static TEST: [Custom; 17] = [
+        /// What the flat ones have in common.
+        const FLAT_ONE: Custom = Custom {
+            name: "",
+            template: "stone",
+            hardness: Some(0.5),
+            blast_resistance: None,
+            emission: None,
+            tool: Some("pickaxe"),
+            tier: 0,
+            requires_tool: false,
+            loot: "",
+            plant: None,
+            growth: None,
+            turn: Turn::Fixed,
+            look: Look::SeeThrough,
+            shape: Shape::Thin,
+            fireproof: false,
+            holds: None,
+            keeps_data: false,
+            own: &[],
+            lights: &[],
+            waterlogs: false,
+        };
+        static TEST: [Custom; 23] = [
             // In the order of their ids, as plugin content is.
             Custom {
                 name: TEST_AXLE,
@@ -931,6 +1037,7 @@ fn custom_list() -> &'static [Custom] {
                 lights: &[],
                 waterlogs: true,
             },
+            Custom { name: TEST_PAD, template: "white_wool", tool: None, turn: Turn::Horizontal, loot: "flint_test:blocks/yard_pad", ..FLAT_ONE },
             Custom {
                 name: TEST_PANE,
                 template: "iron_block",
@@ -953,6 +1060,11 @@ fn custom_list() -> &'static [Custom] {
                 lights: &[],
                 waterlogs: true,
             },
+            Custom { name: TEST_PLATE, shape: Shape::Plate(Presses::Beings), loot: "flint_test:blocks/yard_plate", ..FLAT_ONE },
+            Custom { name: TEST_RAIL, shape: Shape::Rail(Rails::Plain), waterlogs: true, loot: "flint_test:blocks/yard_rail", ..FLAT_ONE },
+            Custom { name: TEST_BOOSTER, shape: Shape::Rail(Rails::Powered), waterlogs: true, loot: "flint_test:blocks/yard_rail_booster", ..FLAT_ONE },
+            Custom { name: TEST_DETECTOR, shape: Shape::Rail(Rails::Detector), waterlogs: true, loot: "flint_test:blocks/yard_rail_detector", ..FLAT_ONE },
+            Custom { name: TEST_SCALE, template: "iron_block", shape: Shape::Plate(Presses::Count), loot: "flint_test:blocks/yard_scale", ..FLAT_ONE },
             Custom {
                 name: TEST_HALVES,
                 template: "stone",
@@ -1072,6 +1184,20 @@ pub const TEST_FENCE: &str = "flint_test:yard_fence";
 pub const TEST_WALL: &str = "flint_test:yard_wall";
 #[cfg(test)]
 pub const TEST_PANE: &str = "flint_test:yard_pane";
+/// A cloth on the ground that turns, a plate that beings press and one that counts, and rails: a
+/// plain one, a powered one and one that notices carts.
+#[cfg(test)]
+pub const TEST_PAD: &str = "flint_test:yard_pad";
+#[cfg(test)]
+pub const TEST_PLATE: &str = "flint_test:yard_plate";
+#[cfg(test)]
+pub const TEST_SCALE: &str = "flint_test:yard_scale";
+#[cfg(test)]
+pub const TEST_RAIL: &str = "flint_test:yard_rail";
+#[cfg(test)]
+pub const TEST_BOOSTER: &str = "flint_test:yard_rail_booster";
+#[cfg(test)]
+pub const TEST_DETECTOR: &str = "flint_test:yard_rail_detector";
 
 pub mod flag {
     pub const AIR: u32 = 1;
@@ -1577,8 +1703,9 @@ mod tests {
     fn plugin_blocks_come_after_vanilla_as_copies_of_their_template() {
         let r = registry();
         // The axle lies three ways, dry or in water, and the crate turns six: twelve states,
-        // before the others' (ids in order).
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324));
+        // before the others' (ids in order). What lies flat comes last.
+        let flat = 4 + 2 + 16 + 20 + 24 + 24;
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
         assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 12, ids::JAVA_STATE_COUNT + 16));
@@ -1609,7 +1736,13 @@ mod tests {
                 (TEST_FENCE, oak),
                 (TEST_GATE, oak),
                 (TEST_HATCH, iron),
+                (TEST_PAD, r.block("white_wool").unwrap().default),
                 (TEST_PANE, iron),
+                (TEST_PLATE, ids::STONE),
+                (TEST_RAIL, ids::STONE),
+                (TEST_BOOSTER, ids::STONE),
+                (TEST_DETECTOR, ids::STONE),
+                (TEST_SCALE, iron),
                 (TEST_HALVES, ids::STONE),
                 (TEST_STAIRS, oak),
                 (TEST_WALL, ids::STONE)
@@ -1730,6 +1863,53 @@ mod tests {
         let is_in = |tag: &str, n: &str| crate::data::items::tags().block(tag).unwrap().contains(r.block_index(r.block(n).unwrap().base));
         assert!(is_in("fences", TEST_FENCE) && is_in("wooden_fences", TEST_FENCE) && is_in("walls", TEST_WALL) && !is_in("walls", TEST_FENCE));
         assert_eq!(Shape::Fence.kin("iron_block"), Some("nether_brick_fence"), "one that is not of wood joins those");
+    }
+
+    /// Plates and rails have vanilla's states, form, class and tags, and give off redstone as those
+    /// do. A sheet on the ground has the form of a plate that nothing presses.
+    #[test]
+    fn plates_and_rails_have_vanillas_states() {
+        use crate::data::{behavior, items};
+        let r = registry();
+        for (name, like) in [
+            (TEST_PLATE, "stone_pressure_plate"),
+            (TEST_SCALE, "light_weighted_pressure_plate"),
+            (TEST_RAIL, "rail"),
+            (TEST_BOOSTER, "powered_rail"),
+            (TEST_DETECTOR, "detector_rail"),
+        ] {
+            let (ours, theirs) = (r.block(name).unwrap(), r.block(like).unwrap());
+            assert_eq!((ours.state_count(), ours.default - ours.base), (theirs.state_count(), theirs.default - theirs.base), "{name}");
+            assert_eq!((r.acts_as(ours.default), r.info(ours.default).hardness), (like, 0.5));
+            let shape = custom(name).unwrap().shape;
+            for i in 0..ours.state_count() {
+                let (a, b) = (ours.base + i, theirs.base + i);
+                assert_eq!(r.props(a).collect::<Vec<_>>(), r.props(b).collect::<Vec<_>>());
+                assert_eq!((r.form_of(a), r.info(a).shape), (Some(b), r.info(b).shape));
+                assert!(r.shapes[r.info(a).shape as usize].is_empty(), "nobody bumps into one");
+                assert_eq!(shape.is_on(i as usize), r.prop(b, "powered").map_or(!matches!(r.prop(b, "power"), None | Some("0")), |v| v == "true"));
+                let facts = |s: u16| (behavior::signal_source(s), behavior::analog_output(s), behavior::push(s), behavior::fluid(s));
+                assert_eq!(facts(a), facts(b));
+            }
+            let index = |b: &BlockDef| r.block_index(b.base);
+            assert_eq!(items::block_extra(index(ours)).class, items::block_extra(index(theirs)).class);
+            assert_eq!(behavior::ignite_odds(index(ours)), behavior::ignite_odds(index(theirs)));
+            let kind = if shape == Shape::Rail(Rails::Plain) || like.ends_with("_rail") { "rails" } else { "pressure_plates" };
+            assert!(items::tags().block(kind).unwrap().contains(index(ours)), "{name}");
+        }
+        for (presses, like) in [(Presses::Anything, "oak_pressure_plate"), (Presses::Beings, "stone_pressure_plate")] {
+            assert_eq!(Shape::Plate(presses).kin("stone"), Some(like));
+        }
+        assert_eq!(Shape::Rail(Rails::Activator).kin("stone"), Some("activator_rail"));
+        assert_eq!(Shape::Rail(Rails::Activator).properties().unwrap().len(), r.block("activator_rail").unwrap().props.len());
+        let pad = r.block(TEST_PAD).unwrap();
+        assert_eq!((pad.state_count(), r.acts_as(pad.default), r.like(pad.default)), (4, TEST_PAD, None));
+        assert_eq!(r.form_of(pad.default), r.block(FLAT).map(|b| b.base));
+        assert_eq!(items::block_extra(r.block_index(pad.base)).class, "CarpetBlock");
+        assert!(!behavior::signal_source(pad.default) && r.shapes[r.info(pad.default).shape as usize].is_empty());
+        assert_eq!(behavior::push(pad.default), behavior::Push::Destroy);
+        let wool = r.block("white_wool").unwrap();
+        assert_eq!(behavior::ignite_odds(r.block_index(pad.base)), behavior::ignite_odds(r.block_index(wool.base)), "it burns as what it is made of");
     }
 
     /// A plugin's stairs and slabs have the states of vanilla's, and to all tables they are

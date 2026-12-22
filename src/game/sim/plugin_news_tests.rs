@@ -287,3 +287,45 @@ fn plugins_may_keep_the_sky_as_it_is() {
     assert_eq!(told(&mut s, &mut rx), ["rain is coming, but that is forbidden"]);
     assert!(!s.time.weather.raining && s.time.weather.rain_time > 100);
 }
+
+/// Whoever is about to press a plate is told of once: the plate asks again after a second when it
+/// was kept up, and does not ask while it is down.
+#[test]
+fn plugins_hear_who_steps_on_plates_and_may_keep_them_up() {
+    let Some((mut s, id, mut rx)) = heralded("news-plate") else { return };
+    let at = [2, -60, 2];
+    s.set_block(2, -60, 2, st("stone_pressure_plate", &[]), false);
+    s.set_block(5, -60, 2, st("oak_pressure_plate", &[]), false);
+    let powered = |s: &Sim, at: [i32; 3]| registry().prop(s.bs(at), "powered") == Some("true");
+    let stand = |s: &mut Sim, x: f64, ticks: u32| {
+        for _ in 0..ticks {
+            s.enter_player(id);
+            let from = s.players[&id].snap.pos;
+            s.moved(id, Pos { x, y: -60.0, z: 2.5, ..from });
+            s.player_environment(id);
+            s.run(1);
+        }
+    };
+    console(&mut s, "herald forbid pressing");
+    told(&mut s, &mut rx);
+    stand(&mut s, 2.5, 15);
+    let line = "p1000 steps on the stone pressure plate at 2 -60 2";
+    assert_eq!((told(&mut s, &mut rx), powered(&s, at)), (vec![format!("{line}, but that is forbidden")], false));
+    stand(&mut s, 2.5, 20);
+    assert_eq!((told(&mut s, &mut rx).len(), powered(&s, at)), (1, false));
+    console(&mut s, "herald allow pressing");
+    stand(&mut s, 2.5, 25);
+    assert_eq!((told(&mut s, &mut rx), powered(&s, at)), (vec![line.to_string()], true));
+    // An item presses one of wood. One of stone is not asked about it.
+    stand(&mut s, 0.5, 40);
+    assert!(!powered(&s, at));
+    for x in [2.5, 5.5] {
+        console(&mut s, &format!("summon item {x} -60.0 2.5 {{Item:{{id:\"minecraft:stone\"}}}}"));
+    }
+    told(&mut s, &mut rx);
+    for _ in 0..3 {
+        s.tick += 1;
+        s.tick_entities();
+    }
+    assert_eq!((told(&mut s, &mut rx), powered(&s, [5, -60, 2])), (vec!["an item steps on the oak pressure plate at 5 -60 2".to_string()], true));
+}

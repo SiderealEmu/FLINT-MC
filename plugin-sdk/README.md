@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.56.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.57.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -218,6 +218,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: `Cancel`, or another amount (`Change`) |
 | `on_target` | a mob goes after someone now | yes (it leaves them alone, and asks again after five seconds at the earliest) |
 | `on_mount`, `on_dismount` | a player or a mob is about to get on something, or got off | getting on: yes |
+| `on_plate_press` | somebody or something is about to press a pressure plate, vanilla's or a plugin's (a player comes as an entity of the kind `minecraft:player` with their player id) | yes (it stays up, and asks about the same one again after a second) |
 | `on_tame` | a player tamed an animal | |
 | `on_breed` | two animals had a young one, or laid eggs (`player` fed them) | (cancel the young one's `on_entity_spawn`) |
 | `on_weather_change` | the weather is about to turn: by itself, by a command, or after a night's sleep | yes (it stays as it is) |
@@ -1196,6 +1197,58 @@ content.block_with_cuts("gems", bricks, "ruby_brick", "Ruby Brick")
   panes join and knows only fences from all the rest, so one of them may look joined to a block
   of yours of another kind that it does not join.
 
+**What lies flat: rugs, pressure plates and rails.** Nobody bumps into these:
+
+```rust
+// A sheet a pixel high, which turns with who lays it.
+.block(CustomBlock::thin("ruby_rug", "Ruby Rug", include_bytes!("../assets/ruby_rug.png")).turns(BlockTurn::Horizontal))
+// A pressure plate only players and mobs press, with another picture while it is down.
+.block(
+    CustomBlock::pressure_plate("ruby_plate", "Ruby Pressure Plate", include_bytes!("../assets/ruby_plate.png"), PressedBy::Mobs)
+        .pressed(include_bytes!("../assets/ruby_plate_on.png")),
+)
+// A rail with a picture for the straight ones and one for corners, and one with redstone power.
+.block(CustomBlock::rail("ruby_rail", "Ruby Rail", include_bytes!("../assets/ruby_rail.png"), include_bytes!("../assets/ruby_rail_corner.png")))
+.block(CustomBlock::powered_rail("ruby_booster", "Ruby Powered Rail", include_bytes!("../assets/ruby_booster.png"), include_bytes!("../assets/ruby_booster_on.png")))
+```
+
+- A sheet lies on anything but air, as vanilla's carpets do, and drops when that goes, when a piston
+  pushes it or water comes. It is a block like any other: it may have a `model`, `turns`,
+  properties and light. One stands in it, not on it.
+- Pressure plates work as vanilla's: `PressedBy::Anything` as one of wood, `Mobs` as one of stone and
+  `Weight` as one of gold, whose signal grows with how many are on it. They give their redstone by
+  themselves, so they have no `emits_redstone`. `on_plate_press` says who presses one, and may keep
+  it up. The gems example's plate gives way to players who carry a ruby and to nobody else:
+
+  ```rust
+  fn on_plate_press(&mut self, _pos: BlockPos, block: String, by: Entity) -> Outcome {
+      let may = block != "gems:ruby_plate" || by.kind == "minecraft:player" && rubies(by.id) > 0;
+      if may { Outcome::Allow } else { Outcome::Cancel }
+  }
+  ```
+
+  It is asked when the plate goes down, not for whoever else gets onto one that is down.
+- Rails join each other and vanilla's, make corners and go up slopes, and carts run on them as on
+  vanilla's. `rail`, `powered_rail`, `activator_rail` and `detector_rail` do what vanilla's of that
+  name do; a powered rail hands its power on to others of its own kind only. Their pictures are
+  seen from above with the north at the top: one that runs from the north to the south, and one that
+  goes from the south round to the east. The powered ones have a second picture for when they have
+  power instead, and no corners. Water can stand in a rail. Its item is flat, with the picture of
+  the rail or that of `item_texture(png)`.
+- The states of plates and rails are vanilla's: `gems:ruby_plate[powered=false]`,
+  `gems:ruby_booster[powered=true,shape=ascending_north,waterlogged=false]`, and `power` from 0 to 15
+  for `Weight`. They are in the block tags vanilla's are in, such as `minecraft:rails`. They have no
+  model, no other pictures and no properties of their own, and no recipes until you add some.
+- Java has room for 76 looks of them, all plugins of a server together: a sheet takes one for each
+  way it turns and each value of its properties, a plate two, a plain rail ten and any other rail
+  twelve. A sheet past the last one is a full block for everybody, and a plate or rail looks like
+  vanilla's to Java players; the server's log says so. In water there is room for 25, which is two
+  kinds of rails: a third looks like vanilla's there, and like itself out of it.
+- Java players see them as pressed weighted plates, as tripwires tied to their hooks and in water as
+  kelp. The line around the one they point at is that of those. A tripwire breaks at a touch, so
+  a rail or rug shown as one may blink once when a player starts to dig it; it takes as long as
+  it has to all the same.
+
 **Blocks that stand in water.** Water washes round a vanilla slab or fence; round a block of
 yours it does when you say `.waterlogs()`:
 
@@ -1402,8 +1455,8 @@ Good to know:
   also with an error. Vanilla items are named in full: `minecraft:diamond`.
 - A solid block whose picture has clear places gets a warning in the log: it probably
   wants `see_through()`.
-- Not yet: fences, walls and panes, shapes of your own to walk against, and a block's own
-  behaviour beyond the events.
+- Not yet: buttons and torches, shapes of your own to walk against, and a block's own behaviour
+  beyond the events.
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
   collect the drops, and one plays the
@@ -2737,7 +2790,7 @@ The [`examples/`](examples) folder shows all of this.
   own lines for joining, leaving and dying, and switching plugins on and off.
 - [`herald`](examples/herald/src/lib.rs) tells whoever listens (`/herald listen`) what
   players and their animals get up to, from a bed to a storm, and `/herald forbid containers` (or `sleeping`, `riding`,
-  `hunting`...) keeps it from happening: a short example of each of those events.
+  `pressing`, `hunting`...) keeps it from happening: a short example of each of those events.
 - [`arena`](examples/arena/src/lib.rs) makes worlds while the server runs: an arena with a
   floor of glass that `/arena new` throws away and makes afresh, `/match`, which has
   everybody in it fight in two teams in a copy of it and counts who struck down whom, and

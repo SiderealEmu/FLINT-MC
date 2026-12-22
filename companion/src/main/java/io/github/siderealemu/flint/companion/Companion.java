@@ -16,6 +16,7 @@ import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.WallBlock;
+import net.minecraft.world.level.block.WeightedPressurePlateBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,9 +39,10 @@ public final class Companion {
      * block states in it, version 2 the states of leaves too, version 3 those of lightning
      * rods and sculk sensors as well, version 4 those of sugar canes, saplings and tripwires,
      * version 5 those of waxed copper stairs and slabs, version 6 those of doors, trapdoors and
-     * fence gates, version 7 those of walls and copper bars; they are laid out the same.
+     * fence gates, version 7 those of walls and copper bars, version 8 those of weighted pressure
+     * plates, tied tripwires and kelp; they are laid out the same.
      */
-    public static final int VERSION = 7;
+    public static final int VERSION = 8;
 
     private static final Logger LOG = LoggerFactory.getLogger("Flint companion");
     /** The states that carry a plugin block now, to forget them again. */
@@ -87,7 +89,7 @@ public final class Companion {
         return state.is(Blocks.NOTE_BLOCK) || block instanceof LeavesBlock || block instanceof LightningRodBlock || state.is(Blocks.SCULK_SENSOR)
             || state.is(Blocks.SUGAR_CANE) || block instanceof SaplingBlock || state.is(Blocks.TRIPWIRE) || block instanceof StairBlock
             || block instanceof SlabBlock || block instanceof DoorBlock || block instanceof TrapDoorBlock || block instanceof FenceGateBlock
-            || block instanceof WallBlock || block instanceof IronBarsBlock;
+            || block instanceof WallBlock || block instanceof IronBarsBlock || block instanceof WeightedPressurePlateBlock || state.is(Blocks.KELP);
     }
 
     /** Take the server's table. False when it is of a version this mod cannot read. */

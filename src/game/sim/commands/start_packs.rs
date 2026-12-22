@@ -485,6 +485,7 @@ mod tests {
     #[test]
     fn worlds_as_tall_as_they_get() {
         use crate::game::sim::ids;
+        use crate::world::chunk::{BLOCK_MIN_BITS, Blocks, Chunk};
         use crate::world::{dim::Dim, encode, min_y, height};
         let Some(dir) = own_process("worlds_as_tall_as_they_get") else { return };
         let flat = json!({"type": "minecraft:flat", "settings": {"biome": "minecraft:plains", "layers": [{"block": "minecraft:stone", "height": 3000}]}});
@@ -527,6 +528,13 @@ mod tests {
             let c = w.chunk_if_loaded(ChunkPos { x: 0, z: 0 }).unwrap();
             assert_eq!([(8, 2031, 8), (8, -2032, 8), (8, -2031, 8), (3, 968, 3), (3, 2032, 3), (3, -2033, 3)].map(|(x, y, z)| c.at(x, y, z)), [glow, glow, ids::AIR, data::blocks::registry().block("gold_block").unwrap().default, ids::AIR, ids::AIR], "{when}");
             assert_eq!([w.block_light(8, -2031, 8), w.block_light(8, 2025, 8), w.block_light(8, -2030, 8), w.sky_light(3, 1500, 3), w.sky_light(3, 967, 3)], [14, 9, 0, 15, 0], "{when}");
+            // A section's palette is sent in the order it has in memory, as on vanilla; saving
+            // puts it in the order of the blocks.
+            let mut c = Chunk::clone(&c);
+            for s in c.sections.iter_mut() {
+                let (pal, idx) = s.blocks.compact();
+                s.blocks = Blocks::from_compact(pal, idx, BLOCK_MIN_BITS);
+            }
             // The packet's heights take 12 bits each here, and its light 256 sections.
             let tail = encode::java_tail(&c);
             assert_eq!(tail[..4], [3, 5, 52, tail[3]], "three height maps, the first of 52 longs");

@@ -4,7 +4,7 @@
 //! - `/herald listen [player]` has you (or them) told of everything, until the same again;
 //! - `/herald forbid <what>` has it stopped from now on, `/herald allow <what>` lets it be
 //!   again. What can be forbidden: sleeping, teleporting, hunger, containers, riding, hunting
-//!   (mobs going after players) and weather (rain and thunder).
+//!   (mobs going after players), pressing (pressure plates) and weather (rain and thunder).
 //!
 //! Each event is one method: this is what a plugin that counts, rewards or forbids any of
 //! them starts from.
@@ -12,7 +12,7 @@
 use flint_plugin::prelude::*;
 use flint_plugin::storage;
 
-const RULES: [&str; 7] = ["sleeping", "teleporting", "hunger", "containers", "riding", "hunting", "weather"];
+const RULES: [&str; 8] = ["sleeping", "teleporting", "hunger", "containers", "riding", "hunting", "pressing", "weather"];
 
 struct Herald {
     forbidden: Vec<String>,
@@ -197,6 +197,10 @@ impl Plugin for Herald {
     fn on_dismount(&mut self, rider: Entity, vehicle: Option<Entity>) -> Outcome {
         self.say(&format!("{} gets off {}", who(&rider), vehicle.as_ref().map(who).unwrap_or("what is gone".into())));
         Outcome::Allow
+    }
+
+    fn on_plate_press(&mut self, pos: BlockPos, block: String, by: Entity) -> Outcome {
+        self.judge("pressing", &format!("{} steps on the {} at {}", who(&by), plain(&block), at(&pos)))
     }
 
     fn on_target(&mut self, mob: Entity, target: Entity) -> Outcome {

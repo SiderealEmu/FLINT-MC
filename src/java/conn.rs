@@ -1182,6 +1182,11 @@ struct Play {
     /// modifiers), which the client is not told meanwhile.
     slow_dig: Option<[i32; 3]>,
     slow_broke: Option<[i32; 3]>,
+    /// The client just took a plugin block for gone at the first tap, and is about to learn
+    /// better: until then it digs nothing.
+    slow_tap: Option<std::time::Instant>,
+    /// When it last swung its arm: it does so all the time while it digs.
+    swung: Option<std::time::Instant>,
     break_speed: Option<(f64, Vec<(String, f64, u8)>)>,
     /// The plugin block table version the client's companion mod read (0: a client
     /// without the mod), `plugin_blocks`.
@@ -1282,7 +1287,7 @@ impl Play {
             loaded: Default::default(),
             far_sent: HashSet::new(),
             viewer: Default::default(),
-            chunks_rx: join.world.chunks_ready(),
+            chunks_rx: Some(join.world.chunks_ready()),
             dim: join.dim,
             own: join.own.clone(),
             world: join.world.clone(),
@@ -1294,6 +1299,8 @@ impl Play {
             sneaking: false,
             slow_dig: None,
             slow_broke: None,
+            slow_tap: None,
+            swung: None,
             break_speed: None,
             companion: 0,
             has_pack: false,
@@ -1398,7 +1405,7 @@ impl Play {
         second.tick().await;
         let (mut received, mut average) = (0u32, 0f32);
         loop {
-            let deadline = self.tune_deadline();
+            let deadline = self.tune_deadline().into_iter().chain(self.slow_tap).min();
             tokio::select! {
                 n = self.c.sock.read_buf(&mut self.c.rd.buf) => {
                     let n = n?;
@@ -1487,6 +1494,7 @@ impl Play {
                 _ = async { match deadline { Some(d) => tokio::time::sleep_until(d.into()).await, None => std::future::pending().await } } => {}
             }
             self.tune_turn();
+            self.slow_tap_over();
             self.c.flush().await?;
             if self.kicked {
                 return Ok(());
@@ -1515,7 +1523,7 @@ impl Play {
         self.end_slow_dig();
         self.dim = c.dim;
         self.world = c.world.clone();
-        self.chunks_rx = c.world.chunks_ready();
+        self.chunks_rx = Some(c.world.chunks_ready());
         self.loaded.clear();
         self.far_sent.clear();
         self.view_for_world();
@@ -2125,12 +2133,12 @@ impl Play {
         }
     }
 
-    /// Send the chunks of `list` that are ready (the rest follow as they are generated).
+    /// Send the chunks of `list` that are ready (`chunks_ready` tells of the rest).
     fn send_chunks(&mut self, list: &[ChunkPos]) {
         let world = self.world.clone();
         // No more at once than the client has shown it takes in: the rest follow when it
         // confirms these (nearest first, so a player on the move gets what matters).
-        let room = self.chunk_room();
+        let room = self.chunk_room().min(self.tune.at_once());
         let real = self.real_chunks();
         let mut ready = Vec::new();
         for p in list {
@@ -2419,7 +2427,7 @@ impl Play {
                         // A plugin's block is dug by the server (`plugin_blocks`): the
                         // dig is to finish by itself, the client never says it has.
                         if self.begin_slow_dig([x, y, z]) {
-                            self.game.send(ToGame::Dig { id: me, action: Dig::Finish, x, y, z, face, seq: 0 });
+                            self.game.send(ToGame::Dig { id: me, action: Dig::WhenDue, x, y, z, face, seq: 0 });
                         }
                     }
                     2 => {
@@ -2429,7 +2437,8 @@ impl Play {
                     3 => self.game.send(dig(Dig::Finish)),
                     4 => self.game.send(ToGame::DropHeld { id: me, all: true }),
                     5 => self.game.send(ToGame::DropHeld { id: me, all: false }),
-                    6 | 7 => self.game.send(ToGame::ReleaseUse { id: me }),
+                    6 => self.game.send(ToGame::ReleaseUse { id: me }),
+                    7 => self.game.send(ToGame::CancelUse { id: me }),
                     8 => self.game.send(ToGame::SwapHands { id: me }),
                     9 => self.game.send(ToGame::Stab { id: me }),
                     _ => {}
@@ -2495,7 +2504,10 @@ impl Play {
                     self.game.send(ToGame::InteractEntity { id: me, target, hand: hand as u8, at });
                 }
             }
-            sb::PUNCH => self.game.send(ToGame::Swing { id: me, reset: true }),
+            sb::PUNCH => {
+                self.swung = Some(std::time::Instant::now());
+                self.game.send(ToGame::Swing { id: me, reset: true });
+            }
             sb::PLAYER_ABILITIES => {
                 let on = r.u8()? & 0x02 != 0;
                 self.flight.flying = on;

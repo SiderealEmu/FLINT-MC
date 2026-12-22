@@ -1,12 +1,13 @@
 //! Things that happen and that plugins hear of or may stop (plugin API 0.44): beds, teleports,
 //! hotbar slots, levels, hunger, crafting, enchanting, trading, advancements, containers,
-//! taming, breeding, riding, mobs' targets and the weather.
+//! taming, breeding, riding, pressure plates, mobs' targets and the weather.
 //!
 //! What a plugin may stop is asked at once. What it only hears of is kept (`News`) and told
 //! in order when the plugins have their turn in the tick, so no plugin runs in the middle
 //! of, say, a crafting click or a fight; it finds the world as it is by then.
 
 use super::plugins::{api_dim, api_pos, api_stack};
+use super::redstone::By;
 use super::*;
 use crate::game::menu::{MenuKind, Store};
 use crate::game::mob::errand::{self, Hunt};
@@ -15,6 +16,9 @@ use crate::world::dim::Dim;
 
 /// How long a mob that was told to leave someone alone does not ask about them again.
 const LEFT_ALONE: u64 = 100;
+
+/// How long a pressure plate that was kept up does not ask about the same one again.
+const KEPT_UP: u64 = 20;
 
 impl Sim {
     /// Plugins hear what happened since their last turn.
@@ -216,6 +220,40 @@ impl Sim {
             let v = self.api_entity(vehicle);
             self.plugins.news.push(News::Dismount(r, v));
         }
+    }
+
+    /// Someone is about to press a pressure plate: false when a plugin keeps it up, or did a
+    /// moment ago.
+    pub(super) fn plugin_plate_press(&mut self, p: [i32; 3], state: u16, by: By) -> bool {
+        if !self.plugins.wants(Ev::PlatePress) {
+            return true;
+        }
+        let (id, living) = match by {
+            By::Entity(id) => (id, self.players.contains_key(&id) || self.mobs.list.get(&id).is_some_and(|m| m.t.has(mob::MobType::LIVING))),
+            By::Shot(m) => (m.id, false),
+        };
+        if !living && Self::only_beings_press(state) {
+            // An item is on it together with whoever does press it, and they have their own turn.
+            return false;
+        }
+        let now = self.worlds.overworld.game_time();
+        let key = (self.dim(), p, id);
+        if self.plugins.kept_up.get(&key).is_some_and(|&until| now < until) {
+            return false;
+        }
+        let entity = match by {
+            By::Entity(id) => self.api_entity(id),
+            By::Shot(m) => Some(self.api_mob(m)),
+        };
+        let Some(entity) = entity else { return true };
+        let (at, block) = (api_pos(p, self.dim()), registry().block_of(state).id());
+        let goes = self.with_plugins(|rt, h| rt.on_plate_press(h, at, &block, &entity)).unwrap_or(true);
+        if !goes {
+            self.plugins.kept_up.retain(|_, until| now < *until);
+            self.plugins.kept_up.insert(key, now + KEPT_UP);
+        }
+        // (It may be another block by now, or pressed already.)
+        goes && self.bs(p) == state
     }
 
     /// After this level's mobs had their turn: plugins hear whom each goes after now, and

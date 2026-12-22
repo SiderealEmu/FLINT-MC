@@ -6,6 +6,7 @@ use super::projectile::bow_power;
 use super::redstone_tests::{sim, stack};
 use super::*;
 use crate::game::mob::projectile as pj;
+use crate::game::mob::track;
 use crate::game::mob::types_gen::{id as ty, meta};
 
 /// Projectiles of one type: (id, pos, vel, in_ground).
@@ -55,6 +56,21 @@ fn shoot_bow(s: &mut Sim, id: i32, ticks: u64) {
     assert!(s.players[&id].using.is_some(), "drawing");
     s.tick += ticks;
     s.stop_using(id);
+}
+
+/// `CANCEL_USE_ITEM`, and stepping into another world: the bow is lowered, and nothing flies.
+#[test]
+fn a_bow_is_lowered_without_a_shot() {
+    let mut s = sim("proj_lowered");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    give(&mut s, id, 0, stack("bow", 1));
+    give(&mut s, id, 1, stack("arrow", 2));
+    s.use_item(id, 0);
+    s.tick += 20;
+    s.handle(ToGame::CancelUse { id });
+    assert!(s.players[&id].using.is_none());
+    assert!(flying(&s, ty::ARROW).is_empty());
+    assert_eq!(count(&s, id, "arrow"), 2);
 }
 
 #[test]
@@ -183,6 +199,36 @@ fn players_shot_by_players_get_hurt_and_the_shooter_hears_it() {
     assert!(drain(&mut rxa).iter().any(|e| matches!(**e, Event::GameEvent { event: 6, .. })), "the ding");
 }
 
+/// Vanilla shows a thrown thing the moment it is there, so its bits are seen even when it
+/// hits something in the same tick.
+#[test]
+fn a_snowball_that_breaks_at_once_is_seen() {
+    let mut s = sim("snowball_at_once");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    give(&mut s, id, 0, stack("snowball", 16));
+    let p = s.players.get_mut(&id).unwrap();
+    p.snap.pos.pitch = 90.0;
+    p.snap.pos.y = -60.9;
+    drain(&mut rx);
+    s.use_item(id, 0);
+    s.tick += 1;
+    s.tick_mobs();
+    let told: Vec<_> = drain(&mut rx)
+        .iter()
+        .filter_map(|e| match &**e {
+            Event::MobsShown(l) => Some(("shown", l[0].id)),
+            Event::MobsHidden(l) => Some(("hidden", l[0])),
+            Event::MobUpdates(l) => l.iter().find_map(|u| match u {
+                track::MobUpdate::Event { id, event: 3 } => Some(("bits", *id)),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .collect();
+    let ball = told[0].1;
+    assert_eq!(told, [("shown", ball), ("bits", ball), ("hidden", ball)]);
+}
+
 #[test]
 fn snowballs_fly_with_their_own_gravity_and_break_on_the_ground() {
     let mut s = sim("proj_snowball");
@@ -297,8 +343,8 @@ fn tipped_arrows_carry_the_potion_colour_bedrock_knows() {
 /// Hold the use button on a crossbow for `ticks` player ticks (`onUseTick` each tick).
 fn charge_crossbow(s: &mut Sim, id: i32, ticks: u32) {
     s.use_item(id, 0);
-    for _ in 0..ticks {
-        s.crossbow_tick(id);
+    for held in 0..ticks {
+        s.crossbow_tick(id, held.into());
         s.tick += 1;
     }
     s.stop_using(id);
@@ -332,14 +378,14 @@ fn a_crossbow_loads_in_25_ticks_and_fires_a_crit_arrow() {
     give(&mut s, id, 0, stack("crossbow", 1));
     give(&mut s, id, 1, stack("arrow", 3));
     drain(&mut rx);
-    charge_crossbow(&mut s, id, 25);
+    charge_crossbow(&mut s, id, 24);
     assert!(super::projectile::charged(&s.players[&id].inv.slots[0]).is_empty(), "not loaded after 24 ticks of drawing");
     assert_eq!(count(&s, id, "arrow"), 3);
     let heard = sound_names(&mut rx);
     assert!(heard.contains(&"item.crossbow.loading_start") && heard.contains(&"item.crossbow.loading_middle"), "{heard:?}");
-    charge_crossbow(&mut s, id, 26);
+    charge_crossbow(&mut s, id, 25);
     let loaded = super::projectile::charged(&s.players[&id].inv.slots[0]);
-    assert_eq!(loaded.len(), 1, "loaded on the 25th tick");
+    assert_eq!(loaded.len(), 1, "loaded in 25 ticks (letting go is a tick of its own)");
     assert_eq!(count(&s, id, "arrow"), 2, "one arrow went in");
     assert!(sound_names(&mut rx).contains(&"item.crossbow.loading_end"));
     // Using it again fires.
@@ -367,7 +413,7 @@ fn multishot_loads_three_for_one_arrow_and_quick_charge_is_faster() {
     crate::game::enchant::write(&mut cb, "enchantments", &[(ms, 1), (qc, 3)]);
     give(&mut s, id, 0, cb);
     give(&mut s, id, 1, stack("arrow", 3));
-    charge_crossbow(&mut s, id, 11);
+    charge_crossbow(&mut s, id, 10);
     let loaded = super::projectile::charged(&s.players[&id].inv.slots[0]);
     assert_eq!(loaded.len(), 3, "Quick Charge III loads in 10 ticks, Multishot three arrows");
     assert_eq!(count(&s, id, "arrow"), 2, "for one arrow");

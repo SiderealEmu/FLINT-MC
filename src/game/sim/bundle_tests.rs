@@ -180,11 +180,13 @@ fn using_a_bundle_throws_its_stacks_out_one_by_one() {
     drain(&mut other);
     s.use_item(id, 0);
     assert!(s.players[&id].using.is_some());
-    assert_eq!(items_on_ground(&s), [("stone", 3)], "the first stack flies at once");
+    s.tick += 1;
+    s.bundle_use_tick(id);
+    assert_eq!(items_on_ground(&s), [("stone", 3)], "the first stack flies in the player's next tick");
     assert_eq!(inside(s.players[&id].inv.held()), [("dirt", 2), ("stick", 1)]);
     assert_eq!(sounds(&drain(&mut rx)), ["item.bundle.drop_contents"]);
     assert_eq!(sounds(&drain(&mut other)), ["item.bundle.remove_one", "item.bundle.drop_contents"]);
-    // Nothing more for ten ticks, then one every other tick.
+    // Nothing more for twelve ticks, then one every other tick.
     for _ in 0..11 {
         s.tick += 1;
         s.bundle_use_tick(id);

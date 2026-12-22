@@ -249,6 +249,7 @@ async function gems(c, run, pack, eye, start) {
   await gemCuts(c, run, eye, defs, files, reg, BigInt(start.runtime_entity_id))
   await gemDoors(c, run, eye, defs, files, reg, BigInt(start.runtime_entity_id))
   await gemFences(c, run, eye, defs, files, reg, BigInt(start.runtime_entity_id))
+  await gemFlat(c, run, eye, defs, files, reg, BigInt(start.runtime_entity_id))
   await gemMachine(c, run, eye)
   await gemCrusher(c, run, reg, eye)
   await gemWater(c, run, eye, defs)
@@ -913,6 +914,15 @@ async function gemSteer(c, run, eye) {
   check('once more lets them go, and the cog goes', short(locks()) === '[0]' && short(speeds()) === '[0.05,1]' && gone.some(t => t.includes('Test passed')), short(r) + ' ' + short(locks()) + ' ' + short(speeds()) + ' ' + short(gone))
 }
 
+// Slimes come up in a flat world, and strike whoever is not creative: take them away (one that is
+// killed leaves small ones; peace takes them all), and have no more of them come.
+async function noSlimes(run) {
+  await run('/gamerule spawn_mobs false')
+  const was = (await run('/difficulty')).join(' ').replace(/§./g, '').match(/(peaceful|easy|normal|hard)\b/i)
+  await run('/difficulty peaceful', 400)
+  await run('/difficulty ' + (was ? was[1].toLowerCase() : 'easy'))
+}
+
 // A shield of the plugin's own (API 0.56): the pack draws the game's shield with its picture on
 // the arm, and it stops a zombie's blow from ahead while the player sneaks, as vanilla's does.
 async function gemShield(c, run, eye, files) {
@@ -922,6 +932,7 @@ async function gemShield(c, run, eye, files) {
   check('the pack draws the ruby shield as the game does its own, with its picture', att.identifier === 'gems:ruby_shield' && (att.geometry || {}).default === 'geometry.shield' && files[`${look}.png`], short(att))
   const x = Math.floor(eye.x) + 0.5, z = Math.floor(eye.z) + 0.5, foe = '@e[type=zombie,tag=foe,limit=1]'
   const plain = r => r.join(' ').replace(/§./g, '')
+  await noSlimes(run)
   await run('/clear'); await run('/gamemode survival BedPlug')
   await run(`/tp BedPlug ${x} ~ ${z} 0 0`, 400)
   await run(`/summon minecraft:zombie ${x} ~ ${z + 2} {NoAI:1b,Tags:["foe"],equipment:{head:{id:"minecraft:stone_button"}}}`)
@@ -942,6 +953,7 @@ async function gemShield(c, run, eye, files) {
   check('it stops a blow while a Bedrock player sneaks, and the zombie burns for it', before < 20 && after === 20 && /: [1-9]\d*s/.test(fire) && /: [1-9]\d*/.test(worn), short([before, after, fire, worn]))
   input(c, eye, at()); await sleep(100)
   await run('/kill ' + foe); await run('/clear'); await run('/effect clear BedPlug'); await run('/gamemode creative BedPlug')
+  await run('/gamerule spawn_mobs true')
 }
 
 // Blocks light goes through (API 0.17). The grate is drawn with the holes of its picture;
@@ -1764,6 +1776,99 @@ async function gemFences(c, run, eye, defs, files, reg, rid) {
   await run('/clear')
 }
 
+// What lies flat (API 0.57): a rug, a pressure plate and two rails. How each state looks and lies is
+// worked out from the definitions and the pack as the game does, and held to what the state says.
+async function gemFlat(c, run, eye, defs, files, reg, rid) {
+  const plain = v => v && v.value !== undefined && v.type !== undefined ? plain(v.value) : Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v
+  const names = ['ruby_rug', 'ruby_plate', 'ruby_rail', 'ruby_booster']
+  const all = names.map(n => { const d = defs.find(b => b.name === 'gems:' + n); return d ? plain(d.state) : {} })
+  if (all.some(b => !b.permutations || !b.components)) { check('what lies flat is defined', false, short(all)); return }
+  const made = {}
+  for (const f of Object.keys(files).filter(f => f.startsWith('models/blocks/') && f.endsWith('.json'))) for (const g of JSON.parse(files[f])['minecraft:geometry']) made[g.description.identifier] = g.bones
+  const props = b => (b.properties || []).map(p => [p.name.replace('flint:', ''), p.enum])
+  const states = b => props(b).reduce((l, [name, values]) => l.flatMap(s => values.map(v => ({ ...s, [name]: v }))), [{}])
+  const holds = (cond, state) => { const m = /^query\.block_state\('flint:(\w+)'\) == '(\w+)'$/.exec(cond); if (!m) throw new Error('condition ' + cond); return state[m[1]] === m[2] }
+  // Where the four corners of a sheet of a geometry are, by its turn, in pixels of the block.
+  const corners = (g, ry) => {
+    const { origin: o, size: s, pivot, rotation } = made[g][0].cubes[0]
+    // (A geometry is seen from the other side: its x axis is the world's turned round.)
+    return [[0, 0], [1, 0], [0, 1], [1, 1]].map(([a, b]) => {
+      let [x, y, z] = [-(o[0] + a * s[0]), o[1] + s[1], o[2] + b * s[2]]
+      if (rotation) {
+        const r = -rotation[0] * Math.PI / 180, [py, pz] = [y - pivot[1], z - pivot[2]]
+        y = pivot[1] + py * Math.cos(r) - pz * Math.sin(r); z = pivot[2] + py * Math.sin(r) + pz * Math.cos(r)
+      }
+      for (let i = 0; i < ry; i++) [x, z] = [z, -x]
+      return [x, y, z].map(v => Math.round(v * 10) / 10)
+    })
+  }
+  const wrong = [], seen = []
+  for (const [i, b] of all.entries()) for (const s of states(b)) {
+    const parts = [b.components, ...b.permutations.filter(p => holds(p.condition, s)).map(p => p.components)]
+    const last = k => parts.map(p => p[k]).filter(v => v !== undefined).pop()
+    const g = last('minecraft:geometry').identifier, ry = (last('minecraft:transformation') || { RY: 0 }).RY, at = corners(g, ry)
+    const picture = last('minecraft:material_instances').materials['*'].texture, box = last('minecraft:selection_box').size
+    const [up, bend] = [/^ascending_(\w+)$/.exec(s.shape || ''), /^(north|south)_(east|west)$/.test(s.shape || '')]
+    const high = { north: p => p[2] === -8, south: p => p[2] === 8, east: p => p[0] === 8, west: p => p[0] === -8 }
+    const heights = at.map(p => i === 0 ? 1 : i === 1 ? (s.powered === 'true' ? 0.5 : 1) : up && high[up[1]](p) ? 17 : 1)
+    const other = i === 3 || i === 1 ? s.powered === 'true' : bend
+    if (short(at.map(p => p[1])) !== short(heights) || picture !== 'flint_gems_' + names[i] + (other ? '_top' : '') || last('minecraft:collision_box').enabled !== 0 ||
+      box[1] !== (up ? 8 : i > 1 ? 2 : heights[0])) wrong.push([names[i], s, g, ry, at, picture, box])
+    seen.push(i)
+  }
+  const counts = names.map((_, i) => seen.filter(k => k === i).length)
+  check('what lies flat looks and lies as each of its states says, and nobody bumps into it', !wrong.length && short(counts) === short([4, 2, 10, 12]), wrong.length + ' ' + short(counts) + ' ' + short(wrong.slice(0, 2)))
+  // A corner's picture goes from the south to the east and is turned from there; a straight one lies north to south.
+  const turns = Object.fromEntries(states(all[2]).map(s => [s.shape, (all[2].permutations.filter(p => holds(p.condition, s)).map(p => p.components['minecraft:transformation']).filter(Boolean).pop() || { RY: 0 }).RY]))
+  check('rails are turned the way they go', short([turns.north_south, turns.east_west, turns.south_east, turns.south_west, turns.north_west, turns.north_east]) === short([0, 3, 0, 3, 2, 1]), short(turns))
+  check('a rail is a flat picture in the hand', reg.some(i => i.name === 'gems:ruby_rail') && reg.some(i => i.name === 'gems:ruby_plate'), '')
+
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), at = { x: fx - 2, y: fy, z: fz }, spot = `${at.x} ${fy} ${at.z}`
+  const area = `/fill ${at.x - 1} ${fy} ${fz - 1} ${at.x + 1} ${fy + 2} ${fz + 1} minecraft:air`
+  const id = (name, s) => blockHashStates('gems:' + name, Object.fromEntries(Object.entries(s).map(([k, v]) => ['flint:' + k, v])))
+  const told = () => (c.got.update_block || []).filter(p => p.position.x === at.x && p.position.y === fy && p.position.z === at.z && p.layer === 0).map(p => p.block_runtime_id >>> 0)
+  // A rail laid beside one of vanilla's goes on to it.
+  await run('/clear'); await run(area)
+  await run(`/setblock ${at.x} ${fy - 1} ${at.z} minecraft:grass_block`)
+  await run(`/setblock ${at.x + 1} ${fy} ${at.z} minecraft:rail`)
+  const item = reg.find(i => i.name === 'gems:ruby_rail')
+  c.got.inventory_slot = []
+  await run('/give BedPlug gems:ruby_rail 4', 600)
+  const slot = item && (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id === item.runtime_id).pop()
+  if (!slot) { check('the rail is given', false, short(c.got.inventory_slot)); return }
+  c.queue('mob_equipment', { runtime_entity_id: rid, item: slot.item, slot: slot.slot, selected_slot: slot.slot, window_id: 'inventory' })
+  for (let i = 0; i < 4; i++) { input(c, eye, { yaw: 90, head_yaw: 90, pitch: 20 }); await sleep(50) }
+  c.got.update_block = []
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: { ...at, y: fy - 1 }, face: 1, hotbar_slot: slot.slot, hand: 'main_hand',
+      held_item: slot.item, player_pos: eye, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(500)
+  let got = told()
+  check('a Bedrock player lays a rail, which goes on to vanilla\'s', got[got.length - 1] === id('ruby_rail', { shape: 'east_west' }) &&
+    (await run(`/execute if block ${at.x + 1} ${fy} ${at.z} minecraft:rail[shape=east_west]`)).some(t => t.includes('Test passed')), short([got, id('ruby_rail', { shape: 'east_west' })]))
+  // One in water has the water on the second layer, as vanilla's rails.
+  await run(`/setblock ${spot} minecraft:air`)
+  c.got.update_block = []
+  await run(`/setblock ${spot} gems:ruby_booster[shape=north_south,waterlogged=true]`, 400)
+  got = told()
+  const wet = (c.got.update_block || []).filter(p => p.position.x === at.x && p.position.y === fy && p.layer === 1)
+  check('one in water has its water in the other layer', got[got.length - 1] === id('ruby_booster', { powered: 'false', shape: 'east_west' }) && wet.length === 1, short([got, wet]))
+  // The plate goes down under who carries a ruby, and says no to a pig.
+  await run(area)
+  await run(`/setblock ${spot} gems:ruby_plate`, 300)
+  c.got.update_block = []
+  await run(`/summon minecraft:pig ${at.x}.5 ${fy} ${at.z}.5 {NoAI:1b,Tags:["flat"]}`, 700)
+  const pig = told()
+  await run('/kill @e[tag=flat]', 200)
+  check('the plate stays up under a pig', !pig.length, short(pig))
+  await run(`/setblock ${spot} minecraft:light_weighted_pressure_plate`, 300)
+  c.got.update_block = []
+  await run(`/setblock ${spot} gems:ruby_plate[powered=true]`, 300)
+  got = told()
+  check('and is drawn as pressed when it is', got[0] === id('ruby_plate', { powered: 'true' }), short([got, id('ruby_plate', { powered: 'true' })]))
+  await run(area); await run('/kill @e[type=item]'); await run('/clear')
+}
+
 async function gemTurns(c, run, eye, defs, reg, rid) {
   const full = v => JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x.toString() : x)
   const def = n => { const d = defs.find(b => b.name === n); return d ? full(d.state) : '' }
@@ -1966,8 +2071,7 @@ async function openMenus(c, run) {
   }
   const close = async () => { c.queue('container_close', { window_id: win, window_type: 'container', server: false }); await sleep(400) }
   const look = i => [(box[i] || {}).network_id, (box[i] || {}).count, nameOf(box[i])]
-  // (Slimes come up in the flat world, and strike whoever is not creative.)
-  await run('/gamerule spawn_mobs false'); await run('/kill @e[type=slime]')
+  await noSlimes(run)
   await run('/gamemode survival'); await run('/clear')
   c.got.inventory_slot = []
   for (const [i, what] of ['diamond 5', 'stone 8', 'iron_sword', 'gold_ingot 9'].entries()) await run(`/item replace entity BedPlug hotbar.${i} with ${what}`, 250)
