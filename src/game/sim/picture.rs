@@ -127,6 +127,7 @@ impl Sim {
         holders.sort_unstable();
         holders.dedup();
         s.lead_holders = holders;
+        s.ships = self.ships();
         s.teams = self.scene_teams();
         s.sequences = Some(self.sequences.clone());
         s.open = self.openers.keys().copied().collect();

@@ -505,7 +505,7 @@ impl Host for Mock {
     }
     fn structure(&mut self, id: i32) -> Option<Structure> {
         let at = Location { dimension: Dimension::Overworld, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0 };
-        (id == 600).then_some(Structure { at, turn: Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, moving: true, blocks: 3 })
+        (id == 600).then_some(Structure { at, turn: Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, moving: true, blocks: 3, solid: false })
     }
     fn spawn_structure(&mut self, blocks: &[StructureBlock], at: Location) -> Result<i32, String> {
         self.log.push(format!("build {} at {} {} {}", blocks.len(), at.x, at.y, at.z));
@@ -518,6 +518,10 @@ impl Host for Mock {
     fn set_structure_clicks(&mut self, id: i32, blocks: &StructureClicks) -> Result<(), String> {
         let StructureClicks::These(these) = blocks else { return Err("all or none".into()) };
         self.log.push(format!("clicks {id} {:?}", these.iter().map(|p| (p.x, p.y, p.z)).collect::<Vec<_>>()));
+        Ok(())
+    }
+    fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), String> {
+        self.log.push(format!("solid {id} {solid}"));
         Ok(())
     }
     fn set_structure_block(&mut self, pos: StructurePos, block: Option<&str>) -> Result<(), String> {
@@ -2093,7 +2097,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.54.0", b"flint:plugin/server@0.54.9");
+    let (from, to) = (b"flint:plugin/server@0.55.0", b"flint:plugin/server@0.55.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -2112,7 +2116,7 @@ fn bad_plugin_files_are_refused() {
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.54.9, but this server has 0.54.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.55.9, but this server has 0.55.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.

@@ -45,6 +45,8 @@ pub(super) struct Mobs {
     /// What each player has to click on blocks of moving structures with
     /// (`sim/structure_clicks.rs`).
     pub grips: BTreeMap<i32, super::structure_clicks::Grips>,
+    /// Those that are solid, and what players have to stand on them (`structure_solids.rs`).
+    pub solids: super::structure_solids::Solids,
     /// The mobs with a shape of their own, and how many client entities each has beside its
     /// own on Java (`mob::body`).
     pub bodies: BTreeMap<i32, i32>,
@@ -1034,7 +1036,7 @@ impl Sim {
         self.tick_cat_spawner(&env);
         self.tick_village_siege(&env);
         self.tick_trader_spawner();
-        if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) && self.mobs.stacked.is_empty() && self.mobs.grips.is_empty() {
+        if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) && self.mobs.stacked.is_empty() && self.mobs.grips.is_empty() && self.mobs.solids.is_empty() {
             self.mobs.had_turn.clear();
             #[cfg(test)]
             if !self.turns_due {
@@ -2337,6 +2339,7 @@ impl Sim {
             self.broadcast(Event::MobUpdates(updates.into()));
         }
         self.track_grips();
+        self.track_solids();
         self.tell_minds();
         self.track_boss_bars();
     }

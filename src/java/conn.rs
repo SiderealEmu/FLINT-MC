@@ -6,6 +6,7 @@ use super::signed;
 use crate::config::Config;
 use crate::data::java_blocks::shown;
 use crate::data::{self, generated as ids};
+use crate::game::command_out::{CmdEvent, TeamInfo};
 use crate::game::{DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
 use crate::plugin::content;
@@ -21,6 +22,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use uuid::Uuid;
+
+/// The team of what must not shove the client's player (`Event::ShoveNobody`).
+const STILL: &str = "flint.still";
 
 mod blockfx;
 mod bossbars;
@@ -1163,6 +1167,9 @@ struct Play {
     keepalive_pending: Option<i64>,
     /// The client said where it is since its last tick ended (`receivedPositionThisTick`).
     moved_this_tick: bool,
+    /// For how many more of the client's ticks the game is told when one is over
+    /// (`ToGame::Stepped`): for a while after each `Event::Stamp`.
+    stamped: u8,
     /// Kicked: the disconnect packet is queued; close once it is written.
     kicked: bool,
     /// The view distance the game was told, and the client's "Allow Server Listings".
@@ -1260,6 +1267,7 @@ impl Play {
             placed: 0,
             keepalive_pending: None,
             moved_this_tick: false,
+            stamped: 0,
             kicked: false,
             chat_mode: 0,
             chat_index: 0,
@@ -2151,7 +2159,13 @@ impl Play {
                 self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                 self.update_chunks(false);
             }
-            sb::CLIENT_TICK_END => self.moved_this_tick = false,
+            sb::CLIENT_TICK_END => {
+                self.moved_this_tick = false;
+                if self.stamped > 0 {
+                    self.stamped -= 1;
+                    self.game.send(ToGame::Stepped { id: me });
+                }
+            }
             sb::MOVE_PLAYER_ROT if self.awaiting_tp == 0 => {
                 let (yaw, pitch) = (r.f32_be()?, r.f32_be()?);
                 if no_place([0.0; 3], yaw, pitch) {
@@ -2498,6 +2512,10 @@ impl Play {
                 let command = r.str(32767)?.to_string();
                 let track_output = r.bool()?;
                 self.game.send(ToGame::CartCommand { id: me, entity, command, track_output });
+            }
+            sb::PONG => {
+                let stamp = r.i32_be()? as u32;
+                self.game.send(ToGame::Stamp { id: me, stamp });
             }
             sb::PLAYER_INPUT => {
                 // Input: forward 1, backward 2, left 4, right 8, jump 16, shift 32, sprint 64.
@@ -3379,6 +3397,24 @@ impl Play {
                 self.pos = *pos;
                 self.teleport_by(*by, *rel);
                 self.update_chunks(false);
+            }
+            Event::Together(list) => {
+                self.c.send(cb::BUNDLE_DELIMITER, |_| {});
+                list.iter().for_each(|e| self.event(e));
+                self.c.send(cb::BUNDLE_DELIMITER, |_| {});
+            }
+            Event::ShoveNobody(list) => {
+                // `EntitySelector.pushableBy`: a team that never collides.
+                if !self.teams.contains(STILL) {
+                    let none = crate::text::Text::plain("");
+                    let info = TeamInfo { display: none.clone(), flags: 0, nametag: 1, collision: 1, color: 16, prefix: none.clone(), suffix: none };
+                    let members = list.iter().map(|u| u.to_string()).collect();
+                    self.event(&Event::Cmd(Arc::new(CmdEvent::Team { name: STILL.into(), method: 0, info: Some(info), members })));
+                }
+            }
+            Event::Stamp(n) => {
+                self.stamped = 100;
+                self.c.send(cb::PING, |b| b.i32_be(*n as i32));
             }
             Event::Turned { pos, by, rel } => {
                 (self.pos.yaw, self.pos.pitch) = (pos.yaw, pos.pitch);

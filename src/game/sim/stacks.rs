@@ -246,7 +246,8 @@ impl Sim {
             e.invulnerable_time -= 1;
         }
         e.ticks = e.ticks.wrapping_add(1);
-        self.in_room(id, pass, |s, room| match s.entities[&id].body {
+        let d = e.vel;
+        self.in_room(id, d, pass, |s, room| match s.entities[&id].body {
             Body::Falling(_) => s.tick_falling_block(id, room),
             Body::Tnt(_) => s.tick_tnt(id, room),
             Body::Item { .. } => s.tick_item(id, room),
@@ -254,8 +255,8 @@ impl Sim {
         });
     }
 
-    /// Runs `f` with what is around a light entity.
-    fn in_room(&mut self, id: i32, pass: &mut Pass, f: impl FnOnce(&mut Sim, &mut Room)) {
+    /// Runs `f` with what is around a light entity that moves by about `d`.
+    fn in_room(&mut self, id: i32, d: [f64; 3], pass: &mut Pass, f: impl FnOnce(&mut Sim, &mut Room)) {
         let mut room = Room { v: Live(&pass.world, &pass.near), solids: &pass.boxes, boxes: &mut pass.room, gone: &mut pass.gone };
         // `Entity.canCollideWith`: a boat does not stop what is in the same stack.
         let mut others = Vec::new();
@@ -264,6 +265,18 @@ impl Sim {
             others.extend(pass.solids.iter().filter(|s| s.0 != root).map(|s| s.1));
             room.solids = &others;
         }
+        // The solid structures of plugins stop it too.
+        let mut ships = Vec::new();
+        if !self.mobs.moving.is_empty()
+            && let Some(e) = self.entities.get(&id)
+        {
+            let area = super::around::around_move(&e.bb(), d);
+            self.ships().iter().for_each(|s| s.boxes(&area, &mut ships));
+            if !ships.is_empty() {
+                ships.extend_from_slice(room.solids);
+                room.solids = &ships;
+            }
+        }
         f(self, &mut room);
     }
 
@@ -271,7 +284,7 @@ impl Sim {
     pub(super) fn with_room(&mut self, id: i32, d: [f64; 3], f: impl FnOnce(&mut Sim, &mut Room)) {
         let Some(e) = self.entities.get(&id) else { return };
         let mut pass = self.pass_with(self.solids_in_box(&super::around::around_move(&e.bb(), d)));
-        self.in_room(id, &mut pass, f);
+        self.in_room(id, d, &mut pass, f);
         self.light_pass_over(pass);
     }
 

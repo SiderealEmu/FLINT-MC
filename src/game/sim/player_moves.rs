@@ -179,6 +179,7 @@ impl Sim {
         if let Some(p) = self.players.get(&id) {
             self.note_floating(id, 0.0, p.melee.stopped_below);
         }
+        self.stepped_on(id, pos);
         self.player_moved_along(id, pos, pos, Some(Went { to: at, asked: [0.0; 3], moved: [0.0; 3], fine: true }));
         if let Some(p) = self.players.get_mut(&id) {
             p.melee.grounded = pos.on_ground;
@@ -190,6 +191,9 @@ impl Sim {
     /// Whether what stands under player `p` holds it up right where it is.
     pub(super) fn held_up(&self, id: i32) -> bool {
         let Some(p) = self.players.get(&id) else { return false };
+        if self.on_structure(id) {
+            return true;
+        }
         let (at, reg) = (p.feet(), registry());
         // Mostly a whole block under the middle of the feet.
         if at[1] == at[1].floor() {

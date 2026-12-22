@@ -942,7 +942,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   on a block or an entity lies in the custom data vanilla's format has a place for in both
   (`flint:plugins`, one compound for each plugin), so saving, `/clone`, `/data` and moving
   structures take it along with no code of its own; a plugin block that only `keeps-data`
-  has a block entity for it. Clients are sent none of it. A block can
+  has a block entity for it. Clients are sent none of it.
+  A moving structure is drawn as block displays, which no game stands on. One made solid
+  (`game/sim/structure_solids.rs`) gives each Java player near it unseen shulkers in the places
+  of the blocks close to them: their game takes those for ground and walls and walks on them by
+  itself, with no answer from the server in between. The game does not take a player along with
+  such ground, so the server does: sideways by pushes that make up for the friction the game
+  takes off, up by dead shulkers round the player's legs that open by as much as the floor rises,
+  down likewise. Each tick's news go in one bundle with a ping, whose answer says which tick the
+  game had seen when the player took their next steps, so a slow connection does not blur where
+  they stand. Bedrock's blocks are entities that can be stood on, and players there are taken along
+  by their speed. Mobs and items see the structure's boxes among the world's when they move.
+  A block can
   have properties of its own (`lit`, `age`) beside the way it is turned, with pictures, a
   model and light for each value: they are states like any other in the block tables, one for
   each way to combine the values (`blocks::Stand::value` numbers them), each

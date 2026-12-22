@@ -2876,6 +2876,7 @@ impl pl::Host for Sim {
             turn: pl::Turn { x: tx, y: ty, z: tz, w: tw },
             moving: s.motion != Motion::Still,
             blocks: s.parts.len() as u32,
+            solid: s.solid().is_some(),
         })
     }
 
@@ -2908,6 +2909,22 @@ impl pl::Host for Sim {
         }
         s.set_clicks(matches!(blocks, pl::StructureClicks::All), &these);
         Ok(())
+    }
+
+    fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), String> {
+        let s = self.find_structure(id)?;
+        if s.solid().is_some() != solid {
+            s.set_solid(solid);
+            if solid {
+                self.solid_at_once();
+            }
+        }
+        Ok(())
+    }
+
+    fn structure_standing(&mut self, id: i32) -> Vec<i32> {
+        self.plug_find(id);
+        self.standing_on(id)
     }
 
     fn raycast_structures(&mut self, start: pl::Location, direction: pl::Vec3, distance: f64) -> Option<pl::StructureHit> {

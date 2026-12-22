@@ -244,6 +244,8 @@ pub struct Scene {
     players: Vec<u32>,
     /// The entities others collide with (few, so movers just walk this list).
     solids: Vec<u32>,
+    /// The solid structures of plugins, which mobs run into too.
+    pub ships: Vec<super::decor::solid::Ship>,
     /// Blocks whose container screen someone has open (`ContainerOpenersCounter` > 0).
     pub open: Vec<[i32; 3]>,
     /// Working beehives and bee nests with no room left, in rising order.

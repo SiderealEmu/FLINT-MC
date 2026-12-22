@@ -203,6 +203,7 @@ fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aa
 
 /// `getEntityCollisions`: the entities in `area` that `m` cannot go through.
 fn solid_entities(m: &Mob, scene: &super::Scene, area: &Aabb, out: &mut Vec<Aabb>) {
+    scene.ships.iter().for_each(|s| s.boxes(area, out));
     let vehicle = m.t.is_a(base::VEHICLEENTITY);
     let happy = m.ty == super::types_gen::id::HAPPY_GHAST;
     if !vehicle && !happy && scene.solids().len() == 0 {

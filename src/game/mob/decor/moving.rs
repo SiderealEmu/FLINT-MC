@@ -14,9 +14,10 @@
 //!   cannot be turned, so each goes round with the structure standing the nearest way that
 //!   blocks can stand (`turn::Quarter`).
 //!
-//! It passes through everything: nothing stands on it or is pushed by it. What its blocks
-//! hold can be reached and changed (`sim::structure_contents`), and players can click on
-//! those that take clicks (`sim::structure_clicks`).
+//! It passes through everything, unless it is made solid: then players and mobs stand on it,
+//! run into it and are carried along (`solid`, `sim::structure_solids`). What its blocks hold
+//! can be reached and changed (`sim::structure_contents`), and players can click on those that
+//! take clicks (`sim::structure_clicks`).
 
 use super::super::data::{Data, Synced, Value};
 use super::super::kinds::Kind;
@@ -24,6 +25,7 @@ use super::super::track::{MobSpawn, MobUpdate};
 use super::super::types_gen::{id, meta};
 use super::super::{Mob, slot};
 use super::display::read_block;
+use super::solid::Shape;
 use crate::data::{behavior, outlines};
 use crate::game::ItemStack;
 use crate::game::turn::{self, NO_TURN, Quarter, Quat};
@@ -96,8 +98,9 @@ pub enum Piece {
     /// The structure's own entity: not at all.
     Middle,
     /// One of its blocks: as this state, the middle of its bottom this far from where the
-    /// structure's own entity is said to be.
-    Block { state: u16, at: [f32; 3] },
+    /// structure's own entity is said to be. `tall`: how high it is to stand on (0: it is
+    /// not solid).
+    Block { state: u16, at: [f32; 3], tall: f32 },
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +110,8 @@ pub struct Moving {
     pub motion: Motion,
     /// Players can click on every part.
     pub all_click: bool,
+    /// What players and mobs stand on and run into (none: they go through it).
+    solid: Option<Arc<Shape>>,
     /// Goes up whenever it moves, turns or changes.
     pub version: u64,
     /// The parts by their place.
@@ -179,6 +184,7 @@ pub fn become_structure(m: &mut Mob, parts: Vec<Part>, turn: Quat, motion: Motio
         first: 0,
         changed: false,
         all_click: false,
+        solid: None,
         version: 0,
         parts,
         turn,
@@ -234,6 +240,7 @@ pub fn settle(m: &mut Mob) -> bool {
     let Some(s) = of_mut(m).filter(|s| s.changed) else { return false };
     s.changed = false;
     (s.drawn, s.room) = (visible(&s.parts), room(&s.parts));
+    s.solid = s.solid.is_some().then(|| s.shape());
     let now: Vec<([i32; 3], u16)> = s.drawn.iter().map(|&i| &s.parts[i as usize]).map(|p| (p.at, p.state)).collect();
     let was = std::mem::replace(&mut s.shown, now);
     if was.len() == s.shown.len() && was.iter().zip(&s.shown).all(|(a, b)| a.0 == b.0) {
@@ -298,6 +305,31 @@ impl Moving {
             p.click = these.contains(&p.at);
         }
         self.version += 1;
+    }
+
+    /// What of it players and mobs stand on and run into.
+    pub fn solid(&self) -> Option<&Arc<Shape>> {
+        self.solid.as_ref()
+    }
+
+    /// Let players and mobs stand on it and run into it, or not.
+    pub fn set_solid(&mut self, solid: bool) {
+        if solid != self.solid.is_some() {
+            self.solid = solid.then(|| self.shape());
+            self.version += 1;
+            // (Bedrock clients have it with the blocks.)
+            self.restated = (0..self.drawn.len() as u16).collect();
+        }
+    }
+
+    fn shape(&self) -> Arc<Shape> {
+        // (What is shut in by other blocks is nothing to run into.)
+        Arc::new(Shape::new(self.drawn.iter().map(|&i| &self.parts[i as usize]).map(|p| (p.at, p.state))))
+    }
+
+    /// It was made in this tick or so: players may not have it yet.
+    pub fn is_new(&self) -> bool {
+        self.age < 2
     }
 
     pub fn takes_clicks(&self) -> bool {
@@ -411,7 +443,8 @@ impl Moving {
         d.set_int(meta::DISPLAY_BRIGHTNESS_OVERRIDE, self.light[n]);
         d.set_float(meta::DISPLAY_VIEW_RANGE, VIEW_RANGE);
         let state = turn::turn_state(p.state, Quarter::nearest(self.lead_turn));
-        d.set_piece(Piece::Block { state, at: self.bottom(p, self.lead_turn).map(|v| v as f32) });
+        let tall = self.solid.as_ref().map_or(0.0, |s| s.tall(p.at));
+        d.set_piece(Piece::Block { state, at: self.bottom(p, self.lead_turn).map(|v| v as f32), tall });
         d.snapshot()
     }
 
@@ -495,6 +528,12 @@ pub fn relight(m: &mut Mob, light: impl Fn([i32; 3]) -> i32) {
 
 // ---------- what players are sent ----------
 
+/// The place of the block that one of a structure's client entities shows.
+pub fn block_shown(m: &Mob, entity: i32) -> Option<[i32; 3]> {
+    let (s, ids) = (of(m)?, ids(m));
+    ids.contains(&entity).then(|| s.shown.get((entity - ids.start) as usize).map(|p| p.0))?
+}
+
 /// The ids of a structure's client entities.
 pub fn ids(m: &Mob) -> Range<i32> {
     let first = of(m).map_or(0, |s| s.first);
@@ -574,7 +613,8 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
             out.push(MobUpdate::Data { id: first + n as i32, data: s.data(n), dirty, health: 0.0, max_health: 0.0 });
         }
     }
-    if s.flown && (s.motion == Motion::Still || s.age % BEDROCK_EVERY == 0) {
+    // (What players stand on goes with them.)
+    if s.flown && (s.motion == Motion::Still || s.age % BEDROCK_EVERY == 0 || s.solid.is_some()) {
         s.flown = false;
         for n in 0..s.drawn.len() {
             let p = s.bottom(&s.parts[s.drawn[n] as usize], s.turn);
@@ -614,6 +654,9 @@ pub fn save(m: &Mob, c: &mut Compound) {
     o.insert("turn", doubles(&s.turn));
     if s.all_click {
         o.insert("all_click", Tag::Byte(1));
+    }
+    if s.solid.is_some() {
+        o.insert("solid", Tag::Byte(1));
     }
     match s.motion {
         Motion::Still => {}
@@ -663,6 +706,7 @@ pub fn load(m: &mut Mob, c: &Compound) {
     become_structure(m, parts, turn::normal(read_doubles(o, "turn").unwrap_or(NO_TURN)), motion);
     if let Some(s) = of_mut(m) {
         s.all_click = o.int("all_click").is_some_and(|c| c != 0);
+        s.set_solid(o.int("solid").is_some_and(|c| c != 0));
     }
 }
 
@@ -732,7 +776,7 @@ mod tests {
         assert!(list[0].uuid != list[1].uuid && list[0].uuid != m.uuid);
         let d = &list[1].data;
         assert_eq!(vec3(d, meta::DISPLAY_TRANSLATION), [1.5, -0.5, -0.5]);
-        assert_eq!(d.piece, Some(Piece::Block { state: block("oak_log"), at: [2.0, -0.5, 0.0] }));
+        assert_eq!(d.piece, Some(Piece::Block { state: block("oak_log"), at: [2.0, -0.5, 0.0], tall: 0.0 }));
     }
 
     /// Java clients are told once every few ticks where it will be; Bedrock ones every other

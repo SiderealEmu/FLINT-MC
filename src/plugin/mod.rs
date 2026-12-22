@@ -645,6 +645,12 @@ pub trait Host {
     fn set_structure_clicks(&mut self, id: i32, blocks: &StructureClicks) -> Result<(), String> {
         Err("not supported".into())
     }
+    fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn structure_standing(&mut self, id: i32) -> Vec<i32> {
+        Vec::new()
+    }
     fn raycast_structures(&mut self, start: Location, direction: Vec3, distance: f64) -> Option<StructureHit> {
         None
     }

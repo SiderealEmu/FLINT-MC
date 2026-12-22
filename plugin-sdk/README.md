@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.54.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.55.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -406,7 +406,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   it pushes), `take_fluid` and `place_fluid` (as a bucket does): see [machines](#machines).
 - **Structures that move:** `lift_structure`, `spawn_structure`, `drive_structure`,
   `move_structure`, `land_structure`, `get_structure`, `structure_blocks`, `structures`:
-  blocks that move and turn as one, with clicks on them (`set_structure_clicks`,
+  blocks that move and turn as one, also to stand on and ride (`set_structure_solid`,
+  `structure_standing`), with clicks on them (`set_structure_clicks`,
   `raycast_structures`), changes to them (`StructurePos::set_block`) and what they hold
   (`StructurePos::items`, `insert`, `extract`; see [structures](#structures-that-move)).
 - **Lines:** `raycast(start, direction, distance, stops, ignore)` finds the first block or
@@ -1615,9 +1616,9 @@ fn on_structure_arrive(&mut self, id: i32) -> Outcome {
   keeps it. It goes on moving after a restart, but its id is a new one: keep the `uuid`
   that `get_entity` gives, and find it again among `structures()`. It waits where the
   world ahead of it is not loaded.
-- **It is not solid.** Players and mobs pass through it, nobody can stand on it or ride it,
-  and its blocks do nothing by themselves until they are put down: no redstone, no hoppers, no
-  screens. A plugin can make them do something, see below.
+- **Players and mobs pass through it** unless you make it solid, see below. Its blocks do
+  nothing by themselves until they are put down: no redstone, no hoppers, no screens. A plugin
+  can make them do something, see [further below](#clicks-and-chests-on-the-way).
 - Java players see it move and turn smoothly, for one small packet every five ticks however
   many blocks it has, and one more for each block while it turns. Bedrock cannot show a block
   at any angle but its own: there each block goes round the middle but stands the nearest
@@ -1626,8 +1627,49 @@ fn on_structure_arrive(&mut self, id: i32) -> Outcome {
 - Only blocks one could see are sent (not those shut in on all six sides). Signs, chests, beds
   and other blocks that a game draws in a way of its own may show plain or not at all while
   they move.
-- Checked so far with tests on the server and scripted clients of both editions, and not yet
-  in a real game.
+- Seen in the official Java game: lifted, moved, turned and put down. On Bedrock checked with
+  scripted clients only.
+
+#### Lifts, ships and trains
+
+`set_structure_solid(id, true)` makes a structure as solid as the world: players, mobs and
+items stand on it, bump into it and go along as it moves.
+
+```rust
+let lift = server::lift_structure(&platform, middle)?;
+server::set_structure_solid(lift, true)?;
+server::move_structure(lift, up, Turn::NONE, 60)?;
+```
+
+```rust
+// Off it goes once somebody is on board.
+let aboard = server::structure_standing(ship).iter().any(|&id| server::get_player(id).is_some());
+if aboard {
+    server::drive_structure(ship, StructureMotion::going(Direction::North, 0.3))?;
+}
+```
+
+- Players walk, jump and sneak on it as on the ground, however it goes: sideways, up, down,
+  round, or all at once. One that comes up from below picks them up, and its walls push them. It
+  carries players up by at most half a block a tick (ten blocks a second), and any other way as
+  fast as it goes.
+- Make it solid in the same event that lifts it: whoever stood on the blocks stands on the
+  structure then, and on the blocks again once it is put down.
+- `structure_standing(id)` says who is on it: the entity ids of players, mobs and items, also of
+  who has just jumped.
+- Whole blocks are solid as they are. Others are as solid as the halves of a block they fill (a
+  slab, stairs, a chest), a fence or a wall is a block and a half high, and carpets, plates,
+  torches and plants are not solid. While it turns, its blocks are upright cubes round where they
+  are, so walls are a bit rough then, and it has to turn round an upright line for anyone to stay
+  on it.
+- A player's view does not turn with it. Mobs stay on it but find no way on it, and arrows fly
+  through it.
+- It is saved with the structure, and costs little: each player near one gets an unseen box for
+  each block close to them, up to 160, and nobody else gets any.
+- **Java:** walked, jumped and ridden on in the official game, at up to ten blocks a second in
+  each direction. **Bedrock:** its blocks are said to be as solid as boats, and players are taken
+  along by their speed, so they may slip a little when it starts, stops or turns, and stay behind
+  when they jump on a fast one. That was tried with scripted clients only.
 
 #### Clicks and chests on the way
 

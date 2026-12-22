@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.54.0";
+pub const API_VERSION: &str = "0.55.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -2189,6 +2189,14 @@ impl server::Host for State {
 
     fn set_structure_clicks(&mut self, id: i32, blocks: StructureClicks) -> Result<(), String> {
         self.host().set_structure_clicks(id, &blocks)
+    }
+
+    fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), String> {
+        self.host().set_structure_solid(id, solid)
+    }
+
+    fn structure_standing(&mut self, id: i32) -> Vec<i32> {
+        self.host().structure_standing(id)
     }
 
     fn raycast_structures(&mut self, start: Location, direction: Vec3, distance: f64) -> Option<StructureHit> {
