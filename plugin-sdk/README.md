@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.23.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.24.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -222,6 +222,14 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   `item` (a plugin item keeps its own id), and `set_item_entity` changes that stack in
   place (count 0 removes it). `spawn_model`, `pose_model` and `spin_model` put models of
   your own into the world and turn them (see [models](#models-that-turn-and-spin)).
+- **Riding:** `mount(entity, vehicle)` seats a player or mob on any entity that takes
+  riders (a display or a model of your own too), `dismount` gets it off, `vehicle` and
+  `passengers` say who rides what. `held_keys(player)` gives the movement keys a rider
+  holds (forward, backward, left, right, jump, sprint) on both editions, so a plugin can
+  steer a vehicle of its own: read them each tick and `teleport` the vehicle; the riders
+  come along. Sneaking always gets a player off. On Bedrock the keys are followed only
+  while the player rides something, in any seat; on foot they read as none. (The gems
+  example's `/gems ride`.)
 - **Effects:** `add_effect`, `remove_effect`, `clear_effects`, `effects`, for players and
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
 - **Blocks:** `get_block`, `set_block`, `set_block_property`, `break_block` (with or without drops),
@@ -1405,7 +1413,7 @@ The [`examples/`](examples) folder shows all of this.
   and a candied ruby that work by themselves, ruby ore that drops rubies, a glowing
   block of ruby, a ruby pillar that lies like a log, a gem cutter that faces the player
   who placed it (with a ruby cog on its front that spins while it cuts, and `/gems cog`
-  for one over your head) and, powered, digs the block in front of it into the chest behind
+  for one over your head, `/gems ride` for one you ride and steer) and, powered, digs the block in front of it into the chest behind
   it, a gem crusher that holds items, works with hoppers, glows while it works and makes rubies of ruby ore, a ruby grate one can see through, a drive shaft that is not
   drawn itself but has a rod turning in its place, an icon that `/gems count` puts into its answer, `/gems look`, which tells what
   you point at, `/gems water`, which tells what you stand in and where it flows, and `/gems

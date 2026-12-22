@@ -1734,7 +1734,7 @@ impl Sim {
             ToGame::SteerBoat { id, keys } => self.steer_boat(id, keys),
             ToGame::Input { id, keys, stick, server } => {
                 if let Some(p) = self.players.get_mut(&id) {
-                    p.ride_keys = keys & 31;
+                    p.ride_keys = keys & 63;
                     p.ride_stick = stick.map(|s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 });
                     p.server_steers = server;
                 }

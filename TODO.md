@@ -363,6 +363,10 @@ side ([guide](plugin-sdk/README.md)).
   their own, posed any way and spinning smoothly (shafts, cogs, wheels), on both editions
   (Java item displays with a pack model; a Bedrock entity type of the plugin's own spun by
   the client). Tested with scripted clients; the official games still to be tried.
+- [x] Riding for plugins: seat a player or mob on any entity that takes riders (a display or
+  a model of the plugin's own too), and read the movement keys a rider holds, on both
+  editions, so plugins can make vehicles. Tested with a scripted Java client; Bedrock and
+  the official games still to be tried.
 - [x] Plugin blocks light goes through, on both editions: see-through ones (holes or tints
   in their pictures) and ones that are not drawn, for a model to turn in their place.
   Light, redstone, mob spawning and suffocation treat them like glass. Tested with
