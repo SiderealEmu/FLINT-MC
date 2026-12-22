@@ -1433,13 +1433,13 @@ fn plugins_bring_their_own_items() {
         distance: 3.5,
     });
     let on_way = "msg 1 §d3 blocks are on their way";
-    assert_eq!(run(&mut rt, &mut g, "lift")[1..], ["lift 3 round 4 1 4", "send 600 to 4.5 6.5 4.5 turned 0.00 0.00 0.00 1.00 in 40", on_way]);
+    assert_eq!(run(&mut rt, &mut g, "lift")[1..], ["lift 3 round 4 1 4", "solid 600 true", "send 600 to 4.5 6.5 4.5 turned 0.00 0.00 0.00 1.00 in 40", on_way]);
     rt.on_structure_arrive(&mut g, 601);
     assert!(g.take().is_empty(), "not one it sent");
     rt.on_structure_arrive(&mut g, 600);
     rt.on_structure_arrive(&mut g, 600);
     assert_eq!(g.take(), ["land 600"], "once");
-    assert_eq!(run(&mut rt, &mut g, "swing")[1..], ["lift 3 round 4 1 4", "send 600 to 4.5 1.5 4.5 turned 0.71 0.00 0.00 0.71 in 40", on_way]);
+    assert_eq!(run(&mut rt, &mut g, "swing")[1..], ["lift 3 round 4 1 4", "solid 600 true", "send 600 to 4.5 1.5 4.5 turned 0.71 0.00 0.00 0.71 in 40", on_way]);
     g.blocks.insert((0, 0, 0), "minecraft:stone".into());
     rt.on_structure_arrive(&mut g, 600);
     g.blocks.remove(&(0, 0, 0));
@@ -1447,7 +1447,7 @@ fn plugins_bring_their_own_items() {
     assert_eq!(g.take(), ["land 600", "send 600 to 4.5 1.5 4.5 turned 0.00 0.00 0.00 1.00 in 40", "land 600"]);
     // A cart: a click on its lever sets it off and another stops it; its barrel takes what
     // they hold, and gives it back to an empty hand.
-    let made = ["build 5 at 0.5 -59.5 2.5", "clicks 610 [(-1, 1, 0), (1, 1, 0)]", "msg 1 §dA cart (entity 610): use its lever and its barrel"];
+    let made = ["build 5 at 0.5 -59.5 2.5", "clicks 610 [(-1, 1, 0), (1, 1, 0)]", "solid 610 true", "msg 1 §dA cart (entity 610): use its lever and its barrel"];
     assert_eq!(run(&mut rt, &mut g, "cart"), made);
     let click = |structure: i32, x: i32, block: &str, attack: bool| {
         let at = Vec3 { x: 0.5, y: -58.5, z: 2.0 };

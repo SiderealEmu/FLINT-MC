@@ -1068,6 +1068,13 @@ impl Sim {
         if self.tell_footing(id, f, out, (gone, shown, updates), moves) {
             f.asked.push_back(now);
         }
+        // (One that never answers, or never says where it is, does not pile them up.)
+        if f.asked.len() > TRAIL {
+            f.asked.pop_front();
+        }
+        if f.pushes.len() > TRAIL {
+            f.pushes.pop_front();
+        }
         true
     }
 

@@ -253,7 +253,7 @@ async function gems(c, run, pack, eye, start) {
   await gemCrusher(c, run, reg, eye)
   await gemWater(c, run, eye, defs)
   await gemStructure(c, run, eye)
-  await gemCart(c, run, eye)
+  await gemCart(c, run, eye, BigInt(start.runtime_entity_id))
   await gemHolders(c, run, eye)
   await gemTaps(c, run, eye)
   await gemRose(c, run, defs, files, eye)
@@ -1322,7 +1322,7 @@ async function gemStructure(c, run, eye) {
 
 // Clicks on blocks of a moving structure (API 0.50): an unseen stand with a box of its own for
 // the lever and for the barrel of a cart, which go along with it.
-async function gemCart(c, run, eye) {
+async function gemCart(c, run, eye, rid) {
   const x = Math.floor(eye.x) + 0.5, y = Math.round(eye.y - 1.62) + 0.5, z = Math.floor(eye.z) + 0.5
   await run(`/tp BedPlug ${x} ${y - 0.5} ${z} 0 0`)
   await run('/clear')
@@ -1365,8 +1365,37 @@ async function gemCart(c, run, eye) {
   const flips = (c.got.set_entity_data || []).filter(p => added.some(a => a.entity_type === 'minecraft:falling_block' && String(a.runtime_id) === String(p.runtime_entity_id)) && value(p, 'variant') !== undefined).map(p => value(p, 'variant'))
   check('its lever flips, sets it off and stops it, and the boxes go along', off.some(t => t.includes('Off it goes')) && stops.some(t => t.includes('It stops')) && far(lever) > 0.8 && far(lever) < 3 &&
     flips.length === 2 && flips[0] !== flips[1], short([off, stops, far(lever), far(barrel), flips]))
+  // One can stand on it (API 0.55): its blocks are as solid as boats and as high as they are,
+  // and whoever stands on it is taken along by their speed, which a server sets.
+  const blocks = added.filter(p => p.entity_type === 'minecraft:falling_block')
+  const flag = (p, f) => { const m = value(p, 'flags'); return !!(m && m[f]) }
+  const solid = blocks.filter(p => flag(p, 'stackable') && flag(p, 'collidable')).map(p => [value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])
+  check('its planks and its barrel are solid, a block wide and high, and its lever is not', solid.length === 4 && solid.every(s => Math.abs(s[0] - 1) < 0.01 && Math.abs(s[1] - 1) < 0.01), short(blocks.map(p => [value(p, 'flags'), value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])))
+  const cartX = async () => Number(((await run(`/data get entity @e[type=block_display,x=${x},y=${y},z=${z + 2},distance=..20,sort=nearest,limit=1] Pos`)).join(' ').match(/(-?[\d.]+)d/) || [])[1])
+  const from = await cartX()
+  await run(`/tp BedPlug ${from} ${y + 0.5} ${z + 2} -90 50`)
+  const me = { x: from, y: y + 0.5 + 1.62, z: z + 2 }
+  let speed = 0, pushes = 0
+  const steps = async n => {
+    for (let i = 0; i < n; i++) {
+      for (const p of c.got.set_entity_motion || []) if (String(p.runtime_entity_id) === String(rid)) { speed = p.velocity.x; pushes++ }
+      c.got.set_entity_motion = []
+      me.x += speed; speed *= 0.546
+      input(c, me, { pitch: 50, yaw: -90, position: { ...me } })
+      await sleep(50)
+    }
+  }
+  await steps(10)
+  const pull = () => c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+    transaction_data: { entity_runtime_id: BigInt(lever.runtime_id), action_type: 'interact', hotbar_slot: 0, hand: 'main_hand',
+      held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }, player_pos: me, click_pos: { x: 0, y: 0, z: 0 } } } })
+  c.got.text = []; pushes = 0
+  pull(); await steps(40); pull(); await steps(10)
+  const [rode, to] = [me.x - from, await cartX()]
+  check('a player who stands on it rides along', pushes >= 25 && to - from > 2.5 && Math.abs(rode - (to - from)) < 0.45, short([from, to, rode, pushes]))
+  await run(`/tp BedPlug ${x} ${y - 0.5} ${z} 0 0`)
   c.got.remove_entity = []
-  await run(`/kill @e[type=block_display,x=${x},y=${y},z=${z},distance=..10]`, 500)
+  await run(`/kill @e[type=block_display,x=${x},y=${y},z=${z},distance=..20]`, 500)
   const gone = (c.got.remove_entity || []).map(p => String(p.entity_id_self))
   check('and the boxes go when the cart does', [barrel, lever].every(p => gone.includes(String(p.unique_id))), short(gone))
   await run('/clear')

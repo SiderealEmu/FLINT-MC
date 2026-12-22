@@ -85,6 +85,8 @@ class Bot(CommandBot):
         # The table of plugin blocks the server sent while joining, and whether the bot
         # answers it as the companion mod does.
         self.table = None; self.mod = mod
+        # How often it was told of the team of what shoves nobody (`aboard`): once is enough.
+        self.still = 0
         super().__init__(name, out)
         Bot.online.append(self)
 
@@ -117,6 +119,7 @@ class Bot(CommandBot):
         return super().run(cmd, secs)
 
     def on_packet(self, pid, data):
+        if self.state == 'play' and pid == SET_TEAM and b'flint.still' in data: self.still += 1
         if self.state == 'config' and pid == 1:
             t = blocks_table(data)
             if t is not None:
@@ -1896,6 +1899,7 @@ def cart(op):
             elif p == SET_ENTITY_DATA:
                 e, v = display_values(d)
                 if e in boxes and 8 in v and 9 in v: boxes[e][1] = (v[8], v[9])
+                if v.get(8) == 0: boxes.pop(e, None)  # what carries a solid block (`aboard`)
             elif p == POSITION_SYNC:
                 e, j = rvi(d, 0); _, j = rvi(d, j)
                 if e in boxes: boxes[e][0] = struct.unpack('>ddd', d[j:j+24])
@@ -1956,6 +1960,93 @@ def cart(op):
     op.run('tp PlugOp %.3f ~ 114.5 0 0' % (at[0] - 1), 0.6); heard()
     expect(not boxes, f'out of reach the boxes are gone ({boxes})')
     op.run('kill @e[type=block_display,x=72,z=124,distance=..40]'); op.run('clear')
+
+PING, PONG, ADD_MOTION, SET_TEAM = 63, 45, 2, 112
+
+def lp_vec3(d, j):
+    """A 26.x LpVec3: one zero byte, or three 15-bit numbers and a scale."""
+    if d[j] == 0:
+        return (0.0, 0.0, 0.0)
+    v = d[j] | d[j + 1] << 8 | struct.unpack('>I', d[j + 2:j + 6])[0] << 16
+    scale = v & 3
+    if v & 4:
+        more, _ = rvi(d, j + 6)
+        scale |= more << 2
+    part = lambda sh: (((v >> sh) & 32767) / 32766.0 * 2.0 - 1.0) * scale
+    return (part(3), part(18), part(33))
+
+def aboard(op):
+    """A structure one can stand on (API 0.55), here the cart of /gems cart. Java's game gets
+    unseen shulkers in the places of its blocks, on entities that ride along, and is pushed by
+    as much as the friction of the ground takes off: the bot lets itself be pushed as the game
+    does, and stays where it stands on the cart."""
+    op.run('gamemode creative'); op.run('fill 66 -60 114 84 -57 128 air')
+    op.run('tp PlugOp 72.5 -60 122.5 0 0', 0.8)
+    x, top, z = 72.5, -59.0, 124.5
+    op.pk.clear()
+    said = list(op.run('gems cart', 0.6))
+    root = next((int(m.group(1)) for m in (re.search(r'entity (\d+)', t) for t in said) if m), None)
+    at, sizes, riding, push, bundles, asked = {}, {}, {}, [0.0, 0.0], [0], []
+    def heard():
+        """Take in what came, in its order. The pushes add to the speed the bot has."""
+        news, op.pk[:] = list(op.pk), []
+        for p, d in news:
+            if p == 0: bundles[0] += 1
+            elif p == 1:
+                e, j = rvi(d, 0); ty, j = rvi(d, j + 16); at[e] = [ty, *struct.unpack('>ddd', d[j:j+24])]
+            elif p == SET_PASSENGERS:
+                e, j = rvi(d, 0); n, j = rvi(d, j)
+                for _ in range(n):
+                    v, j = rvi(d, j); riding[v] = e
+            elif p == POSITION_SYNC:
+                e, j = rvi(d, 0); _, j = rvi(d, j)
+                if e in at: at[e][1:] = struct.unpack('>ddd', d[j:j+24])
+            elif p == MOVE_POS:
+                e, j = rvi(d, 0)
+                if e in at: at[e][1:] = [a + b for a, b in zip(at[e][1:], javabot.read_delta(d, j)[0])]
+            elif p == SET_ENTITY_DATA:
+                e, v = display_values(d)
+                if 8 in v and 9 in v and e in at and at[e][0] == INTERACTION: sizes[e] = (v[8], v[9])
+            elif p == REMOVE_ENTITIES:
+                n, j = rvi(d, 0)
+                for _ in range(n):
+                    v, j = rvi(d, j); at.pop(v, None)
+            elif p == ADD_MOTION:
+                e, j = rvi(d, 0)
+                if e == op.id:
+                    v = lp_vec3(d, j)
+                    push[0] += v[0]; push[1] += v[2]
+            elif p == PING: asked.append(d); op.send(PONG, d)
+    def carried(ticks):
+        """So many ticks of the game, standing still."""
+        ends = time.time()
+        for _ in range(ticks):
+            ends += 0.05
+            op.pump(max(0.001, ends - time.time())); heard()
+            op.move(op.pos[0] + push[0], op.pos[1], op.pos[2] + push[1])
+            push[:] = [v * 0.546 for v in push]
+    heard()
+    op.send(7, st('tp PlugOp %.1f %.1f %.1f 0 0' % (x, top, z))); op.pump(0.5); heard(); carried(6)
+    # (An interaction of no size carries each; the lever's and the barrel's have one.)
+    unseen = [e for e, cart in riding.items() if e in at and cart in at and sizes.get(cart) == (0.0, 0.0)]
+    under = [at[riding[e]] for e in unseen if abs(at[riding[e]][1] - x) < 0.01 and abs(at[riding[e]][3] - z) < 0.01 and abs(at[riding[e]][2] - (top - 1)) < 0.01]
+    expect(root is not None and len(unseen) >= 4 and len(under) == 1 and op.still == 1, f'a cart to stand on has something solid under the feet, that shoves nobody ({said}, {len(unseen)}, {under}, {op.still})')
+    lever = next((e for e, s in sizes.items() if s[0] > 0 and e in at and at[e][1] > x + 0.3), None)
+    bundles[0] = 0; asked.clear()
+    def click():
+        op.chat.clear(); op.send(26, vi(lever) + vi(0) + b'\0' + b'\0')
+    if lever is None: expect(False, f'it has a lever ({sizes}, {at})'); return
+    click(); carried(60)
+    gone, off = op.pos[0] - x, list(op.chat)
+    click(); carried(10)
+    cart = [float(v) for v in re.findall(r'(-?[\d.]+)d', ' '.join(op.run('data get entity @e[type=block_display,x=72,z=124,distance=..40,sort=nearest,limit=1] Pos', 0.3)))]
+    me = [float(v) for v in re.findall(r'(-?[\d.]+)d', ' '.join(op.run('data get entity PlugOp Pos', 0.3)))]
+    heard()
+    expect(any('Off it goes' in t for t in off) and 4.0 < gone < 6.5 and bundles[0] >= 100 and len(asked) >= 50, f'it takes the player along, a tick at a time ({gone:.3f} blocks, {bundles[0]} bundle marks, {len(asked)} pings)')
+    expect(len(cart) == 3 and len(me) == 3 and abs(me[0] - cart[0]) < 0.11 and abs(me[2] - cart[2]) < 0.01 and me[1] == top and op.kicked is None, f'who stands still on it is where they were on it when it stops ({me}, {cart})')
+    op.run('kill @e[type=block_display,x=72,z=124,distance=..40]', 0.5); heard()
+    expect(not [e for e in unseen if e in at], f'and nothing solid is left when it is gone ({[at[e] for e in unseen if e in at]})')
+    op.run('tp PlugOp 72.5 -60 122.5 0 0', 0.5)
 
 def machines(op):
     """A machine of a plugin (API 0.19): a powered gem cutter digs the block in front of it,
@@ -4523,6 +4614,7 @@ def main():
         gem_beetle(op, host, port)
     if has_gems and ('gems' in parts or 'cart' in parts):
         cart(op)
+        aboard(op)
     if of_gems:
         op.run('gamerule spawn_mobs true', 0.2)
     if 'permissions' in parts:
