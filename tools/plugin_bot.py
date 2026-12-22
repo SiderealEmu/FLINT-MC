@@ -1274,6 +1274,8 @@ def plants(op):
            f'bone meal ripens the crop, and its farmland stays farmland ({grew}, {seen}, {ages})')
 
     # A ripe one gives its harvest at once, by hand; a rose falls when its ground goes.
+    # (Flat worlds are full of slimes: nothing may hurt who picks them.)
+    op.run('effect give PlugOp minecraft:resistance 60 4 true')
     op.run('gamemode survival'); op.run('item replace entity PlugOp hotbar.0 with minecraft:stick')
     lies = lambda item: passed(op, 'if entity @e[type=item,nbt={Item:{components:{"minecraft:custom_data":{"flint:item":"%s"}}}}]' % item)
     op.run('tp PlugOp %d.5 %d %d.5 -90 30' % (x - 1, fy, z), 0.3)
@@ -1468,6 +1470,7 @@ def gem_beetle(op, host, port):
     busy = max(set(wings), key=wings.count) if wings else None
     expect(any('spreads its wings' in t for t in r) and busy and wings.count(busy) >= 6, f'/gems beetle again has it flutter ({r}, {[(b, wings.count(b)) for b in sorted(set(wings))]})')
     # A ruby has it flutter too; it keeps the ruby.
+    op.run('effect give PlugOp minecraft:resistance 60 4 true', 0.2)
     op.run('clear', 0.2); op.run('gamemode survival', 0.2)
     op.run('item replace entity @s weapon.mainhand with gems:ruby 3', 0.4)
     op.run(f'tp @e[type={BEETLE},limit=1] 72.5 -60 142.5', 0.4)
@@ -2356,6 +2359,14 @@ def lying(op, item):
     stacks = [m for l in op.run('execute as @e[type=item,nbt={Item:{components:{"minecraft:custom_data":{"flint:item":"%s"}}}}] run data get entity @s Item.count' % item) for m in re.findall(r'data: (\d+)', l)]
     return sum(int(n) for n in stacks)
 
+def lying_or_held(op, item):
+    """How many of a plugin item lie on the ground or are the operator's, who may pick some up
+    while they are being counted."""
+    for _ in range(5):
+        before, held, after = lying(op, item), holds(op, item), lying(op, item)
+        if before == after: break
+    return after + held
+
 def gem_blocks(op, carrier, own, pack_states):
     """The gems plugin's blocks, as a Java client without anything installed meets them:
     ruby ore (stone, hardness 3, needs an iron pickaxe, drops rubies) and the block of
@@ -2553,7 +2564,7 @@ def gem_blocks(op, carrier, own, pack_states):
     broke = [n for n, *_ in op.sounds if n.endswith('.break')]
     expect(not effects and dust == [ore_state] and broke == ['minecraft:block.stone.break'], f'the digger sees the block\'s own particles and hears its own break sound ({effects}, {dust}, {broke})')
     # (A drop lies on the ground, or the digger standing next to it has picked it up.)
-    drops = lying(op, 'gems:ruby') + holds(op, 'gems:ruby') - rubies
+    drops = lying_or_held(op, 'gems:ruby') - rubies
     expect(drops in (1, 2) and lying(op, 'gems:ruby_ore') == 0 and holds(op, 'gems:ruby_ore') == 8, f'ruby ore drops one or two rubies, not itself ({drops})')
     op.run('kill @e[type=item]')
 
@@ -2567,7 +2578,7 @@ def gem_blocks(op, carrier, own, pack_states):
         op.pump(0.05)
         if updates(op, block_at): took = time.time() - start
     op.pump(0.4)
-    drops = lying(op, 'gems:ruby_block') + holds(op, 'gems:ruby_block') - 8
+    drops = lying_or_held(op, 'gems:ruby_block') - 8
     expect(took is not None and 1.0 < took < 1.9 and drops == 1, f'the block of ruby takes longer and drops itself ({took}, {drops})')
     op.run('kill @e[type=item]')
 

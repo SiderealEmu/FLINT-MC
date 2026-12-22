@@ -115,21 +115,21 @@ fn two_slabs_of_a_plugin_fill_a_place() {
     s.use_item_on(id, 0, 4, -61, 5, 1, [0.5, 0.5, 0.5], false);
     assert_eq!(s.bs([4, -61, 5]), slab("double"));
 
-    // A single one drops one, two drop two.
+    // A single one drops one, two drop a stack of two.
     let mut count = |at: [i32; 3]| {
         s.destroy_block_world(at, true, 512);
-        let mut n = 0;
+        let mut stacks = Vec::new();
         s.entities.retain(|_, e| match &e.body {
             Body::Item { stack, .. } => {
                 assert_eq!(c.of(stack).map(|i| i.id.as_str()), Some(TEST_HALVES));
-                n += stack.count;
+                stacks.push(stack.count);
                 false
             }
             _ => true,
         });
-        n
+        stacks
     };
-    assert_eq!((count([2, -59, 5]), count([0, -60, 5])), (1, 2));
+    assert_eq!((count([2, -59, 5]), count([0, -60, 5])), (vec![1], vec![2]));
 }
 
 /// Redstone and light take them for what vanilla's are: two slabs in one place are a solid

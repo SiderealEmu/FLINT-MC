@@ -1368,9 +1368,19 @@ impl Registry {
         if b.drops_when.is_empty() {
             pools.extend(self.loot_pool(b, &b.drops));
         }
-        if b.shape == blocks::Shape::Halves {
-            // Two slabs in one place drop twice.
-            let both = serde_json::json!({ "condition": "minecraft:block_state_property", "block": b.id, "properties": { "type": "double" } });
+        let both = serde_json::json!({ "condition": "minecraft:block_state_property", "block": b.id, "properties": { "type": "double" } });
+        if b.shape == blocks::Shape::Halves && matches!(b.drops, Drops::Itself) {
+            // As vanilla's: a stack of two for two in one place, of which an explosion may take
+            // some.
+            for pool in &mut pools {
+                let mut functions = pool["entries"][0]["functions"].as_array().cloned().unwrap_or_default();
+                functions.push(serde_json::json!({ "function": "minecraft:set_count", "count": 2, "conditions": [both] }));
+                functions.push(serde_json::json!({ "function": "minecraft:explosion_decay" }));
+                pool["entries"][0]["functions"] = functions.into();
+                pool["conditions"] = serde_json::json!([]);
+            }
+        } else if b.shape == blocks::Shape::Halves {
+            // Anything else two slabs in one place drop twice.
             for mut pool in pools.clone() {
                 match pool["conditions"].as_array_mut() {
                     Some(conditions) => conditions.insert(0, both.clone()),
@@ -2909,11 +2919,10 @@ pub mod tests {
 
         // Two slabs in one place drop two.
         let loot = test.loot_table("flint_test:blocks/yard_slab").unwrap();
-        assert_eq!(loot["pools"].as_array().unwrap().len(), 2);
-        assert_eq!(
-            loot["pools"][1]["conditions"][0],
-            serde_json::json!({ "condition": "minecraft:block_state_property", "block": "flint_test:yard_slab", "properties": { "type": "double" } })
-        );
+        assert_eq!(loot["pools"].as_array().unwrap().len(), 1);
+        let double = serde_json::json!({ "condition": "minecraft:block_state_property", "block": "flint_test:yard_slab", "properties": { "type": "double" } });
+        let functions = loot["pools"][0]["entries"][0]["functions"].as_array().unwrap();
+        assert_eq!(functions[1], serde_json::json!({ "function": "minecraft:set_count", "count": 2, "conditions": [double] }));
         assert_eq!(test.loot_table("flint_test:blocks/yard_stairs").unwrap()["pools"].as_array().unwrap().len(), 1);
     }
 
