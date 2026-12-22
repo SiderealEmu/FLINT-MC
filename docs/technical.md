@@ -380,6 +380,24 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   along a line. Tripwire hooks attach across up to 40 strings, trip when a player or item
   touches the string or it is cut, and shears disarm it. Daylight detectors follow the
   sun, night and rain.
+- The world border as part of the world (`src/world/border.rs`, `/worldborder` in
+  `sim/commands/border.rs`), one for each dimension, saved in that dimension's
+  `world_border.dat`. It is a wall on whole blocks for players, mobs, dropped items, boats,
+  carts, falling blocks and TNT, for whoever is not already well outside. Arrows, tridents,
+  bobbers and other projectiles meet it where it really is and bounce off or burst.
+  Pistons move no block outside it, block entities out there rest, nothing is placed,
+  used or hit across it, and mobs neither spawn, walk, teleport nor look for things past
+  it. A world spawn outside moves to the middle of the border. Players more than the safe
+  zone outside are hurt by the distance.
+  - Bedrock's game has no world border, so its players get a stand-in
+    (`src/bedrock/conn/border.rs`): near an edge the air and water just outside it are
+    shown to that client as invisible barrier blocks, so it stops there by itself as at any
+    wall; particles (those of deny blocks, as Geyser uses) show where the edge is; and a
+    red fog rises where a Java player's screen turns red. The barriers exist only on that
+    client's screen. Where plants or flowing water leave a gap, or a client gets past, the
+    server puts the player back at the wall. The scripted Bedrock client confirms the
+    blocks, packets and movement; how the particles and the fog look has not been seen on
+    a real Bedrock client yet.
 - Sculk (both editions), ported from vanilla 26.4.1's game events and vibration system:
   steps, landings, splashes, blocks placed and broken, doors, levers, buttons, note
   blocks, chests, buckets, eating, armour, projectiles, explosions, damage and deaths are
@@ -534,8 +552,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   as they join, `/datapack` lists only packs whose experiments are on and refuses the
   others with vanilla's words. The `trade_rebalance` experiment works the same way: its
   villager trades by biome and its chest loot come out of the server jar with the rest of
-  vanilla's data. The third one, `redstone_experiments`, is not played yet: a world asked
-  for with it is made without it, with a warning in the log.
+  vanilla's data. The third one is `redstone_experiments`
+  (`sim/wire_experiment.rs`): one wire works out a whole line at once, each wire in it
+  changes only once, and block updates know which way they travel. Whatever a line powers
+  then hears of it in the order the signal runs, left before right, instead of in an order
+  that depends on where in the world the line lies.
 - What lands after a fall with someone on it passes the fall on, as in vanilla: riders of
   carts and of most mobs take it like a fall of their own, a horse's rider only when it
   hurt the horse, and a boat's never.
@@ -684,7 +705,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `/experience`, `/tag`, `/setblock`, `/fill`, `/clone`, `/setworldspawn`, `/title`,
   `/playsound`, `/stopsound`, `/tellraw`, `/msg`, `/say`, `/me`, `/teammsg`, `/random`,
   `/difficulty`, `/defaultgamemode`, `/seed`, `/kick`, `/list`, `/save-all`, `/save-off`,
-  `/save-on`, `/stop`, `/transfer`, `/help`, `/worldborder` (saved in `world_border.dat`),
+  `/save-on`, `/stop`, `/transfer`, `/help`, `/worldborder` (one for each dimension, saved in its `world_border.dat`),
   `/time`, `/weather`, `/damage`, `/enchant`, `/rotate`, `/spreadplayers`, `/spawnpoint`,
   `/summon`, `/particle`, `/tick`, `/attribute`, `/item` (with 26.x slot sources and item
   modifiers, also in `execute if items`), `/recipe`, `/loot` and `/forceload` (saved in
@@ -703,8 +724,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - What vanilla reads from data packs once, before the world opens, Flint reads then too
   (`game/sim/commands/start_packs.rs`, `data/start_files.rs`): world generation (noise
   settings, density functions, material rules, biomes, features, carvers, structures and
-  their pools and processors, world presets), `dimension/` files for the Overworld, the
-  Nether and the End, dimension types, enchantments, paintings, jukebox songs, trims, banner
+  their pools and processors, world presets), dimensions (the three and any number of a
+  pack's own), dimension types, enchantments, paintings, jukebox songs, trims, banner
   patterns, damage types, villager trades, animal variants and the other registries.
   Joining Java players are told of the new entries exactly as vanilla tells them. Bedrock
   players get new biomes with their colours; a pack's own enchantment is a line of text on
@@ -714,8 +735,23 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   never change while the server runs: `/reload` leaves them alone, and a live update is
   refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
   vanilla and Flint and compares blocks, biomes and structures.
-  Not there yet: dimensions besides the three, heights other than vanilla's, and what a
-  pack's own enchantments do.
+  Not there yet: what a pack's own enchantments do.
+- Dimensions (`world/dim.rs`) are a list settled as the world opens. Everything that differs
+  between them (sky, weather, night, build heights, beds, portals, coordinate scale) goes by
+  the dimension's type, and each has its own chunks, border, force-loaded chunks and saves.
+  Bedrock knows three dimensions, so a pack's one is shown as the most similar of those, and
+  a player going between two that look alike passes through a third for a moment.
+  `tools/packdim_bot.py` (Java, the same output on vanilla) and
+  `tools/bedrock_tests/bpackdim.js` walk through a pack's dimensions.
+- Heights: a chunk has room for the lowest and the highest any dimension reaches
+  (`world::min_y()` and `height()`, settled with the dimensions). The 24 sections of vanilla's
+  overworld lie in the chunk itself and only what goes beyond them is stored elsewhere, so
+  an ordinary world costs what it did with fixed heights. Game code asks the dimension
+  (`Sim::in_height`, `Dim::min_y`, `Chunk::at`, `Chunk::top`), never the room. A chunk packet
+  leaves out the light of open space far from any block where a Java client works it out by
+  itself: a chunk of a world 4064 blocks tall takes 12 KB. Bedrock's heights are fixed in the
+  client, which is sent the part of a taller world that fits. `tools/tallworld_bot.py`
+  builds at both ends of such worlds, with the same output on vanilla.
 - World types (`level_type`): any world preset, vanilla's or a pack's, the debug world with
   every block state among them.
 - The default game mode is survival, on easy difficulty, with PvP on.
@@ -763,7 +799,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   step is due. A plugin block can hold items too: it then has a block entity whose type is
   the block's own id, saved with the chunk and never sent to clients, and goes through the
   same code as chests for screens, hoppers, comparators, commands and spilling. The plugin
-  is told once a tick of the blocks whose items changed, in a fixed order. A block can
+  is told once a tick of the blocks whose items changed, in a fixed order. Text a plugin keeps
+  on a block or an entity lies in the custom data vanilla's format has a place for in both
+  (`flint:plugins`, one compound for each plugin), so saving, `/clone`, `/data` and moving
+  structures take it along with no code of its own; a plugin block that only `keeps-data`
+  has a block entity for it. Clients are sent none of it. A block can
   have one property of its own (`lit`, `age`) beside the way it is turned, with pictures, a
   model and light for each value: they are states like any other in the block tables, each
   with a carrier of its own on Java and a permutation of the block's definition on Bedrock.
@@ -835,6 +875,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (`shades: false`: masks, hair) burn in daylight as if bare-headed. Mobs wear what
   `set-equipment` gives them through the same slots as vanilla gear, so both editions
   see it, it wears down, and it drops by the slot's drop chance.
+  Items held in use (`held`) are to the engine like food that takes an hour and restores
+  nothing: Java clients get a `consumable` with the pose and no sound, `use_effects` for the
+  walking speed and an item definition that picks a picture by `use_duration`; Bedrock
+  clients get `use_animation`, `use_modifiers` and one picture. `game::sim::plugin_items`
+  tells the plugin when such an item is let go, and how long it was held. Every plugin item
+  is a cooldown group of its own, by its id, on both editions, so one resting does not
+  show on the others, which are the same carrier item to the client. What a plugin shoots
+  is vanilla's own projectile, started where and as straight as a player's or mob's shot.
   Permissions: a plugin declares rights of its own (`gems.give`) with a default operator
   level, and its commands may name one instead of a level; the owner gives and takes
   them per player and per group with `/perm`, kept in `permissions.json` (groups inherit
@@ -1063,9 +1111,14 @@ asked for come along; how they cope is measured afresh by the new process.
 
 A long view does not mean more entities. As in vanilla, each player is sent an entity only
 within its type's tracking range (dropped items and experience orbs 6 chunks, arrows and
-other thrown things 4, falling blocks, lit TNT, armor stands and most mobs 10), never past
+other thrown things 4, falling blocks, lit TNT, armor stands and most mobs 10, players and
+whatever a player rides 32), never past
 that player's own view, and it is taken away again when the player walks off; Bedrock
-players get the same rule. Mojang's Bedrock server has no ranges by type: it sends what is
+players get the same rule. Everyone online is on the player list, but only players near
+enough have a body, spectators are sent to nobody but other spectators, and behind a Java
+player's death screen the world empties after a second
+(`src/game/sim/player_tracking.rs`; `tools/range_bot.py` plays it through on Flint or on a
+vanilla server). Mojang's Bedrock server has no ranges by type: it sends what is
 in the chunks it runs (`tick-distance`, 4 by default), so an arrow 70 blocks away reaches a
 Bedrock player there and not here.
 
@@ -1496,6 +1549,15 @@ identity, so a login naming a player who is already on the console is taken as a
   who hears which sound and how loud, dripstone and icicle tips, sneaking on slime, landing
   on a block's edge. It passes against Flint and against the vanilla server alike; the
   Bedrock side is the script `landing` of `tools/bedrock_diff`.
+- **World border.** One scenario (`border.txt`: 26 scenes, 4,193 lines) runs items, mobs,
+  boats, carts, projectiles, falling blocks, TNT, pistons, furnaces, hoppers and riders at
+  an edge that lies inside a block, with a border that shrinks past some of them, on
+  vanilla and on Flint: no line differs.
+  [`tools/border_bot.py`](../tools/border_bot.py) (23 checks) has a Java player place,
+  break, use, attack, sleep, throw and die at a border and get hurt outside it, with other
+  sizes in the other dimensions; it passes against Flint and against the vanilla server
+  alike. The Bedrock stand-in is the script `border` of `tools/bedrock_diff` (13 checks,
+  Flint alone).
 - **Players' motion.** [`tools/push_bot.py`](../tools/push_bot.py) (26 checks) looks at the
   speed the server sends a player after each kind of damage, a zombie's blow, an arrow, a fall,
   and another player's hit while it stands, jumps, has just landed, floats in water or climbs.
@@ -1640,7 +1702,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (312 checks) and `bplugin.js` (166 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (322 checks) and `bplugin.js` (171 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1682,7 +1744,9 @@ identity, so a login naming a player who is already on the console is taken as a
   the ore put into it while its screen is open and glows meanwhile, is filled and emptied by hoppers and goes on
   with its work after a reload; logs picked up as one go up and tip over, as block displays
   riding one entity on Java and falling blocks on Bedrock, and are blocks again where they
-  end, turned, or back where they were when something is in the way; on Bedrock the blocks are in StartGame's block list
+  end, turned, or back where they were when something is in the way; a bow of the plugin's
+  own is drawn, its arrow flies and is known by its mark where it hits, and the bow wears,
+  rests, and shoots nothing when it is only tugged; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For

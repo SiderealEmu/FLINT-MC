@@ -103,6 +103,10 @@ impl Compound {
     pub fn int(&self, k: &str) -> Option<i64> {
         self.get(k)?.as_i64()
     }
+    /// Any number, cut to a whole one as vanilla's codecs do (`4.9d` is 4).
+    pub fn whole(&self, k: &str) -> Option<i64> {
+        self.int(k).or_else(|| self.float(k).map(|f| f as i64))
+    }
     pub fn float(&self, k: &str) -> Option<f64> {
         self.get(k)?.as_f64()
     }

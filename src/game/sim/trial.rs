@@ -142,6 +142,9 @@ impl<V: BlockView + ?Sized> BlockView for Visual<'_, V> {
     fn biome(&self, x: i32, y: i32, z: i32) -> u8 {
         self.0.biome(x, y, z)
     }
+    fn border(&self) -> crate::world::border::Edges {
+        self.0.border()
+    }
 }
 
 /// `inLineOfSight(level, origin, dest)`: nothing that blocks sight between `dest` and the

@@ -308,17 +308,21 @@ impl Sim {
     /// tries at a random spot within `diameter`, dropping down onto solid ground.
     fn teleport_randomly(&mut self, id: i32, diameter: f64) {
         let Some(p) = self.players.get(&id) else { return };
-        let from = p.snap.pos;
+        let (from, width, height) = (p.snap.pos, p.width(), p.height());
         let r = registry();
         let name_of = |s: u16| r.block_of(s).name;
+        // (`TeleportRandomlyConsumeEffect.apply`: no higher than the dimension's logical height.)
+        let low = self.dim().min_y();
+        let high = low + self.dim().logical_height() - 1;
         for _ in 0..16 {
             let x = from.x + (fastrand::f64() - 0.5) * diameter;
-            let mut y = (from.y + (fastrand::f64() - 0.5) * diameter).clamp(MIN_Y as f64, (MIN_Y + 384 - 1) as f64);
+            let mut y = (from.y + (fastrand::f64() - 0.5) * diameter).clamp(low as f64, high as f64);
             let z = from.z + (fastrand::f64() - 0.5) * diameter;
+            let (x, z) = self.world.border().clamp(x, z);
             let (bx, bz) = (x.floor() as i32, z.floor() as i32);
             let mut by = y.floor() as i32;
             let mut landed = false;
-            while !landed && by > MIN_Y {
+            while !landed && by > low {
                 let below = self.world.get_block(bx, by - 1, bz);
                 if r.info(below).has(flag::SOLID) && !matches!(name_of(below), "cobweb" | "bamboo_sapling") {
                     landed = true;
@@ -330,7 +334,7 @@ impl Sim {
             if !landed {
                 continue;
             }
-            let body = Aabb::at([x, y, z], 0.6, 1.8);
+            let body = Aabb::at([x, y, z], width, height);
             if !physics::block_boxes_for(&self.world, &Who::thing(y), &body).iter().any(|b| b.intersects(&body)) && !self.any_liquid(&body) {
                 let pos = Pos { x, y, z, yaw: from.yaw, pitch: from.pitch, on_ground: true };
                 let p = self.players.get_mut(&id).unwrap();

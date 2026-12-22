@@ -1,5 +1,5 @@
 //! Items and blocks of a plugin's own: a ruby, a magic wand, ruby tools, a ruby helmet, a
-//! sweet, a smithing template, a tonic, ruby ore, a block of ruby, a ruby pillar, a gem
+//! sweet, a smithing template, a tonic, a ruby bow, ruby ore, a block of ruby, a ruby pillar, a gem
 //! cutter, a ruby grate, a drive shaft, a ruby rod, a pedestal and a gem crusher.
 //!
 //! The plugin says what its items and blocks are once, in `content`: a name, a picture
@@ -24,6 +24,11 @@
 //! - using the wand spends a ruby for ten seconds of speed and high jumps; hitting a block
 //!   with it digs nothing but tells which side was hit (`on_block_hit`, `has_tag`), and a
 //!   click while sneaking tells where on the block it landed (`clicked`);
+//! - the ruby bow is drawn like a bow and shoots without arrows when it is let go
+//!   (`HeldSpec`, `on_item_release`, `shoot`), harder the longer it was drawn. It wears
+//!   (`wear_item`) and rests for a second after each shot (`set_item_cooldown`). An arrow
+//!   from a full draw carries a mark (`set_data`) that makes it burst into sparks where it
+//!   hits (`on_projectile_hit`); `/gems bow` tells what the player has in use;
 //! - putting a block of ruby against another one sets off a small firework of particles
 //!   where they meet (`on_block_place` names the block like any other, and the side it
 //!   goes against);
@@ -43,6 +48,9 @@
 //! - newly made land holds ruby ore, in the overworld's stone and in netherrack, and pillars
 //!   of ruby stand on the End's outer islands (`Content::land`); `/gems ore` tells where the
 //!   nearest ore in the chunk is (`read_chunk`);
+//! - `/gems note <words>` leaves a note on the block or the mob the player looks at, and
+//!   `/gems note` reads it (`set_data`, `get_data`): a pedestal, a gem crusher, a chest or a
+//!   sign keeps it wherever it goes, also with `/gems lift`, until it is broken;
 //! - `/gems lift` picks up the blocks of one kind the player looks at, takes them five
 //!   blocks up as one and puts them down there; `/gems swing` tips them over a quarter turn,
 //!   away from the player, as a drawbridge (`lift_structure`, `move_structure`,
@@ -79,6 +87,7 @@ use std::collections::HashMap;
 
 const RUBY: &str = "gems:ruby";
 const WAND: &str = "gems:wand";
+const BOW: &str = "gems:ruby_bow";
 const RUBY_ORE: &str = "gems:ruby_ore";
 const RUBY_BLOCK: &str = "gems:ruby_block";
 const GEM_ICON: &str = "gems:gem";
@@ -403,6 +412,16 @@ impl Plugin for Gems {
                 CustomItem::new("candied_ruby", "Candied Ruby", include_bytes!("../assets/candied_ruby.png"))
                     .food(FoodSpec::new(6, 9.6).eat_ticks(24).always_edible().effect(Effect::new("minecraft:speed", 10, 0), 1.0)),
             )
+            // A bow: held as one, with a picture for each part of the draw (Java).
+            .item(
+                CustomItem::new("ruby_bow", "Ruby Bow", include_bytes!("../assets/ruby_bow.png")).held(
+                    HeldSpec::bow()
+                        .stage(0, include_bytes!("../assets/ruby_bow_1.png"))
+                        .stage(13, include_bytes!("../assets/ruby_bow_2.png"))
+                        .stage(18, include_bytes!("../assets/ruby_bow_3.png"))
+                        .durability(500),
+                ),
+            )
             // A smithing template, and a tonic to drink that makes you dig faster.
             .item(CustomItem::new("ruby_upgrade", "Ruby Upgrade", include_bytes!("../assets/ruby_upgrade.png")))
             .item(
@@ -483,7 +502,8 @@ impl Plugin for Gems {
                     .turns(BlockTurn::Horizontal)
                     .model("pedestal")
                     .shape(BlockShape::Slab)
-                    .waterlogs(),
+                    .waterlogs()
+                    .keeps_data(),
             )
             // It holds items: two rows of slots that open like a chest. Hoppers put items in
             // the upper row only and take them from the lower row only. While it works it is
@@ -594,7 +614,7 @@ impl Plugin for Gems {
     fn enable() -> Result<Self, String> {
         Command::new("gems")
             .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a zombie with a crown")
-            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|lift|swing|ride|keys|crown]")
+            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|note|bow|lift|swing|ride|keys|crown]")
             .register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
@@ -647,6 +667,24 @@ impl Plugin for Gems {
             Some("recipe") => {
                 let done = if p.knows_recipe(WAND) { p.forget_recipe(WAND).map(|_| "You forgot") } else { p.learn_recipe(WAND).map(|_| "You learned") };
                 server::reply(&done.map_or_else(|e| format!("§c{e}"), |what| format!("§d{what} how a wand is made")));
+            }
+            // Leave a note on the block or the entity the player looks at, or read it.
+            // What is in use right now, and how long the ruby bow rests.
+            Some("bow") => {
+                let used = server::item_in_use(p.id).map_or("nothing".to_string(), |u| format!("{} for {} ticks", u.item.id, u.ticks));
+                server::reply(&format!("§dIn use: {used}. The ruby bow rests for {} ticks", server::item_cooldown(p.id, BOW)));
+            }
+            Some("note") => {
+                let words = args[1..].join(" ");
+                let on = p.looking_at(20.0).map(|hit| match hit.target {
+                    RayTarget::Block(b) => DataHolder::Block(b.pos),
+                    RayTarget::Entity(e) => DataHolder::Entity(e.id),
+                });
+                server::reply(&match on {
+                    None => "§dNothing within 20 blocks".to_string(),
+                    Some(on) if words.is_empty() => server::get_data(on, "note").map_or("§dNo note there".to_string(), |note| format!("§dIt says: {note}")),
+                    Some(on) => server::set_data(on, "note", Some(&words)).map_or_else(|e| format!("§c{e}"), |()| "§dNoted".to_string()),
+                });
             }
             // Move the blocks the player looks at as one.
             Some(how @ ("lift" | "swing")) if p.has_permission("gems.give") => match set_off(&p, how == "swing") {
@@ -723,7 +761,9 @@ impl Plugin for Gems {
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
         Some(if args.len() == 1 {
-            ["count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "lift", "swing", "ride", "keys", "crown"].map(String::from).to_vec()
+            ["count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "bow", "lift", "swing", "ride", "keys", "crown"]
+                .map(String::from)
+                .to_vec()
         } else {
             Vec::new()
         })
@@ -877,6 +917,40 @@ impl Plugin for Gems {
         player.send_action_bar(&format!("§dRubies left: {}", rubies(player.id)));
         // Nothing else happens with the click (no door opens, nothing is placed).
         Outcome::Cancel
+    }
+
+    /// The ruby bow shoots when it is let go.
+    fn on_item_release(&mut self, player: Player, item: ItemStack, hand: Hand, ticks: u32, _finished: bool) -> Outcome {
+        if item.id != BOW {
+            return Outcome::Allow;
+        }
+        // As a bow: all of its power after a second, and none for a quick tug.
+        let drawn = (ticks as f32 / 20.0).min(1.0);
+        let power = (drawn * drawn + 2.0 * drawn) / 3.0;
+        if power < 0.1 {
+            return Outcome::Allow;
+        }
+        let mut shot = Shot::new("minecraft:arrow", 3.0 * power).damage(9.0 * power).no_pickup();
+        if drawn == 1.0 {
+            shot = shot.critical();
+        }
+        let Ok(arrow) = player.shoot(&shot) else { return Outcome::Allow };
+        if drawn == 1.0 {
+            let _ = server::set_data(DataHolder::Entity(arrow), "burst", Some("yes"));
+        }
+        server::play_sound("minecraft:entity.arrow.shoot", player.location, 1.0, 0.8 + power * 0.5, None);
+        let _ = server::wear_item(player.id, hand, 1);
+        let _ = server::set_item_cooldown(player.id, BOW, 20);
+        Outcome::Allow
+    }
+
+    /// An arrow from a full draw of the ruby bow bursts into sparks.
+    fn on_projectile_hit(&mut self, projectile: Entity, _shooter: Option<i32>, _hit: ProjectileHit) -> Outcome {
+        if projectile.data("burst").is_some() {
+            let _ = server::spawn_particle("minecraft:crit", projectile.location, 30, Vec3 { x: 0.2, y: 0.2, z: 0.2 }, 0.3, None);
+            server::play_sound("minecraft:block.amethyst_block.break", projectile.location, 1.0, 1.2, None);
+        }
+        Outcome::Allow
     }
 
     /// The wand digs nothing: it tells what it taps.

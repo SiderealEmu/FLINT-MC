@@ -27,7 +27,7 @@ use crate::game::mob::types_gen::{attr, base, id as ty, meta};
 use crate::game::mob::vehicle::Chest;
 use crate::game::mob::vehicle::boat::key;
 use crate::game::mob::{
-    Action, BlockView, Cx, DEG, Damage, Jockey, Mob, Rng, SpawnReason, Spawned, combat, cos, difficulty, gear, lightning, motion, pickup, ride, sin, slot, view,
+    Action, BlockView, Cx, DEG, Damage, Jockey, Mob, Rng, SpawnReason, Spawned, combat, cos, difficulty, gear, lightning, motion, pickup, ride, sin, slot,
 };
 use crate::game::physics::Aabb;
 use crate::game::{DamageKind, ItemStack};
@@ -818,7 +818,7 @@ pub fn dismount(m: &Mob, v: &dyn BlockView, width: f64, poses: &[(f64, f64, i32)
                 }
                 if ride::floor_valid(floor) {
                     let at = [x, y as f64 + floor, z];
-                    if !view::has_collision(v, &Aabb::at(at, w, h).inflate(-1.0e-7, -1.0e-7, -1.0e-7)) {
+                    if ride::can_dismount_to(v, &Aabb::at(at, w, h)) {
                         return (at, Some(pose));
                     }
                 }

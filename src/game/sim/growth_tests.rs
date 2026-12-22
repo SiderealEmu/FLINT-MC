@@ -121,6 +121,24 @@ fn huge_mushrooms_and_fungi_grow_from_bone_meal() {
     s.command_setblock([-10, -61, 0], "warped_nylium");
     s.command_setblock([-10, -60, 0], "crimson_fungus");
     assert!(!s.grow_crop([-10, -60, 0]));
+
+    // In the Nether, whose floor is at another height than the overworld's.
+    s.enter(crate::world::dim::Dim::Nether);
+    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        s.world.read_chunk(ChunkPos { x, z }, |_| ()); // loads it
+    }
+    for x in -4..=4 {
+        for y in 70..110 {
+            for z in -4..=4 {
+                s.set_block_flags([x, y, z], ids::AIR, fl::CLIENTS);
+            }
+        }
+    }
+    s.command_setblock([0, 69, 0], "crimson_nylium");
+    s.command_setblock([0, 70, 0], "crimson_fungus");
+    assert!(s.bonemeal_until_changed([0, 70, 0], 50));
+    assert_eq!([s.nm([0, 70, 0]), s.nm([0, 71, 0]), s.nm([0, 72, 0])], ["crimson_stem"; 3]);
+    assert!(s.count_near([0, 70, 0], 3, (2, 14), |n| n == "nether_wart_block") > 5);
 }
 
 #[test]

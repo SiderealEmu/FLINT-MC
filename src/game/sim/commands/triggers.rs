@@ -161,7 +161,8 @@ pub(in crate::game::sim) enum F {
     Damage(DamagePred),
     Source(DmgSrcPred),
     Distance(Distance),
-    Location(LocPred),
+    /// Boxed, as it is much larger than the others.
+    Location(Box<LocPred>),
     /// occupied, full, empty
     Slots([Bounds; 3]),
 }
@@ -218,16 +219,22 @@ fn ids(t: &Tag) -> Result<Holders, String> {
     }
 }
 
+/// Without the room a collected list keeps to grow: there are thousands of these.
+fn exact<T>(mut l: Vec<T>) -> Vec<T> {
+    l.shrink_to_fit();
+    l
+}
+
 fn field(k: K, t: &Tag) -> Result<F, String> {
     Ok(match k {
         K::Cond => F::Cond(pred::condition(t)?),
         K::Conds => match t {
-            Tag::List(_, l) => F::Conds(l.iter().map(pred::condition).collect::<Result<_, _>>()?),
+            Tag::List(_, l) => F::Conds(exact(l.iter().map(pred::condition).collect::<Result<_, _>>()?)),
             _ => return Err("Not a list".into()),
         },
         K::Item => F::Item(pred::item_pred(t)?),
         K::Items => match t {
-            Tag::List(_, l) => F::Items(l.iter().map(pred::item_pred).collect::<Result<_, _>>()?),
+            Tag::List(_, l) => F::Items(exact(l.iter().map(pred::item_pred).collect::<Result<_, _>>()?)),
             _ => return Err("Not a list".into()),
         },
         K::Bounds => F::Bounds(pred::bounds(t)?),
@@ -240,7 +247,7 @@ fn field(k: K, t: &Tag) -> Result<F, String> {
         K::Damage => F::Damage(pred::damage(t)?),
         K::Source => F::Source(pred::damage_source(t)?),
         K::Distance => F::Distance(pred::distance(t)?),
-        K::Location => F::Location(pred::location(t)?),
+        K::Location => F::Location(Box::new(pred::location(t)?)),
         K::Slots => {
             let Tag::Compound(c) = t else { return Err("Not a map".into()) };
             let b = |k: &str| c.get(k).map(pred::bounds).transpose().map(Option::unwrap_or_default);
@@ -253,8 +260,11 @@ fn field(k: K, t: &Tag) -> Result<F, String> {
 #[derive(Debug)]
 pub(in crate::game::sim) struct Crit {
     pub adv: usize,
-    pub name: String,
-    player: Option<Cond>,
+    /// Its place among the advancement's criteria.
+    pub place: usize,
+    /// Its number among all criteria (`Advancement::first` + `place`).
+    pub number: u32,
+    player: Option<Box<Cond>>,
     f: Vec<(&'static str, F)>,
 }
 
@@ -349,24 +359,36 @@ impl Triggers {
     }
 }
 
-/// Read the conditions of every criterion (`Criterion.CODEC`). A criterion whose
-/// conditions can't be read never fires (vanilla would refuse the whole advancement).
-pub(super) fn build(tree: &Tree) -> Triggers {
-    let mut t = Triggers { by: (0..TRIGGERS.len()).map(|_| Vec::new()).collect(), ..Default::default() };
-    for (i, a) in tree.list.iter().enumerate() {
-        for (name, c) in &a.criteria {
-            let trigger = c.get("trigger").and_then(|t| t.as_str()).unwrap_or_default();
-            let short = trigger.strip_prefix("minecraft:").unwrap_or(trigger);
-            let Some(k) = TRIGGERS.iter().position(|x| *x == short) else { continue };
-            if k == kind::IMPOSSIBLE {
-                continue;
-            }
-            match parse_crit(i, name, short, c.get("conditions")) {
-                Ok(crit) => t.by[k].push(crit),
-                Err(e) => log::warn!("Criterion {name} of advancement {} can't be read, so it will never be earned: {e}", a.id),
-            }
+/// Read one criterion's conditions (`Criterion.CODEC`): its trigger and what it tests. None
+/// if nothing can fire it. A criterion whose conditions can't be read never fires (vanilla
+/// would refuse the whole advancement).
+pub(super) fn read(id: &str, name: &str, place: usize, c: &serde_json::Value) -> Option<(usize, Crit)> {
+    let trigger = c.get("trigger").and_then(|t| t.as_str()).unwrap_or_default();
+    let short = trigger.strip_prefix("minecraft:").unwrap_or(trigger);
+    let k = TRIGGERS.iter().position(|x| *x == short)?;
+    if k == kind::IMPOSSIBLE {
+        return None;
+    }
+    match parse_crit(place, short, c.get("conditions")) {
+        Ok(crit) => Some((k, crit)),
+        Err(e) => {
+            log::warn!("Criterion {name} of advancement {id} can't be read, so it will never be earned: {e}");
+            None
         }
     }
+}
+
+/// Every criterion that `read` gave, by advancement id, sorted by trigger.
+pub(super) fn build(tree: &Tree, mut read: HashMap<String, Vec<(usize, Crit)>>) -> Triggers {
+    let mut t = Triggers { by: (0..TRIGGERS.len()).map(|_| Vec::new()).collect(), ..Default::default() };
+    for (i, a) in tree.list.iter().enumerate() {
+        for (k, mut c) in read.remove(&a.id).unwrap_or_default() {
+            c.adv = i;
+            c.number = a.first + c.place as u32;
+            t.by[k].push(c);
+        }
+    }
+    t.by.iter_mut().for_each(Vec::shrink_to_fit);
     for (n, c) in t.by[kind::INVENTORY_CHANGED].iter().enumerate() {
         let items = c.items("items");
         let named = match items {
@@ -390,7 +412,7 @@ pub(super) fn build(tree: &Tree) -> Triggers {
     t
 }
 
-fn parse_crit(adv: usize, name: &str, trigger: &str, conditions: Option<&serde_json::Value>) -> Result<Crit, String> {
+fn parse_crit(place: usize, trigger: &str, conditions: Option<&serde_json::Value>) -> Result<Crit, String> {
     let empty = serde_json::Map::new();
     let obj = match conditions {
         None | Some(serde_json::Value::Null) => &empty,
@@ -398,7 +420,7 @@ fn parse_crit(adv: usize, name: &str, trigger: &str, conditions: Option<&serde_j
         Some(_) => return Err("conditions are not an object".into()),
     };
     let player = match obj.get("player") {
-        Some(v) => Some(pred::condition(&json_tag(v)).map_err(|e| format!("player: {e}"))?),
+        Some(v) => Some(Box::new(pred::condition(&json_tag(v)).map_err(|e| format!("player: {e}"))?)),
         None => None,
     };
     let mut f = Vec::new();
@@ -409,7 +431,7 @@ fn parse_crit(adv: usize, name: &str, trigger: &str, conditions: Option<&serde_j
             None => {}
         }
     }
-    Ok(Crit { adv, name: name.to_string(), player, f })
+    Ok(Crit { adv: 0, place, number: 0, player, f: exact(f) })
 }
 
 fn state_matches(state: u16, props: &[(String, StateMatch)]) -> bool {
@@ -483,8 +505,7 @@ pub(in crate::game::sim) struct Ev<'a> {
 
 impl Sim {
     fn adv_listening(&self, id: i32, c: &Crit) -> bool {
-        let tree = &self.cmd.adv.tree;
-        self.cmd.adv.listening(id, tree, c.adv, &c.name)
+        self.cmd.adv.listening(id, c.adv, c.number)
     }
 
     /// `SimpleCriterionTrigger.trigger`: award every listening criterion of trigger `t`
@@ -513,7 +534,7 @@ impl Sim {
             out
         });
         for n in due {
-            self.award(id, list[n].adv, &list[n].name);
+            self.award(id, list[n].adv, list[n].place);
         }
     }
 
@@ -1300,22 +1321,27 @@ mod tests {
     /// Every criterion of vanilla's advancements can be read.
     #[test]
     fn vanilla_criteria_all_parse() {
-        let tree = super::super::advcmd::load_tree_for_tests();
         let mut bad = Vec::new();
-        for a in &tree.list {
-            for (name, c) in &a.criteria {
+        for path in crate::data::items::datapack_list("advancement/") {
+            let file = crate::data::items::datapack_json(path).unwrap();
+            for (name, c) in file["criteria"].as_object().unwrap() {
                 let trigger = c.get("trigger").and_then(|t| t.as_str()).unwrap_or_default();
                 let short = trigger.strip_prefix("minecraft:").unwrap_or(trigger);
                 if short == "impossible" {
                     continue;
                 }
-                if let Err(e) = parse_crit(0, name, short, c.get("conditions")) {
-                    bad.push(format!("{} {name}: {e}", a.id));
+                if let Err(e) = parse_crit(0, short, c.get("conditions")) {
+                    bad.push(format!("{path} {name}: {e}"));
                 }
             }
         }
         assert!(bad.is_empty(), "{} criteria fail: {:#?}", bad.len(), &bad[..bad.len().min(20)]);
-        let t = build(&tree);
+        let (tree, t) = super::super::advcmd::load_tree_for_tests();
+        // Each knows its own number.
+        for c in t.by.iter().flatten() {
+            assert_eq!(c.number, tree.list[c.adv].first + c.place as u32);
+            assert_eq!(tree.owner(c.number), c.adv);
+        }
         // Recipe advancements name their item; only a few inventory criteria scan everything.
         assert!(t.inv_rest.len() < 40, "{} inventory criteria are tested on every change", t.inv_rest.len());
         assert!(!t.recipe.is_empty());

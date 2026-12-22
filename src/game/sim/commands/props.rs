@@ -12,15 +12,15 @@ impl Sim {
     /// anyone.
     pub(in crate::game::sim) fn under_spawn_protection(&self, id: i32, pos: [i32; 3]) -> bool {
         let radius = self.cmd.admin.settings.spawn_protection;
-        if radius <= 0 || self.world.dim() != Dim::Overworld || self.cmd.admin.ops.is_empty() {
+        let spawn = self.world.spawn_point();
+        if radius <= 0 || self.dim() != spawn.dim || self.cmd.admin.ops.is_empty() {
             return false;
         }
         let Some(p) = self.players.get(&id) else { return false };
         if self.cmd.admin.is_op(p.snap.uuid, &p.snap.name) {
             return false;
         }
-        let (sx, _, sz) = self.worlds.overworld.spawn();
-        let (sx, sz) = (sx.floor() as i32, sz.floor() as i32);
+        let [sx, _, sz] = spawn.pos;
         (pos[0] - sx).abs().max((pos[2] - sz).abs()) <= radius
     }
 
@@ -69,7 +69,7 @@ impl Sim {
             self.cmd.conns.remove(id);
             return;
         }
-        if let ToGame::Move { id, pos } = msg {
+        if let ToGame::Move { id, pos, .. } = msg {
             self.check_floating(*id, *pos);
         }
         if let Some(id) = self.counts_as_action(msg) {
@@ -83,7 +83,7 @@ impl Sim {
     /// moving more than ~0.003 blocks.
     fn counts_as_action(&self, msg: &ToGame) -> Option<i32> {
         Some(match msg {
-            ToGame::Move { id, pos } => {
+            ToGame::Move { id, pos, .. } => {
                 let o = self.players.get(id)?.snap.pos;
                 if (pos.x - o.x).powi(2) + (pos.y - o.y).powi(2) + (pos.z - o.z).powi(2) <= 1.0e-5 {
                     return None;
@@ -334,7 +334,7 @@ mod tests {
         assert!(!std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(&*e, Event::Kick(_))), "50 s is not idle yet");
         // Turning the head is not an action; selecting a hotbar slot is.
         let pos = t.players[&id].snap.pos;
-        t.on_packet(&ToGame::Move { id, pos: crate::game::Pos { yaw: 90.0, ..pos } });
+        t.on_packet(&ToGame::Move { id, pos: crate::game::Pos { yaw: 90.0, ..pos }, placed: 0 });
         assert_eq!(t.cmd.conns[&id].last_action, long_ago);
         t.on_packet(&ToGame::SelectSlot { id, slot: 2 });
         assert!(t.cmd.conns[&id].last_action > long_ago);

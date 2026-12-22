@@ -102,8 +102,8 @@ pub(super) struct DimRules {
 }
 
 pub(super) fn dim_rules(d: Dim) -> &'static DimRules {
-    static RULES: OnceLock<[DimRules; 3]> = OnceLock::new();
-    &RULES.get_or_init(|| Dim::ALL.map(load_rules))[d.index()]
+    static RULES: OnceLock<Vec<DimRules>> = OnceLock::new();
+    &RULES.get_or_init(|| Dim::every().map(load_rules).collect())[d.index()]
 }
 
 fn load_rules(d: Dim) -> DimRules {
@@ -115,11 +115,7 @@ fn load_rules(d: Dim) -> DimRules {
         straw: BedRule::parse(attr("gameplay/straw_bed_rule"), BedRule::destroy_on_leave()),
         anchor_works: attr("gameplay/respawn_anchor_works").and_then(Value::as_bool).unwrap_or(false),
         fixed_time: field("has_fixed_time").and_then(Value::as_bool).unwrap_or(false),
-        clock: match field("default_clock").and_then(Value::as_str) {
-            Some("minecraft:overworld") => Some(crate::game::time::OVERWORLD),
-            Some("minecraft:the_end") => Some(crate::game::time::THE_END),
-            _ => None,
-        },
+        clock: t.clock,
     }
 }
 
@@ -267,6 +263,9 @@ fn yaw_toward(from: [f64; 3], at: P) -> f32 {
 pub(super) struct Live<'a>(pub(super) &'a World);
 
 impl BlockView for Live<'_> {
+    fn lids(&self, f: &mut dyn FnMut(Aabb)) {
+        self.0.lids.each(|min, max| f(Aabb { min, max }));
+    }
     fn block(&self, x: i32, y: i32, z: i32) -> u16 {
         self.0.get_block(x, y, z)
     }
@@ -278,6 +277,9 @@ impl BlockView for Live<'_> {
     }
     fn height(&self, _kind: usize, _x: i32, _z: i32) -> i32 {
         0
+    }
+    fn border(&self) -> crate::world::border::Edges {
+        self.0.border()
     }
 }
 
@@ -292,8 +294,7 @@ struct Body {
 
 const PLAYER: Body = Body { half: 0.3, height: 1.8, player: true };
 
-/// `DismountHelper.findSafeDismountLocation` for someone standing in block `p` (Flint
-/// does not check the world border here).
+/// `DismountHelper.findSafeDismountLocation` for someone standing in block `p`.
 fn safe_spot(v: &Live, p: P, careful: bool, body: Body) -> Option<[f64; 3]> {
     let here = v.block(p[0], p[1], p[2]);
     if careful && dangerous(here) {
@@ -323,7 +324,7 @@ fn safe_spot(v: &Live, p: P, careful: bool, body: Body) -> Option<[f64; 3]> {
     if body.player && (in_tag("invalid_spawn_inside", here) || in_tag("invalid_spawn_inside", v.block(p[0], p[1] + 1, p[2]))) {
         return None;
     }
-    Some(pos)
+    v.border().contains_box(&bb).then_some(pos)
 }
 
 /// `Direction.isFacingAngle`.
@@ -862,7 +863,7 @@ impl Sim {
         for id in sleepers {
             self.stop_sleep_in_bed(id, false, false);
         }
-        if self.rules.bool("advance_weather") && d == Dim::Overworld && self.time.is_raining() {
+        if self.rules.bool("advance_weather") && self.is_raining() {
             self.time.reset_weather_cycle();
         }
     }

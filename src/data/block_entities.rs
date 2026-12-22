@@ -194,12 +194,12 @@ pub static BLOCK_ENTITY_OF: &[(&str, &str)] = &[
     ("zombie_wall_head", "skull"),
 ];
 
-/// The block entity type a block has, if any. A plugin block that holds items has one named
-/// after it (`gems:crusher`).
+/// The block entity type a block has, if any. A plugin block that holds items or keeps data has
+/// one named after it (`gems:crusher`).
 pub fn of_block(block: &str) -> Option<&'static str> {
     match BLOCK_ENTITY_OF.binary_search_by(|(b, _)| (*b).cmp(block)) {
         Ok(i) => Some(BLOCK_ENTITY_OF[i].1),
-        Err(_) => super::blocks::holds(block).map(|(name, _)| name),
+        Err(_) => super::blocks::block_entity_of(block),
     }
 }
 
@@ -212,4 +212,10 @@ pub fn full_id(ty: &str) -> String {
 #[inline]
 pub fn of_plugin(ty: &str) -> bool {
     ty.contains(':')
+}
+
+/// Whether a block entity type is that of a plugin block with items in it.
+#[inline]
+pub fn plugin_container(ty: &str) -> bool {
+    of_plugin(ty) && super::blocks::holds(ty).is_some()
 }

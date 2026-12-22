@@ -27,7 +27,7 @@ pub(super) enum Decor {
 pub(super) struct Decors {
     shown: HashMap<i32, Decor>,
     /// The frame shown in a block (the last one shown there: Bedrock has room for one).
-    frame_at: HashMap<BlockAt, i32>,
+    pub(super) frame_at: HashMap<BlockAt, i32>,
     /// The frame block the punch under way already hit.
     hit: Option<BlockAt>,
     /// The last click on a frame block (clients repeat a click while the button is held).

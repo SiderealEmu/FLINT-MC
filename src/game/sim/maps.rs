@@ -144,7 +144,9 @@ impl Sim {
                 self.throw_from(id, rest, false);
             }
         }
-        self.broadcast_near(pos, 16.0, Event::Sound { java: TAKE_RESULT.0, bedrock: TAKE_RESULT.1, pos, volume: 1.0, pitch: 1.0 });
+        // A Bedrock client makes the sound of its own work.
+        let own = self.players.get(&id).filter(|p| p.snap.edition == Edition::Bedrock).map(|_| id);
+        self.broadcast_near_except(own, pos, 16.0, Event::Sound { java: TAKE_RESULT.0, bedrock: TAKE_RESULT.1, pos, volume: 1.0, pitch: 1.0 });
         self.broadcast(Event::Swing { id });
     }
 

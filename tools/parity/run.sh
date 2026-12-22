@@ -1,6 +1,8 @@
 #!/bin/bash
 # Compare Flint with vanilla on parity scenarios.
 # usage: tools/parity/run.sh VANILLA_WORLD_DIR [scenario.txt ...]   (vanilla server running)
+# With PARITY_EXPERIMENT=redstone_experiments both sides play that experiment; the vanilla
+# world has to be made with it (vanilla_server.sh reads the same variable).
 set -e
 world=$1; shift
 out=${PARITY_OUT:-/tmp/parity}

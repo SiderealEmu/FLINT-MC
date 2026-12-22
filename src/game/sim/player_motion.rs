@@ -248,7 +248,9 @@ impl Sim {
         if p.gamemode != 3 && v != [0.0; 3] {
             let bb = p.bb();
             let mut boxes = Vec::new();
-            block_boxes_for(&region, &crate::game::collide::Who::player(p), &motion::expand_towards(&bb, v), &mut boxes);
+            let (who, area) = (crate::game::collide::Who::player(p), motion::expand_towards(&bb, v));
+            boxes.extend(who.walls(self.world.border(), &area));
+            block_boxes_for(&region, &who, &area, &mut boxes);
             moved = motion::collide_with(v, &bb, &boxes);
         }
         let hit = [!motion::mth_equal(v[0], moved[0]), v[1] != moved[1], !motion::mth_equal(v[2], moved[2])];
@@ -348,11 +350,11 @@ impl Sim {
             return;
         }
         let (sneaking, swimming, in_water, vel) = (p.env.sneaking, p.stance.swimming, p.env.in_water, p.melee.server_vel);
-        let mut e = p.emit;
+        let (mut e, width) = (p.emit, p.width());
         let mut support = None;
         let mut climbed = 0.0;
         if d[1] != 0.0 {
-            let s = self.player_support(at, grounded);
+            let s = self.player_support(at, width, grounded);
             if motion::climbable_state(s.1) {
                 climbed = d[1];
             }
@@ -361,7 +363,7 @@ impl Sim {
         e.move_dist += ((d[0] * d[0] + d[2] * d[2] + climbed * climbed).sqrt() * 0.6_f32 as f64) as f32;
         let mut step = None;
         if e.move_dist > e.next_step {
-            let (on, state) = support.unwrap_or_else(|| self.player_support(at, grounded));
+            let (on, state) = support.unwrap_or_else(|| self.player_support(at, width, grounded));
             if !registry().info(state).has(flag::AIR) {
                 let walks = |s: u16| (grounded || motion::climbable_state(s) || sneaking && d[1] == 0.0) && !swimming && !registry().info(s).has(flag::AIR);
                 // `getOnPosLegacy`: the block a little further down (under a carpet) sounds.

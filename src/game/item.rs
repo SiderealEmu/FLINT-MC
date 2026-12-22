@@ -31,6 +31,14 @@ pub fn full_form(name: &str, v: Tag) -> Tag {
     }
 }
 
+/// Give the keys of `c` that lack a namespace Minecraft's (also after the `!` of a removal).
+fn named(c: &mut Compound) {
+    for (k, _) in c.0.iter_mut().filter(|(k, _)| !k.contains(':')) {
+        let (not, name) = k.strip_prefix('!').map_or(("", k.as_str()), |n| ("!", n));
+        *k = format!("{not}minecraft:{name}").into();
+    }
+}
+
 impl ItemStack {
     pub const EMPTY: ItemStack = ItemStack { id: 0, count: 0, components: None };
 
@@ -180,9 +188,24 @@ impl ItemStack {
     pub fn from_nbt(c: &Compound) -> ItemStack {
         let Some(id) = c.str("id").and_then(items::item_id) else { return Self::EMPTY };
         // Pre-1.20.5 saves use "Count" (byte).
-        let count = c.int("count").or_else(|| c.int("Count")).unwrap_or(1).clamp(0, 99) as u8;
+        let count = match c.whole("count") {
+            Some(n) if (1..=99).contains(&n) => n as u8,
+            // `orElse(1)`: a count that cannot be is one.
+            Some(_) => 1,
+            None => c.int("Count").unwrap_or(1).clamp(0, 99) as u8,
+        };
         let components = c.compound("components").filter(|c| !c.0.is_empty()).map(|c| {
             let mut c = Box::new(c.clone());
+            // Ids typed without a namespace (`/summon`, `/data`) are Minecraft's own.
+            named(&mut c);
+            for (_, v) in c.0.iter_mut().filter(|(k, _)| k == "minecraft:enchantments" || k == "minecraft:stored_enchantments") {
+                if let Tag::Compound(e) = v {
+                    match e.0.iter_mut().find(|(k, _)| k == "levels") {
+                        Some((_, Tag::Compound(l))) => named(l),
+                        _ => named(e),
+                    }
+                }
+            }
             for (k, v) in c.0.iter_mut().filter(|(k, _)| k == "minecraft:potion_contents") {
                 *v = full_form(&k[10..], std::mem::replace(v, Tag::Byte(0)));
             }
@@ -212,6 +235,14 @@ impl ItemStack {
         self.write_java_patch(b);
     }
 
+    /// The components a plugin item's stacks have for Java clients only: they say what the
+    /// item does and are not kept with the stack.
+    fn plugin_components(&self) -> impl Iterator<Item = &'static (u16, Vec<u8>)> + use<> {
+        let it = crate::plugin::content::get().filter(|c| self.id == c.carrier).and_then(|c| c.of(self));
+        let uses = it.and_then(|it| it.uses.as_ref()).map_or(&[][..], |u| &u.java);
+        uses.iter().chain(it.map(|it| &it.java_cooldown))
+    }
+
     /// `DataComponentPatch.STREAM_CODEC`: added components, then removed ones.
     fn write_java_patch(&self, b: &mut Vec<u8>) {
         let Some(comp) = &self.components else {
@@ -221,16 +252,11 @@ impl ItemStack {
         };
         let mut added = Vec::new();
         let mut removed = Vec::new();
-        // A plugin's food, tool or armour piece: the components that tell the client so.
-        if let Some(c) = crate::plugin::content::get()
-            && self.id == c.carrier
-            && let Some(u) = c.of(self).and_then(|it| it.uses.as_ref())
-        {
-            for (id, body) in &u.java {
-                let name = component_name(*id as i32).unwrap_or("");
-                if comp.get(&format!("minecraft:{name}")).is_none() && comp.get(&format!("!minecraft:{name}")).is_none() {
-                    added.push((*id, body.clone()));
-                }
+        // What a plugin's item is and does (food, a tool), as components a client knows.
+        for (id, body) in self.plugin_components() {
+            let name = component_name(*id as i32).unwrap_or("");
+            if comp.get(&format!("minecraft:{name}")).is_none() && comp.get(&format!("!minecraft:{name}")).is_none() {
+                added.push((*id, body.clone()));
             }
         }
         for (k, v) in &comp.0 {
@@ -267,7 +293,17 @@ impl ItemStack {
     /// Read a stack in `OPTIONAL_UNTRUSTED_STREAM_CODEC` form (creative-mode slots), where
     /// every component value is length-prefixed; ones Flint cannot decode are dropped.
     pub fn read_java_untrusted(r: &mut Reader) -> DResult<ItemStack> {
-        Self::read_java_impl(r, true)
+        let mut s = Self::read_java_impl(r, true)?;
+        // A plugin item comes back with what Flint tells clients about it: that is the
+        // plugin's to say, not the stack's.
+        for (id, body) in s.plugin_components() {
+            let Some(name) = component_name(*id as i32) else { continue };
+            let mut now = Vec::new();
+            if s.component(name).is_some_and(|v| encode_component(name, v, &mut now)) && now == *body {
+                s.remove_component(name);
+            }
+        }
+        Ok(s)
     }
 
     fn read_java_impl(r: &mut Reader, delimited: bool) -> DResult<ItemStack> {
@@ -552,7 +588,7 @@ pub(super) fn read_template(r: &mut Reader) -> DResult<Tag> {
 
 /// Encode one component's network value from its saved form. False when Flint does not
 /// encode this component (it is then left out of the packet, not the item).
-pub(super) fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
+pub(crate) fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
     match name {
         "damage" | "max_damage" | "max_stack_size" | "repair_cost" => {
             b.var(v.as_i64().unwrap_or(0).clamp(0, i32::MAX as i64) as i32);

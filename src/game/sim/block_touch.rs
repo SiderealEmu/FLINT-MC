@@ -19,7 +19,7 @@ impl Sim {
             let d = [off(16), off(8), off(16)];
             let to = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
             let air = |s: u16| registry().info(s).has(flag::AIR);
-            if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&to[1]) || !air(self.bs(to)) || air(self.bs(rel(to, DOWN))) || !self.border_contains(self.dim(), to) {
+            if !self.in_height(to[1]) || !air(self.bs(to)) || air(self.bs(rel(to, DOWN))) || !self.border_contains(self.dim(), to) {
                 continue;
             }
             let [x, y, z] = p;

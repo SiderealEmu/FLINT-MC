@@ -59,8 +59,10 @@ for rule in ('spawn_mobs', 'natural_health_regeneration', 'advance_time'):
 for name in ('Hitter', 'Victim'):
     rcon.cmd(f'gamemode survival {name}')
 rcon.cmd('gamerule fall_damage true')
-rcon.cmd('kill @e[type=!player]')
 rcon.cmd('time set midnight')
+# A flat world is full of slimes, and one that is killed leaves smaller ones: this takes all.
+rcon.cmd('difficulty peaceful'); time.sleep(0.3)
+rcon.cmd('kill @e[type=!player]')
 rcon.cmd('difficulty normal')
 
 

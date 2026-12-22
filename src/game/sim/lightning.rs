@@ -173,7 +173,7 @@ impl Sim {
         let area = Aabb { min: [at[0] - 15.0, at[1] - 15.0, at[2] - 15.0], max: [at[0] + 15.0, at[1] + 6.0 + 15.0, at[2] + 15.0] };
         let mut viewers = Vec::new();
         for p in self.players.values() {
-            if !p.dead && Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], 0.6, 1.8).intersects(&area) {
+            if !p.dead && p.bb().intersects(&area) {
                 viewers.push(p.snap.id);
             }
         }
@@ -203,8 +203,7 @@ impl Sim {
             if p.dead || p.gamemode == 3 {
                 continue;
             }
-            let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-            if Aabb::at(pos, 0.6, 1.8).intersects(area) {
+            if p.bb().intersects(area) {
                 out.push(Struck::Player(p.snap.id));
             }
         }
@@ -330,7 +329,9 @@ impl Sim {
 
     /// `LightningRodBlock.updateNeighbours`: the block behind the rod's tip.
     fn rod_update_neighbours(&mut self, s: u16, p: P) {
-        self.update_neighbors_at(rel(p, opposite(facing(s))), kind::block(s));
+        let front = opposite(facing(s));
+        let way = self.set_out(Some(front), None);
+        self.update_neighbors_way(rel(p, front), kind::block(s), 6, way);
     }
 
     /// `LightningRodBlock.tick`: unpowered again.
@@ -410,7 +411,7 @@ impl Sim {
     /// `ServerLevel.tickThunder` for a chunk near a player: one try in 100000 while it
     /// thunders, aimed by `find_lightning_target`, where it rains.
     pub(super) fn tick_thunder_chunk(&mut self, cp: ChunkPos) {
-        if !self.time.is_raining() || !self.time.is_thundering() || fastrand::i32(0..100000) != 0 {
+        if !self.is_raining() || !self.is_thundering() || fastrand::i32(0..100000) != 0 {
             return;
         }
         self.eng.rand_value = self.eng.rand_value.wrapping_mul(3).wrapping_add(1013904223);
@@ -456,7 +457,7 @@ impl Sim {
     /// near the column, else the top of the column.
     pub(super) fn find_lightning_target(&self, p: P) -> P {
         let top = |x: i32, z: i32, hm: usize| {
-            self.world.with_loaded_chunk(ChunkPos::of_block(x, z), |c| c.heightmaps[hm][(((z & 15) << 4) | (x & 15)) as usize] as i32 + MIN_Y)
+            self.world.with_loaded_chunk(ChunkPos::of_block(x, z), |c| c.top(hm, x, z))
         };
         let Some(y) = top(p[0], p[2], HM_MOTION_BLOCKING) else { return p };
         let center = [p[0], y, p[2]];
@@ -471,7 +472,7 @@ impl Sim {
         for pl in self.players.values() {
             let pos = [pl.snap.pos.x, pl.snap.pos.y, pl.snap.pos.z];
             let bp = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];
-            if !pl.dead && Aabb::at(pos, 0.6, 1.8).intersects(&area) && self.world.sky_light(bp[0], bp[1], bp[2]) >= 15 {
+            if !pl.dead && pl.bb().intersects(&area) && self.world.sky_light(bp[0], bp[1], bp[2]) >= 15 {
                 found.push(bp);
             }
         }
@@ -484,7 +485,7 @@ impl Sim {
         if !found.is_empty() {
             return found[fastrand::usize(0..found.len())];
         }
-        if center[1] == MIN_Y - 1 { rel(rel(center, UP), UP) } else { center }
+        if center[1] == self.dim().min_y() - 1 { rel(rel(center, UP), UP) } else { center }
     }
 
     /// The lightning rod POI search: rods that are the top block of their column, the
@@ -498,8 +499,8 @@ impl Sim {
                 let _ = self.world.with_loaded_chunk(ChunkPos { x: cx, z: cz }, |c| {
                     for i in 0..256usize {
                         let (x, z) = ((i & 15) as i32, (i >> 4) as i32);
-                        let y = c.heightmaps[HM_WORLD_SURFACE][i] as i32 + MIN_Y - 1;
-                        if y < MIN_Y || !in_tag("lightning_rods", c.get(x, y - MIN_Y, z)) {
+                        let y = c.top(HM_WORLD_SURFACE, x, z) - 1;
+                        if !in_tag("lightning_rods", c.at(x, y, z)) {
                             continue;
                         }
                         let q = [cx * 16 + x, y, cz * 16 + z];
@@ -527,7 +528,7 @@ impl Sim {
     /// while it thunders under open sky: a bolt on the victim, called by the trident's owner,
     /// and the trident's thunder.
     pub(super) fn channeling_attack(&mut self, trident: &crate::game::ItemStack, owner: Option<i32>, at: [f64; 3]) {
-        if trident.enchantment("channeling") == 0 || !self.time.is_thundering() {
+        if trident.enchantment("channeling") == 0 || !self.is_thundering() {
             return;
         }
         let bp = [at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32];
@@ -540,7 +541,7 @@ impl Sim {
     /// Channeling's `hit_block` effect: a trident hitting a lightning rod under open sky while
     /// it thunders calls a bolt down onto it.
     pub(super) fn channeling_hit_block(&mut self, trident: &crate::game::ItemStack, owner: Option<i32>, block: P, hit: [f64; 3]) {
-        if trident.enchantment("channeling") == 0 || !self.time.is_thundering() {
+        if trident.enchantment("channeling") == 0 || !self.is_thundering() {
             return;
         }
         // `clampLocationWithin`: just inside the block that was hit.

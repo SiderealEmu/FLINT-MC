@@ -114,7 +114,7 @@ fn find_dig_position(m: &mut Mob, cx: &Cx) -> Option<[i32; 3]> {
     (0..5).find_map(|i| {
         let p = pos::land_pos(m, cx, 10 + 2 * i, 3)?;
         let p = [p[0].floor() as i32, p[1].floor() as i32 - 1, p[2].floor() as i32];
-        can_dig(m, cx, p).then_some(p)
+        (cx.view.border().contains_block(p) && can_dig(m, cx, p)).then_some(p)
     })
 }
 

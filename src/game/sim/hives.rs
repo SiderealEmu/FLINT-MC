@@ -221,7 +221,7 @@ impl Sim {
 
     /// The `gameplay/bees_stay_in_hive` environment attribute.
     fn bees_stay_in_hive(&self) -> bool {
-        self.dim() == crate::world::dim::Dim::Overworld && bee::bees_stay_in(self.time.day_time(), self.time.is_raining() || self.time.is_thundering())
+        crate::world::dimtype::get(self.dim()).day && bee::bees_stay_in(self.time.day_time(), self.is_raining() || self.is_thundering())
     }
 
     /// `BeehiveBlockEntity.releaseOccupant`: the bee it let out, None when it stays in.

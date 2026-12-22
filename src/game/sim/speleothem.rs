@@ -321,7 +321,7 @@ impl Sim {
             if target(s) {
                 return Some(q);
             }
-            if !in_height(q[1]) || !path(q, s) {
+            if !self.in_height(q[1]) || !path(q, s) {
                 return None;
             }
         }
@@ -506,10 +506,6 @@ fn unmerged_tip_with_dir(s: u16, dir: u8, of: u16) -> bool {
 
 fn is_air(s: u16) -> bool {
     registry().info(s).has(flag::AIR)
-}
-
-fn in_height(y: i32) -> bool {
-    (crate::world::MIN_Y..crate::world::MIN_Y + crate::world::HEIGHT).contains(&y)
 }
 
 fn in_block_tag(tag: &str, s: u16) -> bool {

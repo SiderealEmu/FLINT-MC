@@ -139,7 +139,7 @@ impl Sim {
             // `BrushableBlock.tick`: a block left alone covers itself up again (brush.rs).
             self.brush_reset_tick(state, p);
         }
-        if is_free(self.bs(rel(p, DOWN))) && p[1] >= MIN_Y {
+        if is_free(self.bs(rel(p, DOWN))) && p[1] >= self.dim().min_y() {
             let hurt = (k == Fb::Anvil).then_some((2.0, 40));
             if let Some(id) = self.start_falling(p, state, hurt) {
                 if k == Fb::Brushable {
@@ -196,7 +196,7 @@ impl Sim {
             e.vel = [0.0; 3];
         }
         let old = e.pos;
-        let who = Who { fallen: f.fall_distance, snow: Snow::Rests, ..Who::thing(e.pos[1]) };
+        let who = Who { fallen: f.fall_distance, snow: Snow::Rests, ..Who::thing_at(e.pos) };
         let m = physics::move_box_for(&world, &who, &Aabb::at(e.pos, SIZE, SIZE), d);
         for a in 0..3 {
             e.pos[a] += m.delta[a];
@@ -263,7 +263,7 @@ impl Sim {
             }
         }
         if !e.on_ground && !stuck_in_water {
-            let outside = bp[1] <= MIN_Y || bp[1] > MIN_Y + crate::world::HEIGHT - 1;
+            let outside = bp[1] <= world.dim.min_y() || bp[1] >= world.dim.max_y();
             if (f.time > 100 && outside) || f.time > 600 {
                 let drop = f.drop_item;
                 self.remove_falling(id, drop);

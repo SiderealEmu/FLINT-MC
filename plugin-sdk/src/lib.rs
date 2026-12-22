@@ -61,7 +61,9 @@ pub use bindings::flint::plugin::types::{
     TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
 };
 
-pub use bindings::flint::plugin::types::{BlockClick, DamageOutcome, FishOutcome, FishWaitOutcome, TagKind};
+pub use bindings::flint::plugin::types::{
+    BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, HeldStage, ItemUse, Shot, TagKind,
+};
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
 impl From<Outcome> for DamageOutcome {
@@ -91,7 +93,7 @@ pub mod prelude {
         Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome, StructureBlock, StructureMotion, Toast,
         ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
-    pub use crate::{BlockClick, DamageOutcome, FishOutcome, FishWaitOutcome, TagKind};
+    pub use crate::{BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, Shot, TagKind};
     pub use crate::{block_property, db, http, permission};
 }
 
@@ -231,6 +233,12 @@ pub trait Plugin: 'static {
     }
     /// A player finished eating or drinking (cancellable: no effect, they keep it).
     fn on_consume(&mut self, player: Player, item: ItemStack) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player let go of an item they held in use after `ticks` ticks: a plugin's own that is
+    /// held ([`CustomItem::held`]), or a bow, a trident, a shield, a meal they did not finish.
+    /// `finished`: it ended by itself. Not told when they turn to another item instead.
+    fn on_item_release(&mut self, player: Player, item: ItemStack, hand: Hand, ticks: u32, finished: bool) -> Outcome {
         Outcome::Unhandled
     }
     /// A player's game mode is changing (cancellable).
@@ -674,6 +682,10 @@ impl Player {
     pub fn knows_recipe(&self, recipe: &str) -> bool {
         server::knows_recipe(self.id, recipe)
     }
+    /// Shoot or throw something from their eyes, as [`Entity::shoot`].
+    pub fn shoot(&self, shot: &Shot) -> Result<i32, String> {
+        server::shoot(self.id, shot)
+    }
     /// Play a sound only this player hears, where they stand.
     pub fn play_sound(&self, sound: &str) {
         server::play_sound(sound, self.location, 1.0, 1.0, Some(self.id))
@@ -743,6 +755,25 @@ impl Entity {
     }
     pub fn teleport(&self, to: Location) {
         server::teleport(self.id, to)
+    }
+    /// Shoot or throw something from its eyes ([`Shot::new`]). Returns what flies, by its
+    /// entity id: `server::set_data(DataHolder::Entity(id), ..)` marks it for
+    /// [`Plugin::on_projectile_hit`].
+    pub fn shoot(&self, shot: &Shot) -> Result<i32, String> {
+        server::shoot(self.id, shot)
+    }
+    /// What this plugin keeps on the entity under a key.
+    pub fn data(&self, key: &str) -> Option<String> {
+        server::get_data(DataHolder::Entity(self.id), key)
+    }
+    /// Keep something on the entity for as long as it lives, saved with the world. (Not on
+    /// a player: keep that with `server::storage_set`, under the player's uuid.)
+    pub fn set_data(&self, key: &str, value: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Entity(self.id), key, Some(value))
+    }
+    /// Take away what this plugin keeps on the entity under a key.
+    pub fn remove_data(&self, key: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Entity(self.id), key, None)
     }
     /// Take it out of the world without drops (not for players).
     pub fn remove(&self) -> bool {
@@ -974,6 +1005,7 @@ impl CustomBlock {
             holds: None,
             property: None,
             waterlogs: false,
+            keeps_data: false,
         }
     }
     /// What it is made of, which also sets how hard it is to that material's usual
@@ -1058,6 +1090,13 @@ impl CustomBlock {
     /// block but a solid cube.
     pub fn waterlogs(mut self) -> CustomBlock {
         self.waterlogs = true;
+        self
+    }
+    /// Plugins can keep data on it ([`BlockPos::set_data`]): how fast it runs, whose it is.
+    /// The data goes where the block goes and is gone when it breaks. (A block that holds
+    /// items can keep data without this.) Pistons cannot push such a block.
+    pub fn keeps_data(mut self) -> CustomBlock {
+        self.keeps_data = true;
         self
     }
     /// It holds items, as a chest or a furnace does: `.holds(BlockHolds::chest(3))`. The
@@ -1390,6 +1429,12 @@ impl CustomItem {
         self.behaviour = ItemBehaviour::Armour(armour);
         self
     }
+    /// An item held in use until the player lets go, which [`Plugin::on_item_release`] hears:
+    /// `.held(HeldSpec::bow())`.
+    pub fn held(mut self, held: HeldSpec) -> CustomItem {
+        self.behaviour = ItemBehaviour::Held(held);
+        self
+    }
     /// How many fit in one slot (1 to 64).
     pub fn max_stack(mut self, n: u8) -> CustomItem {
         self.max_stack = n;
@@ -1505,6 +1550,77 @@ impl ArmourSpec {
     /// still burns in daylight.
     pub fn no_shade(mut self) -> ArmourSpec {
         self.shades = false;
+        self
+    }
+}
+
+impl HeldSpec {
+    /// Held in this pose for as long as the player likes, who walks slowly meanwhile (as
+    /// with a drawn bow).
+    pub fn new(pose: HeldPose) -> HeldSpec {
+        HeldSpec { pose, lasts: None, speed: 0.2, stages: Vec::new(), durability: None }
+    }
+    /// Drawn as a bow is.
+    pub fn bow() -> HeldSpec {
+        HeldSpec::new(HeldPose::Bow)
+    }
+    /// It ends by itself after this many ticks (1 to 72000).
+    pub fn lasts(mut self, ticks: u32) -> HeldSpec {
+        self.lasts = Some(ticks);
+        self
+    }
+    /// How fast they walk meanwhile: 0.2 as with a drawn bow, 1.0 as ever.
+    pub fn speed(mut self, share: f32) -> HeldSpec {
+        self.speed = share;
+        self
+    }
+    /// Another picture from this many ticks on, for Java players: `.stage(0,
+    /// include_bytes!("bow_0.png"))`. The earliest comes first; at most 8.
+    pub fn stage(mut self, after: u32, texture: &[u8]) -> HeldSpec {
+        self.stages.push(HeldStage { after, texture: texture.to_vec() });
+        self
+    }
+    /// Uses before it breaks (1 to 65535): [`Player::wear_item`] wears it down.
+    pub fn durability(mut self, uses: u16) -> HeldSpec {
+        self.durability = Some(uses);
+        self
+    }
+}
+
+impl Shot {
+    /// Something shot at this speed (blocks a tick) the way the shooter looks:
+    /// `Shot::new("minecraft:arrow", 3.0)` flies like an arrow from a drawn bow.
+    pub fn new(kind: &str, speed: f32) -> Shot {
+        Shot { kind: kind.to_string(), speed, spread: 1.0, direction: None, damage: None, critical: false, item: None, pickup: true }
+    }
+    /// How far it may go astray: 0.0 straight on, 1.0 as from a bow.
+    pub fn spread(mut self, spread: f32) -> Shot {
+        self.spread = spread;
+        self
+    }
+    /// Where to, instead of where the shooter looks.
+    pub fn towards(mut self, direction: Vec3) -> Shot {
+        self.direction = Some(direction);
+        self
+    }
+    /// What an arrow does to what it hits, in half hearts.
+    pub fn damage(mut self, damage: f32) -> Shot {
+        self.damage = Some(damage);
+        self
+    }
+    /// An arrow that leaves sparks and does up to half as much again.
+    pub fn critical(mut self) -> Shot {
+        self.critical = true;
+        self
+    }
+    /// The item it is: what is picked up, or what a thrown one looks like.
+    pub fn item(mut self, item: ItemStack) -> Shot {
+        self.item = Some(item);
+        self
+    }
+    /// An arrow nobody can pick up.
+    pub fn no_pickup(mut self) -> Shot {
+        self.pickup = false;
         self
     }
 }
@@ -1748,6 +1864,20 @@ impl BlockPos {
     pub fn next(&self, to: Direction) -> BlockPos {
         let (x, y, z) = to.step();
         self.offset(x, y, z)
+    }
+    /// What this plugin keeps on the block under a key (see [`BlockPos::set_data`]).
+    pub fn data(&self, key: &str) -> Option<String> {
+        server::get_data(DataHolder::Block(*self), key)
+    }
+    /// Keep something on the block, which is saved with the world, goes where the block goes
+    /// and is gone when the block is. Works for plugin blocks with `keeps_data` or `holds`
+    /// and for vanilla's chests, signs, furnaces and the like; fails for any other.
+    pub fn set_data(&self, key: &str, value: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Block(*self), key, Some(value))
+    }
+    /// Take away what this plugin keeps on the block under a key.
+    pub fn remove_data(&self, key: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Block(*self), key, None)
     }
     /// The middle of the block.
     pub fn center(&self) -> Location {
@@ -2194,6 +2324,9 @@ pub mod rt {
         }
         fn on_toggle_sneak(player: Player, sneaking: bool) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_toggle_sneak(player, sneaking))
+        }
+        fn on_item_release(player: Player, item: ItemStack, hand: Hand, ticks: u32, finished: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_item_release(player, item, hand, ticks, finished))
         }
         fn on_swap_hands(player: Player) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_swap_hands(player))

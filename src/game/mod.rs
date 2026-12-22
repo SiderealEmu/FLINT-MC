@@ -89,6 +89,9 @@ pub struct PlayerSnapshot {
     pub name: Arc<str>,
     pub edition: Edition,
     pub pos: Pos,
+    /// Survival, creative, adventure, spectator: on the player list (Java) and with the body
+    /// (Bedrock).
+    pub gamemode: u8,
     /// Profile properties (the signed skin texture in online mode).
     pub properties: Arc<[crate::java::auth::Property]>,
     /// What Bedrock viewers need to draw a Bedrock player (None for Java players).
@@ -281,6 +284,7 @@ impl Blast {
 
 #[derive(Debug)]
 pub enum Event {
+    /// Someone came online, in whatever dimension: the player list.
     PlayerJoined(PlayerSnapshot),
     PlayerLeft { id: i32, uuid: Uuid },
     /// Players that moved this tick (Bedrock viewers), and what Java viewers are sent about
@@ -356,7 +360,8 @@ pub enum Event {
     EntityFlags(EntitySnapshot),
     EntitiesRemoved(Vec<i32>),
     /// `collector` picked up `count` from entity `item` (the pickup animation).
-    TakeItem { collector: i32, item: i32, count: u8 },
+    /// `orb`: it is an experience orb, there (Bedrock gets a sound then, not an animation).
+    TakeItem { collector: i32, item: i32, count: u8, orb: Option<[f64; 3]> },
     Equipment { id: i32, equipment: Arc<[ItemStack; 6]> },
     /// Player `id`, now at `pos`, was hurt.
     Hurt { id: i32, kind: DamageKind, attacker: Option<i32>, pos: Pos },
@@ -379,14 +384,13 @@ pub enum Event {
     SpinAttack { id: i32, on: bool },
     /// A held or worn item broke (`slot`: 0 main hand, 1 offhand, 2..=5 feet..head).
     ItemBroke { id: i32, slot: u8 },
-    /// A player came back to life somewhere else (others respawn their body).
-    PlayerRespawned(PlayerSnapshot),
+    /// Another player came into view, or bodies the client has went out of it
+    /// (sim/player_tracking.rs).
+    PlayerShown(PlayerSnapshot),
+    PlayersHidden(Vec<i32>),
     /// A player's skin arrived or changed after they joined. `java`: the profile properties
     /// (what Java clients draw) changed; `bedrock`: the Bedrock skin did. Everyone gets it.
     PlayerSkin { player: PlayerSnapshot, java: bool, bedrock: bool },
-    /// Another player went to another dimension: connections in the old one remove them,
-    /// those in the new one show them. Everyone gets it.
-    PlayerDimension(PlayerSnapshot),
     /// This player goes to another dimension (portal, command or respawn).
     ChangeDimension(Box<DimChange>),
     /// Vanilla `blockEvent`: a chest or shulker lid (action 1, param = viewers), a note...
@@ -532,13 +536,14 @@ pub enum Event {
     Stats(Vec<(u8, u32, i32)>),
     /// The player's own death: show the death screen with the death message (empty when
     /// the show_death_messages rule is off).
-    YouDied { message: Arc<crate::text::Text> },
+    /// `at`: where, for the recovery compass.
+    YouDied { message: Arc<crate::text::Text>, at: DeathPlace },
     /// The player started fighting something living (Java `player_combat_enter`).
     CombatEnter,
     /// The fight ended after `duration` ticks (Java `player_combat_end`).
     CombatEnd { duration: u32 },
     /// The player respawned at `pos`.
-    YouRespawned { pos: Pos },
+    YouRespawned { pos: Pos, own: Box<SpawnInfo> },
     /// The player went through a portal: the travel sound.
     PortalTravel,
     /// Roll the end credits; the client asks to respawn when they are over.
@@ -601,8 +606,35 @@ pub enum Event {
     Fx(blockfx::Fx),
 }
 
+impl Event {
+    /// The player is put somewhere else: what its client said before it knew no longer counts.
+    pub fn places(&self) -> bool {
+        matches!(self, Event::Teleport(_) | Event::TeleportBy { .. } | Event::ChangeDimension(_) | Event::YouRespawned { .. })
+    }
+}
+
 pub type EventTx = mpsc::UnboundedSender<Arc<Event>>;
 pub type EventRx = mpsc::UnboundedReceiver<Arc<Event>>;
+
+/// Where a player died last (vanilla `LastDeathLocation`): recovery compasses point there.
+pub type DeathPlace = (crate::world::dim::Dim, [i32; 3]);
+/// What a player brings along to where they appear, told with the login and every respawn
+/// (vanilla `CommonPlayerSpawnInfo`).
+#[derive(Clone, Debug, Default)]
+pub struct SpawnInfo {
+    pub previous_gamemode: Option<u8>,
+    /// Where the player last died: a dimension's id and a block (the recovery compass).
+    pub last_death: Option<(String, [i32; 3])>,
+    pub portal_cooldown: i32,
+}
+
+impl SpawnInfo {
+    /// Where the player last died, if that dimension is still there.
+    pub fn death_place(&self) -> Option<DeathPlace> {
+        let (dim, pos) = self.last_death.as_ref()?;
+        Some((crate::world::dim::Dim::from_key(dim)?, *pos))
+    }
+}
 
 pub struct JoinInfo {
     pub id: i32,
@@ -611,6 +643,7 @@ pub struct JoinInfo {
     pub dim: crate::world::dim::Dim,
     pub world: Arc<crate::world::World>,
     pub gamemode: u8,
+    pub own: SpawnInfo,
     pub others: Vec<PlayerSnapshot>,
     /// The game time and every world clock.
     pub time: time::TimeSync,
@@ -627,11 +660,9 @@ pub struct DimChange {
     /// `pos` as something for the client to add to its own state (`TeleportBy`'s `by`, `rel`).
     pub told: (Pos, u16),
     pub gamemode: u8,
+    pub own: SpawnInfo,
     /// The player died and respawns here (the client starts over instead of keeping data).
     pub respawn: bool,
-    /// Players already in the new dimension. (Items, orbs and the like come as the game
-    /// shows them, `EntitySpawned`, as they do after a join.)
-    pub others: Vec<PlayerSnapshot>,
     pub time: time::TimeSync,
     pub weather: Option<(f32, f32)>,
 }
@@ -657,7 +688,9 @@ pub enum ToGame {
     /// `bedrock` is what Bedrock viewers get (`PlayerSnapshot::skin`), `java` the profile
     /// properties Java viewers get.
     SetSkin { id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>> },
-    Move { id: i32, pos: Pos },
+    /// `placed`: how many times the client's connection had been put somewhere by the game
+    /// (`Event::places`) when it took this position.
+    Move { id: i32, pos: Pos, placed: u32 },
     /// A chat message (`signed`: as the player's client signed it).
     Chat { id: i32, msg: String, signed: Option<Box<chat::Signed>> },
     /// The player's client announced the key it signs chat with (checked already).

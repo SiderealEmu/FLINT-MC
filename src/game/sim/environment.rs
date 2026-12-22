@@ -190,6 +190,8 @@ impl Sim {
         let in_water = self.player_in_fluid(p, crate::data::behavior::WATER);
         let in_lava = self.player_in_lava(p);
         let in_wall = self.player_in_wall(p);
+        let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        let past_border = self.border_harm(at[0], at[2], &p.bb());
         let eye_water = self.player_eye_in_water(p) && {
             let e = [p.snap.pos.x.floor() as i32, p.eye()[1].floor() as i32, p.snap.pos.z.floor() as i32];
             kind::of(self.world.get_block(e[0], e[1], e[2])) != Kind::BubbleColumn
@@ -213,6 +215,8 @@ impl Sim {
         }
         if in_wall {
             hurts.push((DamageKind::InWall, 1.0));
+        } else if let Some(harm) = past_border {
+            hurts.push((DamageKind::OutsideBorder, harm));
         }
         let water_breathing = [effect::WATER_BREATHING, effect::CONDUIT_POWER, effect::BREATH_OF_THE_NAUTILUS].iter().any(|&e| p.effect(e).is_some());
         let refills = p.effect(effect::BREATH_OF_THE_NAUTILUS).is_none() || p.effect(effect::WATER_BREATHING).is_some() || p.effect(effect::CONDUIT_POWER).is_some();

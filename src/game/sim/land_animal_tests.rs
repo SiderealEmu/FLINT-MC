@@ -338,7 +338,8 @@ fn pandas_sit_down_to_eat_bamboo() {
     assert_eq!(m(&t, a).max_health(), 20.0, "one weak gene does not show");
     t.spawn_entity([2.5, -60.0, 0.5], [0.0; 3], Body::Item { stack: stack("bamboo", 3), pickup_delay: 0 });
     assert!(until(&mut t, 4000, |t| m(t, a).equipment[slot::MAINHAND].count == 3), "it fetches all of it");
-    assert!(until(&mut t, 100, |t| m(t, a).data.flag(meta::PANDA_ID_FLAGS, 8)), "and sits");
+    // At once, unless it had sat down with the first of it already: then it waits up to 160 s.
+    assert!(until(&mut t, 4000, |t| m(t, a).data.flag(meta::PANDA_ID_FLAGS, 8)), "and sits");
     assert!(until(&mut t, 20000, |t| m(t, a).data.int(meta::PANDA_EAT_COUNTER) > 5), "and eats");
     // It may drop the bamboo and go; when it is not disturbed the bamboo is gone in the end.
     until(&mut t, 3000, |t| m(t, a).equipment[slot::MAINHAND].is_empty());

@@ -725,7 +725,7 @@ impl Sim {
             return Res::Failure;
         }
         let f = src.front();
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&f[1]) {
+        if !self.in_height(f[1]) {
             return Res::Failure;
         }
         let r = registry();
@@ -826,13 +826,11 @@ impl Sim {
     /// the crafter's centre on each axis, when it threw an item out.
     fn adv_crafter_crafted(&mut self, p: P, recipe: u16, grid: &[ItemStack]) {
         let c = center(p);
+        let area = Aabb { min: c.map(|v| v - 8.5), max: c.map(|v| v + 8.5) };
         let mut near: Vec<i32> = self
             .players
             .values()
-            .filter(|q| {
-                let (x, y, z) = (q.snap.pos.x, q.snap.pos.y, q.snap.pos.z);
-                q.gamemode != 3 && x + 0.3 > c[0] - 8.5 && x - 0.3 < c[0] + 8.5 && y + 1.8 > c[1] - 8.5 && y < c[1] + 8.5 && z + 0.3 > c[2] - 8.5 && z - 0.3 < c[2] + 8.5
-            })
+            .filter(|q| q.gamemode != 3 && q.bb().intersects(&area))
             .map(|q| q.snap.id)
             .collect();
         near.sort_unstable();

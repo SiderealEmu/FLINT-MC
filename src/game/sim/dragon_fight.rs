@@ -682,7 +682,7 @@ impl Sim {
 
     /// The first free block above a column's top block of a heightmap.
     fn hm(&self, hm: usize, x: i32, z: i32) -> i32 {
-        let top = self.world.read_chunk(ChunkPos::of_block(x, z), |c| c.heightmaps[hm][(((z & 15) << 4) | (x & 15)) as usize] as i32 + crate::world::MIN_Y);
+        let top = self.world.read_chunk(ChunkPos::of_block(x, z), |c| c.top(hm, x, z));
         top.max(self.dim().min_y())
     }
 
@@ -1014,7 +1014,7 @@ impl Sim {
         }
         let (x, y, z) = (above[0] as f64, above[1] as f64, above[2] as f64);
         let area = Aabb { min: [x, y, z], max: [x + 1.0, y + 2.0, z + 1.0] };
-        let player_in = self.players.values().any(|p| p.gamemode != 3 && Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], 0.6, 1.8).intersects(&area));
+        let player_in = self.players.values().any(|p| p.gamemode != 3 && p.bb().intersects(&area));
         if player_in || !self.entities_in_box(&area).is_empty() {
             return false;
         }
@@ -1037,7 +1037,7 @@ impl Sim {
     pub(super) fn bottle_dragon_breath(&mut self, id: i32, hand: u8) -> bool {
         let Some(p) = self.players.get(&id) else { return false };
         let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        let area = Aabb::at(at, 0.6, 1.8).inflate(2.0, 2.0, 2.0);
+        let area = p.bb().inflate(2.0, 2.0, 2.0);
         let dragons: Vec<Uuid> = self.mobs.list.values().filter(|m| m.ty == mob_id::ENDER_DRAGON).map(|m| m.uuid).collect();
         let cloud = self.mobs.list.values().find(|m| {
             m.ty == mob_id::AREA_EFFECT_CLOUD

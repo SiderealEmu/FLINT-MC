@@ -176,9 +176,18 @@ def patch(raw):
         elif t == 1: out['max_stack_size'], j = rvi(raw, j)
         elif t == 21: out['glint'] = bool(raw[j]); j += 1
         elif t == 0: out['custom_data'], j = nbt(raw, j + 1, raw[j])
+        elif t == 26: out['use_cooldown'], j = use_cooldown(raw, j)
         else:
             out['?'] = t; break
     return out
+
+def use_cooldown(d, j):
+    """Seconds, and the cooldown group an item shares with others of its kind."""
+    secs = struct.unpack('>f', d[j:j+4])[0]; j += 4; group = None
+    if d[j]:
+        n, j = rvi(d, j + 1); group = d[j:j+n].decode(); j += n
+    else: j += 1
+    return (round(secs, 4), group), j
 
 def expect(cond, what):
     RESULTS.append(bool(cond))
@@ -633,13 +642,13 @@ def gems(op, user, out, host, port):
     carrier = item_id('recovery_compass')
     wand, ruby = op.slots.get((0, 36)), op.slots.get((0, 37))
     wp, rp = patch(op.comps.get((0, 36), b'\0\0')), patch(op.comps.get((0, 37), b'\0\0'))
-    expect(wand == (carrier, 1) and wp == {'item_model': 'gems:wand', 'item_name': 'Magic Wand', 'max_stack_size': 1, 'glint': True, 'custom_data': {'flint:item': 'gems:wand'}},
+    expect(wand == (carrier, 1) and wp == {'item_model': 'gems:wand', 'item_name': 'Magic Wand', 'max_stack_size': 1, 'glint': True, 'custom_data': {'flint:item': 'gems:wand'}, 'use_cooldown': (0.05, 'gems:wand')},
            f'the wand arrives with its model, name, stack size of 1 and glint ({wand}, {wp})')
-    expect(ruby == (carrier, 8) and rp == {'item_model': 'gems:ruby', 'item_name': 'Ruby', 'custom_data': {'flint:item': 'gems:ruby'}}, f'the rubies arrive as one stack with their model and name ({ruby}, {rp})')
+    expect(ruby == (carrier, 8) and rp == {'item_model': 'gems:ruby', 'item_name': 'Ruby', 'custom_data': {'flint:item': 'gems:ruby'}, 'use_cooldown': (0.05, 'gems:ruby')}, f'the rubies arrive as one stack with their model and name ({ruby}, {rp})')
     ore, block = op.slots.get((0, 38)), op.slots.get((0, 39))
     op_, bp = patch(op.comps.get((0, 38), b'\0\0')), patch(op.comps.get((0, 39), b'\0\0'))
-    expect(ore == (carrier, 4) and op_ == {'item_model': 'gems:ruby_ore', 'item_name': 'Ruby Ore', 'custom_data': {'flint:item': 'gems:ruby_ore'}}
-           and block == (carrier, 4) and bp == {'item_model': 'gems:ruby_block', 'item_name': 'Block of Ruby', 'custom_data': {'flint:item': 'gems:ruby_block'}},
+    expect(ore == (carrier, 4) and op_ == {'item_model': 'gems:ruby_ore', 'item_name': 'Ruby Ore', 'custom_data': {'flint:item': 'gems:ruby_ore'}, 'use_cooldown': (0.05, 'gems:ruby_ore')}
+           and block == (carrier, 4) and bp == {'item_model': 'gems:ruby_block', 'item_name': 'Block of Ruby', 'custom_data': {'flint:item': 'gems:ruby_block'}, 'use_cooldown': (0.05, 'gems:ruby_block')},
            f'the blocks arrive as items with their model and name ({ore}, {op_}, {block}, {bp})')
     r = list(op.run('gems count'))
     expect(any('You hold 8 rubies' in x for x in r), f'the plugin finds its items in an inventory by id ({r})')
@@ -705,6 +714,7 @@ def gems(op, user, out, host, port):
     wet_blocks(op, states[2], shaped)
     structure(op)
     land(op)
+    notes(op)
     holders(op)
     taps(op)
 
@@ -1126,6 +1136,42 @@ def gem_crown(op, host, port):
     op.run('kill @e[type=zombie]')
 
 SET_PASSENGERS, MOVE_POS, POSITION_SYNC, BLOCK_DISPLAY = 110, 55, 36, 15
+
+def notes(op):
+    """Data a plugin keeps on a block or a mob (API 0.33): /gems note leaves words on what PlugOp
+    looks at and reads them again, also after /gems lift took the block elsewhere."""
+    x, fy, z = 90, int(round(op.pos[1])), 122
+    at = (x + 2, fy, z)
+    def look(pitch): op.run('tp PlugOp %d.5 %d %d.5 -90 %s' % (x, fy, z, pitch), 0.5)
+    def said(*words): return ''.join(op.run(' '.join(('gems note',) + words)))
+    op.run('setblock %d %d %d gems:pedestal[facing=west]' % at)
+    look(35)
+    op.pk.clear()
+    first, put, read = said(), said('made', 'by', 'hand'), said()
+    data = ''.join(op.run('data get block %d %d %d components' % at))
+    expect('No note' in first and 'Noted' in put and 'It says: made by hand' in read and 'made by hand' in data, f'a pedestal keeps a note ({first}, {put}, {read}, {data})')
+    op.run('gems lift', 3.0)
+    up = passed(op, 'if block %d %d %d gems:pedestal[facing=west]' % (at[0], fy + 5, z))
+    op.run('setblock %d %d %d gems:pedestal' % at)
+    below = said()
+    op.run('fill %d %d %d %d %d %d minecraft:air' % (at + at))
+    look(-65)
+    above = said()
+    expect(up and 'No note' in below and 'It says: made by hand' in above, f'it takes the note along when it moves ({up}, {below}, {above})')
+    op.run('setblock %d %d %d minecraft:air' % (at[0], fy + 5, z))
+    look(35)
+    op.run('setblock %d %d %d minecraft:chest' % at)
+    said('mine'); chest = said()
+    op.run('setblock %d %d %d minecraft:stone' % at)
+    stone = said('mine'), said()
+    op.run('setblock %d %d %d minecraft:air' % at)
+    op.run('summon minecraft:pig %d.5 %d %d.5 {NoAI:1b,Tags:["noted"]}' % at, 0.5)
+    look(30)
+    said('good', 'pig'); pig = said()
+    kept = ''.join(op.run('data get entity @e[tag=noted,limit=1] data'))
+    op.run('kill @e[tag=noted]')
+    expect('It says: mine' in chest and 'keeps no data' in stone[0] and 'No note' in stone[1] and 'It says: good pig' in pig and 'good pig' in kept,
+           f'so do a chest and a pig, and a stone does not ({chest}, {stone}, {pig}, {kept})')
 
 def structure(op):
     """Blocks that move as one (API 0.23): /gems lift takes three logs five blocks up, /gems
@@ -1705,6 +1751,62 @@ def item_uses(op):
     op.run('gamemode creative'); op.run('clear'); op.run('effect clear PlugOp')
     op.run('setblock %d %d %d minecraft:air' % stone)
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)  # the first hotbar slot in the hand again
+
+def bow(op, host, port):
+    """The gems plugin's ruby bow (API 0.34): it comes as something to hold in a bow's pose,
+    the pack has a picture for each part of the draw, and letting go of it shoots."""
+    op.run('gamemode survival'); op.run('clear'); op.run('tp PlugOp 60.5 ~ 80.5 0 0', 0.6)
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_bow', 0.4)
+    comps = item_at(op, 0, 36)[2]
+    expect(comps.get('consumable') == (3600.0, 4, 'minecraft:intentionally_empty', False) and comps.get('use_effects') == (False, True, 0.2)
+           and comps.get('max_damage') == 500 and comps.get('use_cooldown') == (0.05, 'gems:ruby_bow') and 'food' not in comps, f'the bow comes as something to hold like one ({comps})')
+    with urllib.request.urlopen(op.pack['url'].replace('localhost', host)) as r:
+        pack = zipfile.ZipFile(io.BytesIO(r.read()))
+    model = json.loads(pack.read('assets/gems/items/ruby_bow.json'))['model']
+    draw = model.get('on_true', {})
+    shown = [(e['threshold'], e['model']['model']) for e in draw.get('entries', [])]
+    expect(model.get('property') == 'minecraft:using_item' and draw.get('property') == 'minecraft:use_duration' and [t for t, _ in shown] == [0, 13, 18]
+           and all(f'assets/gems/textures/{m[5:]}.png' in pack.namelist() and json.loads(pack.read(f'assets/gems/models/{m[5:]}.json'))['parent'] == 'minecraft:item/bow' for _, m in shown),
+           f'and the pack has its pictures by how far it is drawn ({model})')
+
+    def flags():
+        """The player's own living entity flags as last told: 1 is using an item."""
+        out = [d[j+2] for p, d in op.pk if p == 102 for e, j in [rvi(d, 0)] if e == op.id and d[j] == 8]
+        return out
+    def let_go():
+        op.send(41, vi(6) + javabot.pos_long(0, 0, 0) + b'\x00' + vi(0))
+    def cooldowns():
+        out = []
+        for p, d in op.pk:
+            if p == 23:
+                n, j = rvi(d, 0); out.append((d[j:j+n].decode(), rvi(d, j + n)[0]))
+        return out
+    op.run('fill 58 ~1 88 63 ~5 88 minecraft:target'); op.run('kill @e[type=slime]')
+    op.pk.clear(); op.sounds.clear(); op.events.clear()
+    op.use_item(0, 0); op.pump(0.3)
+    began = flags()
+    mid = ''.join(op.run('gems bow', 0.9))
+    op.pk.clear(); op.sounds.clear(); let_go(); op.pump(1.0)
+    ended, rest, heard = flags(), cooldowns(), [n for n, *_ in op.sounds]
+    worn = item_at(op, 0, 36)[2].get('damage')
+    ticks = re.search(r'In use: gems:ruby_bow for (\d+) ticks', mid)
+    expect(began[:1] == [1] and ended[-1:] == [0] and ticks and 2 <= int(ticks[1]) <= 20 and 'rests for 0 ticks' in mid, f'it is in use while the button is down ({began}, {mid}, {ended})')
+    expect('minecraft:entity.arrow.shoot' in heard and rest == [('gems:ruby_bow', 20)] and worn == 1, f'letting go shoots, wears it and makes it rest ({len(heard)} sounds, {rest}, {worn})')
+    expect('minecraft:block.amethyst_block.break' in heard, f'an arrow from a full draw is known by its mark when it hits ({set(heard)})')
+    # Again at once: it rests. Then a tug, which shoots nothing.
+    op.pump(0.3); op.use_item(0, 0); op.pump(1.2); let_go(); op.pump(0.2)
+    op.pk.clear(); op.sounds.clear(); op.use_item(0, 0); op.pump(0.15)
+    resting = flags(); let_go(); op.pump(1.5)
+    op.pk.clear(); op.sounds.clear(); op.use_item(0, 0); op.pump(0.03); let_go(); op.pump(0.4)
+    shots = [n for n, *_ in op.sounds if 'arrow' in n]
+    expect(resting == [] and flags()[:1] == [1] and not shots, f'it cannot be drawn while it rests, and a short tug shoots nothing ({resting}, {flags()}, {shots})')
+    # Another plugin item does not rest with it.
+    op.use_item(0, 0); op.pump(1.2); let_go(); op.pump(0.1)
+    said = ''.join(op.run('gems bow', 0.3))
+    n = re.search(r'rests for (\d+) ticks', said)
+    expect(n and 0 < int(n[1]) < 20 and 'In use: nothing' in said, f'the plugin knows how long it rests ({said})')
+    op.run('fill 58 ~1 88 63 ~5 88 minecraft:air'); op.run('kill @e[type=arrow]'); op.run('clear'); op.run('gamemode creative')
 
 def permissions(op, user, folder):
     """/perm: a group gives a player a command that names a permission, and a refusal
@@ -2368,6 +2470,8 @@ def stack_at(d, j):
         elif t == 21: out['glint'] = bool(d[j]); j += 1
         elif t == 2: out['max_damage'], j = rvi(d, j)
         elif t == 3: out['damage'], j = rvi(d, j)
+        elif t == 5: out['use_effects'] = (bool(d[j]), bool(d[j+1]), round(struct.unpack('>f', d[j+2:j+6])[0], 4)); j += 6
+        elif t == 26: out['use_cooldown'], j = use_cooldown(d, j)
         elif t == 16:
             # attribute, modifier id, amount, operation, slot group, display
             n, j = rvi(d, j); out['attribute_modifiers'] = []
@@ -2987,6 +3091,7 @@ def main():
         recipe_book(op)
         loot_smithing_brewing(op)
         item_uses(op)
+        bow(op, host, port)
     if has_menus and 'menus' in parts:
         menus(op)
         shop(op)

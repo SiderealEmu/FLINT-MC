@@ -190,7 +190,7 @@ impl ChargeAttack {
     }
     /// `ATTACK_TARGET_CONDITIONS`.
     fn may_ram(m: &mut Mob, cx: &Cx, t: &Ent) -> bool {
-        t.living() && (cx.mob_griefing || t.ty != ty::ARMOR_STAND) && Targeting::combat().test(m, cx, t)
+        t.living() && (cx.mob_griefing || t.ty != ty::ARMOR_STAND) && cx.view.border().contains_box(&t.bb) && Targeting::combat().test(m, cx, t)
     }
 }
 

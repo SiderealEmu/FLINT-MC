@@ -133,7 +133,9 @@ impl Sim {
         let world = self.world.clone();
         let done = mob::motion::collide(m, &mob::view::Region::new(&world), movement);
         m.pos = add(m.pos, done);
-        let (xc, zc) = (done[0] != movement[0], done[2] != movement[2]);
+        // (`Mth.equal`: a sideways speed too small to matter is not stopped by anything.)
+        let stopped = |i: usize| !mob::motion::mth_equal(done[i], movement[i]);
+        let (xc, zc) = (stopped(0), stopped(2));
         m.h_collision = xc || zc;
         m.v_collision = done[1] != movement[1];
         m.on_ground = m.v_collision && movement[1] < 0.0;
@@ -198,7 +200,7 @@ impl Sim {
     fn bobber_move_hit(&self, m: &Mob, owner: Option<Owner>) -> Option<Hit> {
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_blocks(&self.world, from, to).map(Hit::Block);
+        let mut hit = clip_flight(&self.world, from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -472,7 +474,7 @@ impl Sim {
             let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
             let biome = self
                 .world
-                .with_loaded_chunk(ChunkPos::of_block(bp[0], bp[2]), |c| c.biome_at(bp[0] & 15, (bp[1] - MIN_Y).clamp(0, crate::world::HEIGHT - 1), bp[2] & 15))
+                .with_loaded_chunk(ChunkPos::of_block(bp[0], bp[2]), |c| c.biome(bp[0], bp[1], bp[2]))
                 .and_then(|b| crate::data::blocks::registry().biomes.get(b as usize).map(|x| x.0));
             let luck = h.luck as f32 + p.attr(crate::game::attribute::LUCK) as f32;
             let ctx = loot::Ctx { tool: Some(rod), origin: Some(m.pos), this: Some(&this), luck, biome, ..Default::default() };

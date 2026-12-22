@@ -44,11 +44,6 @@ fn set_int(state: u16, name: &str, v: i32) -> u16 {
 }
 
 #[inline]
-fn in_height(y: i32) -> bool {
-    (MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&y)
-}
-
-#[inline]
 fn water_source(state: u16) -> bool {
     let f = crate::game::fluid::of(state);
     f.kind == crate::data::behavior::WATER && f.source
@@ -99,7 +94,7 @@ impl Sim {
         let up = rel(p, UP);
         int(lower, "age") < 4
             && self.raw_brightness(p) >= 8
-            && in_height(up[1])
+            && self.in_height(up[1])
             && (age < 3 || {
                 let a = self.bs(up);
                 is_air(a) || name_of(a) == "pitcher_crop"
@@ -169,7 +164,7 @@ impl Sim {
     /// `ChorusFlowerBlock.randomTick`: grows up or branches, and dies when it cannot.
     pub(super) fn chorus_random_tick(&mut self, state: u16, p: P) {
         let above = rel(p, UP);
-        if !is_air(self.bs(above)) || above[1] > MIN_Y + crate::world::HEIGHT - 1 {
+        if !is_air(self.bs(above)) || above[1] >= self.dim().max_y() {
             return;
         }
         let age = int(state, "age");
@@ -586,7 +581,7 @@ impl Sim {
     /// `BigDripleafBlock.canGrowInto`.
     fn dripleaf_can_grow_into(&self, p: P) -> bool {
         let s = self.bs(p);
-        in_height(p[1]) && (is_air(s) || name_of(s) == "water" || name_of(s) == "small_dripleaf")
+        self.in_height(p[1]) && (is_air(s) || name_of(s) == "water" || name_of(s) == "small_dripleaf")
     }
 
     /// `BlockUtil.getTopConnectedBlock` up a stem to its leaf.

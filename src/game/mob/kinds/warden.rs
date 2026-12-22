@@ -67,7 +67,7 @@ fn prey(m: &Mob, e: &Ent) -> bool {
 
 /// `canTargetEntity`.
 fn can_target(m: &Mob, cx: &Cx, e: &Ent) -> bool {
-    prey(m, e) && cx.within_border(&e.bb)
+    prey(m, e) && cx.view.border().contains_box(&e.bb)
 }
 
 fn ent<'a>(m: &Mob, cx: &Cx<'a>, mem: Mem) -> Option<&'a Ent> {
@@ -126,9 +126,7 @@ fn suspect(m: &mut Mob, cx: &mut Cx, id: Option<i32>, amount: i32, audible: bool
 
 /// `WardenAi.setDisturbanceLocation`: go and see what is at `pos`, if nobody makes it angry.
 fn disturb(m: &mut Mob, cx: &Cx, pos: [i32; 3]) {
-    let [x0, z0, x1, z1] = cx.border;
-    let (x, z) = (pos[0] as f64, pos[2] as f64);
-    if x < x0 || x >= x1 || z < z0 || z >= z1 || m.ai.mind.has(Mem::AttackTarget) || angry_at(m, cx).is_some() {
+    if !cx.view.border().contains_block(pos) || m.ai.mind.has(Mem::AttackTarget) || angry_at(m, cx).is_some() {
         return;
     }
     stay(m);

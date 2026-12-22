@@ -175,7 +175,9 @@ pub fn collide_with(mv: [f64; 3], b: &Aabb, boxes: &[Aabb]) -> [f64; 3] {
 /// without boats.
 fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aabb, out: &mut Vec<Aabb>) {
     out.clear();
-    view::block_boxes_for(v, &Who::mob(m), area, out);
+    let who = Who::mob(m);
+    out.extend(who.walls(v.border(), area));
+    view::block_boxes_for(v, &who, area, out);
     // MinecartCollisionContext: an experiment cart on rails passes through the block under
     // its rail and the one its slope climbs into (a block's boxes start inside its cell).
     if let super::kinds::Kind::Minecart(c) = &m.kind

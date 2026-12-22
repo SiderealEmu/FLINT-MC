@@ -34,6 +34,8 @@ pub(super) struct BlockHit {
     pub block: P,
     pub face: u8,
     pub inside: bool,
+    /// Not a block, but the end of the world (`BlockHitResult.isWorldBorderHit`).
+    pub border: bool,
 }
 
 /// A player's riptide spin attack (`LivingEntity.autoSpinAttackTicks`, `autoSpinAttackDmg`,
@@ -212,6 +214,19 @@ pub(super) fn clip_blocks(world: &World, from: [f64; 3], to: [f64; 3]) -> Option
     clip_blocks_for(world, &Who::thing(from[1]), from, to)
 }
 
+/// `CollisionGetter.clipIncludingBorder`: the first block or the world border, whatever a
+/// projectile (or spear) meets first.
+pub(super) fn clip_flight(world: &World, from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
+    or_border(world, from, to, clip_blocks(world, from, to))
+}
+
+fn or_border(world: &World, from: [f64; 3], to: [f64; 3], hit: Option<BlockHit>) -> Option<BlockHit> {
+    let to = hit.map_or(to, |h| h.pos);
+    let Some(pos) = world.border().stops(from, to) else { return hit };
+    let face = facing_back([from[0] - to[0], from[1] - to[1], from[2] - to[2]]);
+    Some(BlockHit { pos, block: pos.map(|v| v.floor() as i32), face, inside: false, border: true })
+}
+
 /// `clip_blocks` for a player's look or anything else that is not at `from`.
 pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
     if from == to {
@@ -228,7 +243,7 @@ pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64
         let tp = [from[0] + diff[0] * 0.001, from[1] + diff[1] * 0.001, from[2] + diff[2] * 0.001];
         let inside = boxes.iter().any(|b| (0..3).all(|a| tp[a] - o[a] >= b[a] as f64 && tp[a] - o[a] < b[a + 3] as f64));
         if inside {
-            return Some(BlockHit { pos: tp, block: p, face: facing_back(diff), inside: true });
+            return Some(BlockHit { pos: tp, block: p, face: facing_back(diff), inside: true, border: false });
         }
         let mut best: Option<(f64, u8)> = None;
         for b in boxes {
@@ -240,7 +255,7 @@ pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64
                 }
             }
         }
-        best.map(|(t, f)| BlockHit { pos: [from[0] + diff[0] * t, from[1] + diff[1] * t, from[2] + diff[2] * t], block: p, face: f, inside: false })
+        best.map(|(t, f)| BlockHit { pos: [from[0] + diff[0] * t, from[1] + diff[1] * t, from[2] + diff[2] * t], block: p, face: f, inside: false, border: false })
     };
     let lerp = |t: f64, a: f64, b: f64| a + t * (b - a);
     let (tx, ty_, tz) = (lerp(-1.0e-7, to[0], from[0]), lerp(-1.0e-7, to[1], from[1]), lerp(-1.0e-7, to[2], from[2]));
@@ -647,7 +662,7 @@ impl Sim {
     fn hit_on_move_vector(&self, m: &Mob, owner: Option<Owner>) -> Option<Hit> {
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_blocks(&self.world, from, to).map(Hit::Block);
+        let mut hit = clip_flight(&self.world, from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -685,7 +700,8 @@ impl Sim {
             } else if margin > 0.0 {
                 if let Some(outside) = clip_aabb(&grow(&t.bb, margin), from, to) {
                     let mut towards = center(&t.bb);
-                    if let Some(h) = clip_blocks_for(&self.world, &Who::thing(m.pos[1]), outside, towards) {
+                    let hit = clip_blocks_for(&self.world, &Who::thing(m.pos[1]), outside, towards);
+                    if let Some(h) = or_border(&self.world, outside, towards, hit) {
                         towards = h.pos;
                     }
                     if clip_aabb(&t.bb, outside, towards).is_some() {
@@ -744,7 +760,7 @@ impl Sim {
         if let Some(p) = pj::proj_mut(m) {
             p.first_tick = false;
         }
-        if m.pos[1] < (MIN_Y - 64) as f64 {
+        if m.pos[1] < (self.dim().min_y() - 64) as f64 {
             m.removed = true;
         }
     }
@@ -856,7 +872,7 @@ impl Sim {
         self.check_left_owner(m, owner);
         if physics {
             let to = add(origin, movement);
-            let block = clip_blocks(&self.world, origin, to);
+            let block = clip_flight(&self.world, origin, to);
             self.step_move_and_hit(m, owner, block, to);
         } else {
             m.pos = add(origin, movement);
@@ -940,7 +956,12 @@ impl Sim {
     fn hit_target_or_deflect(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) -> bool {
         if let Hit::Block(b) = hit {
             let state = self.world.get_block(b.block[0], b.block[1], b.block[2]);
-            if crate::data::behavior::air(state) {
+            if b.border && matches!(pj::class(m.ty), Some(Class::Arrow | Class::Bobber)) {
+                // `shouldBounceOnWorldBorder`.
+                Self::deflect_reverse(m, [0.2; 3]);
+                return true;
+            }
+            if !b.border && crate::data::behavior::air(state) {
                 return false;
             }
             // `AbstractArrow.onHitBlock` remembers the block before the block reacts.
@@ -1352,11 +1373,11 @@ impl Sim {
 
     // ---------- what projectiles do to blocks ----------
 
-    /// `Projectile.mayInteract`: a player's projectile may where the player may (inside the
-    /// world border), a mob's only with mob griefing on.
+    /// `Projectile.mayInteract`: a player's projectile may where the player may, a mob's only
+    /// with mob griefing on.
     fn projectile_may_interact(&self, owner: Option<Owner>, p: P) -> bool {
         match owner {
-            Some(o) if o.player => self.border_contains(self.dim(), p),
+            Some(o) if o.player => self.may_interact(o.id, p),
             Some(_) => self.rules.bool("mob_griefing"),
             None => true,
         }
@@ -1614,7 +1635,7 @@ impl Sim {
         // `ProjectileUtil.getHitResultOnMoveVector`.
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_blocks(&self.world, from, to).map(Hit::Block);
+        let mut hit = clip_flight(&self.world, from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -1670,7 +1691,7 @@ impl Sim {
         }
         // `killIfTooHigh`: wind charges burst, large fireballs and wither skulls explode on
         // their way out.
-        if bp[1] > crate::world::MIN_Y + crate::world::HEIGHT - 1 + 30 {
+        if bp[1] > self.dim().max_y() - 1 + 30 {
             match m.ty {
                 _ if wind => self.wind_burst(m, owner, m.pos),
                 ty::FIREBALL => self.fireball_explode(m, owner),
@@ -1682,7 +1703,7 @@ impl Sim {
         }
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_blocks(&self.world, from, to).map(Hit::Block);
+        let mut hit = clip_flight(&self.world, from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -2273,7 +2294,7 @@ impl Sim {
                 Pickup::CreativeOnly => creative,
             } || (is_trident && no_physics && owned && pickup != Pickup::Allowed && self.give_whole(pid, item));
             if ok {
-                self.broadcast(Event::TakeItem { collector: pid, item: id, count: 1 });
+                self.broadcast(Event::TakeItem { collector: pid, item: id, count: 1, orb: None });
                 if let Some(m) = self.mobs.list.get_mut(&id) {
                     m.removed = true;
                 }
@@ -2291,7 +2312,7 @@ impl Sim {
     // ---------- items that fire projectiles ----------
 
     /// A player as a shooter.
-    fn shooter(&self, id: i32) -> Option<Shooter> {
+    pub(super) fn shooter(&self, id: i32) -> Option<Shooter> {
         let p = self.players.get(&id)?;
         Some(Shooter {
             id,
