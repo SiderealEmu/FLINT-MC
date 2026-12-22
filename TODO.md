@@ -343,9 +343,16 @@ side ([guide](plugin-sdk/README.md)).
   what a player points at, cracks on a block a machine digs, items put into and taken out
   of containers as a hopper does, the facts of any block, the side a block is placed
   against, fire and exhaustion. Tested with scripted clients of both editions.
-- [ ] Plugin blocks and entities that hoppers can feed, plugin fluids, moving structures
-- [ ] More shapes for plugin blocks (upper slabs, posts, panels), states other than the way
-  they turn, blocks that stand in water, blocks that hold data
+- [x] Plugin blocks that hold items: they open like a chest, hoppers fill and empty the
+  slots the plugin says, comparators, `/item` and `/data` read them, the world keeps them
+  and they spill when the block breaks, on both editions; the plugin hears when what they
+  hold changes. Tested with scripted clients.
+- [x] Plugin blocks with a property of their own (lit or not, growth stages): each value
+  has its own pictures, model and light, and the block keeps the items it holds when it
+  changes. Tested with scripted clients of both editions.
+- [ ] Plugin entities that hoppers can feed, plugin fluids, moving structures
+- [ ] More shapes for plugin blocks (upper slabs, posts, panels), more than one property
+  of a block's own, blocks that stand in water, blocks that keep data other than items
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.

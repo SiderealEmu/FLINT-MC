@@ -65,6 +65,11 @@ pub(super) struct Mobs {
 }
 
 impl Mobs {
+    /// The chunks whose entities are in the world, or about to be (in no order).
+    pub(super) fn chunks_in_play(&self) -> Vec<(i32, i32)> {
+        self.chunks.keys().copied().collect()
+    }
+
     /// No mob and no chunk's entities in the world.
     pub fn is_settled(&self) -> bool {
         self.chunks.is_empty() && self.list.is_empty()

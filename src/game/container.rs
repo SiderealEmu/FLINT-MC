@@ -21,7 +21,7 @@ pub fn size_of(ty: &str) -> usize {
         "shelf" => 3,
         "decorated_pot" | "jukebox" | "lectern" => 1,
         "beacon" => 0,
-        _ => 27,
+        _ => crate::data::blocks::holds(ty).map_or(27, |(_, h)| h.slots as usize),
     }
 }
 
