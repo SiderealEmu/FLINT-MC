@@ -129,6 +129,37 @@ fn models_stand_and_spin() {
     assert!(s.plugins.spinning.is_empty());
 }
 
+/// A plugin seats a rider on a display of its own and moves it: the rider comes along, and
+/// the held keys are there to steer by. Players and markers take no riders.
+#[test]
+fn riders_go_where_a_plugin_moves_their_seat() {
+    use crate::game::mob::vehicle::boat::key;
+    let mut s = sim("plugin_riding");
+    let seat = s.summon("block_display", [0.5, -60.0, 0.5]).unwrap();
+    let pig = s.summon("pig", [3.5, -60.0, 3.5]).unwrap();
+    let marker = s.summon("marker", [5.5, -60.0, 5.5]).unwrap();
+    assert!(s.mount(pig, 999_999).is_err() && s.mount(999_999, seat).is_err() && s.mount(pig, marker).is_err());
+    assert!(!s.dismount(pig));
+    s.mount(pig, seat).unwrap();
+    s.mount(pig, seat).unwrap();
+    assert_eq!((s.vehicle(pig), s.passengers(seat)), (Some(seat), vec![pig]));
+    let before = s.mobs.list[&pig].pos;
+    let to = pl::Location { dimension: pl::Dimension::Overworld, x: 10.5, y: -50.0, z: 0.5, yaw: 45.0, pitch: 0.0 };
+    Host::teleport(&mut *s, seat, to);
+    let after = s.mobs.list[&pig].pos;
+    assert!((after[0] - before[0] - 10.0).abs() < 1e-6 && (after[1] - before[1] - 10.0).abs() < 1e-6, "{before:?} {after:?}");
+    assert!(s.dismount(pig));
+    assert_eq!((s.vehicle(pig), s.passengers(seat).len()), (None, 0));
+
+    assert!(s.held_keys(999_999).is_none());
+    let (me, _rx) = super::environment_tests::join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&me).unwrap().ride_keys = key::UP | key::RIGHT | key::JUMP;
+    let k = s.held_keys(me).unwrap();
+    assert!(k.forward && k.right && k.jump && !k.backward && !k.left && !k.sprint);
+    s.mount(me, seat).unwrap();
+    assert_eq!(s.passengers(seat), vec![me]);
+}
+
 /// What a block is like, as vanilla has it, a plugin's own blocks included.
 #[test]
 fn block_info_tells_what_a_block_is_like() {

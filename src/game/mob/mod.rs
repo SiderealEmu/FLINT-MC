@@ -44,6 +44,7 @@ pub mod scene;
 pub mod sleep;
 pub mod spawn;
 pub mod steer;
+pub mod suspects;
 pub mod store;
 pub mod teleport;
 pub mod tick;
@@ -165,6 +166,9 @@ impl Damage {
     }
 }
 
+/// `DEFAULT_EQUIPMENT_DROP_CHANCE`: how often a dead mob drops a piece of gear it was born with.
+pub const DROP_CHANCE: f32 = 0.085;
+
 /// What a melee hit does once it lands (vanilla runs these only when the hurt succeeds).
 #[derive(Clone, Debug, Default)]
 pub struct OnHit {
@@ -176,8 +180,9 @@ pub struct OnHit {
     pub sound: Option<HitSound>,
     /// Toss the target (hoglins and zoglins).
     pub throw: Option<Throw>,
-    /// Push the target up by this much, less its knockback resistance (iron golems: 0.4).
-    pub lift: f64,
+    /// Push the target this way, less its knockback resistance (iron golems: 0.4 up, a
+    /// warden's sonic boom).
+    pub push: Option<[f64; 3]>,
     /// Send the player that was hit a game event (`ClientboundGameEventPacket`): a
     /// pufferfish's sting, which only its victim hears.
     pub tell: Option<(u8, f32)>,
@@ -340,6 +345,18 @@ pub enum Action {
         by: i32,
         area: Aabb,
         step: [f64; 3],
+    },
+    /// `Warden.applyDarknessAround`: the players within so many blocks, not on its team,
+    /// see less for a while.
+    Darkness {
+        pos: [f64; 3],
+        radius: f64,
+        team: Option<Arc<str>>,
+    },
+    /// What a creaking needs of its heart (sim/creaking_heart.rs).
+    Creaking {
+        id: i32,
+        ask: kinds::creaking::Ask,
     },
     /// `EvokerWololoSpellGoal.performSpellCasting`: a blue sheep turns red.
     Wololo {
@@ -949,6 +966,8 @@ pub struct Cx<'a> {
     pub forgive_dead_players: bool,
     /// `ServerLevel.isSpawningMonsters`: the spawn_mobs and spawn_monsters rules.
     pub spawn_monsters: bool,
+    /// The level's world border: its lowest x and z, its highest x and z.
+    pub border: [f64; 4],
     /// The End's dragon fight, when the mob is in the End.
     pub fight: Option<dragon::FightInfo>,
     /// The level's points of interest (job blocks, beds, bells...): read here, changed
@@ -962,6 +981,12 @@ pub struct Cx<'a> {
 }
 
 impl Cx<'_> {
+    /// `WorldBorder.isWithinBounds(box)`.
+    pub fn within_border(&self, b: &Aabb) -> bool {
+        let [x0, z0, x1, z1] = self.border;
+        let e = 1.0e-5_f32 as f64;
+        b.min[0] >= x0 && b.min[2] >= z0 && b.max[0] - e < x1 && b.max[2] - e < z1
+    }
     #[inline]
     pub fn push(&mut self, a: Action) {
         self.out.push(a);
@@ -1502,7 +1527,7 @@ impl Mob {
             effects: Vec::new(),
             effects_dirty: false,
             equipment: Default::default(),
-            drop_chances: [0.085, 0.085, 0.085, 0.085, 0.085, 0.085, 0.085, 0.085],
+            drop_chances: [DROP_CHANCE; slot::COUNT],
             gear_version: 0,
             equipment_dirty: false,
             swing_time: 0,
@@ -1678,7 +1703,10 @@ impl Mob {
         self.effect(id).map_or(0, |e| e.amplifier as i32 + 1)
     }
     pub fn on_fire(&self) -> bool {
-        self.fire_ticks > 0 && !self.t.has(MobType::FIRE_IMMUNE)
+        self.fire_ticks > 0 && !self.fire_immune()
+    }
+    pub fn fire_immune(&self) -> bool {
+        self.b.fire_immune(self)
     }
     pub fn in_water(&self) -> bool {
         self.water.height > 0.0

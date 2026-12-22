@@ -107,6 +107,7 @@ pub(super) struct Env {
     universal_anger: bool,
     forgive_dead_players: bool,
     spawn_monsters: bool,
+    border: [f64; 4],
     /// The active level's dimension type.
     dim: &'static Dim,
     sea_level: i32,
@@ -137,6 +138,7 @@ impl Env {
             universal_anger: self.universal_anger,
             forgive_dead_players: self.forgive_dead_players,
             spawn_monsters: self.spawn_monsters,
+            border: self.border,
             fight: self.fight,
             poi: &mob::poi::NONE,
             out,
@@ -328,6 +330,7 @@ impl Sim {
             forgive_dead_players: self.rules.bool("forgive_dead_players"),
             // ServerLevel.isSpawningMonsters.
             spawn_monsters: self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters"),
+            border: self.border_bounds(self.dim()),
             dim,
             sea_level: self.world.sea_level(),
             fight: self.fight_info(),
@@ -1248,8 +1251,8 @@ impl Sim {
                         if let Some(t) = on_hit.throw {
                             self.throw_target(target, t);
                         }
-                        if on_hit.lift > 0.0 {
-                            self.lift_target(target, on_hit.lift);
+                        if let Some(v) = on_hit.push {
+                            self.push_target(target, v);
                         }
                     }
                 }
@@ -1273,6 +1276,8 @@ impl Sim {
                     self.add_mob(*mob.0);
                 }
                 Action::Wololo { id } => self.wololo(id),
+                Action::Creaking { id, ask } => self.creaking_asks(id, ask),
+                Action::Darkness { pos, radius, team } => self.darkness_around(pos, radius, team.as_deref()),
                 Action::LidPush { by, area, step } => self.push_by_lid(by, &area, step),
                 Action::ChargedKill { creeper, pos, items } => {
                     let fresh = self.mobs.list.get_mut(&creeper).and_then(|c| match &mut c.kind {
@@ -1375,7 +1380,8 @@ impl Sim {
                         // The death animation: plugins hear of a mob's death here.
                         self.plugin_entity_death(id);
                     }
-                    updates.push(MobUpdate::Event { id, event })
+                    let crumbles = event == 3 && self.mobs.list.get(&id).is_some_and(|m| m.b.crumbles(m));
+                    updates.push(if crumbles { MobUpdate::JavaEvent { id, event } } else { MobUpdate::Event { id, event } })
                 }
                 Action::Swing { id, offhand } => updates.push(MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } }),
                 Action::SetTarget { id, target } => {
@@ -1893,9 +1899,9 @@ impl Sim {
         }
     }
 
-    /// `IronGolem.doHurtTarget`'s toss: up by `lift` times what the target's knockback
-    /// resistance lets through.
-    pub(super) fn lift_target(&mut self, target: i32, lift: f64) {
+    /// `IronGolem.doHurtTarget`'s toss and `SonicBoom`'s push: `v` times what the target's
+    /// knockback resistance lets through.
+    pub(super) fn push_target(&mut self, target: i32, v: [f64; 3]) {
         let resistance = if let Some(m) = self.mobs.list.get(&target) {
             m.attr(mob::types_gen::attr::KNOCKBACK_RESISTANCE)
         } else if let Some(p) = self.players.get(&target) {
@@ -1903,7 +1909,7 @@ impl Sim {
         } else {
             return;
         };
-        self.push_entity(target, [0.0, lift * (1.0 - resistance).max(0.0), 0.0]);
+        self.push_entity(target, v.map(|v| v * (1.0 - resistance).max(0.0)));
     }
 
     /// A player hits a mob (vanilla `Player.attack` against a living entity).

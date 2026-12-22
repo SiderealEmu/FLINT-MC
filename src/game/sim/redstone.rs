@@ -378,6 +378,7 @@ impl Sim {
             "end_portal_frame" => return if kind::get_bool(state, "eye") { 15 } else { 0 },
             "respawn_anchor" => return ((int("charges") as f32 / 4.0) * 15.0).floor() as i32,
             "beehive" | "bee_nest" => return int("honey_level"),
+            "creaking_heart" => return self.creaking_heart_signal(state, p),
             n if n.ends_with("candle_cake") => return 14,
             n if n.ends_with("copper_golem_statue") => return super::copper_golem::statue_signal(state),
             _ => {}
@@ -2059,7 +2060,7 @@ impl Sim {
             Kind::TrapDoor | Kind::FenceGate if self.has_neighbor_signal(p) => kind::set_bool(kind::set_bool(state, "powered", true), "open", true),
             Kind::Crafter => kind::set_bool(state, "triggered", self.has_neighbor_signal(p)),
             Kind::Other if super::interact::ib(state) == super::interact::Ib::Skull => kind::set_bool(state, "powered", self.has_neighbor_signal(p)),
-            _ => state,
+            _ => self.creaking_heart_state(p, state),
         }
     }
 

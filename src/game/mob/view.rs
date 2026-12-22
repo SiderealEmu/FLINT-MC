@@ -182,27 +182,67 @@ pub fn has_collision_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb) -
 /// surface with `fluids`): the hit point and the block (vanilla `Level.clip` with
 /// `ClipContext.Block.COLLIDER`).
 pub fn clip<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], fluids: bool) -> Option<([f64; 3], [i32; 3])> {
-    clip_shapes(v, &Who::NONE, from, to, fluids, false)
+    clip_shapes(v, &Who::NONE, from, to, fluids, Shapes::Solid)
 }
 
 /// `clip` as `who` sees it (`ClipContext` with an entity): through scaffolding from below.
 pub fn clip_for<V: BlockView + ?Sized>(v: &V, who: &Who, from: [f64; 3], to: [f64; 3], fluids: bool) -> Option<([f64; 3], [i32; 3])> {
-    clip_shapes(v, who, from, to, fluids, false)
+    clip_shapes(v, who, from, to, fluids, Shapes::Solid)
 }
 
 /// `Level.clip` with `ClipContext.Block.OUTLINE` and no fluids: the first block outline
 /// (`getShape`, crate::data::outlines) along the ray.
 pub fn clip_outline<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3]) -> Option<([f64; 3], [i32; 3])> {
-    clip_shapes(v, &Who::NONE, from, to, false, true)
+    clip_shapes(v, &Who::NONE, from, to, false, Shapes::Outline)
+}
+
+/// `Level.clip` with `ClipContext.Block.VISUAL` and no fluids: the first block along the ray
+/// that can't be seen through (glass, bars and powder snow can).
+pub fn clip_visual<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3]) -> Option<([f64; 3], [i32; 3])> {
+    clip_shapes(v, &Who::NONE, from, to, false, Shapes::Visual)
 }
 
 /// `Level.clip` with `ClipContext.Block.OUTLINE` and `Fluid.ANY`: the first block outline
 /// or fluid surface along the ray (boats and lily pads are placed there).
 pub fn clip_outline_fluids<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3]) -> Option<([f64; 3], [i32; 3])> {
-    clip_shapes(v, &Who::NONE, from, to, true, true)
+    clip_shapes(v, &Who::NONE, from, to, true, Shapes::Outline)
 }
 
-fn clip_shapes<V: BlockView + ?Sized>(v: &V, who: &Who, from: [f64; 3], to: [f64; 3], fluids: bool, outline: bool) -> Option<([f64; 3], [i32; 3])> {
+/// Which shape of a block stops a ray (`ClipContext.Block`).
+#[derive(Clone, Copy, PartialEq)]
+enum Shapes {
+    Solid,
+    Outline,
+    Visual,
+}
+
+/// `getVisualShape` where it is not the collision shape.
+#[derive(Clone, Copy, PartialEq)]
+enum Visual {
+    Solid,
+    Clear,
+    Full,
+    Outline,
+}
+
+fn visual(state: u16) -> Visual {
+    static T: std::sync::OnceLock<Vec<Visual>> = std::sync::OnceLock::new();
+    let r = crate::data::blocks::registry();
+    let t = T.get_or_init(|| {
+        (0..r.blocks.len())
+            .map(|i| match crate::data::items::block_extra(i as u16).class {
+                "TransparentBlock" | "StainedGlassBlock" | "WaterloggedTransparentBlock" | "TintedGlassBlock" | "IronBarsBlock" | "StainedGlassPaneBlock"
+                | "WeatheringCopperBarsBlock" | "WeatheringCopperGrateBlock" | "PowderSnowBlock" => Visual::Clear,
+                "SoulSandBlock" | "MudBlock" => Visual::Full,
+                "FenceBlock" | "SnowLayerBlock" => Visual::Outline,
+                _ => Visual::Solid,
+            })
+            .collect()
+    });
+    t[r.block_index(state) as usize]
+}
+
+fn clip_shapes<V: BlockView + ?Sized>(v: &V, who: &Who, from: [f64; 3], to: [f64; 3], fluids: bool, shapes: Shapes) -> Option<([f64; 3], [i32; 3])> {
     if from == to {
         return None;
     }
@@ -221,12 +261,20 @@ fn clip_shapes<V: BlockView + ?Sized>(v: &V, who: &Who, from: [f64; 3], to: [f64
                 }
             }
         };
-        if outline {
-            crate::data::outlines::boxes(s, [x, y, z]).for_each(&mut try_box);
-        } else {
-            for b in collide::boxes(s, y, who) {
-                try_box([b[0] as f64, b[1] as f64, b[2] as f64, b[3] as f64, b[4] as f64, b[5] as f64]);
+        let shape = match shapes {
+            Shapes::Solid => Visual::Solid,
+            Shapes::Outline => Visual::Outline,
+            Shapes::Visual => visual(s),
+        };
+        match shape {
+            Visual::Outline => crate::data::outlines::boxes(s, [x, y, z]).for_each(&mut try_box),
+            Visual::Solid => {
+                for b in collide::boxes(s, y, who) {
+                    try_box([b[0] as f64, b[1] as f64, b[2] as f64, b[3] as f64, b[4] as f64, b[5] as f64]);
+                }
             }
+            Visual::Full => try_box([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
+            Visual::Clear => {}
         }
         if fluids {
             let f = super::fluid::of(s);

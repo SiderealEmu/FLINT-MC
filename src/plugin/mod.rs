@@ -295,6 +295,21 @@ pub trait Host {
     fn set_item_entity(&mut self, id: i32, item: &ItemStack) -> Result<(), String> {
         Err("not supported".into())
     }
+    fn mount(&mut self, id: i32, vehicle: i32) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn dismount(&mut self, id: i32) -> bool {
+        false
+    }
+    fn vehicle(&mut self, id: i32) -> Option<i32> {
+        None
+    }
+    fn passengers(&mut self, id: i32) -> Vec<i32> {
+        Vec::new()
+    }
+    fn held_keys(&mut self, player: i32) -> Option<HeldKeys> {
+        None
+    }
     /// Put a model in the world (`id` is the calling plugin's, checked by the runtime).
     fn spawn_model(&mut self, model: &str, at: Location, pose: ModelPose) -> Result<i32, String> {
         Err("not supported".into())

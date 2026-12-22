@@ -44,6 +44,8 @@ pub(super) enum Ib {
     Brushable,
     /// Conduits (conduit.rs).
     Conduit,
+    /// Creaking hearts (creaking_heart.rs).
+    CreakingHeart,
     // item_use.rs
     Cauldron,
     /// Beehives and bee nests (hives.rs).
@@ -108,6 +110,7 @@ fn table() -> &'static [Ib] {
                 "LecternBlock" => Ib::Lectern,
                 "BrushableBlock" => Ib::Brushable,
                 "ConduitBlock" => Ib::Conduit,
+                "CreakingHeartBlock" => Ib::CreakingHeart,
                 "CauldronBlock" | "LayeredCauldronBlock" | "LavaCauldronBlock" => Ib::Cauldron,
                 "BeehiveBlock" => Ib::Hive,
                 "PumpkinBlock" => Ib::Pumpkin,
@@ -186,6 +189,9 @@ pub(super) struct State {
     pub golem_lids: Vec<(i32, P)>,
     /// Conduits that were checked (conduit.rs). Only looked up by position.
     pub conduits: HashMap<P, super::conduit::Conduit>,
+    /// Creaking hearts in range, and those of creakings in range (creaking_heart.rs). Only
+    /// looked up by position.
+    pub hearts: HashMap<P, super::creaking_heart::Heart>,
     /// Springs that wait or erupt (springs.rs). Only looked up by position.
     pub springs: HashMap<P, super::springs::Spring>,
 }
@@ -208,7 +214,7 @@ impl Sim {
             Ib::Shelf => self.shelf_use(id, hand, slot, pos, state, face, cursor),
             Ib::Lectern => self.lectern_use(id, hand, slot, pos, state),
             // A suspicious block has no click of its own: the brush does the work.
-            Ib::Brushable | Ib::Conduit | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce | Ib::CoralBlock | Ib::Coral | Ib::SnifferEgg | Ib::Spring | Ib::MossCarpet | Ib::DriedGhast | Ib::Skull => Use::Pass,
+            Ib::Brushable | Ib::Conduit | Ib::CreakingHeart | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce | Ib::CoralBlock | Ib::Coral | Ib::SnifferEgg | Ib::Spring | Ib::MossCarpet | Ib::DriedGhast | Ib::Skull => Use::Pass,
             Ib::Cauldron => self.cauldron_use(id, slot, pos, state),
             // One left behind without its block entity goes at a touch.
             Ib::MovingPiston if self.world.block_entity(pos[0], pos[1], pos[2]).is_none() => {
@@ -245,6 +251,10 @@ impl Sim {
             }
             Ib::FrostedIce => {
                 self.frosted_ice_tick(state, pos);
+                true
+            }
+            Ib::CreakingHeart => {
+                self.creaking_heart_updated(pos, state);
                 true
             }
             Ib::CoralBlock | Ib::Coral => {
@@ -392,6 +402,10 @@ impl Sim {
         } else if k == Ib::Conduit {
             if kind::block(old) != kind::block(new) {
                 self.conduit_replaced(pos);
+            }
+        } else if k == Ib::CreakingHeart {
+            if kind::block(old) != kind::block(new) {
+                self.creaking_heart_replaced(pos, old);
             }
         } else if k == Ib::Spring {
             if kind::block(old) != kind::block(new) {

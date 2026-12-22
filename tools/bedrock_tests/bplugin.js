@@ -216,6 +216,7 @@ async function gems(c, run, pack, eye, start) {
   await gemWater(c, run, eye, defs)
   await gemStructure(c, run, eye)
   await gemCog(c, run, files, eye)
+  await gemRide(c, run, eye, BigInt(start.runtime_entity_id))
   await run('/clear')
 
   // A player whose game does not fetch the pack plays all the same.
@@ -663,6 +664,62 @@ async function gemCog(c, run, files, eye) {
     added && added.entity_type === 'gems:cog' && JSON.stringify(ints) === '[[0,1]]' && JSON.stringify(floats) === '[[1,90],[2,90],[3,18]]' && Math.abs(added.position.y - Math.round(added.position.y)) < 1e-4 && Math.abs(added.position.x - Math.floor(added.position.x) - 0.5) < 1e-4,
     short(r) + ' ' + short(added && { type: added.entity_type, position: added.position, properties: added.properties }))
   await run('/kill @e[type=item_display]')
+}
+
+// Riding (API 0.24): /gems ride seats the player on a cog the plugin moves by the keys its
+// rider holds. The keys are read in any seat of anything ridden, a boat too, and none stays
+// held for a player who gets off.
+async function gemRide(c, run, eye, me) {
+  const x = Math.floor(eye.x) + 0.5, z = Math.floor(eye.z) + 0.5
+  const hold = async (n, v, flags) => {
+    for (let i = 0; i < n; i++) {
+      input(c, eye, { move_vector: v, analogue_move_vector: v, raw_move_vector: v, input_data: ['vertical_collision', ...flags] })
+      await sleep(50)
+    }
+  }
+  const still = { x: 0, z: 0 }, ahead = { x: 0, z: 1 }
+  const nums = r => ((r.find(t => t.includes('entity data')) || '').replace(/§./g, '').match(/-?\d+(\.\d+)?(E-?\d+)?d/g) || []).map(parseFloat)
+  const off = async id => { c.queue('interact', { action_id: 'leave_vehicle', target_entity_id: id, has_position: false }); await sleep(400) }
+  const linked = id => (c.got.set_entity_link || []).some(p => BigInt(p.link.ridden_entity_id) === id && BigInt(p.link.rider_entity_id) === me && p.link.type !== 0)
+
+  c.got.set_entity_link = []
+  let r = await run('/gems ride', 600)
+  const id = BigInt((r.join(' ').match(/entity (\d+)/) || [0, 0])[1])
+  check('/gems ride seats a Bedrock player on a cog', id > 0n && linked(id), short(r) + ' ' + short(c.got.set_entity_link))
+  const cog = '@e[type=item_display,sort=nearest,limit=1]'
+  await hold(3, still, [])
+  const a = nums(await run(`/data get entity ${cog} Pos`))
+  await hold(20, ahead, ['up', 'jump_down', 'sprint_down'])
+  r = await run('/gems keys')
+  check('the plugin reads the keys a Bedrock rider holds', r.some(t => t.includes('Keys: forward jump sprint')), short(r))
+  await hold(20, ahead, ['up', 'jump_down'])
+  await hold(3, still, [])
+  const b = nums(await run(`/data get entity ${cog} Pos`))
+  const p = nums(await run('/data get entity BedPlug Pos'))
+  const moved = Math.hypot(b[0] - a[0], b[2] - a[2])
+  check('and moves the cog by them, its rider along', moved > 2 && b[1] > a[1] + 2 && Math.hypot(p[0] - b[0], p[2] - b[2]) < 0.01 && Math.abs(p[1] - b[1]) < 1, short([a, b, p]))
+  await hold(3, ahead, ['up'])
+  await off(id)
+  r = await run('/gems keys')
+  const gone = await run(`/execute unless entity ${cog}`)
+  check('getting off with a key held leaves none held, and the cog goes', r.some(t => t.includes('Keys: none')) && gone.some(t => t.includes('Test passed')), short(r) + ' ' + short(gone))
+
+  // A boat, from its first seat and from the one behind.
+  for (const [seat, first] of [['the first seat', false], ['the second seat', true]]) {
+    await run(`/tp BedPlug ${x} ~ ${z}`)
+    c.got.add_entity = []
+    await run(`/summon minecraft:oak_boat ${x} ~2 ${z} {Tags:["keys"],NoGravity:1b}`, 500)
+    const boat = (c.got.add_entity || []).find(p => p.entity_type === 'minecraft:boat')
+    if (first) await run(`/summon minecraft:pig ${x} ~2 ${z} {Tags:["keys","pilot"],NoAI:1b}`)
+    if (first) await run('/ride @e[tag=pilot,limit=1] mount @e[type=oak_boat,tag=keys,limit=1]')
+    await run('/ride BedPlug mount @e[type=oak_boat,tag=keys,limit=1]', 500)
+    await hold(3, ahead, ['up'])
+    const on = await run('/gems keys')
+    if (boat) await off(BigInt(boat.runtime_id))
+    const after = await run('/gems keys')
+    check(`in a boat, in ${seat}, the keys are read too, and none after getting off`, on.some(t => t.includes('Keys: forward')) && after.some(t => t.includes('Keys: none')), short(on) + ' ' + short(after))
+    await run('/kill @e[tag=keys]')
+  }
 }
 
 // Blocks light goes through (API 0.17). The grate is drawn with the holes of its picture;

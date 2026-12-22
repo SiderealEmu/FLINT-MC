@@ -25,6 +25,7 @@ mod bonemeal;
 mod books;
 mod brush;
 mod conduit;
+mod creaking_heart;
 mod block_touch;
 #[cfg(test)]
 mod block_touch_tests;
@@ -76,6 +77,10 @@ mod books_tests;
 mod brush_tests;
 #[cfg(test)]
 mod conduit_tests;
+#[cfg(test)]
+mod creaking_tests;
+#[cfg(test)]
+mod warden_tests;
 #[cfg(test)]
 mod bundle_tests;
 #[cfg(test)]
@@ -266,6 +271,8 @@ mod frostbite_tests;
 mod sulfur_cube_tests;
 #[cfg(test)]
 mod shulker_tests;
+#[cfg(test)]
+mod breeze_tests;
 #[cfg(test)]
 mod wither_tests;
 #[cfg(test)]
@@ -1731,7 +1738,7 @@ impl Sim {
             ToGame::SteerBoat { id, keys } => self.steer_boat(id, keys),
             ToGame::Input { id, keys, stick, server } => {
                 if let Some(p) = self.players.get_mut(&id) {
-                    p.ride_keys = keys & 31;
+                    p.ride_keys = keys & 63;
                     p.ride_stick = stick.map(|s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 });
                     p.server_steers = server;
                 }
@@ -2277,6 +2284,7 @@ impl Sim {
         for pos in gone {
             self.store_gateway(pos, true);
             self.spawner_left(pos);
+            self.creaking_heart_left(pos);
             // Out of everyone's range: write it back and let it go unless a screen is open.
             let viewed = self.players.values().any(|p| p.menu.sources.contains(&Store::Block(pos)));
             self.store_container(pos, !viewed);
@@ -2302,6 +2310,10 @@ impl Sim {
                 }
                 if registry().block_of(state).name == "end_gateway" {
                     self.tick_gateway(pos);
+                    continue;
+                }
+                if interact::ib(state) == interact::Ib::CreakingHeart {
+                    self.creaking_heart_tick(pos, state);
                     continue;
                 }
                 if interact::is_conduit(state) {
@@ -2862,6 +2874,7 @@ impl Sim {
         if mob::kinds::piglin::guards(block) {
             self.anger_nearby_piglins(id, false);
         }
+        self.creaking_heart_broken([x, y, z], state, crate::game::mob::Damage::by(DamageKind::PlayerAttack, id));
         self.game_event_at(GameEvent::BlockDestroy, [x, y, z], GameCtx::by_block(Some(id), state));
         // A container's screens close first (writing it back), then its block entity goes.
         let be = self.take_block_entity([x, y, z]);

@@ -2361,7 +2361,7 @@ impl Play {
                 self.sneaking = sneaking;
                 use crate::game::mob::vehicle::boat::key;
                 let mut keys = 0;
-                for (bit, k) in [(1, key::UP), (2, key::DOWN), (4, key::LEFT), (8, key::RIGHT), (16, key::JUMP)] {
+                for (bit, k) in [(1, key::UP), (2, key::DOWN), (4, key::LEFT), (8, key::RIGHT), (16, key::JUMP), (64, key::SPRINT)] {
                     if input & bit != 0 {
                         keys |= k;
                     }

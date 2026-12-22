@@ -121,7 +121,7 @@ impl Border {
         }
     }
 
-    fn bounds(&self) -> [f64; 4] {
+    pub fn bounds(&self) -> [f64; 4] {
         let m = self.max as f64;
         let h = self.size / 2.0;
         [(self.center[0] - h).clamp(-m, m), (self.center[1] - h).clamp(-m, m), (self.center[0] + h).clamp(-m, m), (self.center[1] + h).clamp(-m, m)]

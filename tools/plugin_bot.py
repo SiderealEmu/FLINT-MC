@@ -732,6 +732,48 @@ def gem_cog(op, host, port):
     expect(any('"minecraft:item_model": "gems:model/cog"' in t and '"flint:spin": 18.0f' in t for t in r), f'the server keeps the model and its spin in the display\'s item ({r})')
     op.run(f'kill {there}')
 
+def gem_ride(op):
+    """Riding (API 0.24): /gems ride seats the player on a cog the plugin moves by the keys
+    its rider holds. The client is told who sits where, the rider goes where the cog is
+    put, and getting off leaves no key held and no cog behind."""
+    SET_PASSENGERS, PLAYER_INPUT = 110, 43
+    FORWARD, JUMP, SHIFT, SPRINT = 1, 16, 32, 64
+    op.run('tp PlugOp 72.5 ~ 100.5 0 0', 0.6)
+    op.pk.clear()
+    r = op.run('gems ride', 0.6)
+    eid = next((int(m.group(1)) for m in (re.search(r'entity (\d+)', t) for t in r) if m), None)
+    seats = []
+    for p, d in op.pk:
+        if p == SET_PASSENGERS:
+            v, j = rvi(d, 0); n, j = rvi(d, j)
+            who = []
+            for _ in range(n):
+                k, j = rvi(d, j); who.append(k)
+            seats.append((v, who))
+    expect(eid is not None and (eid, [op.id]) in seats, f'/gems ride seats the player on a cog ({r}, {seats})')
+    def where(sel):
+        t = ' '.join(op.run(f'data get entity {sel} Pos', 0.3))
+        return [float(v) for v in re.findall(r'(-?[\d.]+(?:E-?\d+)?)d', t)]
+    cog = '@e[type=item_display,x=72.5,z=100.5,distance=..40,sort=nearest,limit=1]'
+    a = where(cog)
+    op.send(PLAYER_INPUT, bytes([FORWARD | JUMP | SPRINT]))
+    r = op.run('gems keys', 0.3)
+    expect(any('Keys: forward jump sprint' in t for t in r), f'the plugin reads the keys a rider holds ({r})')
+    op.send(PLAYER_INPUT, bytes([FORWARD | JUMP]))
+    op.pump(1.0)
+    op.send(PLAYER_INPUT, b'\0')
+    op.pump(0.3)
+    b, me = where(cog), where('PlugOp')
+    expect(len(a) == 3 and len(b) == 3 and b[2] > a[2] + 2 and b[1] > a[1] + 2 and abs(b[0] - a[0]) < 0.01, f'and moves the cog by them, ahead and up ({a} -> {b})')
+    expect(len(me) == 3 and len(b) == 3 and max(abs(me[k] - b[k]) for k in (0, 2)) < 0.01 and abs(me[1] - b[1]) < 1, f'its rider goes along ({me})')
+    op.send(PLAYER_INPUT, bytes([SHIFT]))
+    op.pump(0.4)
+    op.send(PLAYER_INPUT, b'\0')
+    op.pump(0.2)
+    r = list(op.run('gems keys', 0.3))
+    gone = op.run('execute unless entity ' + cog, 0.3)
+    expect(any('Keys: none' in t for t in r) and any('Test passed' in t for t in gone), f'sneaking gets off, and the cog goes ({r} {gone})')
+
 # The properties of the blocks that carry plugin blocks, in the order that numbers states.
 FLAG = ['true', 'false']
 PROPS = {
@@ -830,19 +872,21 @@ def shapes(op):
     op.run('tp PlugOp 72.5 ~ 88.5', 0.6)
     x, fy, z = 72, int(round(op.pos[1])), 88
     at = (x + 2, fy, z)
-    def sent(block):
+    def sent(block, hears=False):
         op.run('setblock %d %d %d minecraft:air' % at)
         op.events.clear()
         op.run('setblock %d %d %d %s' % (at + (block,)))
-        got = set(updates(op, at))
-        return got.pop() if len(got) == 1 else -100000
+        got = list(updates(op, at))
+        # A real sensor that hears a slime land goes on to other states: how it was put there
+        # is what counts.
+        return got[0] if got and (hears or len(set(got)) == 1) else -100000
     # A resting sculk sensor is what it is, which says where its states begin; waxed rods
     # are sent as bare ones, so the plugin's say where theirs begin.
-    sensors = sent('minecraft:sculk_sensor') - offset('sculk_sensor', 'power=0,sculk_sensor_phase=inactive,waterlogged=false')
+    sensors = sent('minecraft:sculk_sensor', True) - offset('sculk_sensor', 'power=0,sculk_sensor_phase=inactive,waterlogged=false')
     turns = {(m, rx, ry): sensors + offset('sculk_sensor', s) for (m, rx, ry), s in SPARE['sculk_sensor'].items()}
     pedestals = {y: sent('gems:pedestal[facing=%s]' % f) for f, y in (('north', 0), ('east', 90), ('south', 180), ('west', 270))}
     expect({('gems:block/pedestal', 0, y): s for y, s in pedestals.items()} == turns, f'the pedestal is sent as the sculk sensor states the pack shows it on ({pedestals}, {turns})')
-    real = [sent('minecraft:sculk_sensor[power=%d]' % n) for n in range(1, 5)]
+    real = [sent('minecraft:sculk_sensor[power=%d]' % n, True) for n in range(1, 5)]
     expect(set(real) == {sensors + offset('sculk_sensor', 'power=0,sculk_sensor_phase=inactive,waterlogged=false')}, f'real sculk sensors are never sent as those ({real}, {turns})')
     rods = {a: sent('gems:ruby_rod[axis=%s]' % a) for a in 'xyz'}
     lies = {'x': (90, 90), 'y': (0, 0), 'z': (90, 0)}
@@ -2408,6 +2452,7 @@ def main():
     if has_gems and 'gems' in parts:
         gems(op, user, out, host, port)
         gem_cog(op, host, port)
+        gem_ride(op)
     if 'permissions' in parts:
         permissions(op, user, folder)
         vanilla_permissions(op, user, folder)

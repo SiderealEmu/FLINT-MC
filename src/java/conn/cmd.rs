@@ -521,7 +521,7 @@ impl Play {
                 self.c.send(cb::LEVEL_PARTICLES, |b| {
                     b.bytes(&particle.java);
                     b.bool(*force);
-                    b.bool(false);
+                    b.bool(particle.always);
                     for v in pos {
                         b.f64_be(*v);
                     }

@@ -176,7 +176,7 @@ impl Play {
             let mut java = Vec::with_capacity(8);
             java.var(ty as i32);
             java.var(shown(state) as i32);
-            let particle = crate::game::particle::Particle { ty, java, bedrock: "" };
+            let particle = crate::game::particle::Particle { ty, java, bedrock: "", always: false };
             self.cmd_event(&crate::game::command_out::CmdEvent::Particle { particle, force: false, pos: centre, delta: [0.25; 3], speed: 0.0, count: 48 });
         }
         if let Some(snd) = crate::data::sounds::block_sounds(state).filter(|s| !s.break_sound.is_empty()) {
