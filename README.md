@@ -87,7 +87,8 @@ commands and smaller features are still being finished. The
 2. Run `flint`. The first start creates a `flint.toml` settings file and downloads
    Minecraft's official server files from Mojang once (about 61 MB).
 3. Join:
-   - **Java:** connect to `your-server-address` (port 25565).
+   - **Java:** connect to `your-server-address` (port 25565). On your own network, Flint also
+     shows up in the multiplayer screen by itself.
    - **Bedrock:** add a server with `your-server-address` and port 19132. On your own
      network, Flint also shows up under LAN games. To let players join from the internet,
      forward port 19132 for both UDP and TCP (Bedrock 1.26.60 and newer use both).

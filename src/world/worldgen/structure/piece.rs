@@ -135,14 +135,14 @@ pub fn rotate_state(s: u16, r: Rotation) -> u16 {
     t[(r as usize - 1) * n + s as usize]
 }
 
-/// The state of a block a plugin added once it is turned or mirrored. Stairs and slabs go as
+/// The state of a block a plugin added once it is turned or mirrored. Stairs, fences and such go as
 /// the vanilla ones they are like, whose states `like` turns; the others by the way they face
 /// or lie, which `way` turns.
 fn own_state(s: u16, like: impl Fn(u16) -> u16, way: impl Fn(Dir) -> Dir) -> u16 {
     let r = crate::data::blocks::registry();
     let b = r.block_of(s);
-    if let (Some(form), Some(kin)) = (r.form_of(s), r.kin_of(r.block_index(s))) {
-        return b.base + (like(form) - r.blocks[kin as usize].base);
+    if let Some(theirs) = r.like(s) {
+        return b.base + (like(theirs) - r.block_of(theirs).base);
     }
     // (A pipe's sides, each a property of the plugin's own.)
     let sides = [Dir::North, Dir::East, Dir::South, Dir::West].map(|d| (d, r.prop(s, d.name())));
