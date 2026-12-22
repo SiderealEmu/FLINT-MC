@@ -2750,12 +2750,12 @@ impl Conn {
                     self.send(pid, |b| b.extend_from_slice(&body));
                 }
             }
-            Event::PlayerSound { id, pos, name } => {
+            Event::PlayerSound { id, pos, name, extra } => {
                 if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.send(LEVEL_SOUND_EVENT, |b| {
                         b.str(name);
                         b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
-                        b.zz32(-1);
+                        b.zz32(*extra);
                         b.str("minecraft:player");
                         b.bool(false); // baby
                         b.bool(false); // relative volume
@@ -2766,7 +2766,10 @@ impl Conn {
             }
             Event::PlayerBlockSound { id, pos, name, block } => {
                 if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
-                    let extra = if *block != 0 { data::java_to_bedrock()[*block as usize] as i32 } else { -1 };
+                    let extra = match *block {
+                        0 => -1,
+                        b => data::java_to_bedrock()[b as usize] as i32,
+                    };
                     let (pid, body) = super::mobs::actor_sound(name, *pos, extra, "minecraft:player", false, *id as i64);
                     self.send(pid, |b| b.extend_from_slice(&body));
                 }
@@ -3094,9 +3097,13 @@ impl Conn {
                     }
                 }
             }
-            Event::MobSound { bedrock, pos, entity, baby, block, .. } => {
+            Event::MobSound { bedrock, pos, entity, baby, block, volume, .. } => {
                 if !bedrock.is_empty() && self.stage == Stage::Playing && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
-                    let extra = if *block != 0 { data::java_to_bedrock()[*block as usize] as i32 } else { -1 };
+                    let extra = match *block {
+                        0 if *bedrock == "splash" => crate::game::splash_data(*volume),
+                        0 => -1,
+                        b => data::java_to_bedrock()[b as usize] as i32,
+                    };
                     let (pid, body) = super::mobs::sound(bedrock, *pos, extra, entity, *baby);
                     self.send(pid, |b| b.extend_from_slice(&body));
                 }

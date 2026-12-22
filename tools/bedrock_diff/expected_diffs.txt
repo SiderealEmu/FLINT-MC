@@ -173,7 +173,6 @@ sounds@*/*/LevelSoundEvent[step] (only-flint)  # as above
 sounds@*/tidy/LevelSoundEvent[*] (*)  # as above
 sounds@*/give */ActorEvent[mob event 61] (only-flint)  # the puff of smoke where the cow died; Mojang's /kill removes it without one
 sounds@*/pour/LevelSoundEvent[bucket.empty.water]:Position[*] (value)  # Mojang plays it at the player, Flint at the water (Java's rule); both are well within earshot
-sounds@*/scoop/LevelSoundEvent[* splash] (never-sent)  # TODO: the splash of a player whom flowing water reaches
 
 # ---------------------------------------------------------------- water plants and waterlogged blocks
 */UpdateBlock[* layer 1] (only-flint)  # Flint says what a spot's second layer holds whenever water was or is in it; Mojang's server sends the first layer and leaves the second to the game, whose rules for which blocks hold water are not Java's
@@ -286,8 +285,6 @@ boat@*/*/SetActorData[mob] (count)  # as above, and one paddle step more or less
 boat@*/*/SetActorData[mob]:EntityMetadata.RowTime* (*)  # as above: which steps pair up depends on it (the script measures the paddles)
 boat@*/*/SetActorData[mob]:EntityMetadata.Flag.* (*)  # as above (flags come with the update in which one of them changed)
 boat@*/*/SetActorData[mob]:Tick (value)  # Flint does not stamp updates with the client's tick
-boat@*/*/LevelSoundEvent[player:* splash] (never-sent)  # a player who falls into the water: the player's own game makes the splash on Flint
-boat@*/*/LevelSoundEvent[self splash] (never-sent)  # as above
 boat@*/break/LevelSoundEvent[mob splash] (never-sent)  # the dropped boat falls into the water: Mojang ties the splash to it, Flint does not
 boat@*/break/LevelSoundEvent[splash] (only-flint)  # as above
 boat@Mate/*/LevelSoundEvent[player:Rower attack.strong] (never-sent)  # the boat is hit 16 blocks from the other player, where the sound cannot be heard any more: Flint leaves it out
@@ -508,3 +505,8 @@ typed@Reader/respawn/AddPlayer[player:Typist] (only-flint)  # as above
 typed@Reader/*/SetActorData[player:Typist*]* (*)  # as above; the body Mojang keeps lies down and gets up instead
 typed@*/time/SetTime (only-flint)  # Flint sends the old time packet too, for clients that still read it
 typed@Typist/spawnpoint/SetSpawnPosition:SpawnPosition[*] (value)  # Mojang names no bed or anchor for a spawn point set by a command
+
+# dive: into a pool from different heights
+dive@*/*/LevelSoundEvent[* *]:Position[*] (value)  # where the diver was at that tick
+dive@*/*/LevelSoundEvent[* splash]:ExtraData (value)  # how fast it was then: the same formula, a tick apart
+sounds@*/pour/LevelSoundEvent[* splash]:ExtraData (value)  # as above

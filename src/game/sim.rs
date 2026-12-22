@@ -163,6 +163,7 @@ mod player_motion;
 #[cfg(test)]
 mod player_motion_tests;
 pub use player_motion::Chime;
+pub(crate) use player_motion::splash_data;
 #[cfg(test)]
 mod border_tests;
 #[cfg(test)]
@@ -3638,7 +3639,7 @@ impl Sim {
             self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.player.burp", bedrock: "", pos, volume: 0.5, pitch });
             // Mojang's Bedrock server places it at the mouth.
             let mouth = [pos[0], pos[1] + 1.52, pos[2]];
-            self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos: mouth, name: "burp" });
+            self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos: mouth, name: "burp", extra: -1 });
         }
         // `Consumable.onConsume`: food and drink count as used.
         self.award_item_stat(id, super::stats::USED, stack.id, 1);

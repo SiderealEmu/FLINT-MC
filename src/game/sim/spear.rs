@@ -190,9 +190,9 @@ impl Sim {
         if hit {
             self.broadcast_near(pos, 16.0, sound(java[1]));
             // The client that struck makes this one itself.
-            self.broadcast_near_except(Some(id), pos, 16.0, Event::PlayerSound { id, pos: mid, name: bedrock[1] });
+            self.broadcast_near_except(Some(id), pos, 16.0, Event::PlayerSound { id, pos: mid, name: bedrock[1], extra: -1 });
         } else {
-            self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos: mid, name: bedrock[2] });
+            self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos: mid, name: bedrock[2], extra: -1 });
         }
         self.broadcast_near_except(Some(id), pos, 16.0, sound(java[2]));
     }
@@ -424,7 +424,7 @@ impl Sim {
         let (java, bedrock) = sounds_of(name);
         self.broadcast(Event::Using { id, hand: Some(hand) });
         self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java: java[0], bedrock: "", pos, volume: 1.0, pitch: 1.0 });
-        self.broadcast_near_except(Some(id), pos, 16.0, Event::PlayerSound { id, pos: [pos[0], pos[1] + 0.9, pos[2]], name: bedrock[0] });
+        self.broadcast_near_except(Some(id), pos, 16.0, Event::PlayerSound { id, pos: [pos[0], pos[1] + 0.9, pos[2]], name: bedrock[0], extra: -1 });
         self.award_item_stat(id, crate::game::stats::USED, item, 1);
     }
 

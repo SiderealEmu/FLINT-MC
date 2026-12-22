@@ -146,6 +146,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `blockids` | not a comparison: prints the runtime ids Mojang's server sends for the blocks listed in the file `BEDROCK_DIFF_BLOCKS` (for `tools/bedrock_states.py`) |
 | `trade` | a farmer's trading screen opens (its name, the tier experience, the shape of an offer, who the villager trades with), the first offer is paid for and bought, the screen closes |
 | `special` | crafts without a recipe of their own: two worn swords mended, a firework star of two dyes, a rocket, a decorated pot, a banner on a shield, each shown to the other player |
+| `dive` | a player falls into a pool from five heights and comes out again: the splash and the sounds of going under and coming up, for itself and another player |
 | `typed` | 50 commands typed into the chat, without and with operator rights: refusals, items, levels, effects, blocks, time, weather, titles, sounds, a spawn point, scores in the sidebar, the player list and under names, game modes, a teleport, damage and `/kill` |
 
 A script is a function that gets an `Env`: `Join` a client, `Console` a command on the

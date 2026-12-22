@@ -211,7 +211,13 @@ impl Sim {
         if in_water && !p.env.in_water && p.age > 1 {
             self.player_splash(id);
         }
+        // Java clients notice by themselves when their ears go under; Bedrock's are told.
+        let under = self.players.get(&id).is_some_and(|p| self.player_eye_in_water(p));
+        if self.players.get(&id).is_some_and(|p| p.env.under != under && p.age > 1 && p.gamemode != 3) {
+            self.player_level_sound(id, true, 0.9, if under { "ambient.underwater.enter" } else { "ambient.underwater.exit" }, -1);
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
+        p.env.under = under;
         p.env.in_water = in_water;
         p.env.in_lava = in_lava;
         p.env.extinguish_cooldown -= 1;

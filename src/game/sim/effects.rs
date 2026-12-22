@@ -58,7 +58,7 @@ impl Sim {
                 self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
                 if !bedrock.is_empty() {
                     let pos = [pos[0], pos[1] + 1.42, pos[2]];
-                    self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos, name: bedrock });
+                    self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos, name: bedrock, extra: -1 });
                 }
             }
         }
