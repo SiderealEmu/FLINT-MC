@@ -7,7 +7,7 @@ use super::redstone_tests::{TestSim, sim, st};
 use super::update::*;
 use super::*;
 use crate::game::enchant;
-use crate::game::menu::{anvil, grindstone};
+use crate::game::menu::{Check, accepts, anvil, grindstone, smithing};
 use crate::plugin::content::{self, tests::png};
 use crate::plugin::{self as pl, ItemBehaviour, ToolKind, ToolTier};
 
@@ -199,4 +199,31 @@ fn two_plugin_tools_make_one() {
         |a: &ItemStack, b: &ItemStack| crate::game::recipe::recipes().craft(&[a.clone(), b.clone(), ItemStack::EMPTY, ItemStack::EMPTY], 2).map(|(_, s)| s);
     assert_eq!(craft(&a, &b), Some(worn(own("sword"), 230)));
     assert_eq!(craft(&a, &own("axe")), None);
+}
+
+/// Vanilla's armour takes trims, and so does a plugin's that works like it.
+#[test]
+fn plugin_armour_is_trimmed() {
+    let _content = gems();
+    let (coast, gold) = (vanilla("coast_armor_trim_smithing_template"), vanilla("gold_ingot"));
+    let cap = worn(own("cap"), 7);
+    assert!(accepts(Check::Base, &cap) && accepts(Check::Base, &own("crown")));
+    assert!(!accepts(Check::Base, &own("ruby")) && !accepts(Check::Base, &own("wand")) && !accepts(Check::Base, &vanilla("recovery_compass")));
+    let (_, trimmed) = smithing(&coast, &cap, &gold).unwrap();
+    assert!(trimmed.same_item(&cap) && trimmed.damage() == 7, "the same cap: {trimmed:?}");
+    let name = |k: &str| trimmed.component("trim").unwrap().as_compound().unwrap().str(k).map(str::to_string);
+    assert_eq!((name("material").as_deref(), name("pattern").as_deref()), (Some("minecraft:gold"), Some("minecraft:coast")));
+    assert!(smithing(&coast, &trimmed, &gold).is_none_or(|(_, s)| s.is_empty()), "it has that trim");
+    // An upgrade is something else: that is for vanilla's items, or a plugin's recipe.
+    assert!(smithing(&vanilla("netherite_upgrade_smithing_template"), &own("sword"), &vanilla("netherite_ingot")).is_none());
+    // A Java client puts it into the table's slot: the item they are all made of is one of those.
+    let sets = |b: &[u8]| {
+        let mut r = crate::net::buf::Reader::new(b);
+        let n = r.var().unwrap();
+        (0..n)
+            .map(|_| (r.str(256).unwrap().to_string(), (0..r.var().unwrap()).map(|_| r.var().unwrap() as u16).collect::<Vec<u16>>()))
+            .collect::<HashMap<_, _>>()
+    };
+    let body = crate::plugin::recipes::java_update_recipes(&crate::game::recipe::recipes().update_recipes, &[]);
+    assert!(sets(&body)["minecraft:smithing_base"].contains(&content::carrier().unwrap()));
 }

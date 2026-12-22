@@ -14,14 +14,11 @@ pub struct Dig {
     pub x: i32,
     pub y: i32,
     pub z: i32,
-    pub state: u16,
     pub start: u64,
     /// The side it is dug at: where its particles fly.
     pub face: u8,
     /// Last crack stage shown to others.
     pub stage: i8,
-    /// The client said it finished before the server agreed: break when progress reaches 1.
-    pub finishing: bool,
 }
 
 /// An item being used (eaten, drunk, a shield raised...).
@@ -136,6 +133,9 @@ pub struct Player {
     pub fall_flying: bool,
     pub fall_fly_ticks: i32,
     pub dig: Option<Dig>,
+    /// A block the client said it finished before the server agreed: it breaks when its
+    /// progress reaches 1, whatever is dug by then (`hasDelayedDestroy`).
+    pub late_dig: Option<Dig>,
     pub using: Option<Using>,
     /// Ticks since the last attack or held-item change (attack cooldown).
     pub attack_ticker: u32,
@@ -215,6 +215,8 @@ pub struct Player {
     /// creative mode's speed).
     pub fly_allowed: bool,
     pub fly_speed: f32,
+    /// A plugin holds them where they are (`hold-still`).
+    pub held_still: bool,
     /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
     /// everyone without a permission.
     pub hidden: Option<Option<String>>,
@@ -526,6 +528,7 @@ impl Player {
             fall_flying: false,
             fall_fly_ticks: 0,
             dig: None,
+            late_dig: None,
             using: None,
             attack_ticker: 0,
             swinging: None,
@@ -559,6 +562,7 @@ impl Player {
             touch: Touch::default(),
             fly_allowed: false,
             fly_speed: 1.0,
+            held_still: false,
             hidden: None,
             cannot_see: Vec::new(),
             own_time: None,
@@ -580,6 +584,11 @@ impl Player {
     /// Flying, if they may (`getAbilities().flying`).
     pub fn is_flying(&self) -> bool {
         self.flying && self.may_fly()
+    }
+
+    /// Tell the client whether and how it may fly.
+    pub fn send_flight(&self) {
+        self.send(super::Event::Flight(super::Flight { allowed: self.fly_allowed, flying: self.flying, speed: self.fly_speed, still: self.held_still }));
     }
 
     #[inline]

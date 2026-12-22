@@ -26,6 +26,16 @@ fn around(s: &mut Sim, blocks: &[([i32; 3], &str)]) {
     }
 }
 
+/// A vine with all its faces gives way to the far half of a bed all the same.
+#[test]
+fn a_bed_into_a_vine() {
+    let mut s = sim("place-bed-vine");
+    around(&mut s, &[([0, -1, 0], "stone"), ([0, -1, -1], "stone"), ([0, 0, 0], "vine[east=true,north=true,south=true,up=true,west=true]")]);
+    let halves = put(&s, "red_bed", 2, [0.5, 0.5, 0.0], [0.0, 10.0]);
+    assert_eq!(halves.len(), 2, "{halves:?}");
+    assert!(halves.iter().any(|h| h.0 == P0));
+}
+
 /// A block that takes the clicked block's place goes by the face clicked all the same.
 #[test]
 fn into_grass_and_seagrass() {
@@ -147,4 +157,133 @@ fn tools_on_blocks() {
     assert_eq!(dig(&mut s, "dandelion", "debug_stick"), (state("dandelion"), 0));
     assert_eq!(dig(&mut s, "dandelion", "shears"), (ids::AIR, 1));
     assert_eq!(dig(&mut s, "dandelion", "iron_pickaxe"), (ids::AIR, 0));
+}
+
+/// What a click tells the clicker and one who stands by (tools/parity/hear_fuzz.py): a door goes
+/// into water under a sculk vein, a trapdoor that its neighbours shut again is heard to open
+/// first, the open screen closes before the next one opens, and a lectern without its book
+/// closes at once.
+#[test]
+fn what_clicks_say() {
+    use super::redstone_tests::stack;
+    type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+    let mut s = sim("place-said");
+    let (id, mut rx) = super::environment_tests::join(&mut s, [2.5, -58.0, 0.5]);
+    let (_, mut near) = super::environment_tests::join(&mut s, [3.5, -58.0, 0.5]);
+    let click = |s: &mut Sim, item: &str| {
+        let p = s.players.get_mut(&id).unwrap();
+        let slot = p.inv.selected;
+        p.inv.set(slot, stack(item, 1));
+        s.use_item_on(id, 0, P0[0], P0[1], P0[2], EAST, [1.0, 0.5, 0.5], false);
+    };
+    let sounds = |rx: &mut Rx| -> Vec<&'static str> {
+        std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::Sound { java, .. } = *e { Some(java) } else { None }).collect()
+    };
+    let screens = |rx: &mut Rx| -> Vec<(bool, u8)> {
+        let one = |e: Arc<Event>| match &*e {
+            Event::OpenScreen { window, .. } | Event::Fx(crate::game::blockfx::Fx::OpenLectern { window, .. }) => Some((true, *window)),
+            Event::ScreenClosed { window } => Some((false, *window)),
+            _ => None,
+        };
+        std::iter::from_fn(|| rx.try_recv().ok()).filter_map(one).collect()
+    };
+    around(&mut s, &[([0, -1, 0], "stone"), ([0, 0, 0], "water"), ([-1, 1, 0], "stone"), ([0, 1, 0], "sculk_vein[west=true,waterlogged=true]")]);
+    click(&mut s, "oak_door");
+    assert_eq!([s.bs(P0), s.bs(rel(P0, UP))].map(|b| registry().block_of(b).name), ["oak_door"; 2]);
+
+    // Lichen that falls off the trapdoor tells it that no power is near.
+    around(&mut s, &[([0, 1, 0], "air"), ([0, -1, 0], "glow_lichen[up=true]"), ([0, 0, 0], "acacia_trapdoor[powered=true]")]);
+    sounds(&mut near);
+    click(&mut s, "nether_wart");
+    let heard: Vec<_> = sounds(&mut near).into_iter().filter(|j| j.contains("trapdoor")).collect();
+    assert_eq!(heard, ["block.wooden_trapdoor.close", "block.wooden_trapdoor.open"]);
+
+    around(&mut s, &[([0, 0, 0], "crafting_table")]);
+    screens(&mut rx);
+    click(&mut s, "stick");
+    click(&mut s, "stick");
+    let said = screens(&mut rx);
+    assert!(matches!(said[..], [(true, a), (false, b), (true, _)] if a == b), "{said:?}");
+    around(&mut s, &[([0, 0, 0], "lectern[has_book=true]")]);
+    click(&mut s, "stick");
+    s.check_screens();
+    let said = screens(&mut rx);
+    assert!(matches!(said[..], [(false, _), (true, a), (false, b)] if a == b), "{said:?}");
+}
+
+/// A mob from an egg stands on what is in its own block, however wide it is
+/// (`EntityType.getYOffset`): a sniffer beside a wall does not stand on the wall.
+#[test]
+fn wide_mobs_from_eggs() {
+    let mut s = sim("place-eggs");
+    around(&mut s, &[([0, -1, 0], "stone"), ([0, 0, 0], "oak_slab"), ([-1, 0, 0], "stone"), ([-1, 1, 0], "stone")]);
+    let at = |s: &mut Sim, egg: &str, below: bool| {
+        let id = s.spawn_from_egg(&super::redstone_tests::stack(egg, 1), P0, mob::SpawnReason::SpawnItemUse, true, below, None).unwrap();
+        s.mobs.list.get(&id).unwrap().pos[1]
+    };
+    assert_eq!(at(&mut s, "sniffer_spawn_egg", false), P0[1] as f64 + 0.5);
+    s.set_block_flags(P0, ids::AIR, fl::CLIENTS);
+    assert_eq!(at(&mut s, "panda_spawn_egg", false), P0[1] as f64);
+    // On top of a fence: what is under the block counts too.
+    around(&mut s, &[([0, -1, 0], "oak_fence")]);
+    assert_eq!(at(&mut s, "pig_spawn_egg", true), P0[1] as f64 + 0.5);
+}
+
+/// `ServerPlayerGameMode`: digging goes on when the block changes under the tool (ore lights up),
+/// and what the client finished too early breaks when it is due, though the next block is dug by
+/// then.
+#[test]
+fn digging_goes_on() {
+    use super::redstone_tests::stack;
+    let mut s = sim("place-dig");
+    let (id, mut rx) = super::environment_tests::join(&mut s, [2.5, -58.0, 0.5]);
+    let p = s.players.get_mut(&id).unwrap();
+    let slot = p.inv.selected;
+    p.inv.set(slot, stack("iron_pickaxe", 1));
+    let next = rel(P0, UP);
+    around(&mut s, &[([0, 0, 0], "redstone_ore"), ([0, 1, 0], "stone")]);
+    let wait = |s: &mut Sim, n: u32| {
+        for _ in 0..n {
+            s.tick += 1;
+            s.dig_tick(id);
+        }
+    };
+    // Redstone ore with an iron pickaxe takes 15 ticks, stone 8.
+    s.dig(id, Dig::Start, P0[0], P0[1], P0[2]);
+    assert_eq!(s.bs(P0), state("redstone_ore[lit=true]"));
+    wait(&mut s, 5);
+    s.dig(id, Dig::Finish, P0[0], P0[1], P0[2]);
+    assert_eq!(s.bs(P0), state("redstone_ore[lit=true]"), "too early");
+    s.dig(id, Dig::Start, next[0], next[1], next[2]);
+    wait(&mut s, 8);
+    assert_eq!(s.bs(P0), state("redstone_ore[lit=true]"));
+    wait(&mut s, 2);
+    assert_eq!(s.bs(P0), ids::AIR);
+    assert_eq!(s.bs(next), state("stone"));
+    s.dig(id, Dig::Finish, next[0], next[1], next[2]);
+    assert_eq!(s.bs(next), ids::AIR);
+    // What breaks at one blow in between leaves the dig where it was, counted anew; the dust
+    // still flies from the side that was hit.
+    around(&mut s, &[([0, 0, 0], "stone"), ([1, 0, 0], "torch")]);
+    s.dig_side(id, Dig::Start, P0[0], P0[1], P0[2], 3);
+    wait(&mut s, 5);
+    s.dig_side(id, Dig::Start, P0[0] + 1, P0[1], P0[2], 5);
+    let d = s.players[&id].dig.as_ref().expect("goes on");
+    assert_eq!(([d.x, d.y, d.z], d.face, d.start), (P0, 3, s.tick));
+    s.dig(id, Dig::Abort, P0[0], P0[1], P0[2]);
+    // Sand that lands is drawn at once by Java clients.
+    around(&mut s, &[([0, 0, 0], "stone")]);
+    s.set_block_flags([P0[0], P0[1] + 3, P0[2]], state("sand"), fl::ALL);
+    while rx.try_recv().is_ok() {}
+    super::falling_tests::step(&mut s, 20);
+    let top = rel(P0, UP);
+    let sand = state("sand");
+    assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(*e, Event::FallLanded { x, y, z, state } if [x, y, z] == top && state == sand)));
+    // A block that cannot be broken goes back to the client.
+    around(&mut s, &[([0, 0, 0], "stone")]);
+    s.players.get_mut(&id).unwrap().gamemode = 2;
+    while rx.try_recv().is_ok() {}
+    s.dig(id, Dig::Start, P0[0], P0[1], P0[2]);
+    let back = std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(*e, Event::BlockChanged { x, y, z, .. } if [x, y, z] == P0));
+    assert!(back && s.players[&id].dig.is_none());
 }

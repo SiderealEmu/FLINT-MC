@@ -1610,11 +1610,11 @@ impl Play {
         if self.flight.flying && flags & 0x04 != 0 {
             flags |= 0x02;
         }
-        let speed = self.flight.wire_speed();
+        let (speed, walk) = (self.flight.wire_speed(), self.flight.wire_walk());
         self.c.send(cb::PLAYER_ABILITIES, |b| {
             b.u8(flags);
             b.f32_be(speed);
-            b.f32_be(0.1);
+            b.f32_be(walk);
         });
     }
 
@@ -2762,6 +2762,14 @@ impl Play {
                     });
                 }
                 self.slow_dig_block_changed([*x, *y, *z]);
+            }
+            Event::FallLanded { x, y, z, state } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.c.send(cb::ADD_TRANSIENT_BLOCK, |b| {
+                        b.block_pos(*x, *y, *z);
+                        b.var(shown(*state) as i32);
+                    });
+                }
             }
             Event::BlocksChanged(s) => {
                 let [sx, sy, sz] = s.section;

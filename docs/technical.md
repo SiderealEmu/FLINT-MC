@@ -1061,7 +1061,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   for an iron-tier pickaxe) with the plugin's numbers, and `ItemStack::info` hands them
   out for its stacks, so eating, digging, hitting, armour and wear run through the same
   code as for vanilla's items. The name and Bedrock ids stay the carrier's, so the item
-  is never saved or matched as that vanilla item. Java clients get the components
+  is never saved or matched as that vanilla item (a smithing table's trims go by
+  `ItemStack::acts_as`, so they take armour that works like vanilla's). Java clients get the components
   vanilla's items carry for the same thing (`food`, `consumable`, `tool`, `weapon`,
   `equippable`, `attribute_modifiers`, `max_damage`, `enchantable`), made once per item
   and added to the stack as it is sent, not saved with it; Bedrock clients get the
@@ -1073,6 +1074,21 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (`shades: false`: masks, hair) burn in daylight as if bare-headed. Mobs wear what
   `set-equipment` gives them through the same slots as vanilla gear, so both editions
   see it, it wears down, and it drops by the slot's drop chance.
+  Shields (`plugin::shields`) block through vanilla's own code (`game::sim::shield`) by the
+  plugin's numbers. Java clients get vanilla's `blocks_attacks` and `equippable` with these
+  numbers and an item model of the two boxes that the game's code draws a shield with, put
+  into the hand by vanilla's own model files (`item/shield`, `item/shield_blocking`). (In the
+  holder's own view a Java client tilts whatever blocks and is no shield to it, as it did
+  blocking swords; the raised model's places undo that.) Bedrock
+  clients raise nothing but vanilla's shield by themselves: an attachable puts the game's
+  shield geometry with the plugin's picture on the arm, and the server has it up while they
+  sneak. `on-shield-block` is asked once the blocked amount is known, before the shield wears.
+  A player who is held still (`hold-still`) keeps telling the server which keys are down. A
+  Java client walks, jumps and swims by its attributes, so those get modifiers that leave
+  nothing (`flint:held_still`), and flies by the abilities, whose walking speed of 0 also
+  keeps it from narrowing the view as for a slow player. A Bedrock client is sent input
+  locks for the stick and the jump key (`UpdateClientInputLocks`, bits as Mojang's server
+  sends them), and the stick is then read from the raw one at the end of its input.
   Items held in use (`held`) are to the engine like food that takes an hour and restores
   nothing: Java clients get a `consumable` with the pose and no sound, `use_effects` for the
   walking speed and an item definition that picks a picture by `use_duration`; Bedrock
@@ -1739,6 +1755,9 @@ identity, so a login naming a player who is already on the console is taken as a
   any state, on any face and spot, looking anywhere, sneaking or not. It compares the blocks, both
   hands and what came into being. `STEPS=3` clicks three times in a box, `DIG=1` breaks the block
   with tools of all kinds. A round takes about 20 seconds.
+- **What a click looks and sounds like.** [`tools/parity/hear_fuzz.py`](../tools/parity/hear_fuzz.py)
+  plays the same clicks with a second player standing by and compares every packet either of them
+  is sent: sounds, arm swings, screens, particles, entity data. `SHOW=1` prints all that was said.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often

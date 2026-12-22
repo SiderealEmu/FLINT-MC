@@ -519,6 +519,16 @@ fn is_pack(asked: &str, p: &BedrockPack) -> bool {
     asked.split('_').next().is_some_and(|u| u.eq_ignore_ascii_case(&p.id.to_string()))
 }
 
+/// The stick as the player holds it, whatever the client makes of it: the last thing in an
+/// input, after the vehicle it moves, the stick once more and where the camera looks.
+fn raw_stick(r: &mut Reader) -> DResult<[f32; 2]> {
+    if r.bool()? {
+        r.zz64()?;
+    }
+    r.skip(5 * 4)?;
+    Ok([r.f32_le()?, r.f32_le()?])
+}
+
 impl Conn {
     fn new(sock: Option<Arc<UdpSocket>>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, cleanup: Cleanup) -> Conn {
         let level = cfg.compression_level;
@@ -2624,6 +2634,8 @@ impl Conn {
         }
         // The vehicle the client moves itself: its rotation (pitch, yaw), then its id.
         let rot = if r.bool()? { Some((r.f32_le()?, r.f32_le()?)) } else { None };
+        // One who is held still walks nowhere, but the stick is as they hold it.
+        let stick = if self.flight.still { raw_stick(r).unwrap_or(stick) } else { stick };
         if self.stage == Stage::Playing {
             // Touch screens: tap to interact (0), a joystick and a crosshair (1), or the classic
             // controls (2), which row with two paddle buttons.
@@ -3326,10 +3338,7 @@ impl Conn {
             }
             Event::Velocity(v) => self.velocity_event(self.id, *v),
             Event::GameMode(gm) => self.game_mode_event(*gm),
-            Event::Flight(f) => {
-                self.flight = *f;
-                self.send_abilities();
-            }
+            Event::Flight(f) => self.flight_event(*f),
             Event::ListName(p) => self.rename_listed(p),
             // Bedrock sorts its player list itself.
             Event::ListOrder { .. } => {}

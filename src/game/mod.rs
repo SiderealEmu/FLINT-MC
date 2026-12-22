@@ -149,18 +149,27 @@ pub struct Flight {
     pub flying: bool,
     /// Times creative mode's speed.
     pub speed: f32,
+    /// A plugin holds them where they are (`hold-still`).
+    pub still: bool,
 }
 
 impl Default for Flight {
     fn default() -> Flight {
-        Flight { allowed: false, flying: false, speed: 1.0 }
+        Flight { allowed: false, flying: false, speed: 1.0, still: false }
     }
 }
 
 impl Flight {
     /// Vanilla's `Abilities.flyingSpeed`.
     pub fn wire_speed(&self) -> f32 {
-        0.05 * self.speed
+        if self.still { 0.0 } else { 0.05 * self.speed }
+    }
+
+    /// Vanilla's `Abilities.walkingSpeed`: how fast a player walks is the attribute's to say; by
+    /// this a Java client works out how much wider they see when they are faster than usual. With
+    /// 0 it leaves the view alone, or it would zoom in on whoever is held still.
+    pub fn wire_walk(&self) -> f32 {
+        if self.still { 0.0 } else { 0.1 }
     }
 
     /// The game mode changed: one without flight ends it, unless a plugin allows it.
@@ -489,6 +498,9 @@ pub enum Event {
     /// Crack overlay (0..=9, or -1 to clear) on a block someone is mining.
     /// Crack overlay stage 0..9 (-1 clears it); `ticks` is the expected total break time.
     BreakProgress { by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16 },
+    /// A falling block became a block here: Java draws it until its chunk is built anew, or
+    /// there would be nothing for a moment.
+    FallLanded { x: i32, y: i32, z: i32, state: u16 },
     /// One tick of mining at a side of a block (the first after the click is 1): splinters, and now and then
     /// the sound of the blow.
     Dug { by: i32, x: i32, y: i32, z: i32, face: u8, tick: u64 },

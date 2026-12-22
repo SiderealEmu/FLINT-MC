@@ -148,11 +148,15 @@ class Player(javabot.Client):
         self.look(c.yaw, c.pitch)
         self.send(13)
 
-    def click(self, at, c):
+    def press(self, at, c):
         self.dig_seq += 1
         n = self.dig_seq
         if DIG: self.send(41, javabot.vi(0) + javabot.pos_long(*(a + b for a, b in zip(at, c.target))) + bytes([c.face]) + javabot.vi(n))
         else: self.send(66, javabot.vi(0) + javabot.pos_long(*(a + b for a, b in zip(at, c.target))) + javabot.vi(c.face) + struct.pack('>fff', *c.spot) + b'\0\0' + javabot.vi(n))
+        return n
+
+    def click(self, at, c):
+        n = self.press(at, c)
         self.send(13)
         if not self.take(10, lambda: self.done >= n): raise RuntimeError('the click was never answered')
         self.send(19, javabot.vi(0))
@@ -194,9 +198,10 @@ def play(side, clicks):
     return out
 
 
-def main():
-    ports, password, reports, worlds = [p.split(':') for p in sys.argv[1:3]], sys.argv[3], sys.argv[4], sys.argv[5:7]
-    rounds, seed = (int(sys.argv[i]) if len(sys.argv) > i else d for i, d in ((7, 1), (8, 1)))
+OUT = ('command_block', 'structure_block', 'jigsaw', 'test_', 'spawner', 'vault', 'moving_piston', 'end_gateway', 'end_portal', 'nether_portal')
+
+
+def items_of(reports):
     global EVERY, SINGLE
     folder = os.path.join(reports, 'minecraft', 'components', 'item')
     EVERY, SINGLE = [], {'air'}
@@ -204,7 +209,13 @@ def main():
         with open(os.path.join(folder, f)) as file: comps = json.load(file)['components']
         if f[:-5] not in ('ender_dragon_spawn_egg', 'wither_spawn_egg'): EVERY.append(f[:-5])  # (These two eat the other boxes.)
         if comps.get('minecraft:max_stack_size', 1) == 1: SINGLE.add(f[:-5])
-    block_fuzz.OUT = ('command_block', 'structure_block', 'jigsaw', 'test_', 'spawner', 'vault', 'moving_piston', 'end_gateway', 'end_portal', 'nether_portal')
+
+
+def main():
+    ports, password, reports, worlds = [p.split(':') for p in sys.argv[1:3]], sys.argv[3], sys.argv[4], sys.argv[5:7]
+    rounds, seed = (int(sys.argv[i]) if len(sys.argv) > i else d for i, d in ((7, 1), (8, 1)))
+    items_of(reports)
+    block_fuzz.OUT = OUT
     blocks = Blocks(reports)
     sides = [Side(p[1], password, w) for p, w in zip(ports, worlds)]
     for s, p in zip(sides, ports):

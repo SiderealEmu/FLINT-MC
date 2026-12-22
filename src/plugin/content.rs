@@ -107,6 +107,11 @@ pub struct Item {
 }
 
 impl Item {
+    /// Whether it is worn as armour.
+    pub fn is_armour(&self) -> bool {
+        self.uses.as_ref().is_some_and(|u| matches!(u.kind, super::item_uses::Kind::Armour(..)))
+    }
+
     /// The tab of Bedrock's creative inventory it is in.
     pub fn tab(&self) -> Tab {
         match self.block {
@@ -1215,12 +1220,14 @@ impl Registry {
             .map(|(i, (id, src))| {
                 match src {
                     Src::Item(it) => {
-                        let (worn, held) = match &it.behaviour {
-                            super::ItemBehaviour::Armour(a) => (a.worn.as_ref(), None),
-                            super::ItemBehaviour::Held(h) => (None, Some(h)),
-                            _ => (None, None),
-                        };
-                        item_art.push(Some(ItemArt { icon: &it.texture, worn, held }));
+                        let mut art = ItemArt { icon: &it.texture, worn: None, held: None, shield: None };
+                        match &it.behaviour {
+                            super::ItemBehaviour::Armour(a) => art.worn = a.worn.as_ref(),
+                            super::ItemBehaviour::Held(h) => art.held = Some(h),
+                            super::ItemBehaviour::Shield(s) => art.shield = Some(&s.texture),
+                            _ => {}
+                        }
+                        item_art.push(Some(art));
                         Item {
                             id: id.to_string(),
                             display: it.display_name.trim().to_string(),
@@ -1240,7 +1247,7 @@ impl Registry {
                         item_of_block[*k] = i;
                         let b = &declared[*k].1;
                         let flat = flat[*k].as_deref();
-                        item_art.push(flat.map(|icon| ItemArt { icon, worn: None, held: None }));
+                        item_art.push(flat.map(|icon| ItemArt { icon, worn: None, held: None, shield: None }));
                         Item {
                             id: id.to_string(),
                             display: b.display_name.trim().to_string(),
@@ -1928,6 +1935,8 @@ struct ItemArt<'a> {
     worn: Option<&'a super::WornLook>,
     /// How it is held in use, for an item that is: its pose and the pictures it goes through.
     held: Option<&'a super::HeldSpec>,
+    /// Its picture on the arm, for a shield.
+    shield: Option<&'a [u8]>,
 }
 
 /// Write into a line of a `blockstates` file how far its model is turned about x and y, and
@@ -2005,6 +2014,13 @@ fn java_pack(
                 "on_false": model,
                 "on_true": { "type": "minecraft:range_dispatch", "property": "minecraft:use_duration", "entries": entries, "fallback": model },
             });
+        }
+        if let Some(png) = art.shield {
+            model = super::shields::java_item(ns, name);
+            zip.file(&format!("assets/{ns}/textures/item/shield/{name}.png"), png);
+            for (file, model) in super::shields::java_models(name, &format!("{ns}:item/shield/{name}")) {
+                zip.file(&format!("assets/{ns}/models/item/shield/{file}.json"), &json(model));
+            }
         }
         zip.file(&format!("assets/{ns}/items/{name}.json"), &json(serde_json::json!({ "model": model })));
         zip.file(
@@ -2277,6 +2293,11 @@ fn bedrock_pack(
         let worn = art.worn.map(|w| (format!("textures/models/armor/{}", it.icon), w));
         if let Some((path, w)) = &worn {
             files.push((format!("{path}.png"), w.texture.clone()));
+        }
+        if let Some(png) = art.shield {
+            let path = format!("textures/models/shield/{}", it.icon);
+            files.push((format!("{path}.png"), png.to_vec()));
+            files.push((format!("attachables/{}.json", it.icon), json(super::shields::bedrock_attachable(&it.id, &path))));
         }
         if let Some(super::item_uses::Kind::Armour(piece, look)) = it.uses.as_ref().map(|u| u.kind) {
             files.push((format!("attachables/{}.json", it.icon), json(super::item_uses::bedrock_attachable(&it.id, piece, look, worn.as_ref().map(|(path, _)| path.as_str())))));
@@ -2783,6 +2804,35 @@ pub mod tests {
         out[16..20].copy_from_slice(&w.to_be_bytes());
         out[20..24].copy_from_slice(&h.to_be_bytes());
         out
+    }
+
+    #[test]
+    fn shields_go_into_both_packs() {
+        use crate::plugin::{ItemBehaviour, ShieldSpec};
+        let spec = ShieldSpec { texture: header(64, 64), durability: Some(500), delay: 5, arc: 180, stops: 1.0, disabled: 100 };
+        let shield = CustomItem { behaviour: ItemBehaviour::Shield(spec), ..item("aegis", "Aegis") };
+        let reg = build(vec![("gems".to_string(), shield)], 900).expect("content");
+        let it = reg.item("gems:aegis").unwrap();
+        assert_eq!(it.max_stack, 1);
+
+        // Java: flat in a slot, the shield in a hand, raised while it is used.
+        let java = super::super::zip::read(&reg.java.zip);
+        let shown = &parsed(&java, "assets/gems/items/aegis.json")["model"];
+        assert_eq!(shown["cases"][0]["model"]["model"], "gems:item/aegis");
+        assert_eq!((&shown["fallback"]["property"], &shown["fallback"]["on_true"]["model"]), (&"minecraft:using_item".into(), &"gems:item/shield/aegis_up".into()));
+        for model in ["shield/aegis", "shield/aegis_up"] {
+            assert_eq!(parsed(&java, &format!("assets/gems/models/item/{model}.json"))["textures"]["shield"], "gems:item/shield/aegis");
+        }
+        assert_eq!(file(&java, "assets/gems/textures/item/shield/aegis.png"), header(64, 64));
+        assert_eq!(file(&java, "assets/gems/textures/item/aegis.png"), png(16, [200, 30, 60, 255]));
+
+        // Bedrock: the game's own shield on the arm, with this picture.
+        let bedrock = super::super::zip::read(&reg.bedrock.zip);
+        let (_, worn) = bedrock.iter().find(|(n, _)| n.starts_with("attachables/")).expect("an attachable");
+        let worn: serde_json::Value = serde_json::from_slice(worn).unwrap();
+        let worn = &worn["minecraft:attachable"]["description"];
+        assert_eq!((&worn["identifier"], &worn["geometry"]["default"]), (&"gems:aegis".into(), &"geometry.shield".into()));
+        assert_eq!(file(&bedrock, &format!("{}.png", worn["textures"]["default"].as_str().unwrap())), header(64, 64));
     }
 
     #[test]

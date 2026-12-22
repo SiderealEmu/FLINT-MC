@@ -1,4 +1,4 @@
-//! Items and blocks of a plugin's own: a ruby, a magic wand, ruby tools, a ruby helmet, a
+//! Items and blocks of a plugin's own: a ruby, a magic wand, ruby tools, a ruby helmet and shield, a
 //! sweet, a smithing template, a tonic, a ruby bow, ruby ore, a block of ruby, a ruby pillar, a gem
 //! cutter, a ruby grate, a drive shaft, a ruby rod, a pedestal and a gem crusher.
 //!
@@ -9,8 +9,8 @@
 //!
 //! In the game they are ordinary. The items stack, drop, sit in chests and survive
 //! restarts. The ruby pickaxe digs, the ruby axe strips logs, the ruby sword fights, the
-//! ruby helmet is worn and the candied ruby is eaten like the vanilla items they are modelled
-//! on, with numbers of their own. An enchanting table and books enchant them, and an anvil
+//! ruby helmet is worn (and trimmed at a smithing table), the ruby shield is raised and the
+//! candied ruby is eaten like the vanilla items they are modelled on, with numbers of their own. An enchanting table and books enchant them, and an anvil
 //! repairs them with rubies (`repaired_by`). The blocks are placed with their items, dug with the right tool, pushed by
 //! pistons, blown up by TNT and kept by the world: ruby ore needs an iron pickaxe and
 //! drops rubies, the block of ruby glows a little, the ruby pillar lies along the face it
@@ -31,6 +31,8 @@
 //!   (`wear_item`) and rests for a second after each shot (`set_item_cooldown`). An arrow
 //!   from a full draw carries a mark (`set_data`) that makes it burst into sparks where it
 //!   hits (`on_projectile_hit`); `/gems bow` tells what the player has in use;
+//! - whoever strikes the ruby shield while it is raised burns for three seconds
+//!   (`on_shield_block`, `set_on_fire`);
 //! - putting a block of ruby against another one sets off a small firework of particles
 //!   where they meet (`on_block_place` names the block like any other, and the side it
 //!   goes against);
@@ -63,7 +65,9 @@
 //!   something out with an empty hand, while it drives too, and a blow at either tells what is
 //!   in it (`set_structure_clicks`, `on_structure_click`, `StructurePos`);
 //! - `/gems ride` seats the player on a cog they steer with the movement keys
-//!   (`server::mount`, `held_keys`), and `/gems keys` tells which of those keys they hold.
+//!   (`server::mount`, `held_keys`), and `/gems keys` tells which of those keys they hold;
+//! - `/gems steer` lets the player steer a cog ahead of them from where they stand: the same
+//!   keys move the cog, not the player (`hold_still`), until they give the command again.
 //!
 //! The cog is a model of the plugin's own (`content`): a shape made in Blockbench, put
 //! into the world on its own, standing any way and spinning round its axle
@@ -102,6 +106,7 @@ const RUBY_PICKAXE: &str = "gems:ruby_pickaxe";
 const RUBY_AXE: &str = "gems:ruby_axe";
 const RUBY_SWORD: &str = "gems:ruby_sword";
 const RUBY_HELMET: &str = "gems:ruby_helmet";
+const RUBY_SHIELD: &str = "gems:ruby_shield";
 const RUBY_CROWN: &str = "gems:ruby_crown";
 const CANDIED_RUBY: &str = "gems:candied_ruby";
 const RUBY_UPGRADE: &str = "gems:ruby_upgrade";
@@ -125,7 +130,7 @@ struct Gems {
     cutting: HashMap<u32, BlockPos>,
     /// Cogs that spin while their cutter cuts, by the timer that stops them.
     spinning: HashMap<u32, i32>,
-    /// Cogs players ride, by the timer that moves them.
+    /// Cogs players ride or steer from afar, by the timer that moves them.
     rides: HashMap<u32, Ride>,
     /// Gem cutters digging the block in front of them, by the timer that keeps them going.
     digging: HashMap<u32, Dig>,
@@ -278,15 +283,17 @@ fn cog_of(pos: BlockPos, block: &str) -> Option<i32> {
     server::entities_near(at, 0.1).into_iter().find(|e| e.kind == "minecraft:item_display").map(|e| e.id)
 }
 
-/// A cog somebody rides.
+/// A cog somebody rides, or steers from the ground.
 struct Ride {
     cog: i32,
     at: Location,
+    /// Who steers it from where they stand, held still meanwhile. None: its rider does.
+    pilot: Option<i32>,
 }
 
 impl Ride {
     /// One tick: where the keys held say, a fifth of a block along each way (forward is
-    /// where the rider looks), jump up and sprint down.
+    /// where they look), jump up and sprint down.
     fn steer(&mut self, p: &Player) {
         let Some(k) = server::held_keys(p.id) else { return };
         let way = |plus: bool, minus: bool| (plus as i32 - minus as i32) as f64 * 0.2;
@@ -490,6 +497,13 @@ impl Plugin for Gems {
             .item(
                 CustomItem::new("ruby_helmet", "Ruby Helmet", include_bytes!("../assets/ruby_helmet.png"))
                     .armour(ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Iron).protection(3))
+                    .repaired_by(&[RUBY]),
+            )
+            // A shield that covers a little less than vanilla's and lasts longer, with a
+            // picture of its own on the arm.
+            .item(
+                CustomItem::new("ruby_shield", "Ruby Shield", include_bytes!("../assets/ruby_shield.png"))
+                    .shield(ShieldSpec::new(include_bytes!("../assets/ruby_shield_worn.png")).durability(500).arc(150).disabled_for(60))
                     .repaired_by(&[RUBY]),
             )
             // A crown with a picture of its own when worn. It is open at the top, so a
@@ -787,6 +801,7 @@ impl Plugin for Gems {
             .recipe(CustomRecipe::shaped("ruby_axe", &["##", "#/", " /"]).key('#', RUBY).key('/', "minecraft:stick").makes(RUBY_AXE, 1))
             .recipe(CustomRecipe::shaped("ruby_sword", &["#", "#", "/"]).key('#', RUBY).key('/', "minecraft:stick").makes(RUBY_SWORD, 1))
             .recipe(CustomRecipe::shaped("ruby_helmet", &["###", "# #"]).key('#', RUBY).makes(RUBY_HELMET, 1))
+            .recipe(CustomRecipe::shaped("ruby_shield", &["W#W", "WWW", " W "]).key('#', RUBY).key('W', "#minecraft:planks").makes(RUBY_SHIELD, 1))
             .recipe(CustomRecipe::shapeless("candied_ruby", &[RUBY, "minecraft:sugar"]).makes(CANDIED_RUBY, 2))
             // The smithing table: a ruby upgrade (rubies around paper) and a ruby turn a
             // diamond pickaxe into a ruby one, which keeps its enchantments and name.
@@ -809,7 +824,7 @@ impl Plugin for Gems {
     fn enable() -> Result<Self, String> {
         Command::new("gems")
             .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a knight or a beetle")
-            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|note|bow|lift|swing|ride|keys|crown|knight|beetle|duel|chime|hush]")
+            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|note|bow|lift|swing|ride|steer|keys|crown|knight|beetle|duel|chime|hush]")
             .register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
@@ -914,8 +929,28 @@ impl Plugin for Gems {
                 let seated = server::spawn_model(COG, at, ModelPose::along(ModelAxis::Y)).and_then(|id| server::mount(p.id, id).map(|_| id));
                 match seated {
                     Ok(cog) => {
-                        self.rides.insert(server::schedule(1, 1), Ride { cog, at });
+                        self.rides.insert(server::schedule(1, 1), Ride { cog, at, pilot: None });
                         server::reply(&format!("§dYou ride a cog (entity {cog}): steer it with the movement keys, jump and sprint"));
+                    }
+                    Err(e) => server::reply(&format!("§c{e}")),
+                }
+            }
+            // A cog three blocks ahead that the player steers with the same keys while they
+            // stand still; the command once more lets them go.
+            Some("steer") if p.has_permission("gems.give") => {
+                if let Some(ride) = self.rides.values_mut().find(|r| r.pilot == Some(p.id)) {
+                    ride.pilot = None;
+                    p.hold_still(false);
+                    server::reply("§dYou let go of the cog");
+                    return Outcome::Allow;
+                }
+                let (sin, cos) = (p.location.yaw as f64).to_radians().sin_cos();
+                let at = Location { yaw: 0.0, pitch: 0.0, ..p.location.offset(-3.0 * sin, 1.0, 3.0 * cos) };
+                match server::spawn_model(COG, at, ModelPose::along(ModelAxis::Y)) {
+                    Ok(cog) => {
+                        p.hold_still(true);
+                        self.rides.insert(server::schedule(1, 1), Ride { cog, at, pilot: Some(p.id) });
+                        server::reply(&format!("§dYou steer a cog (entity {cog}) from here; /gems steer lets go of it"));
                     }
                     Err(e) => server::reply(&format!("§c{e}")),
                 }
@@ -1022,8 +1057,8 @@ impl Plugin for Gems {
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
         Some(if args.len() == 1 {
             [
-                "count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "bow", "lift", "swing", "cart", "ride", "keys", "crown",
-                "knight", "beetle", "duel", "chime", "hush",
+                "count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "bow", "lift", "swing", "cart", "ride", "steer", "keys",
+                "crown", "knight", "beetle", "duel", "chime", "hush",
             ]
             .map(String::from)
             .to_vec()
@@ -1115,12 +1150,20 @@ impl Plugin for Gems {
         Outcome::Allow
     }
 
+    /// Whoever strikes the ruby shield burns for it.
+    fn on_shield_block(&mut self, _player: Player, shield: ItemStack, _amount: f32, _cause: String, attacker: Option<i32>) -> Outcome {
+        if let (true, Some(foe)) = (shield.id == RUBY_SHIELD, attacker) {
+            server::set_on_fire(foe, 60);
+        }
+        Outcome::Allow
+    }
+
     fn on_timer(&mut self, task: u32) -> Outcome {
         if let Some(ride) = self.rides.get_mut(&task) {
-            let rider = server::passengers(ride.cog).first().copied();
+            let rider = ride.pilot.or_else(|| server::passengers(ride.cog).first().copied());
             match rider.and_then(server::get_player) {
                 Some(p) => ride.steer(&p),
-                // Whoever rode it got off.
+                // Whoever rode it got off, or let go of it.
                 None => {
                     server::remove_entity(ride.cog);
                     self.rides.remove(&task);

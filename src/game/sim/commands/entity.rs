@@ -74,12 +74,15 @@ impl Sim {
         let lands = p.flying && g != 3 && p.snap.edition == crate::game::Edition::Java;
         let lands = lands && self.just_above_ground(id);
         let Some(p) = self.players.get_mut(&id) else { return false };
-        p.dig = None;
+        // (Vanilla forgets no digging here; a Bedrock game does not say that it stopped.)
+        if p.snap.edition == crate::game::Edition::Bedrock {
+            (p.dig, p.late_dig) = (None, None);
+        }
         let uuid = p.snap.uuid;
         p.send(Event::GameMode(g));
         if lands {
             p.flying = false;
-            p.send(Event::Flight(crate::game::Flight { allowed: p.fly_allowed, flying: false, speed: p.fly_speed }));
+            p.send_flight();
         }
         if g == 3 {
             self.drop_shoulder_parrots(id);

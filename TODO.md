@@ -249,6 +249,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] A player's right clicks: any item on any block in any state, from any side and direction,
   sneaking or not, up to three in a row, and any block broken with any tool, on Flint and on
   vanilla (`tools/parity/use_fuzz.py`): of about 14,000 only throws of dice still differ
+- [x] What the one who clicks and a player beside them see and hear of such clicks, packet by
+  packet, on Flint and on vanilla (`tools/parity/hear_fuzz.py`): doors in water, spawn eggs
+  beside walls, screens over screens, door sounds, what stands on a shulker box that opens
 - [x] What rolls dice, by numbers: crops, trees, vines, copper, ice, dripstone, coral, bone meal,
   rain and snow in 118 scenes, each a few hundred times over on Flint and on vanilla
   (`tools/parity/growth_stats.py`): everything grows, spreads, melts and weathers as often
@@ -559,8 +562,8 @@ side ([guide](plugin-sdk/README.md)).
   anvil with a material the plugin names, and used on blocks as vanilla's are (an axe strips
   logs, a hoe tills), and enchantments for any item, on both editions (API 0.53). Tested with
   scripted clients.
-- [ ] Shields of a plugin's own
-- [ ] Trims on a plugin's armour
+- [x] Shields of a plugin's own, trims on a plugin's armour, and players who are held still
+  while they work a control, on both editions (API 0.56)
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1
