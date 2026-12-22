@@ -13,6 +13,41 @@ fn volume(lo: [i32; 3], hi: [i32; 3]) -> i64 {
     (0..3).map(|i| (hi[i] - lo[i] + 1) as i64).product()
 }
 
+/// A block on its way to a new place (`/clone`, and plugins' moving structures).
+pub(in crate::game::sim) struct Laid {
+    pub pos: [i32; 3],
+    pub state: u16,
+    pub be: Option<Compound>,
+    /// What is in that place now.
+    pub before: u16,
+}
+
+/// Blocks to lay in vanilla's order: solid ones, then those with a block entity, then the
+/// rest, which may need the others to hold on to. They are taken up the other way round.
+#[derive(Default)]
+pub(in crate::game::sim) struct Laying {
+    solid: Vec<Laid>,
+    with_be: Vec<Laid>,
+    other: Vec<Laid>,
+    clear: std::collections::VecDeque<[i32; 3]>,
+}
+
+impl Laying {
+    pub(in crate::game::sim) fn add(&mut self, from: [i32; 3], block: Laid) {
+        use crate::data::behavior::{full_block_shape, solid_render};
+        if block.be.is_some() {
+            self.with_be.push(block);
+            self.clear.push_back(from);
+        } else if !solid_render(block.state) && !full_block_shape(block.state) {
+            self.other.push(block);
+            self.clear.push_front(from);
+        } else {
+            self.solid.push(block);
+            self.clear.push_back(from);
+        }
+    }
+}
+
 impl Sim {
     /// Whether the block at a position matches a block predicate (block or tag, states, data).
     pub(in crate::game::sim) fn block_matches(&self, p: &BlockPredicate, pos: [i32; 3]) -> bool {
@@ -238,17 +273,9 @@ impl Sim {
         };
         let strict = path.contains(&"strict");
         use super::update::fl;
-        use std::collections::VecDeque;
         // Read the source first (overlapping copies must see the original), sorted like
         // vanilla: solid blocks, then block entities, then the rest (which need support).
-        struct Info {
-            pos: [i32; 3],
-            state: u16,
-            be: Option<Compound>,
-            before: u16,
-        }
-        let (mut solid, mut with_be, mut other) = (Vec::new(), Vec::new(), Vec::new());
-        let mut clear: VecDeque<[i32; 3]> = VecDeque::new();
+        let mut lay = Laying::default();
         for z in lo[2]..=hi[2] {
             for y in lo[1]..=hi[1] {
                 for x in lo[0]..=hi[0] {
@@ -266,31 +293,41 @@ impl Sim {
                     let before = self.world.get_block(to[0], to[1], to[2]);
                     self.store_container(pos, false);
                     let be = self.world.block_entity(x, y, z);
-                    if be.is_some() {
-                        with_be.push(Info { pos: to, state, be, before });
-                        clear.push_back(pos);
-                    } else if !crate::data::behavior::solid_render(state) && !crate::data::behavior::full_block_shape(state) {
-                        other.push(Info { pos: to, state, be: None, before });
-                        clear.push_front(pos);
-                    } else {
-                        solid.push(Info { pos: to, state, be: None, before });
-                        clear.push_back(pos);
-                    }
+                    lay.add(pos, Laid { pos: to, state, be, before });
                 }
             }
         }
         let flags = fl::CLIENTS | if strict { 816 } else { 0 };
-        let barrier = registry().block("barrier").map_or(ids::AIR, |b| b.default);
         if moving {
-            for &p in &clear {
-                self.containers.remove(&p);
-                self.set_block_flags(p, barrier, flags | 816);
-            }
-            let standard = if strict { flags } else { fl::ALL };
-            for &p in &clear {
-                self.set_block_flags(p, ids::AIR, standard);
-            }
+            self.clear_laid(&lay, flags, if strict { flags } else { fl::ALL });
         }
+        let count = self.lay_blocks(lay, flags, strict);
+        if count == 0 {
+            return Err(CmdError::key("commands.clone.failed"));
+        }
+        self.ok(src, Text::tr("commands.clone.success", vec![t(count)]), true);
+        Ok(count)
+    }
+
+    /// The first half of moving blocks: take them from where they are, without drops and
+    /// without anything around them noticing before all are gone (`flags` for the change to
+    /// barriers that makes sure of it, `standard` for the one that leaves the place empty).
+    pub(in crate::game::sim) fn clear_laid(&mut self, lay: &Laying, flags: u32, standard: u32) {
+        let barrier = registry().block("barrier").map_or(ids::AIR, |b| b.default);
+        for &p in &lay.clear {
+            self.containers.remove(&p);
+            self.set_block_flags(p, barrier, flags | 816);
+        }
+        for &p in &lay.clear {
+            self.set_block_flags(p, ids::AIR, standard);
+        }
+    }
+
+    /// The second half: put them where they go, with what they hold. Returns how many blocks
+    /// changed.
+    pub(in crate::game::sim) fn lay_blocks(&mut self, lay: Laying, flags: u32, strict: bool) -> i32 {
+        let barrier = registry().block("barrier").map_or(ids::AIR, |b| b.default);
+        let Laying { solid, mut with_be, mut other, .. } = lay;
         let n_solid = solid.len();
         let n_be = with_be.len();
         let mut list = solid;
@@ -331,11 +368,7 @@ impl Sim {
                 self.update_neighbours_on_block_set(i.pos, i.before);
             }
         }
-        if count == 0 {
-            return Err(CmdError::key("commands.clone.failed"));
-        }
-        self.ok(src, Text::tr("commands.clone.success", vec![t(count)]), true);
-        Ok(count)
+        count
     }
 
     pub(super) fn cmd_setworldspawn(&mut self, a: &Args, src: &Source) -> CResult<i32> {
