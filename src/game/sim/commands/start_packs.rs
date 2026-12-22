@@ -123,7 +123,11 @@ pub fn check() -> Result<(), String> {
         return Ok(());
     }
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for (reg, id, e) in crate::world::worldgen::check_packs() {
+    let records = crate::data::entry_check::check_packs();
+    let mut world = crate::world::worldgen::check_packs();
+    // What is wrong with an entry is said once.
+    world.retain(|(reg, id, _)| !records.iter().any(|(r, i, _)| r == reg && i == id));
+    for (reg, id, e) in records.into_iter().chain(world) {
         errors.entry(reg).or_default().push(format!("{}: {e}", if id.contains(':') { id } else { format!("minecraft:{id}") }));
     }
     if errors.is_empty() { Ok(()) } else { Err(report(&errors)) }

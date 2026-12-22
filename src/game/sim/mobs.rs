@@ -1496,7 +1496,8 @@ impl Sim {
                     let how = if griefing { super::explosion::Interaction::Mob } else { super::explosion::Interaction::None };
                     self.explode(pos, power, fire, how, by, by);
                 }
-                Action::Converted { from, team, mob } => {
+                Action::Converted { from, team, mut mob } => {
+                    self.turned_villager_offers(from, &mut mob.0);
                     let curer = self.adv_curer(from, &mob.0);
                     if let Some(t) = team {
                         self.join_team(&mob.0.uuid.to_string(), &t);

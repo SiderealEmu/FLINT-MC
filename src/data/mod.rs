@@ -10,6 +10,7 @@ pub mod items;
 pub mod block_entities;
 pub mod sounds;
 pub mod start_files;
+pub mod entry_check;
 #[rustfmt::skip]
 mod items_gen;
 #[rustfmt::skip]
@@ -113,7 +114,20 @@ fn network_form(reg: &str, v: &serde_json::Value) -> serde_json::Value {
             _ => {}
         }
     }
+    plain_texts(&mut v);
     v
+}
+
+/// Texts that are nothing but words are written as strings, like vanilla's text codec does.
+fn plain_texts(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Object(o) => match o.get("text") {
+            Some(serde_json::Value::String(s)) if o.keys().all(|k| k == "text" || (k == "type" && o["type"] == "text")) => *v = serde_json::Value::String(s.clone()),
+            _ => o.values_mut().for_each(plain_texts),
+        },
+        serde_json::Value::Array(a) => a.iter_mut().for_each(plain_texts),
+        _ => {}
+    }
 }
 
 /// The update_tags body Java players get when data packs change tags (None: vanilla's own,

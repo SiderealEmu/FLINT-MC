@@ -108,6 +108,8 @@ pub struct Song {
     pub comparator: u8,
     /// The Bedrock level sound that plays it ("record.13").
     pub bedrock: &'static str,
+    /// Its name as Bedrock players read it: their game's own text, or a data pack's.
+    pub bedrock_name: String,
 }
 
 impl Song {
@@ -135,7 +137,14 @@ fn song_table() -> &'static Songs {
                 let num = |k: &str| json.as_ref().and_then(|j| j[k].as_f64()).unwrap_or(0.0);
                 // `Mth.ceil(lengthInSeconds * 20.0F)`, in float as vanilla does.
                 let ticks = (num("length_in_seconds") as f32 * 20.0).ceil() as i64;
-                Song { name, ticks, comparator: num("comparator_output") as u8, bedrock: Box::leak(format!("record.{name}").into_boxed_str()) }
+                // A data pack's song may play a vanilla disc's music under a name of its own.
+                let own = crate::data::start_files::get(&format!("jukebox_song/{name}")).flatten();
+                let sound = own.and_then(|j| j["sound_event"].as_str()?.strip_prefix("minecraft:music_disc.")).unwrap_or(name);
+                let bedrock_name = match own.and_then(|j| j.get("description")).map(|d| crate::text::Text(crate::game::predicate::json_tag(d)).to_plain()) {
+                    Some(n) => n,
+                    None => format!("%item.record_{name}.desc"),
+                };
+                Song { name, ticks, comparator: num("comparator_output") as u8, bedrock: Box::leak(format!("record.{sound}").into_boxed_str()), bedrock_name }
             })
             .collect();
         let mut by_item = vec![0; ITEMS.len()];

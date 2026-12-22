@@ -173,6 +173,8 @@ fn zombies_turn_the_villagers_they_kill_on_hard() {
     let saved = t.mob_nbt(zv[0]).unwrap();
     assert_eq!(saved.int("Xp"), Some(5));
     assert_eq!(saved.int("ConversionTime"), Some(-1));
+    // Nobody had looked at its trades yet: they were drawn when it turned.
+    assert_eq!(saved.compound("Offers").and_then(|o| o.list("Recipes")).map(|l| l.len()), Some(2));
     // Something else killing a villager on hard: no zombie villager.
     let v = t.summon_nbt("villager", [3.5, -60.0, 8.5], &villager_nbt).unwrap();
     t.hurt_mob(v, 100.0, DamageKind::Generic, None);

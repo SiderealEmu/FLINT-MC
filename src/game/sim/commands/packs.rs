@@ -31,7 +31,10 @@ pub(in crate::game::sim) struct Pack {
 }
 
 enum Src {
+    /// The vanilla pack: its files are the game's own (`vanilla::datapack`).
     BuiltIn,
+    /// A feature pack, which comes with the game too.
+    Experiment(Flag),
     Folder(PathBuf),
     Zip(PathBuf),
 }
@@ -59,6 +62,14 @@ impl Pack {
         let roots: Vec<String> = std::iter::once(String::new()).chain(self.overlays.iter().map(|o| format!("{o}/"))).collect();
         match &self.src {
             Src::BuiltIn => {}
+            Src::Experiment(f) => {
+                let all = crate::vanilla::experiments();
+                for name in all.names() {
+                    if let Some(rest) = name.strip_prefix(f.id()).and_then(|r| r.strip_prefix('/')) {
+                        out.extend(all.get(name).map(|b| (format!("{rest}.json"), b)));
+                    }
+                }
+            }
             Src::Folder(dir) => {
                 for root in &roots {
                     let base = dir.join(root).join("data");
@@ -122,8 +133,6 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
         src: Src::BuiltIn,
         overlays: Vec::new(),
     }];
-    // The feature packs hold no files Flint reads (`trade_rebalance` and
-    // `redstone_experiments` do in vanilla, but Flint never lets a world have their flags).
     let mut found: Vec<Pack> = Flag::ALL
         .into_iter()
         .map(|f| Pack {
@@ -133,7 +142,7 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
             built_in: true,
             features: Features::VANILLA.with(f),
             feature_pack: true,
-            src: Src::BuiltIn,
+            src: Src::Experiment(f),
             overlays: Vec::new(),
         })
         .collect();

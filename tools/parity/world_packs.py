@@ -141,6 +141,41 @@ def pack_nether(p):
         'biome': b, 'features': True, 'lakes': False, 'layers': [{'block': 'minecraft:end_stone', 'height': 40}, {'block': 'minecraft:grass_block', 'height': 1}], 'structure_overrides': []}}})
 
 
+def pack_entries(p):
+    """One new entry in most registries players are told of, a changed vanilla one, tags, and
+    a dimension type of its own for the overworld."""
+    own_biome(p)
+    text = lambda s: {'text': s}
+    e = p.van('enchantment/sharpness')
+    e.update({'description': text('Zap'), 'max_level': 3, 'exclusive_set': 'minecraft:smite'})
+    p.put('fl/enchantment/zap', e)
+    e = p.van('enchantment/sharpness')
+    e['max_level'] = 7
+    p.put('minecraft/enchantment/sharpness', e)
+    p.put('minecraft/tags/enchantment/non_treasure', {'values': ['fl:zap']})
+    p.put('fl/painting_variant/big', {'asset_id': 'fl:big', 'width': 3, 'height': 2, 'title': text('Big')})
+    p.put('minecraft/tags/painting_variant/placeable', {'replace': True, 'values': ['fl:big']})
+    p.put('fl/jukebox_song/hum', {'comparator_output': 9, 'description': text('Hum'), 'length_in_seconds': 12.5, 'sound_event': {'sound_id': 'fl:hum', 'range': 20.0}})
+    p.put('fl/banner_pattern/eye', {'asset_id': 'fl:eye', 'translation_key': 'block.fl.eye'})
+    p.put('fl/trim_pattern/edge', {'asset_id': 'fl:edge', 'decal': True, 'description': text('Edge')})
+    p.put('fl/trim_material/slime', {'palette_id': 'fl:trim/slime', 'description': text('Slime')})
+    p.put('fl/instrument/kazoo', {'description': text('Kazoo'), 'range': 64.0, 'sound_event': 'minecraft:item.goat_horn.sound.0', 'use_duration': 3.0})
+    p.put('fl/damage_type/zapped', {'exhaustion': 0.1, 'message_id': 'zapped', 'scaling': 'never'})
+    p.put('minecraft/tags/damage_type/bypasses_armor', {'values': ['fl:zapped']})
+    p.put('fl/chat_type/shout', {'chat': {'parameters': ['sender', 'content'], 'translation_key': 'chat.type.text'}, 'narration': {'parameters': ['sender', 'content'], 'translation_key': 'chat.type.text.narrate'}})
+    p.put('fl/dialog/hello', {'type': 'minecraft:notice', 'title': text('Hello')})
+    for reg, src in (('wolf_variant', 'ashen'), ('pig_variant', 'cold'), ('cat_variant', 'black'), ('frog_variant', 'cold'), ('wolf_sound_variant', 'classic'), ('zombie_nautilus_variant', 'temperate')):
+        v = p.van('%s/%s' % (reg, src))
+        if 'spawn_conditions' in v:
+            v['spawn_conditions'] = [{'priority': 9}]
+        p.put('fl/%s/odd' % reg, v)
+    d = p.van('dimension_type/overworld')
+    d['attributes'].update({'minecraft:gameplay/water_evaporates': True, 'minecraft:gameplay/respawn_anchor_works': True, 'minecraft:visual/sky_color': '#ff5500'})
+    d.update({'ambient_light': 0.5, 'coordinate_scale': 4.0, 'has_ceiling': True})
+    p.put('fl/dimension_type/dusk', d)
+    p.put('minecraft/dimension/overworld', noise_stem('minecraft:overworld', {'type': 'minecraft:fixed', 'biome': 'fl:glow'}, 'fl:dusk'))
+
+
 def pack_preset(p):
     """A world type of its own, chosen by level-type."""
     p.put('fl/worldgen/world_preset/islands', {'dimensions': {
@@ -162,6 +197,7 @@ CASES = {
     'terrain': ('minecraft:normal', pack_terrain, [(OW, 20, 20)]),
     'replaced': ('minecraft:normal', pack_replaced, [(OW, 20, 20)]),
     'nether': ('minecraft:normal', pack_nether, [(NETHER, 10, 10), (END, 5, 5)]),
+    'entries': ('minecraft:normal', pack_entries, [(OW, 20, 20)]),
     'preset': ('fl:islands', pack_preset, [(OW, 20, 20)]),
 }
 SIZE = 10  # chunks along each side of a compared area
@@ -191,7 +227,7 @@ def serve(side, d, case, vdir, flint, port):
             os.symlink(os.path.join(os.path.abspath(vdir), n), os.path.join(d, n))
         open(d + '/eula.txt', 'w').write('eula=true\n')
         props = ['online-mode=false', 'server-port=%d' % port, 'level-seed=12345', 'level-type=' + level.replace(':', '\\:'), 'enable-rcon=false', 'management-server-enabled=false',
-                 'view-distance=3', 'simulation-distance=3', 'sync-chunk-writes=false', 'max-tick-time=-1', 'pause-when-empty-seconds=0']
+                 'view-distance=3', 'simulation-distance=3', 'sync-chunk-writes=false', 'max-tick-time=-1', 'pause-when-empty-seconds=0', 'white-list=false']
         open(d + '/server.properties', 'w').write('\n'.join(props) + '\n')
         cmd = [JAVA, '-Xmx2G', '-jar', JAR, 'nogui']
     else:

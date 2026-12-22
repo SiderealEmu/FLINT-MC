@@ -4,9 +4,9 @@
 //! (`enabled_features`). Java clients are told them in the configuration phase
 //! (`update_enabled_features`) and switch on their side of an experiment by them.
 //!
-//! Flint plays the `minecart_improvements` experiment. The other two vanilla experiments
-//! (`redstone_experiments`, `trade_rebalance`) are listed as packs like vanilla does, but a
-//! world cannot be made with them yet.
+//! Flint plays the `minecart_improvements` and `trade_rebalance` experiments (the latter is
+//! nothing but data: other trades and loot tables). The third one, `redstone_experiments`, is
+//! listed as a pack like vanilla does, but a world cannot be made with it yet.
 
 use crate::nbt::{Compound, Tag};
 use std::path::Path;
@@ -40,7 +40,7 @@ impl Flag {
 
     /// Whether Flint plays this experiment (a world can be made with it).
     pub fn supported(self) -> bool {
-        self == Flag::MinecartImprovements
+        self != Flag::RedstoneExperiments
     }
 
     fn bit(self) -> u8 {
@@ -157,9 +157,9 @@ mod tests {
 
     #[test]
     fn only_supported_experiments_are_switched_on() {
-        let f = Features::from_packs(&["vanilla".into(), "minecart_improvements".into(), "trade_rebalance".into()]);
+        let f = Features::from_packs(&["vanilla".into(), "minecart_improvements".into(), "redstone_experiments".into()]);
         assert!(f.has(Flag::MinecartImprovements));
-        assert!(!f.has(Flag::TradeRebalance));
+        assert!(!f.has(Flag::RedstoneExperiments));
         assert_eq!(f.names(), vec!["minecraft:vanilla", "minecraft:minecart_improvements"]);
         assert_eq!(Features::VANILLA.names(), vec!["minecraft:vanilla"]);
         let mut level = Compound::new();
