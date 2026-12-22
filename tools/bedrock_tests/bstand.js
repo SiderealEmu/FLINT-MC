@@ -109,8 +109,18 @@ c.once('spawn', async () => {
   const [sx, sz] = [fx + 2.5, fz + 0.5]
   let p = await summon(sx, sz, '{Rotation:[90f,0f]}')
   check('a stand is Bedrock\'s armor stand, at its place', p && near(p.position.x, sx) && near(p.position.y, fy) && near(p.position.z, sz), short(p && p.position))
-  check('turned by its one angle', p && near(p.yaw, 90) && near(p.head_yaw, 90) && near(p.pitch, 90), short(p && [p.pitch, p.yaw, p.head_yaw]))
+  check('turned by its one angle', p && near(p.yaw, 90) && near(p.head_yaw, 90) && near(p.pitch, 0), short(p && [p.pitch, p.yaw, p.head_yaw]))
   check('full size', p && near(meta(p, 'scale'), 1) && near(meta(p, 'boundingbox_width'), 0.5) && near(meta(p, 'boundingbox_height'), 1.975), short(p && [meta(p, 'scale'), meta(p, 'boundingbox_width'), meta(p, 'boundingbox_height')]))
+  await clean()
+  // A pose Java knows by its angles: Bedrock's nearest of thirteen, the head turned as in Java.
+  p = await summon(sx, sz, '{Tags:["p"],Pose:{LeftArm:[-90f,0f,0f],RightArm:[-90f,0f,0f],Head:[0f,30f,0f]}}')
+  const poses = (got.animate_entity || []).filter(q => q.runtime_entity_ids.some(r => BigInt(r) === id(p)))
+  check('a pose comes as the nearest one Bedrock has', p && meta(p, 'armor_stand_pose_index') > 0, short(p && meta(p, 'armor_stand_pose_index')))
+  check('with the head turned by an animation', poses.length === 1 && /v\.head_rotation_y=-?30;/.test(poses[0].stop_condition), short(poses))
+  const np = datas(id(p)).length
+  await rcon.cmd('data merge entity @e[tag=p,limit=1] {Pose:{}}')
+  await sleep(400)
+  check('and goes back with it', datas(id(p)).slice(np).some(q => q.metadata.some(m => m.key === 'armor_stand_pose_index')), short(datas(id(p)).slice(np)))
   await clean()
   p = await summon(sx, sz, '{Small:1b}')
   check('a small stand is drawn at half size', p && near(meta(p, 'scale'), 0.5) && near(meta(p, 'boundingbox_width'), 0.25) && near(meta(p, 'boundingbox_height'), 0.9875), short(p && [meta(p, 'scale'), meta(p, 'boundingbox_width'), meta(p, 'boundingbox_height')]))

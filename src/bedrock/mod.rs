@@ -13,6 +13,7 @@ mod camera;
 mod conn;
 mod custom_blocks;
 mod display;
+mod held;
 mod item;
 mod link;
 mod mannequin;
