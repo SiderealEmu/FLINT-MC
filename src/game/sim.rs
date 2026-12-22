@@ -442,6 +442,8 @@ const ORB_SIZE: f64 = 0.5;
 const DESPAWN_AGE: i32 = 6000;
 /// `ItemEntity.setNeverPickUp`.
 const NEVER_PICKED_UP: i16 = 32767;
+/// The age of an item that is only shown for a moment (`makeFakeItem`).
+const GIFT_AGE: i32 = DESPAWN_AGE - 1;
 const SAVE_INTERVAL: u64 = 6000;
 
 #[derive(Clone)]
@@ -545,6 +547,12 @@ impl Entity {
             more: None,
             ride: None,
         }
+    }
+
+    /// An item that nobody can take and that is gone in a moment (`makeFakeItem`): only Java
+    /// players are shown it.
+    fn is_gift(&self) -> bool {
+        self.age >= GIFT_AGE && matches!(self.body, Body::Item { pickup_delay: NEVER_PICKED_UP, .. })
     }
 
     /// How far players are sent it, in chunks: its type's vanilla `clientTrackingRange`
@@ -4222,9 +4230,9 @@ impl Sim {
     /// at the end of the tick (`track_entities`).
     pub(super) fn show_entity(&mut self, id: i32) {
         let Some(e) = self.entities.get(&id) else { return };
-        let (tracking, pos, snap) = (e.tracking(), e.pos, e.snapshot(id));
+        let (tracking, pos, snap, gift) = (e.tracking(), e.pos, e.snapshot(id), e.is_gift());
         for w in self.watchers() {
-            if w.sees(tracking, pos) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
+            if w.sees(tracking, pos) && !(gift && !w.java) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
                 if let Some(p) = self.players.get(&w.id) {
                     p.send(Event::EntitySpawned(snap.clone()));
                 }
@@ -4250,7 +4258,7 @@ impl Sim {
             seen.retain(|id| self.entities.contains_key(id));
             let (mut shown, mut hidden) = (Vec::new(), Vec::new());
             for (&id, e) in &self.entities {
-                let inside = w.sees(e.tracking(), e.pos);
+                let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift());
                 if inside && seen.insert(id) {
                     shown.push(e.snapshot(id));
                 } else if !inside && seen.remove(&id) {
@@ -4321,19 +4329,37 @@ impl Sim {
     }
 
     /// `ItemEntity.makeFakeItem`: `/give` lets an item that nobody can pick up jump out of
-    /// the player for a moment.
+    /// the player for a moment. Mojang's Bedrock server shows nothing (`Entity::is_gift`).
     pub(super) fn show_gift(&mut self, id: i32, stack: ItemStack) {
-        if let Some(e) = self.throw_item(id, stack, false).and_then(|i| self.entities.get_mut(&i)) {
-            e.age = DESPAWN_AGE - 1;
-            if let Body::Item { pickup_delay, .. } = &mut e.body {
-                *pickup_delay = NEVER_PICKED_UP;
-            }
-        }
+        let Some((pos, vel)) = self.leaves_hand(id, false) else { return };
+        let mut e = Entity::new(Body::Item { stack, pickup_delay: NEVER_PICKED_UP });
+        (e.pos, e.vel, e.rot) = (pos, vel, [fastrand::f32() * 360.0, 0.0]);
+        (e.sent_pos, e.sent_vel) = (pos, vel);
+        e.age = GIFT_AGE;
+        self.add_entity(e);
+    }
+
+    /// Something given went into the inventory: heard at the player's feet on Java, at the
+    /// head on Bedrock.
+    pub(super) fn gift_sound(&mut self, id: i32) {
+        let Some(p) = self.players.get(&id) else { return };
+        let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        let head = [pos[0], pos[1] + 1.62, pos[2]];
+        let pitch = ((fastrand::f32() - fastrand::f32()) * 0.7 + 1.0) * 2.0;
+        self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.item.pickup", bedrock: "", pos, volume: 0.2, pitch });
+        self.broadcast_near(pos, 16.0, Event::LevelSound { pos: head, name: "pop", extra: -1, state: 0, entity: "" });
     }
 
     /// `LivingEntity.createItemStackToDrop`: the item leaves the player the way they look,
     /// or any way (`scatter`). Its entity id.
     fn throw_item(&mut self, id: i32, stack: ItemStack, scatter: bool) -> Option<i32> {
+        let (pos, vel) = self.leaves_hand(id, scatter)?;
+        let item = self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 40 });
+        self.entities.contains_key(&item).then_some(item)
+    }
+
+    /// Where such an item starts, and how fast.
+    fn leaves_hand(&self, id: i32, scatter: bool) -> Option<([f64; 3], [f64; 3])> {
         let p = self.players.get(&id)?;
         let pp = p.snap.pos;
         let pos = [pp.x, environment::eye_y(p) - 0.3_f32 as f64, pp.z];
@@ -4347,8 +4373,7 @@ impl Sim {
             let r = 0.02 * fastrand::f64();
             [-yaw.sin() * pitch.cos() * 0.3 + a.cos() * r, -pitch.sin() * 0.3 + 0.1 + (fastrand::f64() - fastrand::f64()) * 0.1, yaw.cos() * pitch.cos() * 0.3 + a.sin() * r]
         };
-        let item = self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 40 });
-        self.entities.contains_key(&item).then_some(item)
+        Some((pos, vel))
     }
 
     /// Experience orbs worth `amount` in total (vanilla `ExperienceOrb.award`).

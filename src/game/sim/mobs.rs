@@ -2224,6 +2224,7 @@ pub(super) const PLAYER_TRACKING: i32 = 32;
 /// A player as entity tracking sees it (`Sim::watchers`).
 pub(super) struct Watcher {
     pub id: i32,
+    pub java: bool,
     pub pos: [f64; 3],
     /// The chunk the player is in.
     pub chunk: (i32, i32),
@@ -2267,7 +2268,7 @@ impl Sim {
             .map(|p| {
                 let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
                 let view = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
-                Watcher { id: p.snap.id, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view, range_pct }
+                Watcher { id: p.snap.id, java: p.snap.edition == Edition::Java, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view, range_pct }
             })
             .collect()
     }
