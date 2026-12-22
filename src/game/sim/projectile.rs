@@ -8,6 +8,7 @@
 //! a hit applies at once as in vanilla: an arrow learns whether it hurt what it hit (and
 //! bounces off if not), sticks into blocks, and is picked up again.
 
+use super::aims::shot_to_hit;
 use super::enchant_fx::{InUse, of_item, wear};
 use super::update::*;
 use super::*;
@@ -507,8 +508,12 @@ impl Sim {
             return;
         }
         ids.sort_unstable();
+        let stuck = |id: &&i32| self.mobs.list.get(id).and_then(|m| pj::proj(m)).is_some_and(|p| p.in_ground);
+        let flying = ids.len() - ids.iter().filter(stuck).count();
+        self.aims_begin(flying);
         let mut flights = Vec::new();
         for id in ids {
+            self.aims_again();
             // Out of the list while it flies, so it never finds itself.
             let Some(mut m) = self.mobs.list.remove(&id) else { continue };
             m.old_pos = m.pos;
@@ -531,12 +536,17 @@ impl Sim {
             if !m.removed && m.pos != m.old_pos && !pj::proj(&m).is_some_and(|p| p.in_ground) {
                 flights.push(MobUpdate::Flight { id, pos: m.pos, yaw: m.yaw, pitch: m.pitch });
             }
-            self.mobs.list.insert(id, m);
+            if shot_to_hit(&m) {
+                self.mobs.list.insert(id, m);
+            } else {
+                self.mobs.list.put_back(id, m);
+            }
             // Advancements that test the projectile wait until it is back in the list.
             if !self.cmd.adv.later.is_empty() {
                 self.adv_fire_later();
             }
         }
+        self.aims_end();
         if !flights.is_empty() {
             // Only Bedrock clients need these; Java clients fly projectiles themselves.
             let ev = Arc::new(Event::MobUpdates(flights.into()));
@@ -561,11 +571,10 @@ impl Sim {
                 return Some(Owner { id: cached, player: false });
             }
         }
-        let found = if let Some(pl) = self.players.values().find(|pl| pl.snap.uuid == uuid) {
-            Some(Owner { id: pl.snap.id, player: true })
-        } else {
-            self.mobs.list.values().find(|o| o.uuid == uuid && !o.removed).map(|o| Owner { id: o.id, player: false })
-        };
+        let found = self.owner_by_uuid(uuid).and_then(|id| match self.players.get(&id) {
+            Some(pl) => (pl.snap.dim == self.players.dim).then_some(Owner { id, player: true }),
+            None => self.mobs.list.get(&id).filter(|o| !o.removed).map(|_| Owner { id, player: false }),
+        });
         let p = pj::proj_mut(m).unwrap();
         p.owner_id = found.map_or(0, |o| o.id);
         if let Some(o) = found {
@@ -577,10 +586,7 @@ impl Sim {
     /// An entity's box, if it is one projectiles can hit (`canBeHitByProjectile`).
     pub(super) fn target_of(&self, id: i32) -> Option<Target> {
         if let Some(p) = self.players.get(&id) {
-            if p.dead || p.gamemode == 3 || p.snap.dim != self.players.dim {
-                return None;
-            }
-            return Some(Target { id, player: true, bb: p.bb(), pos: p.feet() });
+            return self.player_target(p);
         }
         let Some(m) = self.mobs.list.get(&id) else {
             // One of the dragon's body parts (the dragon itself can't be hit, its parts can).
@@ -589,6 +595,16 @@ impl Sim {
             let part = mob::dragon::dragon(m)?;
             return m.alive().then(|| Target { id, player: false, bb: part.part_box(i), pos: part.parts[i] });
         };
+        Self::mob_target(m)
+    }
+
+    fn player_target(&self, p: &Player) -> Option<Target> {
+        let there = !p.dead && p.gamemode != 3 && p.snap.dim == self.players.dim;
+        there.then(|| Target { id: p.snap.id, player: true, bb: p.bb(), pos: p.feet() })
+    }
+
+    fn mob_target(m: &Mob) -> Option<Target> {
+        let id = m.id;
         if !m.t.has(MobType::LIVING) {
             // Boats, minecarts, end crystals, item frames and paintings can be hit too
             // (`isPickable`); what a hit does to them is theirs to say.
@@ -601,22 +617,25 @@ impl Sim {
     }
 
     /// What a flying projectile can hit in an area: the living entities, and the projectiles
-    /// that can be batted back (`Projectile.isPickable`: `#redirectable_projectile`), which
-    /// a hurting projectile only hits while they have physics.
-    fn hit_targets_in(&self, m: &Mob, area: &Aabb) -> Vec<Target> {
-        let mut out = self.targets_in(area);
-        for (&id, o) in &self.mobs.list {
-            // Shulker bullets can be shot down (`ShulkerBullet.isPickable`).
-            let pickable = o.tagged("redirectable_projectile") || o.ty == ty::SHULKER_BULLET;
-            if o.removed || !pj::is_flown(o.ty) || !pickable || !o.bb().intersects(area) {
-                continue;
+    /// that can be hit, which a hurting projectile only hits while they have physics.
+    pub(super) fn hit_targets_in(&self, m: &Mob, area: &Aabb) -> Vec<Target> {
+        let near = self.aims_in(area);
+        let mut out = self.targets_among(area, near.as_deref());
+        let hurting = pj::class(m.ty) == Some(Class::Hurting);
+        self.each_mob_among(near.as_deref(), |o| {
+            if !o.removed && o.bb().intersects(area) && shot_to_hit(o) && !(o.no_physics && hurting) {
+                out.push(Target { id: o.id, player: false, bb: o.bb(), pos: o.pos });
             }
-            if o.no_physics && pj::class(m.ty) == Some(Class::Hurting) {
-                continue;
-            }
-            out.push(Target { id, player: false, bb: o.bb(), pos: o.pos });
-        }
+        });
         out
+    }
+
+    /// The mobs with these ids, or all of them, the oldest first.
+    fn each_mob_among(&self, ids: Option<&[i32]>, mut f: impl FnMut(&Mob)) {
+        match ids {
+            Some(ids) => ids.iter().filter_map(|id| self.mobs.list.get(id)).for_each(|m| f(m)),
+            None => self.mobs.list.values().for_each(|m| f(m)),
+        }
     }
 
     /// Whether an entity is a living one (a player or a living mob).
@@ -628,35 +647,30 @@ impl Sim {
         !t.player && self.mobs.list.get(&t.id).is_some_and(|o| pj::is_flown(o.ty))
     }
 
-    /// The living entities projectiles can hit whose boxes touch an area.
+    /// The living entities projectiles can hit whose boxes touch an area: the players, then the
+    /// mobs, the oldest first.
     pub(super) fn targets_in(&self, area: &Aabb) -> Vec<Target> {
-        let mut out = Vec::new();
-        for p in self.players.values() {
-            if let Some(t) = self.target_of(p.snap.id) {
-                if t.bb.intersects(area) {
-                    out.push(t);
-                }
-            }
-        }
-        for (&id, m) in &self.mobs.list {
+        self.targets_among(area, self.aims_in(area).as_deref())
+    }
+
+    /// The same of those with these ids (`Sim::aims_in`), or of everybody.
+    fn targets_among(&self, area: &Aabb, ids: Option<&[i32]>) -> Vec<Target> {
+        let touching = |t: &Target| t.bb.intersects(area);
+        let mut out: Vec<Target> = match ids {
+            Some(ids) => ids.iter().filter_map(|id| self.player_target(self.players.get(id)?)).filter(touching).collect(),
+            None => self.players.values().filter_map(|p| self.player_target(p)).filter(touching).collect(),
+        };
+        out.sort_unstable_by_key(|t| t.id);
+        self.each_mob_among(ids, |m| {
             if let Some(d) = mob::dragon::dragon(m) {
                 if !m.removed && m.alive() {
-                    for i in 0..mob::dragon::part::COUNT {
-                        let bb = d.part_box(i);
-                        if bb.intersects(area) {
-                            out.push(Target { id: id + 1 + i as i32, player: false, bb, pos: d.parts[i] });
-                        }
-                    }
+                    let part = |i: usize| Target { id: m.id + 1 + i as i32, player: false, bb: d.part_box(i), pos: d.parts[i] };
+                    out.extend((0..mob::dragon::part::COUNT).map(part).filter(touching));
                 }
-                continue;
+            } else if m.bb().intersects(area) {
+                out.extend(Self::mob_target(m));
             }
-            if !m.bb().intersects(area) {
-                continue;
-            }
-            if let Some(t) = self.target_of(id) {
-                out.push(t);
-            }
-        }
+        });
         out
     }
 

@@ -169,6 +169,8 @@ mod mob_use_tests;
 mod mob_fall_tests;
 #[cfg(test)]
 mod melee_tests;
+mod aims;
+mod moblist;
 mod mobs;
 mod time;
 mod around;

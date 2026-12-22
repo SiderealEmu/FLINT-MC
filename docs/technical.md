@@ -190,6 +190,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   flung through snow and then fire burns and the snow stays. Fire, lava, water, cauldrons,
   cobwebs, bubble columns, honey, plates, wires, buttons and portals are all met this way.
   Shots remember how far they fell, so powder snow catches an arrow that comes from high up.
+  What a shot may hit it looks up by place (src/game/sim/aims.rs): 500 arrows in the air among
+  3,000 mobs cost 1.6 ms a tick instead of 285. Nothing has to tell that grid of what moves:
+  the lists of mobs and players (src/game/sim/moblist.rs) log whom any code borrows to change,
+  and whoever keeps something worked out about them reads that log from its own mark on.
   A player's way is made of the moves its client sent since the last tick and of the step the
   server makes with its own copy of the player (src/game/sim/player_blocks.rs), so somebody
   who runs or falls fast sets off every tripwire on the way and is caught by a cobweb between
