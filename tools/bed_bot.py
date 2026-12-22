@@ -73,8 +73,16 @@ class Bot(javabot.Client):
             self.events.append(('time', clocks))
         elif pid == 85:   # respawn
             ty, j = rvi(data, 0); ln, j = rvi(data, j)
-            self.respawns.append(data[j:j + ln].decode())
-            self.events.append(('respawn', data[j:j + ln].decode()))
+            dim = data[j:j + ln].decode(); j += ln
+            self.respawns.append(dim)
+            # Game mode, the one before (0: none), flat, then where the player died last.
+            _, j = rvi(data, j); _, j = rvi(data, j)
+            death, j = None, j + 1
+            if data[j]:
+                ln, j = rvi(data, j + 1)
+                at = struct.unpack('>q', data[j + ln:j + ln + 8])[0]
+                death = (data[j:j + ln].decode(), (at >> 38, (at & 0xfff ^ 0x800) - 0x800, (at >> 12 & 0x3ffffff ^ 0x2000000) - 0x2000000))
+            self.events.append(('respawn', dim, death))
         elif pid == 120:  # sound: holder (id + 1, or 0 and a name)
             h, _ = rvi(data, 0)
             if h:
@@ -95,7 +103,7 @@ class Bot(javabot.Client):
     def said(self, key, overlay=None):
         return [e for e in self.events if e[0] == 'chat' and key.encode() in e[1] and (overlay is None or e[2] == overlay)]
 
-    def sounds(self, name):
+    def heard(self, name):
         return [e for e in self.events if e[0] == 'sound' and e[1].removeprefix('minecraft:') == name]
 
     def block(self, pos):
@@ -189,7 +197,7 @@ b.pump(3.5)   # past spawn invulnerability
 b.events.clear()
 b.use_on(2, 141, 0); b.pump(0.6)
 d = next((e for e in b.events if e[0] == 'death'), None)
-ok &= expect(d is not None and b'Intentional Game Design' in d[1], f'the Nether bed blows up and kills the player: "[Intentional Game Design]" ({d and d[1][-60:]})')
+ok &= expect(d is not None and b'badRespawnPoint' in d[1], f'the Nether bed blows up and kills the player: "[Intentional Game Design]" ({d and d[1][-60:]})')
 ok &= expect(bool(b.block((2, 141, 0))) and b.block((2, 141, 0))[0] in ('air', 'fire'), f'the bed is gone ({b.block((2, 141, 0))})')
 b.send(12, vi(0))   # client command: respawn
 r = b.wait_for(lambda e: e[0] == 'respawn', 6)
@@ -214,13 +222,13 @@ b.creative(36, 'glowstone', 1); b.pump(0.1)
 b.events.clear()
 b.use_on(AX, 141, -2); b.pump(0.4)
 ok &= expect(b.block((AX, 141, -2)) == ('respawn_anchor', {'charges': '1'}), f'glowstone charges it ({b.block((AX, 141, -2))})')
-ok &= expect(len(b.sounds('block.respawn_anchor.charge')) == 1, 'with the charge sound')
+ok &= expect(len(b.heard('block.respawn_anchor.charge')) == 1, 'with the charge sound')
 ok &= expect(not b.said('block.minecraft.set_spawn'), 'charging does not set the spawn point')
 b.creative(36, 'glowstone', 0); b.pump(0.1)
 b.events.clear()
 b.use_on(AX, 141, -2); b.pump(0.4)
 ok &= expect(len(b.said('block.minecraft.set_spawn', 0)) == 1, 'an empty hand on the charged anchor sets the spawn point')
-ok &= expect(len(b.sounds('block.respawn_anchor.set_spawn')) == 1, 'with the set-spawn sound')
+ok &= expect(len(b.heard('block.respawn_anchor.set_spawn')) == 1, 'with the set-spawn sound')
 b.events.clear()
 say('kill Sleeper')
 d = b.wait_for(lambda e: e[0] == 'death', 3)
@@ -228,7 +236,8 @@ b.send(12, vi(0))
 r = b.wait_for(lambda e: e[0] == 'respawn', 6)
 b.pump(0.6)
 ok &= expect(r is not None and r[1] == 'minecraft:the_nether', f'after dying the player respawns in the Nether ({r})')
+ok &= expect(r is not None and r[2] is not None and r[2][0] == 'minecraft:the_nether' and r[2][1][1] == 141, f'and its recovery compass points to where it died ({r})')
 ok &= expect(bool(b.pos) and abs(b.pos[1] - 141) < 1.01 and max(abs(b.pos[0] - (AX + 0.5)), abs(b.pos[2] + 1.5)) < 1.6, f'next to the anchor ({b.pos})')
 ok &= expect(b.block((AX, 141, -2)) == ('respawn_anchor', {'charges': '0'}), f'which used up its charge ({b.block((AX, 141, -2))})')
-ok &= expect(len(b.sounds('block.respawn_anchor.deplete')) == 1, 'with the deplete sound')
+ok &= expect(len(b.heard('block.respawn_anchor.deplete')) == 1, 'with the deplete sound')
 print('ALL PASS' if ok else 'SOME FAILED')

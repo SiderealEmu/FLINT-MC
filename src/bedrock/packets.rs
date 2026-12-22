@@ -123,6 +123,9 @@ pub const REQUEST_NETWORK_SETTINGS: u32 = 193;
 pub const JIGSAW_STRUCTURE_DATA: u32 = 313;
 pub const VOXEL_SHAPES: u32 = 337;
 pub const OPEN_SIGN: u32 = 303;
+pub const TRIM_DATA: u32 = 302;
+pub const PLAYER_LOCATION: u32 = 326;
+pub const LOCATOR_BAR: u32 = 341;
 pub const BOOK_EDIT: u32 = 97;
 pub const LECTERN_UPDATE: u32 = 125;
 
