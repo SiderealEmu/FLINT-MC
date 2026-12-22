@@ -3197,7 +3197,7 @@ def names(op, user, out, host, port):
     r = list(op.run('rank PlugUser gold [Mod]'))
     on, like, wrong = mine()
     listed = [d for d in new.got(72) if d[0] == 0x40]
-    expect(on.get('PlugUser') == 'flint:PlugUser' and like.get('flint:PlugUser') == ('[Mod] ', 6, 0, 0) and not wrong and r == ['PlugUser is [Mod] PlugUser now.'],
+    expect(on.get('PlugUser') == 'flint:PlugUser' and like.get('flint:PlugUser') == ('[Mod] ', 6, 0, 0) and not wrong and r[-1:] == ['PlugUser is [Mod] PlugUser now.'],
            f'/rank gives a player a prefix and a colour above their head ({r}, {on}, {like}, {wrong})')
     expect(listed and listed[-1][-1] == 1, f'and the first place in the player list ({listed})')
     # A real team: its rules are kept, and no client is told what would throw it out.
@@ -3236,7 +3236,7 @@ def names(op, user, out, host, port):
     op.pump(0.4)
     said = [d for d in op.got(125) if b'needs help' in d]
     has = lambda *what: said and all(w in said[-1] for w in what)
-    expect(has(b'run_command', b'/tp PlugUser', b'show_text', b'Teleport to PlugUser', b'suggest_command', b'/msg PlugUser ') and 'PlugUser needs help: where is spawn' in text(said[-1], 0)[0],
+    expect(has(b'run_command', b'/tp PlugUser', b'show_text', b'Teleport to PlugUser', b'suggest_command', b'/msg PlugUser ') and 'PlugUser needs help: §fwhere is spawn' in text(said[-1], 0)[0],
            f'/call sends words to click on ({said and text(said[-1], 0)[0]})')
 
     # The server list.

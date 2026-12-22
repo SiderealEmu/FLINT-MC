@@ -125,7 +125,7 @@ pub fn plain(parts: &[MessagePart]) -> String {
         out.push_str(&p.text);
         let said = |s: &str| p.text.contains(s);
         let more = match &p.click {
-            Some(Click::RunCommand(c)) if !said(command(c)) => format!("/{}", command(c)),
+            Some(Click::RunCommand(c)) if !said(&format!("/{}", command(c))) => format!("/{}", command(c)),
             Some(Click::SuggestCommand(c)) if !said(c.trim()) => c.trim().to_string(),
             Some(Click::OpenUrl(u)) if !said(u) => u.clone(),
             Some(Click::Copy(c)) if !said(c) => c.clone(),

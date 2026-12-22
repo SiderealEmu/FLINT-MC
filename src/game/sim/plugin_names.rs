@@ -7,9 +7,10 @@
 //! they really are on. Bedrock knows no teams: its clients are told the finished name
 //! (`PlayerSnapshot::shown_name`), which tells them of real teams' prefixes and colours too.
 
-use super::command_out::TeamInfo;
+use super::command_out::{CmdEvent, TeamInfo};
 use super::*;
 use crate::plugin::{MessagePart, NameTag, words};
+use crate::text::Text;
 
 /// The made-up teams' names begin with this; a real team's cannot hold a colon.
 const TAG: &str = "flint:";

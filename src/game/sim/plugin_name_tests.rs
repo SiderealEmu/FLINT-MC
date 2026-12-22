@@ -63,7 +63,7 @@ fn a_name_tag_is_a_team_of_ones_own_on_java() {
 fn the_rules_of_a_real_team_stay_with_a_name_tag() {
     let mut s = sim("names-team");
     let (a, _ra) = join(&mut s, [0.5, -60.0, 0.5]);
-    let (b, mut rb) = join(&mut s, [2.5, -60.0, 0.5]);
+    let (_b, mut rb) = join(&mut s, [2.5, -60.0, 0.5]);
     for line in [
         "team add red",
         "team modify red nametagVisibility hideForOtherTeams",
@@ -98,8 +98,7 @@ fn the_rules_of_a_real_team_stay_with_a_name_tag() {
     s.set_name_tag(a, None).unwrap();
     assert_eq!(told(&mut rb), ["1 flint:p1000", "3 blue [\"p1000\"]", "1000 is None"]);
     console(&mut s, "team modify blue nametagVisibility never");
-    let news = told(&mut rb);
-    assert!(news.contains(&"1000 is Some(\"\")".to_string()) && news.contains(&format!("{b} is Some(\"\")")), "{news:?}");
+    assert_eq!(told(&mut rb), ["2 blue \"\" 16 1 0", "1000 is Some(\"\")"]);
 }
 
 #[test]
@@ -109,9 +108,13 @@ fn who_comes_later_sees_name_tags_and_who_leaves_loses_theirs() {
     s.set_name_tag(a, Some(tag("[A] ", None))).unwrap();
     s.set_list_order(a, 5);
     assert_eq!(s.players[&a].snap.list_order, 5);
+    console(&mut s, "team add red");
+    console(&mut s, "team join red p1001");
     let (b, mut rb) = join(&mut s, [2.5, -60.0, 0.5]);
+    s.join_with_team(b);
     s.tags_join(b);
-    assert_eq!(told(&mut rb), ["0 flint:p1000 \"[A] \" 16 0 0 [\"p1000\"]"]);
+    assert_eq!(told(&mut rb), ["0 flint:p1000 \"[A] \" 16 0 0 [\"p1000\"]"], "and nothing about it before");
+    assert_eq!(s.players[&b].team.as_deref(), Some("red"));
     s.players.get_mut(&b).unwrap().snap.edition = Edition::Bedrock;
     s.set_name_tag(a, Some(tag("[B] ", None))).unwrap();
     assert_eq!(told(&mut rb), ["1000 is Some(\"[B] §rp1000\")"], "Bedrock knows no teams");

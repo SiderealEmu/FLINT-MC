@@ -2169,7 +2169,7 @@ impl Sim {
         }
         self.cmd.conns.insert(id, Default::default());
         self.online.store(self.players.total(), Ordering::Relaxed);
-        self.sync_team(&name);
+        self.join_with_team(id);
         self.scoreboard_sync(id);
         self.tags_join(id);
         self.bossbar_sync(id);
