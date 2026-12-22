@@ -1,4 +1,4 @@
-//! What a shulker's shell does to others, applied by the sim after the mob pass (the
+//! What a shulker's shell does to others, applied by the sim in its turn (the
 //! shulker itself is in `mob::kinds::shulker`), and the lid of an opening shulker box, which
 //! pushes the same way.
 

@@ -458,7 +458,8 @@ fn hoglins_breed_on_crimson_fungus() {
     for id in [a, b] {
         let m = &t.mobs.list[&id];
         assert_eq!(m.in_love, 0);
-        assert_eq!(m.baby_age, 6000, "no more breeding for five minutes");
+        // (Whoever's turn ended after they bred has rested for a tick.)
+        assert!([5999, 6000].contains(&m.baby_age), "no more breeding for five minutes: {}", m.baby_age);
     }
     run(&mut t, 3);
     for id in [a, b] {
