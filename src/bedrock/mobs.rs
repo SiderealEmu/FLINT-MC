@@ -3174,7 +3174,7 @@ mod tests {
         let s = spawn(d.clone());
         let mut shown = Shown::of(&s);
         assert!(!not_shown(&s) && shown.form == Form::Hidden && dress(9, &s.data, &shown).is_empty());
-        let mut change = |shown: &mut Shown, d: &Synced, dirty: u64| {
+        let change = |shown: &mut Shown, d: &Synced, dirty: u64| {
             let mut out = Vec::new();
             update(&MobUpdate::Data { id: 9, data: std::sync::Arc::new(d.clone()), dirty, health: 0.0, max_health: 0.0 }, shown, &mut out);
             kinds(&out)

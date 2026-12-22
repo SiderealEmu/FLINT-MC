@@ -103,7 +103,7 @@ impl Sim {
     fn nearest_eye_structure(&self, pos: [i32; 3]) -> Option<[i32; 3]> {
         let world = self.world.clone();
         let g = world.structure_generator().filter(|_| world.generates_structures())?; // none without structures
-        let wanted = super::super::explore::structures_of(&serde_json::json!("#minecraft:eye_of_ender_located"));
+        let wanted = crate::world::worldgen::structure::named(&serde_json::json!("#minecraft:eye_of_ender_located"));
         if wanted.is_empty() {
             return None;
         }

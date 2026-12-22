@@ -39,6 +39,11 @@ pub trait BlockView {
     fn border(&self) -> Edges {
         Edges::NONE
     }
+    /// Whether a piece of one of these structures (places in the structure registry) holds the
+    /// block (never in views without structures).
+    fn structure_piece_at(&self, _p: [i32; 3], _defs: &[usize]) -> bool {
+        false
+    }
 }
 
 /// Heightmap indices (as chunks store them).
@@ -143,6 +148,9 @@ impl BlockView for Region<'_> {
     }
     fn border(&self) -> Edges {
         self.world.border()
+    }
+    fn structure_piece_at(&self, p: [i32; 3], defs: &[usize]) -> bool {
+        self.world.structure_piece_at(p, |d| defs.contains(&d))
     }
 }
 

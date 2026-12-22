@@ -21,6 +21,7 @@ pub mod far;
 pub mod flat;
 pub mod pipeline;
 pub mod region;
+pub mod sites;
 pub mod ticks;
 pub mod view;
 pub mod worldgen;
@@ -99,6 +100,8 @@ pub struct LiveChunk {
     /// The worldgen heightmaps (WORLD_SURFACE_WG, OCEAN_FLOOR_WG) as vanilla's live chunk
     /// has them: made when first asked for and never updated, gone when the chunk unloads.
     wg_heights: Mutex<WgHeights>,
+    /// The structures that reach into it (`sites`), found when first asked for.
+    sites: std::sync::OnceLock<Box<[sites::Site]>>,
 }
 
 impl LiveChunk {
@@ -1063,6 +1066,7 @@ impl World {
             dirty: AtomicBool::new(dirty),
             last_used: AtomicU32::new(self.now()),
             wg_heights: Mutex::new([None, None]),
+            sites: Default::default(),
         });
         w.insert(pos, live.clone());
         if generated || dirty {

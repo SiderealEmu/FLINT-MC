@@ -11,7 +11,9 @@ use crate::game::mob::{self, Cx, Difficulty, Mob, Rng, SpawnReason, own};
 use crate::game::physics::Aabb;
 use crate::game::sim::Sim;
 use crate::game::sim::near::{ChunkSet, NearestFrom, Nearby};
+use crate::world::ChunkPos;
 use crate::world::worldgen::rand::Random;
+use crate::world::worldgen::structure;
 
 /// Chunks one player counts for in the caps (17 x 17).
 const MAGIC_NUMBER: i32 = 289;
@@ -219,6 +221,27 @@ impl Sim {
         }
     }
 
+    /// The structure part of `NaturalSpawner.mobsAt` and `ChunkGenerator.getMobsAt`: what a
+    /// structure at the spot has come, perhaps nothing at all. None where the biome decides.
+    pub(in crate::game::sim) fn mobs_in_structure(&self, region: &Region, cat: Category, p: [i32; 3]) -> Option<&'static List> {
+        self.world.with_sites(ChunkPos::of_block(p[0], p[2]), |sites| {
+            if sites.is_empty() {
+                return None;
+            }
+            // `isInNetherFortressBounds`.
+            if cat == Category::Monster && region.block(p[0], p[1] - 1, p[2]) == crate::game::kind::default_state("nether_bricks") {
+                let fortress = structure::registry().def("fortress");
+                if sites.iter().any(|s| Some(s.def) == fortress && s.holds(p)) {
+                    return Some(spawn::fortress_enemies());
+                }
+            }
+            sites.iter().find_map(|s| {
+                let own = spawn::in_structure(s.def, cat)?;
+                (if own.pieces { s.piece_at(p) } else { s.holds(p) }).then_some(&own.mobs)
+            })
+        })?
+    }
+
     /// `NaturalSpawner.spawnCategoryForPosition`: up to three groups around a spot.
     #[allow(clippy::too_many_arguments)]
     fn spawn_at(
@@ -274,12 +297,13 @@ impl Sim {
                     continue;
                 }
                 let biome = region.biome(x, y0, z);
+                let mobs = self.mobs_in_structure(region, cat, p).unwrap_or_else(|| st.biomes[biome as usize].mobs(cat));
                 if data.is_none() {
                     // `getRandomSpawnMobAt`.
                     let pick = if cat == Category::WaterAmbient && spawn::biome_in(biome, "reduced_water_ambient_spawns") && rng.float() < 0.98 {
                         None
                     } else {
-                        st.biomes[biome as usize].mobs(cat).random(rng)
+                        mobs.random(rng)
                     };
                     let Some(e) = pick else { break };
                     data = Some(e);
@@ -289,7 +313,7 @@ impl Sim {
                 let t = types::get(e.ty);
                 let mut cx = env.cx(region, scene, out);
                 let too_far = near.beyond(spot, t.category.despawn_distance() as f64);
-                if !valid_spawn_position(t, &cx, lv, rng, st.biomes[biome as usize].mobs(cat), &e, p, xx, zz, too_far) {
+                if !valid_spawn_position(t, &cx, lv, rng, mobs, &e, p, xx, zz, too_far) {
                     continue;
                 }
                 let cost = st.biomes[biome as usize].cost(e.ty);

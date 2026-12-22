@@ -98,7 +98,7 @@ fn a_thrown_eye_heads_for_the_nearest_stronghold() {
     assert_eq!(s.players[&id].inv.slots[0].count, 3, "and is used up");
     let m = &s.mobs.list[&e[0]];
     assert!((m.pos[1] - (origin[1] + 1.8_f32 as f64 * 0.5)).abs() < 1e-9, "from the player's middle");
-    let wanted = super::explore::structures_of(&serde_json::json!("#minecraft:eye_of_ender_located"));
+    let wanted = crate::world::worldgen::structure::named(&serde_json::json!("#minecraft:eye_of_ender_located"));
     let g = s.world.generator().unwrap();
     let (at, _) = crate::world::worldgen::structure::locate::find_nearest(g, &wanted, [96, 145, -32], 100, &mut |_, _| true).unwrap();
     let signal = pj::proj(m).unwrap().signal.unwrap();
