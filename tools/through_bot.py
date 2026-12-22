@@ -302,6 +302,8 @@ def watched(batch, lines):
     for b in dead: b.send(COMMAND, b'\x00')
     if dead: pump(0.5)
     rcon.cmd('kill @e[type=!player]')
+    # Who has nothing to do is not to hover.
+    for n in NAMES[len(batch):]: rcon.cmd(f'gamemode creative {n}')
     for i, s in enumerate(batch):
         ox, oz = corner(i)
         rcon.cmd(f'gamemode spectator {NAMES[i]}')
