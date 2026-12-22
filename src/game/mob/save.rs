@@ -179,7 +179,7 @@ fn save_living(m: &Mob, c: &mut Compound) {
         c.insert("home_pos", Tag::IntArray(p.to_vec()));
         c.insert("home_radius", Tag::Int(r));
     }
-    if m.t.is_a(base::AGEABLEMOB) {
+    if m.t.is_a(base::AGEABLEMOB) && m.b.can_be_a_baby(m) {
         c.insert("Age", Tag::Int(m.baby_age));
         c.insert("ForcedAge", Tag::Int(m.forced_age));
         c.insert("AgeLocked", byte(m.data.bool(meta::AGEABLE_MOB_AGE_LOCKED)));
@@ -332,7 +332,7 @@ fn load_living(m: &mut Mob, c: &Compound) {
             m.home = Some(([p[0], p[1], p[2]], r as i32));
         }
     }
-    if m.t.is_a(base::AGEABLEMOB) {
+    if m.t.is_a(base::AGEABLEMOB) && m.b.can_be_a_baby(m) {
         m.set_baby_age(c.int("Age").unwrap_or(0) as i32);
         m.forced_age = c.int("ForcedAge").unwrap_or(0) as i32;
         m.data.set_bool(meta::AGEABLE_MOB_AGE_LOCKED, flag(c, "AgeLocked"));

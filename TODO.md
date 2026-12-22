@@ -65,30 +65,35 @@ banners they drop, raiders riding ravagers, witches healing raiders, villagers r
 bell before a raid, hiding from it and celebrating a won one with fireworks, bells that
 make raiders glow, Hero of the Village, the raid saved with the world), shulkers (solid
 shells that lift what is on them, homing bullets that make you float, teleporting, leaving
-new shulkers behind), mobs and doors (raiders opening them, vindicators on normal and hard
-and zombies on hard breaking them down), zombies walking through villages at night and
-stamping on turtle eggs, mobs picking up better weapons and armour, cod, salmon,
-pufferfish (puffing up, stinging) and tropical fish (schools, flopping on land, every
-colour and pattern, water buckets that keep the fish as it was), squid and glow squid
-(tentacle strokes, ink), dolphins (leaping, coming up for air, drying out, Dolphin's
-Grace, playing with items, following boats, leading players who feed them to a shipwreck
-or an ocean ruin), guardians (beams, spines) and elder guardians (Mining Fatigue), bats,
-rabbits (hopping, coats by biome, eating carrot crops, the killer rabbit), foxes (sleeping
-by day, pouncing, carrying and eating items, berries, trust), pandas (genes, sitting to
-eat, rolling, sneezing), polar bears (guarding cubs), mooshrooms (stews, shearing,
-lightning), turtles (laying eggs on their home beach), bees (pollinating flowers and
-crops, going home at night and in the rain, stings), the ender dragon, natural spawning,
-riding and jockeys.
+new shulkers behind), withers (built from soul sand and three skulls by hand or dispenser,
+charging up and blowing up, three heads that each pick a target, blue skulls, breaking
+blocks, the shield against arrows at half health, wither roses, the boss bar), mobs and
+doors (raiders opening them, vindicators on normal and hard and zombies on hard breaking
+them down), zombies walking through villages at night and stamping on turtle eggs, mobs
+picking up better weapons and armour, cod, salmon, pufferfish (puffing up, stinging) and
+tropical fish (schools, flopping on land, every colour and pattern, water buckets that
+keep the fish as it was), squid and glow squid (tentacle strokes, ink), dolphins (leaping,
+coming up for air, drying out, Dolphin's Grace, playing with items, following boats,
+leading players who feed them to a shipwreck or an ocean ruin), guardians (beams, spines)
+and elder guardians (Mining Fatigue), bats, rabbits (hopping, coats by biome, eating
+carrot crops, the killer rabbit), foxes (sleeping by day, pouncing, carrying and eating
+items, berries, trust), pandas (genes, sitting to eat, rolling, sneezing), polar bears
+(guarding cubs), mooshrooms (stews, shearing, lightning), turtles (laying eggs on their
+home beach), bees (pollinating flowers and crops, going home at night and in the rain,
+stings), axolotls (hunting in packs, playing dead, drying out, buckets, helping players
+who fight beside them), frogs and tadpoles (croaking, long leaps, tongues, frogspawn,
+froglights, growing up, buckets), the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Water mobs: axolotls, nautiluses and zombie nautiluses
+- [ ] Water mobs: nautiluses and zombie nautiluses
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
-  but nothing more: camels and camel husks, goats, frogs and tadpoles, armadillos,
+  but nothing more: camels and camel husks, goats, armadillos,
   sniffers, happy ghasts
 - [ ] Allays
-- [ ] The wither, the warden, breezes, creakings
+- [ ] The warden, breezes, creakings
 - [ ] `DeathLootTableSeed` (kept with a mob, but its loot is always random)
 - [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
+- [ ] A shulker box's lid pushes what is on it when it opens
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
   shears), a donkey's chest, the horse's screen, steering and jumping on both editions, the
@@ -205,7 +210,7 @@ riding and jockeys.
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
   fishing, beacons, lightning, arrows and the rest)
 - [ ] Advancement triggers whose feature is still missing: items picked up that someone threw,
-  shearing equipment off mobs, building the wither, allays
+  shearing equipment off mobs, allays
 - [x] Death messages like vanilla's: who or what was behind each hit, falls started by a hit
   or off ladders, vines and scaffolding, kill credit ("while fighting"), named weapons,
   the show_death_messages rule and each team's death message visibility; Java players also

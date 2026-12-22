@@ -12,7 +12,7 @@ use crate::game::mob::goals::basic::{Float, LookAtPlayer, LookTarget, Panic, Ran
 use crate::game::mob::scene::Ent;
 use crate::game::mob::spawn::{Group, biome_in, finalize_base};
 use crate::game::mob::steer::{self, Rider};
-use crate::game::mob::types_gen::{attr, meta};
+use crate::game::mob::types_gen::{attr, id as ty, meta};
 use crate::game::mob::{Action, Cx, Damage, Mob, SpawnReason, Spawned, combat, slot};
 use crate::nbt::{Compound, Tag};
 use parking_lot::Mutex;
@@ -185,9 +185,14 @@ pub fn ageable_ai_step(m: &mut Mob, cx: &mut Cx) {
             m.set_baby_age(age - 1);
         }
     }
+    let locked = age_locked(m);
+    age_lock_particles(m, cx, locked);
+}
+
+/// `AgeableMob.makeAgeLockedParticle`: two seconds of particles after a golden dandelion.
+pub fn age_lock_particles(m: &mut Mob, cx: &mut Cx, locked: bool) {
     if m.age_lock_timer > 0 {
         if m.age_lock_timer % 2 == 0 {
-            let locked = age_locked(m);
             let mut p = random_point(m, 1.0, 0.0);
             p[1] = m.pos[1] + m.height() * (2.0 * m.rng.double() - 1.0) * 0.2 + m.height() + if locked { 0.2 } else { 0.0 };
             cx.push(Action::Particle { name: if locked { "pause_mob_growth" } else { "reset_mob_growth" }, pos: p });
@@ -205,25 +210,36 @@ fn random_point(m: &mut Mob, spread: f64, dy: f64) -> [f64; 3] {
     [x, y, z]
 }
 
+/// `AgeableMob.canUseGoldenDandelion`: a golden dandelion stops a baby from growing up, or
+/// lets it go on.
+pub fn golden_dandelion_works(m: &Mob, item: &ItemStack) -> bool {
+    GOLDEN_DANDELION.is(item.id) && (m.is_baby() || m.ty == ty::TADPOLE) && m.age_lock_timer == 0 && !entity_in(m.ty, "cannot_be_age_locked")
+}
+
 /// `AgeableMob.mobInteract`: a golden dandelion stops (or restarts) a baby growing up.
 pub fn ageable_interact(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) -> Interact {
-    if GOLDEN_DANDELION.is(item.id) && m.is_baby() && m.age_lock_timer == 0 && !entity_in(m.ty, "cannot_be_age_locked") {
+    if golden_dandelion_works(m, item) {
         let locked = !age_locked(m);
         m.data.set_bool(meta::AGEABLE_MOB_AGE_LOCKED, locked);
         m.set_baby_age(BABY_START_AGE);
-        m.age_lock_timer = 40;
-        if locked {
-            m.persistent = true;
-        }
-        if !m.silent {
-            let p = m.block_pos();
-            let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
-            let java = if locked { "item.golden_dandelion.use" } else { "item.golden_dandelion.unuse" };
-            cx.push(Action::Sound { java, bedrock: "", pos: at, volume: 1.0, pitch: 1.0, source: 7, mob: None, block: 0 });
-        }
-        return Interact::Consume(use_item(item, player));
+        return age_lock_changed(m, cx, player, item, locked);
     }
     Interact::Pass
+}
+
+/// The rest of `AgeableMob.setAgeLocked`, once the mob's age was set back.
+pub fn age_lock_changed(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack, locked: bool) -> Interact {
+    m.age_lock_timer = 40;
+    if locked {
+        m.persistent = true;
+    }
+    if !m.silent {
+        let p = m.block_pos();
+        let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+        let java = if locked { "item.golden_dandelion.use" } else { "item.golden_dandelion.unuse" };
+        cx.push(Action::Sound { java, bedrock: "", pos: at, volume: 1.0, pitch: 1.0, source: 7, mob: None, block: 0 });
+    }
+    Interact::Consume(use_item(item, player))
 }
 
 /// `Mob.usePlayerItem` / `ItemStack.consume(1, player)`: the held stack after using one.

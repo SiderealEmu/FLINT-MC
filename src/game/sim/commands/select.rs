@@ -667,7 +667,7 @@ fn world_limited(sel: &Selector) -> bool {
 }
 
 /// A mob's name (vanilla `getName()`): its custom name, else its type's.
-fn mob_name(m: &mob::Mob) -> Text {
+pub(in crate::game::sim) fn mob_name(m: &mob::Mob) -> Text {
     match &m.custom_name {
         Some(n) => Text((**n).clone()),
         // `Villager.getTypeName`: the profession's name.

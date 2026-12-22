@@ -452,12 +452,15 @@ impl Sim {
         let Some(e) = self.entities.get(&id) else { return };
         let bb = Aabb::at(e.pos, SIZE, SIZE).inflate(-1e-5, -1e-5, -1e-5);
         let mut stuck = None;
+        let mut spawn: Vec<P> = Vec::new();
         for x in bb.min[0].floor() as i32..=bb.max[0].floor() as i32 {
             for y in bb.min[1].floor() as i32..=bb.max[1].floor() as i32 {
                 for z in bb.min[2].floor() as i32..=bb.max[2].floor() as i32 {
                     match registry().block_of(self.bs([x, y, z])).name {
                         "cobweb" => stuck = Some([0.25, 0.05, 0.25]),
                         "powder_snow" => stuck = Some([0.9, 1.5, 0.9]),
+                        // `FrogspawnBlock.entityInside`: only falling blocks crush it.
+                        "frogspawn" => spawn.push([x, y, z]),
                         _ => {}
                     }
                 }
@@ -466,6 +469,10 @@ impl Sim {
         if let (Some(s), Some(Body::Falling(f))) = (stuck, self.entities.get_mut(&id).map(|e| &mut e.body)) {
             f.stuck = Some(s);
             f.fall_distance = 0.0;
+        }
+        for p in spawn {
+            self.destroy_block_world(p, false, UPDATE_LIMIT);
+            self.send_block_changes();
         }
     }
 

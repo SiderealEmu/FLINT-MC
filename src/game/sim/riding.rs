@@ -84,7 +84,7 @@ impl Sim {
         if !force {
             let can_ride = match self.players.get(&passenger) {
                 Some(p) => !p.env.sneaking && p.boarding_cooldown <= 0,
-                None => self.mobs.list.get(&passenger).is_some_and(|m| m.boarding_cooldown <= 0),
+                None => self.mobs.list.get(&passenger).is_some_and(|m| m.boarding_cooldown <= 0 && m.b.can_ride(m)),
             };
             let v = &self.mobs.list[&vehicle];
             if !can_ride || !v.b.can_add_passenger(v) {

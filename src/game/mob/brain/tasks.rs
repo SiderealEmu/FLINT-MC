@@ -499,6 +499,15 @@ pub fn walk_away_from_entity(mem: Mem, speed: f32, distance: i32, interrupt: boo
 /// `BabyFollowAdult.create(followRange, speed)`: a baby further than `range.0` from the
 /// nearest adult it sees (but within `range.1 + 1`) walks up to it.
 pub fn baby_follow_adult(range: (i32, i32), speed: f32) -> Box<dyn Task> {
+    follow_adult(range, move |_| speed)
+}
+
+/// `BabyFollowAdult.create(followRange, speedFunction)`.
+pub fn baby_follow_adult_at(range: (i32, i32), speed: fn(&Mob) -> f32) -> Box<dyn Task> {
+    follow_adult(range, speed)
+}
+
+fn follow_adult(range: (i32, i32), speed: impl Fn(&Mob) -> f32 + Send + 'static) -> Box<dyn Task> {
     one_shot(&[(Mem::NearestVisibleAdult, Present), (Mem::LookTarget, Registered), (Mem::WalkTarget, Absent)], move |m, cx| {
         if !m.is_baby() {
             return false;
@@ -508,6 +517,7 @@ pub fn baby_follow_adult(range: (i32, i32), speed: f32) -> Box<dyn Task> {
         let (far, near) = ((range.1 + 1) as f64, range.0 as f64);
         if d < far * far && d >= near * near {
             m.ai.mind.set(Mem::LookTarget, Val::Look(Tracker::entity(adult, true)));
+            let speed = speed(m);
             m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(Tracker::entity(adult, false), speed, range.0 - 1)));
             true
         } else {
