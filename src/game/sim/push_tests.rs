@@ -297,9 +297,17 @@ fn too_many_in_one_place_hurt_a_player() {
     ticks(&mut t, p, 40);
     assert_eq!(t.players[&p].health, 20.0);
     t.console_command("gamerule max_entity_cramming 2", false);
-    for _ in 0..60 {
+    // (Once in four ticks, by chance; and the others are hurt and pushed away meanwhile.)
+    for _ in 0..400 {
         t.players.get_mut(&p).unwrap().snap.pos = crate::game::Pos { x: 0.5, y: -60.0, z: 0.5, ..t.players[&p].snap.pos };
+        for m in t.mobs.list.values_mut() {
+            m.pos = [0.5, -60.0, 0.5];
+            m.health = 10.0;
+        }
         ticks(&mut t, p, 1);
+        if t.players[&p].health < 20.0 {
+            break;
+        }
     }
-    assert!(t.players[&p].health <= 14.0);
+    assert_eq!(t.players[&p].health, 14.0);
 }

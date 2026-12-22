@@ -259,6 +259,19 @@ pub struct Touch {
 /// Where it is saved which of the worlds plugins made the player is in (`Dim::made`).
 const WORLD_NUMBER: &str = "flint:world";
 
+/// The order vanilla writes a player's fields in (`saveWithoutId` and each class's
+/// `addAdditionalSaveData`): `/data get` shows fields that share a hash bucket in it.
+const FIELDS: [&str; 67] = [
+    "Pos", "Motion", "Rotation", "fall_distance", "Fire", "Air", "OnGround", "Invulnerable", "PortalCooldown", "invulnerable_time", "UUID", "CustomName", "CustomNameVisible",
+    "Silent", "NoGravity", "Glowing", "TicksFrozen", "HasVisualFire", "Tags", "data",
+    "Health", "HurtTime", "DeathTime", "AbsorptionAmount", "current_impulse_context_reset_grace_time", "current_explosion_impact_pos", "attributes", "active_effects", "FallFlying",
+    "sleeping_pos", "Brain", "last_hurt_by_player", "last_hurt_by_player_memory_time", "last_hurt_by_mob", "ticks_since_last_hurt_by_mob", "equipment", "locator_bar_icon",
+    "DataVersion", "Inventory", "SelectedItemSlot", "SleepTimer", "XpP", "XpLevel", "XpTotal", "XpSeed", "Score", "foodLevel", "foodTickTimer", "foodSaturationLevel",
+    "foodExhaustionLevel", "abilities", "EnderItems", "LastDeathLocation",
+    "warden_spawn_tracker", "playerGameType", "previousPlayerGameType", "seenCredits", "entered_nether_pos", "last_explosion_impact_pos", "RootVehicle", "recipeBook", "Dimension",
+    "respawn", "spawn_extra_particles_on_fall", "raid_omen_position", "ender_pearls", "post_effects",
+];
+
 /// Where the shoulder parrots are saved (vanilla ServerPlayer).
 const SHOULDER_KEYS: [&str; 2] = ["ShoulderEntityLeft", "ShoulderEntityRight"];
 
@@ -1032,6 +1045,7 @@ impl Player {
             ab.insert("walkSpeed", Tag::Float(0.1));
         }
         c.insert("abilities", Tag::Compound(ab));
+        c.0.sort_by_key(|(k, _)| FIELDS.iter().position(|f| f == k).unwrap_or(FIELDS.len()));
         c
     }
 }
@@ -1100,6 +1114,23 @@ mod tests {
             dim: Default::default(),
         };
         Player::new(snap, super::super::post::post().0, 0)
+    }
+
+    /// However the fields were ordered in the file, they are written as vanilla writes them.
+    #[test]
+    fn fields_are_in_vanilla_s_order() {
+        let mut p = player();
+        for k in ["locator_bar_icon", "post_effects", "Tags"] {
+            p.extra.insert(k, Tag::List(8, vec![Tag::String("x".into())]));
+        }
+        let keys = |p: &Player| p.to_nbt().0.into_iter().map(|(k, _)| k).collect::<Vec<_>>();
+        let first = keys(&p);
+        assert_eq!(first[..4], ["Pos", "Motion", "Rotation", "fall_distance"]);
+        assert_eq!(first.last().map(String::as_str), Some("post_effects"));
+        assert!(first.iter().all(|k| FIELDS.contains(&k.as_str())), "{first:?}");
+        p.extra = p.to_nbt();
+        p.extra.0.reverse();
+        assert_eq!(keys(&p), first);
     }
 
     #[test]

@@ -581,6 +581,8 @@ def plain(answer, line):
         # (By the addresses of the objectives.)
         s = re.sub(r"score\(s\):(.*)", lambda m: "|".join(sorted(re.findall(r"\[.*?\]: -?\d+", m[1]))), s, flags=re.S)
     s = re.sub(r"(duration: |The game time is )\d+", r"\1", s)
+    # (Recipes a player knows are a set by address.)
+    s = re.sub(r"(recipes|toBeDisplayed): \[(.*?)\]", lambda m: m[1] + "|".join(sorted(m[2].split(", "))), s)
     if "active_effects" in s or line.endswith("active_effects"):
         # In the order of a map keyed by addresses too.
         s = re.sub(r"\[(\{.*?\})\]", lambda m: "[" + ", ".join(sorted(re.findall(r"\{.*?\}", m[1]))) + "]", s)
@@ -901,6 +903,8 @@ def main():
         for _ in range(a.show):
             print(m.command())
         return
+    for port in a.ports[:2]:  # (an earlier run's last batch may have left it on)
+        Rcon(port).cmd("whitelist off")
     if a.tab:
         return tab(a)
     crowd = players(a.ports[2:])
@@ -913,6 +917,8 @@ def main():
             c = m.command()
             if m.r.random() < a.m:
                 c = m.broken(c)
+            if re.search(r"random_tick_speed \d{5}", c, re.I):  # (vanilla would be at it for hours)
+                continue
             if len(c.encode()) < 1300 and "\n" not in c and c.split(" ")[0].lstrip("/") not in LEFT_OUT:
                 lines.append(c)
         # (A border on its way is read at some moment.)

@@ -282,9 +282,7 @@ impl Sim {
 
     /// `addPlayerToTeam`: false if already on it.
     pub(crate) fn join_team(&mut self, holder: &str, team: &str) -> bool {
-        if self.cmd.scores.team_of(holder).is_some_and(|t| t.name == team) {
-            return false;
-        }
+        // (Who is on the team already leaves it and joins again, which counts.)
         self.leave_team(holder);
         if !self.cmd.scores.join(holder, team) {
             return false;

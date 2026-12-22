@@ -268,7 +268,7 @@ impl Sim {
         let force = path.contains(&"force");
         let moving = path.contains(&"move");
         let overlap = (0..3).all(|i| lo[i] <= dhi[i] && dlo[i] <= hi[i]);
-        if !force && from == into && overlap {
+        if !force && !moving && from == into && overlap {
             return Err(CmdError::key("commands.clone.overlap"));
         }
         let area = volume(lo, hi);
