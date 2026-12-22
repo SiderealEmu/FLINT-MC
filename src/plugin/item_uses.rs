@@ -19,8 +19,12 @@
 //!   Mojang's server lays out its own data-driven items (`minecraft:apple` for food), and
 //!   for armour an attachable in the resource pack that draws it with the vanilla
 //!   armour's model and picture.
+//!
+//! Armour may have a worn look of its own (`worn-look`): on Java an equipment asset named
+//! after the item, on Bedrock a picture for its attachable. Both packs then carry the
+//! pictures (`plugin::content`).
 
-use super::{ArmourLook, ArmourPiece, ArmourSpec, FoodSpec, ItemBehaviour, ToolKind, ToolSpec, ToolTier};
+use super::{ArmourLook, ArmourPiece, ArmourSpec, FoodSpec, ItemBehaviour, ToolKind, ToolSpec, ToolTier, WornLook, content};
 use crate::data::items::{self, Food, ItemInfo};
 use crate::game::attribute;
 use crate::nbt::{Compound, Tag};
@@ -36,6 +40,10 @@ pub struct Uses {
     pub info: &'static ItemInfo,
     /// The components a Java client needs to know about it: (component id, encoded value).
     pub java: Vec<(u16, Vec<u8>)>,
+    /// Whether armour has a worn look of its own rather than a vanilla one.
+    pub own_look: bool,
+    /// Whether it keeps the sun off an undead mob that wears it on its head.
+    pub shades: bool,
 }
 
 impl std::fmt::Debug for Uses {
@@ -94,9 +102,35 @@ pub fn problem(b: &ItemBehaviour) -> Option<String> {
             } else if a.knockback_resistance.is_some_and(|k| bad(k, 0.0, 1.0)) {
                 Some("its knockback resistance must be 0.0 to 1.0".into())
             } else {
-                None
+                a.worn.as_ref().and_then(worn_problem)
             }
         }
+    }
+}
+
+/// What is wrong with a worn look, if anything.
+fn worn_problem(w: &WornLook) -> Option<String> {
+    let shape = |what: &str, png: &[u8], wide: u32| {
+        if png.len() > content::MAX_TEXTURE_BYTES {
+            return Some(format!("its {what} is larger than {} KiB", content::MAX_TEXTURE_BYTES / 1024));
+        }
+        match content::png_size(png) {
+            None => Some(format!("its {what} is not a PNG file")),
+            Some((w, h)) if !matches!(w, 64 | 128 | 256 | 512) || w != h * wide => {
+                Some(format!("its {what} is {w}x{h}: it must be 64x{} (or two, four or eight times that)", 64 / wide))
+            }
+            Some(_) => None,
+        }
+    };
+    shape("worn picture", &w.texture, 2).or_else(|| w.baby.as_deref().and_then(|b| shape("worn picture for babies", b, 1)))
+}
+
+/// The behaviour as text, to see whether a reload changed it. The worn pictures are left
+/// out: they are in the packs, which are compared too.
+pub fn describe(b: &ItemBehaviour) -> String {
+    match b {
+        ItemBehaviour::Armour(a) if a.worn.is_some() => format!("{:?}, a look of its own", ArmourSpec { worn: None, ..a.clone() }),
+        _ => format!("{b:?}"),
     }
 }
 
@@ -172,9 +206,9 @@ fn template(b: &ItemBehaviour) -> Option<&'static str> {
     items::item_id(&name).map(|id| items::item(id).name)
 }
 
-/// What a plugin item does, from its behaviour; None for a plain item. `carrier` is the
-/// vanilla item its stacks are made of.
-pub fn build(b: &ItemBehaviour, carrier: u16) -> Option<Uses> {
+/// What the plugin item `id` does, from its behaviour; None for a plain item. `carrier` is
+/// the vanilla item its stacks are made of.
+pub fn build(id: &str, b: &ItemBehaviour, carrier: u16) -> Option<Uses> {
     let base = items::item(carrier);
     let mut info = base.clone();
     let kind = match b {
@@ -198,8 +232,12 @@ pub fn build(b: &ItemBehaviour, carrier: u16) -> Option<Uses> {
         info.max_stack = 1;
     }
     let info: &'static ItemInfo = Box::leak(Box::new(info));
-    let java = java_components(kind, info);
-    Some(Uses { kind, info, java })
+    let (own_look, shades) = match b {
+        ItemBehaviour::Armour(a) => (a.worn.is_some(), a.shades),
+        _ => (false, true),
+    };
+    let java = java_components(kind, info, own_look.then_some(id));
+    Some(Uses { kind, info, java, own_look, shades })
 }
 
 fn food_info(info: &mut ItemInfo, f: &FoodSpec) {
@@ -298,7 +336,8 @@ fn put_modifier(b: &mut Vec<u8>, attr: u8, id: &str, amount: f64, group: i32) {
 const GROUP_MAINHAND: i32 = 1;
 const GROUP_FEET: i32 = 4;
 
-fn java_components(kind: Kind, info: &ItemInfo) -> Vec<(u16, Vec<u8>)> {
+/// `own_look`: the equipment asset of armour with a worn look of its own.
+fn java_components(kind: Kind, info: &ItemInfo, own_look: Option<&str>) -> Vec<(u16, Vec<u8>)> {
     let mut out = Vec::new();
     match kind {
         Kind::Food { drink } => {
@@ -353,7 +392,7 @@ fn java_components(kind: Kind, info: &ItemInfo) -> Vec<(u16, Vec<u8>)> {
             b.var(wire_slot);
             put_sound(&mut b, sound);
             b.bool(true);
-            b.str(asset);
+            b.str(own_look.unwrap_or(asset));
             b.bool(false); // camera overlay
             b.bool(false); // allowed entities: any
             b.bool(true); // dispensable
@@ -544,8 +583,9 @@ fn enchantable(comps: &mut Compound, props: &mut Compound, slot: &str, value: u8
 }
 
 /// A Bedrock attachable that draws an armour piece on whoever wears it, with vanilla's
-/// armour model and the picture of the vanilla armour it looks like.
-pub fn bedrock_attachable(id: &str, piece: ArmourPiece, look: ArmourLook) -> serde_json::Value {
+/// armour model and the picture of the vanilla armour it looks like, or its own
+/// (`own_look`: the picture's path in the pack).
+pub fn bedrock_attachable(id: &str, piece: ArmourPiece, look: ArmourLook, own_look: Option<&str>) -> serde_json::Value {
     let texture = match look {
         ArmourLook::Leather => "leather",
         ArmourLook::Chainmail => "chain",
@@ -568,7 +608,7 @@ pub fn bedrock_attachable(id: &str, piece: ArmourPiece, look: ArmourLook) -> ser
                 "identifier": id,
                 "materials": { "default": "armor", "enchanted": "armor_enchanted" },
                 "textures": {
-                    "default": format!("textures/models/armor/{texture}_{layer}"),
+                    "default": own_look.map_or_else(|| format!("textures/models/armor/{texture}_{layer}"), str::to_string),
                     "enchanted": "textures/misc/enchanted_item_glint",
                 },
                 "geometry": { "default": geometry },
@@ -577,6 +617,12 @@ pub fn bedrock_attachable(id: &str, piece: ArmourPiece, look: ArmourLook) -> ser
             }
         }
     })
+}
+
+/// Whether a stack on an undead mob's head keeps the sun off it: anything but a plugin
+/// item that says it does not (a mask).
+pub fn shades(s: &crate::game::ItemStack) -> bool {
+    !super::content::get().and_then(|c| c.of(s)).and_then(|it| it.uses.as_ref()).is_some_and(|u| !u.shades)
 }
 
 /// Whether a stack is a plugin weapon, which breaks no block in creative mode (vanilla's
@@ -616,6 +662,7 @@ mod tests {
     fn plugin_items_carry_vanilla_components() {
         let carrier = items::item_id("recovery_compass").unwrap();
         let pick = build(
+            "gems:thing",
             &ItemBehaviour::Tool(ToolSpec { kind: ToolKind::Pickaxe, tier: ToolTier::Iron, durability: None, attack_damage: None, attack_speed: None }),
             carrier,
         )
@@ -636,6 +683,7 @@ mod tests {
             "02031c6d696e6563726166743a626173655f61747461636b5f64616d6167654008000000000000000100051b6d696e6563726166743a626173655f61747461636b5f7370656564c006666660000000000100"
         );
         let sword = build(
+            "gems:thing",
             &ItemBehaviour::Tool(ToolSpec {
                 kind: ToolKind::Sword,
                 tier: ToolTier::Iron,
@@ -654,6 +702,7 @@ mod tests {
         assert_eq!(java(&sword, "weapon"), "0100000000");
 
         let helmet = build(
+            "gems:thing",
             &ItemBehaviour::Armour(ArmourSpec {
                 piece: ArmourPiece::Helmet,
                 look: ArmourLook::Iron,
@@ -661,6 +710,8 @@ mod tests {
                 toughness: None,
                 knockback_resistance: None,
                 durability: None,
+                worn: None,
+                shades: true,
             }),
             carrier,
         )
@@ -672,6 +723,7 @@ mod tests {
         );
         assert_eq!(java(&helmet, "enchantable"), "09");
         let boots = build(
+            "gems:thing",
             &ItemBehaviour::Armour(ArmourSpec {
                 piece: ArmourPiece::Boots,
                 look: ArmourLook::Netherite,
@@ -679,6 +731,8 @@ mod tests {
                 toughness: None,
                 knockback_resistance: None,
                 durability: None,
+                worn: None,
+                shades: true,
             }),
             carrier,
         )
@@ -691,6 +745,7 @@ mod tests {
 
         let food = |drink| {
             build(
+                "gems:thing",
                 &ItemBehaviour::Food(FoodSpec {
                     nutrition: 5,
                     saturation: 6.0,
@@ -747,7 +802,7 @@ mod tests {
             [ArmourLook::Leather, ArmourLook::Chainmail, ArmourLook::Copper, ArmourLook::Iron, ArmourLook::Gold, ArmourLook::Diamond, ArmourLook::Netherite]
         {
             for piece in [ArmourPiece::Helmet, ArmourPiece::Chestplate, ArmourPiece::Leggings, ArmourPiece::Boots] {
-                let b = ItemBehaviour::Armour(ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None });
+                let b = ItemBehaviour::Armour(ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None, worn: None, shades: true });
                 assert!(template(&b).is_some(), "{piece:?} {look:?}");
             }
         }

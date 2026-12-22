@@ -570,6 +570,10 @@ impl Sim {
         // The game time is the overworld's: it moves on there, the other levels follow.
         let now = if self.dim() == crate::world::dim::Dim::Overworld { self.world.game_time() + 1 } else { self.worlds.overworld.game_time() };
         self.world.set_game_time(now);
+        // The debug world stands still.
+        if self.world.is_debug() {
+            return;
+        }
         self.post_process_chunks();
         self.eng.pistons.handling_tick = true;
         for k in [ticks::Kind::Block, ticks::Kind::Fluid] {

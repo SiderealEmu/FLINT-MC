@@ -131,14 +131,13 @@ impl Conn {
             // The record's name over the hotbar, as Java clients show on their own.
             Fx::NowPlaying { song } => {
                 if let Some(s) = crate::game::blockfx::tables::song(*song) {
-                    let name = format!("%item.record_{}.desc", s.name);
                     self.send(TEXT, |b| {
                         b.bool(true); // translated
                         b.u8(2); // category: message with parameters
                         b.u8(4); // jukebox popup
                         b.str("record.nowPlaying");
                         b.uvar(1);
-                        b.str(&name);
+                        b.str(&s.bedrock_name);
                         b.bool(false); // not queued behind the popup showing
                         b.str(""); // xuid
                         b.str(""); // platform chat id

@@ -80,6 +80,39 @@ pub struct Generator {
     flat_blocks: Option<Vec<u16>>,
     /// A superflat world's structure sets (its structure overrides; None: every set).
     flat_sets: Option<Vec<usize>>,
+    /// The debug world: a grid of every block state (`DebugLevelSource`).
+    debug: Option<DebugGrid>,
+}
+
+/// `DebugLevelSource`'s blocks: the states in the order of vanilla's block registry, on every
+/// second block of a square.
+struct DebugGrid {
+    states: u16,
+    width: i32,
+    height: i32,
+    barrier: u16,
+}
+
+impl DebugGrid {
+    fn new() -> DebugGrid {
+        // State ids count vanilla's own states in registry order.
+        let r = registry();
+        let states = r.vanilla_states as u16;
+        let width = (states as f32).sqrt().ceil() as i32;
+        let height = (states as f32 / width as f32).ceil() as i32;
+        DebugGrid { states, width, height, barrier: r.state("barrier", |_| None).unwrap_or(AIR) }
+    }
+
+    /// `getBlockStateFor`.
+    fn at(&self, x: i32, z: i32) -> u16 {
+        if x > 0 && z > 0 && x % 2 != 0 && z % 2 != 0 {
+            let (x, z) = (x / 2, z / 2);
+            if x < self.width && z < self.height {
+                return u16::try_from(x * self.width + z).ok().filter(|s| *s < self.states).unwrap_or(AIR);
+            }
+        }
+        AIR
+    }
 }
 
 /// What a superflat world is made of, for `Generator::flat`.
@@ -97,8 +130,16 @@ impl Generator {
     /// `preset` is a noise settings id (overworld, nether, end, ...); `min_y` and `height`
     /// are the dimension type's build range.
     pub fn new(preset: &str, source: Source, seed: i64, min_y: i32, height: i32) -> Result<Self, String> {
+        Self::with_settings(&serde_json::Value::from(preset), source, seed, min_y, height)
+    }
+
+    /// `new`, for noise settings given by their id or as the settings themselves.
+    pub fn with_settings(preset: &serde_json::Value, source: Source, seed: i64, min_y: i32, height: i32) -> Result<Self, String> {
         let mut loader = Loader::default();
-        let mut settings = NoiseSettings::load(&mut loader, preset)?;
+        let mut settings = match preset.as_str() {
+            Some(id) => NoiseSettings::load(&mut loader, id)?,
+            None => NoiseSettings::parse(&mut loader, preset.clone())?,
+        };
         // NoiseSettings.clampToHeightAccessor: noise only where the dimension has blocks.
         let noise_min = settings.min_y.max(min_y);
         let noise_max = (settings.min_y + settings.height).min(min_y + height);
@@ -126,7 +167,25 @@ impl Generator {
             }
             spawn_target.push(list);
         }
-        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), decorator: Default::default(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, flat_sets: None })
+        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), decorator: Default::default(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, flat_sets: None, debug: None })
+    }
+
+    /// The debug world's generator (vanilla `DebugLevelSource`).
+    pub fn debug(seed: i64, min_y: i32, height: i32) -> Result<Self, String> {
+        let plains = registry().biome("plains").ok_or("no plains")?;
+        let mut g = Generator::new("overworld", Source::Fixed(plains), seed, min_y, height)?;
+        g.debug = Some(DebugGrid::new());
+        Ok(g)
+    }
+
+    pub fn is_debug(&self) -> bool {
+        self.debug.is_some()
+    }
+
+    /// Whether the terrain has a surface that shows from far above (`worldgen::far`): its
+    /// settings say where the surface is.
+    pub fn seen_from_above(&self) -> bool {
+        self.debug.is_none() && self.flat.is_none() && self.settings.surface_varies()
     }
 
     /// A superflat world's generator (vanilla `FlatLevelSource`): its layers are the terrain
@@ -160,6 +219,12 @@ impl Generator {
         g.flat_blocks = Some(column);
         g.flat_sets = spec.structure_overrides.map(super::structure::sets_named);
         Ok(g)
+    }
+
+    /// Whether the biomes' features can be put in one order (vanilla only finds out while it
+    /// generates its first chunk).
+    pub fn check_features(&self) -> Result<(), String> {
+        self.decorator.get_or_init(|| super::feature::Decorator::new(&self.source)).check()
     }
 
     /// Whether this is a superflat world's generator.
@@ -303,6 +368,21 @@ impl Generator {
     /// structure::beard), when any shape this chunk.
     pub fn generate_shaped(&self, cx: i32, cz: i32, beardifier: Option<&dyn sampler::FieldSampler>) -> Proto {
         let mut p = Proto::new(cx, cz, self.min_y, self.height);
+        if let (Some(grid), Source::Fixed(biome)) = (&self.debug, &self.source) {
+            let b = *biome;
+            p.biomes.fill(b);
+            for x in 0..16 {
+                for z in 0..16 {
+                    for (y, s) in [(60, grid.barrier), (70, grid.at((cx << 4) + x, (cz << 4) + z))] {
+                        let i = p.idx(x, y, z);
+                        p.blocks[i] = s;
+                    }
+                }
+            }
+            p.prime();
+            p.collect_palette(|_| b);
+            return p;
+        }
         if let (Some(column), Source::Fixed(biome)) = (&self.flat_blocks, &self.source) {
             // `FlatLevelSource`: the layers (no density, so no beardifier), one biome.
             p.biomes.fill(*biome);
@@ -345,6 +425,9 @@ impl Generator {
     /// `decorate` for the generation steps whose bit is set in `steps` (see
     /// `Decorator::decorate_steps`).
     pub fn decorate_steps(&self, chunks: Vec<&mut Proto>, structures: Option<&[(usize, Vec<super::structure::Shared>)]>, steps: u32) {
+        if self.debug.is_some() {
+            return;
+        }
         let (cx, cz) = (chunks[4].cx, chunks[4].cz);
         let mut region = super::feature::level::Region {
             chunks,

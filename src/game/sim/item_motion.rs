@@ -498,7 +498,7 @@ impl Sim {
     /// `Entity.commonTick` and `baseTick`: fluids, burning, the void, the burning flag.
     /// Whether it is still there.
     fn item_base_tick(&mut self, id: i32, v: &Live, gone: &mut Vec<i32>) -> bool {
-        let fast_lava = self.dim() == crate::world::dim::Dim::Nether;
+        let fast_lava = self.fast_lava();
         let min_y = self.dim().min_y();
         let Some(e) = self.entities.get_mut(&id) else { return false };
         if e.invulnerable_time > 0 {
@@ -571,7 +571,7 @@ impl Sim {
         if e.ticks % if moved { 2 } else { 40 } == 0 && e.mergable() {
             self.merge_item(id, gone);
         }
-        let fast_lava = self.dim() == crate::world::dim::Dim::Nether;
+        let fast_lava = self.fast_lava();
         let Some(e) = self.entities.get_mut(&id) else { return };
         if e.age != UNLIMITED_AGE {
             e.age += 1;

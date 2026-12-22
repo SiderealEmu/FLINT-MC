@@ -88,7 +88,7 @@ enum StateValue {
 }
 
 /// The frame block for a facing (`facing_direction` counts as Java's directions do).
-fn frame_block(glow: bool, dir: u8, map: bool) -> u32 {
+pub fn frame_block(glow: bool, dir: u8, map: bool) -> u32 {
     static T: std::sync::OnceLock<[u32; 24]> = std::sync::OnceLock::new();
     let t = T.get_or_init(|| {
         std::array::from_fn(|i| {
@@ -114,7 +114,7 @@ fn frame_actor(glow: bool, pos: BlockAt, item: &ItemStack, rotation: i32) -> Com
     c.insert("x", Tag::Int(pos.0));
     c.insert("y", Tag::Int(pos.1));
     c.insert("z", Tag::Int(pos.2));
-    c.insert("isMovable", Tag::Byte(1));
+    c.insert("BlockEntityVersion", Tag::Int(0));
     if let Some(i) = crate::bedrock::item_disk_nbt(item) {
         c.insert("Item", Tag::Compound(i));
         c.insert("ItemDropChance", Tag::Float(1.0));
@@ -158,11 +158,27 @@ fn motive(variant: i32) -> String {
         "water",
         "fire",
     ];
-    let name = decor::variant_name(variant);
+    let name = stand_in(variant);
     if !OLD.contains(&name) {
         return name.to_string();
     }
     name.split('_').map(|w| w[..1].to_ascii_uppercase() + &w[1..]).collect()
+}
+
+/// The picture shown for a painting: itself, or for one a data pack brought, which Bedrock
+/// does not know, the largest of the game's own that fits in its place.
+fn stand_in(variant: i32) -> &'static str {
+    let name = decor::variant_name(variant);
+    if !name.contains(':') {
+        return name;
+    }
+    let (w, h) = decor::painting_size(variant);
+    let own = crate::data::java_registry("painting_variant").iter().enumerate().filter(|(_, n)| !n.contains(':'));
+    let fits = own.filter_map(|(i, n)| {
+        let (a, b) = decor::painting_size(i as i32);
+        (a <= w && b <= h).then_some((a * b, *n))
+    });
+    fits.max().map_or("kebab", |(_, n)| n)
 }
 
 fn frame_of(m: &MobSpawn) -> Decor {
@@ -340,11 +356,12 @@ impl Conn {
         }
     }
 
-    /// The world's block where a frame is shown changed to air: the frame shows again.
-    pub(super) fn decor_block_changed(&mut self, pos: BlockAt) {
-        if let Some(&id) = self.decor.frame_at.get(&pos) {
-            self.send_decor(id);
-        }
+    /// The world's block where a frame is shown is air (now): the frame shows, not the air.
+    /// False when there is no frame.
+    pub(super) fn decor_block_changed(&mut self, pos: BlockAt) -> bool {
+        let Some(&id) = self.decor.frame_at.get(&pos) else { return false };
+        self.send_decor(id);
+        true
     }
 
     /// A click on a block: on a frame's block it is a click on the frame.

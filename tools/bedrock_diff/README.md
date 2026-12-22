@@ -96,7 +96,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 
 ## The scripts
 
-`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_trade.go`, `scenarios_itemuse.go`, `scenarios_equip.go`, `scenarios_mace.go`, `scenarios_spear.go`, `scenarios_enchant.go`, `scenarios_blockids.go`, `scenarios_horn.go`, `scenarios_effectends.go`, `scenarios_piston.go`, `scenarios_springs.go` and `scenarios_touch.go`.
+`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_trade.go`, `scenarios_itemuse.go`, `scenarios_equip.go`, `scenarios_mace.go`, `scenarios_spear.go`, `scenarios_enchant.go`, `scenarios_blockids.go`, `scenarios_horn.go`, `scenarios_effectends.go`, `scenarios_piston.go`, `scenarios_springs.go`, `scenarios_touch.go`, `scenarios_mount.go`, `scenarios_vehicle.go`, `scenarios_decor.go` and `scenarios_landing.go`.
 
 | Script | What it plays |
 | --- | --- |
@@ -119,6 +119,15 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `conduit` | a conduit placed by hand into water with a ring of prismarine wakes up, gives the player in the rain its power, and with the whole frame hunts a zombie in the rain until the frame breaks |
 | `water` | kelp, seagrass, bubble columns and waterlogged blocks keep their water, as chunks and as block changes |
 | `cushion` | a cushion is placed, sat on, got off, summoned and broken: its look (colour, box, flags), the seat, the links, its sounds and the break burst, for the player and a bystander |
+| `boat` | a boat placed on water, two players in it, rowing, turning, getting off, hits until it breaks: seats, links, paddles, shaking and sounds, for both players |
+| `chestboat` | a raft and a chest boat: getting in, the chest from the seat and (sneaking) from beside |
+| `minecart` | a minecart on rails, ridden, hit and broken; the chest, hopper and TNT carts |
+| `riders` | mobs put in a boat and a minecart by command: where each sits (a measurement; the environment variable `RIDERS` names other mobs) |
+| `frame` | an item frame and a glow frame: hung, filled, turned, emptied, broken, one on the floor, one that loses its wall |
+| `painting` | a painting hung and taken down |
+| `stand` | an armour stand: placed, dressed piece by piece, undressed, hit, broken, turned by command, dropped from eight blocks |
+| `lead` | a pig on a lead: tied to the player and to a fence, let go, the fence broken |
+| `landing` | a player jumps off things of different heights onto stone, slime, hay, honey and powder snow, in survival and creative, while another watches; then a pig, a chicken and an armour stand are dropped |
 | `touch` | the player points at boats, minecarts, a cushion, animals, a trader and armour stands holding different things: the text of the touch screens' interact button (checks only) |
 | `itemuse` | axes, honeycomb, shears, hoes, bottles and buckets used on blocks and cauldrons, and a sponge: the block, the item left in hand, sounds and level events |
 | `equip` | armour, an elytra and a turtle helmet put on by using them from the hand: what is worn, what comes back, what both players hear |

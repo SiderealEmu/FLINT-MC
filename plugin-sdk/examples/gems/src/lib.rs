@@ -80,6 +80,7 @@ const GEM_ICON: &str = "gems:gem";
 const RUBY_PICKAXE: &str = "gems:ruby_pickaxe";
 const RUBY_SWORD: &str = "gems:ruby_sword";
 const RUBY_HELMET: &str = "gems:ruby_helmet";
+const RUBY_CROWN: &str = "gems:ruby_crown";
 const CANDIED_RUBY: &str = "gems:candied_ruby";
 const RUBY_UPGRADE: &str = "gems:ruby_upgrade";
 const RUBY_TONIC: &str = "gems:ruby_tonic";
@@ -355,6 +356,13 @@ impl Plugin for Gems {
                 CustomItem::new("ruby_helmet", "Ruby Helmet", include_bytes!("../assets/ruby_helmet.png"))
                     .armour(ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Iron).protection(3)),
             )
+            // A crown with a picture of its own when worn. It is open at the top, so a
+            // zombie that wears it still burns in the sun.
+            .item(
+                CustomItem::new("ruby_crown", "Ruby Crown", include_bytes!("../assets/ruby_crown.png")).armour(
+                    ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Gold).protection(1).worn(include_bytes!("../assets/ruby_crown_worn.png")).no_shade(),
+                ),
+            )
             .item(
                 CustomItem::new("candied_ruby", "Candied Ruby", include_bytes!("../assets/candied_ruby.png"))
                     .food(FoodSpec::new(6, 9.6).eat_ticks(24).always_edible().effect(Effect::new("minecraft:speed", 10, 0), 1.0)),
@@ -532,8 +540,8 @@ impl Plugin for Gems {
 
     fn enable() -> Result<Self, String> {
         Command::new("gems")
-            .description("Get a magic wand and rubies, count your rubies, or see a cog spin")
-            .usage("/gems [count|cog|look|water|pump|lift|swing|ride|keys]")
+            .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a zombie with a crown")
+            .usage("/gems [count|cog|look|water|pump|lift|swing|ride|keys|crown]")
             .register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
@@ -611,6 +619,15 @@ impl Plugin for Gems {
                 let held: Vec<&str> = all.iter().filter(|k| k.1).map(|k| k.0).collect();
                 server::reply(&format!("§dKeys: {}", if held.is_empty() { "none".to_string() } else { held.join(" ") }));
             }
+            // A zombie that stands still three blocks south of the player, wearing the crown.
+            Some("crown") if p.has_permission("gems.give") => {
+                let zombie = server::spawn_entity("minecraft:zombie", p.location.offset(0.0, 0.0, 3.0), Some("{NoAI:1b}"));
+                let crowned = zombie.and_then(|id| server::set_equipment(id, EquipmentSlot::Head, Some(&ItemStack::new(RUBY_CROWN, 1)), Some(0.0)).map(|_| id));
+                match crowned {
+                    Ok(id) => server::reply(&format!("§dThe king of zombies (entity {id})")),
+                    Err(e) => server::reply(&format!("§c{e}")),
+                }
+            }
             None if p.has_permission("gems.give") => {
                 let given = p.give(WAND, 1).and_then(|_| p.give(RUBY, 8)).and_then(|_| p.give(RUBY_ORE, 4)).and_then(|_| p.give(RUBY_BLOCK, 4));
                 match given {
@@ -638,7 +655,11 @@ impl Plugin for Gems {
     }
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
-        Some(if args.len() == 1 { ["count", "cog", "look", "water", "pump", "lift", "swing", "ride", "keys"].map(String::from).to_vec() } else { Vec::new() })
+        Some(if args.len() == 1 {
+            ["count", "cog", "look", "water", "pump", "lift", "swing", "ride", "keys", "crown"].map(String::from).to_vec()
+        } else {
+            Vec::new()
+        })
     }
 
     /// Redstone ore holds rubies; a gem cutter takes its cog with it, a drive shaft its rod.

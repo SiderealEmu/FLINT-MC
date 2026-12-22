@@ -107,14 +107,13 @@ pub(super) fn dim_rules(d: Dim) -> &'static DimRules {
 }
 
 fn load_rules(d: Dim) -> DimRules {
-    let name = d.key().trim_start_matches("minecraft:");
-    let j = crate::data::items::datapack_json(&format!("dimension_type/{name}"));
-    let field = |k: &str| j.as_ref().and_then(|j| j.get(k));
-    let attr = |k: &str| field("attributes").and_then(|a| a.get(k));
+    let t = crate::world::dimtype::get(d);
+    let field = |k: &str| t.json.get(k);
+    let attr = |k: &str| t.attribute(k);
     DimRules {
-        bed: BedRule::parse(attr("minecraft:gameplay/bed_rule"), BedRule::sleep_when_dark()),
-        straw: BedRule::parse(attr("minecraft:gameplay/straw_bed_rule"), BedRule::destroy_on_leave()),
-        anchor_works: attr("minecraft:gameplay/respawn_anchor_works").and_then(Value::as_bool).unwrap_or(false),
+        bed: BedRule::parse(attr("gameplay/bed_rule"), BedRule::sleep_when_dark()),
+        straw: BedRule::parse(attr("gameplay/straw_bed_rule"), BedRule::destroy_on_leave()),
+        anchor_works: attr("gameplay/respawn_anchor_works").and_then(Value::as_bool).unwrap_or(false),
         fixed_time: field("has_fixed_time").and_then(Value::as_bool).unwrap_or(false),
         clock: match field("default_clock").and_then(Value::as_str) {
             Some("minecraft:overworld") => Some(crate::game::time::OVERWORLD),

@@ -276,14 +276,119 @@ pub enum Source {
     MultiNoise(Arc<RTree>),
     End { end: BiomeId, highlands: BiomeId, midlands: BiomeId, islands: BiomeId, barrens: BiomeId },
     Fixed(BiomeId),
+    /// `CheckerboardColumnBiomeSource`: biomes in turn on squares of `1 << shift` quarts.
+    Checkerboard { biomes: Vec<BiomeId>, shift: u32 },
+}
+
+/// `Climate.Parameter.CODEC`: a number, `[min, max]` or `{"min", "max"}`, each within -2..2.
+fn parameter(v: &serde_json::Value) -> Result<Param, String> {
+    let one = |v: Option<&serde_json::Value>| -> Result<f32, String> {
+        let f = v.and_then(|v| v.as_f64()).ok_or("bad climate parameter")? as f32;
+        if (-2.0..=2.0).contains(&f) { Ok(f) } else { Err(format!("Value {f} outside of range [-2.0:2.0]")) }
+    };
+    let (min, max) = match v {
+        serde_json::Value::Array(a) if a.len() == 2 => (one(a.first())?, one(a.get(1))?),
+        serde_json::Value::Object(o) => (one(o.get("min"))?, one(o.get("max"))?),
+        v => (one(Some(v))?, one(Some(v))?),
+    };
+    if min > max {
+        return Err(format!("Cannon construct interval, min > max ({min} > {max})"));
+    }
+    Ok(Param { min: quantize(min), max: quantize(max) })
+}
+
+/// `Climate.ParameterList`'s codec: the `biomes` of a multi-noise source.
+fn parameter_list(v: &serde_json::Value) -> Result<RTree, String> {
+    const FIELDS: [&str; 6] = ["temperature", "humidity", "continentalness", "erosion", "depth", "weirdness"];
+    let list = v.as_array().ok_or("biomes is not a list")?;
+    if list.is_empty() {
+        return Err("List must have contents".into());
+    }
+    let mut out: Vec<([Param; 7], BiomeId)> = Vec::with_capacity(list.len());
+    for (i, e) in list.iter().enumerate() {
+        let at = |s: String| format!("biome entry {i}: {s}");
+        let p = e.get("parameters").ok_or_else(|| at("No key parameters".into()))?;
+        let mut space = [Param { min: 0, max: 0 }; 7];
+        for (k, f) in FIELDS.iter().enumerate() {
+            space[k] = parameter(p.get(f).ok_or_else(|| at(format!("No key {f}")))?).map_err(|e| at(format!("{f}: {e}")))?;
+        }
+        let offset = p.get("offset").and_then(|o| o.as_f64()).ok_or_else(|| at("No key offset".into()))? as f32;
+        if !(0.0..=1.0).contains(&offset) {
+            return Err(at(format!("Value {offset} outside of range [0.0:1.0]")));
+        }
+        space[6] = Param { min: quantize(offset), max: quantize(offset) };
+        out.push((space, biome_named(e.get("biome"))?));
+    }
+    // `ParameterList.validate`.
+    for (i, (a, ab)) in out.iter().enumerate() {
+        for (j, (b, bb)) in out.iter().enumerate().skip(i + 1) {
+            if ab != bb && a[6] == b[6] && (0..6).all(|k| a[k] == b[k] || a[k].min.max(b[k].min) < a[k].max.min(b[k].max)) {
+                return Err(format!("Entries {i} and {j} overlap in all noise parameters"));
+            }
+        }
+    }
+    Ok(RTree::new(out))
+}
+
+fn biome_named(v: Option<&serde_json::Value>) -> Result<BiomeId, String> {
+    let id = v.and_then(|b| b.as_str()).ok_or("no biome named")?;
+    registry().biome(id).ok_or_else(|| format!("unknown biome {id}"))
 }
 
 impl Source {
+    /// `BiomeSource.CODEC`.
+    pub fn parse(v: &serde_json::Value) -> Result<Source, String> {
+        let ty = v.get("type").and_then(|t| t.as_str()).ok_or("biome source without a type")?;
+        match ty.strip_prefix("minecraft:").unwrap_or(ty) {
+            "fixed" => Ok(Source::Fixed(biome_named(v.get("biome"))?)),
+            "checkerboard" => {
+                let ids: Vec<String> = match v.get("biomes") {
+                    Some(serde_json::Value::String(s)) if s.starts_with('#') => crate::data::start_files::tag_ids("worldgen/biome", s).ok_or_else(|| format!("unknown biome tag {s}"))?,
+                    Some(serde_json::Value::String(s)) => vec![s.clone()],
+                    Some(serde_json::Value::Array(a)) => a.iter().filter_map(|b| b.as_str().map(String::from)).collect(),
+                    _ => return Err("checkerboard without biomes".into()),
+                };
+                let biomes = ids.iter().map(|id| registry().biome(id).ok_or_else(|| format!("unknown biome {id}"))).collect::<Result<Vec<_>, _>>()?;
+                if biomes.is_empty() {
+                    return Err("checkerboard without biomes".into());
+                }
+                let scale = v.get("scale").map_or(Some(2), |s| s.as_u64()).filter(|s| *s <= 62).ok_or("scale outside of range [0:62]")?;
+                Ok(Source::Checkerboard { biomes, shift: scale as u32 + 2 })
+            }
+            "multi_noise" => {
+                if let Some(list) = v.get("biomes") {
+                    return Ok(Source::MultiNoise(Arc::new(parameter_list(list)?)));
+                }
+                let name = match v.get("preset") {
+                    Some(serde_json::Value::String(id)) => {
+                        let path = id.strip_prefix("minecraft:").unwrap_or(id);
+                        let j = crate::data::items::datapack_json(&format!("worldgen/multi_noise_biome_source_parameter_list/{path}")).ok_or_else(|| format!("unknown biome parameter list {id}"))?;
+                        j.get("preset").and_then(|p| p.as_str()).ok_or("a biome parameter list without a preset")?.to_string()
+                    }
+                    Some(serde_json::Value::Object(o)) => o.get("preset").and_then(|p| p.as_str()).ok_or("a biome parameter list without a preset")?.to_string(),
+                    _ => return Err("multi_noise needs biomes or a preset".into()),
+                };
+                preset(&name).map(Source::MultiNoise).ok_or_else(|| format!("Unknown preset: {name}"))
+            }
+            "the_end" => Ok(Source::the_end()),
+            t => Err(format!("unknown biome source type {t}")),
+        }
+    }
+
     /// `BiomeSource.possibleBiomes()`, in vanilla's order (first occurrence in the
     /// parameter list for multi-noise sources).
     pub fn possible_biomes(&self) -> Vec<BiomeId> {
         match self {
             Source::Fixed(b) => vec![*b],
+            Source::Checkerboard { biomes, .. } => {
+                let mut out: Vec<BiomeId> = Vec::new();
+                for b in biomes {
+                    if !out.contains(b) {
+                        out.push(*b);
+                    }
+                }
+                out
+            }
             Source::End { end, highlands, midlands, islands, barrens } => vec![*end, *highlands, *midlands, *islands, *barrens],
             Source::MultiNoise(tree) => {
                 let mut out: Vec<BiomeId> = Vec::new();
@@ -306,6 +411,10 @@ impl Source {
     pub fn noise_biome(&self, rs: &RandomState, ctx: &mut Ctx, qx: i32, qy: i32, qz: i32) -> BiomeId {
         match self {
             Source::Fixed(b) => *b,
+            Source::Checkerboard { biomes, shift } => {
+                let cell = |q: i32| q >> (shift & 31);
+                biomes[cell(qx).wrapping_add(cell(qz)).rem_euclid(biomes.len() as i32) as usize]
+            }
             Source::MultiNoise(tree) => {
                 let (x, y, z) = (qx << 2, qy << 2, qz << 2);
                 let t: [i64; 6] = std::array::from_fn(|i| quantize(rs.router[CLIMATE[i]].sample_value(ctx, x, y, z)));
@@ -615,6 +724,19 @@ pub struct BiomeData {
     pub features: Vec<Vec<String>>,
 }
 
+/// A holder set in a biome (`Holder` or `HolderSet` of carvers or placed features) as ids:
+/// a tag's members, and an entry spelled out in place as its JSON text.
+fn holders(registry_name: &str, v: Option<&serde_json::Value>) -> Vec<String> {
+    use serde_json::Value;
+    match v {
+        Some(Value::Array(a)) => a.iter().map(|x| x.as_str().map_or_else(|| x.to_string(), String::from)).collect(),
+        Some(Value::String(s)) if s.starts_with('#') => crate::data::start_files::tag_ids(registry_name, s).unwrap_or_default(),
+        Some(Value::String(s)) => vec![s.clone()],
+        Some(o @ Value::Object(_)) => vec![o.to_string()],
+        _ => Vec::new(),
+    }
+}
+
 /// Generation data of every biome, by Flint biome id.
 pub fn data() -> &'static [BiomeData] {
     static D: OnceLock<Vec<BiomeData>> = OnceLock::new();
@@ -624,24 +746,43 @@ pub fn data() -> &'static [BiomeData] {
             .iter()
             .map(|(name, _)| {
                 let Some(j) = crate::data::items::datapack_json(&format!("worldgen/biome/{name}")) else { return BiomeData::default() };
-                let strs = |v: Option<&serde_json::Value>| -> Vec<String> {
-                    match v {
-                        Some(serde_json::Value::Array(a)) => a.iter().filter_map(|x| x.as_str()).map(String::from).collect(),
-                        Some(serde_json::Value::String(s)) => vec![s.clone()],
-                        _ => Vec::new(),
-                    }
-                };
                 BiomeData {
                     temperature: j.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
                     downfall: j.get("downfall").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
                     precipitation: j.get("has_precipitation").and_then(|v| v.as_bool()).unwrap_or(true),
                     frozen: j.get("temperature_modifier").and_then(|v| v.as_str()) == Some("frozen"),
-                    carvers: strs(j.get("carvers")),
-                    features: j.get("features").and_then(|f| f.as_array()).map(|a| a.iter().map(|s| strs(Some(s))).collect()).unwrap_or_default(),
+                    carvers: holders("worldgen/carver", j.get("carvers")),
+                    features: j.get("features").and_then(|f| f.as_array()).map(|a| a.iter().map(|s| holders("worldgen/placed_feature", Some(s))).collect()).unwrap_or_default(),
                 }
             })
             .collect()
     })
+}
+
+/// Whether a data pack's biome can be used (`Biome.DIRECT_CODEC`, and everything it names).
+pub fn check(_id: &str, v: &serde_json::Value) -> Result<(), String> {
+    for k in ["temperature", "downfall"] {
+        v.get(k).and_then(|t| t.as_f64()).ok_or_else(|| format!("No key {k}"))?;
+    }
+    v.get("has_precipitation").and_then(|p| p.as_bool()).ok_or("No key has_precipitation")?;
+    v.get("effects").and_then(|e| e.as_object()).ok_or("No key effects")?;
+    let tag = |reg: &str, v: Option<&serde_json::Value>| match v.and_then(|v| v.as_str()).and_then(|s| s.strip_prefix('#')) {
+        Some(t) if crate::data::start_files::tag_ids(reg, t).is_none() => Err(format!("unknown tag {t} of {reg}")),
+        _ => Ok(()),
+    };
+    let carvers = v.get("carvers").ok_or("No key carvers")?;
+    tag("worldgen/carver", Some(carvers))?;
+    for c in holders("worldgen/carver", Some(carvers)) {
+        super::carver::Carver::get(&c).ok_or_else(|| format!("unknown or broken carver {c}"))?;
+    }
+    let steps = v.get("features").and_then(|f| f.as_array()).ok_or("No key features")?;
+    for step in steps {
+        tag("worldgen/placed_feature", Some(step))?;
+        for f in holders("worldgen/placed_feature", Some(step)) {
+            super::feature::placed_ref(&f)?;
+        }
+    }
+    Ok(())
 }
 
 struct ClimateNoises {

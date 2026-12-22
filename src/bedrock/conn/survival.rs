@@ -1126,17 +1126,13 @@ impl Conn {
                 });
                 return;
             }
-            // A vehicle's chest (a chest boat, a chest or hopper minecart): the container
-            // is the actor's.
-            let ty = match kind {
-                MenuKind::Hopper => CONTAINER_MINECART_HOPPER,
-                _ if self.mobs.get(&e).is_some_and(|m| super::super::mobs::is_minecart(m.ty)) => CONTAINER_MINECART_CHEST,
-                _ => CONTAINER_CHEST_BOAT,
-            };
+            // A vehicle's chest (a chest boat, a chest or hopper minecart): the container is
+            // the actor's, opened like a block's of its size where the actor is (BDS 1.26.71).
+            let at = self.mobs.get(&e).map_or([0; 3], |m| m.origin().map(|v| v.floor() as i32));
             self.send(CONTAINER_OPEN, |b| {
                 b.u8(window);
-                b.u8(ty);
-                b.block_pos(0, 0, 0);
+                b.u8(container_type(kind));
+                b.block_pos(at[0], at[1], at[2]);
                 b.zz64(e as i64);
             });
             return;
@@ -2000,9 +1996,8 @@ impl Conn {
     }
 
     /// The hurt animation. A fall says where, as Mojang's server does.
-    pub(super) fn hurt_event(&mut self, id: i32, cause: i32) {
-        let at = if id == self.id { Some(self.pos) } else { self.others.get(&id).map(|o| o.pos) };
-        let at = at.filter(|_| cause == crate::bedrock::mobs::HURT_BY_FALL).map(|p| [p.x, p.y + EYE, p.z]);
+    pub(super) fn hurt_event(&mut self, id: i32, cause: i32, pos: &Pos) {
+        let at = (cause == crate::bedrock::mobs::HURT_BY_FALL).then_some([pos.x, pos.y + EYE, pos.z]);
         self.actor_event_at(id, ACTOR_EVENT_HURT, cause, at);
     }
 
@@ -2359,7 +2354,7 @@ fn bedrock_decoration(ty: u8) -> Option<(u8, u32)> {
 fn entity_flags(e: &EntitySnapshot) -> i64 {
     let gravity: i64 = if e.no_gravity { 0 } else { 1 << FLAG_HAS_GRAVITY };
     let named = e.look.as_ref().is_some_and(|l| l.name_visible && l.name.is_some());
-    gravity | (e.on_fire as i64) << FLAG_ON_FIRE | (named as i64) << FLAG_SHOW_NAME
+    1 << FLAG_HAS_COLLISION | gravity | (e.on_fire as i64) << FLAG_ON_FIRE | (named as i64) << FLAG_SHOW_NAME
 }
 
 /// Entity data for a name tag that always shows, after the entries it follows.

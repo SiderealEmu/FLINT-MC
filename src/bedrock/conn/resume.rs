@@ -471,6 +471,8 @@ impl Conn {
         // The world again (the same blocks, from this game's chunks).
         self.loaded.clear();
         self.far_sent.clear();
+        // (The client keeps the last seat of its own player.)
+        self.seats_sent.insert(self.id, super::super::mobs::Sent::default());
         self.center = None;
         if rec.chunks_asked {
             self.update_chunks();

@@ -317,6 +317,10 @@ fn a_lit_tnt_cart_blows_up_and_spares_the_rails() {
     step(&mut t, 3);
     let Cargo::Tnt { fuse, .. } = mc::cart(&t.mobs.list[&c]).unwrap().cargo else { panic!() };
     assert!((76..80).contains(&fuse), "{fuse}");
+    // Bedrock is told the fuse tick by tick, and that the cart stands on rails.
+    t.track_mobs();
+    let d = t.mobs.list[&c].data.snapshot();
+    assert_eq!((d.fuse, d.on_rails), (fuse, true));
     step(&mut t, 85);
     assert!(!t.mobs.list.contains_key(&c) || t.mobs.list[&c].removed);
     // The ground beside the track is gone; the rails and what they lie on are not.

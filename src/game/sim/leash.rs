@@ -128,11 +128,20 @@ impl Sim {
         self.add_mob(m)
     }
 
-    /// A sound where an entity is, in its own sound category (`Entity.playSound`).
+    /// A sound where an entity is, in its own sound category (`Entity.playSound`). Bedrock's
+    /// comes from the entity's middle.
     fn leash_sound(&mut self, java: &'static str, bedrock: &'static str, at: i32) {
         let Some(m) = self.mobs.list.get(&at) else { return };
-        let (pos, source, entity) = (m.pos, m.b.sound_source(m), m.t.bedrock);
-        self.broadcast(Event::MobSound { java, bedrock, pos, volume: 1.0, pitch: 1.0, source, entity, baby: false, block: 0 });
+        let (pos, source, entity, c) = (m.pos, m.b.sound_source(m), m.t.bedrock, box_center(&m.bb()));
+        self.broadcast(Event::MobSound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0, source, entity, baby: false, block: 0 });
+        if !bedrock.is_empty() {
+            self.bedrock_leash_sound(bedrock, c);
+        }
+    }
+
+    /// What Bedrock hears of a lead: a sound of no entity (BDS 1.26.71).
+    fn bedrock_leash_sound(&mut self, name: &'static str, pos: [f64; 3]) {
+        self.broadcast_near(pos, 64.0, Event::LevelSound { pos, name, extra: -1, state: 0, entity: "" });
     }
 
     /// `LeadItem.bindPlayerMobs`: a click on a fence ties everything the player holds
@@ -154,7 +163,8 @@ impl Sim {
         for id in fit {
             self.leash_to(id, knot);
         }
-        self.leash_sound("item.lead.tied", "lead.leash", knot);
+        self.leash_sound("item.lead.tied", "", knot);
+        self.bedrock_leash_sound("leashknot.place", block_center(pos));
         self.game_event_at(GameEvent::BlockAttach, pos, GameCtx::by(player));
         true
     }
@@ -333,11 +343,20 @@ impl Sim {
         // The knot is gone once the last lead left it; the sound and the event are still
         // where it was.
         if let Some(k) = self.mobs.list.get(&knot) {
-            let (pos, entity) = (k.pos, k.t.bedrock);
+            let (pos, entity, gone, fence) = (k.pos, k.t.bedrock, k.removed, decor::hang(k).map(|h| h.pos));
+            // Bedrock hears the knot, or the leads taken where the player is.
+            if attached && let Some(f) = fence {
+                self.bedrock_leash_sound("leashknot.place", block_center(f));
+            } else if let Some(c) = self.leash_center(player) {
+                self.bedrock_leash_sound("lead.leash", c);
+            }
+            if gone && let Some(f) = fence {
+                self.bedrock_leash_sound("leashknot.break", decor::knot::bedrock_pos(f));
+            }
             self.game_event(GameEvent::BlockAttach, pos, GameCtx::by(player));
             self.broadcast(Event::MobSound {
                 java: "item.lead.tied",
-                bedrock: "lead.leash",
+                bedrock: "",
                 pos,
                 volume: 1.0,
                 pitch: 1.0,

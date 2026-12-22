@@ -104,7 +104,7 @@ pub const STEPS: [&str; 11] = [
 
 /// A structure from the data pack (`Structure` with its settings).
 pub struct Def {
-    /// Id without namespace, e.g. "desert_pyramid".
+    /// Id without `minecraft:`, e.g. "desert_pyramid" or "pack:tower".
     pub id: String,
     /// Structure type without namespace, e.g. "jigsaw".
     pub ty: String,
@@ -112,6 +112,13 @@ pub struct Def {
     pub step: usize,
     pub adapt: Adapt,
     pub json: Value,
+}
+
+impl Def {
+    /// The whole id, e.g. "minecraft:desert_pyramid".
+    pub fn full_id(&self) -> String {
+        crate::data::start_files::full(&self.id)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,9 +194,75 @@ pub fn sets_named(names: &[String]) -> Vec<usize> {
     out
 }
 
+/// Whether a data pack's structure can be used.
+pub fn check_def(j: &Value) -> Result<(), String> {
+    let ty = strip(j.get("type").and_then(|t| t.as_str()).ok_or("No key type")?);
+    if builder(ty).is_none() {
+        return Err(format!("unknown structure type {ty}"));
+    }
+    super::feature::predicate::parse_biomes(j.get("biomes").ok_or("No key biomes")?)?;
+    let step = j.get("step").and_then(|s| s.as_str()).ok_or("No key step")?;
+    if !STEPS.contains(&step) {
+        return Err(format!("unknown generation step {step}"));
+    }
+    if let Some(a) = j.get("terrain_adaptation") {
+        if !matches!(a.as_str(), Some("none" | "bury" | "beard_thin" | "beard_box" | "encapsulate")) {
+            return Err(format!("unknown terrain adaptation {a}"));
+        }
+    }
+    match ty {
+        "jigsaw" => jigsaw::check_structure(j),
+        "nether_fossil" => super::providers::HeightP::parse(j.get("height").ok_or("No key height")?).map(|_| ()),
+        _ => Ok(()),
+    }
+}
+
+/// Whether a data pack's structure set can be used.
+pub fn check_set(j: &Value) -> Result<(), String> {
+    let known = |reg: &str, id: &str| datapack_json(&format!("worldgen/{reg}/{}", strip(id))).is_some();
+    for e in j.get("structures").and_then(|s| s.as_array()).ok_or("No key structures")? {
+        let id = e.get("structure").and_then(|s| s.as_str()).ok_or("a structure without a name")?;
+        if !known("structure", id) {
+            return Err(format!("unknown structure {id}"));
+        }
+        if e.get("weight").and_then(|w| w.as_i64()).is_none_or(|w| w < 1) {
+            return Err(format!("structure {id} has no weight"));
+        }
+    }
+    let p = j.get("placement").ok_or("No key placement")?;
+    let int = |k: &str| p.get(k).and_then(|v| v.as_i64()).ok_or_else(|| format!("No key {k}"));
+    if int("salt").is_ok_and(|s| s < 0) {
+        return Err("Value must be non-negative: salt".into());
+    }
+    match strip(p.get("type").and_then(|t| t.as_str()).ok_or("placement without a type")?) {
+        "concentric_rings" => {
+            (int("distance")?, int("spread")?, int("count")?);
+            super::feature::predicate::parse_biomes(p.get("preferred_biomes").ok_or("No key preferred_biomes")?)?;
+        }
+        "random_spread" => {
+            let (spacing, separation) = (int("spacing")?, int("separation")?);
+            if !(0..=4096).contains(&spacing) || !(0..=4096).contains(&separation) {
+                return Err("spacing or separation outside of range [0:4096]".into());
+            }
+            if spacing <= separation {
+                return Err("Spacing has to be larger than separation".into());
+            }
+        }
+        "dimension_origin" => {}
+        t => return Err(format!("unknown structure placement type {t}")),
+    }
+    if let Some(e) = p.get("exclusion_zone") {
+        let other = e.get("other_set").and_then(|s| s.as_str()).ok_or("exclusion_zone without other_set")?;
+        if !known("structure_set", other) {
+            return Err(format!("unknown structure set {other}"));
+        }
+    }
+    Ok(())
+}
+
 fn load() -> Registry {
     let mut ids: Vec<&str> = crate::data::items::datapack_list("worldgen/structure/").map(|p| &p["worldgen/structure/".len()..]).collect();
-    ids.sort_unstable();
+    ids.sort_unstable_by(|a, b| crate::data::start_files::id_order(a, b));
     let mut defs = Vec::new();
     for id in ids {
         let Some(j) = datapack_json(&format!("worldgen/structure/{id}")) else { continue };
@@ -206,7 +279,7 @@ fn load() -> Registry {
         defs.push(Def { id: id.to_string(), ty, biomes, step, adapt, json: j });
     }
     let mut set_ids: Vec<&str> = crate::data::items::datapack_list("worldgen/structure_set/").map(|p| &p["worldgen/structure_set/".len()..]).collect();
-    set_ids.sort_unstable();
+    set_ids.sort_unstable_by(|a, b| crate::data::start_files::id_order(a, b));
     let mut sets = Vec::new();
     let mut exclusions = Vec::new();
     for id in &set_ids {
@@ -862,7 +935,7 @@ impl Store {
                 let mut e = Compound::new();
                 e.insert("x", Tag::Int(x));
                 e.insert("z", Tag::Int(z));
-                e.insert("structure", Tag::String(format!("minecraft:{}", reg.defs[d].id)));
+                e.insert("structure", Tag::String(reg.defs[d].full_id()));
                 e.insert("references", Tag::Int(n));
                 Tag::Compound(e)
             })
@@ -895,7 +968,7 @@ impl Store {
         let mut starts_tag = Compound::new();
         for s in self.starts(g, cx, cz) {
             let s = s.lock().unwrap();
-            starts_tag.insert(format!("minecraft:{}", reg.defs[s.structure].id), Tag::Compound(s.tag()));
+            starts_tag.insert(reg.defs[s.structure].full_id(), Tag::Compound(s.tag()));
         }
         let mut refs_tag = Compound::new();
         for (structure, list) in self.references(g, cx, cz) {
@@ -905,7 +978,7 @@ impl Store {
                 keys.push(pack(s.cx, s.cz));
             }
             if !keys.is_empty() {
-                refs_tag.insert(format!("minecraft:{}", reg.defs[structure].id), Tag::LongArray(keys));
+                refs_tag.insert(reg.defs[structure].full_id(), Tag::LongArray(keys));
             }
         }
         let mut c = Compound::new();

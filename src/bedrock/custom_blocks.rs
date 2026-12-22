@@ -367,6 +367,7 @@ mod tests {
             drops: content::Drops::Itself,
             turn: crate::data::blocks::Turn::Fixed,
             emits_redstone: false,
+            fireproof: false,
             look: Look::Solid,
             shape: Shape::Cube,
             holds: None,

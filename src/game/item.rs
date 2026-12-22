@@ -843,7 +843,7 @@ pub(super) fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
                 let id = r.var()?;
                 let lvl = r.var()?;
                 let e = ids.get(id as usize).ok_or(DecodeError("bad enchantment"))?;
-                c.insert(format!("minecraft:{e}"), Tag::Int(lvl.clamp(1, 255)));
+                c.insert(crate::data::start_files::full(e), Tag::Int(lvl.clamp(1, 255)));
             }
             Tag::Compound(c)
         }
@@ -855,8 +855,7 @@ pub(super) fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
             for (reg, k) in [("trim_material", "material"), ("trim_pattern", "pattern")] {
                 let id = r.var()? - 1;
                 let name = crate::data::java_registry(reg).get(usize::try_from(id).map_err(|_| DecodeError("inline trim"))?).ok_or(DecodeError("bad trim"))?;
-                let name = name.strip_prefix("minecraft:").unwrap_or(name);
-                c.insert(k, Tag::String(format!("minecraft:{name}")));
+                c.insert(k, Tag::String(crate::data::start_files::full(name)));
             }
             Tag::Compound(c)
         }
@@ -864,7 +863,7 @@ pub(super) fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
         "instrument" => {
             let id = r.var()? - 1;
             let name = crate::data::java_registry("instrument").get(usize::try_from(id).map_err(|_| DecodeError("inline instrument"))?).ok_or(DecodeError("bad instrument"))?;
-            Tag::String(format!("minecraft:{}", name.strip_prefix("minecraft:").unwrap_or(name)))
+            Tag::String(crate::data::start_files::full(name))
         }
         "banner_patterns" => {
             let n = r.var()?;

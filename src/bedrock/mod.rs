@@ -8,6 +8,7 @@
 //! HTTP signaling endpoint on the same port number over TCP, or over LAN discovery (UDP 7551).
 
 pub mod auth;
+mod biomes;
 mod conn;
 mod custom_blocks;
 mod display;
@@ -23,7 +24,7 @@ mod recipes;
 pub mod skin;
 mod sounds;
 
-pub use conn::{Parked, resume_relayed};
+pub use conn::{Parked, frame_block, resume_relayed};
 pub(crate) use item::disk_nbt as item_disk_nbt;
 pub use link::Datagram;
 

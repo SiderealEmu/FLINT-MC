@@ -252,12 +252,19 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 
 ## Commands and data packs
 
-- [ ] Data packs: world generation. Functions, advancements, structure templates, loot
-  tables, item modifiers, predicates, tags and recipes already load from packs (a broken
-  file fails the reload like vanilla; players get changed tags and recipes at once, on
-  Java and Bedrock)
-- [ ] Vanilla's other two experiments for new worlds: `trade_rebalance` and
-  `redstone_experiments` (`minecart_improvements` works)
+- [x] Data packs: functions, advancements, structure templates, loot tables, item
+  modifiers, predicates, tags and recipes (a broken file fails the reload like vanilla;
+  players get changed tags and recipes at once, on Java and Bedrock)
+- [x] Data packs read at the start, as in vanilla: world generation (noise settings, density
+  functions, biomes, features, carvers, structures, world presets), dimension files and
+  dimension types, enchantments, paintings, songs, trades, animal variants and the rest;
+  a broken file stops the start, `--safeMode` starts without packs
+- [ ] Data packs: dimensions of their own besides the three, and other world heights
+- [ ] Data packs: the effects of enchantments of their own (they can be put on items, found
+  and traded, but do nothing yet)
+- [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
+- [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
+- [ ] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
@@ -313,7 +320,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
   entity properties, camera presets,
-  other players' sprint flags and landing sounds, the splash of a player in flowing water.
+  other players' sprint flags, the splash of a player in flowing water.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
 - [x] Putting armour on by using it from the hand (right click), swapping with what is worn, and
@@ -324,8 +331,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   Mojang's own texts, kept up to date while the player points and changes what they hold
   - [ ] Touch button gaps: the mobs Flint does not have yet, dyeing sheep and collars, curing zombie
     villagers, leash knots, furnace and command minecarts
+- [x] Boats, rafts, minecarts, item frames, paintings, armour stands and leads look, sound and
+  seat their riders on Bedrock as on Mojang's server (`bedrock_diff` scripts `boat`,
+  `chestboat`, `minecart`, `riders`, `frame`, `painting`, `stand`, `lead`)
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
-  the player, the Nether and the End, vehicles.
+  the player, the Nether and the End.
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
   the LAN games list. Tested with a scripted client; the official game still to be tried.
 - [x] Bedrock split screen: a console's extra players (up to three more) join on the same
@@ -403,8 +413,11 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
-- [ ] Plugin items with other uses (bows, shields, throwables), armour with a worn look
-  of its own, and plugin tools the enchanting table, anvil and grindstone know
+- [x] Armour of a plugin's own with its own picture when worn, by players and mobs, on both
+  editions; plugins see and change what mobs hold and wear, and why a mob is in the world.
+  Tested with scripted clients; the official games still to be tried.
+- [ ] Plugin items with other uses (bows, shields, throwables), and plugin tools the
+  enchanting table, anvil and grindstone know
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1
@@ -420,7 +433,11 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Toasts, books to read, and icons: pictures of a plugin's own that go wherever
   text goes (chat, titles, boss bars, the sidebar, forms, item names). Tested with
   scripted clients; the official games still to be tried.
-- [ ] Pictures placed freely on the HUD, item menus players can put items into, a true
+- [x] What a map plugin needs: whole chunks read at once and lists of the ones that changed,
+  pictures on a Java player's screen (with the server's pack), maps drawn by plugins for
+  both editions, and a web site of the plugin's own. Tested with scripted clients;
+  pictures on the screen still to be seen in the official game.
+- [ ] Pictures on a Bedrock player's screen, item menus players can put items into, a true
   book screen on Bedrock (today its pages come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
@@ -441,6 +458,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunks coming into play.
   Tested with scripted clients.
+- [x] Plugins change how much a hit hurts (not only cancel it), what comes up on a fishing
+  rod, and how long a fish takes to bite.
 - [x] Moving mobs and other entities between dimensions
 - [ ] SDKs and tested examples for languages other than Rust
 

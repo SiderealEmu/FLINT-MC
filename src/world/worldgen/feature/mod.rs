@@ -82,6 +82,12 @@ fn parse_type(v: &Value) -> R<Arc<Feature>> {
 }
 
 /// Feature types met that are not ported (they place nothing).
+pub fn unported_types() -> Vec<String> {
+    let mut v: Vec<String> = unported().lock().unwrap().iter().cloned().collect();
+    v.sort();
+    v
+}
+
 fn unported() -> &'static Mutex<HashSet<String>> {
     static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     SEEN.get_or_init(Default::default)
@@ -154,7 +160,12 @@ pub fn placed_ref(id: &str) -> R<Arc<Placed>> {
     if let Some(f) = cache.lock().unwrap().get(&id) {
         return Ok(f.clone());
     }
-    let j = crate::data::items::datapack_json(&format!("worldgen/placed_feature/{id}")).ok_or_else(|| format!("unknown placed feature {id}"))?;
+    let j = if id.starts_with('{') {
+        // One a biome spells out in place of naming it (`biome::data`).
+        serde_json::from_str(&id).map_err(|e| e.to_string())?
+    } else {
+        crate::data::items::datapack_json(&format!("worldgen/placed_feature/{id}")).ok_or_else(|| format!("unknown placed feature {id}"))?
+    };
     let f = parse_placed_body(&j, Some(placed_id(&id))).map_err(|e| format!("placed feature {id}: {e}"))?;
     cache.lock().unwrap().insert(id, f.clone());
     Ok(f)
@@ -165,8 +176,8 @@ pub fn placed_list(v: &Value) -> R<Vec<Arc<Placed>>> {
     match v {
         Value::Array(a) => a.iter().map(placed).collect(),
         Value::String(s) if s.starts_with('#') => {
-            let j = crate::data::items::datapack_json(&format!("tags/worldgen/placed_feature/{}", strip(&s[1..]))).ok_or("unknown placed feature tag")?;
-            field(&j, "values")?.as_array().ok_or("tag values")?.iter().map(placed).collect()
+            let ids = crate::data::start_files::tag_ids("worldgen/placed_feature", s).ok_or_else(|| format!("unknown placed feature tag {s}"))?;
+            ids.iter().map(|id| placed_ref(id)).collect()
         }
         v => Ok(vec![placed(v)?]),
     }
@@ -309,6 +320,64 @@ pub struct Decorator {
     pub possible: [u64; 4],
     /// The biomes' features when they are not vanilla's own (a superflat world).
     features: Option<Box<Features>>,
+    /// The biomes whose feature lists contradict each other (a data pack's mistake).
+    cycle: Option<Vec<BiomeId>>,
+}
+
+/// The features of some biomes as (step, id), sorted so that each biome's list keeps its
+/// order. None: there is no such order.
+fn feature_order(biomes: &[BiomeId], f: &Features) -> Option<Vec<(usize, u32)>> {
+    type Node = (usize, i32);
+    // Nodes are (step, first-seen index); edges follow each biome's feature order.
+    let mut index: HashMap<u32, i32> = HashMap::new();
+    let mut edges: BTreeMap<Node, BTreeSet<Node>> = BTreeMap::new();
+    let mut node_feature: HashMap<Node, u32> = HashMap::new();
+    for &b in biomes {
+        let mut list = Vec::new();
+        for (step, ids) in f.steps[b as usize].iter().enumerate() {
+            for &id in ids {
+                let n = index.len() as i32;
+                let i = *index.entry(id).or_insert(n);
+                list.push((step, i));
+                node_feature.insert((step, i), id);
+            }
+        }
+        for k in 0..list.len() {
+            let e = edges.entry(list[k]).or_default();
+            if k + 1 < list.len() {
+                e.insert(list[k + 1]);
+            }
+        }
+    }
+    // Depth-first topological sort, in node order. True: it came back to where it was.
+    fn dfs(n: Node, edges: &BTreeMap<Node, BTreeSet<Node>>, discovered: &mut BTreeSet<Node>, visiting: &mut BTreeSet<Node>, out: &mut Vec<Node>) -> bool {
+        if discovered.contains(&n) {
+            return false;
+        }
+        if !visiting.insert(n) {
+            return true;
+        }
+        if let Some(next) = edges.get(&n) {
+            for &m in next {
+                if dfs(m, edges, discovered, visiting, out) {
+                    return true;
+                }
+            }
+        }
+        visiting.remove(&n);
+        discovered.insert(n);
+        out.push(n);
+        false
+    }
+    let mut discovered = BTreeSet::new();
+    let mut visiting = BTreeSet::new();
+    let mut sorted = Vec::new();
+    for &n in edges.keys() {
+        if !discovered.contains(&n) && dfs(n, &edges, &mut discovered, &mut visiting, &mut sorted) {
+            return None;
+        }
+    }
+    Some(sorted.into_iter().rev().map(|n| (n.0, node_feature[&n])).collect())
 }
 
 impl Decorator {
@@ -329,73 +398,42 @@ impl Decorator {
         for &b in &biomes {
             possible[b as usize / 64] |= 1 << (b % 64);
         }
-        // Nodes are (step, first-seen index); edges follow each biome's feature order.
-        let mut index: HashMap<u32, i32> = HashMap::new();
-        let mut edges: BTreeMap<(usize, i32), BTreeSet<(usize, i32)>> = BTreeMap::new();
-        let mut node_feature: HashMap<(usize, i32), u32> = HashMap::new();
-        let mut max_step = 0;
-        for &b in &biomes {
-            let steps = &f.steps[b as usize];
-            max_step = max_step.max(steps.len());
-            let mut list = Vec::new();
-            for (step, ids) in steps.iter().enumerate() {
-                for &id in ids {
-                    let n = index.len() as i32;
-                    let i = *index.entry(id).or_insert(n);
-                    list.push((step, i));
-                    node_feature.insert((step, i), id);
-                }
-            }
-            for k in 0..list.len() {
-                let e = edges.entry(list[k]).or_default();
-                if k + 1 < list.len() {
-                    e.insert(list[k + 1]);
-                }
-            }
-        }
-        // Depth-first topological sort, in node order.
-        let mut discovered = BTreeSet::new();
-        let mut visiting = BTreeSet::new();
-        let mut sorted = Vec::new();
-        fn dfs(
-            n: (usize, i32),
-            edges: &BTreeMap<(usize, i32), BTreeSet<(usize, i32)>>,
-            discovered: &mut BTreeSet<(usize, i32)>,
-            visiting: &mut BTreeSet<(usize, i32)>,
-            out: &mut Vec<(usize, i32)>,
-        ) -> bool {
-            if discovered.contains(&n) {
-                return false;
-            }
-            if !visiting.insert(n) {
-                return true;
-            }
-            if let Some(next) = edges.get(&n) {
-                for &m in next {
-                    if dfs(m, edges, discovered, visiting, out) {
-                        return true;
+        let mut cycle = None;
+        let sorted = feature_order(&biomes, f).unwrap_or_else(|| {
+            // Which biomes it takes to go around in a circle, as vanilla works it out.
+            let mut involved = biomes.clone();
+            loop {
+                let before = involved.len();
+                let mut i = 0;
+                while i < involved.len() {
+                    let b = involved.remove(i);
+                    if feature_order(&involved, f).is_some() {
+                        involved.insert(i, b);
+                        i += 1;
                     }
                 }
+                if involved.len() == before {
+                    break;
+                }
             }
-            visiting.remove(&n);
-            discovered.insert(n);
-            out.push(n);
-            false
-        }
-        for &n in edges.keys() {
-            if !discovered.contains(&n) && dfs(n, &edges, &mut discovered, &mut visiting, &mut sorted) {
-                log::warn!("feature order cycle in the biome source");
-                break;
-            }
-        }
-        sorted.reverse();
+            cycle = Some(involved);
+            Vec::new()
+        });
+        let max_step = biomes.iter().map(|&b| f.steps[b as usize].len()).max().unwrap_or(0);
         let mut steps = Vec::new();
         for step in 0..max_step {
-            let ids: Vec<u32> = sorted.iter().filter(|n| n.0 == step).map(|n| node_feature[n]).collect();
+            let ids: Vec<u32> = sorted.iter().filter(|n| n.0 == step).map(|n| n.1).collect();
             let map = ids.iter().enumerate().map(|(i, &id)| (id, i as i32)).collect();
             steps.push((ids, map));
         }
-        Decorator { steps, possible, features }
+        Decorator { steps, possible, features, cycle }
+    }
+
+    /// Whether the biomes' feature lists agree on an order: `FeatureSorter`'s error if not.
+    pub fn check(&self) -> Result<(), String> {
+        let Some(c) = &self.cycle else { return Ok(()) };
+        let names: Vec<String> = c.iter().map(|&b| crate::data::start_files::full(crate::data::blocks::registry().biomes[b as usize].0)).collect();
+        Err(format!("Feature order cycle found, involved sources: [{}]", names.join(", ")))
     }
 
     /// `applyBiomeDecoration` for the region's centre chunk. `structures` (when structures
