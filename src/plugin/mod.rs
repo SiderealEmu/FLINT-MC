@@ -18,6 +18,7 @@
 //! these goes through the simulation.
 
 mod compiled;
+mod fit;
 pub mod content;
 pub mod db;
 pub mod item_uses;
@@ -31,7 +32,7 @@ pub mod recipes;
 mod runtime;
 pub mod web;
 mod zip;
-pub use runtime::{Ready, Runtime};
+pub use runtime::{Ready, Runtime, Standing};
 #[cfg(test)]
 pub(crate) use runtime::tests as runtime_tests;
 
@@ -41,6 +42,15 @@ use std::sync::Arc;
 
 /// The plugin API's types, generated from the WIT file.
 pub use runtime::bindings::flint::plugin::types::*;
+
+impl PartialEq for Dimension {
+    fn eq(&self, o: &Dimension) -> bool {
+        match (self, o) {
+            (Dimension::Other(a), Dimension::Other(b)) => a == b,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(o),
+        }
+    }
+}
 
 /// Plugin settings (`[plugins]` in flint.toml).
 #[derive(Clone, Debug)]
@@ -104,6 +114,9 @@ pub fn preload(s: &Settings) {
     let declared_land = std::mem::take(&mut declared.land);
     let checked = content::check(declared);
     let recipes = recipes::check(declared_recipes, &checked.item_stacks());
+    for n in checked.left_out.iter().cloned().chain(recipes::clashes(&recipes)) {
+        rt.add_note(n);
+    }
     let loot = loot::check(declared_loot, &checked.item_stacks());
     let land = land::check(declared_land);
     // Blocks first: every block table is built from the block registry, and the registry
@@ -255,6 +268,9 @@ pub enum Blast {
 #[allow(unused_variables)]
 pub trait Host {
     fn server_info(&self) -> ServerInfo;
+    fn dimensions(&self) -> Vec<DimensionInfo> {
+        Vec::new()
+    }
     fn players(&self) -> Vec<Player>;
     fn player(&self, id: i32) -> Option<Player>;
     fn find_player(&self, name: &str) -> Option<Player>;
@@ -700,12 +716,24 @@ pub struct CommandInfo {
     pub op_level: u8,
     /// The permission a player needs instead of the level.
     pub permission: Option<String>,
+    /// Players' command lists have it. (`/<plugin>:<name>` always works, and is listed when
+    /// the short name went to another plugin.)
+    pub shown: bool,
+}
+
+impl CommandInfo {
+    /// The name its plugin knows it by, however long it was typed.
+    pub fn own_name(&self) -> &str {
+        self.name.rsplit(':').next().unwrap_or(&self.name)
+    }
 }
 
 /// A reload under way (see `Plugins::start_reload`).
 pub struct Reloading {
     ready: std::sync::mpsc::Receiver<Option<Ready>>,
-    player: Option<i32>,
+    pub player: Option<i32>,
+    /// Only say what it would change (`/plugins check`).
+    pub only_look: bool,
 }
 
 /// The game's handle on its plugins.
@@ -871,9 +899,10 @@ impl Plugins {
     }
 
     /// Make the plugins in the folder ready on a thread of its own, for a reload that
-    /// `player` asked for (None: someone else, such as the console). The ones there are go
-    /// on meanwhile. False when one is under way already.
-    pub fn start_reload(&mut self, s: &Settings, player: Option<i32>) -> bool {
+    /// `player` asked for (None: someone else, such as the console), or only to look at what
+    /// that would change. The ones there are go on meanwhile. False when one is under way
+    /// already.
+    pub fn start_reload(&mut self, s: &Settings, player: Option<i32>, only_look: bool) -> bool {
         if self.reloading.is_some() {
             return false;
         }
@@ -888,13 +917,13 @@ impl Plugins {
             log::error!("cannot reload the plugins: {e}");
             return false;
         }
-        self.reloading = Some(Reloading { ready, player });
+        self.reloading = Some(Reloading { ready, player, only_look });
         self.timers = true;
         true
     }
 
-    /// The plugins `start_reload` made ready and who asked for them, once they are.
-    pub fn reload_ready(&mut self) -> Option<(Option<Ready>, Option<i32>)> {
+    /// The plugins `start_reload` made ready and who asked for them and why, once they are.
+    pub fn reload_ready(&mut self) -> Option<(Option<Ready>, Reloading)> {
         if self.busy {
             return None;
         }
@@ -904,9 +933,7 @@ impl Plugins {
             Err(std::sync::mpsc::TryRecvError::Empty) => return None,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
         };
-        let player = r.player;
-        self.reloading = None;
-        Some((ready, player))
+        Some((ready, self.reloading.take()?))
     }
 
     /// Replace the runtime (reload). The old one must have been disabled.
@@ -941,7 +968,9 @@ impl Plugins {
         self.hidden_trees.clear();
         let mut extra = vec![plugins_command(), perm_command()];
         for c in list {
-            extra.push(Extra { name: c.name.clone(), level: self.shown_level(&c), description: c.description.clone() });
+            if c.shown {
+                extra.push(Extra { name: c.name.clone(), level: self.shown_level(&c), description: c.description.clone() });
+            }
             self.commands.insert(c.name.clone(), Arc::new(c));
         }
         self.tree = Some(Arc::new(crate::command::tree::tree().with_extra(&extra)));
@@ -1025,7 +1054,7 @@ impl Plugins {
             None => return self.own_tree(uuid, level),
         };
         let mut changed: Vec<String> = Vec::new();
-        for c in self.commands.values() {
+        for c in self.commands.values().filter(|c| c.shown) {
             let shown = level >= self.shown_level(c);
             if c.permission.is_some() && self.may_use(c, uuid, level) != shown {
                 changed.push(format!("{}{}", if shown { '-' } else { '+' }, c.name));
@@ -1041,7 +1070,7 @@ impl Plugins {
         }
         // The same commands again, each at the level this player has or lacks.
         let mut extra = vec![plugins_command(), perm_command()];
-        let mut names: Vec<&String> = self.commands.keys().collect();
+        let mut names: Vec<&String> = self.commands.iter().filter(|(_, c)| c.shown).map(|(n, _)| n).collect();
         names.sort();
         for name in names {
             let c = &self.commands[name];
@@ -1069,11 +1098,67 @@ impl Plugins {
     pub fn list(&self) -> Vec<(String, String, bool)> {
         self.rt.as_ref().map(|rt| rt.list()).unwrap_or_default()
     }
+
+    /// The plugins themselves, for what `/plugins` tells of them.
+    pub fn runtime(&self) -> Option<&Runtime> {
+        self.rt.as_deref()
+    }
+
+    /// What is wrong with the plugins, one line each, for the owner: those that do not run
+    /// though they should, and files that are no use.
+    pub fn troubles(&self) -> Vec<String> {
+        let Some(rt) = &self.rt else { return Vec::new() };
+        let mut out: Vec<String> =
+            rt.standings().into_iter().filter(|p| !p.runs && !p.off).map(|p| format!("{} does not run: {}", p.info.id, p.why.unwrap_or_else(|| "it has not started".into()))).collect();
+        out.extend(rt.unused().iter().map(|(file, why)| format!("{file} is not used: {why}")));
+        let here: Vec<String> = rt.standings().into_iter().map(|p| p.info.id).collect();
+        let gone = crate::world::missing::whose().into_iter().filter(|id| !here.contains(id));
+        out.extend(gone.map(|id| format!("The world has blocks of {id}, which is not here: they stand as bedrock and come back with it")));
+        out
+    }
+}
+
+/// Switch a plugin on or off, from the next time the plugins are loaded.
+pub fn switch(s: &Settings, id: &str, on: bool) -> Result<(), String> {
+    runtime::switch(s, id, on).map_err(|e| format!("cannot write the list of plugins that are switched off: {e}"))
+}
+
+impl Ev {
+    /// What it is in words, to tell the owner what a plugin did not allow.
+    pub fn said(self) -> &'static str {
+        match self {
+            Ev::Chat => "a chat message",
+            Ev::BlockBreak => "breaking a block",
+            Ev::BlockPlace => "placing a block",
+            Ev::Interact => "using an item or a block",
+            Ev::Move => "a step",
+            Ev::Damage => "a player being hurt",
+            Ev::Login => "a login",
+            Ev::PlayerCommand => "a command",
+            Ev::InteractEntity => "clicking on an entity",
+            Ev::SwapHands => "swapping hands",
+            Ev::DropItem => "dropping an item",
+            Ev::PickupItem => "picking up an item",
+            Ev::Consume => "eating or drinking",
+            Ev::GameModeChange => "a change of game mode",
+            Ev::EntitySpawn => "an entity appearing",
+            Ev::EntityDamage => "an entity being hurt",
+            Ev::Explode => "an explosion",
+            Ev::BlockChange => "a block changing",
+            Ev::BlockHit => "hitting a block",
+            Ev::BookSign => "signing a book",
+            Ev::Portal => "going through a portal",
+            Ev::Piston => "a piston moving",
+            Ev::Dispense => "a dispenser firing",
+            Ev::Announce => "an announcement",
+            _ => "something else",
+        }
+    }
 }
 
 /// The built-in `/plugins` command (list for everyone; reload for level 4).
 fn plugins_command() -> Extra {
-    Extra { name: "plugins".into(), level: 0, description: "List the server's plugins, or reload them".into() }
+    Extra { name: "plugins".into(), level: 0, description: "The server's plugins: list, check, reload, switch on and off".into() }
 }
 
 fn perm_command() -> Extra {

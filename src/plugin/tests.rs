@@ -4,7 +4,6 @@
 //! Without them these tests are skipped, unless FLINT_REQUIRE_PLUGIN_TESTS is set (CI).
 
 use super::*;
-use crate::world::dim::Dim;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -130,11 +129,13 @@ struct Mock {
     clicked: Option<BlockClick>,
     /// What blocks hold, by where they are.
     held: HashMap<(i32, i32, i32), Vec<Option<ItemStack>>>,
+    /// The number of a data pack's dimension, `mypack:moon`, if the world has it.
+    moon: Option<u32>,
 }
 
 impl Mock {
     fn new() -> Mock {
-        Mock { players: vec![player(1, "Steve", Edition::Java), player(2, "Alex", Edition::Bedrock)], ..Default::default() }
+        Mock { players: vec![player(1, "Steve", Edition::Java), player(2, "Alex", Edition::Bedrock)], moon: Some(3), ..Default::default() }
     }
     fn take(&mut self) -> Vec<String> {
         std::mem::take(&mut self.log)
@@ -155,6 +156,11 @@ impl Host for Mock {
             view_distance: 10,
             online_mode: false,
         }
+    }
+    fn dimensions(&self) -> Vec<DimensionInfo> {
+        let moon = self.moon.map(|n| (Dimension::Other(n), "mypack:moon"));
+        let info = |(dimension, id): (Dimension, &str)| DimensionInfo { dimension, id: id.into(), lowest: 0, highest: 255, skylight: true, ceiling: false, scale: 1.0 };
+        [(Dimension::Overworld, "minecraft:overworld"), (Dimension::Nether, "minecraft:the_nether")].into_iter().chain(moon).map(info).collect()
     }
     fn players(&self) -> Vec<Player> {
         self.players.clone()
@@ -190,7 +196,8 @@ impl Host for Mock {
         self.log.push(format!("kick {id} {reason}"));
     }
     fn teleport(&mut self, id: i32, to: Location) {
-        self.log.push(format!("tp {id} {} {} {}", to.x, to.y, to.z));
+        let other = if let Dimension::Other(_) = to.dimension { format!(" in {:?}", to.dimension) } else { String::new() };
+        self.log.push(format!("tp {id} {} {} {}{other}", to.x, to.y, to.z));
     }
     fn set_game_mode(&mut self, id: i32, mode: GameMode) {
         self.log.push(format!("mode {id} {mode:?}"));
@@ -539,12 +546,19 @@ fn plugins_handle_events_and_commands() {
     let mut rt = start(&dir, &mut g);
     assert_eq!(rt.list(), vec![("hello".into(), "0.1.0".into(), true), ("showcase".into(), "0.1.0".into(), true)]);
 
-    // Commands: both plugins want /hello and the first one (by file name) keeps it.
+    // Commands: both plugins want /hello and the first one keeps it. Each also goes by its
+    // plugin's name, and that is shown where it is needed.
     let cmds = rt.take_commands().expect("commands");
-    let mut names: Vec<&str> = cmds.iter().map(|c| c.name.as_str()).collect();
+    let mut names: Vec<&str> = cmds.iter().filter(|c| c.shown).map(|c| c.name.as_str()).collect();
     names.sort();
-    assert_eq!(names, ["hello", "kit", "later", "setblock-here", "spawn", "where", "whereami"]);
+    assert_eq!(names, ["hello", "kit", "later", "setblock-here", "showcase:hello", "spawn", "where", "whereami"]);
     assert_eq!(command(&cmds, "hello").plugin, 0);
+    assert_eq!((command(&cmds, "hello:hello").plugin, command(&cmds, "showcase:hello").plugin, command(&cmds, "showcase:whereami").plugin), (0, 1, 1));
+    assert_eq!(rt.notes(), ["hello and showcase both have the command /hello: it is hello's, and /showcase:hello is showcase's"]);
+    // (A plugin hears its own name for it either way.)
+    assert!(rt.on_command(&mut g, command(&cmds, "showcase:hello"), CommandSender::Console, &args(&["Alex"])));
+    let said = g.take();
+    assert!(said.len() == 1 && said[0].contains("Hello, Alex!"), "{said:?}");
     assert_eq!(command(&cmds, "setblock-here").op_level, 2);
     // A command that names a permission declares it, with the command's level as its default.
     assert_eq!(command(&cmds, "setblock-here").permission.as_deref(), Some("showcase.setblock"));
@@ -678,7 +692,7 @@ fn plugins_rule_on_entities_blocks_and_items() {
     assert!(rt.on_game_mode_change(&mut g, &Player { op_level: 4, ..steve.clone() }, GameMode::Spectator));
     g.take();
     rt.on_change_dimension(&mut g, &Player { location: Location { dimension: Dimension::Nether, ..steve.location }, ..steve.clone() }, Dimension::Overworld);
-    assert_eq!(g.take(), ["msg 1 You left the overworld for the nether"]);
+    assert_eq!(g.take(), ["msg 1 You went from overworld to the_nether"]);
 
     // Entities: spawning, damage and death.
     assert!(!rt.on_entity_spawn(&mut g, &entity(10, "minecraft:creeper", None)));
@@ -688,9 +702,11 @@ fn plugins_rule_on_entities_blocks_and_items() {
     assert_eq!(g.take(), ["bar 2 §cPets cannot be hurt"]);
     assert_eq!(rt.on_entity_damage(&mut g, &entity(11, "minecraft:zombie", None), 4.0, "minecraft:player_attack", Some(2)), Some(4.0));
     assert_eq!(rt.on_entity_damage(&mut g, &entity(11, "minecraft:iron_golem", None), 4.0, "minecraft:player_attack", Some(2)), Some(1.0));
-    // The showcase halves what a cactus does, and the warden, asked after it, sees the half.
+    // The warden, which wants to be asked first, sees the whole hit and lets no scratch
+    // through; then the showcase halves what a cactus does.
     assert_eq!(rt.on_damage(&mut g, &steve, 4.0, "minecraft:cactus", None), Some(2.0));
-    assert_eq!(rt.on_damage(&mut g, &steve, 1.0, "minecraft:cactus", None), None);
+    assert_eq!(rt.on_damage(&mut g, &steve, 1.0, "minecraft:cactus", None), Some(0.5));
+    assert_eq!(rt.on_damage(&mut g, &steve, 0.5, "minecraft:cactus", None), None);
     assert_eq!(rt.on_damage(&mut g, &steve, 1.0, "minecraft:generic", None), Some(1.0));
     assert!(rt.on_interact_entity(&mut g, &steve, &pet, Hand::MainHand));
     assert_eq!(g.take(), ["bar 1 §aSteve's pet is happy to see you"]);
@@ -777,13 +793,13 @@ fn plugins_bring_their_own_items() {
     assert_eq!(tables, ["minecraft:chests/*", "minecraft:chests/buried_treasure", "minecraft:entities/zombie"]);
     // It puts ore into the overworld's stone and into netherrack, and pillars on the End.
     let land = super::land::check(declared.land.clone());
-    let land: Vec<(&str, Dim, usize, &str)> = land.iter().map(|l| (l.id.as_str(), l.dim, l.step, l.feature["feature"]["type"].as_str().unwrap())).collect();
+    let land: Vec<(&str, &str, usize, &str)> = land.iter().map(|l| (l.id.as_str(), l.dim.as_str(), l.step, l.feature["feature"]["type"].as_str().unwrap())).collect();
     assert_eq!(
         land,
         [
-            ("gems:ruby_ore", Dim::Overworld, 6, "minecraft:ore"),
-            ("gems:nether_ruby_ore", Dim::Nether, 6, "minecraft:ore"),
-            ("gems:ruby_pillar", Dim::End, 9, "minecraft:block_column")
+            ("gems:ruby_ore", "minecraft:overworld", 6, "minecraft:ore"),
+            ("gems:nether_ruby_ore", "minecraft:the_nether", 6, "minecraft:ore"),
+            ("gems:ruby_pillar", "minecraft:the_end", 9, "minecraft:block_column")
         ]
     );
     // and its blocks: an ore that drops rubies to an iron pickaxe, a block that glows
@@ -1416,6 +1432,15 @@ fn storage_survives_restarts_and_plugins_talk() {
     assert_eq!(run(&mut rt, &mut g, "sethome", &away), ["msg 1 Home set"]);
     assert!(rt.has_timers(), "a changed store keeps the plugin clock running until it is saved");
     assert_eq!(run(&mut rt, &mut g, "home", &steve), ["tp 1 100.5 70 -30.5", "sound minecraft:entity.enderman.teleport Some(1)", "msg 1 Welcome home"]);
+    // One in a data pack's dimension is kept by the dimension's id: its number may be another
+    // the next time, and the dimension may be gone.
+    let moon = Player { location: Location { dimension: Dimension::Other(3), ..at(8.5, 40.0, 8.5) }, ..steve.clone() };
+    assert_eq!(run(&mut rt, &mut g, "sethome", &moon), ["msg 1 Home set"]);
+    g.moon = Some(5);
+    assert_eq!(run(&mut rt, &mut g, "home", &steve)[0], "tp 1 8.5 40 8.5 in Dimension::Other(5)");
+    g.moon = None;
+    assert_eq!(run(&mut rt, &mut g, "home", &steve), ["msg 1 §cYour home is in a dimension this world no longer has"]);
+    assert_eq!(run(&mut rt, &mut g, "sethome", &away), ["msg 1 Home set"]);
 
     // Plugins send each other messages: showcase answers the warden's ping.
     assert!(!rt.has_mail());
@@ -1553,6 +1578,88 @@ fn plugins_keep_a_database_and_reach_only_the_hosts_they_are_allowed() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Who runs and why the others do not, by id.
+fn doing(rt: &Runtime) -> Vec<(String, Option<String>)> {
+    rt.standings().into_iter().map(|p| (p.info.id, if p.runs { None } else { Some(p.why.unwrap_or_else(|| if p.off { "off".into() } else { "?".into() })) })).collect()
+}
+
+#[test]
+fn plugins_start_after_what_they_need() {
+    let Some(dir) = folder("needs", &["bakery", "bank", "gems", "showcase"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = start(&dir, &mut g);
+    // The bakery needs an economy, which the bank offers.
+    let runs = |id: &str| (id.to_string(), None);
+    assert_eq!(doing(&rt), [runs("bank"), runs("bakery"), runs("gems"), runs("showcase")]);
+    let cmds = rt.take_commands().unwrap();
+    let steve = g.get(1).unwrap();
+    let bread = |rt: &mut Runtime, g: &mut Mock, loaves: &str| {
+        g.take();
+        assert!(rt.on_command(g, command(&cmds, "bread"), CommandSender::Player(steve.clone()), &args(&[loaves])));
+        assert!(rt.has_mail());
+        rt.deliver(g);
+        g.take()
+    };
+    let got = bread(&mut rt, &mut g, "2");
+    assert!(got.len() == 2 && got[0].contains("minecraft:bread"), "{got:?}");
+    assert_eq!(got[1], "msg 1 §a2 bread for 6 coins. Enjoy!");
+    assert_eq!(bread(&mut rt, &mut g, "64"), ["msg 1 §cYou do not have 192 coins for 64 bread"]);
+
+    // Who did not allow something is known.
+    assert!(rt.stopped().is_empty());
+    let at = BlockPos { dimension: Dimension::Overworld, x: 1, y: 2, z: 3 };
+    for _ in 0..2 {
+        assert!(!rt.on_block_break(&mut g, &steve, at, "minecraft:gold_block"));
+    }
+    assert_eq!(rt.stopped().iter().map(|s| (s.ev, s.plugin.as_str(), s.times)).collect::<Vec<_>>(), [(Ev::BlockBreak, "showcase", 2)]);
+
+    // Nothing changed in the folder, and then the bank is taken out and gems switched off.
+    let look = |now: &Runtime| Ready::make(&settings(&dir)).unwrap().compare(Some(now));
+    assert_eq!(look(&rt), Vec::<String>::new());
+    std::fs::rename(dir.join("bank.wasm"), dir.join("bank.txt")).unwrap();
+    switch(&settings(&dir), "gems", false).unwrap();
+    let missing = "it needs economy. Put it into the plugins folder";
+    assert_eq!(
+        look(&rt),
+        [
+            "§ebank 0.1.0 is gone: its file is not there any more or cannot be loaded".to_string(),
+            format!("§cbakery cannot run: {missing}"),
+            "§egems is switched off".into()
+        ]
+    );
+    rt.disable_all(&mut g);
+    let mut rt = start(&dir, &mut g);
+    let held = |id: &str, why: &str| (id.to_string(), Some(why.to_string()));
+    assert_eq!(doing(&rt), [runs("showcase"), held("bakery", missing), held("gems", "off")]);
+    assert!(rt.take_commands().unwrap().iter().all(|c| !c.name.contains("bread") && !c.name.contains("gems")));
+    // What a plugin that is held back put into the world stays there: its blocks and items
+    // are still known, but nobody makes new ones.
+    let c = rt.content();
+    assert!(c.items.len() > 3 && c.blocks.len() > 3 && c.recipes.is_empty() && c.loot.is_empty() && c.land.is_empty());
+    rt.disable_all(&mut g);
+
+    // An economy that is switched off, and one that cannot start.
+    std::fs::rename(dir.join("bank.txt"), dir.join("bank.wasm")).unwrap();
+    switch(&settings(&dir), "gems", true).unwrap();
+    switch(&settings(&dir), "bank", false).unwrap();
+    let rt = start(&dir, &mut g);
+    let off = "it needs economy, and bank is switched off. Switch it on with /plugins on bank";
+    assert_eq!(doing(&rt), [runs("gems"), runs("showcase"), held("bakery", off), held("bank", "off")]);
+    drop(rt);
+    switch(&settings(&dir), "bank", true).unwrap();
+    let file = dir.join("sqlite.databases/bank.sqlite");
+    for ext in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(dir.join(format!("sqlite.databases/bank.sqlite{ext}")));
+    }
+    std::fs::create_dir_all(&file).unwrap();
+    let rt = start(&dir, &mut g);
+    let now = doing(&rt);
+    assert!(now[0].0 == "bank" && now[0].1.as_ref().unwrap().starts_with("it did not start: "), "{now:?}");
+    assert_eq!(now[1], held("bakery", "it needs economy, and bank did not start"));
+    assert_eq!(now[2..], [runs("gems"), runs("showcase")]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn sandbox_holds_against_a_misbehaving_plugin() {
     let Some(dir) = folder("sandbox", &["misbehave", "showcase"]) else { return };
@@ -1618,7 +1725,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.36.0", b"flint:plugin/server@0.36.9");
+    let (from, to) = (b"flint:plugin/server@0.38.0", b"flint:plugin/server@0.38.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1633,17 +1740,20 @@ fn bad_plugin_files_are_refused() {
     let linker = linker(&engine).unwrap();
     let load = |name: &str| {
         let code = compiled::component(&engine, &dir.join(name), &code_folder())?;
-        load_one(&engine, &linker, &dir, &code, 10, &settings(&dir)).map(|p| p.info.id)
+        identify(&engine, &linker, &code, &settings(&dir)).map(|(_, info)| info.id)
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.36.9, but this server has 0.36.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.38.9, but this server has 0.38.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
-    // The whole folder: only the first hello loads, and the rest is skipped.
+    // The whole folder: only one hello runs, and the rest is skipped and accounted for.
     let mut g = Mock::new();
     let rt = start(&dir, &mut g);
     assert_eq!(rt.list(), vec![("hello".into(), "0.1.0".into(), true)]);
+    let files: Vec<&str> = rt.unused().iter().map(|(f, _)| f.as_str()).collect();
+    assert!(files.len() == 4 && ["junk.wasm", "module.wasm", "newer.wasm"].iter().all(|f| files.contains(f)), "{:?}", rt.unused());
+    assert!(rt.unused()[3].1.contains("which is the one in use. You can delete it"), "{:?}", rt.unused());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

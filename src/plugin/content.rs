@@ -579,6 +579,8 @@ pub struct Checked {
     icons: Vec<(String, CustomIcon)>,
     models: Vec<Model>,
     pictures: bool,
+    /// What there was no room for, for the owner.
+    pub left_out: Vec<String>,
 }
 
 /// What the parts of a pack are written into.
@@ -664,6 +666,7 @@ fn take_places(used: &mut BTreeMap<java_blocks::Pool, usize>, body: blocks::Body
 /// left out with an error in the log.
 pub fn check(declared: Declared) -> Checked {
     let models = check_models(&declared.models);
+    let mut left_out = Vec::new();
     let mut blocks: Vec<(String, CustomBlock)> = Vec::new();
     // Plugin block states beyond the spare states that carry them would have no look on Java
     // (there are fewer for blocks light goes through, and very few for the smaller shapes).
@@ -689,12 +692,11 @@ pub fn check(declared: Declared) -> Checked {
                 room = take_places(&mut places, body_of(&b));
             }
             if let Err(pool) = room {
-                log::error!(
-                    "plugin {plugin}: block \"{}\" is left out: the server holds at most {} states of {} plugin blocks (one for each way a block turns, times the values of its own property; the states in water are counted apart)",
-                    b.name,
+                left_out.push(format!(
+                    "the block {id} is left out: the server holds at most {} states of {} plugin blocks, all plugins together (one for each way a block turns, times the values of its own properties; the states in water are counted apart)",
                     pool.capacity(),
                     if b.look == BlockLook::Solid { "solid" } else { "see-through" },
-                );
+                ));
                 continue;
             }
             blocks.push((id, b));
@@ -747,7 +749,7 @@ pub fn check(declared: Declared) -> Checked {
             }
         }
     }
-    Checked { items, blocks, icons, models, pictures: declared.pictures }
+    Checked { items, blocks, icons, models, pictures: declared.pictures, left_out }
 }
 
 /// How many of an item fit in a slot: what the plugin said, but one for anything that
@@ -871,7 +873,7 @@ impl Registry {
         if checked.is_empty() {
             return None;
         }
-        let Checked { items: plain, blocks: declared, icons: pictures, models, pictures: on_screen } = checked;
+        let Checked { items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),

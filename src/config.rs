@@ -735,6 +735,8 @@ password = ""
 
 # Plugins: drop Flint plugins (*.wasm) into the folder and they load at start-up, or with
 # /plugins reload. They run on the server only and work for Java and Bedrock players alike.
+# Flint works out which one starts first; /plugins says when something does not fit together,
+# and /plugins check what a changed folder would do.
 [plugins]
 enabled = true
 folder = "plugins"
