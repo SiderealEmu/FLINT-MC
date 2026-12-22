@@ -488,7 +488,7 @@ impl Sim {
     /// Lend the simulation to the plugins for one call (None: no plugins, or they are
     /// busy). Afterwards: command lists go out again if plugin commands changed, and the
     /// events that happened during the call are delivered.
-    fn with_plugins<R>(&mut self, f: impl FnOnce(&mut pl::Runtime, &mut (dyn pl::Host + 'static)) -> R) -> Option<R> {
+    pub(super) fn with_plugins<R>(&mut self, f: impl FnOnce(&mut pl::Runtime, &mut (dyn pl::Host + 'static)) -> R) -> Option<R> {
         let mut rt = self.plugins.begin()?;
         // A plugin may reach into another dimension: the game goes on in this one.
         let level = self.dim();
@@ -1029,14 +1029,51 @@ impl Sim {
         ok
     }
 
-    /// A player is about to be hurt: false when a plugin cancelled.
-    pub(super) fn plugin_damage(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
+    /// A player is about to be hurt: how much, after plugins had their say (None: a plugin
+    /// cancelled).
+    pub(super) fn plugin_damage(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> Option<f32> {
         if !self.plugins.wants(Ev::Damage) || self.plugins.busy() {
-            return true;
+            return Some(amount);
         }
-        let Some(p) = self.api_player(id) else { return true };
+        let Some(p) = self.api_player(id) else { return Some(amount) };
         let cause = format!("minecraft:{}", kind.name());
-        self.with_plugins(|rt, h| rt.on_damage(h, &p, amount, &cause, attacker)).unwrap_or(true)
+        self.with_plugins(|rt, h| rt.on_damage(h, &p, amount, &cause, attacker)).unwrap_or(Some(amount))
+    }
+
+    /// A player reels in `stack`: what is on the hook after plugins had their say (None:
+    /// nothing).
+    pub(super) fn plugin_fish(&mut self, id: i32, at: [f64; 3], stack: ItemStack) -> Option<ItemStack> {
+        if !self.plugins.wants(Ev::Fish) || self.plugins.busy() {
+            return Some(stack);
+        }
+        let (Some(p), Some(item)) = (self.api_player(id), api_stack(&stack)) else { return Some(stack) };
+        let at = self.bobber_loc(at);
+        let Some(now) = self.with_plugins(|rt, h| rt.on_fish(h, &p, at, &item)) else { return Some(stack) };
+        match now {
+            pl::Catch::Keep => Some(stack),
+            pl::Catch::Nothing => None,
+            pl::Catch::Other(n) => match game_stack(&n) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    log::warn!("a plugin put something impossible on a fishing hook: {e}");
+                    Some(stack)
+                }
+            },
+        }
+    }
+
+    /// How many ticks a player's bobber waits for a fish, after plugins had their say.
+    pub(super) fn plugin_fish_wait(&mut self, id: i32, at: [f64; 3], ticks: i32) -> i32 {
+        if ticks <= 0 || !self.plugins.wants(Ev::FishWait) || self.plugins.busy() {
+            return ticks;
+        }
+        let Some(p) = self.api_player(id) else { return ticks };
+        let at = self.bobber_loc(at);
+        self.with_plugins(|rt, h| rt.on_fish_wait(h, &p, at, ticks as u32)).map_or(ticks, |t| t.min(i32::MAX as u32) as i32)
+    }
+
+    fn bobber_loc(&self, at: [f64; 3]) -> pl::Location {
+        pl::Location { dimension: api_dim(self.dim()), x: snap(at[0]), y: snap(at[1]), z: snap(at[2]), yaw: 0.0, pitch: 0.0 }
     }
 
     pub(super) fn plugin_death(&mut self, id: i32, message: &str) {
@@ -1250,14 +1287,15 @@ impl Sim {
         self.with_plugins(|rt, h| rt.on_entity_spawn(h, &e)).unwrap_or(true)
     }
 
-    /// A mob is about to be hurt: false when a plugin cancelled.
-    pub(super) fn plugin_entity_damage(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
+    /// A mob is about to be hurt: how much, after plugins had their say (None: a plugin
+    /// cancelled).
+    pub(super) fn plugin_entity_damage(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> Option<f32> {
         if !self.plugins.wants(Ev::EntityDamage) {
-            return true;
+            return Some(amount);
         }
-        let Some(e) = self.api_entity(id) else { return true };
+        let Some(e) = self.api_entity(id) else { return Some(amount) };
         let cause = format!("minecraft:{}", kind.name());
-        self.with_plugins(|rt, h| rt.on_entity_damage(h, &e, amount, &cause, attacker)).unwrap_or(true)
+        self.with_plugins(|rt, h| rt.on_entity_damage(h, &e, amount, &cause, attacker)).unwrap_or(Some(amount))
     }
 
     /// A mob's death animation starts (entity event 3, which other entities use for

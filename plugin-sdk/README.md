@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.26.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.27.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -115,10 +115,12 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_consume` | a player finishes eating or drinking | yes |
 | `on_game_mode_change` | a player's game mode is about to change | yes |
 | `on_change_dimension` | a player arrived in another dimension | |
-| `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type) | yes |
+| `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type, `amount` is before armor) | `DamageOutcome::Cancel`, or another amount (`Change`) |
 | `on_death`, `on_respawn` | a player died or came back | |
 | `on_entity_spawn` | a mob, dropped item, projectile or other entity appears | yes |
-| `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: yes |
+| `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: `Cancel`, or another amount (`Change`) |
+| `on_fish` | a player reels in a catch | `FishOutcome::Cancel` (an empty hook), or another item (`Replace`) |
+| `on_fish_wait` | a bobber starts to wait for a fish (`ticks`, with Lure counted) | another wait (`FishWaitOutcome::Change`) |
 | `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | |
 | `on_portal` | a player, mob or item is about to go through a portal (`to` is where it leads) | yes (it stays) |
 | `on_sign_change` | a player finished writing on a sign | yes, or other lines (`SignOutcome::Rewrite`) |
@@ -1523,9 +1525,10 @@ The [`examples/`](examples) folder shows all of this.
 
 - [`hello`](examples/hello/src/lib.rs) is the smallest plugin.
 - [`showcase`](examples/showcase/src/lib.rs) has commands with tab completion, a chat
-  filter, protected blocks, timers, kits and saved files.
+  filter, protected blocks, timers, kits and saved files. Falls do not hurt, cactuses
+  half as much, fish bite twice as fast, and cod comes out of the water cooked.
 - [`warden`](examples/warden/src/lib.rs) works with the world: homes kept in the store,
-  pets that nothing can hurt (falls and fire included), named and enchanted items,
+  pets that nothing can hurt (falls and fire included), tougher iron golems, named and enchanted items,
   containers, refused logins, mobs that may not spawn, TNT that breaks nothing and that
   dispensers will not fire, fire that does not spread, emerald blocks that pistons
   cannot move, items kept out of portals, a sign filter, secret books that stay

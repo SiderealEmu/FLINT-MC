@@ -275,6 +275,13 @@ def warden(op, user, out, folder):
     line = ''.join(r)
     expect('Excalibur' in line and 'minecraft:sharpness' in line and 'Forged by a plugin' in line and 'warden' in line, f'the game holds the item as vanilla data ({r})')
 
+    # Damage a plugin changes: iron golems take a quarter.
+    op.run(f'summon minecraft:iron_golem {x + 3} {fy} {z} {{NoAI:1b}}', 0.4)
+    op.run('damage @e[type=iron_golem,limit=1] 8 minecraft:generic', 0.4)
+    r = list(op.run('data get entity @e[type=iron_golem,limit=1] Health'))
+    expect(any('98.0f' in c for c in r), f'a plugin changes how much a mob is hurt ({r})')
+    op.run('kill @e[type=!player]')
+
     # Health, food, effects and experience.
     r = list(op.run('heal', 0.8))
     expect(any('Healed to 20 with 1 effect(s), level 1' in c for c in r), f'/heal sets health, effects and experience ({r})')
@@ -356,6 +363,34 @@ def warden(op, user, out, folder):
     expect(passed(op, 'if entity @a[name=PlugOp,gamemode=spectator]'), 'an operator may spectate')
     op.run('gamemode creative PlugOp', 0.4)
     op.run('home', 0.6)
+
+def fishing(op):
+    """The showcase plugin and a fishing rod: cod comes up cooked, two at a time."""
+    back = tuple(op.pos)
+    op.run('tp PlugOp 80.5 ~ 80.5', 0.6)
+    fy = int(round(op.pos[1]))
+    op.run(f'fill 77 {fy - 2} 82 83 {fy - 1} 88 minecraft:water', 0.5)
+    op.run('clear'); op.run('weather clear')
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:fishing_rod[enchantments={lure:5}]', 0.3)
+    count = lambda item: sum(int(n) for c in op.run(f'clear PlugOp minecraft:{item} 0') for n in re.findall(r'Found (\d+)', c))
+    casts = 0
+    # Half of all catches are cod: twenty casts without one are a chance in a million.
+    while casts < 20 and not count('cooked_cod') and not count('cod'):
+        casts += 1
+        yaw, pitch = op.look_at(80.5, fy + 1.0, 85.5)
+        op.events.clear()
+        op.use_item(yaw, pitch)
+        end = time.time() + 20
+        while time.time() < end and not any('fishing_bobber.splash' in str(e[1]) for e in op.events if e[0] == 'sound'):
+            op.pump(0.05)
+        op.use_item(yaw, pitch); op.pump(1.2)
+    cooked, raw = count('cooked_cod'), count('cod')
+    expect(cooked == 2 and raw == 0, f'a plugin changes what is on the hook ({cooked} cooked and {raw} raw cod after {casts} cast(s))')
+    op.run(f'fill 77 {fy - 2} 82 83 {fy - 2} 88 minecraft:dirt')
+    op.run(f'fill 77 {fy - 1} 82 83 {fy - 1} 88 minecraft:grass_block')
+    op.run('clear'); op.run('kill @e[type=item]')
+    op.run(f'tp PlugOp {back[0]} {back[1]} {back[2]}', 0.5)
 
 def server_log(folder):
     p = os.path.join(folder, 'flint.log')
@@ -2589,6 +2624,8 @@ def main():
     if has_atlas:
         atlas(op, out)
 
+    fishing(op)
+
     # Fall damage is cancelled (after spawn protection runs out): fall ten blocks.
     # Slimes spawn in flat worlds and would hurt a survival player too.
     op.run('kill @e[type=slime]')
@@ -2603,6 +2640,9 @@ def main():
     op.pump(0.5)
     saved = [c for c in op.chat if 'No fall damage here' in c]
     expect(saved and getattr(op, 'health', 20.0) == 20.0, f'the plugin cancels fall damage ({saved}, health {getattr(op, "health", None)})')
+    # A cactus takes half of what it would.
+    op.run('damage PlugOp 8 minecraft:cactus', 0.4)
+    expect(getattr(op, 'health', 20.0) == 16.0, f'the plugin halves what a cactus does (health {getattr(op, "health", None)})')
     op.run('gamemode creative')
     # Other damage still happens: /kill reaches the plugin's death event.
     op.run('kill PlugUser', 0.6)

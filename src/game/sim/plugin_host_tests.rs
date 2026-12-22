@@ -1,9 +1,13 @@
 //! Calls plugins make on the game (`plugin::Host` for `Sim`) that read or change the world
 //! directly. On the flat test world (grass top at y = -61).
 
+use super::environment_tests::join;
 use super::redstone_tests::{sim, st, stack};
 use super::update::*;
 use super::*;
+use crate::game::mob::Action;
+use crate::game::mob::projectile as pj;
+use crate::game::mob::view::Region;
 use crate::plugin::{self as pl, Host};
 
 fn at(x: i32, y: i32, z: i32) -> pl::BlockPos {
@@ -281,6 +285,106 @@ fn plugins_draw_their_own_maps() {
     assert!(decos.contains("Home") && decos.contains("rot: 12") && decos.contains("y: 127"), "one marker, no carrier: {decos}");
     let sent = std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(&**e, Event::MapData(u) if u.id == mid)).count();
     assert!((1..=6).contains(&sent), "sent when it changed, not every tick: {sent}");
+}
+
+/// The example plugins `showcase` (halves what a cactus does, cod comes up cooked, bites
+/// come twice as fast) and `warden` (iron golems take a quarter, pets nothing) in the game.
+fn with_examples(s: &mut Sim, test: &str) -> bool {
+    let Some(rt) = pl::runtime_tests::load(test, &["showcase", "warden"]) else { return false };
+    s.plugins.replace(Some(rt));
+    s.with_plugins(|rt, h| rt.enable_all(h));
+    true
+}
+
+/// The damage a plugin puts in place of a hit is what the player or mob takes, whichever
+/// way the hit came.
+#[test]
+fn plugins_change_how_much_a_hit_hurts() {
+    let mut s = sim("plugin_damage");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    if !with_examples(&mut s, "sim-damage") {
+        return;
+    }
+    let p = s.players.get_mut(&id).unwrap();
+    p.spawn_protection = 0;
+    p.invulnerable = 0;
+    assert!(s.hurt(id, 6.0, DamageKind::Cactus, None, 0.0));
+    assert_eq!(s.players[&id].health, 17.0);
+    s.players.get_mut(&id).unwrap().invulnerable = 0;
+    assert!(!s.hurt(id, 6.0, DamageKind::Fall, None, 6.0), "cancelled");
+    assert!(s.hurt(id, 6.0, DamageKind::Generic, None, 0.0));
+    assert_eq!(s.players[&id].health, 11.0);
+
+    // A mob, hurt by a command or a plugin, by another mob and by a player.
+    let golem = s.summon("iron_golem", [2.5, -60.0, 0.5]).unwrap();
+    let health = |s: &Sim| s.mobs.list[&golem].health;
+    let rest = |s: &mut Sim| s.mobs.list.get_mut(&golem).unwrap().invulnerable_time = 0;
+    assert_eq!(health(&s), 100.0);
+    assert!(s.hurt_mob(golem, 8.0, DamageKind::Generic, None));
+    assert_eq!(health(&s), 98.0);
+    rest(&mut s);
+    let (env, scene, world) = (s.mob_env(), s.mob_scene(), s.world.clone());
+    let hit = Action::Hurt { target: golem, amount: 8.0, damage: mob::Damage::of(DamageKind::Generic), knockback: None, event_only: false, on_hit: Default::default() };
+    s.run_mob_actions(&env, &scene, &Region::new(&world), vec![hit]);
+    assert_eq!(health(&s), 96.0);
+    rest(&mut s);
+    s.attack_mob(id, golem);
+    let fist = 96.0 - health(&s);
+    assert!(fist > 0.0 && fist <= 0.25, "a fist does 1 at most: {fist}");
+}
+
+/// Plugins hear when a bobber starts to wait and may shorten it, and what is on the hook
+/// is what they leave there.
+#[test]
+fn plugins_change_bites_and_catches() {
+    let mut s = sim("plugin_fishing");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    if !with_examples(&mut s, "sim-fishing") {
+        return;
+    }
+    let at = [0.5, -60.0, 6.5];
+    assert_eq!(s.plugin_fish_wait(id, at, 400), 200);
+    assert_eq!(s.plugin_fish_wait(id, at, -50), -50, "nothing to wait for yet: it rolls again");
+    assert_eq!(s.plugin_fish(id, at, stack("cod", 1)).map(|i| (i.info().name, i.count)), Some(("cooked_cod", 2)));
+    assert!(s.plugin_fish(id, at, stack("pufferfish", 1)).is_none());
+    assert_eq!(s.plugin_fish(id, at, stack("salmon", 1)).unwrap().info().name, "salmon");
+
+    // With a real bobber: never more than half of vanilla's longest wait, and whatever
+    // comes up, no raw cod and no orb without a catch.
+    for x in -4..=4 {
+        for z in 3..=16 {
+            for y in -63..=-61 {
+                s.command_setblock([x, y, z], "water");
+            }
+        }
+    }
+    s.players.get_mut(&id).unwrap().inv.set(0, stack("fishing_rod", 1));
+    let mut cooked = 0;
+    for _ in 0..40 {
+        s.use_projectile_item(id, 0);
+        let h = s.fishing_hook_of(id).unwrap();
+        let mut waited = 0;
+        for _ in 0..80 {
+            s.tick += 1;
+            s.tick_projectiles();
+            waited = pj::hook(&s.mobs.list[&h]).unwrap().until_lured;
+            if waited > 0 {
+                break;
+            }
+        }
+        assert!((1..=300).contains(&waited), "{waited}");
+        pj::proj_mut(s.mobs.list.get_mut(&h).unwrap()).unwrap().hook.nibble = 10;
+        s.use_projectile_item(id, 0);
+        s.mobs.list.retain(|_, m| !m.removed);
+        let caught: Vec<_> = s.entities.values().filter_map(|e| if let Body::Item { stack, .. } = &e.body { Some(stack.info().name) } else { None }).collect();
+        let orbs = s.entities.values().filter(|e| matches!(e.body, Body::Xp { .. })).count();
+        assert_eq!(caught.len(), orbs);
+        assert!(!caught.contains(&"cod") && !caught.contains(&"pufferfish"), "{caught:?}");
+        cooked += caught.iter().filter(|c| **c == "cooked_cod").count();
+        s.entities.clear();
+        s.players.get_mut(&id).unwrap().inv.set(0, stack("fishing_rod", 1));
+    }
+    assert!(cooked > 0, "half of vanilla's catches are cod");
 }
 
 /// What a block is like, as vanilla has it, a plugin's own blocks included.

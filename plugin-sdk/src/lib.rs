@@ -61,6 +61,19 @@ pub use bindings::flint::plugin::types::{
     WornLook,
 };
 
+pub use bindings::flint::plugin::types::{DamageOutcome, FishOutcome, FishWaitOutcome};
+
+/// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
+impl From<Outcome> for DamageOutcome {
+    fn from(o: Outcome) -> DamageOutcome {
+        match o {
+            Outcome::Unhandled => DamageOutcome::Unhandled,
+            Outcome::Allow => DamageOutcome::Allow,
+            Outcome::Cancel => DamageOutcome::Cancel,
+        }
+    }
+}
+
 /// What a plugin can ask of the server.
 pub mod server {
     pub use crate::bindings::flint::plugin::server::*;
@@ -77,6 +90,7 @@ pub mod prelude {
         LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player, Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner,
         ScreenPicture, SignOutcome, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WornLook,
     };
+    pub use crate::{DamageOutcome, FishOutcome, FishWaitOutcome};
     pub use crate::{block_property, db, http, permission};
 }
 
@@ -225,9 +239,20 @@ pub trait Plugin: 'static {
     fn on_book_sign(&mut self, player: Player, title: String, pages: Vec<String>) -> Outcome {
         Outcome::Unhandled
     }
-    /// A player is about to take damage (cancellable).
-    fn on_damage(&mut self, player: Player, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
-        Outcome::Unhandled
+    /// A player is about to take damage (cancellable). `amount` is before armor, shields
+    /// and effects; [`DamageOutcome::Change`] hurts them that much instead.
+    fn on_damage(&mut self, player: Player, amount: f32, cause: String, attacker: Option<i32>) -> DamageOutcome {
+        DamageOutcome::Unhandled
+    }
+    /// A player reels in a catch (`at`: where the bobber floats). Cancel for an empty hook,
+    /// or put something else on it.
+    fn on_fish(&mut self, player: Player, at: Location, item: ItemStack) -> FishOutcome {
+        FishOutcome::Unhandled
+    }
+    /// A player's bobber starts to wait for a fish, which comes near in about `ticks`.
+    /// Answer with fewer for faster fishing.
+    fn on_fish_wait(&mut self, player: Player, at: Location, ticks: u32) -> FishWaitOutcome {
+        FishWaitOutcome::Unhandled
     }
     /// A player died.
     fn on_death(&mut self, player: Player, message: String) -> Outcome {
@@ -242,9 +267,9 @@ pub trait Plugin: 'static {
         Outcome::Unhandled
     }
     /// A mob is about to take damage from anything, falls, fire and drowning included
-    /// (cancellable). Players have [`Plugin::on_damage`].
-    fn on_entity_damage(&mut self, entity: Entity, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
-        Outcome::Unhandled
+    /// (cancellable, and the amount can be changed). Players have [`Plugin::on_damage`].
+    fn on_entity_damage(&mut self, entity: Entity, amount: f32, cause: String, attacker: Option<i32>) -> DamageOutcome {
+        DamageOutcome::Unhandled
     }
     /// A mob died. Players have [`Plugin::on_death`].
     fn on_entity_death(&mut self, entity: Entity, killer: Option<i32>) -> Outcome {
@@ -1998,8 +2023,8 @@ pub mod rt {
         fn on_move(player: Player, from: Location, to: Location) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_move(player, from, to))
         }
-        fn on_damage(player: Player, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
-            with(Outcome::Unhandled, |p| p.on_damage(player, amount, cause, attacker))
+        fn on_damage(player: Player, amount: f32, cause: String, attacker: Option<i32>) -> DamageOutcome {
+            with(DamageOutcome::Unhandled, |p| p.on_damage(player, amount, cause, attacker))
         }
         fn on_death(player: Player, message: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_death(player, message))
@@ -2040,6 +2065,12 @@ pub mod rt {
         fn on_sign_change(player: Player, pos: BlockPos, front: bool, lines: Vec<String>) -> SignOutcome {
             with(SignOutcome::Unhandled, |p| p.on_sign_change(player, pos, front, lines))
         }
+        fn on_fish(player: Player, at: Location, item: ItemStack) -> FishOutcome {
+            with(FishOutcome::Unhandled, |p| p.on_fish(player, at, item))
+        }
+        fn on_fish_wait(player: Player, at: Location, ticks: u32) -> FishWaitOutcome {
+            with(FishWaitOutcome::Unhandled, |p| p.on_fish_wait(player, at, ticks))
+        }
         fn on_book_sign(player: Player, title: String, pages: Vec<String>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_book_sign(player, title, pages))
         }
@@ -2073,8 +2104,8 @@ pub mod rt {
         fn on_entity_spawn(entity: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_entity_spawn(entity))
         }
-        fn on_entity_damage(entity: Entity, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
-            with(Outcome::Unhandled, |p| p.on_entity_damage(entity, amount, cause, attacker))
+        fn on_entity_damage(entity: Entity, amount: f32, cause: String, attacker: Option<i32>) -> DamageOutcome {
+            with(DamageOutcome::Unhandled, |p| p.on_entity_damage(entity, amount, cause, attacker))
         }
         fn on_entity_death(entity: Entity, killer: Option<i32>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_entity_death(entity, killer))
