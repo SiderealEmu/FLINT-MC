@@ -361,6 +361,8 @@ mod trader_tests;
 #[cfg(test)]
 mod golem_tests;
 #[cfg(test)]
+mod customs_tests;
+#[cfg(test)]
 mod illager_tests;
 #[cfg(test)]
 mod evoker_tests;

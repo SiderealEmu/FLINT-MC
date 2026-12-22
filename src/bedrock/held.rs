@@ -555,7 +555,7 @@ impl Told {
         self.live |= glides || pose.eye != [false; 2];
         self.from = std::mem::replace(&mut self.pose, pose);
         // (Gliding for no time is being there.)
-        self.glide = if glides { Some(Glide { nth, wait, time }) } else { self.glide.map(|g| Glide { nth, time: 0.001, wait: -1.0, ..g }) };
+        self.glide = if glides { Some(Glide { nth, wait, time }) } else { self.glide.map(|_| Glide { nth, time: 0.001, wait: -1.0 }) };
     }
 
     /// The packet that sets the pose.
