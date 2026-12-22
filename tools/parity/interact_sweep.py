@@ -358,7 +358,7 @@ def one_by_one(out, stage, files, runs):
                 r.cmd(f"clear {ME}")
                 r.cmd(f"item replace entity {ME} weapon.mainhand with {item} 5")
                 stage.use([i])
-                time.sleep(0.002)
+                time.sleep(0.015)  # (what is told at the end of the tick)
                 with stage.me.lock:
                     said.append(sorted(stage.me.log.pop(None, [])))
                 said[-1] += inventory(r)

@@ -1526,6 +1526,9 @@ identity, so a login naming a player who is already on the console is taken as a
   of each kind, without wits of its own, in 27 kinds of places (sun, rain, water, lava, both
   fires, magma, cactus, powder snow, cobwebs, cauldrons, wither roses, the void...) and compares
   everything it saves up to 340 ticks later, over several runs.
+- **Who fights whom.** [`tools/parity/pair_sweep.py`](../tools/parity/pair_sweep.py) shuts every
+  kind of mob in a dark room with every other kind (3,403 pairs, 144 rooms at a time) and compares
+  who has lost how much after two, five and ten seconds, and how far apart they stand.
 - **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
   one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
   dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those
