@@ -435,6 +435,8 @@ mod dragon_fight_tests;
 #[cfg(test)]
 mod loot_place_tests;
 #[cfg(test)]
+mod trigger_tests;
+#[cfg(test)]
 mod gateway_tests;
 #[cfg(test)]
 mod explore_tests;
@@ -685,7 +687,7 @@ struct Sim {
     /// The world's random sequences (loot and `/random`).
     sequences: Arc<super::sequences::Sequences>,
     /// The click on a block being handled did something (`use_item_on`).
-    block_answered: bool,
+    block_answered: Option<(usize, [i32; 3], ItemStack)>,
     /// The hand of the right click being handled, for the swing it ends in (sim/arm.rs).
     click: arm::Click,
     /// World clocks (day/night) and weather.
@@ -865,7 +867,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: false, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), debug: Default::default(), parking: false };
+        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), debug: Default::default(), parking: false };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -2169,7 +2171,7 @@ impl Sim {
             return;
         }
         // Initial state, sent after the connection has its join reply.
-        p.inv.all_dirty();
+        p.inv.begin();
         p.health_dirty = true;
         p.xp_dirty = true;
         // A resumed client may have picked another slot meanwhile: its own word comes next.
@@ -2953,16 +2955,20 @@ impl Sim {
                     }
                 }
             }
-            if p.inv.dirty != 0 || p.inv.cursor_dirty {
+            let screen = if p.menu.kind == MenuKind::Inventory { 0 } else { p.menu.window };
+            let news = p.inv.take_changed(screen, screen == 0 || p.menu.slots.last().is_some_and(|s| matches!(s.at, menu::At::Inv(_))));
+            if news != 0 {
+                inv_changed.push((p.snap.id, news));
                 // Vanilla's inventory_changed trigger: new items may teach recipes.
-                let changed: Vec<u16> = (0..41).filter(|&i| p.inv.dirty & (1u64 << i) != 0 && !p.inv.slots[i].is_empty()).map(|i| p.inv.slots[i].id).collect();
+                let changed: Vec<u16> = (0..41).filter(|&i| news & (1u64 << i) != 0 && !p.inv.slots[i].is_empty()).map(|i| p.inv.slots[i].id).collect();
                 if !changed.is_empty() {
                     let new = p.book.check_inventory(&p.inv, &changed);
                     if !new.is_empty() {
                         p.send(Event::RecipesUnlocked(new));
                     }
                 }
-                inv_changed.push((p.snap.id, p.inv.dirty & ((1u64 << inventory::CRAFT) - 1)));
+            }
+            if p.inv.dirty != 0 || p.inv.cursor_dirty {
                 let (slots, cursor) = p.inv.take_dirty();
                 let slots = slots.into_iter().map(|i| (i as u8, p.inv.slots[i].clone())).collect();
                 let cursor = cursor.then(|| p.inv.cursor.clone());
@@ -3027,9 +3033,7 @@ impl Sim {
         }
         // Advancements (commands/triggers.rs): inventory_changed for each changed slot.
         for (id, mask) in inv_changed {
-            if mask != 0 {
-                self.adv_inventory_changed(id, mask);
-            }
+            self.adv_inventory_changed(id, mask);
         }
     }
 
@@ -3435,19 +3439,15 @@ impl Sim {
     fn use_item_on(&mut self, id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool) {
         let in_hand = |s: &Sim| s.players.get(&id).map(|p| if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }.clone()).unwrap_or_default();
         let before = in_hand(self);
-        self.block_answered = false;
+        self.block_answered = None;
         (self.click.done, self.click.item) = (false, false);
         self.click_block(id, hand, x, y, z, face, cursor, sneaking);
         if self.click.done && self.click.item {
             let slot = self.players.get(&id).map_or(0, |p| if hand == 0 { p.inv.selected } else { inventory::OFFHAND });
             self.after_use(id, slot, &before, false);
         }
-        if std::mem::take(&mut self.block_answered) {
-            // What is left of the stack that was used (nothing, if it became something else).
-            let left = in_hand(self);
-            let left = if left.id == before.id { left } else { ItemStack::EMPTY };
-            self.adv_block_used(id, commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], &left);
-        }
+        // (What is left of the stack that was used: nothing, if it became something else.)
+        self.adv_click_over(id, |s| Some(in_hand(s)).filter(|left| left.id == before.id).unwrap_or(ItemStack::EMPTY));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3475,7 +3475,7 @@ impl Sim {
             // Spectators can look into containers, nothing else.
             if let Some(kind) = menu::screen_of(registry().block_of(world.get_block(x, y, z)).name) {
                 self.open_screen(id, kind, [x, y, z]);
-                self.block_answered = true;
+                self.block_answered = Some((commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], ItemStack::EMPTY));
             }
             return;
         }
@@ -3487,8 +3487,8 @@ impl Sim {
         // Beds and respawn anchors (bed.rs); `pass`: the block passed, the item is used.
         let pass = if !sneaking || both_empty {
             match self.respawn_block_use(id, hand, slot, [x, y, z], clicked) {
-                Some(interact::Use::Done) => return self.adv_used_on_block(id, [x, y, z], &stack),
-                Some(interact::Use::Bare) => return self.adv_block_answers(id, [x, y, z]),
+                Some(interact::Use::Done) => return self.adv_used_on_block([x, y, z], &stack),
+                Some(interact::Use::Bare) => return self.adv_block_answers([x, y, z]),
                 Some(interact::Use::Pass) => true,
                 None => false,
             }
@@ -3498,29 +3498,29 @@ impl Sim {
         // Block interactions first (doors, gates...), unless sneaking with something in hand.
         if (!sneaking || both_empty) && !pass {
             if self.use_on_fire_block(id, slot, [x, y, z], clicked) {
-                return self.adv_used_on_block(id, [x, y, z], &stack);
+                return self.adv_used_on_block([x, y, z], &stack);
             }
             // `FenceBlock.useWithoutItem`: a click on a fence ties what the player holds on
             // leads to it.
             if hand == 0 && mob::decor::knot::is_fence(clicked) && self.bind_player_mobs(id, [x, y, z]) {
                 self.swing(id);
-                return self.adv_block_answers(id, [x, y, z]);
+                return self.adv_block_answers([x, y, z]);
             }
             // Signs and the other blocks of interact.rs answer the click themselves.
             match self.block_use(id, hand, slot, [x, y, z], clicked, face, cursor) {
-                interact::Use::Done => return self.adv_used_on_block(id, [x, y, z], &stack),
-                interact::Use::Bare => return self.adv_block_answers(id, [x, y, z]),
+                interact::Use::Done => return self.adv_used_on_block([x, y, z], &stack),
+                interact::Use::Bare => return self.adv_block_answers([x, y, z]),
                 interact::Use::Pass => {}
             }
             // Command blocks hand their data to operators in creative mode (cmdblock.rs).
             if self.command_block_use(id, [x, y, z], clicked) || self.game_master_block_use(id, [x, y, z], clicked) {
                 self.swing_java(id);
-                return self.adv_block_answers(id, [x, y, z]);
+                return self.adv_block_answers([x, y, z]);
             }
             if let Some(kind) = menu::screen_of(registry().block_of(clicked).name) {
                 self.open_screen(id, kind, [x, y, z]);
                 self.swing_java(id);
-                return self.adv_block_answers(id, [x, y, z]);
+                return self.adv_block_answers([x, y, z]);
             }
             let may_build = self.players.get(&id).is_some_and(|p| p.gamemode != 2);
             if self.redstone_use([x, y, z], clicked, may_build) {
@@ -3528,19 +3528,19 @@ impl Sim {
                 if kind::of(clicked) != Kind::Button || !kind::get_bool(clicked, "powered") {
                     self.swing_java(id);
                 }
-                return self.adv_block_answers(id, [x, y, z]);
+                return self.adv_block_answers([x, y, z]);
             }
             if self.vault_use(id, slot, [x, y, z], clicked) {
                 self.swing_server(id);
-                return self.adv_used_on_block(id, [x, y, z], &stack);
+                return self.adv_used_on_block([x, y, z], &stack);
             }
             if self.bell_use([x, y, z], clicked, face, cursor[1] as f64) {
                 self.swing(id);
-                return self.adv_block_answers(id, [x, y, z]);
+                return self.adv_block_answers([x, y, z]);
             }
             if self.plant_use([x, y, z], clicked, &stack, Some(id)) {
                 self.swing(id);
-                return self.adv_block_answers(id, [x, y, z]);
+                return self.adv_block_answers([x, y, z]);
             }
             // `RedStoneOreBlock.useItemOn`: the ore lights up; a block in hand is still
             // placed, any other item is not used.
@@ -3548,7 +3548,7 @@ impl Sim {
                 self.redstone_ore_interact([x, y, z]);
                 if stack.info().block == crate::data::items::NONE {
                     self.swing(id);
-                    return self.adv_used_on_block(id, [x, y, z], &stack);
+                    return self.adv_used_on_block([x, y, z], &stack);
                 }
             }
             if let Some(changes) = place::interact(&world, x, y, z, clicked, &c) {
@@ -3572,7 +3572,7 @@ impl Sim {
                     self.game_event_at(if open { GameEvent::BlockOpen } else { GameEvent::BlockClose }, [x, y, z], GameCtx::by(id));
                 }
                 self.swing_java(id);
-                return self.adv_block_answers(id, [x, y, z]);
+                return self.adv_block_answers([x, y, z]);
             }
         }
         if stack.is_empty() || self.item_cools(id, hand) {
@@ -3585,7 +3585,7 @@ impl Sim {
         self.click.item = true;
         if self.map_on_banner(&stack, [x, y, z], clicked) {
             self.swing(id);
-            return self.adv_used_on_block(id, [x, y, z], &stack);
+            return self.adv_used_on_block([x, y, z], &stack);
         }
         let info = stack.info();
         if self.compass_use_on(id, slot, [x, y, z], clicked) {
@@ -3594,41 +3594,46 @@ impl Sim {
         if info.name == "debug_stick" {
             self.debug_stick(id, slot, [x, y, z], true);
             if self.game_master(id) {
-                self.adv_used_on_block(id, [x, y, z], &stack);
+                self.adv_used_on_block([x, y, z], &stack);
             }
             return;
         }
-        if self.light_tnt_with_item(id, slot, [x, y, z], clicked) || self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
-            return self.adv_used_on_block(id, [x, y, z], &stack);
+        if self.light_tnt_with_item(id, slot, [x, y, z], clicked) {
+            return self.adv_used_on_block([x, y, z], &stack);
+        }
+        match self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
+            Some(true) => return self.adv_used_on_block([x, y, z], &stack),
+            Some(false) => return,
+            None => {}
         }
         if info.name == "brush" {
             // `BrushItem.useOn` (brush.rs).
             self.brush_use_on(id, hand, [x, y, z], face);
-            return self.adv_used_on_block(id, [x, y, z], &stack);
+            return self.adv_used_on_block([x, y, z], &stack);
         }
         if mob::own::hatched_by(&stack).is_some() {
             self.use_spawn_egg(id, slot, [x, y, z], clicked, face);
-            return self.adv_used_on_block(id, [x, y, z], &stack);
+            return self.adv_used_on_block([x, y, z], &stack);
         }
         if info.name == "end_crystal" {
             if self.use_end_crystal(id, slot, [x, y, z], clicked) {
-                self.adv_used_on_block(id, [x, y, z], &stack);
+                self.adv_used_on_block([x, y, z], &stack);
             }
             return;
         }
         if info.name == "firework_rocket" {
             if self.use_firework_on(id, hand, [x, y, z], face, cursor) {
-                self.adv_used_on_block(id, [x, y, z], &stack);
+                self.adv_used_on_block([x, y, z], &stack);
             }
             return;
         }
         if info.name == "ender_eye" && self.use_ender_eye_on(id, slot, [x, y, z]) {
-            return self.adv_used_on_block(id, [x, y, z], &stack);
+            return self.adv_used_on_block([x, y, z], &stack);
         }
         if Self::hanging_of_item(info.name).is_some() {
             // `HangingEntityItem.useOn`: item frames and paintings go on the clicked face.
             if self.use_hanging_item(id, hand, [x, y, z], face) {
-                self.adv_used_on_block(id, [x, y, z], &stack);
+                self.adv_used_on_block([x, y, z], &stack);
             }
             return;
         }
@@ -3636,28 +3641,28 @@ impl Sim {
             // `LeadItem.useOn` (the fence itself passed: sneaking, or the off hand).
             if self.bind_player_mobs(id, [x, y, z]) {
                 self.swing_server(id);
-                self.adv_used_on_block(id, [x, y, z], &stack);
+                self.adv_used_on_block([x, y, z], &stack);
             }
             return;
         }
         if info.name == "armor_stand" {
             // `ArmorStandItem.useOn`.
             if self.use_armor_stand_item(id, hand, [x, y, z], face) {
-                self.adv_used_on_block(id, [x, y, z], &stack);
+                self.adv_used_on_block([x, y, z], &stack);
             }
             return;
         }
         if info.name.ends_with("_cushion") {
             // `CushionItem.useOn`.
             if self.use_cushion_item(id, hand, [x, y, z], face, cursor) {
-                self.adv_used_on_block(id, [x, y, z], &stack);
+                self.adv_used_on_block([x, y, z], &stack);
             }
             return;
         }
         if mob::vehicle::minecart::of_item(info.name).is_some() {
             // `MinecartItem.useOn`: on a rail it sets its cart down, elsewhere nothing.
             if self.use_minecart_item(id, hand, [x, y, z]) {
-                self.adv_used_on_block(id, [x, y, z], &stack);
+                self.adv_used_on_block([x, y, z], &stack);
             }
             return;
         }
@@ -3699,7 +3704,7 @@ impl Sim {
             };
             if used {
                 self.award_item_stat(id, super::stats::USED, stack.id, 1);
-                self.adv_used_on_block(id, [x, y, z], &stack);
+                self.adv_used_on_block([x, y, z], &stack);
                 if let Some(p) = self.players.get_mut(&id) {
                     if p.gamemode != 1 {
                         let mut s = p.inv.slots[slot].clone();
@@ -3731,7 +3736,7 @@ impl Sim {
             if self.players.get(&id).is_some_and(|p| p.using.is_some()) {
                 self.click.done = true;
                 self.award_item_stat(id, super::stats::USED, stack.id, 1);
-                self.adv_used_on_block(id, [x, y, z], &stack);
+                self.adv_used_on_block([x, y, z], &stack);
             }
         }
     }
@@ -3742,6 +3747,7 @@ impl Sim {
         let info = stack.info();
         // A plugin block's item places its block (the item itself is a plain carrier).
         let plugin_block = crate::plugin::content::get().and_then(|c| c.placed_by(&stack));
+        let snow = info.name == "powder_snow_bucket";
         let (block, wall_block) = plugin_block.map_or((info.block, info.wall_block), |s| (s, items::NONE));
         if block == items::NONE {
             return;
@@ -3767,30 +3773,44 @@ impl Sim {
         for (cx, cy, cz, s) in changes {
             self.set_block(cx, cy, cz, s, true);
         }
-        let stack = self.placed_item_data(id, [main.0, main.1, main.2], stack);
-        self.apply_item_to_block(main.0, main.1, main.2, &stack);
-        // Vanilla `setPlacedBy`.
-        self.diode_placed([main.0, main.1, main.2]);
-        if kind::of(main.3) == Kind::Crafter && kind::get_bool(main.3, "triggered") {
-            self.schedule_block([main.0, main.1, main.2], kind::block(main.3), 4, redstone::prio::NORMAL);
-            self.crafter_set_triggered([main.0, main.1, main.2], true);
-        }
-        self.block_placed_by(id, [main.0, main.1, main.2], &stack);
-        self.wither_skull_placed([main.0, main.1, main.2]);
-        self.command_block_placed([main.0, main.1, main.2], &stack);
-        self.structure_block_placed(id, [main.0, main.1, main.2]);
-        self.place_sound(id, [main.0, main.1, main.2], main.3);
-        self.game_event_at(GameEvent::BlockPlace, [main.0, main.1, main.2], GameCtx::by_block(Some(id), main.3));
-        // `BlockItem.place` (placed_block), then `ItemStack.useOn` (item_used_on_block).
-        self.adv_block_used(id, commands::triggers::kind::PLACED_BLOCK, [main.0, main.1, main.2], &stack);
-        self.adv_used_on_block(id, [c.x, c.y, c.z], &stack);
+        let at = [main.0, main.1, main.2];
+        // (The last block of a golem is gone by now.)
+        let stack = if kind::block(self.bs(at)) == kind::block(main.3) {
+            let stack = self.placed_item_data(id, at, stack);
+            self.apply_item_to_block(main.0, main.1, main.2, &stack);
+            // Vanilla `setPlacedBy`.
+            self.diode_placed(at);
+            if kind::of(main.3) == Kind::Crafter && kind::get_bool(main.3, "triggered") {
+                self.schedule_block(at, kind::block(main.3), 4, redstone::prio::NORMAL);
+                self.crafter_set_triggered(at, true);
+            }
+            self.block_placed_by(id, at, &stack);
+            self.wither_skull_placed(at);
+            self.command_block_placed(at, &stack);
+            self.structure_block_placed(id, at);
+            self.adv_block_used(id, commands::triggers::kind::PLACED_BLOCK, at, &stack);
+            if snow {
+                self.powder_snow_sound(Some(id), at);
+            } else {
+                self.place_sound(id, at, main.3);
+            }
+            self.game_event_at(GameEvent::BlockPlace, at, GameCtx::by_block(Some(id), main.3));
+            stack
+        } else {
+            let there = self.bs(at);
+            self.place_sound(id, at, there);
+            self.game_event_at(GameEvent::BlockPlace, at, GameCtx::by_block(Some(id), there));
+            stack
+        };
+        self.adv_used_on_block([c.x, c.y, c.z], &stack);
         // `ItemStack.useOn`: an item that did something to a block counts as used.
         self.award_item_stat(id, super::stats::USED, stack.id, 1);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode != 1 {
             let mut s = p.inv.slots[slot].clone();
             s.shrink(1);
-            p.inv.set(slot, s);
+            // (`SolidBucketItem`)
+            p.inv.set(slot, if snow { ItemStack::new(items::item_id("bucket").unwrap(), 1) } else { s });
         }
         if plugin_block.is_some() {
             // A Java client does not know this item places a block: it neither swings
@@ -4094,7 +4114,7 @@ impl Sim {
         let Some(amount) = self.plugin_damage(id, amount, kind, attacker) else { return false };
         self.wake_up(id);
         // What the advancement triggers see of the damage (the shooter, the direct entity).
-        let blow = mob::Damage { kind, attacker, direct: from.and_then(|f| f.direct_living).or(near), pos: None, breach: 0 };
+        let blow = mob::Damage { kind, attacker, direct: shot.or(from.and_then(|f| f.direct_living)).or(near), pos: None, breach: 0 };
         let original = amount;
         // A raised shield takes what it can (`applyItemBlocking`).
         let blocked = self.apply_item_blocking(id, amount, kind, attacker, from);
@@ -4128,9 +4148,13 @@ impl Sim {
         // `LivingEntity.resolveMobResponsibleForDamage`, of blows on a shield too: who hit it
         // last is what tamed animals and neutral mobs read.
         let now = self.world.game_time();
-        if let Some(a) = attacker.filter(|_| !kind.no_anger()) {
-            p.hurt_by = Some((a, now));
+        if let Some(a) = attacker {
+            if !kind.no_anger() {
+                p.hurt_by = Some((a, now));
+            }
+            self.player_to_blame(id, a, now);
         }
+        let Some(p) = self.players.get_mut(&id) else { return false };
         // Fully blocked: no harm, and the attacker's hit "failed" (no knockback, an arrow
         // bounces off). Others hear both the block and the hurt.
         if let Some(b) = blocked.filter(|_| amount <= 0.0) {
@@ -4151,6 +4175,11 @@ impl Sim {
                     damage_item(p, slot, wear);
                 }
             }
+        }
+        // (Told before the harm is done.)
+        self.adv_worn(id);
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        if armor_applies {
             let armor = p.attr(super::attribute::ARMOR) as f32;
             let tough = p.attr(super::attribute::ARMOR_TOUGHNESS) as f32;
             let f = 2.0 + tough / 4.0;
@@ -4202,18 +4231,19 @@ impl Sim {
             self.entity_game_event(GameEvent::EntityDamage, id);
         }
         if dead {
-            self.die(id, kind, attacker);
+            self.die(id, &blow);
             if full && self.players.get(&id).is_some_and(|p| p.dead) {
                 self.player_hurt_sound(id, kind, true);
             }
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
-        self.struck(id, &mob::Damage { direct: shot.or(blow.direct), ..blow });
+        self.struck(id, &blow);
         self.player_infested(id);
         true
     }
 
-    fn die(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>) {
+    fn die(&mut self, id: i32, blow: &mob::Damage) {
+        let kind = blow.kind;
         let keep = self.s.keep_inventory;
         if self.use_totem(id, kind) {
             return;
@@ -4223,10 +4253,7 @@ impl Sim {
         // The open screen closes: cursor and grid go back in first.
         self.close_screen(id, true);
         // Statistics (sim/stats.rs): what killed the player, the death, and the killer's kill.
-        // The credit goes to whoever hurt the player in the last 100 ticks, also when
-        // something else struck the last blow (vanilla `getKillCredit`).
-        let now = self.world.game_time();
-        let credit = attacker.or_else(|| self.players.get(&id).and_then(|p| p.hurt_by).filter(|&(_, t)| now.saturating_sub(t) <= 100).map(|(a, _)| a));
+        let credit = self.kill_credit(id);
         let killer_type = credit.and_then(|a| if self.players.contains_key(&a) { Some(items::entity_type("player")) } else { self.mobs.list.get(&a).map(|m| m.ty as i32) });
         // Scoreboard criteria (commands/scores.rs): deathCount, then the killer's kills.
         self.death_scores(id);
@@ -4235,7 +4262,7 @@ impl Sim {
             self.kill_stats(a, items::entity_type("player"));
             self.kill_scores(a, id);
         }
-        self.adv_player_died(id, credit, kind, attacker);
+        self.adv_player_died(id, credit, blow);
         // `ServerPlayer.die`: the death message (sim/commands/deaths.rs), empty on the death
         // screen when the rule hides it.
         let shown = self.s.show_death_messages;
@@ -4267,7 +4294,7 @@ impl Sim {
             }
             p.inv.all_dirty();
             xp = p.death_xp();
-            fx_xp = attacker;
+            fx_xp = blow.attacker;
             p.xp_level = 0;
             p.xp_progress = 0.0;
             p.xp_total = 0;
@@ -4306,11 +4333,14 @@ impl Sim {
         let (to, [sx, sy, sz], spawn_yaw, spawn_pitch) = self.respawn_target(id, true, true);
         // Back before the body was gone: its effects end now (`Player.remove`).
         self.player_effects_end(id);
-        self.clear_effects(id);
+        self.take_effects(id);
+        self.adv_levitates(id, false);
         let keep = self.s.keep_inventory;
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
         p.age = 0;
+        // (A new body knows nothing of the last one's fights.)
+        (p.last_damage, p.hurt_by, p.hurt_by_player, p.hurt_mob) = (None, None, None, None);
         // (`restoreFrom`: the score goes with the inventory.)
         if !keep && p.gamemode != 3 {
             p.score = 0;
@@ -4331,7 +4361,7 @@ impl Sim {
         p.spawn_protection = 60;
         p.health_dirty = true;
         p.xp_dirty = true;
-        p.inv.all_dirty();
+        p.inv.begin();
         p.snap.equipment = Arc::new(p.equipment());
         // Others see the new body whole (not with the health it died with).
         p.snap.look = Arc::new(p.look());

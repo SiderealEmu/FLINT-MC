@@ -12,17 +12,8 @@ use crate::game::predicate::{self as pred, Bounds, Cond, DamagePred, Distance, D
 use crate::nbt::Tag;
 use crate::world::dim::Dim;
 
-/// Trigger types of 26.4.1 (registry `minecraft:trigger_type`).
-pub(super) const TRIGGERS: [&str; 58] = [
-    "allay_drop_item_on_block", "any_block_use", "avoid_vibration", "bee_nest_destroyed", "bred_animals", "brewed_potion", "changed_dimension", "channeled_lightning",
-    "construct_beacon", "consume_item", "crafter_recipe_crafted", "cured_zombie_villager", "default_block_use", "effects_changed", "enchanted_item", "enter_block",
-    "entity_hurt_player", "entity_killed_player", "fall_after_explosion", "fall_from_height", "filled_bucket", "fishing_rod_hooked", "hero_of_the_village", "impossible",
-    "inventory_changed", "item_durability_changed", "item_used_on_block", "kill_mob_near_sculk_catalyst", "killed_by_arrow", "levitation", "lightning_strike", "location",
-    "nether_travel", "placed_block", "player_generates_container_loot", "player_hurt_entity", "player_interacted_with_entity", "player_killed_entity", "player_sheared_equipment",
-    "recipe_crafted", "recipe_unlocked", "ride_entity_in_lava", "shot_crossbow", "slept_in_bed", "slide_down_block", "spear_mobs", "started_riding", "summoned_entity",
-    "tame_animal", "target_hit", "thrown_item_picked_up_by_entity", "thrown_item_picked_up_by_player", "tick", "used_ender_eye", "used_totem", "using_item", "villager_trade",
-    "voluntary_exile",
-];
+pub(super) use crate::game::advancement_format::TRIGGERS;
+use crate::game::advancement_format::{K, conditions};
 
 const fn same(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
@@ -117,34 +108,6 @@ pub(in crate::game::sim) mod kind {
 
 // ---------------------------------------------------------------- conditions
 
-/// How a condition field is written.
-#[derive(Clone, Copy)]
-enum K {
-    /// `Holder<LootItemCondition>`: a predicate id or an inline condition.
-    Cond,
-    /// A list of those (`victims`).
-    Conds,
-    Item,
-    Items,
-    /// `MinMaxBounds.Ints` / `Doubles`.
-    Bounds,
-    /// A plain integer (`spear_mobs` count).
-    Int,
-    Blocks,
-    State,
-    Dim,
-    /// A required set of ids (`recipes`, `loot_tables`).
-    Ids,
-    /// An optional set of ids (`potion`).
-    OptIds,
-    Effects,
-    Damage,
-    Source,
-    Distance,
-    Location,
-    Slots,
-}
-
 /// One parsed condition field.
 #[derive(Debug)]
 pub(in crate::game::sim) enum F {
@@ -155,6 +118,7 @@ pub(in crate::game::sim) enum F {
     Bounds(Bounds),
     Int(i32),
     Holders(Holders),
+    Component(pred::CompPred),
     State(Vec<(String, StateMatch)>),
     Id(String),
     Effects(Vec<(String, EffectPred)>),
@@ -167,56 +131,22 @@ pub(in crate::game::sim) enum F {
     Slots([Bounds; 3]),
 }
 
-/// Each trigger's condition fields besides `player` (its `TriggerInstance.CODEC`).
-fn schema(trigger: &str) -> &'static [(&'static str, K)] {
-    use K::*;
-    match trigger {
-        "player_killed_entity" | "entity_killed_player" | "kill_mob_near_sculk_catalyst" => &[("entity", Cond), ("killing_blow", Source)],
-        "enter_block" | "slide_down_block" => &[("blocks", Blocks), ("state", State)],
-        "inventory_changed" => &[("slots", Slots), ("items", Items)],
-        "recipe_unlocked" => &[("recipes", Ids)],
-        "recipe_crafted" | "crafter_recipe_crafted" => &[("recipes", Ids), ("ingredients", Items)],
-        "player_hurt_entity" => &[("damage", Damage), ("entity", Cond)],
-        "entity_hurt_player" => &[("damage", Damage)],
-        "enchanted_item" => &[("item", Item), ("levels", Bounds)],
-        "filled_bucket" | "consume_item" | "used_totem" | "using_item" | "shot_crossbow" => &[("item", Item)],
-        "brewed_potion" => &[("potion", OptIds)],
-        "construct_beacon" => &[("level", Bounds)],
-        "used_ender_eye" => &[("distance", Bounds)],
-        "summoned_entity" | "tame_animal" => &[("entity", Cond)],
-        "bred_animals" => &[("parent", Cond), ("partner", Cond), ("child", Cond)],
-        "cured_zombie_villager" => &[("zombie", Cond), ("villager", Cond)],
-        "villager_trade" => &[("villager", Cond), ("item", Item)],
-        "item_durability_changed" => &[("item", Item), ("durability", Bounds), ("delta", Bounds)],
-        "levitation" => &[("distance", Distance), ("duration", Bounds)],
-        "changed_dimension" => &[("from", Dim), ("to", Dim)],
-        "placed_block" | "item_used_on_block" | "allay_drop_item_on_block" | "default_block_use" | "any_block_use" => &[("location", Cond)],
-        "effects_changed" => &[("effects", Effects), ("source", Cond)],
-        "nether_travel" | "fall_from_height" | "ride_entity_in_lava" => &[("start_position", Location), ("distance", Distance)],
-        "fall_after_explosion" => &[("start_position", Location), ("distance", Distance), ("cause", Cond)],
-        "fishing_rod_hooked" => &[("rod", Item), ("entity", Cond), ("item", Item)],
-        "channeled_lightning" => &[("victims", Conds)],
-        "spear_mobs" => &[("count", Int)],
-        "killed_by_arrow" => &[("victims", Conds), ("unique_entity_types", Bounds), ("fired_from_weapon", Item)],
-        "bee_nest_destroyed" => &[("blocks", Blocks), ("state", State), ("item", Item), ("num_bees_inside", Bounds)],
-        "target_hit" => &[("signal_strength", Bounds), ("projectile", Cond)],
-        "player_generates_container_loot" => &[("loot_tables", Ids)],
-        "thrown_item_picked_up_by_entity" | "thrown_item_picked_up_by_player" | "player_interacted_with_entity" | "player_sheared_equipment" => &[("item", Item), ("entity", Cond)],
-        "lightning_strike" => &[("lightning", Cond), ("bystander", Cond)],
-        _ => &[],
-    }
-}
-
 fn ns(id: &str) -> String {
     if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
 }
 
-fn ids(t: &Tag) -> Result<Holders, String> {
-    match t {
-        Tag::String(s) => Ok(Holders(vec![ns(s)])),
-        Tag::List(_, l) => l.iter().map(|x| x.as_str().map(ns).ok_or_else(|| "Not a string".to_string())).collect::<Result<_, _>>().map(Holders),
-        _ => Err("Not a string or list".into()),
-    }
+/// A set of recipes or loot tables: the ids in it. (One that is written out is no recipe a
+/// player knows, and no table a container has.)
+fn ids(t: &Tag, reg: &'static str) -> Holders {
+    let one = |t: &Tag| t.as_str().map(ns);
+    Holders(exact(match t {
+        Tag::String(s) => match s.strip_prefix('#') {
+            Some(tag) => crate::game::predicate::tag_members(reg, &ns(tag)).unwrap_or_default(),
+            None => vec![ns(s)],
+        },
+        Tag::List(_, l) => l.iter().filter_map(one).collect(),
+        _ => Vec::new(),
+    }))
 }
 
 /// Without the room a collected list keeps to grow: there are thousands of these.
@@ -237,12 +167,18 @@ fn field(k: K, t: &Tag) -> Result<F, String> {
             Tag::List(_, l) => F::Items(exact(l.iter().map(pred::item_pred).collect::<Result<_, _>>()?)),
             _ => return Err("Not a list".into()),
         },
-        K::Bounds => F::Bounds(pred::bounds(t)?),
-        K::Int => F::Int(t.as_i64().ok_or("Not a number")? as i32),
+        K::Bounds | K::Numbers => F::Bounds(pred::bounds(t)?),
+        K::Count => F::Int(t.as_i64().ok_or("Not a number")? as i32),
         K::Blocks => F::Holders(pred::holder_set(t, "block")?),
         K::State => F::State(pred::state_properties(t)?),
         K::Dim => F::Id(ns(t.as_str().ok_or("Not a string")?)),
-        K::Ids | K::OptIds => F::Holders(ids(t)?),
+        K::Recipes => F::Holders(ids(t, "recipe")),
+        K::Tables => F::Holders(ids(t, "loot_table")),
+        K::Potion => {
+            // (Read as the same test of an item is: short ids and the like.)
+            let test = |ty: &str, v: Tag| Tag::Compound(crate::nbt::Compound(vec![(ty.into(), v)]));
+            F::Component(pred::item_pred(&test("predicates", test("potion_contents", t.clone())))?.partial.pop().ok_or("Not a potion test")?)
+        }
         K::Effects => F::Effects(pred::effects(t)?),
         K::Damage => F::Damage(pred::damage(t)?),
         K::Source => F::Source(pred::damage_source(t)?),
@@ -412,9 +348,9 @@ pub(super) fn build(tree: &Tree, mut read: HashMap<String, Vec<(usize, Crit)>>) 
     t
 }
 
-fn parse_crit(place: usize, trigger: &str, conditions: Option<&serde_json::Value>) -> Result<Crit, String> {
+fn parse_crit(place: usize, trigger: &str, asked: Option<&serde_json::Value>) -> Result<Crit, String> {
     let empty = serde_json::Map::new();
-    let obj = match conditions {
+    let obj = match asked {
         None | Some(serde_json::Value::Null) => &empty,
         Some(serde_json::Value::Object(o)) => o,
         Some(_) => return Err("conditions are not an object".into()),
@@ -424,10 +360,10 @@ fn parse_crit(place: usize, trigger: &str, conditions: Option<&serde_json::Value
         None => None,
     };
     let mut f = Vec::new();
-    for (key, k) in schema(trigger) {
+    for (key, k) in conditions(trigger) {
         match obj.get(*key) {
             Some(v) => f.push((*key, field(*k, &json_tag(v)).map_err(|e| format!("{key}: {e}"))?)),
-            None if matches!(k, K::Ids) => return Err(format!("No key {key}")),
+            None if k.needed() => return Err(format!("No key {key}")),
             None => {}
         }
     }
@@ -437,25 +373,31 @@ fn parse_crit(place: usize, trigger: &str, conditions: Option<&serde_json::Value
 // ---------------------------------------------------------------- watching
 
 /// What the triggers that compare the player with the last tick remember (vanilla keeps
-/// these in `ServerPlayer`: `enteredNetherPosition`, `levitationStartPos`,
-/// `startingToFallPosition`, `enteredLavaOnVehiclePosition`).
+/// these in `ServerPlayer`: `levitationStartPos`, `startingToFallPosition`,
+/// `enteredLavaOnVehiclePosition`).
 #[derive(Default)]
 pub(in crate::game::sim) struct Track {
-    /// Set after the first look (nothing fires for what the player had on joining).
-    seen: bool,
-    dim: Option<Dim>,
-    pos: [f64; 3],
-    dead: bool,
     /// The recipes the player knew at the last look (recipe_unlocked fires for new ones).
     pub recipes: std::collections::HashSet<u16>,
-    /// (effect, amplifier, ambient, particles, icon) of each running effect.
-    effects: Vec<(u8, u8, bool, bool, bool)>,
-    nether_entry: Option<[f64; 3]>,
     levitation: Option<([f64; 3], u32)>,
     fall_start: Option<[f64; 3]>,
     lava_start: Option<[f64; 3]>,
     /// `currentExplosionImpactPos`: the last blast that hit the player, until a fall starts.
     explosion: Option<Impact>,
+}
+
+/// Where the player's file keeps the last blast that hit them, and where they entered the Nether.
+const IMPACT: &str = "last_explosion_impact_pos";
+const ENTERED_NETHER: &str = "entered_nether_pos";
+
+fn position(at: [f64; 3]) -> Tag {
+    Tag::List(6, at.map(Tag::Double).to_vec())
+}
+
+/// Such a place, which is forgotten.
+fn kept(p: &mut crate::game::player::Player, k: &str) -> Option<[f64; 3]> {
+    let Tag::List(_, l) = p.extra.remove(k)? else { return None };
+    l.iter().filter_map(Tag::as_f64).collect::<Vec<_>>().try_into().ok()
 }
 
 /// Where a blast hit the player, and which fall_after_explosion criteria its cause passed
@@ -468,7 +410,6 @@ pub(in crate::game::sim) struct Impact {
 
 /// A trigger to fire at the end of the tick.
 pub(in crate::game::sim) enum Later {
-    Bred { id: i32, parent: i32, partner: i32, child: Option<i32> },
     TargetHit { id: i32, projectile: i32, signal: i32 },
     Lightning { id: i32, bolt: i32, bystanders: Vec<i32> },
     Explosion { id: i32, at: [f64; 3], cause: i32 },
@@ -550,10 +491,7 @@ impl Sim {
     /// ticks of the player's life, the blocks the player is inside, and what changed since
     /// the last tick (dimension, effects, falls, lava rides, recipes learned).
     pub(super) fn adv_player_tick(&mut self, id: i32) {
-        let worn = self.players.get_mut(&id).map(|p| std::mem::take(&mut p.wear_later)).unwrap_or_default();
-        for (stack, damage) in worn {
-            self.adv_durability(id, &stack, damage);
-        }
+        self.adv_worn(id);
         self.adv_player(id, kind::TICK);
         self.adv_watch(id);
         let Some(age) = self.players.get(&id).map(|p| p.age) else { return };
@@ -563,37 +501,32 @@ impl Sim {
         self.adv_new_recipes(id);
     }
 
+    /// item_durability_changed for what was worn since the last time.
+    pub(in crate::game::sim) fn adv_worn(&mut self, id: i32) {
+        let worn = self.players.get_mut(&id).map(|p| std::mem::take(&mut p.wear_later)).unwrap_or_default();
+        for (stack, damage) in worn {
+            self.adv_durability(id, &stack, damage);
+        }
+    }
+
     /// Compare the player with the last tick and fire what changed.
     fn adv_watch(&mut self, id: i32) {
         let Some(p) = self.players.get_mut(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        let fell = std::mem::take(&mut p.fall_ended) || p.fall_distance <= 0.0;
-        let (dim, dead, age, health, fall, vehicle) = (p.snap.dim, p.dead, p.age, p.health, p.fall_distance, p.vehicle);
-        let effects: Vec<_> = p.effects.iter().map(|e| (e.id, e.amplifier, e.ambient, e.particles, e.icon)).collect();
-        let levitating = p.effects.iter().any(|e| e.id == crate::game::effect::LEVITATION);
+        let fell = p.fell.take().or((p.fall_distance <= 0.0).then_some(0.0));
+        let (age, health, fall, vehicle) = (p.age, p.health, p.fall_distance, p.vehicle);
         let vehicle_in_lava = vehicle.is_some_and(|v| self.mob_in_lava(v));
         let Some(t) = self.cmd.adv.track(id) else { return };
-        let first = !t.seen;
-        t.seen = true;
-        let (old_dim, old_pos, was_dead) = (t.dim.replace(dim), std::mem::replace(&mut t.pos, pos), std::mem::replace(&mut t.dead, dead));
-        let effects_changed = !first && t.effects != effects;
-        t.effects = effects;
-        // `onEffectAdded` / `onEffectsRemoved` for levitation.
-        match (levitating, t.levitation) {
-            (true, None) => t.levitation = Some((pos, age)),
-            (false, Some(_)) => t.levitation = None,
-            _ => {}
-        }
         let levitation = t.levitation;
         // `trackStartFallingPosition` / `resetFallDistance`.
         let mut landed = None;
-        let mut blast = None;
-        if fell {
+        let mut fell_after = None;
+        if fell.is_some() {
             landed = t.fall_start.take().filter(|_| health > 0.0);
         }
         if fall > 0.0 && t.fall_start.is_none() {
             t.fall_start = Some(pos);
-            blast = t.explosion.take().filter(|b| b.at[1] <= pos[1]);
+            fell_after = Some(t.explosion.take());
         }
         // `trackEnteredOrExitedLavaOnVehicle`.
         let mut lava_ride = None;
@@ -605,22 +538,23 @@ impl Sim {
         } else {
             t.lava_start = None;
         }
-        // A trip to another dimension (not a respawn there: vanilla makes a new player).
-        if let Some(from) = old_dim.filter(|d| *d != dim && !was_dead && !first) {
-            self.adv_changed_dimension(id, from, dim, old_pos);
-        }
-        if effects_changed {
-            let source = self.players.get_mut(&id).and_then(|p| p.effect_source.take());
-            self.adv_effects_changed(id, source);
-        }
         if let Some((start, since)) = levitation {
             self.adv_levitation(id, start, age.wrapping_sub(since) as i32);
         }
-        if let Some(b) = blast {
-            self.adv_fall_after_explosion(id, &b);
+        if let Some(known) = fell_after {
+            let saved = self.players.get_mut(&id).and_then(|p| kept(p, IMPACT));
+            let blast = known.or_else(|| saved.map(|at| Impact { at, trig: self.cmd.adv.trig.clone(), causes: Vec::new() }));
+            if let Some(b) = blast.filter(|b| b.at[1] <= pos[1]) {
+                self.adv_fall_after_explosion(id, &b);
+            }
         }
         if let Some(start) = landed {
+            // (Told before the fall is forgotten.)
+            let now = self.players.get_mut(&id).map_or(0.0, |p| std::mem::replace(&mut p.fall_distance, fell.unwrap_or(0.0)));
             self.adv_distance(id, kind::FALL_FROM_HEIGHT, start);
+            if let Some(p) = self.players.get_mut(&id) {
+                p.fall_distance = now;
+            }
         }
         if let Some(start) = lava_ride {
             self.adv_distance(id, kind::RIDE_ENTITY_IN_LAVA, start);
@@ -659,7 +593,8 @@ impl Sim {
             }
             let Some(p) = self.players.get(&id) else { return };
             let changed = p.inv.slots[slot].clone();
-            let (mut full, mut empty, mut occupied) = (0, 0, 0);
+            // (The slots for a horse's armour and saddle count too: a player's are always empty.)
+            let (mut full, mut empty, mut occupied) = (0, 2, 0);
             for s in &p.inv.slots[..crate::game::inventory::CRAFT] {
                 if s.is_empty() {
                     empty += 1;
@@ -774,10 +709,10 @@ impl Sim {
     }
 
     /// `BrewedPotionTrigger`: a potion taken out of a brewing stand.
-    pub(in crate::game::sim) fn adv_brewed(&mut self, id: i32, potion: Option<&str>) {
-        self.fire(id, kind::BREWED_POTION, None, |_, e| match e.crit.holders("potion") {
-            None => true,
-            Some(h) => potion.is_some_and(|p| h.has(&ns(p))),
+    pub(in crate::game::sim) fn adv_brewed(&mut self, id: i32, contents: &Tag) {
+        self.fire(id, kind::BREWED_POTION, None, |_, e| match e.crit.get("potion") {
+            Some(F::Component(p)) => crate::game::component_tests::matchers(None, std::slice::from_ref(p), &|_| Some(std::borrow::Cow::Borrowed(contents))),
+            _ => true,
         });
     }
 
@@ -806,6 +741,8 @@ impl Sim {
     /// default_block_use, allay_drop_item_on_block): the location condition sees the block
     /// (its center is the origin), the player and the item.
     pub(in crate::game::sim) fn adv_block_used(&mut self, id: i32, t: usize, pos: [i32; 3], tool: &ItemStack) {
+        // (`DefaultBlockInteractionTrigger` tells of no item and of nothing the block holds.)
+        let bare = t == kind::DEFAULT_BLOCK_USE;
         let state = self.world.get_block(pos[0], pos[1], pos[2]);
         self.fire(id, t, None, |s, e| match e.crit.cond("location") {
             None => true,
@@ -814,7 +751,8 @@ impl Sim {
                     this: Some(e.player),
                     origin: Some([pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5]),
                     block: Some((state, pos)),
-                    tool: Some(tool.clone()),
+                    block_entity: bare.then_some(None),
+                    tool: (!bare).then(|| tool.clone()),
                     ..Default::default()
                 };
                 s.test_cond(c, &ctx, 0)
@@ -823,17 +761,26 @@ impl Sim {
     }
 
     /// `ServerPlayerGameMode.useItemOn`: what the hand holds did something to the clicked
-    /// block.
-    pub(in crate::game::sim) fn adv_used_on_block(&mut self, id: i32, pos: [i32; 3], stack: &ItemStack) {
-        self.block_answered = true;
-        self.adv_block_used(id, kind::ITEM_USED_ON_BLOCK, pos, stack);
+    /// block. Told once the click is over (`adv_click_over`), with the hand as it is then.
+    pub(in crate::game::sim) fn adv_used_on_block(&mut self, pos: [i32; 3], stack: &ItemStack) {
+        self.block_answered = Some((kind::ITEM_USED_ON_BLOCK, pos, stack.clone()));
     }
 
     /// The same for a block that answers whatever the hand holds (doors, buttons, chests).
-    /// (Vanilla's trigger gives the condition no item: nothing matches one.)
-    pub(in crate::game::sim) fn adv_block_answers(&mut self, id: i32, pos: [i32; 3]) {
-        self.block_answered = true;
-        self.adv_block_used(id, kind::DEFAULT_BLOCK_USE, pos, &ItemStack::EMPTY);
+    pub(in crate::game::sim) fn adv_block_answers(&mut self, pos: [i32; 3]) {
+        self.block_answered = Some((kind::DEFAULT_BLOCK_USE, pos, ItemStack::EMPTY));
+    }
+
+    /// The end of a click on a block that did something: the trigger of its kind, then
+    /// any_block_use (`handleUseItemOn`) with what is left in the hand.
+    pub(in crate::game::sim) fn adv_click_over(&mut self, id: i32, left: impl FnOnce(&Sim) -> ItemStack) {
+        if let Some((t, pos, stack)) = self.block_answered.take() {
+            if t != kind::ANY_BLOCK_USE {
+                self.adv_block_used(id, t, pos, &stack);
+            }
+            let left = left(self);
+            self.adv_block_used(id, kind::ANY_BLOCK_USE, pos, &left);
+        }
     }
 
     /// `EnterBlockTrigger`: the player is in a block, or went through it (`onInsideBlock`).
@@ -896,12 +843,11 @@ impl Sim {
 
     /// A player died (`ServerPlayer.die`): `killer.awardKillScore` fires entity_killed_player
     /// for the victim and, for a killing player, player_killed_entity.
-    pub(in crate::game::sim) fn adv_player_died(&mut self, id: i32, credit: Option<i32>, kind: crate::game::DamageKind, attacker: Option<i32>) {
+    pub(in crate::game::sim) fn adv_player_died(&mut self, id: i32, credit: Option<i32>, blow: &crate::game::mob::Damage) {
         let Some(killer) = credit.filter(|k| *k != id) else { return };
-        let blow = crate::game::mob::Damage { kind, attacker, direct: attacker.filter(|_| !kind.is_projectile()), pos: None, breach: 0 };
-        self.adv_killed(id, kind::ENTITY_KILLED_PLAYER, Some(killer), &blow);
+        self.adv_killed(id, kind::ENTITY_KILLED_PLAYER, Some(killer), blow);
         if self.players.contains_key(&killer) {
-            self.adv_killed(killer, kind::PLAYER_KILLED_ENTITY, Some(id), &blow);
+            self.adv_killed(killer, kind::PLAYER_KILLED_ENTITY, Some(id), blow);
         }
     }
 
@@ -928,18 +874,11 @@ impl Sim {
         }
     }
 
-    /// Breeding done in the mob step: the baby joins the world after it, so the trigger
-    /// waits for the end of the tick (vanilla tests the baby before adding it).
-    pub(in crate::game::sim) fn adv_bred_later(&mut self, id: i32, parent: i32, partner: i32, child: Option<i32>) {
-        self.cmd.adv.later.push(Later::Bred { id, parent, partner, child });
-    }
-
     /// Fire the triggers that waited for the end of the tick (or for a flying projectile
     /// to be back in the mob list).
     pub(in crate::game::sim) fn adv_fire_later(&mut self) {
         for l in std::mem::take(&mut self.cmd.adv.later) {
             match l {
-                Later::Bred { id, parent, partner, child } => self.adv_bred(id, parent, partner, child),
                 Later::TargetHit { id, projectile, signal } => self.adv_target_hit(id, projectile, signal),
                 Later::Lightning { id, bolt, bystanders } => self.adv_lightning(id, bolt, &bystanders),
                 Later::Explosion { id, at, cause } => self.adv_explosion_hit(id, at, Some(cause)),
@@ -957,10 +896,12 @@ impl Sim {
         self.adv_item_entity(id, kind::PLAYER_INTERACTED_WITH_ENTITY, item, Some(target));
     }
 
-    /// `BredAnimalsTrigger`: the two parents and the baby (none for a lone parent).
+    /// `BredAnimalsTrigger`: the two parents, either way round, and the baby (none if they carry
+    /// an egg home).
     pub(in crate::game::sim) fn adv_bred(&mut self, id: i32, parent: i32, partner: i32, child: Option<i32>) {
         self.fire(id, kind::BRED_ANIMALS, None, |s, e| {
-            s.adv_entity_ok(e.crit.cond("parent"), e.pos, Some(parent)) && s.adv_entity_ok(e.crit.cond("partner"), e.pos, Some(partner)) && s.adv_entity_ok(e.crit.cond("child"), e.pos, child)
+            let are = |a: i32, b: i32| s.adv_entity_ok(e.crit.cond("parent"), e.pos, Some(a)) && s.adv_entity_ok(e.crit.cond("partner"), e.pos, Some(b));
+            s.adv_entity_ok(e.crit.cond("child"), e.pos, child) && (are(parent, partner) || are(partner, parent))
         });
     }
 
@@ -1033,10 +974,23 @@ impl Sim {
         }
     }
 
-    /// A mob took damage: player_hurt_entity for a player who caused it.
+    /// A mob took damage: player_hurt_entity for a player who caused it. (Armor stands and what
+    /// does not live are damaged in ways of their own.)
     pub(in crate::game::sim) fn adv_mob_hurt(&mut self, victim: i32, dmg: &crate::game::mob::Damage, amount: f32) {
+        use crate::game::mob::{MobType, types_gen::id as ty};
+        if !self.mobs.list.get(&victim).is_some_and(|m| m.t.has(MobType::LIVING) && m.ty != ty::ARMOR_STAND) {
+            return;
+        }
         if let Some(a) = dmg.attacker.filter(|a| self.players.contains_key(a)) {
             self.adv_hurt(a, kind::PLAYER_HURT_ENTITY, dmg, amount, amount, false, Some(victim));
+        }
+    }
+
+    /// `onEffectAdded` and `onEffectsRemoved` for levitation: where and when it began.
+    pub(in crate::game::sim) fn adv_levitates(&mut self, id: i32, on: bool) {
+        let began = self.players.get(&id).filter(|_| on).map(|p| ([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], p.age));
+        if let Some(t) = self.cmd.adv.track(id) {
+            t.levitation = began;
         }
     }
 
@@ -1118,9 +1072,9 @@ impl Sim {
         });
     }
 
-    /// `SpearMobsTrigger`: how many mobs one spear charge hit.
+    /// `SpearMobsTrigger`: how many mobs one spear charge hit, that many or more.
     pub(in crate::game::sim) fn adv_spear_mobs(&mut self, id: i32, count: i32) {
-        self.fire(id, kind::SPEAR_MOBS, None, |_, e| e.crit.int("count").is_none_or(|c| c == count));
+        self.fire(id, kind::SPEAR_MOBS, None, |_, e| e.crit.int("count").is_none_or(|c| count >= c));
     }
 
     // ---------- movement ----------
@@ -1129,17 +1083,17 @@ impl Sim {
     /// from where the player entered the Nether).
     /// `before`: where the player stood before the trip.
     pub(in crate::game::sim) fn adv_changed_dimension(&mut self, id: i32, from: Dim, to: Dim, before: [f64; 3]) {
+        // (Where the Nether was entered is saved with the player.)
+        if from == Dim::Overworld && to == Dim::Nether {
+            if let Some(p) = self.players.get_mut(&id) {
+                p.extra.insert(ENTERED_NETHER, position(before));
+            }
+        }
         let (fk, tk) = (from.key(), to.key());
         self.fire(id, kind::CHANGED_DIMENSION, None, |_, e| e.crit.id("from").is_none_or(|f| f == fk) && e.crit.id("to").is_none_or(|t| t == tk));
-        let Some(t) = self.cmd.adv.track(id) else { return };
-        let entered = t.nether_entry;
-        if from == Dim::Overworld && to == Dim::Nether {
-            t.nether_entry = Some(before);
-        } else if to != Dim::Nether {
-            t.nether_entry = None;
-        }
-        if from == Dim::Nether && to == Dim::Overworld {
-            if let Some(start) = entered {
+        if to != Dim::Nether {
+            let entered = self.players.get_mut(&id).and_then(|p| kept(p, ENTERED_NETHER));
+            if let Some(start) = entered.filter(|_| from == Dim::Nether && to == Dim::Overworld) {
                 self.adv_distance(id, kind::NETHER_TRAVEL, start);
             }
         }
@@ -1179,6 +1133,10 @@ impl Sim {
         };
         if let Some(t) = self.cmd.adv.track(id) {
             t.explosion = Some(Impact { at, trig, causes });
+        }
+        // (`last_explosion_impact_pos` is saved with the player; what caused it is not.)
+        if let Some(p) = self.players.get_mut(&id) {
+            p.extra.insert(IMPACT, position(at));
         }
     }
 
@@ -1285,20 +1243,21 @@ mod tests {
         assert!(!done(&s, p, "minecraft:husbandry/root"));
         s.adv_item(p, kind::CONSUME_ITEM, &stack("bread"));
         assert!(done(&s, p, "minecraft:husbandry/root"));
-        // We Need to Go Deeper: the player is in the Nether at the next look.
+        // We Need to Go Deeper.
         s.tick_advancements();
         assert!(!done(&s, p, "minecraft:story/enter_the_nether"));
-        s.players.get_mut(&p).unwrap().snap.dim = Dim::Nether;
-        s.tick_advancements();
+        let at = |x: f64| Pos { x, y: 70.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: false };
+        s.players.get_mut(&p).unwrap().snap.pos.x = 100.0;
+        s.change_dimension(p, Dim::Nether, at(12.0), false);
         assert!(done(&s, p, "minecraft:story/enter_the_nether"));
+        assert_eq!(s.players[&p].extra.get(ENTERED_NETHER).and_then(Tag::as_list).map(|l| l[0].clone()), Some(Tag::Double(100.0)));
         // Subspace Bubble: 7000 blocks in the overworld from where the player entered the
         // Nether (nether_travel).
-        {
-            let pl = s.players.get_mut(&p).unwrap();
-            pl.snap.dim = Dim::Overworld;
-            pl.snap.pos.x = 7100.0;
+        s.change_dimension(p, Dim::Overworld, at(7099.0), false);
+        assert!(!done(&s, p, "minecraft:nether/fast_travel"));
+        for (to, x) in [(Dim::Nether, 12.0), (Dim::Overworld, 14100.0)] {
+            s.change_dimension(p, to, at(x), false);
         }
-        s.tick_advancements();
         assert!(done(&s, p, "minecraft:nether/fast_travel"));
     }
 
@@ -1310,7 +1269,7 @@ mod tests {
         let mut s = sim("adv-clicks");
         for t in ["any_block_use", "default_block_use", "item_used_on_block"] {
             let file = serde_json::json!({"criteria": {"a": {"trigger": t}}});
-            s.cmd.fns.adv_files.insert(format!("test:{t}"), file.to_string().into_bytes());
+            s.cmd.fns.adv_files.insert(format!("test:{t}"), file);
         }
         let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
         s.cmd.fns.generation += 1;
@@ -1424,7 +1383,7 @@ mod tests {
         s.adv_bee_nest(p, nest, &silk, 3);
         assert!(done(&s, p, "minecraft:husbandry/silk_touch_nest"));
         // Local Brewery: any potion taken out of a brewing stand.
-        s.adv_brewed(p, Some("minecraft:awkward"));
+        s.adv_brewed(p, &Tag::Compound(crate::nbt::Compound::new()));
         assert!(done(&s, p, "minecraft:nether/brew_potion"));
         // Careful Restoration: a decorated pot made of four sherds, not of bricks.
         let sherd = stack("angler_pottery_sherd");

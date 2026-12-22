@@ -18,7 +18,7 @@ pub(super) struct DamageFrom {
     pub pos: [f64; 3],
     /// The entity dealing it is a living one (a melee hit, not a projectile or blast).
     pub direct_living: Option<i32>,
-    /// The projectile dealing it.
+    /// What dealt it, if not the attacker: a projectile, lit TNT.
     pub shot: Option<i32>,
     /// An arrow with Piercing: shields don't stop those.
     pub piercing: bool,

@@ -1198,13 +1198,20 @@ impl Sim {
             return;
         }
         let before = stack.clone();
+        // Those that take things in their own way tell of it before they hold them.
+        let empty_handed = (e.more.as_ref().is_some_and(|m| m.thrower.is_some()) && takes_its_own_way(m.ty)).then(|| m.equipment.clone());
         b.pick_up_item(m, &mut cx, stack);
         let taken = before.count.saturating_sub(stack.count);
         if taken == 0 {
             return;
         }
         if let Some(t) = e.more.as_ref().and_then(|m| m.thrower) {
+            let swap = |s: &mut Sim, gear| s.mobs.list.get_mut(&id).map(|m| std::mem::replace(&mut m.equipment, gear));
+            let now = empty_handed.and_then(|gear| swap(self, gear));
             self.thrown_item_taken(id, t, &before);
+            if let Some(gear) = now {
+                swap(self, gear);
+            }
         }
         // `LivingEntity.take`: the item flies to the mob on every client.
         self.broadcast(Event::TakeItem { collector: id, item, count: taken, orb: None });
@@ -1294,7 +1301,7 @@ impl Sim {
                         // (`DamageSource.getSourcePosition`: where whatever hit is.)
                         let by_hand = damage.direct == damage.attacker;
                         let pos = damage.pos.or_else(|| if by_hand { None } else { self.entity_pos(damage.direct?) });
-                        self.eng.damage_from = pos.map(|pos| super::shield::DamageFrom::at(pos, damage.attacker.filter(|_| by_hand)));
+                        self.eng.damage_from = pos.map(|pos| super::shield::DamageFrom { shot: damage.direct.filter(|_| !by_hand), ..super::shield::DamageFrom::at(pos, damage.attacker.filter(|_| by_hand)) });
                         if self.hurt(target, amount, damage.kind, damage.attacker, 0.0) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
@@ -1608,7 +1615,10 @@ impl Sim {
                 Action::Breed { id, partner } => {
                     if let Some(mut a) = self.mobs.list.remove(&id) {
                         let (mut causes, mut bred, before) = ([None; 2], false, more.len());
+                        // (What the advancement trigger sees: them as they were just before.)
+                        let mut were = [(a.baby_age, a.in_love), (0, 0)];
                         if let Some(b) = self.mobs.list.get_mut(&partner) {
+                            were[1] = (b.baby_age, b.in_love);
                             let mut cx = env.cx(region, scene, &mut more);
                             bred = mob::kinds::animal::spawn_child_from_breeding(&mut a, b, &mut cx);
                             // `finalizeSpawnChildFromBreeding`: whoever fed them bred an animal.
@@ -1630,7 +1640,20 @@ impl Sim {
                         }
                         if let Some(by) = by {
                             self.award_custom(by, crate::game::stats::custom::ANIMALS_BRED, 1);
-                            self.adv_bred_later(by, id, partner, child);
+                            let mut turn = |s: &mut Sim| {
+                                for (i, w) in [id, partner].into_iter().zip(&mut were) {
+                                    if let Some(m) = s.mobs.list.get_mut(&i) {
+                                        *w = (std::mem::replace(&mut m.baby_age, w.0), std::mem::replace(&mut m.in_love, w.1));
+                                    }
+                                }
+                            };
+                            let mut young = more[before..].iter_mut().find_map(|a| if let Action::Spawn(s) = a { Some(&mut *s.0) } else { None });
+                            turn(self);
+                            match &mut young {
+                                Some(y) => self.lend(y, |s| s.adv_bred(by, id, partner, child)),
+                                None => self.adv_bred(by, id, partner, None),
+                            }
+                            turn(self);
                         }
                     }
                 }
@@ -1956,10 +1979,9 @@ impl Sim {
         } else {
             r
         };
-        // Advancements (commands/triggers.rs): a mob the click tamed, then the interaction.
-        if !matches!(r, Interact::Pass) {
-            self.adv_interacted(id, target, owner_before, pe.uuid, &item);
-        }
+        // `withoutItem`: leads that are tied or untied and wolves told to sit are no work of the
+        // item in the hand.
+        let bare = matches!(r, Interact::Success) && (by_lead || self.mobs.list.get(&target).is_some_and(|m| m.ty == mob::types_gen::id::WOLF));
         let unforeseen = self.click_unforeseen(id, target, &item, &r, by_lead, before);
         if let Interact::Catch(bucket) = &r {
             self.adv_item(id, super::commands::triggers::kind::FILLED_BUCKET, bucket);
@@ -1970,6 +1992,7 @@ impl Sim {
         match r {
             Interact::Pass => return,
             Interact::Silent => {
+                self.adv_interacted(id, target, owner_before, pe.uuid, &item);
                 self.interaction_clicked(id, target);
                 return;
             }
@@ -2012,6 +2035,9 @@ impl Sim {
         if !extra.is_empty() {
             self.throw_from(id, extra, false);
         }
+        // Advancements (commands/triggers.rs), with the hand as it is now: a mob the click tamed,
+        // then the interaction.
+        self.adv_interacted(id, target, owner_before, pe.uuid, if bare { &ItemStack::EMPTY } else { &item });
         // Frames are blocks to a Bedrock client, which swings at blocks by itself.
         let own = self.mobs.list.get(&target).is_none_or(|m| !matches!(m.ty, mob::types_gen::id::ITEM_FRAME | mob::types_gen::id::GLOW_ITEM_FRAME));
         if java {
@@ -2575,3 +2601,8 @@ impl Sim {
     }
 }
 
+/// The mobs with a `pickUpItem` that calls `onItemPickup` first (others put the item on first).
+fn takes_its_own_way(ty: u16) -> bool {
+    use mob::types_gen::id::*;
+    matches!(ty, PIGLIN | FOX | DOLPHIN | PANDA | SULFUR_CUBE)
+}

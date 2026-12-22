@@ -33,8 +33,8 @@ pub(super) struct Contact {
 impl Player {
     /// `ServerPlayer.resetFallDistance`.
     pub(super) fn end_fall(&mut self) {
-        self.fall_distance = 0.0;
-        self.fall_ended = true;
+        let far = std::mem::take(&mut self.fall_distance);
+        self.fell = Some(self.fell.filter(|f| *f > 0.0).unwrap_or(far));
     }
 
     /// `Player.makeStuckInBlock`: the next move comes only so far, and the fall is over.
@@ -227,15 +227,17 @@ impl Sim {
         }
         // `EntityFluidInteraction.getFallDistanceMultiplier`.
         if p.env.touched_water || p.env.in_water {
-            p.fall_distance = 0.0;
+            p.end_fall();
         } else if p.env.in_lava {
             p.fall_distance *= 0.5;
         }
         if pos.on_ground {
             let fell = p.fall_distance;
-            p.end_fall();
             if fell > 0.0 {
                 self.player_lands(id, fell, [old.x, old.y, old.z]);
+            }
+            if let Some(p) = self.players.get_mut(&id) {
+                p.end_fall();
             }
         } else if dy > 0.0 {
             // Moving up ends a fall.

@@ -116,7 +116,7 @@ impl Sim {
         let at = pos.map(|c| c as f64 + 0.5);
         self.broadcast_near(at, 16.0, Event::Sound { java: "item.lodestone_compass.lock", bedrock: "lodestone_compass.link_compass_to_lodestone", pos: at, volume: 1.0, pitch: 1.0 });
         self.award_item_stat(id, stats::USED, stack.id, 1);
-        self.adv_used_on_block(id, pos, &stack);
+        self.adv_used_on_block(pos, &stack);
         self.swing(id);
         true
     }

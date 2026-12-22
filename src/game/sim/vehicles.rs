@@ -295,6 +295,9 @@ impl Sim {
         let seed = std::mem::take(&mut chest.loot_seed);
         let mut items = std::mem::take(&mut chest.items);
         self.fill_loot(&mut items, &table, seed, pos, by);
+        if let Some(id) = by {
+            self.adv_container_loot(id, &table);
+        }
         if let Some(chest) = self.mobs.list.get_mut(&vehicle).and_then(|m| mob::vehicle::chest_mut(m)) {
             chest.items = items;
             chest.version = chest.version.wrapping_add(1);

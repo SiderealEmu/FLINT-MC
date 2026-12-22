@@ -419,10 +419,7 @@ impl Behavior for Zombie {
         set_can_break_doors(m, doors);
         if reason != SpawnReason::Conversion {
             match self.v {
-                V::Piglin => {
-                    let sword = if m.rng.int(20) == 0 { "golden_spear" } else { "golden_sword" };
-                    difficulty::equip(m, slot::MAINHAND, sword);
-                }
+                V::Piglin => golden_weapon(m),
                 V::Drowned => super::drowned::populate_equipment(m),
                 V::Frostbite => super::frostbite::populate_equipment(m),
                 _ => populate_equipment(m, cx, &local),
@@ -600,6 +597,12 @@ impl Behavior for Zombie {
             m.data.set_bool(flag, conv != -1);
         }
     }
+}
+
+/// `ZombifiedPiglin.populateDefaultEquipmentSlots`.
+pub fn golden_weapon(m: &mut Mob) {
+    let weapon = if m.rng.int(20) == 0 { "golden_spear" } else { "golden_sword" };
+    difficulty::equip(m, slot::MAINHAND, weapon);
 }
 
 /// `Zombie.populateDefaultEquipmentSlots`: armour, then rarely (5% on hard, else 1%) an iron

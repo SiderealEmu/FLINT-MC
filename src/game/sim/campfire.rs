@@ -3,7 +3,9 @@
 //! shovels and water put it out, flint and steel and fire charges light it (and candles),
 //! and standing in a lit one burns.
 
+use super::gameevent::GameCtx;
 use super::*;
+use crate::game::gameevent::GameEvent;
 use crate::game::machine::{self, Machine};
 
 pub(super) fn is_campfire(name: &str) -> bool {
@@ -63,6 +65,7 @@ impl Sim {
             c.version = c.version.wrapping_add(1);
             for item in cooked {
                 self.drop_at([x as f64, y as f64, z as f64], item);
+                self.game_event_at(GameEvent::BlockChange, pos, GameCtx::block(state));
             }
             self.campfire_updated(pos);
         }
@@ -81,7 +84,7 @@ impl Sim {
     }
 
     /// Vanilla `CampfireBlockEntity.placeFood`: whether the food went on (a free slot).
-    pub(super) fn campfire_place_food(&mut self, pos: [i32; 3], food: &ItemStack) -> bool {
+    pub(super) fn campfire_place_food(&mut self, by: Option<i32>, pos: [i32; 3], food: &ItemStack) -> bool {
         let Some((_, time)) = machine::campfire_recipe(food) else { return false };
         self.load_container(pos);
         let Some(c) = self.containers.get_mut(&pos) else { return false };
@@ -92,6 +95,7 @@ impl Sim {
         c.items[i] = food.with_count(1);
         c.version = c.version.wrapping_add(1);
         c.machine_dirty = true;
+        self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(by, self.bs(pos)));
         self.campfire_updated(pos);
         true
     }
@@ -125,7 +129,7 @@ impl Sim {
         let stack = p.inv.slots[slot].clone();
         if is_campfire(name) {
             if machine::campfire_recipe(&stack).is_some() {
-                if self.campfire_place_food(pos, &stack) {
+                if self.campfire_place_food(Some(id), pos, &stack) {
                     self.award_custom(id, crate::game::stats::custom::INTERACT_WITH_CAMPFIRE, 1);
                     if let Some(p) = self.players.get_mut(&id) {
                         if p.gamemode != 1 {
@@ -145,10 +149,11 @@ impl Sim {
             return false;
         }
         // A lit candle goes out when clicked with an empty main hand.
-        if in_block_tag("candles", state) && r.prop(state, "lit") == Some("true") && slot == p.inv.selected && stack.is_empty() {
+        if in_block_tag("candles", state) && r.prop(state, "lit") == Some("true") && stack.is_empty() && p.gamemode != 2 {
             let [x, y, z] = pos;
             self.set_block(x, y, z, r.with_prop(state, "lit", "false"), true);
             self.broadcast_near(pos_f(pos), 16.0, Event::Sound { java: "block.candle.extinguish", bedrock: "extinguish.candle", pos: pos_f(pos), volume: 1.0, pitch: 1.0 });
+            self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by(id));
             self.swing(id);
             return true;
         }
@@ -161,6 +166,7 @@ impl Sim {
         self.broadcast(Event::LevelEvent { x, y, z, java: 1009, bedrock: 0, data: 0 });
         self.broadcast_near(pos_f(pos), 16.0, Event::Sound { java: "", bedrock: "extinguish.fire", pos: pos_f(pos), volume: 0.5, pitch: 2.6 });
         self.set_block(x, y, z, registry().with_prop(state, "lit", "false"), true);
+        self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(Some(id), self.bs(pos)));
         self.used_stat(id, slot);
         if let Some(p) = self.players.get_mut(&id) {
             if p.survival_like() && p.inv.slots[slot].is_damageable() {
@@ -171,10 +177,10 @@ impl Sim {
     }
 
     /// Items used on a block that light or put out fire blocks: flint and steel and fire
-    /// charges light campfires, candles and candle cakes; shovels douse campfires. True when
-    /// the item acted.
-    pub(super) fn item_on_fire_block(&mut self, id: i32, slot: usize, pos: [i32; 3], state: u16, face: u8) -> bool {
-        let Some(p) = self.players.get(&id) else { return false };
+    /// charges light campfires, candles and candle cakes; shovels douse campfires. Whether
+    /// the item acted; None if it is not for this block.
+    pub(super) fn item_on_fire_block(&mut self, id: i32, slot: usize, pos: [i32; 3], state: u16, face: u8) -> Option<bool> {
+        let p = self.players.get(&id)?;
         let stack = p.inv.slots[slot].clone();
         let class = crate::game::place::tool_class(stack.info().name, stack.info().class);
         let r = registry();
@@ -192,6 +198,7 @@ impl Sim {
                     self.broadcast(Event::LevelEvent { x, y, z, java: 0, bedrock: 1009, data: 0 });
                 }
                 self.set_block(x, y, z, r.with_prop(state, "lit", "true"), true);
+                self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by(id));
                 self.used_stat(id, slot);
                 if let Some(p) = self.players.get_mut(&id) {
                     if p.survival_like() {
@@ -205,13 +212,19 @@ impl Sim {
                     }
                 }
                 self.swing(id);
-                true
+                Some(true)
             }
             "FlintAndSteelItem" | "FireChargeItem" => {
                 // Nothing to light: fire goes against the clicked face.
                 let flint = class == "FlintAndSteelItem";
                 let forward = place::horizontal(p.snap.pos.yaw);
-                if self.ignite_from_item(update::rel(pos, face), forward, flint) {
+                let at = update::rel(pos, face);
+                let lit = self.ignite_from_item(at, forward, flint);
+                if lit {
+                    self.game_event_at(GameEvent::BlockPlace, if flint { pos } else { at }, GameCtx::by(id));
+                    if flint {
+                        self.adv_block_used(id, commands::triggers::kind::PLACED_BLOCK, at, &stack);
+                    }
                     self.used_stat(id, slot);
                     if let Some(p) = self.players.get_mut(&id) {
                         if p.survival_like() {
@@ -226,13 +239,13 @@ impl Sim {
                     }
                     self.swing(id);
                 }
-                true
+                Some(lit)
             }
             "ShovelItem" if face != 0 && is_campfire(r.block_of(state).name) && r.prop(state, "lit") == Some("true") => {
                 self.douse_campfire(id, slot, pos, state);
-                true
+                Some(true)
             }
-            _ => false,
+            _ => None,
         }
     }
 }
