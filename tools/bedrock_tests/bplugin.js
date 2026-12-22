@@ -32,6 +32,8 @@
 // one player: flying in survival at another speed, workstations and an ender chest that
 // open with no block in the world, a trash chest, a time and weather of their own, and a
 // second Bedrock player who vanishes, is given back, and whose inventory can be changed.
+// With the atlas plugin (plugin-sdk/examples/atlas) too, it checks that a map a plugin
+// draws reaches a Bedrock player: an item in the hand with the colours of the land.
 const bedrock = require('bedrock-protocol')
 const fs = require('fs')
 const zlib = require('zlib')
@@ -220,6 +222,7 @@ async function gems(c, run, pack, eye, start) {
   await gemWater(c, run, eye, defs)
   await gemStructure(c, run, eye)
   await gemCog(c, run, files, eye)
+  await gemRide(c, run, eye, BigInt(start.runtime_entity_id))
   await run('/clear')
 
   // A player whose game does not fetch the pack plays all the same.
@@ -252,6 +255,17 @@ async function gemUses(c, run, reg, files, use, rid) {
   try { att = JSON.parse(files['attachables/flint_gems_ruby_helmet.json'])['minecraft:attachable'].description } catch (e) {}
   check("the pack draws the helmet with vanilla's iron helmet", att.identifier === 'gems:ruby_helmet' && att.textures && att.textures.default === 'textures/models/armor/iron_1' &&
     att.geometry && att.geometry.default === 'geometry.humanoid.armor.helmet', short(att))
+  // The crown has a picture of its own when worn; /gems crown calls a zombie that wears it.
+  const crown = item('ruby_crown')
+  try { att = JSON.parse(files['attachables/flint_gems_ruby_crown.json'])['minecraft:attachable'].description } catch (e) { att = {} }
+  const look = (att.textures || {}).default
+  check('the pack draws the crown with its own picture', att.identifier === 'gems:ruby_crown' && look === 'textures/models/armor/flint_gems_ruby_crown' && files[`${look}.png`], short(att))
+  c.got.mob_armor_equipment = []
+  const called = await run('/gems crown', 700)
+  const king = (called.join(' ').match(/entity (\d+)/) || [])[1]
+  const armour = (c.got.mob_armor_equipment || []).filter(p => String(p.runtime_entity_id) === king).pop()
+  check('a Bedrock player sees the crown on the zombie', crown && armour && armour.helmet && armour.helmet.network_id === crown.runtime_id, short(called) + ' ' + short(armour) + ' ' + short(crown && crown.runtime_id))
+  await run('/kill @e[type=zombie]')
   // Eating it at full hunger (it is always edible): one fewer, and Speed.
   await run('/clear')
   const mode = await run('/gamemode survival BedPlug')
@@ -454,6 +468,24 @@ async function bank(c, run) {
   check('a player cannot pay themselves', r.includes('§cYou cannot pay yourself'), short(r))
   r = await run('/bank top')
   check('/bank top reads the database', r.includes('§61. §eBedPlug §f100'), short(r))
+}
+
+// The atlas plugin: a map of the land drawn by a plugin, which a Bedrock player gets as an
+// item (nothing can be drawn on the screen there).
+async function atlas(c, run) {
+  await run('/clear')
+  // Gold on the grass five blocks east and three south of the player.
+  await run('/setblock ~5 ~-1 ~3 minecraft:gold_block')
+  c.got.clientbound_map_item_data = []; c.got.inventory_slot = []; c.got.boss_event = []
+  const r = await run('/atlas', 1500)
+  const item = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id !== 0).pop()
+  const m = item && /"map_uuid":\{"type":"long","value":\[(-?\d+),(-?\d+)\]\}/.exec(JSON.stringify(item.item.extra.nbt || {}).replace(/\s/g, ''))
+  check('/atlas gives a Bedrock player a map, and no boss bar', m && !(c.got.boss_event || []).length, short(r) + ' ' + short(item))
+  const whole = (c.got.clientbound_map_item_data || []).filter(p => (p.pixels || []).length === 16384).pop()
+  // Two pixels a block, the player in the middle; red is the lowest byte.
+  const at = (dx, dz) => whole && '#' + [0, 8, 16].map(s => (Number(whole.pixels[(64 + dz * 2) * 128 + 64 + dx * 2]) >>> s & 255).toString(16).padStart(2, '0')).join('')
+  check('the map has the colours of the land the plugin read', at(5, 3) === '#faee4d' && at(5, 5) === '#7fb238', at(5, 3) + ' ' + at(5, 5))
+  await run('/setblock ~5 ~-1 ~3 minecraft:grass_block')
 }
 
 async function notices(c, run) {
@@ -667,6 +699,62 @@ async function gemCog(c, run, files, eye) {
     added && added.entity_type === 'gems:cog' && JSON.stringify(ints) === '[[0,1]]' && JSON.stringify(floats) === '[[1,90],[2,90],[3,18]]' && Math.abs(added.position.y - Math.round(added.position.y)) < 1e-4 && Math.abs(added.position.x - Math.floor(added.position.x) - 0.5) < 1e-4,
     short(r) + ' ' + short(added && { type: added.entity_type, position: added.position, properties: added.properties }))
   await run('/kill @e[type=item_display]')
+}
+
+// Riding (API 0.24): /gems ride seats the player on a cog the plugin moves by the keys its
+// rider holds. The keys are read in any seat of anything ridden, a boat too, and none stays
+// held for a player who gets off.
+async function gemRide(c, run, eye, me) {
+  const x = Math.floor(eye.x) + 0.5, z = Math.floor(eye.z) + 0.5
+  const hold = async (n, v, flags) => {
+    for (let i = 0; i < n; i++) {
+      input(c, eye, { move_vector: v, analogue_move_vector: v, raw_move_vector: v, input_data: ['vertical_collision', ...flags] })
+      await sleep(50)
+    }
+  }
+  const still = { x: 0, z: 0 }, ahead = { x: 0, z: 1 }
+  const nums = r => ((r.find(t => t.includes('entity data')) || '').replace(/§./g, '').match(/-?\d+(\.\d+)?(E-?\d+)?d/g) || []).map(parseFloat)
+  const off = async id => { c.queue('interact', { action_id: 'leave_vehicle', target_entity_id: id, has_position: false }); await sleep(400) }
+  const linked = id => (c.got.set_entity_link || []).some(p => BigInt(p.link.ridden_entity_id) === id && BigInt(p.link.rider_entity_id) === me && p.link.type !== 0)
+
+  c.got.set_entity_link = []
+  let r = await run('/gems ride', 600)
+  const id = BigInt((r.join(' ').match(/entity (\d+)/) || [0, 0])[1])
+  check('/gems ride seats a Bedrock player on a cog', id > 0n && linked(id), short(r) + ' ' + short(c.got.set_entity_link))
+  const cog = '@e[type=item_display,sort=nearest,limit=1]'
+  await hold(3, still, [])
+  const a = nums(await run(`/data get entity ${cog} Pos`))
+  await hold(20, ahead, ['up', 'jump_down', 'sprint_down'])
+  r = await run('/gems keys')
+  check('the plugin reads the keys a Bedrock rider holds', r.some(t => t.includes('Keys: forward jump sprint')), short(r))
+  await hold(20, ahead, ['up', 'jump_down'])
+  await hold(3, still, [])
+  const b = nums(await run(`/data get entity ${cog} Pos`))
+  const p = nums(await run('/data get entity BedPlug Pos'))
+  const moved = Math.hypot(b[0] - a[0], b[2] - a[2])
+  check('and moves the cog by them, its rider along', moved > 2 && b[1] > a[1] + 2 && Math.hypot(p[0] - b[0], p[2] - b[2]) < 0.01 && Math.abs(p[1] - b[1]) < 1, short([a, b, p]))
+  await hold(3, ahead, ['up'])
+  await off(id)
+  r = await run('/gems keys')
+  const gone = await run(`/execute unless entity ${cog}`)
+  check('getting off with a key held leaves none held, and the cog goes', r.some(t => t.includes('Keys: none')) && gone.some(t => t.includes('Test passed')), short(r) + ' ' + short(gone))
+
+  // A boat, from its first seat and from the one behind.
+  for (const [seat, first] of [['the first seat', false], ['the second seat', true]]) {
+    await run(`/tp BedPlug ${x} ~ ${z}`)
+    c.got.add_entity = []
+    await run(`/summon minecraft:oak_boat ${x} ~2 ${z} {Tags:["keys"],NoGravity:1b}`, 500)
+    const boat = (c.got.add_entity || []).find(p => p.entity_type === 'minecraft:boat')
+    if (first) await run(`/summon minecraft:pig ${x} ~2 ${z} {Tags:["keys","pilot"],NoAI:1b}`)
+    if (first) await run('/ride @e[tag=pilot,limit=1] mount @e[type=oak_boat,tag=keys,limit=1]')
+    await run('/ride BedPlug mount @e[type=oak_boat,tag=keys,limit=1]', 500)
+    await hold(3, ahead, ['up'])
+    const on = await run('/gems keys')
+    if (boat) await off(BigInt(boat.runtime_id))
+    const after = await run('/gems keys')
+    check(`in a boat, in ${seat}, the keys are read too, and none after getting off`, on.some(t => t.includes('Keys: forward')) && after.some(t => t.includes('Keys: none')), short(on) + ' ' + short(after))
+    await run('/kill @e[tag=keys]')
+  }
 }
 
 // Blocks light goes through (API 0.17). The grate is drawn with the holes of its picture;
@@ -1402,6 +1490,7 @@ async function main() {
   if ((await run('/plugins')).some(t => t.includes('menus'))) { await menus(c, run); await shop(c, run); await notices(c, run) }
   if ((await run('/plugins')).some(t => t.includes('bank'))) await bank(c, run)
   if ((await run('/plugins')).some(t => t.includes('staff'))) await staff(c, run)
+  if ((await run('/plugins')).some(t => t.includes('atlas'))) await atlas(c, run)
 
   let pass = 0
   for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }

@@ -1,9 +1,13 @@
 //! Calls plugins make on the game (`plugin::Host` for `Sim`) that read or change the world
 //! directly. On the flat test world (grass top at y = -61).
 
+use super::environment_tests::join;
 use super::redstone_tests::{sim, st, stack};
 use super::update::*;
 use super::*;
+use crate::game::mob::Action;
+use crate::game::mob::projectile as pj;
+use crate::game::mob::view::Region;
 use crate::plugin::{self as pl, Host};
 
 fn at(x: i32, y: i32, z: i32) -> pl::BlockPos {
@@ -62,6 +66,39 @@ fn item_entities_show_and_change_their_stack() {
     let orb = s.spawn_entity([0.5, -60.0, 0.5], [0.0; 3], Body::Xp { value: 3, count: 1 });
     assert!(s.entity(orb).unwrap().item.is_none());
     assert!(s.set_item_entity(orb, &item("minecraft:bread", 1)).is_err());
+}
+
+/// Plugins can ask why a mob is there, by vanilla's names; other entities have no reason.
+#[test]
+fn a_mob_knows_why_it_spawned() {
+    let mut s = sim("plugin_spawn_reason");
+    let at = pl::Location { dimension: pl::Dimension::Overworld, x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 };
+    let zombie = Host::spawn_entity(&mut *s, "minecraft:zombie", at, None).unwrap();
+    assert_eq!(s.spawn_reason(zombie), Some("command"));
+    s.mobs.list.get_mut(&zombie).unwrap().spawn_reason = crate::game::mob::SpawnReason::Spawner;
+    assert_eq!(s.spawn_reason(zombie), Some("spawner"));
+    let orb = s.spawn_entity([0.5, -60.0, 0.5], [0.0; 3], Body::Xp { value: 3, count: 1 });
+    assert_eq!((s.spawn_reason(orb), s.spawn_reason(-5)), (None, None));
+}
+
+/// Plugins see and change what a mob holds and wears.
+#[test]
+fn mobs_wear_what_plugins_give_them() {
+    let mut s = sim("plugin_equipment");
+    let at = pl::Location { dimension: pl::Dimension::Overworld, x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 };
+    let id = Host::spawn_entity(&mut *s, "minecraft:zombie", at, Some("{equipment:{}}")).unwrap();
+    s.set_equipment(id, pl::EquipmentSlot::Head, Some(&item("minecraft:iron_helmet", 1)), Some(0.0)).unwrap();
+    s.set_equipment(id, pl::EquipmentSlot::MainHand, Some(&item("minecraft:stick", 1)), None).unwrap();
+    let worn: Vec<Option<String>> = s.equipment(id).into_iter().map(|i| i.map(|i| i.id)).collect();
+    assert_eq!(worn, [Some("minecraft:stick".to_string()), None, None, None, None, Some("minecraft:iron_helmet".to_string())]);
+    let chances = s.mobs.list[&id].drop_chances;
+    assert_eq!((chances[5], chances[0]), (0.0, 0.085));
+    s.set_equipment(id, pl::EquipmentSlot::Head, None, None).unwrap();
+    assert!(s.equipment(id)[5].is_none());
+    assert!(s.set_equipment(id, pl::EquipmentSlot::Head, Some(&item("minecraft:no_such_item", 1)), None).is_err());
+    assert!(s.set_equipment(id, pl::EquipmentSlot::Head, None, Some(9.0)).is_err());
+    let orb = s.spawn_entity([0.5, -60.0, 0.5], [0.0; 3], Body::Xp { value: 3, count: 1 });
+    assert!(s.set_equipment(orb, pl::EquipmentSlot::Head, None, None).is_err() && s.equipment(orb).is_empty());
 }
 
 /// A plugin model is an item display holding the carrier item, which names the model and
@@ -127,6 +164,227 @@ fn models_stand_and_spin() {
     s.mobs.list.get_mut(&id).unwrap().removed = true;
     s.plugin_tick();
     assert!(s.plugins.spinning.is_empty());
+}
+
+/// A plugin seats a rider on a display of its own and moves it: the rider comes along, and
+/// the held keys are there to steer by. Players and markers take no riders.
+#[test]
+fn riders_go_where_a_plugin_moves_their_seat() {
+    use crate::game::mob::vehicle::boat::key;
+    let mut s = sim("plugin_riding");
+    let seat = s.summon("block_display", [0.5, -60.0, 0.5]).unwrap();
+    let pig = s.summon("pig", [3.5, -60.0, 3.5]).unwrap();
+    let marker = s.summon("marker", [5.5, -60.0, 5.5]).unwrap();
+    assert!(s.mount(pig, 999_999).is_err() && s.mount(999_999, seat).is_err() && s.mount(pig, marker).is_err());
+    assert!(!s.dismount(pig));
+    s.mount(pig, seat).unwrap();
+    s.mount(pig, seat).unwrap();
+    assert_eq!((s.vehicle(pig), s.passengers(seat)), (Some(seat), vec![pig]));
+    let before = s.mobs.list[&pig].pos;
+    let to = pl::Location { dimension: pl::Dimension::Overworld, x: 10.5, y: -50.0, z: 0.5, yaw: 45.0, pitch: 0.0 };
+    Host::teleport(&mut *s, seat, to);
+    let after = s.mobs.list[&pig].pos;
+    assert!((after[0] - before[0] - 10.0).abs() < 1e-6 && (after[1] - before[1] - 10.0).abs() < 1e-6, "{before:?} {after:?}");
+    assert!(s.dismount(pig));
+    assert_eq!((s.vehicle(pig), s.passengers(seat).len()), (None, 0));
+
+    assert!(s.held_keys(999_999).is_none());
+    let (me, _rx) = super::environment_tests::join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&me).unwrap().ride_keys = key::UP | key::RIGHT | key::JUMP;
+    let k = s.held_keys(me).unwrap();
+    assert!(k.forward && k.right && k.jump && !k.backward && !k.left && !k.sprint);
+    s.mount(me, seat).unwrap();
+    assert_eq!(s.passengers(seat), vec![me]);
+}
+
+/// A dimension nobody was in has nothing to read and stays shut; its first chunks count as
+/// changes, although it opened after the question.
+#[test]
+fn chunks_of_a_dimension_that_opens_later() {
+    let mut s = sim("plugin_chunks_later");
+    let nether = pl::Dimension::Nether;
+    assert_eq!(s.changed_chunks(nether, 0).upto, 0);
+    assert!(s.saved_regions(nether).is_empty());
+    assert!(s.read_chunk(pl::ChunkPos { dimension: nether, x: 0, z: 0 }).is_none());
+    assert!(s.worlds.opened(crate::world::dim::Dim::Nether).is_none(), "asking does not open it");
+    let w = s.worlds.get(crate::world::dim::Dim::Nether);
+    w.set_block(3, 60, 3, st("stone", &[]));
+    let news = s.changed_chunks(nether, 0);
+    assert!(news.chunks.iter().any(|c| (c.x, c.z) == (0, 0)), "{:?}", news.chunks);
+    assert!(s.read_chunk(pl::ChunkPos { dimension: nether, x: 0, z: 0 }).is_some());
+}
+
+/// A whole chunk says the same as asking block by block, with light, tops and biomes; and
+/// the chunks that changed are listed from one call to the next.
+#[test]
+fn chunks_are_read_whole() {
+    let mut s = sim("plugin_chunks");
+    let here = pl::ChunkPos { dimension: pl::Dimension::Overworld, x: 0, z: 0 };
+    let (from, first) = (0, s.changed_chunks(pl::Dimension::Overworld, 0));
+    assert!(first.chunks.is_empty() && first.upto >= from);
+    s.set_block_flags([3, -50, 7], st("glowstone", &[]), fl::ALL);
+    s.set_block_flags([4, -60, 7], st("oak_stairs", &[("facing", "west")]), fl::ALL);
+    super::decor_tests::step(&mut s, 5);
+    let changed = s.changed_chunks(pl::Dimension::Overworld, first.upto);
+    assert!(changed.chunks.iter().any(|c| (c.x, c.z) == (0, 0)), "{:?}", changed.chunks);
+    assert!(s.changed_chunks(pl::Dimension::Overworld, changed.upto).chunks.is_empty());
+
+    let c = s.read_chunk(here).unwrap();
+    let place = |x: i32, y: i32, z: i32| (x + z * 16 + (y - c.min_y) * 256) as usize;
+    assert_eq!((c.min_y, c.blocks.len() % 4096, c.blocks.len()), (-64, 0, c.light.len()));
+    assert!(c.blocks.len() < 384 * 256, "the empty top is left out");
+    for (x, y, z) in [(3, -50, 7), (4, -60, 7), (0, -61, 0), (0, -64, 0), (9, -55, 9)] {
+        assert_eq!(c.palette[c.blocks[place(x, y, z)] as usize], s.get_block(at(x, y, z)), "{x} {y} {z}");
+    }
+    assert_eq!((c.surface[7 * 16 + 3], c.surface[7 * 16 + 4], c.surface[0]), (-50, -60, -61));
+    assert_eq!(c.light[place(0, -60, 0)] >> 4, 15, "open sky");
+    assert_eq!(c.light[place(3, -51, 7)] & 15, 14, "beside the glowstone");
+    assert_eq!(c.light[place(0, -62, 0)], 0, "in the ground");
+    assert_eq!(c.biomes[c.surface_biomes[0] as usize], "minecraft:plains");
+    let color = |id: &str| c.map_colors[c.palette.iter().position(|p| p.starts_with(id)).unwrap()];
+    assert_eq!((color("minecraft:air"), color("minecraft:grass_block")), (0, 0x7f_b238));
+
+    // Far away, nothing was made and nothing gets made.
+    assert!(s.read_chunk(pl::ChunkPos { x: 5000, ..here }).is_none());
+    // Once saved, the world's files name the chunk.
+    s.world.save_all();
+    assert!(s.saved_regions(pl::Dimension::Overworld).contains(&(0, 0)));
+    assert!(s.saved_chunks(pl::Dimension::Overworld, 0, 0).iter().any(|c| (c.x, c.z) == (0, 0)));
+    assert!(s.saved_chunks(pl::Dimension::Overworld, 90, 0).is_empty());
+}
+
+/// A plugin's map shows what the plugin draws, and only that, to whoever carries it.
+#[test]
+fn plugins_draw_their_own_maps() {
+    use super::environment_tests::join;
+    use crate::game::map;
+    let mut s = sim("plugin_maps");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let mid = s.new_map("atlas").unwrap();
+    assert!(s.draw_map("other", mid, 0, 0, 1, &[0xff00_0000]).is_err(), "not its map");
+    assert!(s.draw_map("atlas", mid + 1, 0, 0, 1, &[0xff00_0000]).is_err());
+    s.draw_map("atlas", mid, 126, 127, 2, &[0xffff_0000, 0x00ff_0000]).unwrap();
+    let mark = |icon: &str| pl::MapMarker { icon: icon.into(), x: 64.0, y: 128.0, rotation: -90.0, label: Some("Home".into()) };
+    assert!(s.set_map_markers("atlas", mid, &[mark("minecraft:nope")]).is_err());
+    s.set_map_markers("atlas", mid, &[mark("minecraft:red_x")]).unwrap();
+    let mut held = item("minecraft:filled_map", 1);
+    held.components = Some(format!("{{\"minecraft:map_id\":{mid}}}"));
+    s.set_slot(id, 0, Some(&held)).unwrap();
+    while rx.try_recv().is_ok() {}
+    for _ in 0..25 {
+        s.tick += 1;
+        s.tick_maps(id);
+    }
+    let m = s.maps.get(mid).unwrap();
+    let drawn: Vec<usize> = (0..128 * 128).filter(|i| m.colors[*i] != 0).collect();
+    assert_eq!(drawn, [127 * 128 + 126], "the game drew nothing on it");
+    let red = map::rgb(m.colors[drawn[0]]).unwrap();
+    assert!(red[0] > 200 && red[1] < 60 && red[2] < 60, "{red:?}");
+    let u = m.full(mid);
+    let decos = format!("{:?}", u.decorations);
+    assert!(decos.contains("Home") && decos.contains("rot: 12") && decos.contains("y: 127"), "one marker, no carrier: {decos}");
+    let sent = std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(&**e, Event::MapData(u) if u.id == mid)).count();
+    assert!((1..=6).contains(&sent), "sent when it changed, not every tick: {sent}");
+}
+
+/// The example plugins `showcase` (halves what a cactus does, cod comes up cooked, bites
+/// come twice as fast) and `warden` (iron golems take a quarter, pets nothing) in the game.
+fn with_examples(s: &mut Sim, test: &str) -> bool {
+    let Some(rt) = pl::runtime_tests::load(test, &["showcase", "warden"]) else { return false };
+    s.plugins.replace(Some(rt));
+    s.with_plugins(|rt, h| rt.enable_all(h));
+    true
+}
+
+/// The damage a plugin puts in place of a hit is what the player or mob takes, whichever
+/// way the hit came.
+#[test]
+fn plugins_change_how_much_a_hit_hurts() {
+    let mut s = sim("plugin_damage");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    if !with_examples(&mut s, "sim-damage") {
+        return;
+    }
+    let p = s.players.get_mut(&id).unwrap();
+    p.spawn_protection = 0;
+    p.invulnerable = 0;
+    assert!(s.hurt(id, 6.0, DamageKind::Cactus, None, 0.0));
+    assert_eq!(s.players[&id].health, 17.0);
+    s.players.get_mut(&id).unwrap().invulnerable = 0;
+    assert!(!s.hurt(id, 6.0, DamageKind::Fall, None, 6.0), "cancelled");
+    assert!(s.hurt(id, 6.0, DamageKind::Generic, None, 0.0));
+    assert_eq!(s.players[&id].health, 11.0);
+
+    // A mob, hurt by a command or a plugin, by another mob and by a player.
+    let golem = s.summon("iron_golem", [2.5, -60.0, 0.5]).unwrap();
+    let health = |s: &Sim| s.mobs.list[&golem].health;
+    let rest = |s: &mut Sim| s.mobs.list.get_mut(&golem).unwrap().invulnerable_time = 0;
+    assert_eq!(health(&s), 100.0);
+    assert!(s.hurt_mob(golem, 8.0, DamageKind::Generic, None));
+    assert_eq!(health(&s), 98.0);
+    rest(&mut s);
+    let (env, scene, world) = (s.mob_env(), s.mob_scene(), s.world.clone());
+    let hit = Action::Hurt { target: golem, amount: 8.0, damage: mob::Damage::of(DamageKind::Generic), knockback: None, event_only: false, on_hit: Default::default() };
+    s.run_mob_actions(&env, &scene, &Region::new(&world), vec![hit]);
+    assert_eq!(health(&s), 96.0);
+    rest(&mut s);
+    s.attack_mob(id, golem);
+    let fist = 96.0 - health(&s);
+    assert!(fist > 0.0 && fist <= 0.25, "a fist does 1 at most: {fist}");
+}
+
+/// Plugins hear when a bobber starts to wait and may shorten it, and what is on the hook
+/// is what they leave there.
+#[test]
+fn plugins_change_bites_and_catches() {
+    let mut s = sim("plugin_fishing");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    if !with_examples(&mut s, "sim-fishing") {
+        return;
+    }
+    let at = [0.5, -60.0, 6.5];
+    assert_eq!(s.plugin_fish_wait(id, at, 400), 200);
+    assert_eq!(s.plugin_fish_wait(id, at, -50), -50, "nothing to wait for yet: it rolls again");
+    assert_eq!(s.plugin_fish(id, at, stack("cod", 1)).map(|i| (i.info().name, i.count)), Some(("cooked_cod", 2)));
+    assert!(s.plugin_fish(id, at, stack("pufferfish", 1)).is_none());
+    assert_eq!(s.plugin_fish(id, at, stack("salmon", 1)).unwrap().info().name, "salmon");
+
+    // With a real bobber: never more than half of vanilla's longest wait, and whatever
+    // comes up, no raw cod and no orb without a catch.
+    for x in -4..=4 {
+        for z in 3..=16 {
+            for y in -63..=-61 {
+                s.command_setblock([x, y, z], "water");
+            }
+        }
+    }
+    s.players.get_mut(&id).unwrap().inv.set(0, stack("fishing_rod", 1));
+    let mut cooked = 0;
+    for _ in 0..40 {
+        s.use_projectile_item(id, 0);
+        let h = s.fishing_hook_of(id).unwrap();
+        let mut waited = 0;
+        for _ in 0..80 {
+            s.tick += 1;
+            s.tick_projectiles();
+            waited = pj::hook(&s.mobs.list[&h]).unwrap().until_lured;
+            if waited > 0 {
+                break;
+            }
+        }
+        assert!((1..=300).contains(&waited), "{waited}");
+        pj::proj_mut(s.mobs.list.get_mut(&h).unwrap()).unwrap().hook.nibble = 10;
+        s.use_projectile_item(id, 0);
+        s.mobs.list.retain(|_, m| !m.removed);
+        let caught: Vec<_> = s.entities.values().filter_map(|e| if let Body::Item { stack, .. } = &e.body { Some(stack.info().name) } else { None }).collect();
+        let orbs = s.entities.values().filter(|e| matches!(e.body, Body::Xp { .. })).count();
+        assert_eq!(caught.len(), orbs);
+        assert!(!caught.contains(&"cod") && !caught.contains(&"pufferfish"), "{caught:?}");
+        cooked += caught.iter().filter(|c| **c == "cooked_cod").count();
+        s.entities.clear();
+        s.players.get_mut(&id).unwrap().inv.set(0, stack("fishing_rod", 1));
+    }
+    assert!(cooked > 0, "half of vanilla's catches are cod");
 }
 
 /// What a block is like, as vanilla has it, a plugin's own blocks included.

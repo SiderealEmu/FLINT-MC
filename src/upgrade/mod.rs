@@ -353,7 +353,13 @@ struct Env {
     /// An older Flint process takes in the new process's child when the new process ends
     /// (see `sockets::adopt_orphans`), so the new process may end once it relays nobody.
     adopts: bool,
+    /// What the data packs hold that is only read at the start (`start_files::fingerprint`).
+    packs: u64,
 }
+
+/// The players that stay connected know the registries of the old process: a new process
+/// that read other pack files cannot carry on with them.
+const PACKS_CHANGED: &str = "a data pack's files for world generation, biomes, enchantments or other registries changed since the server started; restart the server to switch to it";
 
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 #[serde(default)]
@@ -395,12 +401,15 @@ async fn takeover_from(env: &str) -> Result<Takeover, String> {
     if !(HANDOFF_MIN..=HANDOFF).contains(&env.handoff) {
         return Err(format!("the running server hands over in format {}, this binary understands {HANDOFF_MIN} to {HANDOFF}", env.handoff));
     }
+    if env.packs != crate::data::start_files::fingerprint() {
+        return Err(PACKS_CHANGED.into());
+    }
     set_gate(Gate::Waiting);
     g().adopted.store(env.adopts, Ordering::Release);
     *g().inherited.lock() = env.sockets;
     let mut stream = TcpStream::connect(&env.relay).await.map_err(|e| format!("cannot reach the running server at {}: {e}", env.relay))?;
     let _ = stream.set_nodelay(true);
-    let hello = serde_json::json!({ "token": env.token, "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id() }).to_string();
+    let hello = serde_json::json!({ "token": env.token, "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id(), "packs": env.packs }).to_string();
     relay::write_frame(&mut stream, relay::HELLO, 0, hello.as_bytes()).await.map_err(|e| e.to_string())?;
     // The running server now saves what changed, lets logins finish, stops its connections
     // and its game, and then says who is online.
@@ -774,7 +783,7 @@ fn start_child(ctx: &Ctx, exe: &std::path::Path) -> Result<Starting, Failed> {
 
     // The child inherits the listening sockets (only for the moment it is started).
     let adopts = sockets::adopts() || g.adopted.load(Ordering::Acquire);
-    let mut env = Env { handoff: HANDOFF, relay: addr.to_string(), token: token.clone(), sockets: HashMap::new(), adopts };
+    let mut env = Env { handoff: HANDOFF, relay: addr.to_string(), token: token.clone(), sockets: HashMap::new(), adopts, packs: crate::data::start_files::fingerprint() };
     let child = {
         let kept = g.kept.lock();
         for (name, sock) in kept.iter() {
@@ -806,6 +815,10 @@ impl Starting {
                     if let Ok(Ok((relay::HELLO, _, payload))) = tokio::time::timeout(Duration::from_secs(5), relay::read_frame(&mut s)).await {
                         let v: serde_json::Value = serde_json::from_slice(&payload).unwrap_or_default();
                         if v["token"].as_str() == Some(self.token.as_str()) {
+                            // (A version that does not know of such files says nothing.)
+                            if v["packs"].as_u64().unwrap_or(0) != crate::data::start_files::fingerprint() {
+                                return Err((PACKS_CHANGED.into(), Some(&mut self.child)));
+                            }
                             break s;
                         }
                     }

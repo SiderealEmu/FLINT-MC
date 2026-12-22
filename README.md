@@ -45,8 +45,8 @@ Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
   to and change players, mobs, blocks, items and the world, add items and blocks of their
   own (Flint builds and sends the resource pack for each edition), show menus, forms, boss
   bars, a sidebar, toasts and books that each edition draws its own way, put their own
-  icons into text, keep data in a database of their own, and call web services the
-  owner allows. They run in a sandbox, so a broken one can't take the server down. Java
+  icons into text, draw on maps and on Java players' screens, keep data in a database of
+  their own, and call web services and show web pages where the owner allows it. They run in a sandbox, so a broken one can't take the server down. Java
   players who like can add the optional [companion mod](companion), which makes plugin
   blocks dig, sound and light like real blocks in their own game.
 - **Updates without kicking anyone.** Put a new Flint in place and type `upgrade`: the new

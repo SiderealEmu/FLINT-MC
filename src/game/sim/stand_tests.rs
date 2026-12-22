@@ -257,6 +257,46 @@ fn two_quick_hits_break_it() {
     assert_eq!((items(s, "armor_stand"), items(s, "golden_helmet")), (1, 0), "creative breaking drops nothing");
 }
 
+/// Bedrock clients are told how a stand shakes (Java's time it themselves from entity
+/// event 32), leaning to the other side with every hit, and get level events for the hits
+/// and for breaking instead of Java's sounds.
+#[test]
+fn bedrock_is_told_how_it_shakes() {
+    let (mut t, p, mut rx) = world("stand_shakes");
+    let s = &mut *t;
+    let id = stand_at(s, [6.5, -60.0, 8.5], "{}");
+    let wobble = |s: &Sim| s.mobs.list[&id].data.snapshot().wobble;
+    assert_eq!(wobble(s), (0, 0));
+    let events = |rx: &mut Rx| {
+        let mut out = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            if let Event::BedrockLevelEvent { id, .. } = &*ev {
+                out.push(*id);
+            }
+        }
+        out
+    };
+    events(&mut rx);
+    for lean in [-1, 1] {
+        wait(s, 10);
+        s.attack_mob(p, id);
+        assert_eq!(events(&mut rx), [1061]);
+        for left in (0..10).rev() {
+            step(s, 1);
+            assert_eq!(wobble(s), (left, lean));
+        }
+        step(s, 3);
+        assert_eq!(wobble(s), (0, lean));
+    }
+    wait(s, 10);
+    s.attack_mob(p, id);
+    s.attack_mob(p, id);
+    assert!(!there(s, id));
+    let mut seen = events(&mut rx);
+    seen.sort_unstable();
+    assert_eq!(seen, [1060, 1061, 1061, 2017]);
+}
+
 /// What other damage does: arrows break it at once, blasts break it without its item,
 /// most damage is ignored, `/kill` just removes it, and an invisible stand or a marker
 /// shrugs off everything but the void.

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sandertv/gophertunnel/minecraft/nbt"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -202,6 +203,8 @@ func (w *watcher) list() (out []string) {
 				add(r, "playsound %s volume %.2f pitch %.2f", pk.SoundName, pk.Volume, pk.Pitch)
 			case *packet.LevelEvent:
 				add(r, "level event %d data %d at %s", pk.EventType, pk.EventData, at(pk.Position))
+			case *packet.LevelEventGeneric:
+				add(r, "level event %d %s", pk.EventID, genericEvent(pk.SerialisedEventData))
 			case *packet.SpawnParticleEffect:
 				add(r, "particle %s at %s", pk.ParticleName, at(pk.Position))
 			case *packet.ActorEvent:
@@ -336,6 +339,16 @@ func (w *watcher) changes(id uint64, meta protocol.EntityMetadata) (out []string
 		out = append(out, t+" "+strings.Join(changed, " "))
 	}
 	return out
+}
+
+// genericEvent shows the data of a LevelEventGeneric: the tags of a compound, without the
+// type and name of the compound itself.
+func genericEvent(data []byte) string {
+	var m map[string]any
+	if err := nbt.UnmarshalEncoding(append([]byte{10, 0}, data...), &m, nbt.NetworkLittleEndian); err != nil {
+		return err.Error()
+	}
+	return fmt.Sprint(m)
 }
 
 // useInAir uses the held item on nothing: throws a snowball, drinks a potion.

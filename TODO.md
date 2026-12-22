@@ -67,31 +67,36 @@ make raiders glow, Hero of the Village, the raid saved with the world), shulkers
 shells that lift what is on them, homing bullets that make you float, teleporting, leaving
 new shulkers behind), withers (built from soul sand and three skulls by hand or dispenser,
 charging up and blowing up, three heads that each pick a target, blue skulls, breaking
-blocks, the shield against arrows at half health, wither roses, the boss bar), mobs and
-doors (raiders opening them, vindicators on normal and hard and zombies on hard breaking
-them down), zombies walking through villages at night and stamping on turtle eggs, mobs
-picking up better weapons and armour, cod, salmon, pufferfish (puffing up, stinging) and
-tropical fish (schools, flopping on land, every colour and pattern, water buckets that
-keep the fish as it was), squid and glow squid (tentacle strokes, ink), dolphins (leaping,
-coming up for air, drying out, Dolphin's Grace, playing with items, following boats,
-leading players who feed them to a shipwreck or an ocean ruin), guardians (beams, spines)
-and elder guardians (Mining Fatigue), bats, rabbits (hopping, coats by biome, eating
-carrot crops, the killer rabbit), foxes (sleeping by day, pouncing, carrying and eating
-items, berries, trust), pandas (genes, sitting to eat, rolling, sneezing), polar bears
-(guarding cubs), mooshrooms (stews, shearing, lightning), turtles (laying eggs on their
-home beach), bees (pollinating flowers and crops, going home at night and in the rain,
-stings), axolotls (hunting in packs, playing dead, drying out, buckets, helping players
-who fight beside them), frogs and tadpoles (croaking, long leaps, tongues, frogspawn,
-froglights, growing up, buckets), allays (collecting items, note blocks, dancing,
-duplicating), sniffers (sniffing, digging up seeds, laying eggs), goats (ramming, horns,
-milk, long jumps), armadillos (rolling up, scutes), copper golems (sorting chests, rusting,
-waxing, turning into statues, built from a pumpkin on copper), the ender dragon, natural
-spawning, riding and jockeys.
+blocks, the shield against arrows at half health, wither roses, the boss bar), breezes
+(leaping behind their target and sliding around it, wind charges, turning back arrows and
+everything else shot at them), creakings (frozen while you look at them) and creaking
+hearts (sending one out at night, bleeding resin when it is hit, a creaking that crumbles
+when its heart breaks), wardens (climbing out of the ground, hearing, sniffing, a grudge
+against each noisemaker, roaring, the sonic boom, digging back in when left alone,
+darkness around them), mobs and doors (raiders opening them, vindicators on normal and
+hard and zombies on hard breaking them down), zombies walking through villages at night
+and stamping on turtle eggs, mobs picking up better weapons and armour, cod, salmon,
+pufferfish (puffing up, stinging) and tropical fish (schools, flopping on land, every
+colour and pattern, water buckets that keep the fish as it was), squid and glow squid
+(tentacle strokes, ink), dolphins (leaping, coming up for air, drying out, Dolphin's
+Grace, playing with items, following boats, leading players who feed them to a shipwreck
+or an ocean ruin), guardians (beams, spines) and elder guardians (Mining Fatigue), bats,
+rabbits (hopping, coats by biome, eating carrot crops, the killer rabbit), foxes (sleeping
+by day, pouncing, carrying and eating items, berries, trust), pandas (genes, sitting to
+eat, rolling, sneezing), polar bears (guarding cubs), mooshrooms (stews, shearing,
+lightning), turtles (laying eggs on their home beach), bees (pollinating flowers and
+crops, going home at night and in the rain, stings), axolotls (hunting in packs, playing
+dead, drying out, buckets, helping players who fight beside them), frogs and tadpoles
+(croaking, long leaps, tongues, frogspawn, froglights, growing up, buckets), allays
+(collecting items, note blocks, dancing, duplicating), sniffers (sniffing, digging up
+seeds, laying eggs), goats (ramming, horns, milk, long jumps), armadillos (rolling up,
+scutes), copper golems (sorting chests, rusting, waxing, turning into statues, built from
+a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] The warden, breezes, creakings
 - [x] `DeathLootTableSeed`: a mob's own loot table and seed decide what it drops
 - [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
 - [ ] A shulker box's lid pushes what is on it when it opens
+- [ ] Dust from the block that a mob or player lands on after a long fall
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
   shears), a donkey's chest, the horse's screen, steering and jumping on both editions, the
@@ -164,7 +169,7 @@ spawning, riding and jockeys.
 - [x] Eating cake and candle cake, composters, flower pots
 - [x] Bundles (filling and emptying in every screen, throwing the stacks out by hand)
 - [x] Sculk sensors, calibrated sculk sensors, sculk shriekers and sculk catalysts (game events
-  and vibrations; the warden itself is under Mobs)
+  and vibrations)
 - [x] Monster spawners (spawn eggs set their mob)
 - [x] Trial spawners, vaults and ominous trials
 - [x] Brushing suspicious sand and gravel
@@ -241,12 +246,19 @@ spawning, riding and jockeys.
 
 ## Commands and data packs
 
-- [ ] Data packs: world generation. Functions, advancements, structure templates, loot
-  tables, item modifiers, predicates, tags and recipes already load from packs (a broken
-  file fails the reload like vanilla; players get changed tags and recipes at once, on
-  Java and Bedrock)
-- [ ] Vanilla's other two experiments for new worlds: `trade_rebalance` and
-  `redstone_experiments` (`minecart_improvements` works)
+- [x] Data packs: functions, advancements, structure templates, loot tables, item
+  modifiers, predicates, tags and recipes (a broken file fails the reload like vanilla;
+  players get changed tags and recipes at once, on Java and Bedrock)
+- [x] Data packs read at the start, as in vanilla: world generation (noise settings, density
+  functions, biomes, features, carvers, structures, world presets), dimension files and
+  dimension types, enchantments, paintings, songs, trades, animal variants and the rest;
+  a broken file stops the start, `--safeMode` starts without packs
+- [ ] Data packs: dimensions of their own besides the three, and other world heights
+- [ ] Data packs: the effects of enchantments of their own (they can be put on items, found
+  and traded, but do nothing yet)
+- [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
+- [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
+- [ ] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
@@ -302,7 +314,7 @@ spawning, riding and jockeys.
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
   armour trim data, entity properties, camera presets, the locator bar for players,
-  other players' sprint flags and landing sounds, the splash of a player in flowing water.
+  other players' sprint flags, the splash of a player in flowing water.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
 - [x] Putting armour on by using it from the hand (right click), swapping with what is worn, and
@@ -313,8 +325,11 @@ spawning, riding and jockeys.
   Mojang's own texts, kept up to date while the player points and changes what they hold
   - [ ] Touch button gaps: the mobs Flint does not have yet, dyeing sheep and collars, curing zombie
     villagers, leash knots, furnace and command minecarts
+- [x] Boats, rafts, minecarts, item frames, paintings, armour stands and leads look, sound and
+  seat their riders on Bedrock as on Mojang's server (`bedrock_diff` scripts `boat`,
+  `chestboat`, `minecart`, `riders`, `frame`, `painting`, `stand`, `lead`)
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
-  the player, the Nether and the End, vehicles.
+  the player, the Nether and the End.
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
   the LAN games list. Tested with a scripted client; the official game still to be tried.
 - [x] Bedrock split screen: a console's extra players (up to three more) join on the same
@@ -355,6 +370,10 @@ side ([guide](plugin-sdk/README.md)).
   their own, posed any way and spinning smoothly (shafts, cogs, wheels), on both editions
   (Java item displays with a pack model; a Bedrock entity type of the plugin's own spun by
   the client). Tested with scripted clients; the official games still to be tried.
+- [x] Riding for plugins: seat a player or mob on any entity that takes riders (a display or
+  a model of the plugin's own too), and read the movement keys a rider holds, on both
+  editions, so plugins can make vehicles. Tested with a scripted Java client; Bedrock and
+  the official games still to be tried.
 - [x] Plugin blocks light goes through, on both editions: see-through ones (holes or tints
   in their pictures) and ones that are not drawn, for a model to turn in their place.
   Light, redstone, mob spawning and suffocation treat them like glass. Tested with
@@ -388,8 +407,11 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
-- [ ] Plugin items with other uses (bows, shields, throwables), armour with a worn look
-  of its own, and plugin tools the enchanting table, anvil and grindstone know
+- [x] Armour of a plugin's own with its own picture when worn, by players and mobs, on both
+  editions; plugins see and change what mobs hold and wear, and why a mob is in the world.
+  Tested with scripted clients; the official games still to be tried.
+- [ ] Plugin items with other uses (bows, shields, throwables), and plugin tools the
+  enchanting table, anvil and grindstone know
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1
@@ -405,7 +427,11 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Toasts, books to read, and icons: pictures of a plugin's own that go wherever
   text goes (chat, titles, boss bars, the sidebar, forms, item names). Tested with
   scripted clients; the official games still to be tried.
-- [ ] Pictures placed freely on the HUD, item menus players can put items into, a true
+- [x] What a map plugin needs: whole chunks read at once and lists of the ones that changed,
+  pictures on a Java player's screen (with the server's pack), maps drawn by plugins for
+  both editions, and a web site of the plugin's own. Tested with scripted clients;
+  pictures on the screen still to be seen in the official game.
+- [ ] Pictures on a Bedrock player's screen, item menus players can put items into, a true
   book screen on Bedrock (today its pages come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
@@ -431,6 +457,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunks coming into play.
   Tested with scripted clients.
+- [x] Plugins change how much a hit hurts (not only cancel it), what comes up on a fishing
+  rod, and how long a fish takes to bite.
 - [x] Moving mobs and other entities between dimensions
 - [ ] SDKs and tested examples for languages other than Rust
 

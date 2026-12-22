@@ -22,6 +22,9 @@ pub mod flag {
 /// What an armor stand keeps beyond its synced data (poses and flags live there).
 #[derive(Clone, Debug, Default)]
 pub struct Stand {
+    /// The ticks a hit one still wobbles, and the side it leans to first (`-1` after the
+    /// first hit, 0 before it). Java clients count themselves; Bedrock is told every tick.
+    pub wobble: (u8, i8),
     /// `disabledSlots`: bit `filter` of a slot stops everything, `filter + 8` taking,
     /// `filter + 16` putting.
     pub disabled: i32,
@@ -30,6 +33,14 @@ pub struct Stand {
     /// `invisible`: the armor stand's own switch (effects do not hide it).
     pub invisible: bool,
 }
+
+/// The level events Bedrock hears a stand by (BDS 1.26.71), all at its feet; the last lets
+/// splinters fly.
+const BEDROCK_BREAK: i32 = 1060;
+const BEDROCK_HIT: i32 = 1061;
+const BEDROCK_LAND: i32 = 1062;
+pub const BEDROCK_PLACE: i32 = 1063;
+const BEDROCK_SPLINTERS: i32 = 2017;
 
 /// The six poses in saving order: (save key, synced data id, default angles).
 const POSES: [(&str, u8, [f32; 3]); 6] = [
@@ -138,8 +149,17 @@ fn clicked_slot(m: &Mob, at: [f32; 3]) -> usize {
     }
 }
 
-/// `swapItem`: the stand and the player trade what the slot and the hand hold.
+/// `swapItem`, heard on Bedrock whichever way the item went.
 fn swap(m: &mut Mob, cx: &mut Cx, player: &Ent, s: usize, held: &ItemStack) -> Option<Interact> {
+    let done = swap_item(m, cx, player, s, held)?;
+    if !m.silent {
+        cx.push(Action::Decor(Note::BedrockSound { pos: m.pos.map(|v| v + 0.5), name: "mob.armor_stand.place", extra: -1 }));
+    }
+    Some(done)
+}
+
+/// `swapItem`: the stand and the player trade what the slot and the hand hold.
+fn swap_item(m: &mut Mob, cx: &mut Cx, player: &Ent, s: usize, held: &ItemStack) -> Option<Interact> {
     let bits = stand(m).map_or(0, |st| st.disabled);
     let worn = m.equipment[s].clone();
     if !worn.is_empty() && bits & 1 << (FILTER[s] + 8) != 0 {
@@ -231,7 +251,14 @@ pub fn set_slot(m: &mut Mob, cx: &mut Cx, s: usize, stack: ItemStack) {
     let wearable = made_for(new);
     if !m.silent && wearable == Some(s) {
         let (java, bedrock) = equip_sound(new);
-        cx.push(Action::Sound { java, bedrock, pos: m.pos, volume: 1.0, pitch: 1.0, source: 6, mob: Some((m.ty, false)), block: 0 });
+        cx.push(Action::Sound { java, bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 6, mob: Some((m.ty, false)), block: 0 });
+        // Bedrock hears it from where the item is worn.
+        let up = match s {
+            slot::HEAD => m.height() * 0.85,
+            slot::FEET => 0.0,
+            _ => m.height() / 2.0,
+        };
+        cx.push(Action::Decor(Note::BedrockActorSound { id: m.id, pos: [m.pos[0], m.pos[1] + up, m.pos[2]], name: bedrock }));
     }
     let event = if wearable.is_some() { GameEvent::Equip } else { GameEvent::Unequip };
     cx.push(Action::GameEvent { event, pos: m.pos, by: None, state: None });
@@ -246,21 +273,35 @@ pub fn dispenser_slot(m: &Mob, stack: &ItemStack) -> Option<usize> {
     (s != slot::BODY && s != slot::SADDLE && !disabled(m, s) && m.equipment[s].is_empty()).then_some(s)
 }
 
-fn sound(m: &Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str) {
+fn sound(m: &Mob, cx: &mut Cx, java: &'static str, bedrock_event: i32) {
     if !m.silent {
-        cx.push(Action::Sound { java, bedrock, pos: m.pos, volume: 1.0, pitch: 1.0, source: 6, mob: Some((m.ty, false)), block: 0 });
+        cx.push(Action::Sound { java, bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 6, mob: Some((m.ty, false)), block: 0 });
+        bedrock_event_at(m, cx, bedrock_event, 0);
+    }
+}
+
+fn bedrock_event_at(m: &Mob, cx: &mut Cx, id: i32, data: i32) {
+    cx.push(Action::Decor(Note::BedrockEvent { pos: m.pos, id, data }));
+}
+
+/// The wobble Bedrock shows, once a tick (`Synced.wobble`).
+pub fn bedrock_extras(m: &mut Mob) {
+    if let Some(s) = stand_mut(m).filter(|s| s.wobble.0 > 0) {
+        s.wobble.0 -= 1;
+        let w = s.wobble;
+        m.data.set_wobble(w);
     }
 }
 
 /// `kill`: gone at once (no dying, no loot), heard by sculk.
 fn kill(m: &mut Mob, cx: &mut Cx) {
     m.removed = true;
-    cx.push(Action::GameEvent { event: GameEvent::EntityDie, pos: m.pos, by: None, state: None });
+    cx.push(Action::GameEvent { event: GameEvent::EntityDie, pos: m.pos, by: Some(m.id), state: None });
 }
 
 /// `brokenByAnything`: the breaking sound, and everything it wore lands one block up.
 fn broken(m: &mut Mob, cx: &mut Cx) {
-    sound(m, cx, "entity.armor_stand.break", "break");
+    sound(m, cx, "entity.armor_stand.break", BEDROCK_BREAK);
     let p = m.block_pos();
     for s in 0..slot::COUNT {
         let stack = std::mem::replace(&mut m.equipment[s], ItemStack::EMPTY);
@@ -282,6 +323,7 @@ fn broken_by_player(m: &mut Mob, cx: &mut Cx) {
 
 /// `showBreakingParticles`: ten splinters of oak planks around the upper body.
 fn splinters(m: &Mob, cx: &mut Cx) {
+    bedrock_event_at(m, cx, BEDROCK_SPLINTERS, 1);
     let (w, h) = (m.width() as f32, m.height() as f32);
     cx.push(Action::Decor(Note::Splinters { pos: [m.pos[0], m.pos[1] + m.height() * 0.6666666666666666, m.pos[2]], spread: [w / 4.0, h / 4.0, w / 4.0], block: "minecraft:oak_planks", bedrock: None }));
 }
@@ -344,10 +386,14 @@ fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage) -> bool {
         return false;
     }
     if attacker.is_some_and(|e| e.player && e.has(Ent::CREATIVE)) {
-        sound(m, cx, "entity.armor_stand.break", "break");
+        bedrock_event_at(m, cx, BEDROCK_HIT, 0);
+        sound(m, cx, "entity.armor_stand.break", BEDROCK_BREAK);
         splinters(m, cx);
         kill(m, cx);
         return true;
+    }
+    if !m.silent {
+        bedrock_event_at(m, cx, BEDROCK_HIT, 0);
     }
     let now = cx.tick as i64;
     let last = stand(m).map_or(0, |s| s.last_hit);
@@ -356,6 +402,7 @@ fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage) -> bool {
         cx.push(Action::GameEvent { event: GameEvent::EntityDamage, pos: m.pos, by: d.attacker, state: None });
         if let Some(s) = stand_mut(m) {
             s.last_hit = now;
+            s.wobble = (10, if s.wobble.1 < 0 { 1 } else { -1 });
         }
     } else {
         broken_by_player(m, cx);
@@ -421,19 +468,27 @@ impl Behavior for ArmorStand {
     }
 
     fn hurt_sound(&self, _m: &Mob, _d: &Damage) -> (&'static str, &'static str) {
-        ("entity.armor_stand.hit", "hit")
+        ("entity.armor_stand.hit", "")
     }
 
     fn death_sound(&self, _m: &Mob) -> (&'static str, &'static str) {
-        ("entity.armor_stand.break", "break")
+        ("entity.armor_stand.break", "")
     }
 
     fn fall_sound_small(&self, _m: &Mob) -> (&'static str, &'static str) {
-        ("entity.armor_stand.fall", "fall")
+        ("entity.armor_stand.fall", "fall.small")
     }
 
     fn fall_sound_big(&self, _m: &Mob) -> (&'static str, &'static str) {
-        ("entity.armor_stand.fall", "fall")
+        ("entity.armor_stand.fall", "fall.big")
+    }
+
+    /// A fall that would hurt others is heard as the stand's own landing on Bedrock.
+    fn cause_fall_damage(&self, m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, _kind: DamageKind) -> bool {
+        if !m.silent && motion::fall_damage(m, fd, modifier) > 0 {
+            bedrock_event_at(m, cx, BEDROCK_LAND, 0);
+        }
+        false
     }
 
     /// `pushEntities`: nothing shoves a stand and it shoves nothing, but a minecart to

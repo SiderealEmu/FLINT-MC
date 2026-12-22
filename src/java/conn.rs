@@ -22,6 +22,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 mod blockfx;
+mod bossbars;
 mod cmd;
 mod plugin_blocks;
 mod plugin_screen;
@@ -159,7 +160,7 @@ impl Shared {
         };
         let mut parts = [writer(), writer(), writer()];
         let mut part = 0;
-        let mut r = Reader::new(data::JAVA_CONFIG);
+        let mut r = Reader::new(data::java_config());
         while r.remaining() > 0 {
             let n = r.uvar().unwrap() as usize;
             let frame = r.take(n).unwrap();
@@ -633,6 +634,8 @@ async fn login(
     let mut locale = String::from("en_us");
     // The plugin block table version the companion mod read (0: no mod).
     let mut companion = 0;
+    // Whether the client loaded the pack built from what plugins add.
+    let mut has_pack = false;
     // Vanilla's configuration tasks after the registries: the code of conduct, then the
     // resource pack; the one running now, and a keep-alive waiting for its answer.
     let mut tasks: std::collections::VecDeque<CfgTask> = std::collections::VecDeque::new();
@@ -713,6 +716,8 @@ async fn login(
                     }
                     next_task = true;
                 }
+                // 0 = loaded: the client draws what the pack holds.
+                has_pack |= plugins && action == 0;
             }
             sb::CFG_CLIENT_INFORMATION => {
                 let mut r = Reader::new(&data);
@@ -803,6 +808,7 @@ async fn login(
     let mut p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
     p.chat_mode = chat_mode;
     p.companion = companion;
+    p.set_has_pack(has_pack);
     drop(logging_in);
     play(p, peer, rx, join, None).await
 }
@@ -847,6 +853,8 @@ pub struct Record {
     teleport_id: i32,
     /// The plugin block table version the client's companion mod read (0: none).
     companion: i32,
+    /// The client loaded the pack built from what plugins add.
+    has_pack: bool,
     /// Every entity the client was shown.
     entities: Vec<i32>,
     chunks: Vec<[i32; 2]>,
@@ -990,6 +998,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     p.sneaking = rec.sneaking;
     p.teleport_id = rec.teleport_id.max(1);
     p.companion = rec.companion;
+    p.set_has_pack(rec.has_pack);
     play(p, peer, rx, join, Some(rec)).await
 }
 
@@ -1018,7 +1027,7 @@ pub(super) fn dimension_type_id(d: Dim) -> i32 {
     static IDS: OnceLock<[i32; 3]> = OnceLock::new();
     let ids = IDS.get_or_init(|| {
         let reg = data::java_registry("minecraft:dimension_type");
-        Dim::ALL.map(|d| reg.iter().position(|x| x.strip_prefix("minecraft:").unwrap_or(x) == d.key().strip_prefix("minecraft:").unwrap_or(d.key())).unwrap_or(0) as i32)
+        Dim::ALL.map(|d| reg.iter().position(|&x| x == crate::world::dimtype::id(d)).unwrap_or(0) as i32)
     });
     ids[d.index()]
 }
@@ -1097,6 +1106,8 @@ struct Play {
     /// The plugin block table version the client's companion mod read (0: a client
     /// without the mod), `plugin_blocks`.
     companion: i32,
+    /// The client loaded the pack built from what plugins add.
+    has_pack: bool,
     /// The walking keys last passed on (`ToGame::Input`).
     ride_keys: u8,
     dead: bool,
@@ -1125,7 +1136,7 @@ struct Play {
     /// boss bars, scoreboard objectives and teams. A live update's next process has the
     /// client forget them before it sends its own.
     tab: HashSet<Uuid>,
-    bossbars: HashSet<Uuid>,
+    bossbars: bossbars::BossBars,
     objectives: HashSet<String>,
     teams: HashSet<String>,
     /// Live updates ask for the connection here.
@@ -1137,6 +1148,14 @@ struct Play {
 }
 
 impl Play {
+    /// The client loaded the pack built from what plugins add (or not): the game hears.
+    fn set_has_pack(&mut self, has: bool) {
+        self.has_pack = has;
+        if has {
+            self.game.send(ToGame::HasPack { id: self.id });
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn new(c: Conn, cfg: &Config, game: &GameHandle, join: &crate::game::JoinInfo, name: Arc<str>, uuid: Uuid, properties: Arc<[super::auth::Property]>, view: u32, tune: tune::Tune, sim_view: i32, listing: bool) -> Play {
         let mut c = c;
@@ -1178,6 +1197,7 @@ impl Play {
             slow_broke: None,
             break_speed: None,
             companion: 0,
+            has_pack: false,
             ride_keys: 0,
             dead: false,
             absorption: 0.0,
@@ -1193,7 +1213,7 @@ impl Play {
             sim_view,
             listing,
             tab: HashSet::new(),
-            bossbars: HashSet::new(),
+            bossbars: Default::default(),
             objectives: HashSet::new(),
             teams: HashSet::new(),
             reg: crate::upgrade::register(Edition::Java),
@@ -1225,10 +1245,11 @@ impl Play {
             sneaking: self.sneaking,
             teleport_id: self.teleport_id,
             companion: self.companion,
+            has_pack: self.has_pack,
             entities,
             chunks: sorted(self.loaded.iter().map(|p| [p.x, p.z])),
             tab: sorted(self.tab.iter().map(|u| u.to_string())),
-            bossbars: sorted(self.bossbars.iter().map(|u| u.to_string())),
+            bossbars: sorted(self.bossbars.ids().map(|u| u.to_string())),
             objectives: sorted(self.objectives.iter().cloned()),
             teams: sorted(self.teams.iter().cloned()),
             screen: self.screen.map(|s| s.0),
@@ -1366,17 +1387,10 @@ impl Play {
         b.str(self.dim.key());
         b.var(self.gamemode as i32);
         b.var(0); // previous game mode: none
-        let flat = self.dim == Dim::Overworld && self.world.is_flat();
-        b.bool(flat);
+        b.bool(self.world.is_flat_world());
         b.bool(false); // death location
         b.var(0); // portal cooldown
-        // The noise settings' sea level.
-        b.var(match self.dim {
-            Dim::Overworld if flat => -63,
-            Dim::Overworld => 63,
-            Dim::Nether => 32,
-            Dim::End => 0,
-        });
+        b.var(self.world.sea_level());
     }
 
     /// Go to another dimension (vanilla `ServerPlayer.teleport` to another level): the
@@ -2382,7 +2396,7 @@ impl Play {
                 self.sneaking = sneaking;
                 use crate::game::mob::vehicle::boat::key;
                 let mut keys = 0;
-                for (bit, k) in [(1, key::UP), (2, key::DOWN), (4, key::LEFT), (8, key::RIGHT), (16, key::JUMP)] {
+                for (bit, k) in [(1, key::UP), (2, key::DOWN), (4, key::LEFT), (8, key::RIGHT), (16, key::JUMP), (64, key::SPRINT)] {
                     if input & bit != 0 {
                         keys |= k;
                     }
@@ -2684,7 +2698,7 @@ impl Play {
                     });
                 }
             }
-            Event::Swing { id } => {
+            Event::Swing { id } | Event::SwingFor { id, .. } => {
                 if *id != self.id && self.entities.contains_key(id) {
                     self.c.send(cb::SWING_ANIMATION, |b| {
                         b.var(*id);
@@ -2789,7 +2803,7 @@ impl Play {
                     });
                 }
             }
-            Event::Hurt { id, kind, attacker } => {
+            Event::Hurt { id, kind, attacker, .. } => {
                 if *id == self.id || self.entities.contains_key(id) {
                     let ty = damage_type_id(*kind);
                     let cause = attacker.map_or(0, |a| a + 1);
@@ -2808,6 +2822,11 @@ impl Play {
                         b.var(*id);
                         b.u8(if *magic { 2 } else { 1 }); // (magic) critical hit
                     });
+                }
+            }
+            Event::HoneyDrops { id } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    self.entity_event(*id, 54);
                 }
             }
             Event::KineticHit { id } => {
@@ -3444,7 +3463,7 @@ impl Play {
             }
             Event::UseFinished { .. } => self.entity_event(self.id, 9),
             // Bedrock's crumbs and crunch; Java clients get the eating sound as `Sound`.
-            Event::Bite { .. } | Event::PlayerSound { .. } | Event::ActorSound { .. } => {}
+            Event::Bite { .. } | Event::PlayerSound { .. } | Event::PlayerBlockSound { .. } | Event::ActorSound { .. } => {}
             Event::StackResponse { .. } => {} // Bedrock only
         }
     }

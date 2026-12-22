@@ -477,7 +477,7 @@ impl Behavior for Frog {
     }
     fn save(&self, m: &Mob, c: &mut Compound) {
         if let Some(n) = variant_name(VARIANTS, variant(m)) {
-            c.insert("variant", Tag::String(format!("minecraft:{n}").into()));
+            c.insert("variant", Tag::String(crate::data::start_files::full(n)));
         }
     }
     fn load(&self, m: &mut Mob, c: &Compound) {

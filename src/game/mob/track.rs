@@ -89,6 +89,11 @@ pub enum MobUpdate {
         id: i32,
         event: u8,
     },
+    /// The same for what Bedrock shows in another way.
+    JavaEvent {
+        id: i32,
+        event: u8,
+    },
     /// Finished drinking a potion or milk (Bedrock only: Java has no event for it).
     Drank {
         id: i32,
@@ -96,6 +101,10 @@ pub enum MobUpdate {
     },
     /// An attack Bedrock shows as an actor event and Java not at all (a vex's charge).
     BedrockAttack {
+        id: i32,
+    },
+    /// Came down hard (Bedrock only: Java is sent the particles).
+    LandingDust {
         id: i32,
     },
     /// Shrugged off a hit (a sulfur cube with a block inside; Bedrock only, see
@@ -111,6 +120,8 @@ pub enum MobUpdate {
         attacker: Option<i32>,
         direct: Option<i32>,
         pos: Option<[f64; 3]>,
+        /// Where the mob is now (its move is sent later).
+        at: Option<[f64; 3]>,
     },
     /// Swung an arm (0 main hand, 3 off hand as Java `ANIMATE` actions).
     Swing {
@@ -156,8 +167,10 @@ impl MobUpdate {
             | MobUpdate::Attributes { id, .. }
             | MobUpdate::Equipment { id, .. }
             | MobUpdate::Event { id, .. }
+            | MobUpdate::JavaEvent { id, .. }
             | MobUpdate::Drank { id, .. }
             | MobUpdate::BedrockAttack { id }
+            | MobUpdate::LandingDust { id }
             | MobUpdate::Shrugged { id, .. }
             | MobUpdate::Damage { id, .. }
             | MobUpdate::Swing { id, .. }
@@ -204,6 +217,8 @@ pub struct Tracker {
     /// A Bedrock rider steered it this tick: the rider sees where the server moves it, so it
     /// is sent every tick (as Mojang's Bedrock server does).
     pub steered: bool,
+    /// Boats and minecarts: where it was the last time (`vehicle::bedrock_extras`).
+    pub last: [f64; 3],
 }
 
 impl Tracker {
@@ -228,6 +243,7 @@ impl Tracker {
             equipment: false,
             leash: false,
             steered: false,
+            last: m.pos,
         }
     }
 }
@@ -297,7 +313,12 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     let interval = m.t.interval;
     let steered = std::mem::take(&mut m.tracker.steered);
     let periodic = steered || (interval < i32::MAX as u32 && interval > 0 && m.tracker.ticks % interval as i32 == 0);
-    let data_dirty = m.data.dirty != 0 || m.data.riding_dirty || (m.attrs.changed & super::attrs::SYNCABLE) != 0;
+    if m.t.is_a(super::types_gen::base::VEHICLEENTITY) {
+        super::vehicle::bedrock_extras(m);
+    } else if m.ty == super::types_gen::id::ARMOR_STAND {
+        super::decor::stand::bedrock_extras(m);
+    }
+    let data_dirty = m.data.dirty != 0 || (m.attrs.changed & super::attrs::SYNCABLE) != 0;
     if m.tracker.force || periodic || data_dirty {
         let yaw_n = pack_degrees(m.yaw);
         let pitch_n = pack_degrees(m.pitch);
@@ -368,6 +389,11 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
             m.tracker.head = head;
         }
         m.tracker.force = false;
+    }
+    if m.data.riding_dirty {
+        // What only Bedrock shows does not make the entity send its place (vanilla knows
+        // nothing of it).
+        dirty_data(m, out);
     }
     m.tracker.ticks += 1;
     if m.tracker.sync_velocity {

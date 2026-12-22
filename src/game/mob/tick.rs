@@ -218,15 +218,21 @@ pub fn server_ai_step(m: &mut Mob, cx: &mut Cx) {
     }
     m.ai.goals = goals;
 
-    let mut nav = std::mem::take(&mut m.ai.nav);
-    nav.tick(m, cx);
-    m.ai.nav = nav;
+    if !m.b.frozen(m) {
+        let mut nav = std::mem::take(&mut m.ai.nav);
+        nav.tick(m, cx);
+        m.ai.nav = nav;
+    }
 
     if m.t.is_a(base::ANIMAL) {
         animal::animal_custom_ai(m);
     }
     let b = m.b;
     b.custom_ai(m, cx);
+    if b.frozen(m) {
+        m.jumping = false;
+        return;
+    }
     move_tick(m, cx);
     look_tick(m, cx);
     // JumpControl.tick

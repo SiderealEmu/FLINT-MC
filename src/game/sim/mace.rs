@@ -2,6 +2,7 @@
 //! (`combat::smash_bonus`). Density and Breach are part of the damage, Wind Burst throws the
 //! attacker up again.
 
+use super::update::P;
 use super::*;
 use crate::game::attribute as attr;
 use crate::game::command_out::CmdEvent;
@@ -128,14 +129,9 @@ impl Sim {
     }
 
     /// `ServerPlayer.checkFallDamage` after a smash: dust from the block landed on.
-    pub(super) fn smash_landed(p: &Player, world: &World, fell: f64) {
-        let on = [p.snap.pos.x.floor() as i32, (p.snap.pos.y - 0.2).floor() as i32, p.snap.pos.z.floor() as i32];
-        let name = registry().block_of(world.get_block(on[0], on[1], on[2])).name;
-        let mut options = crate::nbt::Compound::new();
-        options.insert("block_state", crate::nbt::Tag::String(name.into()));
-        let Some(dust) = particle::by_name("minecraft:block").and_then(|ty| particle::parse(ty, Some(&options)).ok()) else { return };
+    pub(super) fn smash_landed(p: &Player, on: P, state: u16, fell: f64) {
         let ev = CmdEvent::Particle {
-            particle: dust,
+            particle: particle::of_block(state),
             force: false,
             pos: [on[0] as f64 + 0.5, on[1] as f64 + 1.0, on[2] as f64 + 0.5],
             delta: [0.3; 3],

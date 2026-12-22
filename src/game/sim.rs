@@ -25,6 +25,7 @@ mod bonemeal;
 mod books;
 mod brush;
 mod conduit;
+mod creaking_heart;
 mod block_touch;
 #[cfg(test)]
 mod block_touch_tests;
@@ -76,6 +77,10 @@ mod books_tests;
 mod brush_tests;
 #[cfg(test)]
 mod conduit_tests;
+#[cfg(test)]
+mod creaking_tests;
+#[cfg(test)]
+mod warden_tests;
 #[cfg(test)]
 mod bundle_tests;
 #[cfg(test)]
@@ -153,6 +158,9 @@ mod fishing_tests;
 mod mob_shot_tests;
 #[cfg(test)]
 mod eye_tests;
+mod landing;
+#[cfg(test)]
+mod landing_tests;
 mod lightning;
 #[cfg(test)]
 mod lightning_tests;
@@ -270,6 +278,8 @@ mod sulfur_cube_tests;
 #[cfg(test)]
 mod shulker_tests;
 #[cfg(test)]
+mod breeze_tests;
+#[cfg(test)]
 mod wither_tests;
 #[cfg(test)]
 mod raid_tests;
@@ -379,6 +389,7 @@ pub struct Settings {
 }
 
 pub use commands::CmdSettings;
+pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
 pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedrock_structure_actor};
 
@@ -719,7 +730,19 @@ impl Sim {
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), settings.features, Arc::new(super::Control::default()));
         let mut rules = super::rules::Rules::load(&world.dir);
         rules.features = settings.features;
-        let time = super::time::Time::load(&world.dir);
+        let mut time = super::time::Time::load(&world.dir);
+        let mut settings = settings;
+        if world.is_debug() {
+            // `MinecraftServer.setupDebugLevel`.
+            if settings.cmd.initial_packs.is_some() {
+                for rule in ["advance_weather", "advance_time", "spawn_wandering_traders", "tnt_explodes"] {
+                    rules.set(rule, 0);
+                }
+                time.move_to_marker(super::time::OVERWORLD, "noon", false);
+                settings.difficulty = 2;
+            }
+            settings.gamemode = 3;
+        }
         let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -1404,6 +1427,11 @@ impl Sim {
                 self.bedrock_shield_sneak(id, sneaking);
                 self.player_sneak(id, sneaking)
             }
+            ToGame::HasPack { id } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.has_pack = true;
+                }
+            }
             ToGame::ViewDistance { id, view } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.view = view;
@@ -1485,6 +1513,7 @@ impl Sim {
                 }
                 self.broadcast(Event::Swing { id });
             }
+            ToGame::SwingFor { id, source } => self.broadcast(Event::SwingFor { id, source, own: false }),
             ToGame::Dig { id, action, x, y, z, face, seq } => {
                 self.dig(id, action, x, y, z);
                 if let Some(d) = self.players.get_mut(&id).and_then(|p| p.dig.as_mut()).filter(|_| action == Dig::Start) {
@@ -1505,7 +1534,13 @@ impl Sim {
                 self.eng.actor = None;
                 if resend {
                     self.resend_block(id, [x, y, z]);
-                    self.resend_block(id, commands::face_step([x, y, z], face));
+                    // (A frame that hangs there now is a block to a Bedrock player, who gets it
+                    // at the end of the tick: the air would only make it flicker.)
+                    let next = commands::face_step([x, y, z], face);
+                    let bedrock = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock);
+                    if !bedrock || self.frames_at(next).is_empty() {
+                        self.resend_block(id, next);
+                    }
                 }
                 self.ack(id, seq);
             }
@@ -1752,7 +1787,7 @@ impl Sim {
             ToGame::SteerBoat { id, keys } => self.steer_boat(id, keys),
             ToGame::Input { id, keys, stick, server } => {
                 if let Some(p) = self.players.get_mut(&id) {
-                    p.ride_keys = keys & 31;
+                    p.ride_keys = keys & 63;
                     p.ride_stick = stick.map(|s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 });
                     p.server_steers = server;
                 }
@@ -2062,66 +2097,18 @@ impl Sim {
         if dy < 0.0 {
             p.fall_distance -= dy;
         }
+        // Lava slows a fall (`EntityFluidInteraction.getFallDistanceMultiplier`).
+        if super::fluid::of(feet).kind == crate::data::behavior::LAVA {
+            p.fall_distance *= 0.5;
+        }
         if pos.on_ground {
             let fell = std::mem::take(&mut p.fall_distance);
-            let drop = fell;
-            if fell > 0.0 && std::mem::take(&mut p.smash_landing) {
-                Self::smash_landed(p, &world, fell);
-            }
             if fell > 0.0 {
-                let below = world.get_block(pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32);
-                let class = block_extra(registry().block_index(below)).class;
-                let bed = matches!(class, "BedBlock" | "StrawBedBlock");
-                let mult = match class {
-                    "SlimeBlock" => 0.0,
-                    "HayBlock" | "HoneyBlock" => 0.2,
-                    "PowderSnowBlock" => 0.0,
-                    _ => 1.0,
-                };
-                // A bed halves the distance, not the damage.
-                let (power, mult) = if bed { (fell * 0.5, 1.0) } else { (fell, mult) };
-                self.player_fell(id, power, mult, fell, DamageKind::Fall);
-                let under = [pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32];
-                self.player_landed_on(id, under, drop);
+                self.player_lands(id, fell, [old.x, old.y, old.z]);
             }
-        }
-    }
-
-    /// `Player.causeFallDamage`: a player lands after a fall, or what it rides does. Not
-    /// for who may fly.
-    /// `total`: the player's own fall distance, which words the death message.
-    pub(in crate::game) fn player_fell(&mut self, id: i32, fell: f64, modifier: f64, total: f64, kind: DamageKind) {
-        /// The attribute id of `fall_damage_multiplier`.
-        const FALL_DAMAGE_MULTIPLIER: u8 = 14;
-        let Some(p) = self.players.get_mut(&id).filter(|p| p.survival_like() && !p.fly_allowed) else { return };
-        // Falls of two blocks and more are counted.
-        if fell >= 2.0 {
-            p.stat_later(super::stats::Stat::custom(super::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);
-        }
-        // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop below
-        // where it hit counts.
-        let y_now = p.snap.pos.y;
-        let fell = match p.impulse_y {
-            Some(y) => {
-                let f = fell.min(y - y_now);
-                if f <= 0.0 || p.impulse_grace == 0 {
-                    p.impulse_y = None;
-                    p.impulse_grace = 0;
-                }
-                f
-            }
-            None => fell,
-        };
-        // `LivingEntity.calculateFallDamage`: rounded down, with the fall damage
-        // multiplier attribute.
-        let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
-        let dmg = ((fell + 1.0e-6 - safe) * modifier * p.attr(FALL_DAMAGE_MULTIPLIER)).floor();
-        if dmg > 0.0 {
-            p.impulse_y = None;
-            p.impulse_grace = 0;
-            if self.s.fall_damage {
-                self.hurt(id, dmg as f32, kind, None, total);
-            }
+        } else if dy > 0.0 {
+            // `handleMovePlayer`: moving up ends a fall.
+            p.fall_distance = 0.0;
         }
     }
 
@@ -2198,6 +2185,10 @@ impl Sim {
             // Raids (vanilla: after block ticks, before chunks and entities).
             self.tick_raids();
             self.purge_tickets();
+        } else {
+            // Chunks still load while the game is frozen, and new ones settle at once.
+            self.post_process_chunks();
+            self.send_block_changes();
         }
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
@@ -2312,6 +2303,7 @@ impl Sim {
         for pos in gone {
             self.store_gateway(pos, true);
             self.spawner_left(pos);
+            self.creaking_heart_left(pos);
             // Out of everyone's range: write it back and let it go unless a screen is open.
             let viewed = self.players.values().any(|p| p.menu.sources.contains(&Store::Block(pos)));
             self.store_container(pos, !viewed);
@@ -2337,6 +2329,10 @@ impl Sim {
                 }
                 if registry().block_of(state).name == "end_gateway" {
                     self.tick_gateway(pos);
+                    continue;
+                }
+                if interact::ib(state) == interact::Ib::CreakingHeart {
+                    self.creaking_heart_tick(pos, state);
                     continue;
                 }
                 if interact::is_conduit(state) {
@@ -2902,6 +2898,7 @@ impl Sim {
         if mob::kinds::piglin::guards(block) {
             self.anger_nearby_piglins(id, false);
         }
+        self.creaking_heart_broken([x, y, z], state, crate::game::mob::Damage::by(DamageKind::PlayerAttack, id));
         self.game_event_at(GameEvent::BlockDestroy, [x, y, z], GameCtx::by_block(Some(id), state));
         // A container's screens close first (writing it back), then its block entity goes.
         let be = self.take_block_entity([x, y, z]);
@@ -3633,9 +3630,7 @@ impl Sim {
         if kind.burns_from_stepping() && p.inv.slots[inventory::FEET].enchantment("frost_walker") > 0 {
             return false;
         }
-        if !self.plugin_damage(id, amount, kind, attacker) {
-            return false;
-        }
+        let Some(amount) = self.plugin_damage(id, amount, kind, attacker) else { return false };
         // `Player.hurtServer`: any hurt shakes the parrots off the shoulders.
         self.drop_shoulder_parrots(id);
         self.wake_up(id);
@@ -3737,10 +3732,11 @@ impl Sim {
         if let Some(a) = attacker.filter(|_| !kind.no_anger()) {
             p.hurt_by = Some((a, now));
         }
+        let pos = p.snap.pos;
         self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
             Some(b) if full => self.on_blocked(id, b),
-            _ => self.broadcast(Event::Hurt { id, kind, attacker }),
+            _ => self.broadcast(Event::Hurt { id, kind, attacker, pos }),
         }
         if dealt != 0.0 {
             self.record_damage(id, kind, dealt, attacker, direct, fell);

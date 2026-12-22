@@ -100,7 +100,7 @@ fn can_create(t: &MobType, cx: &Cx) -> bool {
 
 impl Sim {
     pub(in crate::game::sim) fn spawn_level(&self) -> Level {
-        Level { seed: self.world.seed(), sea_level: if self.world.is_flat() { -63 } else { 63 }, worldgen: false }
+        Level { seed: self.world.seed(), sea_level: self.world.sea_level(), worldgen: false }
     }
 
     /// Chunks where mobs may be added: entities loaded and ticking (within simulation

@@ -114,14 +114,6 @@ impl Sim {
         }
         self.update_controller(vehicle);
         self.ghast_riders(vehicle, true);
-        if is_player {
-            // Mojang's Bedrock server lets a player getting on an animal be heard; Java's does not.
-            let v = &self.mobs.list[&vehicle];
-            if v.t.has(MobType::LIVING) && !v.silent {
-                let (pos, entity, baby) = (v.pos, v.t.bedrock, v.is_baby());
-                self.broadcast(Event::MobSound { java: "", bedrock: "mount", pos, volume: 1.0, pitch: 1.0, source: 0, entity, baby, block: 0 });
-            }
-        }
         // `AbstractHorse.addPassenger`: whoever gets on looks where the mount does. (Java
         // clients turn themselves as well; a Bedrock player keeps looking where they did.)
         let v = &self.mobs.list[&vehicle];
@@ -158,6 +150,12 @@ impl Sim {
             m.vel = [0.0; 3];
             m.fall_distance = 0.0;
             self.reseat_riders_of(passenger);
+        }
+        // BDS 1.26.71: getting on is heard, whoever does it (on what is there already: not the
+        // riders something came into the world with); Java's server makes no sound.
+        let v = &self.mobs.list[&vehicle];
+        if v.tracker.ticks > 0 && !v.silent {
+            self.broadcast(Event::ActorSound { id: vehicle, pos: v.pos, name: "mount", entity: v.t.bedrock });
         }
         // `Mob.startRiding`: a mob that climbs onto something lets go of its lead.
         if self.mobs.list.get(&passenger).is_some_and(|m| m.t.is_a(mob::types_gen::base::MOB) && m.leash.is_some_and(|l| l.holder().is_some())) {

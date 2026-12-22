@@ -47,6 +47,8 @@ pub mod key {
     pub const UP: u8 = 4;
     pub const DOWN: u8 = 8;
     pub const JUMP: u8 = 16;
+    /// Held too, for plugins that steer vehicles of their own.
+    pub const SPRINT: u8 = 32;
 }
 
 /// A boat's own state.
@@ -495,6 +497,7 @@ pub static BOAT: BoatBehavior = BoatBehavior;
 impl Behavior for BoatBehavior {
     fn create(&self, m: &mut Mob) {
         m.kind = Kind::Boat(Box::new(Boat::new(is_chest(m))));
+        super::define_data(m);
         // canBeCollidedWith: other entities stand on boats and bump into them.
         m.solid = true;
         m.yaw = 0.0;

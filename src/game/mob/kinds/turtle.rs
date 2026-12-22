@@ -408,7 +408,7 @@ impl Goal for Travel {
         let x = m.rng.int(1025) - 512;
         let mut y = m.rng.int(9) - 4;
         let z = m.rng.int(1025) - 512;
-        if y as f64 + m.pos[1] > (cx.dim.sea_level - 1) as f64 {
+        if y as f64 + m.pos[1] > (cx.sea_level - 1) as f64 {
             y = 0;
         }
         let to = [x as f64 + m.pos[0], y as f64 + m.pos[1], z as f64 + m.pos[2]].map(|a| a.floor() as i32);

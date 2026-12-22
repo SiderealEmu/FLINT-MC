@@ -115,6 +115,7 @@ impl Sim {
                 }
                 self.containers.remove(&pos);
                 self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c.clone());
+                self.creaking_heart_loaded(pos);
                 if ty == "command_block" {
                     self.command_block_loaded(pos, was_auto);
                 }
@@ -351,6 +352,7 @@ impl Sim {
                     c.remove(k);
                 }
                 self.world.set_block_entity(i.pos[0], i.pos[1], i.pos[2], ty, c.clone());
+                self.creaking_heart_loaded(i.pos);
                 if ty == "command_block" {
                     self.command_block_loaded(i.pos, None);
                 }

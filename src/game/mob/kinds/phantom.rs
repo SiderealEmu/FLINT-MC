@@ -138,8 +138,8 @@ impl AttackStrategy {
         let Some(t) = target_ent(m, cx) else { return };
         let up = 20 + m.rng.int(20);
         let mut a = [t.pos[0].floor() as i32, t.pos[1].floor() as i32 + up, t.pos[2].floor() as i32];
-        if a[1] < cx.dim.sea_level {
-            a[1] = cx.dim.sea_level + 1;
+        if a[1] < cx.sea_level {
+            a[1] = cx.sea_level + 1;
         }
         st(m).anchor = Some(a);
     }

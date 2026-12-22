@@ -31,7 +31,10 @@ pub(in crate::game::sim) struct Pack {
 }
 
 enum Src {
+    /// The vanilla pack: its files are the game's own (`vanilla::datapack`).
     BuiltIn,
+    /// A feature pack, which comes with the game too.
+    Experiment(Flag),
     Folder(PathBuf),
     Zip(PathBuf),
 }
@@ -59,6 +62,14 @@ impl Pack {
         let roots: Vec<String> = std::iter::once(String::new()).chain(self.overlays.iter().map(|o| format!("{o}/"))).collect();
         match &self.src {
             Src::BuiltIn => {}
+            Src::Experiment(f) => {
+                let all = crate::vanilla::experiments();
+                for name in all.names() {
+                    if let Some(rest) = name.strip_prefix(f.id()).and_then(|r| r.strip_prefix('/')) {
+                        out.extend(all.get(name).map(|b| (format!("{rest}.json"), b)));
+                    }
+                }
+            }
             Src::Folder(dir) => {
                 for root in &roots {
                     let base = dir.join(root).join("data");
@@ -122,8 +133,6 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
         src: Src::BuiltIn,
         overlays: Vec::new(),
     }];
-    // The feature packs hold no files Flint reads (`trade_rebalance` and
-    // `redstone_experiments` do in vanilla, but Flint never lets a world have their flags).
     let mut found: Vec<Pack> = Flag::ALL
         .into_iter()
         .map(|f| Pack {
@@ -133,7 +142,7 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
             built_in: true,
             features: Features::VANILLA.with(f),
             feature_pack: true,
-            src: Src::BuiltIn,
+            src: Src::Experiment(f),
             overlays: Vec::new(),
         })
         .collect();
@@ -265,6 +274,14 @@ pub fn tag_to_json(t: &Tag) -> serde_json::Value {
     }
 }
 
+static SAFE_MODE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// Vanilla's `--safeMode`: this run loads the vanilla data pack only (and the feature packs
+/// of the world's experiments).
+pub fn set_safe_mode() {
+    let _ = SAFE_MODE.set(());
+}
+
 /// level.dat `DataPacks`: (enabled, disabled).
 pub(in crate::game::sim) fn read_selection(world: &Path) -> (Vec<String>, Vec<String>) {
     let Ok(root) = crate::world::read_gzip_nbt(&world.join("level.dat")) else { return (vec!["vanilla".into()], Vec::new()) };
@@ -306,7 +323,8 @@ pub(in crate::game::sim) fn write_selection(world: &Path, enabled: &[String], di
 pub(in crate::game::sim) fn select(packs: &[Pack], enabled: &[String], disabled: &[String], world: Features) -> Vec<String> {
     let pack = |id: &str| packs.iter().find(|p| p.id == id);
     let mut out: Vec<String> = Vec::new();
-    for id in enabled {
+    let safe = SAFE_MODE.get().is_some();
+    for id in enabled.iter().filter(|_| !safe) {
         match pack(id) {
             Some(p) if !p.features.within(world) => {
                 log::warn!("Pack {id} requires features {} that are not enabled for this world, disabling pack.", world.missing(p.features));
@@ -318,7 +336,7 @@ pub(in crate::game::sim) fn select(packs: &[Pack], enabled: &[String], disabled:
     if !out.iter().any(|id| id == "vanilla") {
         out.insert(0, "vanilla".into());
     }
-    for p in packs {
+    for p in packs.iter().filter(|_| !safe) {
         if !out.contains(&p.id) && !disabled.contains(&p.id) && !p.feature_pack && p.features.within(world) {
             out.push(p.id.clone());
         }

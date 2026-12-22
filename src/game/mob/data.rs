@@ -154,8 +154,19 @@ pub struct Synced {
     /// Target actor data).
     pub target: i32,
     /// Evoker fangs' DataLifetimeTicks (Bedrock draws them from it; Java clients time the
-    /// bite from entity event 4), and the ticks a lit sulfur cube has left.
+    /// bite from entity event 4), the ticks a lit sulfur cube has left, and how many ticks a
+    /// creaking has swayed (`creaking::CRUMBLES` as it falls apart); 1 while a warden builds
+    /// up its sonic boom.
     pub lifetime: i32,
+    /// Boats and minecarts: went somewhere in its last tick (Bedrock has a flag for it).
+    pub moving: bool,
+    /// A minecart on rails (Bedrock's sit higher on them than on the ground).
+    pub on_rails: bool,
+    /// The ticks a lit TNT minecart has left, -1 for one that is not (Java clients count from
+    /// entity event 70; Bedrock is told every tick).
+    pub fuse: i32,
+    /// An armor stand's `Stand::wobble` (Java clients time it from entity event 32).
+    pub wobble: (u8, i8),
     /// Bedrock's ClientEvent: 1 as a cube lands, 2 as it takes off (its squash and stretch,
     /// which Java clients work out themselves).
     pub client_event: u8,
@@ -199,6 +210,10 @@ impl Synced {
             dash_wait: false,
             target: 0,
             lifetime: 0,
+            moving: false,
+            on_rails: false,
+            fuse: -1,
+            wobble: (0, 0),
             client_event: 0,
             swallowed: 0,
             anchor: [0; 3],
@@ -231,8 +246,8 @@ pub struct Data {
     /// Vanilla sends those; clients see nothing new in them.
     before: Vec<(u8, Value)>,
     /// `Synced.riding`, `ranged`, `dressed`, `saddled`, `shaking`, `charged`, `admiring`,
-    /// `leash`, `bed_facing`, `trade_xp` or `trade_target` changed since the last
-    /// `take_dirty` (only Bedrock needs to hear).
+    /// `leash`, `bed_facing`, `trade_xp`, `trade_target`, `moving`, `on_rails`, `fuse`
+    /// or `wobble` changed since the last `take_dirty` (only Bedrock needs to hear).
     pub riding_dirty: bool,
 }
 
@@ -321,6 +336,28 @@ impl Data {
     pub fn set_lifetime(&mut self, v: i32) {
         if self.cur.lifetime != v {
             Arc::make_mut(&mut self.cur).lifetime = v;
+            self.riding_dirty = true;
+        }
+    }
+    /// What Bedrock shows of a vehicle besides Java's data (`Synced.moving`).
+    pub fn set_moving(&mut self, on: bool) {
+        if self.cur.moving != on {
+            Arc::make_mut(&mut self.cur).moving = on;
+            self.riding_dirty = true;
+        }
+    }
+    /// A minecart's `Synced.on_rails` and `fuse`.
+    pub fn set_cart(&mut self, on_rails: bool, fuse: i32) {
+        if self.cur.on_rails != on_rails || self.cur.fuse != fuse {
+            let c = Arc::make_mut(&mut self.cur);
+            c.on_rails = on_rails;
+            c.fuse = fuse;
+            self.riding_dirty = true;
+        }
+    }
+    pub fn set_wobble(&mut self, wobble: (u8, i8)) {
+        if self.cur.wobble != wobble {
+            Arc::make_mut(&mut self.cur).wobble = wobble;
             self.riding_dirty = true;
         }
     }

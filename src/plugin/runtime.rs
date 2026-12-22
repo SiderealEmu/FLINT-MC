@@ -2,6 +2,7 @@
 //! their events.
 
 use super::*;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -22,7 +23,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.24.0";
+pub const API_VERSION: &str = "0.29.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -84,6 +85,8 @@ const STORAGE_SAVE_SECS: u64 = 30;
 const OUTBOX_MAX: usize = 256;
 const MESSAGE_MAX: usize = 64 << 10;
 
+/// Chunks further out than this are outside the world.
+const MAX_CHUNK: i32 = 30_000_000 / 16;
 /// The longest line `raycast` follows, in blocks.
 const RAY_MAX: f64 = 128.0;
 
@@ -341,6 +344,7 @@ impl Runtime {
                 out.recipes.extend(c.recipes.into_iter().map(|r| (p.info.id.clone(), r)));
                 out.loot.extend(c.loot.into_iter().map(|l| (p.info.id.clone(), l)));
                 out.models.extend(c.models.into_iter().map(|m| (p.info.id.clone(), m)));
+                out.pictures |= c.pictures;
             }
         }
         out
@@ -356,6 +360,8 @@ impl Runtime {
             if let Some(file) = p.store.data().storage_file.clone() {
                 p.store.data_mut().load_storage(file);
             }
+            // What an earlier run of the plugin showed on its web site is gone (a reload).
+            web::site(&p.info.id).clear();
             match call(p, host, deadline, None, |b, s| b.call_enable(s)) {
                 Some(Ok(())) => {
                     p.enabled = true;
@@ -381,6 +387,7 @@ impl Runtime {
                 call(p, host, deadline, None, |b, s| b.call_disable(s));
                 p.enabled = false;
             }
+            web::site(&p.info.id).clear();
             p.store.data_mut().save_storage(true);
         }
     }
@@ -624,10 +631,90 @@ impl Runtime {
         ok
     }
 
-    pub fn on_damage(&mut self, host: &mut (dyn Host + 'static), player: &Player, amount: f32, cause: &str, attacker: Option<i32>) -> bool {
-        let mut ok = true;
-        self.each(host, Ev::Damage, |b, s| b.flint_plugin_events().call_on_damage(s, player, amount, cause, attacker), |o| cancel(*o, &mut ok));
-        ok
+    /// How much a player is hurt (None: a plugin cancelled).
+    pub fn on_damage(&mut self, host: &mut (dyn Host + 'static), player: &Player, amount: f32, cause: &str, attacker: Option<i32>) -> Option<f32> {
+        self.damage(host, Ev::Damage, amount, |b, s, amount| b.flint_plugin_events().call_on_damage(s, player, amount, cause, attacker))
+    }
+
+    /// The damage left after every plugin had its say (None: cancelled). Each plugin sees
+    /// the amount the one before it left.
+    fn damage(
+        &mut self,
+        host: &mut (dyn Host + 'static),
+        ev: Ev,
+        amount: f32,
+        mut f: impl FnMut(&Bindings, &mut Store<State>, f32) -> wasmtime::Result<DamageOutcome>,
+    ) -> Option<f32> {
+        let now = Cell::new(Some(amount));
+        self.each(
+            host,
+            ev,
+            |b, s| f(b, s, now.get().unwrap_or(0.0)),
+            |o| match *o {
+                DamageOutcome::Unhandled => Answer::Unhandled,
+                DamageOutcome::Change(to) if to > 0.0 => {
+                    now.set(Some(to.min(f32::MAX)));
+                    Answer::Go
+                }
+                // Not a number: as if it had not answered.
+                DamageOutcome::Change(to) if to.is_nan() => Answer::Go,
+                // A hit that does no damage (a snowball) still pushes: a plugin that scales
+                // every hit leaves it as it is.
+                DamageOutcome::Change(_) if now.get().is_some_and(|a| a <= 0.0) => Answer::Go,
+                DamageOutcome::Allow => Answer::Go,
+                DamageOutcome::Cancel | DamageOutcome::Change(_) => {
+                    now.set(None);
+                    Answer::Stop
+                }
+            },
+        );
+        now.get()
+    }
+
+    /// What is on a player's hook. Each plugin sees what the one before it left there.
+    pub fn on_fish(&mut self, host: &mut (dyn Host + 'static), player: &Player, at: Location, item: &ItemStack) -> Catch {
+        let now = RefCell::new(Catch::Keep);
+        self.each(
+            host,
+            Ev::Fish,
+            |b, s| {
+                let item = if let Catch::Other(i) = &*now.borrow() { i.clone() } else { item.clone() };
+                b.flint_plugin_events().call_on_fish(s, player, at, &item)
+            },
+            |o| match o {
+                FishOutcome::Unhandled => Answer::Unhandled,
+                FishOutcome::Allow => Answer::Go,
+                FishOutcome::Replace(item) if item.count > 0 => {
+                    now.replace(Catch::Other(item.clone()));
+                    Answer::Go
+                }
+                FishOutcome::Cancel | FishOutcome::Replace(_) => {
+                    now.replace(Catch::Nothing);
+                    Answer::Stop
+                }
+            },
+        );
+        now.into_inner()
+    }
+
+    /// How many ticks until a fish comes near a bobber. Each plugin sees what the one
+    /// before it made of it.
+    pub fn on_fish_wait(&mut self, host: &mut (dyn Host + 'static), player: &Player, at: Location, ticks: u32) -> u32 {
+        let now = Cell::new(ticks);
+        self.each(
+            host,
+            Ev::FishWait,
+            |b, s| b.flint_plugin_events().call_on_fish_wait(s, player, at, now.get()),
+            |o| match *o {
+                FishWaitOutcome::Unhandled => Answer::Unhandled,
+                FishWaitOutcome::Allow => Answer::Go,
+                FishWaitOutcome::Change(to) => {
+                    now.set(to.max(1));
+                    Answer::Go
+                }
+            },
+        );
+        now.get()
     }
 
     pub fn on_death(&mut self, host: &mut (dyn Host + 'static), player: &Player, message: &str) {
@@ -792,8 +879,9 @@ impl Runtime {
         self.ask(host, Ev::EntitySpawn, |b, s| b.flint_plugin_events().call_on_entity_spawn(s, entity))
     }
 
-    pub fn on_entity_damage(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, amount: f32, cause: &str, attacker: Option<i32>) -> bool {
-        self.ask(host, Ev::EntityDamage, |b, s| b.flint_plugin_events().call_on_entity_damage(s, entity, amount, cause, attacker))
+    /// How much a mob is hurt (None: a plugin cancelled).
+    pub fn on_entity_damage(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, amount: f32, cause: &str, attacker: Option<i32>) -> Option<f32> {
+        self.damage(host, Ev::EntityDamage, amount, |b, s, amount| b.flint_plugin_events().call_on_entity_damage(s, entity, amount, cause, attacker))
     }
 
     pub fn on_entity_death(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, killer: Option<i32>) {
@@ -1260,6 +1348,18 @@ impl server::Host for State {
         self.host().velocity(id)
     }
 
+    fn equipment(&mut self, id: i32) -> Vec<Option<ItemStack>> {
+        self.host().equipment(id)
+    }
+
+    fn set_equipment(&mut self, id: i32, slot: EquipmentSlot, item: Option<ItemStack>, drop_chance: Option<f32>) -> Result<(), String> {
+        self.host().set_equipment(id, slot, item.as_ref(), drop_chance)
+    }
+
+    fn spawn_reason(&mut self, id: i32) -> Option<String> {
+        self.host().spawn_reason(id).map(str::to_string)
+    }
+
     fn set_velocity(&mut self, id: i32, v: Vec3) {
         if [v.x, v.y, v.z].iter().all(|c| c.is_finite()) {
             // Faster than this and clients (and vanilla) stop believing it.
@@ -1290,6 +1390,26 @@ impl server::Host for State {
 
     fn set_item_entity(&mut self, id: i32, item: ItemStack) -> Result<(), String> {
         self.host().set_item_entity(id, &item)
+    }
+
+    fn mount(&mut self, id: i32, vehicle: i32) -> Result<(), String> {
+        self.host().mount(id, vehicle)
+    }
+
+    fn dismount(&mut self, id: i32) -> bool {
+        self.host().dismount(id)
+    }
+
+    fn vehicle(&mut self, id: i32) -> Option<i32> {
+        self.host().vehicle(id)
+    }
+
+    fn passengers(&mut self, id: i32) -> Vec<i32> {
+        self.host().passengers(id)
+    }
+
+    fn held_keys(&mut self, player: i32) -> Option<HeldKeys> {
+        self.host().held_keys(player)
     }
 
     fn spawn_model(&mut self, model: String, at: Location, pose: ModelPose) -> Result<i32, String> {
@@ -1431,6 +1551,68 @@ impl server::Host for State {
 
     fn block_hardness(&mut self, block: String) -> Option<f32> {
         self.host().block_hardness(&block)
+    }
+
+    fn read_chunk(&mut self, chunk: ChunkPos) -> Option<ChunkBlocks> {
+        if !(-MAX_CHUNK..=MAX_CHUNK).contains(&chunk.x) || !(-MAX_CHUNK..=MAX_CHUNK).contains(&chunk.z) {
+            return None;
+        }
+        self.host().read_chunk(chunk)
+    }
+
+    fn saved_regions(&mut self, dimension: Dimension) -> Vec<(i32, i32)> {
+        self.host().saved_regions(dimension)
+    }
+
+    fn saved_chunks(&mut self, dimension: Dimension, region_x: i32, region_z: i32) -> Vec<ChunkPos> {
+        self.host().saved_chunks(dimension, region_x, region_z)
+    }
+
+    fn changed_chunks(&mut self, dimension: Dimension, since: u64) -> ChunkChanges {
+        self.host().changed_chunks(dimension, since)
+    }
+
+    fn show_picture(&mut self, player: i32, id: String, picture: ScreenPicture) -> Result<(), String> {
+        super::pictures::check(&picture)?;
+        let plugin = self.id.clone();
+        self.host().show_picture(&plugin, player, &id, &picture)
+    }
+
+    fn hide_picture(&mut self, player: i32, id: String) {
+        let plugin = self.id.clone();
+        self.host().hide_picture(&plugin, player, &id)
+    }
+
+    fn can_show_pictures(&mut self, player: i32) -> bool {
+        self.host().can_show_pictures(player)
+    }
+
+    fn new_map(&mut self) -> Result<i32, String> {
+        let plugin = self.id.clone();
+        self.host().new_map(&plugin)
+    }
+
+    fn draw_map(&mut self, map: i32, x: u8, y: u8, width: u8, height: u8, pixels: Vec<u32>) -> Result<(), String> {
+        let (w, h) = (width as usize, height as usize);
+        if w == 0 || h == 0 || x as usize + w > 128 || y as usize + h > 128 {
+            return Err(format!("a map is 128 by 128 pixels: {width}x{height} at {x},{y} does not fit"));
+        }
+        if pixels.len() != w * h {
+            return Err(format!("{width}x{height} is {} pixels, not {}", w * h, pixels.len()));
+        }
+        let plugin = self.id.clone();
+        self.host().draw_map(&plugin, map, x, y, width, &pixels)
+    }
+
+    fn set_map_markers(&mut self, map: i32, markers: Vec<MapMarker>) -> Result<(), String> {
+        if markers.len() > 64 {
+            return Err(format!("a map holds at most 64 markers, not {}", markers.len()));
+        }
+        if markers.iter().any(|m| !m.x.is_finite() || !m.y.is_finite() || !m.rotation.is_finite()) {
+            return Err("a marker's place and rotation must be numbers".into());
+        }
+        let plugin = self.id.clone();
+        self.host().set_map_markers(&plugin, map, &markers)
     }
 
     fn get_block_info(&mut self, block: String) -> Option<BlockInfo> {
@@ -1692,6 +1874,19 @@ impl server::Host for State {
         net::allowed(&self.net_policy, &self.id, &url)
     }
 
+    fn web_address(&mut self) -> Option<String> {
+        web::address(&self.id)
+    }
+
+    fn web_folder(&mut self, path: String, folder: String) -> Result<(), String> {
+        let root = self.storage_file.as_ref().and_then(|f| f.parent()).ok_or("the plugin has no folder here")?;
+        web::site(&self.id).folder(&path, root, &folder)
+    }
+
+    fn web_page(&mut self, path: String, content_type: String, body: Option<Vec<u8>>) -> Result<(), String> {
+        web::site(&self.id).page(&path, &content_type, body)
+    }
+
     fn publish(&mut self, topic: String, payload: String) {
         if self.outbox.len() >= OUTBOX_MAX || topic.len() + payload.len() > MESSAGE_MAX {
             log::warn!("plugin {}: message \"{topic}\" dropped (too many waiting, or too big)", self.id);
@@ -1730,4 +1925,4 @@ impl bindings::flint::plugin::types::Host for State {}
 
 #[cfg(test)]
 #[path = "tests.rs"]
-mod tests;
+pub(crate) mod tests;

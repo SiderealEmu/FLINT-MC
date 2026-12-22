@@ -121,6 +121,11 @@ const LOW: u8 = 0;
 const NORMAL: u8 = 1;
 const HIGH: u8 = 2;
 
+/// A block state's map colour as vanilla names it, unshaded: 0xRRGGBB, 0 for nothing.
+pub fn plain_rgb(state: u16) -> u32 {
+    colors().base[(color_of(state) & 63) as usize] & 0xff_ffff
+}
+
 /// RGB of a packed map colour (colour id << 2 | brightness); None for "nothing here".
 pub fn rgb(packed: u8) -> Option<[u8; 3]> {
     let id = (packed >> 2) as usize;
@@ -130,6 +135,27 @@ pub fn rgb(packed: u8) -> Option<[u8; 3]> {
     let col = colors().base[id];
     let m = BRIGHTNESS[(packed & 3) as usize];
     Some([((col >> 16 & 0xff) * m / 255) as u8, ((col >> 8 & 0xff) * m / 255) as u8, ((col & 0xff) * m / 255) as u8])
+}
+
+/// The packed map colour closest to an RGB colour, for pictures plugins draw.
+pub fn nearest(rgb888: u32) -> u8 {
+    // Worked out once for each colour of 5 bits a channel, when it is first asked for.
+    static SEEN: OnceLock<Vec<std::sync::atomic::AtomicU8>> = OnceLock::new();
+    let seen = SEEN.get_or_init(|| (0..1 << 15).map(|_| Default::default()).collect());
+    let key = ((rgb888 >> 9) & 0x7c00 | (rgb888 >> 6) & 0x3e0 | (rgb888 >> 3) & 0x1f) as usize;
+    let was = seen[key].load(std::sync::atomic::Ordering::Relaxed);
+    if was != 0 {
+        return was;
+    }
+    let want = [10, 5, 0].map(|s| ((key >> s & 31) * 255 / 31) as i32);
+    let far = |c: [u8; 3]| {
+        // Weighed by how the eye does it: a difference in green shows most.
+        let d: [i32; 3] = std::array::from_fn(|i| c[i] as i32 - want[i]);
+        3 * d[0] * d[0] + 6 * d[1] * d[1] + 2 * d[2] * d[2]
+    };
+    let best = (4..=255u8).filter(|p| colors().base[(p >> 2) as usize] != 0).min_by_key(|&p| rgb(p).map_or(i32::MAX, far)).unwrap_or(4);
+    seen[key].store(best, std::sync::atomic::Ordering::Relaxed);
+    best
 }
 
 // ------------------------------------------------------------------ data
@@ -230,6 +256,8 @@ pub struct MapData {
     pub tracking: bool,
     pub unlimited: bool,
     pub locked: bool,
+    /// The plugin that made the map and draws it; the game draws nothing on it.
+    pub plugin: Option<String>,
     banners: Vec<Banner>,
     /// The item frames holding the map (vanilla `frameMarkers`), one to a block.
     frames: Vec<Frame>,
@@ -255,6 +283,7 @@ impl MapData {
             tracking,
             unlimited,
             locked: false,
+            plugin: None,
             banners: Vec::new(),
             frames: Vec::new(),
             decorations: Vec::new(),
@@ -292,6 +321,7 @@ impl MapData {
         m.tracking = flag("trackingPosition", true);
         m.unlimited = flag("unlimitedTracking", false);
         m.locked = flag("locked", false);
+        m.plugin = c.str("flint:plugin").map(String::from);
         for b in c.list("banners").unwrap_or(&[]) {
             let Some(b) = b.as_compound() else { continue };
             let Some(Tag::IntArray(p)) = b.get("pos") else { continue };
@@ -331,6 +361,9 @@ impl MapData {
         c.insert("trackingPosition", Tag::Byte(self.tracking as i8));
         c.insert("unlimitedTracking", Tag::Byte(self.unlimited as i8));
         c.insert("locked", Tag::Byte(self.locked as i8));
+        if let Some(p) = &self.plugin {
+            c.insert("flint:plugin", Tag::String(p.clone()));
+        }
         let banners = self
             .banners
             .iter()
@@ -385,6 +418,25 @@ impl MapData {
             let h = self.holders.remove(i);
             self.remove_decoration(&h.name);
         }
+    }
+
+    /// A blank map for a plugin to draw on (locked, so vanilla too would leave it alone).
+    pub fn of_plugin(plugin: &str) -> MapData {
+        let mut m = MapData::fresh(0.0, 0.0, 0, false, false, "minecraft:overworld");
+        m.locked = true;
+        m.plugin = Some(plugin.to_string());
+        m
+    }
+
+    /// Set every marker, for a plugin's map: (type, position in half pixels from the
+    /// middle, rotation in sixteenths, label).
+    pub fn set_markers(&mut self, list: Vec<Deco>) {
+        if self.decorations.len() == list.len() && self.decorations.iter().zip(&list).all(|((_, a), b)| a == b) {
+            return;
+        }
+        self.tracked = list.iter().filter(|d| DECORATIONS[d.ty as usize].1).count() as i32;
+        self.decorations = list.into_iter().enumerate().map(|(i, d)| (format!("plugin-{i}"), d)).collect();
+        self.decorations_dirty();
     }
 
     pub fn update_color(&mut self, x: usize, y: usize, c: u8) -> bool {

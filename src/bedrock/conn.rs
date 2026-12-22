@@ -29,6 +29,7 @@ mod split;
 mod survival;
 mod trade;
 mod tune;
+pub use decor::frame_block;
 pub use resume::{Parked, resume_relayed};
 use survival::{MAX_AIR, TRACKED, meta};
 
@@ -39,9 +40,6 @@ const PACK_CHUNK: usize = 128 * 1024;
 const CHUNKS_PER_BATCH: usize = 32;
 /// PlayerList data (skins) per batch before it is flushed.
 const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
-/// How far below a Bedrock boat's origin its Java seats are (Geyser's seat numbers for
-/// players in boats and on rafts come out between 0.28 and 0.32).
-const BOAT_SEAT_DROP: f32 = 0.3;
 /// Eye height: Bedrock positions players by their eyes. Mojang's server adds 1.62001, not
 /// 1.62: with 1.62 a teleported player lands a hair inside the ground.
 const EYE: f64 = 1.62001;
@@ -126,9 +124,6 @@ static VOXEL_SHAPES_RAW: &[u8] = include_bytes!("../../assets/bedrock_voxel_shap
 /// wool and concrete slabs and stairs, ...), which the game only knows from the server.
 /// Recorded from Bedrock Dedicated Server 1.26.71.1 with `tools/nethernet_bot blocks`.
 static BLOCK_DEFINITIONS: &[u8] = include_bytes!("../../assets/bedrock_block_definitions.bin");
-/// The body of BiomeDefinitionList: vanilla's 90 biomes by name, recorded from Bedrock
-/// Dedicated Server 1.26.71.1 with `tools/nethernet_bot payload <dump> 122`.
-static BIOME_DEFINITIONS: &[u8] = include_bytes!("../../assets/bedrock_biome_definitions.bin");
 
 /// Data shared by all Bedrock connections, built once.
 pub struct Shared {
@@ -154,9 +149,9 @@ impl Shared {
         item_registry.uvar(ITEM_REGISTRY);
         item_registry.extend_from_slice(&items);
 
-        let mut biomes = Vec::with_capacity(BIOME_DEFINITIONS.len() + 2);
+        let mut biomes = Vec::new();
         biomes.uvar(BIOME_DEFINITION_LIST);
-        biomes.extend_from_slice(BIOME_DEFINITIONS);
+        biomes.extend_from_slice(&super::biomes::body());
 
         let mut d = Deflater::new(9);
         let oidc = cfg.online_mode.then(|| Arc::new(super::auth::OidcKeys::new(super::VERSION_NAME)));
@@ -331,6 +326,10 @@ struct Conn {
     rides: HashMap<i32, (Vec<i32>, Vec<[f32; 3]>)>,
     /// The riders this client has seated on each mob (SetActorLink sent).
     linked: HashMap<i32, Vec<i32>>,
+    /// All of those riders: their vehicle carries them on this client.
+    seated: HashSet<i32>,
+    /// What the client was last told of each actor's seat (it keeps it after it got off).
+    seats_sent: HashMap<i32, super::mobs::Sent>,
     /// What this player rides and whether it has the first seat (the one that steers).
     vehicle: Option<(i32, bool)>,
     /// The client moves the vehicle it steers itself (its last input said so): the server
@@ -343,11 +342,8 @@ struct Conn {
     ride_sent: Option<(u8, [f32; 2], bool)>,
     /// How many ticks the jump key has been held on a mount the client moves itself.
     ride_jump: Option<i32>,
-    /// This player's last seat put their camera further back.
-    far_camera: bool,
-    /// Shown boats with a moving paddle, and the every-other-tick beat of their rowing time.
+    /// Shown boats with a moving paddle.
     rowing: Vec<i32>,
-    row_beat: bool,
     /// Whether the client runs the day cycle itself (gamerule dodaylightcycle): only while the
     /// overworld clock runs at rate 1.
     day_cycle: bool,
@@ -500,15 +496,15 @@ impl Conn {
             delayed_skins: Vec::new(),
             rides: HashMap::new(),
             linked: HashMap::new(),
+            seated: HashSet::new(),
+            seats_sent: HashMap::new(),
             vehicle: None,
             predicts_vehicle: false,
             paddles_sent: (false, false),
             steer_sent: None,
             ride_sent: None,
             ride_jump: None,
-            far_camera: false,
             rowing: Vec::new(),
-            row_beat: false,
             day_cycle: false,
             rain: 0.0,
             thunder: 0.0,
@@ -893,7 +889,7 @@ impl Conn {
         self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
         // The resource pack built from what plugins add (their items' icons and names),
         // if they add anything: the client downloads it over this connection.
-        let pack = content::get().map(|c| &c.bedrock);
+        let pack = content::get().and_then(|c| c.bedrock_pack());
         let required = pack.is_some() && self.cfg.plugins.require_pack;
         self.send(RESOURCE_PACKS_INFO, |b| {
             b.bool(required);
@@ -923,7 +919,7 @@ impl Conn {
     /// ResourcePackStack: the packs the client applies, in order (the plugin pack if
     /// there is one), which ends the pack exchange.
     fn pack_stack(&mut self) {
-        let pack = content::get().map(|c| &c.bedrock);
+        let pack = content::get().and_then(|c| c.bedrock_pack());
         let required = pack.is_some() && self.cfg.plugins.require_pack;
         self.send(RESOURCE_PACK_STACK, |b| {
             b.bool(required);
@@ -944,7 +940,7 @@ impl Conn {
     /// how the plugin pack will arrive. The client then asks for it piece by piece.
     /// False when it asked for nothing this server has.
     fn pack_offer(&mut self, wanted: &[String]) -> bool {
-        let Some(p) = content::get().map(|c| &c.bedrock) else { return false };
+        let Some(p) = content::get().and_then(|c| c.bedrock_pack()) else { return false };
         let id = p.id.to_string();
         if !wanted.iter().any(|w| w.split('_').next().is_some_and(|u| u.eq_ignore_ascii_case(&id))) {
             log::debug!("bedrock {}: asked for packs {wanted:?}, not the server's {id}", self.link.peer());
@@ -965,7 +961,7 @@ impl Conn {
 
     /// One piece of the plugin pack, as the client asked for it.
     fn pack_chunk(&mut self, pack_id: &str, index: u32) -> io::Result<()> {
-        let Some(p) = content::get().map(|c| &c.bedrock) else { return Err(err("no pack to send")) };
+        let Some(p) = content::get().and_then(|c| c.bedrock_pack()) else { return Err(err("no pack to send")) };
         let start = index as usize * PACK_CHUNK;
         if start >= p.zip.len() || !pack_id.split('_').next().is_some_and(|u| u.eq_ignore_ascii_case(&p.id.to_string())) {
             return Err(err("bad resource pack chunk request"));
@@ -1218,7 +1214,10 @@ impl Conn {
                 // must not restart the attack cooldown: the attack does, or a swing that hit
                 // nothing (the missed-swing input flag).
                 if r.u8().map_err(derr)? == 1 {
-                    self.game.send(ToGame::Swing { id: self.id, reset: false });
+                    r.uvar64().map_err(derr)?;
+                    r.f32_le().map_err(derr)?;
+                    let source = if r.bool().map_err(derr)? { swing_source(r.str(32).map_err(derr)?) } else { "" };
+                    self.game.send(ToGame::SwingFor { id: self.id, source });
                 }
             }
             (Stage::Playing, BLOCK_ACTOR_DATA | BOOK_EDIT | LECTERN_UPDATE) => {
@@ -1286,7 +1285,7 @@ impl Conn {
             b.u8(0);
         });
         self.send(VOXEL_SHAPES, |b| b.extend_from_slice(VOXEL_SHAPES_RAW));
-        let flat = self.dim == Dim::Overworld && self.world.is_flat();
+        let flat = self.world.is_flat_world();
         let dim = self.dim.bedrock_id();
         let hardcore = self.cfg.hardcore;
         let difficulty = if hardcore { 3 } else { self.cfg.difficulty_id() as i32 };
@@ -1792,48 +1791,42 @@ impl Conn {
         }
         // (Type 0 is a boat: a vehicle that is not shown has none.)
         let vehicle_ty = self.mobs.get(&vehicle).map_or(u16::MAX, |m| m.ty);
-        let boat = vehicle_ty != u16::MAX && super::mobs::is_boat(vehicle_ty);
         for &p in &have {
             if (!want.contains(&p) || !shown_vehicle) && self.shows(p) {
                 self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(vehicle, p, 0)));
+                self.got_off(p);
             }
         }
         if !shown_vehicle {
             return;
         }
+        // Whoever stays is linked again when someone gets on or off (BDS 1.26.71).
+        let relink = have.iter().ne(want.iter().filter(|&&p| self.shows(p)));
         let mut now = Vec::new();
         for (i, &p) in want.iter().enumerate() {
             if !self.shows(p) {
                 continue;
             }
-            let mut seat = seats.get(i).copied().unwrap_or_default();
-            if p == self.id || self.others.contains_key(&p) {
-                seat[1] += EYE as f32 + super::mobs::player_seat_lift(vehicle_ty);
-                seat = super::mobs::player_seat(vehicle_ty, i).unwrap_or(seat);
+            let rider = self.mobs.get(&p).map(|m| m.ty);
+            let seat = super::mobs::seat(vehicle_ty, i, want.len(), rider).unwrap_or_else(|| {
+                // Java's place, a player standing at eye height.
+                let mut seat = seats.get(i).copied().unwrap_or_default();
+                seat[1] += match rider {
+                    None => EYE as f32 + super::mobs::player_seat_lift(vehicle_ty),
+                    // A minecart riding something has its own origin that much higher.
+                    Some(ty) => super::mobs::y_offset(ty) as f32,
+                };
+                seat
+            });
+            if let Some(body) = super::mobs::seat_data(p, seat, vehicle_ty, self.seats_sent.entry(p).or_insert_with(super::mobs::no_seat)) {
+                self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&body));
             }
-            if boat {
-                // A Bedrock boat's origin is above its bottom and its bow is to the side of
-                // its yaw: the seats go down and a quarter turn round.
-                seat = [seat[2], seat[1] - BOAT_SEAT_DROP, -seat[0]];
-            } else if let Some(m) = self.mobs.get(&vehicle) {
-                // A Bedrock minecart's origin is at half its height.
-                seat[1] -= super::mobs::y_offset(m.ty) as f32;
-            }
-            // A minecart riding something has its own origin that much higher.
-            if let Some(m) = self.mobs.get(&p) {
-                seat[1] += super::mobs::y_offset(m.ty) as f32;
-            }
-            let far = p == self.id && self.far_camera;
-            self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&super::mobs::seat_data(p, seat, vehicle_ty, far)));
-            if p == self.id {
-                self.far_camera = super::mobs::seat_camera(vehicle_ty).0 > 0.0;
-            }
-            let kind = if i == 0 { 1 } else { 2 };
-            let was = have.iter().position(|&h| h == p).map(|j| if j == 0 { 1 } else { 2 });
-            if was != Some(kind) {
+            if relink {
+                let kind = if i == 0 { 1 } else { 2 };
                 self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(vehicle, p, kind)));
             }
             now.push(p);
+            self.seated.insert(p);
         }
         if !now.is_empty() {
             self.linked.insert(vehicle, now);
@@ -1852,8 +1845,11 @@ impl Conn {
             self.predicts_vehicle = false;
             self.paddles_sent = (false, false);
             self.steer_sent = None;
-            self.ride_sent = None;
             self.ride_jump = None;
+            // The keys are followed only while riding: none stays held for whoever gets off.
+            if self.ride_sent.take().is_some() {
+                self.game.send(ToGame::Input { id: self.id, keys: 0, stick: [0.0; 2], server: false });
+            }
         }
         self.vehicle = v;
     }
@@ -1862,32 +1858,50 @@ impl Conn {
     /// client when it predicts its vehicle (the input then carries where the boat is), and by
     /// the server from the keys held when it does not.
     fn vehicle_input(&mut self, has: impl Fn(u32) -> bool, at: [f32; 3], stick: [f32; 2], touch_classic: bool, rot: Option<(f32, f32)>) {
-        let Some((v, true)) = self.vehicle else {
+        let Some((v, first)) = self.vehicle else {
             self.predicts_vehicle = false;
             return;
         };
-        let Some(ty) = self.mobs.get(&v).map(|m| m.ty) else { return };
-        if !super::mobs::is_boat(ty) {
-            // Anything else gets the walking keys, as Java's PLAYER_INPUT gives them (a
-            // minecart is nudged along its rails by them), and the stick itself: a living
-            // mount is moved by the server from these, unless the client says that it
-            // moves the mount.
-            use crate::game::mob::vehicle::boat::key;
-            let jump = has(INPUT_JUMP_DOWN) || has(INPUT_JUMP_CURRENT_RAW);
-            let mut keys = if jump { key::JUMP } else { 0 };
-            for (on, k) in [(stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT)] {
-                if on {
-                    keys |= k;
-                }
+        let ty = self.mobs.get(&v).map(|m| m.ty);
+        let boat = ty.is_some_and(super::mobs::is_boat);
+        // In a boat, the two paddle buttons of the classic touch controls stand for the stick
+        // (both row ahead).
+        let stick = if boat && touch_classic {
+            match (has(INPUT_PADDLE_LEFT), has(INPUT_PADDLE_RIGHT)) {
+                (true, true) => [0.0, 1.0],
+                (true, false) => [-1.0, 0.0],
+                (false, true) => [1.0, 0.0],
+                _ => [0.0, 0.0],
             }
-            let living = crate::game::mob::types::get(ty).is_a(crate::game::mob::types_gen::base::MOB);
-            let predicted = living && has(INPUT_CLIENT_PREDICTED_VEHICLE);
+        } else {
+            stick
+        };
+        // Every rider's walking keys, as Java's PLAYER_INPUT gives them, whatever the seat (a
+        // minecart is nudged along its rails by them, plugins read them), and the stick
+        // itself: a living mount is moved by the server from its first rider's, unless the
+        // client says that it moves the mount.
+        use crate::game::mob::vehicle::boat::key;
+        let jump = has(INPUT_JUMP_DOWN) || has(INPUT_JUMP_CURRENT_RAW);
+        let mut keys = if jump { key::JUMP } else { 0 };
+        for (on, k) in [(stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT), (has(INPUT_SPRINT_DOWN), key::SPRINT)] {
+            if on {
+                keys |= k;
+            }
+        }
+        let living = ty.is_some_and(|ty| crate::game::mob::types::get(ty).is_a(crate::game::mob::types_gen::base::MOB));
+        let predicted = first && living && has(INPUT_CLIENT_PREDICTED_VEHICLE);
+        let sent = (keys, stick, first && !boat && !predicted);
+        if self.ride_sent != Some(sent) {
+            self.ride_sent = Some(sent);
+            self.game.send(ToGame::Input { id: self.id, keys, stick, server: sent.2 });
+        }
+        if !first {
+            self.predicts_vehicle = false;
+            return;
+        }
+        let Some(ty) = ty else { return };
+        if !boat {
             self.predicts_vehicle = predicted;
-            let sent = (keys, stick, !predicted);
-            if self.ride_sent != Some(sent) {
-                self.ride_sent = Some(sent);
-                self.game.send(ToGame::Input { id: self.id, keys, stick, server: !predicted });
-            }
             if !predicted {
                 self.ride_jump = None;
                 return;
@@ -1935,19 +1949,8 @@ impl Conn {
             }
             self.steer_sent = None;
         } else {
-            // The keys, as Geyser's own boat simulation reads them: the move vector, or the
-            // two paddle buttons of the classic touch controls (both row ahead).
-            use crate::game::mob::vehicle::boat::key;
-            let (x, y) = if touch_classic {
-                match (has(INPUT_PADDLE_LEFT), has(INPUT_PADDLE_RIGHT)) {
-                    (true, true) => (0.0, 1.0),
-                    (true, false) => (-1.0, 0.0),
-                    (false, true) => (1.0, 0.0),
-                    _ => (0.0, 0.0),
-                }
-            } else {
-                (stick[0], stick[1])
-            };
+            // The keys, as Geyser's own boat simulation reads them.
+            let [x, y] = stick;
             let mut keys = 0;
             if y > 0.35 {
                 keys |= key::UP;
@@ -1968,12 +1971,11 @@ impl Conn {
         }
     }
 
-    /// Bedrock's rowing animation runs on a time the server counts: every other tick, each
-    /// shown boat with a moving paddle gets its times (Geyser's pace). The boat this client
-    /// rows itself is left to it.
+    /// Bedrock's rowing animation runs on a time the server counts: every tick, each shown
+    /// boat with a moving paddle gets its times (BDS 1.26.71). The boat this client rows itself
+    /// is left to it.
     fn tick_rowing(&mut self) {
-        self.row_beat = !self.row_beat;
-        if !self.row_beat || self.rowing.is_empty() {
+        if self.rowing.is_empty() {
             return;
         }
         const ROWING_SPEED: f32 = 0.04;
@@ -2003,9 +2005,23 @@ impl Conn {
             self.set_vehicle(None);
         }
         self.rides.remove(&id);
-        self.linked.remove(&id);
+        for p in self.linked.remove(&id).unwrap_or_default() {
+            self.got_off(p);
+        }
         for l in self.linked.values_mut() {
             l.retain(|&p| p != id);
+        }
+        self.seated.remove(&id);
+        self.seats_sent.remove(&id);
+    }
+
+    /// A rider's vehicle no longer carries it: another player stands where they are now.
+    fn got_off(&mut self, id: i32) {
+        if self.seated.remove(&id)
+            && self.stage == Stage::Playing
+            && let Some(o) = self.others.get(&id).filter(|o| o.dim == self.dim)
+        {
+            self.move_player(id, o.pos);
         }
     }
 
@@ -2121,6 +2137,25 @@ impl Conn {
             self.rides.insert(id, (list.clone(), seats.clone()));
             reseat.push(id);
         }
+    }
+
+    /// Someone's arm swing (of the main hand), with what it is for (`SWING_SOURCES`, or
+    /// nothing). `own`: this client is to swing its own arm too.
+    fn swing_event(&mut self, id: i32, source: &str, own: bool) {
+        let sees = if id == self.id { own } else { self.others.contains_key(&id) };
+        if !sees || self.stage != Stage::Playing {
+            return;
+        }
+        self.send(ANIMATE, |b| {
+            b.u8(1); // swing arm
+            b.uvar64(id as u64);
+            b.f32_le(0.0);
+            b.bool(!source.is_empty());
+            if !source.is_empty() {
+                b.str(source);
+            }
+            b.u8(0); // main hand
+        });
     }
 
     fn move_player(&mut self, id: i32, p: Pos) {
@@ -2300,6 +2335,10 @@ impl Conn {
     /// water was or is involved (`Event::BlockChanged`).
     fn update_block(&mut self, x: i32, y: i32, z: i32, state: u16, layer: bool) {
         let hash = data::java_to_bedrock()[state as usize];
+        // An item frame shown in that block stays while the block is air.
+        if hash == data::java_to_bedrock()[0] && self.decor_block_changed((x, y, z)) {
+            return;
+        }
         self.send(UPDATE_BLOCK, |b| {
             b.block_pos(x, y, z);
             b.uvar(hash);
@@ -2315,10 +2354,6 @@ impl Conn {
                 b.uvar(0b11);
                 b.uvar(1);
             });
-        }
-        // An item frame shown in that block shows again once the block is air.
-        if hash == data::java_to_bedrock()[0] {
-            self.decor_block_changed((x, y, z));
         }
     }
 
@@ -2667,7 +2702,9 @@ impl Conn {
             }
             Event::ActorSound { id, pos, name, entity } => {
                 if self.stage == Stage::Playing && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
-                    let (pid, body) = super::mobs::actor_sound(name, *pos, -1, entity, false, *id as i64);
+                    // Getting on something is heard from where Bedrock has it.
+                    let at = self.mobs.get(id).filter(|_| *name == "mount").map_or(*pos, |m| m.origin());
+                    let (pid, body) = super::mobs::actor_sound(name, at, -1, entity, false, *id as i64);
                     self.send(pid, |b| b.extend_from_slice(&body));
                 }
             }
@@ -2683,6 +2720,13 @@ impl Conn {
                         b.i64_le(*id as i64);
                         b.bool(false); // no separate firing position
                     });
+                }
+            }
+            Event::PlayerBlockSound { id, pos, name, block } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    let extra = if *block != 0 { data::java_to_bedrock()[*block as usize] as i32 } else { -1 };
+                    let (pid, body) = super::mobs::actor_sound(name, *pos, extra, "minecraft:player", false, *id as i64);
+                    self.send(pid, |b| b.extend_from_slice(&body));
                 }
             }
             Event::PistonArm { x, y, z, sticky, state, progress, attached } => {
@@ -2799,8 +2843,10 @@ impl Conn {
                         continue;
                     }
                     if let Some(o) = self.others.get_mut(&m.id) {
+                        let turned = angle_byte(o.pos.yaw) != angle_byte(m.pos.yaw) || angle_byte(o.pos.pitch) != angle_byte(m.pos.pitch);
                         o.pos = m.pos;
-                        if playing && o.dim == self.dim {
+                        // A rider goes where the vehicle goes.
+                        if playing && o.dim == self.dim && (turned || !self.seated.contains(&m.id)) {
                             self.move_player(m.id, m.pos);
                         }
                     }
@@ -2839,7 +2885,7 @@ impl Conn {
             Event::Air { air } => self.air_event(*air),
             Event::Totem { id } => self.totem_event(*id),
             Event::MapData(u) => self.map_event(u),
-            Event::Teleported { .. } => {}
+            Event::Teleported { .. } | Event::HoneyDrops { .. } => {}
             Event::Teleport(pos) | Event::TeleportBy { pos, .. } | Event::Turned { pos, .. } | Event::LookAt { pos, .. } => {
                 self.pos = *pos;
                 self.teleport(*pos);
@@ -3017,7 +3063,7 @@ impl Conn {
             }
             // /kill has no hurt animation on Bedrock, only the death.
             Event::Hurt { kind: crate::game::DamageKind::Kill, .. } => {}
-            Event::Hurt { id, kind, .. } => self.hurt_event(*id, super::mobs::hurt_cause(*kind)),
+            Event::Hurt { id, kind, pos, .. } => self.hurt_event(*id, super::mobs::hurt_cause(*kind), pos),
             Event::Crit { id, magic } => self.crit(*id, *magic),
             Event::KineticHit { id } => self.actor_event(*id, ACTOR_EVENT_KINETIC_DAMAGE_DEALT, 2),
             Event::Died { id } => {
@@ -3075,17 +3121,8 @@ impl Conn {
             Event::ChangeDimension(c) => self.change_dimension(c),
             Event::BlockBroken { by, x, y, z, state } => self.block_broken(*by, *x, *y, *z, *state),
             Event::BreakProgress { by, x, y, z, stage, ticks } => self.break_progress(*by, *x, *y, *z, *stage, *ticks),
-            Event::Swing { id } => {
-                if *id != self.id && self.stage == Stage::Playing && self.others.contains_key(id) {
-                    self.send(ANIMATE, |b| {
-                        b.u8(1); // swing arm
-                        b.uvar64(*id as u64);
-                        b.f32_le(0.0);
-                        b.bool(false); // no swing source
-                        b.u8(0); // main hand
-                    });
-                }
-            }
+            Event::Swing { id } => self.swing_event(*id, "", false),
+            Event::SwingFor { id, source, own } => self.swing_event(*id, source, *own),
             _ => {}
         }
     }
@@ -3213,17 +3250,6 @@ mod voxel_shape_tests {
         assert_eq!(r.uvar().unwrap(), 125);
         assert_eq!(r.str(256).unwrap(), "minecraft:black_concrete_double_slab");
         assert_eq!(r.u8().unwrap(), 10); // a compound follows
-    }
-
-    /// The biome list holds vanilla's 90 biomes (each with the "keep the game's id" -1).
-    #[test]
-    fn biome_definitions_are_vanilla() {
-        let mut r = Reader::new(super::BIOME_DEFINITIONS);
-        assert_eq!(r.uvar().unwrap(), 90);
-        r.take(2).unwrap(); // name index
-        assert_eq!(r.u16_le().unwrap(), 0xffff);
-        let names = String::from_utf8_lossy(super::BIOME_DEFINITIONS);
-        assert!(names.contains("minecraft:plains") && names.contains("minecraft:cherry_grove"));
     }
 }
 

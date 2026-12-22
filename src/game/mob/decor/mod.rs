@@ -113,6 +113,12 @@ pub enum Note {
     /// Bits of a block flying off something that broke (the oak splinters of an armor
     /// stand, the wool of a cushion): ten block particles spread by this much.
     Splinters { pos: [f64; 3], spread: [f32; 3], block: &'static str, bedrock: Option<[f64; 3]> },
+    /// A level event only Bedrock players get, exactly there (Java players get a sound).
+    BedrockEvent { pos: [f64; 3], id: i32, data: i32 },
+    /// A sound of no entity that only Bedrock players get.
+    BedrockSound { pos: [f64; 3], name: &'static str, extra: i32 },
+    /// A sound tied to the entity `id` that only Bedrock players get.
+    BedrockActorSound { id: i32, pos: [f64; 3], name: &'static str },
     /// A player clicked a cushion: they sit down on it, and it is heard if they did.
     Sit { cushion: i32, player: i32 },
     /// A cushion's own sound (it is not silent), where it is.
@@ -204,8 +210,7 @@ pub fn set_item(m: &mut Mob, cx: Option<&mut Cx>, mut stack: ItemStack, update_n
     snap(m);
     let Some(cx) = cx else { return };
     if filled {
-        let (java, _) = frame_sounds(m.ty)[sound::ADD];
-        play(m, cx, java, 1040);
+        play_frame(m, cx, sound::ADD);
     }
     if update_neighbours && let Some(h) = hang(m) {
         cx.push(Action::Decor(Note::Output { pos: h.pos }));
@@ -228,43 +233,67 @@ mod sound {
     pub const ROTATE: usize = 4;
 }
 
-/// Java sound names and Bedrock level events of a frame, by `sound`.
-fn frame_sounds(ty: u16) -> [(&'static str, i32); 5] {
+/// The Java sound names of a frame, by `sound`.
+fn frame_sounds(ty: u16) -> [&'static str; 5] {
     if ty == id::GLOW_ITEM_FRAME {
         [
-            ("entity.glow_item_frame.place", 1042),
-            ("entity.glow_item_frame.break", 1041),
-            ("entity.glow_item_frame.add_item", 1040),
-            ("entity.glow_item_frame.remove_item", 1043),
-            ("entity.glow_item_frame.rotate_item", 1044),
+            "entity.glow_item_frame.place",
+            "entity.glow_item_frame.break",
+            "entity.glow_item_frame.add_item",
+            "entity.glow_item_frame.remove_item",
+            "entity.glow_item_frame.rotate_item",
         ]
     } else {
-        [
-            ("entity.item_frame.place", 1042),
-            ("entity.item_frame.break", 1041),
-            ("entity.item_frame.add_item", 1040),
-            ("entity.item_frame.remove_item", 1043),
-            ("entity.item_frame.rotate_item", 1044),
-        ]
+        ["entity.item_frame.place", "entity.item_frame.break", "entity.item_frame.add_item", "entity.item_frame.remove_item", "entity.item_frame.rotate_item"]
     }
 }
 
-/// `Entity.playSound`: a neutral sound where the entity is; Bedrock clients get the level
-/// event that makes the same noise at the entity's block.
-fn play(m: &Mob, cx: &mut Cx, java: &'static str, bedrock_event: i32) {
+/// `Entity.playSound` for Java players: a neutral sound where the entity is.
+fn play(m: &Mob, cx: &mut Cx, java: &'static str) {
+    if m.silent {
+        return;
+    }
     cx.push(Action::Sound { java, bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 6, mob: None, block: 0 });
+}
+
+/// A frame's `sound`. On Bedrock a frame is a block, and is placed and broken as one; the
+/// rest are level events at the block's corner (BDS 1.26.71).
+fn play_frame(m: &Mob, cx: &mut Cx, which: usize) {
+    if m.silent {
+        return;
+    }
+    play(m, cx, frame_sounds(m.ty)[which]);
+    let Some(h) = hang(m) else { return };
+    let corner = h.pos.map(f64::from);
+    let center = corner.map(|v| v + 0.5);
+    let block = || crate::bedrock::frame_block(m.ty == id::GLOW_ITEM_FRAME, direction(m), framed_map(item(m)).is_some()) as i32;
+    cx.push(Action::Decor(match which {
+        sound::PLACE => Note::BedrockSound { pos: center, name: "place", extra: block() },
+        sound::BREAK => Note::BedrockEvent { pos: center, id: 2001, data: block() },
+        sound::ADD => Note::BedrockEvent { pos: corner, id: 1040, data: 0 },
+        sound::REMOVE => Note::BedrockEvent { pos: corner, id: 1043, data: 0 },
+        _ => Note::BedrockEvent { pos: corner, id: 1044, data: 0 },
+    }));
+}
+
+/// The placement sound (`playPlacementSound`). Bedrock's for a painting comes from the
+/// block it hangs on.
+pub fn play_placed(m: &Mob, cx: &mut Cx) {
+    if m.ty != id::PAINTING {
+        return play_frame(m, cx, sound::PLACE);
+    }
+    play(m, cx, "entity.painting.place");
     if let Some(h) = hang(m) {
-        cx.push(Action::LevelEvent { pos: h.pos, java: 0, bedrock: bedrock_event, data: 0 });
+        let s = STEP[direction(m) as usize];
+        let wall = [h.pos[0] - s[0], h.pos[1] - s[1], h.pos[2] - s[2]];
+        cx.push(Action::Decor(Note::BedrockEvent { pos: wall.map(f64::from), id: 9817, data: 0 }));
     }
 }
 
-/// The placement sound (`playPlacementSound`).
-pub fn play_placed(m: &Mob, cx: &mut Cx) {
-    if m.ty == id::PAINTING {
-        play(m, cx, "entity.painting.place", 1042);
-    } else {
-        play(m, cx, frame_sounds(m.ty)[sound::PLACE].0, 1042);
-    }
+/// The hash Bedrock clients know the planks a painting and an armor stand burst into by.
+fn planks() -> i32 {
+    let state = crate::data::blocks::registry().block("oak_planks").map_or(0, |b| b.default);
+    crate::data::java_to_bedrock()[state as usize] as i32
 }
 
 // ----- paintings -----
@@ -605,7 +634,10 @@ pub fn pick_item(m: &Mob) -> ItemStack {
 pub fn drop_item(m: &mut Mob, cx: &mut Cx, by: Option<i32>) {
     if m.ty == id::LEASH_KNOT {
         // Nothing but the sound of a lead coming off: the leads drop from what was tied.
-        cx.push(Action::Sound { java: "item.lead.untied", bedrock: "lead.unleash", pos: m.pos, volume: 1.0, pitch: 1.0, source: 6, mob: Some((m.ty, false)), block: 0 });
+        cx.push(Action::Sound { java: "item.lead.untied", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 6, mob: Some((m.ty, false)), block: 0 });
+        if let Some(h) = hang(m) {
+            cx.push(Action::Decor(Note::BedrockSound { pos: knot::bedrock_pos(h.pos), name: "leashknot.break", extra: -1 }));
+        }
         return;
     }
     if m.ty == id::CUSHION {
@@ -614,14 +646,16 @@ pub fn drop_item(m: &mut Mob, cx: &mut Cx, by: Option<i32>) {
     }
     if m.ty == id::PAINTING {
         if cx.entity_drops {
-            play(m, cx, "entity.painting.break", 1041);
+            play(m, cx, "entity.painting.break");
+            cx.push(Action::Decor(Note::BedrockEvent { pos: m.pos, id: 9818, data: 0 }));
+            cx.push(Action::Decor(Note::BedrockEvent { pos: m.pos, id: 2021, data: planks() }));
             if !creative(cx, by) {
                 spawn_at(m, cx, own_item(m), 0.0);
             }
         }
         return;
     }
-    play(m, cx, frame_sounds(m.ty)[sound::BREAK].0, 1041);
+    play_frame(m, cx, sound::BREAK);
     frame_drop(m, cx, by, true);
     cx.push(Action::GameEvent { event: GameEvent::BlockChange, pos: m.pos, by, state: None });
 }
@@ -633,7 +667,7 @@ fn kill(m: &mut Mob, cx: &mut Cx) {
         map_out(m, cx, &stack);
     }
     m.removed = true;
-    cx.push(Action::GameEvent { event: GameEvent::EntityDie, pos: m.pos, by: None, state: None });
+    cx.push(Action::GameEvent { event: GameEvent::EntityDie, pos: m.pos, by: Some(m.id), state: None });
 }
 
 /// `BlockAttachedEntity.move` and `push`: anything that would move it knocks it off the
@@ -728,7 +762,7 @@ impl Behavior for Hanging {
         if !d.kind.is_explosion() && !item(m).is_empty() {
             frame_drop(m, cx, d.attacker, false);
             cx.push(Action::GameEvent { event: GameEvent::BlockChange, pos: m.pos, by: d.attacker, state: None });
-            play(m, cx, frame_sounds(m.ty)[sound::REMOVE].0, 1043);
+            play_frame(m, cx, sound::REMOVE);
             return true;
         }
         attached_hurt(m, cx, &d)
@@ -761,7 +795,7 @@ impl Behavior for Hanging {
             left.shrink(1);
             return Interact::Consume(left);
         }
-        play(m, cx, frame_sounds(m.ty)[sound::ROTATE].0, 1044);
+        play_frame(m, cx, sound::ROTATE);
         set_rotation(m, Some(&mut *cx), rotation(m) + 1, true);
         cx.push(Action::GameEvent { event: GameEvent::BlockChange, pos: m.pos, by, state: None });
         Interact::Success
@@ -772,7 +806,7 @@ impl Behavior for Hanging {
         if m.ty == id::PAINTING {
             c.insert("facing", Tag::Byte(dir_2d(direction(m)) as i8));
             c.insert("block_pos", Tag::IntArray(h.pos.to_vec()));
-            c.insert("variant", Tag::String(format!("minecraft:{}", variant_name(variant(m)))));
+            c.insert("variant", Tag::String(crate::data::start_files::full(variant_name(variant(m)))));
             return;
         }
         c.insert("block_pos", Tag::IntArray(h.pos.to_vec()));

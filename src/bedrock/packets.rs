@@ -71,6 +71,12 @@ pub const INVENTORY_CONTENT: u32 = 49;
 pub const CONTAINER_SET_DATA: u32 = 51;
 pub const INVENTORY_SLOT: u32 = 50;
 pub const ANIMATE: u32 = 44;
+/// What `ANIMATE` says a swing is for (absent for nothing in particular).
+const SWING_SOURCES: [&str; 9] = ["none", "build", "mine", "interact", "attack", "useitem", "throwitem", "dropitem", "event"];
+/// The swing source a client named, if there is such a one.
+pub fn swing_source(name: &str) -> &'static str {
+    SWING_SOURCES.into_iter().find(|s| *s == name).unwrap_or("")
+}
 pub const LEVEL_CHUNK: u32 = 58;
 pub const SET_DIFFICULTY: u32 = 60;
 pub const SET_COMMANDS_ENABLED: u32 = 59;
@@ -127,6 +133,8 @@ pub const PLAY_STATUS_PLAYER_SPAWN: i32 = 3;
 
 /// PlayerAuthInput flag bits we care about.
 pub const INPUT_SNEAKING: u32 = 8;
+/// `SprintDown`: the key itself, held.
+pub const INPUT_SPRINT_DOWN: u32 = 4;
 pub const INPUT_START_SPRINTING: u32 = 25;
 pub const INPUT_STOP_SPRINTING: u32 = 26;
 pub const INPUT_MISSED_SWING: u32 = 39;
@@ -204,14 +212,15 @@ pub const META_VISIBLE_EFFECTS: u32 = 131;
 pub const META_VALUE: u32 = 15;
 /// A falling block's block (runtime id), a mob's variant.
 pub const META_VARIANT: u32 = 2;
-/// Primed TNT's remaining fuse.
+/// The remaining fuse of primed TNT or a TNT minecart.
 pub const META_FUSE_TIME: u32 = 55;
-/// ContainerOpen's type (and the container type metadata) of a chest boat.
+/// The container type metadata of a chest boat (its screen opens as a chest's).
 pub const CONTAINER_CHEST_BOAT: u8 = 34;
 /// The container type of horses, llamas, camels and nautiluses.
 pub const CONTAINER_HORSE: u8 = 12;
-/// ContainerOpen's type for a chest minecart, a hopper minecart and a command block (also
-/// the container type metadata of a command block minecart).
+/// The container type metadata of a chest minecart, a hopper minecart (their screens open as
+/// a chest's and a hopper's) and a command block minecart (which is ContainerOpen's type for
+/// a command block too).
 pub const CONTAINER_MINECART_CHEST: u8 = 10;
 pub const CONTAINER_MINECART_HOPPER: u8 = 11;
 pub const CONTAINER_COMMAND_BLOCK: u8 = 16;
@@ -253,6 +262,8 @@ pub const LEVEL_EVENT_STOP_THUNDERSTORM: i32 = 3004;
 pub const LEVEL_EVENT_SOUND_TOTEM: i32 = 1052;
 pub const LEVEL_EVENT_START_CRACK: i32 = 3600;
 pub const LEVEL_EVENT_PARTICLE_BLOCK_EXPLOSION: i32 = 2026;
+/// The gust of a breeze's wind charge.
+pub const LEVEL_EVENT_BREEZE_WIND_EXPLOSION: i32 = 3610;
 pub const LEVEL_EVENT_STOP_CRACK: i32 = 3601;
 /// A new pace for cracks that are shown.
 pub const LEVEL_EVENT_UPDATE_CRACK: i32 = 3602;

@@ -157,6 +157,9 @@ impl Ent {
     pub fn eye(&self) -> [f64; 3] {
         [self.pos[0], self.pos[1] + self.eye_height, self.pos[2]]
     }
+    pub fn block_pos(&self) -> [i32; 3] {
+        self.pos.map(|v| v.floor() as i32)
+    }
     pub fn dist_sqr(&self, p: [f64; 3]) -> f64 {
         let d = [self.pos[0] - p[0], self.pos[1] - p[1], self.pos[2] - p[2]];
         d[0] * d[0] + d[1] * d[1] + d[2] * d[2]

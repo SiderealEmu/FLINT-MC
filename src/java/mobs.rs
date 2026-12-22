@@ -338,12 +338,12 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
             }
             id::SET_EQUIPMENT
         }
-        MobUpdate::Event { id, event } => {
+        MobUpdate::Event { id, event } | MobUpdate::JavaEvent { id, event } => {
             b.i32_be(*id);
             b.u8(*event);
             super::packets::cb::ENTITY_EVENT
         }
-        MobUpdate::Damage { id, kind, attacker, direct, pos } => {
+        MobUpdate::Damage { id, kind, attacker, direct, pos, .. } => {
             b.var(*id);
             b.var(super::conn::damage_type_id(*kind));
             b.var(attacker.map_or(0, |a| a + 1));
@@ -365,7 +365,7 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
             b.var(6);
             id::SWING_ANIMATION
         }
-        MobUpdate::Flight { .. } | MobUpdate::Drank { .. } | MobUpdate::BedrockAttack { .. } | MobUpdate::Shrugged { .. } => return None,
+        MobUpdate::Flight { .. } | MobUpdate::Drank { .. } | MobUpdate::BedrockAttack { .. } | MobUpdate::LandingDust { .. } | MobUpdate::Shrugged { .. } => return None,
         MobUpdate::Leash { id, holder } => {
             entity_link(&mut b, *id, *holder);
             id::SET_ENTITY_LINK

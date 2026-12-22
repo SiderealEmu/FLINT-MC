@@ -44,6 +44,7 @@ pub mod scene;
 pub mod sleep;
 pub mod spawn;
 pub mod steer;
+pub mod suspects;
 pub mod store;
 pub mod teleport;
 pub mod tick;
@@ -165,6 +166,9 @@ impl Damage {
     }
 }
 
+/// `DEFAULT_EQUIPMENT_DROP_CHANCE`: how often a dead mob drops a piece of gear it was born with.
+pub const DROP_CHANCE: f32 = 0.085;
+
 /// What a melee hit does once it lands (vanilla runs these only when the hurt succeeds).
 #[derive(Clone, Debug, Default)]
 pub struct OnHit {
@@ -176,8 +180,9 @@ pub struct OnHit {
     pub sound: Option<HitSound>,
     /// Toss the target (hoglins and zoglins).
     pub throw: Option<Throw>,
-    /// Push the target up by this much, less its knockback resistance (iron golems: 0.4).
-    pub lift: f64,
+    /// Push the target this way, less its knockback resistance (iron golems: 0.4 up, a
+    /// warden's sonic boom).
+    pub push: Option<[f64; 3]>,
     /// Send the player that was hit a game event (`ClientboundGameEventPacket`): a
     /// pufferfish's sting, which only its victim hears.
     pub tell: Option<(u8, f32)>,
@@ -341,6 +346,18 @@ pub enum Action {
         area: Aabb,
         step: [f64; 3],
     },
+    /// `Warden.applyDarknessAround`: the players within so many blocks, not on its team,
+    /// see less for a while.
+    Darkness {
+        pos: [f64; 3],
+        radius: f64,
+        team: Option<Arc<str>>,
+    },
+    /// What a creaking needs of its heart (sim/creaking_heart.rs).
+    Creaking {
+        id: i32,
+        ask: kinds::creaking::Ask,
+    },
     /// `EvokerWololoSpellGoal.performSpellCasting`: a blue sheep turns red.
     Wololo {
         id: i32,
@@ -383,6 +400,13 @@ pub enum Action {
         pos: [f64; 3],
         spread: [f32; 3],
         speed: f32,
+        count: i32,
+    },
+    /// The dust of a hard landing on the block `state` (`LivingEntity.checkFallDamage`).
+    LandingDust {
+        id: i32,
+        state: u16,
+        pos: [f64; 3],
         count: i32,
     },
     /// `Level.destroyBlockProgress`: cracks in a block a mob beats on (stage 0 to 10, -1
@@ -932,6 +956,8 @@ pub struct Cx<'a> {
     pub thundering: bool,
     /// The dimension's `ultrawarm`, `has_skylight`, `natural`...
     pub dim: &'a Dim,
+    /// The level's sea level (its generator's).
+    pub sea_level: i32,
     /// `Level.skyDarken` (0 at noon, 11 at midnight, more in storms).
     pub sky_darken: i32,
     /// The `monsters_burn` environment attribute (daytime in the overworld).
@@ -947,6 +973,8 @@ pub struct Cx<'a> {
     pub forgive_dead_players: bool,
     /// `ServerLevel.isSpawningMonsters`: the spawn_mobs and spawn_monsters rules.
     pub spawn_monsters: bool,
+    /// The level's world border: its lowest x and z, its highest x and z.
+    pub border: [f64; 4],
     /// The End's dragon fight, when the mob is in the End.
     pub fight: Option<dragon::FightInfo>,
     /// The level's points of interest (job blocks, beds, bells...): read here, changed
@@ -960,6 +988,12 @@ pub struct Cx<'a> {
 }
 
 impl Cx<'_> {
+    /// `WorldBorder.isWithinBounds(box)`.
+    pub fn within_border(&self, b: &Aabb) -> bool {
+        let [x0, z0, x1, z1] = self.border;
+        let e = 1.0e-5_f32 as f64;
+        b.min[0] >= x0 && b.min[2] >= z0 && b.max[0] - e < x1 && b.max[2] - e < z1
+    }
     #[inline]
     pub fn push(&mut self, a: Action) {
         self.out.push(a);
@@ -1001,7 +1035,7 @@ impl Cx<'_> {
         let b = self.view.biome(x, y, z);
         if !biome::data().get(b as usize).is_some_and(|d| d.precipitation) {
             Precipitation::None
-        } else if biome::cold_enough_to_snow(b, x, y, z, self.dim.sea_level) {
+        } else if biome::cold_enough_to_snow(b, x, y, z, self.sea_level) {
             Precipitation::Snow
         } else {
             Precipitation::Rain
@@ -1034,7 +1068,6 @@ pub struct Dim {
     pub natural: bool,
     pub min_y: i32,
     pub height: i32,
-    pub sea_level: i32,
     pub ambient_light: f32,
     /// Base `sky_light_level` attribute (15, the Nether 4).
     pub sky_light_level: f32,
@@ -1056,6 +1089,30 @@ pub struct Dim {
 }
 
 impl Dim {
+    /// A dimension's facts, with what its type says instead of vanilla's.
+    pub fn of(d: crate::world::dim::Dim) -> &'static Dim {
+        static ALL: std::sync::OnceLock<[Dim; 3]> = std::sync::OnceLock::new();
+        let all = ALL.get_or_init(|| {
+            crate::world::dim::Dim::ALL.map(|d| {
+                let base = [Dim::OVERWORLD, Dim::NETHER, Dim::END][d.index()].clone();
+                let t = crate::world::dimtype::get(d);
+                Dim {
+                    has_ceiling: t.has_ceiling,
+                    ultrawarm: t.water_evaporates,
+                    ambient_light: t.ambient_light,
+                    sky_light_level: t.sky_light_level,
+                    monster_block_light_limit: t.monster_block_light_limit,
+                    monster_light: t.monster_light,
+                    piglins_zombify: t.piglins_zombify,
+                    snow_golem_melts: t.snow_golem_melts,
+                    can_start_raid: t.can_start_raid,
+                    ..base
+                }
+            })
+        });
+        &all[d.index()]
+    }
+
     pub const OVERWORLD: Dim = Dim {
         name: "minecraft:overworld",
         has_skylight: true,
@@ -1064,7 +1121,6 @@ impl Dim {
         natural: true,
         min_y: -64,
         height: 384,
-        sea_level: 63,
         ambient_light: 0.0,
         sky_light_level: 15.0,
         day_cycle: true,
@@ -1083,7 +1139,6 @@ impl Dim {
         natural: false,
         min_y: 0,
         height: 256,
-        sea_level: 32,
         ambient_light: 0.1,
         sky_light_level: 4.0,
         day_cycle: false,
@@ -1102,7 +1157,6 @@ impl Dim {
         natural: false,
         min_y: 0,
         height: 256,
-        sea_level: 0,
         ambient_light: 0.25,
         sky_light_level: 15.0,
         day_cycle: false,
@@ -1392,6 +1446,33 @@ pub enum SpawnReason {
     Dimension,
 }
 
+impl SpawnReason {
+    /// Its name in vanilla's `EntitySpawnReason`, in lowercase (the plugin API's names).
+    pub fn name(self) -> &'static str {
+        match self {
+            SpawnReason::Natural => "natural",
+            SpawnReason::ChunkGeneration => "chunk_generation",
+            SpawnReason::Spawner => "spawner",
+            SpawnReason::Structure => "structure",
+            SpawnReason::Breeding => "breeding",
+            SpawnReason::MobSummoned => "mob_summoned",
+            SpawnReason::Jockey => "jockey",
+            SpawnReason::Event => "event",
+            SpawnReason::Conversion => "conversion",
+            SpawnReason::Reinforcement => "reinforcement",
+            SpawnReason::Triggered => "triggered",
+            SpawnReason::Bucket => "bucket",
+            SpawnReason::SpawnItemUse => "spawn_item_use",
+            SpawnReason::Command => "command",
+            SpawnReason::Dispenser => "dispenser",
+            SpawnReason::Patrol => "patrol",
+            SpawnReason::TrialSpawner => "trial_spawner",
+            SpawnReason::Load => "load",
+            SpawnReason::Dimension => "dimension_travel",
+        }
+    }
+}
+
 impl Mob {
     /// `getLootTable`: its own, or what its kind drops; none for a type without one.
     pub fn loot_table(&self) -> Option<&str> {
@@ -1480,7 +1561,7 @@ impl Mob {
             effects: Vec::new(),
             effects_dirty: false,
             equipment: Default::default(),
-            drop_chances: [0.085, 0.085, 0.085, 0.085, 0.085, 0.085, 0.085, 0.085],
+            drop_chances: [DROP_CHANCE; slot::COUNT],
             gear_version: 0,
             equipment_dirty: false,
             swing_time: 0,
@@ -1538,10 +1619,11 @@ impl Mob {
             raider: t.is_a(base::PATROLLINGMONSTER).then(Box::default),
             b,
         };
-        // Mobs start out facing a random way; an armor stand faces where it is put, and so
+        // Mobs start out facing a random way; an armor stand faces where it is put (a leash
+        // knot faces nowhere), and so
         // does anything that is summoned or loaded (its data says where it looks, south
         // when it says nothing).
-        if ty != types_gen::id::ARMOR_STAND {
+        if !matches!(ty, types_gen::id::ARMOR_STAND | types_gen::id::LEASH_KNOT) {
             let yaw = m.rng.float() * 360.0;
             if !matches!(reason, SpawnReason::Command | SpawnReason::Load) {
                 m.yaw = yaw;
@@ -1656,7 +1738,10 @@ impl Mob {
         self.effect(id).map_or(0, |e| e.amplifier as i32 + 1)
     }
     pub fn on_fire(&self) -> bool {
-        self.fire_ticks > 0 && !self.t.has(MobType::FIRE_IMMUNE)
+        self.fire_ticks > 0 && !self.fire_immune()
+    }
+    pub fn fire_immune(&self) -> bool {
+        self.b.fire_immune(self)
     }
     pub fn in_water(&self) -> bool {
         self.water.height > 0.0
