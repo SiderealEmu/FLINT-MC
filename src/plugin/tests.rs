@@ -967,7 +967,10 @@ fn plugins_bring_their_own_items() {
             ("ruby_brick_slab", "Ruby Brick Slab", BlockMaterial::Stone, 2.0, 0, ToolLevel::Wood),
             ("ruby_door", "Ruby Door", BlockMaterial::Metal, 5.0, 0, ToolLevel::Hand),
             ("ruby_trapdoor", "Ruby Trapdoor", BlockMaterial::Metal, 5.0, 0, ToolLevel::Hand),
-            ("ruby_gate", "Ruby Gate", BlockMaterial::Wood, 2.0, 0, ToolLevel::Hand)
+            ("ruby_gate", "Ruby Gate", BlockMaterial::Wood, 2.0, 0, ToolLevel::Hand),
+            ("ruby_fence", "Ruby Fence", BlockMaterial::Wood, 2.0, 0, ToolLevel::Hand),
+            ("ruby_brick_wall", "Ruby Brick Wall", BlockMaterial::Stone, 2.0, 0, ToolLevel::Wood),
+            ("ruby_pane", "Ruby Pane", BlockMaterial::Stone, 0.3, 0, ToolLevel::Hand)
         ]
     );
     // the pillar lies along an axis as a log does; the cutter faces the player, with a front
@@ -992,6 +995,10 @@ fn plugins_bring_their_own_items() {
             BlockLook::Solid,
             BlockLook::SeeThrough,
             BlockLook::SeeThrough,
+            BlockLook::SeeThrough,
+            BlockLook::SeeThrough,
+            // (That of the bricks: one that is no full cube lets light through all the same.)
+            BlockLook::Solid,
             BlockLook::SeeThrough
         ]
     );
@@ -1005,7 +1012,15 @@ fn plugins_bring_their_own_items() {
     // a door of two pictures, a trapdoor only redstone opens and a gate
     assert_eq!(
         declared.blocks[15..].iter().map(|(_, b)| (b.shape, b.redstone_only, b.top.is_some(), b.waterlogs)).collect::<Vec<_>>(),
-        [(BlockShape::Door, false, true, false), (BlockShape::Trapdoor, true, false, true), (BlockShape::Gate, false, false, false)]
+        [
+            (BlockShape::Door, false, true, false),
+            (BlockShape::Trapdoor, true, false, true),
+            (BlockShape::Gate, false, false, false),
+            // and a fence, a wall of the bricks and a pane with a picture for its edge
+            (BlockShape::Fence, false, false, true),
+            (BlockShape::Wall, false, false, true),
+            (BlockShape::Pane, false, true, true)
+        ]
     );
     for (name, count) in [("ruby_brick_stairs", 4), ("ruby_brick_slab", 6)] {
         let (_, made) = declared.recipes.iter().find(|(_, r)| r.name == name).unwrap();
@@ -1054,11 +1069,14 @@ fn plugins_bring_their_own_items() {
             "gems:ruby_block",
             "gems:ruby_brick_slab",
             "gems:ruby_brick_stairs",
+            "gems:ruby_brick_wall",
             "gems:ruby_bricks",
             "gems:ruby_door",
+            "gems:ruby_fence",
             "gems:ruby_gate",
             "gems:ruby_grate",
             "gems:ruby_ore",
+            "gems:ruby_pane",
             "gems:ruby_pillar",
             "gems:ruby_rod",
             "gems:ruby_rose",
@@ -1069,7 +1087,7 @@ fn plugins_bring_their_own_items() {
     );
     assert_eq!(
         content::plugin_states(&reg.blocks).len(),
-        2 + 3 + 6 + 4 * 2 + 1 + (6 + 80 + 1) + (64 + 32) + 2 + 1 + 3 + 3 * 2 + 1 + 64 + 3 + 4 * 2,
+        2 + 3 + 6 + 4 * 2 + 1 + (6 + 80 + 324 + 1) + (64 + 32 + 32) + 2 + 1 + 32 + 3 + 3 * 2 + 1 + 64 + 3 + 4 * 2,
         "a state for each way a block turns, two of the crusher, as many in water, three of the wheat, and one for each way the wind rose points, lit or not; vanilla's for the stairs, the slab, the door, the gate and the trapdoor"
     );
     // The wind rose has a letter on each side, and what its two properties say goes together.
@@ -1088,6 +1106,9 @@ fn plugins_bring_their_own_items() {
     assert_eq!(of("gems:ruby_door"), (Look::SeeThrough, Shape::Door(Opens::Copper), "geometry.flint_doorlowleft", "alpha_test_single_sided"));
     assert_eq!(of("gems:ruby_trapdoor"), (Look::SeeThrough, Shape::Trapdoor(Opens::Iron), "geometry.flint_trapdoorlow", "alpha_test_single_sided"));
     assert_eq!(of("gems:ruby_gate"), (Look::SeeThrough, Shape::Gate, "geometry.flint_gate", "opaque"));
+    assert_eq!(of("gems:ruby_fence"), (Look::SeeThrough, Shape::Fence, "geometry.flint_fence", "opaque"));
+    assert_eq!(of("gems:ruby_brick_wall"), (Look::SeeThrough, Shape::Wall, "geometry.flint_wall", "opaque"));
+    assert_eq!(of("gems:ruby_pane"), (Look::SeeThrough, Shape::Pane, "geometry.flint_pane", "alpha_test_single_sided"));
     assert_eq!(of("gems:drive_shaft"), (Look::Unseen, Shape::Rod, "geometry.flint_gems_shaft", "opaque"));
     // The grate's picture has holes; the drive shaft's (on its item) has none.
     assert_eq!(
@@ -2072,7 +2093,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.53.0", b"flint:plugin/server@0.53.9");
+    let (from, to) = (b"flint:plugin/server@0.54.0", b"flint:plugin/server@0.54.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -2091,7 +2112,7 @@ fn bad_plugin_files_are_refused() {
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.53.9, but this server has 0.53.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.54.9, but this server has 0.54.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.

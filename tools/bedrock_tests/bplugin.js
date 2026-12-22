@@ -168,7 +168,13 @@ async function gems(c, run, pack, eye, start) {
     wc.includes('"minecraft:hand_equipped"') && wc.includes('"minecraft:glint"') && wc.includes('"minecraft:max_stack_size"') && !rc.includes('"minecraft:glint"'), wc.slice(0, 900))
   const creative = ((c.got.creative_content || [])[0] || {}).items || []
   const offered = id => creative.some(e => e.item && e.item.network_id === id)
+  // Every plugin has a category with its name in each tab it has something in.
+  const groups = ((c.got.creative_content || [])[0] || {}).groups || []
+  const groupOf = id => { const e = creative.find(e => e.item && e.item.network_id === id); return e && groups[e.group_index] }
   check('they are in the creative inventory', offered(ruby.runtime_id) && offered(wand.runtime_id), creative.length + ' creative items')
+  const rubyGroup = groupOf(ruby.runtime_id), oreId = (reg.find(i => i.name === 'gems:ruby_ore') || {}).runtime_id
+  check('they are in the category of their plugin', rubyGroup && rubyGroup.category === 'items' && rubyGroup.name === 'gems:itemGroup.name' && groupOf(wand.runtime_id) === rubyGroup &&
+    (groupOf(oreId) || {}).category === 'construction' && groupOf(oreId).name === 'gems:itemGroup.name', short(rubyGroup) + ' ' + short(groupOf(oreId)))
 
   // Blocks: StartGame lists them after the game's own data-driven blocks, each with what
   // the client needs to draw and dig it; their items are block items like vanilla's.
@@ -176,11 +182,12 @@ async function gems(c, run, pack, eye, start) {
   const def = n => { const i = defs.findIndex(b => b.name === n); return i < 0 ? null : { at: i, nbt: full(defs[i].state) } }
   const oreDef = def('gems:ruby_ore'), blockDef = def('gems:ruby_block')
   const has = (d, ...parts) => d && parts.every(p => d.nbt.includes(p))
-  // (eighteen of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
-  // the pedestal, the block, the slab, the stairs, the bricks, the door, the gate, the grate,
-  // the ore, the pillar, the rod, the ruby rose, the trapdoor, the wheat, the wind rose)
-  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 143 && blockDef.at === defs.length - 14 && oreDef.at === defs.length - 7 &&
-    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 18, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+  // (twenty-one of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
+  // the pedestal, the block, the slab, the stairs, the wall, the bricks, the door, the fence, the
+  // gate, the grate, the ore, the pane, the pillar, the rod, the ruby rose, the trapdoor, the wheat,
+  // the wind rose)
+  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 146 && blockDef.at === defs.length - 17 && oreDef.at === defs.length - 8 &&
+    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 21, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
     has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
@@ -240,6 +247,7 @@ async function gems(c, run, pack, eye, start) {
   await gemShapes(c, run, eye, defs, files)
   await gemCuts(c, run, eye, defs, files, reg, BigInt(start.runtime_entity_id))
   await gemDoors(c, run, eye, defs, files, reg, BigInt(start.runtime_entity_id))
+  await gemFences(c, run, eye, defs, files, reg, BigInt(start.runtime_entity_id))
   await gemMachine(c, run, eye)
   await gemCrusher(c, run, reg, eye)
   await gemWater(c, run, eye, defs)
@@ -1111,7 +1119,8 @@ async function gemBow(c, run, reg, files, eye, use, rid) {
   const worn = await run('/data get entity BedPlug SelectedItem.components."minecraft:damage"')
   check('and wears', worn.some(t => /: 1$/.test(t.replace(/§./g, ''))), short(worn))
   c.got.add_entity = []
-  use(slot); await sleep(100); letGo(); await sleep(300)
+  // (Two ticks of drawing shoot nothing, three do.)
+  use(slot); await sleep(40); letGo(); await sleep(300)
   check('a tug shoots nothing', arrows().length === 0, short(arrows()))
   await run('/kill @e[type=arrow]')
   await run('/gamemode creative BedPlug')
@@ -1374,7 +1383,7 @@ async function gemShapes(c, run, eye, defs, files) {
     JSON.stringify(box(stand)) === '[1,[[0,0,0,16,8,16]],1,[-8,0,-8],[16,8,16]]' && !box(grate), short([box(rod), box(stand), box(shaft), box(grate)]))
   const geo = {}, files_ = Object.keys(files).filter(f => f.startsWith('models/blocks/') && f.endsWith('.json')).sort()
   for (const f of files_) { try { const g = JSON.parse(files[f])['minecraft:geometry'][0]; geo[g.description.identifier] = g.bones[0].cubes } catch (e) { console.log('ERR', f, e.message) } }
-  check('the pack has the geometry of each', JSON.stringify(Object.keys(geo).filter(n => !/^geometry\.flint_(slab|stairs|door|trapdoor|gate)/.test(n)).sort()) === '["geometry.flint_gems_pedestal","geometry.flint_gems_shaft","geometry.flint_rod"]' &&
+  check('the pack has the geometry of each', JSON.stringify(Object.keys(geo).filter(n => !/^geometry\.flint_(slab|stairs|door|trapdoor|gate|fence|wall|pane)/.test(n)).sort()) === '["geometry.flint_gems_pedestal","geometry.flint_gems_shaft","geometry.flint_rod"]' &&
     rod['minecraft:geometry'].identifier === 'geometry.flint_rod' && stand['minecraft:geometry'].identifier === 'geometry.flint_gems_pedestal' &&
     JSON.stringify([geo['geometry.flint_rod'][0].origin, geo['geometry.flint_rod'][0].size]) === '[[-2,0,-2],[4,16,4]]' && geo['geometry.flint_gems_pedestal'].length === 4, short(files_) + ' ' + short(Object.keys(geo)))
   // Every picture the faces name is one of the block's materials, which is in the atlas and
@@ -1549,6 +1558,94 @@ async function gemDoors(c, run, eye, defs, files, reg, rid) {
   rang = sounds()
   check('a gate opens away from the Bedrock player', last(ids(at)) === id('ruby_gate', { facing: 'west', in_wall: 'false', open: 'true' }) && rang.some(s => /gate/i.test(s[0]) && /open/i.test(s[0])), short(ids(at)) + ' ' + short(rang))
   await run(area)
+  await run('/clear')
+}
+
+// A fence, a wall and a pane of a plugin (API 0.54): one geometry each, whose parts say in which
+// states they are seen, and boxes for each way to go on. The server says what joins what.
+async function gemFences(c, run, eye, defs, files, reg, rid) {
+  const plain = v => v && v.value !== undefined && v.type !== undefined ? plain(v.value) : Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v
+  const of = n => { const d = defs.find(b => b.name === n); return d ? plain(d.state) : {} }
+  const all = ['gems:ruby_fence', 'gems:ruby_brick_wall', 'gems:ruby_pane'].map(of)
+  const props = b => (b.properties || []).map(p => [p.name.replace('flint:', ''), p.enum])
+  check('fences, walls and panes have the properties one can see', all.map(b => props(b).map(p => p[0] + ':' + p[1].join('/')).join()).join(' ') ===
+    'east:false/true,north:false/true,south:false/true,west:false/true east:none/low/tall,north:none/low/tall,south:none/low/tall,up:true/false,west:none/low/tall east:false/true,north:false/true,south:false/true,west:false/true',
+    short(all.map(props)))
+  if (all.some(b => !b.permutations || !b.components)) return
+  // As the game does: the parts and the boxes in every state, by the conditions that were sent.
+  const made = {}
+  for (const f of Object.keys(files).filter(f => f.startsWith('models/blocks/') && f.endsWith('.json'))) for (const g of JSON.parse(files[f])['minecraft:geometry']) made[g.description.identifier] = g.bones
+  const holds = (cond, state) => { // comparisons joined by && and ||, the latter in brackets
+    const one = t => { const m = /^\(*query\.block_state\('flint:(\w+)'\) == '(\w+)'\)*$/.exec(t.trim()); if (!m) throw new Error('condition ' + t); return state[m[1]] === m[2] }
+    return cond.split('&&').every(t => t.split('||').some(one))
+  }
+  const states = b => props(b).reduce((l, [name, values]) => l.flatMap(s => values.map(v => ({ ...s, [name]: v }))), [{}])
+  const wrong = [], counts = []
+  for (const b of all) {
+    const g = b.components['minecraft:geometry'], bones = made[g.identifier] || [], seen = g.bone_visibility || {}
+    if (!bones.length || Object.keys(seen).some(n => !bones.some(o => o.name === n))) wrong.push(['geometry', g])
+    counts.push([bones.length, b.permutations.length])
+    for (const s of states(b)) {
+      const parts = bones.map(o => o.name).filter(n => seen[n] === undefined || holds(seen[n], s))
+      const want = ['north', 'east', 'south', 'west'].flatMap(side => s[side] === 'true' ? [side] : s[side] === 'false' ? (bones.some(o => o.name === 'no_' + side) ? ['no_' + side] : []) : s[side] === 'none' ? [] : [side + '_' + s[side]])
+      if (s.up !== 'false') want.push('post')
+      const mine = b.permutations.filter(p => holds(p.condition, s)), box = (mine[0] || b).components['minecraft:collision_box'], boxes = box.boxes
+      // (The x axis of the boxes is the world's.)
+      const joins = [boxes.some(o => o.minZ === 0), boxes.some(o => o.maxX === 16), boxes.some(o => o.maxZ === 16), boxes.some(o => o.minX === 0)]
+      const on = ['north', 'east', 'south', 'west'].map(side => !['false', 'none'].includes(s[side]))
+      const high = on.some(x => x) && b !== all[2] ? 24 : 16
+      if (short(parts.sort()) !== short(want.sort()) || mine.length !== (on.some(x => x) ? 1 : 0) || short(joins) !== short(on) || boxes.some(o => o.maxY !== high)) wrong.push([s, parts, mine.length, boxes])
+    }
+  }
+  check('in each state one sees the parts vanilla\'s has and walks against them', !wrong.length && short(counts) === short([[5, 15], [9, 15], [9, 15]]), wrong.length + ' ' + short(counts) + ' ' + short(wrong.slice(0, 2)))
+  const looks = all.map(b => [(b.components['minecraft:item_visual'] || { geometryDescription: {} }).geometryDescription.identifier, (b.components['minecraft:connection_rule'] || {}).accepts_connections_from])
+  check('a fence and a wall look like themselves in the hand, and the game\'s fences join the fence', short(looks) === short([['geometry.flint_fenceitem', 'only_fences'], ['geometry.flint_wallitem', undefined], [undefined, undefined]]) &&
+    ['geometry.flint_fenceitem', 'geometry.flint_wallitem'].every(n => made[n]) && reg.some(i => i.name === 'gems:ruby_pane'), short(looks))
+
+  // Placed with its item beside a fence of oak, which it joins. A stone joins it too.
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), at = { x: fx - 2, y: fy, z: fz }, spot = `${at.x} ${fy} ${at.z}`
+  const area = `/fill ${at.x - 1} ${fy} ${fz - 1} ${at.x + 1} ${fy + 2} ${fz + 1} minecraft:air`
+  await run('/clear')
+  await run(area)
+  await run(`/setblock ${at.x} ${fy - 1} ${at.z} minecraft:grass_block`)
+  await run(`/setblock ${at.x} ${fy} ${fz - 1} minecraft:oak_fence`)
+  const item = reg.find(i => i.name === 'gems:ruby_fence')
+  c.got.inventory_slot = []
+  await run('/give BedPlug gems:ruby_fence 4', 600)
+  const slot = item && (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id === item.runtime_id).pop()
+  if (!slot) { check('the fence is given', false, short(c.got.inventory_slot)); return }
+  c.queue('mob_equipment', { runtime_entity_id: rid, item: slot.item, slot: slot.slot, selected_slot: slot.slot, window_id: 'inventory' })
+  for (let i = 0; i < 4; i++) { input(c, eye, { yaw: 90, head_yaw: 90, pitch: 20 }); await sleep(50) }
+  c.got.update_block = []; c.got.level_sound_event = []
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: { ...at, y: fy - 1 }, face: 1, hotbar_slot: slot.slot, hand: 'main_hand',
+      held_item: slot.item, player_pos: eye, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(500)
+  const told = () => { const l = (c.got.update_block || []).filter(p => p.position.x === at.x && p.position.y === fy && p.position.z === at.z && p.layer === 0).map(p => p.block_runtime_id >>> 0); return l[l.length - 1] }
+  const id = (name, s) => blockHashStates('gems:' + name, Object.fromEntries(Object.entries(s).map(([k, v]) => ['flint:' + k, v])))
+  const none = { east: 'false', north: 'false', south: 'false', west: 'false' }
+  let got = told(), want = id('ruby_fence', { ...none, north: 'true' })
+  const placed = (c.got.level_sound_event || []).filter(p => /place/i.test(String(p.sound_id)))
+  check('a Bedrock player places a fence, which joins the fence beside it', got === want && (await run(`/execute if block ${at.x} ${fy} ${fz - 1} minecraft:oak_fence[south=true]`)).some(t => t.includes('Test passed')), got + ' ' + want + ' ' + short(placed.map(p => p.extra_data)))
+  c.got.update_block = []
+  await run(`/setblock ${at.x} ${fy} ${fz + 1} minecraft:stone`, 400)
+  got = told(); want = id('ruby_fence', { ...none, north: 'true', south: 'true' })
+  check('and is told when a block is put beside it', got === want, got + ' ' + want)
+  // A wall between the two stands lower than what lies on it, and has a post at a turn.
+  await run(`/setblock ${at.x} ${fy} ${fz - 1} minecraft:stone`)
+  c.got.update_block = []
+  await run(`/setblock ${spot} gems:ruby_brick_wall`, 400)
+  got = told(); want = id('ruby_brick_wall', { east: 'none', north: 'low', south: 'low', up: 'false', west: 'none' })
+  c.got.update_block = []
+  await run(`/setblock ${at.x} ${fy + 1} ${at.z} minecraft:stone`, 400)
+  const tall = told(), wantTall = id('ruby_brick_wall', { east: 'none', north: 'tall', south: 'tall', up: 'false', west: 'none' })
+  check('a wall goes on to both sides without a post, and is tall under a block', got === want && tall === wantTall, short([got, want, tall, wantTall]))
+  c.got.update_block = []
+  await run(`/setblock ${spot} gems:ruby_pane`, 400)
+  got = told(); want = id('ruby_pane', { ...none, north: 'true', south: 'true' })
+  check('a pane joins full blocks', got === want, got + ' ' + want)
+  await run(area)
+  await run('/kill @e[type=item]')
   await run('/clear')
 }
 
