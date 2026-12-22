@@ -965,7 +965,7 @@ pub trait Behavior: Sync + Send {
     // ----- animals -----
     /// `Shearable.shear` (with `readyForShearing`): true when shears took something off it.
     /// `source` is the sound source: players 7, a dispenser's blocks 4.
-    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8) -> bool {
+    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8, tool: &ItemStack) -> bool {
         false
     }
     /// `AgeableMob.ageBoundaryReached`: the mob just grew up or became a baby.

@@ -262,8 +262,12 @@ fn illagers_leave_baby_villagers_alone() {
     run(&mut t, 60);
     assert_ne!(t.mobs.list[&g].target, Some(baby), "a baby villager is never a target");
     let adult = summon(&mut t, "villager", [-4.5, GROUND, 0.5], ",NoAI:1b");
-    run(&mut t, 60);
-    assert_eq!(t.mobs.list[&g].target, Some(adult), "a grown villager is");
+    // (It looks around for one every tenth tick, by chance.)
+    let found = (0..200).any(|_| {
+        run(&mut t, 1);
+        t.mobs.list[&g].target == Some(adult)
+    });
+    assert!(found, "a grown villager is");
 }
 
 /// `Ravager.updateControlFlags`: a mob that steers its mount moves for it, but a raider on

@@ -21,6 +21,7 @@
 //!
 //! With a spear in hand it charges (`brain/spear.rs`) instead of striking.
 
+use crate::game::mob::drops::{self, About};
 use super::super::brain::{self, Activity, Brain, Mem, Status, Val, sense, tasks};
 use super::super::goals::{self, manhattan_find, pos};
 use super::super::scene::Ent;
@@ -275,13 +276,6 @@ fn put_in_inventory(m: &mut Mob, cx: &mut Cx, item: ItemStack) {
     throw_items_toward(m, cx, vec![left], target);
 }
 
-/// `getBarterResponseItems`: a roll of the bartering loot table.
-fn barter_response(m: &Mob, cx: &Cx) -> Vec<ItemStack> {
-    let this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
-    let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
-    crate::game::loot::roll("gameplay/piglin_bartering", &ctx)
-}
-
 /// `stopHoldingOffHandItem`: a grown piglin barters an ingot (if it may) and keeps anything
 /// else; a baby keeps what it held, in its main hand if nowhere else.
 fn stop_holding_off_hand_item(m: &mut Mob, cx: &mut Cx, bartering: bool) {
@@ -290,8 +284,8 @@ fn stop_holding_off_hand_item(m: &mut Mob, cx: &mut Cx, bartering: bool) {
     if !m.is_baby() {
         let currency = is_barter_currency(&item);
         if bartering && currency {
-            let items = barter_response(m, cx);
-            throw_items(m, cx, items);
+            // `getBarterResponseItems`
+            drops::roll(m, cx, "gameplay/piglin_bartering", About::Barter, throw_items);
         } else if !currency {
             let equipped = !pickup::equip_item_if_possible(m, cx, item.clone()).is_empty();
             if !equipped {

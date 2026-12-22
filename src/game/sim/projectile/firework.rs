@@ -56,7 +56,7 @@ impl Sim {
             let asked = take_stuck(m, movement);
             // (Closed shulkers and boats are in the way as well.)
             let way = super::super::around::around_move(&m.bb(), asked);
-            let solid = self.mobs.list.values().any(|o| o.solid && o.alive() && o.bb().intersects(&way));
+            let solid = self.mobs.list.any_near(&way, |o| o.solid && o.alive());
             let scene = solid.then(|| self.scene_in_box(m.id, &way));
             let done = mob::motion::collide_in(m, &region, scene.as_ref(), asked);
             m.pos = add(m.pos, done);

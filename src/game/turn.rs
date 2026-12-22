@@ -61,6 +61,35 @@ pub fn turned(q: Quat, p: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|r| m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2])
 }
 
+/// The rotation that undoes this one.
+pub fn undone(q: Quat) -> Quat {
+    [-q[0], -q[1], -q[2], q[3]]
+}
+
+/// Where a line from `from` along `d` goes into a box (low corner, high corner) and out of it
+/// again, in lengths of `d`; None when it misses it. (Below 0 is before its start.)
+pub fn through(b: [f64; 6], from: [f64; 3], d: [f64; 3]) -> Option<(f64, f64)> {
+    let (mut enter, mut leave) = (f64::NEG_INFINITY, f64::INFINITY);
+    for i in 0..3 {
+        if d[i] == 0.0 {
+            if from[i] < b[i] || from[i] > b[i + 3] {
+                return None;
+            }
+            continue;
+        }
+        let (x, y) = ((b[i] - from[i]) / d[i], (b[i + 3] - from[i]) / d[i]);
+        (enter, leave) = (enter.max(x.min(y)), leave.min(x.max(y)));
+    }
+    (enter <= leave).then_some((enter, leave))
+}
+
+/// The side a line goes into a box through (`through`): down, up, north, south, west, east.
+pub fn side_met(b: [f64; 6], from: [f64; 3], d: [f64; 3]) -> u8 {
+    let into = |i: usize| if d[i] == 0.0 { f64::NEG_INFINITY } else { (if d[i] > 0.0 { b[i] } else { b[i + 3] } - from[i]) / d[i] };
+    let i = (0..3).max_by(|&x, &y| into(x).total_cmp(&into(y))).unwrap_or(1);
+    [4, 0, 2][i] + (d[i] < 0.0) as u8
+}
+
 /// The rotation a part `t` (0 to 1) of the way from `a` to `b`, the short way round.
 pub fn between(a: Quat, b: Quat, t: f64) -> Quat {
     let mut dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
@@ -313,6 +342,22 @@ mod tests {
         assert!((apart(NO_TURN, about(Z, -80.0).unwrap()) - 80.0).abs() < 1e-6);
         assert!(about([0.0; 3], 5.0).is_none() && about(X, f64::NAN).is_none());
         assert_eq!(normal([0.0; 4]), NO_TURN);
+    }
+
+    #[test]
+    fn turns_are_undone_and_lines_meet_boxes() {
+        let q = then(about([1.0, 2.0, 0.5], 70.0).unwrap(), about([0.0, 1.0, 0.0], -20.0).unwrap());
+        assert!(near(turned(undone(q), turned(q, [1.0, -2.0, 3.0])), [1.0, -2.0, 3.0]));
+        let unit = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        // In at the west, out at the east; the same from inside; and past it.
+        let (into, out) = through(unit, [-1.0, 0.5, 0.5], [2.0, 0.0, 0.0]).unwrap();
+        assert!((into - 0.5).abs() < 1e-9 && (out - 1.0).abs() < 1e-9);
+        assert!(through(unit, [0.5; 3], [0.0, 0.0, 1.0]).is_some_and(|(into, out)| into <= 0.0 && (out - 0.5).abs() < 1e-9));
+        assert!(through(unit, [-1.0, 1.5, 0.5], [2.0, 0.0, 0.0]).is_none());
+        for (face, d) in [[0.0, 1.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]].into_iter().enumerate() {
+            let from = d.map(|d: f64| 0.5 - 2.0 * d);
+            assert_eq!(side_met(unit, from, d.map(|d| d * 4.0)), face as u8, "going {d:?}");
+        }
     }
 
     #[test]

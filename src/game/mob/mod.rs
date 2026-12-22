@@ -9,6 +9,7 @@
 
 pub mod attrs;
 pub mod blocks;
+pub mod body;
 pub mod brain;
 pub mod combat;
 pub mod consume;
@@ -43,6 +44,7 @@ pub mod ominous;
 pub mod own;
 pub mod errand;
 pub mod dragon;
+pub mod drops;
 pub mod save;
 pub mod scene;
 pub mod sleep;
@@ -581,6 +583,8 @@ pub enum Action {
         pos: [f64; 3],
         items: Vec<ItemStack>,
     },
+    /// Roll a loot table that asks for more than the mob knows (drops.rs).
+    Roll(Box<drops::Roll>),
     /// A mob turned into another type (convert.rs): add the new one, on the old one's team.
     Converted {
         from: i32,
@@ -622,10 +626,16 @@ pub enum Action {
         pos: [i32; 3],
         by: i32,
     },
-    /// Make another mob target something (`HurtByTargetGoal.alertOthers`).
+    /// Make another mob target something.
     SetTarget {
         id: i32,
         target: Option<i32>,
+    },
+    /// Tell another mob whom to go after, unless it is after somebody by then
+    /// (`HurtByTargetGoal.alertOthers`).
+    Alert {
+        id: i32,
+        target: i32,
     },
     /// `forgetCurrentTargetAndRefreshUniversalAnger` on another mob.
     RefreshUniversalAnger {
@@ -930,9 +940,10 @@ pub enum Action {
     Eject {
         vehicle: i32,
     },
-    /// `Containers.dropContents`: a container's items scatter around a block.
+    /// `Containers.dropContents`: what is in a container's slots scatters around the block it
+    /// stands in.
     Spill {
-        pos: [i32; 3],
+        pos: [f64; 3],
         items: Vec<ItemStack>,
         /// A loot table that was never opened, and its seed: its roll scatters with the items.
         loot: Option<(String, i64)>,
@@ -1032,6 +1043,8 @@ pub struct Cx<'a> {
     /// A plugin wants to hear of (and may call off) whom mobs go after: that is asked after
     /// their turn, and until then nobody new is gone at (`errand::waits`).
     pub ask_targets: bool,
+    /// An operator's client wants to see how mobs look for their ways (sim/debug_views.rs).
+    pub tell_paths: bool,
     /// What data packs' enchantments make of the damage being dealt; without it `combat::hurt`
     /// hands damage to a mob that wears any to the simulation (`Sim::fx_guard`).
     pub guard: Option<crate::game::enchant_fx::Guard>,
@@ -1182,6 +1195,8 @@ pub struct Mob {
     pub t: &'static MobType,
     /// What a plugin declared of it, if it is a mob of a plugin's own.
     pub own: Option<&'static own::OwnMob>,
+    /// What it does with the shape its plugin gave it, if it has one of its own.
+    pub body: Option<Box<body::Body>>,
     /// The id of a mob of a plugin's own that no plugin declares now (saved again as it was).
     pub missing_own: Option<Box<str>>,
     /// Where a plugin sent it.
@@ -1192,6 +1207,8 @@ pub struct Mob {
 
     // ----- position and motion (Entity) -----
     pub pos: [f64; 3],
+    /// Where the level's list has it (`sim/sections.rs`).
+    pub listed: super::sim::sections::Listed,
     pub old_pos: [f64; 3],
     pub vel: [f64; 3],
     pub yaw: f32,
@@ -1491,11 +1508,13 @@ impl Mob {
             ty,
             t,
             own: None,
+            body: None,
             missing_own: None,
             errand: None,
             hunt: None,
             rng: Rng::new(),
             pos,
+            listed: Default::default(),
             old_pos: pos,
             vel: [0.0; 3],
             yaw: 0.0,
@@ -1640,6 +1659,10 @@ impl Mob {
         m.data.set_int(meta::ENTITY_AIR_SUPPLY, 300);
         if t.has(MobType::LIVING) {
             m.data.set_float(meta::LIVING_ENTITY_HEALTH, health);
+        }
+        if t.is_a(base::ANIMAL) {
+            m.ai.set_malus(blocks::PathType::FireInNeighbor, 16.0);
+            m.ai.set_malus(blocks::PathType::Fire, -1.0);
         }
         b.create(&mut m);
         let mut nav = std::mem::take(&mut m.ai.nav);

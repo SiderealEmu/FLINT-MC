@@ -11,7 +11,7 @@ use super::dispenser::shoot_config;
 use super::gameevent::GameCtx;
 use super::mobs::spawn_box;
 use super::projectile::shoot_power;
-use super::spawners::{blocks, equip_from_table};
+use super::spawners::blocks;
 use super::update::*;
 use super::*;
 use crate::game::gameevent::GameEvent;
@@ -21,7 +21,7 @@ use crate::game::mob::view::{self, BlockView, Region};
 use crate::game::mob::{self, ominous, types, SpawnReason};
 use crate::game::spawner;
 use crate::game::trial::{Config, State, TrialSpawner};
-use crate::game::{effect, loot};
+use crate::game::effect;
 use crate::nbt::{Compound, Tag};
 use std::sync::OnceLock;
 
@@ -262,7 +262,7 @@ impl Sim {
         if let Some(m) = self.mobs.list.get(&l.mob_ids[i]).filter(|m| m.uuid == uuid) {
             return Some(m);
         }
-        let m = self.mobs.list.values().find(|m| m.uuid == uuid)?;
+        let m = self.mobs.list.get(&self.mobs.list.by_uuid(uuid)?)?;
         l.mob_ids[i] = m.id;
         Some(m)
     }
@@ -620,11 +620,11 @@ impl Sim {
             m.persistent = true;
             if let Some(table) = &data.equipment {
                 let origin = m.pos;
-                equip_from_table(&mut m, table, origin, self.sequences.dice());
+                self.equip_from_table(&mut m, table, origin);
             }
         }
         // `tryAddFreshEntityWithPassengers` refuses an entity that is already here.
-        if self.mobs.list.values().any(|o| o.uuid == m.uuid && !o.removed) {
+        if self.mobs.list.by_uuid(m.uuid).is_some() {
             return None;
         }
         let uuid = m.uuid;
@@ -653,7 +653,7 @@ impl Sim {
 
     /// `TrialSpawner.ejectReward`: what the table gives pops out of the top.
     fn trial_eject_reward(&mut self, p: P, table: &str) {
-        let drops = loot::roll(table, &loot::Ctx { random: self.sequences.dice(), ..Default::default() });
+        let drops = self.roll_loot(table, LootCtx { random: self.sequences.dice(), ..Default::default() });
         if drops.is_empty() {
             return;
         }
@@ -711,7 +711,7 @@ impl Sim {
         let table = l.now.active(true).ominous_items.clone();
         let low = [(p[0] as f32 / 30.0).floor() as i32, (p[1] as f32 / 20.0).floor() as i32, (p[2] as f32 / 30.0).floor() as i32];
         let seed = self.world.seed().wrapping_add(as_long(low));
-        let drops = loot::roll(&table, &loot::Ctx { random: self.sequences.seeded(seed), ..Default::default() });
+        let drops = self.roll_loot(&table, LootCtx { random: self.sequences.seeded(seed), ..Default::default() });
         if !drops.is_empty() {
             l.dispensing = Some(drops.into_iter().map(|d| (d.with_count(1), d.count as i32)).collect());
         }

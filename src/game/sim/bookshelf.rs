@@ -9,7 +9,7 @@ use super::update::{P, fl};
 use super::*;
 use crate::nbt::Tag;
 
-const SLOTS: [&str; 6] = ["slot_0_occupied", "slot_1_occupied", "slot_2_occupied", "slot_3_occupied", "slot_4_occupied", "slot_5_occupied"];
+pub(super) const SLOTS: [&str; 6] = ["slot_0_occupied", "slot_1_occupied", "slot_2_occupied", "slot_3_occupied", "slot_4_occupied", "slot_5_occupied"];
 
 /// `acceptsItemType`: books, written and enchanted ones, books and quills.
 pub(super) fn is_book(s: &ItemStack) -> bool {
@@ -77,11 +77,6 @@ impl Sim {
         }
         self.set_block_flags(pos, new, fl::ALL);
         self.game_event_at(GameEvent::BlockChange, pos, GameCtx::block(new));
-    }
-
-    /// `canPlaceItem`: a book, into an empty slot (the shelf holds one per slot).
-    pub(super) fn bookshelf_accepts(&self, pos: P, n: usize, s: &ItemStack) -> bool {
-        is_book(s) && self.containers.get(&pos).is_some_and(|c| c.items.get(n).is_some_and(|i| i.is_empty()))
     }
 
     /// `getAnalogOutputSignal`: the slot touched last, counted from one.

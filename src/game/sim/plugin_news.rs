@@ -226,7 +226,7 @@ impl Sim {
         }
         let now = self.world.game_time();
         let mut found = Vec::new();
-        for m in self.mobs.list.values_mut().filter(|m| !m.removed && !m.dead) {
+        for m in self.mobs.list.still_mut().filter(|m| !m.removed && !m.dead) {
             match (m.target, m.hunt) {
                 // Whoever is to be left alone stays so while the mob looks elsewhere.
                 (None, Some(h)) if h.until.is_none_or(|u| now >= u) => m.hunt = None,

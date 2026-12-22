@@ -186,7 +186,8 @@ impl Sim {
     pub(super) fn mob_boots_tick(&mut self) {
         let mut frozen = Vec::new();
         let mut souls = Vec::new();
-        for (&id, m) in &mut self.mobs.list {
+        for m in self.mobs.list.still_mut() {
+            let id = m.id;
             let boots = &m.equipment[mob::slot::FEET];
             let cold = sulfur_cube::freezes_water(m);
             if boots.is_empty() && cold.is_none() || m.removed {

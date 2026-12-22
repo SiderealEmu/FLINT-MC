@@ -28,6 +28,13 @@ pub(in crate::game::sim) struct LootCtx {
     pub interacting: Option<i32>,
     /// How far an explosion reached that blew it up.
     pub explosion: Option<f32>,
+    /// The block's block entity where it is not to be read from the world: taken out before
+    /// the roll, or none at all.
+    pub block_entity: Option<Option<Compound>>,
+    /// `LootParams.luck`.
+    pub luck: f32,
+    /// `ADDITIONAL_COST_COMPONENT_ALLOWED` (villager trades).
+    pub additional_cost: bool,
     /// The enchantment's level (`ENCHANTMENT_LEVEL`; 0: none).
     pub level: i32,
     /// Whether its effect at this place already works (`ENCHANTMENT_ACTIVE`).
@@ -141,7 +148,7 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
             }
         }
         Cond::MatchBlock(p) => match ctx.block {
-            Some((state, pos)) => s.is_some_and(|s| s.block_state_matches(p, state) && s.block_entity_matches(p, pos)),
+            Some((state, pos)) => s.is_some_and(|s| s.block_state_matches(p, state) && s.block_entity_matches(p, pos, ctx.block_entity.as_ref())),
             None => false,
         },
         Cond::TableBonus(enchantment, chances) => {
@@ -652,7 +659,7 @@ impl Sim {
                 return false;
             }
             let state = self.world.get_block(b[0], b[1], b[2]);
-            if !self.block_state_matches(bp, state) || !self.block_entity_matches(bp, b) {
+            if !self.block_state_matches(bp, state) || !self.block_entity_matches(bp, b, None) {
                 return false;
             }
         }
@@ -738,7 +745,7 @@ impl Sim {
 
     /// `BlockPredicate.matches` for the block at `pos`.
     pub(in crate::game::sim) fn block_pred_at(&self, p: &BlockPred, pos: [i32; 3]) -> bool {
-        self.block_state_matches(p, self.world.get_block(pos[0], pos[1], pos[2])) && self.block_entity_matches(p, pos)
+        self.block_state_matches(p, self.world.get_block(pos[0], pos[1], pos[2])) && self.block_entity_matches(p, pos, None)
     }
 
     fn block_state_matches(&self, p: &BlockPred, state: u16) -> bool {
@@ -750,11 +757,15 @@ impl Sim {
         StateMatch::all(&p.state, state)
     }
 
-    fn block_entity_matches(&self, p: &BlockPred, pos: [i32; 3]) -> bool {
+    fn block_entity_matches(&self, p: &BlockPred, pos: [i32; 3], given: Option<&Option<Compound>>) -> bool {
         if p.nbt.is_none() && p.components.is_none() && p.partial.is_empty() {
             return true;
         }
-        let Some(be) = self.world.block_entity(pos[0], pos[1], pos[2]) else { return false };
+        let be = match given {
+            Some(taken) => taken.clone().map(|c| self.block_entity_as_saved(c, self.bs(pos))),
+            None => self.block_entity_view(pos),
+        };
+        let Some(be) = be else { return false };
         if let Some(n) = &p.nbt {
             if !select::nbt_matches(&Tag::Compound(n.clone()), &Tag::Compound(be.clone())) {
                 return false;

@@ -23,7 +23,7 @@ impl Sim {
         let area = m.bb().inflate(10.0, 10.0, 10.0);
         let start = m.block_pos();
         let near: Vec<i32> =
-            self.mobs.list.values().filter(|v| !v.removed && v.ty == crate::game::mob::types_gen::id::VILLAGER && v.bb().intersects(&area)).map(|v| v.id).collect();
+            self.mobs.list.near(&area).into_iter().filter(|v| v.ty == crate::game::mob::types_gen::id::VILLAGER).map(|v| v.id).collect();
         let agree = near.iter().filter(|v| villager::wants_golem(&self.mobs.list[*v], now)).take(5).count();
         if agree < needed || self.spawn_golem_near(start).is_none() {
             return;

@@ -29,7 +29,7 @@ pub(super) fn join(s: &mut Sim, at: [f64; 3]) -> (i32, tokio::sync::mpsc::Unboun
         chat_key: None,
     };
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-    let mut p = Player::new(snap, tx, 0);
+    let mut p = Player::new(snap, tx.into(), 0);
     p.refresh_attrs();
     p.spawn_protection = 0;
     s.players.insert(id, p);

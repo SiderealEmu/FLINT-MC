@@ -234,7 +234,7 @@ impl Sim {
         let Some(Tag::IntArray(a)) = be.get("Target") else { return None };
         let Ok(i) = <[i32; 4]>::try_from(a.as_slice()) else { return None };
         let uuid = uuid::Uuid::from_u128(i.iter().fold(0u128, |u, &v| u << 32 | v as u32 as u128));
-        self.mobs.list.values().find(|m| m.uuid == uuid && !m.removed).map(|m| m.id)
+        self.mobs.list.by_uuid(uuid)
     }
 
     fn conduit_sound(&self, pos: P, java: &'static str) {

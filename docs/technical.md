@@ -190,10 +190,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   flung through snow and then fire burns and the snow stays. Fire, lava, water, cauldrons,
   cobwebs, bubble columns, honey, plates, wires, buttons and portals are all met this way.
   Shots remember how far they fell, so powder snow catches an arrow that comes from high up.
-  What a shot may hit it looks up by place (src/game/sim/aims.rs): 500 arrows in the air among
-  3,000 mobs cost 1.6 ms a tick instead of 285. Nothing has to tell that grid of what moves:
-  the lists of mobs and players (src/game/sim/moblist.rs) log whom any code borrows to change,
-  and whoever keeps something worked out about them reads that log from its own mark on.
+- Who is where is always known (src/game/sim/sections.rs): each level keeps its entities by the
+  cubes of 16 blocks they stand in, with their boxes, and by type and UUID. Shots, blasts,
+  lightning, pistons, plates, items that merge, dispensers, beds, bells, leads, raids, spawners,
+  players' walls and commands all look around themselves in it, and none looks through the whole
+  level. 500 arrows in the air among 3,000 mobs cost 2 ms a tick instead of 285, 100 running
+  pistons among 5,000 other entities 9 ms instead of 41, and `@e[distance=..5]` among 3,000 pigs
+  0.02 ms instead of 0.8 (vanilla: 0.04). It keeps vanilla's order, so whom `limit=1` names,
+  which item a hopper takes first and who is hit first are the same: by cube, and in a cube who
+  came into it first. Nothing has to tell it of what moves: the lists of mobs, items and players
+  (src/game/sim/moblist.rs) log whom any code borrows to change and when, and whoever keeps
+  something worked out about them reads that log from its own mark on. In tests every search is
+  compared with a look at everything.
   The picture mobs have of everybody around them (src/game/sim/picture.rs) is kept through the
   tick the same way and only put right: among 3,000 mobs a hit, an effect or a summoning costs
   0.03 ms where it took 1.5, so a blast that reaches 300 of them no longer holds the game up.
@@ -424,10 +432,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   mid-push; moving blocks push items and mobs, slime launches them and honey drags what
   stands on it. A block is solid on its way (src/world/movers.rs), for what stands on it,
   runs into it, flies at it or is stuck in it, and a push is a move like any other: what is
-  pushed into a cobweb, fire, water or powder snow feels it in the same tick. While pistons
-  are at work a grid holds what is where (src/game/sim/around.rs), so each of them looks at its
-  own neighbourhood: 100 running pistons among 5,000 other entities cost 9 ms a tick instead
-  of 41. Dispensers and droppers fire from a random slot as vanilla does, using 26.x's
+  pushed into a cobweb, fire, water or powder snow feels it in the same tick. Dispensers and droppers fire from a random slot as vanilla does, using 26.x's
   data-driven dispense behaviours: dropping items, passing them into containers, equipping
   players, hatching spawn eggs, placing shulker boxes and carved pumpkins, filling bottles, charging respawn
   anchors, waxing copper, shearing beehives. Rails join, curve and slope as vanilla's do
@@ -998,6 +1003,15 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   levels are changed (0 given, 5 taken), so `/execute run` and completion follow it,
   and their client is sent the same copy. `minecraft.command.selector` gives or takes `@a` and
   the like inside commands.
+  A mob of a plugin's own is one of the game's mobs with the plugin's id beside it
+  (`game/mob/own.rs`). One with a shape of its own (`plugin/shapes.rs` reads what Blockbench
+  exports) is an entity type of its own to Bedrock clients, which the pack Flint builds draws
+  and moves; the server names the movement in two entity properties. A Java client is told of a
+  mob nobody sees and of an item display riding it for each bone (`game/mob/body.rs`): the
+  server works out how the bones stand, sends each the pose it will have in 2 to 20 ticks, as
+  far ahead as a straight glide stays within 0.03 blocks of the real movement, and lets the
+  client glide there. A bone that stands still costs nothing, nor does a mob no Java player
+  sees.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -1672,6 +1686,17 @@ identity, so a login naming a player who is already on the console is taken as a
   berries, a chest, a bed, a hive, turtle eggs, soul fire, doors, water, lava... It compares what
   they break, eat or change, how near they stay, how high they stand and what they lose, by day,
   by night and as young ones. `pair_sweep.py kin=1` does the same for a calf with its cow.
+- **What goes on in their heads.**
+  [`tools/parity/mind_sweep.py`](../tools/parity/mind_sweep.py) asks both servers, as an
+  operator's client with debug renderers would, what every mob is up to: which goals each kind
+  has and at which priority, how often each goal starts and for what share of the time it runs,
+  and for mobs with brains the same of their activities, tasks and memories. Nothing else shows
+  as early that an animal strolls a little too often or that a villager forgets something.
+- **The ways they find.** [`tools/parity/path_sweep.py`](../tools/parity/path_sweep.py) puts
+  every kind of mob into places full of random blocks, out of all the game has, and has it look
+  for a way to a player. Both servers tell the way and every spot the search looked at: what
+  kind of ground it is, what it costs, in which order it is up next. Path finding rolls no
+  dice, so all of it has to be the same.
 - **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
   one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
   dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those
@@ -1862,8 +1887,12 @@ identity, so a login naming a player who is already on the console is taken as a
   differs from vanilla. [`tools/stack_bot.py`](../tools/stack_bot.py) (17 checks: what a Java
   client is told when a stack is made, comes into sight, moves and falls apart) passes
   against Flint and against the vanilla server alike.
-- **Pistons and entities.** Unit tests in `sim/pistons_tests.rs` (8) and
-  `sim/around.rs` (1), and one scenario (`pistons.txt`, 101 scenes: items, orbs, TNT, falling
+- **Who a search finds first.** [`tools/parity/search_order.py`](../tools/parity/search_order.py)
+  summons 360 entities of 16 kinds on both servers, sends them about by `/tp`, one by one and in
+  groups, and asks 1,500 selectors with distances, boxes, types, tags, limits and sortings for
+  names: the same ones in the same order. (Vanilla counts the ender dragon's eight parts as well;
+  Flint names the dragon once.) Unit tests in `sim/sections.rs` (2).
+- **Pistons and entities.** Unit tests in `sim/pistons_tests.rs` (8), and one scenario (`pistons.txt`, 101 scenes: items, orbs, TNT, falling
   blocks, pigs, armour stands, boats, carts, arrows, a shulker, a ravager and a cushion in front of an arm, on, under and beside
   pushed stone, slime and honey, lifted, pressed down, against walls, into cobwebs, powder
   snow, water, lava, fire and cactus, in stacks, and on a flying machine). 15,362 lines, tick
@@ -1953,7 +1982,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (504 checks) and `bplugin.js` (215 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (518 checks) and `bplugin.js` (223 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

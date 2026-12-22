@@ -307,7 +307,7 @@ impl Sim {
     /// (vanilla clients work those out themselves: `isFlapping`, `growlTime`).
     pub(super) fn send_dragon_parts(&mut self) {
         let mut list = Vec::new();
-        for m in self.mobs.list.values_mut() {
+        for m in self.mobs.list.still_mut() {
             if m.removed {
                 continue;
             }
@@ -526,11 +526,11 @@ impl Sim {
 
     /// The fight's alive dragons (`ServerLevel.getDragons`).
     fn dragons(&self) -> Vec<(i32, Uuid)> {
-        self.mobs.list.values().filter(|m| m.ty == mob_id::ENDER_DRAGON && !m.removed && m.alive()).map(|m| (m.id, m.uuid)).collect()
+        self.mobs.list.of_kind(mob_id::ENDER_DRAGON).filter(|m| m.alive()).map(|m| (m.id, m.uuid)).collect()
     }
 
     fn mob_by_uuid(&self, u: Uuid) -> Option<i32> {
-        self.mobs.list.values().find(|m| m.uuid == u && !m.removed).map(|m| m.id)
+        self.mobs.list.by_uuid(u)
     }
 
     /// `scanState`: a world from before the fight was saved (or a new one) works out where
@@ -739,11 +739,9 @@ impl Sim {
         let spikes = spikes_for_seed(self.world.seed());
         let boxes: Vec<Aabb> = spikes.iter().map(spike_box).collect();
         let mut n = 0;
-        for m in self.mobs.list.values() {
-            if m.ty == mob_id::END_CRYSTAL && !m.removed {
-                let b = m.bb();
-                n += boxes.iter().filter(|s| s.intersects(&b)).count() as i32;
-            }
+        for m in self.mobs.list.of_kind(mob_id::END_CRYSTAL) {
+            let b = m.bb();
+            n += boxes.iter().filter(|s| s.intersects(&b)).count() as i32;
         }
         let f = self.fight.as_mut().unwrap();
         f.ticks_since_crystals = 0;
@@ -781,7 +779,7 @@ impl Sim {
             let p = [center[0] + dx, center[1], center[2] + dz];
             let area = Aabb { min: [p[0] as f64, p[1] as f64, p[2] as f64], max: [p[0] as f64 + 1.0, p[1] as f64 + 1.0, p[2] as f64 + 1.0] };
             let found: Vec<Uuid> =
-                self.mobs.list.values().filter(|m| m.ty == mob_id::END_CRYSTAL && !m.removed && m.bb().intersects(&area)).map(|m| m.uuid).collect();
+                self.mobs.list.near(&area).into_iter().filter(|m| m.ty == mob_id::END_CRYSTAL).map(|m| m.uuid).collect();
             if found.is_empty() {
                 return;
             }
@@ -939,7 +937,7 @@ impl Sim {
     /// `resetSpikeCrystals`: the pillars' crystals can be broken and stop beaming.
     fn reset_spike_crystals(&mut self) {
         let boxes: Vec<Aabb> = spikes_for_seed(self.world.seed()).iter().map(spike_box).collect();
-        for m in self.mobs.list.values_mut() {
+        for m in self.mobs.list.still_mut() {
             if m.ty == mob_id::END_CRYSTAL && !m.removed {
                 let b = m.bb();
                 if boxes.iter().any(|s| s.intersects(&b)) {
@@ -1038,11 +1036,9 @@ impl Sim {
         let Some(p) = self.players.get(&id) else { return false };
         let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let area = p.bb().inflate(2.0, 2.0, 2.0);
-        let dragons: Vec<Uuid> = self.mobs.list.values().filter(|m| m.ty == mob_id::ENDER_DRAGON).map(|m| m.uuid).collect();
-        let cloud = self.mobs.list.values().find(|m| {
+        let dragons: Vec<Uuid> = self.mobs.list.of_kind(mob_id::ENDER_DRAGON).map(|m| m.uuid).collect();
+        let cloud = self.mobs.list.near(&area).into_iter().find(|m| {
             m.ty == mob_id::AREA_EFFECT_CLOUD
-                && !m.removed
-                && m.bb().intersects(&area)
                 && crate::game::mob::cloud::cloud(m).and_then(|c| c.owner).is_some_and(|o| dragons.contains(&o))
         });
         let Some(cloud) = cloud.map(|m| m.id) else { return false };

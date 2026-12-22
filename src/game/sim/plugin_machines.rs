@@ -104,7 +104,7 @@ impl Sim {
         if entities {
             let area = Aabb { min: std::array::from_fn(|a| from[a].min(end[a])), max: std::array::from_fn(|a| from[a].max(end[a])) };
             let mount = ignore.and_then(|id| self.vehicle_of(id));
-            let items = self.entities.iter().filter(|(_, e)| matches!(e.body, Body::Item { .. })).map(|(&id, e)| (id, Aabb::at(e.pos, 0.25, 0.25)));
+            let items = self.entities.near(&area).into_iter().filter(|e| matches!(e.body, Body::Item { .. })).map(|e| (e.listed.id, e.bb()));
             let near = self.targets_in(&area).into_iter().map(|t| (t.id, t.bb)).chain(items);
             // The nearest, and of two just as near the one with the lower number.
             let mut best: Option<(f64, i32, [f64; 3])> = None;

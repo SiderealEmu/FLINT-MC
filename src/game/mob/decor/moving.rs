@@ -14,7 +14,9 @@
 //!   cannot be turned, so each goes round with the structure standing the nearest way that
 //!   blocks can stand (`turn::Quarter`).
 //!
-//! It passes through everything: nothing stands on it or is pushed by it.
+//! It passes through everything: nothing stands on it or is pushed by it. What its blocks
+//! hold can be reached and changed (`sim::structure_contents`), and players can click on
+//! those that take clicks (`sim::structure_clicks`).
 
 use super::super::data::{Data, Synced, Value};
 use super::super::kinds::Kind;
@@ -22,12 +24,13 @@ use super::super::track::{MobSpawn, MobUpdate};
 use super::super::types_gen::{id, meta};
 use super::super::{Mob, slot};
 use super::display::read_block;
-use crate::data::behavior;
+use crate::data::{behavior, outlines};
 use crate::game::ItemStack;
 use crate::game::turn::{self, NO_TURN, Quarter, Quat};
 use crate::nbt::{Compound, Tag};
 use crate::world::chunk::{palette_entry, state_tag};
 use crate::world::missing;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -58,6 +61,15 @@ pub struct Part {
     pub data: Option<Box<Compound>>,
     /// The block as it was saved, when its plugin is not here: `state` stands in for it.
     pub was: Option<Box<Tag>>,
+    /// Whether players can click on it (`Moving::all_click`: on all of them).
+    pub click: bool,
+}
+
+impl Part {
+    /// A block that holds nothing.
+    pub fn new(at: [i32; 3], state: u16) -> Part {
+        Part { at, state, data: None, was: None, click: false }
+    }
 }
 
 /// What a structure is doing.
@@ -93,8 +105,22 @@ pub struct Moving {
     pub parts: Vec<Part>,
     pub turn: Quat,
     pub motion: Motion,
+    /// Players can click on every part.
+    pub all_click: bool,
+    /// Goes up whenever it moves, turns or changes.
+    pub version: u64,
+    /// The parts by their place.
+    places: BTreeMap<[i32; 3], u16>,
+    /// The lowest and the highest place there is a part at, each way (or a bit further).
+    room: [[i32; 3]; 2],
     /// The parts players can see, as indexes: not those shut in by others.
     drawn: Vec<u16>,
+    /// What players were told those are: they have an entity for each, in this order.
+    shown: Vec<([i32; 3], u16)>,
+    /// The number of the first of those entities (0: they follow the structure's own).
+    first: i32,
+    /// Parts came, went or changed since `drawn` was worked out.
+    changed: bool,
     /// Where Java clients are told it is going to be, and in how many ticks they are told
     /// again.
     lead: [f64; 3],
@@ -107,7 +133,18 @@ pub struct Moving {
     // What the viewers have yet to hear.
     turned: bool,
     relit: Vec<u16>,
+    restated: Vec<u16>,
     flown: bool,
+}
+
+/// Where a line meets a structure.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Met {
+    pub at: [i32; 3],
+    /// The side of the block, before any turn: down, up, north, south, west, east.
+    pub face: u8,
+    /// How far along the line, 0 to 1.
+    pub t: f64,
 }
 
 pub fn of(m: &Mob) -> Option<&Moving> {
@@ -117,7 +154,7 @@ pub fn of(m: &Mob) -> Option<&Moving> {
     }
 }
 
-fn of_mut(m: &mut Mob) -> Option<&mut Moving> {
+pub fn of_mut(m: &mut Mob) -> Option<&mut Moving> {
     match &mut m.kind {
         Kind::Moving(s) => Some(s),
         _ => None,
@@ -136,6 +173,13 @@ pub fn become_structure(m: &mut Mob, parts: Vec<Part>, turn: Quat, motion: Motio
     m.data.set_piece(Piece::Middle);
     m.kind = Kind::Moving(Box::new(Moving {
         light: vec![-1; drawn.len()],
+        shown: drawn.iter().map(|&i| (parts[i as usize].at, parts[i as usize].state)).collect(),
+        places: parts.iter().enumerate().map(|(i, p)| (p.at, i as u16)).collect(),
+        room: room(&parts),
+        first: 0,
+        changed: false,
+        all_click: false,
+        version: 0,
         parts,
         turn,
         motion,
@@ -146,13 +190,22 @@ pub fn become_structure(m: &mut Mob, parts: Vec<Part>, turn: Quat, motion: Motio
         age: 0,
         turned: false,
         relit: Vec::new(),
+        restated: Vec::new(),
         flown: false,
     }));
 }
 
+fn room(parts: &[Part]) -> [[i32; 3]; 2] {
+    let end = |high: bool, i: usize| {
+        let all = parts.iter().map(|p| p.at[i]);
+        if high { all.max() } else { all.min() }.unwrap_or(0)
+    };
+    [false, true].map(|high| [0, 1, 2].map(|i| end(high, i)))
+}
+
 /// The parts that are not shut in on all six sides by blocks nothing shows through.
 fn visible(parts: &[Part]) -> Vec<u16> {
-    let solid: std::collections::BTreeSet<[i32; 3]> = parts.iter().filter(|p| behavior::solid_render(p.state)).map(|p| p.at).collect();
+    let solid: BTreeSet<[i32; 3]> = parts.iter().filter(|p| behavior::solid_render(p.state)).map(|p| p.at).collect();
     let shut_in = |[x, y, z]: [i32; 3]| super::STEP.iter().all(|s| solid.contains(&[x + s[0], y + s[1], z + s[2]]));
     (0..parts.len()).filter(|&i| !behavior::air(parts[i].state) && !shut_in(parts[i].at)).map(|i| i as u16).collect()
 }
@@ -171,10 +224,141 @@ pub fn put(m: &mut Mob, pos: [f64; 3], turn: Quat) {
     m.old_pos = pos;
     if let Some(s) = of_mut(m) {
         (s.turn, s.motion, s.flown) = (turn, Motion::Still, true);
+        s.version += 1;
+    }
+}
+
+/// Look again at which blocks players can see, after blocks came, went or changed. True when
+/// those are others than before: players then need new entities for them.
+pub fn settle(m: &mut Mob) -> bool {
+    let Some(s) = of_mut(m).filter(|s| s.changed) else { return false };
+    s.changed = false;
+    (s.drawn, s.room) = (visible(&s.parts), room(&s.parts));
+    let now: Vec<([i32; 3], u16)> = s.drawn.iter().map(|&i| &s.parts[i as usize]).map(|p| (p.at, p.state)).collect();
+    let was = std::mem::replace(&mut s.shown, now);
+    if was.len() == s.shown.len() && was.iter().zip(&s.shown).all(|(a, b)| a.0 == b.0) {
+        s.restated.extend((0..was.len()).filter(|&n| was[n].1 != s.shown[n].1).map(|n| n as u16));
+        s.restated.sort_unstable();
+        s.restated.dedup();
+        return false;
+    }
+    s.light = vec![-1; s.drawn.len()];
+    (s.relit, s.restated) = (Vec::new(), Vec::new());
+    true
+}
+
+/// Its blocks are entities from number `first` on for players from now on.
+pub fn renumber(m: &mut Mob, first: i32) {
+    if let Some(s) = of_mut(m) {
+        s.first = first;
     }
 }
 
 impl Moving {
+    pub fn part(&self, at: [i32; 3]) -> Option<&Part> {
+        self.places.get(&at).map(|&i| &self.parts[i as usize])
+    }
+
+    /// A part, to change what it holds. (`set_part` changes the block itself.)
+    pub fn part_mut(&mut self, at: [i32; 3]) -> Option<&mut Part> {
+        self.places.get(&at).map(|&i| &mut self.parts[i as usize])
+    }
+
+    /// Put a block in a place, where there was one or not. What it holds is the caller's to
+    /// look after.
+    pub fn set_part(&mut self, at: [i32; 3], state: u16) -> &mut Part {
+        let next = self.parts.len();
+        let i = *self.places.entry(at).or_insert(next as u16) as usize;
+        if i == next {
+            self.parts.push(Part::new(at, state));
+            let [low, high] = self.room;
+            self.room = [[0, 1, 2].map(|i| low[i].min(at[i])), [0, 1, 2].map(|i| high[i].max(at[i]))];
+        }
+        (self.changed, self.version) = (true, self.version + 1);
+        let p = &mut self.parts[i];
+        (p.state, p.was) = (state, None);
+        p
+    }
+
+    /// Take a block away; false when there was none.
+    pub fn take_part(&mut self, at: [i32; 3]) -> bool {
+        let Some(i) = self.places.remove(&at) else { return false };
+        self.parts.swap_remove(i as usize);
+        if let Some(p) = self.parts.get(i as usize) {
+            self.places.insert(p.at, i);
+        }
+        (self.changed, self.version) = (true, self.version + 1);
+        true
+    }
+
+    /// Which blocks players can click on: all of them, or those at these places.
+    pub fn set_clicks(&mut self, all: bool, these: &BTreeSet<[i32; 3]>) {
+        self.all_click = all;
+        for p in &mut self.parts {
+            p.click = these.contains(&p.at);
+        }
+        self.version += 1;
+    }
+
+    pub fn takes_clicks(&self) -> bool {
+        self.all_click || self.parts.iter().any(|p| p.click)
+    }
+
+    /// How far any corner of a block of it is from its middle, at most.
+    pub fn radius(&self) -> f64 {
+        let [low, high] = self.room;
+        (0..3).map(|i| (low[i].abs().max(high[i].abs()) as f64 + 0.5).powi(2)).sum::<f64>().sqrt()
+    }
+
+    /// Where a point of the structure is in the world: as it was before any turn, counted from
+    /// the middle of the block at 0 0 0, which is at `pos`.
+    pub fn out(&self, pos: [f64; 3], p: [f64; 3]) -> [f64; 3] {
+        let t = turn::turned(self.turn, p);
+        [0, 1, 2].map(|i| pos[i] + t[i])
+    }
+
+    /// The other way round: which point of the structure is at a place in the world.
+    pub fn inside(&self, pos: [f64; 3], p: [f64; 3]) -> [f64; 3] {
+        turn::turned(turn::undone(self.turn), [0, 1, 2].map(|i| p[i] - pos[i]))
+    }
+
+    /// The first block, by its outline, on the line between two points of the world. (Not one
+    /// the line starts in: players can stand in a structure.)
+    pub fn first_on_line(&self, pos: [f64; 3], from: [f64; 3], to: [f64; 3]) -> Option<Met> {
+        // With the low corner of the block at 0 0 0 at 0 0 0.
+        let [a, b] = [from, to].map(|p| self.inside(pos, p).map(|v| v + 0.5));
+        let d = [0, 1, 2].map(|i| b[i] - a[i]);
+        let [low, high] = self.room;
+        let all: [f64; 6] = std::array::from_fn(|i| if i < 3 { low[i] as f64 } else { high[i - 3] as f64 + 1.0 });
+        // Only the part of the line that is anywhere near it.
+        let (start, end) = turn::through(all, a, d)?;
+        let (start, end) = (start.max(0.0), end.min(1.0));
+        let mut cell = [0, 1, 2].map(|i| ((a[i] + d[i] * start).floor() as i32).clamp(low[i], high[i]));
+        let step = d.map(|v| if v > 0.0 { 1 } else { -1 });
+        loop {
+            if let Some(p) = self.part(cell) {
+                let met = outlines::boxes(p.state, p.at).filter_map(|b| {
+                    let b = std::array::from_fn(|i| b[i] + cell[i % 3] as f64);
+                    let (t, _) = turn::through(b, a, d)?;
+                    (0.0..=1.0).contains(&t).then(|| (t, turn::side_met(b, a, d)))
+                });
+                if let Some((t, face)) = met.min_by(|x, y| x.0.total_cmp(&y.0)) {
+                    return Some(Met { at: p.at, face, t });
+                }
+            }
+            // On to the cell the line goes into next.
+            let next = |i: usize| if d[i] == 0.0 { f64::INFINITY } else { ((cell[i] + (step[i] > 0) as i32) as f64 - a[i]) / d[i] };
+            let i = (0..3).min_by(|&x, &y| next(x).total_cmp(&next(y))).unwrap_or(0);
+            if next(i) > end {
+                return None;
+            }
+            cell[i] += step[i];
+            if !(low[i]..=high[i]).contains(&cell[i]) {
+                return None;
+            }
+        }
+    }
+
     /// Where it will be in `n` ticks if nothing changes.
     fn ahead(&self, pos: [f64; 3], n: u32) -> ([f64; 3], Quat) {
         match self.motion {
@@ -253,6 +437,7 @@ pub fn tick(m: &mut Mob, go: bool) -> bool {
     if go && s.motion != Motion::Still {
         (now, s.turn) = s.ahead(pos, 1);
         s.flown = true;
+        s.version += 1;
         if let Motion::Glide { left, .. } = &mut s.motion {
             *left = left.saturating_sub(1);
             if *left == 0 {
@@ -312,7 +497,9 @@ pub fn relight(m: &mut Mob, light: impl Fn([i32; 3]) -> i32) {
 
 /// The ids of a structure's client entities.
 pub fn ids(m: &Mob) -> Range<i32> {
-    m.id + 1..m.id + 1 + parts(m)
+    let first = of(m).map_or(0, |s| s.first);
+    let first = if first == 0 { m.id + 1 } else { first };
+    first..first + parts(m)
 }
 
 /// Its passengers as Java clients have them: its riders, then its blocks.
@@ -323,10 +510,10 @@ fn riders(m: &Mob) -> Vec<i32> {
 /// The spawns of a structure's blocks for a new viewer (after the structure's own).
 pub fn show_parts(m: &Mob, out: &mut Vec<MobSpawn>) {
     let Some(s) = of(m) else { return };
-    let last = s.drawn.len().wrapping_sub(1);
+    let (last, first) = (s.drawn.len().wrapping_sub(1), ids(m).start);
     for n in 0..s.drawn.len() {
         out.push(MobSpawn {
-            id: m.id + 1 + n as i32,
+            id: first + n as i32,
             // Made from the structure's own, so that no two entities share one.
             uuid: Uuid::from_u128(m.uuid.as_u128() ^ (n as u128 + 1) << 64),
             ty: m.ty,
@@ -370,21 +557,22 @@ const TURN: u64 = 1 << meta::DISPLAY_TRANSLATION
     | 1 << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION
     | 1 << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS;
 const LIGHT: u64 = 1 << meta::DISPLAY_BRIGHTNESS_OVERRIDE;
+const STATE: u64 = 1 << meta::BLOCK_DISPLAY_BLOCK_STATE;
 
 /// What the viewers of a structure's blocks need to hear this tick.
 pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
-    let (first, pos) = (m.id + 1, m.pos);
+    let (first, pos) = (ids(m).start, m.pos);
     let Some(s) = of_mut(m) else { return };
-    let relit = std::mem::take(&mut s.relit);
-    let data = |s: &Moving, n: usize, dirty: u64| MobUpdate::Data { id: first + n as i32, data: s.data(n), dirty, health: 0.0, max_health: 0.0 };
-    if std::mem::take(&mut s.turned) {
-        let mut lit = relit.iter().peekable();
-        for n in 0..s.drawn.len() {
-            let l = lit.next_if(|&&r| r as usize == n).map_or(0, |_| LIGHT);
-            out.push(data(s, n, TURN | l));
+    let (turned, relit, restated) = (std::mem::take(&mut s.turned), std::mem::take(&mut s.relit), std::mem::take(&mut s.restated));
+    if turned || !relit.is_empty() || !restated.is_empty() {
+        let mut dirty = vec![if turned { TURN } else { 0 }; s.drawn.len()];
+        relit.iter().for_each(|&n| dirty[n as usize] |= LIGHT);
+        // (A client that is told of another block while it turns it starts that turn anew.)
+        let state = if s.motion == Motion::Still { STATE } else { STATE | TURN };
+        restated.iter().for_each(|&n| dirty[n as usize] |= state);
+        for (n, dirty) in dirty.into_iter().enumerate().filter(|(_, d)| *d != 0) {
+            out.push(MobUpdate::Data { id: first + n as i32, data: s.data(n), dirty, health: 0.0, max_health: 0.0 });
         }
-    } else {
-        out.extend(relit.iter().map(|&n| data(s, n as usize, LIGHT)));
     }
     if s.flown && (s.motion == Motion::Still || s.age % BEDROCK_EVERY == 0) {
         s.flown = false;
@@ -417,10 +605,16 @@ pub fn save(m: &Mob, c: &mut Compound) {
         if let Some(d) = &p.data {
             o.insert("data", Tag::Compound((**d).clone()));
         }
+        if p.click {
+            o.insert("click", Tag::Byte(1));
+        }
         Tag::Compound(o)
     };
     o.insert("blocks", Tag::List(10, s.parts.iter().map(part).collect()));
     o.insert("turn", doubles(&s.turn));
+    if s.all_click {
+        o.insert("all_click", Tag::Byte(1));
+    }
     match s.motion {
         Motion::Still => {}
         Motion::Drive { velocity, axis, degrees } => {
@@ -451,7 +645,8 @@ pub fn load(m: &mut Mob, c: &Compound) {
         if behavior::air(state) {
             return None;
         }
-        Some(Part { at: at.as_slice().try_into().ok()?, state, data: o.compound("data").map(|d| Box::new(d.clone())), was })
+        let click = o.int("click").is_some_and(|c| c != 0);
+        Some(Part { at: at.as_slice().try_into().ok()?, state, data: o.compound("data").map(|d| Box::new(d.clone())), was, click })
     };
     let Some(Tag::List(_, blocks)) = o.get("blocks") else { return };
     let parts: Vec<Part> = blocks.iter().filter_map(part).take(MAX_PARTS).collect();
@@ -466,6 +661,9 @@ pub fn load(m: &mut Mob, c: &Compound) {
         Motion::Still
     };
     become_structure(m, parts, turn::normal(read_doubles(o, "turn").unwrap_or(NO_TURN)), motion);
+    if let Some(s) = of_mut(m) {
+        s.all_click = o.int("all_click").is_some_and(|c| c != 0);
+    }
 }
 
 #[cfg(test)]
@@ -479,7 +677,7 @@ mod tests {
     }
 
     fn part(at: [i32; 3], name: &str) -> Part {
-        Part { at, state: block(name), data: None, was: None }
+        Part::new(at, block(name))
     }
 
     fn structure(parts: Vec<Part>) -> Mob {
@@ -629,6 +827,65 @@ mod tests {
         }
     }
 
+    /// A line meets the first block on it by its outline, whichever way the structure stands,
+    /// and the side is the block's own.
+    #[test]
+    fn lines_meet_its_blocks() {
+        // A slab with nothing above its lower half, and a stone behind it.
+        let mut m = structure(vec![part([0, 0, 0], "stone_slab"), part([0, 0, 2], "stone"), part([0, 3, 0], "stone")]);
+        let met = |m: &Mob, from: [f64; 3], to: [f64; 3]| of(m).unwrap().first_on_line(m.pos, from, to).map(|met| (met.at, met.face, (met.t * 100.0).round()));
+        assert_eq!(met(&m, [0.5, 64.2, -2.0], [0.5, 64.2, 8.0]), Some(([0, 0, 0], 2, 20.0)), "the slab's north side");
+        assert_eq!(met(&m, [0.5, 64.7, -2.0], [0.5, 64.7, 8.0]), Some(([0, 0, 2], 2, 40.0)), "over the slab");
+        assert_eq!(met(&m, [0.5, 66.5, 0.5], [0.5, 61.5, 0.5]), Some(([0, 0, 0], 1, 40.0)), "down on it");
+        assert_eq!(met(&m, [0.5, 64.7, 8.0], [0.5, 64.7, 4.0]), None, "too short");
+        assert_eq!(met(&m, [5.5, 60.0, 5.5], [5.5, 70.0, 5.5]), None, "past it");
+        // From within a block: that one does not count.
+        assert_eq!(met(&m, [0.5, 64.7, 2.5], [0.5, 64.7, 9.5]), None);
+        // On its head: the slab hangs from above, and what is met from below is its top.
+        of_mut(&mut m).unwrap().turn = turn::about([0.0, 0.0, 1.0], 180.0).unwrap();
+        assert_eq!(met(&m, [0.5, 62.5, 0.5], [0.5, 72.5, 0.5]), Some(([0, 0, 0], 1, 20.0)));
+        assert_eq!(met(&m, [0.5, 64.2, -2.0], [0.5, 64.2, 8.0]), Some(([0, 0, 2], 2, 40.0)));
+        let s = of(&m).unwrap();
+        let p = s.out(m.pos, [0.25, 3.0, -1.0]);
+        let back = s.inside(m.pos, p);
+        assert!((0..3).all(|i| (back[i] - [0.25, 3.0, -1.0][i]).abs() < 1e-9), "{back:?}");
+    }
+
+    /// Blocks put in, changed and taken out: a change of state goes to clients as it is, and
+    /// other blocks to see ask for new entities.
+    #[test]
+    fn its_blocks_can_be_changed() {
+        let mut m = structure(vec![part([0, 0, 0], "stone"), part([1, 0, 0], "lever"), part([0, 1, 0], "stone")]);
+        let on = crate::data::blocks::registry().block("lever").unwrap().default + 1;
+        of_mut(&mut m).unwrap().set_part([1, 0, 0], on);
+        assert!(!settle(&mut m), "the same blocks to see");
+        let told = changes(&mut m);
+        assert!(
+            matches!(&told[..], [MobUpdate::Data { id: 102, data, .. }] if matches!(data.get(meta::BLOCK_DISPLAY_BLOCK_STATE), Value::State(b) if *b == on)),
+            "{told:?}"
+        );
+        assert!(changes(&mut m).is_empty(), "told once");
+        let s = of_mut(&mut m).unwrap();
+        s.set_part([0, 2, 0], block("dirt"));
+        assert!(s.take_part([0, 0, 0]) && !s.take_part([0, 0, 0]));
+        let places: BTreeSet<[i32; 3]> = s.parts.iter().map(|p| p.at).collect();
+        assert_eq!(places, [[0, 1, 0], [0, 2, 0], [1, 0, 0]].into());
+        assert!(places.iter().all(|&at| s.part(at).is_some_and(|p| p.at == at)), "each is where it is looked for");
+        assert!(settle(&mut m));
+        renumber(&mut m, 500);
+        assert_eq!((super::ids(&m), super::passengers(&m)), (500..503, vec![500, 501, 502]));
+        assert!(!settle(&mut m), "once");
+        // Which ones take clicks, also for one that is added to all of them.
+        let s = of_mut(&mut m).unwrap();
+        assert!(!s.takes_clicks());
+        s.set_clicks(false, &[[0, 1, 0]].into());
+        assert!(s.takes_clicks() && s.part([0, 1, 0]).unwrap().click && !s.part([0, 2, 0]).unwrap().click);
+        s.set_clicks(true, &BTreeSet::new());
+        let c = super::super::super::save::save(&m);
+        let back = super::super::super::save::load(&c, 7).unwrap();
+        assert!(of(&back).unwrap().all_click && of(&back).unwrap().parts.iter().all(|p| !p.click));
+    }
+
     /// The save keeps the blocks with what they hold, the turn and the motion.
     #[test]
     fn it_is_saved_whole() {
@@ -639,7 +896,8 @@ mod tests {
             Motion::Drive { velocity: [0.1, 0.0, 0.0], axis: [0.0, 0.0, 1.0], degrees: 3.0 },
             Motion::Glide { to: [9.5, 64.5, 0.5], turn: NO_TURN, left: 40 },
         ] {
-            let mut m = structure(vec![Part { data: Some(Box::new(held.clone())), ..part([1, 0, 0], "chest") }, part([0, 0, 0], "stone")]);
+            let chest = Part { data: Some(Box::new(held.clone())), click: true, ..part([1, 0, 0], "chest") };
+            let mut m = structure(vec![chest, part([0, 0, 0], "stone")]);
             let s = of_mut(&mut m).unwrap();
             (s.turn, s.motion) = (turn::about([0.0, 1.0, 0.0], 30.0).unwrap(), motion);
             let c = super::super::super::save::save(&m);

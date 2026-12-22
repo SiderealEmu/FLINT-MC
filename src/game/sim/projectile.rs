@@ -8,7 +8,7 @@
 //! a hit applies at once as in vanilla: an arrow learns whether it hurt what it hit (and
 //! bounces off if not), sticks into blocks, and is picked up again.
 
-use super::aims::shot_to_hit;
+use super::sections::{shot_to_hit, turn};
 use super::enchant_fx::{InUse, of_item, wear};
 use super::update::*;
 use super::*;
@@ -508,12 +508,9 @@ impl Sim {
             return;
         }
         ids.sort_unstable();
-        let stuck = |id: &&i32| self.mobs.list.get(id).and_then(|m| pj::proj(m)).is_some_and(|p| p.in_ground);
-        let flying = ids.len() - ids.iter().filter(stuck).count();
-        self.aims_begin(flying);
         let mut flights = Vec::new();
         for id in ids {
-            self.aims_again();
+            self.mobs.list.settle();
             // Out of the list while it flies, so it never finds itself.
             let Some(mut m) = self.mobs.list.remove(&id) else { continue };
             m.old_pos = m.pos;
@@ -542,7 +539,6 @@ impl Sim {
                 self.adv_fire_later();
             }
         }
-        self.aims_end();
         if !flights.is_empty() {
             // Only Bedrock clients need these; Java clients fly projectiles themselves.
             let ev = Arc::new(Event::MobUpdates(flights.into()));
@@ -577,6 +573,11 @@ impl Sim {
             p.owner_player = o.player;
         }
         found
+    }
+
+    /// Who has this UUID, among the mobs here and all players online.
+    fn owner_by_uuid(&self, uuid: Uuid) -> Option<i32> {
+        self.players.all().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id).or_else(|| self.mobs.list.by_uuid(uuid))
     }
 
     /// An entity's box, if it is one projectiles can hit (`canBeHitByProjectile`).
@@ -615,23 +616,8 @@ impl Sim {
     /// What a flying projectile can hit in an area: the living entities, and the projectiles
     /// that can be hit, which a hurting projectile only hits while they have physics.
     pub(super) fn hit_targets_in(&self, m: &Mob, area: &Aabb) -> Vec<Target> {
-        let near = self.aims_in(area);
-        let mut out = self.targets_among(area, near.as_deref());
         let hurting = pj::class(m.ty) == Some(Class::Hurting);
-        self.each_mob_among(near.as_deref(), |o| {
-            if !o.removed && o.bb().intersects(area) && shot_to_hit(o) && !(o.no_physics && hurting) {
-                out.push(Target { id: o.id, player: false, bb: o.bb(), pos: o.pos });
-            }
-        });
-        out
-    }
-
-    /// The mobs with these ids, or all of them, the oldest first.
-    fn each_mob_among(&self, ids: Option<&[i32]>, mut f: impl FnMut(&Mob)) {
-        match ids {
-            Some(ids) => ids.iter().filter_map(|id| self.mobs.list.get(id)).for_each(|m| f(m)),
-            None => self.mobs.list.values().for_each(|m| f(m)),
-        }
+        self.targets_with(area, |o| if shot_to_hit(o.ty) { !(o.no_physics && hurting) } else { false })
     }
 
     /// Whether an entity is a living one (a player or a living mob).
@@ -646,41 +632,41 @@ impl Sim {
     /// `getEntitiesOfClass(LivingEntity)`: who lives in an area, which boats, carts and end
     /// crystals don't, and the dragon does as a whole.
     fn living_in(&self, area: &Aabb) -> Vec<Target> {
-        let near = self.aims_in(area);
-        let mut out = self.targets_among(area, near.as_deref());
+        let mut out = self.near_targets(area, |m| m.ty == ty::ENDER_DRAGON && m.alive());
         out.retain(|t| self.is_living(t.id, t.player));
-        self.each_mob_among(near.as_deref(), |m| {
-            if m.ty == ty::ENDER_DRAGON && !m.removed && m.alive() && m.bb().intersects(area) {
-                out.push(Target { id: m.id, player: false, bb: m.bb(), pos: m.pos });
-            }
-        });
         out
     }
 
-    /// What projectiles can hit whose boxes touch an area: the players, then the mobs, the
-    /// oldest first.
+    /// What projectiles can hit whose boxes touch an area, in the order vanilla finds them; the
+    /// dragon's parts come last.
     pub(super) fn targets_in(&self, area: &Aabb) -> Vec<Target> {
-        self.targets_among(area, self.aims_in(area).as_deref())
+        self.targets_with(area, |_| false)
     }
 
-    /// The same of those with these ids (`Sim::aims_in`), or of everybody.
-    fn targets_among(&self, area: &Aabb, ids: Option<&[i32]>) -> Vec<Target> {
-        let touching = |t: &Target| t.bb.intersects(area);
-        let mut out: Vec<Target> = match ids {
-            Some(ids) => ids.iter().filter_map(|id| self.player_target(self.players.get(id)?)).filter(touching).collect(),
-            None => self.players.values().filter_map(|p| self.player_target(p)).filter(touching).collect(),
-        };
-        out.sort_unstable_by_key(|t| t.id);
-        self.each_mob_among(ids, |m| {
-            if let Some(d) = mob::dragon::dragon(m) {
-                if !m.removed && m.alive() {
-                    let part = |i: usize| Target { id: m.id + 1 + i as i32, player: false, bb: d.part_box(i), pos: d.parts[i] };
-                    out.extend((0..mob::dragon::part::COUNT).map(part).filter(touching));
-                }
-            } else if m.bb().intersects(area) {
-                out.extend(Self::mob_target(m));
-            }
-        });
+    /// The same, and the mobs of which `more` says so.
+    pub(super) fn targets_with(&self, area: &Aabb, more: impl Fn(&Mob) -> bool) -> Vec<Target> {
+        let mut out = self.near_targets(area, more);
+        for m in self.mobs.list.of_kind(ty::ENDER_DRAGON).filter(|m| m.alive()) {
+            let Some(d) = mob::dragon::dragon(m) else { continue };
+            let part = |i: usize| Target { id: m.id + 1 + i as i32, player: false, bb: d.part_box(i), pos: d.parts[i] };
+            out.extend((0..mob::dragon::part::COUNT).map(part).filter(|t| t.bb.intersects(area)));
+        }
+        out
+    }
+
+    fn near_targets(&self, area: &Aabb, more: impl Fn(&Mob) -> bool) -> Vec<Target> {
+        let mut out: Vec<Target> = self.players.values().filter_map(|p| self.player_target(p)).filter(|t| t.bb.intersects(area)).collect();
+        let several = !out.is_empty();
+        for m in self.mobs.list.bodies_near(area) {
+            let whole = || more(m).then(|| Target { id: m.id, player: false, bb: m.bb(), pos: m.pos });
+            out.extend(Self::mob_target(m).or_else(whole));
+        }
+        if several {
+            out.sort_by_cached_key(|t| match self.players.get(&t.id) {
+                Some(p) => turn(&p.listed, t.pos),
+                None => self.mobs.list.get(&t.id).map_or((0, 0), |m| turn(&m.listed, m.pos)),
+            });
+        }
         out
     }
 
@@ -1609,14 +1595,12 @@ impl Sim {
     /// bells ring, amethyst chimes, big dripleaves tip, burning projectiles prime TNT and light
     /// campfires and candles, and impact projectiles break chorus flowers, decorated pots and
     /// (tridents only) pointed dripstone.
-    fn projectile_hit_block(&mut self, m: &Mob, owner: Option<Owner>, b: BlockHit) {
+    fn projectile_hit_block(&mut self, m: &mut Mob, owner: Option<Owner>, b: BlockHit) {
         let p = b.block;
         let state = self.world.get_block(p[0], p[1], p[2]);
         // `isOnFire` (wither skulls never are).
         let burning = m.fire_ticks > 0 && !m.t.has(MobType::FIRE_IMMUNE) && m.ty != ty::WITHER_SKULL;
         let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
-        // The projectile is the loot's "this" when it breaks a block (`destroyBlock(pos, true, projectile)`).
-        let this = crate::game::loot::This { on_fire: burning, ..Default::default() };
         match kind::of(state) {
             Kind::Target => {
                 let signal = self.target_hit(state, p, b.face, b.pos, pj::class(m.ty) == Some(Class::Arrow));
@@ -1629,7 +1613,10 @@ impl Sim {
                 self.bell_hit(state, p, b.face, b.pos[1] - p[1] as f64);
             }
             Kind::Tnt => {
-                if burning && self.projectile_may_interact(owner, p) && self.prime_tnt(p, owner.map(|o| o.id)) {
+                // (Only an arrow has an item that may name TNT.)
+                let arrow = pj::proj(m).filter(|_| pj::class(m.ty) == Some(Class::Arrow)).map(|a| a.item.clone()).unwrap_or_default();
+                let lights = |s: &Sim| owner.is_none_or(|o| !o.player || s.may_light_tnt(o.id, &arrow, p));
+                if burning && self.projectile_may_interact(owner, p) && lights(self) && self.prime_tnt(p, owner.map(|o| o.id)) {
                     self.remove_block(p, false);
                 }
             }
@@ -1651,12 +1638,14 @@ impl Sim {
                     }
                 }
                 "ChorusFlowerBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner) => {
-                    self.destroy_block_by(p, true, UPDATE_LIMIT, Some(&this));
+                    let id = m.id;
+                    self.lend(m, |s| s.destroy_block_by(p, true, UPDATE_LIMIT, Some(id)));
                 }
                 "DecoratedPotBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner) => {
                     self.set_block_flags(p, kind::set_bool(state, "cracked", true), fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
                     // `destroy_block_by` spills the item the pot holds.
-                    self.destroy_block_by(p, true, UPDATE_LIMIT, Some(&this));
+                    let id = m.id;
+                    self.lend(m, |s| s.destroy_block_by(p, true, UPDATE_LIMIT, Some(id)));
                 }
                 _ if super::speleothem::kind_of(state).is_some()
                     && m.ty == ty::TRIDENT
@@ -1928,10 +1917,11 @@ impl Sim {
 
     /// `LargeFireball.explode`: a blast of its explosion power that sets fires and breaks
     /// blocks only with mob griefing (whoever shot it).
-    fn fireball_explode(&mut self, m: &Mob, owner: Option<Owner>) {
+    fn fireball_explode(&mut self, m: &mut Mob, owner: Option<Owner>) {
         let power = pj::proj(m).map_or(1, |p| p.explosion_power) as f32;
         let grief = self.rules.bool("mob_griefing");
-        self.explode(m.pos, power, grief, super::explosion::Interaction::Mob, Some(m.id), owner.map(|o| o.id));
+        let (at, id) = (m.pos, m.id);
+        self.lend(m, |s| s.explode(at, power, grief, super::explosion::Interaction::Mob, Some(id), owner.map(|o| o.id)));
     }
 
     /// `SmallFireball.onHitEntity` / `onHitBlock`: sets what it hit on fire for 5 seconds
@@ -1994,9 +1984,10 @@ impl Sim {
     }
 
     /// `WitherSkull.explode`: a blast of 1 without fire (a blue skull's breaks more).
-    fn skull_explode(&mut self, m: &Mob, owner: Option<Owner>) {
+    fn skull_explode(&mut self, m: &mut Mob, owner: Option<Owner>) {
         let special = super::explosion::Special { wither: pj::is_dangerous(m), ..Default::default() };
-        self.explode_ext(m.pos, 1.0, false, super::explosion::Interaction::Mob, Some(m.id), owner.map(|o| o.id), special);
+        let (id, at) = (m.id, m.pos);
+        self.lend(m, |s| s.explode_ext(at, 1.0, false, super::explosion::Interaction::Mob, Some(id), owner.map(|o| o.id), special));
     }
 
     /// `DragonFireball.onHit`: a cloud of dragon's breath (instant damage II), on the first
@@ -2307,7 +2298,7 @@ impl Sim {
             .values()
             .find(|p| p.snap.uuid == uuid)
             .map(|p| p.snap.id)
-            .or_else(|| self.mobs.list.values().find(|o| o.uuid == uuid && !o.removed).map(|o| o.id));
+            .or_else(|| self.mobs.list.by_uuid(uuid));
         cl::cloud_mut(m).unwrap().owner_id = found.unwrap_or(0);
         found
     }
@@ -2439,29 +2430,17 @@ impl Sim {
             return;
         }
         let mut taken = Vec::new();
-        for (&id, m) in &self.mobs.list {
-            if m.removed || pj::class(m.ty) != Some(Class::Arrow) {
-                continue;
-            }
-            let p = pj::proj(m).unwrap();
-            if !(p.in_ground || p.no_physics) || p.shake > 0 {
-                continue;
-            }
-            let bb = m.bb();
-            for &(pid, reach, creative, uuid) in &players {
-                if !bb.intersects(&reach) {
-                    continue;
-                }
+        for (pid, reach, creative, uuid) in players {
+            for m in self.mobs.list.near(&reach) {
+                let Some(p) = pj::proj(m).filter(|p| pj::class(m.ty) == Some(Class::Arrow) && (p.in_ground || p.no_physics) && p.shake <= 0) else { continue };
                 // Tridents come back only to their owner (or anyone, without one).
-                if m.ty == ty::TRIDENT && p.owner.is_some_and(|o| o != uuid) {
-                    continue;
+                if m.ty != ty::TRIDENT || p.owner.is_none_or(|o| o == uuid) {
+                    taken.push((m.id, pid, creative));
                 }
-                taken.push((id, pid, creative));
-                break;
             }
         }
         for (id, pid, creative) in taken {
-            let Some(m) = self.mobs.list.get(&id) else { continue };
+            let Some(m) = self.mobs.list.get(&id).filter(|m| !m.removed) else { continue };
             let p = pj::proj(m).unwrap();
             let (pickup, item, owned) = (p.pickup, p.item.clone(), p.owner == self.players.get(&pid).map(|pl| pl.snap.uuid));
             let (no_physics, is_trident) = (p.no_physics, m.ty == ty::TRIDENT);

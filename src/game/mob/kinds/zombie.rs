@@ -11,6 +11,7 @@
 //! villages, and they stamp on turtle eggs (`goals/zombie.rs`). With a spear in hand they
 //! charge (`goals/spear.rs`).
 
+use super::super::blocks::PathType;
 use super::super::difficulty::{self, Local};
 use super::super::goals::basic::{LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
 use super::super::goal::Goal;
@@ -370,7 +371,10 @@ impl Behavior for Zombie {
         state(m);
         match self.v {
             V::Villager => super::zombie_villager::create(m),
-            V::Piglin => *extra(m) = Extra::Piglin(Default::default()),
+            V::Piglin => {
+                *extra(m) = Extra::Piglin(Default::default());
+                m.ai.set_malus(PathType::Lava, 8.0);
+            }
             V::Drowned => super::drowned::create(m),
             V::Frostbite => super::frostbite::create(m),
             V::Zombie | V::Husk => {}

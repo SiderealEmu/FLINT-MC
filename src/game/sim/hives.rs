@@ -12,7 +12,6 @@ use super::update::*;
 use super::*;
 use crate::game::gameevent::GameEvent;
 use crate::game::kind;
-use crate::game::loot;
 use crate::game::mob::goals::may_attack;
 use crate::game::mob::kinds::bee;
 use crate::game::mob::types_gen::id as ty;
@@ -317,7 +316,7 @@ impl Sim {
             return;
         }
         near.sort_unstable_by_key(|q| q.id);
-        for m in self.mobs.list.values_mut() {
+        for m in self.mobs.list.still_mut() {
             if m.ty == ty::BEE && !m.removed && m.target.is_none() && m.bb().intersects(&area) {
                 let by = &near[fastrand::usize(0..near.len())];
                 m.set_target(Some(by.id).filter(|_| may_attack(m, difficulty, by)));
@@ -366,7 +365,7 @@ impl Sim {
         let at = [pl.snap.pos.x, pl.snap.pos.y, pl.snap.pos.z];
         match stack.info().name {
             "shears" => {
-                self.drop_honeycomb(p, state, &stack);
+                self.drop_honeycomb(p, state, &stack, Some(id));
                 self.sound_at(at, "block.beehive.shear", "block.beehive.shear", 1.0, 1.0);
                 self.used_stat(id, slot);
                 if let Some(pl) = self.players.get_mut(&id).filter(|pl| pl.survival_like()) {
@@ -403,10 +402,8 @@ impl Sim {
     }
 
     /// `BeehiveBlock.dropHoneycomb`.
-    pub(super) fn drop_honeycomb(&mut self, p: P, state: u16, tool: &ItemStack) {
-        let be = self.world.block_entity(p[0], p[1], p[2]);
-        let ctx = loot::Ctx { tool: Some(tool), block_state: Some(state), origin: Some(center(p)), block_entity: be.as_ref(), random: self.sequences.dice(), ..Default::default() };
-        for drop in loot::roll("harvest/beehive", &ctx) {
+    pub(super) fn drop_honeycomb(&mut self, p: P, state: u16, tool: &ItemStack, by: Option<i32>) {
+        for drop in self.harvest_loot("harvest/beehive", state, p, Some(tool), by) {
             self.pop_resource(p[0], p[1], p[2], drop);
         }
     }

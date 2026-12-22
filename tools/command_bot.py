@@ -284,7 +284,9 @@ def main():
     r = op.run('damage CmdOp 2')
     expect(any('Target is invulnerable to the given damage type' in x for x in r), f'/damage cannot hurt a creative player ({r})')
     r = op.run('damage CmdOp 2 minecraft:out_of_world')
-    expect('Applied 2.0 damage to CmdOp' in r and op.health == 18.0, f'/damage out_of_world hurts ({r}, {op.health})')
+    # (Ten ticks later a full stomach has healed some of it.)
+    hp = [struct.unpack('>f', d[:4])[0] for d in op.got(107)]
+    expect('Applied 2.0 damage to CmdOp' in r and 18.0 in hp, f'/damage out_of_world hurts ({r}, {hp})')
     op.run('clear CmdOp'); op.run('give CmdOp diamond_sword')
     r = op.run('enchant CmdOp sharpness 3')
     expect("Applied enchantment Sharpness III to CmdOp's item" in r, f'/enchant ({r})')

@@ -36,7 +36,7 @@ pub struct Navigation {
     timeout_timer: u64,
     last_timeout_check: u64,
     timeout_limit: f64,
-    max_dist_to_waypoint: f32,
+    pub max_dist_to_waypoint: f32,
     delayed_recompute: bool,
     last_recompute: u64,
     target: Option<[i32; 3]>,
@@ -159,7 +159,7 @@ impl Navigation {
         let pm = self.path_mob(m, cx);
         let visited = ((self.max_path_len(m) * 16.0).floor() * self.visited_multiplier) as i32;
         self.waded |= self.kind == NavKind::Amphibious;
-        let p = Finder::new(cx.view, &pm, self.eval(m)).find(targets, max_len, reach, visited);
+        let p = Finder::new(cx.view, &pm, self.eval(m)).telling(cx.tell_paths).find(targets, max_len, reach, visited);
         if let Some(p) = &p {
             self.target = Some(p.target);
             self.reach = reach;
@@ -300,8 +300,10 @@ impl Navigation {
             let s = cx.view.block(n.x, n.y, n.z);
             if reg.block_of(s).name.ends_with("cauldron") {
                 p.nodes[i].y = n.y + 1;
+                // (`cloneAndMove`: the next one becomes one like this, not itself moved up.)
                 if i + 1 < p.nodes.len() && n.y >= p.nodes[i + 1].y {
-                    p.nodes[i + 1].y = n.y + 1;
+                    let (x, z) = (p.nodes[i + 1].x, p.nodes[i + 1].z);
+                    p.nodes[i + 1] = n.moved_to(x, n.y + 1, z);
                 }
             }
         }
@@ -505,6 +507,11 @@ impl Navigation {
     fn reset_stuck(&mut self, m: &Mob, cx: &Cx) {
         self.last_stuck_check = self.tick;
         self.last_stuck_pos = self.temp_mob_pos(m, cx);
+    }
+
+    /// `getStuckCountdown`: ticks until it looks again whether it got anywhere.
+    pub fn stuck_countdown(&self) -> i32 {
+        (100 - (self.tick - self.last_stuck_check)).max(0)
     }
 
     fn reset_timeout(&mut self) {

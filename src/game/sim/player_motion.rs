@@ -218,7 +218,6 @@ impl Sim {
             p.melee.server_vel[1] = -g * motion::modified_friction(0.98, p.attr(attr::AIR_DRAG_MODIFIER) as f32) as f64;
             return NOT;
         }
-        self.find_solids();
         let Some(p) = self.players.get(&id) else { return NOT };
         let m = self.server_travel(p, v, g);
         let pos = [p.snap.pos.x + m.moved[0], p.snap.pos.y + m.moved[1], p.snap.pos.z + m.moved[2]];

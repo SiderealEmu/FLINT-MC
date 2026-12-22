@@ -387,12 +387,26 @@ impl Sim {
     /// The items in the slots a source names in a loot table (the `slots` entry).
     pub(super) fn loot_slots(&mut self, source: &Value, ctx: &LootCtx) -> Vec<ItemStack> {
         let mut blocks = Vec::new();
-        if let Some((_, pos)) = ctx.block {
-            let _ = self.item_block_open(pos, true, &mut blocks);
+        // A block entity that is out of the world already is put back for a moment.
+        let mut lent = None;
+        match (ctx.block, &ctx.block_entity) {
+            (Some((state, pos)), Some(Some(be))) => {
+                if let Some(ty) = crate::data::block_entities::of_block(registry().block_of(state).name).filter(|ty| is_container(ty)) {
+                    lent = Some((pos, self.containers.insert(pos, crate::game::container::BlockInv::load(Some(be.clone()), ty))));
+                }
+            }
+            (Some((_, pos)), None) => {
+                let _ = self.item_block_open(pos, true, &mut blocks);
+            }
+            _ => {}
         }
         let coll = self.provide(&slot_source(source, 0), &Around { container: None, ctx });
         let items = self.item_copies(&coll);
         self.item_blocks_done(&blocks);
+        if let Some((pos, there)) = lent {
+            self.containers.remove(&pos);
+            there.into_iter().for_each(|c| drop(self.containers.insert(pos, c)));
+        }
         items
     }
 

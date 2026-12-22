@@ -161,9 +161,6 @@ pub struct Engine {
     /// An entity that is out of its list while it moves (a flying projectile): its box, and
     /// whether it is an arrow. Pressure plates, tripwires and buttons count it too.
     pub mover: Option<(physics::Aabb, bool)>,
-    /// While shots fly: what they can hit, by place, and who owns them (sim/aims.rs).
-    pub aims: Option<super::aims::Aims>,
-    pub owners: super::aims::Owners,
     /// The player whose shield last took a hit, and the tick (sim/melee.rs: under Bedrock's
     /// knockback rule the attacker is thrown back).
     pub last_block: Option<(i32, u64)>,
@@ -311,7 +308,7 @@ impl Sim {
     }
 
     /// `destroyBlock` with the entity that broke the block (the loot's "this").
-    pub(super) fn destroy_block_by(&mut self, p: P, drop: bool, limit: i32, by: Option<&crate::game::loot::This>) -> bool {
+    pub(super) fn destroy_block_by(&mut self, p: P, drop: bool, limit: i32, by: Option<i32>) -> bool {
         let state = self.bs(p);
         if registry().info(state).has(flag::AIR) {
             return false;
@@ -327,11 +324,11 @@ impl Sim {
         self.block_leaving(state, p);
         // The `setBlock` inside `destroyBlock` runs the block entity's parting effects
         // (`preRemoveSideEffects`): a container spills, whatever `drop` says.
-        let be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.take_block_entity(p) } else { None };
+        let mut be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.take_block_entity(p) } else { None };
         let rest = super::super::fluid::legacy_block(state);
         let done = self.set_block_limit(p, rest, fl::ALL, limit);
         if done {
-            if let Some(be) = &be {
+            if let Some(be) = &mut be {
                 self.spill_block_entity(p, state, be);
             }
             self.game_event_at(GameEvent::BlockDestroy, p, GameCtx::block(state));
@@ -344,9 +341,8 @@ impl Sim {
         self.drop_block_resources_by(state, p, None);
     }
 
-    fn drop_block_resources_by(&mut self, state: u16, p: P, by: Option<&crate::game::loot::This>) {
-        let be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.world.block_entity(p[0], p[1], p[2]) } else { None };
-        for d in super::super::loot::block_drops_by(state, None, be.as_ref(), by, self.sequences.dice()) {
+    fn drop_block_resources_by(&mut self, state: u16, p: P, by: Option<i32>) {
+        for d in self.block_loot(state, p, by, ItemStack::EMPTY, None, None) {
             self.pop_resource(p[0], p[1], p[2], d);
         }
         // `spawnAfterBreak`.

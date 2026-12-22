@@ -45,6 +45,7 @@ mod lectern;
 mod interact;
 mod equip;
 mod mace;
+mod mob_loot;
 mod near;
 pub(super) mod spear;
 mod ice;
@@ -180,9 +181,9 @@ mod mob_use_tests;
 mod mob_fall_tests;
 #[cfg(test)]
 mod melee_tests;
-mod aims;
 mod moblist;
 mod picture;
+pub(in crate::game) mod sections;
 mod mobs;
 mod time;
 mod around;
@@ -234,9 +235,15 @@ mod plugin_perms;
 mod plugin_plants;
 #[cfg(test)]
 mod plugin_mob_tests;
+#[cfg(test)]
+mod plugin_shape_tests;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
+mod structure_clicks;
+#[cfg(test)]
+mod structure_click_tests;
+mod structure_contents;
 mod plugin_worlds;
 mod plugin_scores;
 mod plugin_slots;
@@ -432,6 +439,8 @@ mod dragon_fight;
 #[cfg(test)]
 mod dragon_fight_tests;
 #[cfg(test)]
+mod loot_place_tests;
+#[cfg(test)]
 mod gateway_tests;
 #[cfg(test)]
 mod explore_tests;
@@ -477,6 +486,7 @@ pub struct Settings {
 
 pub use commands::CmdSettings;
 pub(in crate::game) use commands::predicate::{provided_float, provided_int};
+use commands::predicate::LootCtx;
 pub(in crate::game) use commands::{copy_data, item_key, item_name, loot_float, loot_int, macro_template, nbt_matches};
 pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
@@ -511,6 +521,8 @@ enum Body {
 struct Entity {
     uuid: Uuid,
     pos: [f64; 3],
+    /// Where the level's list has it (`sections.rs`).
+    listed: sections::Listed,
     vel: [f64; 3],
     /// Yaw and pitch: only commands and data packs ever see them.
     rot: [f32; 2],
@@ -570,6 +582,7 @@ impl Entity {
         Entity {
             uuid: Uuid::from_u128(fastrand::u128(..)),
             pos: [0.0; 3],
+            listed: Default::default(),
             vel: [0.0; 3],
             rot: [0.0; 2],
             on_ground: false,
@@ -702,7 +715,7 @@ struct Sim {
     parking: bool,
 }
 
-pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
+pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
     let (view, sim_distance) = (settings.view_distance, settings.simulation_distance);
     let plugins = settings.plugins.clone();
     let mut sim = Sim::with_worlds(worlds.clone(), online, settings);
@@ -716,9 +729,47 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
     // Keeps the chunks around players loaded (everything else unloads when idle).
     let mut keep = tokio::time::interval(Duration::from_secs(5));
     let mut stopped = None;
+    enum Turn {
+        Mail(Option<ToGame>),
+        Keep,
+        Tick { sprint: bool },
+    }
+    // A tick is due, after this many messages: all that were there when its time came.
+    let mut due: Option<(usize, bool)> = None;
     loop {
-        tokio::select! {
-            msg = rx.recv() => {
+        let turn = match &mut due {
+            Some((left @ 1.., _)) => {
+                *left -= 1;
+                match rx.try_recv() {
+                    Ok(msg) => Turn::Mail(Some(msg)),
+                    Err(_) => {
+                        *left = 0;
+                        continue;
+                    }
+                }
+            }
+            &mut Some((_, sprint)) => {
+                due = None;
+                Turn::Tick { sprint }
+            }
+            None => tokio::select! {
+                msg = rx.recv() => Turn::Mail(msg),
+                _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => Turn::Keep,
+                // Plugin timers keep running while nobody is online (the game itself waits).
+                // With nobody online the game runs for pause_when_empty_seconds, then only plugin
+                // timers and profilers keep the loop going.
+                _ = tick.tick(), if !period.1 && (!sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty()) => {
+                    due = Some((rx.len(), false));
+                    continue;
+                }
+                _ = std::future::ready(()), if period.1 => {
+                    due = Some((rx.len(), true));
+                    continue;
+                }
+            },
+        };
+        match turn {
+            Turn::Mail(msg) => {
                 match msg {
                     None => break,
                     Some(ToGame::Stop { reply }) => {
@@ -759,14 +810,26 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                     }
                     Some(msg) => {
                         sim.cmd.control.begin();
+                        // The answer to a player goes out at once, and so does a blow to who is
+                        // hit. What the others see of it comes with the tick, except what is
+                        // said and what the server does.
+                        let to = if matches!(msg, ToGame::Chat { .. } | ToGame::Command { .. } | ToGame::Leave { .. }) { None } else { msg.player() };
+                        let hit = if let ToGame::Attack { target, .. } = msg { Some(target) } else { None };
                         let started = std::time::Instant::now();
                         sim.handle(msg);
                         sim.flush_chat();
                         sim.debug.between_ticks(started);
+                        // (Before a tick everything waits for its end.)
+                        if due.is_none() {
+                            sim.players.ring(to);
+                            if hit.is_some() {
+                                sim.players.ring(hit);
+                            }
+                        }
                     }
                 }
             }
-            _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => {
+            Turn::Keep => {
                 sim.cmd.control.begin();
                 for p in sim.players.all() {
                     let c = ChunkPos::of_block(p.snap.pos.x.floor() as i32, p.snap.pos.z.floor() as i32);
@@ -787,17 +850,10 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                 }
                 sim.enter(here);
             }
-            // Plugin timers keep running while nobody is online (the game itself waits).
-            // With nobody online the game runs for pause_when_empty_seconds, then only plugin
-            // timers and profilers keep the loop going.
-            _ = tick.tick(), if !period.1 && (!sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty()) => {
+            Turn::Tick { sprint } => {
                 sim.cmd.control.begin();
-                if sim.count_empty_tick() { sim.run_tick() } else { sim.idle_tick() }
-            }
-            _ = std::future::ready(()), if period.1 => {
-                sim.cmd.control.begin();
-                sim.count_empty_tick();
-                sim.run_tick()
+                if sim.count_empty_tick() || sprint { sim.run_tick() } else { sim.idle_tick() }
+                sim.players.ring(None);
             }
         }
         // The watchdog (max_tick_time) only counts the time spent inside a step.
@@ -859,6 +915,7 @@ impl Sim {
             settings.gamemode = 3;
         }
         let mut sim = Sim { rules, sequences, block_answered: false, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), debug: Default::default(), parking: false };
+        sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
         Dim::every().for_each(|d| sim.border_moved(d));
@@ -1153,13 +1210,11 @@ impl Sim {
     /// vanilla for a `seed` that is not 0. `by` is who opened it, whose luck counts.
     fn fill_loot(&mut self, slots: &mut [ItemStack], table: &str, seed: i64, origin: [f64; 3], by: Option<i32>) {
         let luck = by.and_then(|id| self.players.get(&id)).map_or(0.0, |p| p.attr(super::attribute::LUCK) as f32);
-        let biome = self.biome_name_at(origin.map(|v| v.floor() as i32));
-        let dice = self.sequences.seeded(seed);
-        let sim = std::cell::RefCell::new(self);
-        let explore = |req: &super::loot::ExploreMap| sim.borrow_mut().explore_map(req);
-        let ctx = super::loot::Ctx { origin: Some(origin), explore: Some(&explore), luck, biome: Some(&biome), random: dice, ..Default::default() };
-        let rolled = super::loot::roll(table, &ctx);
-        super::loot::fill(slots, rolled, &ctx);
+        let at = LootCtx { this: by, origin: Some(origin), luck, random: self.sequences.seeded(seed), ..Default::default() };
+        self.with_loot(at, |ctx| {
+            let rolled = super::loot::roll(table, ctx);
+            super::loot::fill(slots, rolled, ctx);
+        });
     }
 
     /// Someone opened (+1) or closed (-1) a block's screen: lid animation, sounds, and a
@@ -1992,11 +2047,12 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z, data } => self.pick_block(id, [x, y, z], data),
             ToGame::PickEntity { id, target, data } => self.pick_entity(id, target, data),
+            ToGame::Attack { id, target } if self.grip_clicked(id, target, 0, true) => {}
             ToGame::Attack { id, target } if self.within_border(target) => self.attack(id, target),
             ToGame::Attack { .. } => {}
             ToGame::InteractEntity { id, target, hand, at } => {
                 self.arm_click(id, hand);
-                if self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
+                if !self.grip_clicked(id, target, hand, false) && self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
                     self.interact_mob_at(id, target, hand, at)
                 }
             }
@@ -2405,6 +2461,7 @@ impl Sim {
 
     /// One tick of the active level and its players (vanilla `ServerLevel.tick`).
     fn tick_one_level(&mut self, runs: bool) {
+        self.settle_players();
         // Enough players asleep: morning (bed.rs).
         self.sleep_level_tick();
         self.tick_cameras();
@@ -3200,13 +3257,26 @@ impl Sim {
         if kind::of(state) == Kind::Tripwire {
             self.wire_player_will_destroy([x, y, z], state, tool.info().name == "shears");
         }
-        // The other half of a door, bed or tall plant goes without dropping anything.
-        let mut whole = false;
-        if let Some((ox, oy, oz)) = place::other_half(x, y, z, state) {
-            let o = world.get_block(ox, oy, oz);
-            if reg.block_of(o).name == reg.block_of(state).name {
-                whole = true;
-                self.set_block_flags([ox, oy, oz], super::fluid::legacy_block(o), update::fl::ALL | update::fl::SUPPRESS_DROPS);
+        // `DoublePlantBlock.playerWillDestroy`: a tall plant drops its loot while both halves
+        // still stand.
+        let tall_plant = matches!(items::block_extra(block).class, "DoublePlantBlock" | "TallFlowerBlock" | "SmallDripleafBlock" | "TallSeagrassBlock" | "PitcherCropBlock");
+        if tall_plant && survival {
+            for d in self.block_loot(state, [x, y, z], Some(id), tool.clone(), None, None) {
+                self.pop_resource(x, y, z, d);
+            }
+        }
+        // The other half of a door, bed or tall plant breaks by itself once this one is gone,
+        // with its own loot. Where nothing may drop, the half that has the loot goes first
+        // (`preventDropFromBottomPart`).
+        let door = !tall_plant && reg.prop(state, "half") == Some("upper");
+        let loot_elsewhere = reg.prop(state, "part") == Some("foot") || door || tall_plant && reg.prop(state, "half") == Some("upper");
+        if (!survival || door && !harvest) && loot_elsewhere {
+            if let Some((ox, oy, oz)) = place::other_half(x, y, z, state) {
+                let o = world.get_block(ox, oy, oz);
+                if reg.block_of(o).name == reg.block_of(state).name {
+                    self.set_block_flags([ox, oy, oz], super::fluid::legacy_block(o), update::fl::ALL | update::fl::SUPPRESS_DROPS);
+                    self.broadcast(Event::BlockBroken { by: id, x: ox, y: oy, z: oz, state: o });
+                }
             }
         }
         // `Block.playerWillDestroy`: piglins mind who breaks gold or a chest, and the break
@@ -3217,13 +3287,14 @@ impl Sim {
         self.creaking_heart_broken([x, y, z], state, crate::game::mob::Damage::by(DamageKind::PlayerAttack, id));
         self.game_event_at(GameEvent::BlockDestroy, [x, y, z], GameCtx::by_block(Some(id), state));
         // A container's screens close first (writing it back), then its block entity goes.
-        let be = self.take_block_entity([x, y, z]);
+        let mut be = self.take_block_entity([x, y, z]);
         // `Level.removeBlock`: the water it stood in stays (kelp and seagrass always have some).
+        let changed = world.get_block(x, y, z) != super::fluid::legacy_block(state);
         self.set_block(x, y, z, super::fluid::legacy_block(state), true);
         self.broadcast(Event::BlockBroken { by: id, x, y, z, state });
         let name = reg.block_of(state).name;
         let shulker = name.ends_with("shulker_box");
-        if let Some(be) = &be {
+        if let Some(be) = &mut be {
             if shulker {
                 // Creative players still get a filled shulker box back (vanilla
                 // `ShulkerBoxBlock.playerWillDestroy`); survival drops come from the loot table.
@@ -3250,12 +3321,12 @@ impl Sim {
                 self.spill_block_entity([x, y, z], state, be);
             }
         }
-        if survival && harvest {
+        if survival && harvest && changed {
             // The player is the loot's "this" entity (chorus flowers and snow check for one).
-            let this = super::loot::This { on_fire: self.players.get(&id).is_some_and(|p| p.env.fire > 0), ..Default::default() };
-            let drops = super::loot::block_drops_by(if whole { place::loot_half(state) } else { state }, Some(&tool), be.as_ref(), Some(&this), self.sequences.dice());
-            for d in drops {
-                self.pop_resource(x, y, z, d);
+            if !tall_plant {
+                for d in self.block_loot(state, [x, y, z], Some(id), tool.clone(), None, Some(be.clone())) {
+                    self.pop_resource(x, y, z, d);
+                }
             }
             // `EnchantmentHelper.processBlockExperience`: Silk Touch leaves none (a spawner's
             // is not asked about).
@@ -3284,7 +3355,20 @@ impl Sim {
 
     /// What a removed block's block entity leaves (vanilla `preRemoveSideEffects`): a
     /// container's items spill, campfire food falls off, a furnace pops its experience.
-    fn spill_block_entity(&mut self, [x, y, z]: [i32; 3], state: u16, be: &crate::nbt::Compound) {
+    /// `be` is left without them, which is what its loot table then finds.
+    fn spill_block_entity(&mut self, p: [i32; 3], state: u16, be: &mut crate::nbt::Compound) {
+        let mut left = be.clone();
+        self.spill_items(p, state, be);
+        if registry().block_of(state).name.ends_with("shulker_box") {
+            return;
+        }
+        for k in ["Items", "LootTable", "LootTableSeed", "item", "RecordItem", "ticks_since_song_started"] {
+            left.remove(k);
+        }
+        *be = left;
+    }
+
+    fn spill_items(&mut self, [x, y, z]: [i32; 3], state: u16, be: &crate::nbt::Compound) {
         let name = registry().block_of(state).name;
         if let Some((_, holds)) = crate::data::blocks::holds(name) {
             return self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), holds.slots as usize));
@@ -3524,7 +3608,7 @@ impl Sim {
                 self.swing(id);
                 return self.adv_block_answers(id, [x, y, z]);
             }
-            if self.plant_use([x, y, z], clicked, &stack) {
+            if self.plant_use([x, y, z], clicked, &stack, Some(id)) {
                 self.swing(id);
                 return self.adv_block_answers(id, [x, y, z]);
             }
@@ -4535,7 +4619,8 @@ impl Sim {
         let removed = self.tick_lights(ids);
         let tick = self.tick;
         let mut moved = Vec::new();
-        for (&id, e) in self.entities.iter_mut() {
+        for e in self.entities.still_mut() {
+            let id = e.listed.id;
             // (Riders go where their mount goes.)
             if matches!(e.body, Body::Falling(_) | Body::Tnt(_)) || e.rides() {
                 continue;
@@ -4587,9 +4672,13 @@ impl Sim {
                 }
                 None => body.inflate(1.0, 0.5, 1.0),
             };
-            let mut near: Vec<i32> = self.entities.iter().filter(|(_, e)| Aabb::at(e.pos, e.size(), e.size()).intersects(&reach)).map(|(&id, _)| id).collect();
-            near.sort_unstable();
-            for eid in near {
+            let near = self.entities.near(&reach).into_iter().map(|e| (matches!(e.body, Body::Xp { .. }), e.listed.id));
+            // The items one after the other, then one of the orbs, whichever.
+            let (orbs, mut near): (Vec<_>, Vec<_>) = near.partition(|e| e.0);
+            if p.xp_delay == 0 && !orbs.is_empty() {
+                near.push(orbs[fastrand::usize(0..orbs.len())]);
+            }
+            for (_, eid) in near {
                 let Some(e) = self.entities.get_mut(&eid).filter(|_| !removed.contains(&eid)) else { continue };
                 let (owner, thrower) = e.more.as_ref().map_or((None, None), |m| (m.owner, m.thrower));
                 match &mut e.body {
@@ -4617,9 +4706,6 @@ impl Sim {
                     }
                     Body::Falling(_) | Body::Tnt(_) => {}
                     Body::Xp { value, count } => {
-                        if p.xp_delay > 0 {
-                            continue;
-                        }
                         p.xp_delay = 2;
                         let v = *value as i32;
                         let left = enchant_fx::mend(p, v);
