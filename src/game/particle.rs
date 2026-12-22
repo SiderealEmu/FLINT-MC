@@ -11,6 +11,8 @@ pub struct Particle {
     /// Java wire form: type VarInt then the options.
     pub java: Vec<u8>,
     pub bedrock: &'static str,
+    /// `alwaysShow`: shown even with a Java client's particles set to minimal.
+    pub always: bool,
 }
 
 pub fn by_name(name: &str) -> Option<u16> {
@@ -24,7 +26,7 @@ pub fn of_block(state: u16) -> Particle {
     let mut java = Vec::with_capacity(4);
     java.var(ty as i32);
     java.var(crate::data::java_blocks::shown(state) as i32);
-    Particle { ty, java, bedrock: bedrock_name(ty) }
+    Particle { ty, java, bedrock: bedrock_name(ty), always: false }
 }
 
 /// The Bedrock particle effect for a type, empty when there is none.
@@ -61,7 +63,7 @@ pub fn vibration(dest: VibrationDest, arrival: i32) -> Particle {
         }
     }
     b.var(arrival);
-    Particle { ty, java: b, bedrock: bedrock_name(ty) }
+    Particle { ty, java: b, bedrock: bedrock_name(ty), always: false }
 }
 
 /// Parse a particle's options (vanilla `ParticleArgument.readParticle`: the type's codec
@@ -177,7 +179,7 @@ pub fn parse(ty: u16, opts: Option<&Compound>) -> Result<Particle, String> {
         }
         _ => {}
     }
-    Ok(Particle { ty, java: b, bedrock: BEDROCK.get(ty as usize).copied().unwrap_or("") })
+    Ok(Particle { ty, java: b, bedrock: BEDROCK.get(ty as usize).copied().unwrap_or(""), always: false })
 }
 
 fn snbt(t: &Tag) -> String {

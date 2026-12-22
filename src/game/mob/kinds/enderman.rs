@@ -31,7 +31,7 @@ pub static ENDERMITE: Endermite = Endermite;
 
 static HOLDABLE: BlockTag = BlockTag::new("enderman_holdable");
 static NO_TELEPORT: BlockTag = BlockTag::new("enderman_does_not_teleport_to");
-static GAZE_DISGUISE: ItemTag = ItemTag::new("gaze_disguise_equipment");
+pub static GAZE_DISGUISE: ItemTag = ItemTag::new("gaze_disguise_equipment");
 
 /// `SPEED_MODIFIER_ATTACKING`: +0.15 movement speed while it has a target.
 const ATTACKING: &str = "minecraft:attacking";
@@ -115,12 +115,12 @@ fn set_target(m: &mut Mob, cx: &mut Cx, target: Option<i32>) {
 /// `isBeingStaredBy`: the player looks at the enderman's eyes (within a cone that narrows
 /// with distance, with nothing solid between) and wears no carved pumpkin.
 pub fn stared_by(m: &Mob, cx: &Cx, p: &Ent) -> bool {
-    !GAZE_DISGUISE.has(p.armor[3]) && looking_at_me(m, cx, p, 0.025, true, &[m.eye()[1]])
+    !GAZE_DISGUISE.has(p.armor[3]) && looking_at_me(m, cx, p, 0.025, true, false, &[m.eye()[1]])
 }
 
-/// `LivingEntity.isLookingAtMe` with collision-shape sight lines: `t` looks at this mob at
-/// any of the gaze heights.
-pub fn looking_at_me(m: &Mob, cx: &Cx, t: &Ent, cone: f64, adjust_for_distance: bool, heights: &[f64]) -> bool {
+/// `LivingEntity.isLookingAtMe`: `t` looks at this mob at any of the gaze heights, with
+/// nothing solid between them (`see_through`: nothing but glass and the like).
+pub fn looking_at_me(m: &Mob, cx: &Cx, t: &Ent, cone: f64, adjust_for_distance: bool, see_through: bool, heights: &[f64]) -> bool {
     let look = normalize(motion::view_vector(t.pitch, t.head_yaw));
     let eye = t.eye();
     for &h in heights {
@@ -129,7 +129,8 @@ pub fn looking_at_me(m: &Mob, cx: &Cx, t: &Ent, cone: f64, adjust_for_distance: 
         let n = normalize(dir);
         let dot = look[0] * n[0] + look[1] * n[1] + look[2] * n[2];
         let to = [m.pos[0], h, m.pos[2]];
-        if dot > 1.0 - cone / if adjust_for_distance { dist } else { 1.0 } && dist <= 128.0 && view::clip(cx.view, eye, to, false).is_none() {
+        let clear = || if see_through { view::clip_visual(cx.view, eye, to) } else { view::clip(cx.view, eye, to, false) }.is_none();
+        if dot > 1.0 - cone / if adjust_for_distance { dist } else { 1.0 } && dist <= 128.0 && clear() {
             return true;
         }
     }

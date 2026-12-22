@@ -1015,6 +1015,23 @@ impl Conn {
         Ok(())
     }
 
+    /// The middle mouse button on a block (with ctrl held, for all its data).
+    pub(super) fn pick_block(&mut self, r: &mut Reader) -> DResult<()> {
+        let (x, y, z) = (r.zz32()?, r.zz32()?, r.zz32()?);
+        let data = r.bool()?;
+        self.game.send(ToGame::PickBlock { id: self.id, x, y, z, data });
+        Ok(())
+    }
+
+    /// The same on an entity.
+    pub(super) fn pick_actor(&mut self, r: &mut Reader) -> DResult<()> {
+        let target = r.i64_le()? as i32;
+        let _slot = r.u8()?;
+        let data = r.bool()?;
+        self.game.send(ToGame::PickEntity { id: self.id, target, data });
+        Ok(())
+    }
+
     pub(super) fn interact(&mut self, r: &mut Reader) -> DResult<()> {
         const LEAVE_VEHICLE: u8 = 3;
         const MOUSE_OVER: u8 = 4;
@@ -1706,6 +1723,12 @@ impl Conn {
                 b.zz32(3614);
                 b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
                 b.zz32(gust);
+            });
+        } else if blast == Blast::BreezeWindCharge {
+            self.send(LEVEL_EVENT, |b| {
+                b.zz32(LEVEL_EVENT_BREEZE_WIND_EXPLOSION);
+                b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
+                b.zz32(3);
             });
         } else if !particle.is_empty() {
             self.send(SPAWN_PARTICLE_EFFECT, |b| {

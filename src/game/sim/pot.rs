@@ -96,6 +96,16 @@ impl Sim {
                 be.insert("sherds", Tag::Compound(sides));
             }
         }
+        if stack.component("pot_decorations").is_none() {
+            // The item's own default: bricks all around.
+            let mut sides = crate::nbt::Compound::new();
+            for side in ["back", "left", "right", "front"] {
+                let mut c = crate::nbt::Compound::new();
+                c.insert("id", Tag::String("minecraft:brick".into()));
+                sides.insert(side, Tag::Compound(c));
+            }
+            be.insert("sherds", Tag::Compound(sides));
+        }
         if let Some(c) = stack.component("container") {
             if let Some(item) = super::container::items_from_component(Some(c), 1).into_iter().next().filter(|s| !s.is_empty()) {
                 be.insert("item", Tag::Compound(item.to_nbt()));

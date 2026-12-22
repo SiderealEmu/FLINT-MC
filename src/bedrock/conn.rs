@@ -1146,6 +1146,8 @@ impl Conn {
                 }
             }
             (Stage::Playing, INTERACT) => self.interact(r).map_err(derr)?,
+            (Stage::Playing, BLOCK_PICK_REQUEST) => self.pick_block(r).map_err(derr)?,
+            (Stage::Playing, ACTOR_PICK_REQUEST) => self.pick_actor(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, CONTAINER_CLOSE) => self.container_close(r).map_err(derr)?,
             (Stage::Playing, MAP_INFO_REQUEST) => {
                 // The pixels the client lists are only a checksum of what it has; it gets
@@ -2060,6 +2062,10 @@ impl Conn {
                     MobUpdate::Head { head_yaw, .. } => p.head_yaw = *head_yaw,
                     MobUpdate::Flight { pos, yaw, pitch, .. } => {
                         p.pos = *pos;
+                        // (A structure's block is shown this far from where it is said to be.)
+                        if let Some(crate::game::mob::decor::moving::Piece::Block { at, .. }) = p.data.piece {
+                            p.pos = [pos[0] - at[0] as f64, pos[1] - at[1] as f64, pos[2] - at[2] as f64];
+                        }
                         p.yaw = *yaw;
                         p.pitch = *pitch;
                     }

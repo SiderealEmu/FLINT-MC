@@ -45,6 +45,11 @@ pub struct PathMob {
     pub max_fall: i32,
     pub min_y: i32,
     pub sea_level: i32,
+    /// A heart-bound creaking's heart: no path leads further than 32 blocks from it, unless
+    /// that is nearer to it than the mob is now.
+    pub home: Option<[i32; 3]>,
+    /// Wardens: up and down costs nothing (`distanceToXZ` between two nodes).
+    pub flat: bool,
 }
 
 impl PathMob {
@@ -337,6 +342,14 @@ impl<'a> Finder<'a> {
 
     /// The evaluator's `getPathType` for one block.
     fn path_type(&self, x: i32, y: i32, z: i32) -> PathType {
+        // `Creaking.HomeNodeEvaluator`.
+        if let Some(home) = self.m.home {
+            let from = |p: [i32; 3]| (0..3).map(|a| (home[a] - p[a]) as f64).map(|d| d * d).sum::<f64>();
+            let far = from([x, y, z]);
+            if far > 1024.0 && far >= from(self.m.block_pos()) {
+                return PathType::Blocked;
+            }
+        }
         match self.eval {
             Eval::Walk | Eval::Swim { .. } => self.walk_type(x, y, z),
             Eval::Amphibious { shallow } => {
@@ -994,7 +1007,7 @@ impl<'a> Finder<'a> {
             self.neighbors(&mut neigh, cur);
             for &n in &neigh {
                 let (c, nn) = (&self.nodes[cur as usize], &self.nodes[n as usize]);
-                let d = c.dist(nn.x, nn.y, nn.z);
+                let d = c.dist(nn.x, if self.m.flat { c.y } else { nn.y }, nn.z);
                 let walked = c.walked + d;
                 let g = c.g + d + nn.cost_malus;
                 let in_open = nn.heap >= 0;
@@ -1125,6 +1138,8 @@ mod tests {
             max_fall: 3,
             min_y: -64,
             sea_level: 63,
+            home: None,
+            flat: false,
         }
     }
 

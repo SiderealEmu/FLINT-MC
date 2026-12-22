@@ -276,8 +276,12 @@ fn dolphins_play_with_items_and_swim_with_players() {
         t.spawn_entity([2.5 + i as f64 * 2.0, -58.5, 0.5], [0.0; 3], Body::Item { stack: stack(item, 1), pickup_delay: 0 });
     }
     let (mut took, mut tossed, mut heard) = (false, false, false);
-    for _ in 0..4000 {
+    for i in 0..20_000 {
         run(&mut t, 1);
+        // It calls only when it sets out for an item, so there is always a new one.
+        if i % 500 == 499 {
+            t.spawn_entity([4.5, -58.5, 0.5], [0.0; 3], Body::Item { stack: stack("kelp", 1), pickup_delay: 0 });
+        }
         let holds = !t.mobs.list[&d].equipment[slot::MAINHAND].is_empty();
         took |= holds;
         tossed |= took && !holds;

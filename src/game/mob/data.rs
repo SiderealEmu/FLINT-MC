@@ -154,7 +154,9 @@ pub struct Synced {
     /// Target actor data).
     pub target: i32,
     /// Evoker fangs' DataLifetimeTicks (Bedrock draws them from it; Java clients time the
-    /// bite from entity event 4), and the ticks a lit sulfur cube has left.
+    /// bite from entity event 4), the ticks a lit sulfur cube has left, and how many ticks a
+    /// creaking has swayed (`creaking::CRUMBLES` as it falls apart); 1 while a warden builds
+    /// up its sonic boom.
     pub lifetime: i32,
     /// Boats and minecarts: went somewhere in its last tick (Bedrock has a flag for it).
     pub moving: bool,
@@ -180,6 +182,9 @@ pub struct Synced {
     /// How far a panda has sat down and leant back, in seven steps (Java clients run this
     /// themselves; Bedrock ones get it as SittingAmount and LayingAmount).
     pub recline: [u8; 2],
+    /// Part of a moving structure (Java clients draw it from the display's own data; Bedrock
+    /// has no way to turn a block and is told how each stands).
+    pub piece: Option<super::decor::moving::Piece>,
 }
 
 impl Synced {
@@ -214,6 +219,7 @@ impl Synced {
             anchor: [0; 3],
             tilt: 0,
             recline: [0; 2],
+            piece: None,
         }
     }
 
@@ -373,6 +379,13 @@ impl Data {
     pub fn set_client_event(&mut self, v: u8) {
         if self.cur.client_event != v {
             Arc::make_mut(&mut self.cur).client_event = v;
+            self.riding_dirty = true;
+        }
+    }
+    /// Set `Synced.piece`.
+    pub fn set_piece(&mut self, piece: super::decor::moving::Piece) {
+        if self.cur.piece != Some(piece) {
+            Arc::make_mut(&mut self.cur).piece = Some(piece);
             self.riding_dirty = true;
         }
     }

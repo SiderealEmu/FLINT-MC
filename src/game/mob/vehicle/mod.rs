@@ -194,7 +194,7 @@ impl Chest {
         self.version = self.version.wrapping_add(1);
         // getChestVehicleItem unpacks the loot table first: a chest that was never opened
         // spills its loot.
-        let loot = self.loot_table.take();
+        let loot = self.loot_table.take().map(|t| (t, std::mem::take(&mut self.loot_seed)));
         if !items.is_empty() || loot.is_some() {
             cx.push(Action::Spill { pos: m.block_pos(), items, loot });
         }

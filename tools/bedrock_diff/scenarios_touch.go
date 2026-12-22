@@ -83,6 +83,10 @@ var touchCases = []touchCase{
 	{what: "a goat with wheat", item: "wheat", summon: "goat", event: "minecraft:ageable_grow_up", want: "action.interact.feed"},
 	{what: "an armadillo with a brush", item: "brush", summon: "armadillo", event: "minecraft:spawn_adult", want: "action.interact.brush"},
 	{what: "an armadillo with a spider eye", item: "spider_eye", summon: "armadillo", event: "minecraft:spawn_adult", want: "action.interact.feed"},
+	{what: "a copper golem with honeycomb", item: "honeycomb", summon: "copper_golem", want: "action.interact.wax_on"},
+	{what: "a rusty copper golem with an axe", item: "iron_axe", summon: "copper_golem", calls: "minecraft:oxidize_copper", tag: `,weather_state:"exposed"`, want: "action.interact.scrape"},
+	{what: "a waxed copper golem with an axe", item: "iron_axe", summon: "copper_golem", calls: "minecraft:wax_on", tag: `,next_weather_age:-2L`, want: "action.interact.wax_off"},
+	{what: "a copper golem's flower with shears", item: "shears", summon: "copper_golem", calls: "minecraft:on_take_flower", tag: `,equipment:{saddle:{id:"minecraft:poppy",count:1}}`, want: "action.interact.shear"},
 	{what: "a sniffer with torchflower seeds", item: "torchflower_seeds", summon: "sniffer", event: "minecraft:spawn_adult", want: "action.interact.feed"},
 	{what: "a bee with a wither rose", item: "wither_rose", summon: "bee", event: "minecraft:spawn_adult", want: "action.interact.feed"},
 }

@@ -41,6 +41,8 @@ pub const INVENTORY_TRANSACTION: u32 = 30;
 pub const MOB_EQUIPMENT: u32 = 31;
 pub const MOB_ARMOUR_EQUIPMENT: u32 = 32;
 pub const INTERACT: u32 = 33;
+pub const BLOCK_PICK_REQUEST: u32 = 34;
+pub const ACTOR_PICK_REQUEST: u32 = 35;
 pub const PLAYER_ACTION: u32 = 36;
 pub const SET_ACTOR_DATA: u32 = 39;
 pub const SET_ACTOR_MOTION: u32 = 40;
@@ -258,6 +260,8 @@ pub const LEVEL_EVENT_STOP_THUNDERSTORM: i32 = 3004;
 pub const LEVEL_EVENT_SOUND_TOTEM: i32 = 1052;
 pub const LEVEL_EVENT_START_CRACK: i32 = 3600;
 pub const LEVEL_EVENT_PARTICLE_BLOCK_EXPLOSION: i32 = 2026;
+/// The gust of a breeze's wind charge.
+pub const LEVEL_EVENT_BREEZE_WIND_EXPLOSION: i32 = 3610;
 pub const LEVEL_EVENT_STOP_CRACK: i32 = 3601;
 /// A new pace for cracks that are shown.
 pub const LEVEL_EVENT_UPDATE_CRACK: i32 = 3602;

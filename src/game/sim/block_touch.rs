@@ -1,29 +1,11 @@
-//! Small answers of single blocks to a player: copper golem statues change their pose, the
-//! dragon egg jumps away, a pale moss carpet climbs the walls beside it.
+//! Small answers of single blocks to a player: the dragon egg jumps away, a pale moss
+//! carpet climbs the walls beside it. (Copper golem statues are in copper_golem.rs.)
 
-use super::gameevent::GameCtx;
 use super::interact::Use;
 use super::update::*;
 use super::*;
 
-const POSES: [&str; 4] = ["standing", "sitting", "running", "star"];
-
 impl Sim {
-    /// `CopperGolemStatueBlock.useItemOn`: the next pose. An axe scrapes it instead.
-    pub(super) fn statue_use(&mut self, id: i32, slot: usize, p: P, state: u16) -> Use {
-        let Some(pl) = self.players.get(&id) else { return Use::Pass };
-        let held = registry_item_tag("axes", pl.inv.slots[slot].id);
-        if held {
-            return Use::Pass;
-        }
-        self.play(p, "entity.copper_golem_become_statue", "copper_golem_become_statue", 1.0, 1.0);
-        let now = kind::value(state, "copper_golem_pose").and_then(|v| POSES.iter().position(|n| *n == v)).unwrap_or(0);
-        self.set_and_update(p, kind::set_str(state, "copper_golem_pose", POSES[(now + 1) % POSES.len()]));
-        self.game_event_at(GameEvent::BlockChange, p, GameCtx::by(id));
-        self.broadcast(Event::Swing { id });
-        Use::Done
-    }
-
     pub(super) fn dragon_egg_use(&mut self, id: i32, p: P, state: u16) -> Use {
         self.dragon_egg_teleport(p, state);
         self.broadcast(Event::Swing { id });
@@ -58,8 +40,4 @@ impl Sim {
             self.set_and_update(rel(p, UP), top);
         }
     }
-}
-
-fn registry_item_tag(tag: &str, item: u16) -> bool {
-    crate::data::items::tags().item(tag).is_some_and(|t| t.contains(item))
 }

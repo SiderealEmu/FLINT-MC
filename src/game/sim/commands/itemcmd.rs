@@ -358,7 +358,7 @@ impl Sim {
             return Err(CmdError::tr(key, vec![t(x), t(y), t(z)]));
         }
         self.load_container(pos);
-        self.unpack_loot(pos);
+        self.unpack_loot(pos, None);
         blocks.push(pos);
         Ok(())
     }

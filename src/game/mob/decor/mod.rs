@@ -15,6 +15,7 @@ pub mod cushion;
 pub mod display;
 pub mod knot;
 pub mod mannequin;
+pub mod moving;
 pub mod stand;
 pub mod transform;
 
@@ -612,6 +613,23 @@ fn frame_drop(m: &mut Mob, cx: &mut Cx, by: Option<i32>, with_frame: bool) {
     }
 }
 
+/// `Entity.getPickResult`: the item a creative player gets by picking it.
+pub fn pick_item(m: &Mob) -> ItemStack {
+    let named = |n: &str| crate::data::items::item_id(n).map_or(ItemStack::EMPTY, |i| ItemStack::new(i, 1));
+    match m.ty {
+        id::ITEM_FRAME | id::GLOW_ITEM_FRAME => {
+            let framed = item(m);
+            if framed.is_empty() { own_item(m) } else { framed.clone() }
+        }
+        id::CUSHION => named(&cushion::item_name(cushion::color(m))),
+        id::LEASH_KNOT => named("lead"),
+        id::SPAWNER_MINECART => named("minecart"),
+        id::PAINTING | id::ARMOR_STAND | id::END_CRYSTAL | id::MINECART | id::CHEST_MINECART | id::HOPPER_MINECART | id::FURNACE_MINECART | id::TNT_MINECART | id::COMMAND_BLOCK_MINECART => named(m.t.name),
+        _ if m.t.is_a(super::types_gen::base::ABSTRACTBOAT) => named(m.t.name),
+        _ => named(&format!("{}_spawn_egg", m.t.name)),
+    }
+}
+
 /// `dropItem(level, causedBy)`: what is left when it comes off the wall.
 pub fn drop_item(m: &mut Mob, cx: &mut Cx, by: Option<i32>) {
     if m.ty == id::LEASH_KNOT {
@@ -649,7 +667,7 @@ fn kill(m: &mut Mob, cx: &mut Cx) {
         map_out(m, cx, &stack);
     }
     m.removed = true;
-    cx.push(Action::GameEvent { event: GameEvent::EntityDie, pos: m.pos, by: None, state: None });
+    cx.push(Action::GameEvent { event: GameEvent::EntityDie, pos: m.pos, by: Some(m.id), state: None });
 }
 
 /// `BlockAttachedEntity.move` and `push`: anything that would move it knocks it off the

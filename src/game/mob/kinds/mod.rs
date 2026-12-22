@@ -38,6 +38,7 @@ pub mod panda;
 pub mod piglin;
 pub mod piglin_base;
 pub mod piglin_brute;
+pub mod copper_golem;
 pub mod creeper;
 pub mod cube;
 pub mod enderman;
@@ -79,6 +80,9 @@ pub mod dolphin;
 pub mod drowned;
 pub mod frostbite;
 pub mod evoker;
+pub mod breeze;
+pub mod creaking;
+pub mod warden;
 pub mod wither;
 pub mod zoglin;
 pub mod zombie;
@@ -231,6 +235,8 @@ pub enum Kind {
     Mannequin(Box<super::decor::mannequin::Mannequin>),
     /// Interaction entities: the last hit and the last click (`mob::decor::display`).
     Interaction(Box<super::decor::display::Clicks>),
+    /// A block display that is a moving structure.
+    Moving(Box<super::decor::moving::Moving>),
     /// Pillagers: the loot they carry (`Pillager.inventory`, five slots).
     Pillager {
         inventory: Vec<crate::game::ItemStack>,
@@ -257,8 +263,13 @@ pub enum Kind {
     Guardian(guardian::State),
     Allay(allay::State),
     Armadillo(armadillo::State),
+    CopperGolem(Box<copper_golem::State>),
     /// The wither's heads, its next bout of block breaking and its boss bar.
     Wither(wither::State),
+    /// A breeze: whether it is in a leap (`shouldDiscardFriction`).
+    Breeze(bool),
+    Creaking(creaking::State),
+    Warden(crate::game::mob::suspects::Suspects),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -463,6 +474,27 @@ pub trait Behavior: Sync + Send {
     fn move_tick(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `LookKind::Custom` look control.
     fn look_tick(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// A creaking somebody looks at: it finds no way, does not walk, look or jump, and no
+    /// blast pushes it.
+    fn frozen(&self, m: &Mob) -> bool {
+        false
+    }
+    /// The block the mob's paths stay around (a creaking's heart).
+    fn path_home(&self, m: &Mob) -> Option<[i32; 3]> {
+        None
+    }
+    /// `PathFinder.distance` by x and z only (wardens).
+    fn path_is_flat(&self) -> bool {
+        false
+    }
+    /// `getSecondsToDisableBlocking` without a weapon that says otherwise (wardens: 5).
+    fn disables_blocking(&self) -> f32 {
+        0.0
+    }
+    /// `ignoreExplosion`: a blast neither hurts nor pushes it.
+    fn ignores_explosions(&self, m: &Mob) -> bool {
+        false
+    }
     /// Whether the body turns after the head and the walk (`createBodyControl`).
     fn turns_body(&self, m: &Mob) -> bool {
         true
@@ -628,6 +660,10 @@ pub trait Behavior: Sync + Send {
     fn immune_to(&self, m: &Mob, kind: DamageKind) -> bool {
         false
     }
+    /// `fireImmune`.
+    fn fire_immune(&self, m: &Mob) -> bool {
+        m.t.has(super::MobType::FIRE_IMMUNE)
+    }
     /// An `isInvulnerableTo` override that needs the whole damage source: `Some(answer)`
     /// replaces the usual checks (a ghast's own fireball, batted back, gets past its fire
     /// immunity).
@@ -697,6 +733,11 @@ pub trait Behavior: Sync + Send {
     fn player_touch(&self, m: &mut Mob, cx: &mut Cx, player: &Ent) {}
     /// A `tickDeath` override (the ender dragon rises and drops experience); true when handled.
     fn tick_death(&self, m: &mut Mob, cx: &mut Cx) -> bool {
+        false
+    }
+    /// A heart-bound creaking whose heart broke twitches and crumbles: Bedrock clients are
+    /// not told that it died, or it would fall over.
+    fn crumbles(&self, m: &Mob) -> bool {
         false
     }
     /// Whether `knockback` moves the mob (a perched ender dragon does not budge).
@@ -816,10 +857,6 @@ pub trait Behavior: Sync + Send {
     fn walk_target_value(&self, m: &Mob, cx: &Cx, p: [i32; 3]) -> f32 {
         if m.t.is_a(base::ANIMAL) {
             if crate::data::blocks::registry().block_of(cx.view.block(p[0], p[1] - 1, p[2])).name == "grass_block" { 10.0 } else { cx.light_cost(p) }
-        } else if m.ty == crate::game::mob::types_gen::id::WARDEN {
-            // `Warden.getWalkTargetValue`: light means nothing to it (a shrieker's warden
-            // comes up wherever the shrieker is).
-            0.0
         } else if m.t.is_a(base::MONSTER) {
             -cx.light_cost(p)
         } else {
@@ -1102,6 +1139,9 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::BLAZE => return &blaze::BLAZE,
         id::SHULKER => return &shulker::SHULKER,
         id::WITHER => return &wither::WITHER,
+        id::BREEZE => return &breeze::BREEZE,
+        id::CREAKING => return &creaking::CREAKING,
+        id::WARDEN => return &warden::WARDEN,
         id::GHAST => return &ghast::GHAST,
         id::STRIDER => return &strider::STRIDER,
         id::ZOGLIN => return &zoglin::ZOGLIN,
@@ -1125,6 +1165,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::FROG => return &frog::FROG,
         id::SNIFFER => return &sniffer::SNIFFER,
         id::ARMADILLO => return &armadillo::ARMADILLO,
+        id::COPPER_GOLEM => return &copper_golem::COPPER_GOLEM,
         id::GOAT => return &goat::GOAT,
         id::TADPOLE => return &tadpole::TADPOLE,
         id::BEE => return &bee::BEE,

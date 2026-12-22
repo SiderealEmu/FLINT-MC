@@ -1153,7 +1153,7 @@ impl Inside {
                 combat::hurt(m, cx, Damage::of(kind), amount);
             }
             After::LavaHurt => {
-                if !m.t.has(super::MobType::FIRE_IMMUNE) && combat::hurt(m, cx, Damage::of(DamageKind::Lava), 4.0) && !m.silent {
+                if !m.fire_immune() && combat::hurt(m, cx, Damage::of(DamageKind::Lava), 4.0) && !m.silent {
                     let p = 2.0 + m.rng.float() * 0.4;
                     combat::mob_sound(m, cx, "entity.generic.burn", "fizz", 0.4, p);
                 }
@@ -1183,7 +1183,7 @@ impl Inside {
                     }
                     CLEAR_FREEZE => set_frozen(m, 0),
                     FIRE_IGNITE => {
-                        if !m.t.has(super::MobType::FIRE_IMMUNE) {
+                        if !m.fire_immune() {
                             if m.fire_ticks < 0 {
                                 m.fire_ticks += 1;
                             }
@@ -1193,7 +1193,7 @@ impl Inside {
                         }
                     }
                     LAVA_IGNITE => {
-                        if !m.t.has(super::MobType::FIRE_IMMUNE) {
+                        if !m.fire_immune() {
                             ignite_for_ticks(m, 300);
                         }
                     }
@@ -1800,7 +1800,7 @@ pub fn update_fluid_interaction(m: &mut Mob, cx: &mut Cx) {
 
 /// `lavaIgnite` and `lavaHurt`, for entities that do them from their own tick (minecarts).
 pub fn lava_ignite_and_hurt(m: &mut Mob, cx: &mut Cx) {
-    if m.t.has(super::MobType::FIRE_IMMUNE) {
+    if m.fire_immune() {
         return;
     }
     ignite_for_ticks(m, 300);
@@ -1837,7 +1837,7 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
     update_fluids(m, cx, first);
     update_swimming(m, cx);
     if m.fire_ticks > 0 {
-        if m.t.has(super::MobType::FIRE_IMMUNE) {
+        if m.fire_immune() {
             m.fire_ticks = m.fire_ticks.min(0);
         } else {
             if m.fire_ticks % 20 == 0 && !m.in_lava() {

@@ -110,6 +110,14 @@ mod key {
     pub const CLIENT_EVENT: u32 = 24;
     pub const FUSE_TIME: u32 = 55;
     pub const FALL_DAMAGE_MULTIPLIER: u32 = 111;
+    /// What a warden's client plays by itself: its voice (every so many seconds, give or
+    /// take), steps and heartbeat.
+    pub const AMBIENT_SOUND_INTERVAL: u32 = 108;
+    pub const AMBIENT_SOUND_INTERVAL_RANGE: u32 = 109;
+    pub const AMBIENT_SOUND_EVENT_NAME: u32 = 110;
+    pub const MOVEMENT_SOUND_DISTANCE_OFFSET: u32 = 124;
+    pub const HEARTBEAT_INTERVAL_TICKS: u32 = 125;
+    pub const HEARTBEAT_SOUND_EVENT: u32 = 126;
     pub const LIFETIME_TICKS: u32 = 78;
     pub const CLOUD_DURATION: u32 = 95;
     pub const CLOUD_CHANGE_RATE: u32 = 97;
@@ -172,6 +180,11 @@ mod bf {
     pub const FACING_TARGET_TO_RANGE_ATTACK: u32 = 88;
     /// A ravager's bite (`delayed_attack`).
     pub const DELAYED_ATTACK: u32 = 85;
+    /// A warden's.
+    pub const ROARING: u32 = 84;
+    pub const EMERGING: u32 = 104;
+    pub const SNIFFING: u32 = 105;
+    pub const SONIC_BOOM: u32 = 107;
     pub const SHOW_BOTTOM: u32 = 38;
     pub const HAS_COLLISION: u32 = 48;
     pub const BODY_ROTATION_BLOCKED: u32 = 118;
@@ -179,6 +192,7 @@ mod bf {
     pub const COLLIDABLE: u32 = 121;
     pub const HIDDEN_WHEN_INVISIBLE: u32 = 89;
     pub const RENDER_WHEN_INVISIBLE: u32 = 119;
+    pub const TIMER_FLAG_1: u32 = 115;
     pub const WASD_AIR_CONTROLLED: u32 = 122;
     pub const BODY_ROTATION_ALWAYS_FOLLOWS_HEAD: u32 = 124;
     pub const CAN_USE_VERTICAL_MOVEMENT_ACTION: u32 = 125;
@@ -236,6 +250,7 @@ pub mod ev {
     /// A dolphin on its way to a wreck.
     pub const TREASURE_HUNT: u8 = 72;
     pub const DRINK_MILK: u8 = 78;
+    pub const VIBRATION_DETECTED: u8 = 77;
     pub const WETNESS_STOP: u8 = 79;
     /// Hit without harm, with the kind of damage (a sulfur cube with a block inside).
     pub const HURT_WITHOUT_DAMAGE: u8 = 81;
@@ -285,6 +300,9 @@ pub fn hurt_cause(kind: DamageKind) -> i32 {
 }
 
 /// The Bedrock actor event for a Java entity event, if Bedrock shows one.
+/// The number of the level sound event "heartbeat".
+const HEARTBEAT_SOUND: i32 = 376;
+
 pub fn actor_event(java: u8) -> Option<u8> {
     Some(match java {
         3 => ev::DEATH,
@@ -310,6 +328,8 @@ pub fn actor_event(java: u8) -> Option<u8> {
         38 => ev::TREASURE_HUNT,
         56 => ev::WETNESS_STOP,
         60 => ev::DEATH_SMOKE_CLOUD,
+        // A warden's tendrils (62, its sonic boom, is an actor flag).
+        61 => ev::VIBRATION_DETECTED,
         _ => return None,
     })
 }
@@ -350,10 +370,16 @@ pub struct Shown {
 impl Shown {
     pub fn of(s: &MobSpawn) -> Shown {
         let display = super::display::bedrock_type(s.ty).map(|_| s.data.clone());
-        let shift = super::display::shift(&s.data, s.yaw, s.pitch);
+        let mut shift = super::display::shift(&s.data, s.yaw, s.pitch);
+        let mut pos = shown_pos(s.ty, s.pos);
+        // A block of a moving structure is told where it is itself, from here on.
+        if s.data.piece.is_some() {
+            pos = [pos[0] + shift[0], pos[1] + shift[1], pos[2] + shift[2]];
+            shift = [0.0; 3];
+        }
         Shown {
             ty: s.ty,
-            pos: shown_pos(s.ty, s.pos),
+            pos,
             yaw: s.yaw,
             pitch: shown_pitch(&s.data, s.pitch),
             head_yaw: s.head_yaw,
@@ -718,14 +744,16 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let fish = t.is_a(base::ABSTRACTFISH);
     set(bf::HAS_GRAVITY, !fish && d.ty != ty::HAPPY_GHAST && d.ty != ty::ALLAY && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
     set(bf::RIDING, d.riding);
-    set(bf::SADDLED, d.saddled);
+    // A copper golem's flower is a property of its own (properties.rs).
+    set(bf::SADDLED, d.saddled && d.ty != ty::COPPER_GOLEM);
     set(bf::LEASHED, d.leash != 0);
     // The server sends every mob sound, so the client must not play its own (boats and
     // minecarts aside: paddle splashes and rolling are the client's; and cushions, which BDS
-    // leaves unsilenced while it sends their sounds itself).
+    // leaves unsilenced while it sends their sounds itself; and wardens and breezes, whose
+    // clients play what goes with an animation, and a warden's voice, steps and heartbeat).
     let boat = t.is_a(base::ABSTRACTBOAT);
     let cart = t.is_a(base::ABSTRACTMINECART);
-    set(bf::SILENT, !boat && !cart && !matches!(d.ty, ty::CUSHION | ty::LEASH_KNOT) || d.get(m::ENTITY_SILENT).as_bool());
+    set(bf::SILENT, !boat && !cart && !matches!(d.ty, ty::CUSHION | ty::LEASH_KNOT | ty::WARDEN | ty::BREEZE) || d.get(m::ENTITY_SILENT).as_bool());
     set(bf::STACKABLE, boat || cart);
     set(bf::MOVING, d.moving);
     set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE));
@@ -1016,6 +1044,54 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         }
         out.put(key::WITHER_AERIAL_ATTACK, META_T_I16, |b| b.i16_le((d.charge == 0) as i16));
         out.put(key::WITHER_SPAWNING_FRAMES, META_T_I32, |b| b.zz32(crate::game::mob::kinds::wither::INVULNERABLE_TICKS));
+    }
+    if d.ty == ty::BREEZE {
+        // BDS 1.26.71: the client breathes in and winds up a leap, sounds too, by these flags.
+        use crate::game::mob::data::pose;
+        let now = d.get(m::ENTITY_POSE).as_int();
+        set(bf::HIDDEN_WHEN_INVISIBLE, true);
+        set(bf::FACING_TARGET_TO_RANGE_ATTACK, now == pose::SHOOTING);
+        set(bf::JUMP_GOAL, matches!(now, pose::INHALING | pose::LONG_JUMPING));
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
+        out.put(key::FALL_DAMAGE_MULTIPLIER, META_T_F32, |b| b.f32_le(0.0));
+    }
+    if d.ty == ty::CREAKING {
+        // BDS 1.26.71; how it looks and sways are entity properties (properties.rs).
+        let heart_bound = matches!(d.get(m::CREAKING_HOME_POS), Value::Pos(Some(_)));
+        let twitching = d.get(m::CREAKING_IS_TEARING_DOWN).as_bool();
+        set(bf::HIDDEN_WHEN_INVISIBLE, true);
+        set(bf::RENDER_WHEN_INVISIBLE, true);
+        set(bf::FIRE_IMMUNE, heart_bound);
+        set(bf::BODY_ROTATION_BLOCKED, twitching || !d.get(m::CREAKING_CAN_MOVE).as_bool());
+        set(bf::TIMER_FLAG_1, twitching);
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
+    }
+    if d.ty == ty::WARDEN {
+        // BDS 1.26.71.
+        use crate::game::mob::data::pose;
+        use crate::game::mob::suspects::Level;
+        let now = d.get(m::ENTITY_POSE).as_int();
+        let anger = d.get(m::WARDEN_CLIENT_ANGER_LEVEL).as_int();
+        set(bf::HIDDEN_WHEN_INVISIBLE, true);
+        set(bf::EMERGING, now == pose::EMERGING);
+        set(bf::DIGGING, now == pose::DIGGING);
+        set(bf::SNIFFING, now == pose::SNIFFING);
+        set(bf::ROARING, now == pose::ROARING);
+        set(bf::SONIC_BOOM, d.lifetime > 0);
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
+        out.put(key::AMBIENT_SOUND_INTERVAL, META_T_F32, |b| b.f32_le(2.0));
+        out.put(key::AMBIENT_SOUND_INTERVAL_RANGE, META_T_F32, |b| b.f32_le(4.0));
+        let voice = match Level::of(anger) {
+            Level::Calm => "ambient",
+            Level::Agitated => "agitated",
+            Level::Angry => "angry",
+        };
+        out.put(key::AMBIENT_SOUND_EVENT_NAME, META_T_STRING, |b| b.str(voice));
+        out.put(key::MOVEMENT_SOUND_DISTANCE_OFFSET, META_T_F32, |b| b.f32_le(0.55));
+        // Two seconds from beat to beat, down to half a second.
+        let pause = 2.0 - (anger as f32 / Level::ANGRY as f32 * 1.5).clamp(0.0, 1.5);
+        out.put(key::HEARTBEAT_INTERVAL_TICKS, META_T_I32, |b| b.zz32((pause * 20.0) as i32));
+        out.put(key::HEARTBEAT_SOUND_EVENT, META_T_I32, |b| b.zz32(HEARTBEAT_SOUND));
     }
     if d.ty == ty::EVOKER_FANGS {
         out.put(key::LIFETIME_TICKS, META_T_I32, |b| b.zz32(d.lifetime));
@@ -1477,6 +1553,10 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     if d.ty == ty::SHULKER {
         // What BDS sends.
         (width, height) = (0.6, 1.8);
+    }
+    if d.ty == ty::WARDEN {
+        // Bedrock's stays as tall while it is half in the ground.
+        height = t.height;
     }
     if d.ty == ty::WITHER_SKULL {
         // What BDS sends, 1 for a blue one.
@@ -2009,6 +2089,24 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             b.uvar64(0);
             out.push((SET_ACTOR_MOTION, b));
         }
+        // A block of a moving structure: the rest of its data is how Java clients turn it.
+        MobUpdate::Data { id, data, .. } if data.piece.is_some() => {
+            use crate::game::mob::decor::moving::Piece;
+            let state = |d: &Synced| match d.piece {
+                Some(Piece::Block { state, .. }) => Some(state),
+                _ => None,
+            };
+            if shown.display.as_deref().and_then(state) != state(data) {
+                let mut b = Vec::new();
+                b.uvar64(*id as u64);
+                metadata(data, *id, [0.0; 2]).write(&mut b);
+                b.uvar(0);
+                b.uvar(0);
+                b.uvar64(0);
+                out.push((SET_ACTOR_DATA, b));
+            }
+            shown.display = Some(data.clone());
+        }
         MobUpdate::Data { id, data, health, max_health, .. } => {
             out.extend(changed_data(*id, data, shown));
             let rowing = paddles(data);
@@ -2045,7 +2143,9 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
                     out.push((super::display::PRIMITIVE_SHAPES, super::display::text_shape(*id, data, shown.yaw, shown.pitch, shown.dim)));
                 }
             }
-            if types::get(data.ty).has(types::MobType::LIVING) && shown.health != [*health, *max_health] {
+            // A creaking whose heart broke twitches before it goes: BDS keeps its health up.
+            let twitches = data.ty == ty::CREAKING && data.get(m::CREAKING_IS_TEARING_DOWN).as_bool();
+            if types::get(data.ty).has(types::MobType::LIVING) && !twitches && shown.health != [*health, *max_health] {
                 shown.health = [*health, *max_health];
                 out.push(health_attr(*id, *health, *max_health));
             }
@@ -2099,6 +2199,7 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             }
         }
         // Broken thrown items: `Event::BedrockItemBreak`.
+        MobUpdate::JavaEvent { .. } => {}
         MobUpdate::Event { event: 3, .. } if !types::get(shown.ty).has(types::MobType::LIVING) => {}
         MobUpdate::Event { id, event } => {
             if let Some(e) = actor_event(*event) {
@@ -2124,9 +2225,9 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             out.push(actor_event_data(*id, ev::HURT, cause, (cause == HURT_BY_FALL).then_some(at.unwrap_or(shown.pos))));
         }
         // BDS 1.26.71: a vindicator's or frostbite's blow (and its throw) is an attack event,
-        // not a swing; a ravager's comes from its Java entity event 4 alone.
+        // not a swing; a ravager's or warden's comes from its Java entity event 4 alone.
         MobUpdate::Swing { id, .. } if matches!(shown.ty, ty::VINDICATOR | ty::FROSTBITE) => out.push(actor_event_packet(*id, ev::START_ATTACKING)),
-        MobUpdate::Swing { .. } if shown.ty == ty::RAVAGER => {}
+        MobUpdate::Swing { .. } if matches!(shown.ty, ty::RAVAGER | ty::WARDEN) => {}
         MobUpdate::Swing { id, .. } => {
             let mut b = Vec::new();
             b.u8(1); // swing arm
