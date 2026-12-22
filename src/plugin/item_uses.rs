@@ -597,7 +597,8 @@ pub fn bedrock(u: &Uses, comps: &mut Compound, props: &mut Compound, tags: &mut 
         Kind::Tool(k, tier) => {
             durability(comps, info.max_damage);
             let damage = (info.attack_damage + 1.0).round().max(0.0) as i32;
-            comps.insert("minecraft:damage", value(Tag::Int(damage)));
+            // A short in Mojang's own data; its int is only the one in the properties.
+            comps.insert("minecraft:damage", value(Tag::Short(damage as i16)));
             props.insert("damage", Tag::Int(damage));
             let slot = if k == ToolKind::Sword { "sword" } else { kind_name(k) };
             enchantable(comps, props, slot, info.enchantable);
@@ -823,6 +824,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!((sword.info.max_damage, sword.info.attack_damage, sword.info.attack_speed), (9, 6.0, -2.0));
+        let (mut comps, mut props) = (Compound::new(), Compound::new());
+        bedrock(&sword, &mut comps, &mut props, &mut Vec::new());
+        let damage = comps.compound("minecraft:damage").and_then(|d| d.get("value"));
+        assert!(matches!(damage, Some(Tag::Short(7))), "a short, as in Mojang's own data: {damage:?}");
+        assert!(matches!(props.get("damage"), Some(Tag::Int(7))));
         assert_eq!(
             java(&sword, "tool"),
             "03028b0101417000000101001f6d696e6563726166743a73776f72645f696e7374616e746c795f6d696e6573017f7fffff0000196d696e6563726166743a73776f72645f656666696369656e74013fc00000003f8000000200"
