@@ -258,7 +258,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   burst at once
 - [x] What counts in the statistics after thousands of random clicks, uses and broken blocks, on
   Flint and on vanilla (`tools/parity/stats_diff.py`): things put up on walls, whatever is
-  shift-clicked out of a crafting, furnace or trading result, spears lowered without a blow
+  shift-clicked out of a crafting, furnace or trading result, spears lowered without a blow,
+  and advancements for items that are in a bag for less than a tick
 - [x] What rolls dice, by numbers: crops, trees, vines, copper, ice, dripstone, coral, bone meal,
   rain and snow in 118 scenes, each a few hundred times over on Flint and on vanilla
   (`tools/parity/growth_stats.py`): everything grows, spreads, melts and weathers as often
