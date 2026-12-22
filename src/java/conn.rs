@@ -2498,7 +2498,8 @@ impl Play {
                         && pitch.is_finite()
                         && !self.dead
                     {
-                        (self.pos.yaw, self.pos.pitch) = (yaw, pitch.clamp(-90.0, 90.0));
+                        // Vanilla takes it as a move to where the player is, off the ground.
+                        (self.pos.yaw, self.pos.pitch, self.pos.on_ground) = (yaw, pitch.clamp(-90.0, 90.0), false);
                         self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                     }
                 }
@@ -2906,9 +2907,9 @@ impl Play {
                     });
                 }
             }
-            Event::HoneyDrops { id } => {
+            Event::HoneyDrops { id, landed } => {
                 if *id == self.id || self.entities.contains(id) {
-                    self.entity_event(*id, 54);
+                    self.entity_event(*id, if *landed { 54 } else { 53 });
                 }
             }
             Event::KineticHit { id } => {

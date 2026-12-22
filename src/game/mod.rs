@@ -508,8 +508,9 @@ pub enum Event {
     /// A lowered spear hit something: its carrier `id` is jolted (Java entity event 2,
     /// Bedrock's actor event 80).
     KineticHit { id: i32 },
-    /// Player `id` landed on a honey block: drops of honey (Java entity event 54).
-    HoneyDrops { id: i32 },
+    /// `id` landed on a honey block, or slides down its side: drops of honey (Java entity
+    /// events 54 and 53).
+    HoneyDrops { id: i32, landed: bool },
     /// An explosion's effects: its sound and particles, and how many blocks it hit.
     Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool, blast: Blast },
     /// A game state change for this player (`ClientboundGameEventPacket`), such as 6, an

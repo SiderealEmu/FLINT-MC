@@ -872,25 +872,18 @@ impl Sim {
         let (pos, support, thing) = (e.pos, e.support, matches!(e.body, Body::Item { .. } | Body::Xp { .. }));
         // `HoneyBlock.fallOn`.
         if mblocks::special(on) == Special::Honey {
-            let source = if thing { 8 } else { 6 };
-            self.broadcast(Event::MobSound {
-                java: "block.honey_block.slide",
-                bedrock: "",
-                pos,
-                volume: 1.0,
-                pitch: 1.0,
-                source,
-                entity: "",
-                baby: false,
-                block: 0,
-            });
-            self.broadcast(Event::HoneyDrops { id });
+            self.honey_sound(pos, if thing { 8 } else { 6 });
+            self.broadcast(Event::HoneyDrops { id, landed: true });
         }
         if let Some((distance, modifier, kind)) = motion::fall_on(on, fell, false) {
             self.light_fall_harm(id, distance, modifier, kind);
         }
         let on = support.map_or(on, |p| self.bs(p));
         self.game_event(GameEvent::HitGround, pos, GameCtx::by_block(Some(id), on));
+    }
+
+    fn honey_sound(&self, pos: [f64; 3], source: u8) {
+        self.broadcast(Event::MobSound { java: "block.honey_block.slide", bedrock: "", pos, volume: 1.0, pitch: 1.0, source, entity: "", baby: false, block: 0 });
     }
 
     /// `causeFallDamage`: a falling block hurts what it lands on, and nothing else happens to
@@ -942,6 +935,14 @@ impl Sim {
                 {
                     honey_slide(e);
                     e.fall = 0.0;
+                    // `maybeDoSlideEffects`: of these only primed TNT is heard and seen.
+                    let (pos, tnt) = (e.pos, matches!(e.body, Body::Tnt { .. }));
+                    if tnt && fastrand::u32(0..5) == 0 {
+                        self.honey_sound(pos, 6);
+                    }
+                    if tnt && fastrand::u32(0..5) == 0 {
+                        self.broadcast(Event::HoneyDrops { id, landed: false });
+                    }
                 }
             }
             Special::BubbleColumn if met.precise => {

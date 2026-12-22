@@ -1123,7 +1123,8 @@ impl Sim {
         let dim = self.dim();
         let ok = self.with_plugins(|rt, h| rt.on_move(h, &p, api_loc(from, dim), api_loc(to, dim))).unwrap_or(true);
         if !ok {
-            if let Some(p) = self.players.get(&id) {
+            if let Some(p) = self.players.get_mut(&id) {
+                p.melee.server_vel = [0.0; 3];
                 p.send(Event::Teleport(from));
             }
         }

@@ -70,12 +70,15 @@ fn flight_lifts_survival_players_and_softens_their_falls() {
     // A fall does not hurt who may fly.
     let fall = |s: &mut Sim| {
         for y in [-45.0, -52.0, -60.0] {
+            s.tick += 1;
             s.handle(ToGame::Move { id, pos: Pos { x: 0.5, y, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: y == -60.0 }, placed: 0 });
         }
         s.players[&id].health
     };
     assert_eq!(fall(&mut s), 20.0);
-    // Survival to creative and back keeps it; taken back, the same fall hurts.
+    // Survival to creative and back keeps it (off the ground: just above it one lands); taken
+    // back, the same fall hurts.
+    s.players.get_mut(&id).unwrap().snap.pos.y = -50.0;
     s.handle(ToGame::Flying { id, on: true });
     s.set_gamemode(id, 1);
     s.set_gamemode(id, 0);
