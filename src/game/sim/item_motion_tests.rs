@@ -14,7 +14,7 @@ fn block(name: &str) -> u16 {
     registry().block(name).unwrap().default
 }
 
-fn drop_stick(s: &mut Sim, pos: [f64; 3], vel: [f64; 3], count: u8, pickup_delay: u16) -> i32 {
+fn drop_stick(s: &mut Sim, pos: [f64; 3], vel: [f64; 3], count: u8, pickup_delay: i16) -> i32 {
     s.spawn_entity(pos, vel, Body::Item { stack: stack("stick", count), pickup_delay })
 }
 

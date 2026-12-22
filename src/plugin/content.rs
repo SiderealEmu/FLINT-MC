@@ -127,6 +127,8 @@ pub struct Block {
     pub holds: Option<blocks::Holds>,
     /// The name of the property of its own it has, and its values.
     pub own: Option<(String, Vec<String>)>,
+    /// Water can fill the rest of its place.
+    pub waterlogs: bool,
     /// How it is drawn: one way, or one for each value of that property. The first is how
     /// it is placed, and its item's look.
     pub drawn: Vec<Drawn>,
@@ -543,6 +545,10 @@ fn settle(plugin: &str, b: &mut CustomBlock, models: &[Model]) {
             );
         }
     }
+    if b.look == BlockLook::Solid && b.waterlogs {
+        log::warn!("plugin {plugin}: block \"{}\" does not stand in water: a solid cube leaves no room for any", b.name);
+        b.waterlogs = false;
+    }
 }
 
 /// Take the places on Java that a block of this kind needs, if there are enough left.
@@ -589,7 +595,7 @@ pub fn check(declared: Declared) -> Checked {
             }
             if let Err(pool) = room {
                 log::error!(
-                    "plugin {plugin}: block \"{}\" is left out: the server holds at most {} states of {} plugin blocks (one for each way a block turns, times the values of its own property)",
+                    "plugin {plugin}: block \"{}\" is left out: the server holds at most {} states of {} plugin blocks (one for each way a block turns, times the values of its own property; the states in water are counted apart)",
                     b.name,
                     pool.capacity(),
                     if b.look == BlockLook::Solid { "solid" } else { "see-through" },
@@ -715,6 +721,7 @@ impl Checked {
                         name: keep(p.name.clone()),
                         values: Box::leak(p.values.iter().map(|v| (keep(v.name.clone()), v.light)).collect()),
                     }),
+                    waterlogs: b.waterlogs,
                 }
             })
             .collect()
@@ -823,6 +830,7 @@ impl Registry {
                     shape,
                     holds: b.holds.as_ref().map(holds_of),
                     own: b.property.as_ref().map(|p| (p.name.clone(), p.values.iter().map(|v| v.name.clone()).collect())),
+                    waterlogs: b.waterlogs,
                     drawn: with_values(b)
                         .iter()
                         .enumerate()
@@ -1064,6 +1072,7 @@ impl Registry {
             shape: b.shape,
             holds: b.holds,
             own: &b.own,
+            waterlogs: b.waterlogs,
         });
         (blocks.collect(), self.items.iter().map(|it| it.behaviour.as_str()).collect())
     }
@@ -1085,6 +1094,7 @@ struct BlockFacts<'a> {
     shape: blocks::Shape,
     holds: Option<blocks::Holds>,
     own: &'a Option<(String, Vec<String>)>,
+    waterlogs: bool,
 }
 
 /// A data-pack file only plugins have: the loot table of a plugin block (`kind` is the
@@ -1129,11 +1139,10 @@ fn block_files(b: &CustomBlock) -> Vec<(String, &[u8])> {
 }
 
 /// The plugin blocks' states in the block registry's order: for each, the block (an index
-/// into `blocks`), which of its ways it stands (an index into its property's values) and
-/// how it is drawn (an index into `Block::drawn`).
-pub fn plugin_states(blocks: &[Block]) -> Vec<(usize, usize, usize)> {
-    let states = |body: blocks::Body| (0..body.states()).map(move |s| body.way_and_value(s));
-    bodies(blocks).enumerate().flat_map(|(k, body)| states(body).map(move |(way, value)| (k, way, value))).collect()
+/// into `blocks`) and what the state says: which way it stands, which value its own property
+/// has (that is how it is drawn: an index into `Block::drawn`), whether it is in water.
+pub fn plugin_states(blocks: &[Block]) -> Vec<(usize, blocks::Stand)> {
+    bodies(blocks).enumerate().flat_map(|(k, body)| (0..body.states()).map(move |s| (k, body.stand(s)))).collect()
 }
 
 /// The turn of a block's model on Java (degrees about x, then about y) for a state: the
@@ -1182,12 +1191,18 @@ fn shape_of(s: BlockShape) -> blocks::Shape {
 
 fn body_of(b: &CustomBlock) -> blocks::Body {
     let values = b.property.as_ref().map_or(0, |p| p.values.len() as u8);
-    blocks::Body { look: look_of(b.look), shape: shape_of(b.shape), turn: turn_of(b.turns), values }
+    blocks::Body { look: look_of(b.look), shape: shape_of(b.shape), turn: turn_of(b.turns), values, wet: b.waterlogs }
 }
 
 /// Blocks as the table of what carries them on Java takes them.
 fn bodies(blocks: &[Block]) -> impl Iterator<Item = blocks::Body> + '_ {
-    blocks.iter().map(|b| blocks::Body { look: b.look, shape: b.shape, turn: b.turn, values: b.own.as_ref().map_or(0, |(_, values)| values.len() as u8) })
+    blocks.iter().map(|b| blocks::Body {
+        look: b.look,
+        shape: b.shape,
+        turn: b.turn,
+        values: b.own.as_ref().map_or(0, |(_, values)| values.len() as u8),
+        wet: b.waterlogs,
+    })
 }
 
 /// The box a block smaller than a cube is, in sixteenths, before it is turned any way (its
@@ -1332,15 +1347,15 @@ fn java_pack(
         for java_blocks::Variant { name: variant, carries, own } in carrier.variants {
             let shown = match carries {
                 Some(i) => {
-                    let (k, way, value) = states[i];
+                    let (k, stand) = states[i];
                     let (ns, name) = split(&blocks[k].id);
                     if blocks[k].look == blocks::Look::Unseen {
                         variants.insert(variant, serde_json::json!({ "model": format!("{ns}:block/unseen/{name}") }));
                         continue;
                     }
                     // Turned as vanilla turns its logs, furnaces and dispensers.
-                    let (x, y) = java_turn(blocks[k].turn, way);
-                    let mut v = serde_json::json!({ "model": format!("{ns}:block/{}", blocks[k].java_model(value)) });
+                    let (x, y) = java_turn(blocks[k].turn, stand.way);
+                    let mut v = serde_json::json!({ "model": format!("{ns}:block/{}", blocks[k].java_model(stand.value)) });
                     if x != 0 {
                         v["x"] = x.into();
                     }
@@ -1590,6 +1605,7 @@ pub mod tests {
             shape: BlockShape::Cube,
             holds: None,
             property: None,
+            waterlogs: false,
         }
     }
 
@@ -1654,6 +1670,7 @@ pub mod tests {
                 material: BlockMaterial::Metal,
                 hardness: 5.0,
                 look: BlockLook::SeeThrough,
+                waterlogs: true,
                 ..block("window", "Window")
             };
             // A thin rod drawn with a model of the plugin's, whatever way it lies.
@@ -1664,6 +1681,7 @@ pub mod tests {
                 turns: BlockTurn::Axis,
                 model: Some("wheel".into()),
                 shape: BlockShape::Rod,
+                waterlogs: true,
                 ..block("axle", "Axle")
             };
             // Half a block high, with pictures of its own on it and a front.
@@ -1950,12 +1968,12 @@ pub mod tests {
         assert!(java.iter().any(|(n, _)| n == "assets/flint_test/textures/block/crate_front.png"));
         let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
         let ways = plugin_states(&test.blocks);
-        assert_eq!(ways.len(), 27);
+        assert_eq!(ways.len(), 31);
         let carriers = java_blocks::carriers(bodies(&test.blocks));
         let note = carriers.iter().find(|c| c.name == java_blocks::CARRIER).unwrap();
-        // (After the three states of the axle, which the note block does not carry.)
+        // (After the six states of the axle, which the note block does not carry.)
         let turned: Vec<serde_json::Value> =
-            (3..9).map(|i| states["variants"][&note.variants.iter().find(|v| v.carries == Some(i)).unwrap().name].clone()).collect();
+            (6..12).map(|i| states["variants"][&note.variants.iter().find(|v| v.carries == Some(i)).unwrap().name].clone()).collect();
         let m = "flint_test:block/crate";
         assert_eq!(
             turned,
@@ -1983,7 +2001,7 @@ pub mod tests {
         }
         assert_eq!(
             leaves.into_iter().collect::<Vec<_>>(),
-            [("flint_test:block/unseen/shaft", 1), ("flint_test:block/window", 1), ("minecraft:block/spruce_leaves", 26)]
+            [("flint_test:block/unseen/shaft", 1), ("flint_test:block/window", 2), ("minecraft:block/spruce_leaves", 25)]
         );
         assert_eq!(
             parsed(&java, "assets/flint_test/models/block/unseen/shaft.json"),
@@ -2039,7 +2057,8 @@ pub mod tests {
         assert_eq!(of("facing=up,powered=true,waterlogged=false"), serde_json::json!({ "model": m }));
         assert_eq!(of("facing=east,powered=true,waterlogged=false"), serde_json::json!({ "model": m, "x": 90, "y": 90 }));
         assert_eq!(of("facing=north,powered=true,waterlogged=false"), serde_json::json!({ "model": m, "x": 90 }));
-        assert_eq!(of("facing=up,powered=true,waterlogged=true")["model"], "minecraft:block/lightning_rod");
+        assert_eq!(of("facing=north,powered=true,waterlogged=true"), serde_json::json!({ "model": m, "x": 90 }), "the same in water");
+        assert_eq!(of("facing=up,powered=false,waterlogged=true")["model"], "minecraft:block/lightning_rod");
         assert_eq!(rods["variants"].as_object().unwrap().len(), 24);
         // Half a block high: its pictures on a box, turned as a furnace is, on states of a
         // sculk sensor, whose others look as they did.
@@ -2073,10 +2092,10 @@ pub mod tests {
         assert_eq!(file(&bedrock, "textures/blocks/flint_test/model/wheel/rim.png"), png(16, [60, 60, 60, 255]));
         assert_eq!(test.block("flint_test:axle").unwrap().drawn[0].render, "opaque");
         // The boxes the pack draws are the boxes the world has, upright and lying.
-        for (id, way, shape) in [("axle", 1, blocks::Shape::Rod), ("step", 0, blocks::Shape::Slab)] {
+        for (id, shape) in [("axle", blocks::Shape::Rod), ("step", blocks::Shape::Slab)] {
             let def = blocks::registry().block(&format!("flint_test:{id}")).unwrap();
             let (from, to) = shape_box(shape, test.block(&def.id()).unwrap().turn);
-            let real = crate::data::outlines::bounds(def.base + way, [0; 3]).unwrap();
+            let real = crate::data::outlines::bounds(def.default, [0; 3]).unwrap();
             assert_eq!(real.map(|c| c as f32 * 16.0), [from[0], from[1], from[2], to[0], to[1], to[2]], "{id}");
         }
     }
@@ -2123,6 +2142,42 @@ pub mod tests {
             ("geometry.flint_gems_wheel", FULL_CUBE, "geometry.flint_bar")
         );
         assert_eq!(of("r09").drawn[0].geometry, FULL_CUBE);
+    }
+
+    /// A block that can stand in water has each of its states twice, and needs as many
+    /// places on Java for them; a solid cube leaves no room for water.
+    #[test]
+    fn a_block_can_ask_for_water_to_fill_its_place() {
+        let wet = |name: &str, look, shape| CustomBlock { look, shape, waterlogs: true, turns: BlockTurn::Axis, ..block(name, "B") };
+        let mut declared = vec![
+            wet("a_cube", BlockLook::Solid, BlockShape::Cube),
+            wet("grate", BlockLook::SeeThrough, BlockShape::Cube),
+            wet("hidden", BlockLook::Unseen, BlockShape::Cube),
+            // Rods go up to sixteen for each axis, wet and dry each.
+        ];
+        declared.extend((0..17).map(|i| wet(&format!("r{i:02}"), BlockLook::Solid, BlockShape::Rod)));
+        let checked = check(Declared { blocks: declared.into_iter().map(|b| ("gems".to_string(), b)).collect(), ..Default::default() });
+        let customs = checked.customs();
+        let of = |n: &str| {
+            let c = customs.iter().find(|c| c.name == format!("gems:{n}")).unwrap();
+            (c.waterlogs, c.shape, c.body().states())
+        };
+        assert_eq!(of("a_cube"), (false, blocks::Shape::Cube, 3));
+        assert_eq!((of("grate"), of("hidden")), ((true, blocks::Shape::Cube, 6), (true, blocks::Shape::Cube, 6)));
+        assert_eq!((of("r15"), of("r16")), ((true, blocks::Shape::Rod, 6), (true, blocks::Shape::Cube, 6)));
+        // Its states: dry and wet in turn, each way it lies. Both look the same.
+        let reg = Registry::build(checked, 900).unwrap();
+        let k = reg.blocks.iter().position(|b| b.id == "gems:grate").unwrap();
+        let stands: Vec<_> = plugin_states(&reg.blocks).into_iter().filter(|(b, _)| *b == k).map(|(_, s)| (s.way, s.wet)).collect();
+        assert_eq!(stands, [(0, false), (0, true), (1, false), (1, true), (2, false), (2, true)]);
+        let java = super::super::zip::read(&reg.java.zip);
+        let leaves = parsed(&java, "assets/minecraft/blockstates/spruce_leaves.json");
+        let of = |wet: &str| leaves["variants"].as_object().unwrap().iter().filter(|(n, v)| n.ends_with(wet) && v["model"] == "gems:block/grate").count();
+        assert_eq!((of("waterlogged=true"), of("waterlogged=false")), (3, 3));
+        // A property of its own cannot take the water's name.
+        let named = BlockProperty { name: "waterlogged".into(), values: vec![value("false"), value("true")] };
+        let odd = CustomBlock { property: Some(named), look: BlockLook::SeeThrough, ..block("odd", "B") };
+        assert!(check(Declared { blocks: vec![("gems".into(), odd)], ..Default::default() }).customs().is_empty());
     }
 
     #[test]
@@ -2327,7 +2382,7 @@ pub mod tests {
         let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
         let carriers = java_blocks::carriers(bodies(&test.blocks));
         let note = carriers.iter().find(|c| c.name == java_blocks::CARRIER).unwrap();
-        let shown: Vec<_> = (19..27).map(|i| states["variants"][&note.variants.iter().find(|v| v.carries == Some(i)).unwrap().name].clone()).collect();
+        let shown: Vec<_> = (23..31).map(|i| states["variants"][&note.variants.iter().find(|v| v.carries == Some(i)).unwrap().name].clone()).collect();
         assert_eq!(shown[0], serde_json::json!({ "model": at("") }));
         assert_eq!(shown[1], serde_json::json!({ "model": at("-1") }));
         assert_eq!(shown[7], serde_json::json!({ "model": at("-1"), "y": 90 }), "facing east, lit");

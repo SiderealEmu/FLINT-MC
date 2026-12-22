@@ -169,7 +169,27 @@ pub struct EntitySnapshot {
     pub no_gravity: bool,
     /// Shown burning (vanilla's shared flag 0, set from `remainingFireTicks` each tick).
     pub on_fire: bool,
+    /// Its name, outline and silence, if it has any of them. In an `EntityChanged`: what
+    /// they are now, given when they may have changed.
+    pub look: Option<Box<EntityLook>>,
     pub kind: EntityKind,
+}
+
+/// A name and the like that commands gave an item, orb, falling block or lit TNT.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EntityLook {
+    /// `CustomName`, a text component.
+    pub name: Option<Arc<crate::nbt::Tag>>,
+    pub name_visible: bool,
+    pub silent: bool,
+    pub glowing: bool,
+}
+
+impl EntitySnapshot {
+    /// Java's shared flags (entity data 0): burning and the glowing outline.
+    pub fn java_flags(&self) -> u8 {
+        self.on_fire as u8 | (self.look.as_ref().is_some_and(|l| l.glowing) as u8) << 6
+    }
 }
 
 pub use damage::DamageKind;

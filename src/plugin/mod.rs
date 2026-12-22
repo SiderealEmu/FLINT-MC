@@ -317,6 +317,15 @@ pub trait Host {
     fn set_block_property(&mut self, pos: BlockPos, name: &str, value: &str) -> Result<(), String> {
         Err("not supported".into())
     }
+    fn fluid(&mut self, pos: BlockPos) -> Option<Fluid> {
+        None
+    }
+    fn take_fluid(&mut self, pos: BlockPos) -> Option<String> {
+        None
+    }
+    fn place_fluid(&mut self, pos: BlockPos, fluid: &str) -> Result<bool, String> {
+        Err("not supported".into())
+    }
     fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
         false
     }

@@ -1151,7 +1151,7 @@ impl Sim {
             let reach = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).inflate(1.0, 0.5, 1.0);
             for (&eid, e) in self.entities.iter() {
                 let Body::Item { stack, pickup_delay: 0 } = &e.body else { continue };
-                if Aabb::at(e.pos, ITEM_SIZE, ITEM_SIZE).intersects(&reach) && p.inv.can_take(stack) {
+                if e.owner().is_none_or(|o| o == p.snap.uuid) && Aabb::at(e.pos, ITEM_SIZE, ITEM_SIZE).intersects(&reach) && p.inv.can_take(stack) {
                     if let Some(item) = api_stack(stack) {
                         asked.push((p.snap.id, eid, item));
                     }
@@ -1875,7 +1875,7 @@ impl pl::Host for Sim {
                 let pitch = ((fastrand::f32() - fastrand::f32()) * 0.7 + 1.0) * 2.0;
                 self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.item.pickup", bedrock: "pop", pos, volume: 0.2, pitch });
             } else {
-                self.spawn_entity([pos[0], pos[1] + 1.32, pos[2]], [0.0; 3], Body::Item { stack: left, pickup_delay: 0 });
+                self.drop_gift(id, left);
             }
         }
         Ok(())
@@ -2303,6 +2303,33 @@ impl pl::Host for Sim {
             self.send_block_changes();
         }
         Ok(())
+    }
+
+    fn fluid(&mut self, pos: pl::BlockPos) -> Option<pl::Fluid> {
+        let at = self.plug_block(pos).ok()?;
+        self.fluid_facts(at)
+    }
+
+    fn take_fluid(&mut self, pos: pl::BlockPos) -> Option<String> {
+        let at = self.plug_block(pos).ok()?;
+        let taken = self.scoop(at)?;
+        self.send_block_changes();
+        Some(taken.into())
+    }
+
+    fn place_fluid(&mut self, pos: pl::BlockPos, fluid: &str) -> Result<bool, String> {
+        let kind = match fluid.strip_prefix("minecraft:").unwrap_or(fluid) {
+            "water" => crate::data::behavior::WATER,
+            "lava" => crate::data::behavior::LAVA,
+            _ => return Err(format!("{fluid} is not a fluid: it is minecraft:water or minecraft:lava")),
+        };
+        let at = self.plug_block(pos)?;
+        // (A bucket can be emptied into a source of the same: that would be lost.)
+        let there = crate::game::fluid::of(self.bs(at));
+        let full = there.source && there.kind == kind;
+        let poured = !full && self.empty_contents(None, kind, None, at, None);
+        self.send_block_changes();
+        Ok(poured)
     }
 
     fn break_block(&mut self, pos: pl::BlockPos, drops: bool) -> bool {

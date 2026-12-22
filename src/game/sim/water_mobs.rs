@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::game::command_out::CmdEvent;
-use crate::game::effect::{Effect, MINING_FATIGUE};
+use crate::game::effect::{Effect, MINING_FATIGUE, REGENERATION};
 use crate::game::mob::kinds::{bucket, dolphin};
 use crate::game::mob::track::MobUpdate;
 use crate::game::mob::view::Region;
@@ -49,6 +49,24 @@ impl Sim {
                 p.send(Event::GameEvent { event: 10, value: if silent { 0.0 } else { 1.0 } });
             }
         }
+    }
+
+    /// `Axolotl.applySupportingEffects` for the player whose blow killed `target`, if they are
+    /// within 20 blocks of the axolotl: five more seconds of Regeneration (two minutes at
+    /// most), and Mining Fatigue is gone.
+    pub(super) fn axolotl_support(&mut self, id: i32, target: i32) {
+        let Some(killer) = self.mobs.list.get(&target).and_then(|t| t.last_damage.as_ref()).and_then(|d| d.attacker) else { return };
+        let now = self.world.game_time();
+        let (Some(m), Some(p)) = (self.mobs.list.get(&id), self.players.get(&killer)) else { return };
+        if p.gamemode == 3 || !super::mobs::player_ent(p, now).bb.intersects(&m.bb().inflate(20.0, 20.0, 20.0)) {
+            return;
+        }
+        let had = p.effects.iter().find(|e| e.id == REGENERATION);
+        if had.is_none_or(|e| !e.infinite() && e.duration <= 2399) {
+            let before = had.map_or(0, |e| e.duration);
+            self.add_effect(killer, Effect::new(REGENERATION, (100 + before).min(2400), 0));
+        }
+        self.remove_effect(killer, MINING_FATIGUE);
     }
 
     /// `DolphinSwimToTreasureGoal.start`: the nearest `#dolphin_located` structure within 50
