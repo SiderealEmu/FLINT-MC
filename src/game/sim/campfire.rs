@@ -81,7 +81,7 @@ impl Sim {
     }
 
     /// Vanilla `CampfireBlockEntity.placeFood`: whether the food went on (a free slot).
-    fn campfire_place_food(&mut self, pos: [i32; 3], food: &ItemStack) -> bool {
+    pub(super) fn campfire_place_food(&mut self, pos: [i32; 3], food: &ItemStack) -> bool {
         let Some((_, time)) = machine::campfire_recipe(food) else { return false };
         self.load_container(pos);
         let Some(c) = self.containers.get_mut(&pos) else { return false };
@@ -90,6 +90,25 @@ impl Sim {
         f.total[i] = time;
         f.progress[i] = 0;
         c.items[i] = food.with_count(1);
+        c.version = c.version.wrapping_add(1);
+        c.machine_dirty = true;
+        self.campfire_updated(pos);
+        true
+    }
+
+    /// One of a campfire's four places is set from outside (a plugin): food starts to cook
+    /// there, an empty stack clears it. False for what does not cook on a campfire.
+    pub(super) fn campfire_set(&mut self, pos: [i32; 3], place: usize, food: ItemStack) -> bool {
+        let time = match machine::campfire_recipe(&food) {
+            Some((_, time)) => time,
+            None if food.is_empty() => 0,
+            None => return false,
+        };
+        let Some(c) = self.containers.get_mut(&pos) else { return false };
+        let Some(Machine::Campfire(f)) = &mut c.machine else { return false };
+        f.total[place] = time;
+        f.progress[place] = 0;
+        c.items[place] = food;
         c.version = c.version.wrapping_add(1);
         c.machine_dirty = true;
         self.campfire_updated(pos);

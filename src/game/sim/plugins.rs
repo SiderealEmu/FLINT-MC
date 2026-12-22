@@ -507,6 +507,7 @@ impl Sim {
             match q {
                 Queued::Join(id) => self.plugin_join(id),
                 Queued::Death(id, msg) => self.plugin_death(id, &msg),
+                Queued::AnnounceDeath(id, line) => self.plugin_announce_death(id, line),
                 Queued::Respawn(id) => self.plugin_respawn(id),
                 Queued::EntityDeath(e, killer) => self.plugin_entity_dead(&e, killer),
                 Queued::ChangeDimension(id, from) => self.plugin_changed_dimension(id, from),
@@ -525,7 +526,7 @@ impl Sim {
         Some(r)
     }
 
-    fn api_player(&self, id: i32) -> Option<pl::Player> {
+    pub(super) fn api_player(&self, id: i32) -> Option<pl::Player> {
         self.players.get(&id).map(|p| self.to_api(p))
     }
 
@@ -634,23 +635,7 @@ impl Sim {
     fn plug_container(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
         let at = self.plug_block(pos)?;
         let ty = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(at[0], at[1], at[2])).name);
-        if !ty.is_some_and(|t| {
-            crate::data::block_entities::of_plugin(t) || matches!(
-                t,
-                "chest"
-                    | "trapped_chest"
-                    | "barrel"
-                    | "shulker_box"
-                    | "dispenser"
-                    | "dropper"
-                    | "crafter"
-                    | "hopper"
-                    | "furnace"
-                    | "blast_furnace"
-                    | "smoker"
-                    | "brewing_stand"
-            )
-        }) {
+        if !ty.is_some_and(|t| commands::itemcmd::is_container(t) || matches!(t, "campfire" | "lectern")) {
             return Err("that block holds no items".into());
         }
         self.load_container(at);
@@ -899,6 +884,7 @@ impl Sim {
             self.sidebar_gone(*id);
         }
         self.plugins.screens.next = sc.next;
+        self.plugin_players_clear();
     }
 
     /// A plugin's sidebar is no longer shown to this player: its objective goes, and the
@@ -992,6 +978,31 @@ impl Sim {
     }
 
     /// A right-click with `hand`, on `block` or in the air: false when a plugin cancelled.
+    /// A player hits a block: false when a plugin cancelled (nothing comes of it).
+    pub(super) fn plugin_block_hit(&mut self, id: i32, pos: [i32; 3], state: u16, face: u8) -> bool {
+        if !self.plugins.wants(Ev::BlockHit) || self.plugins.busy() {
+            return true;
+        }
+        let Some(player) = self.api_player(id) else { return true };
+        let (at, block) = (api_pos(pos, self.dim()), state_string(state));
+        let ok = self.with_plugins(|rt, h| rt.on_block_hit(h, &player, at, &block, api_direction(face))).unwrap_or(true);
+        if !ok {
+            // (In creative mode the game has broken it already.)
+            self.restore_blocks(id, &[pos]);
+        }
+        ok
+    }
+
+    /// Which block, side and point on it the click being handled is on (None: it is done).
+    pub(super) fn plugin_clicked(&mut self, on: Option<([i32; 3], u8, [f32; 3])>) {
+        let dim = self.dim();
+        self.plugins.clicked = on.filter(|c| c.1 <= 5).map(|(pos, face, [x, y, z])| pl::BlockClick {
+            pos: api_pos(pos, dim),
+            face: api_direction(face),
+            at: pl::Vec3 { x: x as f64, y: y as f64, z: z as f64 },
+        });
+    }
+
     pub(super) fn plugin_interact(&mut self, id: i32, hand: u8, block: Option<[i32; 3]>) -> bool {
         if !self.plugins.wants(Ev::Interact) || self.plugins.busy() {
             return true;
@@ -1797,6 +1808,69 @@ impl pl::Host for Sim {
         self.set_gamemode(id, g);
     }
 
+    fn set_flight(&mut self, id: i32, flight: pl::Flight) {
+        self.plug_set_flight(id, flight)
+    }
+
+    fn flight(&self, id: i32) -> Option<pl::Flight> {
+        self.plug_flight(id)
+    }
+
+    fn hide_player(&mut self, id: i32, seen_by: Option<String>) {
+        self.plug_hide(id, Some(seen_by))
+    }
+
+    fn show_player(&mut self, id: i32) {
+        self.plug_hide(id, None)
+    }
+
+    fn can_see(&self, viewer: i32, id: i32) -> bool {
+        self.players.get(&viewer).is_none_or(|p| !p.cannot_see.contains(&id))
+    }
+
+    fn ping(&self, id: i32) -> Option<u32> {
+        self.players.get(&id)?.ping
+    }
+
+    fn set_player_time(&mut self, id: i32, time: Option<pl::PlayerTime>) {
+        self.plug_player_time(id, time)
+    }
+
+    fn set_player_weather(&mut self, id: i32, weather: Option<pl::Weather>) {
+        self.plug_player_weather(id, weather)
+    }
+
+    fn set_frozen_ticks(&mut self, id: i32, ticks: u32) {
+        if self.plug_find(id) {
+            self.plug_freeze(id, ticks)
+        }
+    }
+
+    fn set_list_name(&mut self, id: i32, name: Option<&str>) {
+        self.plug_list_name(id, name)
+    }
+
+    fn open_workstation(&mut self, id: i32, station: pl::Workstation) -> Result<(), String> {
+        self.plug_workstation(id, station)
+    }
+
+    fn open_inventory(&mut self, viewer: i32, owner: i32, items: pl::PlayerItems, can_change: bool) -> Result<(), String> {
+        self.plug_open_inventory(viewer, owner, items, can_change)
+    }
+
+    fn open_disposal(&mut self, id: i32, title: &str, rows: u8) -> Result<(), String> {
+        self.plug_disposal(id, title, rows)
+    }
+
+    fn load_chunk(&mut self, chunk: pl::ChunkPos) -> bool {
+        // Past the world's edge there is nothing to load.
+        if chunk.x.abs() > 1_875_000 || chunk.z.abs() > 1_875_000 {
+            return false;
+        }
+        self.enter(game_dim(chunk.dimension));
+        self.world.load_if_ready(ChunkPos { x: chunk.x, z: chunk.z })
+    }
+
     fn set_health(&mut self, id: i32, health: f32) {
         if !self.plug_find(id) {
             return;
@@ -1943,6 +2017,30 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn clicked(&self) -> Option<pl::BlockClick> {
+        self.plugins.clicked.clone()
+    }
+
+    fn set_recipe(&mut self, id: i32, recipe: &str, known: bool) -> Result<bool, String> {
+        let list = recipe::recipes();
+        let i = list.by_name(recipe).ok_or_else(|| format!("there is no recipe \"{recipe}\""))?;
+        if list.get(i).kind.is_special() {
+            return Err(format!("no recipe book lists \"{recipe}\""));
+        }
+        let p = self.players.get_mut(&id).ok_or("no such player")?;
+        let changed = if known { p.book.add(&[i]) } else { p.book.remove(&[i]) };
+        if changed.is_empty() {
+            return Ok(false);
+        }
+        p.send(if known { Event::RecipesUnlocked(changed) } else { Event::RecipesRemoved(changed) });
+        Ok(true)
+    }
+
+    fn knows_recipe(&self, id: i32, recipe: &str) -> bool {
+        let Some(p) = self.players.get(&id) else { return false };
+        recipe::recipes().by_name(recipe).is_some_and(|i| p.book.known.contains(&i))
+    }
+
     fn take_item(&mut self, id: i32, item: &str, count: u32) -> u32 {
         // A plugin item is told by what it is; a vanilla id never takes plugin items
         // (they are made of a vanilla one).
@@ -2011,12 +2109,7 @@ impl pl::Host for Sim {
     fn set_container_slot(&mut self, pos: pl::BlockPos, slot: u32, item: Option<&pl::ItemStack>) -> Result<(), String> {
         let stack = slot_stack(item)?;
         let at = self.plug_container(pos)?;
-        let c = self.containers.get_mut(&at).ok_or("that block holds no items")?;
-        let n = c.items.len();
-        *c.items.get_mut(slot as usize).ok_or_else(|| format!("slot {slot} is not 0..{n}"))? = stack;
-        c.version = c.version.wrapping_add(1);
-        // Comparators read containers.
-        self.contents_changed(at);
+        self.fill_slot(at, slot as usize, stack)?;
         self.send_block_changes();
         Ok(())
     }

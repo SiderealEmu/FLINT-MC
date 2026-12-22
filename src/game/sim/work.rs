@@ -39,7 +39,10 @@ impl Sim {
     /// Carry out what a screen action did outside the screen.
     pub(super) fn screen_fx(&mut self, id: i32, fx: Vec<Fx>) {
         let block = self.players.get(&id).and_then(|p| p.menu.block);
-        let at = block.map(pos_f);
+        // A workstation a plugin opened has no block: it is where the player is.
+        let here = self.players.get(&id).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]);
+        let at = block.map(pos_f).or(here);
+        let spot = block.or(here.map(|p| p.map(|v| v.floor() as i32)));
         // The levels an enchantment cost (enchanted_item sees them).
         let mut spent = 0;
         for f in fx {
@@ -72,13 +75,16 @@ impl Sim {
                     }
                 }
                 Fx::LevelEvent(java, bedrock) => {
-                    if let Some([x, y, z]) = block {
+                    if let Some([x, y, z]) = spot {
                         self.broadcast(Event::LevelEvent { x, y, z, java, bedrock, data: 0 });
                     }
                 }
                 Fx::AnvilUsed => {
-                    if let Some(b) = block {
-                        self.anvil_used(b);
+                    match (block, spot) {
+                        (Some(b), _) => self.anvil_used(b),
+                        // Nothing to wear down: only the sound of it.
+                        (None, Some([x, y, z])) => self.broadcast(Event::LevelEvent { x, y, z, java: 1030, bedrock: 1021, data: 0 }),
+                        _ => {}
                     }
                 }
                 Fx::Beacon(primary, secondary) => {

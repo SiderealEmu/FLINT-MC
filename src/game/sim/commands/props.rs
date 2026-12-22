@@ -125,8 +125,7 @@ impl Sim {
         let floating = !allow
             && to.y - from.y >= -0.03125
             && !to.on_ground
-            && p.gamemode != 1
-            && p.gamemode != 3
+            && !p.may_fly()
             && p.effect(crate::game::effect::LEVITATION).is_none()
             && !p.fall_flying
             && !self.eng.spins.contains_key(&id)

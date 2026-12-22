@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.28.0;
+package flint:plugin@0.32.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -241,6 +241,25 @@ interface types {
         block: string,
         /// The side of the block it met.
         face: direction,
+    }
+
+    /// Where on a block a player clicked (`clicked`).
+    record block-click {
+        pos: block-pos,
+        /// The side they clicked.
+        face: direction,
+        /// The point on it: 0.0 to 1.0 from the block's west, bottom and north sides.
+        at: vec3,
+    }
+
+    /// What kind of things a tag lists.
+    enum tag-kind {
+        block,
+        item,
+        entity-type,
+        fluid,
+        biome,
+        damage-type,
     }
 
     /// The water or lava at a position (`get-fluid`).
@@ -855,7 +874,9 @@ interface types {
     /// A recipe of the plugin's own. Players of both editions use it at the game's own
     /// crafting table (or the inventory's small grid, for a recipe that fits it),
     /// furnaces, stonecutter, smithing table and brewing stand. A recipe the game already has for the same items keeps
-    /// the game's result. Plugin recipes are not in Java's recipe book.
+    /// the game's result. A player learns a recipe, which puts it in Java's recipe book,
+    /// when they first get one of the things that go into it (one of the plugins' own items,
+    /// when the recipe takes any), or from `learn-recipe`.
     record custom-recipe {
         /// Its name within the plugin: lowercase letters, digits and `_`. The plugin
         /// `gems` with a recipe named `ruby_block` makes the recipe `gems:ruby_block`.
@@ -917,6 +938,68 @@ interface types {
         edits: list<loot-edit>,
     }
 
+    /// How the heights of an ore's veins are spread between its lowest and its highest.
+    enum ore-spread {
+        /// Every height as likely as the next (vanilla's lapis has veins like that).
+        even,
+        /// Most in the middle, fewer and fewer towards both ends (vanilla's iron).
+        middle,
+    }
+
+    /// What an ore takes the place of, and with which block.
+    record ore-target {
+        /// A block (`minecraft:netherrack`, `gems:ruby_block`) or a tag of blocks
+        /// (`#minecraft:stone_ore_replaceables`, `#minecraft:deepslate_ore_replaceables`).
+        replaces: string,
+        /// The block that is put there (`gems:ruby_ore`), one of the game's too.
+        block: string,
+    }
+
+    /// Veins of ore.
+    record ore {
+        /// 1 to 16. The first that fits a place is the one used there.
+        targets: list<ore-target>,
+        /// How big a vein is, 1 to 64, counted like vanilla's: coal has 17, iron 9 and
+        /// diamond 4 to 12. A vein has somewhat fewer blocks than that, or more.
+        size: u32,
+        /// How many veins a chunk gets, above 0 and up to 256. With a fraction, some chunks
+        /// get one more than others: 0.25 is one vein in every four chunks.
+        veins: f32,
+        /// The heights the veins' middles lie at.
+        lowest: s32,
+        highest: s32,
+        spread: ore-spread,
+        /// The chance, 0 to 1, that a block of ore which would lie open to the air (in a
+        /// cave's wall) is left out.
+        hidden: f32,
+    }
+
+    /// What a land addition puts into the land.
+    variant land-part {
+        ore(ore),
+        /// Anything else that lies underground, as a data pack writes a placed feature
+        /// (JSON: `feature` and `placement`), or the name of one of the game's own.
+        /// It is put in where vanilla puts its ores.
+        underground(string),
+        /// The same for what stands on the ground: flowers, trees, boulders. It is put in
+        /// after vanilla's plants, before snow falls on them.
+        surface(string),
+    }
+
+    /// Something the plugin puts into land as it is made: ore in the stone, flowers on the
+    /// ground. Land that was made before stays as it is. The same world seed gives the same
+    /// places every time, and vanilla's own ores stay where they are.
+    record land-addition {
+        /// Its name in the plugin: lowercase letters, digits and _. The places it is put at
+        /// depend on it, so a new name means new places.
+        name: string,
+        dimension: dimension,
+        /// Only in these biomes (`minecraft:plains`, `#minecraft:is_forest`); everywhere in
+        /// the dimension when empty.
+        biomes: list<string>,
+        part: land-part,
+    }
+
     /// What a plugin adds to the game itself.
     record content {
         items: list<custom-item>,
@@ -931,6 +1014,8 @@ interface types {
         /// resource pack then carries what draws them. A plugin that leaves this off
         /// cannot show any.
         pictures: bool,
+        /// What newly made land has besides vanilla's: ores, plants and the like.
+        land: list<land-addition>,
     }
 
     // ----- forms -----
@@ -1173,6 +1258,38 @@ interface types {
         chunks: list<chunk-pos>,
     }
 
+    /// How a plugin lets a player fly (`set-flight`).
+    record flight {
+        /// They may fly whatever their game mode, the way creative players do (jump
+        /// twice). Creative and spectator players may fly anyway.
+        allowed: bool,
+        /// They are flying right now.
+        flying: bool,
+        /// How fast they fly: 1 is creative mode's speed, at most 10.
+        speed: f32,
+    }
+
+    /// A work block whose screen can be opened without the block (`open-workstation`).
+    enum workstation { crafting-table, anvil, grindstone, cartography-table, loom, smithing-table, stonecutter }
+
+    /// Which of a player's items `open-inventory` shows.
+    enum player-items {
+        /// What they carry and wear.
+        inventory,
+        ender-chest,
+    }
+
+    /// A time of day only one player sees (`set-player-time`).
+    record player-time {
+        /// 0 sunrise, 6000 noon, 12000 sunset, 18000 midnight.
+        ticks: u32,
+        /// It goes on from there as the world's time does; otherwise it stands still.
+        moving: bool,
+    }
+
+    /// A line of chat the server shows everyone about a player (`on-announce`).
+    enum announcement { join, quit, death }
+
     /// A plugin's answer to an event.
     enum outcome {
         /// The plugin does not handle this kind of event, so Flint stops sending it.
@@ -1312,7 +1429,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1423,12 +1540,59 @@ interface server {
     /// Set the markers on a map this plugin made (at most 64), in place of those it had.
     set-map-markers: func(id: s32, markers: list<map-marker>) -> result<_, string>;
 
+    /// The name the player list (the Tab key) shows for a player, with `§` codes; none:
+    /// their own. Java only: Bedrock's list always shows the player's own name.
+    set-list-name: func(player: s32, name: option<string>);
+
+    /// Open a work block's screen for a player as if they had clicked one. What is left
+    /// in it goes back to them when it closes; an anvil opened this way never wears. An
+    /// error says why it could not be opened.
+    open-workstation: func(player: s32, station: workstation) -> result<_, string>;
+    /// Show a player (`viewer`) the items of another one who is online. Both see every
+    /// change at once: with `can-change` the viewer moves items as in a chest, without it
+    /// they only look. The inventory shows as five rows: three of the backpack, the
+    /// hotbar, then helmet, chestplate, leggings, boots and the other hand. The screen
+    /// closes when the owner leaves. A player's own ender chest can be opened too, their
+    /// own inventory not.
+    open-inventory: func(viewer: s32, owner: s32, items: player-items, can-change: bool) -> result<_, string>;
+    /// Open an empty chest screen of 1 to 6 rows whose items are gone when it closes.
+    open-disposal: func(player: s32, title: string, rows: u8) -> result<_, string>;
+
     // ----- the player's state -----
 
     /// Move a player or any other entity, to another dimension too. (There it gets a new id,
     /// unless it is a player.)
     teleport: func(entity: s32, to: location);
     set-game-mode: func(player: s32, mode: game-mode);
+    /// Let a player fly in survival or adventure mode (or take it back), put them in the
+    /// air or down, and set how fast they fly. A player who may fly takes no fall damage.
+    /// It lasts until it is changed, the player leaves or the plugins stop; walking speed
+    /// is the attribute `minecraft:movement_speed`.
+    set-flight: func(player: s32, flight: flight);
+    /// What `set-flight` gave a player, and whether they fly right now.
+    get-flight: func(player: s32) -> option<flight>;
+    /// Take a player out of the others' sight: their body, their dot on the locator bar and
+    /// their place in the player list are gone for everyone without the permission
+    /// `seen-by` (none: for everybody), also for those who join later. The player notices
+    /// nothing. It lasts until `show-player`, until they leave or until the plugins stop.
+    /// Only sight is changed: chat, join and quit lines (`on-announce`) and commands such as
+    /// `/list` still name them, mobs still attack them, and what they do to blocks is seen.
+    hide-player: func(player: s32, seen-by: option<string>);
+    show-player: func(player: s32);
+    /// Whether `viewer` may see `player` (false only for one hidden from them).
+    can-see: func(viewer: s32, player: s32) -> bool;
+    /// How long a message takes to the player and back, in milliseconds, as last
+    /// measured. None until it has been measured.
+    ping: func(player: s32) -> option<u32>;
+    /// Show a player another time of day than the world's (none: the world's again).
+    /// Only what they see changes: mobs and beds go by the world's.
+    set-player-time: func(player: s32, time: option<player-time>);
+    /// Show a player another weather than the world's (none: the world's again).
+    set-player-weather: func(player: s32, weather: option<weather>);
+    /// How frozen a player or mob is, in ticks spent in powder snow: they shiver and slow
+    /// down, from 140 on the cold hurts. Outside powder snow it thaws by 2 each tick, so
+    /// a higher number (at most 72000) lasts longer.
+    set-frozen-ticks: func(entity: s32, ticks: u32);
     /// Health in half hearts of a player or mob, clamped to 0..max-health (0 kills).
     set-health: func(entity: s32, health: f32);
     /// Hunger, 0 to 20.
@@ -1461,21 +1625,36 @@ interface server {
     take-item: func(player: s32, id: string, count: u32) -> u32;
     /// Every inventory slot: hotbar 0-8, main 9-35, armor feet..head 36-39, offhand 40.
     inventory: func(player: s32) -> list<option<item-stack>>;
+    /// Teach a player a recipe by its id (`minecraft:stick`, `gems:wand`), as the game's
+    /// `/recipe give` does: it joins the recipe book of a player on Java, with the toast for
+    /// new recipes. True when they did not know it. Fails when there is no such recipe, or it
+    /// is one no book lists (brewing, and the likes of fireworks and map copies).
+    learn-recipe: func(player: s32, recipe: string) -> result<bool, string>;
+    /// Take a recipe out of a player's book again. True when they knew it. They learn a
+    /// plugin's recipe anew when they next get something that goes into it.
+    forget-recipe: func(player: s32, recipe: string) -> result<bool, string>;
+    /// Whether a player knows a recipe. (A Bedrock player's book lists every recipe.)
+    knows-recipe: func(player: s32, recipe: string) -> bool;
     /// Replace one slot (numbered as in `inventory`); none empties it.
     set-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, string>;
     /// The 27 slots of the player's ender chest.
     ender-chest: func(player: s32) -> list<option<item-stack>>;
     set-ender-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, string>;
     /// The slots of a chest, barrel, hopper, furnace or other block that holds items
-    /// (one half of a double chest). None when the block holds none.
+    /// (one half of a double chest). Jukeboxes, decorated pots and lecterns have one, shelves
+    /// three, campfires four and chiseled bookshelves six. None when the block holds none.
     container: func(pos: block-pos) -> option<list<option<item-stack>>>;
+    /// Set one of those slots; none empties it. It works as if someone did it in the game: a
+    /// disc plays, food on a campfire starts to cook, a bookshelf shows its books, a furnace
+    /// starts over with something new to smelt. Fails for what does not go in there.
     set-container-slot: func(pos: block-pos, slot: u32, item: option<item-stack>) -> result<_, string>;
     /// Put items into the block at `pos` the way a hopper does: only where they belong
     /// (fuel under a furnace's fire, nothing into its result), joining stacks that are
     /// there, into both halves of a double chest. `side` is the side of that block they
     /// go in through (`up` for a hopper above it; none: any slot that takes them). Returns
     /// what did not fit, none when all of it went in. A chest or hopper minecart that
-    /// stands there takes them too. Fails when nothing there holds items.
+    /// stands there takes them too, and so do campfires and lecterns, but only without a
+    /// side: hoppers do not reach those. Fails when nothing there holds items.
     insert-item: func(pos: block-pos, item: item-stack, side: option<direction>) -> result<option<item-stack>, string>;
     /// Take up to `count` items of one kind out of the block at `pos` the way a hopper
     /// below it does (`side`: `down`, the results of a furnace and not what it is
@@ -1668,6 +1847,10 @@ interface server {
     biome: func(pos: block-pos) -> string;
     /// Whether the chunk holding a position is loaded.
     is-loaded: func(pos: block-pos) -> bool;
+    /// Ask for a chunk to be read, or generated if it never was, without anyone going
+    /// there. The game does not wait for it: true when the chunk is ready now, otherwise
+    /// ask again some ticks later. It stays in memory for a while after the last ask.
+    load-chunk: func(chunk: chunk-pos) -> bool;
     /// A block's hardness, as vanilla digs it (`minecraft:stone` 1.5, `minecraft:obsidian`
     /// 50, -1 for blocks that cannot be dug), a plugin's own blocks included. Takes a
     /// block id or state; none for a block nobody knows.
@@ -1675,6 +1858,14 @@ interface server {
     /// What a block is like: its hardness, the tool for it, its light. Takes a block id or
     /// state, a plugin's own blocks included; none for a block nobody knows.
     get-block-info: func(block: string) -> option<block-info>;
+    /// The ids a tag lists (`minecraft:logs`, a data pack's `mypack:ores`), those of the tags
+    /// in it included. None when there is no such tag.
+    tag-members: func(kind: tag-kind, tag: string) -> option<list<string>>;
+    /// Whether a tag lists an id. A block may be given as its state, as `get-block` gives it.
+    has-tag: func(kind: tag-kind, id: string, tag: string) -> bool;
+    /// Which side of a block a player clicked and where, while the server handles that click:
+    /// ask in `on-interact` or `on-block-place`. None at any other time.
+    clicked: func() -> option<block-click>;
     /// Show the cracks of a block being dug to everyone near it, for a machine that digs.
     /// `progress` is how far it is, 0.0 to 1.0; call again as it goes on (the cracks have
     /// ten steps, and nothing is sent in between). None takes them away; so does the block
@@ -1854,7 +2045,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response};
+    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, announcement};
 
     // ----- players coming and going -----
 
@@ -1864,6 +2055,12 @@ interface events {
     on-join: func(player: player) -> outcome;
     /// A player left (they are still in `online-players` during this call).
     on-quit: func(player: player) -> outcome;
+
+    /// The server is about to tell everyone that a player joined, left or died: `message`
+    /// is the line. Can be cancelled (nothing is said) or given another text. A join is
+    /// announced before others see the player and before `on-join`, so a player hidden
+    /// here (`hide-player`) never shows; a death comes before `on-death`.
+    on-announce: func(player: player, kind: announcement, message: string) -> chat-outcome;
 
     // ----- chat and commands -----
 
@@ -1883,6 +2080,10 @@ interface events {
 
     /// A player is breaking a block. Can be cancelled (the block stays).
     on-block-break: func(player: player, pos: block-pos, block: string) -> outcome;
+    /// A player hits a block with the attack button, which starts to dig it (in creative
+    /// mode it breaks at once, after `on-block-break`). `face` is the side they hit. Can be
+    /// cancelled: the block stays as it is.
+    on-block-hit: func(player: player, pos: block-pos, block: string, face: direction) -> outcome;
     /// A player is placing a block. Can be cancelled (the item stays in their hand).
     /// `face` is the side of the clicked block it goes against: `up` for one put on the
     /// floor, `north` for one on the north side of a wall.

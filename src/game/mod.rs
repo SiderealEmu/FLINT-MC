@@ -108,8 +108,41 @@ pub struct PlayerSnapshot {
     pub dim: crate::world::dim::Dim,
     /// Parrots riding on the left and right shoulder.
     pub shoulders: [Option<Shoulder>; 2],
+    /// The name Java's player list shows instead of the player's own (`§` codes).
+    pub list_name: Option<Arc<str>>,
     /// The key a Java player's chat messages are signed with.
     pub chat_key: Option<Arc<crate::java::signed::ChatKey>>,
+}
+
+/// How a plugin lets a player fly; creative and spectator players may fly anyway.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flight {
+    pub allowed: bool,
+    pub flying: bool,
+    /// Times creative mode's speed.
+    pub speed: f32,
+}
+
+impl Default for Flight {
+    fn default() -> Flight {
+        Flight { allowed: false, flying: false, speed: 1.0 }
+    }
+}
+
+impl Flight {
+    /// Vanilla's `Abilities.flyingSpeed`.
+    pub fn wire_speed(&self) -> f32 {
+        0.05 * self.speed
+    }
+
+    /// The game mode changed: one without flight ends it, unless a plugin allows it.
+    pub fn game_mode(&mut self, g: u8) {
+        self.flying = match g {
+            3 => true,
+            1 => self.flying,
+            _ => self.flying && self.allowed,
+        };
+    }
 }
 
 /// A parrot on a player's shoulder: its variant, and the entity id Bedrock clients draw it
@@ -273,6 +306,10 @@ pub enum Event {
     Form { id: u32, form: Arc<form::Form> },
     /// Close the form the player has open.
     CloseForm,
+    /// This player's own flight changed (a plugin's doing).
+    Flight(Flight),
+    /// The name the player list shows for a player (Java; none: their own).
+    ListName { uuid: Uuid, name: Option<Arc<str>> },
     /// Text above and below the player list (Java's Tab key screen).
     TabList { header: crate::text::Text, footer: crate::text::Text },
     /// A notice at the top of the screen that leaves by itself: two lines of text and
@@ -657,6 +694,8 @@ pub enum ToGame {
     Sneak { id: i32, sneaking: bool },
     /// The player started or stopped flying (creative and spectator only).
     Flying { id: i32, on: bool },
+    /// The connection measured how long a message takes there and back.
+    Ping { id: i32, ms: u32 },
     /// The client's view distance (Java render distance, clamped to 2..=server's).
     ViewDistance { id: i32, view: i32 },
     /// A Java client loaded the resource pack built from what plugins add.
@@ -792,7 +831,7 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),

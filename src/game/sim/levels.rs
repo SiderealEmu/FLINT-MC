@@ -309,7 +309,8 @@ impl Sim {
     /// Send an event to everyone online, in every dimension.
     pub(super) fn broadcast_all(&self, ev: Event) {
         let ev = Arc::new(ev);
-        for p in self.players.all() {
+        let about = plugin_players::shows(&ev);
+        for p in self.players.all().filter(|p| about.is_none_or(|id| !p.cannot_see.contains(&id))) {
             let _ = p.tx.send(ev.clone());
         }
     }
@@ -351,10 +352,11 @@ impl Sim {
         p.portal.changing = true;
         p.sees.clear();
         log::info!("{} went to {} at {:.1} {:.1} {:.1}", p.snap.name, to.key(), pos.x, pos.y, pos.z);
-        self.hide_player(id);
+        self.take_body(id);
         // Arrive in the new one.
         self.enter(to);
-        let (time, weather) = (self.full_time_sync(), self.join_weather());
+        let Some(p) = self.players.get(&id) else { return };
+        let (time, weather) = (Self::time_for(p, self.full_time_sync()), self.weather_for(p));
         let Some(p) = self.players.get_mut(&id) else { return };
         let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, portal_cooldown: p.portal.cooldown, respawn, time, weather };
         p.send(Event::ChangeDimension(Box::new(change)));

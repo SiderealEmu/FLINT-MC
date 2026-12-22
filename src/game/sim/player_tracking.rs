@@ -21,6 +21,8 @@ struct Eye {
     /// Nobody sees them: a spectator looking through something else's eyes, or a player whose
     /// dead body has vanished.
     away: bool,
+    /// Those a plugin hides from the player (`Player::cannot_see`).
+    cannot_see: Vec<i32>,
 }
 
 /// Who saw whom when it was last settled, for the level's players in id order: a row of bits
@@ -59,6 +61,7 @@ impl Sim {
                     range: w.reach(mobs::PLAYER_TRACKING).powi(2),
                     spectator: p.gamemode == 3,
                     away: self.cmd.cameras.contains_key(&w.id) || p.body_gone(),
+                    cannot_see: p.cannot_see.clone(),
                 }
             })
             .collect();
@@ -109,6 +112,9 @@ impl Sim {
                 if w == n / 64 {
                     sees &= !(1 << (n % 64));
                 }
+                for i in eye.cannot_see.iter().filter_map(|id| eyes.binary_search_by_key(id, |e| e.id).ok()).filter(|i| i / 64 == w) {
+                    sees &= !(1 << (i % 64));
+                }
                 let mut changed = std::mem::replace(had, sees) ^ sees;
                 while changed != 0 {
                     let i = changed.trailing_zeros();
@@ -131,12 +137,12 @@ impl Sim {
         }
         self.mobs.sight = Sight { eyes, rows: last.rows };
         for (viewer, id) in shown {
-            self.show_player(viewer, id);
+            self.show_body(viewer, id);
         }
     }
 
     /// A player's body for someone who did not have it, with what it is doing.
-    fn show_player(&self, viewer: i32, id: i32) {
+    fn show_body(&self, viewer: i32, id: i32) {
         let (Some(to), Some(p)) = (self.players.get(&viewer), self.players.get(&id)) else { return };
         to.send(Event::PlayerShown(p.snap.clone()));
         if let Some(u) = &p.using {
@@ -158,7 +164,7 @@ impl Sim {
 
     /// Take a player's body away from everyone who has it: it left the level, or is about to
     /// come back as a new one (`PlayerList.respawn`). `track_players` shows it again.
-    pub(super) fn hide_player(&mut self, id: i32) {
+    pub(super) fn take_body(&mut self, id: i32) {
         for p in self.players.values_mut() {
             if let Ok(i) = p.sees.binary_search(&id) {
                 p.sees.remove(i);
@@ -173,7 +179,7 @@ impl Sim {
     /// screen, loses everyone and everything else until the respawn. (Bedrock players keep
     /// seeing the world.)
     pub(super) fn body_vanishes(&mut self, id: i32) {
-        self.hide_player(id);
+        self.take_body(id);
         let Some(p) = self.players.get_mut(&id).filter(|p| p.unseeing()) else { return };
         let players = std::mem::take(&mut p.sees);
         p.send(Event::PlayersHidden(players));

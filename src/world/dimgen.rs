@@ -34,7 +34,9 @@ impl Noise {
     }
 
     pub fn generator(&self, seed: i64, d: Dim) -> Result<Generator, String> {
-        Generator::with_settings(&self.settings, self.source.clone(), seed, d.min_y(), d.height())
+        let mut g = Generator::with_settings(&self.settings, self.source.clone(), seed, d.min_y(), d.height())?;
+        g.added = super::worldgen::feature::added::of(d);
+        Ok(g)
     }
 }
 
