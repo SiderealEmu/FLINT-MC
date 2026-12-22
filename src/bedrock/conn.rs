@@ -1390,8 +1390,11 @@ impl Conn {
             b.str("");
             b.str("");
         });
-        // Plugin models' properties (their pose and spin), as Mojang's server sends its
-        // entities' after StartGame.
+        // What entities have besides their metadata, then the same for plugin models (their
+        // pose and spin).
+        for d in super::properties::definitions() {
+            self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&d, b));
+        }
         let models = crate::plugin::content::get().map_or(&[][..], |r| &r.models[..]);
         for m in models {
             self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::property_definitions(m), b));
@@ -2680,6 +2683,24 @@ impl Conn {
                         b.vec3(pos[0], pos[1], pos[2]);
                         b.zz32(*data);
                     });
+                }
+            }
+            Event::BedrockItemBreak { pos, item } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    // BDS 1.26.71: six puffs of the item's own particle; an egg's are crumbs of
+                    // the item (particle 14, with its id above).
+                    let data = match item.info().name {
+                        "snowball" => 15,
+                        "ice_ball" => 105,
+                        _ => 14 | (super::item::ids(item).0 as i32) << 16,
+                    };
+                    for _ in 0..6 {
+                        self.send(LEVEL_EVENT, |b| {
+                            b.zz32(2009);
+                            b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
+                            b.zz32(data);
+                        });
+                    }
                 }
             }
             Event::BedrockLevelEventNbt { pos, id, body } => {

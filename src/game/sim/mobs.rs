@@ -4,7 +4,9 @@
 
 mod patrols;
 mod raids;
+mod shulkers;
 mod spells;
+mod sulfur;
 mod spawner;
 mod traders;
 #[cfg(test)]
@@ -60,6 +62,11 @@ pub(super) struct Mobs {
 }
 
 impl Mobs {
+    /// The chunks whose entities are in the world, or about to be (in no order).
+    pub(super) fn chunks_in_play(&self) -> Vec<(i32, i32)> {
+        self.chunks.keys().copied().collect()
+    }
+
     /// No mob and no chunk's entities in the world.
     pub fn is_settled(&self) -> bool {
         self.chunks.is_empty() && self.list.is_empty()
@@ -174,6 +181,11 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::NOT_HUNTABLE, m.ty == mob::types_gen::id::HOGLIN && !mob::kinds::hoglin::can_be_hunted(m));
     set(Ent::HURT_RECENTLY, m.ai.mind.has(mob::brain::Mem::HurtBy));
     set(Ent::HUNTED_RECENTLY, m.ai.mind.has(mob::brain::Mem::HuntedRecently));
+    if let mob::kinds::Kind::Fish(f) = &m.kind {
+        set(Ent::FOLLOWS_SCHOOL, f.leader.is_some());
+        set(Ent::LEADS_SCHOOL, mob::kinds::fish::can_be_followed(m.ty, f));
+    }
+    flags |= m.b.scene_flags(m);
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {
@@ -235,6 +247,9 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
     }
     if p.is_flying() {
         flags |= Ent::FLYING;
+    }
+    if p.stance.swimming {
+        flags |= Ent::SWIMMING;
     }
     if p.env.in_water {
         flags |= Ent::IN_WATER;
@@ -340,6 +355,7 @@ impl Sim {
         lead_holders.dedup();
         s.lead_holders = lead_holders;
         s.open = self.openers.keys().copied().collect();
+        s.full_hives = self.eng.spawners.hive.iter().filter(|(_, h)| h.full()).map(|(p, _)| *p).collect();
         // The list is by id, so the villagers come sorted.
         let now = self.world.game_time() as i64;
         s.villagers = self.mobs.list.values().filter(|m| !m.removed && m.ty == mob::types_gen::id::VILLAGER).map(|m| mob::kinds::villager::scene_ent(m, now)).collect();
@@ -397,6 +413,7 @@ impl Sim {
                 self.alloc_id();
             }
         }
+        mob::kinds::shulker::placed(&mut m);
         m.tracker = track::Tracker::start(&m);
         // Teams list entities by UUID (vanilla looks them up on the scoreboard), so a mob
         // loaded from disk or from data rejoins its team.
@@ -802,6 +819,7 @@ impl Sim {
         (m.vehicle, m.passengers, m.controller, m.controlled_by_mob, m.boarding_cooldown) =
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         mob::decor::carry_over(old, &mut m);
+        mob::kinds::carry_over(old, &mut m);
         // Displays stay shown and hear only what changed (their changes are animated), and
         // so do mannequins (map makers pose them with /data merge).
         let stays = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
@@ -1120,7 +1138,8 @@ impl Sim {
                         if combat::hurt(m, &mut cx, damage, amount) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
-                                combat::knockback(m, s, x, z);
+                                let blow = combat::Blow::of(&cx, source, amount, true);
+                                combat::knockback(m, s, x, z, blow);
                             }
                         }
                     } else if self.players.contains_key(&target) {
@@ -1141,6 +1160,15 @@ impl Sim {
                         }
                         if let Some(h) = on_hit.sound {
                             more.push(Action::Sound { java: h.java, bedrock: h.bedrock, pos: h.pos, volume: h.volume, pitch: h.pitch, source: h.source, mob: h.mob, block: 0 });
+                        }
+                        if let Some((event, value)) = on_hit.tell {
+                            more.push(Action::ToPlayer { player: target, event, value });
+                        }
+                        if on_hit.stinger {
+                            self.add_stinger(target);
+                        }
+                        if let (Some(f), Some(id)) = (on_hit.attacker, source) {
+                            more.push(Action::Tell { id, about: target, f });
                         }
                         if let Some(t) = on_hit.throw {
                             self.throw_target(target, t);
@@ -1166,6 +1194,7 @@ impl Sim {
                     self.add_mob(*mob.0);
                 }
                 Action::Wololo { id } => self.wololo(id),
+                Action::LidPush { by, area, step } => self.push_by_lid(by, &area, step),
                 Action::ChargedKill { creeper, pos, items } => {
                     let fresh = self.mobs.list.get_mut(&creeper).and_then(|c| match &mut c.kind {
                         mob::kinds::Kind::Creeper { dropped_skulls, .. } if !*dropped_skulls => {
@@ -1186,6 +1215,13 @@ impl Sim {
                         let vel = vel.unwrap_or_else(|| [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1]);
                         self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
                     }
+                }
+                Action::PopResource { pos: [x, y, z], stack } => self.pop_resource(x, y, z, stack),
+                Action::EnterHive { bee, pos } => self.bee_enters_hive(bee, pos),
+                Action::BeeGrow { bee, pos } => self.bee_grows(bee, pos),
+                Action::PickBerries { pos, by } => self.pick_glow_berries(pos, by),
+                Action::TossItem { pos, stack, vel, delay } => {
+                    self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: delay as u16 });
                 }
                 Action::Struck { id, kind, attacker } => self.struck(id, kind, Some(attacker)),
                 Action::Xp { pos, amount } => self.award_xp(pos, amount),
@@ -1225,6 +1261,22 @@ impl Sim {
                 }
                 Action::Drank { id, milk } => updates.push(MobUpdate::Drank { id, milk }),
                 Action::BedrockAttack { id } => updates.push(MobUpdate::BedrockAttack { id }),
+                Action::Shrugged { id, kind } => updates.push(MobUpdate::Shrugged { id, kind }),
+                Action::ActorSound { id, name } => {
+                    if let Some(m) = self.mobs.list.get(&id) {
+                        self.broadcast(Event::ActorSound { id, pos: m.pos, name, entity: m.t.bedrock });
+                    }
+                }
+                Action::Overlay { player, text } => {
+                    if let Some(p) = self.players.get(&player) {
+                        p.send(Event::Message { text: Arc::new(crate::text::Text::tr(text, vec![])), overlay: true });
+                    }
+                }
+                Action::PrimeIfPowered { id } => self.prime_cube_if_powered(id),
+                Action::ExplodeTnt { pos, power, fire, griefing, by } => {
+                    let how = if griefing { super::explosion::Interaction::Tnt } else { super::explosion::Interaction::None };
+                    self.explode(pos, power, fire, how, Some(by), Some(by));
+                }
                 Action::EntityEvent { id, event } => {
                     if event == 3 {
                         // The death animation: plugins hear of a mob's death here.
@@ -1373,20 +1425,18 @@ impl Sim {
                 }
                 // Particle packets come with the commands branch's particle support.
                 Action::Particle { .. } => {}
-                Action::Particles { name, item, pos, spread, speed, count } => {
-                    let mut options = crate::nbt::Compound::new();
-                    if !item.is_empty() {
-                        options.insert("item", crate::nbt::Tag::String(format!("minecraft:{item}")));
-                    }
-                    if let Some(particle) = crate::game::particle::by_name(name).and_then(|ty| crate::game::particle::parse(ty, Some(&options)).ok()) {
-                        let ev = crate::game::command_out::CmdEvent::Particle { particle, force: false, pos, delta: spread, speed, count };
-                        self.broadcast_near(pos, 32.0, Event::Cmd(Arc::new(ev)));
-                    }
-                }
+                Action::Particles { name, item, pos, spread, speed, count } => self.mob_particles(name, item, pos, spread, speed, count),
                 Action::CrackBlock { by, pos: [x, y, z], stage, ticks } => {
                     let at = [x as f64, y as f64, z as f64];
                     self.broadcast_near(at, 32.0, Event::BreakProgress { by, x, y, z, stage, ticks });
                 }
+                Action::ToPlayer { player, event, value } => {
+                    if let Some(p) = self.players.get(&player) {
+                        p.send(Event::GameEvent { event, value });
+                    }
+                }
+                Action::ElderCurse { pos, silent } => self.elder_curse(pos, silent),
+                Action::FindTreasure { id } => self.dolphin_treasure(id),
                 Action::SitOnShoulder { parrot, player } => self.land_on_shoulder(player, parrot),
                 Action::Ignite { target, ticks } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
@@ -1606,12 +1656,17 @@ impl Sim {
             Interact::Damage(1)
         } else if self.mobs.list.get(&target).is_some_and(|m| !m.removed) {
             let mut out = Vec::new();
-            let r = {
+            let shears = mob::kinds::animal::is_shears(item.id);
+            let (r, cut) = {
                 let m = self.mobs.list.get_mut(&target).unwrap();
+                let cut = (shears && m.ty == mob::types_gen::id::SULFUR_CUBE).then(|| m.equipment[mob::slot::BODY].clone());
                 let mut cx = env.cx(&region, &scene, &mut out);
-                mob::interact::mob_interact(m, &mut cx, &pe, hand, &item, at)
+                (mob::interact::mob_interact(m, &mut cx, &pe, hand, &item, at), cut)
             };
             self.run_mob_actions(&env, &scene, &region, out);
+            if let Some(block) = cut.filter(|_| matches!(r, Interact::Damage(_))) {
+                self.adv_item_entity(id, super::commands::triggers::kind::PLAYER_SHEARED_EQUIPMENT, &block, Some(target));
+            }
             r
         } else {
             Interact::Pass
@@ -1625,8 +1680,12 @@ impl Sim {
         if !matches!(r, Interact::Pass) {
             self.adv_interacted(id, target, owner_before, pe.uuid, &item);
         }
+        if let Interact::Catch(bucket) = &r {
+            self.adv_item(id, super::commands::triggers::kind::FILLED_BUCKET, bucket);
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let mut extra = ItemStack::EMPTY;
+        let caught = matches!(r, Interact::Catch(_));
         match r {
             Interact::Pass => return,
             Interact::Silent => {
@@ -1640,10 +1699,10 @@ impl Sim {
                     p.inv.set(slot, left);
                 }
             }
-            Interact::Fill(result) => {
+            Interact::Fill(result) | Interact::Catch(result) => {
                 // ItemUtils.createFilledResult
                 if creative {
-                    let has = (0..p.inv.slots.len()).any(|i| p.inv.slots[i].id == result.id && p.inv.slots[i].components == result.components);
+                    let has = !caught && (0..p.inv.slots.len()).any(|i| p.inv.slots[i].id == result.id && p.inv.slots[i].components == result.components);
                     if !has {
                         let _ = p.inv.add(result);
                     }
@@ -1765,9 +1824,9 @@ impl Sim {
         let Some(h) = self.melee_begin(id, &bb, Some(tid), living) else { return };
         let fire = if part_hit { 0 } else { h.fire };
         let blow = mob::Damage { breach: h.weapon.enchantment("breach"), ..mob::Damage::by(h.kind, id) };
-        let push = |m: &mut Mob, hurt: bool| {
+        let push = |m: &mut Mob, hurt: bool, by: Option<combat::Blow>| {
             if hurt && !part_hit {
-                Self::melee_knock_mob(m, &h, &rules);
+                Self::melee_knock_mob(m, &h, &rules, by);
             }
         };
         let Some((hurt, dealt)) = self.strike_mob(id, target, part, blow, h.sw.total, fire, push) else { return };
@@ -1787,7 +1846,16 @@ impl Sim {
     /// `fire` is the level of Fire Aspect. Whether it was hurt and the health it lost;
     /// `None` when a plugin forbade it.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn strike_mob(&mut self, id: i32, target: i32, part: Option<usize>, blow: mob::Damage, amount: f32, fire: u8, push: impl FnOnce(&mut Mob, bool)) -> Option<(bool, f32)> {
+    pub(super) fn strike_mob(
+        &mut self,
+        id: i32,
+        target: i32,
+        part: Option<usize>,
+        blow: mob::Damage,
+        amount: f32,
+        fire: u8,
+        push: impl FnOnce(&mut Mob, bool, Option<combat::Blow>),
+    ) -> Option<(bool, f32)> {
         if !self.plugin_entity_damage(target, amount, blow.kind, Some(id)) {
             return None;
         }
@@ -1807,7 +1875,8 @@ impl Sim {
         let before = m.health;
         let hurt = !denied && combat::hurt(m, &mut cx, blow, amount);
         let dealt = before - m.health.max(0.0);
-        push(m, hurt);
+        let by = combat::Blow::of(&cx, Some(id), amount, true);
+        push(m, hurt, by);
         if hurt && fire > 0 {
             m.fire_ticks = m.fire_ticks.max(fire as i32 * 80);
         }
@@ -2012,13 +2081,18 @@ impl Sim {
         }
         let mut mv = [0.0; 3];
         mv[axis] = step;
+        self.nudge_entity(id, mv);
+    }
+
+    /// Vanilla `Entity.move` from outside: as far as blocks let it.
+    pub(super) fn nudge_entity(&mut self, id: i32, mv: [f64; 3]) {
         if let Some(e) = self.entities.get_mut(&id) {
             let s = e.size();
             let m = physics::move_box_for(&self.world, &crate::game::collide::Who::thing(e.pos[1]), &Aabb::at(e.pos, s, s), mv);
             for a in 0..3 {
                 e.pos[a] += m.delta[a];
             }
-            if axis == 1 {
+            if mv[1] != 0.0 {
                 e.on_ground = m.on_ground;
             }
             e.sent_pos = [f64::INFINITY; 3]; // resend at the next correction

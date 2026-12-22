@@ -4,7 +4,8 @@
 //! (husks give hunger instead), spawn with armour and weapons by local difficulty, turn into
 //! drowned after a minute under water (husks into zombies) or into frostbites in powder snow,
 //! and turn the villagers they kill into zombie villagers. Zombie villagers are in
-//! `zombie_villager.rs`, zombified piglins in `zombified_piglin.rs`, drowned in `drowned.rs`.
+//! `zombie_villager.rs`, zombified piglins in `zombified_piglin.rs`, drowned in `drowned.rs`,
+//! frostbites in `frostbite.rs`.
 //!
 //! On hard difficulty some break doors down (`goals/door.rs`); at night they walk through
 //! villages, and they stamp on turtle eggs (`goals/zombie.rs`).
@@ -52,6 +53,7 @@ pub enum V {
     Drowned,
     Villager,
     Piglin,
+    Frostbite,
 }
 
 /// Vanilla `Zombie` and its subclasses.
@@ -63,6 +65,7 @@ pub static HUSK: Zombie = Zombie { v: V::Husk };
 pub static DROWNED: Zombie = Zombie { v: V::Drowned };
 pub static ZOMBIE_VILLAGER: Zombie = Zombie { v: V::Villager };
 pub static ZOMBIFIED_PIGLIN: Zombie = Zombie { v: V::Piglin };
+pub static FROSTBITE: Zombie = Zombie { v: V::Frostbite };
 
 /// What a zombie subclass keeps besides the zombie state.
 #[derive(Clone, Debug, Default)]
@@ -72,6 +75,7 @@ pub enum Extra {
     Villager(Box<super::zombie_villager::State>),
     Piglin(super::zombified_piglin::State),
     Drowned(super::drowned::State),
+    Frostbite(super::frostbite::State),
 }
 
 const BABY_SPEED: &str = "minecraft:baby";
@@ -217,6 +221,7 @@ impl Zombie {
         match self.v {
             V::Zombie | V::Husk => true,
             V::Drowned => freezing,
+            V::Frostbite => !freezing,
             V::Villager | V::Piglin => false,
         }
     }
@@ -227,6 +232,7 @@ impl Zombie {
         match (self.v, freezing) {
             (V::Husk, _) => (ty::ZOMBIE, 1041, "mob.husk.convert_to_zombie"),
             (V::Drowned, _) => (ty::ZOMBIE, 1058, "convert_to_zombie"),
+            (V::Frostbite, _) => (ty::ZOMBIE, 1057, "convert_to_zombie"),
             (_, false) => (ty::DROWNED, 1040, "convert_to_drowned"),
             (_, true) => (ty::FROSTBITE, 1056, "convert_to_frostbite"),
         }
@@ -333,6 +339,7 @@ pub(super) fn wears_freeze_immune(m: &Mob) -> bool {
 static EGGS: ItemTag = ItemTag::new("eggs");
 static SPEARS: ItemTag = ItemTag::new("spears");
 static DROWNED_WEAPONS: ItemTag = ItemTag::new("drowned_preferred_weapons");
+static FROSTBITE_WEAPONS: ItemTag = ItemTag::new("frostbite_preferred_weapons");
 
 impl Behavior for Zombie {
     fn can_hold_item(&self, m: &Mob, item: &ItemStack) -> bool {
@@ -354,7 +361,11 @@ impl Behavior for Zombie {
         pickup::can_replace_current_item(m, new, current, s)
     }
     fn preferred_weapon_type(&self, _m: &Mob) -> Option<&'static ItemTag> {
-        matches!(self.v, V::Drowned).then_some(&DROWNED_WEAPONS)
+        match self.v {
+            V::Drowned => Some(&DROWNED_WEAPONS),
+            V::Frostbite => Some(&FROSTBITE_WEAPONS),
+            _ => None,
+        }
     }
     fn create(&self, m: &mut Mob) {
         state(m);
@@ -362,6 +373,7 @@ impl Behavior for Zombie {
             V::Villager => super::zombie_villager::create(m),
             V::Piglin => *extra(m) = Extra::Piglin(Default::default()),
             V::Drowned => super::drowned::create(m),
+            V::Frostbite => super::frostbite::create(m),
             V::Zombie | V::Husk => {}
         }
     }
@@ -373,6 +385,7 @@ impl Behavior for Zombie {
         match self.v {
             V::Piglin => return super::zombified_piglin::goals(m),
             V::Drowned => return super::drowned::goals(m),
+            V::Frostbite => return super::frostbite::goals(m),
             _ => {}
         }
         m.ai.goals.add(3, MeleeAttack::new(1.0, false).zombie_arms());
@@ -411,6 +424,7 @@ impl Behavior for Zombie {
                     difficulty::equip(m, slot::MAINHAND, sword);
                 }
                 V::Drowned => super::drowned::populate_equipment(m),
+                V::Frostbite => super::frostbite::populate_equipment(m),
                 _ => populate_equipment(m, cx, &local),
             }
             difficulty::populate_enchantments(m, &local);
@@ -452,8 +466,10 @@ impl Behavior for Zombie {
         self.v != V::Drowned || !m.swimming
     }
     fn perform_ranged_attack(&self, m: &mut Mob, cx: &mut Cx, target: i32, _power: f32) {
-        if self.v == V::Drowned {
-            super::drowned::perform_ranged_attack(m, cx, target);
+        match self.v {
+            V::Drowned => super::drowned::perform_ranged_attack(m, cx, target),
+            V::Frostbite => super::frostbite::perform_ranged_attack(m, cx, target),
+            _ => {}
         }
     }
     fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
@@ -461,7 +477,7 @@ impl Behavior for Zombie {
             V::Husk => 0.825,
             V::Villager => 0.67,
             V::Piglin => 0.78,
-            V::Zombie | V::Drowned => 0.775,
+            V::Zombie | V::Drowned | V::Frostbite => 0.775,
         };
         if m.is_baby() { (0.49, 0.98, eye) } else { (m.t.width, m.t.height, m.t.eye) }
     }
@@ -485,6 +501,9 @@ impl Behavior for Zombie {
         }
         if self.v == V::Husk && empty_hand && cx.scene.get(target).is_some_and(|e| e.living()) {
             on_hit.effect = Some(Effect::new(crate::game::effect::HUNGER, 140 * eff as i32, 0));
+        }
+        if self.v == V::Frostbite {
+            on_hit.effect = Some(Effect::new(crate::game::effect::FREEZING, 60, 0));
         }
         combat::do_hurt_target_then(m, cx, target, on_hit);
     }

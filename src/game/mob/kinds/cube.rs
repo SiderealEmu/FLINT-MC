@@ -47,11 +47,16 @@ pub fn tiny(m: &Mob) -> bool {
 pub fn set_size(m: &mut Mob, size: i32, update_health: bool) {
     let actual = size.clamp(1, MAX_SIZE);
     m.data.set_int(meta::ABSTRACT_CUBE_MOB_ID_SIZE, actual);
-    m.attrs.set_base(attr::MAX_HEALTH, (actual * actual) as f64);
+    // Sulfur cubes: 4 a size (`setCubeMobHealth`).
+    let health = if m.ty == ty::SULFUR_CUBE { 4 * actual } else { actual * actual };
+    m.attrs.set_base(attr::MAX_HEALTH, health as f64);
     m.attrs.set_base(attr::MOVEMENT_SPEED, (0.2_f32 + 0.1_f32 * actual as f32) as f64);
     if update_health {
         let max = m.max_health();
         m.set_health(max);
+    }
+    if m.ty == ty::SULFUR_CUBE {
+        return;
     }
     m.attrs.set_base(attr::ATTACK_DAMAGE, actual as f64);
     if m.ty == ty::MAGMA_CUBE {
@@ -61,27 +66,96 @@ pub fn set_size(m: &mut Mob, size: i32, update_health: bool) {
     m.xp_reward = actual;
 }
 
-fn state(m: &mut Mob) -> (&mut f32, &mut i32, &mut bool, &mut bool) {
-    if !matches!(m.kind, Kind::Cube { .. }) {
-        m.kind = Kind::Cube { yrot: 0.0, jump_delay: 0, hasty: false, was_on_ground: false };
+/// `CubeMobMoveControl` and what the landing squish remembers.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct State {
+    /// The heading the cube turns to (`CubeMobMoveControl.yRot`).
+    pub yrot: f32,
+    pub jump_delay: i32,
+    /// Hops three times as often (`isAggressive`: it can hurt its target, or follows food).
+    pub hasty: bool,
+    pub was_on_ground: bool,
+}
+
+pub(super) fn state(m: &mut Mob) -> &mut State {
+    if !matches!(m.kind, Kind::Cube(_) | Kind::SulfurCube(_)) {
+        m.kind = Kind::Cube(State::default());
     }
     match &mut m.kind {
-        Kind::Cube { yrot, jump_delay, hasty, was_on_ground } => (yrot, jump_delay, hasty, was_on_ground),
+        Kind::Cube(s) => s,
+        Kind::SulfurCube(s) => &mut s.cube,
         _ => unreachable!(),
     }
 }
 
 /// `CubeMobMoveControl.setDirection`.
-fn set_direction(m: &mut Mob, yaw: f32, hasty: bool) {
+pub(super) fn set_direction(m: &mut Mob, yaw: f32, hasty: bool) {
     let s = state(m);
-    *s.0 = yaw;
-    *s.2 = hasty;
+    s.yrot = yaw;
+    s.hasty = hasty;
 }
 
 /// `CubeMobMoveControl.setWantedMovement`.
-fn set_wanted_movement(m: &mut Mob, speed: f64) {
+pub(super) fn set_wanted_movement(m: &mut Mob, speed: f64) {
     m.ai.mover.speed = speed;
     m.ai.mover.op = Op::MoveTo;
+}
+
+/// `getSoundPitch`.
+pub(super) fn sound_pitch(m: &mut Mob) -> f32 {
+    let adjust = if tiny(m) { 1.4 } else { 0.8 };
+    ((m.rng.float() - m.rng.float()) * 0.2 + 1.0) * adjust
+}
+
+/// `CubeMobMoveControl.tick`: turn up to 90° a tick, and hop when on the ground, with
+/// `jump_delay` ticks (a third when hasty) until the next hop. True when it hops: the jump
+/// sound is the caller's.
+pub(super) fn move_control(m: &mut Mob, jump_delay: impl FnOnce(&mut Mob) -> i32) -> bool {
+    let want = state(m).yrot;
+    m.yaw = rotlerp(m.yaw, want, 90.0);
+    m.head_yaw = m.yaw;
+    m.body_yaw = m.yaw;
+    if m.ai.mover.op != Op::MoveTo {
+        m.zza = 0.0;
+        return false;
+    }
+    m.ai.mover.op = Op::Wait;
+    let speed = (m.ai.mover.speed * m.attr(attr::MOVEMENT_SPEED)) as f32;
+    m.set_speed(speed);
+    if !m.on_ground {
+        return false;
+    }
+    let delay = state(m).jump_delay;
+    state(m).jump_delay = delay - 1;
+    if delay > 0 {
+        m.xxa = 0.0;
+        m.zza = 0.0;
+        m.set_speed(0.0);
+        return false;
+    }
+    let mut next = jump_delay(m);
+    if state(m).hasty {
+        next /= 3;
+    }
+    state(m).jump_delay = next;
+    m.ai.jump.jump();
+    true
+}
+
+/// The end of `AbstractCubeMob.tick`: whether the cube landed in this tick. Bedrock draws
+/// the squash and stretch from an event in the actor data (1 landed, 2 took off).
+pub(super) fn landed(m: &mut Mob) -> bool {
+    let (ground, was) = (m.on_ground, state(m).was_on_ground);
+    state(m).was_on_ground = ground;
+    if ground != was {
+        m.data.set_client_event(if ground { 1 } else { 2 });
+    }
+    ground && !was
+}
+
+/// `playSound(getSquishSound(), ..)`: how high a landing squish sounds.
+pub(super) fn squish_pitch(m: &mut Mob) -> f32 {
+    ((m.rng.float() - m.rng.float()) * 0.2 + 1.0) / 0.8
 }
 
 impl Cube {
@@ -113,11 +187,6 @@ impl Cube {
             (false, false) => ("entity.slime.squish", "squish.big"),
         }
     }
-    /// `getSoundPitch`.
-    fn sound_pitch(m: &mut Mob) -> f32 {
-        let adjust = if tiny(m) { 1.4 } else { 0.8 };
-        ((m.rng.float() - m.rng.float()) * 0.2 + 1.0) * adjust
-    }
     /// `dealDamage`: a touch hurts if the cube can reach and see its victim.
     fn deal_damage(&self, m: &mut Mob, cx: &mut Cx, t: &Ent) {
         if !m.alive() || !teams_allow(m, t) || !within_melee_range(m, t) || !line_of_sight(m, cx, t) {
@@ -146,7 +215,7 @@ impl Cube {
 }
 
 /// `doTeamsAllowDamage`.
-fn teams_allow(m: &Mob, t: &Ent) -> bool {
+pub fn teams_allow(m: &Mob, t: &Ent) -> bool {
     !(m.team.is_some() && m.team == t.team)
 }
 
@@ -198,7 +267,7 @@ impl Goal for CubeAttack {
 }
 
 /// `CubeMobFloatGoal`: hop up out of water and lava.
-struct CubeFloat;
+pub(super) struct CubeFloat;
 
 impl Goal for CubeFloat {
     fn flags(&self) -> u8 {
@@ -220,7 +289,7 @@ impl Goal for CubeFloat {
 }
 
 /// `CubeMobKeepOnJumpingGoal`.
-struct KeepOnJumping;
+pub(super) struct KeepOnJumping;
 
 impl Goal for KeepOnJumping {
     fn flags(&self) -> u8 {
@@ -236,7 +305,8 @@ impl Goal for KeepOnJumping {
 }
 
 /// `CubeMobRandomDirectionGoal`: without a target, pick a new heading now and then.
-struct RandomDirection {
+#[derive(Default)]
+pub(super) struct RandomDirection {
     chosen: f32,
     next: i32,
 }
@@ -271,7 +341,7 @@ impl Behavior for Cube {
         m.ai.nav.can_float = true;
         m.ai.goals.add(1, CubeFloat);
         m.ai.goals.add(2, CubeAttack { tired: 0 });
-        m.ai.goals.add(4, RandomDirection { chosen: 0.0, next: 0 });
+        m.ai.goals.add(4, RandomDirection::default());
         m.ai.goals.add(5, KeepOnJumping);
         m.ai.targets.add(1, NearestAttackableTarget::players(true).selector(level_with));
         m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true));
@@ -300,43 +370,15 @@ impl Behavior for Cube {
         [0.0, m.height() - 0.015625 * size(m) as f64 * m.scale(), 0.0]
     }
     fn move_tick(&self, m: &mut Mob, cx: &mut Cx) {
-        // CubeMobMoveControl.tick: turn up to 90° a tick, and hop when on the ground.
-        let want = *state(m).0;
-        m.yaw = rotlerp(m.yaw, want, 90.0);
-        m.head_yaw = m.yaw;
-        m.body_yaw = m.yaw;
-        if m.ai.mover.op != Op::MoveTo {
-            m.zza = 0.0;
-            return;
-        }
-        m.ai.mover.op = Op::Wait;
-        let speed = (m.ai.mover.speed * m.attr(attr::MOVEMENT_SPEED)) as f32;
-        if !m.on_ground {
-            m.set_speed(speed);
-            return;
-        }
-        m.set_speed(speed);
-        let delay = *state(m).1;
-        *state(m).1 = delay - 1;
-        if delay > 0 {
-            m.xxa = 0.0;
-            m.zza = 0.0;
-            m.set_speed(0.0);
-            return;
-        }
-        let mut next = self.jump_delay(m);
-        if *state(m).2 {
-            next /= 3;
-        }
-        *state(m).1 = next;
-        m.ai.jump.jump();
-        let (volume, pitch) = (self.sound_volume(m), Self::sound_pitch(m));
-        let java = self.jump_sound(m);
-        if !m.silent {
-            cx.push(super::own_sound(m, java, "jump", volume, pitch));
+        if move_control(m, |m| self.jump_delay(m)) {
+            let (volume, pitch) = (self.sound_volume(m), sound_pitch(m));
+            let java = self.jump_sound(m);
+            if !m.silent {
+                cx.push(super::own_sound(m, java, "jump", volume, pitch));
+            }
         }
     }
-    fn jump_from_ground(&self, m: &mut Mob, cx: &Cx) -> bool {
+    fn jump_from_ground(&self, m: &mut Mob, cx: &mut Cx) -> bool {
         // No sprint boost and no keeping a faster rise; magma cubes hop higher with size.
         let boost = if self.magma { size(m) as f32 * 0.1 } else { 0.0 };
         m.vel[1] = (super::super::motion::jump_power(m, cx) + boost) as f64;
@@ -380,16 +422,14 @@ impl Behavior for Cube {
     }
     fn tick(&self, m: &mut Mob, cx: &mut Cx) {
         // The squish of a landing.
-        let (ground, was) = (m.on_ground, *state(m).3);
-        if ground && !was {
+        if landed(m) {
             let (java, bedrock) = self.squish_sound(m);
             let volume = self.sound_volume(m);
-            let pitch = ((m.rng.float() - m.rng.float()) * 0.2 + 1.0) / 0.8;
+            let pitch = squish_pitch(m);
             if !m.silent {
                 cx.push(super::own_sound(m, java, bedrock, volume, pitch));
             }
         }
-        *state(m).3 = ground;
     }
     fn touched_by_players(&self) -> bool {
         true
@@ -400,52 +440,66 @@ impl Behavior for Cube {
         }
     }
     fn removed_dead(&self, m: &mut Mob, cx: &mut Cx) {
-        // AbstractCubeMob.remove: a dead cube bigger than 1 splits into 2 to 4 half-size
-        // cubes around where it was.
-        let size = size(m);
-        if size <= 1 {
-            return;
-        }
-        let offset = m.width() as f32 / 2.0;
-        let half = size / 2;
-        let count = 2 + m.rng.int(3);
-        for i in 0..count {
-            let xd = ((i % 2) as f32 - 0.5) * offset;
-            let zd = ((i / 2) as f32 - 0.5) * offset;
-            let mut to = Mob::new(m.ty, 0, m.pos, SpawnReason::Triggered);
-            convert::common(m, &mut to, false);
-            set_size(&mut to, half, true);
-            to.pos = [m.pos[0] + xd as f64, m.pos[1] + 0.5, m.pos[2] + zd as f64];
-            to.old_pos = to.pos;
-            to.yaw = m.rng.float() * 360.0;
-            to.old_yaw = to.yaw;
-            to.head_yaw = to.yaw;
-            to.body_yaw = to.yaw;
-            to.pitch = 0.0;
-            cx.push(Action::Converted { from: m.id, team: m.team.clone(), mob: Spawned(Box::new(to)) });
+        if size(m) > 1 {
+            let count = 2 + m.rng.int(3);
+            split(m, cx, count, |_| {});
         }
     }
     fn loot_this(&self, m: &Mob, t: &mut This) {
         t.cube_size = Some(size(m));
     }
     fn save(&self, m: &Mob, c: &mut Compound) {
-        c.insert("Size", Tag::Int(size(m) - 1));
-        let was = match m.kind {
-            Kind::Cube { was_on_ground, .. } => was_on_ground,
-            _ => false,
-        };
-        c.insert("wasOnGround", Tag::Byte(was as i8));
+        save(m, c);
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        // Vanilla sets the size before the living data loads: saved attributes and health
-        // then win over the size's, and a cube without saved health has full health.
-        let size = c.int("Size").map_or(0, |v| v as i32);
-        set_size(m, size.saturating_add(1), false);
-        if let Some(l) = c.list("attributes") {
-            m.attrs.load_nbt(l);
-        }
-        let health = c.float("Health").map_or(m.max_health(), |h| h as f32);
-        m.set_health(health);
-        *state(m).3 = c.int("wasOnGround").unwrap_or(0) != 0;
+        load(m, c);
+    }
+}
+
+/// `AbstractCubeMob.addAdditionalSaveData`.
+pub(super) fn save(m: &Mob, c: &mut Compound) {
+    c.insert("Size", Tag::Int(size(m) - 1));
+    let was = match &m.kind {
+        Kind::Cube(s) => s.was_on_ground,
+        Kind::SulfurCube(s) => s.cube.was_on_ground,
+        _ => false,
+    };
+    c.insert("wasOnGround", Tag::Byte(was as i8));
+}
+
+/// `AbstractCubeMob.readAdditionalSaveData`.
+pub(super) fn load(m: &mut Mob, c: &Compound) {
+    // Vanilla sets the size before the living data loads: saved attributes and health
+    // then win over the size's, and a cube without saved health has full health.
+    let size = c.int("Size").map_or(0, |v| v as i32);
+    set_size(m, size.saturating_add(1), false);
+    if let Some(l) = c.list("attributes") {
+        m.attrs.load_nbt(l);
+    }
+    let health = c.float("Health").map_or(m.max_health(), |h| h as f32);
+    m.set_health(health);
+    state(m).was_on_ground = c.int("wasOnGround").unwrap_or(0) != 0;
+}
+
+/// `AbstractCubeMob.remove`: a dead cube bigger than 1 splits into `count` half-size cubes
+/// around where it was; `set_up` makes each what its type needs.
+pub(super) fn split(m: &mut Mob, cx: &mut Cx, count: i32, set_up: fn(&mut Mob)) {
+    let size = size(m);
+    let offset = m.width() as f32 / 2.0;
+    for i in 0..count {
+        let xd = ((i % 2) as f32 - 0.5) * offset;
+        let zd = ((i / 2) as f32 - 0.5) * offset;
+        let mut to = Mob::new(m.ty, 0, m.pos, SpawnReason::Triggered);
+        convert::common(m, &mut to, false);
+        set_size(&mut to, size / 2, true);
+        to.pos = [m.pos[0] + xd as f64, m.pos[1] + 0.5, m.pos[2] + zd as f64];
+        to.old_pos = to.pos;
+        to.yaw = m.rng.float() * 360.0;
+        to.old_yaw = to.yaw;
+        to.head_yaw = to.yaw;
+        to.body_yaw = to.yaw;
+        to.pitch = 0.0;
+        set_up(&mut to);
+        cx.push(Action::Converted { from: m.id, team: m.team.clone(), mob: Spawned(Box::new(to)) });
     }
 }

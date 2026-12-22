@@ -46,6 +46,8 @@ pub(super) enum Ib {
     Conduit,
     // item_use.rs
     Cauldron,
+    /// Beehives and bee nests (hives.rs).
+    Hive,
     Pumpkin,
     Light,
     Sponge,
@@ -91,6 +93,7 @@ fn table() -> &'static [Ib] {
                 "BrushableBlock" => Ib::Brushable,
                 "ConduitBlock" => Ib::Conduit,
                 "CauldronBlock" | "LayeredCauldronBlock" | "LavaCauldronBlock" => Ib::Cauldron,
+                "BeehiveBlock" => Ib::Hive,
                 "PumpkinBlock" => Ib::Pumpkin,
                 "LightBlock" => Ib::Light,
                 "SpongeBlock" => Ib::Sponge,
@@ -176,6 +179,7 @@ impl Sim {
             // A suspicious block has no click of its own: the brush does the work.
             Ib::Brushable | Ib::Conduit | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce => Use::Pass,
             Ib::Cauldron => self.cauldron_use(id, slot, pos, state),
+            Ib::Hive => self.hive_use(id, slot, pos, state),
             Ib::Pumpkin => self.pumpkin_use(id, slot, pos, state, face),
             Ib::Light => self.light_use(id, hand, pos, state),
         }

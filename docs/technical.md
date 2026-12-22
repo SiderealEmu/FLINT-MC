@@ -385,6 +385,17 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   the mob, `/data` and `/setblock` changes are picked up, mined spawners drop 15 to 43
   experience and the `spawner_blocks_work` game rule switches them off. Spawners with no
   player near cost one distance check per player each tick.
+- Bees and their hives (both editions), ported from vanilla 26.4.1's `Bee` and
+  `BeehiveBlockEntity`: bees gather nectar for twenty seconds at a flower, make crops grow on
+  the way home, stay two minutes in a hive with room and leave it with a level of honey,
+  except at night and in the rain. Shears and glass bottles, by hand or from a dispenser,
+  empty a full hive; without a campfire's smoke below it the bees come out angry, as they do
+  when the hive is broken or something burns beside it. A sting poisons, stays in the player
+  as a stinger and costs the bee its life. Silk Touch and creative mode keep the bees in the
+  item. A working hive lives among the spawners and is written back like them.
+- Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
+  voice, a bee's nectar and the like, defined and sent as Mojang's server does
+  (src/bedrock/properties.rs).
 - Trial spawners and vaults (both editions), ported from vanilla 26.4.1's `TrialSpawner`
   and `VaultBlockEntity`. A trial spawner looks for survival players in range and in
   sight once a second, makes the mobs of its normal or ominous configuration (inline or
@@ -641,7 +652,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
   installed on their side: plugin commands appear in both editions' command lists, and
   messages, titles, items, mobs, blocks, sounds and particles reach each edition as its own
-  packets. Plugins handle 30 kinds of events, most of them cancellable: logins, chat,
+  packets. Plugins handle more than 30 kinds of events, most of them cancellable: logins, chat,
   commands with tab completion, what players do (blocks, items, movement, sneaking, game
   modes, dimensions), mobs spawning, being hurt and dying, explosions, and blocks changing
   by themselves (growth, fire, fluids, redstone), which goes through one check at the
@@ -678,7 +689,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   into containers and take them out by the rules hoppers have, and show the cracks of a
   block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks
   on by itself and is told the pace that has them where the machine will be when its next
-  step is due.
+  step is due. A plugin block can hold items too: it then has a block entity whose type is
+  the block's own id, saved with the chunk and never sent to clients, and goes through the
+  same code as chests for screens, hoppers, comparators, commands and spilling. The plugin
+  is told once a tick of the blocks whose items changed, in a fixed order. A block can
+  have one property of its own (`lit`, `age`) beside the way it is turned, with pictures, a
+  model and light for each value: they are states like any other in the block tables, each
+  with a carrier of its own on Java and a permutation of the block's definition on Bedrock.
   A plugin also says what it wants on a player's screen without knowing the edition. A
   form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
   choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
@@ -1467,7 +1484,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (272 checks) and `bplugin.js` (138 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (248 checks) and `bplugin.js` (142 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1503,7 +1520,9 @@ identity, so a login naming a player who is already on the console is taken as a
   and no stop from the server, sees no second break effect, and cannot finish a dig
   sooner than the block allows; a grate and a drive shaft that is not drawn are sent as leaf
   states the pack gives their models, real leaves never are, and a rod turns in the
-  shaft's place until it is broken; on Bedrock the blocks are in StartGame's block list
+  shaft's place until it is broken; a gem crusher opens as a chest with its name, crushes
+  the ore put into it while its screen is open and glows meanwhile, is filled and emptied by hoppers and goes on
+  with its work after a reload; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For

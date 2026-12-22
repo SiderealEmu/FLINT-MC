@@ -10,6 +10,7 @@ pub mod monster;
 pub mod pos;
 pub mod tame;
 pub mod target;
+pub mod water;
 pub mod zombie;
 
 use super::nav::Navigation;

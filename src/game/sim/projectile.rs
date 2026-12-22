@@ -1150,7 +1150,11 @@ impl Sim {
         let hurt = self.projectile_hurt(m, owner, t, DamageKind::Arrow, damage as f32, push);
         if hurt {
             self.adv_arrow_hit(m, owner.filter(|o| o.player).map(|o| o.id), t.id, pierce > 0);
-            if !t.player && pierce == 0 {
+            if t.player && pierce == 0 {
+                if let Some(p) = self.players.get_mut(&t.id) {
+                    p.env.arrows += 1;
+                }
+            } else if pierce == 0 {
                 if let Some(mm) = self.mobs.list.get_mut(&t.id).filter(|mm| mm.t.has(MobType::LIVING)) {
                     let n = mm.data.int(meta::LIVING_ENTITY_ARROW_COUNT);
                     mm.data.set_int(meta::LIVING_ENTITY_ARROW_COUNT, n + 1);
@@ -1839,6 +1843,15 @@ impl Sim {
         self.explode_as(at, power, false, super::explosion::Interaction::Trigger, Some(m.id), owner.map(|o| o.id), blast);
     }
 
+    /// Entity event 3 of thrown items: the bits of a broken snowball, egg or ice ball.
+    fn thrown_item_breaks(&mut self, m: &Mob, pos: [f64; 3]) {
+        self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: 3 }]));
+        if let Some(p) = pj::proj(m) {
+            let item = p.item.clone();
+            self.broadcast_near(pos, 64.0, Event::BedrockItemBreak { pos, item });
+        }
+    }
+
     /// What a thrown item does when it hits (`onHitEntity`, `onHitBlock`, `onHit`).
     fn throwable_hit(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) {
         if let Hit::Entity(t, _) = hit {
@@ -1868,7 +1881,7 @@ impl Sim {
                         self.hatch_chick(m.pos, m.yaw, item);
                     }
                 }
-                self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: 3 }]));
+                self.thrown_item_breaks(m, pos);
                 m.removed = true;
             }
             ty::ENDER_PEARL => {
@@ -1896,9 +1909,10 @@ impl Sim {
             }
             _ => {
                 if m.t.name == "ice_ball" {
-                    self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: 3 }]));
+                    self.thrown_item_breaks(m, pos);
                     let pitch = 0.4 / (fastrand::f32() * 0.4 + 0.8);
                     self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.ice_ball.break", bedrock: "", pos, volume: 0.5, pitch });
+                    self.broadcast_near(pos, 16.0, Event::LevelSound { pos, name: "land", extra: -1, state: 0, entity: "minecraft:ice_ball" });
                 }
                 m.removed = true;
             }

@@ -1721,7 +1721,7 @@ impl Play {
 
     /// How a player looks: burning, sneaking, sprinting, swimming, invisible, glowing and
     /// gliding (shared flags), its pose, the shivering in powder snow, the swirling particles
-    /// and whether they are faint (ambient). Like vanilla's dirty entity data, only what
+    /// and whether they are faint (ambient), the arrows and stingers stuck in it. Like vanilla's dirty entity data, only what
     /// changed since this client was last told goes out.
     fn look(&mut self, id: i32, look: &Arc<crate::game::effect::Look>) {
         // Without an earlier look the client has the defaults (health 1.0).
@@ -1735,7 +1735,8 @@ impl Play {
         let send_health = old.health != look.health;
         let send_particles = old.particles != look.particles;
         let send_ambient = old.ambient != look.ambient;
-        if !(send_flags || send_pose || send_frozen || send_health || send_particles || send_ambient) {
+        let (send_arrows, send_stingers) = (old.arrows != look.arrows, old.stingers != look.stingers);
+        if !(send_flags || send_pose || send_frozen || send_health || send_particles || send_ambient || send_arrows || send_stingers) {
             return;
         }
         self.c.send(cb::SET_ENTITY_DATA, |b| {
@@ -1775,6 +1776,16 @@ impl Play {
                 b.u8(11); // LivingEntity.DATA_EFFECT_AMBIENCE_ID
                 b.var(ser::BOOLEAN);
                 b.bool(look.ambient);
+            }
+            if send_arrows {
+                b.u8(12); // LivingEntity.DATA_ARROW_COUNT_ID
+                b.var(ser::INT);
+                b.var(look.arrows);
+            }
+            if send_stingers {
+                b.u8(13); // LivingEntity.DATA_STINGER_COUNT_ID
+                b.var(ser::INT);
+                b.var(look.stingers);
             }
             b.u8(0xff);
         });
@@ -2508,7 +2519,7 @@ impl Play {
                 }
             }
             Event::BlockEntityData { x, y, z, ty, data, .. } => {
-                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                if !crate::data::block_entities::of_plugin(ty) && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     let tag = crate::world::encode::java_update_tag(ty, data);
                     let id = ids::BLOCK_ENTITY_TYPES.iter().position(|t| t == ty).unwrap_or(0);
                     self.c.send(cb::BLOCK_ENTITY_DATA, |b| {
@@ -2537,7 +2548,7 @@ impl Play {
                 });
             }
             // Bedrock-only sounds and block events.
-            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::BedrockLevelEventNbt { .. } | Event::PistonArm { .. } | Event::DragonParts { .. } => {}
+            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::BedrockItemBreak { .. } | Event::BedrockLevelEventNbt { .. } | Event::PistonArm { .. } | Event::DragonParts { .. } => {}
             Event::Sound { java, pos, volume, pitch, .. } => {
                 if !java.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.c.send(cb::SOUND, |b| {
