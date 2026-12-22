@@ -209,13 +209,9 @@ impl Sim {
         if id == target || p.dead || p.gamemode == 3 || t.gamemode == 3 {
             return;
         }
-        // isWithinEntityInteractionRange(box, 3.0), as for mobs.
-        let eye = p.eye();
-        let bb = t.bb();
-        let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let item = &p.inv.slots[slot];
-        if d2 >= 6.0 * 6.0 || item.is_empty() || item.info().name != "shears" {
+        if !p.reaches_entity(&t.bb(), 3.0) || item.is_empty() || item.info().name != "shears" {
             return;
         }
         let creative = p.gamemode == 1;

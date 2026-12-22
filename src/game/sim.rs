@@ -152,6 +152,8 @@ mod push_tests;
 #[cfg(test)]
 mod loot_tests;
 #[cfg(test)]
+mod mob_use_tests;
+#[cfg(test)]
 mod melee_tests;
 mod mobs;
 mod time;
@@ -1400,13 +1402,7 @@ impl Sim {
                     MenuKind::Mount { columns, .. } => m.alive() && mob::gear::columns(m) == columns as usize,
                     _ => true,
                 };
-                let near = self.mobs.list.get(v).filter(|m| !m.removed && kept(m)).is_some_and(|m| {
-                    let reach = if p.gamemode == 1 { 5.0 } else { 3.0 } + 4.0;
-                    let eye = p.eye();
-                    let bb = m.bb();
-                    let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
-                    d2 < reach * reach
-                });
+                let near = self.mobs.list.get(v).filter(|m| !m.removed && kept(m)).is_some_and(|m| p.reaches_entity(&m.bb(), 4.0));
                 if p.dead || !near {
                     close.push(p.snap.id);
                 }
@@ -1419,12 +1415,13 @@ impl Sim {
                 }
                 continue;
             };
-            let pos = &p.snap.pos;
-            let (dx, dy, dz) = (x as f64 + 0.5 - pos.x, y as f64 + 0.5 - pos.y, z as f64 + 0.5 - pos.z);
+            // `Container.stillValidBlockEntity`: the block (both of a double chest) within the
+            // player's block reach plus four blocks.
+            let far = p.menu.sources.iter().any(|s| matches!(*s, Store::Block(at) if !p.reaches_block(at, 4.0)));
             let kind = p.menu.kind;
             let here = |x: i32, y: i32, z: i32| menu::screen_of(registry().block_of(world.get_block(x, y, z)).name).is_some_and(|k| k.same(kind));
             let gone = !here(x, y, z) || p.menu.sources.iter().any(|s| matches!(*s, Store::Block([sx, sy, sz]) if !here(sx, sy, sz)));
-            if p.dead || dx * dx + dy * dy + dz * dz > 64.0 || gone {
+            if p.dead || far || !p.reaches_block([x, y, z], 4.0) || gone {
                 close.push(p.snap.id);
             }
         }
@@ -4538,19 +4535,7 @@ fn pos_f([x, y, z]: [i32; 3]) -> [f64; 3] {
 /// `Player.canInteractWithBlock(pos, buffer)`: from the eyes to the block's cube, within
 /// the player's block reach plus the server's buffer ([combat] block_reach_buffer).
 fn in_reach(p: &Player, x: i32, y: i32, z: i32, buffer: f64) -> bool {
-    let e = p.eye();
-    let lo = [x as f64, y as f64, z as f64];
-    let d = [0, 1, 2].map(|i| (lo[i] - e[i]).max(0.0).max(e[i] - lo[i] - 1.0));
-    let creative = p.gamemode == 1;
-    // Vanilla gives creative players +0.5 on the attribute. A Bedrock client reaches
-    // further than a Java one by itself (5 blocks, and 12 in creative): what its own client
-    // lets it do must not be refused.
-    let mut reach = p.attr(mob::types_gen::attr::BLOCK_INTERACTION_RANGE) + if creative { 0.5 } else { 0.0 };
-    if p.snap.edition == Edition::Bedrock {
-        reach = reach.max(if creative { 12.0 } else { 5.0 });
-    }
-    let r = reach + buffer;
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < r * r && y >= crate::world::min_y()
+    y >= crate::world::min_y() && p.reaches_block([x, y, z], buffer)
 }
 
 /// Vanilla `BlockBehaviour.getDestroyProgress`: the fraction of a block mined per tick.

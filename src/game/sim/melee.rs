@@ -71,10 +71,7 @@ pub(super) fn distance_to_box(p: [f64; 3], b: &Aabb) -> f64 {
 /// `Player.isWithinEntityInteractionRange(box, buffer)`: from the eyes to the target's box,
 /// within the player's entity reach (3 blocks, creative 5) plus the rules' buffer.
 pub(super) fn in_entity_reach(p: &Player, bb: &Aabb, rules: &Rules) -> bool {
-    // Vanilla gives creative players a +2 modifier on the attribute.
-    let creative = if p.gamemode == 1 { 2.0 } else { 0.0 };
-    let reach = p.attr(mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + creative + rules.reach_buffer;
-    distance_to_box(p.eye(), bb) < reach
+    p.reaches_entity(bb, rules.reach_buffer)
 }
 
 /// A player moved: what vanilla's server remembers of it for knockback and sweeping.

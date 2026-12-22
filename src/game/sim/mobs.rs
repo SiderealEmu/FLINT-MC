@@ -1816,12 +1816,7 @@ impl Sim {
         if m.removed {
             return;
         }
-        // isWithinEntityInteractionRange(box, 3.0): the interaction range (3) plus 3 blocks
-        // from the eyes to the nearest point of the mob's box.
-        let eye = p.eye();
-        let bb = m.bb();
-        let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
-        if d2 >= 6.0 * 6.0 {
+        if !p.reaches_entity(&m.bb(), 3.0) {
             return;
         }
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };

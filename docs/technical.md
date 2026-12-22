@@ -1495,6 +1495,12 @@ identity, so a login naming a player who is already on the console is taken as a
   a few hundred times in eight ways (by hand, with Looting, with Fire Aspect, on fire, by
   lightning, by nobody, armed and armoured, as babies), counts what lies there and adds up the
   experience, on both servers in a frozen game, and names the averages that differ.
+- **Items used on mobs.** [`tools/parity/interact_sweep.py`](../tools/parity/interact_sweep.py)
+  puts one of each kind of mob around a player with a long arm in a frozen game and has him use
+  each of the 1,690 items on all of them at once (three minutes): wild, babies, tame, nearly
+  dead, and while sneaking. What changes in the saved data and what is heard at each mob is
+  written down; then every pair that did anything is played again one at a time with a survival
+  player, and compared with the stack he has left.
 - **Boats.** [`tools/parity/entity_run.py`](../tools/parity/entity_run.py) plays the same
   scenario on a vanilla 26.4.1 server and on Flint over RCON, stepping the game one tick at
   a time and reading every entity's position and velocity

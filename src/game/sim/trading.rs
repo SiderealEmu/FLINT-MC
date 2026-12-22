@@ -222,11 +222,7 @@ impl Sim {
         if villager::trading(m) != Some(player) || p.dead {
             return false;
         }
-        let reach = if p.gamemode == 1 { 5.0 } else { 3.0 } + 4.0;
-        let eye = p.eye();
-        let bb = m.bb();
-        let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
-        d2 < reach * reach
+        p.reaches_entity(&m.bb(), 4.0)
     }
 
     /// `ServerboundSelectTradePacket`: the player picked a trade in the list; its price

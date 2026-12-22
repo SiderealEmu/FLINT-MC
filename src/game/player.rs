@@ -3,7 +3,7 @@
 
 use super::inventory::{self, Inventory};
 use super::item::ItemStack;
-use super::{EventTx, PlayerSnapshot, Pos};
+use super::{Edition, EventTx, PlayerSnapshot, Pos};
 use crate::nbt::{self, Compound, Tag};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -544,6 +544,42 @@ impl Player {
 
     pub fn eye(&self) -> [f64; 3] {
         [self.snap.pos.x, self.snap.pos.y + self.eye_height(), self.snap.pos.z]
+    }
+
+    /// `entityInteractionRange`: how far it reaches to mobs. (Vanilla gives creative players
+    /// +2 on the attribute, and +0.5 for blocks.)
+    pub fn entity_reach(&self) -> f64 {
+        self.attr(super::mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + if self.gamemode == 1 { 2.0 } else { 0.0 }
+    }
+
+    /// `blockInteractionRange`. A Bedrock client reaches further than a Java one by itself (5
+    /// blocks, and 12 in creative): what its own client lets it do must not be refused.
+    pub fn block_reach(&self) -> f64 {
+        let creative = self.gamemode == 1;
+        let reach = self.attr(super::mob::types_gen::attr::BLOCK_INTERACTION_RANGE) + if creative { 0.5 } else { 0.0 };
+        match self.snap.edition {
+            Edition::Bedrock => reach.max(if creative { 12.0 } else { 5.0 }),
+            Edition::Java => reach,
+        }
+    }
+
+    /// `isWithinEntityInteractionRange(box, buffer)`: from the eyes to the nearest point of the
+    /// box.
+    pub fn reaches_entity(&self, bb: &super::physics::Aabb, buffer: f64) -> bool {
+        self.near(bb, self.entity_reach() + buffer)
+    }
+
+    /// `isWithinBlockInteractionRange(pos, buffer)`.
+    pub fn reaches_block(&self, pos: [i32; 3], buffer: f64) -> bool {
+        let min = pos.map(|c| c as f64);
+        self.near(&super::physics::Aabb { min, max: min.map(|c| c + 1.0) }, self.block_reach() + buffer)
+    }
+
+    /// Whether the box is less than this far from the eyes.
+    fn near(&self, bb: &super::physics::Aabb, far: f64) -> bool {
+        let eye = self.eye();
+        let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
+        d2 < far * far
     }
 
     /// Award a statistic at the player's next tick (for code without the game at hand).
