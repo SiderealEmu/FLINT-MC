@@ -609,6 +609,10 @@ async fn login(
     if let Some(table) = plugin_blocks::companion_table() {
         c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&table));
     }
+    // How plugins want the world to look, for the same mod.
+    if let Some(look) = crate::plugin::content::get().and_then(|c| c.look_payload()) {
+        c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&look));
+    }
     if let Some(link) = &shared.bug_report_link {
         // One known link: Either.left(BUG_REPORT = 0), then the address.
         c.send(cb::CFG_SERVER_LINKS, |b| {

@@ -17,6 +17,10 @@ plugins add, through the resource pack the server sends. With the mod, those blo
 - see-through blocks let no leaves fall and drip no rain (without the mod the game takes
   them for leaves).
 
+A server can also give the world a **look** of its own: sunlight with shadows, a sky and mist in
+its colours, water, metal that shines. That part needs [Iris](https://modrinth.com/mod/iris) (see
+[The server's look](#the-servers-look)); everything above works without it.
+
 The mod changes nothing on other servers, and nothing for players without it on a Flint
 server. It adds nothing to the game's registries: Flint still shows each plugin block as a
 spare state of a vanilla block with the plugin's model from the pack, and the mod tells the
@@ -27,6 +31,9 @@ game what that state really is.
 1. Install [Fabric Loader](https://fabricmc.net/use/) 0.18.4 or newer for Minecraft
    26.4.1. Fabric API is not needed.
 2. Put `flint-companion-<version>.jar` into the game's `mods` folder.
+3. For the server's look, put [Iris](https://modrinth.com/mod/iris) and
+   [Sodium](https://modrinth.com/mod/sodium) for 26.4 there too. Iris 1.12.5 needs Fabric Loader
+   0.19 or newer.
 
 To check that it works, join a Flint server whose plugins add blocks: the game's log
 says `The server has N plugin blocks`, and the server's log (at debug level) says the
@@ -80,18 +87,43 @@ in the table: the server does the digging of those for every player. A table of 
 knows is skipped and not answered, so an old mod on a newer server just leaves the player
 with the no-mod behaviour.
 
+## The server's look
+
+When a plugin sets a look (`Content::look`, see the
+[SDK's README](../plugin-sdk/README.md#files-of-your-own-in-the-resource-packs)), the server sends
+the settings on the channel `flint:look` while the player joins: a version (1), how many settings
+there are, and each one's name and value as two strings. The mod has shaders of its own
+(`src/main/resources/flint_look`, written for Flint); it puts the settings into them, writes them to
+`shaderpacks/Flint`, and has Iris use them.
+
+- When the player leaves, the shaders they had before (or none) come back.
+- A player who uses other shaders keeps those.
+- Turned off with Iris' key (K) or in its screen, the look is off on the next join as well. The
+  screen also has four levels of quality and switches for single effects.
+- The server sends numbers, never programs. A setting the mod does not know, or that is not as
+  many numbers as it should be, keeps its default. All of them, with the defaults, are in
+  [`look.defaults`](src/main/resources/flint_look/look.defaults).
+- Block pictures in the server's pack can come with a `_n` and an `_s` picture in the
+  [labPBR](https://shaderlabs.org/wiki/LabPBR_Material_Standard) 1.3 format, for relief and shine.
+- The shaders need OpenGL 3.3, so they are made to work on a Mac too.
+
+## The hooks
+
 The hooks (all in `src/main/java/.../mixin`): the codec every custom payload goes through
-(to read and write the two payloads), the configuration packet listener (to take the
+(to read and write the payloads), the configuration packet listener (to take the
 table and answer it, and to forget the last server's blocks when a new connection
 starts), a block state's hardness, tool need, light and sounds, an item's digging
 speed and right-tool check for a plugin block, and the small things a block does by itself
-near the player (falling leaves, rain dripping through, sparks on a rod).
+near the player (falling leaves, rain dripping through, sparks on a rod). One more tells when the
+player leaves a server, to put the shaders back.
 
 ## Status
 
 It compiles against the 26.4.1 client, every hook is checked to exist there, and the
 server side is tested by a scripted client that plays the mod's part
-(`tools/plugin_bot.py`). It has **not been run in a real game yet**: the first real test is
-a player installing it.
+(`tools/plugin_bot.py`). It has been run in the official 26.4.1 game on Linux with Fabric Loader
+0.20.1, alone and with Iris 1.12.5 and Sodium 0.9.4: the game starts, joins, reads the block table
+and shows the look. That was drawn by the processor, so nothing is known yet about speed, and
+digging was only tried by the scripted client. No player has tried it so far.
 
 Licensed like Flint: MIT or Apache-2.0, at your choice.

@@ -30,6 +30,7 @@ pub mod loot;
 pub mod mobs;
 pub mod models;
 pub mod net;
+pub mod pack_files;
 pub mod perms;
 pub mod pictures;
 pub mod recipes;

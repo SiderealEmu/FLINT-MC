@@ -66,7 +66,7 @@ pub use bindings::flint::plugin::types::{
 pub use bindings::flint::plugin::types::{
     BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemUse, MenuKeeping, MessagePart,
     NameTag, NewWorld, Objective, OpenSlot, ScorePlace, ServerList, Shot, SlotUse, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team,
-    TeamSide, TeleportCause, TextColour, WorldGround,
+    LookSetting, PackEdition, PackFile, TeamSide, TeleportCause, TextColour, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -1233,7 +1233,7 @@ impl Entity {
 
 impl Content {
     /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land`,
-    /// `world_file`, `sound` and `mob`.
+    /// `world_file`, `sound`, `mob`, `java_file`, `bedrock_file` and `look`.
     pub fn new() -> Content {
         Content {
             items: Vec::new(),
@@ -1247,7 +1247,26 @@ impl Content {
             world_files: Vec::new(),
             sounds: Vec::new(),
             mobs: Vec::new(),
+            pack_files: Vec::new(),
+            look: Vec::new(),
         }
+    }
+    /// A file in the resource pack of Java players, by its path below `assets/`
+    /// (`minecraft/textures/block/stone.png`).
+    pub fn java_file(mut self, path: &str, contents: impl Into<Vec<u8>>) -> Content {
+        self.pack_files.push(PackFile { edition: PackEdition::Java, path: path.into(), contents: contents.into() });
+        self
+    }
+    /// A file in the resource pack of Bedrock players, by its path there
+    /// (`textures/blocks/stone.png`).
+    pub fn bedrock_file(mut self, path: &str, contents: impl Into<Vec<u8>>) -> Content {
+        self.pack_files.push(PackFile { edition: PackEdition::Bedrock, path: path.into(), contents: contents.into() });
+        self
+    }
+    /// Something about how the world looks, for Java players with the companion mod.
+    pub fn look(mut self, name: &str, value: impl std::fmt::Display) -> Content {
+        self.look.push(LookSetting { name: name.into(), value: value.to_string() });
+        self
     }
     /// A data pack file, by its path below `data/` (`gems/worldgen/biome/cave.json`). It
     /// takes the place of the game's own file there, if there is one.

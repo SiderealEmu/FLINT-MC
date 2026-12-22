@@ -567,6 +567,8 @@ impl Runtime {
                 out.sounds.extend(c.sounds.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.mobs.extend(c.mobs.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.pictures |= c.pictures;
+                out.pack_files.extend(c.pack_files.into_iter().map(|f| (p.info.id.clone(), f)));
+                out.look.extend(c.look.into_iter().map(|s| (p.info.id.clone(), s)));
             }
         }
         // As they start, not as they are asked: what a plugin needs comes before it.

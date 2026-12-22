@@ -931,6 +931,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   unread), the mod answers, and from then on the player's game treats each carrier state
   as the plugin block (hardness, tool, sounds, light), so it digs it itself and the server
   only checks the time, as for any block.
+  A plugin can add files of its own to both packs (`src/plugin/pack_files.rs`): Flint checks their
+  paths and that JSON and PNG are what they say, its own files win, and of two plugins the first
+  one counts. The Bedrock pack declares `pbr`, without which players cannot turn Vibrant Visuals
+  on while they are on the server. Look settings, names with numbers, go to Java players on
+  `flint:look` before they join; the companion mod puts them into its own shaders.
   For machines a plugin can follow a line to the first block or entity on it, put items
   into containers and take them out by the rules hoppers have, and show the cracks of a
   block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks
