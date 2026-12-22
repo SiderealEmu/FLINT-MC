@@ -9,6 +9,7 @@ use super::fluid::{self, Fluid};
 use super::kinds::steps;
 use super::types_gen::{attr, base};
 use super::view::{self, BlockView};
+use super::way::{Cells, Move};
 use super::{Cx, DEG, Damage, FluidContact, Mob, combat, cos, sin};
 use crate::data::blocks::{flag as bflag, registry};
 use crate::data::items::block_extra;
@@ -609,9 +610,9 @@ pub fn do_move(m: &mut Mob, cx: &mut Cx, mut d: [f64; 3]) {
         if m.moves.len() >= 100 {
             let a = m.moves.remove(0);
             let b = m.moves.remove(0);
-            m.moves.insert(0, (a.0, b.1));
+            m.moves.insert(0, Move { from: a.from, to: b.to, asked: None });
         }
-        m.moves.push((from, m.pos));
+        m.moves.push(Move { from, to: m.pos, asked: Some(d) });
     }
     let xc = !mth_equal(d[0], mv[0]);
     let zc = !mth_equal(d[2], mv[2]);
@@ -1329,6 +1330,14 @@ pub fn inside_shape_for(state: u16, sp: Special, fallen: f64) -> Option<[f64; 6]
     if sp == Special::PowderSnow && fallen > 2.5 { Some([0.0, 0.0, 0.0, 1.0, 0.9_f32 as f64, 1.0]) } else { inside_shape(state, sp) }
 }
 
+/// Vanilla `1.0E-5F`, the shrink of the box that checks the blocks an entity is inside.
+const INSIDE_EPS: f64 = 1.0e-5_f32 as f64;
+
+fn only_air(v: &dyn BlockView, b: &Aabb) -> bool {
+    let (lo, hi) = (b.min.map(|c| c.floor() as i32), b.max.map(|c| c.floor() as i32));
+    (lo[1]..=hi[1]).all(|y| (lo[2]..=hi[2]).all(|z| (lo[0]..=hi[0]).all(|x| registry().info(v.block(x, y, z)).has(bflag::AIR))))
+}
+
 /// `Entity.checkInsideBlocks` and `applyEffectsFromBlocks`.
 pub fn block_effects(m: &mut Mob, cx: &mut Cx) {
     block_effects_with(m, cx, None, true);
@@ -1336,7 +1345,7 @@ pub fn block_effects(m: &mut Mob, cx: &mut Cx) {
 
 /// `applyEffectsFromBlocks(movements, accumulateFallDistance)`: the block effects along
 /// `moves` (None: the moves recorded this tick), counting the way down as a fall or not.
-pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<([f64; 3], [f64; 3])>>, accumulate_fall: bool) {
+pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<Move>>, accumulate_fall: bool) {
     // `isAffectedByBlocks`: a vex, which flies through blocks, still feels them.
     if m.removed || (m.no_physics && m.ty != super::types_gen::id::VEX) {
         return;
@@ -1348,11 +1357,11 @@ pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<([f64; 3],
     };
     if !recorded {
     } else if moves.is_empty() {
-        moves.push((m.old_pos, m.pos));
+        moves.push(Move { from: m.old_pos, to: m.pos, asked: None });
     } else {
-        let last = moves.last().unwrap().1;
+        let last = moves.last().unwrap().to;
         if len2([last[0] - m.pos[0], last[1] - m.pos[1], last[2] - m.pos[2]]) > 9.9999994e-11_f32 as f64 {
-            moves.push((last, m.pos));
+            moves.push(Move { from: last, to: m.pos, asked: None });
         }
     }
     let ep = on_pos_legacy(m, cx.view);
@@ -1366,63 +1375,63 @@ pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<([f64; 3],
     let mut inside = Inside::default();
     let mut visited: Vec<[i32; 3]> = Vec::new();
     let (w, h) = (m.width(), m.height());
-    for &(from, to) in &moves {
-        let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-        let at_to = deflate(&Aabb::at(to, w, h), 1.0e-5_f32 as f64);
-        let at_from = Aabb::at(from, w, h);
-        let area = expand_towards(&deflate(&at_from, 1.0e-5_f32 as f64), d);
-        let moved_far = len2(d) > 0.9999900000002526f64.powi(2);
-        let (x0, x1) = (area.min[0].floor() as i32, area.max[0].floor() as i32);
-        let (y0, y1) = (area.min[1].floor() as i32, area.max[1].floor() as i32);
-        let (z0, z1) = (area.min[2].floor() as i32, area.max[2].floor() as i32);
-        for x in x0..=x1 {
-            for y in y0..=y1 {
-                for z in z0..=z1 {
-                    let p = [x, y, z];
-                    let cell = Aabb { min: [x as f64, y as f64, z as f64], max: [x as f64 + 1.0, y as f64 + 1.0, z as f64 + 1.0] };
-                    if len2(d) >= (1.0e-5f64).powi(2) && !swept_hits(&deflate(&at_from, 1.0e-5_f32 as f64), d, &cell) && !cell.intersects(&at_to) {
-                        continue;
-                    }
-                    let s = cx.view.block(x, y, z);
-                    if registry().info(s).has(bflag::AIR) {
-                        continue;
-                    }
-                    let sp = blocks::special(s);
-                    let in_block = match inside_shape_for(s, sp, m.fall_distance) {
-                        None => true,
-                        Some(b) => {
-                            let o = Aabb { min: [x as f64 + b[0], y as f64 + b[1], z as f64 + b[2]], max: [x as f64 + b[3], y as f64 + b[4], z as f64 + b[5]] };
-                            swept_hits(&at_from, d, &o)
-                        }
-                    };
-                    let f = fluid::of(s);
-                    let in_fluid = !f.is_empty() && {
-                        let top = fluid_height(cx.view, f, x, y, z) as f64;
-                        let o = Aabb { min: [x as f64, y as f64, z as f64], max: [x as f64 + 1.0, y as f64 + top, z as f64 + 1.0] };
+    for part in &moves {
+        // Most of the time there is nothing but air on the way.
+        let whole = [part.to[0] - part.from[0], part.to[1] - part.from[1], part.to[2] - part.from[2]];
+        if only_air(cx.view, &expand_towards(&Aabb::at(part.from, w, h), whole)) {
+            continue;
+        }
+        for (from, to) in part.parts() {
+            let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+            let at_to = deflate(&Aabb::at(to, w, h), INSIDE_EPS);
+            let at_from = Aabb::at(from, w, h);
+            let moved_far = len2(d) > 0.9999900000002526f64.powi(2);
+            let straight = d.iter().filter(|&&c| c != 0.0).count() <= 1;
+            for [x, y, z] in Cells::on_way(&at_to, d).into_iter().flatten() {
+                let p = [x, y, z];
+                let s = cx.view.block(x, y, z);
+                if registry().info(s).has(bflag::AIR) || visited.contains(&p) {
+                    continue;
+                }
+                let cell = Aabb { min: [x as f64, y as f64, z as f64], max: [x as f64 + 1.0, y as f64 + 1.0, z as f64 + 1.0] };
+                if !straight && !swept_hits(&deflate(&at_from, INSIDE_EPS), d, &cell) && !cell.intersects(&at_to) {
+                    continue;
+                }
+                let sp = blocks::special(s);
+                let in_block = match inside_shape_for(s, sp, m.fall_distance) {
+                    None => true,
+                    Some(b) => {
+                        let o = Aabb { min: [x as f64 + b[0], y as f64 + b[1], z as f64 + b[2]], max: [x as f64 + b[3], y as f64 + b[4], z as f64 + b[5]] };
                         swept_hits(&at_from, d, &o)
-                    };
-                    if !(in_block || in_fluid) || visited.contains(&p) {
-                        continue;
                     }
-                    visited.push(p);
-                    if in_block {
-                        let precise = moved_far || at_to.intersects(&cell);
-                        entity_inside(m, cx, &mut inside, p, s, sp, precise);
-                        // Falling through ladders, vines, cobwebs and berry bushes resets falls.
-                        if (blocks::climbable(s) || matches!(sp, Special::SweetBerryBush | Special::Cobweb)) && segment_hits(from, to, &cell) {
-                            m.fall_distance = 0.0;
-                        }
+                };
+                let f = fluid::of(s);
+                let in_fluid = !f.is_empty() && {
+                    let top = fluid_height(cx.view, f, x, y, z) as f64;
+                    let o = Aabb { min: cell.min, max: [cell.max[0], y as f64 + top, cell.max[2]] };
+                    swept_hits(&at_from, d, &o)
+                };
+                if !(in_block || in_fluid) {
+                    continue;
+                }
+                visited.push(p);
+                if in_block {
+                    let precise = moved_far || at_to.intersects(&cell);
+                    entity_inside(m, cx, &mut inside, p, s, sp, precise);
+                    // Falling through ladders, vines, cobwebs and berry bushes resets falls.
+                    if (blocks::climbable(s) || matches!(sp, Special::SweetBerryBush | Special::Cobweb)) && segment_hits(from, to, &cell) {
+                        m.fall_distance = 0.0;
                     }
-                    if in_fluid {
-                        if f.is_water() {
-                            m.water.touched = true;
-                            inside.on[EXTINGUISH] = true;
-                        } else {
-                            m.lava.touched = true;
-                            inside.on[CLEAR_FREEZE] = true;
-                            inside.on[LAVA_IGNITE] = true;
-                            inside.after.push((LAVA_IGNITE, After::LavaHurt));
-                        }
+                }
+                if in_fluid {
+                    if f.is_water() {
+                        m.water.touched = true;
+                        inside.on[EXTINGUISH] = true;
+                    } else {
+                        m.lava.touched = true;
+                        inside.on[CLEAR_FREEZE] = true;
+                        inside.on[LAVA_IGNITE] = true;
+                        inside.after.push((LAVA_IGNITE, After::LavaHurt));
                     }
                 }
             }
@@ -1431,7 +1440,7 @@ pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<([f64; 3],
     inside.apply(m, cx);
     if accumulate_fall {
         // updateFallDistanceAndCheckFallDamage
-        let dy: f64 = moves.iter().map(|(f, t)| t[1] - f[1]).sum();
+        let dy: f64 = moves.iter().map(|v| v.to[1] - v.from[1]).sum();
         if dy < 0.0 {
             m.fall_distance -= dy;
         }

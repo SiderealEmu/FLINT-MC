@@ -516,9 +516,10 @@ pub trait Behavior: Sync + Send {
     fn jump_from_ground(&self, m: &mut Mob, cx: &mut Cx) -> bool {
         false
     }
-    /// `jumpInLiquid` (`lava` when only lava is deep enough).
+    /// `jumpInLiquid` (`lava` when only lava is deep enough). Those whose way never leads
+    /// through water leap out of it.
     fn jump_in_liquid(&self, m: &mut Mob, lava: bool) {
-        m.vel[1] += 0.04_f32 as f64;
+        m.vel[1] += if m.ai.nav.can_float { 0.04_f32 as f64 } else { 0.3 };
     }
     /// Replace `LivingEntity.aiStep` (and `Mob.aiStep`) entirely: the ender dragon flies by
     /// its own rules. Return true when handled.

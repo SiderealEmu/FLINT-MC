@@ -155,6 +155,8 @@ mod loot_tests;
 #[cfg(test)]
 mod mob_use_tests;
 #[cfg(test)]
+mod mob_fall_tests;
+#[cfg(test)]
 mod melee_tests;
 mod mobs;
 mod time;
@@ -478,7 +480,7 @@ struct Entity {
     on_fire: bool,
     /// The moves its block effects followed last (`finalMovementsThisTick`): a resting item
     /// feels them again (`applyEffectsFromBlocksForLastMovements`).
-    moves: Vec<item_motion::Move>,
+    moves: Vec<crate::game::mob::way::Move>,
     /// Vanilla `tickCount`: ticks since it was made or loaded.
     ticks: u32,
     /// The water and lava it is in (`EntityFluidInteraction`).

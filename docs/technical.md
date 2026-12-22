@@ -1522,6 +1522,15 @@ identity, so a login naming a player who is already on the console is taken as a
   dead, and while sneaking. What changes in the saved data and what is heard at each mob is
   written down; then every pair that did anything is played again one at a time with a survival
   player, and compared with the stack he has left.
+- **Mobs in blocks.** [`tools/parity/place_sweep.py`](../tools/parity/place_sweep.py) leaves one
+  of each kind, without wits of its own, in 27 kinds of places (sun, rain, water, lava, both
+  fires, magma, cactus, powder snow, cobwebs, cauldrons, wither roses, the void...) and compares
+  everything it saves up to 340 ticks later, over several runs.
+- **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
+  one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
+  dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those
+  that roll dice about it (swimmers paddle four ticks in five, flyers go where they like) are
+  compared by how often each change of speed comes up.
 - **Boats.** [`tools/parity/entity_run.py`](../tools/parity/entity_run.py) plays the same
   scenario on a vanilla 26.4.1 server and on Flint over RCON, stepping the game one tick at
   a time and reading every entity's position and velocity

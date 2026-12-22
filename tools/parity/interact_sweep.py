@@ -142,7 +142,7 @@ class Stage:
         time.sleep(1)  # (Only what stands in chunks it has got is shown to it.)
         said = self.r.cmd(f"data get entity {ME} UUID")
         self.uuid = "[I;" + ",".join(re.findall(r"-?\d+", said[said.index("["):])) + "]"
-        for c in SETUP + [f"attribute {ME} entity_interaction_range base set 64", f"attribute {ME} knockback_resistance base set 1", f"attribute {ME} max_health base set 1024",
+        for c in SETUP + ["time set midnight", f"attribute {ME} entity_interaction_range base set 64", f"attribute {ME} knockback_resistance base set 1", f"attribute {ME} max_health base set 1024",
                           f"effect give {ME} instant_health 1 20 true", f"effect give {ME} saturation infinite 0 true", "tick freeze", "tick rate 200"]:
             self.r.cmd(c)
         self.home()

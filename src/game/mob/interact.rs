@@ -87,10 +87,10 @@ pub fn mob_interact(m: &mut Mob, cx: &mut Cx, player: &Ent, hand: u8, item: &Ite
 }
 
 /// `NameTagItem.interactLivingEntity`: a named tag names the mob and keeps it from
-/// despawning.
+/// despawning. (Not a frame, a boat or anything else that does not live.)
 fn name_tag(m: &mut Mob, item: &ItemStack) -> Interact {
     let Some(name) = item.component("custom_name") else { return Interact::Pass };
-    if !m.t.has(MobType::SAVE) {
+    if !m.t.has(MobType::SAVE) || !m.t.has(MobType::LIVING) {
         return Interact::Pass;
     }
     m.set_custom_name(Some(Arc::new(name.clone())));

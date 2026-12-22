@@ -56,6 +56,7 @@ pub mod types;
 pub mod types_gen;
 pub mod vehicle;
 pub mod view;
+pub mod way;
 
 use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
@@ -1270,7 +1271,7 @@ pub struct Mob {
     pub sprinting: bool,
     pub crouching: bool,
     /// Moves of this tick (from, to), for the blocks the mob passed through.
-    pub moves: Vec<([f64; 3], [f64; 3])>,
+    pub moves: Vec<way::Move>,
     pub no_physics: bool,
     /// Entities whose boxes others collide with (boats, shulkers).
     pub solid: bool,

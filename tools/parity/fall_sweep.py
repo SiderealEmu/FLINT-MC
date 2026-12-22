@@ -3,7 +3,7 @@
 is let go in a glass shaft filled with air, water, lava, cobweb and so on, and its height, speed
 and health are read tick by tick.
 
-usage: fall_sweep.py run OUT_JSON RCON_PORT PASSWORD [shafts=a,b] [mobs=a,b] [runs=N] [data=SNBT]
+usage: fall_sweep.py run OUT_JSON RCON_PORT PASSWORD [shafts=a,b] [mobs=a,b] [runs=N] [copies=N] [data=SNBT]
        fall_sweep.py compare VANILLA_JSON FLINT_JSON   (values at each tick)
        fall_sweep.py steps VANILLA_JSON FLINT_JSON     (what each tick adds to the speed, for those who roll dice)
 
@@ -33,6 +33,10 @@ WHEN = range(1, 61)
 
 
 class Shafts(Stage):
+    def __init__(self, port, password, only, extra, copies):
+        super().__init__(port, password, only, extra)
+        self.kinds, self.copies = self.kinds * copies, copies
+
     def build(self, shaft):
         what, r = SHAFTS[shaft], self.r
         r.cmd("time set midnight")
@@ -53,7 +57,7 @@ class Shafts(Stage):
             self.r.cmd(f"fill -48 {GROUND + y} -48 47 {GROUND + y + 2} 47 air")
 
     def run(self, shaft):
-        """{mob: {field: [its value at each time]}}"""
+        """[{mob: {field: [its value at each time]}}], one for each copy of the mobs"""
         self.clear()
         self.build(shaft)
         what, r = SHAFTS[shaft], self.r
@@ -66,7 +70,7 @@ class Shafts(Stage):
             r.cmd(f"effect give @e[tag=t] {what['effect']} infinite")
         if "attribute" in what:
             r.cmd(f"execute as @e[tag=t] run attribute @s {what['attribute']}")
-        out, now = collections.defaultdict(lambda: collections.defaultdict(list)), 0
+        out, now = [collections.defaultdict(lambda: collections.defaultdict(list)) for _ in range(self.copies)], 0
         for at in WHEN:
             self.step(at - now)
             now = at
@@ -78,19 +82,19 @@ class Shafts(Stage):
             for i, t in enumerate(self.kinds):
                 for k in ("y", "speed", "health", "ground", "fallen"):
                     m = seen.get(i, {}).get(k)
-                    out[t][k].append(m and round(float(m[1]), 6))
+                    out[i * self.copies // len(self.kinds)][t][k].append(m and round(float(m[1]), 6))
         return out
 
 
 def run(out, port, password, opts):
     found = json.load(open(out)) if os.path.exists(out) else {}
-    stage, started = Shafts(port, password, opts["mobs"].split(",") if "mobs" in opts else None, opts.get("data", "")), time.time()
+    stage, started = Shafts(port, password, opts["mobs"].split(",") if "mobs" in opts else None, opts.get("data", ""), int(opts.get("copies", 1))), time.time()
     stage.r.cmd("team add calm")
     stage.r.cmd("team modify calm friendlyFire false")
     stage.r.cmd("team modify calm collisionRule never")
     for shaft in opts["shafts"].split(",") if "shafts" in opts else SHAFTS:
         for _ in range(int(opts.get("runs", 1))):
-            found.setdefault(shaft, []).append(stage.run(shaft))
+            found.setdefault(shaft, []).extend(stage.run(shaft))
         save(out, found)
         print(f"{shaft}: {time.time() - started:.0f} s", flush=True)
     stage.clear()
@@ -117,31 +121,39 @@ def compare(a, b):
 
 def steps(a, b):
     """What a tick adds to the speed once the drag of the shaft is taken out: a few numbers for each
-    mob, each at its own rate, whatever the dice said before."""
+    mob, each at its own rate, whatever the dice said before. (Wants eight mobs of a kind or more:
+    what one of them does goes on for a while, so each counts once.)"""
     a, b = json.load(open(a)), json.load(open(b))
     n = 0
     for shaft in a:
         fill = SHAFTS[shaft].get("fill", "")
         drag = 0.8 if "water" in fill else 0.5 if "lava" in fill else 0.98
         for t in a[shaft][0] if shaft in b else ():
-            seen, sizes = [], []
+            sides = []
             for runs in (a[shaft], b[shaft]):
-                c = collections.Counter()
+                sides.append([])
                 for run in runs:
                     v = run.get(t, {}).get("speed", [])
-                    c.update(round(q - drag * p, 3) + 0.0 for p, q in zip(v, v[1:]) if p is not None and q is not None)
-                seen.append(c)
-                sizes.append(max(1, sum(c.values())))
+                    c = collections.Counter(round(q - drag * p, 3) + 0.0 for p, q in zip(v, v[1:]) if p is not None and q is not None)
+                    if c:
+                        sides[-1].append({k: x / sum(c.values()) for k, x in c.items()})
+            if min(map(len, sides)) < 2:
+                continue
             odd = []
-            for k in seen[0] | seen[1]:
-                x, y = (seen[i][k] / sizes[i] for i in (0, 1))
-                both = (seen[0][k] + seen[1][k]) / sum(sizes)
-                if abs(x - y) > 5 * (both * (1 - both) * (1 / sizes[0] + 1 / sizes[1])) ** 0.5 + 0.02:
+            for k in {k for side in sides for c in side for k in c}:
+                (x, u), (y, v) = (mean([c.get(k, 0) for c in side]) for side in sides)
+                if abs(x - y) > 4 * (u + v) ** 0.5 + 0.02:
                     odd.append(f"{k:+.3f}: {x:.0%} | {y:.0%}")
             if odd:
                 n += 1
                 print(f"{shaft} {t}: {', '.join(sorted(odd))}")
     print(n, "differences")
+
+
+def mean(xs):
+    """The mean, and how far off it may be (squared)."""
+    m = sum(xs) / len(xs)
+    return m, (sum((x - m) ** 2 for x in xs) / (len(xs) - 1) + 0.01) / len(xs)
 
 
 if __name__ == "__main__":

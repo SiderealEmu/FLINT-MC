@@ -3,7 +3,7 @@
 
 use super::brain_tests::{calm, nbt};
 use super::environment_tests::join;
-use super::redstone_tests::{TestSim, sim, stack};
+use super::redstone_tests::{TestSim, sim, st, stack};
 use super::*;
 
 fn world(name: &str) -> (TestSim, i32) {
@@ -83,4 +83,24 @@ fn what_goes_on_with_a_click_goes_on_anybody_it_fits() {
     t.interact_player(p, other, 0);
     assert_eq!(t.players[&other].inv.slots[inventory::HEAD].info().name, "gold_block");
     assert!(t.players[&p].inv.held().is_empty());
+}
+
+/// Only what lives takes a name from a tag.
+#[test]
+fn name_tags_turn_the_item_in_a_frame() {
+    let (mut t, p) = world("mob-use-frame");
+    t.set_block(0, -59, 1, st("stone", &[]), true);
+    let frame = t.summon_nbt("item_frame", [0.5, -59.0, 2.0], &nbt("{Facing:3b,Item:{id:\"minecraft:stone\",count:1}}")).unwrap();
+    let cow = t.summon_nbt("cow", [1.5, -60.0, 2.5], &nbt("{NoAI:1b}")).unwrap();
+    hold(&mut t, p, "name_tag", 3);
+    let pl = t.players.get_mut(&p).unwrap();
+    let sel = pl.inv.selected;
+    pl.inv.slots[sel].set_component("custom_name", crate::nbt::Tag::String("Bob".into()));
+    t.interact_mob(p, frame, 0);
+    assert_eq!(t.players[&p].inv.held().count, 3);
+    let saved = t.mob_nbt(frame).unwrap();
+    assert_eq!((saved.int("ItemRotation"), saved.get("CustomName").is_some()), (Some(1), false));
+    t.interact_mob(p, cow, 0);
+    assert_eq!(t.players[&p].inv.held().count, 2);
+    assert!(t.mob_nbt(cow).unwrap().get("CustomName").is_some());
 }

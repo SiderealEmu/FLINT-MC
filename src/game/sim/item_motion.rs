@@ -20,6 +20,7 @@ use crate::game::mob::blocks::{self as mblocks, Special};
 use crate::game::mob::fluid::{self as mfluid, Fluid};
 use crate::game::mob::motion::{self, deflate, expand_towards, swept_hits};
 use crate::game::mob::view::{self, BlockView};
+use crate::game::mob::way::{Cells, Move};
 
 /// Vanilla `1.0E-5F`, the shrink of the box that checks the blocks an entity is inside.
 pub(super) const INSIDE_EPS: f64 = 1.0e-5_f32 as f64;
@@ -78,15 +79,6 @@ impl Wet {
     fn eyes_in_water(&self) -> bool {
         self.0[WATER].live && self.0[WATER].eyes
     }
-}
-
-/// `Entity.Movement`: a move the block effects follow, axis by axis when it carries the
-/// movement it was asked to make.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Move {
-    pub(super) from: [f64; 3],
-    pub(super) to: [f64; 3],
-    pub(super) asked: Option<[f64; 3]>,
 }
 
 /// Where a light entity ticks: the blocks around it, what else stops it (boats), and lists to
@@ -472,113 +464,6 @@ impl Entity {
     }
 }
 
-/// The parts of a move the block effects check, with the move along each axis in turn when
-/// it knows the movement it was asked to make (`Direction.axisStepOrder`: Y, then the
-/// larger of X and Z, then the other).
-fn segments(moves: &[Move]) -> ([([f64; 3], [f64; 3]); 8], usize) {
-    let mut out = [([0.0; 3], [0.0; 3]); 8];
-    let mut n = 0;
-    let mut push = |seg| {
-        if n < out.len() {
-            out[n] = seg;
-            n += 1;
-        }
-    };
-    for m in moves {
-        let d = [m.to[0] - m.from[0], m.to[1] - m.from[1], m.to[2] - m.from[2]];
-        match m.asked {
-            Some(a) if len2(d) > 0.0 => {
-                let order = if a[0].abs() < a[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
-                let mut p = m.from;
-                for axis in order {
-                    if d[axis] != 0.0 {
-                        let mut to = p;
-                        to[axis] += d[axis];
-                        push((p, to));
-                        p = to;
-                    }
-                }
-            }
-            _ => push((m.from, m.to)),
-        }
-    }
-    (out, n)
-}
-
-/// The blocks a box meets on its way, in vanilla's order (`forEachBlockIntersectedBetween`):
-/// first those it starts in, then what it comes into along the way. (A move is taken axis by
-/// axis; one that is not, a teleport, meets every block of the box around it.)
-struct Cells {
-    first: [i32; 3],
-    /// The way to go along each axis, 1 or -1, and how far.
-    step: [i32; 3],
-    len: [i32; 3],
-    /// The axes from the slowest to the fastest.
-    order: [usize; 3],
-    next: Option<[i32; 3]>,
-}
-
-impl Cells {
-    fn new(lo: [i32; 3], hi: [i32; 3], d: [f64; 3], order: [usize; 3]) -> Cells {
-        let up = d.map(|d| d >= 0.0);
-        Cells {
-            first: std::array::from_fn(|a| if up[a] { lo[a] } else { hi[a] }),
-            step: up.map(|u| if u { 1 } else { -1 }),
-            len: std::array::from_fn(|a| hi[a] - lo[a]),
-            order,
-            next: (0..3).all(|a| hi[a] >= lo[a]).then_some([0; 3]),
-        }
-    }
-
-    /// The box is at `to` after having gone `d`.
-    fn on_way(to: &Aabb, d: [f64; 3]) -> [Cells; 2] {
-        let (lo, hi) = (floor3(to.min), floor3(to.max));
-        if len2(d) < INSIDE_EPS * INSIDE_EPS {
-            // `BlockPos.betweenClosed`.
-            return [Cells::new(lo, hi, [0.0; 3], [2, 1, 0]), Cells::new([0; 3], [-1; 3], d, [2, 1, 0])];
-        }
-        let from = motion::moved(to, d.map(|c| -c));
-        let (lo0, hi0) = (floor3(from.min), floor3(from.max));
-        // `Direction.axisStepOrder`.
-        let order = if d[0].abs() < d[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
-        let start = Cells::new(lo0, hi0, d, order);
-        // The rest of the way: what lies beyond the box it started in, layer by layer.
-        let along = (0..3).fold(1, |m, a| if d[a].abs() > d[m].abs() { a } else { m });
-        let (mut l, mut h) = (std::array::from_fn(|a| lo[a].min(lo0[a])), std::array::from_fn(|a| hi[a].max(hi0[a])));
-        if (0..3).all(|a| a == along || d[a] == 0.0) {
-            if d[along] >= 0.0 { l[along] = hi0[along] + 1 } else { h[along] = lo0[along] - 1 }
-        }
-        let layers = match along {
-            0 => [0, 1, 2],
-            2 => [2, 1, 0],
-            _ => [1, 0, 2],
-        };
-        [start, Cells::new(l, h, d, layers)]
-    }
-}
-
-impl Iterator for Cells {
-    type Item = [i32; 3];
-
-    fn next(&mut self) -> Option<[i32; 3]> {
-        let i = self.next?;
-        let cell = std::array::from_fn(|a| self.first[a] + self.step[a] * i[a]);
-        self.next = None;
-        for (n, &axis) in self.order.iter().enumerate().rev() {
-            if i[axis] < self.len[axis] {
-                let mut j = i;
-                j[axis] += 1;
-                for &faster in &self.order[n + 1..] {
-                    j[faster] = 0;
-                }
-                self.next = Some(j);
-                break;
-            }
-        }
-        Some(cell)
-    }
-}
-
 /// What the blocks a light entity touched this tick do after its velocity effects, in the
 /// order `InsideBlockEffectApplier.StepBasedCollector` applies them: FIRE_IGNITE and its
 /// hurts, LAVA_IGNITE and its hurts, then EXTINGUISH (water cauldrons and powder snow run
@@ -931,7 +816,13 @@ impl Sim {
             }
         }
         let (size, before, was_on_fire) = (e.size(), e.fire, e.fire > 0 && !super::entity_fire::fire_immune(e));
-        let (segs, n) = segments(&e.moves);
+        // (A copy: what the blocks do changes the entity.)
+        let mut segs = [([0.0; 3], [0.0; 3]); 8];
+        let mut n = 0;
+        for seg in e.moves.iter().flat_map(Move::parts).take(segs.len()) {
+            segs[n] = seg;
+            n += 1;
+        }
         let dy: f64 = e.moves.iter().map(|m| m.to[1] - m.from[1]).sum();
         if step == Special::Sculk {
             self.sculk_step_on(ep, es, id);

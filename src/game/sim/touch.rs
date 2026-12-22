@@ -140,7 +140,8 @@ impl Sim {
             return "";
         }
         // Mob.checkAndHandleImportantInteractions: a named tag names the mob.
-        if NAME_TAG.is(item.id) && item.component("custom_name").is_some() && m.t.has(mob::MobType::SAVE) {
+        let nameable = m.t.has(mob::MobType::SAVE) && m.t.has(mob::MobType::LIVING);
+        if nameable && NAME_TAG.is(item.id) && item.component("custom_name").is_some() {
             return NAME;
         }
         if mob::from_item::egg_has_baby(m, item) {
