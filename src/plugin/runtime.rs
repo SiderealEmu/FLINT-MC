@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.44.0";
+pub const API_VERSION: &str = "0.45.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -1564,6 +1564,17 @@ impl server::Host for State {
         self.host().send_message(player, &message)
     }
 
+    fn send_parts(&mut self, player: i32, parts: Vec<MessagePart>) -> Result<(), String> {
+        super::words::check(&parts)?;
+        self.host().send_parts(player, &parts)
+    }
+
+    fn broadcast_parts(&mut self, parts: Vec<MessagePart>) -> Result<(), String> {
+        super::words::check(&parts)?;
+        self.host().broadcast_parts(&parts);
+        Ok(())
+    }
+
     fn send_action_bar(&mut self, player: i32, message: String) {
         self.host().send_action_bar(player, &message)
     }
@@ -1655,6 +1666,27 @@ impl server::Host for State {
 
     fn set_list_name(&mut self, player: i32, name: Option<String>) {
         self.host().set_list_name(player, name.as_deref())
+    }
+
+    fn set_list_order(&mut self, player: i32, order: i32) {
+        self.host().set_list_order(player, order)
+    }
+
+    fn set_name_tag(&mut self, player: i32, tag: Option<NameTag>) -> Result<(), String> {
+        if let Some(t) = &tag {
+            super::words::check_tag(t)?;
+        }
+        self.host().set_name_tag(player, tag)
+    }
+
+    fn name_tag(&mut self, player: i32) -> Option<NameTag> {
+        self.host().name_tag(player)
+    }
+
+    fn set_server_list(&mut self, entry: Option<ServerList>) -> Result<(), String> {
+        let listing = entry.map(super::words::listing).transpose()?;
+        self.host().set_server_list(listing);
+        Ok(())
     }
 
     fn open_workstation(&mut self, player: i32, station: Workstation) -> Result<(), String> {

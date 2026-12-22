@@ -33,6 +33,7 @@ pub mod recipes;
 mod runtime;
 pub mod sounds;
 pub mod web;
+pub mod words;
 mod zip;
 pub use runtime::{Ready, Runtime, Standing};
 #[cfg(test)]
@@ -52,6 +53,12 @@ impl PartialEq for Dimension {
             (Dimension::Other(a), Dimension::Other(b)) => a == b,
             _ => std::mem::discriminant(self) == std::mem::discriminant(o),
         }
+    }
+}
+
+impl PartialEq for NameTag {
+    fn eq(&self, o: &NameTag) -> bool {
+        (&self.prefix, &self.suffix, self.colour, self.hidden) == (&o.prefix, &o.suffix, o.colour, o.hidden)
     }
 }
 
@@ -366,6 +373,20 @@ pub trait Host {
     fn set_player_weather(&mut self, id: i32, weather: Option<Weather>) {}
     fn set_frozen_ticks(&mut self, id: i32, ticks: u32) {}
     fn set_list_name(&mut self, id: i32, name: Option<&str>) {}
+    fn set_list_order(&mut self, id: i32, order: i32) {}
+    fn set_name_tag(&mut self, id: i32, tag: Option<NameTag>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn name_tag(&self, id: i32) -> Option<NameTag> {
+        None
+    }
+    /// What the server list says; None: what the owner set.
+    fn set_server_list(&mut self, listing: Option<crate::game::Listing>) {}
+    /// A chat line of pieces that were checked (`words::check`).
+    fn send_parts(&mut self, id: i32, parts: &[MessagePart]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn broadcast_parts(&mut self, parts: &[MessagePart]) {}
     fn open_workstation(&mut self, id: i32, station: Workstation) -> Result<(), String> {
         Err("not supported".into())
     }

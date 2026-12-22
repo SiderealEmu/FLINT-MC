@@ -1488,6 +1488,8 @@ impl Conn {
             dim: self.dim,
             shoulders: [None; 2],
             list_name: None,
+            list_order: 0,
+            shown_name: None,
             chat_key: None,
         };
         self.player_list_add(std::iter::once(&me).chain(join.others.iter()));
@@ -1595,6 +1597,44 @@ impl Conn {
         }
     }
 
+    /// Another name for a player in the list: their entry goes out again, whole, and takes the
+    /// place of the one the client has.
+    fn rename_listed(&mut self, p: &PlayerSnapshot) {
+        let own = p.id == self.id;
+        if !own && !self.listed.contains_key(&p.id) {
+            return;
+        }
+        let mut p = p.clone();
+        if own {
+            p.skin = self.profile.as_ref().and_then(|p| super::skin::own_view(&p.skin)).map(Arc::from);
+        } else if let Some(o) = self.others.get_mut(&p.id) {
+            o.list_name = p.list_name.clone();
+        }
+        self.send(PLAYER_LIST, |b| {
+            b.uvar(1);
+            put_list_entry(b, &p);
+        });
+    }
+
+    /// Another name above a player's head.
+    fn shown_name(&mut self, id: i32, name: Option<&Arc<str>>) {
+        let Some(o) = self.others.get_mut(&id) else { return };
+        o.shown_name = name.cloned();
+        let name = name.unwrap_or(&o.name).clone();
+        if self.stage != Stage::Playing {
+            return;
+        }
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(1);
+            meta(b, 4, META_T_STRING); // the name tag
+            b.str(&name);
+            b.uvar(0); // entity properties: ints
+            b.uvar(0); // floats
+            b.uvar64(0); // tick
+        });
+    }
+
     fn player_list_remove(&mut self, uuid: &Uuid) {
         self.send(PLAYER_LIST, |b| {
             b.uvar(1);
@@ -1625,7 +1665,7 @@ impl Conn {
             b.f32_le(p.pos.yaw); // head yaw
             super::item::write_instance(b, &p.equipment[0], 0); // held item
             b.zz32(gm);
-            put_player_metadata(b, &p.name, &body, p.look.bedrock);
+            put_player_metadata(b, p.shown_name.as_ref().unwrap_or(&p.name), &body, p.look.bedrock);
             b.uvar(0); // entity properties: ints
             b.uvar(0); // floats
             // Ability data
@@ -3021,8 +3061,10 @@ impl Conn {
                 self.flight = *f;
                 self.send_abilities();
             }
-            // Bedrock's player list shows the names players are known by.
-            Event::ListName { .. } => {}
+            Event::ListName(p) => self.rename_listed(p),
+            // Bedrock sorts its player list itself.
+            Event::ListOrder { .. } => {}
+            Event::ShownName { id, name } => self.shown_name(*id, name.as_ref()),
             Event::Time(t) => {
                 if let Some(c) = t.overworld() {
                     let tick_itself = c.rate == 1.0;
@@ -3261,7 +3303,7 @@ fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
     b.u8(0); // legacy action byte: add
     b.b_uuid(&p.uuid);
     b.zz64(p.id as i64);
-    b.str(&p.name);
+    b.str(p.list_name.as_ref().unwrap_or(&p.name));
     b.str(bp.map_or("", |b| b.xuid.as_str()));
     b.str(""); // PlayFab id
     b.str(""); // platform chat id

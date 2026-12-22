@@ -10,8 +10,15 @@
 //!   `/trash` a chest that forgets what is put into it;
 //! - `/sky <ticks|weather|reset>` gives you a time of day or a weather of your own;
 //! - `/burn <player> <seconds>` and `/chill <player> <seconds>`;
-//! - `/far` says how far away you are, `/tag <name>` changes your name in Java's player
-//!   list, and `/scout <chunk x> <chunk z>` has a chunk made that nobody has been to.
+//! - `/far` says how far away you are, `/tag <name>` changes your name in the player list,
+//!   and `/scout <chunk x> <chunk z>` has a chunk made that nobody has been to;
+//! - `/rank <player> <colour> <prefix>` gives a player a rank to wear above their head, and
+//!   the first place in the player list (`/rank <player> off` takes it back, `/rank <player>
+//!   hide` shows no name at all);
+//! - `/call <words>` calls for help: everyone reads it, with words to click on that take
+//!   them there or answer;
+//! - `/listing <text>` has the server list say something else (`|` starts a second line),
+//!   `/listing reset` what it said before.
 //!
 //! The lines about players joining, leaving and dying are the plugin's own too.
 
@@ -115,6 +122,44 @@ impl Staff {
                 p.set_list_name(Some(name.as_str()).filter(|n| !n.is_empty()));
                 "Changed.".into()
             }
+            ("rank", [name, "off"]) => {
+                let o = other(name)?;
+                o.set_name_tag(None)?;
+                o.set_list_order(0);
+                format!("{} has no rank.", o.name)
+            }
+            ("rank", [name, "hide"]) => {
+                other(name)?.set_name_tag(Some(&NameTag::new().hidden()))?;
+                format!("Nobody can read {name}'s name.")
+            }
+            ("rank", [name, colour, rank @ ..]) if !rank.is_empty() => {
+                let o = other(name)?;
+                let colour = TextColour::named(colour).ok_or(format!("{colour} is not a colour"))?;
+                let rank = rank.join(" ").replace('&', "§");
+                o.set_name_tag(Some(&NameTag::new().prefix(&format!("{rank} ")).colour(colour)))?;
+                o.set_list_order(1);
+                format!("{} is {}{} now.", o.name, o.name_tag().map_or(String::new(), |t| t.prefix), o.name)
+            }
+            ("call", words) if !words.is_empty() => {
+                server::broadcast_parts(&[
+                    MessagePart::new(&format!("{}{} needs help: {}{} ", color::YELLOW, p.name, color::WHITE, words.join(" "))),
+                    MessagePart::new("§a[Go there]").hover(&format!("Teleport to {}", p.name)).runs(&format!("tp {}", p.name)),
+                    MessagePart::new(" "),
+                    MessagePart::new("§b[Answer]").hover("Write to them").suggests(&format!("/msg {} ", p.name)),
+                ])?;
+                return Ok(None);
+            }
+            ("listing", ["reset"]) => {
+                server::set_server_list(None)?;
+                "The server list says what it always did.".into()
+            }
+            ("listing", words) if !words.is_empty() => {
+                let online = server::online_players().into_iter().filter(|p| !vanished(p));
+                let text = words.join(" ").replace('&', "§").replace('|', "\n");
+                let list = online.fold(ServerList::new().motd(&text), |l, p| l.line(&format!("{}{}", color::GOLD, p.name)));
+                server::set_server_list(Some(&list))?;
+                "The server list says so.".into()
+            }
             ("scout", [x, z]) => {
                 let at = |s: &str| s.parse::<i32>().map_err(|_| format!("{s} is not a number"));
                 self.scouted.push((p.id, ChunkPos { dimension: p.dimension(), x: at(x)?, z: at(z)? }));
@@ -139,10 +184,13 @@ impl Plugin for Staff {
             ("chill", "/chill <player> <seconds>", "Freeze a player"),
             ("far", "/far", "How long a message takes to you and back"),
             ("tag", "/tag [name]", "Your name in the player list"),
+            ("rank", "/rank <player> <colour|hide|off> [prefix]", "What stands before a player's name"),
+            ("listing", "/listing <text|reset>", "What the server list says"),
             ("scout", "/scout <chunk x> <chunk z>", "Have a chunk made"),
         ] {
             Command::new(name).description(what).usage(usage).op_level(2).register()?;
         }
+        Command::new("call").description("Call for help").usage("/call <words>").register()?;
         Command::new("vanish").description("Disappear, or come back").op_level(2).permission("staff.vanish").register()?;
         // After a reload: whoever had vanished still has.
         for p in server::online_players().iter().filter(|p| vanished(p)) {
@@ -183,7 +231,8 @@ impl Plugin for Staff {
         Some(match (command.as_str(), args.len()) {
             ("bench", 1) => STATIONS.iter().map(|(n, _)| n.to_string()).collect(),
             ("sky", 1) => ["clear", "rain", "thunder", "reset"].map(String::from).to_vec(),
-            ("peek" | "burn" | "chill", 1) => server::online_players().into_iter().map(|p| p.name).collect(),
+            ("rank", 2) => ["red", "gold", "green", "aqua", "blue", "light_purple", "hide", "off"].map(String::from).to_vec(),
+            ("peek" | "burn" | "chill" | "rank", 1) => server::online_players().into_iter().map(|p| p.name).collect(),
             ("peek", _) => ["ender", "look"].map(String::from).to_vec(),
             _ => Vec::new(),
         })

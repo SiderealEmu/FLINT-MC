@@ -1419,8 +1419,50 @@ async function staff(c, run) {
     await sleep(600)
     return { came: (c.got.add_player || []).map(p => p.username), left: (c.got.remove_entity || []).some(p => p.entity_id_self === late.runtime_id || Number(p.entity_id_self) === Number(late.runtime_id)), list: (c.got.player_list || []).map(p => short(p.records.map(x => x.type))) }
   }
+  // Names above heads: a plugin's, and those of real teams.
+  const tagOf = m => ((m || []).find(x => x.key === 'nametag') || {}).value
+  const renamed = async line => {
+    clear('set_entity_data')
+    await run(line, 400)
+    return (c.got.set_entity_data || []).filter(p => String(p.runtime_entity_id) === String(late.runtime_id)).map(p => tagOf(p.metadata)).filter(v => v !== undefined).pop()
+  }
+  const ranks = [await renamed('/rank BedLate gold [Cook]'), await renamed('/rank BedLate hide'), await renamed('/rank BedLate off')]
+  check('/rank changes the name above a player\'s head, hides it and puts it back', short(ranks) === short(['§6[Cook] §r§6BedLate§r', '', 'BedLate']), short(ranks))
+  await run('/team add plugcooks'); await run('/team modify plugcooks color aqua'); await run('/team modify plugcooks suffix " (cook)"')
+  const teams = [await renamed('/team join plugcooks BedLate'), await renamed('/team remove plugcooks')]
+  check('a team\'s colour and suffix show on Bedrock too', short(teams) === short(['§bBedLate§r§b (cook)§r', 'BedLate']), short(teams))
+  await run('/rank BedLate red [Chef]')
   const out = await vanish()
   const back = await vanish()
+  const chef = (c.got.add_player || []).filter(p => p.username === 'BedLate').map(p => tagOf(p.metadata)).pop()
+  check('who sees a player later sees the name they have', chef === '§c[Chef] §r§cBedLate§r', short(chef))
+  await run('/rank BedLate off')
+  clear('player_list'); d.got.player_list = []
+  await run('/tag &6The Boss')
+  const entries = x => (x.got.player_list || []).flatMap(p => (p.records || [])).map(e => e.username)
+  const boss = [entries(c), entries(d)]
+  await run('/tag')
+  check('a name of the plugin\'s choosing in the player list', short(boss) === short([['§6The Boss'], ['§6The Boss']]) && entries(d).pop() === 'BedPlug', short([boss, entries(d)]))
+  c.got.text = []
+  d.queue('command_request', { command: '/call where is spawn', origin: { type: 'player', uuid: '00000000-0000-0000-0000-000000000000', request_id: '', player_entity_id: 0n }, internal: false, version: '1' })
+  await sleep(500)
+  const calls = (c.got.text || []).map(t => t.message).filter(m => m && m.includes('needs help'))
+  check('words to click on say what a click would do', calls.length === 1 && calls[0].includes('where is spawn') && calls[0].includes('[Go there]§r §7(/tp BedLate)') && calls[0].includes('[Answer]§r §7(/msg BedLate)'), short(calls))
+  // The server list, as the game asks for it.
+  const listed = () => new Promise(ok => {
+    const s = require('dgram').createSocket('udp4')
+    const ask = Buffer.concat([Buffer.from([1]), Buffer.alloc(8), Buffer.from('00ffff00fefefefefdfdfdfd12345678', 'hex'), Buffer.alloc(8, 7)])
+    const end = v => { clearTimeout(t); s.close(); ok(v) }
+    const t = setTimeout(() => end([]), 3000)
+    s.on('message', m => { if (m[0] === 0x1c) end(m.subarray(35).toString().split(';')) })
+    s.send(ask, port, '127.0.0.1')
+  })
+  await run('/listing &6Tonight: contest|&7From eight')
+  const said = await listed()
+  await run('/listing reset')
+  const plain = await listed()
+  check('/listing has the server list say something else, and back', said[1] === '§6Tonight: contest' && said[7] === '§7From eight' && plain[1] && plain[1] !== said[1] && plain[7] !== said[7], short([said, plain]))
+
   check('/vanish takes them out of this player\'s world and list, and brings them back', out.left && !out.came.length && short(out.list) === short(['["remove"]'])
     && short(back.came) === short(['BedLate']) && !back.left && short(back.list) === short(['["add"]']), short([out, back]))
 

@@ -1960,6 +1960,30 @@ impl pl::Host for Sim {
         self.plug_list_name(id, name)
     }
 
+    fn set_list_order(&mut self, id: i32, order: i32) {
+        self.plug_list_order(id, order)
+    }
+
+    fn set_name_tag(&mut self, id: i32, tag: Option<pl::NameTag>) -> Result<(), String> {
+        self.plug_name_tag(id, tag)
+    }
+
+    fn name_tag(&self, id: i32) -> Option<pl::NameTag> {
+        self.players.get(&id)?.name_tag.clone()
+    }
+
+    fn set_server_list(&mut self, listing: Option<crate::game::Listing>) {
+        self.plug_server_list(listing)
+    }
+
+    fn send_parts(&mut self, id: i32, parts: &[pl::MessagePart]) -> Result<(), String> {
+        self.plug_send_parts(id, parts)
+    }
+
+    fn broadcast_parts(&mut self, parts: &[pl::MessagePart]) {
+        self.plug_broadcast_parts(parts)
+    }
+
     fn open_workstation(&mut self, id: i32, station: pl::Workstation) -> Result<(), String> {
         self.plug_workstation(id, station)
     }

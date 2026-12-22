@@ -101,7 +101,10 @@ impl Sim {
     pub(in crate::game::sim) fn sync_team(&mut self, holder: &str) {
         let team: Option<Arc<str>> = self.cmd.scores.team_of(holder).map(|t| Arc::from(t.name.as_str()));
         if let Some(p) = self.players.all_mut().find(|p| &*p.snap.name == holder) {
-            p.team = team;
+            if p.team != team {
+                p.team = team;
+                self.tags_follow_teams(&[holder.to_string()]);
+            }
             return;
         }
         let Ok(u) = Uuid::parse_str(holder) else { return };

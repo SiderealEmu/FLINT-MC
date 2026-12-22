@@ -227,7 +227,7 @@ impl Sim {
         }
     }
 
-    fn team_info(t: &Team) -> TeamInfo {
+    pub(in crate::game::sim) fn team_info(t: &Team) -> TeamInfo {
         TeamInfo {
             display: t.display.clone(),
             flags: t.friendly_fire as u8 | (t.see_friendly_invisibles as u8) << 1,
@@ -245,6 +245,7 @@ impl Sim {
         let members = t.members.clone();
         self.cmd.scores.dirty = true;
         self.sb_send(ev);
+        self.tags_follow_teams(&members);
         for m in &members {
             self.waypoint_team_changed(m);
         }
@@ -263,7 +264,9 @@ impl Sim {
         let Some(t) = self.team_mut(team) else { return false };
         t.members.push(holder.to_string());
         self.cmd.scores.dirty = true;
-        self.sb_send(CmdEvent::Team { name: team.to_string(), method: 3, info: None, members: vec![holder.to_string()] });
+        if !self.is_tagged(holder) {
+            self.sb_send(CmdEvent::Team { name: team.to_string(), method: 3, info: None, members: vec![holder.to_string()] });
+        }
         self.sync_team(holder);
         self.waypoint_team_changed(holder);
         true
@@ -275,7 +278,9 @@ impl Sim {
         t.members.retain(|m| m != holder);
         let name = t.name.clone();
         self.cmd.scores.dirty = true;
-        self.sb_send(CmdEvent::Team { name, method: 4, info: None, members: vec![holder.to_string()] });
+        if !self.is_tagged(holder) {
+            self.sb_send(CmdEvent::Team { name, method: 4, info: None, members: vec![holder.to_string()] });
+        }
         self.sync_team(holder);
         self.waypoint_team_changed(holder);
         true

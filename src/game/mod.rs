@@ -112,8 +112,13 @@ pub struct PlayerSnapshot {
     pub dim: crate::world::dim::Dim,
     /// Parrots riding on the left and right shoulder.
     pub shoulders: [Option<Shoulder>; 2],
-    /// The name Java's player list shows instead of the player's own (`§` codes).
+    /// The name the player list shows instead of the player's own (`§` codes).
     pub list_name: Option<Arc<str>>,
+    /// Where the player stands in Java's player list: higher numbers first.
+    pub list_order: i32,
+    /// The name above their head for clients that know no teams (Bedrock), when it is not
+    /// just their name; empty: none shows.
+    pub shown_name: Option<Arc<str>>,
     /// The key a Java player's chat messages are signed with.
     pub chat_key: Option<Arc<crate::java::signed::ChatKey>>,
 }
@@ -383,8 +388,12 @@ pub enum Event {
     CloseForm,
     /// This player's own flight changed (a plugin's doing).
     Flight(Flight),
-    /// The name the player list shows for a player (Java; none: their own).
-    ListName { uuid: Uuid, name: Option<Arc<str>> },
+    /// The player list shows another name for this player now (`list_name`).
+    ListName(PlayerSnapshot),
+    /// Where they stand in it (Java).
+    ListOrder { uuid: Uuid, order: i32 },
+    /// The name above a player's head, for clients that know no teams (`shown_name`).
+    ShownName { id: i32, name: Option<Arc<str>> },
     /// Text above and below the player list (Java's Tab key screen).
     TabList { header: crate::text::Text, footer: crate::text::Text },
     /// A notice at the top of the screen that leaves by itself: two lines of text and
@@ -974,6 +983,8 @@ pub struct Control {
     pub tick_millis: std::sync::atomic::AtomicU32,
     /// Server list settings the connections read and the management server changes.
     pub motd: parking_lot::RwLock<Arc<str>>,
+    /// What a plugin has the server list say in place of these settings.
+    pub listing: parking_lot::RwLock<Option<Arc<Listing>>>,
     pub max_players: std::sync::atomic::AtomicI32,
     pub enable_status: std::sync::atomic::AtomicBool,
     pub hide_online_players: std::sync::atomic::AtomicBool,
@@ -990,12 +1001,42 @@ impl Default for Control {
             busy_since: Default::default(),
             tick_millis: Default::default(),
             motd: parking_lot::RwLock::new(Arc::from("A Minecraft Server")),
+            listing: Default::default(),
             max_players: std::sync::atomic::AtomicI32::new(20),
             enable_status: std::sync::atomic::AtomicBool::new(true),
             hide_online_players: Default::default(),
             accepts_transfers: Default::default(),
             notify: Default::default(),
         }
+    }
+}
+
+/// What a plugin has the server list say (`words::listing` checks it); what is none or empty
+/// is as the owner set it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listing {
+    pub motd: Option<Arc<str>>,
+    pub online: Option<u32>,
+    pub max_players: Option<u32>,
+    pub hover: Vec<Arc<str>>,
+    /// A PNG in base64.
+    pub icon: Option<String>,
+}
+
+/// The server's entry in the players' lists.
+pub struct ListEntry {
+    pub motd: Arc<str>,
+    pub online: usize,
+    pub max_players: usize,
+    /// What a plugin has it say, for the rest of it.
+    pub own: Option<Arc<Listing>>,
+}
+
+impl ListEntry {
+    /// The text as Bedrock lists it: the server's name, and a second line if there is one.
+    pub fn lines(&self) -> (&str, Option<&str>) {
+        let mut l = self.motd.lines();
+        (l.next().unwrap_or(""), l.next())
     }
 }
 
@@ -1031,6 +1072,18 @@ impl Control {
     }
     pub fn max_players(&self) -> i32 {
         self.max_players.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// The server's entry in the players' lists: the settings, and in their place what a
+    /// plugin has the list say.
+    pub fn list_entry(&self, online: usize) -> ListEntry {
+        let own = self.listing.read().clone();
+        let said = |f: fn(&Listing) -> Option<u32>| own.as_ref().and_then(|l| f(l)).map(|n| n as usize);
+        ListEntry {
+            motd: own.as_ref().and_then(|l| l.motd.clone()).unwrap_or_else(|| self.motd()),
+            online: said(|l| l.online).unwrap_or(online),
+            max_players: said(|l| l.max_players).unwrap_or(self.max_players().max(0) as usize),
+            own,
+        }
     }
 }
 
@@ -1091,6 +1144,10 @@ impl GameHandle {
     }
     pub fn online(&self) -> usize {
         self.online.load(Ordering::Relaxed)
+    }
+    /// What the players' server lists are told.
+    pub fn list_entry(&self) -> ListEntry {
+        self.control.list_entry(self.online())
     }
     #[allow(clippy::too_many_arguments)]
     pub async fn join(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, tx: EventTx) -> Result<JoinInfo, String> {

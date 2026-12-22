@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.44.0;
+package flint:plugin@0.45.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1343,6 +1343,65 @@ interface types {
         mobs: list<custom-mob>,
     }
 
+    // ----- words and names -----
+
+    /// What a click on a piece of a message does.
+    variant click {
+        /// The player runs this command, with their own permissions (`trade accept`, with
+        /// or without the slash).
+        run-command(string),
+        /// It stands in their chat line, for them to finish and send.
+        suggest-command(string),
+        /// Their game offers to open this page (`https://...`).
+        open-url(string),
+        /// It is copied, to be pasted somewhere.
+        copy(string),
+    }
+
+    /// A piece of a message in the chat (`server.send-parts`).
+    record message-part {
+        /// What it says, with `§` codes and icons. Every piece starts without a colour.
+        text: string,
+        /// What Java shows while the mouse is on it.
+        hover: option<string>,
+        /// What a click on it does. Bedrock's chat cannot be clicked on: there the command,
+        /// the address or what is to be copied stands behind the text, unless the text says
+        /// it already.
+        click: option<click>,
+    }
+
+    /// The colours text has of its own, those of the codes `§0` to `§f` in this order.
+    enum text-colour { black, dark-blue, dark-green, dark-aqua, dark-red, dark-purple, gold, gray, dark-gray, blue, green, aqua, red, light-purple, yellow, white }
+
+    /// How the name above a player's head looks to others (`server.set-name-tag`).
+    record name-tag {
+        /// Before and after the name, with `§` codes and icons (the space between them and
+        /// the name too).
+        prefix: string,
+        suffix: string,
+        /// The colour of the name, and of what has no colour of its own before and after it.
+        colour: option<text-colour>,
+        /// Nothing is shown above the head at all.
+        hidden: bool,
+    }
+
+    /// What a server says of itself in the lists of the players' games
+    /// (`server.set-server-list`); what is none or empty stays as the owner set it.
+    record server-list {
+        /// The text below the server's name, with `§` codes: up to two lines. Bedrock shows
+        /// the first one as the server's name.
+        motd: option<string>,
+        /// How many players are said to be online, and how many can be. Only what is said:
+        /// it lets nobody in.
+        online: option<u32>,
+        max-players: option<u32>,
+        /// Java: the lines that show while the mouse is on the number of players, in place
+        /// of the names of some of them.
+        hover: list<string>,
+        /// Java: the picture beside it, a PNG of 64 by 64 pixels.
+        icon: option<list<u8>>,
+    }
+
     // ----- forms -----
 
     /// A line the player types into.
@@ -1808,7 +1867,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot};
+    use types.{edition, game-mode, log-level, dimension, dimension-info, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1838,6 +1897,11 @@ interface server {
     /// A chat line to everyone online (and the log).
     broadcast: func(message: string);
     send-message: func(player: s32, message: string);
+    /// A chat line of several pieces, some of which can be clicked on or say more when the
+    /// mouse is on them. An error says what is wrong with them.
+    send-parts: func(player: s32, parts: list<message-part>) -> result<_, string>;
+    /// The same to everyone online (and the log).
+    broadcast-parts: func(parts: list<message-part>) -> result<_, string>;
     /// Text above the hotbar.
     send-action-bar: func(player: s32, message: string);
     /// A title in the middle of the screen; times are in ticks (20 a second).
@@ -1922,9 +1986,27 @@ interface server {
     /// Set the markers on a map this plugin made (at most 64), in place of those it had.
     set-map-markers: func(id: s32, markers: list<map-marker>) -> result<_, string>;
 
-    /// The name the player list (the Tab key) shows for a player, with `§` codes; none:
-    /// their own. Java only: Bedrock's list always shows the player's own name.
+    /// The name the player list shows for a player (Java's Tab key, Bedrock's pause screen),
+    /// with `§` codes; none: their own. For Bedrock's players each change sends the
+    /// player's skin again, so change it when it says something new and not every second.
     set-list-name: func(player: s32, name: option<string>);
+    /// Where a player stands in Java's player list: higher numbers come first, everyone has
+    /// 0 to begin with, and equal ones are sorted by the game. Bedrock sorts its list itself.
+    set-list-order: func(player: s32, order: s32);
+    /// How the name above a player's head looks to everyone else; none: as it was. Java's
+    /// player list shows it the same way unless `set-list-name` says otherwise. An error
+    /// says what is wrong with it.
+    ///
+    /// Java knows such names from teams alone, so its players' games take a player with a
+    /// name tag for a member of a team of their own: teammates (`/team`) no longer see them
+    /// while they are invisible. The rules of their real team stay: who sees the name, who
+    /// pushes whom.
+    set-name-tag: func(player: s32, tag: option<player-name-tag>) -> result<_, string>;
+    /// The name tag a plugin gave a player.
+    name-tag: func(player: s32) -> option<player-name-tag>;
+    /// What the server says of itself in the players' server lists; none: what the owner
+    /// set (`flint.toml`). An error says what is wrong with it.
+    set-server-list: func(entry: option<server-list>) -> result<_, string>;
 
     /// Open a work block's screen for a player as if they had clicked one. What is left
     /// in it goes back to them when it closes; an anvil opened this way never wears. An

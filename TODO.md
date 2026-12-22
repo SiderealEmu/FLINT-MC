@@ -495,10 +495,13 @@ side ([guide](plugin-sdk/README.md)).
 - [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
   players (also from everyone without a permission), other players' inventories and ender
   chests open for changes, workstations and a trash chest without a block, a time and
-  weather of their own, fire and frost, ping, names in Java's player list, the lines for
+  weather of their own, fire and frost, ping, names in the player list, the lines for
   joining, leaving and dying, loading a far chunk. Tested with scripted clients.
-- [ ] Names in Bedrock's player list and above heads, scoreboard teams and the server list
-  entry through the API (today plugins use the vanilla commands)
+- [x] Words in the chat to click on (Bedrock, whose chat cannot be clicked on, reads what a
+  click would do), names in both editions' player lists, text and colours for the names above
+  heads, the server list entry. The prefix, colour and suffix of a real team show above heads
+  on Bedrock too. Tested with scripted clients.
+- [ ] The scoreboard and its teams through the API (today plugins use the vanilla commands)
 - [x] Recipes of a plugin's own: crafting (shaped and shapeless), furnaces, blast furnaces,
   smokers, campfires and the stonecutter, with plugin items as ingredients and results, on
   both editions. Tested with scripted clients.

@@ -1897,7 +1897,12 @@ identity, so a login naming a player who is already on the console is taken as a
   joins, quits and deaths in its own words, opens another player's inventory, where a move
   reaches its owner and a view-only screen moves nothing, opens all seven workstations
   without a block (on Bedrock on a block only that player is shown) and a chest that
-  forgets, and gives one player a midnight and a storm while the other keeps their day.
+  forgets, and gives one player a midnight and a storm while the other keeps their day. It
+  gives players a rank to wear above their heads: a made-up team on Java, which the test
+  follows as a client does (nobody is taken off a team they are not on, a real team's rules
+  stay, whoever joins later sees it), the finished name on Bedrock, where a real team's
+  colour and suffix show as well. Its call for help can be clicked on in Java and spells out
+  the commands on Bedrock, and it has the server list of both say something else.
   With the herald plugin a player teleports, throws an ender pearl, changes the slot in the
   hand, gains levels and an advancement, crafts, enchants, trades, looks into a chest, sleeps,
   rides a boat, tames a wolf, breeds cows, starves, is hunted by a zombie and sees rain come:
