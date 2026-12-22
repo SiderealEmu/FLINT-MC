@@ -1515,7 +1515,7 @@ impl Sim {
             }
             ToGame::SwingFor { id, source } => self.broadcast(Event::SwingFor { id, source, own: false }),
             ToGame::Dig { id, action, x, y, z, face, seq } => {
-                self.dig(id, action, x, y, z);
+                self.dig_side(id, action, x, y, z, face);
                 if let Some(d) = self.players.get_mut(&id).and_then(|p| p.dig.as_mut()).filter(|_| action == Dig::Start) {
                     d.face = face;
                 }
@@ -1530,7 +1530,9 @@ impl Sim {
                 let resend = resend && !self.brush_keeps_blocks(id, hand);
                 // Whoever clicks is behind the game events the click causes.
                 self.eng.actor = Some(id);
+                self.plugin_clicked(Some(([x, y, z], face, cursor)));
                 self.use_item_on(id, hand, x, y, z, face, cursor, sneaking);
+                self.plugin_clicked(None);
                 self.eng.actor = None;
                 if resend {
                     self.resend_block(id, [x, y, z]);
@@ -2747,7 +2749,15 @@ impl Sim {
 
     // ---------- mining ----------
 
+    /// A player digs a block from above.
+    #[cfg(test)]
     fn dig(&mut self, id: i32, action: Dig, x: i32, y: i32, z: i32) {
+        self.dig_side(id, action, x, y, z, 1);
+    }
+
+    /// A player starts, stops or finishes digging a block, `face` the side they hit.
+    #[allow(clippy::too_many_arguments)]
+    fn dig_side(&mut self, id: i32, action: Dig, x: i32, y: i32, z: i32, face: u8) {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead || p.gamemode == 3 || !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) {
@@ -2767,7 +2777,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         match action {
             Dig::Start => {
-                if registry().info(state).has(flag::AIR) {
+                if registry().info(state).has(flag::AIR) || !self.plugin_block_hit(id, [x, y, z], state, face) {
                     return;
                 }
                 // Vanilla `attack`: a Bedrock punch takes the book off a lectern.
@@ -2815,7 +2825,13 @@ impl Sim {
                 }
             }
             Dig::Finish => {
-                let Some(d) = &mut p.dig else { return };
+                let Some(d) = &mut p.dig else {
+                    // A plugin kept it from being dug, which a Bedrock game does not know.
+                    if p.snap.edition == Edition::Bedrock {
+                        self.resend_block(id, [x, y, z]);
+                    }
+                    return;
+                };
                 if (d.x, d.y, d.z) != (x, y, z) {
                     return;
                 }

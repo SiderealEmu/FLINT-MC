@@ -115,6 +115,8 @@ struct Mock {
     lying: Vec<(i32, ItemStack, Location)>,
     /// What a line meets, whoever draws it.
     ahead: Option<RayHit>,
+    /// Where a player clicks.
+    clicked: Option<BlockClick>,
     /// What blocks hold, by where they are.
     held: HashMap<(i32, i32, i32), Vec<Option<ItemStack>>>,
 }
@@ -245,6 +247,9 @@ impl Host for Mock {
         let slot = inv.iter_mut().find(|s| s.is_none()).ok_or("full")?;
         *slot = Some(item.clone());
         Ok(())
+    }
+    fn clicked(&self) -> Option<BlockClick> {
+        self.clicked.clone()
     }
     fn take_item(&mut self, id: i32, item: &str, count: u32) -> u32 {
         let mut left = count;
@@ -951,6 +956,18 @@ fn plugins_bring_their_own_items() {
     // Without rubies the wand does nothing.
     assert!(!rt.on_interact(&mut g, &alex, Hand::MainHand, Some(&held), None));
     assert_eq!(g.take(), ["bar 2 §cThe wand needs a ruby"]);
+    // Hitting a block with it digs nothing: the wand tells what it taps.
+    let armed = Player { held_item: Some(held.clone()), sneaking: true, ..steve.clone() };
+    assert!(!rt.on_block_hit(&mut g, &armed, block(1, 2, 3), "minecraft:oak_log[axis=y]", Direction::North));
+    assert!(!rt.on_block_hit(&mut g, &armed, block(1, 2, 3), "minecraft:stone", Direction::East));
+    assert_eq!(g.take(), ["msg 1 §dThe wand taps the north side of minecraft:oak_log[axis=y], a log", "msg 1 §dThe wand taps the east side of minecraft:stone"]);
+    let bare = Player { held_item: None, ..steve.clone() };
+    assert!(rt.on_block_hit(&mut g, &bare, block(1, 2, 3), "minecraft:stone", Direction::East));
+    // A sneaking player learns where on the block they clicked.
+    g.clicked = Some(BlockClick { pos: block(1, 2, 3), face: Direction::West, at: Vec3 { x: 0.0, y: 0.25, z: 0.5 } });
+    assert!(!rt.on_interact(&mut g, &armed, Hand::MainHand, Some(&held), Some(block(1, 2, 3))));
+    assert_eq!(g.take(), ["msg 1 §dThe wand points at the west side, 0.00 0.25 0.50 into the block"]);
+    g.clicked = None;
 
     // A plugin's block is named in events and calls like any other: a block of ruby
     // stood on another one sparkles.
@@ -1569,7 +1586,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.30.0", b"flint:plugin/server@0.30.9");
+    let (from, to) = (b"flint:plugin/server@0.31.0", b"flint:plugin/server@0.31.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1585,7 +1602,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.30.9, but this server has 0.30.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.31.9, but this server has 0.31.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

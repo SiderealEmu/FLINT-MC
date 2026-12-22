@@ -451,6 +451,8 @@ side ([guide](plugin-sdk/README.md)).
   both editions. Tested with scripted clients.
 - [x] Smithing and brewing recipes for plugins, and changes to vanilla's loot tables
   (mob drops, block drops, chests, fishing) through the API. Tested with scripted clients.
+- [x] Which side of a block a player clicked or hit, blocks that cannot be dug when a
+  plugin says so, and block, item and other tags for plugins. Tested with scripted clients.
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
   click, taught and taken away by plugins. Tested with scripted clients.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need

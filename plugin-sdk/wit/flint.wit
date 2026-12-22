@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.30.0;
+package flint:plugin@0.31.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -241,6 +241,25 @@ interface types {
         block: string,
         /// The side of the block it met.
         face: direction,
+    }
+
+    /// Where on a block a player clicked (`clicked`).
+    record block-click {
+        pos: block-pos,
+        /// The side they clicked.
+        face: direction,
+        /// The point on it: 0.0 to 1.0 from the block's west, bottom and north sides.
+        at: vec3,
+    }
+
+    /// What kind of things a tag lists.
+    enum tag-kind {
+        block,
+        item,
+        entity-type,
+        fluid,
+        biome,
+        damage-type,
     }
 
     /// The water or lava at a position (`get-fluid`).
@@ -1346,7 +1365,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1775,6 +1794,14 @@ interface server {
     /// What a block is like: its hardness, the tool for it, its light. Takes a block id or
     /// state, a plugin's own blocks included; none for a block nobody knows.
     get-block-info: func(block: string) -> option<block-info>;
+    /// The ids a tag lists (`minecraft:logs`, a data pack's `mypack:ores`), those of the tags
+    /// in it included. None when there is no such tag.
+    tag-members: func(kind: tag-kind, tag: string) -> option<list<string>>;
+    /// Whether a tag lists an id. A block may be given as its state, as `get-block` gives it.
+    has-tag: func(kind: tag-kind, id: string, tag: string) -> bool;
+    /// Which side of a block a player clicked and where, while the server handles that click:
+    /// ask in `on-interact` or `on-block-place`. None at any other time.
+    clicked: func() -> option<block-click>;
     /// Show the cracks of a block being dug to everyone near it, for a machine that digs.
     /// `progress` is how far it is, 0.0 to 1.0; call again as it goes on (the cracks have
     /// ten steps, and nothing is sent in between). None takes them away; so does the block
@@ -1989,6 +2016,10 @@ interface events {
 
     /// A player is breaking a block. Can be cancelled (the block stays).
     on-block-break: func(player: player, pos: block-pos, block: string) -> outcome;
+    /// A player hits a block with the attack button, which starts to dig it (in creative
+    /// mode it breaks at once, after `on-block-break`). `face` is the side they hit. Can be
+    /// cancelled: the block stays as it is.
+    on-block-hit: func(player: player, pos: block-pos, block: string, face: direction) -> outcome;
     /// A player is placing a block. Can be cancelled (the item stays in their hand).
     /// `face` is the side of the clicked block it goes against: `up` for one put on the
     /// floor, `north` for one on the north side of a wall.

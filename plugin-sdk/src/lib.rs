@@ -61,7 +61,7 @@ pub use bindings::flint::plugin::types::{
     ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
 };
 
-pub use bindings::flint::plugin::types::{DamageOutcome, FishOutcome, FishWaitOutcome};
+pub use bindings::flint::plugin::types::{BlockClick, DamageOutcome, FishOutcome, FishWaitOutcome, TagKind};
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
 impl From<Outcome> for DamageOutcome {
@@ -91,7 +91,7 @@ pub mod prelude {
         ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome, StructureBlock, StructureMotion, Toast, ToolKind,
         ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
-    pub use crate::{DamageOutcome, FishOutcome, FishWaitOutcome};
+    pub use crate::{BlockClick, DamageOutcome, FishOutcome, FishWaitOutcome, TagKind};
     pub use crate::{block_property, db, http, permission};
 }
 
@@ -207,6 +207,10 @@ pub trait Plugin: 'static {
     }
     /// A player moved (cancellable: they are put back). Called very often.
     fn on_move(&mut self, player: Player, from: Location, to: Location) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player hits a block, which starts to dig it (cancellable: it stays whole).
+    fn on_block_hit(&mut self, player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
         Outcome::Unhandled
     }
     /// A player started or stopped sneaking.
@@ -2106,6 +2110,9 @@ pub mod rt {
         }
         fn on_interact_entity(player: Player, entity: Entity, hand: Hand) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_interact_entity(player, entity, hand))
+        }
+        fn on_block_hit(player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_block_hit(player, pos, block, face))
         }
         fn on_toggle_sneak(player: Player, sneaking: bool) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_toggle_sneak(player, sneaking))

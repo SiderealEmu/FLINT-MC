@@ -705,6 +705,7 @@ def gems(op, user, out, host, port):
     wet_blocks(op, states[2], shaped)
     structure(op)
     holders(op)
+    taps(op)
 
     # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
@@ -1022,6 +1023,28 @@ def wet_blocks(op, grate, shaped):
         op.run('fill %d %d %d %d %d %d minecraft:air replace %s' % (x - 9, fy, z - 9, x + 9, fy + 3, z + 9, kind))
     op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+
+def taps(op):
+    """The wand hits a log and digs nothing, in both game modes, and tells a sneaking player
+    where on a block they clicked."""
+    x, fy, z = 90, int(round(op.pos[1])), 114
+    log = (x + 2, fy, z)
+    op.run('tp PlugOp %d.5 %d %d.5 -90 37' % (x, fy, z), 0.6)
+    op.run('setblock %d %d %d minecraft:oak_log' % log)
+    op.run('item replace entity PlugOp weapon.mainhand with gems:wand')
+    def hit(mode, secs):
+        op.run(f'gamemode {mode}'); op.chat.clear(); op.dig(*log); op.pump(secs)
+        if mode == 'survival':
+            op.dig_seq += 1; op.send(41, vi(2) + javabot.pos_long(*log) + bytes([1]) + vi(op.dig_seq)); op.pump(0.3)
+        said = [c for c in op.chat if 'taps' in c]
+        return said, passed(op, 'if block %d %d %d minecraft:oak_log' % log)
+    r = [hit('creative', 0.5), hit('survival', 3.6)]
+    expect(all(len(s) == 1 and 'the up side of minecraft:oak_log[axis=y], a log' in s[0] and there for s, there in r), f'a plugin hears a block being hit, and on which side, and keeps it whole ({r})')
+    op.sneak(True); op.pump(0.2); op.chat.clear(); op.use_on(*log, 4); op.pump(0.4)
+    said = [c for c in op.chat if 'points at' in c]
+    op.sneak(False); op.pump(0.2)
+    expect(len(said) == 1 and 'the west side, 0.50 1.00 0.50 into' in said[0], f'and which side a player clicked, and where on it ({said})')
+    op.run('gamemode creative'); op.run('setblock %d %d %d minecraft:air' % log); op.run('clear')
 
 def holders(op):
     """What holds items without being a chest: /gems serve puts what PlugOp holds into the block

@@ -1610,7 +1610,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (309 checks) and `bplugin.js` (165 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (311 checks) and `bplugin.js` (166 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1695,7 +1695,9 @@ identity, so a login naming a player who is already on the console is taken as a
   furnace smelts ruby ore, and Java's stonecutter lists the plugin's cut and the server
   makes it. The first ruby puts what rubies make into Java's recipe book, a click there
   lays out the wand in the grid or puts the ore into a furnace, and the plugin takes a
-  recipe out of the book and puts it back. Its items that do things arrive with the components (Java) and item list
+  recipe out of the book and puts it back. A log hit with the wand stays whole in creative
+  and survival mode (the client, which breaks it by itself, gets it back) and the plugin
+  says which side was hit, or for a click which side and where on it. Its items that do things arrive with the components (Java) and item list
   entries and attachable (Bedrock) of a pickaxe, a sword, a helmet and a food; the ruby
   pickaxe digs stone at an iron pickaxe's speed and loses a use while a ruby in the hand
   is slow, the sword breaks nothing in creative mode, shift-click puts the helmet on with

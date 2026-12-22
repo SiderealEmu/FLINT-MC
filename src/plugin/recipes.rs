@@ -154,7 +154,7 @@ fn input(i: &RecipeInput) -> Input {
 }
 
 /// `strength` and `minecraft:strength` are the same potion.
-fn full_id(name: &str) -> String {
+pub(super) fn full_id(name: &str) -> String {
     if name.contains(':') { name.to_string() } else { format!("minecraft:{name}") }
 }
 

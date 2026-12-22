@@ -21,7 +21,9 @@
 //! stands in its place. What else they *do* is up to the plugin, through the usual events:
 //!
 //! - redstone ore drops a ruby when a player breaks it;
-//! - using the wand spends a ruby for ten seconds of speed and high jumps;
+//! - using the wand spends a ruby for ten seconds of speed and high jumps; hitting a block
+//!   with it digs nothing but tells which side was hit (`on_block_hit`, `has_tag`), and a
+//!   click while sneaking tells where on the block it landed (`clicked`);
 //! - putting a block of ruby against another one sets off a small firework of particles
 //!   where they meet (`on_block_place` names the block like any other, and the side it
 //!   goes against);
@@ -814,6 +816,12 @@ impl Plugin for Gems {
         if hand != Hand::MainHand || item.is_none_or(|i| i.id != WAND) {
             return Outcome::Allow;
         }
+        // A sneaking player measures with it: where on the block did they click?
+        if let Some(click) = server::clicked().filter(|_| player.sneaking) {
+            let Vec3 { x, y, z } = click.at;
+            player.send_message(&format!("§dThe wand points at the {} side, {x:.2} {y:.2} {z:.2} into the block", click.face.name()));
+            return Outcome::Cancel;
+        }
         let now = server::current_tick();
         if self.last_use.insert(player.id, now).is_some_and(|last| now < last + 5) {
             return Outcome::Cancel;
@@ -828,6 +836,16 @@ impl Plugin for Gems {
         let _ = server::spawn_particle("minecraft:end_rod", player.location, 20, Vec3 { x: 0.4, y: 0.8, z: 0.4 }, 0.02, None);
         player.send_action_bar(&format!("§dRubies left: {}", rubies(player.id)));
         // Nothing else happens with the click (no door opens, nothing is placed).
+        Outcome::Cancel
+    }
+
+    /// The wand digs nothing: it tells what it taps.
+    fn on_block_hit(&mut self, player: Player, _pos: BlockPos, block: String, face: Direction) -> Outcome {
+        if player.held_item.as_ref().is_none_or(|i| i.id != WAND) {
+            return Outcome::Allow;
+        }
+        let wood = if server::has_tag(TagKind::Block, &block, "minecraft:logs") { ", a log" } else { "" };
+        player.send_message(&format!("§dThe wand taps the {} side of {block}{wood}", face.name()));
         Outcome::Cancel
     }
 

@@ -23,7 +23,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.30.0";
+pub const API_VERSION: &str = "0.31.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -618,6 +618,11 @@ impl Runtime {
         ok
     }
 
+    /// `face`: the side of the block the player hit.
+    pub fn on_block_hit(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str, face: Direction) -> bool {
+        self.ask(host, Ev::BlockHit, |b, s| b.flint_plugin_events().call_on_block_hit(s, player, pos, block, face))
+    }
+
     pub fn on_interact(&mut self, host: &mut (dyn Host + 'static), player: &Player, hand: Hand, item: Option<&ItemStack>, block: Option<BlockPos>) -> bool {
         let mut ok = true;
         let item = item.cloned();
@@ -1085,6 +1090,18 @@ impl State {
 }
 
 /// The server functions a plugin calls (its imports).
+/// Where a data pack keeps tags of a kind.
+fn tag_folder(kind: TagKind) -> &'static str {
+    match kind {
+        TagKind::Block => "block",
+        TagKind::Item => "item",
+        TagKind::EntityType => "entity_type",
+        TagKind::Fluid => "fluid",
+        TagKind::Biome => "worldgen/biome",
+        TagKind::DamageType => "damage_type",
+    }
+}
+
 impl server::Host for State {
     fn log(&mut self, level: LogLevel, message: String) {
         let level = match level {
@@ -1625,6 +1642,20 @@ impl server::Host for State {
         }
         let plugin = self.id.clone();
         self.host().set_map_markers(&plugin, map, &markers)
+    }
+
+    fn tag_members(&mut self, kind: TagKind, tag: String) -> Option<Vec<String>> {
+        crate::game::predicate::tag_members(tag_folder(kind), &recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag)))
+    }
+
+    fn has_tag(&mut self, kind: TagKind, id: String, tag: String) -> bool {
+        // (A block's state names its block first.)
+        let id = recipes::full_id(id.split('[').next().unwrap_or(""));
+        crate::game::predicate::in_tag(tag_folder(kind), &recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag)), &id)
+    }
+
+    fn clicked(&mut self) -> Option<BlockClick> {
+        self.host().clicked()
     }
 
     fn get_block_info(&mut self, block: String) -> Option<BlockInfo> {

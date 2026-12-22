@@ -978,6 +978,31 @@ impl Sim {
     }
 
     /// A right-click with `hand`, on `block` or in the air: false when a plugin cancelled.
+    /// A player hits a block: false when a plugin cancelled (nothing comes of it).
+    pub(super) fn plugin_block_hit(&mut self, id: i32, pos: [i32; 3], state: u16, face: u8) -> bool {
+        if !self.plugins.wants(Ev::BlockHit) || self.plugins.busy() {
+            return true;
+        }
+        let Some(player) = self.api_player(id) else { return true };
+        let (at, block) = (api_pos(pos, self.dim()), state_string(state));
+        let ok = self.with_plugins(|rt, h| rt.on_block_hit(h, &player, at, &block, api_direction(face))).unwrap_or(true);
+        if !ok {
+            // (In creative mode the game has broken it already.)
+            self.restore_blocks(id, &[pos]);
+        }
+        ok
+    }
+
+    /// Which block, side and point on it the click being handled is on (None: it is done).
+    pub(super) fn plugin_clicked(&mut self, on: Option<([i32; 3], u8, [f32; 3])>) {
+        let dim = self.dim();
+        self.plugins.clicked = on.filter(|c| c.1 <= 5).map(|(pos, face, [x, y, z])| pl::BlockClick {
+            pos: api_pos(pos, dim),
+            face: api_direction(face),
+            at: pl::Vec3 { x: x as f64, y: y as f64, z: z as f64 },
+        });
+    }
+
     pub(super) fn plugin_interact(&mut self, id: i32, hand: u8, block: Option<[i32; 3]>) -> bool {
         if !self.plugins.wants(Ev::Interact) || self.plugins.busy() {
             return true;
@@ -1990,6 +2015,10 @@ impl pl::Host for Sim {
             }
         }
         Ok(())
+    }
+
+    fn clicked(&self) -> Option<pl::BlockClick> {
+        self.plugins.clicked.clone()
     }
 
     fn set_recipe(&mut self, id: i32, recipe: &str, known: bool) -> Result<bool, String> {

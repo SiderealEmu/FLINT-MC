@@ -197,9 +197,10 @@ pub enum Ev {
     Fish,
     FishWait,
     Announce,
+    BlockHit,
 }
 
-pub const ALL_EVENTS: u64 = (1 << 41) - 1;
+pub const ALL_EVENTS: u64 = (1 << 42) - 1;
 
 impl Ev {
     pub fn bit(self) -> u64 {
@@ -306,6 +307,10 @@ pub trait Host {
     }
     fn inventory(&self, id: i32) -> Vec<Option<ItemStack>>;
     fn set_slot(&mut self, id: i32, slot: u8, item: Option<&ItemStack>) -> Result<(), String>;
+    /// The side of a block a player clicked, while that click is handled.
+    fn clicked(&self) -> Option<BlockClick> {
+        None
+    }
     /// Put a recipe in a player's book or take it out; whether that changed anything.
     fn set_recipe(&mut self, id: i32, recipe: &str, known: bool) -> Result<bool, String> {
         Err("no recipes here".into())
@@ -669,6 +674,8 @@ pub struct Plugins {
     /// A block the plugins already said may break (its drops come first, then the block
     /// goes): the change that follows is not asked about again.
     pub approved: Option<[i32; 3]>,
+    /// Where a player clicked on a block, while the server handles that click.
+    pub clicked: Option<BlockClick>,
     /// The entity behind the explosion about to happen, when it is already gone (TNT).
     pub exploding: Option<Box<Entity>>,
     /// Plugin commands and aliases by name.

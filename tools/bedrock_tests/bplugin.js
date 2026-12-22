@@ -222,6 +222,7 @@ async function gems(c, run, pack, eye, start) {
   await gemWater(c, run, eye, defs)
   await gemStructure(c, run, eye)
   await gemHolders(c, run, eye)
+  await gemTaps(c, run, eye)
   await gemCog(c, run, files, eye)
   await gemRide(c, run, eye, BigInt(start.runtime_entity_id))
   await run('/clear')
@@ -843,9 +844,6 @@ async function gemWater(c, run, eye, defs) {
   check('the plugin reads the water a Bedrock player stands in', before.some(t => t.includes('dry ground')) && inside.some(t => t.includes('minecraft:water, 0.89 high') && t.includes('a source')), short(before) + ' ' + short(inside))
 }
 
-// Blocks that move as one (API 0.23): a Bedrock player gets a falling block that does not fall
-// for each, moved one by one. They cannot be turned, so halfway through a quarter turn each
-// becomes the log that lies the other way.
 // A plugin fills blocks that hold items without being chests: food on a campfire reaches a
 // Bedrock player in the block's own data, and a disc in a jukebox plays.
 async function gemHolders(c, run, eye) {
@@ -872,6 +870,35 @@ async function gemHolders(c, run, eye) {
   await run('/clear')
 }
 
+// The wand hits a log and digs nothing: the game, which breaks the block by itself, gets it
+// back in creative mode at once and in survival when it says it is through.
+async function gemTaps(c, run, eye) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const log = { x: fx + 2, y: fy, z: fz }, at = [log.x, log.y, log.z].join(' ')
+  await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5} -90 37`, 500)
+  await run(`/setblock ${at} minecraft:oak_log`)
+  await run('/item replace entity BedPlug weapon.mainhand with gems:wand')
+  const act = (action, face) => input(c, eye, { block_action: [{ action, position: log, face }] })
+  const back = () => (c.got.update_block || []).filter(p => p.position.x === log.x && p.position.y === log.y && p.position.z === log.z && p.layer === 0).length
+  const taps = []
+  for (const mode of ['creative', 'survival']) {
+    await run(`/gamemode ${mode}`)
+    c.got.text = []; c.got.update_block = []
+    act('start_break', 4)
+    await sleep(300)
+    if (mode === 'survival') { c.got.update_block = []; act('predict_break', 4); await sleep(300) }
+    const said = (c.got.text || []).map(t => t.message).filter(t => /taps/.test(t)), sent = back()
+    taps.push([said, sent, (await run(`/execute if block ${at} minecraft:oak_log`)).some(t => t.includes('Test passed'))])
+  }
+  check('a plugin keeps a block whole when a player hits it, and the player gets it back', taps.every(([said, sent, there]) => said.length === 1 && said[0].includes('the west side of minecraft:oak_log[axis=y], a log') && sent >= 1 && there), short(taps))
+  await run('/gamemode creative')
+  await run(`/setblock ${at} minecraft:air`)
+  await run('/clear')
+}
+
+// Blocks that move as one (API 0.23): a Bedrock player gets a falling block that does not fall
+// for each, moved one by one. They cannot be turned, so halfway through a quarter turn each
+// becomes the log that lies the other way.
 async function gemStructure(c, run, eye) {
   const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), x = fx + 4
   await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5} -90 0`)

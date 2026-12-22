@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.30.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.31.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -107,7 +107,8 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_command`, `on_complete` | one of your commands is used, or tab-completed (Java) | `Cancel` shows the usage |
 | `on_player_command` | a player runs any command, vanilla ones too | yes |
 | `on_block_break`, `on_block_place` | a player breaks or places a block (`face`: the side of the clicked block a new one goes against) | yes |
-| `on_interact` | a player uses an item or right-clicks a block | yes |
+| `on_block_hit` | a player hits a block, which starts to dig it (`face`: the side they hit) | yes (the block stays whole) |
+| `on_interact` | a player uses an item or right-clicks a block (`server::clicked()` tells which side, and where on it) | yes |
 | `on_interact_entity` | a player right-clicks a mob or another entity | yes |
 | `on_move` | a player moved (every movement packet, so keep it quick) | yes (they are put back) |
 | `on_toggle_sneak` | a player starts or stops sneaking | |
@@ -255,8 +256,11 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   is there a moment later), `redstone_power` (the power a block there would receive, 0 to
   15), `set_redstone_output` (the signal a block of your own gives off),
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
-  state), `show_cracks`. Many blocks at once:
+  state), `show_cracks`, `clicked` (the side of a block being clicked). Many blocks at once:
   `read_chunk`, `changed_chunks`, `saved_chunks`, see "Whole chunks" below.
+- **Tags:** `has_tag(TagKind::Block, &block, "minecraft:logs")` and `tag_members`, for
+  blocks, items, entity types, fluids, biomes and damage types, with what the server's data
+  packs changed.
 - **Water and lava:** `get_fluid` (what is at a position, how high it stands and which way
   it pushes), `take_fluid` and `place_fluid` (as a bucket does): see [machines](#machines).
 - **Structures that move:** `lift_structure`, `spawn_structure`, `drive_structure`,
