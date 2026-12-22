@@ -1090,8 +1090,7 @@ pub mod flag {
     pub const FLAMMABLE_LAVA: u16 = 1 << 13;
     /// The collision shape depends on who runs into it (crate::game::collide).
     pub const SHAPE_BY_ENTITY: u16 = 1 << 14;
-    /// The collision shape is not in the middle of the block, but somewhere near it that
-    /// depends on the position (the shape kept here is the one at 0, 0).
+    /// The collision shape stands a bit to the side, by its position (`collide::shape_at`).
     pub const SHAPE_BY_PLACE: u16 = 1 << 15;
 }
 
@@ -1201,11 +1200,10 @@ pub fn registry() -> &'static Registry {
                 state_block[s as usize] = bi as u16;
             }
         }
-        let by_entity = ["scaffolding", "powder_snow"].map(|name| (name, flag::SHAPE_BY_ENTITY));
-        let by_place = ["bamboo", "pointed_dripstone", "sulfur_spike"].map(|name| (name, flag::SHAPE_BY_PLACE));
-        for (name, flag) in by_entity.into_iter().chain(by_place) {
+        let by_place = ["bamboo", "pointed_dripstone", "sulfur_spike", "icicle"].map(|n| (n, flag::SHAPE_BY_PLACE));
+        for (name, by) in [("scaffolding", flag::SHAPE_BY_ENTITY), ("powder_snow", flag::SHAPE_BY_ENTITY)].into_iter().chain(by_place) {
             let b = &blocks[by_name[name] as usize];
-            info[b.base as usize..(b.base + b.state_count()) as usize].iter_mut().for_each(|i| i.flags |= flag);
+            info[b.base as usize..(b.base + b.state_count()) as usize].iter_mut().for_each(|i| i.flags |= by);
         }
         // The blocks plugins add: their states after vanilla's, each starting as a copy of
         // their template's.

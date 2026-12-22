@@ -12,6 +12,7 @@ use super::sections::{shot_to_hit, turn};
 use super::enchant_fx::{InUse, of_item, wear};
 use super::update::*;
 use super::*;
+use crate::data::reloaded::ItemTag;
 use crate::game::collide::{self, Who};
 use crate::game::enchant_fx::{self, What};
 use crate::game::mob::cloud as cl;
@@ -72,6 +73,9 @@ struct Impact {
     piercing: bool,
     /// Breach on what shot it.
     breach: u8,
+    /// Players feel it even when it does no harm (`#knocks_back_players_even_with_zero_damage`,
+    /// asked of the balls, which are their own weapon).
+    felt: bool,
     /// Its name, when it hits a player.
     name: Option<crate::text::Text>,
 }
@@ -258,21 +262,25 @@ pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64
     let diff = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let test = |p: P| -> Option<BlockHit> {
         let s = world.get_block(p[0], p[1], p[2]);
-        let shape = collide::placed(s, p, who);
-        let moving = if shape.boxes.is_empty() { world.movers.boxes_at(p) } else { Vec::new() };
-        let boxes = || shape.local().chain(moving.iter().map(|b| b.map(|c| c as f64)));
-        if shape.boxes.is_empty() && moving.is_empty() || diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2] < 1.0e-7 {
+        let mut boxes = collide::boxes(s, p, who);
+        let moving;
+        if boxes.is_empty() {
+            moving = world.movers.boxes_at(p);
+            boxes = &moving;
+        }
+        if boxes.is_empty() || diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2] < 1.0e-7 {
             return None;
         }
         let o = [p[0] as f64, p[1] as f64, p[2] as f64];
         let tp = [from[0] + diff[0] * 0.001, from[1] + diff[1] * 0.001, from[2] + diff[2] * 0.001];
-        let inside = boxes().any(|b| (0..3).all(|a| tp[a] - o[a] >= b[a] && tp[a] - o[a] < b[a + 3]));
+        let inside = boxes.iter().any(|b| (0..3).all(|a| tp[a] - o[a] >= b[a] as f64 && tp[a] - o[a] < b[a + 3] as f64));
         if inside {
             return Some(BlockHit { pos: tp, block: p, face: facing_back(diff), inside: true, border: false });
         }
         let mut best: Option<(f64, u8)> = None;
-        for b in boxes() {
-            let (min, max) = ([o[0] + b[0], o[1] + b[1], o[2] + b[2]], [o[0] + b[3], o[1] + b[4], o[2] + b[5]]);
+        for b in boxes {
+            let min = [o[0] + b[0] as f64, o[1] + b[1] as f64, o[2] + b[2] as f64];
+            let max = [o[0] + b[3] as f64, o[1] + b[4] as f64, o[2] + b[5] as f64];
             if let Some((t, f)) = clip_box(min, max, from, to) {
                 if best.is_none_or(|(bt, _)| t < bt) {
                     best = Some((t, f));
@@ -869,10 +877,9 @@ impl Sim {
         let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
         let state = self.world.get_block(bp[0], bp[1], bp[2]);
         if !crate::data::behavior::air(state) && physics {
-            let reg = registry();
             let o = [bp[0] as f64, bp[1] as f64, bp[2] as f64];
             let within = |b: &[f32; 6]| (0..3).all(|a| m.pos[a] >= o[a] + b[a] as f64 && m.pos[a] < o[a] + b[a + 3] as f64);
-            if reg.shapes[reg.info(state).shape as usize].iter().any(within) || self.world.movers.boxes_at(bp).iter().any(within) {
+            if collide::shape_at(state, bp).iter().any(within) || self.world.movers.boxes_at(bp).iter().any(within) {
                 m.vel = [0.0; 3];
                 pj::set_in_ground(m, true);
             }
@@ -1018,12 +1025,17 @@ impl Sim {
             // Every kind's `onHitBlock` starts with `Projectile.onHitBlock`.
             self.projectile_hit_block(m, owner, b);
         }
-        // `Breeze.deflection`: breezes turn back all but wind charges, each once in a row.
+        // `Entity.deflection`: who turns shots back, each once in a row. Breezes, the only ones
+        // unless a data pack has more, let wind charges through (and are heard doing it).
         if let Hit::Entity(t, _) = hit {
+            let of = if t.player { Some(ty::PLAYER) } else { self.mobs.list.get(&t.id).map(|b| b.ty) };
+            let breeze = of == Some(ty::BREEZE);
             let wind = matches!(m.ty, ty::WIND_CHARGE | ty::BREEZE_WIND_CHARGE);
-            if !wind && !t.player && self.mobs.list.get(&t.id).is_some_and(|b| b.tagged("deflects_projectiles")) {
+            if !(breeze && wind) && of.is_some_and(|of| mob::types::is(of, "deflects_projectiles")) {
                 if pj::proj(m).unwrap().last_deflected_by != Some(t.id) && pj::can_deflect(m) {
-                    self.breeze_deflect_sound(t);
+                    if breeze {
+                        self.breeze_deflect_sound(t);
+                    }
                     Self::deflect_reverse(m, [1.0; 3]);
                     pj::on_deflection(m, false);
                     pj::proj_mut(m).unwrap().last_deflected_by = Some(t.id);
@@ -1095,6 +1107,7 @@ impl Sim {
     /// it was hurt.
     fn projectile_hurt(&mut self, m: &mut Mob, owner: Option<Owner>, t: Target, kind: DamageKind, amount: f32, push: [f64; 3]) -> bool {
         let p = pj::proj(m);
+        static FELT: ItemTag = ItemTag::new("knocks_back_players_even_with_zero_damage");
         let shot = Impact {
             id: m.id,
             ty: m.ty,
@@ -1102,6 +1115,7 @@ impl Sim {
             vel: m.vel,
             piercing: pj::class(m.ty) == Some(Class::Arrow) && p.is_some_and(|p| p.pierce_level > 0),
             breach: pj::weapon(m).map_or(0, |w| w.enchantment("breach")),
+            felt: matches!(m.t.name, "snowball" | "ice_ball") && p.is_some_and(|p| FELT.has(p.item.id)),
             name: t.player.then(|| self.mob_display_name(m)),
         };
         // (Who is hit may look at what hit it: closed shulkers and armoured withers mind arrows.)
@@ -1146,9 +1160,9 @@ impl Sim {
             if let Some(name) = m.name {
                 self.note_direct(name); // what a death message names when no one shot it
             }
-            // Of the harmless ones only snowballs push by Java's rules (item tag
-            // `knocks_back_players_even_with_zero_damage`): not eggs and ender pearls.
-            let felt = m.ty == ty::SNOWBALL || self.s.combat.knockback == crate::game::combat::Flavor::Bedrock;
+            // Of the harmless ones only snowballs push by Java's rules, not eggs and ender
+            // pearls.
+            let felt = m.felt || self.s.combat.knockback == crate::game::combat::Flavor::Bedrock;
             let hurt = if amount > 0.0 { self.hurt(t.id, amount, kind, attacker, 0.0) } else { felt && self.hurt_player_lightly(t.id, kind, attacker) };
             if hurt {
                 self.push_player(t.id, push, false);
@@ -2118,8 +2132,10 @@ impl Sim {
             _ => {
                 if m.t.name == "ice_ball" {
                     self.thrown_item_breaks(m, pos);
-                    let pitch = 0.4 / (fastrand::f32() * 0.4 + 0.8);
-                    self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.ice_ball.break", bedrock: "", pos, volume: 0.5, pitch });
+                    if !m.silent {
+                        let pitch = 0.4 / (fastrand::f32() * 0.4 + 0.8);
+                        self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.ice_ball.break", bedrock: "", pos, volume: 0.5, pitch });
+                    }
                     self.broadcast_near(pos, 16.0, Event::LevelSound { pos, name: "land", extra: -1, state: 0, entity: "minecraft:ice_ball" });
                 }
                 m.removed = true;
@@ -2133,16 +2149,10 @@ impl Sim {
     fn potion_hit(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) {
         let item = pj::proj(m).unwrap().item.clone();
         let contents = item.component("potion_contents");
-        let potion = match contents {
-            Some(Tag::String(p)) => Some(p.as_str()),
-            Some(Tag::Compound(c)) => c.str("potion"),
-            _ => None,
-        }
-        .map(|p| p.strip_prefix("minecraft:").unwrap_or(p));
-        let water = potion == Some("water");
+        let is = |tag: &str| crate::game::effect::potion_is(contents, tag);
         let thrower = owner.map(|o| o.id);
         // `onHitBlock`: #douses_fire (water) puts out fire, candles and campfires around.
-        if let (Hit::Block(b), true) = (hit, water) {
+        if let (Hit::Block(b), true) = (hit, is("minecraft:douses_fire")) {
             let (dx, dy, dz) = crate::game::place::DIRS[b.face as usize];
             let at = [b.block[0] + dx, b.block[1] + dy, b.block[2] + dz];
             self.douse_fire(at, m.id, thrower);
@@ -2156,22 +2166,22 @@ impl Sim {
         let around = grow3(&bb, 4.0, 2.0, 4.0);
         // `affectEntitiesAround`: water hurts endermen, blazes, snow golems and striders and
         // puts out anything burning.
-        if water {
+        let (hurts, puts_out) = (is("minecraft:hurts_water_sensitive_entities"), is("minecraft:extinguishes_entities"));
+        if hurts || puts_out {
             for t in self.living_in(&around) {
                 if dist2(m.pos, t.pos) >= 16.0 {
                     continue;
                 }
-                if !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| matches!(tm.t.name, "enderman" | "blaze" | "snow_golem" | "strider")) {
+                if hurts && !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| tm.b.sensitive_to_water(tm)) {
                     let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(m.id), pos: Some(m.pos), breach: 0 };
                     self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, 1.0, true));
                 }
-                let fire = self.fire_ticks_of(t);
-                if fire > 0 {
+                if puts_out && self.fire_ticks_of(t) > 0 {
                     self.set_fire_ticks_of(t, 0);
                 }
             }
         }
-        if water {
+        if is("minecraft:rehydrates_axolotls") {
             for t in self.living_in(&around) {
                 if let Some(a) = self.mobs.list.get_mut(&t.id).filter(|a| a.ty == ty::AXOLOTL) {
                     mob::kinds::axolotl::rehydrate(a);
@@ -2221,7 +2231,7 @@ impl Sim {
         }
         let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
         let color = pj::potion_color(contents).unwrap_or(-13083194);
-        let instant = !effects.is_empty() && potion.is_some() && effects.iter().any(|e| crate::game::effect::is_instant(e.id));
+        let instant = crate::game::effect::potion_is_instant(contents);
         let (particles, sound) = if instant { (2007, 1054) } else { (2002, 1053) };
         self.broadcast(Event::LevelEvent { x: bp[0], y: bp[1], z: bp[2], java: particles, bedrock: 2002, data: color });
         if !m.silent {
@@ -2352,7 +2362,9 @@ impl Sim {
                     });
                 } else {
                     let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(by.id), pos: Some(by.pos), breach: 0 };
-                    self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, harm, false));
+                    let contents = pj::proj(by).and_then(|p| p.item.component("potion_contents"));
+                    let like_water = crate::game::effect::potion_is(contents, "minecraft:hurts_water_sensitive_entities");
+                    self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, harm, like_water));
                 }
             }
             (SATURATION, _) if t.player => self.apply_now_or_add(t.id, crate::game::effect::Effect::new(SATURATION, 1, amp)),

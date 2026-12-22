@@ -583,6 +583,31 @@ pub fn potion_effects(contents: Option<&Tag>, scale: f32) -> Vec<Effect> {
     out.into_iter().map(|e| e.scaled(scale)).collect()
 }
 
+/// Whether there is such a potion (no namespace).
+pub fn is_potion(name: &str) -> bool {
+    POTIONS.iter().any(|(k, _)| *k == name)
+}
+
+/// The potion of a potion item (its `potion_contents`), without its namespace.
+pub fn potion_in(contents: Option<&Tag>) -> Option<&str> {
+    let potion = match contents? {
+        Tag::String(p) => p.as_str(),
+        Tag::Compound(c) => c.str("potion")?,
+        _ => return None,
+    };
+    Some(potion.strip_prefix("minecraft:").unwrap_or(potion))
+}
+
+/// `PotionContents.is`: whether a potion item's potion is in a tag.
+pub fn potion_is(contents: Option<&Tag>, tag: &str) -> bool {
+    potion_in(contents).is_some_and(|p| crate::game::predicate::in_tag("potion", tag, &format!("minecraft:{p}")))
+}
+
+/// `Potion.hasInstantEffects` of a potion item's potion.
+pub fn potion_is_instant(contents: Option<&Tag>) -> bool {
+    potion_in(contents).and_then(|p| POTIONS.iter().find(|(k, _)| *k == p)).is_some_and(|(_, list)| list.iter().any(|e| is_instant(e.0)))
+}
+
 /// The ARGB particle colour of a set of effects (`PotionContents.getColorOptional`):
 /// colours averaged, weighted by level.
 #[allow(dead_code)] // lingering potion clouds and tipped arrows (with projectiles)

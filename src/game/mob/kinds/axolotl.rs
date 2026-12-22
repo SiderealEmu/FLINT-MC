@@ -12,6 +12,7 @@ use super::super::types_gen::{id as ty, meta};
 use super::super::{Action, Cx, Damage, HitSound, Mob, OnHit, SpawnReason, combat, motion};
 use super::animal::{ItemRef, ItemTag, animal_interact, baby_dims, entity_in};
 use super::{Behavior, Interact, bucket, water};
+use crate::data::reloaded::FluidTag;
 use crate::game::effect::{self, Effect};
 use crate::game::mob::blocks::PathType;
 use crate::game::{DamageKind, ItemStack};
@@ -151,6 +152,7 @@ fn make_brain(m: &mut Mob) {
             (aquatic::only_if(|m| m.on_ground), 5),
         ],
     );
+    static LIQUID: FluidTag = FluidTag::new("axolotl_tries_to_find");
     b.activity_with(
         Activity::Idle,
         vec![
@@ -158,7 +160,7 @@ fn make_brain(m: &mut Mob) {
             (1, tasks::animal_make_love(ty::AXOLOTL, 0.2, 2)),
             (2, brain::run_one(vec![(animal::follow_temptation(speed), 1), (tasks::baby_follow_adult_at((5, 16), chase_speed), 1)])),
             (3, tasks::start_attacking(find_target)),
-            (3, aquatic::try_find_water(6, 0.15)),
+            (3, aquatic::try_find_liquid(6, 0.15, &LIQUID)),
             (4, move_about),
         ],
         &[],

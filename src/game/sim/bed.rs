@@ -23,7 +23,6 @@ use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use crate::world::dim::Dim;
 use crate::world::dimtype;
-use crate::world::movers::Box3;
 
 /// `BedRule.Rule`: when a bed lets players sleep, or set their spawn point.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -219,9 +218,6 @@ impl BlockView for Live<'_> {
     }
     fn movers(&self, area: &Aabb, f: &mut dyn FnMut([i32; 3], Aabb)) {
         self.0.movers.near(area.min, area.max, |p, min, max| f(p, Aabb { min, max }));
-    }
-    fn moving_shapes(&self, area: &Aabb, f: &mut dyn FnMut([i32; 3], &[Box3], &[Box3])) {
-        self.0.movers.near_shapes(area.min, area.max, f);
     }
     fn block(&self, x: i32, y: i32, z: i32) -> u16 {
         self.0.block_near(self.1, x, y, z)

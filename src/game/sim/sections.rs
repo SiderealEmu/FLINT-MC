@@ -7,23 +7,25 @@
 //! The lists of entities (`moblist.rs`) own it. Nobody has to tell it of a move: an entity lent
 //! out to be changed is looked at again when it is back.
 
+use crate::data::reloaded::Reloaded;
 use crate::game::mob::types_gen::{self, base, id};
 use crate::game::mob::{Mob, projectile, types};
 use crate::game::physics::Aabb;
 use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// Shots that others can hit: those that can be batted back (`Projectile.isPickable`:
 /// `#redirectable_projectile`), and shulker bullets, which can be shot down
 /// (`ShulkerBullet.isPickable`).
 pub fn shot_to_hit(ty: u16) -> bool {
-    static HIT: LazyLock<Vec<u16>> = LazyLock::new(|| {
+    static HIT: Reloaded<Vec<u16>> = Reloaded::new();
+    let hit = HIT.get_or_init(|| {
         let back = types::tag("redirectable_projectile").iter().copied();
         back.chain([id::SHULKER_BULLET]).filter(|&t| projectile::is_flown(t)).collect()
     });
-    HIT.contains(&ty)
+    hit.contains(&ty)
 }
 
 /// The section an entity counts for, and when it came there.
@@ -82,7 +84,8 @@ impl Lives for Box<Mob> {
         Mob::bb(self)
     }
     fn aside(&self) -> bool {
-        static ASIDE: LazyLock<Vec<bool>> = LazyLock::new(|| {
+        static ASIDE: Reloaded<Vec<bool>> = Reloaded::new();
+        let aside = ASIDE.get_or_init(|| {
             let in_the_way = base::LIVINGENTITY | base::VEHICLEENTITY | base::BLOCKATTACHEDENTITY;
             types_gen::TYPES
                 .iter()
@@ -90,7 +93,7 @@ impl Lives for Box<Mob> {
                 .map(|(t, ty)| t.base & in_the_way == 0 && ![id::END_CRYSTAL, id::INTERACTION].contains(&ty) && !shot_to_hit(ty))
                 .collect()
         });
-        ASIDE[self.ty as usize]
+        aside[self.ty as usize]
     }
     fn gone(&self) -> bool {
         self.removed

@@ -374,7 +374,7 @@ fn step_sound(m: &mut Mob, cx: &mut Cx, pos: [i32; 3], on: u16) {
         }
         return;
     }
-    let java = if s.is_some_and(|s| s.wooden) {
+    let java = if s.is_some_and(|s| s.wooden()) {
         wood
     } else if m.is_baby() {
         "entity.baby_horse.step"

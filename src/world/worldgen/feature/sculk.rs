@@ -7,6 +7,7 @@ use super::cave::{Multiface, has_face};
 use super::level::*;
 use super::predicate::*;
 use super::{Feature, Features, Place};
+use crate::data::reloaded::Reloaded;
 use crate::data::items::Bits;
 use serde_json::Value;
 use std::sync::{Arc, OnceLock};
@@ -37,7 +38,7 @@ struct S {
 }
 
 fn s() -> &'static S {
-    static X: OnceLock<S> = OnceLock::new();
+    static X: Reloaded<S> = Reloaded::new();
     X.get_or_init(|| S {
         sculk: block_index("sculk"),
         vein: block_index("sculk_vein"),

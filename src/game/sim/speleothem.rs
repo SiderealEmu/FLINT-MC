@@ -380,7 +380,7 @@ impl Sim {
                 return;
             }
             // Only dripstone stops at blocks the drips cannot pass.
-            if k == Sp::Dripstone && !self.can_drip_through(s) {
+            if k == Sp::Dripstone && !self.can_drip_through(s, q) {
                 return;
             }
         }
@@ -389,7 +389,7 @@ impl Sim {
     // ---------- dripping ----------
 
     /// `PointedDripstoneBlock.canDripThrough`.
-    fn can_drip_through(&self, s: u16) -> bool {
+    fn can_drip_through(&self, s: u16, p: P) -> bool {
         let r = registry();
         let info = r.info(s);
         if info.has(flag::AIR) {
@@ -400,7 +400,7 @@ impl Sim {
         }
         // The middle 4x4 column must be free of collision boxes.
         let (lo, hi) = (6.0 / 16.0 + 1e-7, 10.0 / 16.0 - 1e-7);
-        !r.shapes[info.shape as usize].iter().any(|b| (b[0] as f64) < hi && (b[3] as f64) > lo && (b[2] as f64) < hi && (b[5] as f64) > lo && b[4] > b[1])
+        !collide::shape_at(s, p).iter().any(|b| (b[0] as f64) < hi && (b[3] as f64) > lo && (b[2] as f64) < hi && (b[5] as f64) > lo && b[4] > b[1])
     }
 
     /// `getFluidAboveStalactite`: the fluid (or mud) over the stalactite's root block.
@@ -442,9 +442,10 @@ impl Sim {
         let Some(tip) = self.find_tip(state, p, 11, false) else { return };
         if block_name(src_state) == "mud" && fluid == crate::data::behavior::WATER {
             self.set_and_update(at, def("clay"));
+            self.push_entities_up(at, src_state, def("clay"));
             self.game_event_at(GameEvent::BlockChange, at, GameCtx::block(def("clay")));
             self.drip_event(tip);
-        } else if let Some(c) = self.find_vertical(tip, DOWN, 11, |_, s| self.can_drip_through(s), |s| cauldron_receives(s, fluid)) {
+        } else if let Some(c) = self.find_vertical(tip, DOWN, 11, |p, s| self.can_drip_through(s, p), |s| cauldron_receives(s, fluid)) {
             self.drip_event(tip);
             let delay = 50 + (tip[1] - c[1]) as u32;
             self.schedule_block(c, kind::block(self.bs(c)), delay, 0);
@@ -461,7 +462,7 @@ impl Sim {
         if !is_cauldron(state) {
             return false;
         }
-        let Some(tip) = self.find_vertical(p, UP, 11, |_, s| self.can_drip_through(s), free_hanging) else { return true };
+        let Some(tip) = self.find_vertical(p, UP, 11, |p, s| self.can_drip_through(s, p), free_hanging) else { return true };
         let tip_state = self.bs(tip);
         let fluid = match self.fluid_above_stalactite(tip_state, tip) {
             Some((_, f, true, _)) => f,

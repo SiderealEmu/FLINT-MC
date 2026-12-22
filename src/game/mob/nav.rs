@@ -9,6 +9,7 @@ use super::view::{self, BlockView};
 use super::{Cx, Mob, rotlerp, wrap_degrees};
 use crate::data::blocks::registry;
 use crate::data::generated as ids;
+use crate::data::reloaded::BlockTag;
 
 /// Which kind of navigation a mob has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -131,6 +132,7 @@ impl Navigation {
             step: m.attr(attr::STEP_HEIGHT) as f32,
             on_ground: m.on_ground,
             in_water: m.in_water(),
+            in_floatable: m.in_fluid(&super::fluid::FLOATABLE),
             malus,
             can_float: self.can_float,
             can_open_doors: self.can_open_doors,
@@ -236,6 +238,7 @@ impl Navigation {
         pm.pos = other.pos;
         pm.on_ground = on_ground;
         pm.in_water = liquid;
+        pm.in_floatable = liquid;
         let visited = ((self.max_path_len(m) * 16.0).floor() * self.visited_multiplier) as i32;
         Finder::new(cx.view, &pm, self.eval(m)).of(m).find(&[pos], self.max_path_len(m), reach, visited).is_some_and(|p| p.reached)
     }
@@ -294,11 +297,11 @@ impl Navigation {
 
     fn trim(&mut self, m: &Mob, cx: &Cx) {
         let Some(p) = &mut self.path else { return };
-        let reg = registry();
+        static CAULDRONS: BlockTag = BlockTag::new("cauldrons");
         for i in 0..p.nodes.len() {
             let n = p.nodes[i].clone();
             let s = cx.view.block(n.x, n.y, n.z);
-            if reg.block_of(s).name.ends_with("cauldron") {
+            if CAULDRONS.has(registry().block_index(s)) {
                 p.nodes[i].y = n.y + 1;
                 // (`cloneAndMove`: the next one becomes one like this, not itself moved up.)
                 if i + 1 < p.nodes.len() && n.y >= p.nodes[i + 1].y {
@@ -355,11 +358,11 @@ impl Navigation {
     }
 
     fn surface_y(&self, m: &Mob, cx: &Cx) -> i32 {
-        if m.in_water() && self.can_float {
+        if self.can_float && m.in_fluid(&super::fluid::FLOATABLE) {
             let mut y = m.pos[1].floor() as i32;
             let (x, z) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
             let mut steps = 0;
-            while super::fluid::of(cx.view.block(x, y, z)).is_water() {
+            while super::fluid::of(cx.view.block(x, y, z)).is_in(&super::fluid::FLOATABLE) {
                 y += 1;
                 steps += 1;
                 if steps > 16 {

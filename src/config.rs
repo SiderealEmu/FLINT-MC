@@ -156,6 +156,7 @@ pub struct Config {
     pub far_terrain: FarTerrainConfig,
     pub upgrade: UpgradeConfig,
     pub skins: SkinsConfig,
+    pub looks: LooksConfig,
 }
 
 /// One set of fighting rules for Java and Bedrock players alike (game/combat.rs).
@@ -227,6 +228,46 @@ impl CombatConfig {
             other => return Err(format!("[combat] bedrock_cooldown_indicator = \"{other}\": expected \"actionbar\", \"title\" or \"off\"")),
         };
         Ok(r)
+    }
+}
+
+/// Resource packs that give one edition's players the other's look (src/looks).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct LooksConfig {
+    /// "rules" (the edition whose rules `[combat]` plays by), "java", "bedrock" or "off".
+    pub style: String,
+    /// Players have to take the pack to join.
+    pub require_pack: bool,
+    /// Where Bedrock players see Java's attack indicator: "auto", "crosshair" or "hotbar".
+    pub attack_indicator: String,
+}
+
+impl Default for LooksConfig {
+    fn default() -> Self {
+        Self { style: "rules".into(), require_pack: true, attack_indicator: "auto".into() }
+    }
+}
+
+impl LooksConfig {
+    /// The look everyone gets (if this server gives one) and the attack indicator's place, or
+    /// what is wrong with this section.
+    pub fn read(&self, combat: &CombatConfig) -> Result<(Option<crate::looks::Style>, crate::looks::SwordPlace), String> {
+        use crate::looks::{Style, SwordPlace};
+        let style = match self.style.to_ascii_lowercase().as_str() {
+            "rules" if combat.rules.eq_ignore_ascii_case("bedrock") => Some(Style::Bedrock),
+            "rules" | "java" => Some(Style::Java),
+            "bedrock" => Some(Style::Bedrock),
+            "off" | "none" | "false" => None,
+            other => return Err(format!("[looks] style = \"{other}\": expected \"rules\", \"java\", \"bedrock\" or \"off\"")),
+        };
+        let place = match self.attack_indicator.to_ascii_lowercase().as_str() {
+            "auto" => SwordPlace::Auto,
+            "crosshair" => SwordPlace::Crosshair,
+            "hotbar" => SwordPlace::Hotbar,
+            other => return Err(format!("[looks] attack_indicator = \"{other}\": expected \"auto\", \"crosshair\" or \"hotbar\"")),
+        };
+        Ok((style, place))
     }
 }
 
@@ -517,6 +558,7 @@ impl Default for Config {
             far_terrain: FarTerrainConfig::default(),
             upgrade: UpgradeConfig::default(),
             skins: SkinsConfig::default(),
+            looks: LooksConfig::default(),
         }
     }
 }
@@ -837,10 +879,25 @@ rules = "java"
 # creative; a Bedrock client reaches 5, and 12 in creative).
 entity_reach_buffer = 3.0
 block_reach_buffer = 1.0
-# Bedrock Edition has no meter for the attack cooldown. With the cooldown on, Flint draws
-# one for Bedrock players: "actionbar" (above the hotbar), "title" (under the crosshair)
-# or "off".
+# Bedrock Edition has no meter for the attack cooldown. With the cooldown on, Bedrock players
+# see Java's sword fill up (see [looks]). Without that pack, Flint draws dots: "actionbar"
+# (above the hotbar) or "title" (under the crosshair). "off": neither the sword nor the dots.
 bedrock_cooldown_indicator = "actionbar"
+
+# Looks across editions: a small resource pack gives one edition's players the other's look,
+# so that what they see fits the rules above. It is made on this server from Mojang's own
+# pictures, which are downloaded once. Under Java's rules Bedrock players see Java's attack
+# indicator (the sword that fills up), sweeping swords, the hearts and sparkles of strong and
+# enchanted hits and more; under Bedrock's rules Java players get Bedrock's buttons, tooltips
+# ("+7 Attack Damage") and water.
+[looks]
+# Whose look: "rules" (the edition whose rules [combat] plays by), "java", "bedrock" or "off".
+style = "rules"
+# Players have to take the pack to join. false: they may say no, and see the game as it was.
+require_pack = true
+# Where Bedrock players see the sword fill up: "crosshair" (under it), "hotbar" (beside it) or
+# "auto" (under the crosshair, or beside the hotbar on touch controls without a crosshair).
+attack_indicator = "auto"
 
 # Live updates: put a new Flint binary in place of the running one and type `upgrade` on
 # the console (or over RCON, or send SIGHUP / `systemctl reload`). The new version takes
@@ -905,6 +962,7 @@ impl Config {
             Ok(s) => {
                 let cfg: Self = toml::from_str(&s).map_err(|e| format!("{}: {e}", path.display()))?;
                 cfg.combat.rules().map_err(|e| format!("{}: {e}", path.display()))?;
+                cfg.looks.read(&cfg.combat).map_err(|e| format!("{}: {e}", path.display()))?;
                 Ok(cfg)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -992,6 +1050,21 @@ mod tests {
         assert_eq!(parsed.management_server_tls_enabled, d.management_server_tls_enabled);
         assert_eq!(parsed.generator_settings, d.generator_settings);
         assert_eq!(parsed.java.lan_visibility, d.java.lan_visibility);
+    }
+
+    #[test]
+    fn the_look_follows_the_rules_unless_told_otherwise() {
+        use crate::looks::{Style, SwordPlace};
+        let read = |text: &str| {
+            let cfg: Config = toml::from_str(text).unwrap();
+            cfg.looks.read(&cfg.combat)
+        };
+        assert_eq!(read(""), Ok((Some(Style::Java), SwordPlace::Auto)));
+        assert_eq!(read(DEFAULT_FILE), read(""));
+        assert_eq!(read("[combat]\nrules = \"Bedrock\"").unwrap().0, Some(Style::Bedrock));
+        assert_eq!(read("[combat]\nrules = \"bedrock\"\n[looks]\nstyle = \"java\"\nattack_indicator = \"hotbar\""), Ok((Some(Style::Java), SwordPlace::Hotbar)));
+        assert_eq!(read("[looks]\nstyle = \"off\"").unwrap().0, None);
+        assert!(read("[looks]\nstyle = \"pocket\"").is_err() && read("[looks]\nattack_indicator = \"left\"").is_err());
     }
 
     #[test]

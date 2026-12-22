@@ -395,6 +395,45 @@ fn meter(evs: &[Arc<Event>], kind: TitleKind) -> Vec<String> {
         .collect()
 }
 
+/// A Bedrock client with Java's look is told how its sword fills, and gets no dots.
+#[test]
+fn bedrock_players_with_javas_look_get_its_indicator() {
+    use crate::game::combat::Meter;
+    let swords = |evs: &[Arc<Event>]| -> Vec<Meter> { evs.iter().filter_map(|e| if let Event::AttackMeter(m) = **e { Some(m) } else { None }).collect() };
+    let mut d = duel("melee_look", Rules::java(), Edition::Bedrock, stack("iron_sword", 1));
+    let (tx, mut rxa) = tokio::sync::mpsc::unbounded_channel();
+    let (a, v) = (d.a, d.v);
+    d.attacker().tx = tx.into();
+    d.attacker().has_look = true;
+    let mut ticks = |d: &mut Duel, n: usize| {
+        for _ in 0..n {
+            d.t.tick_player(a);
+        }
+        let evs = drain(&mut rxa);
+        assert!(meter(&evs, TitleKind::ActionBar).is_empty(), "no dots");
+        swords(&evs)
+    };
+    let columns = |all: &[Meter]| -> Vec<u8> { all.iter().filter_map(|m| if let Meter::Filling { columns, .. } = m { Some(*columns) } else { None }).collect() };
+    ticks(&mut d, 30);
+    // Pointing at nothing, the sword fills by the tick and goes when it is full.
+    d.click();
+    let all = ticks(&mut d, 20);
+    assert_eq!(columns(&all), [1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16]);
+    assert_eq!(all.last(), Some(&Meter::Off));
+    assert!(ticks(&mut d, 30).is_empty(), "nothing more to say");
+    // Pointing at someone in reach, it says that it is ready, and now and then again.
+    d.attacker().touch.target = v;
+    assert_eq!(ticks(&mut d, 21), [Meter::Ready; 3]);
+    d.victim().snap.pos.z += 30.0;
+    assert_eq!(ticks(&mut d, 5), [Meter::Off], "out of reach");
+    // Another item in the hand recharges too, as Java shows (from the tick after).
+    d.attacker().inv.set(0, stack("diamond_axe", 1));
+    assert_eq!(columns(&ticks(&mut d, 4)).len(), 3);
+    // The dead see none.
+    d.attacker().dead = true;
+    assert_eq!(ticks(&mut d, 3), [Meter::Off]);
+}
+
 #[test]
 fn bedrock_players_get_a_cooldown_meter_and_java_players_do_not() {
     for ed in EDITIONS {

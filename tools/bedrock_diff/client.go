@@ -110,6 +110,8 @@ type Client struct {
 	wasJump     bool
 	wasSprint   bool
 	wasSneak    bool
+	inputMode   uint32 // touch unless a script takes another
+	interaction int32
 	missedSwing bool // the next input says the player swung at nothing
 	startUse    bool
 	teleported  bool
@@ -149,7 +151,8 @@ func Dial(ctx context.Context, server, url, name string, log *slog.Logger) (*Cli
 		pool: packet.NewServerPool(), cpool: packet.NewClientPool(), Meta: protocol.NewEntityMetadata(),
 		Attributes: map[string]protocol.Attribute{}, World: NewWorld(),
 		Ents: map[uint64]*Ent{}, Inventory: map[uint32][]protocol.ItemInstance{},
-		closed: make(chan struct{}),
+		closed:    make(chan struct{}),
+		inputMode: packet.InputModeTouch, interaction: packet.InteractionModelTouch,
 	}
 	// Flags start empty: the local player has no gravity or collision until told so.
 	c.Meta = protocol.EntityMetadata{}
@@ -729,9 +732,9 @@ func (c *Client) step() packet.Packet {
 		Pitch: c.Pitch, Yaw: c.Yaw, HeadYaw: c.Yaw,
 		Position:         mgl32.Vec3{float32(c.Pos[0]), float32(c.Pos[1] + eyeHeight), float32(c.Pos[2])},
 		MoveVector:       mgl32.Vec2{float32(c.ctl.Strafe), float32(c.ctl.Forward)},
-		InputMode:        packet.InputModeTouch,
+		InputMode:        c.inputMode,
 		PlayMode:         packet.PlayModeNormal,
-		InteractionModel: packet.InteractionModelTouch,
+		InteractionModel: c.interaction,
 		InteractPitch:    c.Pitch, InteractYaw: c.Yaw,
 		Tick:               c.tick,
 		Delta:              mgl32.Vec3{float32(c.Vel[0]), float32(c.Vel[1]), float32(c.Vel[2])},

@@ -10,8 +10,7 @@ use super::*;
 use crate::game::collide::Who;
 use crate::game::mob::motion;
 use crate::game::mob::types_gen::attr;
-use crate::game::mob::view::{Region, block_boxes_for, cells_ahead, has_collision_for};
-use crate::game::shape_grid::overlaps;
+use crate::game::mob::view::{Region, boxes_in_way, has_collision_for};
 use std::time::Instant;
 
 /// How much two boxes may overlap and still only touch (`1.0E-5F`).
@@ -101,14 +100,11 @@ impl Walls<'_> {
         self.mobs.any_near(area, |m| m.solid && m.alive() && Some(m.id) != self.mount && f(m.bb()))
     }
 
-    /// All of it in `area`, for a player with the box `bb`.
-    pub fn boxes(&self, bb: &Aabb, area: &Aabb, out: &mut Vec<Aabb>) {
+    /// All of it in `area`.
+    pub fn boxes(&self, from: &Aabb, area: &Aabb, out: &mut Vec<Aabb>) {
         out.clear();
         out.extend(self.who.walls(self.border, area));
-        block_boxes_for(&self.region, &self.who, area, out);
-        if out.iter().any(|b| overlaps(b, bb)) {
-            cells_ahead(&self.region, &self.who, bb, area, out);
-        }
+        boxes_in_way(&self.region, &self.who, from, area, out);
         self.any_solid(area, |b| {
             out.push(b);
             false

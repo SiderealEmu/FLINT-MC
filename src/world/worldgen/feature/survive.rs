@@ -3,9 +3,9 @@
 use super::super::biome::BiomeId;
 use super::super::df::Anchors;
 use super::level::*;
+use crate::data::reloaded::{BlockTag, FluidTag, Reloaded};
 use crate::data::blocks::flag;
 use crate::data::items::block_extra;
-use std::sync::OnceLock;
 
 fn class(s: u16) -> &'static str {
     block_extra(block_of(s)).class
@@ -34,7 +34,7 @@ struct Tags {
 }
 
 fn t() -> &'static Tags {
-    static T: OnceLock<Tags> = OnceLock::new();
+    static T: Reloaded<Tags> = Reloaded::new();
     T.get_or_init(|| Tags {
         vegetation: tag("supports_vegetation"),
         dry: tag("supports_dry_vegetation"),
@@ -56,6 +56,17 @@ fn t() -> &'static Tags {
         cocoa: tag("supports_cocoa"),
         big_dripleaf_stem: block_index("big_dripleaf_stem"),
     })
+}
+
+static LILY_PAD_ON: FluidTag = FluidTag::new("supports_lily_pad");
+static SUGAR_CANE_BY: FluidTag = FluidTag::new("supports_sugar_cane_adjacently");
+
+/// `FrogspawnBlock.supportsFrogSpawn`: whether frogspawn floats on a block.
+pub fn supports_frogspawn(state: u16) -> bool {
+    static FLUIDS: FluidTag = FluidTag::new("supports_frogspawn");
+    static BLOCKS: BlockTag = BlockTag::new("supports_frogspawn");
+    let f = facts().fluid(state);
+    (f.source && FLUIDS.has(f.kind)) || BLOCKS.has(block_of(state))
 }
 
 /// Blocks by position: the region being generated, or the live world.
@@ -164,8 +175,7 @@ fn may_place_on(l: &impl View, cls: &str, plant: u16, below: P) -> bool {
         "LilyPadBlock" => {
             let f = l.fluid(below);
             let above = l.fluid(below.above());
-            // FluidTags.SUPPORTS_LILY_PAD is water.
-            (f.is_source_of(FLUID_WATER) || in_tag(s, tg.lily_pad)) && above.is_empty()
+            ((f.source && LILY_PAD_ON.has(f.kind)) || in_tag(s, tg.lily_pad)) && above.is_empty()
         }
         _ => in_tag(s, tg.vegetation),
     }
@@ -212,8 +222,7 @@ pub fn can_survive(l: &impl View, p: P, s: u16) -> bool {
                 may_place_on(l, cls, s, p.below())
             }
         }
-        // FluidTags.SUPPORTS_FROGSPAWN is water, the block tag is empty.
-        "FrogspawnBlock" => l.fluid(p.below()).is_source_of(FLUID_WATER) && l.fluid(p).is_empty(),
+        "FrogspawnBlock" => supports_frogspawn(l.get(p.below())) && l.fluid(p).is_empty(),
         "MushroomBlock" => support_center(l, p.below(), Dir::Up),
         "CactusBlock" => {
             for d in Dir::HORIZONTAL {
@@ -235,8 +244,7 @@ pub fn can_survive(l: &impl View, p: P, s: u16) -> bool {
                 let below = p.below();
                 for d in Dir::HORIZONTAL {
                     let n = l.get(below.rel(d));
-                    // FluidTags.SUPPORTS_SUGAR_CANE_ADJACENTLY is water.
-                    if facts().fluid(n).is_water() || in_tag(n, tg.sugar_cane_adj) {
+                    if SUGAR_CANE_BY.has(facts().fluid(n).kind) || in_tag(n, tg.sugar_cane_adj) {
                         return true;
                     }
                 }

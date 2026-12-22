@@ -190,7 +190,7 @@ fn middle(m: &Mob, at: [f64; 3]) -> [f64; 3] {
 /// `isWithinTargetDistance`: its box around `from` touches the chest's, grown by
 /// `distance` to the sides and half a block up and down.
 fn within(m: &Mob, cx: &Cx, p: [i32; 3], distance: f64, from: [f64; 3]) -> bool {
-    let shape = collide::boxes(cx.view.block(p[0], p[1], p[2]), p[1], &Who::NONE);
+    let shape = collide::boxes(cx.view.block(p[0], p[1], p[2]), p, &Who::NONE);
     if shape.is_empty() {
         return false;
     }

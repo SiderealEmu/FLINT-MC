@@ -962,6 +962,7 @@ impl Sim {
     /// sets and stonecutter list, and their recipe book again (`sendInitialRecipeBook`).
     /// Recipe books keep recipes by number: data pack recipes may have new numbers now.
     fn packs_reloaded(&mut self, before: &'static crate::game::recipe::Recipes) {
+        self.each_level(|s| s.world.forget_all_walks());
         self.broadcast_all(crate::game::Event::Tags(crate::data::java_tags_or_vanilla()));
         let after = crate::game::recipe::recipes();
         let renumber = !std::ptr::eq(before, after);

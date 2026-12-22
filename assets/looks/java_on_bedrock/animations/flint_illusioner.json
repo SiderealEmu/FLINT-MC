@@ -1,0 +1,15 @@
+// IllagerModel: how an illusioner draws its bow, in Java's angles. The evoker's own animation
+// has made its arms as small as nothing before.
+{
+  "format_version": "1.8.0",
+  "animations": {
+    "animation.flint.illusioner.bow": {
+      "loop": true,
+      "bones": {
+        "arms": { "scale": 0.0 },
+        "leftarm": { "rotation": [ "query.target_x_rotation - 54.0 - this", "query.target_y_rotation - 22.918 - this", "90.0 - this" ], "scale": 1.0 },
+        "rightarm": { "rotation": [ "query.target_x_rotation - 90.0 - this", "query.target_y_rotation - 5.73 - this", "-this" ], "scale": 1.0 }
+      }
+    }
+  }
+}

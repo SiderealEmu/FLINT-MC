@@ -18,6 +18,7 @@
 //! - Records within a section come in type order, then position order. Vanilla's order
 //!   there follows hash maps (by object identity for the types), which is not repeatable.
 
+use crate::data::reloaded::Reloaded;
 use crate::nbt::{Compound, Tag};
 use crate::world::chunk::{Blocks, Chunk};
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,16 +121,35 @@ impl Kind {
     }
     /// `#acquirable_job_site`.
     pub fn is_job_site(self) -> bool {
-        (self as u8) <= Kind::Weaponsmith as u8
+        self.within(&tags().job_sites)
     }
     /// `#village`: job sites, beds and bells.
     pub fn is_village(self) -> bool {
-        self.is_job_site() || matches!(self, Kind::Home | Kind::Meeting)
+        self.within(&tags().village)
     }
     /// `#bee_home`.
     pub fn is_bee_home(self) -> bool {
-        matches!(self, Kind::Beehive | Kind::BeeNest)
+        self.within(&tags().bee_homes)
     }
+    fn within(self, kinds: &u32) -> bool {
+        kinds >> self as u8 & 1 != 0
+    }
+}
+
+/// The tags of points of interest the game asks for, a bit per kind.
+struct Tags {
+    job_sites: u32,
+    village: u32,
+    bee_homes: u32,
+}
+
+fn tags() -> &'static Tags {
+    static T: Reloaded<Tags> = Reloaded::new();
+    let read = |tag: &str| {
+        let ids = crate::data::start_files::tag_ids("point_of_interest_type", tag).unwrap_or_default();
+        ids.iter().filter_map(|id| Kind::from_name(id)).fold(0, |kinds, k| kinds | 1 << k as u8)
+    };
+    T.get_or_init(|| Tags { job_sites: read("acquirable_job_site"), village: read("village"), bee_homes: read("bee_home") })
 }
 
 /// The point of interest type a block state is (`PoiTypes.forState`): beds count by their
