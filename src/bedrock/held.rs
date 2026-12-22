@@ -1042,6 +1042,7 @@ mod tests {
     /// A plugin's items are one vanilla item underneath, but its blocks are drawn as blocks.
     #[test]
     fn a_plugins_blocks_are_drawn_as_blocks() {
+        let _plugin = crate::plugin::content::tests::with_test_blocks();
         let c = crate::plugin::content::get().unwrap();
         let on_the_ground = |id: &str| {
             let mut d = display(ty::ITEM_DISPLAY);
