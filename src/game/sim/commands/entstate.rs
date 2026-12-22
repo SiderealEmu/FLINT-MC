@@ -109,25 +109,16 @@ impl Sim {
         let to: [f64; 3] = std::array::from_fn(|i| from[i] + look[i] * 100.0);
         let way = Aabb { min: std::array::from_fn(|i| from[i].min(to[i]) - 1.0), max: std::array::from_fn(|i| from[i].max(to[i]) + 1.0) };
         let mut best: Option<(f64, i32)> = None;
-        let mut meet = |id: i32, bb: Aabb| {
-            if !bb.intersects(&way) {
-                return;
+        for o in self.ents_near(&way, true) {
+            if o == id || self.players.get(&o).is_some_and(|o| o.gamemode == 3) {
+                continue;
             }
-            let Some(at) = crate::game::sim::projectile::clip_aabb(&bb, from, to) else { return };
+            let bb = self.players.get(&o).map(|o| o.bb()).or_else(|| self.entity_box_now(o));
+            let Some(at) = bb.and_then(|bb| crate::game::sim::projectile::clip_aabb(&bb, from, to)) else { continue };
             let d = (0..3).map(|i| (at[i] - from[i]).powi(2)).sum::<f64>();
-            // (Equally near ones by id, whatever order they are looked at in.)
-            if best.is_none_or(|b| (d, id) < b) {
-                best = Some((d, id));
+            if best.is_none_or(|b| d < b.0) {
+                best = Some((d, o));
             }
-        };
-        for o in self.players.values().filter(|o| o.snap.id != id && o.gamemode != 3) {
-            meet(o.snap.id, o.bb());
-        }
-        for m in self.mobs.list.values().filter(|m| !m.removed) {
-            meet(m.id, m.bb());
-        }
-        for (&i, e) in &self.entities {
-            meet(i, e.bb());
         }
         let (_, hit) = best?;
         // `LivingEntity.hasLineOfSight`.

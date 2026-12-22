@@ -823,7 +823,7 @@ impl Sim {
             let id = self.alloc_id();
             let mut m = mob::save::load(c, id)?;
             f(&mut m, c);
-            if self.mobs.list.values().any(|o| o.uuid == m.uuid && !o.removed) {
+            if self.mobs.list.by_uuid(m.uuid).is_some() {
                 return None; // already in the world (vanilla refuses duplicate UUIDs too)
             }
             self.add_mob(m)

@@ -209,14 +209,11 @@ impl Sim {
         let mut best = self.nearest_entity_hit(m, owner, from, to).map(|(t, at)| (dist2(from, at), t, at));
         let area = grow(&expand_towards(&m.bb(), m.vel), 1.0);
         let margin = Self::margin(m);
-        for (&id, e) in &self.entities {
+        for e in self.entities.near(&area) {
             if !matches!(e.body, Body::Item { .. }) {
                 continue;
             }
-            let bb = Aabb::at(e.pos, ITEM_SIZE, ITEM_SIZE);
-            if !bb.intersects(&area) {
-                continue;
-            }
+            let (id, bb) = (e.listed.id, e.bb());
             if let Some(at) = clip_aabb(&grow(&bb, margin), from, to) {
                 let d = dist2(from, at);
                 if best.is_none_or(|(bd, _, _)| d < bd) {

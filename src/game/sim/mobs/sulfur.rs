@@ -24,7 +24,7 @@ impl Sim {
     fn on_cube_in(&mut self, p: [i32; 3], f: impl Fn(&mut Mob, &mut Cx) -> bool) -> bool {
         let min = p.map(|c| c as f64);
         let bb = Aabb { min, max: min.map(|c| c + 1.0) };
-        let ids: Vec<i32> = self.mobs.list.values().filter(|m| m.ty == ty::SULFUR_CUBE && !m.removed && m.bb().intersects(&bb)).map(|m| m.id).collect();
+        let ids: Vec<i32> = self.mobs.list.near(&bb).into_iter().filter(|m| m.ty == ty::SULFUR_CUBE).map(|m| m.id).collect();
         ids.into_iter().any(|id| self.with_mob(id, &f) == Some(true))
     }
 

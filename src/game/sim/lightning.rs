@@ -177,17 +177,8 @@ impl Sim {
                 viewers.push(p.snap.id);
             }
         }
-        for (&id, o) in &self.mobs.list {
-            if id != m.id && o.alive() && o.bb().intersects(&area) {
-                viewers.push(id);
-            }
-        }
-        for (&id, e) in &self.entities {
-            let s = e.size();
-            if Aabb::at(e.pos, s, s).intersects(&area) {
-                viewers.push(id);
-            }
-        }
+        viewers.extend(self.mobs.list.near(&area).iter().filter(|o| o.id != m.id && o.alive()).map(|o| o.id));
+        viewers.extend(self.entities.near(&area).iter().map(|e| e.listed.id));
         viewers.retain(|i| !hit.contains(i));
         viewers.sort_unstable();
         players.sort_unstable();
@@ -196,32 +187,14 @@ impl Sim {
         }
     }
 
-    /// The living (and simple) entities a flash reaches, in id order.
+    /// The living (and simple) entities a flash reaches, in the order vanilla finds them.
     fn struck_in(&self, area: &Aabb, me: i32) -> Vec<Struck> {
-        let mut out = Vec::new();
-        for p in self.players.values() {
-            if p.dead || p.gamemode == 3 {
-                continue;
-            }
-            if p.bb().intersects(area) {
-                out.push(Struck::Player(p.snap.id));
-            }
-        }
-        for (&id, o) in &self.mobs.list {
-            if id != me && !o.removed && o.ty != ty::LIGHTNING_BOLT && o.bb().intersects(area) {
-                out.push(Struck::Mob(id));
-            }
-        }
-        for (&id, e) in &self.entities {
-            let s = e.size();
-            if Aabb::at(e.pos, s, s).intersects(area) {
-                out.push(Struck::Simple(id));
-            }
-        }
-        out.sort_by_key(|s| match *s {
-            Struck::Player(i) | Struck::Mob(i) | Struck::Simple(i) => i,
-        });
-        out
+        let struck = |id: i32| match (self.players.get(&id), self.mobs.list.get(&id)) {
+            (Some(p), _) => (!p.dead && p.gamemode != 3).then_some(Struck::Player(id)),
+            (_, Some(o)) => (id != me && o.ty != ty::LIGHTNING_BOLT).then_some(Struck::Mob(id)),
+            _ => Some(Struck::Simple(id)),
+        };
+        self.ents_near(area, true).into_iter().filter_map(struck).collect()
     }
 
     /// `Entity.thunderHit` (and `ItemEntity`/`ExperienceOrb.hurtServer`): a tick closer to
@@ -476,9 +449,9 @@ impl Sim {
                 found.push(bp);
             }
         }
-        for m in self.mobs.list.values() {
+        for m in self.mobs.list.near(&area) {
             let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
-            if !m.removed && m.t.has(MobType::LIVING) && m.bb().intersects(&area) && self.world.sky_light(bp[0], bp[1], bp[2]) >= 15 {
+            if m.t.has(MobType::LIVING) && self.world.sky_light(bp[0], bp[1], bp[2]) >= 15 {
                 found.push(bp);
             }
         }

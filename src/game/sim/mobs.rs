@@ -17,7 +17,7 @@ pub(super) use spawner::spawn_box;
 use super::*;
 use crate::game::mob::kinds::Interact;
 use crate::game::mob::own::OwnMob;
-use crate::game::mob::scene::{Collision, Ent, TeamRule, Teams};
+use crate::game::mob::scene::Ent;
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene, SpawnReason, combat};
@@ -32,9 +32,6 @@ pub(super) struct Mobs {
     pub list: super::moblist::MobList,
     /// The last picture made of them this tick (`picture.rs`).
     pub kept: Option<super::picture::Kept>,
-    /// Those nobody walks through, and the tick and next id they were looked for at
-    /// (`Sim::find_solids`).
-    pub solids: ((u64, i32), Vec<i32>),
     /// The minecarts among them (ids; ones that left the list are dropped when the cart
     /// pass next meets them).
     pub carts: std::collections::BTreeSet<i32>,
@@ -1069,7 +1066,8 @@ impl Sim {
         let arena = self.arena_active();
         // Shoves between boats (`boat::touch_entities`), by the boat shoved.
         let mut shoves: BTreeMap<i32, [f64; 3]> = BTreeMap::new();
-        for m in self.mobs.list.values_mut() {
+        let (list, sections) = self.mobs.list.turns();
+        for m in list {
             if let Some(v) = shoves.remove(&m.id) {
                 m.vel = [m.vel[0] + v[0], m.vel[1] + v[1], m.vel[2] + v[2]];
             }
@@ -1101,6 +1099,7 @@ impl Sim {
             let mut cx = env.cx(&region, &scene, &mut out);
             cx.poi = &self.mobs.poi;
             mob::tick::tick(m, &mut cx);
+            sections.had_turn(m);
             // A boat shoves the boats it touches at the end of its tick, and vanilla ticks
             // one entity after another: a boat later in the pass moves with the shove and
             // sees this one where it went.
@@ -1229,7 +1228,7 @@ impl Sim {
         let Some(p) = self.players.get(&player) else { return };
         let pe = player_ent(p, self.world.game_time());
         let area = pe.bb.inflate(16.0, 16.0, 16.0);
-        if !self.mobs.list.values().any(|m| m.ty == mob::types_gen::id::PIGLIN && m.bb().intersects(&area)) {
+        if !self.mobs.list.any_near(&area, |m| m.ty == mob::types_gen::id::PIGLIN) {
             return;
         }
         let env = self.mob_env();
@@ -1241,13 +1240,10 @@ impl Sim {
         self.run_mob_actions(&env, &scene, &region, out);
     }
 
-    /// The piglins (not brutes) whose box meets the player's grown by 16 blocks, lowest id
-    /// first, each through `piglin::angered_by`; what they tell others goes to `out`.
+    /// The piglins (not brutes) whose box meets the player's grown by 16 blocks, each through `piglin::angered_by`; what they tell others goes to `out`.
     fn anger_piglins_around(&mut self, env: &Env, scene: &Scene, region: &Region, pe: &Ent, only_if_seen: bool, out: &mut Vec<Action>) {
         let area = pe.bb.inflate(16.0, 16.0, 16.0);
-        let mut piglins: Vec<i32> =
-            self.mobs.list.values().filter(|m| m.ty == mob::types_gen::id::PIGLIN && !m.removed && m.alive() && m.bb().intersects(&area)).map(|m| m.id).collect();
-        piglins.sort_unstable();
+        let piglins: Vec<i32> = self.mobs.list.near(&area).into_iter().filter(|m| m.ty == mob::types_gen::id::PIGLIN && m.alive()).map(|m| m.id).collect();
         for id in piglins {
             let Some(m) = self.mobs.list.get_mut(&id) else { continue };
             let mut cx = env.cx(region, scene, out);
@@ -2201,7 +2197,7 @@ impl Sim {
         self.track_mount_effects();
         // `ServerEntity.sendChanges` calls `updateDataBeforeSync`: only now is a mob seen to be
         // invisible or to glow.
-        for m in self.mobs.list.values_mut().filter(|m| m.effects_dirty) {
+        for m in self.mobs.list.still_mut().filter(|m| m.effects_dirty) {
             m.effects_dirty = false;
             m.refresh_look();
         }
@@ -2278,7 +2274,7 @@ impl Sim {
         self.mobs.moving.retain(|id, _| list.contains_key(id));
         self.mobs.bodies.retain(|id, _| list.contains_key(id));
         let mut updates = Vec::new();
-        for m in self.mobs.list.values_mut() {
+        for m in self.mobs.list.still_mut() {
             track::changes(m, &mut updates);
         }
         for u in &mut updates {
@@ -2517,7 +2513,6 @@ impl Sim {
             let world = self.world.clone();
             self.with_mob_cx(id, d.unwrap_or_default(), |m, cx| mob::motion::piston_move(m, cx, d, |m| super::projectile::arrow_moved(&world, m)));
         }
-        self.moved_around(id);
     }
 
     /// `Entity.limitPistonMovement`: at most 0.51 blocks along each axis in a game tick. (Each
