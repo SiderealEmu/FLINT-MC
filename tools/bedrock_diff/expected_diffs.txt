@@ -212,6 +212,8 @@ summon/*/AddActor[mob*]:EntityMetadata.Flag.Breathing (extra)  # Mojang says so 
 summon/*/AddActor[mob*]:EntityMetadata.Flag.Walk (*)  # Mojang's mob falls the last bit to the ground as it appears
 summon/*/AddActor[mob zombie]:EntityMetadata.Flag.DoorBreaker (missing)  # chance: one zombie in ten breaks doors
 summon/*/AddActor[mob villager]:EntityMetadata.Variant (value)  # Mojang's villager is summoned with a random profession
+summon/*/AddActor[mob villager]:EntityMetadata.MaxTradeTier (value)  # as above: now and then it has nothing to trade yet, and no tiers
+summon/*/AddActor[mob villager]:EntityMetadata.TradeTarget (extra)  # as above
 summon/*/AddActor[mob slime]:EntityMetadata.* (value)  # slimes come in three sizes by chance
 summon/*/AddActor[mob*]:EntityMetadata.Flag.Baby (*)  # one in ten or so comes as a baby, with a baby's scale (the bodies of all kinds, grown and young, are compared by Flint's own tests with src/bedrock/mob_table.txt)
 summon/*/AddActor[mob*]:EntityMetadata.Scale (value)  # as above

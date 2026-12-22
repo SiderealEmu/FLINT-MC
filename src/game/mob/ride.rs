@@ -36,15 +36,20 @@ pub fn default_vehicle_point(m: &Mob) -> [f64; 3] {
     rotate([p[0] as f64 * s, p[1] as f64 * s, p[2] as f64 * s], m.yaw)
 }
 
+/// Animals have seats of their own in boats and on camels.
+pub fn is_animal(who: u16) -> bool {
+    super::types::get(who).is_a(super::types_gen::base::ANIMAL)
+}
+
 /// `Entity.positionRider`: a passenger's position from its vehicle's seat and its own
 /// vehicle attachment point.
 pub fn riding_position(vehicle: &Mob, index: usize, passenger_point: [f64; 3]) -> [f64; 3] {
-    riding_position_of(vehicle, index, passenger_point, false)
+    riding_position_of(vehicle, index, passenger_point, super::types_gen::id::PLAYER)
 }
 
-/// `riding_position` for a passenger that is an animal or not (boats seat animals apart).
-pub fn riding_position_of(vehicle: &Mob, index: usize, passenger_point: [f64; 3], animal: bool) -> [f64; 3] {
-    let seat = vehicle.b.seat_for(vehicle, index, animal);
+/// `riding_position` for a passenger of a type (boats and carts seat some of them apart).
+pub fn riding_position_of(vehicle: &Mob, index: usize, passenger_point: [f64; 3], who: u16) -> [f64; 3] {
+    let seat = vehicle.b.seat_for(vehicle, index, who);
     [vehicle.pos[0] + seat[0] - passenger_point[0], vehicle.pos[1] + seat[1] - passenger_point[1], vehicle.pos[2] + seat[2] - passenger_point[2]]
 }
 

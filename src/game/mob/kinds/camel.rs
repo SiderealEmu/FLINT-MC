@@ -340,9 +340,9 @@ impl Behavior for Camel {
     // ----- riding -----
 
     fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
-        self.seat_for(m, index, false)
+        self.seat_for(m, index, ty::PLAYER)
     }
-    fn seat_for(&self, m: &Mob, index: usize, animal: bool) -> [f64; 3] {
+    fn seat_for(&self, m: &Mob, index: usize, who: u16) -> [f64; 3] {
         let driver = index == 0;
         let scale = (m.scale() * if m.is_baby() { 0.6 } else { 1.0 }) as f32;
         let mut ahead = 0.5_f32;
@@ -350,7 +350,7 @@ impl Behavior for Camel {
             if !driver {
                 ahead = -0.7;
             }
-            if animal {
+            if ride::is_animal(who) {
                 ahead += 0.2;
             }
         }

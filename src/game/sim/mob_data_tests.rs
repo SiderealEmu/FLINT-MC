@@ -270,3 +270,23 @@ fn a_llama_and_a_traders_llama_have_a_llama() {
     let young: Vec<_> = t.mobs.list.values().filter(|m| m.baby_age < 0).map(|m| m.ty).collect();
     assert_eq!(young, [crate::game::mob::types_gen::id::LLAMA; 4]);
 }
+
+/// `/summon` reads even a mob without data from data, so what a type has on by itself is off.
+/// What comes from an egg or a spawner has it.
+#[test]
+fn summoned_mobs_lack_what_their_type_has_by_itself() {
+    let mut t = sim("mob-summoned-bare");
+    calm(&mut t);
+    let took = |t: &TestSim, id: i32| (t.mobs.list[&id].can_pick_up_loot, t.mobs.list[&id].persistent);
+    for (name, summoned, spawned) in [
+        ("villager", (false, false), (true, false)),
+        ("fox", (false, false), (true, false)),
+        ("elder_guardian", (false, false), (false, true)),
+        ("pillager", (true, false), (false, false)),
+    ] {
+        let a = t.summon_nbt(name, [0.5, -60.0, 0.5], &nbt("{}")).unwrap();
+        let ty = t.mobs.list[&a].ty;
+        let b = t.spawn_mob(ty, [4.5, -60.0, 0.5], crate::game::mob::SpawnReason::SpawnItemUse, None);
+        assert_eq!((took(&t, a), took(&t, b)), (summoned, spawned), "{name}");
+    }
+}

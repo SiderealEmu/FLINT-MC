@@ -1584,6 +1584,14 @@ identity, so a login naming a player who is already on the console is taken as a
   and those that may not) and compares when a young one is born, its looks, genes, owner, collar and
   attributes, how long the parents rest, the experience, eggs and spawn. A run takes half a minute;
   what is rolled needs dozens of runs, and shows as how often each value comes up.
+- **Appearing.** [`tools/parity/spawn_sweep.py`](../tools/parity/spawn_sweep.py) summons 200 of
+  each kind with nothing said about them in 27 biomes and difficulties, in a frozen game, and
+  compares how often each variant, size, piece of gear, enchantment, health, rider and left hand
+  comes up. A scene takes about ten seconds on Flint and half a minute on vanilla.
+- **Riding.** [`tools/parity/ride_sweep.py`](../tools/parity/ride_sweep.py) sits everything that
+  lives, boats and carts on everything else (14,641 pairs), grown, young, small and large, and
+  compares who may ride whom, where each of the two is and which way it looks. A scene takes a
+  minute and a half.
 - **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
   one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
   dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those

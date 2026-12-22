@@ -1803,8 +1803,9 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
         if m.water.eyes && block_name(eye_block) != "bubble_column" {
             let can_drown = !m.b.can_breathe_underwater(m) && !m.has_effect(effect::WATER_BREATHING) && !m.has_effect(effect::CONDUIT_POWER);
             if can_drown {
-                let resp = m.attr(attr::OXYGEN_BONUS) as i32;
-                if !(resp > 0 && m.rng.double() >= 1.0 / (resp as f64 + 1.0)) {
+                m.attrs.touch(attr::OXYGEN_BONUS);
+                let bonus = m.attr(attr::OXYGEN_BONUS);
+                if !(bonus > 0.0 && m.rng.double() >= 1.0 / (bonus + 1.0)) {
                     set_air(m, m.air - 1);
                 }
                 if m.air <= -20 {

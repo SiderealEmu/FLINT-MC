@@ -145,9 +145,10 @@ impl Sim {
         self.edit_riders(vehicle, |list| if is_player && !first_is_player { list.insert(0, passenger) } else { list.push(passenger) });
         self.update_controller(vehicle);
         self.ghast_riders(vehicle, true);
-        // `AbstractHorse.addPassenger`: whoever gets on looks where the mount does. (Java
+        // `AbstractHorse.addPassenger`: whoever gets on looks where the mount does
+        // (`getViewYRot`: its head). (Java
         // clients turn themselves as well; a Bedrock player keeps looking where they did.)
-        if let Some((yaw, pitch)) = self.mobs.list.get(&vehicle).filter(|v| v.t.is_a(mob::types_gen::base::ABSTRACTHORSE)).map(|v| (v.yaw, v.pitch)) {
+        if let Some((yaw, pitch)) = self.mobs.list.get(&vehicle).filter(|v| v.t.is_a(mob::types_gen::base::ABSTRACTHORSE)).map(|v| (v.head_yaw, v.pitch)) {
             if let Some(p) = self.players.get_mut(&passenger) {
                 if p.snap.bedrock.is_none() {
                     (p.snap.pos.yaw, p.snap.pos.pitch) = (yaw, pitch);
@@ -446,17 +447,17 @@ impl Sim {
         let index = self.riders(vehicle).iter().position(|&p| p == passenger)?;
         let v = self.mobs.list.get(&vehicle);
         let light = self.entities.get(&vehicle);
-        let (point, animal) = if let Some(p) = self.players.get(&passenger) {
-            (ride::rotate(ride::PLAYER_VEHICLE, p.snap.pos.yaw), false)
+        let (point, who) = if let Some(p) = self.players.get(&passenger) {
+            (ride::rotate(ride::PLAYER_VEHICLE, p.snap.pos.yaw), mob::types_gen::id::PLAYER)
         } else if let Some(m) = self.mobs.list.get(&passenger) {
             let width = v.map_or_else(|| light.map_or(0.0, |e| e.size()), |v| v.width());
-            (m.b.vehicle_point(m, width), m.t.is_a(mob::types_gen::base::ANIMAL))
+            (m.b.vehicle_point(m, width), m.ty)
         } else {
             // Items and the like sit on their feet.
-            ([0.0; 3], false)
+            ([0.0; 3], mob::types_gen::id::PLAYER)
         };
         match v {
-            Some(v) => Some(ride::riding_position_of(v, index, point, animal)),
+            Some(v) => Some(ride::riding_position_of(v, index, point, who)),
             // `getDefaultPassengerAttachmentPoint`: everything on an item and the like sits on
             // top of it, in the middle.
             None => light.map(|e| [e.pos[0] - point[0], e.pos[1] + e.size() - point[1], e.pos[2] - point[2]]),
@@ -718,8 +719,8 @@ impl Sim {
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                let animal = self.mobs.list.get(p).is_some_and(|m| m.t.is_a(mob::types_gen::base::ANIMAL));
-                let seat = ride::rotate(v.b.seat_for(v, i, animal), -v.yaw);
+                let who = self.mobs.list.get(p).map_or(mob::types_gen::id::PLAYER, |m| m.ty);
+                let seat = ride::rotate(v.b.seat_for(v, i, who), -v.yaw);
                 let point = match self.mobs.list.get(p) {
                     Some(m) => ride::rotate(m.b.vehicle_point(m, v.width()), -m.yaw),
                     None if self.entities.contains_key(p) => [0.0; 3],

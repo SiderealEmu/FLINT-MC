@@ -76,6 +76,32 @@ fn turning_the_vehicle_turns_the_seat() {
     assert!((at[0] - (0.5 - seat[2] as f64)).abs() < 1e-4, "{at:?}");
 }
 
+/// Villagers and wandering traders sit on the floor of a minecart, everybody else on its seat.
+#[test]
+fn villagers_sit_low_in_minecarts() {
+    let mut t = sim("riding-low");
+    for (i, (name, y)) in [("villager", 0.0), ("wandering_trader", 0.0), ("cow", 0.1875), ("zombie_villager", 0.1875)].into_iter().enumerate() {
+        let at = [i as f64 * 4.0 + 0.5, -60.0, 0.5];
+        let (cart, mob) = (mob_at(&mut t, "minecart", at), mob_at(&mut t, name, at));
+        assert!(t.start_riding(mob, cart, true));
+        let want = y - t.mobs.list[&mob].t.vehicle[1] as f64;
+        assert!((mpos(&t, mob)[1] + 60.0 - want).abs() < 1e-6, "{name}: {:?}, not {want}", mpos(&t, mob));
+    }
+}
+
+/// `AbstractHorse.addPassenger`: a rider looks where the horse's head does.
+#[test]
+fn riders_look_where_the_horse_looks() {
+    let mut t = sim("riding-looks");
+    let (horse, cow) = (mob_at(&mut t, "horse", [0.5, -60.0, 0.5]), mob_at(&mut t, "cow", [0.5, -60.0, 0.5]));
+    {
+        let h = t.mobs.list.get_mut(&horse).unwrap();
+        (h.yaw, h.head_yaw, h.pitch) = (10.0, 35.0, 5.0);
+    }
+    assert!(t.start_riding(cow, horse, true));
+    assert_eq!((t.mobs.list[&cow].yaw, t.mobs.list[&cow].pitch), (35.0, 5.0));
+}
+
 #[test]
 fn players_ride_and_step_off_beside() {
     let mut t = sim("riding-players");

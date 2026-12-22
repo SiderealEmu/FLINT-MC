@@ -385,6 +385,9 @@ impl Sim {
         let mut lead_holders = Vec::new();
         // Leads that still look for their holder (for a tick after a load, as a rule).
         let mut waiting = Vec::new();
+        // The list is by id, so these come sorted. (All in one pass: this picture is taken for
+        // every hit and every new mob outside the mobs' own turn too.)
+        let (mut villagers, mut traders, mut llamas) = (Vec::new(), Vec::new(), Vec::new());
         let teams = !self.cmd.scores.teams.is_empty();
         for m in self.mobs.list.values().filter(|m| !m.removed) {
             ents.push(mob_ent(m));
@@ -396,12 +399,21 @@ impl Sim {
                 Some(mob::Leash::Uuid(u)) => waiting.push((m.id, u)),
                 _ => {}
             }
-            // A llama walks to where the older llama it follows is by now.
-            if let Some(h) = mob::kinds::horse::state(m).and_then(|s| s.caravan).filter(|&h| h < m.id) {
-                lead_holders.push(h);
+            match m.ty {
+                mob::types_gen::id::VILLAGER => villagers.push(mob::kinds::villager::scene_ent(m, now as i64)),
+                mob::types_gen::id::WANDERING_TRADER => traders.push((m.id, mob::kinds::wandering_trader::despawn_delay(m))),
+                _ if m.t.is_a(mob::types_gen::base::LLAMA) => {
+                    llamas.push(mob::kinds::llama::scene_ent(m));
+                    // A llama walks to where the older llama it follows is by now.
+                    if let Some(h) = mob::kinds::horse::state(m).and_then(|s| s.caravan).filter(|&h| h < m.id) {
+                        lead_holders.push(h);
+                    }
+                }
+                _ => {}
             }
         }
         let mut s = Scene::new(ents);
+        (s.villagers, s.traders, s.llamas) = (villagers, traders, llamas);
         lead_holders.extend(waiting.into_iter().filter_map(|(id, u)| s.by_uuid(u).filter(|e| !e.player && e.id < id).map(|e| e.id)));
         lead_holders.sort_unstable();
         lead_holders.dedup();
@@ -410,17 +422,6 @@ impl Sim {
         s.sequences = Some(self.sequences.clone());
         s.open = self.openers.keys().copied().collect();
         s.full_hives = self.eng.spawners.hive.iter().filter(|(_, h)| h.full()).map(|(p, _)| *p).collect();
-        // The list is by id, so the villagers come sorted.
-        let now = self.world.game_time() as i64;
-        s.villagers = self.mobs.list.values().filter(|m| !m.removed && m.ty == mob::types_gen::id::VILLAGER).map(|m| mob::kinds::villager::scene_ent(m, now)).collect();
-        s.traders = self
-            .mobs
-            .list
-            .values()
-            .filter(|m| !m.removed && m.ty == mob::types_gen::id::WANDERING_TRADER)
-            .map(|m| (m.id, mob::kinds::wandering_trader::despawn_delay(m)))
-            .collect();
-        s.llamas = self.mobs.list.values().filter(|m| !m.removed && m.t.is_a(mob::types_gen::base::LLAMA)).map(|m| mob::kinds::llama::scene_ent(m)).collect();
         // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
         s.moves = self.players.values().filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3]).map(|p| (p.snap.id, p.melee.known)).collect();
         s.moves.sort_unstable_by_key(|m| m.0);
@@ -632,6 +633,11 @@ impl Sim {
             m.head_yaw = m.yaw;
             m.body_yaw = m.yaw;
         }
+        self.finish_spawn(m, reason, last)
+    }
+
+    /// `finalizeSpawn` for a mob as it comes from its constructor, then `last`, then the world.
+    fn finish_spawn(&mut self, mut m: Mob, reason: SpawnReason, last: impl FnOnce(Mob) -> Mob) -> i32 {
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();
@@ -1012,12 +1018,23 @@ impl Sim {
     /// summons with empty data run `finalizeSpawn`, those with data do not).
     #[allow(dead_code)]
     pub(crate) fn summon_nbt(&mut self, name: &str, pos: [f64; 3], nbt: &crate::nbt::Compound) -> Option<i32> {
-        if nbt.0.is_empty() {
-            return self.summon(name, pos);
-        }
         let (ty, own) = mob::own::named(name)?;
-        if !mob::types::get(ty).has(mob::MobType::SUMMON) {
+        let t = mob::types::get(ty);
+        if !t.has(mob::MobType::SUMMON) {
             return None;
+        }
+        if nbt.0.is_empty() {
+            if own.is_some() || !t.is_a(mob::types_gen::base::MOB) {
+                return self.summon(name, pos);
+            }
+            // This one is read from data as well, which says no more than its type: what is on by
+            // itself is off (such a villager picks nothing up, an elder guardian may despawn).
+            let mut c = crate::nbt::Compound::new();
+            c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", t.name)));
+            let id = self.alloc_id();
+            let mut m = mob::save::load(&c, id)?;
+            summoned(&mut m, &c, pos);
+            return Some(self.finish_spawn(m, SpawnReason::Command, |m| m));
         }
         // What a plugin gives every new one of its mobs, and over it what is asked for here.
         let mut c = own.map_or_else(Default::default, |o| o.data.clone());
