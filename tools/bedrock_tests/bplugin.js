@@ -148,7 +148,7 @@ async function gems(c, run, pack, eye, start) {
   const rang = (c.got.play_sound || []).find(p => p.name === 'gems.chime')
   await run('/gems hush')
   check("a plugin's own sound is in the pack, is played and is stopped", take && take.subarray(0, 4).toString() === 'OggS' && heard.max_distance === 24 && heard.category === 'player' &&
-    rang && rang.volume === 1 && (c.got.stop_sound || []).some(p => p.name === 'gems.chime'), short(heard) + ' ' + short(c.got.play_sound) + ' ' + short(c.got.stop_sound))
+    rang && rang.volume === 1.5 && (c.got.stop_sound || []).some(p => p.name === 'gems.chime'), short(heard) + ' ' + short(c.got.play_sound) + ' ' + short(c.got.stop_sound))
   const stacked = (pack.stack && pack.stack.resource_packs) || []
   check('the pack goes on the stack of packs to use', stacked.length === 1 && stacked[0].uuid === id && stacked[0].version === listed.version && pack.stack.must_accept === false, short(pack.stack))
 

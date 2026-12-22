@@ -1492,7 +1492,7 @@ everyone near, `player.play_sound("gems:chime")` for one player. `/playsound` an
 travel in the pack Flint sends to players of both editions.
 
 - A recording is an **Ogg Vorbis** file with **one channel**, at most 4 MiB. With two
-  channels Java players hear it as loud from everywhere, which only suits music. To make
+  channels it is as loud from everywhere, which only suits music. To make
   one from any other file: `ffmpeg -i in.wav -c:a libvorbis -ac 1 chime.ogg`. Neither game
   plays Opus, which many `.ogg` files are; Flint says so in the log.
 - `or(...)` adds another recording. One of them is picked at random each time, so steps or

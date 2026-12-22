@@ -913,8 +913,8 @@ interface types {
         name: string,
         /// The recordings, 1 to 16: the bytes of Ogg Vorbis files (not Opus), at most 4 MiB
         /// each. One of them is picked at random each time. A recording should have one
-        /// channel: one with two is as loud from everywhere for Java players, which suits
-        /// music and little else.
+        /// channel: one with two is as loud from everywhere, which suits music and little
+        /// else.
         files: list<list<u8>>,
         /// What a Java player with subtitles on reads: `A gem rings`.
         subtitle: option<string>,

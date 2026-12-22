@@ -101,7 +101,7 @@ pub fn check(declared: Vec<(String, CustomSound)>, left_out: &mut Vec<String>) -
             ));
         } else {
             if !s.long && s.files.iter().any(|f| channels(f) == Ok(2)) {
-                log::warn!("plugin {plugin}: sound \"{}\" has two channels, so Java players hear it as loud from anywhere: use one", s.name);
+                log::warn!("plugin {plugin}: sound \"{}\" has two channels, so it is as loud from anywhere: use one", s.name);
             }
             bytes += size;
             good.push(Sound {
@@ -156,12 +156,14 @@ pub fn bedrock_files(sounds: &[Sound], out: &mut Vec<(String, Vec<u8>)>) {
     }
     let mut list = serde_json::Map::new();
     for s in sounds {
-        let choices: Vec<serde_json::Value> =
-            paths(s).map(|(path, _)| serde_json::json!({ "name": format!("sounds/{path}"), "stream": s.long, "load_on_low_memory": true })).collect();
+        // (As on Java, a recording with two channels does not come from a place.)
+        let choice = |(path, f): (String, &Vec<u8>)| serde_json::json!({ "name": format!("sounds/{path}"), "stream": s.long, "is3D": channels(f) != Ok(2) });
+        let choices: Vec<serde_json::Value> = paths(s).map(choice).collect();
+        // (Alone, the distance is where the sound fades to nothing, evenly on the way.)
         list.insert(s.bedrock.clone(), serde_json::json!({ "category": bedrock_category(s.category), "max_distance": s.range as f32, "sounds": choices }));
         out.extend(paths(s).map(|(path, f)| (format!("sounds/{path}.ogg"), f.clone())));
     }
-    out.push(("sounds/sound_definitions.json".into(), json(serde_json::json!({ "format_version": "1.20.20", "sound_definitions": list }))));
+    out.push(("sounds/sound_definitions.json".into(), json(serde_json::json!({ "format_version": "1.14.0", "sound_definitions": list }))));
 }
 
 /// The volume slider a sound goes by on Bedrock, which has fewer of them.
@@ -264,9 +266,8 @@ pub mod tests {
         assert_eq!(names, ["sounds/disco/tune/1.ogg", "sounds/gems/chime/1.ogg", "sounds/gems/chime/2.ogg", "sounds/sound_definitions.json"]);
         let list: serde_json::Value = serde_json::from_slice(&bedrock[3].1).unwrap();
         let tune = &list["sound_definitions"]["disco.tune"];
-        assert_eq!(
-            (&tune["category"], &tune["sounds"][0]["name"], &tune["sounds"][0]["stream"]),
-            (&"record".into(), &"sounds/disco/tune/1".into(), &true.into())
-        );
+        assert_eq!(tune["category"], "record");
+        assert_eq!(tune["sounds"][0], serde_json::json!({ "name": "sounds/disco/tune/1", "stream": true, "is3D": false }));
+        assert!(String::from_utf8_lossy(&bedrock[3].1).contains("\"max_distance\":40.0"), "Bedrock wants the point");
     }
 }

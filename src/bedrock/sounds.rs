@@ -31,7 +31,8 @@ fn table() -> &'static HashMap<&'static str, Entry> {
 /// and what to multiply the pitch and the volume by.
 pub fn bedrock(java: &str) -> (&str, f32, f32) {
     if let Some(own) = crate::plugin::content::get().and_then(|c| c.sound(java)) {
-        return (&own.bedrock, 1.0, 1.0);
+        // (A Bedrock client plays nothing from further away than 16 blocks at volume 1.)
+        return (&own.bedrock, 1.0, (own.range as f32 / 16.0).max(1.0));
     }
     let id = java.strip_prefix("minecraft:").unwrap_or(java);
     match table().get(id) {
@@ -58,9 +59,9 @@ mod tests {
     fn a_plugins_sound_goes_by_its_name_in_the_pack() {
         use crate::plugin::{CustomSound, SoundCategory, content, sounds};
         let files = vec![sounds::tests::ogg(1)];
-        let horn = CustomSound { name: "horn".into(), files, subtitle: None, range: None, category: SoundCategory::Block, long: false };
+        let horn = CustomSound { name: "horn".into(), files, subtitle: None, range: Some(40), category: SoundCategory::Block, long: false };
         let declared = content::Declared { sounds: vec![("ship".into(), horn)], ..Default::default() };
         let _content = content::tests::with_content(content::Registry::build(content::check(declared), 900).unwrap());
-        assert_eq!((bedrock("ship:horn"), bedrock("ship:bell")), (("ship.horn", 1.0, 1.0), ("ship:bell", 1.0, 1.0)));
+        assert_eq!((bedrock("ship:horn"), bedrock("ship:bell")), (("ship.horn", 1.0, 2.5), ("ship:bell", 1.0, 1.0)));
     }
 }
