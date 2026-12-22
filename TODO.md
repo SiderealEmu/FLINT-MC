@@ -281,7 +281,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Data packs: the effects of enchantments of their own: damage, protection, knockback,
   attributes, things that happen on a hit, each tick or where one walks, bows, crossbows,
   tridents, fishing, wear, experience and drops
-- [ ] Data packs: damage types of their own (used by `/damage` and enchantments)
+- [x] Data packs: damage types of their own, changes to vanilla's and to the tags that say how
+  damage is applied, and the `damage_type` of an item in the hand
+- [ ] Values typed for item components are checked as vanilla does, with its messages
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`

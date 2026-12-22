@@ -676,7 +676,10 @@ fn registry_has(reg: &str, id: &str) -> Option<bool> {
             return Some(found);
         }
     }
-    let Some(short) = id.strip_prefix("minecraft:") else { return Some(false) };
+    let Some(short) = id.strip_prefix("minecraft:") else {
+        // What data packs add.
+        return Some(crate::data::start_files::REGISTRIES.contains(&reg) && crate::data::start_files::get(&format!("{reg}/{id}")).is_some());
+    };
     let data = |dir: &str| crate::data::items::datapack_json(&format!("{dir}/{short}")).is_some();
     Some(match reg {
         "attribute" => crate::game::mob::types_gen::attr::INFO.iter().any(|i| i.0 == short),
