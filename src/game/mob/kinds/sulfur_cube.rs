@@ -734,6 +734,11 @@ impl Behavior for SulfurCube {
         bucket::pickup(m, cx, player, item).unwrap_or_else(|| animal::ageable_interact(m, cx, player, item))
     }
 
+    /// (It says so in its saved form, too.)
+    fn can_pick_up_loot(&self, m: &Mob) -> bool {
+        !has_block(m)
+    }
+
     // ----- in a bucket -----
     fn bucket(&self) -> &'static str {
         "bucket"

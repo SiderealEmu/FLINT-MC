@@ -78,6 +78,8 @@ pub struct Player {
     pub spear: super::sim::spear::SpearState,
     /// The mob this player rides (sim/riding.rs).
     pub vehicle: Option<i32>,
+    /// What the client knows of the mount's effects (sim/rider_news.rs).
+    pub mount_news: super::sim::rider_news::MountNews,
     /// `boardingCooldown`: ticks before the player may get on something again.
     pub boarding_cooldown: i32,
     /// The walking keys the client holds (`mob::vehicle::boat::key` bits), as it last told
@@ -406,6 +408,7 @@ impl Player {
             boots: Default::default(),
             spear: Default::default(),
             vehicle: None,
+            mount_news: Default::default(),
             boarding_cooldown: 0,
             ride_keys: 0,
             ride_stick: [0.0; 2],

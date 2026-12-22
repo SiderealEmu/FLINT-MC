@@ -208,6 +208,7 @@ mod plugins;
 mod rails;
 mod shoulders;
 mod riding;
+pub(crate) mod rider_news;
 mod vehicles;
 mod water_mobs;
 mod animals;

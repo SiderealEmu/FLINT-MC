@@ -57,6 +57,7 @@ class Toucher(Watcher):
 
     def __init__(self, name, names):
         self.log, self.ids, self.turned, self.window = collections.defaultdict(list), {}, threading.Event(), 0
+        self.top = 0
         super().__init__(name, names)
 
     def near(self, x, z):
@@ -94,6 +95,7 @@ class Toucher(Watcher):
             e, j = rvi(d, 0)
             t, j = rvi(d, j + 16)
             x, _, z = struct.unpack(">3d", d[j:j + 24])
+            self.top = max(self.top, e)
             self.ids[e] = (self.near(x, z), self.names["entity_type"][t].removeprefix("minecraft:"))
             self.log[self.ids[e][0]].append(f"new {self.ids[e][1]}")
         elif pid == PASSENGERS:
@@ -189,7 +191,7 @@ class Stage:
         extra = extra % self.uuid if "%" in extra else extra
         # (Those before them may be shown once more: ids only grow.)
         with me.lock:
-            last = max(me.ids, default=0)
+            last = me.top
         for i in places:
             x, z = spot(i)
             r.cmd(f'summon {self.on[i]} {x} -60 {z} {{Tags:["t","t{i}"],NoAI:1b,PersistenceRequired:1b,OnGround:1b{extra}}}')

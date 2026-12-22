@@ -2093,6 +2093,7 @@ impl Sim {
     /// changed (vanilla `ChunkMap.tick`: `updatePlayers`, then `sendChanges`).
     pub(super) fn track_mobs(&mut self) {
         self.eject_from_removed();
+        self.track_mount_effects();
         // `ServerEntity.sendChanges` calls `updateDataBeforeSync`: only now is a mob seen to be
         // invisible or to glow.
         for m in self.mobs.list.values_mut().filter(|m| m.effects_dirty) {

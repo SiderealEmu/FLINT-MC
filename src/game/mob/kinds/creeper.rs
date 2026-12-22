@@ -178,14 +178,14 @@ impl Behavior for Creeper {
         // Creeper.setTarget ignores goats.
         target.ty != ty::GOAT
     }
-    fn interact(&self, m: &mut Mob, cx: &mut Cx, _player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
+    fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
         if !lights(item) {
             return Interact::Pass;
         }
         let fire_charge = item.info().name == "fire_charge";
         let (java, bedrock) = if fire_charge { ("item.firecharge.use", "") } else { ("item.flintandsteel.use", "ignite") };
         let pitch = m.rng.float() * 0.4 + 0.8;
-        cx.push(Action::Sound { java, bedrock, pos: m.pos, volume: 1.0, pitch, source: m.b.sound_source(m), mob: None, block: 0 });
+        cx.push(Action::SoundExcept { except: player.id, java, bedrock, pos: m.pos, volume: 1.0, pitch });
         ignite(m);
         if item.is_damageable() {
             Interact::Damage(1)

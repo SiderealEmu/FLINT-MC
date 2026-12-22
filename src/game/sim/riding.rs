@@ -167,6 +167,7 @@ impl Sim {
                 p.send(Event::TeleportBy { pos: np, by: Pos { yaw: 0.0, pitch: 0.0, ..np }, rel: super::commands::KEEP_TURN });
                 self.any_moved = true;
             }
+            self.tell_rider(passenger, vehicle);
         } else if heard
             && let Some(pos) = self.seat_position(vehicle, passenger)
             && let Some(m) = self.mobs.list.get_mut(&passenger)
@@ -301,6 +302,7 @@ impl Sim {
     /// `removePassenger` and the end of `removeVehicle`: `id` is off `vehicle`.
     fn left(&mut self, vehicle: i32, id: i32, gone: Option<[f64; 3]>) {
         self.edit_riders(vehicle, |list| list.retain(|&p| p != id));
+        self.tell_rider(id, vehicle);
         self.update_controller(vehicle);
         self.passenger_left(vehicle);
         if self.mobs.list.contains_key(&id) || self.players.contains_key(&id) || self.entities.contains_key(&id) {
@@ -732,7 +734,7 @@ impl Sim {
                 s.seats = self.seat_offsets(s.id);
             }
             if let Some(v) = s.vehicle {
-                s.vehicle_passengers = self.passengers_of(v);
+                s.vehicle_passengers = self.passengers_shown(v);
                 s.vehicle_seats = self.seat_offsets(v);
             }
         }
