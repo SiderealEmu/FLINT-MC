@@ -151,10 +151,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   with `Invulnerable`, `invulnerable_time` and `HasVisualFire` kept and obeyed
 - [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
   bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
-  honey, stuck items working free, stacks and orbs merging on vanilla's schedule
-  - [ ] Item motion gaps: items and orbs collide with boats, shulkers and happy ghasts that
-    hold still (every mob marked `solid`) and with the world border; a piston pushing an item
-    does not count as a move for its block effects
+  honey, stuck items working free, stacks and orbs merging on vanilla's schedule, boats,
+  shulkers, happy ghasts and the world border in their way
+- [x] Entities around pistons as in vanilla: blocks are solid on their way, what they push
+  meets cobwebs, fire, water and the like at once, and honey takes along what stands on it
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
 - [x] Riding for them too, on each other and with mobs and players (`/ride`, `Passengers`),
@@ -225,8 +225,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Loot without a seed (mobs, blocks, trades) follows the world's random sequences
   (`random_sequence`, `/random`): the same seed gives the same drops in the same order as in
   vanilla
-- [ ] `/loot ... loot <table>` turns down tables made for another place (a block's table that
-  asks for the block's data): "Argument validation failed"; Flint rolls them
+- [x] `/loot ... loot <table>` turns down tables made for another place (a block's table that
+  asks for the block's data): "Argument validation failed", and so does `/item`
 
 ## Players
 
@@ -251,7 +251,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
   fishing, beacons, lightning, arrows and the rest)
 - [x] Advancement triggers for items somebody else threw, equipment sheared off mobs, and allays
-- [ ] The advancement triggers `any_block_use` and `default_block_use`, which only data packs use
+- [x] The advancement triggers `any_block_use` and `default_block_use`, which only data packs use
 - [x] Death messages like vanilla's: who or what was behind each hit, falls started by a hit
   or off ladders, vines and scaffolding, kill credit ("while fighting"), named weapons,
   the show_death_messages rule and each team's death message visibility; Java players also
@@ -336,8 +336,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   clients.
 - [ ] Log in with real Mojang and Xbox Live accounts. So far online mode was tested against
   stand-ins for those services.
-- [ ] Port `flint-bench`'s online mode to the 26.4 key exchange (X25519 + HKDF-SHA256); it
-  still sends the old RSA login.
+- [x] `flint-bench` joins online mode servers with the 26.4 key exchange (X25519 + HKDF-SHA256)
 - [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
@@ -516,7 +515,7 @@ side ([guide](plugin-sdk/README.md)).
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.
 - [x] Permission nodes for vanilla commands (`minecraft.command.*`)
-- [ ] Entity selectors for players below level 2 (`minecraft.command.selector`)
+- [x] Entity selectors for players below level 2 (`minecraft.command.selector`)
 - [x] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunks coming into play.
   Tested with scripted clients.

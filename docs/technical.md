@@ -177,7 +177,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - When a mount goes away (a boat broken, a mob dead, a landed falling block), its riders are
   set down as in vanilla: at the height of the mount, at the nearest place where they fit.
   The same search (src/game/mob/free_spot.rs) finds the spot for whoever leaves a portal and
-  for new experience orbs. Passengers of a boat stay dry up to its
+  for new experience orbs, and for mobs whose size changes (`Mob::refit`): a baby that comes
+  of age, a frog from a tadpole, a puffer that swells or a mob with another `scale` moves
+  out of the walls it would otherwise stand in, and an egg's chick hatches only where it
+  has room. Passengers of a boat stay dry up to its
   rim until it goes under.
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
@@ -391,7 +394,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   copper bulbs, bells and trapped chests. Pistons and sticky pistons push and pull up to 12
   blocks, with slime and honey blocks dragging their neighbours and moving blocks saved
   mid-push; moving blocks push items and mobs, slime launches them and honey drags what
-  stands on it. Dispensers and droppers fire from a random slot as vanilla does, using 26.x's
+  stands on it. A block is solid on its way (src/world/movers.rs), for what stands on it,
+  runs into it, flies at it or is stuck in it, and a push is a move like any other: what is
+  pushed into a cobweb, fire, water or powder snow feels it in the same tick. While pistons
+  are at work a grid holds what is where (src/game/sim/around.rs), so each of them looks at its
+  own neighbourhood: 100 running pistons among 5,000 other entities cost 9 ms a tick instead
+  of 41. Dispensers and droppers fire from a random slot as vanilla does, using 26.x's
   data-driven dispense behaviours: dropping items, passing them into containers, equipping
   players, hatching spawn eggs, placing shulker boxes and carved pumpkins, filling bottles, charging respawn
   anchors, waxing copper, shearing beehives. Rails join, curve and slope as vanilla's do
@@ -925,7 +933,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   sharing its command's, the default being vanilla's level): a player whose permissions
   give or take one reads their commands with a copy of vanilla's tree whose top-level
   levels are changed (0 given, 5 taken), so `/execute run` and completion follow it,
-  and their client is sent the same copy.
+  and their client is sent the same copy. `minecraft.command.selector` gives or takes `@a` and
+  the like inside commands.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -1680,6 +1689,17 @@ identity, so a login naming a player who is already on the console is taken as a
   differs from vanilla. [`tools/stack_bot.py`](../tools/stack_bot.py) (17 checks: what a Java
   client is told when a stack is made, comes into sight, moves and falls apart) passes
   against Flint and against the vanilla server alike.
+- **Pistons and entities.** Unit tests in `sim/pistons_tests.rs` (8) and
+  `sim/around.rs` (1), and one scenario (`pistons.txt`, 101 scenes: items, orbs, TNT, falling
+  blocks, pigs, armour stands, boats, carts, arrows, a shulker, a ravager and a cushion in front of an arm, on, under and beside
+  pushed stone, slime and honey, lifted, pressed down, against walls, into cobwebs, powder
+  snow, water, lava, fire and cactus, in stacks, and on a flying machine). 15,362 lines, tick
+  by tick, and no line differs from vanilla.
+- **Mobs that change size.** Unit tests in `sim/growing_tests.rs` (3), and one scenario
+  (`growing.txt`, 88 scenes: babies of many kinds that come of age against walls, in corners,
+  in holes and under roofs, tadpoles, scaled mobs, puffers, salmon, phantoms, slimes and
+  armour stands).
+  1,872 lines, and no line differs from vanilla.
 - **Redstone ore.** Unit tests in `sim/redstone_ore_tests.rs` (5), one scenario
   (`redstone_ore.txt`: an item, an orb, a pig, a boat, an armour stand, a minecart, falling
   sand, primed TNT and a cushion over ore, and one left alone; 464 values, tick by tick)

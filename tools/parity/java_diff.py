@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Plays the same scripted session on a vanilla server and on Flint with two Java clients each
+and compares every packet the clients are sent, step by step.
+
+  java_diff.py VANILLA_PORT:RCON FLINT_PORT:RCON PASSWORD REPORTS [part of a step's name, or
+               a chapter: orders, mobs, player, clicks, items, fights, worlds ...]
+
+Both servers: a fresh superflat world of one seed, offline mode, no whitelist, spawn protection off. REPORTS is
+the folder with packets.json and registries.json of vanilla's data generator. The whole session
+takes about four minutes (both servers are played at the same time); a pair of servers for some of
+the chapters each makes it one.
+
+Left out: what depends on the tick something is seen in (positions, time, keep-alives), chunks and
+light (chunk_compare.py), the seeds and pitches of sounds, how often the same thing is said within
+a step and what is said in one packet or in several. Entities are named by their kind.
+"""
+import json
+import os
+import re
+import struct
+import sys
+import threading
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, '..')]
+import javabot
+from javabot import pos_long, rvi, st, vi
+from registry_diff import nbt
+from vanilla_run import Rcon
+
+SKIP = set('''set_time keep_alive move_entity_pos move_entity_pos_rot move_entity_rot rotate_head
+entity_position_sync level_chunk_with_light light_update chunk_batch_start chunk_batch_finished
+forget_level_chunk bundle_delimiter set_chunk_cache_center set_entity_motion chunks_biomes
+move_minecart_along_track commands server_data'''.split())
+# The entity id comes first (as a varint).
+BY_ENTITY = set('''animate block_destruction damage_event hurt_animation set_entity_data update_attributes
+set_equipment remove_mob_effect update_mob_effect set_passengers take_item_entity teleport_entity
+swing_animation projectile_power set_camera player_combat_kill add_entity add_entity_motion
+player_look_at'''.split())
+JOINING = threading.Lock()
+TEXT = set('set_action_bar_text set_title_text set_subtitle_text disconnect'.split())
+
+
+def text(d, j=0):
+    """A text component (network NBT) in one spelling, and where it ends."""
+    v, k = nbt(d, j + 1, d[j])
+    return json.dumps(v, sort_keys=True, ensure_ascii=False), k
+
+
+def rvl(d, j):
+    v = s = 0
+    while True:
+        c = d[j]
+        j += 1
+        v |= (c & 0x7f) << s
+        s += 7
+        if not c & 0x80:
+            return v, j
+
+
+class Bot(javabot.Client):
+    names, reg, kinds = {}, {}, {}
+
+    def __init__(self, name):
+        self.log, self.step, self.ents = [], 'join', {}
+        super().__init__(name, '/tmp/java_diff')
+
+    def pump(self, secs):
+        import socket
+        import time
+        end = time.time() + secs
+        while time.time() < end:
+            try:
+                d = self.sock.recv(1 << 16)
+                if not d:
+                    raise EOFError(self.name + ' was thrown out')
+                self.buf += d
+            except socket.timeout:
+                pass
+            for pid, data in self.frames():
+                if self.state == 'play':
+                    name = self.names.get(pid, str(pid))
+                    if name not in SKIP:
+                        try:
+                            said = self.norm(name, data)
+                            for x in said if isinstance(said, list) else [said]:
+                                self.log.append((self.step, name, x))
+                        except Exception as e:
+                            self.log.append((self.step, name, f'?{type(e).__name__} {data[:60].hex()}'))
+                try:
+                    self.on_packet(pid, data)
+                except (IndexError, struct.error):
+                    if self.state != 'play':
+                        raise
+
+    # ------------------------------------------------------------------ making packets alike
+    def ent(self, i):
+        if i == self.id:
+            return 'me'
+        return self.ents.get(i, '?' if i > 0 else str(i))
+
+    def one_of(self, registry, i):
+        return self.kinds.get(registry, {}).get(i, f'#{i}')
+
+    def sound(self, d):
+        h, j = rvi(d, 0)
+        if h == 0:
+            n, j = rvi(d, j)
+            name = d[j:j + n].decode()
+            j += n + (5 if d[j + n] else 1)
+        else:
+            name = self.one_of('sound_event', h - 1)
+        return name.removeprefix('minecraft:'), j
+
+    def norm(self, name, d):
+        if name in TEXT:
+            return text(d)[0]
+        if name == 'system_chat':
+            t, j = text(d)
+            return f'{t} {d[j:].hex()}'
+        if name == 'tab_list':
+            t, j = text(d)
+            return f'{t} {text(d, j)[0]}'
+        if name == 'login':
+            return d[4:].hex()
+        if name == 'sound':
+            s, j = self.sound(d)
+            src, j = rvi(d, j)
+            x, y, z, vol, _ = struct.unpack_from('>iiiff', d, j)
+            return f'{s} source {src} at {x / 8} {y / 8} {z / 8} volume {vol:.3f}'
+        if name == 'sound_entity':
+            s, j = self.sound(d)
+            src, j = rvi(d, j)
+            e, j = rvi(d, j)
+            return f'{s} source {src} from {self.ent(e)} volume {struct.unpack_from(">f", d, j)[0]:.3f}'
+        if name == 'add_entity':
+            i, j = rvi(d, 0)
+            kind, k = rvi(d, j + 16)
+            kind = self.one_of('entity_type', kind).removeprefix('minecraft:')
+            self.ents[i] = kind
+            x, y, z = struct.unpack_from('>ddd', d, k)
+            return f'{self.ents[i]} at {x:.1f} {y:.1f} {z:.1f}'
+        if name == 'remove_entities':
+            n, j = rvi(d, 0)
+            out = []
+            for _ in range(n):
+                e, j = rvi(d, j)
+                out.append(self.ent(e))
+            return out
+        if name == 'entity_event':
+            return f'{self.ent(struct.unpack_from(">i", d)[0])} {d[4]}'
+        if name == 'set_entity_link':
+            a, b = struct.unpack_from('>ii', d)
+            return f'{self.ent(a)} {self.ent(b)}'
+        if name == 'set_passengers':
+            v, j = rvi(d, 0)
+            n, j = rvi(d, j)
+            out = []
+            for _ in range(n):
+                e, j = rvi(d, j)
+                out.append(self.ent(e))
+            return f'{self.ent(v)}: {" ".join(out)}'
+        if name == 'take_item_entity':
+            a, j = rvi(d, 0)
+            b, j = rvi(d, j)
+            return f'{self.ent(a)} by {self.ent(b)} x{rvi(d, j)[0]}'
+        if name == 'damage_event':
+            e, j = rvi(d, 0)
+            kind, j = rvi(d, j)
+            a, j = rvi(d, j)
+            b, j = rvi(d, j)
+            return f'{self.ent(e)} kind {kind} cause {self.ent(a - 1) if a else "-"} direct {self.ent(b - 1) if b else "-"} {d[j:].hex()}'
+        if name == 'set_entity_data':
+            return self.entity_data(d)
+        if name == 'update_attributes':
+            e, j = rvi(d, 0)
+            n, j = rvi(d, j)
+            out = []
+            for _ in range(n):
+                a, j = rvi(d, j)
+                base = struct.unpack_from('>d', d, j)[0]
+                m, j = rvi(d, j + 8)
+                mods = []
+                for _ in range(m):
+                    ln, j = rvi(d, j)
+                    who = d[j:j + ln].decode()
+                    j += ln
+                    mods.append(f'{who}={struct.unpack_from(">d", d, j)[0]:.5g}/{d[j + 8]}')
+                    j += 9
+                out.append(f'{self.ent(e)} {self.one_of("attribute", a)}={base:.5g}{sorted(mods) if mods else ""}')
+            return out
+        if name in ('container_set_content', 'container_set_slot'):
+            w, j = rvi(d, 0)
+            _, j = rvi(d, j)
+            return f'window {"own" if w == 0 else "open"} {d[j:].hex()}'
+        if name in ('container_set_data', 'container_close', 'merchant_offers', 'open_screen', 'mount_screen_open', 'place_ghost_recipe'):
+            _, j = rvi(d, 0)
+            if name == 'open_screen':
+                k, j = rvi(d, j)
+                return f'{self.one_of("menu", k)} {text(d, j)[0]}'
+            return d[j:].hex()
+        if name in ('player_info_update', 'boss_event', 'player_chat'):
+            return re.sub(r'\?+', '', d.hex()) if name != 'boss_event' else 'bar ' + d[16:].hex()
+        if name == 'level_event':
+            e, p, x = struct.unpack_from('>iqi', d)
+            return f'{e} at {javabot.unpos(p)} data {x} {d[16]}'
+        if name in ('block_update', 'block_event', 'block_entity_data', 'open_sign_editor'):
+            p = javabot.unpos(struct.unpack_from('>q', d)[0])
+            if name == 'block_entity_data':
+                k, j = rvi(d, 8)
+                return f'{p} {self.one_of("block_entity_type", k)} {json.dumps(nbt(d, j + 1, d[j])[0], sort_keys=True) if d[j] else "-"}'
+            return f'{p} {rvi(d, 8)[0] if name == "block_update" else d[8:].hex()}'
+        if name == 'section_blocks_update':
+            at = struct.unpack_from('>q', d)[0]
+            n, j = rvi(d, 8)
+            sx, sz, sy = at >> 42, (at >> 20) & 0x3fffff, at & 0xfffff
+            sz, sy = sz - (1 << 22 if sz >> 21 else 0), sy - (1 << 20 if sy >> 19 else 0)
+            out = []
+            for _ in range(n):
+                v, j = rvl(d, j)
+                out.append(f'{(sx * 16 + (v >> 8 & 15), sy * 16 + (v & 15), sz * 16 + (v >> 4 & 15))} {v >> 12}')
+            return out
+        if name in ('update_recipes', 'update_advancements'):
+            # (In another order, and with the time of day in it.)
+            plain = re.sub(r'0000019[0-9a-f]{9}', '', d.hex())
+            return f'{len(plain) // 2} bytes, sum {sum(bytes.fromhex(plain))}'
+        if name == 'player_position':
+            return d[rvi(d, 0)[1]:].hex()
+        if name == 'game_event' and d[0] in (7, 8):
+            return []
+        if name == 'block_changed_ack':
+            return 'ack'
+        if name in BY_ENTITY:
+            e, j = rvi(d, 0)
+            return f'{self.ent(e)} {d[j:].hex()}'
+        return d.hex()
+
+    def entity_data(self, d):
+        e, j = rvi(d, 0)
+        out = []
+        while d[j] != 255:
+            key = d[j]
+            t, j = rvi(d, j + 1)
+            if t in (0, 8):
+                v, j = d[j], j + 1
+            elif t in (1, 2) or t in (12, 14, 15, 19, 20) or 21 <= t <= 32 or 34 <= t <= 38:
+                v, j = rvi(d, j)
+            elif t == 3:
+                v, j = f'{struct.unpack_from(">f", d, j)[0]:.4g}', j + 4
+            else:
+                out.append(f'{self.ent(e)} {key}:t{t}={d[j:-1].hex()}')
+                break
+            out.append(f'{self.ent(e)} {key}={v}')
+        return out
+
+
+class Session:
+    """One server with its two players: `a` acts, `b` stands by."""
+
+    def __init__(self, ports, password):
+        self.port, rcon = map(int, ports.split(':'))
+        self.rc = Rcon(rcon, password)
+        self.said = {}
+        self.a = self.b = None
+        self.error = None
+
+    def join(self, name):
+        with JOINING:
+            javabot.PORT = self.port
+            c = Bot(name)
+        for _ in range(100):
+            c.pump(0.05)
+            if c.pos and c.id:
+                break
+        c.send(44)
+        c.pump(0.5)
+        return c
+
+    def cmd(self, *lines):
+        for line in lines:
+            self.said.setdefault(self.a.step if self.a else 'join', []).append((line, self.rc.cmd(line)))
+
+    def wait(self, secs):
+        """Both clients read for a while."""
+        for _ in range(max(1, round(secs / 0.1))):
+            self.a.pump(0.05)
+            self.b.pump(0.05)
+
+    def give(self, item, slot=0, count=1, hand=True):
+        """Put an item into the actor's hotbar."""
+        self.cmd(f'item replace entity Actor hotbar.{slot} with {item} {count}')
+        if hand:
+            self.a.send(54, struct.pack('>h', slot))
+        self.wait(0.15)
+
+    def use_on(self, x, y, z, face=1):
+        self.a.use_on(x, y, z, face)
+
+    def use_mob(self, eid):
+        self.a.send(26, vi(eid) + vi(0) + b'\0' + b'\0')
+
+    def nearest(self, kind):
+        """The newest entity of a kind the actor knows."""
+        ids = [i for i, n in self.a.ents.items() if n == kind]
+        return ids[-1] if ids else 0
+
+
+STEPS = []
+CHAPTER = ['join']
+
+
+def step(name, wait=0.6):
+    def add(f):
+        STEPS.append((name, f, wait, CHAPTER[0]))
+        return f
+    return add
+
+
+def commands(name, *lines, wait=0.6):
+    STEPS.append((name, lambda s: s.cmd(*lines), wait, CHAPTER[0]))
+
+
+import java_diff_steps  # noqa: E402  (fills STEPS)
+
+java_diff_steps.fill(step, commands, lambda name: CHAPTER.__setitem__(0, name))
+
+
+def play(s, wanted):
+    try:
+        s.cmd('gamerule advance_time false', 'gamerule advance_weather false', 'gamerule spawn_mobs false', 'gamerule random_tick_speed 0',
+              'gamerule respawn_radius 0', 'time set 1000', 'setworldspawn 0 -60 0')
+        for name, f, wait, chapter in STEPS:
+            if wanted and chapter != 'join' and chapter not in wanted and not any(w in name for w in wanted):
+                continue
+            for c in (s.a, s.b):
+                if c:
+                    c.step = name
+            f(s)
+            if s.b:
+                s.wait(wait)
+    except Exception:
+        s.error = traceback.format_exc()
+
+
+def main():
+    vanilla, flint, password, reports, *wanted = sys.argv[1:]
+    packets = json.load(open(f'{reports}/packets.json'))
+    Bot.names = {v['protocol_id']: k.removeprefix('minecraft:') for k, v in packets['play']['clientbound'].items()}
+    for r, v in json.load(open(f'{reports}/registries.json')).items():
+        Bot.kinds[r.removeprefix('minecraft:')] = {e['protocol_id']: n for n, e in v['entries'].items()}
+    javabot.HOST = '127.0.0.1'
+    javabot.ITEM.update({n: i for i, n in Bot.kinds['item'].items()})
+    ss = [Session(vanilla, password), Session(flint, password)]
+    ts = [threading.Thread(target=play, args=(s, wanted)) for s in ss]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    for s, n in zip(ss, ('vanilla', 'flint')):
+        if s.error:
+            print(f'{n} stopped at {s.a.step if s.a else "?"}:\n{s.error}')
+    differ = same = 0
+    for name, *_ in STEPS:
+        lines = []
+        for (c, x), (_, y) in zip(ss[0].said.get(name, []), ss[1].said.get(name, [])):
+            if x != y:
+                lines.append(f'  /{c}\n     vanilla: {x[:200]}\n     flint:   {y[:200]}')
+        for who in 'ab':
+            v, f = ({(n.replace('section_blocks_update', 'block_update'), x) for t, n, x in getattr(s, who).log if t == name} if getattr(s, who) else set() for s in ss)
+            same += len(v & f)
+            for n, x in sorted(v ^ f):
+                side = 'vanilla' if (n, x) in v else 'flint  '
+                lines.append(f'  {"actor  " if who == "a" else "watcher"} only {side} {n} {x[:260]}')
+        if lines:
+            differ += len(lines)
+            print(f'== {name}')
+            print('\n'.join(lines))
+    print(f'{same} things the same, {differ} differences')
+
+
+if __name__ == '__main__':
+    main()

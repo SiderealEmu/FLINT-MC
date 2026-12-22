@@ -928,6 +928,10 @@ impl Sim {
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         mob::decor::carry_over(old, &mut m);
         mob::kinds::carry_over(old, &mut m);
+        m.fitted = old.fitted;
+        if m.fitted != [0.0; 2] {
+            m.refit(&Region::new(&self.world));
+        }
         // Displays stay shown and hear only what changed (their changes are animated), and
         // so do mannequins (map makers pose them with /data merge).
         let stays = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
@@ -2274,88 +2278,67 @@ impl Sim {
         }
     }
 
-    /// Ids and boxes of the items, experience orbs and mobs whose box touches `area`.
-    #[allow(dead_code)] // the redstone thread's pistons call it
-    pub(super) fn entities_in_box(&self, area: &Aabb) -> Vec<(i32, Aabb)> {
-        let mut out = Vec::new();
-        for (&id, e) in &self.entities {
-            let s = e.size();
-            let b = Aabb::at(e.pos, s, s);
-            if b.intersects(area) {
-                out.push((id, b));
-            }
-        }
-        for (&id, m) in &self.mobs.list {
-            // Nothing moves these (`getPistonPushReaction` is `IGNORE_ENTITY`).
-            if m.removed || mob::decor::display::is_inert(m.ty, m.t.base) || m.t.name == "area_effect_cloud" {
-                continue;
-            }
-            let b = m.bb();
-            if b.intersects(area) {
-                out.push((id, b));
-            }
-        }
-        out
-    }
-
-    /// Vanilla `Entity.move(MoverType.PISTON, d)`: at most 0.51 blocks per axis per game
-    /// tick in all (`limitPistonMovement`, one axis per call), then a normal move that
-    /// collides with blocks.
-    #[allow(dead_code)]
+    /// `PistonMovingBlockEntity.moveEntityByPiston`: a move by `d`, then what the blocks there do.
     pub(super) fn piston_move_entity(&mut self, id: i32, d: [f64; 3]) {
         // `BlockAttachedEntity.move`: any move at all takes a frame or painting off its wall.
         if d != [0.0; 3] && self.knock_off_hanging(id) {
             return;
         }
+        let free = self.entities.get(&id).map_or_else(|| self.mobs.list.get(&id).is_some_and(|m| m.no_physics), |e| e.no_physics);
+        let d = if free { Some(d) } else { self.limit_piston_movement(id, d) };
+        if self.entities.contains_key(&id) {
+            self.push_light(id, d);
+        } else {
+            let world = self.world.clone();
+            self.with_mob_cx(id, d.unwrap_or_default(), |m, cx| mob::motion::piston_move(m, cx, d, |m| super::projectile::arrow_moved(&world, m)));
+        }
+        self.moved_around(id);
+    }
+
+    /// `Entity.limitPistonMovement`: at most 0.51 blocks along each axis in a game tick. (Each
+    /// move goes along one.) None: no further.
+    fn limit_piston_movement(&mut self, id: i32, d: [f64; 3]) -> Option<[f64; 3]> {
         if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= 1.0e-7 {
-            return;
+            return Some(d);
         }
         let now = self.world.game_time();
         if now != self.mobs.piston_tick {
             self.mobs.piston.clear();
             self.mobs.piston_tick = now;
         }
-        let Some(axis) = (0..3).find(|&a| d[a] != 0.0) else { return };
-        let acc = self.mobs.piston.entry(id).or_default();
-        let e = (d[axis] + acc[axis]).clamp(-0.51, 0.51);
-        let step = e - acc[axis];
-        acc[axis] = e;
-        if step.abs() <= 1.0e-5f32 as f64 {
-            return;
-        }
+        let axis = (0..3).find(|&a| d[a] != 0.0)?;
+        let gone = &mut self.mobs.piston.entry(id).or_default()[axis];
+        let to = (d[axis] + *gone).clamp(-0.51, 0.51);
+        let step = to - *gone;
+        *gone = to;
         let mut mv = [0.0; 3];
         mv[axis] = step;
-        self.nudge_entity(id, mv);
+        (step.abs() > 1.0e-5_f32 as f64).then_some(mv)
     }
 
     /// Vanilla `Entity.move` from outside: as far as blocks let it.
     pub(super) fn nudge_entity(&mut self, id: i32, mv: [f64; 3]) {
-        if let Some(e) = self.entities.get_mut(&id) {
-            let s = e.size();
-            let m = physics::move_box_for(&self.world, &crate::game::collide::Who::thing_at(e.pos), &Aabb::at(e.pos, s, s), mv);
-            for a in 0..3 {
-                e.pos[a] += m.delta[a];
-            }
-            if mv[1] != 0.0 {
-                e.on_ground = m.on_ground;
-            }
-            e.sent_pos = [f64::INFINITY; 3]; // resend at the next correction
-            return;
+        if self.entities.contains_key(&id) {
+            self.nudge_light(id, mv);
+        } else {
+            self.with_mob_cx(id, mv, |m, cx| mob::motion::do_move(m, cx, mv));
         }
-        if self.mobs.list.contains_key(&id) {
-            let env = self.mob_env();
-            let scene = Scene::new(Vec::new());
-            let world = self.world.clone();
-            let region = Region::new(&world);
-            let mut out = Vec::new();
-            {
-                let m = self.mobs.list.get_mut(&id).unwrap();
-                let mut cx = env.cx(&region, &scene, &mut out);
-                mob::motion::do_move(m, &mut cx, mv);
-                m.mark_moved();
-            }
-            self.run_mob_actions(&env, &scene, &region, out);
+    }
+
+    /// Runs `f`, which moves a mob by `d`, and what comes of it.
+    fn with_mob_cx(&mut self, id: i32, d: [f64; 3], f: impl FnOnce(&mut Mob, &mut Cx)) {
+        let Some(m) = self.mobs.list.get(&id) else { return };
+        let scene = self.scene_in_box(id, &super::around::around_move(&m.bb(), d));
+        let env = self.mob_env();
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let mut out = Vec::new();
+        {
+            let m = self.mobs.list.get_mut(&id).unwrap();
+            f(m, &mut env.cx(&region, &scene, &mut out));
+            m.mark_moved();
         }
+        self.run_mob_actions(&env, &scene, &region, out);
     }
 
     /// An entity's velocity (items, experience orbs and mobs).

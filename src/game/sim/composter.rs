@@ -57,7 +57,7 @@ impl Sim {
         }
         self.composter_extract(pos, state, id);
         self.broadcast(Event::Swing { id });
-        Use::Done
+        Use::Bare
     }
 
     /// `addLayer` and the level event that follows it everywhere: an empty composter always

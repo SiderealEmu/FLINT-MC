@@ -491,6 +491,18 @@ fn cart_move(m: &mut Mob, cx: &mut Cx, d: [f64; 3]) {
     motion::fall_after_move(m, cx, m.pos[1] - old_y);
 }
 
+/// What `AbstractMinecart.move` does besides the move when a piston moved it `dy` up or down.
+/// (With the experiment a cart also takes in or pushes what it is moved into: not done.)
+pub fn piston_moved(m: &mut Mob, cx: &mut Cx, dy: f64) {
+    let Some(c) = cart_mut(m) else { return };
+    if c.experimental {
+        c.on_rails = false;
+    } else {
+        apply_effects(m, cx);
+        motion::fall_after_move(m, cx, dy);
+    }
+}
+
 /// `AbstractMinecart.applyEffectsFromBlocks`: only the blocks the cart is in now count. A
 /// cart that has just landed lands here, before the last stretch of its fall is counted.
 fn apply_effects(m: &mut Mob, cx: &mut Cx) {

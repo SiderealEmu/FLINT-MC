@@ -277,13 +277,13 @@ mod tests {
     use super::*;
     use crate::command::tree::tree;
     fn p(s: &str, level: u8) -> CResult<Vec<Stage>> {
-        parse(tree(), s, &ParseCtx { level })
+        parse(tree(), s, &ParseCtx::new(level))
     }
     /// What a client signs of a command: its message arguments, not those behind `execute run`.
     #[test]
     fn finds_signable_arguments() {
         let of = |s: &str| {
-            let v = signables(tree(), s, &ParseCtx { level: 4 });
+            let v = signables(tree(), s, &ParseCtx::new(4));
             v.into_iter().map(|(n, t)| format!("{n}={t}")).collect::<Vec<_>>()
         };
         assert_eq!(of("say hello  there"), ["message=hello  there"]);

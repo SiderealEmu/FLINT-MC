@@ -47,6 +47,9 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     if m.removed {
         return;
     }
+    if m.ty == super::types_gen::id::PUFFERFISH {
+        m.refit(cx.view);
+    }
 
     // The start of Entity.baseTick. A mob that goes through a portal is taken over by the
     // simulation, which has it `finish` its tick on the other side of a gateway.
@@ -68,6 +71,8 @@ pub fn finish(m: &mut Mob, cx: &mut Cx) {
     motion::base_tick(m, cx);
     if m.t.has(MobType::LIVING) {
         living_base_tail(m, cx);
+        // `refreshDirtyAttributes`, and whoever has been fed.
+        m.refit(cx.view);
         // Mob.baseTick
         if is_mob {
             let t = m.ambient_sound_time;
@@ -133,6 +138,7 @@ pub fn finish(m: &mut Mob, cx: &mut Cx) {
         // AgeableMob.aiStep, Animal.aiStep
         if m.t.is_a(base::AGEABLEMOB) {
             animal::ageable_ai_step(m, cx);
+            m.refit(cx.view);
             if m.t.is_a(base::ANIMAL) {
                 animal::animal_ai_step(m);
             }
