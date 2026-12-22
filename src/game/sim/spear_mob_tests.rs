@@ -110,7 +110,7 @@ fn a_charge_throws_players_the_way_it_goes() {
         t.s.difficulty = 2;
         let (p, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
         t.players.get_mut(&p).unwrap().snap.edition = edition;
-        t.summon_nbt("zombie", [0.5, -60.0, 6.5], &armed("iron_spear")).unwrap();
+        let zombie = t.summon_nbt("zombie", [0.5, -60.0, 6.5], &armed("iron_spear")).unwrap();
         let mut motion = None;
         for _ in 0..120 {
             t.player_server_motion(p);
@@ -125,7 +125,12 @@ fn a_charge_throws_players_the_way_it_goes() {
         }
         // Mojang's Bedrock server: 0.4 up and 0.4 along the charge.
         let v = motion.expect("hit and thrown");
-        assert!((v[1] - 0.3608).abs() < 0.001 && v[2] < -0.38 && (v[0].hypot(v[2]) - 0.4).abs() < 0.01, "{edition:?}: {v:?}");
+        assert!((v[1] - 0.3608).abs() < 0.001 && (v[0].hypot(v[2]) - 0.4).abs() < 0.01, "{edition:?}: {v:?}");
+        // Now and then the zombie strolls a little first and comes from the side.
+        let from = t.mobs.list[&zombie].pos;
+        let away = [0.5 - from[0], 0.5 - from[2]];
+        let along = (v[0] * away[0] + v[2] * away[1]) / away[0].hypot(away[1]);
+        assert!(along > 0.37, "{edition:?}: {v:?} from {from:?}");
         assert_eq!(t.players[&p].health, 15.0, "{edition:?}");
     }
 }

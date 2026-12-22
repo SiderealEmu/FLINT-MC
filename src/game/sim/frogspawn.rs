@@ -65,6 +65,6 @@ impl Sim {
             return;
         }
         let c = Ctx { x, y: above[1], z, face, cursor: [0.5; 3], yaw: at.yaw, pitch: at.pitch, sneaking: false };
-        self.place_block_item(id, hand, slot, c, stack);
+        self.place_block_item(id, slot, c, stack);
     }
 }

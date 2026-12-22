@@ -15,7 +15,9 @@ pub const ARMOR_TOUGHNESS: u8 = 2;
 pub const ATTACK_KNOCKBACK: u8 = 4;
 pub const ATTACK_DAMAGE: u8 = 3;
 pub const ATTACK_SPEED: u8 = 5;
+pub const BLOCK_INTERACTION_RANGE: u8 = 8;
 pub const BURNING_TIME: u8 = 10;
+pub const ENTITY_INTERACTION_RANGE: u8 = 13;
 pub const EXPLOSION_KNOCKBACK_RESISTANCE: u8 = 12;
 pub const KNOCKBACK_RESISTANCE: u8 = 20;
 pub const LUCK: u8 = 21;
@@ -59,12 +61,12 @@ const TRACKED: &[(u8, &str, f64, f64, f64, bool)] = &[
     (ATTACK_SPEED, "attack_speed", 4.0, 0.0, 1024.0, true),
     (6, "below_name_distance", 10.0, 0.0, 512.0, true),
     (7, "block_break_speed", 1.0, 0.0, 1024.0, true),
-    (8, "block_interaction_range", 4.5, 0.0, 64.0, true),
+    (BLOCK_INTERACTION_RANGE, "block_interaction_range", 4.5, 0.0, 64.0, true),
     (9, "bounciness", 0.0, 0.0, 1.0, true),
     (BURNING_TIME, "burning_time", 1.0, 0.0, 1024.0, true),
     (11, "camera_distance", 4.0, 0.0, 32.0, true),
     (EXPLOSION_KNOCKBACK_RESISTANCE, "explosion_knockback_resistance", 0.0, 0.0, 1.0, true),
-    (13, "entity_interaction_range", 3.0, 0.0, 64.0, true),
+    (ENTITY_INTERACTION_RANGE, "entity_interaction_range", 3.0, 0.0, 64.0, true),
     (14, "fall_damage_multiplier", 1.0, 0.0, 100.0, true),
     (17, "friction_modifier", 1.0, 0.0, 2048.0, true),
     (18, "gravity", 0.08, -1.0, 1.0, true),
@@ -164,6 +166,11 @@ impl Attr {
         }
         let (min, max) = TRACKED.iter().find(|t| t.0 == self.id).map_or((f64::MIN, f64::MAX), |t| (t.3, t.4));
         if r.is_nan() { min } else { r.clamp(min, max) }
+    }
+
+    /// What a client takes it to be before it hears of it.
+    pub fn is_default(&self) -> bool {
+        self.mods.is_empty() && self.base == player_default(self.id)
     }
 
     pub fn synced(&self) -> bool {
@@ -296,6 +303,11 @@ fn modifiers(p: &Player, mut out: impl FnMut(u8, String, f64, u8)) {
     }
     if p.sprinting {
         out(MOVEMENT_SPEED, "minecraft:sprinting".into(), 0.3f32 as f64, 2);
+    }
+    // `ServerPlayer.updatePlayerAttributes`.
+    if p.gamemode == 1 {
+        out(BLOCK_INTERACTION_RANGE, "minecraft:creative_mode_block_range".into(), 0.5, 0);
+        out(ENTITY_INTERACTION_RANGE, "minecraft:creative_mode_entity_range".into(), 2.0, 0);
     }
     // Combat rules without the attack cooldown: the weapon recharges at once, which also
     // keeps the cooldown meter off a Java player's screen.

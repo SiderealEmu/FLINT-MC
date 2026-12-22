@@ -156,6 +156,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   shulkers, happy ghasts and the world border in their way
 - [x] Entities around pistons as in vanilla: blocks are solid on their way, what they push
   meets cobwebs, fire, water and the like at once, and honey takes along what stands on it
+- [x] Blocks on the way of mobs, items and shots in vanilla's exact order, however fast they
+  are: through fire and then powder snow, over plates and tripwires, bubble columns, cauldrons
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
 - [x] Riding for them too, on each other and with mobs and players (`/ride`, `Passengers`),
@@ -214,6 +216,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Bedrock: blocks a piston moves are shown on their way, with the arm
 - [x] Item components Java clients were never sent (fireworks, player heads, container
   contents, custom model data, attributes, foods, tools, mob variants and the rest)
+- [x] A session of about 180 actions by two Java players on Flint and on vanilla, compared
+  packet by packet (`tools/parity/java_diff.py`): arm swings, the outer layer of skins,
+  creative reach, damage hearts, the sounds of a player's own death and of whoever moves
+  while making them, `/data` on a mob in sight
 - [x] Every vanilla block and item tried on Flint and on vanilla side by side, about 40,000
   cases: placed, clicked, dug, powered, wetted, shot at, covered, stacked, and clicked with
   every tool (`tools/sweep_bot.py`)
@@ -284,7 +290,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   tridents, fishing, wear, experience and drops
 - [x] Data packs: damage types of their own, changes to vanilla's and to the tags that say how
   damage is applied, and the `damage_type` of an item in the hand
-- [ ] Values typed for item components are checked as vanilla does, with its messages
+- [x] Values typed for item components, item tests, texts and dialogs are checked as vanilla
+  does, with its messages, and stored in the form vanilla gives them
+- [ ] Item modifiers for data packs and `/item modify`: Flint runs 24 of vanilla's 42 kinds
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`

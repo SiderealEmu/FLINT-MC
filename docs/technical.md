@@ -182,6 +182,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   out of the walls it would otherwise stand in, and an egg's chick hatches only where it
   has room. Passengers of a boat stay dry up to its
   rim until it goes under.
+- What blocks do to whoever passes through them is one piece of code for mobs, vehicles,
+  items, orbs, falling blocks, TNT and everything shot or thrown (src/game/mob/way.rs, a port
+  of `Entity.checkInsideBlocks`). It follows each move of the tick axis by axis and block by
+  block, so nothing is too fast for a sheet of fire or a tripwire, and it keeps the order: an
+  item flung through fire and then powder snow is cold again and has melted the snow, one
+  flung through snow and then fire burns and the snow stays. Fire, lava, water, cauldrons,
+  cobwebs, bubble columns, honey, plates, wires, buttons and portals are all met this way.
+  Shots remember how far they fell, so powder snow catches an arrow that comes from high up.
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
   under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two
@@ -767,7 +775,19 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   effect vanilla knows, with its conditions and level formulas. An item that carries one goes
   through these tables for all its enchantments; everything else keeps the built-in fast
   path, and a world without such packs never looks. `tools/enchantfx_bot.py` plays some
-  thirty-five scenes with them on vanilla and on Flint, to compare.
+  thirty-five scenes with them on vanilla and on Flint, to compare. Damage types are an open
+  list in the same way (`game/damage.rs`): vanilla's come first, a pack's own follow, and what
+  a blow does is decided by the damage type tags, which packs may change
+  (`tools/damage_bot.py` plays nineteen scenes on both servers).
+- What an item component, a text or a dialog has to look like is written down once, as tables
+  (`game/component_format.rs`, `game/dialog_format.rs`) for a small reader that works like
+  vanilla's codecs (`game/codec.rs`): it gives the value as vanilla would store it, or what
+  vanilla says is wrong with it. Commands, data typed into `/summon`, `/data` and `/setblock`,
+  loot tables, trades and recipes all go through it. The components every item comes with are
+  in `assets/item_components.z` (made by `tools/gen_item_components.py` from vanilla's
+  reports), so item tests see them too (`game/component_tests.rs`).
+  `tools/parity/item_values.py` types thousands of right and wrong values on vanilla and on
+  Flint and compares every answer.
 - Plugins bring data pack files too (`game/plugin_packs.rs`): each plugin's are a pack
   `plugin/<id>` right above the vanilla one, and may be merge patches that change a part of
   a file. They are collected before the packs are read, so world generation can come from a
@@ -1507,6 +1527,12 @@ identity, so a login naming a player who is already on the console is taken as a
   that are not alive (`lightning`, 2 seconds). Damage and lightning give the same for every
   type; the saved data differs only in timers and random values, and in one known detail: a
   mob that never moved does not burn from a bolt on vanilla, whose fire counter starts at -1.
+- **A whole session.** [`tools/parity/java_diff.py`](../tools/parity/java_diff.py) plays the
+  same script on a vanilla server and on Flint, about 180 actions by one Java client with a
+  second one watching (commands, screens, clicks on blocks and mobs, items, fights, dying,
+  other dimensions), and compares what both clients are sent, packet by packet. What is left
+  differs by chance (drops, variants), in order or in how much is said; the session's own
+  findings are held by `sim/session_tests.rs`.
 - **Spawn eggs.** [`tools/parity/egg_sweep.py`](../tools/parity/egg_sweep.py) shoots 32 eggs with
   components out of a dispenser on both servers in half a minute: names, variants, colours,
   custom data, entity data of the egg's own type and of others (TNT, an armour stand, a cart),
@@ -1741,6 +1767,14 @@ identity, so a login naming a player who is already on the console is taken as a
   in holes and under roofs, tadpoles, scaled mobs, puffers, salmon, phantoms, slimes and
   armour stands).
   1,872 lines, and no line differs from vanilla.
+- **Blocks on the way.** Unit tests in `sim/way_tests.rs` (6), and two scenarios:
+  `blocks_across.txt` (258 scenes: mobs, armour stands, items, orbs, TNT, falling blocks,
+  arrows, tridents, snowballs, pearls, fireballs, shulker bullets, rockets and llama spit going
+  slowly and fast through fire, soul fire, cobwebs, powder snow, berries, roses, campfires,
+  cacti, water, lava and cauldrons, several in one tick, burning or not, and over plates and
+  tripwires) and `blocks_down.txt` (251 scenes: the same falling into shafts with those,
+  bubble columns, honey walls, dripleaves, magma and scaffolding). 89,000 lines, tick by tick,
+  and no line differs from vanilla.
 - **Redstone ore.** Unit tests in `sim/redstone_ore_tests.rs` (5), one scenario
   (`redstone_ore.txt`: an item, an orb, a pig, a boat, an armour stand, a minecart, falling
   sand, primed TNT and a cushion over ore, and one left alone; 464 values, tick by tick)

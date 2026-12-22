@@ -132,7 +132,9 @@ impl Sim {
     fn leash_sound(&mut self, java: &'static str, bedrock: &'static str, at: i32) {
         let Some(m) = self.mobs.list.get(&at) else { return };
         let (pos, source, entity, c) = (m.pos, m.b.sound_source(m), m.t.bedrock, box_center(&m.bb()));
-        self.broadcast(Event::MobSound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0, source, entity, baby: false, block: 0 });
+        if !m.silent {
+            self.broadcast(Event::MobSound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0, source, entity, baby: false, block: 0 });
+        }
         if !bedrock.is_empty() {
             self.bedrock_leash_sound(bedrock, c);
         }
@@ -216,7 +218,7 @@ impl Sim {
         }
         if item.info().name != "shears" {
             if self.equip_other(id, target, hand) {
-                self.broadcast(Event::Swing { id });
+                self.swing(id);
             }
             return;
         }
@@ -228,7 +230,7 @@ impl Sim {
         if !creative {
             super::damage_item(p, slot, 1);
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
     }
 
     /// `ShearDispenseBehavior.tryShearEntity`, the leads part: shears from a dispenser cut

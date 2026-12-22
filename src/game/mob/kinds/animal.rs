@@ -1015,7 +1015,7 @@ impl Behavior for Sheep {
         if SHEEP_WOOL_DYES.has(item.id) && m.alive() && !sheep_sheared(m) {
             let Some(c) = crate::game::recipe::dye_color(item) else { return Interact::Pass };
             if c != sheep_color(m) {
-                cx.push(Action::SoundExcept { except: player.id, java: "item.dye.use", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0 });
+                cx.push(Action::SoundFrom { id: m.id, java: "item.dye.use", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 7, mob: None, except: Some(player.id) });
                 set_sheep_color(m, c);
                 return Interact::Consume(use_item(item, player));
             }
@@ -1042,7 +1042,7 @@ impl Behavior for Sheep {
 /// `Sheep.shear`: wool from the shearing loot table pops off, and the sheep is bare.
 /// `source` is the sound source (players 7, blocks 4 for dispensers).
 pub fn shear_sheep(m: &mut Mob, cx: &mut Cx, source: u8) {
-    cx.push(Action::Sound { java: "entity.sheep.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None, block: 0 });
+    cx.push(Action::SoundFrom { id: m.id, java: "entity.sheep.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None, except: None });
     let mut this = This::default();
     SHEEP.loot_this(m, &mut this);
     let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };

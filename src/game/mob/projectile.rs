@@ -1059,7 +1059,6 @@ impl Behavior for ProjectileBehavior {
             p.owner = owner;
             p.left_owner = flag("LeftOwner");
             p.has_been_shot = flag("HasBeenShot");
-            p.first_tick = false;
         }
     }
 }

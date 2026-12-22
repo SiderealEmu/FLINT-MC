@@ -251,12 +251,10 @@ impl MenuKind {
         )
     }
 
-    /// How many data slots the Java client's menu has: a value past them would crash it, so
-    /// values only Bedrock uses (the brewing stand's maxima) stay on its side.
+    /// How many data slots the Java client's menu has: a value past them would crash it.
     pub fn java_data(self) -> usize {
         match self {
-            MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker => 4,
-            MenuKind::BrewingStand => 2,
+            MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker | MenuKind::BrewingStand => 4,
             MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Anvil | MenuKind::Loom | MenuKind::Playlist => 1,
             MenuKind::Enchanting => 10,
             MenuKind::Beacon => 3,

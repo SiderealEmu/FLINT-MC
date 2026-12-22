@@ -71,6 +71,7 @@ fn experience(t: &Sim) -> u32 {
 fn haunted(name: &str) -> (TestSim, i32, Rx, i32) {
     let mut t = quiet(name);
     let (p, rx) = victim(&mut t, [10.5, -60.0, 0.5]);
+    t.players.get_mut(&p).unwrap().all_ears = true;
     turn(&mut t, p, -90.0);
     t.time.set_clock(crate::game::time::OVERWORLD, 18000, false);
     build(&mut t);

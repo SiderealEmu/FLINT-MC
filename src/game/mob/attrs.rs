@@ -155,6 +155,17 @@ impl Attrs {
         }
         self.recompute(a);
     }
+    /// The viewers know `old`: only what is different from it is news.
+    pub fn told_like(&mut self, old: &Attrs) {
+        let mods = |l: &[Modifier], a: u8| l.iter().filter(|m| m.attr == a).map(|m| (m.id.clone(), m.amount, m.op)).collect::<Vec<_>>();
+        self.changed = old.changed;
+        for a in 0..COUNT as u8 {
+            if self.base(a) != old.base(a) || mods(&self.mods, a) != mods(&old.mods, a) {
+                self.changed |= 1 << a;
+            }
+        }
+    }
+
     /// Recompute every value (after base changes in bulk).
     pub fn recompute_all(&mut self) {
         for a in 0..COUNT as u8 {
@@ -183,7 +194,8 @@ impl Attrs {
     pub fn sync_list(&self, t: &MobType, all_changed: bool) -> Vec<(u8, f64, Vec<Modifier>)> {
         let mut out = Vec::new();
         for a in 0..COUNT as u8 {
-            if SYNCABLE & (1 << a) == 0 {
+            // (A sword's attack speed is nothing to a zombie: its type has no such attribute.)
+            if SYNCABLE & (1 << a) == 0 || !self.has(a) {
                 continue;
             }
             let has_mods = self.mods.iter().any(|m| m.attr == a);
@@ -199,7 +211,7 @@ impl Attrs {
     /// Syncable attributes changed since the last sync, whatever their value now.
     pub fn sync_changed(&self) -> Vec<(u8, f64, Vec<Modifier>)> {
         (0..COUNT as u8)
-            .filter(|&a| SYNCABLE & self.changed & (1 << a) != 0)
+            .filter(|&a| SYNCABLE & self.changed & (1 << a) != 0 && self.has(a))
             .map(|a| (a, self.base(a), self.mods.iter().filter(|m| m.attr == a).cloned().collect()))
             .collect()
     }

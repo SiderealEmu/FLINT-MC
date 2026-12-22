@@ -27,7 +27,7 @@ fn events(rx: &mut Rx) -> Vec<Arc<Event>> {
 
 /// The Java mob sounds among some events.
 fn sounds(ev: &[Arc<Event>]) -> Vec<&'static str> {
-    ev.iter().filter_map(|e| if let Event::MobSound { java, .. } = &**e { Some(*java) } else { None }).collect()
+    ev.iter().filter_map(|e| if let Event::MobSound { java, .. } | Event::SoundFrom { java, .. } = &**e { Some(*java) } else { None }).collect()
 }
 
 fn golem(t: &mut Sim, at: [f64; 3], extra: &str) -> i32 {

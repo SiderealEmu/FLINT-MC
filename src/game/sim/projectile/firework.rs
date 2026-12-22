@@ -53,12 +53,14 @@ impl Sim {
             // `move(MoverType.SELF, ...)`: it slides along what it bumps into.
             let world = self.world.clone();
             let region = mob::view::Region::new(&world);
-            let done = mob::motion::collide(m, &region, movement);
+            let asked = take_stuck(m, movement);
+            let done = mob::motion::collide(m, &region, asked);
             m.pos = add(m.pos, done);
-            m.h_collision = [0, 2].iter().any(|&i| !mob::motion::mth_equal(done[i], movement[i]));
-            m.v_collision = done[1] != movement[1];
-            m.on_ground = m.v_collision && movement[1] < 0.0;
-            self.projectile_inside_blocks(m, from);
+            m.h_collision = [0, 2].iter().any(|&i| !mob::motion::mth_equal(done[i], asked[i]));
+            m.v_collision = done[1] != asked[1];
+            m.on_ground = m.v_collision && asked[1] < 0.0;
+            let way = Move { from, to: m.pos, asked: Some(asked) };
+            self.projectile_block_effects(m, way);
             m.vel = movement;
             hit
         };
@@ -93,7 +95,7 @@ impl Sim {
     fn move_vector_hit(&self, m: &Mob, owner: Option<Owner>) -> Option<Hit> {
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_flight(&self.world, from, to).map(Hit::Block);
+        let mut hit = clip_flight(&self.world, &shot_who(m), from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -150,7 +152,7 @@ impl Sim {
                     if kind::of(state) == Kind::Tripwire {
                         self.wire_entity_inside(b.block, state, true);
                     } else {
-                        self.entity_inside_block(b.block, state);
+                        self.entity_inside_block(b.block, state, true);
                     }
                     self.eng.mover = None;
                 }
@@ -198,7 +200,7 @@ impl Sim {
                 continue;
             }
             let h = t.bb.max[1] - t.bb.min[1];
-            let sees = (0..2).any(|i| clip_blocks(&self.world, m.pos, [t.pos[0], t.pos[1] + h * 0.5 * i as f64, t.pos[2]]).is_none());
+            let sees = (0..2).any(|i| clip_blocks_for(&self.world, &shot_who(m), m.pos, [t.pos[0], t.pos[1] + h * 0.5 * i as f64, t.pos[2]]).is_none());
             if sees {
                 let dmg = amount * ((5.0 - d) / 5.0).sqrt() as f32;
                 self.projectile_hurt(m, owner, t, DamageKind::Fireworks, dmg, [0.0; 3]);
@@ -239,7 +241,7 @@ impl Sim {
             st.shrink(1);
             p.inv.set(slot, st);
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         true
     }
 
@@ -256,7 +258,8 @@ impl Sim {
         let Some(s) = self.shooter(id) else { return false };
         // Whatever the glider holds on leads is let go (`dropAllLeashConnections`).
         if self.drop_all_leash_connections(id, None) {
-            self.broadcast(Event::MobSound { java: "item.lead.break", bedrock: "lead.break", pos: s.pos, volume: 1.0, pitch: 1.0, source: 6, entity: "", baby: false, block: 0 });
+            self.sound_from(None, id, s.pos, "item.lead.break", 1.0, 1.0, 6);
+            self.broadcast(Event::MobSound { java: "", bedrock: "lead.break", pos: s.pos, volume: 1.0, pitch: 1.0, source: 6, entity: "", baby: false, block: 0 });
         }
         let m = pj::firework_attached(stack.clone(), &s);
         let shot = self.add_mob(m);
@@ -277,7 +280,7 @@ impl Sim {
             st.shrink(1);
             p.inv.set(slot, st);
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         true
     }
 

@@ -35,6 +35,20 @@ fn kill_pig(s: &mut TestSim, e: u8) {
     }
 }
 
+/// `/effect give @a instant_health` does not bring anybody back.
+#[test]
+fn the_dead_are_not_healed() {
+    let mut s = sim("the_dead_are_not_healed");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().health = 5.0;
+    s.apply_now_or_add(id, Effect::new(effect::INSTANT_HEALTH, 1, 0));
+    assert_eq!(s.players[&id].health, 9.0);
+    s.hurt(id, 100.0, DamageKind::Generic, None, 0.0);
+    s.apply_now_or_add(id, Effect::new(effect::INSTANT_HEALTH, 1, 2));
+    let p = &s.players[&id];
+    assert!(p.dead && p.health <= 0.0);
+}
+
 #[test]
 fn killed_mobs_leave_slimes_and_cobwebs() {
     let mut s = sim("killed_mobs_leave_slimes_and_cobwebs");

@@ -366,10 +366,12 @@ fn reach_is_measured_from_the_eyes_to_the_targets_box() {
         // Creative players reach two blocks further.
         d.rest(20);
         d.attacker().gamemode = 1;
+        d.attacker().refresh_attrs();
         assert_eq!(d.click().0, 1.0, "{ed:?}: creative reach");
         // A strict server can cut the buffer.
         d.rest(20);
         d.attacker().gamemode = 0;
+        d.attacker().refresh_attrs();
         d.t.s.combat.reach_buffer = 0.5;
         d.victim().snap.pos.z = 0.5 + 3.9;
         assert_eq!(d.click().0, 0.0, "{ed:?}: 3.6 with half a block of buffer");
@@ -505,7 +507,9 @@ fn block_reach_is_measured_from_the_eyes_to_the_block() {
     let stone = super::redstone_tests::st("stone", &[]);
     let break_at = |t: &mut TestSim, z: i32| {
         t.set_block(0, -59, z, stone, false);
-        t.players.get_mut(&id).unwrap().gamemode = 1;
+        let p = t.players.get_mut(&id).unwrap();
+        p.gamemode = 1;
+        p.refresh_attrs();
         t.handle(ToGame::Dig { id, action: Dig::Start, x: 0, y: -59, z, face: 1, seq: 1 });
         t.world.get_block(0, -59, z) != stone
     };

@@ -54,7 +54,7 @@ impl Sim {
             s.shrink(1);
             p.inv.set(slot, s);
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
     }
 
     /// `useOn`: the mob stands in the clicked block if that has no collision shape, else in
