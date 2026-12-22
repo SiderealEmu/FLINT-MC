@@ -1613,7 +1613,10 @@ impl Sim {
                 self.bell_hit(state, p, b.face, b.pos[1] - p[1] as f64);
             }
             Kind::Tnt => {
-                if burning && self.projectile_may_interact(owner, p) && self.prime_tnt(p, owner.map(|o| o.id)) {
+                // (Only an arrow has an item that may name TNT.)
+                let arrow = pj::proj(m).filter(|_| pj::class(m.ty) == Some(Class::Arrow)).map(|a| a.item.clone()).unwrap_or_default();
+                let lights = |s: &Sim| owner.is_none_or(|o| !o.player || s.may_light_tnt(o.id, &arrow, p));
+                if burning && self.projectile_may_interact(owner, p) && lights(self) && self.prime_tnt(p, owner.map(|o| o.id)) {
                     self.remove_block(p, false);
                 }
             }

@@ -534,8 +534,8 @@ impl Sim {
         if kind::of(state) != Kind::Tnt || !matches!(class, "FlintAndSteelItem" | "FireChargeItem") {
             return false;
         }
-        // Adventure players need a can_break item (not modelled yet, so never).
-        if pl.gamemode == 2 {
+        // `TntBlock.prime`: adventure players light it with what may break it.
+        if self.rules.bool("tnt_explodes") && !self.may_light_tnt(id, &stack, p) {
             return true;
         }
         if !self.prime_tnt(p, Some(id)) {
