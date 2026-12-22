@@ -77,6 +77,7 @@ pub mod dolphin;
 pub mod drowned;
 pub mod frostbite;
 pub mod evoker;
+pub mod wither;
 pub mod zoglin;
 pub mod zombie;
 pub mod zombie_villager;
@@ -253,6 +254,8 @@ pub enum Kind {
     Allay(allay::State),
     Armadillo(armadillo::State),
     CopperGolem(Box<copper_golem::State>),
+    /// The wither's heads, its next bout of block breaking and its boss bar.
+    Wither(wither::State),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -371,6 +374,14 @@ pub trait Behavior: Sync + Send {
     fn vehicle_point(&self, m: &Mob, vehicle_width: f64) -> [f64; 3] {
         super::ride::default_vehicle_point(m)
     }
+    /// `canRide`: false for what gets on nothing (only `/ride` and `/summon` seat it).
+    fn can_ride(&self, m: &Mob) -> bool {
+        true
+    }
+    /// `makeStuckInBlock`: false for what no cobweb, berry bush or powder snow slows down.
+    fn gets_stuck(&self, m: &Mob) -> bool {
+        true
+    }
     /// `canAddPassenger` (one passenger by default).
     fn can_add_passenger(&self, m: &Mob) -> bool {
         m.passengers.is_empty()
@@ -416,8 +427,9 @@ pub trait Behavior: Sync + Send {
     fn update_swimming(&self, m: &mut Mob, cx: &Cx) -> bool {
         false
     }
+    /// `isPushable`: the living are, arrows, clouds and the like are not.
     fn pushable(&self, m: &Mob) -> bool {
-        true
+        m.t.has(super::MobType::LIVING)
     }
     fn omnidirectional_air_mover(&self, m: &Mob) -> bool {
         false
@@ -1014,7 +1026,7 @@ impl Behavior for BasicAnimal {
 /// /data merge gives a mob its saved data again: what it does not save stays as it was
 /// (`new` is `old` loaded anew).
 pub fn carry_over(old: &Mob, new: &mut Mob) {
-    if let Kind::Shulker(_) = old.kind {
+    if let Kind::Shulker(_) | Kind::Wither(_) = old.kind {
         new.kind = old.kind.clone();
     }
 }
@@ -1082,6 +1094,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PHANTOM => return &phantom::PHANTOM,
         id::BLAZE => return &blaze::BLAZE,
         id::SHULKER => return &shulker::SHULKER,
+        id::WITHER => return &wither::WITHER,
         id::GHAST => return &ghast::GHAST,
         id::STRIDER => return &strider::STRIDER,
         id::ZOGLIN => return &zoglin::ZOGLIN,

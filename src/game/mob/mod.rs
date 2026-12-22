@@ -493,6 +493,12 @@ pub enum Action {
         bedrock: i32,
         data: i32,
     },
+    /// `ServerLevel.globalLevelEvent`: every player hears it, however far away.
+    GlobalEvent {
+        pos: [i32; 3],
+        java: i32,
+        bedrock: &'static str,
+    },
     Explode {
         pos: [f64; 3],
         power: f32,
@@ -749,6 +755,12 @@ pub enum Action {
     /// restock check): draw them from its trade set.
     DrawOffers {
         id: i32,
+    },
+    /// `spawnAtLocation` and `ItemEntity.setExtendedLifetime`: an item that lies there for
+    /// ten minutes rather than five.
+    DropLasting {
+        pos: [f64; 3],
+        stack: ItemStack,
     },
     /// A wither killed something: plant a wither rose (or drop one) where it died.
     WitherRose {

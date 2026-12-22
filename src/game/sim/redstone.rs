@@ -382,7 +382,7 @@ impl Sim {
             _ => {}
         }
         if let Some(ty) = crate::data::block_entities::of_block(name) {
-            if matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand") {
+            if crate::data::block_entities::of_plugin(ty) || matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand") {
                 let mut cells = vec![p];
                 if ty == "chest" || ty == "trapped_chest" {
                     if let Some(other) = super::hopper::double_chest_partner(&self.world, p, state) {
@@ -1922,6 +1922,9 @@ impl Sim {
     /// `BlockEntity.setChanged`).
     pub(super) fn contents_changed(&mut self, p: P) {
         let state = self.bs(p);
+        if registry().is_custom(state) {
+            self.plugin_contents_changed(p);
+        }
         if behavior::analog_output(state) {
             self.update_neighbour_for_output_signal(p, kind::block(state));
         }

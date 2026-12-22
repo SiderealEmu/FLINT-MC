@@ -159,7 +159,8 @@ fn shear_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> 
             _ => return None,
         });
     }
-    (!m.equipment[mob::slot::SADDLE].is_empty()).then_some("action.interact.removesaddle")
+    // Not a copper golem's flower (`mob_text`).
+    (m.ty != ty::COPPER_GOLEM && !m.equipment[mob::slot::SADDLE].is_empty()).then_some("action.interact.removesaddle")
 }
 
 /// Horses, donkeys, mules, skeleton and zombie horses, llamas (`horse::mount_interact`).
