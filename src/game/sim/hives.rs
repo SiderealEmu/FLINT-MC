@@ -400,7 +400,7 @@ impl Sim {
     /// `BeehiveBlock.dropHoneycomb`.
     pub(super) fn drop_honeycomb(&mut self, p: P, state: u16, tool: &ItemStack) {
         let be = self.world.block_entity(p[0], p[1], p[2]);
-        let ctx = loot::Ctx { tool: Some(tool), block_state: Some(state), origin: Some(center(p)), block_entity: be.as_ref(), ..Default::default() };
+        let ctx = loot::Ctx { tool: Some(tool), block_state: Some(state), origin: Some(center(p)), block_entity: be.as_ref(), random: self.sequences.dice(), ..Default::default() };
         for drop in loot::roll("harvest/beehive", &ctx) {
             self.pop_resource(p[0], p[1], p[2], drop);
         }

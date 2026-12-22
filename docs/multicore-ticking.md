@@ -68,6 +68,10 @@ Not goals:
   sources from nothing (`RandomSource.create()`), so no particular sequence exists to copy.
   Randomness that vanilla seeds from data (world generation, slime chunks, enchanting,
   loot seeds) keeps vanilla's exact algorithms.
+- Loot tables, villager trades and `/random` draw from the world's random sequences
+  (`game/sequences.rs`): one per table for the whole world, as in vanilla. Two rolls of the
+  same table must therefore keep their order, wherever they happen. A ticket that rolls loot
+  has to be known before it runs, or its roll is put off to the ordered commit.
 
 ## What others do
 

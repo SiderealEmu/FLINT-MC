@@ -62,8 +62,12 @@ pub trait View {
     fn fluid(&self, p: P) -> Fluid {
         facts().fluid(self.get(p))
     }
+    /// The block to ask what can lean on it (`World::support`).
+    fn support(&self, p: P) -> u16 {
+        self.get(p)
+    }
     fn sturdy(&self, p: P, d: Dir) -> bool {
-        facts().sturdy(self.get(p), d)
+        facts().sturdy(self.support(p), d)
     }
 }
 
@@ -77,11 +81,14 @@ impl View for crate::world::World {
     fn get(&self, p: P) -> u16 {
         self.get_block(p.x, p.y, p.z)
     }
+    fn support(&self, p: P) -> u16 {
+        crate::world::World::support(self, p.x, p.y, p.z)
+    }
 }
 
 /// `Block.canSupportCenter`.
 pub fn support_center(l: &impl View, p: P, d: Dir) -> bool {
-    let s = l.get(p);
+    let s = l.support(p);
     if d == Dir::Down && in_tag(s, t().unstable_bottom) {
         return false;
     }

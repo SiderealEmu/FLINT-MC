@@ -1758,7 +1758,7 @@ impl Run for GiveGiftToHero {
             if cx.tick as i64 - self.started > 20 {
                 // `dropFromGiftLootTable`: the gift loot context (origin and this villager).
                 let this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
-                let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };
+                let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
                 let target = hero.pos;
                 for stack in crate::game::loot::roll(&Self::table(m), &ctx) {
                     tasks::throw_item(m, cx, stack, target);

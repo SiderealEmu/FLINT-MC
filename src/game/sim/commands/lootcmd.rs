@@ -68,8 +68,10 @@ impl Sim {
             "spawn" => {
                 let pos = self.arg_pos(a, "targetPos", src)?;
                 for d in &drops {
-                    let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
-                    self.spawn_entity(pos, vel, Body::Item { stack: d.clone(), pickup_delay: 10 });
+                    if !d.is_empty() {
+                        let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
+                        self.spawn_entity(pos, vel, Body::Item { stack: d.clone(), pickup_delay: 10 });
+                    }
                     used.track(d);
                 }
             }
@@ -130,9 +132,10 @@ impl Sim {
             src.pos
         };
         // Explorer maps (`exploration_map`) search for structures and make map data.
+        let random = self.sequences.dice();
         let sim = std::cell::RefCell::new(&mut *self);
         let explore = |req: &loot::ExploreMap| sim.borrow_mut().explore_map(req);
-        let ctx = loot::Ctx { tool: tool.as_ref(), origin: Some(origin), explore: Some(&explore), ..Default::default() };
+        let ctx = loot::Ctx { tool: tool.as_ref(), origin: Some(origin), explore: Some(&explore), random, keep_empty: true, ..Default::default() };
         match a.get("loot_table") {
             Some(Arg::Inline(IdOrInline::Inline(tag))) => Ok(loot::roll_json(&super::packs::tag_to_json(tag), &ctx)),
             Some(Arg::Inline(IdOrInline::Id(id))) if loot::exists("loot_table", id) => Ok(loot::roll(id, &ctx)),
@@ -175,8 +178,12 @@ impl Sim {
         };
         let killer = src.entity.and_then(|id| self.players.get(&id));
         let looting = killer.map_or(0, |p| p.inv.held().enchantment("looting"));
-        let pos = self.mob(target).map(|m| m.pos).unwrap_or(src.pos);
-        let ctx = loot::Ctx { killed_by_player: killer.is_some(), looting, origin: Some(pos), ..Default::default() };
+        let raids = self.raid_infos();
+        let this = self.mob(target).map(|m| {
+            let raid = crate::game::mob::kinds::raider::in_raid(m) || crate::game::mob::raid::raid_at(&raids, m.block_pos()).is_some();
+            crate::game::mob::combat::loot_this(m, raid)
+        });
+        let ctx = loot::Ctx { killed_by_player: killer.is_some(), looting, origin: Some(src.pos), this: this.as_ref(), random: self.sequences.dice(), keep_empty: true, ..Default::default() };
         let name = if table.contains(':') { table.clone() } else { format!("minecraft:{table}") };
         Ok((loot::roll(&table, &ctx), Some(name)))
     }
@@ -197,7 +204,7 @@ impl Sim {
             self.store_container(pos, false);
         }
         let be = self.world.block_entity(x, y, z);
-        let drops = loot::block_drops_with(state, if tool.is_empty() { None } else { Some(&tool) }, be.as_ref());
+        let drops = loot::roll(table, &loot::Ctx { tool: Some(&tool).filter(|t| !t.is_empty()), block_state: Some(state), block_entity: be.as_ref(), random: self.sequences.dice(), keep_empty: true, ..Default::default() });
         Ok((drops, Some(format!("minecraft:{table}"))))
     }
 

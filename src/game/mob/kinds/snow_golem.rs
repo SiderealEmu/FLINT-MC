@@ -156,7 +156,7 @@ pub fn shear(m: &mut Mob, cx: &mut Cx, source: u8) {
         block: 0,
     });
     set_pumpkin(m, false);
-    let ctx = crate::game::loot::Ctx { origin: Some(m.pos), ..Default::default() };
+    let ctx = crate::game::loot::Ctx { origin: Some(m.pos), random: cx.scene.loot_dice(0), ..Default::default() };
     let y = m.pos[1] + m.eye_height();
     for drop in crate::game::loot::roll("shearing/snow_golem", &ctx) {
         cx.push(Action::DropItem { pos: [m.pos[0], y, m.pos[2]], stack: drop, vel: None });

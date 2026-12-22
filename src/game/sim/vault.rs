@@ -278,7 +278,7 @@ impl Sim {
             return false;
         }
         // `resolveItemsToEject`.
-        let items = loot::roll(&l.now.loot_table, &loot::Ctx { origin: Some(mid(p)), luck, tool: Some(stack), ..Default::default() });
+        let items = loot::roll(&l.now.loot_table, &loot::Ctx { origin: Some(mid(p)), luck, tool: Some(stack), random: self.sequences.dice(), ..Default::default() });
         if items.is_empty() {
             return false;
         }

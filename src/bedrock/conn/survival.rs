@@ -520,10 +520,12 @@ impl Conn {
             self.inventory_content(WINDOW_INVENTORY, &main);
             let off = vec![(all[inventory::OFFHAND].clone(), self.stack_id(inventory::OFFHAND, &all[inventory::OFFHAND]))];
             self.inventory_content(WINDOW_OFFHAND, &off);
-            let armor: Vec<(ItemStack, i32)> = [inventory::HEAD, inventory::CHEST, inventory::LEGS, inventory::FEET]
+            let mut armor: Vec<(ItemStack, i32)> = [inventory::HEAD, inventory::CHEST, inventory::LEGS, inventory::FEET]
                 .into_iter()
                 .map(|i| (all[i].clone(), self.stack_id(i, &all[i])))
                 .collect();
+            // The fifth place is what animals wear on their bodies.
+            armor.push((ItemStack::EMPTY, 0));
             self.inventory_content(WINDOW_ARMOUR, &armor);
             for i in inventory::CRAFT..inventory::RESULT {
                 self.inventory_slot(i, &all[i]);
@@ -1327,7 +1329,7 @@ impl Conn {
     // ---------- own state ----------
 
     fn attributes(&mut self, list: &[(&str, f32, f32, f32)]) {
-        let id = self.id;
+        let (id, boost) = (self.id, self.sprint_boost);
         self.send(UPDATE_ATTRIBUTES, |b| {
             b.uvar64(id as u64);
             b.uvar(list.len() as u32);
@@ -1339,7 +1341,17 @@ impl Conn {
                 b.f32_le(max);
                 b.f32_le(default);
                 b.str(name);
-                b.uvar(0); // modifiers
+                // Its modifiers: the client takes the sprint's away again by its id.
+                let boost = boost && name == "minecraft:movement";
+                b.uvar(boost as u32);
+                if boost {
+                    b.str("d208fc00-42aa-4aad-9276-d5446530de43");
+                    b.str("Sprinting speed boost");
+                    b.f32_le(0.3);
+                    b.i32_le(2); // times the total
+                    b.i32_le(2); // the current value
+                    b.bool(false);
+                }
             }
             b.uvar64(0);
         });
@@ -1396,9 +1408,11 @@ impl Conn {
     }
 
     /// Movement speed (effects and sprinting), as Bedrock's `minecraft:movement`.
-    pub(super) fn speed_event(&mut self, speed: f32) {
+    pub(super) fn speed_event(&mut self, speed: f32, list: &[crate::game::attribute::Attr]) {
         if speed != self.speed {
             self.speed = speed;
+            let moves = list.iter().find(|a| a.id == crate::game::attribute::MOVEMENT_SPEED);
+            self.sprint_boost = moves.is_some_and(|a| a.mods.iter().any(|m| m.id == "minecraft:sprinting"));
             self.attributes(&[("minecraft:movement", speed, f32::MAX, 0.1)]);
         }
     }
@@ -1552,11 +1566,14 @@ impl Conn {
         let flags = body_flags(&self.look, false, self.sneaking, self.air);
         let (id, air) = (self.id, self.air.clamp(i16::MIN as i32, MAX_AIR) as i16);
         let freezing = (self.look.frozen as f32 / 140.0).clamp(0.0, 1.0);
+        let crawling = self.look.stance.crawling() as i64;
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
-            b.uvar(3);
+            b.uvar(4);
             meta(b, META_FLAGS, META_T_I64);
             b.zz64(flags);
+            meta(b, KEY_FLAGS_TWO, META_T_I64);
+            b.zz64(PLAYER_FLAGS_TWO | crawling << FLAG2_CRAWLING);
             meta(b, KEY_AIR, META_T_I16);
             b.i16_le(air);
             meta(b, KEY_FREEZING_EFFECT_STRENGTH, META_T_F32);

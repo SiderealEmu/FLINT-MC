@@ -192,6 +192,12 @@ impl Sim {
         self.world.get_block(p[0], p[1], p[2])
     }
 
+    /// What things lean on and power goes through there (`World::support`).
+    #[inline]
+    pub(super) fn sup(&self, p: P) -> u16 {
+        self.world.support(p[0], p[1], p[2])
+    }
+
     /// Game time (ticks).
     #[inline]
     pub(super) fn game_time(&self) -> u64 {
@@ -335,7 +341,7 @@ impl Sim {
 
     fn drop_block_resources_by(&mut self, state: u16, p: P, by: Option<&crate::game::loot::This>) {
         let be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.world.block_entity(p[0], p[1], p[2]) } else { None };
-        for d in super::super::loot::block_drops_by(state, None, be.as_ref(), by) {
+        for d in super::super::loot::block_drops_by(state, None, be.as_ref(), by, self.sequences.dice()) {
             self.pop_resource(p[0], p[1], p[2], d);
         }
         // `spawnAfterBreak`.
@@ -534,7 +540,7 @@ impl Sim {
             let s = self.bs(np);
             if kind::of(s) == Kind::Comparator {
                 self.neighbor_changed_state(s, np, block, false);
-            } else if conductor(s) {
+            } else if conductor(self.sup(np)) {
                 np = rel(np, d);
                 let s = self.bs(np);
                 if kind::of(s) == Kind::Comparator {
