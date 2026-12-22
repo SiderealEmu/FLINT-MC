@@ -802,9 +802,12 @@ impl Plugin for Gems {
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
         Some(if args.len() == 1 {
-            ["count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "bow", "lift", "swing", "ride", "keys", "crown", "chime", "hush"]
-                .map(String::from)
-                .to_vec()
+            [
+                "count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "bow", "lift", "swing", "ride", "keys", "crown", "chime",
+                "hush",
+            ]
+            .map(String::from)
+            .to_vec()
         } else {
             Vec::new()
         })

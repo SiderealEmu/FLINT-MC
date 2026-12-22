@@ -53,4 +53,14 @@ mod tests {
         assert_eq!(bedrock("minecraft:ambient.cave"), ("ambient.cave", 1.0, 1.0));
         assert_eq!(bedrock("mypack:custom.sound"), ("mypack:custom.sound", 1.0, 1.0));
     }
+
+    #[test]
+    fn a_plugins_sound_goes_by_its_name_in_the_pack() {
+        use crate::plugin::{CustomSound, SoundCategory, content, sounds};
+        let files = vec![sounds::tests::ogg(1)];
+        let horn = CustomSound { name: "horn".into(), files, subtitle: None, range: None, category: SoundCategory::Block, long: false };
+        let declared = content::Declared { sounds: vec![("ship".into(), horn)], ..Default::default() };
+        let _content = content::tests::with_content(content::Registry::build(content::check(declared), 900).unwrap());
+        assert_eq!((bedrock("ship:horn"), bedrock("ship:bell")), (("ship.horn", 1.0, 1.0), ("ship:bell", 1.0, 1.0)));
+    }
 }

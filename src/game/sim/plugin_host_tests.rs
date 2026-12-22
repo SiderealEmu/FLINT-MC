@@ -1063,8 +1063,8 @@ fn a_reload_does_not_hold_up_the_game() {
     let _ = std::fs::remove_dir_all(&settings.folder);
 }
 
-/// A plugin's own sound goes by its own slider and carries as far as it says, Bedrock knows
-/// it by its name there, and it can be stopped.
+/// A plugin's own sound goes by its own slider and carries as far as it says, and it can be
+/// stopped.
 #[test]
 fn plugins_play_their_own_sounds() {
     use crate::game::command_out::CmdEvent;
@@ -1095,7 +1095,6 @@ fn plugins_play_their_own_sounds() {
     let horn = Some(("ship:horn".to_string(), 2));
     assert_eq!([heard(&mut s, "ship:horn", 39.0, 1.0), heard(&mut s, "ship:horn", 41.0, 1.0), heard(&mut s, "ship:horn", 79.0, 2.0)], [horn.clone(), None, horn]);
     assert_eq!([heard(&mut s, "block.bell.use", 15.0, 1.0), heard(&mut s, "block.bell.use", 17.0, 1.0)], [Some(("minecraft:block.bell.use".into(), 0)), None]);
-    assert_eq!(crate::bedrock::sounds::bedrock("ship:horn"), ("ship.horn", 1.0, 1.0));
     Host::stop_sound(&mut *s, id, Some("ship:horn"));
     let stop = rx.try_recv().unwrap();
     assert!(matches!(&*stop, Event::Cmd(c) if matches!(&**c, CmdEvent::StopSound { category: None, id: Some(i) } if i == "ship:horn")));

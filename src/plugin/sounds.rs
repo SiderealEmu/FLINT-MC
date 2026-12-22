@@ -95,7 +95,10 @@ pub fn check(declared: Vec<(String, CustomSound)>, left_out: &mut Vec<String>) -
         } else if good.iter().any(|o| o.id == id) {
             log::error!("plugin {plugin}: sound \"{}\" is declared twice; the first one counts", s.name);
         } else if good.len() >= MAX_SOUNDS || bytes + size > MAX_ALL_BYTES {
-            left_out.push(format!("the sound {id} is left out: the server holds at most {MAX_SOUNDS} plugin sounds of {} MiB, all plugins together", MAX_ALL_BYTES >> 20));
+            left_out.push(format!(
+                "the sound {id} is left out: the server holds at most {MAX_SOUNDS} plugin sounds of {} MiB, all plugins together",
+                MAX_ALL_BYTES >> 20
+            ));
         } else {
             if !s.long && s.files.iter().any(|f| channels(f) == Ok(2)) {
                 log::warn!("plugin {plugin}: sound \"{}\" has two channels, so Java players hear it as loud from anywhere: use one", s.name);
@@ -222,7 +225,10 @@ pub mod tests {
         ];
         let mut left_out = Vec::new();
         let good = check(declared, &mut left_out);
-        assert_eq!(good.iter().map(|s| (s.id.as_str(), s.bedrock.as_str(), s.range)).collect::<Vec<_>>(), [("disco:tune", "disco.tune", 256), ("gems:chime", "gems.chime", 40)]);
+        assert_eq!(
+            good.iter().map(|s| (s.id.as_str(), s.bedrock.as_str(), s.range)).collect::<Vec<_>>(),
+            [("disco:tune", "disco.tune", 256), ("gems:chime", "gems.chime", 40)]
+        );
         assert!(left_out.is_empty());
 
         #[derive(Default)]
@@ -236,7 +242,13 @@ pub mod tests {
         java_files(&good, &mut java);
         assert_eq!(
             java.0.keys().collect::<Vec<_>>(),
-            ["assets/disco/sounds.json", "assets/disco/sounds/tune/1.ogg", "assets/gems/sounds.json", "assets/gems/sounds/chime/1.ogg", "assets/gems/sounds/chime/2.ogg"]
+            [
+                "assets/disco/sounds.json",
+                "assets/disco/sounds/tune/1.ogg",
+                "assets/gems/sounds.json",
+                "assets/gems/sounds/chime/1.ogg",
+                "assets/gems/sounds/chime/2.ogg"
+            ]
         );
         let list: serde_json::Value = serde_json::from_slice(&java.0["assets/gems/sounds.json"]).unwrap();
         assert_eq!(
@@ -252,6 +264,9 @@ pub mod tests {
         assert_eq!(names, ["sounds/disco/tune/1.ogg", "sounds/gems/chime/1.ogg", "sounds/gems/chime/2.ogg", "sounds/sound_definitions.json"]);
         let list: serde_json::Value = serde_json::from_slice(&bedrock[3].1).unwrap();
         let tune = &list["sound_definitions"]["disco.tune"];
-        assert_eq!((&tune["category"], &tune["sounds"][0]["name"], &tune["sounds"][0]["stream"]), (&"record".into(), &"sounds/disco/tune/1".into(), &true.into()));
+        assert_eq!(
+            (&tune["category"], &tune["sounds"][0]["name"], &tune["sounds"][0]["stream"]),
+            (&"record".into(), &"sounds/disco/tune/1".into(), &true.into())
+        );
     }
 }
