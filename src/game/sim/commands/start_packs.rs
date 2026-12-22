@@ -27,7 +27,7 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
     let (selected, features) = match fresh {
         Some((enabled, disabled)) => {
             let f = Features::from_packs(enabled);
-            (packs::select(&found, enabled, disabled, f), f)
+            (packs::select(&found, enabled, disabled, f, true), f)
         }
         None => {
             let (enabled, disabled) = packs::read_selection(world);
@@ -46,7 +46,7 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
                 );
             }
             let f = crate::game::features::saved(world);
-            (packs::select(&found, &enabled, &disabled, f), f)
+            (packs::select(&found, &enabled, &disabled, f, true), f)
         }
     };
     log::debug!("starting with the data packs {} ({} experiments)", selected.join(", "), features.names().len() - 1);
@@ -55,7 +55,7 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
     }
     let (files, patches, structures, block_tags) = gather(&found, &selected)?;
     start_files::install_block_tags(block_tags);
-    crate::world::worldgen::structure::template::set_sources(world.join("generated"), structures);
+    crate::world::worldgen::structure::template::set_sources(world.join("generated"), structures, false);
     start_files::install(files, patches);
     // (A plugin may have asked for a tag before its packs were there.)
     crate::data::items::tags_changed();
@@ -647,6 +647,56 @@ mod tests {
         assert_eq!(Host::set_block(&mut *t, nether, "minecraft:stone").unwrap_err(), "this world has no minecraft:the_nether");
         assert!(!t.open_levels().contains(&Dim::Nether));
         t.enter(Dim::Overworld);
+    }
+
+    /// A dragon waits wherever the dimension's type says so, and each has a fight of its own.
+    #[test]
+    fn dragon_fights_go_by_the_dimension_type() {
+        use crate::game::sim::dragon_fight_tests::{run, until_dragon};
+        use crate::world::dim::Dim;
+        let Some(dir) = own_process("dragon_fights_go_by_the_dimension_type") else { return };
+        let flat = |ty: &str| json!({"type": ty, "generator": {"type": "minecraft:flat", "settings": {"biome": "minecraft:the_end", "layers": [{"block": "minecraft:end_stone", "height": 60}]}}});
+        pack(
+            &dir,
+            &[
+                ("fl/dimension_type/lair.json", changed("dimension_type/the_end", json!({"has_ender_dragon_fight": true}))),
+                ("fl/dimension_type/calm.json", changed("dimension_type/the_end", json!({"has_ender_dragon_fight": false}))),
+                ("fl/dimension/lair.json", flat("fl:lair")),
+                ("fl/dimension/calm.json", flat("fl:calm")),
+            ],
+        );
+        read(&dir, None).unwrap();
+        check().unwrap();
+        let w = World::open_with(&dir, 1, 256, &GenOptions::flat()).unwrap();
+        let [lair, calm] = ["fl:lair", "fl:calm"].map(|k| Dim::from_key(k).unwrap());
+        let mut t = crate::game::sim::redstone_tests::sim_of(w, dir.clone());
+        t.run_tick();
+        t.console_command("gamerule spawn_mobs false", false);
+        let (p, _rx) = crate::game::sim::environment_tests::join(&mut t, [0.5, 100.0, 0.5]);
+        t.console_command("execute in fl:calm run tp @a 0.5 60 20.5", false);
+        t.enter(calm);
+        run(&mut t, 30);
+        assert!(t.fight.is_none());
+        t.enter(Dim::Overworld);
+        t.console_command("execute in fl:lair run tp @a 0.5 60 20.5", false);
+        t.enter(lair);
+        until_dragon(&mut t);
+        assert_eq!(t.fight.as_ref().unwrap().bar_players, [p]);
+        assert_eq!(t.fight.as_ref().unwrap().exit, Some([0, 59, 0]));
+        // The End's own is another one, which has not begun.
+        t.enter(Dim::End);
+        assert!(t.fight.is_none());
+        t.enter(lair);
+        // Whoever leaves no longer sees its bar.
+        t.enter(Dim::Overworld);
+        t.console_command("execute in overworld run tp @a 0.5 100 0.5", false);
+        t.fight_drop_absent();
+        t.enter(lair);
+        assert!(t.fight.as_ref().unwrap().bar_players.is_empty());
+        // The commands and the save go to the lair's.
+        t.enter(Dim::Overworld);
+        t.console_command("save-all", false);
+        assert_eq!([lair, calm].map(|d| d.folder(&dir).join("data/minecraft/ender_dragon_fight.dat").exists()), [true, false]);
     }
 
     /// What plugins bring: files of their own, tags, and changes to parts of vanilla's files

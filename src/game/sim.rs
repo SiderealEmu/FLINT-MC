@@ -463,6 +463,8 @@ mod loot_place_tests;
 #[cfg(test)]
 mod tag_tests;
 #[cfg(test)]
+mod admin_tests;
+#[cfg(test)]
 mod trigger_tests;
 #[cfg(test)]
 mod gateway_tests;
@@ -731,7 +733,8 @@ struct Sim {
     item_cooldowns: HashMap<(i32, std::borrow::Cow<'static, str>), u64>,
     /// End gateway block entities in use (gateway.rs).
     gateways: gateway::Gateways,
-    /// The End's dragon fight, loaded the first time the End ticks (dragon_fight.rs).
+    /// The active level's dragon fight, loaded the first time the End (or another dimension
+    /// that has one) ticks (dragon_fight.rs).
     fight: Option<Box<dragon_fight::Fight>>,
     /// Signs being edited and other state of the block interactions (interact.rs).
     bx: interact::State,
@@ -742,7 +745,6 @@ struct Sim {
 }
 
 pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
-    let (view, sim_distance) = (settings.view_distance, settings.simulation_distance);
     let plugins = settings.plugins.clone();
     let mut sim = Sim::with_worlds(worlds.clone(), online, settings);
     sim.cmd.control = control;
@@ -862,8 +864,9 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                     if let Some(w) = worlds.opened(p.snap.dim) {
                         // What the player is shown (their own tuned view distance once
                         // their connection has said it) and what runs around them.
+                        let view = sim.s.view_distance;
                         let shown = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
-                        w.keep_loaded(c, shown.max(sim_distance) + 1);
+                        w.keep_loaded(c, shown.max(sim.s.simulation_distance) + 1);
                     }
                 }
                 // Each dimension's force-loaded chunks.
@@ -2287,6 +2290,9 @@ impl Sim {
         }
         let level = self.cmd.admin.level(uuid, &name);
         p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level) });
+        if self.cmd.distances.is_some() {
+            p.send(Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance });
+        }
         if p.snap.shoulders.iter().any(Option::is_some) {
             p.send(Event::Shoulders { id, shoulders: p.snap.shoulders });
         }
@@ -2525,7 +2531,7 @@ impl Sim {
         // Before the mobs, which come with who rides them.
         self.track_players();
         if runs {
-            // The End's dragon fight (vanilla ticks it between block and entity ticks).
+            // The dragon fight (vanilla ticks it between block and entity ticks).
             self.fight_tick();
             // What entities do to blocks (plugins' `on-block-change` cause).
             self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
