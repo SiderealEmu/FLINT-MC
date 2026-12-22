@@ -337,7 +337,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] `bedrock_diff` scripts for combat, every block with a screen, crafting and the other work
   blocks, smelting, brewing, beacons and travel between the dimensions (`containers`,
   `workshop`, `smelting`, `beacon`, `dimensions`)
-- [ ] More `bedrock_diff` scripts: commands typed by the player.
+- [x] `bedrock_diff` scripts for everything players do, the last one for commands they type
+- [x] Scoreboards on Bedrock: scores under players' names and in the player list
 - [x] Recovery compasses point to where the player died last, on both editions
 - [x] Players are sent to others only within range and, as spectators, only to spectators,
   on both editions; everything is seen as far as the view reaches (it was a chunk less)

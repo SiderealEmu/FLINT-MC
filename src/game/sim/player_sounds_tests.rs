@@ -78,6 +78,14 @@ fn every_fifth_level_is_heard() {
     assert!(!give(&mut s, 250, 5), "too soon");
     assert!(give(&mut s, 400, 15), "level 30");
     assert!(!give(&mut s, 600, -10), "levels taken away");
+    // Vanilla: the level that was begun stays, down to level 0 as well; below it all is gone.
+    let p = s.players.get_mut(&id).unwrap();
+    p.xp_progress = 0.5;
+    p.give_levels(-20);
+    assert_eq!((p.xp_level, p.xp_progress), (0, 0.5));
+    p.give_levels(-1);
+    assert_eq!((p.xp_level, p.xp_progress, p.xp_total), (0, 0.0, 0));
+    p.give_levels(20);
     // Points that fill the bar count as well.
     let p = s.players.get_mut(&id).unwrap();
     p.age = 800;

@@ -565,8 +565,10 @@ impl Player {
 
     /// Whole levels given or taken (`/xp add .. levels`).
     pub fn give_levels(&mut self, n: i32) {
-        self.xp_level = self.xp_level.saturating_add(n).max(0);
-        if self.xp_level == 0 {
+        self.xp_level = self.xp_level.saturating_add(n);
+        // Down to level 0 the started level stays; only below it all is gone.
+        if self.xp_level < 0 {
+            self.xp_level = 0;
             self.xp_progress = 0.0;
             self.xp_total = 0;
         }

@@ -458,3 +458,38 @@ dimensions@Traveller/come */ActorEvent[self event 18] (never-sent)  # the respaw
 dimensions@Traveller/come */SetHealth (never-sent)  # an old packet; health goes in UpdateAttributes
 dimensions@*/*/Text[type 0] (only-flint)  # Flint's advancements in chat
 dimensions@*/*/LevelSoundEvent[fizz] (only-flint)  # lava at work in Flint's own Nether
+
+typed@Typist/*/CommandOutput (never-sent)  # Mojang answers with translation keys of its own commands; Flint has Java's commands and answers with their text in the chat
+typed@*/*/Text[type *] (*)  # as above; also the text of /say, /me, /tell and /tellraw, which Flint sends ready to read, as it does all chat
+typed@Typist/*/Event[self] (never-sent)  # telemetry
+typed@*/*/UpdateSoftEnum (never-sent)  # completion of objective names; Flint completes the fixed words of commands only
+typed@Typist/*op/AvailableCommands (only-flint)  # Flint's list holds only what the player may use, so it changes with the rights
+typed@Typist/clear/InventorySlot[window 124 slot *] (never-sent)  # the empty cursor again
+typed@Typist/nolevels/UpdateAttributes[self] (*)  # the two servers bundle the bar and the level differently
+typed@Typist/*effect/UpdateAttributes[self]:Attributes.@*.Modifiers (value)  # Flint sends the speed that results, Mojang the modifier behind it
+typed@Reader/*effect/MobEffect[player:Typist effect 1] (never-sent)  # the particles come with the player's data on both; nothing else shows
+typed@Typist/*effect/MobEffect[self effect 1]:* (value)  # the client's tick, and what the effect was when it is taken away
+typed@Typist/*effect/SetActorData[self*]:EntityMetadata.* (*)  # Flint sends all flags with the effects, Mojang what changed
+typed@*/*fill/UpdateBlock[*] (only-flint)  # Mojang sends blocks changed together in one UpdateSubChunkBlocks
+typed@*/*/LevelEvent[event 300*]* (*)  # Flint fades rain in and out step by step like Java; Mojang starts and stops it at once
+typed@*/*rule/GameRulesChanged (never-sent)  # keep_inventory: only shown on the pause screen, where Flint's players cannot change rules
+typed@*/playsound/PlaySound:Position[*] (value)  # Java's /playsound plays where the command runs, Bedrock's at each listener
+typed@*/list/SetScore (never-sent)  # Mojang repeats the scores the client has
+typed@*/noobjective/SetScore (never-sent)  # Mojang also takes the scores of a removed objective away one by one
+typed@Typist/*/UpdatePlayerGameType (never-sent)  # Mojang announces a mode change with UpdatePlayerGameType, Flint with SetPlayerGameType and the abilities
+typed@Typist/*/SetPlayerGameType (only-flint)  # as above
+typed@Typist/*/UpdateAbilities[self] (only-flint)  # as above
+typed@Reader/*/UpdatePlayerGameType:Tick (value)  # the player's tick
+typed@Typist/kill/ActorEvent[self event 3] (never-sent)  # the death animation; the death screen comes from the health attribute and DeathInfo
+typed@Typist/kill/DeathInfo:* (value)  # Flint sends the finished death message, Mojang a translation key
+typed@Typist/*/Respawn[state 0] (never-sent)  # Mojang searches for a spawn point first; Flint answers with the spot at once
+typed@Typist/respawn/Respawn[state 1]:EntityRuntimeID (value)  # Flint names the player in the packet
+typed@Typist/*/SetActorData[self*]:EntityMetadata.* (*)  # the dying and the respawned player's size and flags come in differently split packets, as in the death script
+typed@Typist/respawn/SetHealth (never-sent)  # an old packet; health goes in UpdateAttributes
+typed@Typist/respawn/MovePlayer[self] (only-flint)  # Flint also places the player with MovePlayer
+typed@*/respawn/ActorEvent[* event 18] (never-sent)  # the respawn animation event
+typed@Reader/respawn/RemoveActor[player:Typist] (only-flint)  # Flint takes a dead player's body away and sends the respawned player anew, as Java does
+typed@Reader/respawn/AddPlayer[player:Typist] (only-flint)  # as above
+typed@Reader/*/SetActorData[player:Typist*]* (*)  # as above; the body Mojang keeps lies down and gets up instead
+typed@*/time/SetTime (only-flint)  # Flint sends the old time packet too, for clients that still read it
+typed@Typist/spawnpoint/SetSpawnPosition:SpawnPosition[*] (value)  # Mojang names no bed or anchor for a spawn point set by a command

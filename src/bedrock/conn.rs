@@ -1555,6 +1555,7 @@ impl Conn {
     /// PlayerList entries (with skins), flushed in batches of a bounded size.
     fn player_list_add<'a>(&mut self, players: impl Iterator<Item = &'a PlayerSnapshot>) {
         let mut pending: Vec<&PlayerSnapshot> = Vec::new();
+        let mut joined = Vec::new();
         let mut bytes = 0;
         let mut players = players.peekable();
         while let Some(p) = players.next() {
@@ -1563,6 +1564,7 @@ impl Conn {
             if p.id != self.id {
                 self.listed.insert(p.id, p.uuid);
             }
+            joined.push((p.id, p.name.to_string()));
             if bytes >= SKIN_BYTES_PER_BATCH || players.peek().is_none() {
                 let list = std::mem::take(&mut pending);
                 self.send(PLAYER_LIST, |b| {
@@ -1574,6 +1576,9 @@ impl Conn {
                 self.flush_batch();
                 bytes = 0;
             }
+        }
+        for (id, name) in joined {
+            self.score_holder_joined(&name, id);
         }
     }
 
@@ -1631,6 +1636,7 @@ impl Conn {
         if p.shoulders.iter().any(Option::is_some) {
             self.show_shoulders(p.id, p.shoulders, p.pos, true);
         }
+        self.tell_below_name(&p.name, true);
     }
 
     /// Take another player's body away, and what sat on it.
@@ -2858,6 +2864,7 @@ impl Conn {
             Event::PlayerLeft { id, uuid } => {
                 self.hide_player(*id);
                 self.listed.remove(id);
+                self.score_holder_left(*id);
                 self.waypoint_left(uuid);
                 self.player_list_remove(uuid);
             }

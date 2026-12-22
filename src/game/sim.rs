@@ -1367,8 +1367,8 @@ impl Sim {
                 continue;
             }
             let Some([x, y, z]) = p.menu.block else {
-                // Nothing to be near to: a screen a plugin opened.
-                if p.dead {
+                // Nothing to be near to: a screen a plugin opened (or none but the own inventory).
+                if p.dead && p.menu.kind != MenuKind::Inventory {
                     close.push(p.snap.id);
                 }
                 continue;
