@@ -150,9 +150,12 @@ impl Sim {
         let (v, g) = (p.melee.server_vel, p.pull());
         if went.asked != went.moved && v != [0.0; 3] {
             let Some(p) = self.players.get(&id) else { return };
-            let after = self.rebound(p, v, &went, from, g);
+            let (after, bounced) = self.rebound(p, v, &went, from, g);
             if let Some(p) = self.players.get_mut(&id) {
                 p.melee.server_vel = after;
+            }
+            if bounced {
+                self.player_bounced(id, [0, 1, 2].map(|i| from[i] + went.moved[i]));
             }
         }
         self.player_block_speed(id, went.to);

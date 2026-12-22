@@ -1798,6 +1798,7 @@ impl Sim {
                         // Only a block that is gone is carried off (a plugin may have kept it).
                         if let Some(m) = self.mobs.list.get_mut(&by).filter(|_| self.world.get_block(pos[0], pos[1], pos[2]) != state) {
                             mob::kinds::enderman::set_carried(m, held);
+                            self.game_event_at(GameEvent::BlockDestroy, pos, GameCtx::by_block(Some(by), state));
                         }
                     }
                 }
@@ -2537,6 +2538,7 @@ impl Sim {
         }
         self.set_block(x, y, z, state, true);
         region.invalidate(x, z);
+        self.game_event_at(GameEvent::BlockPlace, pos, GameCtx::by_block(Some(by), state));
         if let Some(m) = self.mobs.list.get_mut(&by) {
             mob::kinds::enderman::set_carried(m, 0);
         }

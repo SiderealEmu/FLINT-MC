@@ -235,6 +235,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] What happens to a player at random: damage of every kind, food and healing, effects,
   armour and its enchantments, attributes, blocks that burn, freeze or drown, looked at tick by
   tick on Flint and on vanilla (`tools/parity/player_fuzz.py`)
+- [x] Piles of blocks at random (fluids, sand, redstone, pistons, rails, doors, plants, any block
+  in any state), put down and changed on Flint and on vanilla and compared block by block for
+  50 ticks (`tools/parity/block_fuzz.py`): the last 640 piles are the same to the last block
+- [x] What sculk hears: every game event of the same session on Flint and on vanilla, from
+  pistons, tripwires and dispensers to eating, armour, fishing rods, boats and `/kill`
 - [x] Every vanilla block and item tried on Flint and on vanilla side by side, about 40,000
   cases: placed, clicked, dug, powered, wetted, shot at, covered, stacked, and clicked with
   every tool (`tools/sweep_bot.py`)
