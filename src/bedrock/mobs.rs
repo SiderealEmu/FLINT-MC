@@ -78,6 +78,12 @@ mod key {
     pub const SHULKER_ATTACH_FACE: u32 = 65;
     pub const SHULKER_ATTACHED: u32 = 66;
     pub const SHULKER_ATTACH_POS: u32 = 67;
+    /// A wither: the ticks it still charges up, what each head looks at (-1 for nothing),
+    /// whether its shield is down, and how long it charges in all.
+    pub const WITHER_INVULNERABLE_TICKS: u32 = 48;
+    pub const WITHER_TARGETS: [u32; 3] = [49, 50, 51];
+    pub const WITHER_AERIAL_ATTACK: u32 = 52;
+    pub const WITHER_SPAWNING_FRAMES: u32 = 105;
     /// The bed a sleeper lies in (block position).
     pub const BED_POSITION: u32 = 28;
     pub const CLOUD_RADIUS: u32 = 61;
@@ -874,6 +880,17 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         out.put(key::SHULKER_ATTACHED, META_T_I16, |b| b.i16_le(1));
         out.put(key::SHULKER_ATTACH_POS, META_T_POS, |b| d.anchor.iter().for_each(|&c| b.zz32(c)));
     }
+    if d.ty == ty::WITHER {
+        // BDS 1.26.71. The client turns the side heads by itself.
+        set(bf::HIDDEN_WHEN_INVISIBLE, true);
+        out.put(key::WITHER_INVULNERABLE_TICKS, META_T_I32, |b| b.zz32(d.get(m::WITHER_BOSS_ID_INV).as_int()));
+        for (k, id) in key::WITHER_TARGETS.into_iter().zip([m::WITHER_BOSS_TARGET_A, m::WITHER_BOSS_TARGET_B, m::WITHER_BOSS_TARGET_C]) {
+            let target = d.get(id).as_int();
+            out.put(k, META_T_I64, |b| b.zz64(if target > 0 { target as i64 } else { -1 }));
+        }
+        out.put(key::WITHER_AERIAL_ATTACK, META_T_I16, |b| b.i16_le((d.charge == 0) as i16));
+        out.put(key::WITHER_SPAWNING_FRAMES, META_T_I32, |b| b.zz32(crate::game::mob::kinds::wither::INVULNERABLE_TICKS));
+    }
     if d.ty == ty::EVOKER_FANGS {
         out.put(key::LIFETIME_TICKS, META_T_I32, |b| b.zz32(d.lifetime));
     }
@@ -1324,6 +1341,11 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         // What BDS sends.
         (width, height) = (0.6, 1.8);
     }
+    if d.ty == ty::WITHER_SKULL {
+        // What BDS sends, 1 for a blue one.
+        out.put(key::DISPLAY_BLOCK_STATE, META_T_I32, |b| b.zz32(d.get(m::WITHER_SKULL_DANGEROUS).as_bool() as i32));
+        (width, height) = (0.15, 0.15);
+    }
     if d.ty == ty::CUSHION {
         // Bedrock numbers the colours the other way round (white 15: Geyser, BDS), and BDS
         // makes the box a hair smaller than Java's.
@@ -1445,7 +1467,10 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     b.zz64(s.id as i64);
     b.uvar64(s.id as u64);
     let model = super::display::model(&s.data);
-    b.str(model.as_ref().map(|(m, _)| m.id.as_str()).or(super::display::bedrock_type(s.ty).flatten()).unwrap_or(t.bedrock));
+    // Blue wither skulls are a type of their own on Bedrock.
+    let blue = s.ty == ty::WITHER_SKULL && s.data.get(m::WITHER_SKULL_DANGEROUS).as_bool();
+    let kind = if blue { "minecraft:wither_skull_dangerous" } else { t.bedrock };
+    b.str(model.as_ref().map(|(m, _)| m.id.as_str()).or(super::display::bedrock_type(s.ty).flatten()).unwrap_or(kind));
     let turn = yaw_offset(s.ty);
     let sleep = sleep_of(&s.data);
     let (dx, dz) = sleep.map_or((0.0, 0.0), |o| (o.0, o.1));

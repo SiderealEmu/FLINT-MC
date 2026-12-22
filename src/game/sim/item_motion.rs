@@ -9,6 +9,7 @@
 //! and orbs sees its neighbours as vanilla does.
 
 use super::bed::Live;
+use super::entity_save::UNLIMITED_AGE;
 use super::gameevent::GameCtx;
 use super::update::{DOWN, P, sturdy};
 use super::*;
@@ -161,7 +162,7 @@ impl Entity {
     /// `ItemEntity.isMergable`.
     fn mergable(&self) -> bool {
         match &self.body {
-            Body::Item { stack, pickup_delay } => *pickup_delay != 32767 && self.age < DESPAWN_AGE && (stack.count as u32) < stack.max_stack() as u32,
+            Body::Item { stack, pickup_delay } => *pickup_delay != 32767 && self.age != UNLIMITED_AGE && self.age < DESPAWN_AGE && (stack.count as u32) < stack.max_stack() as u32,
             _ => false,
         }
     }
@@ -472,12 +473,11 @@ pub(super) struct Touched {
 impl Sim {
     /// Items and orbs, each its whole tick in id order. Ids of the ones that went away
     /// (despawned, fell out of the world, merged) go to `gone`.
-    pub(super) fn tick_items(&mut self, gone: &mut Vec<i32>) {
-        let mut ids: Vec<i32> = self.entities.iter().filter(|(_, e)| matches!(e.body, Body::Item { .. } | Body::Xp { .. })).map(|(&id, _)| id).collect();
-        if ids.is_empty() {
+    pub(super) fn tick_items(&mut self, ids: &[i32], gone: &mut Vec<i32>) {
+        let light = |e: &Entity| matches!(e.body, Body::Item { .. } | Body::Xp { .. });
+        if !ids.iter().any(|id| self.entities.get(id).is_some_and(light)) {
             return;
         }
-        ids.sort_unstable();
         let world = self.world.clone();
         let view = Live(&world);
         // What items and orbs collide with besides blocks: boats (Mob::solid), in id order.
@@ -485,8 +485,8 @@ impl Sim {
         solid.sort_unstable_by_key(|s| s.0);
         let solids: Vec<Aabb> = solid.into_iter().map(|s| s.1).collect();
         let mut boxes = Vec::new();
-        for id in ids {
-            let Some(e) = self.entities.get(&id) else { continue };
+        for &id in ids {
+            let Some(e) = self.entities.get(&id).filter(|e| light(e)) else { continue };
             if e.is_item() {
                 self.tick_item(id, &view, &solids, &mut boxes, gone);
             } else {
@@ -573,7 +573,9 @@ impl Sim {
         }
         let fast_lava = self.dim() == crate::world::dim::Dim::Nether;
         let Some(e) = self.entities.get_mut(&id) else { return };
-        e.age += 1;
+        if e.age != UNLIMITED_AGE {
+            e.age += 1;
+        }
         if e.update_fluids(v, false, fast_lava) {
             self.item_splash(id);
         }
@@ -687,7 +689,7 @@ impl Sim {
     fn try_merge(&mut self, id: i32, other: i32, gone: &mut Vec<i32>) {
         let (Some(a), Some(b)) = (self.entities.get(&id), self.entities.get(&other)) else { return };
         let (Body::Item { stack: sa, .. }, Body::Item { stack: sb, .. }) = (&a.body, &b.body) else { return };
-        if sa.count as u32 + sb.count as u32 > sb.max_stack() as u32 || !sa.stacks_with(sb) {
+        if a.owner() != b.owner() || sa.count as u32 + sb.count as u32 > sb.max_stack() as u32 || !sa.stacks_with(sb) {
             return;
         }
         let (to, from) = if sb.count < sa.count { (id, other) } else { (other, id) };

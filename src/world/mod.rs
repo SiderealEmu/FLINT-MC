@@ -178,7 +178,7 @@ pub struct World {
     template_java: OnceLock<Arc<JavaChunk>>,
     template_bedrock: OnceLock<Arc<BedrockChunk>>,
     java_raw_below: usize,
-    shards: Vec<RwLock<HashMap<ChunkPos, Arc<LiveChunk>>>>,
+    shards: Vec<RwLock<rustc_hash::FxHashMap<ChunkPos, Arc<LiveChunk>>>>,
     /// Chunks asked of the generator and not delivered yet (sharded like `shards`).
     pending: Vec<Mutex<std::collections::HashSet<ChunkPos>>>,
     store: Mutex<RegionStore>,
@@ -568,7 +568,7 @@ impl World {
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
             java_raw_below: if java_threshold < 0 { usize::MAX } else { java_threshold as usize },
-            shards: (0..SHARDS).map(|_| RwLock::new(HashMap::new())).collect(),
+            shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             store: Mutex::new(RegionStore::new(region_dir)),
             dir: dir.to_path_buf(),
@@ -643,7 +643,7 @@ impl World {
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
             java_raw_below: overworld.java_raw_below,
-            shards: (0..SHARDS).map(|_| RwLock::new(HashMap::new())).collect(),
+            shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             store: Mutex::new(RegionStore::new(d.folder(dir).join("region"))),
             dir: dir.to_path_buf(),
@@ -825,7 +825,7 @@ impl World {
     }
 
     /// Put a chunk into the loaded set (or return the one already there).
-    fn insert(&self, w: &mut HashMap<ChunkPos, Arc<LiveChunk>>, pos: ChunkPos, chunk: Arc<Chunk>, generated: bool, dirty: bool) -> Arc<LiveChunk> {
+    fn insert(&self, w: &mut rustc_hash::FxHashMap<ChunkPos, Arc<LiveChunk>>, pos: ChunkPos, chunk: Arc<Chunk>, generated: bool, dirty: bool) -> Arc<LiveChunk> {
         if let Some(l) = w.get(&pos) {
             return l.clone();
         }
@@ -1506,7 +1506,7 @@ impl World {
         if !self.dim.contains_y(y) {
             return;
         }
-        c.insert("id", Tag::String(format!("minecraft:{id}")));
+        c.insert("id", Tag::String(crate::data::block_entities::full_id(id)));
         c.insert("x", Tag::Int(x));
         c.insert("y", Tag::Int(y));
         c.insert("z", Tag::Int(z));
@@ -1531,7 +1531,7 @@ impl World {
         if !self.dim.contains_y(y) {
             return;
         }
-        c.insert("id", Tag::String(format!("minecraft:{id}")));
+        c.insert("id", Tag::String(crate::data::block_entities::full_id(id)));
         c.insert("x", Tag::Int(x));
         c.insert("y", Tag::Int(y));
         c.insert("z", Tag::Int(z));
@@ -1685,7 +1685,7 @@ fn fix_block_entity(c: &mut Chunk, x: i32, y: i32, z: i32, prev: u16, state: u16
     if r.info(state).has(flag::BLOCK_ENTITY) && !c.block_entities.contains_key(&key) {
         if let Some(ty) = crate::data::block_entities::of_block(name) {
             let mut be = Compound::new();
-            be.insert("id", Tag::String(format!("minecraft:{ty}")));
+            be.insert("id", Tag::String(crate::data::block_entities::full_id(ty)));
             be.insert("x", Tag::Int(x));
             be.insert("y", Tag::Int(y));
             be.insert("z", Tag::Int(z));

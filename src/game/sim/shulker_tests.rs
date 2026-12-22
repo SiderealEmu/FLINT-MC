@@ -21,7 +21,7 @@ fn calm(name: &str) -> TestSim {
     s
 }
 
-fn run(s: &mut Sim, n: u32) {
+pub(super) fn run(s: &mut Sim, n: u32) {
     for _ in 0..n {
         let g = s.world.game_time() + 1;
         s.world.set_game_time(g);
