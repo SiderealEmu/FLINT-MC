@@ -100,7 +100,7 @@ fn section_glows(world: &World, sx: i32, sy: i32, sz: i32) -> Vec<Glow> {
 }
 
 /// Text without `§` formatting codes (the console's copy).
-fn strip_codes(s: &str) -> String {
+pub(super) fn strip_codes(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars();
     while let Some(c) = it.next() {
@@ -983,6 +983,7 @@ impl Sim {
     // ---------- events ----------
 
     pub(super) fn plugin_join(&mut self, id: i32) {
+        self.tell_of_plugin_troubles(id);
         if !self.plugins.subscribed(Ev::Join) {
             return;
         }
@@ -1548,8 +1549,8 @@ impl Sim {
     pub(super) fn plugin_tick(&mut self) {
         if self.plugins.timers {
             self.with_plugins(|rt, h| rt.tick(h));
-            if let Some((ready, player)) = self.plugins.reload_ready() {
-                self.reload_plugins(ready, player);
+            if let Some((ready, asked)) = self.plugins.reload_ready() {
+                self.plugins_made_ready(ready, asked);
             }
             self.flush();
         }
@@ -1733,46 +1734,17 @@ impl Sim {
         self.plugins.tree_for(uuid, level)
     }
 
-    /// `/plugins` lists the plugins; `/plugins reload` (level 4) loads them all again.
-    fn cmd_plugins(&mut self, who: Option<i32>, origin: Origin, args: &[String]) {
-        match args.first().map(String::as_str) {
-            None | Some("list") => {
-                let list = self.plugins.list();
-                let names: Vec<String> = list.iter().map(|(n, v, ok)| format!("{}{n} {v}", if *ok { "§a" } else { "§c" })).collect();
-                let msg = if names.is_empty() { "§7No plugins".to_string() } else { format!("Plugins ({}): {}", names.len(), names.join("§r, ")) };
-                self.send_to(origin, Text::plain(msg));
-            }
-            Some("reload") if who.is_none_or(|id| self.level_of(id) >= 4) => {
-                if self.plugins.busy() {
-                    return;
-                }
-                // A plugin that changed takes most of a second to make ready: the game does
-                // not wait for that, and the plugins there are go on until it is done.
-                let s = self.plugin_settings.clone();
-                let player = if let Origin::Player(id) = origin { Some(id) } else { None };
-                if !self.plugins.start_reload(&s, player) {
-                    self.send_to(origin, Text::plain("§cThe plugins are being reloaded already"));
-                } else if player.is_none() {
-                    // (RCON gets what is said by now, and nothing later.)
-                    self.send_to(origin, Text::plain("Reloading the plugins: the log says when it is done"));
-                }
-            }
-            _ => self.send_to(origin, Text::plain("§cUsage: /plugins [list|reload]")),
-        }
-    }
-
     /// Put plugins that were made ready in the place of the ones there are (the end of
     /// `/plugins reload`), and tell the player who asked for it and the log.
-    fn reload_plugins(&mut self, ready: Option<pl::Ready>, player: Option<i32>) {
+    pub(super) fn reload_plugins(&mut self, ready: Option<pl::Ready>, player: Option<i32>) {
         let origin = player.map_or(Origin::Quiet, Origin::Player);
         self.stop_plugins();
         self.plugins.replace(None);
         let s = self.plugin_settings.clone();
         let mut rt = ready.and_then(|r| pl::Runtime::start(&s, r)).map(Box::new);
-        let n = rt.as_ref().map_or(0, |r| r.list().len());
         // What plugins add to the game is fixed when the server starts.
         if rt.as_mut().is_some_and(|r| pl::content_differs(r)) {
-            let note = "The items plugins add have changed: restart the server to apply that (until then it keeps the ones it started with)";
+            let note = "What plugins add to the game (items, blocks, recipes, loot, ores) has changed: restart the server to apply that. Until then it keeps what it started with";
             log::warn!("{note}");
             self.send_to(origin, Text::plain(format!("§e{note}")));
         }
@@ -1791,8 +1763,12 @@ impl Sim {
             self.plugin_contents_found(chunks.into_iter());
         }
         self.enter(back);
+        let n = self.plugins.list().iter().filter(|(.., runs)| *runs).count();
         log::info!("Reloaded {n} plugin(s)");
         self.send_to(origin, Text::plain(format!("§aReloaded {n} plugin(s)")));
+        for t in self.plugins.troubles() {
+            self.send_to(origin, Text::plain(format!("§c{t}")));
+        }
     }
 
     /// Java tab completion inside a plugin command: where the last word starts (chars)
@@ -1806,7 +1782,7 @@ impl Sim {
         let last = args.last().cloned().unwrap_or_default();
         let start = (line.chars().count() - last.chars().count()) as u32;
         let list: Vec<String> = if name == "plugins" && self.plugins.enabled {
-            if args.len() == 1 { vec!["list".into(), "reload".into()] } else { Vec::new() }
+            self.plugins_words(id, &args)
         } else {
             let cmd = self.plugins.command(name)?;
             if !self.may_use_plugin_command(id, &cmd) || !self.plugins.wants(Ev::Complete) || self.plugins.busy() {
@@ -2611,7 +2587,7 @@ impl pl::Host for Sim {
             if [b.x, b.y, b.z].iter().any(|v| v.abs() > 512) {
                 return Err(format!("{} {} {} is too far from the middle", b.x, b.y, b.z));
             }
-            parts.push(moving::Part { at: [b.x, b.y, b.z], state, data: None });
+            parts.push(moving::Part { at: [b.x, b.y, b.z], state, data: None, was: None });
         }
         let pos = pl::BlockPos { dimension: at.dimension, x: at.x.floor() as i32, y: at.y.floor() as i32, z: at.z.floor() as i32 };
         self.plug_block(pos)?;

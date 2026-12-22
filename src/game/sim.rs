@@ -188,6 +188,7 @@ mod plants;
 mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
+mod plugin_care;
 mod plugin_items;
 mod plugin_machines;
 mod plugin_perms;

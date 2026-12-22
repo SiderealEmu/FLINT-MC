@@ -50,15 +50,15 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial,
-    BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos,
-    CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows,
-    DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec,
-    Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition,
-    LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, ModelAxis, ModelPose, Ore,
-    OreSpread, OreTarget, Outcome, PermissionSpec, Player, PlayerItems, PlayerTime, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget,
-    RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, Structure, StructureBlock, StructureMotion,
-    TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
+    Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockHolds, BlockInfo, BlockLook,
+    BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges,
+    ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe,
+    DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid,
+    FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack,
+    LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, ModelAxis, ModelPose,
+    Ore, OreSpread, OreTarget, Outcome, PermissionSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, ProjectileHit, RayBlock, RayHit,
+    RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, Structure, StructureBlock,
+    StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
@@ -90,8 +90,8 @@ pub mod prelude {
         CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition, Effect, Enchantment,
         Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu,
         ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player, PlayerItems,
-        PlayerTime, Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome, StructureBlock, StructureMotion,
-        Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
+        PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome, StructureBlock,
+        StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
     pub use crate::{BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, Shot, TagKind};
     pub use crate::{block_property, db, http, permission};
@@ -136,6 +136,22 @@ pub trait Plugin: 'static {
         Self: Sized;
     /// The server is stopping or the plugin is being reloaded.
     fn disable(&mut self) {}
+    /// Who the plugin is and how it goes together with others. What is known from its
+    /// `Cargo.toml` is filled in already; add what it needs, what it can use, what it does
+    /// not go with and whether it is asked before or after the others. Flint works out the
+    /// order all plugins start in from this, and says what is missing.
+    ///
+    /// ```ignore
+    /// fn info(info: PluginInfo) -> PluginInfo {
+    ///     info.needs("bank", "1.2").can_use("maps", "*")
+    /// }
+    /// ```
+    fn info(info: PluginInfo) -> PluginInfo
+    where
+        Self: Sized,
+    {
+        info
+    }
     /// The items, blocks and recipes this plugin adds to the game. Flint asks once while
     /// it starts, before `enable` and before the world is open (calls into the server do
     /// nothing here), and builds each edition's resource pack from the answer.
@@ -2143,6 +2159,51 @@ impl<T: Into<DbValue>> From<Option<T>> for DbValue {
     }
 }
 
+/// How the plugin goes together with others: what [`Plugin::info`] adds.
+impl PluginInfo {
+    /// The name players and the owner see (its id, unless said).
+    pub fn named(mut self, name: &str) -> PluginInfo {
+        self.name = name.to_string();
+        self
+    }
+    fn with_need(mut self, id: &str, versions: &str, optional: bool) -> PluginInfo {
+        self.needs.push(PluginNeed { id: id.to_string(), versions: versions.to_string(), optional });
+        self
+    }
+    /// It cannot run without this plugin (or one that offers this), which starts before it.
+    /// `versions` as in a Cargo.toml: `"1.2"` is 1.2 or newer but not 2, `"*"` any.
+    pub fn needs(self, id: &str, versions: &str) -> PluginInfo {
+        self.with_need(id, versions, false)
+    }
+    /// It can use this plugin, which starts before it if it is there. Ask
+    /// [`server::plugins`] whether it is.
+    pub fn can_use(self, id: &str, versions: &str) -> PluginInfo {
+        self.with_need(id, versions, true)
+    }
+    /// It cannot run beside this plugin. `why` tells the owner.
+    pub fn clashes_with(mut self, id: &str, versions: &str, why: &str) -> PluginInfo {
+        self.clashes.push(PluginClash { id: id.to_string(), versions: versions.to_string(), why: why.to_string() });
+        self
+    }
+    /// It can stand for this in what other plugins need: `economy`, `claims`.
+    pub fn offers(mut self, what: &str) -> PluginInfo {
+        self.offers.push(what.to_string());
+        self
+    }
+    /// It forbids things (claims, protected blocks, anti-cheat) and is asked before other
+    /// plugins, so that none of them acts on what it does not allow.
+    pub fn asked_first(mut self) -> PluginInfo {
+        self.asked = Asked::First;
+        self
+    }
+    /// It only watches (logs, statistics, maps) and is asked after the other plugins: it
+    /// hears of what none of them cancelled.
+    pub fn asked_last(mut self) -> PluginInfo {
+        self.asked = Asked::Last;
+        self
+    }
+}
+
 impl DbRows {
     /// Where the column with this name is in each row.
     pub fn column(&self, name: &str) -> Option<usize> {
@@ -2290,7 +2351,8 @@ macro_rules! error {
 }
 
 /// Makes a type the plugin: `flint_plugin::export!(MyPlugin);` once, in the plugin crate.
-/// The plugin's id, name, version, description and authors come from its `Cargo.toml`.
+/// The plugin's id, name, version, description and authors come from its `Cargo.toml`;
+/// [`Plugin::info`] adds how it goes together with other plugins.
 #[macro_export]
 macro_rules! export {
     ($ty:ty) => {
@@ -2302,13 +2364,17 @@ macro_rules! export {
         #[doc(hidden)]
         #[unsafe(no_mangle)]
         pub fn __flint_plugin_info() -> $crate::PluginInfo {
-            $crate::PluginInfo {
+            <$ty as $crate::Plugin>::info($crate::PluginInfo {
                 id: ::core::env!("CARGO_PKG_NAME").to_string(),
                 name: ::core::env!("CARGO_PKG_NAME").to_string(),
                 version: ::core::env!("CARGO_PKG_VERSION").to_string(),
                 description: ::core::env!("CARGO_PKG_DESCRIPTION").to_string(),
                 authors: ::core::env!("CARGO_PKG_AUTHORS").split(':').filter(|a| !a.is_empty()).map(|a| a.to_string()).collect(),
-            }
+                needs: ::std::vec::Vec::new(),
+                clashes: ::std::vec::Vec::new(),
+                offers: ::std::vec::Vec::new(),
+                asked: $crate::Asked::Normally,
+            })
         }
         #[doc(hidden)]
         #[unsafe(no_mangle)]

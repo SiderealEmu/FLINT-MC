@@ -13,8 +13,43 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.37.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.38.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
+
+## Running plugins
+
+Put the files into `plugins/` and restart the server, or type `/plugins reload` (operator
+level 4, or the console). There is no load order to work out: every plugin says which others
+it needs, and Flint starts them in an order that fits. When something does not fit, only the
+plugins it concerns stay off, and you are told which, why, and what to do about it: in the
+log, by `/plugins`, and in one line when you join.
+
+| Command | What it does |
+| --- | --- |
+| `/plugins` | lists the plugins (for everyone); for level 4 also what is wrong and where plugins get in each other's way |
+| `/plugins check` | says what the files in the folder would change, without changing anything: try a new or updated plugin's file there first |
+| `/plugins reload` | puts the files in the folder to use |
+| `/plugins <plugin>` | one plugin: whether it runs, what it needs, who uses it, its commands |
+| `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
+| `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
+
+What Flint sorts out by itself:
+
+- **Two copies of a plugin.** The newer version runs, whatever the files are called.
+- **Two plugins with the same command.** The one that starts first keeps `/home`. Every
+  command also works with its plugin's name in front, `/warden:home`, and that spelling is
+  in the command list where it is needed. Name the commands of plugins you use in command
+  blocks and scripts that way.
+- **Two plugins with the same recipe.** `/plugins` names both, and says which one players
+  get.
+- **Who has the first say.** Plugins that protect things are asked before the others, and
+  plugins that only watch come last, so a shop does not sell in somebody's claim and a log
+  holds what really happened.
+- **A plugin that is gone, switched off or too old.** The blocks it added stay in the world.
+  Until it is back they stand as bedrock, which nobody breaks by accident, and then they are
+  what they were, with what was in them. Its items stay where they are too, only without
+  their looks. Plugins that are there but do not run keep their blocks and items as they
+  are; only their recipes, loot and ores are left out.
 
 ## Writing a plugin in Rust
 
@@ -88,8 +123,44 @@ or changed plugin takes about a second to be made ready for the server's process
 and the plugins it has go on meanwhile. The result is kept in `cache/plugins`, so the next
 start takes no such time. (That folder holds code the server runs as it is: never put a file
 from somebody else there. The `plugins` folder is the one for those.)
-`/plugins` lists what is loaded. The plugin's name, version, description and authors come
-from `Cargo.toml`.
+The plugin's name, version, description and authors come from `Cargo.toml`.
+
+### Plugins that go together
+
+A plugin says in `info` what it has to do with others. That is all an owner needs for
+putting them together:
+
+```rust
+impl Plugin for Shop {
+    fn info(info: PluginInfo) -> PluginInfo {
+        info.needs("economy", "*")            // does not run without one
+            .can_use("claims", "2.1")         // starts after it, if it is there
+            .clashes_with("old-shop", "*", "both take over signs")
+    }
+    // ...
+}
+```
+
+- **`needs(id, versions)`**: the other one starts first. Without it, or with another
+  version, this plugin stays off and the owner reads why. Versions are written as in
+  `Cargo.toml`: `"1.2"` is 1.2 or newer but not 2, `">=1.2, <1.5"`, `"*"` any.
+- **`can_use(id, versions)`**: the other one starts first if it is there, which
+  `server::plugins()` says, with its version. The owner reads when that is one that does not
+  fit.
+- **`clashes_with(id, versions, why)`**: the two never run side by side. `why` is for the
+  owner.
+- **`offers(what)`**: a plugin can be needed by what it does instead of by its name. The
+  bank example offers `economy`, so a shop that needs `economy` runs with any plugin that
+  offers it.
+- **`asked_first()`** is for plugins that forbid things (claims, protected blocks) and
+  **`asked_last()`** for those that only watch (logs, statistics, maps). Among the others the
+  ones that are needed come first, then it goes by the alphabet.
+- **`named(name)`**: a name for people, such as `"Ruby Gems"`. The id stays.
+
+Everything a plugin adds is under its own id (`gems:ruby`), so two plugins never overwrite
+each other's items and blocks. To work together, plugins send each other messages: see
+the [`bakery`](examples/bakery/src/lib.rs), which sells bread for the coins of the
+[`bank`](examples/bank/src/lib.rs).
 
 ## What a plugin can do
 
@@ -1798,6 +1869,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`bank`](examples/bank/src/lib.rs) keeps coins in its database (accounts, payments
   in a transaction, the richest players, each player's history) and posts every payment
   to a web address, such as a Discord webhook, once the owner allows its host.
+- [`bakery`](examples/bakery/src/lib.rs) sells bread for those coins: a plugin that needs
+  another one, and talks to it in messages.
 - [`atlas`](examples/atlas/src/lib.rs) draws the land around a player from whole chunks:
   on a Java player's screen, on a map in anyone's hand and on a web page.
 - [`staff`](examples/staff/src/lib.rs) looks after players: flying, vanishing (and staying

@@ -13,6 +13,7 @@ pub mod dimgen;
 pub mod dimtype;
 pub mod encode;
 pub mod light;
+pub mod missing;
 pub mod far;
 pub mod flat;
 pub mod pipeline;

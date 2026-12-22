@@ -479,6 +479,25 @@ async function bank(c, run) {
   check('/bank top reads the database', r.includes('§61. §eBedPlug §f100'), short(r))
 }
 
+// Plugins that need each other (the bakery takes its coins from the bank), and an owner who
+// switches them off and on from inside the game.
+async function care(c, run, cmds) {
+  await run('/clear')
+  let r = await run('/bread 2', 900)
+  check('one plugin sells for the coins of another', r.some(t => t.includes('2 bread for 6 coins')), short(r))
+  r = await run('/showcase:hello')
+  check("a command goes by its plugin's name too", r.some(t => t.includes('Hello, BedPlug!')), short(r))
+  r = await run('/plugins check', 1500)
+  check('/plugins check finds nothing to change', r.some(t => t.includes('Nothing would change')), short(r))
+  r = await run('/plugins off bank', 2500)
+  check('a plugin whose need is switched off stays off, and the owner reads why',
+    r.some(t => t.includes('bakery does not run: it needs economy, and bank is switched off')) && !cmds().some(d => d.name === 'bread'), short(r))
+  r = await run('/plugins on bank', 2500)
+  const there = cmds().some(d => d.name === 'bread')
+  r = await run('/bread', 900)
+  check('and comes back with it', there && r.some(t => t.includes('1 bread for 3 coins')), short(r))
+}
+
 // The atlas plugin: a map of the land drawn by a plugin, which a Bedrock player gets as an
 // item (nothing can be drawn on the screen there).
 async function atlas(c, run) {
@@ -1619,6 +1638,7 @@ async function main() {
   if ((await run('/plugins')).some(t => t.includes('bank'))) await bank(c, run)
   if ((await run('/plugins')).some(t => t.includes('atlas'))) await atlas(c, run)
   if ((await run('/plugins')).some(t => t.includes('staff'))) await staff(c, run)
+  if ((await run('/plugins')).some(t => t.includes('bakery'))) await care(c, run, cmds)
 
   report()
   c.close()

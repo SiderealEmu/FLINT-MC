@@ -186,6 +186,11 @@ impl Warden {
 }
 
 impl Plugin for Warden {
+    /// It guards things, so it is asked before the plugins that act on them.
+    fn info(info: PluginInfo) -> PluginInfo {
+        info.asked_first()
+    }
+
     fn enable() -> Result<Self, String> {
         for (name, about) in [
             ("sethome", "Remember this place"),

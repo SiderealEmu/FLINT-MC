@@ -371,6 +371,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugin format, sandbox, Rust SDK, `/plugins`, reload
 - [x] Plugins start in milliseconds: their machine code is kept in `cache/plugins`, and a
   reload is made ready beside the running game.
+- [x] Plugins that fit together by themselves: they say what they need, can use and clash
+  with, and Flint orders them; one that does not fit stays off with the reason; clashes of
+  commands and recipes are found; `/plugins check`, `on`, `off`, `stopped`; the world keeps
+  the blocks of a plugin that is missing. Tested with scripted clients.
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
 - [x] Item events and calls: dropping, picking up, eating, swapping hands; inventories,

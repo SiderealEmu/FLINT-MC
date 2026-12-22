@@ -899,6 +899,15 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
+  Which plugins run together, and in which order, is worked out by Flint
+  (`src/plugin/fit.rs`) from what each says about itself: the plugins it needs or can use
+  with their versions, what it does not go with, what it offers, and whether it wants to be
+  asked first (protection) or last (logs). A plugin whose needs are not met stays off with
+  the reason and what to do about it, and the rest run. The plan is made from the files alone, so `/plugins check` can say what a changed
+  folder would do. Commands go by `/<plugin>:<name>` as well, so a name two plugins want is
+  never lost. Blocks of a plugin that is not there are kept: a chunk holds them as bedrock
+  beside a list of what they were (`src/world/missing.rs`), and saving writes them back
+  under their own names.
   Turning a plugin's WebAssembly into code for the processor takes about 0.7 s, so the result
   is kept in `cache/plugins` (`src/plugin/compiled.rs`): a plugin that has not changed is
   ready in milliseconds, and its code is mapped from the file, so what it never runs takes no
@@ -1691,7 +1700,8 @@ identity, so a login naming a player who is already on the console is taken as a
   client and reads the saved file (16 checks). Vanilla's codecs decoded all 2,759 packets
   of the Java run.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
-  commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
+  commands, command clashes, timers, saved files, plugins that need each other (and what
+  happens without the one that is needed), and a plugin that misbehaves on purpose
   ([`misbehave`](../plugin-sdk/examples/misbehave/src/lib.rs): an endless loop, a 1 GiB
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.

@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.37.0;
+package flint:plugin@0.38.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1502,16 +1502,62 @@ interface types {
         keep-blocks,
     }
 
-    /// Who the plugin is.
+    /// Who the plugin is, and how it goes together with others. Flint reads this from every
+    /// plugin before any of them starts and works out by itself which can run and in which
+    /// order: nobody sets a load order. A plugin that cannot run is left out with the reason
+    /// in the log and in `/plugins`, and all others run.
     record plugin-info {
         /// Unique name: lowercase letters, digits, `-` and `_`. Also names the plugin's
         /// data folder, `plugins/<id>/`.
         id: string,
         /// Display name.
         name: string,
+        /// A semantic version such as `1.2.0`: other plugins ask for versions of it. Of two
+        /// files with the same plugin the newer version runs.
         version: string,
         description: string,
         authors: list<string>,
+        /// The plugins it needs or can use: they start before it.
+        needs: list<plugin-need>,
+        /// The plugins it cannot run beside: it stays out while one of them runs.
+        clashes: list<plugin-clash>,
+        /// What it can stand for in other plugins' `needs`, besides its own id: a plugin
+        /// that needs `economy` runs with any plugin that offers `economy`.
+        offers: list<string>,
+        /// When it is asked about what happens in the game, compared to other plugins.
+        asked: asked,
+    }
+
+    /// Another plugin that a plugin needs or can use.
+    record plugin-need {
+        /// The plugin's id, or something that plugins offer.
+        id: string,
+        /// Which versions will do: `1.2` (1.2 or newer, but not 2), `>=1.2, <3`, or `*` for
+        /// any. (As in a Cargo.toml.)
+        versions: string,
+        /// It runs without that plugin too, and only starts after it when it is there.
+        optional: bool,
+    }
+
+    /// Another plugin that a plugin cannot run beside.
+    record plugin-clash {
+        id: string,
+        /// As in `plugin-need`.
+        versions: string,
+        /// Why, for the server's owner: `both guard the same land`.
+        why: string,
+    }
+
+    /// When a plugin is asked about what happens in the game. The first plugin that cancels
+    /// something ends the matter: the ones after it never hear of it.
+    enum asked {
+        /// Before the others: for plugins that forbid things (claims, protected blocks,
+        /// anti-cheat), so that no other plugin acts on what was not allowed.
+        first,
+        normally,
+        /// After the others: for plugins that watch (logs, statistics, maps) and only want
+        /// to hear of what really happens.
+        last,
     }
 
     // ----- the network and the database -----
@@ -2415,7 +2461,8 @@ world plugin {
     import server;
     export events;
 
-    /// Who the plugin is. Called once, first.
+    /// Who the plugin is. Called before anything else, and before it is known whether the
+    /// plugin can run: calls into the server do nothing.
     export info: func() -> plugin-info;
     /// The items the plugin adds to the game (the SDK answers "none" for a plugin that
     /// leaves it out). Called once while the server starts, before `enable` and before

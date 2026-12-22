@@ -121,6 +121,60 @@ pub fn check(declared: Vec<(String, CustomRecipe)>, plugin_items: &[(String, u8)
     out
 }
 
+/// What a recipe is made from, in a form that is the same for two recipes that cannot be
+/// told apart: one for each place it is made in. (None for a stonecutter's: it offers all.)
+fn made_from(i: &Input) -> Vec<String> {
+    match i {
+        Input::Shaped { pattern, key } => {
+            let cell = |c: char| key.iter().find(|(k, _)| *k == c).map_or("", |(_, item)| item.as_str());
+            let rows: Vec<Vec<&str>> = pattern.iter().map(|r| r.chars().map(cell).collect()).collect();
+            // Empty rows and columns at the edges do not matter, nor which way round it is.
+            let used = |r: &Vec<&str>| r.iter().any(|c| !c.is_empty());
+            let (Some(top), Some(bottom)) = (rows.iter().position(used), rows.iter().rposition(used)) else { return Vec::new() };
+            let rows = &rows[top..=bottom];
+            let filled = |x: usize| rows.iter().any(|r| r.get(x).is_some_and(|c| !c.is_empty()));
+            let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+            let columns: Vec<usize> = (0..width).skip_while(|&x| !filled(x)).collect();
+            let columns = &columns[..columns.iter().rposition(|&x| filled(x)).map_or(0, |i| i + 1)];
+            let lay = |columns: &mut dyn Iterator<Item = usize>| {
+                let columns: Vec<usize> = columns.collect();
+                rows.iter().map(|r| columns.iter().map(|&x| r.get(x).copied().unwrap_or("")).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join("/")
+            };
+            let (one, other) = (lay(&mut columns.iter().copied()), lay(&mut columns.iter().rev().copied()));
+            vec![format!("the crafting grid: {}", one.min(other))]
+        }
+        Input::Shapeless(items) => {
+            let mut items = items.clone();
+            items.sort();
+            vec![format!("any order: {}", items.join(","))]
+        }
+        Input::Cooking { ingredient, stations, .. } => stations.iter().map(|s| format!("{s:?}: {ingredient}")).collect(),
+        Input::Stonecutting(_) => Vec::new(),
+        Input::Smithing { template, base, addition } => vec![format!("smithing: {template:?} {base} {addition:?}")],
+        Input::Brewing { bottle, potion, reagent, .. } => vec![format!("brewing: {bottle} {potion:?} {reagent}")],
+    }
+}
+
+/// Recipes of different plugins that are made from the very same things: only the first of
+/// them can be made. One line for each pair, for the owner.
+pub fn clashes(defs: &[Def]) -> Vec<String> {
+    let plugin = |id: &str| id.split(':').next().unwrap_or_default().to_string();
+    let mut first: std::collections::BTreeMap<String, &Def> = std::collections::BTreeMap::new();
+    let mut out = Vec::new();
+    for d in defs {
+        for from in made_from(&d.input) {
+            let one = *first.entry(from).or_insert(d);
+            if plugin(&one.id) != plugin(&d.id) && one.result != d.result {
+                let line = format!("the recipes {} and {} take the same things: players get {}, never {}", one.id, d.id, one.result, d.result);
+                if !out.contains(&line) {
+                    out.push(line);
+                }
+            }
+        }
+    }
+    out
+}
+
 fn input(i: &RecipeInput) -> Input {
     match i {
         RecipeInput::Shaped(s) => Input::Shaped { pattern: s.pattern.clone(), key: s.key.clone() },
@@ -853,6 +907,43 @@ pub mod tests {
         let held = |name: &str| v.inv.slots[..36].iter().filter(|s| s.info().name == name).map(|s| s.count).sum::<u8>();
         assert_eq!((held("beef"), held("cooked_beef")), (2, 3));
         crate::game::recipe::install(None);
+    }
+
+    #[test]
+    fn recipes_that_take_the_same_things() {
+        let shaped = |id: &str, rows: &[&str], result: &str| Def {
+            id: id.into(),
+            input: Input::Shaped {
+                pattern: rows.iter().map(|r| r.to_string()).collect(),
+                key: vec![('#', "minecraft:stick".into()), ('o', "gems:ruby".into())],
+            },
+            result: result.into(),
+            count: 1,
+        };
+        let cook = |id: &str, stations: Vec<Station>| Def {
+            id: id.into(),
+            input: Input::Cooking { ingredient: "minecraft:clay".into(), stations, ticks: 200, xp: 0.0 },
+            result: format!("{id}_out"),
+            count: 1,
+        };
+        let defs = [
+            shaped("a:wand", &["o ", " #"], "a:wand"),
+            // The other way round, with an empty row: the same thing in the grid.
+            shaped("b:staff", &["  o", " # ", "   "], "b:staff"),
+            // Made the same way, but it is the same item; and something of its own.
+            shaped("c:wand", &["o ", " #"], "a:wand"),
+            shaped("c:rod", &["o", "#"], "c:rod"),
+            cook("a:brick", vec![Station::Furnace, Station::Blast]),
+            cook("b:tile", vec![Station::Blast, Station::Smoker]),
+            cook("b:pot", vec![Station::Smoker]),
+        ];
+        assert_eq!(
+            clashes(&defs),
+            [
+                "the recipes a:wand and b:staff take the same things: players get a:wand, never b:staff",
+                "the recipes a:brick and b:tile take the same things: players get a:brick_out, never b:tile_out",
+            ]
+        );
     }
 
     /// Make these the plugin recipes of the test running on this thread.
