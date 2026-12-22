@@ -6,6 +6,7 @@
 
 use crate::java::signed::{EXPIRES_AFTER_MS, Signature, now_ms};
 use crate::text::Text;
+use crate::textfilter::Mask;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -95,16 +96,35 @@ pub struct Line {
     /// Set for a player's own words, in chat or in a command their client signed (a player
     /// chat packet on Java); other commands' messages go out disguised.
     pub player: Option<Signed>,
+    /// What the chat filter took out, in what players who filter get.
+    pub mask: Mask,
 }
 
 impl Line {
     pub fn new(kind: Kind, name: Text, target: Option<Text>, content: Text) -> Line {
-        Line { kind, name, target, content, player: None }
+        Line { kind, name, target, content, player: None, mask: Mask::Pass }
     }
 
     /// With the words of the player who said it, if their client sent them signed.
     pub fn signed(self, player: Option<Signed>) -> Line {
         Line { player, ..self }
+    }
+
+    pub fn masked(self, mask: Mask) -> Line {
+        Line { mask, ..self }
+    }
+
+    /// What the player typed, as the chat filter checks it.
+    pub fn words(&self) -> String {
+        self.player.as_ref().map_or_else(|| self.content.to_plain(), |p| p.body.clone())
+    }
+
+    /// The message as it is shown: with a mask, the typed words without what is out.
+    pub fn shown(&self) -> Text {
+        match self.mask {
+            Mask::Pass => self.content.clone(),
+            _ => self.mask.formatted(&self.words()).unwrap_or_default(),
+        }
     }
 
     /// What the server shows instead of the signed text, if it differs (selectors filled in,
@@ -126,7 +146,7 @@ impl Line {
 
     /// What Bedrock players and the log see.
     pub fn text(&self) -> Text {
-        self.kind.decorate(&self.name, self.target.as_ref(), &self.content)
+        self.kind.decorate(&self.name, self.target.as_ref(), &self.shown())
     }
 }
 

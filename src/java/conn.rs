@@ -655,6 +655,7 @@ async fn login(
     // "Allow Server Listings" (vanilla's default before the client says: no).
     let mut allows_listing = false;
     let mut worn = (0, false);
+    let mut text_filter = false;
     let mut locale = String::from("en_us");
     // The plugin block table version the companion mod read (0: no mod).
     let mut companion = 0;
@@ -755,8 +756,8 @@ async fn login(
             sb::CFG_CLIENT_INFORMATION => {
                 let mut r = Reader::new(&data);
                 locale = r.str(16)?.to_lowercase();
-                if let Ok((v, allows, part, chat, skin)) = tune::client_information(&mut r) {
-                    worn = skin;
+                if let Ok((v, allows, part, chat, skin, filter)) = tune::client_information(&mut r) {
+                    (worn, text_filter) = (skin, filter);
                     asked = Some(v);
                     sim_view = v.clamp(2, cfg.real_view() as i32);
                     allows_listing = allows;
@@ -857,6 +858,7 @@ async fn login(
     let mut p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
     p.chat_mode = chat_mode;
     p.skin = worn;
+    p.set_text_filter(text_filter);
     p.companion = companion;
     p.set_has_pack(has_pack);
     drop(logging_in);
@@ -906,6 +908,8 @@ pub struct Record {
     debug: u16,
     chat_mode: u8,
     chat_index: i32,
+    /// Whether the player has text filtering on.
+    text_filter: bool,
     /// Signed chat: the player's key and where client and server are in step.
     chat: signed::Record,
     dim: String,
@@ -1056,6 +1060,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     // The client counts chat messages: the count goes on where the old process stopped.
     (p.chat_mode, p.chat_index) = (rec.chat_mode, rec.chat_index);
     p.skin = rec.skin;
+    p.set_text_filter(rec.text_filter);
     p.debug = rec.debug;
     // Its login packet said whether chat is secure, so that stays as it is.
     *p.chat = signed::State::restore(&rec.chat);
@@ -1206,6 +1211,7 @@ struct Play {
     /// chat messages sent so far (each player chat packet carries it; a gap disconnects).
     chat_mode: u8,
     chat_index: i32,
+    text_filter: bool,
     /// Signed chat (signed.rs).
     chat: Box<signed::State>,
     /// The commands the client was last told of (`Event::Commands`).
@@ -1293,6 +1299,7 @@ impl Play {
             kicked: false,
             chat_mode: 0,
             chat_index: 0,
+            text_filter: false,
             chat: Box::new(signed::State { secure: super::services::enforce_secure_chat(), ..Default::default() }),
             commands: (0, None),
             sim_view,
@@ -1329,6 +1336,7 @@ impl Play {
             debug: self.debug,
             chat_mode: self.chat_mode,
             chat_index: self.chat_index,
+            text_filter: self.text_filter,
             chat: self.chat.record(),
             dim: self.dim.key().to_string(),
             sneaking: self.sneaking,
@@ -2270,7 +2278,7 @@ impl Play {
             }
             sb::CLIENT_INFORMATION => {
                 let _locale = r.str(16)?;
-                let (v, allows, particles, chat, skin) = tune::client_information(&mut r)?;
+                let (v, allows, particles, chat, skin, filter) = tune::client_information(&mut r)?;
                 if self.skin != skin {
                     if self.skin.0 != skin.0 {
                         // Bedrock viewers get a skin without the parts that are hidden now.
@@ -2285,6 +2293,7 @@ impl Play {
                     self.game.send(ToGame::SkinLayers { id: me, parts: skin.0, left_handed: skin.1 });
                 }
                 self.chat_mode = chat;
+                self.set_text_filter(filter);
                 self.game.set_listing(me, allows);
                 self.listing = allows;
                 self.sim_view = v.clamp(2, self.max_view as i32);
