@@ -1525,7 +1525,9 @@ identity, so a login naming a player who is already on the console is taken as a
   states the pack gives their models, real leaves never are, and a rod turns in the
   shaft's place until it is broken; a gem crusher opens as a chest with its name, crushes
   the ore put into it while its screen is open and glows meanwhile, is filled and emptied by hoppers and goes on
-  with its work after a reload; on Bedrock the blocks are in StartGame's block list
+  with its work after a reload; logs picked up as one go up and tip over, as block displays
+  riding one entity on Java and falling blocks on Bedrock, and are blocks again where they
+  end, turned, or back where they were when something is in the way; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For

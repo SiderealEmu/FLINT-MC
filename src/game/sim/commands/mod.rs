@@ -48,7 +48,7 @@ mod spectate;
 mod tick;
 pub(in crate::game::sim) mod triggers;
 mod visual;
-mod world;
+pub(in crate::game::sim) mod world;
 
 pub(super) use admin::Admin;
 

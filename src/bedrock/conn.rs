@@ -2037,6 +2037,10 @@ impl Conn {
                     MobUpdate::Head { head_yaw, .. } => p.head_yaw = *head_yaw,
                     MobUpdate::Flight { pos, yaw, pitch, .. } => {
                         p.pos = *pos;
+                        // (A structure's block is shown this far from where it is said to be.)
+                        if let Some(crate::game::mob::decor::moving::Piece::Block { at, .. }) = p.data.piece {
+                            p.pos = [pos[0] - at[0] as f64, pos[1] - at[1] as f64, pos[2] - at[2] as f64];
+                        }
                         p.yaw = *yaw;
                         p.pitch = *pitch;
                     }
