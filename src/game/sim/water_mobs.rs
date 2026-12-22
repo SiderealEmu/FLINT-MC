@@ -98,7 +98,7 @@ impl Sim {
         let from = m.block_pos();
         let world = self.world.clone();
         let found = world.structure_generator().filter(|_| world.generates_structures()).and_then(|g| {
-            let wanted = explore::structures_of(&serde_json::json!("#dolphin_located"));
+            let wanted = crate::world::worldgen::structure::named(&serde_json::json!("#dolphin_located"));
             locate::find_nearest(g, &wanted, from, 50, &mut |_, _| true).map(|(at, _)| at)
         });
         if let Some(m) = self.mobs.list.get_mut(&id) {

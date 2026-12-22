@@ -13,7 +13,7 @@ use crate::game::mob::data::pose;
 use crate::game::mob::goals;
 use crate::game::mob::kinds::animal::BlockTag;
 use crate::game::mob::types_gen::attr;
-use crate::game::mob::{Cx, Mob, combat, motion, path, view};
+use crate::game::mob::{Cx, Mob, combat, motion, view};
 use crate::game::physics::Aabb;
 
 use Status::{Absent, Present, Registered};
@@ -105,7 +105,7 @@ pub fn default_landing_spot(m: &Mob, cx: &Cx, [x, y, z]: [i32; 3]) -> bool {
 
 /// `WalkNodeEvaluator.getPathTypeStatic`.
 pub fn walk_type(cx: &Cx, [x, y, z]: [i32; 3]) -> PathType {
-    path::walk_type_static(cx.view, x, y, z, cx.dim.min_y)
+    cx.view.walk_type(x, y, z, cx.dim.min_y)
 }
 
 impl LongJump {

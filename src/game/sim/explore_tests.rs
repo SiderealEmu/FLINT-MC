@@ -6,7 +6,7 @@
 /// Where vanilla's console stands in a new seed 12345 world.
 const SPAWN: [f64; 3] = [96.0, 145.0, -32.0];
 
-use super::explore::structures_of;
+use crate::world::worldgen::structure::named as structures_of;
 use super::*;
 use crate::game::loot::{self, ExploreMap};
 use crate::world::GenOptions;

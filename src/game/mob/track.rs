@@ -50,6 +50,7 @@ pub enum MobUpdate {
     /// new position; `sync` asks for an absolute position (Java `ENTITY_POSITION_SYNC`).
     Move {
         id: i32,
+        ty: u16,
         from: [f64; 3],
         to: [f64; 3],
         pos: bool,
@@ -60,9 +61,11 @@ pub enum MobUpdate {
         head_yaw: f32,
         on_ground: bool,
     },
+    /// Turned its head. `at`: where it is and how it stands, which Bedrock is told along with it.
     Head {
         id: i32,
         head_yaw: f32,
+        at: Stance,
     },
     Motion {
         id: i32,
@@ -185,6 +188,30 @@ impl MobUpdate {
 /// `Mth.packDegrees`.
 pub fn pack_degrees(a: f32) -> u8 {
     (a * 256.0 / 360.0).floor() as i32 as u8
+}
+
+/// How a mob's viewers have it once they took in an update.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stance {
+    pub ty: u16,
+    pub pos: [f64; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub on_ground: bool,
+}
+
+impl MobUpdate {
+    /// Where a move or a turn of the head leaves the mob.
+    pub fn stance(&self) -> Option<Stance> {
+        match *self {
+            // (What is not told differs too little to be seen.)
+            MobUpdate::Move { ty, from, to, pos, sync, yaw, pitch, on_ground, .. } => {
+                Some(Stance { ty, pos: if pos || sync { to } else { from }, yaw, pitch, on_ground })
+            }
+            MobUpdate::Head { at, .. } => Some(at),
+            _ => None,
+        }
+    }
 }
 
 /// What a mob's viewers were last told (vanilla `ServerEntity` state).
@@ -348,6 +375,7 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
             if rot {
                 out.push(MobUpdate::Move {
                     id: m.id,
+                    ty: m.shown_type(),
                     from: m.tracker.base,
                     to: cur,
                     pos: false,
@@ -406,7 +434,8 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
         }
         let head = pack_degrees(m.head_yaw);
         if head != m.tracker.head {
-            out.push(MobUpdate::Head { id: m.id, head_yaw: m.head_yaw });
+            let at = Stance { ty: m.shown_type(), pos: m.tracker.base, yaw: m.yaw, pitch: m.pitch, on_ground: m.on_ground };
+            out.push(MobUpdate::Head { id: m.id, head_yaw: m.head_yaw, at });
             m.tracker.head = head;
         }
         m.tracker.force = false;
@@ -479,6 +508,7 @@ fn cart_steps(m: &mut Mob, cur: [f64; 3], yaw_n: u8, pitch_n: u8, rot: bool, out
 fn move_packet(m: &mut Mob, cur: [f64; 3], yaw_n: u8, pitch_n: u8, send_pos: bool, rot: bool) -> Option<MobUpdate> {
     let mk = |m: &Mob, pos: bool, rot: bool, sync: bool| MobUpdate::Move {
         id: m.id,
+        ty: m.shown_type(),
         from: m.tracker.base,
         to: cur,
         pos,
@@ -540,6 +570,7 @@ impl PlayerTracker {
         if self.ticks % PLAYER_UPDATE_INTERVAL == 0 {
             let mk = |base: [f64; 3], p: bool, r: bool, sync: bool| MobUpdate::Move {
                 id,
+                ty: super::types_gen::id::PLAYER,
                 from: base,
                 to: cur,
                 pos: p,
@@ -589,7 +620,8 @@ impl PlayerTracker {
                 self.was_riding = false;
             }
             if yaw_n != self.head {
-                out.push(MobUpdate::Head { id, head_yaw: pos.yaw });
+                let at = Stance { ty: super::types_gen::id::PLAYER, pos: self.base, yaw: pos.yaw, pitch: pos.pitch, on_ground: pos.on_ground };
+                out.push(MobUpdate::Head { id, head_yaw: pos.yaw, at });
                 self.head = yaw_n;
             }
         }

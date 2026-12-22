@@ -1,7 +1,6 @@
 //! Random walk targets: ports of vanilla `RandomPos`, `DefaultRandomPos`, `LandRandomPos`,
 //! `AirRandomPos`, `HoverRandomPos`, `AirAndWaterRandomPos` and `GoalUtils`.
 
-use super::super::path::walk_type_static;
 use super::super::{Cx, Mob, Rng, fluid};
 use crate::data::blocks::{flag, registry};
 
@@ -145,7 +144,7 @@ pub fn not_stable(m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
 /// `GoalUtils.hasMalus` with `Mob.getPathfindingMalus`: the mob's own path costs, or its
 /// mount's when the mount says so (striders).
 pub fn has_malus(m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
-    let t = walk_type_static(cx.view, p[0], p[1], p[2], cx.dim.min_y);
+    let t = cx.view.walk_type(p[0], p[1], p[2], cx.dim.min_y);
     let of = m.controlled.as_deref().filter(|v| v.b.passengers_inherit_malus(v)).unwrap_or(m);
     of.ai.malus(t) != 0.0
 }
