@@ -269,13 +269,10 @@ fn layer(v: &Value) -> Result<(u32, String), String> {
     };
     let block: Result<String, String> = match field("block") {
         None => Err(format!("No key block in MapLike[{}]", gson(v))),
-        Some(Value::String(s)) => match id_error(s) {
-            Some(e) => Err(format!("Not a valid resource location: {s} {e}")),
-            None => {
-                let id = valid_id(s).unwrap_or_default();
-                if registry().block(&id).is_some() { Ok(id) } else { Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:block]: {id}")) }
-            }
-        },
+        Some(Value::String(s)) => crate::game::codec::identifier(s).and_then(|id| match registry().block(&id) {
+            Some(_) => Ok(id),
+            None => Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:block]: {id}")),
+        }),
         Some(other) => Err(format!("Not a string: {}", gson(other))),
     };
     match (height, block) {
@@ -306,21 +303,6 @@ fn structure_overrides(v: &Value) -> Option<Vec<String>> {
         Value::Array(items) => items.iter().map(|i| known(i.as_str()?)).collect(),
         _ => None,
     }
-}
-
-/// `Identifier`'s parse error for a bad id, None for a good one.
-fn id_error(s: &str) -> Option<String> {
-    let (ns, path) = match s.split_once(':') {
-        Some((n, p)) => (n, p),
-        None => ("", s),
-    };
-    if !ns.bytes().all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-')) {
-        return Some(format!("Non [a-z0-9_.-] character in namespace of location: {s}"));
-    }
-    if !path.bytes().all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'/')) {
-        return Some(format!("Non [a-z0-9/._-] character in path of location: {s}"));
-    }
-    None
 }
 
 /// The full id ("minecraft:" added), None when it is not a valid id.

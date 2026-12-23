@@ -325,8 +325,8 @@ pub fn identifier(s: &str) -> Result<String, String> {
     Ok(format!("{ns}:{path}"))
 }
 
-/// `StringEscapeUtils.escapeJava`.
-fn java_escape(s: &str) -> String {
+/// `StringEscapeUtils.escapeJava`, as `IdentifierException` does to its text.
+pub fn java_escape(s: &str) -> String {
     let mut out = String::new();
     for u in s.encode_utf16() {
         match u {
