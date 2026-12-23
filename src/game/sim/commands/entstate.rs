@@ -196,6 +196,25 @@ mod tests {
         assert!(holds(&mut s, "@a", "movement_affected_by:{block:{blocks:stone}}"));
     }
 
+    /// Whoever is teleported by command stands on what is there at once, before it moves.
+    #[test]
+    fn what_a_teleport_puts_under_somebody() {
+        let mut s = sim("teleport-footing");
+        let (_id, _rx) = join(&mut s, [0.5, -60.0, -6.5]);
+        s.console_command("setblock 5 -61 5 stone", false);
+        s.console_command("setblock 9 -61 9 stone", false);
+        for (c, tag) in [("summon pig 0.5 -60 0.5 {Tags:[a]}", "a"), ("summon item 0.5 -60 2.5 {Tags:[b],Item:{id:stone}}", "b")] {
+            s.console_command(c, false);
+            (0..3).for_each(|_| s.run_tick());
+            let who = format!("@e[tag={tag}]");
+            assert!(holds(&mut s, &who, "stepping_on:{block:{blocks:grass_block}}"), "{who}");
+            for at in [5, 9] {
+                s.console_command(&format!("tp {who} {at}.5 -60 {at}.5"), false);
+                assert!(holds(&mut s, &who, "stepping_on:{block:{blocks:stone}}"), "{who} at {at}");
+            }
+        }
+    }
+
     /// Things that do not live have no opinion about gliding, and small armour stands are
     /// babies.
     #[test]

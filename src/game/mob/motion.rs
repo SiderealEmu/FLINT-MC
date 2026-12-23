@@ -465,6 +465,12 @@ fn check_support(m: &mut Mob, v: &dyn BlockView, mv: Option<[f64; 3]>) {
     }
 }
 
+/// `Entity.setOnGround(true)`, without a move: it stands on what is there.
+pub fn stands(m: &mut Mob, v: &dyn BlockView) {
+    m.on_ground = true;
+    check_support(m, v, None);
+}
+
 /// `Entity.getOnPos(offset)`.
 pub fn on_pos(m: &Mob, v: &dyn BlockView, off: f32) -> [i32; 3] {
     if let Some(s) = m.support {

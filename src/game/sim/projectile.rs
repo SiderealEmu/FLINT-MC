@@ -3100,7 +3100,7 @@ impl Sim {
             _ => "item.trident.riptide_3",
         };
         let play = |sim: &mut Sim, from: i32, pos: [f64; 3]| match own {
-            Some(h) => sim.fx_sound(&h.id, 7, pos, 1.0, 1.0),
+            Some(h) => sim.fx_sound_from(from, &h.id, 7, pos),
             None => {
                 sim.sound_from(None, from, pos, sound, 1.0, 1.0, 7);
                 sim.broadcast_near(pos, 16.0, Event::Sound { java: "", bedrock: bedrock_sound(sound), pos, volume: 1.0, pitch: 1.0 });
