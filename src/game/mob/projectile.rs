@@ -1013,7 +1013,7 @@ impl Behavior for ProjectileBehavior {
                 set_crit(m, flag("crit"));
                 set_pierce_level(m, c.byte("PierceLevel").unwrap_or(0) as u8);
                 set_in_ground(m, flag("inGround"));
-                let last = c.get("inBlockState").and_then(crate::world::chunk::palette_entry);
+                let last = c.get("inBlockState").and_then(crate::world::chunk::state_of);
                 let p = proj_mut(m).unwrap();
                 p.life = c.short("life").unwrap_or(0) as i32;
                 p.last_state = last;

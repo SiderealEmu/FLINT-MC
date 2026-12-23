@@ -110,24 +110,21 @@ pub fn saved(p: &Player) -> Vec<(u8, f64, Vec<Modifier>)> {
     read_saved(&p.extra)
 }
 
+/// `AttributeModifier.CODEC`.
+pub fn read_modifier(t: &Tag) -> Option<Modifier> {
+    let m = t.as_compound()?;
+    let op = OPERATIONS.iter().position(|o| Some(*o) == m.str("operation"))? as u8;
+    Some(Modifier { id: super::codec::id(m.get("id")?).val?, amount: m.get("amount")?.as_f64()?, op })
+}
+
 fn read_saved(data: &Compound) -> Vec<(u8, f64, Vec<Modifier>)> {
     let Some(list) = data.list("attributes") else { return Vec::new() };
     let mut out = Vec::new();
     for t in list {
         let Some(c) = t.as_compound() else { continue };
         let Some(id) = c.get("id").and_then(crate::nbt::Tag::as_str).and_then(by_name) else { continue };
-        let base = c.get("base").and_then(crate::nbt::Tag::as_f64).unwrap_or(player_default(id));
-        let mods = c
-            .list("modifiers")
-            .unwrap_or(&[])
-            .iter()
-            .filter_map(|m| {
-                let m = m.as_compound()?;
-                let op = OPERATIONS.iter().position(|o| Some(*o) == m.get("operation").and_then(crate::nbt::Tag::as_str))? as u8;
-                Some(Modifier { id: m.get("id")?.as_str()?.to_string(), amount: m.get("amount")?.as_f64()?, op })
-            })
-            .collect();
-        out.push((id, base, mods));
+        let base = c.get("base").and_then(crate::nbt::Tag::as_f64).unwrap_or(0.0);
+        out.push((id, base, c.list("modifiers").unwrap_or(&[]).iter().filter_map(read_modifier).collect()));
     }
     out
 }

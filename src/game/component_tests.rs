@@ -4,7 +4,6 @@
 
 use super::effect::{self, Effect};
 use super::item::ItemStack;
-use super::item_defaults::same;
 use super::predicate::{self, Bounds, ItemPred, tag_members};
 use crate::nbt::{Compound, Tag};
 use std::borrow::Cow;
@@ -80,7 +79,7 @@ fn explosion(want: &Tag, have: &Tag) -> bool {
 
 /// A page's text is the one asked for.
 fn page(want: &Tag, have: &Tag) -> bool {
-    have.as_compound().and_then(|c| c.get("raw")).is_some_and(|raw| same(raw, want))
+    have.as_compound().and_then(|c| c.get("raw")).is_some_and(|raw| raw == want)
 }
 
 fn modifier(want: &Tag, have: &Tag) -> bool {
@@ -160,7 +159,7 @@ pub fn component(kind: &str, want: &Tag, get: Get) -> bool {
 
 /// Exact values and tests together (`DataComponentMatchers`).
 pub fn matchers(exact: Option<&Compound>, tests: &[predicate::CompPred], get: Get) -> bool {
-    exact.is_none_or(|c| c.0.iter().all(|(k, v)| get(short(k)).is_some_and(|have| same(&have, v)))) && tests.iter().all(|t| component(short(&t.ty), &t.value, get))
+    exact.is_none_or(|c| c.0.iter().all(|(k, v)| get(short(k)).is_some_and(|have| *have == *v))) && tests.iter().all(|t| component(short(&t.ty), &t.value, get))
 }
 
 /// `ItemPredicate.matches`.

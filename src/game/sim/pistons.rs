@@ -526,7 +526,7 @@ impl Sim {
             return;
         }
         let Some(be) = self.world.block_entity(p[0], p[1], p[2]) else { return };
-        let moved = be.get("blockState").and_then(crate::world::chunk::palette_entry).unwrap_or(crate::data::generated::AIR);
+        let moved = be.get("blockState").and_then(crate::world::chunk::state_of).unwrap_or(crate::data::generated::AIR);
         let dir = be.int("facing").filter(|d| (0..6).contains(d)).map_or(DOWN, |d| d as u8);
         let progress = match be.get("progress") {
             Some(Tag::Float(f)) => *f,

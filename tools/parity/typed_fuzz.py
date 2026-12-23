@@ -62,6 +62,8 @@ def named(x):
     # (The reader of texts takes the four numbers of one for a list of texts.)
     x = re.sub(r'\{"extra": \["([0-9a-f]+)", "([0-9a-f]+)", "([0-9a-f]+)"\], "text": "([0-9a-f]+)"\}', ours, x)
     x = re.sub(r"\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", ours, x)
+    if "waypoint.list.success" in x:  # (In the order of a set keyed by entity ids.)
+        x = f"{x[:x.index('with')]} {sorted(re.findall(r'"click_event".*?"insertion": "[^"]*"', x))}"
     x = re.sub(r'(time\.query\.gametime", "with": \[)[0-9.]*', r"\1", x)
     return re.sub(r'(version\.build_time", "with": \[)"[^"]*"', r"\1", x)
 
@@ -85,7 +87,7 @@ def left(v, f):
         return re.split("=", x, maxsplit=1)[0]
 
     def counts(x, others):
-        _, n, x = (x + "  ").split(" ", 2)
+        _, n, x = (y.rstrip() for y in (x + "  ").split(" ", 2))
         if n == "set_entity_data" and x.startswith("pig 20="):
             return False  # (Which sounds it makes, by chance.)
         if reborn and n in ANEW or n == "set_entity_data" and x.endswith("_display 8=0"):
@@ -117,7 +119,7 @@ def in_order(x):
         mode = ("player_info_update", "game_event", "player_abilities")
         x = sorted({line for line in x if any(m in line for m in mode)}) + [line for line in x if not any(m in line for m in mode)]
     # A new team with a name to show: vanilla tells it without, and then with.
-    x = re.sub(r"(\w+ set_player_team b'[^\n]*' )0 is [^\n]*\n([^\n]*\n)?\s*\1(2 is [^\n]*) b''", r"\g<1>0 is\3 b'\\x00'", "\n".join(x)).replace("0 is2 is", "0 is").split("\n")
+    x = re.sub(r"((?:Ann|Bob) set_player_team b'[^\n]*' )0 is [^\n]*\n([^\n]*\n)?\s*\1(2 is [^\n]*) b''", r"\g<1>0 is\3 b'\\x00'", "\n".join(x)).replace("0 is2 is", "0 is").split("\n")
     # Recipes come in packets of any size.
     for who in ("Ann", "Bob"):
         key = f"{who} recipe_book_add "

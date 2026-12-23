@@ -923,6 +923,40 @@ def raids(p):
     p.do("difficulty normal", f"effect clear {NAME}")
 
 
+@scene("channeled_lightning")
+def seldom(p):
+    p.do("weather thunder")
+    for name, more in (("lightning called", []), ("lightning called on two", ["summon cow 1.7 -60 3.5 {NoAI:1b,Tags:[other]}"])):
+        if only(name):
+            p.begin("summon pig 0.5 -60 3.5 {NoAI:1b,Tags:[it],Health:100f,attributes:[{id:max_health,base:100}]}", *more)
+            p.hold("trident[enchantments={channeling:1}]")
+            p.stand(0.5, -60.0, -3.5, 0.0, 8.0)
+            p.do(f"advancement revoke {NAME} everything")
+            p.use(0.0, 8.0)
+            p.wait(14)
+            p.release()
+            p.end(name, "channeled_lightning", "lightning_strike", "player_hurt_entity", wait=50, light=False, skip=("inventory_changed", "using_item"), but=("damage: ", "entity: fell"))
+    p.do("weather clear", "fill -4 -60 -1 6 -58 8 air")
+    p.begin()
+    p.hold("stick 3")
+    p.stand(0.5, -60.0, -3.5, 0.0, 90.0)
+    p.do(f"advancement revoke {NAME} everything")
+    p.both(lambda b: b.drop_one())
+    p.end("own thing picked up", "thrown_item_picked_up_by_player", wait=60)
+    p.begin("summon pig 3.5 -60 0.5 {NoAI:1b,Tags:[it],UUID:[I;1,2,3,4]}")
+    p.do("summon item 0.5 -60 -3.5 {Item:{id:apple,count:3},Thrower:[I;1,2,3,4]}")
+    p.end("a pig's thing picked up", "thrown_item_picked_up_by_player", "inventory_changed", wait=15)
+    who = [struct.unpack(">i", uuid.UUID(WHO).bytes[i:i + 4])[0] for i in range(0, 16, 4)]
+    liked = f"liked_player:{{value:[I;{','.join(map(str, who))}]}}"
+    for name, block, more in (("an allay at a note block", "note_block", ",liked_noteblock:{value:{dimension:overworld,pos:[I;2,-60,0]}},liked_noteblock_cooldown_ticks:{value:600}"), ("an allay with a stick", "stone", "")):
+        if only(name):
+            p.begin(f"setblock 2 -60 0 {block}")
+            p.do(f"summon allay 1.5 -59 -1.5 {{Tags:[it],Inventory:[{{id:stick,count:1}}],Brain:{{memories:{{{liked}{more}}}}}}}")
+            # (Where it flies meanwhile is chance.)
+            p.end(name, "allay_drop_item_on_block", wait=80, skip=("inventory_changed",), light=False)
+    p.do("setblock 2 -60 0 air")
+
+
 def main():
     if len(sys.argv) > 3 and sys.argv[1] == "pack":
         return pack(sys.argv[2:4])

@@ -3,6 +3,7 @@
 
 use super::arm::Motion;
 use super::*;
+use crate::game::component_format::component;
 use crate::game::mob::decor::mannequin::{self, PARTS};
 use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types_gen::{attr, base, id as ty, meta};
@@ -56,7 +57,7 @@ fn profile(plugin: &str, npc: &pl::Npc, of: uuid::Uuid) -> Result<Compound, Stri
         pl::NpcSkin::Player(name) => {
             let mut c = Compound::new();
             c.insert("name", text(name));
-            if name.is_empty() || mannequin::read_profile(&text(name)).is_none() {
+            if name.is_empty() || component("profile", &text(name)).err.is_some() {
                 return Err(format!("\"{name}\" is no player's name"));
             }
             c
@@ -78,7 +79,7 @@ fn profile(plugin: &str, npc: &pl::Npc, of: uuid::Uuid) -> Result<Compound, Stri
             }
             let mut c = whole(of);
             c.insert("properties", Tag::List(10, vec![Tag::Compound(p)]));
-            if value.is_empty() || mannequin::read_profile(&Tag::Compound(c.clone())).is_none() {
+            if value.is_empty() || component("profile", &Tag::Compound(c.clone())).err.is_some() {
                 return Err("those textures are none, or too long".into());
             }
             c

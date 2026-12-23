@@ -20,21 +20,9 @@ pub struct Transformation {
 
 pub const IDENTITY: Transformation = Transformation { translation: [0.0; 3], left: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3], right: [0.0, 0.0, 0.0, 1.0] };
 
-/// A list of numbers of any kind as floats (`Codec.FLOAT.listOf()` reads lists and
-/// number arrays alike).
-fn floats(t: &Tag) -> Option<Vec<f32>> {
-    match t {
-        Tag::List(_, l) => l.iter().map(|x| x.as_f64().map(|v| v as f32)).collect(),
-        Tag::IntArray(a) => Some(a.iter().map(|&v| v as f32).collect()),
-        Tag::LongArray(a) => Some(a.iter().map(|&v| v as f32).collect()),
-        Tag::ByteArray(a) => Some(a.iter().map(|&v| v as i8 as f32).collect()),
-        _ => None,
-    }
-}
-
-fn vec3(t: &Tag) -> Option<[f32; 3]> {
-    let v = floats(t)?;
-    (v.len() == 3).then(|| [v[0], v[1], v[2]])
+/// So many floats; of too many the first count.
+fn floats<const N: usize>(t: &Tag) -> Option<[f32; N]> {
+    crate::game::codec::floats(t, N).val?.try_into().ok()
 }
 
 /// `Quaternionf.normalize` (a zero quaternion turns into NaNs, as in vanilla).
@@ -57,12 +45,9 @@ fn cos_from_sin(sin: f32, angle: f32) -> f32 {
 
 /// `ExtraCodecs.QUATERNIONF`: four numbers (normalised), or an angle about an axis.
 fn quat(t: &Tag) -> Option<[f32; 4]> {
-    if let Some(v) = floats(t) {
-        return (v.len() == 4).then(|| normalize([v[0], v[1], v[2], v[3]]));
-    }
-    let c = t.as_compound()?;
+    let Tag::Compound(c) = t else { return floats(t).map(normalize) };
     let angle = c.get("angle")?.as_f64()? as f32;
-    let axis = vec3(c.get("axis")?)?;
+    let axis: [f32; 3] = floats(c.get("axis")?)?;
     // `new AxisAngle4f(angle, axis)`, then `new Quaternionf(axisAngle)`.
     const TAU: f32 = (std::f64::consts::PI * 2.0) as f32;
     let angle = (if (angle as f64) < 0.0 { TAU + angle % TAU } else { angle }) % TAU;
@@ -76,16 +61,13 @@ fn quat(t: &Tag) -> Option<[f32; 4]> {
 pub fn read(t: &Tag) -> Option<Transformation> {
     if let Tag::Compound(c) = t {
         return Some(Transformation {
-            translation: vec3(c.get("translation")?)?,
+            translation: floats(c.get("translation")?)?,
             left: quat(c.get("left_rotation")?)?,
-            scale: vec3(c.get("scale")?)?,
+            scale: floats(c.get("scale")?)?,
             right: quat(c.get("right_rotation")?)?,
         });
     }
-    let v = floats(t)?;
-    if v.len() != 16 {
-        return None;
-    }
+    let v: [f32; 16] = floats(t)?;
     // `setRowColumn(i >> 2, i & 3)`: m[column][row].
     let mut m = [[0.0f32; 4]; 4];
     for (i, &x) in v.iter().enumerate() {
