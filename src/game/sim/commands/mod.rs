@@ -263,6 +263,8 @@ pub(super) struct CmdState {
     /// Mobs taken out of the world to be saved (a chunk unloading, a mount leaving with its
     /// rider), until the sweep of removed mobs has seen them: they keep their scores.
     pub saved_away: std::collections::HashSet<i32>,
+    /// Killed mobs whose scores are gone already, until that sweep.
+    pub scoreless: rustc_hash::FxHashSet<i32>,
 }
 
 /// What runs a command for one source.
@@ -400,6 +402,7 @@ impl CmdState {
             empty_ticks: 0,
             conns: HashMap::new(),
             saved_away: Default::default(),
+            scoreless: Default::default(),
             block: None,
             given: None,
             for_plugins: Vec::new(),

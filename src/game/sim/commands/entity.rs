@@ -554,9 +554,11 @@ impl Sim {
                 self.hurt(id, f32::MAX, DamageKind::Kill, None, 0.0);
             } else if self.mob(id).is_some() {
                 self.hurt_mob(id, f32::MAX, DamageKind::Kill, None);
+                self.scores_killed(id);
             } else if let Some(e) = self.remove_light(id) {
                 self.game_event(GameEvent::EntityDie, e.pos, GameCtx::by(id));
                 gone[self.dim().index()].push(id);
+                self.keep_gone(id, e);
             }
             tr.track(id, 1);
         }

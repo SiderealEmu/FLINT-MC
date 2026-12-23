@@ -163,6 +163,7 @@ impl Sim {
             if let Body::Item { stack, .. } = &e.body {
                 self.item_destroyed(pos, stack);
             }
+            self.keep_gone(id, e);
         }
         true
     }
