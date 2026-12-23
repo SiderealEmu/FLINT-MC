@@ -1775,8 +1775,9 @@ identity, so a login naming a player who is already on the console is taken as a
   into them (enchanted beyond measure, worn, repaired before, named, with a repair material of
   their own) and compares what comes out, what it costs and what stays. 90 rounds, 1,440 tries,
   take a minute and find no difference.
-- **Does a newcomer on Bedrock see the same?** `bedrock_diff watch`
-  ([README](../tools/bedrock_diff/README.md)) lets a Bedrock player watch any of these random tests,
+- **Does a newcomer see the same?** `bedrock_diff watch`
+  ([README](../tools/bedrock_diff/README.md)) for Bedrock and
+  [`tools/parity/watch.py`](../tools/parity/watch.py) for Java let a player watch any of these tests,
   or a crowd of every mob to which things happen
   ([`tools/parity/crowd.py`](../tools/parity/crowd.py)), and compares all it was told with what a
   second player is told who joins afterwards.
