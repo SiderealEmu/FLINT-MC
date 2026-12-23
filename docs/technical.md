@@ -1233,6 +1233,8 @@ what it sends.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
+  A clock runs during each call (`src/plugin/times.rs`): `/plugins times` adds up the last
+  1,200 ticks, and a plugin that waits for another one's answer is not charged for it.
   Which plugins run together, and in which order, is worked out by Flint
   (`src/plugin/fit.rs`) from what each says about itself: the plugins it needs or can use
   with their versions, what it does not go with, what it offers, and whether it wants to be

@@ -92,6 +92,9 @@ pub struct Record {
     view_max: i32,
     /// The client has the pack that gives it Java's look.
     java_look: bool,
+    /// The pack that draws pictures, if the client has it: its id (another server may have
+    /// another one, which this client does not).
+    pictures: String,
     /// A plugin held the player still: the client leaves its walking keys alone until it is told.
     held_still: bool,
 }
@@ -426,6 +429,7 @@ impl Conn {
             view_asked: self.tune.tuner.asked().0,
             view_max: self.tune.tuner.asked().1,
             java_look: self.java_look,
+            pictures: if self.titles.on { pictures::pack().id.to_string() } else { String::new() },
             held_still: self.flight.still,
         }
     }
@@ -448,6 +452,8 @@ impl Conn {
         self.events = Some(events);
         self.java_look = rec.java_look;
         self.tell_look();
+        self.titles.on = !rec.pictures.is_empty() && rec.pictures == pictures::pack().id.to_string();
+        self.tell_pictures();
         if rec.dim != join.dim.key() {
             // The save puts the player somewhere the client is not: only a fresh join
             // can show that.
