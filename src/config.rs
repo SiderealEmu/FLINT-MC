@@ -413,7 +413,7 @@ pub struct PluginsConfig {
     /// How big each plugin's database may grow (MB).
     pub database_max_mb: u32,
     /// `[plugins.network]`: plugin id (or `*`, every plugin) to the hosts it may send web
-    /// requests to. Plugins have no network access without an entry.
+    /// requests and open web sockets to. Plugins have no network access without an entry.
     pub network: std::collections::BTreeMap<String, Vec<String>>,
     /// `[plugins.web]`: plugin id to the address its web site is shown on. Plugins show no
     /// web site without an entry.
@@ -832,7 +832,7 @@ java_pack_url = ""
 database_max_mb = 256
 
 # Plugins have no network access unless you list, for a plugin's id, the hosts it may send
-# web requests to ("*" as the id: every plugin). "host" allows the usual port only;
+# web requests and open web sockets to ("*" as the id: every plugin). "host" allows the usual port only;
 # "host:8080", "host:*" and "*.example.org" work too. A "*" pattern never reaches this
 # machine or your local network: write such a host out in full to allow it.
 [plugins.network]

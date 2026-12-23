@@ -133,6 +133,12 @@ impl Sim {
         }
     }
 
+    /// The same of a mob: the player who hit it lately, else the mob that did.
+    pub(in crate::game::sim) fn mob_kill_credit(&self, m: &mob::Mob) -> Option<i32> {
+        let credit = m.last_hurt_by_player.filter(|_| m.last_hurt_by_player_time > 0).map(|(p, _)| p).or(m.last_hurt_by_mob);
+        credit.filter(|&c| c != m.id && (self.players.contains_key(&c) || self.mob(c).is_some()))
+    }
+
     /// `resolvePlayerResponsibleForDamage`: a player, or the owner of a tame wolf.
     pub(in crate::game::sim) fn player_to_blame(&mut self, id: i32, attacker: i32, now: u64) {
         let by = if self.players.contains_key(&attacker) {
@@ -212,9 +218,7 @@ impl Sim {
         let mut log = log.unwrap_or_default();
         let now = self.world.game_time() as u32;
         log.recheck(now, true);
-        // `getKillCredit`: the player who hit it lately, else the mob that did.
-        let credit = m.last_hurt_by_player.filter(|_| m.last_hurt_by_player_time > 0).map(|(p, _)| p).or(m.last_hurt_by_mob);
-        let credit = credit.filter(|&c| c != id && (self.players.contains_key(&c) || self.mob(c).is_some())).map(|c| self.display_name(c));
+        let credit = self.mob_kill_credit(m).map(|c| self.display_name(c));
         let message = log.death_message(self.display_name(id), credit);
         if let Some(o) = owner.and_then(|o| self.players.get(&o)) {
             o.send(Event::Message { text: Arc::new(message.clone()), overlay: false });

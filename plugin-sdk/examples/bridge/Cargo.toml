@@ -1,0 +1,14 @@
+[package]
+name = "bridge"
+version = "0.1.0"
+edition = "2024"
+description = "Links the chat with another service through a web socket"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }
