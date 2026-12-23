@@ -137,10 +137,10 @@ pub struct Engine {
     /// Positions whose blocks changed and are not sent yet (vanilla sends each changed block
     /// once, with its state at that moment, after the tick's block work).
     pub pending: Vec<P>,
-    pub pending_set: HashSet<P>,
+    pub pending_set: rustc_hash::FxHashSet<P>,
     /// Of those, the ones that held water before the change (`WAS_*` bits, looked up only):
     /// Bedrock clients keep water in a second block layer that has to be sent as well.
-    pub pending_water: HashMap<P, u8>,
+    pub pending_water: rustc_hash::FxHashMap<P, u8>,
     /// Queued block events (vanilla `blockEvent`): position, block, two parameters.
     pub block_events: VecDeque<(P, u16, i32, i32)>,
     /// Shulker boxes that are open or moving: how many tenths open, and whether opening.
@@ -148,7 +148,7 @@ pub struct Engine {
     /// Redstone torches toggled in the last 60 ticks (burnout), with the game time.
     pub torch_toggles: VecDeque<(P, u64)>,
     /// Comparator output signals (their block entity's `OutputSignal`).
-    pub comparators: HashMap<P, i32>,
+    pub comparators: rustc_hash::FxHashMap<P, i32>,
     /// Vanilla `RedstoneWireBlock.shouldSignal` turned off: wires give no power while a wire
     /// works out its own.
     pub no_wire_signal: bool,
@@ -191,13 +191,13 @@ impl Sim {
 
     #[inline]
     pub(super) fn bs(&self, p: P) -> u16 {
-        self.world.get_block(p[0], p[1], p[2])
+        self.world.block_near(&self.near, p[0], p[1], p[2])
     }
 
     /// What power goes through there (`World::unlidded`).
     #[inline]
     pub(super) fn carrier(&self, p: P) -> u16 {
-        self.world.unlidded(p[0], p[1], p[2])
+        self.world.unlidded(&self.near, p[0], p[1], p[2])
     }
 
     /// What things lean on there (`World::support`).

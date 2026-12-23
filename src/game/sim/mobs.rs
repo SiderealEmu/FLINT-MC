@@ -342,7 +342,7 @@ fn summoned(m: &mut Mob, saved: &crate::nbt::Compound, pos: [f64; 3]) {
     // `snapTo` on something that hangs: it takes the block that holds the spot.
     mob::decor::moved_to(m);
     if saved.get("UUID").is_none() {
-        m.uuid = Uuid::new_v4();
+        m.uuid = crate::game::ids::new_uuid();
     }
     m.spawn_reason = SpawnReason::Command;
 }

@@ -565,6 +565,8 @@ mod tests {
         let values = b.strs();
         assert_eq!((b.uvar(), b.uvar()), (0, 0));
         let lists: Vec<(String, Vec<String>)> = (0..b.uvar()).map(|_| (b.str(), (0..b.uvar()).map(|_| values[b.u32() as usize].clone()).collect())).collect();
+        // (A client may not survive a list or a word of nothing.)
+        assert!(values.iter().all(|v| !v.is_empty()) && lists.iter().all(|l| !l.0.is_empty() && !l.1.is_empty()));
         assert_eq!(b.uvar(), 0);
         let mut raw = Vec::new();
         for _ in 0..b.uvar() {

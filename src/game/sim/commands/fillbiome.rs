@@ -21,7 +21,7 @@ impl Sim {
             return Err(CmdError::key("commands.fillbiome.no_changes"));
         }
         let args = [total as i64, min[0] as i64, min[1] as i64, min[2] as i64, max[0] as i64, max[1] as i64, max[2] as i64].iter().map(|v| t(&v.to_string())).collect();
-        self.ok(src, Text::tr("commands.fillbiome.success.count", args), true);
+        ok!(self, src, Text::tr("commands.fillbiome.success.count", args), true);
         Ok(total as i32)
     }
 

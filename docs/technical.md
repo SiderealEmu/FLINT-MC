@@ -824,7 +824,9 @@ what it sends.
   modifiers, also in `execute if items`), `/recipe`, `/loot` and `/forceload` (saved in
   `chunk_tickets.dat`; forced chunks keep loaded and run their block ticks). Entity commands and selectors (`@e`, `type=`, `nbt=`...) reach mobs too.
   Java gets vanilla's command tree for the player's level; Bedrock gets a matching command
-  list. RCON speaks vanilla's protocol.
+  list with the names of items, blocks, mobs, effects, sounds and so on, and of this world's
+  teams, objectives, boss bars and functions, which are told again when they change. RCON
+  speaks vanilla's protocol.
 - Data packs and functions: packs in the world's `datapacks` folder (folders or zip files,
   with `pack.mcmeta` overlays) are enabled like vanilla (level.dat `DataPacks`, new packs
   switched on). Their `.mcfunction` files run with `/function`, macros (`$` lines with

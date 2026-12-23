@@ -14,7 +14,9 @@ use crate::command::snbt;
 use crate::nbt::{Compound, Tag};
 use parking_lot::RwLock;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::OnceLock;
+use rustc_hash::FxHashMap;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, OnceLock};
 
 pub type DR<T> = Result<T, String>;
 
@@ -24,6 +26,49 @@ pub type DR<T> = Result<T, String>;
 fn packs() -> &'static RwLock<BTreeMap<String, Tag>> {
     static P: OnceLock<RwLock<BTreeMap<String, Tag>>> = OnceLock::new();
     P.get_or_init(|| RwLock::new(BTreeMap::new()))
+}
+
+/// Counts the changes of `packs`.
+static PACKS_LOAD: AtomicU64 = AtomicU64::new(0);
+
+/// What the entries of one registry say, each read when it is first asked for: data packs test
+/// their conditions many times a tick.
+pub struct Entries<T> {
+    dir: &'static str,
+    read: fn(&Tag) -> DR<T>,
+    known: RwLock<Option<Known<T>>>,
+}
+
+/// What was read from one load of the data packs and their tags. (None: there is no such entry, or
+/// it makes no sense.)
+struct Known<T> {
+    load: (u64, u64),
+    entries: FxHashMap<String, Option<Arc<T>>>,
+}
+
+pub static CONDITIONS: Entries<Cond> = Entries { dir: "predicate", read: condition, known: RwLock::new(None) };
+pub static FLOATS: Entries<FloatP> = Entries { dir: "context_float_provider", read: float_provider, known: RwLock::new(None) };
+pub static INTS: Entries<IntP> = Entries { dir: "context_int_provider", read: int_provider, known: RwLock::new(None) };
+
+impl<T> Entries<T> {
+    pub fn get(&self, id: &str) -> Option<Arc<T>> {
+        // (These come first: what changes while an entry is read makes it an old one.)
+        let load = (PACKS_LOAD.load(Relaxed), crate::data::items::overlay_load());
+        if let Some(k) = &*self.known.read()
+            && k.load == load
+            && let Some(e) = k.entries.get(id)
+        {
+            return e.clone();
+        }
+        let e = registry_entry(self.dir, id).and_then(|t| (self.read)(&t).ok()).map(Arc::new);
+        let mut known = self.known.write();
+        let k = known.get_or_insert_with(|| Known { load, entries: Default::default() });
+        if k.load != load {
+            *k = Known { load, entries: Default::default() };
+        }
+        k.entries.insert(id.to_string(), e.clone());
+        e
+    }
 }
 
 /// The registries whose data-pack entries are kept here.
@@ -40,6 +85,7 @@ pub fn set_pack_entries(files: BTreeMap<String, serde_json::Value>) {
     static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let first = !LOADED.swap(true, std::sync::atomic::Ordering::Relaxed);
     let mut p = packs().write();
+    PACKS_LOAD.fetch_add(1, Relaxed);
     p.retain(|k, _| !first && world_registry(k));
     for (k, v) in files {
         if first || !world_registry(&k) {
@@ -55,7 +101,9 @@ pub fn pack_entries() -> BTreeMap<String, Tag> {
 
 /// Put back what `pack_entries` returned.
 pub fn restore_pack_entries(saved: BTreeMap<String, Tag>) {
-    *packs().write() = saved;
+    let mut p = packs().write();
+    PACKS_LOAD.fetch_add(1, Relaxed);
+    *p = saved;
 }
 
 /// A registry entry from the data packs or the vanilla data, as NBT.
@@ -1472,6 +1520,33 @@ mod tests {
 
     fn parse(s: &str) -> Tag {
         snbt::parse_str(s).unwrap()
+    }
+
+    #[test]
+    fn an_entry_is_read_once_for_each_load_of_the_data_packs() {
+        let put = |chance: Option<f32>| {
+            let mut p = packs().write();
+            match chance {
+                Some(c) => p.insert("predicate/read_once:a".into(), snbt::parse_str(&format!("{{type:random_chance,chance:{c}}}")).unwrap()),
+                None => p.remove("predicate/read_once:a"),
+            };
+        };
+        let loaded = || PACKS_LOAD.fetch_add(1, Relaxed);
+        let chance = || match CONDITIONS.get("read_once:a").as_deref() {
+            Some(Cond::RandomChance(p)) => Some(format!("{p:?}")),
+            _ => None,
+        };
+        assert_eq!(chance(), None);
+        put(Some(0.25));
+        loaded();
+        let first = chance();
+        assert!(first.is_some());
+        put(Some(0.5));
+        loaded();
+        assert!(chance().is_some_and(|c| Some(c) != first));
+        put(None);
+        loaded();
+        assert_eq!(chance(), None);
     }
 
     #[test]

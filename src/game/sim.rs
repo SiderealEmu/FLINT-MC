@@ -149,6 +149,8 @@ mod entity_save;
 mod stacks;
 #[cfg(test)]
 mod entity_save_tests;
+#[cfg(test)]
+mod command_tests;
 mod stance;
 pub(in crate::game) mod explosion;
 pub(in crate::game) mod falling;
@@ -206,6 +208,7 @@ mod mob_fall_tests;
 #[cfg(test)]
 mod melee_tests;
 mod moblist;
+pub(in crate::game) mod tagged;
 mod picture;
 pub(in crate::game) mod sections;
 mod mobs;
@@ -692,14 +695,18 @@ impl Entity {
     /// How far players are sent it, in chunks: its type's vanilla `clientTrackingRange`
     /// (items and orbs 6, falling blocks and lit TNT 10).
     fn tracking(&self) -> i32 {
+        mob::types::get(self.ty()).tracking as i32
+    }
+
+    /// Its type's number.
+    fn ty(&self) -> u16 {
         use mob::types_gen::id;
-        let ty = match self.body {
+        match self.body {
             Body::Item { .. } => id::ITEM,
             Body::Xp { .. } => id::EXPERIENCE_ORB,
             Body::Falling(_) => id::FALLING_BLOCK,
             Body::Tnt(_) => id::TNT,
-        };
-        mob::types::get(ty).tracking as i32
+        }
     }
 
     fn snapshot(&self, id: i32) -> EntitySnapshot {
@@ -722,9 +729,14 @@ impl Entity {
     }
 }
 
+/// Live block inventories by place.
+type Containers = rustc_hash::FxHashMap<[i32; 3], BlockInv>;
+
 struct Sim {
     /// The active level's world (see levels.rs).
     world: Arc<World>,
+    /// The chunks of it that this turn has read blocks of (`Sim::bs`).
+    near: crate::world::Near,
     s: Settings,
     /// Everyone online; iterating yields the active level's players (levels.rs).
     players: Players,
@@ -741,7 +753,7 @@ struct Sim {
     online: Arc<AtomicUsize>,
     any_moved: bool,
     /// Live block inventories (loaded while a screen is open on them).
-    containers: HashMap<[i32; 3], BlockInv>,
+    containers: Containers,
     /// Players with each block's screen open (lids, sounds, barrels' open state).
     openers: HashMap<[i32; 3], u16>,
     /// Block entities working on their own this tick (furnaces, brewing stands) near players,
@@ -751,7 +763,7 @@ struct Sim {
     /// The world's ticker list version last looked at.
     tickers_seen: u32,
     /// Containers a hopper made live, with the tick it last touched them.
-    hopper_used: HashMap<[i32; 3], u64>,
+    hopper_used: rustc_hash::FxHashMap<[i32; 3], u64>,
     /// Dropped items by the block they are in, and the tick that was worked out on.
     item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
     /// Map data loaded so far.
@@ -932,6 +944,8 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                 sim.players.ring(None);
             }
         }
+        // (While the game sleeps, chunks may unload.)
+        sim.near.forget();
         // The watchdog (max_tick_time) only counts the time spent inside a step.
         sim.cmd.control.end();
         let now = sim.tick_period();
@@ -990,7 +1004,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
+        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Default::default(), containers: Default::default(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -2540,6 +2554,7 @@ impl Sim {
         // `/debug` and `/perf` start here; replies from background work are handed over.
         self.prof_tick_start();
         self.tick += 1;
+        self.world.look_at_clock();
         self.turns_due = true;
         let started = std::time::Instant::now();
         self.tell_tick_times(started);
@@ -3354,6 +3369,7 @@ impl Sim {
         for (id, mask) in inv_changed {
             self.adv_inventory_changed(id, mask);
         }
+        self.near.forget();
     }
 
     // ---------- mining ----------
@@ -4741,6 +4757,7 @@ impl Sim {
                     }
                 }
             }
+            drops.extend(std::mem::take(&mut p.inv.tack).into_iter().filter(|s| !s.is_empty() && !super::enchant_fx::prevents_drop(s)));
             p.inv.all_dirty();
             xp = p.death_xp();
             fx_xp = blow.attacker;
@@ -5178,7 +5195,7 @@ fn is_water(state: u16) -> bool {
 
 /// A screen's container slots, gathered from its sources in slot order (padded so every
 /// container slot exists even if a source went missing).
-fn gather(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collections::BTreeMap<i32, Box<mob::Mob>>, ender: &[ItemStack], guest: &[ItemStack], menu: &Menu) -> Vec<ItemStack> {
+fn gather(containers: &Containers, mobs: &std::collections::BTreeMap<i32, Box<mob::Mob>>, ender: &[ItemStack], guest: &[ItemStack], menu: &Menu) -> Vec<ItemStack> {
     if menu.sources.is_empty() {
         return Vec::new();
     }
@@ -5204,7 +5221,7 @@ fn gather(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collections::BTr
 
 /// A crafter screen's view of its block: the switched-off slots (for the slot rules) and the
 /// result preview of the grid (vanilla `CrafterMenu.refreshRecipeResult`).
-fn crafter_view(containers: &HashMap<[i32; 3], BlockInv>, menu: &mut Menu, cont: &[ItemStack]) {
+fn crafter_view(containers: &Containers, menu: &mut Menu, cont: &[ItemStack]) {
     if menu.kind != MenuKind::Crafter {
         return;
     }
@@ -5219,7 +5236,7 @@ fn crafter_view(containers: &HashMap<[i32; 3], BlockInv>, menu: &mut Menu, cont:
 }
 
 /// The current version of each of a player's screen sources.
-fn source_versions(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collections::BTreeMap<i32, Box<mob::Mob>>, p: &Player) -> Vec<u32> {
+fn source_versions(containers: &Containers, mobs: &std::collections::BTreeMap<i32, Box<mob::Mob>>, p: &Player) -> Vec<u32> {
     p.menu
         .sources
         .iter()

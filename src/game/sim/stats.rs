@@ -384,7 +384,7 @@ mod tests {
     fn scores_follow_their_statistic() {
         let mut s = sim("stats-scores");
         let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
-        let name = s.players[&id].snap.name.to_string();
+        let name = s.score_name(id);
         s.console_command("scoreboard objectives add jumps minecraft.custom:minecraft.jump", false);
         s.console_command("scoreboard objectives add hops custom:jump", false);
         s.console_command("scoreboard objectives add rest custom:time_since_rest", false);

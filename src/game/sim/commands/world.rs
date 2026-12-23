@@ -171,7 +171,7 @@ impl Sim {
         if !strict {
             self.update_neighbours_on_block_set(pos, old);
         }
-        self.ok(src, Text::tr("commands.setblock.success", vec![t(pos[0]), t(pos[1]), t(pos[2])]), true);
+        ok!(self, src, Text::tr("commands.setblock.success", vec![t(pos[0]), t(pos[1]), t(pos[2])]), true);
         Ok(1)
     }
 
@@ -246,7 +246,7 @@ impl Sim {
         if count == 0 {
             return Err(CmdError::key("commands.fill.failed"));
         }
-        self.ok(src, Text::tr("commands.fill.success", vec![t(count)]), true);
+        ok!(self, src, Text::tr("commands.fill.success", vec![t(count)]), true);
         Ok(count)
     }
 
@@ -326,7 +326,7 @@ impl Sim {
         if count == 0 {
             return Err(CmdError::key("commands.clone.failed"));
         }
-        self.ok(src, Text::tr("commands.clone.success", vec![t(count)]), true);
+        ok!(self, src, Text::tr("commands.clone.success", vec![t(count)]), true);
         Ok(count)
     }
 
@@ -408,7 +408,7 @@ impl Sim {
         let (yaw, pitch) = (wrap_degrees(rot[0]), rot[1].clamp(-90.0, 90.0));
         let to = crate::world::SpawnPoint { dim: self.dim(), pos, yaw, pitch };
         self.move_world_spawn(to);
-        self.ok(src, Text::tr("commands.setworldspawn.success", vec![t(pos[0]), t(pos[1]), t(pos[2]), jf(yaw), jf(pitch), t(self.dim().key())]), true);
+        ok!(self, src, Text::tr("commands.setworldspawn.success", vec![t(pos[0]), t(pos[1]), t(pos[2]), jf(yaw), jf(pitch), t(self.dim().key())]), true);
         Ok(1)
     }
 }

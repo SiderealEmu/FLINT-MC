@@ -13,7 +13,7 @@ pub(super) const UNLIMITED_AGE: i32 = -32768;
 #[derive(Clone, Default, Debug)]
 pub(super) struct More {
     /// Scoreboard tags (`/tag`).
-    pub tags: Vec<String>,
+    pub tags: super::tagged::Tags,
     /// The name, whether it always shows, the glowing outline and `Silent`, as clients are
     /// told them.
     pub look: EntityLook,
@@ -166,7 +166,7 @@ impl Entity {
                 c.insert("TicksFrozen", Tag::Int(m.frozen));
             }
             if !m.tags.is_empty() {
-                let mut tags = m.tags.clone();
+                let mut tags = m.tags.to_vec();
                 crate::nbt::java_set_order(&mut tags);
                 c.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
             }
@@ -245,7 +245,7 @@ impl Entity {
             glowing: on(c, "Glowing"),
         };
         let mut more = More {
-            tags: c.list("Tags").map_or_else(Vec::new, |l| l.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()),
+            tags: c.list("Tags").map_or_else(Default::default, |l| l.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()),
             look,
             frozen: c.int("TicksFrozen").unwrap_or(0) as i32,
             data: c.compound("data").filter(|d| !d.0.is_empty()).cloned(),

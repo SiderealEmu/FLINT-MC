@@ -187,7 +187,7 @@ pub struct Player {
     /// was last sent, and whether they changed since.
     pub attrs: Vec<super::attribute::Attr>,
     /// What the attributes count as worn (`lastEquipmentItems`, in the order of `equipment`).
-    pub worn: [ItemStack; 6],
+    pub worn: [ItemStack; 8],
     pub attr_values: [f64; super::attribute::COUNT],
     pub attrs_sent: Vec<super::attribute::Attr>,
     pub attrs_changed: bool,
@@ -478,7 +478,8 @@ impl Player {
     /// `LivingEntity.detectEquipmentUpdates`: what is worn and held counts for the attributes
     /// from the player's tick on, not from the moment it is put on.
     pub fn dress(&mut self) {
-        self.worn = self.equipment();
+        let mut worn = self.equipment().into_iter().chain(self.inv.tack.iter().cloned());
+        self.worn = std::array::from_fn(|_| worn.next().unwrap_or(ItemStack::EMPTY));
         self.refresh_attrs();
     }
 
@@ -486,7 +487,7 @@ impl Player {
     pub fn changed_clothes(&self) -> bool {
         let s = &self.inv.slots;
         let now = [self.inv.held(), &s[inventory::OFFHAND], &s[inventory::FEET], &s[inventory::LEGS], &s[inventory::CHEST], &s[inventory::HEAD]];
-        now.iter().zip(&self.worn).any(|(a, b)| *a != b)
+        now.into_iter().chain(&self.inv.tack).zip(&self.worn).any(|(a, b)| a != b)
     }
 
     /// What goes with the login and every respawn.
