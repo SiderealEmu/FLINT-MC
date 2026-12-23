@@ -41,6 +41,14 @@ pub fn bedrock(java: &str) -> (&str, f32, f32) {
     }
 }
 
+/// The Java ids of the sounds that Bedrock has too, and of plugins' own.
+pub fn names() -> Vec<String> {
+    let mut out: Vec<String> = table().keys().map(|k| k.to_string()).collect();
+    out.sort_unstable();
+    out.extend(crate::plugin::content::get().into_iter().flat_map(|c| c.sounds()).map(|s| s.id.clone()));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::bedrock;

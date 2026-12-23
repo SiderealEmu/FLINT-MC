@@ -1031,6 +1031,7 @@ impl Sim {
             let recipes = p.book.known.iter().map(|&r| (r, p.book.highlight.contains(&r))).collect();
             p.send(crate::game::Event::RecipeBook { settings: p.book.settings, recipes });
         }
+        self.resend_command_lists();
     }
 
     pub(super) fn cmd_reload(&mut self, _a: &Args, src: &Source) -> CResult<i32> {

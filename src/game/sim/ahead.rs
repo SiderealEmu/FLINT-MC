@@ -416,6 +416,9 @@ mod tests {
         fastrand::seed(11);
         let mut s = sim(name);
         s.mobs.luck.never = never;
+        // More mobs appear in chunks whose saved ones have been read, which takes a disk as many
+        // ticks as it likes: another world each time.
+        s.rules.set("spawn_mobs", 0);
         let mut rng = mob::Rng::seeded(5);
         for x in -30..30 {
             for z in -30..30 {

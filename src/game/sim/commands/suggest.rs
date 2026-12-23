@@ -5,6 +5,7 @@
 use super::*;
 use crate::command::args::ScoreHolder;
 use crate::command::dispatch;
+use crate::command::live::{Lists, Live};
 use crate::command::reader::short_id;
 use crate::command::suggest::{self as complete, Builder};
 use crate::command::tree::{Kind, Parser, Suggest};
@@ -176,6 +177,85 @@ impl Sim {
             _ => return false,
         }
         true
+    }
+
+    /// The names of this world a Bedrock client completes commands with (Java clients ask). With
+    /// `known`, what it was told before: lists that only change with the data packs stay.
+    pub(super) fn command_lists(&mut self, id: i32, known: Option<&Lists>) -> Option<Arc<Lists>> {
+        let p = self.players.get(&id).filter(|p| p.snap.edition == Edition::Bedrock)?;
+        let (uuid, name, clock) = (p.snap.uuid, p.snap.name.clone(), crate::world::dimtype::get(p.snap.dim).clock);
+        let level = self.cmd.admin.level(uuid, &name);
+        let everything = level > 0 || self.plugins.own_tree(uuid, level).is_some();
+        let me = self.score_name(id);
+        let (c, scores) = (&self.cmd, &self.cmd.scores);
+        let mut lists = Lists::default();
+        for list in Live::ALL {
+            if let Some(known) = known.filter(|_| list.of_packs()) {
+                lists.set(list, known.get(list).clone());
+                continue;
+            }
+            if !everything && list != Live::OpenTriggers {
+                continue;
+            }
+            let triggers = || scores.objectives.iter().filter(|o| o.criteria == "trigger").map(|o| &o.name);
+            let mut names: Vec<String> = match list {
+                Live::Objectives => scores.objectives.iter().map(|o| o.name.clone()).collect(),
+                Live::Triggers => triggers().cloned().collect(),
+                Live::OpenTriggers => {
+                    let mine = scores.scores.get(&me);
+                    triggers().filter(|o| mine.and_then(|m| m.get(*o)).is_some_and(|s| !s.locked)).cloned().collect()
+                }
+                Live::Teams => scores.teams.iter().map(|t| t.name.clone()).collect(),
+                Live::BossBars => c.bars.bars.iter().map(|x| x.id.clone()).collect(),
+                Live::Stopwatches => c.stopwatches.ids().cloned().collect(),
+                Live::Storage => c.storage.keys(),
+                Live::Sequences => self.sequences.names(),
+                Live::Whitelist => c.admin.whitelist.iter().map(|w| w.1.to_string()).collect(),
+                Live::Banned => c.admin.bans.iter().map(|x| x.target.clone()).collect(),
+                Live::BannedIps => c.admin.ip_bans.iter().map(|x| x.target.clone()).collect(),
+                Live::Operators => c.admin.ops.iter().map(|o| o.name.to_string()).collect(),
+                Live::Scheduled => c.fns.scheduled().into_iter().map(|s| s.to_string()).collect(),
+                Live::PacksOn => c.fns.selected.iter().map(|id| quoted(id)).collect(),
+                Live::PacksOff => {
+                    let f = &c.fns;
+                    f.packs.iter().filter(|p| p.features.within(f.features) && !f.selected.contains(&p.id)).map(|p| quoted(&p.id)).collect()
+                }
+                Live::TimeMarkers => clock.map(Self::time_markers).unwrap_or_default(),
+                Live::Timelines => clock.map(Self::timelines_of).unwrap_or_default(),
+                Live::Dimensions => Dim::all().map(|d| d.key().to_string()).collect(),
+                Live::Functions => c.fns.names().cloned().chain(c.fns.tag_names().map(|t| format!("#{t}"))).collect(),
+                Live::Templates => crate::world::worldgen::structure::template::ids(),
+            };
+            names.sort_unstable();
+            names.dedup();
+            lists.set(list, Arc::new(names));
+        }
+        Some(Arc::new(lists))
+    }
+
+    /// Every two seconds: tell Bedrock clients what changed in the names commands take.
+    pub(super) fn refresh_command_lists(&mut self) {
+        let due = |id: i32| self.tick.wrapping_add(id as u64) % 40 == 0;
+        let ids: Vec<i32> = self.players.all().filter(|p| p.snap.edition == Edition::Bedrock && due(p.snap.id)).map(|p| p.snap.id).collect();
+        for id in ids {
+            let known = self.cmd.conns.get(&id).and_then(|c| c.lists.clone());
+            let now = self.command_lists(id, known.as_deref());
+            if now == known {
+                continue;
+            }
+            self.cmd.conns.entry(id).or_default().lists = now.clone();
+            if let (Some(p), Some(now)) = (self.players.get(&id), now) {
+                p.send(Event::CommandLists(now));
+            }
+        }
+    }
+
+    /// Other data packs are in force: Bedrock clients get the whole list of commands again.
+    pub(super) fn resend_command_lists(&mut self) {
+        let ids: Vec<i32> = self.players.all().filter(|p| p.snap.edition == Edition::Bedrock).map(|p| p.snap.id).collect();
+        for id in ids {
+            self.send_commands(id);
+        }
     }
 
     /// `EntityArgument.getSuggestedEntities`: whom an argument before this one means.

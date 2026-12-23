@@ -2752,13 +2752,14 @@ impl Play {
             }
             Event::Message { text, overlay } => self.system_chat(text, *overlay),
             Event::ChatLine(line) => self.chat_line(line),
-            Event::Commands { level, tree } => {
+            Event::Commands { level, tree, .. } => {
                 self.commands = (*level, tree.clone());
                 self.send_commands(*level, tree.as_deref());
             }
             Event::ChatKey { uuid, key } => self.chat_key(uuid, key),
             Event::Distances { view, sim } => self.new_distances(*view, *sim),
             Event::Tags(body) => self.c.send(cb::UPDATE_TAGS, |b| b.bytes(body)),
+            Event::CommandLists(_) => {}
             Event::Suggestions { transaction, start, len, list } => self.send_suggestions(*transaction, *start, *len, list),
             Event::Kick(reason) => {
                 self.c.send(cb::DISCONNECT, |b| reason.write_java(b));

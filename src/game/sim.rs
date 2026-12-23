@@ -2329,7 +2329,9 @@ impl Sim {
             p.send(Event::YouDied { message: Arc::new(crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())])), at: p.spawn_info().death_place().unwrap_or_default() });
         }
         let level = self.cmd.admin.level(uuid, &name);
-        p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level) });
+        if edition == Edition::Java {
+            p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level), lists: None });
+        }
         if self.cmd.distances.is_some() {
             p.send(Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance });
         }
@@ -2369,6 +2371,9 @@ impl Sim {
             self.cmd.ips.insert(id, ip);
         }
         self.cmd.conns.insert(id, Default::default());
+        if edition == Edition::Bedrock {
+            self.send_commands(id);
+        }
         self.online.store(self.players.total(), Ordering::Relaxed);
         self.join_with_team(id);
         self.scoreboard_sync(id);

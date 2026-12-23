@@ -264,6 +264,7 @@ impl Sim {
         for id in asking {
             self.answer_suggestion(id);
         }
+        self.refresh_command_lists();
         // `absSnapTo`, each tick: whom a command turned further than once around is back within it.
         for p in self.players.all_mut().filter(|p| p.snap.pos.yaw.abs() >= 360.0) {
             p.snap.pos.yaw %= 360.0;
@@ -306,6 +307,8 @@ pub(in crate::game::sim) struct ConnState {
     /// A tab completion the client waits for, and whether it had one this tick.
     pub asked: Option<(i32, String)>,
     pub answered: bool,
+    /// The names of this world a Bedrock client was told of, to complete commands with.
+    pub lists: Option<Arc<crate::command::live::Lists>>,
 }
 
 impl Default for ConnState {
@@ -325,6 +328,7 @@ impl Default for ConnState {
             gone: false,
             asked: None,
             answered: false,
+            lists: None,
         }
     }
 }
