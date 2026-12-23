@@ -594,6 +594,7 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Skins that plugins give players while they play: their own, anybody's or signed ones (API 0.91)
 - [x] Music discs with songs of a plugin's own, goat horns with calls of its own, and paintings, on both
   editions (API 0.92); goat horns of data packs sound too
+- [x] Bans, the allow list, operators and the server's settings for plugins, and events for them (API 0.93)
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
