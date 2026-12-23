@@ -857,8 +857,10 @@ impl Sim {
     pub(super) fn send_commands(&mut self, id: i32) {
         // Plugin commands a player's permissions allow or forbid change their tree.
         let tree = self.command_tree_for(id);
+        let lists = self.command_lists(id, None);
+        self.cmd.conns.entry(id).or_default().lists = lists.clone();
         if let Some(p) = self.players.get(&id) {
-            p.send(Event::Commands { level: self.cmd.admin.level(p.snap.uuid, &p.snap.name), tree });
+            p.send(Event::Commands { level: self.cmd.admin.level(p.snap.uuid, &p.snap.name), tree, lists });
         }
     }
 
