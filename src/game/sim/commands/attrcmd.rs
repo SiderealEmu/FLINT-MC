@@ -129,13 +129,18 @@ impl Sim {
                 Ok(1)
             }
             (Some("base"), Some("reset")) => {
+                // (`AttributeMap.resetBaseValue`: one that nobody changed is not saved for that.)
                 let v = if player {
                     let d = attribute::player_default(at);
-                    self.edit_player_attr(target, at, |b, _| *b = d);
+                    if view.base != d {
+                        self.edit_player_attr(target, at, |b, _| *b = d);
+                    }
                     d
                 } else {
                     let d = self.mob(target).map(|m| m.usual_attr(at).unwrap_or(INFO[at as usize].1)).unwrap_or(0.0);
-                    self.edit_mob_attr(target, at, |m, _| m.set_base(at, d));
+                    if view.base != d {
+                        self.edit_mob_attr(target, at, |m, _| m.set_base(at, d));
+                    }
                     d
                 };
                 ok!(self, src, Text::tr("commands.attribute.base_value.reset.success", vec![desc, who, jd(v)]), false);

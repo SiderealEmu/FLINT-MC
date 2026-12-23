@@ -401,7 +401,8 @@ impl Sim {
         for &id in &targets {
             // Items that do not fit drop where the player is.
             self.enter_ent(id);
-            let mut remaining = count;
+            // (Of nothing, nothing is added or dropped.)
+            let mut remaining = if proto.is_empty() { 0 } else { count };
             while remaining > 0 {
                 let size = remaining.min(max);
                 remaining -= size;
@@ -436,11 +437,6 @@ impl Sim {
     /// name in brackets (italic when renamed), in its rarity's colour.
     pub(in crate::game::sim) fn item_display(&self, stack: &ItemStack) -> Text {
         let name = select::item_name(stack);
-        if stack.is_empty() {
-            // Nothing to show: vanilla adds the hover only for a stack that holds something,
-            // and a Java client cannot read a hover that shows air (it leaves the server).
-            return Text::tr("chat.square_brackets", vec![name]);
-        }
         // `Component.empty().append(getHoverName())`, plain names written as strings.
         let mut inner = crate::nbt::Compound::new();
         inner.insert("text", crate::nbt::Tag::String(String::new()));
@@ -449,6 +445,11 @@ impl Sim {
             other => crate::nbt::Tag::List(10, vec![crate::nbt::Tag::Compound(Text(other).into_compound())]),
         };
         inner.insert("extra", extra);
+        if stack.is_empty() {
+            // Nothing to show: vanilla adds the hover only for a stack that holds something,
+            // and a Java client cannot read a hover that shows air (it leaves the server).
+            return Text::tr("chat.square_brackets", vec![Text(crate::nbt::Tag::Compound(inner))]);
+        }
         let comps = stack.components.as_deref();
         if comps.is_some_and(|c| c.get("minecraft:custom_name").is_some()) {
             inner.insert("italic", crate::nbt::Tag::Byte(1));

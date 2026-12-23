@@ -119,7 +119,7 @@ def in_order(x):
         mode = ("player_info_update", "game_event", "player_abilities")
         x = sorted({line for line in x if any(m in line for m in mode)}) + [line for line in x if not any(m in line for m in mode)]
     # A new team with a name to show: vanilla tells it without, and then with.
-    x = re.sub(r"(\w+ set_player_team b'[^\n]*' )0 is [^\n]*\n([^\n]*\n)?\s*\1(2 is [^\n]*) b''", r"\g<1>0 is\3 b'\\x00'", "\n".join(x)).replace("0 is2 is", "0 is").split("\n")
+    x = re.sub(r"((?:Ann|Bob) set_player_team b'[^\n]*' )0 is [^\n]*\n([^\n]*\n)?\s*\1(2 is [^\n]*) b''", r"\g<1>0 is\3 b'\\x00'", "\n".join(x)).replace("0 is2 is", "0 is").split("\n")
     # Recipes come in packets of any size.
     for who in ("Ann", "Bob"):
         key = f"{who} recipe_book_add "
