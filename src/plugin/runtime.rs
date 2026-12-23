@@ -30,7 +30,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.87.0";
+pub const API_VERSION: &str = "0.88.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -2625,6 +2625,11 @@ impl server::Host for State {
         }
     }
 
+    fn transfer(&mut self, player: i32, host: String, port: u16) -> bool {
+        let host = host.trim();
+        !host.is_empty() && host.len() <= 255 && self.host().transfer(player, host, port)
+    }
+
     fn kick(&mut self, player: i32, reason: String) {
         self.host().kick(player, &reason)
     }
@@ -4010,6 +4015,16 @@ impl server::Host for State {
     fn remove_boss_bar(&mut self, player: i32, id: String) {
         let plugin = self.id.clone();
         self.host().remove_boss_bar(&plugin, player, &id)
+    }
+
+    fn set_mark(&mut self, player: i32, name: String, mark: Mark) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().set_mark(&plugin, player, &name, &mark)
+    }
+
+    fn remove_mark(&mut self, player: i32, name: String) {
+        let plugin = self.id.clone();
+        self.host().remove_mark(&plugin, player, &name)
     }
 
     fn set_sidebar(&mut self, player: i32, title: String, lines: Vec<String>) {

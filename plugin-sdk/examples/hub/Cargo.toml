@@ -1,0 +1,14 @@
+[package]
+name = "hub"
+version = "0.1.0"
+edition = "2024"
+description = "Takes players from one server of a network to another"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }

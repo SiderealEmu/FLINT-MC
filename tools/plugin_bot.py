@@ -40,7 +40,8 @@
 # With the bridge plugin (plugin-sdk/examples/bridge) too, it is the service at the other end of
 # the plugin's web socket.
 # With the hunt plugin (plugin-sdk/examples/hunt) too, it looks for gold that only it is shown.
-# With the scout plugin (plugin-sdk/examples/scout) too, it looks for places, makes a camp and
+# With the scout plugin (plugin-sdk/examples/scout) too, it looks for places, is led there by
+# marks on its locator bar, makes a camp and
 # gets a world border of its own.
 # With the arena plugin (plugin-sdk/examples/arena) too, it goes into worlds made and thrown
 # away on the spot, and back.
@@ -57,6 +58,7 @@
 # spoken to in German and chooses Spanish then.
 # With the almanac plugin (plugin-sdk/examples/almanac) it asks where things come from.
 # With the votes plugin (plugin-sdk/examples/votes) it is a list of servers that tells of votes.
+# With the hub plugin (plugin-sdk/examples/hub) it is sent to other servers, but does not go.
 # With the wagon plugin (plugin-sdk/examples/wagon) it loads a freight wagon with hoppers, shoots at it and pulls
 # the arrow out.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
@@ -5265,9 +5267,27 @@ def worlds(op, user, out):
     op.run('effect clear PlugOp')   # (/wild lets one fall slowly)
     return op, user
 
+def marks(bot, ids):
+    """What a client was told of marks on its locator bar, but not of players: + a new one with its
+    look, > one that moved, - one that is gone, each with its number in `ids`."""
+    out, players = [], [uuid.UUID(offline_uuid(n)).bytes for n in ('PlugOp', 'PlugUser')]
+    for d in bot.got(142):
+        op, i = rvi(d, 0)
+        who, i = d[i + 1:i + 17], i + 17
+        if who in players: continue
+        if who not in ids: ids.append(who)
+        n, i = rvi(d, i)
+        style, i = d[i:i + n].decode(), i + n
+        color, i = (d[i + 1:i + 4].hex(), i + 4) if d[i] else (None, i + 1)
+        kind, i = rvi(d, i); at = []
+        while kind == 1 and i < len(d):
+            v, i = rvi(d, i); at.append(v)
+        out.append({0: ('+', ids.index(who), at, style, color), 1: ('-', ids.index(who)), 2: ('>', ids.index(who), at)}[op])
+    return out
+
 def scout(op, user):
-    """The scout plugin: the nearest places, what the game counts, a camp, and a world border that
-    one player has for themself."""
+    """The scout plugin: the nearest places with a flag that leads there, marks that go along with
+    others, what the game counts, a camp, and a world border that one player has for themself."""
     INITIALIZE_BORDER, CHUNKS_BIOMES = 45, 14
     fy, x, z = -60, 340, 340
     there = 'tp %s %d.5 %d %d.5 0 0'
@@ -5287,6 +5307,21 @@ def scout(op, user):
     at = re.search(r'\[?(-?\d+), ~, (-?\d+)', said)
     r = find('structure', '#minecraft:village')
     expect(bool(at) and len(r) == 2 and r[1].startswith('minecraft:village_') and r[1].endswith(f'at {at[1]} {at[2]}'), f'and the nearest structure, which is the one /locate finds ({r}, {said})')
+    op.pump(0.2); ids = []; flag = marks(op, ids)
+    expect(flag == [('+', 0, [int(at[1]), fy, int(at[2])], 'scout:flag', 'ff5555')], f'a flag on the locator bar leads there ({flag})')
+    r = plain(op.run('find off', 0.3)); flag = marks(op, ids)
+    expect(r == ['The flag is gone'] and flag == [('-', 0)], f'until it is taken away ({r}, {flag})')
+    op.run('find biome minecraft:plains', 0.1); wait(op, 'You are there', 0.3); op.pump(1.5); flag = marks(op, ids)
+    expect(flag == [('+', 0, [x, fy, z], 'scout:flag', 'ff5555'), ('-', 0)] or flag == [('+', 1, [x, fy, z], 'scout:flag', 'ff5555'), ('-', 1)], f'or one is there ({flag})')
+    op.run(f'tp PlugUser {x + 5} {fy} {z}', 0.5); ids = []
+    r = plain(op.run('follow PlugUser', 0.3)); one = marks(op, ids)
+    op.pk.clear(); op.run(f'tp PlugUser {x + 5} {fy + 2} {z + 3}', 0.3); two = marks(op, ids)
+    op.run('execute in the_nether run tp PlugUser 0 100 0', 1.0); user.pump(1.0); three = marks(op, ids)
+    op.run(there % ('PlugUser', x, fy, z), 1.0); user.pump(1.0); four = marks(op, ids)
+    op.run('follow', 0.3); five = marks(op, ids)
+    expect(r == ['The locator bar shows where PlugUser is'] and one == [('+', 0, [x + 5, fy, z], 'default', '55ffff')] and two and two[-1] == ('>', 0, [x + 5, fy + 2, z + 3]),
+           f'a mark goes along with somebody ({r}, {one}, {two})')
+    expect(three[-1:] == [('-', 0)] and four[:1] and four[0][0] == '+' and four[0][3:] == ('default', '55ffff') and five == [('-', 0)], f'and is not there while they are in another dimension ({three}, {four}, {five})')
     r = plain(op.run('find structure minecraft:cheese')) + plain(op.run('find biome #minecraft:cheese'))
     expect(r == ['there is no structure minecraft:cheese', 'there is no tag #minecraft:cheese'], f'what is not there cannot be looked for ({r})')
 
@@ -6323,6 +6358,29 @@ def mason(op, user):
     expect('nonsense' in r, f'a block that is none is told ({r})')
     changed('mason set air', '24,576'); op.run('gamerule random_tick_speed 3'); op.run('clear'); op.run('kill @e[type=item]')
 
+def hub(op, user, folder):
+    """The hub plugin: players are sent to other servers (which this client does not go to)."""
+    TRANSFER, mine = 133, os.path.join(folder, 'plugins', 'hub')
+    os.makedirs(mine, exist_ok=True)
+    with open(os.path.join(mine, 'config.toml'), 'w') as f:
+        f.write('# ours\nsurvival = "survival.example.org"\ncreative = "play.example.org:25570, [2001:db8::1]:19140"\n')
+    reload(op); user.send(12, vi(0)); user.pump(0.5)   # (main() has had them killed)
+    def sent(bot):
+        out = []
+        for d in bot.got(TRANSFER):
+            n, i = rvi(d, 0); out.append((d[i:i + n].decode(), rvi(d, i + n)[0]))
+        return out
+    r = list(op.run('server creative', 0.5))
+    expect(sent(op) == [('play.example.org', 25570)] and not r, f'a plugin sends a player to another server ({sent(op)}, {r})')
+    user.pk.clear(); r = list(op.run('server survival PlugUser', 0.5)); user.pump(0.3)
+    expect(r == ['1 on the way to survival'] and sent(user) == [('survival.example.org', 25565)] and not sent(op), f'and others ({r}, {sent(user)})')
+    user.pk.clear(); r = list(user.run('server creative PlugOp', 0.5)); op.pump(0.3)
+    expect(any('only go there yourself' in c for c in r) and not sent(op), f'for whom that is allowed ({r})')
+    r = suggestions(op, '/server cr')
+    expect(r and r[1] == ['creative'], f'the servers are completed ({r})')
+    user.pk.clear(); op.run('transfer localhost 25999 PlugUser', 0.4); user.pump(0.2)
+    expect(sent(user) == [('localhost', 25999)], f'as /transfer does ({sent(user)})')
+
 def votes(op, user, out, folder):
     """The votes plugin (API 0.83): it listens on a port the server's flint.toml allows it
     ([plugins.network] votes = ["listen 25614"]), and what calls it here is a list of servers that
@@ -6888,9 +6946,10 @@ def main():
     has_mason = any('mason' in x for x in r)
     has_warps = any('warps' in x for x in r)
     has_votes = any('votes' in x for x in r)
+    has_hub = any('hub' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -7042,6 +7101,8 @@ def main():
         mason(op, user)
     if has_warps and 'warps' in parts:
         op, user = warps(op, user, out, folder)
+    if has_hub and 'hub' in parts:
+        hub(op, user, folder)
     if has_votes and 'votes' in parts:
         votes(op, user, out, folder)
     if has_wagon and 'wagon' in parts:

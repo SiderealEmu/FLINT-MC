@@ -2679,6 +2679,9 @@ fn java_pack(
         // `uniform` is the font of players who turned "Force Unicode Font" on.
         zip.file("assets/minecraft/font/default.json", &font);
         zip.file("assets/minecraft/font/uniform.json", &font);
+        for (path, data) in super::marks::java_files(icons, icon_textures) {
+            zip.file(&path, &data);
+        }
     }
     names.java_files(&mut zip);
     for (path, data) in pack_files::beside("Java", own_files, zip.files()) {
@@ -2934,6 +2937,7 @@ fn bedrock_pack(
         let first = icons.get(page * 256).map_or(FIRST_ICON, |ic| ic.ch as u32);
         files.push((format!("font/glyph_{:02X}.png", first >> 8), glyph_sheet(pictures)));
     }
+    files.extend(super::marks::bedrock_files(icons, icon_textures));
     models::bedrock_files(models, &mut files);
     for shape in mobs::shapes_of(own_mobs) {
         shape.bedrock_files(&mut files);
@@ -3321,6 +3325,12 @@ pub mod tests {
     /// The same with nothing but pictures on the screen (`plugin::pictures`).
     pub fn with_pictures() -> InTest {
         with_content(Registry::build(check(Declared { pictures: true, ..Default::default() }), 900).expect("pictures are content"))
+    }
+
+    /// The same with an icon `gems:coin`.
+    pub fn with_coin() -> InTest {
+        let coin = CustomIcon { name: "coin".into(), texture: png(16, [230, 190, 40, 255]) };
+        with_content(Registry::build(check(Declared { icons: vec![("gems".into(), coin)], ..Default::default() }), 900).expect("an icon is content"))
     }
 
     /// The same with content of the test's own (kept for the rest of the run). Only for
@@ -4802,6 +4812,11 @@ pub mod tests {
         }
         assert_eq!(file(&java, "assets/gems/textures/font/coin.png"), icon("coin", 16, 16, gold).texture);
         assert_eq!(file(&java, "assets/alpha/textures/font/star.png"), icon("star", 8, 8, white).texture);
+        // and as a mark on the locator bar, square
+        assert_eq!(parsed(&java, "assets/gems/waypoint_style/heart.json"), serde_json::json!({ "sprites": ["gems:heart"] }));
+        let heart = Image::decode_png(file(&java, "assets/gems/textures/gui/sprites/hud/locator_bar_dot/heart.png")).expect("a picture");
+        assert_eq!((heart.w, heart.h), (8, 8));
+        assert_eq!([1, 2, 5, 6].map(|x| heart.get(x, 7) == red), [false, true, true, false]);
 
         // Bedrock: one sheet of 16 by 16 cells for U+E300 to U+E3FF, each cell as large
         // as the tallest picture, every picture as tall as its cell and at its left
@@ -4814,6 +4829,8 @@ pub mod tests {
         assert_eq!(sheet.get(40, 0), [0, 0, 0, 0]);
         assert_eq!((sheet.get(48, 0), sheet.get(0, 16)), ([0, 0, 0, 0], [0, 0, 0, 0]), "the other cells are empty");
         assert!(!bedrock.iter().any(|(n, _)| n == "font/glyph_E4.png" || n == "textures/item_texture.json"));
+        assert_eq!(super::super::marks::bedrock_texture("gems:coin"), "textures/flint/marks/gems/coin");
+        assert_eq!(file(&bedrock, "textures/flint/marks/gems/coin.png"), icon("coin", 16, 16, gold).texture);
 
         // the 257th icon starts the next sheet
         let many = Declared { icons: (0..257).map(|i| ("m".to_string(), icon(&format!("i{i:03}"), 2, 2, red))).collect(), ..Default::default() };

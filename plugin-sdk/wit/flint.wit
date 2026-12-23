@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.87.0;
+package flint:plugin@0.88.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2840,6 +2840,27 @@ interface types {
         y: u8,
     }
 
+    /// A mark on a player's locator bar (`server.set-mark`).
+    record mark {
+        at: mark-place,
+        /// 0xRRGGBB. None: the icon as it was drawn, and for a mark without one a colour the game
+        /// picks, another for each mark.
+        color: option<u32>,
+        /// A picture of a plugin's own (`gems:coin`, one of `content.icons`), as large as the
+        /// others on the bar are. None, or an icon that no plugin has, and for players who turned
+        /// the server's pack down: the game's dot, which gets smaller with the distance.
+        icon: option<string>,
+    }
+
+    /// Where a mark points.
+    variant mark-place {
+        /// A block. The mark is not there while the player is in another dimension.
+        block(block-pos),
+        /// An entity or another player, wherever they go. The mark is not there while they are in
+        /// another dimension or unloaded.
+        entity(s32),
+    }
+
     /// A pointer or a sign on a map picture (`server.set-map-markers`).
     record map-marker {
         /// The vanilla marker: `minecraft:player`, `minecraft:red_x`,
@@ -3558,7 +3579,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -3671,6 +3692,12 @@ interface server {
     reply: func(message: string);
     /// Disconnect a player with this reason.
     kick: func(player: s32, reason: string);
+    /// Send a player to another server: their game leaves this one and joins that one by itself.
+    /// The port is most often 25565 for Java players and 19132 for Bedrock players
+    /// (`player.edition`). A Java server must let such players in: `accepts_transfers = true` in
+    /// Flint's flint.toml, `accepts-transfers=true` in vanilla's server.properties. False: there is
+    /// no such player, or `host` is empty. (Nothing says whether they got there.)
+    transfer: func(player: s32, host: string, port: u16) -> bool;
 
     // ----- forms and the screen -----
 
@@ -3756,6 +3783,16 @@ interface server {
     /// text the plugin sends. None when no plugin declared that icon (and always in
     /// `content`, which runs before there are any).
     icon: func(id: string) -> option<string>;
+
+    // ----- the locator bar -----
+
+    /// Put a mark on a player's locator bar (above the hotbar, where the experience bar is), or
+    /// change the one that is there. `name` is the plugin's own name for it. It points the way to
+    /// a place or an entity, however far away, and stays until it is removed, the player leaves or
+    /// the plugin stops. A player has at most 64. Nobody else sees it, and it is there whatever the
+    /// game rule `locator_bar` says. Fails for a player who is not there, and for too many marks.
+    set-mark: func(player: s32, name: string, mark: mark) -> result<_, string>;
+    remove-mark: func(player: s32, name: string);
 
     // ----- pictures and maps -----
 
