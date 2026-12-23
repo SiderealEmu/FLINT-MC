@@ -87,7 +87,7 @@ impl loot::World for LootWorld<'_> {
         let mut sim = self.sim.borrow_mut();
         let Some(e) = sim.ent(id) else { return text };
         // `Entity.createCommandSourceStackForNameResolution`, with a game master's rights.
-        let src = Source { origin: Origin::Quiet, level: 2, entity: Some(id), pos: e.pos, rot: e.rot, eyes: false, silent: true, stores: Vec::new(), forked: false, returning: false, dim: sim.dim() };
+        let src = Source { origin: Origin::Quiet, level: 2, entity: Some(id), pos: e.pos, rot: e.rot, eyes: false, silent: true, told: Default::default(), dim: sim.dim() };
         // A text that cannot be resolved stays as it was written.
         sim.resolve_text(&Text(text.clone()), &src, Some(id), 0).map_or(text, |t| t.0)
     }

@@ -95,6 +95,14 @@ what it sends.
   most kinds take less time than on vanilla (`@e[tag=x,limit=1]` a twentieth, scores, predicates
   and returns half to four fifths). Commands that put items in chests take longer than there,
   about 2 microseconds each.
+- **Functions run in vanilla's order without vanilla's queue.** Vanilla puts every command into a
+  queue and takes it out again. Flint keeps the same queue
+  ([`chain.rs`](../src/game/sim/commands/chain.rs)) for what has to wait, and runs what would be
+  taken out next right away: the next line, and the function it calls, 16 deep. When something
+  comes in between (several entities, a tag of functions, an advancement's reward), each function
+  puts the rest of itself into the queue. `tools/parity/function_fuzz.py` makes data packs of
+  random functions that call each other in every way and compares what is left behind, step by
+  step, with a vanilla server.
 - **Compression state lives per thread, not per player.** zlib state takes hundreds of KB.
   Each worker thread keeps one copy that every connection borrows.
 - **The game loop sleeps when nothing happens.** It wakes on events, and runs at 20 Hz only

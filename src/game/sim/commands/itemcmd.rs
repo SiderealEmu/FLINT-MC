@@ -249,8 +249,8 @@ impl Sim {
             let modifier = if a.has("modifier") { Some(self.item_modifier(a)?) } else { None };
             let mut items = self.item_source_items(&source, &source_slots.src, src)?;
             if let Some(m) = &modifier {
-                let at = self.command_loot(src);
-                items = self.with_loot(at, |ctx| items.into_iter().map(|s| limit_size(loot::modify_stack(m, ctx, s))).collect());
+                let (at, m) = (self.command_loot(src), loot::Modifier::of(m));
+                items = self.with_loot(at, |ctx| items.into_iter().map(|s| limit_size(m.apply(ctx, s))).collect());
             }
             if op != "override" && items.is_empty() {
                 return Err(match &source_slots.name {
@@ -278,8 +278,8 @@ impl Sim {
     }
 
     fn item_modify(&mut self, src: &Source, kind: &str, target: &[Holder], slots: &SlotArg, modifier: &Value) -> CResult<i32> {
-        let at = self.command_loot(src);
-        let mut change = |sim: &mut Sim, s: ItemStack| sim.with_loot(at.clone(), |ctx| limit_size(loot::modify_stack(modifier, ctx, s)));
+        let (at, modifier) = (self.command_loot(src), loot::Modifier::of(modifier));
+        let mut change = |sim: &mut Sim, s: ItemStack| sim.with_loot(at.clone(), |ctx| limit_size(modifier.apply(ctx, s)));
         let mut sel = Selector::default();
         let mut tr = Tracker::new();
         let mut blocks = Vec::new();

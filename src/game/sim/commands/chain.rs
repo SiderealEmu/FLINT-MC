@@ -1,0 +1,686 @@
+//! How commands run (vanilla `ExecutionContext` and its tasks): a queue of what is still to be
+//! done, so that functions, `return`, `execute if function` and forks over several entities do
+//! everything in vanilla's order, however deep they go, and `max_command_sequence_length` ends a
+//! chain at the same command.
+//!
+//! A task may queue others: those come before all that waits. That is the rule; to go through the
+//! queue for each command would be slow. So what would be taken from the queue next runs right
+//! away: the next command of a function, and a function that is called, up to `NESTED` deep. As
+//! soon as something has to come in between (`Chain::free`), each of those that are running queues
+//! what is left of it, the innermost first, and the queue goes on with it.
+
+use super::execute::{Store, StoreTarget};
+use super::functions::{Body, Called, Commands, Line};
+use super::*;
+use smallvec::{SmallVec, smallvec};
+use std::collections::VecDeque;
+
+/// Who hears how a command or a function ended (`CommandResultCallback`).
+#[derive(Clone, Debug)]
+pub(in crate::game::sim) enum Told {
+    /// `execute store`.
+    Store(Arc<Store>),
+    /// Who called the function reads what it returned.
+    Caller(Arc<(Source, Arc<str>)>),
+    /// `/function` of several: what they return is added up (`Chain::sums`).
+    Sum(u32),
+    /// `execute if function`: one of the sources waiting in `Chain::lists` may go on.
+    Passes { want: bool, list: u32, source: u32 },
+}
+
+/// One after the other.
+pub(in crate::game::sim) type Hearers = SmallVec<[Told; 1]>;
+
+/// A function on its way, or the command everything began with (`Frame`).
+pub(super) struct Frame {
+    depth: u32,
+    /// What `return` ends: all that waits at this depth or deeper.
+    ends: u32,
+    told: Hearers,
+    /// Coming to the end without a `return` is a result too: it failed.
+    falls: bool,
+}
+
+/// How a chain of `execute` parts runs (`ChainModifiers`).
+#[derive(Clone, Copy, Default)]
+struct Modes {
+    /// Maybe for several: mistakes are not told.
+    forked: bool,
+    /// Under `return run`.
+    returning: bool,
+    /// The only source is still the one the command came with.
+    fresh: bool,
+}
+
+/// What the functions of a tag returned.
+#[derive(Default)]
+struct Sum {
+    so_far: Option<i32>,
+    done: bool,
+}
+
+/// The sources that wait for what `execute if function` finds.
+#[derive(Default)]
+struct Waiting {
+    all: Vec<Source>,
+    /// Those that go on, in the order they were let through (which may be twice).
+    passed: SmallVec<[u32; 6]>,
+}
+
+impl Waiting {
+    fn go_on(mut self) -> Vec<Source> {
+        if self.passed.is_sorted_by(|a, b| a < b) {
+            if self.passed.len() < self.all.len() {
+                let mut i = 0;
+                self.all.retain(|_| {
+                    i += 1;
+                    self.passed.binary_search(&(i - 1)).is_ok()
+                });
+            }
+            return self.all;
+        }
+        self.passed.iter().map(|&i| self.all[i as usize].clone()).collect()
+    }
+}
+
+/// A command: which line of which function, and from which of its stages on.
+#[derive(Clone)]
+struct Place {
+    body: Body,
+    line: u32,
+    stage: u32,
+}
+
+enum Task {
+    /// The commands of a function from `at` on.
+    Lines { body: Body, at: u32, src: Arc<Source> },
+    /// A command for all its sources (`BuildContexts`).
+    Go { at: Place, modes: Modes, original: Arc<Source>, sources: Vec<Source> },
+    /// The same for the sources that will be in a list by then.
+    GoList { at: Place, modes: Modes, original: Arc<Source>, list: u32 },
+    /// The last stage of a command for its sources from `next` on (`ExecuteCommand`).
+    Run { at: Place, sources: Vec<Source>, next: u32, forked: bool },
+    /// `CallFunction`; `inner`: its `return` ends the frame it was called in as well.
+    Call { body: Body, src: Arc<Source>, told: Hearers, inner: bool, traced: bool },
+    /// One function whose `return` counts, and coming to its end too (`IsolatedCall` of one).
+    Asked { body: Body, src: Arc<Source>, told: Hearers },
+    /// Functions whose first `return` counts (`IsolatedCall`).
+    Isolated { bodies: Called, src: Arc<Source>, told: Hearers },
+    /// Nothing returned (`FallthroughTask`).
+    Fall,
+    /// The functions of a tag are done: their sum is the result.
+    Total { sum: u32, told: Hearers },
+    /// Something to say once all before it is done.
+    Say(Box<(Source, Text)>),
+}
+
+/// The chain of commands that is running.
+#[derive(Default)]
+pub(in crate::game::sim) struct Chain {
+    running: bool,
+    /// `return` was met: what is left of the function that runs is not to be done.
+    ended: bool,
+    /// Functions that run inside each other without the queue.
+    nested: u32,
+    queue: VecDeque<(Arc<Frame>, Task)>,
+    /// What the running task queued, first to last.
+    new: Vec<(Arc<Frame>, Task)>,
+    /// Commands it may still run, and how many that were (`max_command_sequence_length`).
+    quota: i64,
+    limit: i64,
+    /// `max_command_forks` as it was when the chain began.
+    forks: i64,
+    depth: u32,
+    sums: Vec<Sum>,
+    lists: Vec<Waiting>,
+    /// Empty lists, used again and again.
+    spare: Vec<Vec<Source>>,
+}
+
+impl Chain {
+    /// The frame of a command or function that nothing called.
+    fn top(&self) -> Arc<Frame> {
+        let depth = if self.depth == 0 { 0 } else { self.depth + 1 };
+        Arc::new(Frame { depth, ends: depth, told: Hearers::new(), falls: false })
+    }
+
+    /// `FrameControl.discard`.
+    fn discard(&mut self, frame: &Frame) {
+        self.ended = true;
+        while self.queue.front().is_some_and(|(f, _)| f.depth >= frame.ends) {
+            self.queue.pop_front();
+        }
+    }
+
+    /// Whether the next command may run right away: nothing else was queued, and the chain is
+    /// not at its end.
+    fn free(&self) -> bool {
+        self.new.is_empty() && self.quota > 0
+    }
+
+    fn list(&mut self, first: &Source) -> Vec<Source> {
+        let mut l = self.spare.pop().unwrap_or_default();
+        l.push(first.clone());
+        l
+    }
+
+    fn done_with(&mut self, mut l: Vec<Source>) {
+        if self.spare.len() < 8 {
+            l.clear();
+            self.spare.push(l);
+        }
+    }
+}
+
+/// How deep functions run inside each other before the queue takes over.
+const NESTED: u32 = 16;
+
+/// How many tasks may wait.
+const MAX_QUEUE: usize = 10_000_000;
+
+impl Line {
+    pub fn new(text: &str, stages: Vec<Stage>) -> Line {
+        let run = runner(stages.last().map_or("", |s| s.command()));
+        Line { text: text.into(), stages: stages.into(), run }
+    }
+}
+
+impl Sim {
+    /// Run what `begin` queues, in the chain that is running or in one of its own
+    /// (`Commands.executeCommandInContext`).
+    fn in_chain(&mut self, begin: impl FnOnce(&mut Chain)) {
+        if self.cmd.chain.running {
+            // It waits for the running command to end.
+            begin(&mut self.cmd.chain);
+            return;
+        }
+        let limit = self.rules.int("max_command_sequence_length").max(1) as i64;
+        let forks = self.rules.int("max_command_forks") as i64;
+        let c = &mut self.cmd.chain;
+        (c.running, c.quota, c.limit, c.forks, c.depth) = (true, limit, limit, forks, 0);
+        begin(c);
+        loop {
+            let c = &mut self.cmd.chain;
+            if c.quota <= 0 {
+                log::info!("Command execution stopped due to limit (executed {} commands)", c.limit);
+                break;
+            }
+            // What was queued last comes first.
+            while c.new.len() > 1 {
+                c.queue.push_front(c.new.pop().expect("there are two"));
+            }
+            let Some((frame, task)) = c.new.pop().or_else(|| c.queue.pop_front()) else { break };
+            if c.queue.len() > MAX_QUEUE {
+                log::error!("Command execution stopped due to command queue overflow (max {MAX_QUEUE})");
+                break;
+            }
+            c.depth = frame.depth;
+            self.chain_task(frame, task);
+        }
+        let c = &mut self.cmd.chain;
+        c.queue.clear();
+        c.new.clear();
+        c.sums.clear();
+        c.lists.clear();
+        (c.running, c.depth) = (false, 0);
+        self.trace_end();
+    }
+
+    /// Run something in a chain of its own, also while another is running: for who needs to
+    /// know at once what came of it (plugins, command blocks).
+    pub(super) fn own_chain<T>(&mut self, f: impl FnOnce(&mut Sim) -> T) -> T {
+        if !self.cmd.chain.running {
+            return f(self);
+        }
+        let outer = (std::mem::take(&mut self.cmd.chain), self.cmd.trace.take());
+        let r = f(self);
+        (self.cmd.chain, self.cmd.trace) = outer;
+        r
+    }
+
+    /// Run a parsed command (`queueInitialCommandExecution`).
+    pub(super) fn chain_command(&mut self, line: Line, src: Source) {
+        self.in_chain(|c| {
+            let (sources, frame) = (c.list(&src), c.top());
+            let at = Place { body: Arc::new(Commands::one(line)), line: 0, stage: 0 };
+            c.new.push((frame, Task::Go { at, modes: Modes::default(), original: Arc::new(src), sources }));
+        });
+    }
+
+    /// Run a function (`queueInitialFunctionCall`).
+    pub(super) fn chain_function(&mut self, body: Body, src: &Source) {
+        self.in_chain(|c| {
+            let task = Task::Call { body, src: Arc::new(src.clone()), told: src.told.clone(), inner: false, traced: false };
+            c.new.push((c.top(), task));
+        });
+    }
+
+    fn chain_task(&mut self, frame: Arc<Frame>, task: Task) {
+        match task {
+            Task::Lines { body, at, src } => self.chain_lines(frame, body, at, src, false),
+            Task::Go { at, modes, original, sources } => {
+                let rest = self.chain_go(&frame, &at.body, at.line, at.stage, modes, &original, sources);
+                self.chain_rest(frame, rest);
+            }
+            Task::GoList { at, modes, original, list } => {
+                let sources = std::mem::take(&mut self.cmd.chain.lists[list as usize]).go_on();
+                // (Those made after it are done with.)
+                self.cmd.chain.lists.truncate(list as usize);
+                let rest = self.chain_go(&frame, &at.body, at.line, at.stage, modes, &original, sources);
+                self.chain_rest(frame, rest);
+            }
+            Task::Run { at, sources, next, forked } => {
+                let rest = self.chain_run(&frame, &at.body, at.line, sources, next, forked);
+                self.chain_rest(frame, rest);
+            }
+            Task::Call { body, src, told, inner, traced } => {
+                if let (true, Some(tr)) = (traced, self.cmd.trace.as_mut()) {
+                    tr.out.push_str(&body.id);
+                    tr.out.push('\n');
+                }
+                let depth = frame.depth + 1;
+                self.chain_call(Frame { depth, ends: if inner { frame.ends } else { depth }, told, falls: false }, body, src, false);
+            }
+            Task::Asked { body, src, told } => {
+                let depth = frame.depth + 1;
+                self.chain_call(Frame { depth: depth + 1, ends: depth, told, falls: true }, body, src, false);
+            }
+            Task::Isolated { bodies, src, told } => {
+                let depth = frame.depth + 1;
+                let frame = Arc::new(Frame { depth, ends: depth, told, falls: false });
+                for body in &bodies {
+                    let call = Task::Call { body: body.clone(), src: src.clone(), told: frame.told.clone(), inner: true, traced: false };
+                    self.cmd.chain.new.push((frame.clone(), call));
+                }
+                self.cmd.chain.new.push((frame, Task::Fall));
+            }
+            Task::Fall => self.chain_fall(&frame),
+            Task::Total { sum, told } => {
+                let sums = &mut self.cmd.chain.sums;
+                let n = sums[sum as usize].so_far;
+                sums[sum as usize].done = true;
+                // (One command may have made several, for one source each.)
+                while sums.last().is_some_and(|s| s.done) {
+                    sums.pop();
+                }
+                if let Some(n) = n {
+                    self.tell_result(&told, true, n);
+                }
+            }
+            Task::Say(what) => self.ok(&what.0, what.1, true),
+        }
+    }
+
+    /// What is left of a command goes on after all that was queued.
+    fn chain_rest(&mut self, frame: Arc<Frame>, rest: Option<Task>) {
+        if let Some(t) = rest {
+            self.cmd.chain.queue.push_front((frame, t));
+        }
+    }
+
+    /// `FallthroughTask`: nothing returned.
+    fn chain_fall(&mut self, frame: &Frame) {
+        self.tell_result(&frame.told, false, 0);
+        self.cmd.chain.discard(frame);
+    }
+
+    /// Call a function right away, if the call would be the next to come from the queue.
+    fn chain_nested(&mut self, frame: &Frame, called: Frame, body: Body, src: Arc<Source>) {
+        self.cmd.chain.nested += 1;
+        self.chain_call(called, body, src, true);
+        self.cmd.chain.nested -= 1;
+        self.cmd.chain.depth = frame.depth;
+    }
+
+    /// `CallFunction.execute`.
+    fn chain_call(&mut self, frame: Frame, body: Body, src: Arc<Source>, nested: bool) {
+        self.cmd.chain.quota -= 1;
+        if let Some(tr) = self.cmd.trace.as_mut() {
+            let depth = frame.depth as i32 - 1;
+            match body.made {
+                Some(n) => tr.on_call(depth, &format!("{}/{n}", body.id), body.len()),
+                None => tr.on_call(depth, &body.id, body.len()),
+            }
+        }
+        if self.cmd.chain.quota > 0 {
+            self.cmd.chain.depth = frame.depth;
+            self.chain_lines(Arc::new(frame), body, 0, src, nested);
+        }
+    }
+
+    /// The commands of a function, as far as nothing comes between them. (Running inside
+    /// another function, what is left goes to the end of what is new: the other's comes next.)
+    fn chain_lines(&mut self, frame: Arc<Frame>, body: Body, mut at: u32, src: Arc<Source>, nested: bool) {
+        while let Some(line) = body.get(at as usize) {
+            if let Some(tr) = self.cmd.trace.as_mut() {
+                tr.on_command(frame.depth as i32, &line.text);
+            }
+            self.cmd.chain.ended = false;
+            let rest = match &line.stages[..] {
+                [only] if only.custom.is_none() => {
+                    self.chain_one(&frame, line, only, &src, false);
+                    None
+                }
+                [only] => {
+                    self.chain_custom(&frame, only, &src, Some(&src), true, Modes::default());
+                    None
+                }
+                _ => {
+                    let sources = self.cmd.chain.list(&src);
+                    self.chain_go(&frame, &body, at, 0, Modes { fresh: true, ..Modes::default() }, &src, sources)
+                }
+            };
+            at += 1;
+            let c = &mut self.cmd.chain;
+            if rest.is_none() && !c.ended && c.free() {
+                continue;
+            }
+            // Something else comes first; a `return` takes what is left of the function.
+            let more = !c.ended && (at < body.len() as u32 || frame.falls);
+            let rest = rest.map(|t| (frame.clone(), t));
+            let more = more.then(|| (frame, Task::Lines { body, at, src }));
+            if nested {
+                c.new.extend(rest);
+                c.new.extend(more);
+            } else {
+                more.into_iter().chain(rest).for_each(|t| c.queue.push_front(t));
+            }
+            return;
+        }
+        if frame.falls {
+            self.tell_result(&frame.told, false, 0);
+        }
+    }
+
+    /// `BuildContexts.execute`: the parts of `execute` make sources of sources, then the last
+    /// stage runs for each. What is left of that when something else has to come first.
+    fn chain_go(&mut self, frame: &Arc<Frame>, body: &Body, line: u32, mut at: u32, mut modes: Modes, original: &Arc<Source>, mut sources: Vec<Source>) -> Option<Task> {
+        let stages = &body[line as usize].stages;
+        let last = stages.len() - 1;
+        while (at as usize) < last {
+            let st = &stages[at as usize];
+            modes.forked |= st.fork;
+            at += 1;
+            match st.step {
+                Step::Pass => {}
+                // The function ends here; what the rest of the command gives is its result.
+                Step::Return if sources.is_empty() => {
+                    if modes.returning {
+                        self.cmd.chain.new.push((frame.clone(), Task::Fall));
+                    }
+                    return None;
+                }
+                Step::Return => {
+                    self.cmd.chain.discard(frame);
+                    modes.returning = true;
+                    if !self.cmd.chain.free() {
+                        let at = Place { body: body.clone(), line, stage: at };
+                        self.cmd.chain.new.push((frame.clone(), Task::Go { at, modes, original: original.clone(), sources }));
+                        return None;
+                    }
+                }
+                Step::Functions => {
+                    let place = Place { body: body.clone(), line, stage: at };
+                    sources = self.chain_if_function(frame, place, st, modes, original, sources)?;
+                }
+                Step::Modifier => {
+                    self.cmd.chain.quota -= 1;
+                    modes.fresh = false;
+                    let mut next = self.cmd.chain.spare.pop().unwrap_or_default();
+                    for s in sources.drain(..) {
+                        let (origin, silent) = (s.origin, s.silent);
+                        match self.modify(st, s, &mut next) {
+                            Ok(()) => {
+                                let limit = self.cmd.chain.forks;
+                                if next.len() as i64 >= limit {
+                                    self.chain_error(original, Text::tr("command.forkLimit", vec![t(limit)]), modes.forked);
+                                    return None;
+                                }
+                            }
+                            Err(_) if modes.forked => {}
+                            Err(e) => {
+                                self.trace_error(&e.msg);
+                                if !silent {
+                                    self.send_to(origin, Text::empty().append(e.msg).color("red"));
+                                }
+                                return None;
+                            }
+                        }
+                    }
+                    self.cmd.chain.done_with(std::mem::replace(&mut sources, next));
+                }
+            }
+        }
+        if sources.is_empty() {
+            if modes.returning {
+                self.cmd.chain.new.push((frame.clone(), Task::Fall));
+            }
+            self.cmd.chain.done_with(sources);
+            return None;
+        }
+        let st = &stages[last];
+        if st.custom.is_some() {
+            let alone = sources.len() == 1;
+            for s in &sources {
+                self.chain_custom(frame, st, s, modes.fresh.then_some(original), alone, modes);
+            }
+            self.cmd.chain.done_with(sources);
+            return None;
+        }
+        if modes.returning {
+            // The first one's result ends the function.
+            sources.truncate(1);
+            sources[0].told.extend(frame.told.iter().cloned());
+        }
+        self.chain_run(frame, body, line, sources, 0, modes.forked)
+    }
+
+    /// The last stage of a command for each source from `next` on; what is left when something
+    /// else has to come first.
+    fn chain_run(&mut self, frame: &Arc<Frame>, body: &Body, line: u32, sources: Vec<Source>, mut next: u32, forked: bool) -> Option<Task> {
+        let l = &body[line as usize];
+        let last = l.stages.last().expect("a parse has a stage");
+        while let Some(s) = sources.get(next as usize) {
+            if !self.cmd.chain.free() {
+                let at = Place { body: body.clone(), line, stage: 0 };
+                return Some(Task::Run { at, sources, next, forked });
+            }
+            next += 1;
+            self.chain_one(frame, l, last, s, forked);
+        }
+        self.cmd.chain.done_with(sources);
+        None
+    }
+
+    /// One command for one source (`ContextChain.runExecutable`).
+    fn chain_one(&mut self, frame: &Frame, line: &Line, st: &Stage, src: &Source, forked: bool) {
+        self.cmd.chain.quota -= 1;
+        // The command acts on the source's dimension.
+        self.enter(src.dim);
+        let given = match (line.run)(self, &Args { st }, src) {
+            Ok(n) => {
+                self.tell_result(&src.told, true, n);
+                if forked { 1 } else { n }
+            }
+            Err(e) => {
+                self.tell_result(&src.told, false, 0);
+                if !forked {
+                    return self.chain_error(src, e.msg, false);
+                }
+                0
+            }
+        };
+        if let Some(tr) = self.cmd.trace.as_mut() {
+            tr.on_return(frame.depth as i32, &line.text, given);
+        }
+    }
+
+    /// `/function`, `/return` and `/debug function`.
+    /// `shared` is the source itself where others hold it already; `alone`: there is no other
+    /// that the command runs for.
+    fn chain_custom(&mut self, frame: &Arc<Frame>, st: &Stage, src: &Source, shared: Option<&Arc<Source>>, alone: bool, modes: Modes) {
+        self.enter(src.dim);
+        let a = Args { st };
+        let done = match st.custom {
+            Some(Custom::Return(value)) => {
+                self.tell_result(&src.told, value.is_some(), value.unwrap_or(0));
+                self.tell_result(&frame.told, value.is_some(), value.unwrap_or(0));
+                return self.cmd.chain.discard(frame);
+            }
+            Some(Custom::Debug) => self.debug_function(frame, &a, src, modes.returning),
+            _ => self.cmd_function(frame, &a, src, shared, alone, modes.returning),
+        };
+        if let Err(e) = done {
+            self.chain_error(src, e.msg, modes.forked);
+            self.tell_result(&src.told, false, 0);
+        }
+    }
+
+    /// `FunctionCommand.queueFunctions`.
+    pub(super) fn chain_functions(&mut self, frame: &Arc<Frame>, list: &[Arc<functions::Function>], args: Option<&crate::nbt::Compound>, src: &Source, shared: Option<&Arc<Source>>, alone: bool, returning: bool) -> CResult<()> {
+        let by = Self::function_source(src, shared);
+        let mut told = src.told.clone();
+        let mut sum = None;
+        if returning {
+            // The first function that returns ends the one that calls, too.
+            told.extend(frame.told.iter().cloned());
+        } else if list.len() > 1 && !told.is_empty() {
+            let i = self.cmd.chain.sums.len() as u32;
+            self.cmd.chain.sums.push(Sum::default());
+            sum = Some((i, std::mem::replace(&mut told, smallvec![Told::Sum(i)])));
+        }
+        for f in list {
+            let body = self.instantiate(f, args).map_err(|e| CmdError::tr("commands.function.instantiationFailure", vec![t(&f.id), e]))?;
+            let mut told = told.clone();
+            if !src.silent {
+                let caller = Source { told: Hearers::new(), ..src.clone() };
+                told.insert(0, Told::Caller(Arc::new((caller, f.id.clone()))));
+            }
+            let c = &mut self.cmd.chain;
+            if alone && list.len() == 1 && c.nested < NESTED && c.free() {
+                c.ended = false;
+                let depth = frame.depth + 1;
+                self.chain_nested(frame, Frame { depth, ends: if returning { frame.ends } else { depth }, told, falls: false }, body, by);
+                let c = &mut self.cmd.chain;
+                if !returning {
+                    c.ended = false;
+                } else if c.free() && !c.ended {
+                    self.chain_fall(frame);
+                } else if !c.ended {
+                    c.new.push((frame.clone(), Task::Fall));
+                    c.ended = true;
+                }
+                return Ok(());
+            }
+            let call = Task::Call { body, src: by.clone(), told, inner: returning, traced: false };
+            self.cmd.chain.new.push((frame.clone(), call));
+        }
+        if returning {
+            self.cmd.chain.new.push((frame.clone(), Task::Fall));
+        } else if let Some((sum, told)) = sum {
+            self.cmd.chain.new.push((frame.clone(), Task::Total { sum, told }));
+        }
+        Ok(())
+    }
+
+    /// `/debug function`: the functions are called one after the other and written down.
+    pub(super) fn chain_traced(&mut self, frame: &Arc<Frame>, bodies: Called, src: Source, then: (Source, Text)) {
+        let src = Arc::new(src);
+        for body in bodies {
+            let call = Task::Call { body, src: src.clone(), told: Hearers::new(), inner: false, traced: true };
+            self.cmd.chain.new.push((frame.clone(), call));
+        }
+        self.cmd.chain.new.push((frame.clone(), Task::Say(Box::new(then))));
+    }
+
+    /// `execute if|unless function` (`scheduleFunctionConditionsAndTest`): for each source the
+    /// first function that returns decides, nothing returned is 0; then those that passed go on.
+    /// Those are returned where all is done already.
+    fn chain_if_function(&mut self, frame: &Arc<Frame>, at: Place, st: &Stage, modes: Modes, original: &Arc<Source>, sources: Vec<Source>) -> Option<Vec<Source>> {
+        let functions = match self.function_arg(&Args { st }, "name") {
+            Ok((_, list)) => list,
+            Err(e) => {
+                self.chain_error(original, e.msg, modes.forked);
+                return None;
+            }
+        };
+        // (Of an empty tag nothing comes, for `unless` neither.)
+        if functions.is_empty() {
+            return None;
+        }
+        let mut bodies = Called::with_capacity(functions.len());
+        for f in &functions {
+            match self.instantiate(f, None) {
+                Ok(body) => bodies.push(body),
+                // Those after it are left out.
+                Err(e) => {
+                    self.chain_error(original, Text::tr("commands.execute.function.instantiationFailure", vec![t(&f.id), e]), modes.forked);
+                    break;
+                }
+            }
+        }
+        let want = st.words.get(1) == Some(&"if");
+        let c = &mut self.cmd.chain;
+        let list = c.lists.len() as u32;
+        let shared = modes.fresh.then_some(original);
+        if let ([source], [_], true) = (&sources[..], &bodies[..], c.nested < NESTED && c.free()) {
+            let (src, body) = (Self::function_source(source, shared), bodies.swap_remove(0));
+            let told = smallvec![Told::Passes { want, list, source: 0 }];
+            c.lists.push(Waiting { all: sources, passed: SmallVec::new() });
+            let depth = frame.depth + 1;
+            let ended = std::mem::take(&mut c.ended);
+            self.chain_nested(frame, Frame { depth: depth + 1, ends: depth, told, falls: true }, body, src);
+            let c = &mut self.cmd.chain;
+            c.ended = ended;
+            if c.free() {
+                c.lists.truncate(list as usize + 1);
+                return c.lists.pop().map(Waiting::go_on);
+            }
+            c.new.push((frame.clone(), Task::GoList { at, modes, original: original.clone(), list }));
+            return None;
+        }
+        for (i, source) in sources.iter().enumerate() {
+            let src = Self::function_source(source, shared);
+            let told = smallvec![Told::Passes { want, list, source: i as u32 }];
+            c.new.push((frame.clone(), match &bodies[..] {
+                [body] => Task::Asked { body: body.clone(), src, told },
+                _ => Task::Isolated { bodies: bodies.clone(), src, told },
+            }));
+        }
+        c.lists.push(Waiting { all: sources, passed: SmallVec::new() });
+        c.new.push((frame.clone(), Task::GoList { at, modes, original: original.clone(), list }));
+        None
+    }
+
+    /// `ExecutionCommandSource.handleError`.
+    fn chain_error(&mut self, src: &Source, msg: Text, forked: bool) {
+        self.trace_error(&msg);
+        if !forked {
+            self.fail(src, msg);
+        }
+    }
+
+    /// How a command or a function ended.
+    fn tell_result(&mut self, told: &[Told], ok: bool, n: i32) {
+        for t in told {
+            match t {
+                Told::Store(s) => self.store_result(s, ok, n),
+                Told::Caller(by) => self.ok(&by.0, Text::tr("commands.function.result", vec![super::t(&by.1), super::t(n)]), true),
+                Told::Sum(i) => {
+                    let s = &mut self.cmd.chain.sums[*i as usize];
+                    s.so_far = Some(s.so_far.unwrap_or(0).wrapping_add(n));
+                }
+                Told::Passes { want, list, source } => {
+                    if (n != 0) == *want {
+                        self.cmd.chain.lists[*list as usize].passed.push(*source);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A running command block counts the commands that succeed.
+pub(super) fn counted() -> Hearers {
+    smallvec![Told::Store(Arc::new(Store { success: true, target: StoreTarget::CommandBlock }))]
+}
