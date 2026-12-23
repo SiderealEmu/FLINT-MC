@@ -21,6 +21,7 @@ uniform sampler2D colortex2;
 uniform mat4 gbufferProjection;
 uniform vec3 cameraPosition;
 uniform float frameTimeCounter;
+#include "/lib/clouds.glsl"
 uniform float viewWidth;
 uniform float viewHeight;
 uniform float nightVision;
@@ -105,7 +106,7 @@ void main() {
     // (Beyond the map's reach what the sky's light says has to do.)
     shadow *= smoothstep(0.0, 0.2, sky + float(length(player) < 24.0) * 0.2);
     if (isEyeInWater == 1) shadow *= 0.5 + caustics(player + cameraPosition, toSun, frameTimeCounter);
-    vec3 direct = directLight(s, -dir, toSun) * sunColor() * shadow;
+    vec3 direct = directLight(s, -dir, toSun) * sunColor() * shadow * cloudShade(player + cameraPosition);
     // A little sunlight comes back off the ground.
     light += sunColor() * skyLight(sky) * 0.035 * vec3(1.0, 0.92, 0.78) * (0.6 - 0.4 * s.normal.y);
     #else

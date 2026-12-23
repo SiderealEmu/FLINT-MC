@@ -12,6 +12,8 @@ uniform sampler2D colortex3;
 uniform mat4 gbufferProjection;
 uniform mat4 gbufferModelView;
 uniform vec3 cameraPosition;
+#include "/lib/clouds.glsl"
+uniform sampler2D colortex4;
 uniform float far;
 #ifdef DISTANT_HORIZONS
 uniform int dhRenderDistance;
@@ -42,7 +44,8 @@ float mist(vec3 player, float length_) {
 
 vec3 mirrored(vec3 view, vec3 dir, vec3 n, float rough, float sky, float noise) {
     #ifdef HAS_SUN
-    vec3 back = skyColor(normalize(vec3(dir.x, abs(dir.y) + 0.02, dir.z))) * skyLight(sky);
+    vec3 back = skyColor(normalize(vec3(dir.x, abs(dir.y) + 0.02, dir.z)));
+    back = cloudsMirrored(back, normalize(vec3(dir.x, abs(dir.y), dir.z))) * skyLight(sky);
     // Below the horizon there is ground, not sky.
     back *= mix(0.6, 1.0, smoothstep(-0.25, 0.1, dir.y));
     #else
@@ -195,6 +198,13 @@ void main() {
         c = mix(c, AIR_COLOR, 1.0 - exp(-away * AIR_THICK));
         #endif
     }
+    #ifdef HAS_SUN
+    // Seen from above, clouds are in front of water, which was not there yet when they were drawn.
+    if (water && isEyeInWater == 0 && cameraPosition.y > LOOK_CLOUD_HEIGHT) {
+        vec4 clouds = texture(colortex4, uv);
+        c = c * clouds.a + clouds.rgb;
+    }
+    #endif
     c *= 1.0 - max(blindness, darknessFactor) * smoothstep(1.0, 6.0, away);
     color = vec4(max(c, 0.0), 1.0);
 }

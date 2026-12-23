@@ -59,23 +59,12 @@ in vec2 lit;
 in vec4 tint;
 in mat3 tangents;
 flat in int kind;
-#if defined CLOUDS && defined DISTANT_HORIZONS
-#include "/lib/depth.glsl"
-uniform float viewWidth;
-uniform float viewHeight;
-#endif
 /* RENDERTARGETS: 0,1,2 */
 layout(location = 0) out vec4 color;
 layout(location = 1) out vec4 facing;
 layout(location = 2) out vec4 material;
 
 void main() {
-    #if defined CLOUDS && defined DISTANT_HORIZONS
-    // Behind a mountain far away, which the game knows nothing of.
-    vec2 at = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
-    float land = texture(dhDepthTex1, at).r;
-    if (land < 1.0 && unproject(dhProjectionInverse, at, land).z > viewAt(at, gl_FragCoord.z).z) discard;
-    #endif
     #ifdef PLAIN
     vec4 c = tint;
     #else
