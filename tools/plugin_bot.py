@@ -49,6 +49,8 @@
 # command that starts the server again with the same world, a plugin that is away for a while.
 # With the fortune plugin (plugin-sdk/js/examples/fortune), which is written in JavaScript, it
 # eats a cookie, reads the paper in it and writes one.
+# With the graves plugin (plugin-sdk/examples/graves) it dies, finds its gravestone and gets back
+# what is in it, and what the showcase plugin has blocks and mobs drop is looked at too.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
 # table of plugin blocks while it joins, the mod answers it, and then digs them itself.
 #
@@ -56,7 +58,7 @@
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
-# The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, scout, worlds, fortune and care;
+# The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, scout, worlds, fortune, graves and care;
 # all of them when none is named (beetle and cart are pieces of gems). Each needs only what it names, so with a server each they can run at the same time.
 import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
@@ -2655,7 +2657,8 @@ def recipe_book(op):
     w = op.window
     in_furnace = next((e for e in smelt if e['page'] in (4, 5, 6)), None)
     if in_furnace: place(w, in_furnace, True)
-    expect(len(smelt) == 2 and w and in_furnace and op.slot(0) == (carrier, 5) and mark(w, 0) == 'gems:ruby_ore', f'a click in the furnace\'s book puts the ore in ({smelt}, {op.slot(0)})')
+    # (Smelted, blasted, or broken in the grid with a ruby pickaxe.)
+    expect(sorted(e['page'] for e in smelt) == [3, 6, 8] and w and in_furnace and op.slot(0) == (carrier, 5) and mark(w, 0) == 'gems:ruby_ore', f'a click in the furnace\'s book puts the ore in ({smelt}, {op.slot(0)})')
     op.close(); op.run(f'setblock {x} {y} {z} minecraft:air'); op.run('kill @e[type=item]'); op.run('clear'); op.pk.clear()
     said = list(op.run('gems recipe', 0.4)); gone = [rvi(d, rvi(d, 0)[1])[0] for d in op.got(77)]
     op.pk.clear(); again = list(op.run('gems recipe', 0.4)); back = [made(e) for e in new()]
@@ -5503,6 +5506,120 @@ def fortune(op, user):
     expect(again == after, f'and it is all there after a reload ({again})')
     op.run('gamemode creative'); op.run('clear')
 
+def graves(op, user):
+    """What blocks, mobs and dying players leave behind, as the showcase and the graves plugin have it."""
+    fy, x, z = -60, 360, 360
+    there = 'tp %s %d.5 %d %d.5 0 0'
+    def lies():
+        """What lies on the ground."""
+        found = [re.search(r'id: "([^"]+)"', l) and (re.search(r'id: "([^"]+)"', l)[1], int((re.search(r'count: (\d+)', l) or [0, 1])[1])) for l in op.run('execute as @e[type=item] run data get entity @s Item')]
+        return sorted(f for f in found if f)
+    def experience():
+        """The operator's (levels, points on the way to the next)."""
+        return tuple(int((re.findall(r'has (\d+) experience', ' '.join(op.run(f'experience query PlugOp {what}'))) or [-1])[0]) for what in ('levels', 'points'))
+    def bars(bot, words): return [c for c in bot.chat if words in c]
+    op.run('gamerule spawn_mobs false'); op.run('gamerule respawn_radius 0'); op.run('spawnpoint PlugOp 0 -60 0'); op.run('effect clear PlugOp')
+    user.send(12, vi(0)); user.pump(0.5)   # (main() has had them killed)
+    op.run(there % ('PlugOp', x, fy, z), 1.0); op.run(there % ('PlugUser', x, fy, z - 3), 0.8); user.pump(0.5)
+    op.run('kill @e[type=!player]'); op.run('clear'); op.run('clear PlugUser'); op.run('gamemode survival'); op.run('experience set PlugOp 0 levels'); op.run('experience set PlugOp 0 points')
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:diamond_pickaxe[enchantments={"minecraft:efficiency":5}]')
+    op.run('item replace entity PlugOp hotbar.1 with minecraft:shears')
+
+    # Blocks.
+    def dug(block, slot, secs):
+        at = (x + 3, fy, z)
+        op.run('kill @e[type=item]'); op.run('setblock %d %d %d %s' % (*at, block))
+        op.send(54, struct.pack('>h', slot)); op.pump(0.2)
+        op.dig(*at); op.pump(secs)
+        op.dig_seq += 1; op.send(41, vi(3) + javabot.pos_long(*at) + bytes([1]) + vi(op.dig_seq)); op.pump(0.5)
+        gone = passed(op, 'if block %d %d %d minecraft:air' % at)
+        return lies() if gone else 'still there'
+    glass, iron, web, stone = dug('minecraft:glass', 0, 0.7), dug('minecraft:iron_ore', 0, 0.4), dug('minecraft:cobweb', 1, 0.7), dug('minecraft:stone', 0, 0.2)
+    points = experience()
+    expect(glass == [('minecraft:glass', 1)] and iron == [('minecraft:iron_ingot', 1)] and web == [] and stone == [('minecraft:cobblestone', 1)],
+           f'a plugin decides what blocks drop: glass itself, iron ore an ingot, a cobweb nothing ({glass}, {iron}, {web}, {stone})')
+    expect(points == (0, 1), f'and the experience that comes out ({points})')
+
+    # Mobs.
+    def left(kind, data, dx):
+        op.run('kill @e[type=item]'); op.run(f'summon {kind} {x + dx}.5 {fy} {z + 4}.5 {data}')
+        op.run(f'kill @e[type={kind}]', 0.6)
+        return lies(), list(op.chat)
+    held = 'equipment:{mainhand:{id:"minecraft:golden_hoe",count:1}},drop_chances:{mainhand:2.0f}'
+    named, plain_one = left('zombie', '{NoAI:1b,CustomName:"Bob",%s}' % held, 0), left('zombie', '{NoAI:1b,%s}' % held, 0)
+    expect(named[0] == [('minecraft:name_tag', 1)] and any('"Bob"' in l for l in named[1]) and ('minecraft:golden_hoe', 1) in plain_one[0] and ('minecraft:candle', 1) not in plain_one[0],
+           f'a mob with a name leaves a tag with it, one without what it has ({named}, {plain_one[0]})')
+
+    # Trees.
+    def fed(sapling, dx):
+        """What became of a sapling after a lot of bone meal, and what was said over the hotbar."""
+        at = (x + dx, fy, z + 6)
+        op.run('gamemode creative'); op.run('item replace entity PlugOp hotbar.2 with minecraft:bone_meal 64'); op.send(54, struct.pack('>h', 2)); op.pump(0.2)
+        op.run('setblock %d %d %d minecraft:dirt' % (at[0], fy - 1, at[2])); op.run('setblock %d %d %d minecraft:%s[stage=1]' % (*at, sapling))
+        op.chat.clear()
+        for _ in range(24):
+            op.use_on(*at, 1); op.pump(0.08)
+        op.pump(0.3); said = list(op.chat)
+        same = passed(op, 'if block %d %d %d minecraft:%s' % (*at, sapling))
+        op.run(f'fill {x - 6} {fy} {z + 1} {x + 9} {fy + 14} {z + 12} minecraft:air'); op.run('kill @e[type=item]'); op.run('gamemode survival')
+        return same, said
+    birch = fed('birch_sapling', 2)
+    oak = fed('oak_sapling', 2)
+    expect(birch[0] and any('Atchoo' in c for c in birch[1]) and not oak[0], f'no birch grows, whatever one does ({birch}, {oak[0]})')
+
+    # Something bound to its owner, and a grave for the rest.
+    op.run('clear'); op.run('item replace entity PlugOp hotbar.3 with minecraft:diamond_sword'); op.send(54, struct.pack('>h', 3)); op.pump(0.2)
+    poor = list(op.run('soulbound'))
+    op.run('experience set PlugOp 5 levels'); op.run('experience set PlugOp 0 points'); op.pk.clear()
+    r = list(op.run('soulbound')); sword = item_at(op, 0, 39)
+    levels = experience()
+    expect(any('A bond takes 3 levels' in l for l in poor) and any('Not even death will part you' in l for l in r) and 'Soulbound' in str(sword[2].get('lore')) and levels == (2, 0),
+           f'/soulbound binds the item in the hand, for three levels ({poor}, {r}, {sword}, {levels})')
+    op.run('give PlugOp minecraft:dirt 64'); op.run('give PlugOp minecraft:bread 3'); op.run('item replace entity PlugOp armor.head with minecraft:iron_helmet')
+    op.events.clear(); user.events.clear()
+    r = list(op.run('kill PlugOp', 0.6)); user.pump(0.3)
+    fell, stands = lies(), passed(op, f'if block {x} {fy} {z} graves:grave[facing=south]')
+    expect(any(f'Your things wait for you at {x} {fy} {z}' in l for l in r) and fell == [] and stands, f'a gravestone stands where a player died, and nothing lies there ({r}, {fell})')
+    expect(updates(user, (x, fy, z))[-1:] and updates(user, (x, fy, z))[-1] != 0, f'which others see ({updates(user, (x, fy, z))})')
+    op.pk.clear(); op.send(12, vi(0)); op.pump(1.5)
+    have = [(i, item_at(op, 0, i)[1]) for i in range(5, 46) if item_at(op, 0, i)[1]]
+    expect(have == [(39, 1)] and 'Soulbound' in str(item_at(op, 0, 39)[2].get('lore')), f'who comes back has what is bound to them, where it was ({have})')
+
+    # Only for the one who lies there.
+    user.chat.clear(); user.pk.clear()
+    user.use_on(x, fy, z, 1); user.pump(0.5); looked = (bars(user, 'Here lies PlugOp'), screen(user)[0])
+    user.chat.clear(); user.dig(x, fy, z); user.pump(0.5)
+    expect(looked[0] and looked[1] is None and bars(user, 'Here lies PlugOp') and passed(op, f'if block {x} {fy} {z} graves:grave'), f'nobody else may look into it or break it ({looked}, {user.chat})')
+    # (Nearer than the other one: the orbs fly to whoever is.)
+    op.run(there % ('PlugOp', x, fy, z - 2), 0.8); op.pk.clear()
+    op.use_on(x, fy, z, 1); op.pump(0.6)
+    win, stacks, _ = screen(op)
+    expect(win and len(stacks) >= 54 and sorted(s[1] for s in stacks[:54] if s[1]) == [1, 3, 64], f'they do: it holds what they had ({win}, {[s for s in stacks[:54] if s[1]]})')
+    if win: op.window = win; op.close(); op.pump(0.2)
+    near = left('zombie', '{NoAI:1b,%s}' % held, 2)
+    op.run('gamemode creative'); op.run('item replace entity PlugOp hotbar.2 with minecraft:bone_meal 64'); op.send(54, struct.pack('>h', 2)); op.pump(0.2)
+    op.run(f'setblock {x + 2} {fy - 1} {z - 2} minecraft:dirt'); op.run(f'setblock {x + 2} {fy} {z - 2} minecraft:oak_sapling[stage=1]'); op.chat.clear()
+    for _ in range(24):
+        op.use_on(x + 2, fy, z - 2, 1); op.pump(0.08)
+    op.pump(0.3); said = bars(op, 'Nothing grows near a grave')
+    expect(('minecraft:candle', 1) in near[0] and said and passed(op, f'if block {x + 2} {fy} {z - 2} minecraft:oak_sapling'), f'the undead leave a candle near it, and no tree grows there ({near[0]}, {said})')
+    op.run('kill @e[type=item]'); op.run(f'setblock {x + 2} {fy} {z - 2} minecraft:air'); op.run('item replace entity PlugOp hotbar.2 with minecraft:air')
+    op.run('gamemode survival'); op.send(54, struct.pack('>h', 8)); op.pump(0.2)
+    op.dig(x, fy, z)
+    for _ in range(20):
+        op.pump(0.4)
+        if updates(op, (x, fy, z))[-1:] == [0]: break
+    op.pump(0.4)
+    for _ in range(6):   # (the orbs come flying)
+        op.pump(1.0); points = experience()
+        if points == (1, 7): break
+    back = {}   # (a stack falls out in pieces, as from a chest, and some may be picked up already)
+    for item, n in lies(): back[item] = back.get(item, 0) + n
+    for item in ('minecraft:bread', 'minecraft:dirt', 'minecraft:iron_helmet'): back[item] = back.get(item, 0) + number(op.run(f'clear PlugOp {item} 0'))
+    expect(back == {'minecraft:bread': 3, 'minecraft:dirt': 64, 'minecraft:iron_helmet': 1}, f'broken, it gives all of it back ({back})')
+    expect(points == (1, 7), f'and the experience, 14 points for the two levels ({points})')
+    op.run('kill @e[type=item]'); op.run('clear'); op.run('gamemode creative'); op.run('gamerule spawn_mobs true'); op.run('experience set PlugOp 0 levels'); op.run('experience set PlugOp 0 points')
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -5615,7 +5732,8 @@ def main():
     has_duel = any('duel' in x for x in r)
     has_market = any('market' in x for x in r)
     has_fortune = any('fortune' in x.lower() for x in r)
-    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    has_graves = any('graves' in x for x in r)
+    count = has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -5623,7 +5741,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -5739,6 +5857,8 @@ def main():
 
     if has_fortune and 'fortune' in parts:
         fortune(op, user)
+    if has_graves and 'graves' in parts:
+        graves(op, user)
     if has_bakery and 'care' in parts:
         return care(op, user, out, folder)
     op.sock.close(); user.sock.close()
