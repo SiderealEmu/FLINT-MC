@@ -98,6 +98,56 @@ fn they_survive_a_restart_and_a_chunk_left_behind() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What a plugin makes for the moment goes with its chunk, and is not on the disk.
+#[test]
+fn what_is_not_saved_is_gone_with_its_chunk() {
+    use crate::plugin::Host;
+    let dir = std::env::temp_dir().join(format!("flint-unsaved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let left = |s: &Sim| (s.entities.len(), s.mobs.list.values().filter(|m| !m.removed).count());
+    {
+        let mut s = open(&dir);
+        let (p, _r) = join(&mut s, [0.5, -60.0, 0.5]);
+        until(&mut s, "the chunks come in", |s| s.entities_loaded((0, 0)));
+        for _ in 0..2 {
+            cmd(&mut s, r#"summon text_display 4.5 -60 4.5 {text:"x"}"#);
+            cmd(&mut s, r#"summon item 8.5 -60 8.5 {NoGravity:1b,PickupDelay:32767s,Item:{id:"minecraft:stick",count:64}}"#);
+        }
+        // (A stand that is kept, and one on it that is not.)
+        cmd(&mut s, r#"summon armor_stand 2.5 -60 4.5 {Passengers:[{id:"minecraft:armor_stand"}]}"#);
+        assert_eq!(left(&s), (2, 4));
+        let item = *s.entities.keys().min().unwrap();
+        let ids: Vec<i32> = s.mobs.list.keys().copied().collect();
+        for id in [item, ids[0], ids[3]] {
+            s.set_saved(id, false).unwrap();
+        }
+        assert!(s.set_saved(p, false).is_err() && s.set_saved(-7, false).is_err());
+        // Its UUID finds an entity, its id changes when it comes back.
+        let kept = s.mobs.list[&ids[1]].uuid.to_string();
+        assert_eq!(s.entity_by_uuid(&kept).map(|e| e.id), Some(ids[1]));
+        s.players.get_mut(&p).unwrap().snap.pos.x = 5000.5;
+        until(&mut s, "they are put away", |s| left(s) == (0, 0));
+        assert!(s.entity_by_uuid(&kept).is_none());
+        s.players.get_mut(&p).unwrap().snap.pos.x = 0.5;
+        until(&mut s, "the others come back", |s| left(s) == (1, 2));
+        let back = s.entity_by_uuid(&kept).unwrap();
+        assert!(back.id != ids[1] && back.kind == "minecraft:text_display");
+        // Two more, which a stop of the server does not keep.
+        s.set_saved(back.id, false).unwrap();
+        let item = *s.entities.keys().next().unwrap();
+        s.set_saved(item, false).unwrap();
+        s.save_mobs(true);
+        s.world.save_all();
+        // Nor do the plugins leave them behind.
+        s.plugin_screens_clear();
+        assert_eq!(left(&s), (0, 1));
+    }
+    let mut s = open(&dir);
+    let _p = join(&mut s, [0.5, -60.0, 0.5]);
+    until(&mut s, "they are read", |s| left(s) == (0, 1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Nothing ages, falls or burns down where nobody is near.
 #[test]
 fn time_stands_still_away_from_players() {

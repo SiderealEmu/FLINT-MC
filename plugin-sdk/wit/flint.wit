@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.61.0;
+package flint:plugin@0.62.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2144,6 +2144,33 @@ interface types {
         ender-chest,
     }
 
+    /// Somebody who has been on this server, whether they are online or not (`get-known-player`).
+    record known-player {
+        uuid: string,
+        /// The name they last joined with. (Their UUID, where the server has forgotten it: it
+        /// remembers the last 1000.)
+        name: string,
+        /// Their entity id while they are online (`player.id`).
+        online: option<s32>,
+    }
+
+    /// What a player who is away was like when they left (`get-away-player`).
+    record away-player {
+        uuid: string,
+        /// As in `known-player`.
+        name: string,
+        /// Where they come back.
+        location: location,
+        game-mode: game-mode,
+        health: f32,
+        /// Hunger, 0 to 20.
+        food: u8,
+        /// Experience level.
+        level: s32,
+        /// When they were last here, in seconds since the start of 1970 (UTC).
+        last-seen: u64,
+    }
+
     /// A time of day only one player sees (`set-player-time`).
     record player-time {
         /// 0 sunrise, 6000 noon, 12000 sunset, 18000 midnight.
@@ -2403,7 +2430,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info};
+    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -2455,6 +2482,29 @@ interface server {
     find-player: func(name: string) -> option<player>;
     /// The online player with this UUID.
     player-by-uuid: func(uuid: string) -> option<player>;
+    /// Somebody who has been on this server, online or not, by their name (any letter case) or
+    /// UUID.
+    get-known-player: func(who: string) -> option<known-player>;
+    /// Everybody whose name the server remembers: the 1000 who came last for the first time or
+    /// with a new name.
+    known-players: func() -> list<known-player>;
+
+    // Players who are away: what was saved of them when they left. It is read from their file
+    // when it is asked for, so do not ask for hundreds of them in one call. What is changed they
+    // find when they come back. For a player who is online these fail (`get-away-player` is
+    // none): `player-by-uuid` finds them.
+
+    /// What somebody was like when they left. None: they are online, or never were here.
+    get-away-player: func(uuid: string) -> option<away-player>;
+    /// The items of a player who is away: the slots of `inventory`, or the 27 of `ender-chest`.
+    away-items: func(uuid: string, items: player-items) -> result<list<option<item-stack>>, string>;
+    /// Replace one of them; none empties the slot.
+    set-away-slot: func(uuid: string, items: player-items, slot: u8, item: option<item-stack>) -> result<_, string>;
+    /// Show a player (`viewer`) the items of one who is away, as `open-inventory` does with one
+    /// who is here. The screen closes when the owner joins.
+    open-away-items: func(viewer: s32, uuid: string, items: player-items, can-change: bool) -> result<_, string>;
+    /// Have a player who is away come back at another place.
+    move-away-player: func(uuid: string, to: location) -> result<_, string>;
 
     // ----- messages -----
 
@@ -2810,6 +2860,15 @@ interface server {
 
     /// A loaded entity (a player too) by its id.
     get-entity: func(id: s32) -> option<entity>;
+    /// A loaded entity (a player too) by its UUID, in any dimension. An entity gets another id
+    /// each time its chunk comes back into play or it changes dimensions, and keeps its UUID:
+    /// remember that. None while its chunk is not in play.
+    entity-by-uuid: func(uuid: string) -> option<entity>;
+    /// Whether the world keeps an entity when its chunk goes out of play (yes, unless said).
+    /// One it does not keep is gone then, and when the server or the plugins stop: right for
+    /// what a plugin makes for the moment, such as words that float or a helper, which would
+    /// else be left behind for good. Fails for players.
+    set-saved: func(entity: s32, saved: bool) -> result<_, string>;
     /// Every loaded entity in a dimension, players included.
     entities: func(dimension: dimension) -> list<entity>;
     /// The entities within `radius` blocks of a point.

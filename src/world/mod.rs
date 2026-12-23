@@ -2121,7 +2121,7 @@ impl World {
         if let Some(p) = self.gen_pipeline() {
             p.release_memory();
         }
-        crate::release_free_memory();
+        crate::memory::release();
     }
 }
 

@@ -76,12 +76,20 @@ pub fn ensure() -> Result<(), String> {
     Ok(())
 }
 
+/// Asks Mojang for a file. One client for all of them: it keeps its connections, and a new one
+/// for each of the many small files takes far longer than the files do.
+fn get(url: &str, seconds: u64) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+    static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        ureq::Agent::new_with_defaults()
+    });
+    AGENT.get(url).config().timeout_global(Some(std::time::Duration::from_secs(seconds))).build()
+}
+
 fn download() -> Result<Vec<u8>, String> {
     use sha1::{Digest, Sha1};
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(600))).build().into();
     let fail = |e: String| format!("cannot download {JAR_URL}: {e}. Put the {VERSION} server jar somewhere and set FLINT_SERVER_JAR to its path");
-    let mut resp = agent.get(JAR_URL).call().map_err(|e| fail(e.to_string()))?;
+    let mut resp = get(JAR_URL, 600).call().map_err(|e| fail(e.to_string()))?;
     let jar = resp.body_mut().with_config().limit(256 << 20).read_to_vec().map_err(|e| fail(e.to_string()))?;
     let hash: String = Sha1::digest(&jar).iter().map(|b| format!("{b:02x}")).collect();
     if hash != JAR_SHA1 {

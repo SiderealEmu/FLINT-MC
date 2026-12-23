@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.61.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.62.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -361,8 +361,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **One player at a time:** `set_flight` and `get_flight`, `hold_still`, `hide_player`, `show_player` and
   `can_see`, `set_player_time` and `set_player_weather`, `set_list_name`,
   `set_list_order`, `set_name_tag`,
-  `open_inventory`, `open_workstation`, `open_disposal`: see
-  "Looking after players" below.
+  `open_inventory`, `open_workstation`, `open_disposal`, and `known_players` and
+  `get_away_player` for those who are not here: see "Looking after players" below.
 - **Text:** `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
   answer whoever ran the current command (a player or the console). Text is a plain string
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
@@ -392,7 +392,7 @@ own](#worlds-of-your-own)), and calls work in any of them.
   player.give_stack(&sword)?;
   ```
 - **Entities:** `entities(dimension)`, `entities_near(center, radius)`, `get_entity`,
-  `spawn_entity(kind, at, data)` (any vanilla entity or a mob of a plugin's own, with optional NBT such as
+  `entity_by_uuid`, `spawn_entity(kind, at, data)` (any vanilla entity or a mob of a plugin's own, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
   `velocity`, `set_velocity` and `add_velocity` (on top of how it moves already: a player
   who walks goes on walking), `on_ground`, `set_on_fire` and `fire_ticks`, `eye_location`,
@@ -705,6 +705,24 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   hotbar, then armour from the head down and the offhand) or ender chest, wherever its
   owner is. Changes go both ways at once. With `can_change` false nothing can be moved.
   It closes when the owner leaves.
+- **Players who are away** are found with `KnownPlayer::find(name or UUID)`, or
+  `server::known_players()` for the names of everybody the server remembers:
+
+  ```rust
+  let who = KnownPlayer::find("Steve").ok_or("never been here")?;
+  if let Some(a) = who.away() {
+      // a.location, a.game_mode, a.health, a.food, a.level, a.last_seen (seconds since 1970)
+  }
+  let carried = who.items(PlayerItems::Inventory)?;       // 41 slots, or 27 of the ender chest
+  who.set_item(PlayerItems::Inventory, 0, None)?;
+  who.move_to(spawn)?;                                     // they come back there
+  p.open_items_of(&who, PlayerItems::EnderChest, true)?;   // like `open_inventory`
+  ```
+
+  All of these do the same for a player who is online, so a command need not ask. What is
+  changed is in the player's file within a second, and is what they find when they come
+  back, even in the next moment. Each player who is asked for is read from the disk: go
+  through hundreds of them over several ticks, not in one call.
 - **Workstations:** crafting table, anvil, grindstone, cartography table, loom, smithing
   table and stonecutter. What is left in them goes back to the player, and an anvil opened
   this way never wears down.
@@ -735,7 +753,10 @@ p.show_block(pos, None)?;                                // the real one again
 p.show_real_blocks();                                    // everywhere
 
 let words = server::spawn_entity("minecraft:text_display", over, Some("{billboard:\"center\",text:\"Yours\"}"))?;
-server::set_seen_by(words, Some(&[p.uuid.clone()]))?;    // or `Entity::show_only_to`
+let words = server::get_entity(words).ok_or("gone")?;
+words.show_only_to(&[&p.uuid])?;
+words.set_saved(false)?;                                 // not left behind in the world
+self.words = words.uuid;                                 // server::entity_by_uuid finds it again
 ```
 
 ```rust
@@ -758,8 +779,14 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
 - **Entities** of any kind but players (`hide` is for those) can be shown to a list of players,
   by their UUIDs. Say so in the same call that spawns it, and nobody else catches a glimpse.
   Others may hear it, and mobs and blocks notice it as ever; an item can be picked up by anyone
-  unless its data names an `Owner`. The world keeps the list with the entity, so clean up what
-  you made for a player when they leave.
+  unless its data names an `Owner`. The world keeps the list with the entity.
+- **Nothing left behind:** the world keeps every entity unless it is told not to. With
+  `set_saved(false)`, which is good for any helper of a plugin's and not only for these, it is
+  gone when its chunk goes out of play and when the server or the plugins stop. Take it away
+  yourself when the player leaves (`remove_entity`).
+- **An entity's id is not for keeping.** It gets another one each time its chunk comes back
+  into play and when it changes dimensions. Remember its UUID and ask `entity_by_uuid`, which
+  is none while the entity is not in play.
 
 The [`hunt`](examples/hunt/src/lib.rs) example is made of these: gold that everybody looks for
 on their own.
@@ -2950,9 +2977,10 @@ The [`examples/`](examples) folder shows all of this.
   on a Java player's screen, on a map in anyone's hand and on a web page.
 - [`staff`](examples/staff/src/lib.rs) looks after players: flying, vanishing (and staying
   so after coming back), other players' inventories, workstations and a trash chest
-  anywhere, a sky of one's own, fire and frost, names in the player list, ranks above
-  heads, a call for help with words to click on, another text in the server list, its
-  own lines for joining, leaving and dying, and switching plugins on and off.
+  anywhere, what players who are away carry and where they are (`/peek`, `/seen`, `/bring`), a
+  sky of one's own, fire and frost, names in the player list, ranks above heads,
+  a call for help with words to click on, another text in the server list, its own lines for
+  joining, leaving and dying, and switching plugins on and off.
 - [`herald`](examples/herald/src/lib.rs) tells whoever listens (`/herald listen`) what
   players and their animals get up to, from a bed to a storm, and `/herald forbid containers` (or `sleeping`, `riding`,
   `pressing`, `hunting`...) keeps it from happening: a short example of each of those events.

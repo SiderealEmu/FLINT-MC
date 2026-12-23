@@ -5,7 +5,9 @@
 //! - `/vanish` takes you out of the sight of everyone who may not use it. You stay hidden
 //!   when you come back later, and nobody is told that you left or joined;
 //! - `/peek <player> [ender] [look]` opens another player's inventory or ender chest, to
-//!   move things in or (with `look`) only to see;
+//!   move things in or (with `look`) only to see. They need not be online;
+//! - `/seen <player>` says when somebody was last here, and where, and `/bring <player>` takes
+//!   them to you, or has them come back where you are;
 //! - `/bench <station>` opens a crafting table, an anvil and so on wherever you are, and
 //!   `/trash` a chest that forgets what is put into it;
 //! - `/sky <ticks|weather|reset>` gives you a time of day or a weather of your own;
@@ -42,6 +44,17 @@ struct Staff {
     scouted: Vec<(i32, ChunkPos)>,
 }
 
+/// How long ago that was, in words.
+fn ago(then: u64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    match now.saturating_sub(then) {
+        s @ 0..60 => format!("{s} seconds"),
+        s @ 60..3600 => format!("{} minutes", s / 60),
+        s @ 3600..86400 => format!("{} hours", s / 3600),
+        s => format!("{} days", s / 86400),
+    }
+}
+
 fn vanished(p: &Player) -> bool {
     storage::get(&format!("vanished:{}", p.uuid)).is_some()
 }
@@ -49,6 +62,7 @@ fn vanished(p: &Player) -> bool {
 impl Staff {
     fn command(&mut self, p: &Player, command: &str, args: &[&str]) -> Result<Option<String>, String> {
         let other = |name: &str| server::find_player(name).ok_or(format!("{name} is not online"));
+        let known = |name: &str| KnownPlayer::find(name).ok_or(format!("{name} has never been here"));
         let number = |s: &str| s.parse::<u32>().map_err(|_| format!("{s} is not a number"));
         Ok(Some(match (command, args) {
             ("fly", []) => {
@@ -76,8 +90,24 @@ impl Staff {
             }
             ("peek", [name, how @ ..]) => {
                 let items = if how.contains(&"ender") { PlayerItems::EnderChest } else { PlayerItems::Inventory };
-                p.open_inventory(&other(name)?, items, !how.contains(&"look"))?;
+                p.open_items_of(&known(name)?, items, !how.contains(&"look"))?;
                 return Ok(None);
+            }
+            ("seen", [name]) => {
+                let who = known(name)?;
+                let at = who.location().map_or(String::new(), |l| format!("at {:.0} {:.0} {:.0}", l.x, l.y, l.z));
+                match who.away() {
+                    Some(a) => format!("{} was here {} ago, {at}, at level {}.", who.name, ago(a.last_seen), a.level),
+                    None => format!("{} is online, {at}.", who.name),
+                }
+            }
+            ("bring", [name]) => {
+                let who = known(name)?;
+                who.move_to(p.location)?;
+                match who.online {
+                    Some(_) => format!("{} is here.", who.name),
+                    None => format!("{} will come back here.", who.name),
+                }
             }
             ("bench", [name]) => {
                 let (_, station) = STATIONS.iter().find(|(n, _)| n == name).ok_or(format!("there is no {name}"))?;
@@ -192,6 +222,8 @@ impl Plugin for Staff {
         for (name, usage, what) in [
             ("fly", "/fly [speed]", "Fly in any game mode"),
             ("peek", "/peek <player> [ender] [look]", "Open a player's inventory"),
+            ("seen", "/seen <player>", "When somebody was last here"),
+            ("bring", "/bring <player>", "Take somebody to you"),
             ("bench", "/bench <station>", "Open a workstation"),
             ("trash", "/trash", "Throw items away"),
             ("sky", "/sky <ticks|clear|rain|thunder|reset>", "A time or weather of your own"),
@@ -248,7 +280,8 @@ impl Plugin for Staff {
             ("bench", 1) => STATIONS.iter().map(|(n, _)| n.to_string()).collect(),
             ("sky", 1) => ["clear", "rain", "thunder", "reset"].map(String::from).to_vec(),
             ("rank", 2) => ["red", "gold", "green", "aqua", "blue", "light_purple", "hide", "off"].map(String::from).to_vec(),
-            ("peek" | "burn" | "chill" | "rank", 1) => server::online_players().into_iter().map(|p| p.name).collect(),
+            ("peek" | "seen" | "bring", 1) => server::known_players().into_iter().map(|p| p.name).collect(),
+            ("burn" | "chill" | "rank", 1) => server::online_players().into_iter().map(|p| p.name).collect(),
             ("peek", _) => ["ender", "look"].map(String::from).to_vec(),
             _ => Vec::new(),
         })

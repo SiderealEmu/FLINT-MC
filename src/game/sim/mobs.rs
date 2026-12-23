@@ -8,7 +8,7 @@ mod raids;
 mod shulkers;
 mod spells;
 mod sulfur;
-mod spawner;
+pub(super) mod spawner;
 mod traders;
 mod withers;
 #[cfg(test)]
@@ -36,9 +36,6 @@ pub(super) struct Mobs {
     /// The minecarts among them (ids; ones that left the list are dropped when the cart
     /// pass next meets them).
     pub carts: std::collections::BTreeSet<i32>,
-    /// The vehicles with a chest among them (chest and hopper minecarts, chest boats), for
-    /// hoppers looking for one; kept like `carts`.
-    pub chests: std::collections::BTreeSet<i32>,
     /// The moving structures among them, and the numbers of the client entities each has
     /// beside its own (`mob::decor::moving`).
     pub moving: BTreeMap<i32, std::ops::Range<i32>>,
@@ -519,9 +516,6 @@ impl Sim {
         if mob::vehicle::minecart::is_minecart(m.ty) {
             self.mobs.carts.insert(id);
         }
-        if mob::vehicle::chest(&m).is_some() {
-            self.mobs.chests.insert(id);
-        }
         let frame = mob::decor::is_frame(m.ty);
         let text = m.ty == mob::types_gen::id::TEXT_DISPLAY;
         self.mobs.list.insert(id, Box::new(m));
@@ -803,7 +797,7 @@ impl Sim {
             if m.removed || !self.saves_as_root(*id) {
                 continue;
             }
-            if !m.dead && m.t.has(mob::MobType::SAVE)
+            if !m.dead && !m.unsaved && m.t.has(mob::MobType::SAVE)
                 && let Some(c) = self.save_with_passengers(*id)
             {
                 out.push(c);
@@ -837,7 +831,7 @@ impl Sim {
         let mut roots: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
         for m in self.mobs.list.values() {
             // Stacks are saved from the bottom mob, with their passengers.
-            if m.removed || m.dead || !m.t.has(mob::MobType::SAVE) || !self.saves_as_root(m.id) {
+            if m.removed || m.dead || m.unsaved || !m.t.has(mob::MobType::SAVE) || !self.saves_as_root(m.id) {
                 continue;
             }
             let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
@@ -850,7 +844,7 @@ impl Sim {
         simple.sort_unstable_by_key(|s| s.0);
         for (id, c) in simple {
             // (Saved with its mount.)
-            if self.mobs.stacked.contains(&id) && !self.saves_as_root(id) {
+            if self.unsaved(id) || self.mobs.stacked.contains(&id) && !self.saves_as_root(id) {
                 continue;
             }
             if let Some(tag) = self.simple_nbt(id) {

@@ -524,7 +524,7 @@ impl Generator {
         let ground = super::bound::layers_below_sky(&rs.router[router::FINAL_DENSITY], &mut ctx, &vol);
         let sampled = ground.max(aquifer.air_from() - s.min_y).clamp(1, s.height);
         let dvol = Volume::blocks(16, sampled, 16, vol.min_x, vol.min_y, vol.min_z);
-        let mut density = vec![0f32; dvol.size()];
+        let mut density = ctx.acquire(dvol.size());
         rs.router[router::FINAL_DENSITY].sample_volume(&mut ctx, &mut density, &dvol);
         let sy = vol.size_y;
         let mut max_ys = [0i32; 256];
@@ -608,6 +608,8 @@ impl Generator {
                 }
             }
         }
+        ctx.release(density);
+        st.release(&mut ctx);
     }
 
     fn carving_mask(&self, ctx: &mut Ctx, cx: i32, cz: i32) -> Option<Mask> {

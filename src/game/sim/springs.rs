@@ -160,13 +160,8 @@ impl Sim {
                 self.add_effect(id, nausea.clone());
             }
         }
-        let mut mobs: Vec<(i32, [f64; 3])> = self
-            .mobs
-            .list
-            .values()
-            .filter(|m| !m.removed && !m.dead && m.t.has(mob::types::MobType::LIVING) && m.bb().intersects(&area))
-            .map(|m| (m.id, m.eye()))
-            .collect();
+        let near = self.mobs.list.near(&area).into_iter().filter(|m| !m.removed && !m.dead && m.t.has(mob::types::MobType::LIVING) && m.bb().intersects(&area));
+        let mut mobs: Vec<(i32, [f64; 3])> = near.map(|m| (m.id, m.eye())).collect();
         mobs.sort_unstable_by_key(|m| m.0);
         for (id, eye) in mobs {
             if self.gas_reaches(top, eye) {

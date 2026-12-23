@@ -5,6 +5,9 @@
 //! screen (`Player::show_block`), and words that float over the middle and that only they read
 //! (`Entity::show_only_to`). A click on a block of gold finds it (`on_shown_block_click`), and the
 //! words count along. Whoever has found all gets a gold ingot. `/hunt stop` ends it.
+//!
+//! The words are not kept with the world (`Entity::set_saved`), so none are left behind whatever
+//! happens. Where the player went far away meanwhile they are put up again.
 
 use flint_plugin::color;
 use flint_plugin::prelude::*;
@@ -17,8 +20,32 @@ const SPOTS: [(i32, i32); 5] = [(0, 4), (4, 1), (3, -4), (-3, -4), (-4, 1)];
 
 struct Hunt {
     left: Vec<BlockPos>,
-    /// The words, a text display.
-    words: i32,
+    /// Where the words go, and the UUID of the text display that shows them (its id changes when
+    /// the player goes away and comes back).
+    over: Location,
+    words: String,
+}
+
+impl Hunt {
+    /// Have the words say how much is left.
+    fn tell(&mut self, p: &Player) -> Result<(), String> {
+        let text = format!("{{billboard:\"center\",text:\"{}\"}}", count(self.left.len()));
+        if let Some(words) = server::entity_by_uuid(&self.words) {
+            return server::merge_entity_data(words.id, &text);
+        }
+        let words = server::spawn_entity("minecraft:text_display", self.over, Some(&text))?;
+        let words = server::get_entity(words).ok_or("the words are gone")?;
+        words.show_only_to(&[&p.uuid])?;
+        words.set_saved(false)?;
+        self.words = words.uuid;
+        Ok(())
+    }
+
+    fn end(&self) {
+        if let Some(words) = server::entity_by_uuid(&self.words) {
+            server::remove_entity(words.id);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -41,17 +68,16 @@ fn start(p: &Player) -> Result<Hunt, String> {
     let middle = p.location.block();
     let left: Vec<BlockPos> = SPOTS.iter().map(|(dx, dz)| ground(middle.offset(*dx, 0, *dz))).collect();
     p.show_blocks(left.iter().copied(), Some(GOLD))?;
-    let over = p.location.offset(0.0, 2.6, 0.0);
-    let words = server::spawn_entity("minecraft:text_display", over, Some(&format!("{{billboard:\"center\",text:\"{}\"}}", count(left.len()))))?;
-    server::set_seen_by(words, Some(&[p.uuid.clone()]))?;
-    Ok(Hunt { left, words })
+    let mut hunt = Hunt { left, over: p.location.offset(0.0, 2.6, 0.0), words: String::new() };
+    hunt.tell(p)?;
+    Ok(hunt)
 }
 
 impl Hunts {
     /// The hunt is over: its words go, and what is left of the gold.
     fn end(&mut self, p: &Player) -> bool {
         let Some(hunt) = self.running.remove(&p.uuid) else { return false };
-        server::remove_entity(hunt.words);
+        hunt.end();
         let _ = p.show_blocks(hunt.left, None);
         true
     }
@@ -61,13 +87,6 @@ impl Plugin for Hunts {
     fn enable() -> Result<Self, String> {
         Command::new("hunt").description("Look for gold that only you can see").usage("/hunt [stop]").register()?;
         Ok(Hunts::default())
-    }
-
-    /// (The gold goes by itself when the plugin stops. The words are an entity, which stays.)
-    fn disable(&mut self) {
-        for hunt in self.running.values() {
-            server::remove_entity(hunt.words);
-        }
     }
 
     fn on_command(&mut self, sender: CommandSender, _command: String, args: Vec<String>) -> Outcome {
@@ -100,7 +119,7 @@ impl Plugin for Hunts {
         player.play_sound("minecraft:entity.experience_orb.pickup");
         let left = hunt.left.len();
         if left > 0 {
-            let _ = server::merge_entity_data(hunt.words, &format!("{{text:\"{}\"}}", count(left)));
+            let _ = hunt.tell(&player);
         } else {
             self.end(&player);
             let _ = player.give("minecraft:gold_ingot", 1);

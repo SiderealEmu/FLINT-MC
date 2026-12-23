@@ -1,12 +1,9 @@
-//! Bedrock packets for what commands do: chat feedback, the command list, titles,
-//! scoreboards and boss bars.
-//!
-//! Bedrock clients check what is typed against the AvailableCommands list before sending
-//! it. Flint parses Java syntax on the server, so the list gives each command its literal
-//! subcommands (for completion) and then one raw-text parameter that accepts anything.
+//! Bedrock packets for what commands do: chat feedback, titles, scoreboards and boss bars
+//! (the command list: `cmdlist`).
 
 use super::*;
-use crate::command::tree::{Kind, ROOT, Tree, tree};
+use crate::command::live::{Lists, Live};
+use crate::command::tree::{Tree, tree};
 use crate::game::SbRequest;
 use crate::game::command_out::{BossOp, CmdEvent, TitleKind};
 use crate::nbt::{Compound, Tag};
@@ -26,15 +23,10 @@ const SET_SCORE: u32 = 108;
 const BELOW_NAME: &str = "belowname";
 /// The actor data that holds the text shown there.
 const KEY_SCORE: u32 = 84;
+const UPDATE_SOFT_ENUM: u32 = 114;
 const UPDATE_PLAYER_GAME_TYPE: u32 = 151;
 /// A generic level event.
 const SONIC_EXPLOSION: i32 = 2039;
-
-const ARG_VALID: u32 = 0x10_0000;
-const ARG_ENUM: u32 = 0x20_0000;
-const ARG_RAW_TEXT: u32 = 70;
-/// A command with more literal paths than this gets one raw-text overload.
-const MAX_OVERLOADS: usize = 64;
 
 /// A normal random number (mean 0, deviation 1), like Java's `nextGaussian`.
 fn gaussian() -> f32 {
@@ -73,6 +65,9 @@ pub(super) struct CmdView {
     shown_bar: Option<Uuid>,
     /// The player's operator level (0 to 4), as the game last told it.
     op_level: u8,
+    /// The names of this world that commands take, and those lists the client was told of.
+    lists: Arc<Lists>,
+    listed: Vec<Live>,
 }
 
 /// A score: its line in the places its objective is shown.
@@ -136,146 +131,6 @@ fn raid_title(name: &Text) -> Option<String> {
     Some(format!("%raid.name - %raid.{end}"))
 }
 
-/// One overload: (parameter name, type, optional).
-type Overload = Vec<(String, u32, bool)>;
-
-/// The AvailableCommands packet body for a player of this permission level.
-pub(super) fn available_commands(t: &Tree, level: u8) -> Vec<u8> {
-    let mut values: Vec<String> = Vec::new();
-    let mut value_index: HashMap<String, u32> = HashMap::new();
-    let mut enums: Vec<(String, Vec<u32>)> = Vec::new();
-    let mut enum_index: HashMap<String, u32> = HashMap::new();
-    let mut enum_of = |name: &str, opts: &[String], values: &mut Vec<String>, value_index: &mut HashMap<String, u32>| -> u32 {
-        if let Some(&i) = enum_index.get(name) {
-            return i;
-        }
-        let idx = opts
-            .iter()
-            .map(|o| {
-                *value_index.entry(o.clone()).or_insert_with(|| {
-                    values.push(o.clone());
-                    values.len() as u32 - 1
-                })
-            })
-            .collect();
-        enums.push((name.to_string(), idx));
-        enum_index.insert(name.to_string(), enums.len() as u32 - 1);
-        enums.len() as u32 - 1
-    };
-
-    // Aliases: top-level nodes that only redirect to another top-level command.
-    let root = t.node(ROOT);
-    let mut aliases: HashMap<u32, Vec<String>> = HashMap::new();
-    for &c in &root.children {
-        let n = t.node(c);
-        if let Some(target) = n.redirect
-            && n.children.is_empty()
-            && n.level <= level
-            && root.children.contains(&target)
-        {
-            aliases.entry(target).or_default().push(n.name.to_string());
-        }
-    }
-
-    let mut commands: Vec<(String, String, u32, Vec<Overload>)> = Vec::new();
-    for &c in &root.children {
-        let n = t.node(c);
-        if n.level > level || (n.redirect.is_some() && n.children.is_empty() && root.children.contains(&n.redirect.unwrap())) {
-            continue;
-        }
-        // Literal paths through the command, each ending in raw text where arguments start.
-        let mut overloads: Vec<Vec<(String, bool)>> = Vec::new();
-        let mut stack: Vec<(u32, Vec<String>)> = vec![(c, Vec::new())];
-        while let Some((id, path)) = stack.pop() {
-            let node = t.node(id);
-            let kids: Vec<u32> = node.children.iter().copied().filter(|&k| t.node(k).level <= level).collect();
-            let has_args = node.redirect.is_some() || kids.iter().any(|&k| matches!(t.node(k).kind, Kind::Argument(_)));
-            let lits: Vec<u32> = kids.iter().copied().filter(|&k| t.node(k).kind == Kind::Literal).collect();
-            if has_args {
-                let mut o: Vec<(String, bool)> = path.iter().map(|p| (p.clone(), false)).collect();
-                o.push((String::new(), node.executable));
-                overloads.push(o);
-            } else if node.executable || lits.is_empty() {
-                overloads.push(path.iter().map(|p| (p.clone(), false)).collect());
-            }
-            if path.len() < 6 && overloads.len() <= MAX_OVERLOADS {
-                for &l in lits.iter().rev() {
-                    let mut p = path.clone();
-                    p.push(t.node(l).name.to_string());
-                    stack.push((l, p));
-                }
-            }
-        }
-        if overloads.len() > MAX_OVERLOADS {
-            overloads = vec![vec![(String::new(), true)]];
-        }
-        let overloads = overloads
-            .into_iter()
-            .map(|o| {
-                o.into_iter()
-                    .map(|(lit, optional)| {
-                        if lit.is_empty() {
-                            ("args".to_string(), ARG_VALID | ARG_RAW_TEXT, optional)
-                        } else {
-                            let e = enum_of(&lit, std::slice::from_ref(&lit), &mut values, &mut value_index);
-                            (lit, ARG_VALID | ARG_ENUM | e, optional)
-                        }
-                    })
-                    .collect()
-            })
-            .collect();
-        let alias = match aliases.get(&c) {
-            Some(names) => {
-                let mut opts = names.clone();
-                opts.push(n.name.to_string());
-                enum_of(&format!("{}Aliases", n.name), &opts, &mut values, &mut value_index)
-            }
-            None => u32::MAX,
-        };
-        commands.push((n.name.to_string(), n.description.as_deref().unwrap_or("").to_string(), alias, overloads));
-    }
-
-    let mut b = Vec::new();
-    b.uvar(values.len() as u32);
-    for v in &values {
-        b.str(v);
-    }
-    b.uvar(0); // chained subcommand values
-    b.uvar(0); // suffixes
-    b.uvar(enums.len() as u32);
-    for (name, idx) in &enums {
-        b.str(name);
-        b.uvar(idx.len() as u32);
-        for &i in idx {
-            b.u32_le(i);
-        }
-    }
-    b.uvar(0); // chained subcommands
-    b.uvar(commands.len() as u32);
-    for (name, description, alias, overloads) in &commands {
-        b.str(name);
-        b.str(description);
-        b.u16_le(0); // flags
-        b.str("any"); // permission: Flint only lists what the player may use
-        b.u32_le(*alias);
-        b.uvar(0); // chained subcommand offsets
-        b.uvar(overloads.len() as u32);
-        for o in overloads {
-            b.bool(false); // chaining
-            b.uvar(o.len() as u32);
-            for (pname, ty, optional) in o {
-                b.str(pname);
-                b.u32_le(*ty);
-                b.bool(*optional);
-                b.u8(0); // options
-            }
-        }
-    }
-    b.uvar(0); // dynamic enums
-    b.uvar(0); // enum constraints
-    b
-}
-
 /// `TextPacket`'s types: chat as it is, and the popup of tips.
 const TEXT_RAW: u8 = 0;
 const TEXT_TIP: u8 = 5;
@@ -323,15 +178,28 @@ impl Conn {
         });
     }
 
-    pub(super) fn commands_event(&mut self, level: u8, t: Option<&Tree>) {
-        let body = available_commands(t.unwrap_or_else(|| tree()), level);
+    pub(super) fn commands_event(&mut self, level: u8, t: Option<&Tree>, lists: Option<&Arc<Lists>>) {
+        let lists = lists.cloned().unwrap_or_default();
+        let (body, listed) = super::cmdlist::available_commands(t.unwrap_or_else(|| tree()), level, &lists);
         self.send(AVAILABLE_COMMANDS, |b| b.bytes(&body));
+        (self.view.lists, self.view.listed) = (lists, listed);
         // `/op` and `/deop` change what the client may do (the command block screen, the
         // operator entries of its menus): its abilities carry the permission levels.
         let before = self.view.permissions();
         self.view.op_level = level;
         if self.view.permissions() != before && matches!(self.stage, Stage::Spawning | Stage::Playing) {
             self.send_abilities();
+        }
+    }
+
+    /// Some of the names commands take are others now: tell the client those lists again.
+    pub(super) fn command_lists(&mut self, lists: &Arc<Lists>) {
+        let old = std::mem::replace(&mut self.view.lists, lists.clone());
+        for list in self.view.listed.clone() {
+            if old.get(list) != lists.get(list) {
+                let body = super::cmdlist::update_list(list, lists.get(list));
+                self.send(UPDATE_SOFT_ENUM, |b| b.bytes(&body));
+            }
         }
     }
 
@@ -951,15 +819,6 @@ mod tests {
         assert_eq!(bar_title(&Text::plain("Ender Dragon")), "Ender Dragon");
     }
 
-    #[test]
-    fn lists_commands_by_level() {
-        let p0 = available_commands(tree(), 0);
-        let p4 = available_commands(tree(), 4);
-        assert!(p4.len() > p0.len());
-        let has = |p: &[u8], s: &str| p.windows(s.len()).any(|w| w == s.as_bytes());
-        assert!(has(&p0, "trigger") && !has(&p0, "gamerule"));
-        assert!(has(&p4, "gamerule") && has(&p4, "teleport"));
-    }
 }
 
 /// The window id of the command block editor (the game's own screens use 1 to 99).

@@ -1,0 +1,202 @@
+//! Freed memory that is not needed goes back to the system.
+//!
+//! mimalloc keeps memory in pages (64 KiB and up), and each belongs to the thread that made it.
+//! What other threads free in a page only comes to light when its owner looks, which it does as
+//! it goes on allocating. In a server that is the wrong moment: a chunk is made by a world
+//! generation thread or a connection's worker, dropped much later by the housekeeping thread,
+//! and by then its maker sleeps. After a busy hour most of the memory of an empty server was
+//! of that kind.
+//!
+//! So a thread that is about to sleep gives up its pages ([`rest`]). A page nobody owns goes
+//! back as soon as the last thing in it is freed, by whoever frees it, and one with room left
+//! is taken over by the next thread that needs some. Awake again, the thread starts anew.
+//!
+//! What is large gets pages of its own ([`Alloc`]). mimalloc packs blocks of 84 to 512 KiB into
+//! pages of 4 MiB, eight and more to each. World generation and chunk encoding work in buffers
+//! of that size, and a single list that happened to land between them (recipes, a compressor)
+//! kept 4 MiB in memory after they were gone.
+//!
+//! Both were measured on Linux. Elsewhere mimalloc has it its way.
+
+#[cfg(feature = "mimalloc")]
+use std::alloc::{GlobalAlloc, Layout};
+use std::cell::Cell;
+use std::time::{Duration, Instant};
+
+/// A thread that sleeps and wakes all the time (a connection's worker does thousands of times
+/// a second) gives up its pages this often.
+const EVERY: Duration = Duration::from_secs(1);
+
+/// The calling thread is about to sleep: it keeps no memory but what is in use. Costs a look
+/// at the clock when it did so a moment ago. Not for the main thread, which mimalloc treats
+/// apart.
+pub fn rest() {
+    thread_local!(static LAST: Cell<Option<Instant>> = const { Cell::new(None) });
+    let now = Instant::now();
+    if LAST.get().is_none_or(|t| now - t >= EVERY) {
+        LAST.set(Some(now));
+        give_up_pages();
+    }
+}
+
+/// The same at once, for a thread at the end of a longer piece of work.
+#[cfg(all(feature = "mimalloc", target_os = "linux"))]
+pub fn give_up_pages() {
+    // SAFETY: the first is what happens at a thread's end: its pages are left to the other
+    // threads. It leaves behind a pointer to what it freed, though, for mimalloc to clean up
+    // once more when the thread does end, unless it is set up again before. So that is done here,
+    // and not left to the next allocation, which may never come.
+    unsafe {
+        libmimalloc_sys::mi_thread_done();
+        libmimalloc_sys::mi_thread_init();
+    }
+}
+
+#[cfg(not(all(feature = "mimalloc", target_os = "linux")))]
+pub fn give_up_pages() {
+    release();
+}
+
+/// Returns the calling thread's freed memory, and all that lies free between the threads, to
+/// the system.
+pub fn release() {
+    #[cfg(feature = "mimalloc")]
+    // SAFETY: mi_collect only touches the calling thread's heap and is safe to call at any time.
+    unsafe {
+        libmimalloc_sys::mi_collect(true)
+    };
+}
+
+/// mimalloc, but for large blocks (see above).
+#[cfg(feature = "mimalloc")]
+pub struct Alloc;
+
+#[cfg(feature = "mimalloc")]
+impl Alloc {
+    /// Sizes that get pages of their own. (Above it mimalloc does so by itself.)
+    const LARGE: std::ops::RangeInclusive<usize> = 64 * 1024 + 1..=512 * 1024;
+
+    #[inline]
+    fn is_large(size: usize) -> bool {
+        cfg!(target_os = "linux") && Self::LARGE.contains(&size)
+    }
+
+    /// What to ask mimalloc for. A block aligned to more than 64 KiB is alone in its page, as
+    /// large as it has to be, and gone when it is freed.
+    #[inline]
+    fn ask(l: Layout) -> Layout {
+        if !Self::is_large(l.size()) {
+            return l;
+        }
+        // SAFETY: a power of two, and the size is far from the greatest there may be.
+        unsafe { Layout::from_size_align_unchecked(l.size(), l.align().max(128 * 1024)) }
+    }
+}
+
+// SAFETY: every block comes from mimalloc and goes back to it, which needs no more than its
+// address for that.
+#[cfg(feature = "mimalloc")]
+unsafe impl GlobalAlloc for Alloc {
+    #[inline]
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        unsafe { mimalloc::MiMalloc.alloc(Self::ask(l)) }
+    }
+    #[inline]
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        unsafe { mimalloc::MiMalloc.alloc_zeroed(Self::ask(l)) }
+    }
+    #[inline]
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        unsafe { mimalloc::MiMalloc.dealloc(p, l) }
+    }
+    #[inline]
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
+        if !Self::is_large(size) && !Self::is_large(l.size()) {
+            return unsafe { mimalloc::MiMalloc.realloc(p, l, size) };
+        }
+        // SAFETY: the caller sees to it that the new size is a fine one for this alignment.
+        unsafe {
+            let new = self.alloc(Layout::from_size_align_unchecked(size, l.align()));
+            if !new.is_null() {
+                std::ptr::copy_nonoverlapping(p, new, size.min(l.size()));
+                self.dealloc(p, l);
+            }
+            new
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    /// Threads that give up their pages again and again while they pass each other what they
+    /// made: everything stays as it was written, whatever its size.
+    #[test]
+    fn nothing_is_lost_when_threads_rest() {
+        let (txs, rxs): (Vec<_>, Vec<_>) = (0..4).map(|_| mpsc::channel::<(u64, Vec<u8>)>()).unzip();
+        std::thread::scope(|s| {
+            for (me, rx) in rxs.into_iter().enumerate() {
+                let next = txs[(me + 1) % 4].clone();
+                s.spawn(move || {
+                    let mut rng = fastrand::Rng::with_seed(me as u64);
+                    let fill = |seed: u64, v: &mut Vec<u8>, n: usize| {
+                        let from = v.len();
+                        v.extend((from..n).map(|i| (seed as usize * 31 + i) as u8));
+                    };
+                    let whole = |(seed, v): &(u64, Vec<u8>)| v.iter().enumerate().all(|(i, &b)| b == (*seed as usize * 31 + i) as u8);
+                    let mut kept: Vec<(u64, Vec<u8>)> = Vec::new();
+                    for turn in 0..400 {
+                        for _ in 0..8 {
+                            let n = 1 << rng.u32(3..21);
+                            let mut v = Vec::with_capacity(rng.usize(1..n));
+                            let seed = rng.u64(..1 << 40);
+                            // Grown bit by bit, past the sizes that are treated apart.
+                            fill(seed, &mut v, n / 3);
+                            fill(seed, &mut v, n);
+                            v.truncate(rng.usize(1..=n));
+                            v.shrink_to_fit();
+                            // (A neighbour that is through takes no more.)
+                            let mine = if rng.bool() { Some((seed, v)) } else { next.send((seed, v)).err().map(|e| e.0) };
+                            kept.extend(mine);
+                        }
+                        kept.extend(rx.try_iter());
+                        while kept.len() > 40 {
+                            assert!(whole(&kept.swap_remove(rng.usize(..kept.len()))));
+                        }
+                        if turn % 5 == me % 5 {
+                            super::give_up_pages();
+                        }
+                    }
+                    drop(next);
+                    assert!(kept.iter().all(whole));
+                });
+            }
+            drop(txs);
+        });
+    }
+
+    /// Threads that end with nothing in between: mimalloc cleans up after them once, not twice.
+    #[test]
+    fn threads_end_after_they_rested() {
+        for _ in 0..300 {
+            std::thread::scope(|s| {
+                for _ in 0..16 {
+                    s.spawn(|| {
+                        thread_local!(static LAST: End = const { End });
+                        LAST.with(|_| ());
+                        drop(std::hint::black_box(vec![1u8; 3000]));
+                        super::give_up_pages();
+                    });
+                }
+            });
+        }
+        /// Rests when the thread's own values are dropped, after which nothing asks for memory.
+        struct End;
+        impl Drop for End {
+            fn drop(&mut self) {
+                super::give_up_pages();
+            }
+        }
+    }
+}

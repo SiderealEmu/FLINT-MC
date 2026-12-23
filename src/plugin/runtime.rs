@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.61.0";
+pub const API_VERSION: &str = "0.62.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -646,7 +646,7 @@ impl Runtime {
         let took = ready.took + started.elapsed();
         drop(ready);
         // Compiling is a burst of allocation; give it back.
-        crate::release_free_memory();
+        crate::memory::release();
         log::info!("Loaded {} plugin(s) in {:.0} ms", rt.start.len(), took.as_secs_f64() * 1000.0);
         if !s.network.is_empty() {
             log::info!("Plugins allowed to send web requests ([plugins.network]): {}", s.network.plugins().join(", "));
@@ -1797,6 +1797,34 @@ impl server::Host for State {
         self.host().find_player(&name)
     }
 
+    fn get_known_player(&mut self, who: String) -> Option<KnownPlayer> {
+        self.host().known_player(&who)
+    }
+
+    fn known_players(&mut self) -> Vec<KnownPlayer> {
+        self.host().known_players()
+    }
+
+    fn get_away_player(&mut self, uuid: String) -> Option<AwayPlayer> {
+        self.host().away_player(&uuid)
+    }
+
+    fn away_items(&mut self, uuid: String, items: PlayerItems) -> Result<Vec<Option<ItemStack>>, String> {
+        self.host().away_items(&uuid, items)
+    }
+
+    fn set_away_slot(&mut self, uuid: String, items: PlayerItems, slot: u8, item: Option<ItemStack>) -> Result<(), String> {
+        self.host().set_away_slot(&uuid, items, slot, item.as_ref())
+    }
+
+    fn open_away_items(&mut self, viewer: i32, uuid: String, items: PlayerItems, can_change: bool) -> Result<(), String> {
+        self.host().open_away_items(viewer, &uuid, items, can_change)
+    }
+
+    fn move_away_player(&mut self, uuid: String, to: Location) -> Result<(), String> {
+        self.host().move_away_player(&uuid, to)
+    }
+
     fn broadcast(&mut self, message: String) {
         self.host().broadcast(&message)
     }
@@ -1928,6 +1956,14 @@ impl server::Host for State {
 
     fn set_seen_by(&mut self, entity: i32, players: Option<Vec<String>>) -> Result<(), String> {
         self.host().set_seen_by(entity, players)
+    }
+
+    fn set_saved(&mut self, entity: i32, saved: bool) -> Result<(), String> {
+        self.host().set_saved(entity, saved)
+    }
+
+    fn entity_by_uuid(&mut self, uuid: String) -> Option<Entity> {
+        self.host().entity_by_uuid(&uuid)
     }
 
     fn seen_by(&mut self, entity: i32) -> Option<Vec<String>> {
