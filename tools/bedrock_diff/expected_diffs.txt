@@ -78,7 +78,7 @@ join/join/Recipes[made]:make at deprecated: * (missing)  # recipes Bedrock keeps
 join/join/ItemBlocks[recipes]:@* (missing)  # items only Mojang's recipes make (as above); the block id of every item both list must match
 join/join/ItemBlocks[recipes]:@* (extra)  # as above, for items only Flint lists
 join/join/AvailableCommands:* (*)  # Flint offers its own (Java) commands, Mojang's server Bedrock's
-*/UpdateSoftEnum (*)  # names of this world that commands complete (objectives, teams...): both tell what changed, Flint for its own lists and every two seconds
+*/UpdateSoftEnum* (*)  # names of this world that commands complete (objectives, teams...): both tell what changed, Flint for its own lists and every two seconds
 
 # ---------------------------------------------------------------- the player's own state
 */SetActorData[self*]:EntityMetadata.<keys not sent> (missing)  # Mojang sends its whole entity data table (mostly zeros); Flint sends what a player uses
