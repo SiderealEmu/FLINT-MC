@@ -344,6 +344,8 @@ pub struct World {
     flat_pipeline: Option<Arc<pipeline::Pipeline>>,
     /// Surface chunks for players' far view (the overworld of a world with vanilla terrain).
     far: Option<far::Far>,
+    /// The same for plugins, made when one first asks (`look_from_afar`).
+    scouts: OnceLock<Option<far::Far>>,
     template_java: OnceLock<Arc<JavaChunk>>,
     template_bedrock: OnceLock<Arc<BedrockChunk>>,
     java_raw_below: usize,
@@ -943,6 +945,7 @@ impl World {
             flat,
             flat_pipeline,
             far,
+            scouts: OnceLock::new(),
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
             java_raw_below: if java_threshold < 0 { usize::MAX } else { java_threshold as usize },
@@ -1045,6 +1048,7 @@ impl World {
             flat,
             flat_pipeline,
             far: None,
+            scouts: OnceLock::new(),
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
             java_raw_below: overworld.java_raw_below,
@@ -1276,7 +1280,7 @@ impl World {
         if let Some(p) = self.gen_pipeline() {
             p.stop();
         }
-        if let Some(f) = &self.far {
+        for f in self.fars() {
             f.stop();
         }
     }
@@ -2274,7 +2278,7 @@ impl World {
             l.dirty.store(true, Ordering::Relaxed);
         }
         // What far viewers were shown of this chunk is out of date now.
-        if let Some(f) = &self.far {
+        for f in self.fars() {
             f.forget(pos);
         }
     }
@@ -2341,6 +2345,9 @@ impl World {
         if let Some(f) = &self.far {
             f.evict(self.views.all().iter().map(|v| (v.center, v.far)), now);
         }
+        if let Some(f) = self.scouts.get().and_then(|f| f.as_ref()) {
+            f.evict(std::iter::empty(), now);
+        }
         if let Some(p) = self.gen_pipeline() {
             p.tidy();
         }
@@ -2403,7 +2410,12 @@ impl World {
                 }
             }
         }
-        n + self.far.as_ref().map_or(0, |f| f.stow(now, ENCODED_SECS))
+        n + self.fars().map(|f| f.stow(now, ENCODED_SECS)).sum::<usize>()
+    }
+
+    /// What holds surface chunks, for players and for plugins.
+    fn fars(&self) -> impl Iterator<Item = &far::Far> {
+        self.far.iter().chain(self.scouts.get().and_then(|f| f.as_ref()))
     }
 
     /// Give memory that was freed back to the system: what other threads freed of the chunks
@@ -2501,7 +2513,7 @@ impl pipeline::Host for World {
         // New terrain is saved when it unloads, like vanilla.
         self.insert(&mut w, pos, Arc::new(chunk), false, true);
         self.pending[pos.shard()].lock().remove(&pos);
-        if let Some(f) = &self.far {
+        for f in self.fars() {
             f.forget(pos);
         }
     }

@@ -10,7 +10,7 @@ use crate::data::{self, generated as ids};
 use crate::game::command_out::{CmdEvent, TeamInfo};
 use crate::game::{ClientAsk, DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
-use crate::plugin::content;
+use crate::plugin::{content, mods};
 use crate::world::{ChunkPos, view::View};
 use crate::world::dim::Dim;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -1035,6 +1035,8 @@ pub struct Record {
     companion: i32,
     /// That mod plays the plugins' animations for players.
     animates: bool,
+    /// The channels that mods in the client listen to (`plugin::mods`).
+    mod_channels: Vec<String>,
     /// The client loaded the pack built from what plugins add.
     has_pack: bool,
     /// Every entity the client was shown.
@@ -1191,6 +1193,11 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     p.answers_the_last = true;
     p.companion = rec.companion;
     p.animates = rec.animates;
+    p.mod_channels = rec.mod_channels.clone();
+    if !p.mod_channels.is_empty() {
+        // (The game starts anew, and a client says this only once.)
+        game.send(ToGame::FromMod { id: join.id, channel: mods::REGISTER.into(), data: mods::list(&p.mod_channels) });
+    }
     p.set_has_pack(rec.has_pack);
     play(p, peer, rx, join, Some(rec)).await
 }
@@ -1315,6 +1322,8 @@ struct Play {
     companion: i32,
     /// That mod plays the plugins' animations for players.
     animates: bool,
+    /// The channels that mods in the client listen to (`plugin::mods`).
+    mod_channels: Vec<String>,
     /// The client loaded the pack built from what plugins add.
     has_pack: bool,
     /// The walking keys last passed on (`ToGame::Input`).
@@ -1437,6 +1446,7 @@ impl Play {
             break_speed: None,
             companion: 0,
             animates: false,
+            mod_channels: Vec::new(),
             has_pack: false,
             ride_keys: 0,
             dead: false,
@@ -1499,6 +1509,7 @@ impl Play {
             teleport_id: self.teleport_id,
             companion: self.companion,
             animates: self.animates,
+            mod_channels: self.mod_channels.clone(),
             has_pack: self.has_pack,
             entities,
             chunks: sorted(self.loaded.iter().map(|p| [p.x, p.z])),
@@ -1521,7 +1532,16 @@ impl Play {
                 // The client still has the view distance the last process gave it.
                 self.apply_view();
             }
-            None => self.join_sequence(&others, &time, weather),
+            None => {
+                self.join_sequence(&others, &time, weather);
+                // What plugins listen to: a mod may wait for it before it says anything.
+                if let Some(open) = mods::open_channels() {
+                    self.c.send(cb::CUSTOM_PAYLOAD, |b| {
+                        b.str(mods::REGISTER);
+                        b.bytes(&open);
+                    });
+                }
+            }
         }
         self.c.flush().await?;
         // What the previous process had read but not handled.
@@ -2872,6 +2892,15 @@ impl Play {
                 self.debug = asked;
                 self.game.send(ToGame::DebugSubscriptions { id: me, asked });
             }
+            sb::CUSTOM_PAYLOAD => {
+                let channel = r.str(32767)?;
+                if let Some(known) = mods::listens(&self.mod_channels, channel, r.peek_rest()) {
+                    self.mod_channels = known;
+                }
+                if mods::heard(channel) {
+                    self.game.send(ToGame::FromMod { id: me, channel: channel.to_string(), data: r.rest().to_vec() });
+                }
+            }
             sb::PLAYER_LOADED => {
                 self.game.send(ToGame::Loaded { id: me });
             }
@@ -3385,6 +3414,10 @@ impl Play {
                     });
                 }
             }
+            Event::ToMod { channel, data } => self.c.send(cb::CUSTOM_PAYLOAD, |b| {
+                b.str(channel);
+                b.bytes(data);
+            }),
             Event::PlayerMove { id, play } => {
                 if *id == self.id || self.entities.contains(id) {
                     self.player_move(*id, *play);

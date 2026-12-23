@@ -745,6 +745,11 @@ pub trait Plugin: 'static {
     fn on_message(&mut self, from: String, topic: String, payload: String) -> Outcome {
         Outcome::Unhandled
     }
+    /// A mod in a Java player's game says something on a channel this plugin opened
+    /// (`server::open_mod_channel`). It is whatever that game sent, so check it.
+    fn on_mod_message(&mut self, player: Player, channel: String, data: Vec<u8>) -> Outcome {
+        Outcome::Unhandled
+    }
     /// Another plugin asks this one something with [`server::ask`] and waits for the answer:
     /// `Ok("25".into()).into()`, `Err("too poor".into()).into()`, or [`Reply::Pass`] when it is
     /// not a question for this plugin.
@@ -1312,6 +1317,15 @@ impl Player {
     /// Close the menu this plugin is showing the player.
     pub fn close_menu(&self) {
         server::close_menu(self.id)
+    }
+    /// Say something to the mod in their game that listens on this channel
+    /// (`server::open_mod_channel` first).
+    pub fn send_to_mod(&self, channel: &str, data: &[u8]) -> Result<(), String> {
+        server::send_to_mod(self.id, channel, data)
+    }
+    /// Whether a mod in their game listens on this channel.
+    pub fn has_mod(&self, channel: &str) -> bool {
+        server::mod_channels(self.id).iter().any(|c| c == channel)
     }
     /// Whether the player has a permission (see [`permission`]).
     pub fn has_permission(&self, node: &str) -> bool {
@@ -5423,6 +5437,9 @@ pub mod rt {
         }
         fn on_message(from: String, topic: String, payload: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_message(from, topic, payload))
+        }
+        fn on_mod_message(player: Player, channel: String, data: Vec<u8>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_mod_message(player, channel, data))
         }
         fn on_ask(from: String, question: String, details: String) -> Reply {
             with(Reply::Unhandled, |p| p.on_ask(from, question, details))
