@@ -6199,6 +6199,10 @@ def warps(op, user, out, folder):
     expect(r[-1:] == ['PlugUser is at gate now'] and at(user) == (x + 9, y, z + 9) and hint == (6, ['gate', 'home']), f'a player goes there, and the names are completed ({r}, {user.pos}, {hint})')
     hint = [suggestions(op, line) for line in ('/what whole 1', '/what choice b', '/what te', '/what text he', '/what text x a', '/execute as @a run warp h')]
     expect([h and h[1] for h in hint] == [[], ['blue'], ['text'], ['hello'], [], ['home']], f'so are the words of a command ({hint})')
+    hint = [suggestions(op, line) for line in ('/plugins off wa', '/perm player PlugUser group add def', '/perm group default add warps.')]
+    expect([h and h[1] for h in hint] == [['warden', 'warps'], ['default'], ['warps.edit', 'warps.send']], f'/plugins and /perm are completed with what there is ({hint})')
+    hint = [suggestions(op, line) for line in ('/give PlugOp rub', '/setblock ~ ~ ~ gems:ruby_bl', '/clear PlugOp minecraft:dia')]
+    expect(all('gems:ruby' in h[1] for h in hint[:1]) and 'gems:ruby_block' in hint[1][1] and hint[2] == (0, []), f'and plugins\' items and blocks, which a game does not know ({hint})')
     r = said(user, 'warp home PlugOp')
     expect(r == ['You may only go there yourself'], f'but sends nobody else there ({r})')
     r = said(op, 'warp nowhere') + said(op, 'what whole 65') + said(op, 'what player nobody') + said(op, 'what')

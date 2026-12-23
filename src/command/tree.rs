@@ -140,6 +140,8 @@ pub struct Part {
     pub name: &'static str,
     pub kind: Kind,
     pub suggest: Option<Suggest>,
+    /// Permission level needed from here on, if it is more than the command's.
+    pub level: u8,
 }
 
 /// A top-level command added to vanilla's (a plugin command).
@@ -387,6 +389,17 @@ fn has_own_mobs() -> bool {
     crate::plugin::content::get().is_some_and(|c| !c.mobs().is_empty())
 }
 
+/// What stands beside an argument in the tree Java clients are sent: they read and complete items
+/// and blocks by themselves and know of no plugin's, so those are an id the server completes.
+fn beside(node: &Node) -> Option<&'static str> {
+    let own = crate::plugin::content::get()?;
+    match &node.kind {
+        Kind::Argument(Parser::ItemStack | Parser::ItemPredicate) if node.suggest.is_none() && !own.items.is_empty() => Some("plugin_item"),
+        Kind::Argument(Parser::BlockState | Parser::BlockPredicate) if node.suggest.is_none() && !own.blocks.is_empty() => Some("plugin_block"),
+        _ => None,
+    }
+}
+
 impl Tree {
     fn from_json(root: &Value) -> Tree {
         let mut nodes: Vec<Node> = Vec::with_capacity(2600);
@@ -486,11 +499,11 @@ impl Tree {
                 for p in form {
                     let same = |&c: &u32| {
                         let n = &nodes[c as usize];
-                        n.name == p.name && n.kind == p.kind && n.suggest == p.suggest
+                        n.name == p.name && n.kind == p.kind && n.suggest == p.suggest && n.level == e.level.max(p.level)
                     };
                     let next = nodes[at].children.iter().copied().find(same).unwrap_or_else(|| {
                         let id = nodes.len() as u32;
-                        nodes.push(new(p.name, p.kind.clone(), p.suggest.clone()));
+                        nodes.push(Node { level: e.level.max(p.level), ..new(p.name, p.kind.clone(), p.suggest.clone()) });
                         // Words before what is not one.
                         let kids = nodes[at].children.clone();
                         let words = kids.iter().filter(|&&c| nodes[c as usize].kind == Kind::Literal).count();
@@ -580,9 +593,12 @@ impl Tree {
                 queue.push_back(r);
             }
         }
+        // The nodes that are there a second time, for what plugins added.
+        let second: Vec<(u32, &'static str)> = order.iter().filter_map(|&n| Some((n, beside(&self.nodes[n as usize])?))).collect();
+        let seconds: HashMap<u32, u32> = second.iter().zip(order.len() as u32..).map(|(&(n, _), id)| (n, id)).collect();
         let mut b = Vec::with_capacity(36 * 1024);
-        b.uvar(order.len() as u32);
-        for &n in &order {
+        b.uvar((order.len() + second.len()) as u32);
+        for (n, own) in order.iter().map(|&n| (n, None)).chain(second.iter().map(|&(n, name)| (n, Some(name)))) {
             let node = &self.nodes[n as usize];
             let redirect = node.redirect.and_then(|r| ids.get(&r).copied());
             let mut flags = match node.kind {
@@ -596,20 +612,26 @@ impl Tree {
             if redirect.is_some() {
                 flags |= 8;
             }
-            if node.suggest.is_some() {
+            if node.suggest.is_some() || own.is_some() {
                 flags |= 16;
             }
             if node.level > 0 {
                 flags |= 32;
             }
             b.u8(flags);
-            let kids: Vec<u32> = node.children.iter().filter_map(|c| ids.get(c).copied()).collect();
+            let kids: Vec<u32> = node.children.iter().flat_map(|c| [ids.get(c), seconds.get(c)]).flatten().copied().collect();
             b.uvar(kids.len() as u32);
             for k in kids {
                 b.uvar(k);
             }
             if let Some(r) = redirect {
                 b.uvar(r);
+            }
+            if let Some(name) = own {
+                b.str(name);
+                b.uvar(Parser::ResourceLocation.java_id());
+                b.uvar(0);
+                continue;
             }
             match &node.kind {
                 Kind::Root => {}
@@ -658,5 +680,33 @@ mod tests {
         assert_eq!(t.java_packet(0), include_bytes!("../../tests/fixtures/commands_level0.bin"));
         assert_eq!(t.java_packet(2), include_bytes!("../../tests/fixtures/commands_level2.bin"));
         assert_eq!(t.java_packet(4), include_bytes!("../../tests/fixtures/commands_level4.bin"));
+    }
+
+    /// With items and blocks of plugins, an id stands beside each item and block of a command:
+    /// it leads where they lead, and the server completes it.
+    #[test]
+    fn java_clients_ask_for_the_items_of_plugins() {
+        let plain = tree().java_packet(4);
+        let _content = crate::plugin::content::tests::with_test_blocks();
+        let more = tree().java_packet(4);
+        let count = |b: &[u8], name: &str| b.windows(name.len() + 1).filter(|w| w[0] as usize == name.len() && &w[1..] == name.as_bytes()).count();
+        let of = |kinds: fn(&Parser) -> bool| {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut queue = vec![ROOT];
+            while let Some(n) = queue.pop() {
+                if seen.insert(n) {
+                    queue.extend(tree().node(n).children.iter().chain(&tree().node(n).redirect));
+                }
+            }
+            seen.into_iter().filter(|&n| matches!(&tree().node(n).kind, Kind::Argument(p) if kinds(p))).count()
+        };
+        let items = of(|p| matches!(p, Parser::ItemStack | Parser::ItemPredicate));
+        let blocks = of(|p| matches!(p, Parser::BlockState | Parser::BlockPredicate));
+        assert!(items > 5 && blocks > 5);
+        assert_eq!([count(&plain, "plugin_item"), count(&plain, "plugin_block")], [0, 0]);
+        assert_eq!([count(&more, "plugin_item"), count(&more, "plugin_block")], [items, blocks]);
+        // (The number of nodes comes first, in two bytes.)
+        let nodes = |b: &[u8]| (b[0] & 127) as usize | (b[1] as usize) << 7;
+        assert_eq!(nodes(&more), nodes(&plain) + items + blocks);
     }
 }

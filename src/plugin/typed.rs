@@ -81,7 +81,7 @@ pub fn list_name(plugin: &str, list: &str) -> String {
 fn part(plugin: &str, p: &CommandPart) -> Part {
     let whom = |single, players| (Parser::Entity { single, players }, None);
     let (parser, suggest) = match &p.takes {
-        CommandTakes::Word => return Part { name: kept(&p.name), kind: Kind::Literal, suggest: None },
+        CommandTakes::Word => return Part { name: kept(&p.name), kind: Kind::Literal, suggest: None, level: 0 },
         // (Clients know no such type: to them it is a word with completions.)
         CommandTakes::Choice(words) => (Parser::Choice(words.clone().into()), Some(Suggest::Literal(words.clone()))),
         CommandTakes::YesNo => (Parser::Bool, None),
@@ -105,7 +105,50 @@ fn part(plugin: &str, p: &CommandPart) -> Part {
         CommandTakes::Text => (Parser::QuotedString, Some(Suggest::Plugin)),
         CommandTakes::Rest => (Parser::Greedy, Some(Suggest::Plugin)),
     };
-    Part { name: kept(&p.name), kind: Kind::Argument(parser), suggest }
+    Part { name: kept(&p.name), kind: Kind::Argument(parser), suggest, level: 0 }
+}
+
+/// The lists that `/plugins` and `/perm` complete from: the plugins there are, the groups of
+/// players and the permissions. (A plugin's own have its id and a colon before them.)
+pub const PLUGINS: &str = "plugin_id";
+pub const GROUPS: &str = "permission_group";
+pub const PERMISSIONS: &str = "permission";
+
+fn word(name: &'static str) -> Part {
+    Part { name, kind: Kind::Literal, suggest: None, level: 0 }
+}
+
+fn one_of(name: &'static str, list: &'static str) -> Part {
+    // (A permission may have a `*` or a `-`, which only the rest of a line can.)
+    let parser = if list == PERMISSIONS { Parser::Greedy } else { Parser::QuotedString };
+    Part { name, kind: Kind::Argument(parser), suggest: Some(Suggest::Names(list)), level: 0 }
+}
+
+/// How `/plugins` is written: everyone may list them, the rest is for level 4.
+pub fn plugins_forms() -> Arc<[Vec<Part>]> {
+    let plugin = || one_of("plugin", PLUGINS);
+    let address = Part { name: "address", kind: Kind::Argument(Parser::Greedy), suggest: None, level: 0 };
+    let mut owners = vec![vec![word("times"), plugin()], vec![word("update"), word("all")], vec![word("get"), address], vec![plugin()]];
+    owners.extend(["check", "reload", "stopped", "times", "updates"].map(|w| vec![word(w)]));
+    owners.extend(["on", "off", "update", "back"].map(|w| vec![word(w), plugin()]));
+    owners.iter_mut().flatten().for_each(|p| p.level = 4);
+    [vec![], vec![word("list")]].into_iter().chain(owners).collect()
+}
+
+/// How `/perm` is written.
+pub fn perm_forms() -> Arc<[Vec<Part>]> {
+    let player = || Part { name: "player", kind: Kind::Argument(Parser::GameProfile), suggest: None, level: 0 };
+    let group = || one_of("group", GROUPS);
+    let permission = || one_of("permission", PERMISSIONS);
+    let mut out = vec![vec![word("check"), player(), permission()], vec![word("player"), player()], vec![word("group"), group()]];
+    for way in ["add", "remove"] {
+        out.push(vec![word("player"), player(), word(way), permission()]);
+        out.push(vec![word("player"), player(), word("group"), word(way), group()]);
+        out.push(vec![word("group"), group(), word(way), permission()]);
+        out.push(vec![word("group"), group(), word("parent"), word(way), one_of("parent", GROUPS)]);
+    }
+    out.extend(["groups", "nodes", "reload"].map(|w| vec![word(w)]));
+    out.into()
 }
 
 /// A list of names as both editions show it: each once, in the order of the alphabet.

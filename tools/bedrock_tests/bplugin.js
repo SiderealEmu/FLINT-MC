@@ -3791,6 +3791,11 @@ async function warps(c, run, cmds) {
   check('and what they type is worked out', ['whole: 12', 'item: minecraft:diamond_sword, damaged by 0', 'players: players: BedPlug', 'text: the text "a b" and the text "c d"'].every(w => r.includes(w)) && r.some(t => t.includes('must not be more than 64')), short(r))
   r = await plain('/warp nowhere')
   check('or refused by the plugin', r.includes('There is no warp called nowhere: /warps lists them'), short(r))
+  const names = list().dynamic_enums.find(e => e.name === 'plugin_id')
+  check('/plugins and /perm are listed word by word for who runs the server', names && names.values.includes('warps') && forms('plugins').some(f => f.endsWith('plugin')) &&
+    forms('perm').some(f => f.endsWith('permission')) && forms('perm').some(f => f.endsWith('group')), short(names) + ' ' + short(forms('plugins')) + ' ' + short(forms('perm')))
+  r = [...await plain('/plugins warps'), ...await plain('/perm check BedPlug warps.edit')]
+  check('and do what they did', r.some(t => t.startsWith('Warps 0.1.0')) && r.includes('BedPlug has warps.edit'), short(r))
 }
 
 async function main() {

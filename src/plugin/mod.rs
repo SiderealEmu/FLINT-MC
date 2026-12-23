@@ -1724,6 +1724,21 @@ impl Plugins {
         self.refresh();
     }
 
+    /// Bring the lists that `/plugins` and `/perm` complete from up to date.
+    pub fn list_names(&mut self) {
+        if !self.enabled || self.busy {
+            return;
+        }
+        let ids = self.runtime().map(|r| r.ids()).unwrap_or_default();
+        let groups = self.perms.groups.keys().cloned().chain([perms::DEFAULT_GROUP.to_string()]).collect();
+        let nodes = self.perms.declared.keys().cloned().collect();
+        for (list, now) in [(typed::PLUGINS, ids), (typed::GROUPS, groups), (typed::PERMISSIONS, nodes)] {
+            if self.names.get(list).is_none_or(|had| !had.iter().eq(&now)) {
+                Arc::make_mut(&mut self.names).insert(list.into(), Arc::new(now.into_iter().collect()));
+            }
+        }
+    }
+
     /// Look at the runtime again: wanted events, timers, commands.
     fn refresh(&mut self) {
         match &mut self.rt {
@@ -1973,11 +1988,11 @@ impl Ev {
 /// The built-in `/plugins` command (list for everyone; reload for level 4).
 fn plugins_command() -> Extra {
     let description = "The server's plugins: list, check, reload, get, update, switch on and off".into();
-    Extra { name: "plugins".into(), level: 0, description, shown: true, forms: Default::default() }
+    Extra { name: "plugins".into(), level: 0, description, shown: true, forms: typed::plugins_forms() }
 }
 
 fn perm_command() -> Extra {
-    Extra { name: "perm".into(), level: 4, description: "See and change who has which permission".into(), shown: true, forms: Default::default() }
+    Extra { name: "perm".into(), level: 4, description: "See and change who has which permission".into(), shown: true, forms: typed::perm_forms() }
 }
 
 /// A plugin's command for a command tree, for players from this level on.

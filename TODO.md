@@ -577,7 +577,8 @@ side ([guide](plugin-sdk/README.md)).
   `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
 - [x] Plugins' commands with parts (numbers, players, places, items, lists of names of their own): shown,
   completed and checked on both editions, and used like the game's own in functions, command blocks
-  and behind `/execute` (API 0.87)
+  and behind `/execute` (API 0.87); `/plugins`, `/perm` and plugins' items and blocks in the game's
+  commands are completed too
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes

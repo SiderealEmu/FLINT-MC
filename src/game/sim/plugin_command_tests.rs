@@ -262,3 +262,56 @@ fn commands_of_any_words_run_everywhere_too() {
     assert_eq!(typed(&mut s, id, &mut rx, "execute run hello"), hello);
     assert_eq!(console(&mut s, &format!("execute as {me} run hello")), hello);
 }
+
+/// `/plugins` and `/perm` are told of word by word like the plugins' own: all of them to who may
+/// use them, and the list of plugins to everybody.
+#[test]
+fn owners_commands_are_completed_too() {
+    let Some((mut s, id, mut rx)) = world("commands-owners", &["warps", "hello"]) else { return };
+    let (guest, mut g) = join(&mut s, [2.5, -60.0, 0.5]);
+    let me = s.players[&id].snap.name.to_string();
+    let plugins = completed(&mut s, id, "plugins ");
+    assert!(["get", "warps", "hello", "times"].iter().all(|w| plugins.contains(&w.to_string())), "{plugins:?}");
+    assert_eq!(completed(&mut s, id, "execute as @a run plugins off w"), ["warps"]);
+    assert_eq!(completed(&mut s, id, "perm player nobody group add "), ["default"]);
+    assert_eq!(completed(&mut s, id, "perm group default add warps."), ["warps.edit", "warps.send"]);
+    assert!(completed(&mut s, id, "perm check ").contains(&me));
+    assert!(typed(&mut s, id, &mut rx, "perm group helpers add warps.edit").contains("warps.edit"));
+    assert_eq!(completed(&mut s, id, "perm player nobody group add h"), ["helpers"]);
+    assert!(completed(&mut s, guest, "perm ").is_empty());
+
+    // Each way they are written is read, behind /execute as well.
+    for line in ["plugins", "plugins list", "plugins stopped", "plugins times warps", "plugins warps"] {
+        let said = typed(&mut s, id, &mut rx, &format!("execute run {line}"));
+        assert!(!said.is_empty() && !said.contains("Unknown") && !said.contains("Usage"), "{line}: {said}");
+    }
+    for line in [
+        "groups",
+        "nodes",
+        &format!("player {me}"),
+        "group helpers",
+        &format!("player {me} add -warps.send"),
+        &format!("player {me} remove -warps.send"),
+        &format!("player {me} group add helpers"),
+        "group helpers parent add default",
+        "group helpers remove warps.edit",
+        &format!("check {me} warps.edit"),
+    ] {
+        let said = typed(&mut s, id, &mut rx, &format!("execute run perm {line}"));
+        assert!(!said.is_empty() && !said.contains("Unknown") && !said.contains("Usage"), "{line}: {said}");
+    }
+    assert!(typed(&mut s, guest, &mut g, "plugins").contains("Plugins (2)"));
+
+    // Guests are not told of what is for owners, nor who the plugins are they do not see.
+    let level = |s: &mut Sim, id: i32, line: &[&str]| {
+        let tree = s.command_tree_for(id).unwrap();
+        let next = |at: u32, name: &str| tree.node(at).children.iter().copied().find(|&c| &*tree.node(c).name == name).unwrap_or_else(|| panic!("no {name}"));
+        tree.node(line.iter().fold(ROOT, |at, name| next(at, name))).level
+    };
+    assert_eq!([level(&mut s, guest, &["plugins"]), level(&mut s, guest, &["plugins", "list"])], [0, 0]);
+    assert_eq!([level(&mut s, guest, &["plugins", "on"]), level(&mut s, guest, &["plugins", "plugin"]), level(&mut s, guest, &["perm"])], [4, 4, 4]);
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    let lists = s.command_lists(id, None).unwrap();
+    assert_eq!(**lists.get(Live::Own(pl::typed::PLUGINS)), ["hello", "warps"]);
+    assert_eq!(**lists.get(Live::Own(pl::typed::GROUPS)), ["default", "helpers"]);
+}

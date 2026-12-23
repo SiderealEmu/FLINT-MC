@@ -100,7 +100,10 @@ impl Sim {
         match how {
             None => return false,
             Some(Suggest::Literal(words)) => b.words(words),
-            Some(Suggest::Names(list)) => b.words(self.plugins.names.get(*list).into_iter().flat_map(|l| l.iter())),
+            Some(Suggest::Names(list)) => {
+                self.plugins.list_names();
+                b.words(self.plugins.names.get(*list).into_iter().flat_map(|l| l.iter()));
+            }
             Some(Suggest::Plugin) => {}
             Some(Suggest::SummonableEntities) => {
                 let games = crate::game::mob::types_gen::TYPES.iter().filter(|t| t.has(crate::game::mob::MobType::SUMMON)).map(|t| format!("minecraft:{}", t.name));
@@ -190,6 +193,7 @@ impl Sim {
         let level = self.cmd.admin.level(uuid, &name);
         let everything = level > 0 || self.plugins.own_tree(uuid, level).is_some();
         let me = self.score_name(id);
+        self.plugins.list_names();
         let (c, scores) = (&self.cmd, &self.cmd.scores);
         let mut lists = Lists::with_own(self.plugins.names.clone());
         for list in Live::ALL {

@@ -1123,6 +1123,11 @@ impl Runtime {
         self.plugins.iter().map(|p| (p.info.name.clone(), p.info.version.clone(), p.enabled && !p.failed)).collect()
     }
 
+    /// The ids of all plugins, in the order of the alphabet.
+    pub fn ids(&self) -> BTreeSet<String> {
+        self.plugins.iter().map(|p| p.info.id.clone()).collect()
+    }
+
     /// How each plugin is doing, in the order they are asked about events.
     pub fn standings(&self) -> Vec<Standing> {
         let standing = |p: &Loaded| Standing {

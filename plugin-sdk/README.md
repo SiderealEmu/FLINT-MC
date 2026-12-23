@@ -42,6 +42,9 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins back <plugin>` | puts the version back that was there before; once more, and the newer one is back |
 | `/plugins get <address> [<plugin>]` | installs a plugin from the network |
 
+Both editions complete these, and `/perm` below, word by word: the plugins you have, groups and
+permissions included. `/give`, `/setblock` and the like complete plugins' items and blocks.
+
 `flint --check-plugins`, with the server's program and in its folder, says whether that Flint
 runs the plugins that are there, without starting the server: ask a new version before you
 update to it.
@@ -788,7 +791,7 @@ them in `permissions.json` in the server's folder:
 /perm group builders add gems.*           a group: every gems permission
 /perm player Steve group add builders     put a player in a group
 /perm group builders parent add helpers   a group has what another group has
-/perm check Steve gems.give               see whether a player has it, and why not
+/perm check Steve gems.give               see whether a player has it
 /perm player Steve | group builders | groups | nodes | reload
 ```
 
