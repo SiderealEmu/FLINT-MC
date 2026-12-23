@@ -6,7 +6,7 @@
 //! Item data keeps its kinds of numbers: see `kept`.
 
 use super::codec::{C, C::*, D, F, F::*, Read, read, read_fields, string};
-use super::component_format::{self as items, BLOCK_FIELDS, DYES_AND_PATTERNS, EXPLOSION, ITEM, OPERATIONS, RGB, SHAPES, SLOTS, TEXT, TITLES, WRITABLE_PAGES, WRITTEN_PAGES};
+use super::component_format::{self as items, BLOCK_FIELDS, DYES_AND_PATTERNS, EXPLOSION, ITEM, OPERATIONS, RGB, SHAPES, SLOTS, TEXT, TITLES, WRITABLE_PAGES, WRITTEN_PAGES, kept};
 use super::predicate::{self, show};
 use super::predicate_format::{self as tests, SLOT_RANGE};
 use crate::command::args;
@@ -72,12 +72,6 @@ const NBT_PATH: C = C::Own(|t| {
         Err(e) => Read::fail(format!("Failed to parse path {s}: {}", super::component_format::syntax_message(&e))),
     })
 });
-
-/// A value of item data as a string that `predicate::json_tag` makes the same value of: a loot
-/// table goes on as JSON, which has only one kind of number.
-fn kept(r: Read) -> Read {
-    r.map(|t| predicate::typed(&t))
-}
 
 const KEPT_TEXT: C = C::Own(|t| kept(read(&TEXT, t)));
 const ITEM_TEST: C = C::Own(|t| kept(items::item_like(t)));

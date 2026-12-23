@@ -459,6 +459,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   and `/debug function` traces, 5,000 chains without a difference in order or result
 - [x] Commands of functions timed against vanilla (`tools/parity/command_speed.py`): most
   kinds are faster than there
+- [x] Loot tables compared with vanilla by random ones with chance in every part, 2,600 of them
+  (`tools/parity/loot_fuzz.py`): the same items from the same random sequences
 - [x] Loot tables, item modifiers and their conditions made ready once, not read at each roll
 - [x] Commands on Bedrock are completed while typing: what may follow, players, items, blocks,
   mobs, effects, sounds, recipes, teams, objectives, boss bars, functions
