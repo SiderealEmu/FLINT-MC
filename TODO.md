@@ -706,6 +706,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins that ask one another and have the answer at once (a shop asks the economy for the
   coins), clicks at nothing (wands), and what furnaces, campfires, brewing stands and crafters
   make (API 0.60)
+- [x] Jobs: long work of plugins (maps, searches, counting) runs on other cores while the game goes
+  on, and can read the world there (API 0.80). Tested with scripted clients.
 - [ ] Raw TCP connections for plugins, and ports they listen on
 - [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
   players (also from everyone without a permission), other players' inventories and ender
@@ -746,6 +748,9 @@ side ([guide](plugin-sdk/README.md)).
   can switch plugins for an owner from a menu. Tested in unit tests and with scripted clients.
 - [x] Every item and recipe there is, for plugins that look them up (a recipe browser).
   Tested in unit tests and, through a plugin, with scripted clients of both editions.
+- [x] Where things come from, for plugins: what each loot table gives and how likely, which tables
+  give an item, what traders may sell, and what a crafting grid or a furnace would make of
+  something (API 0.79). Tested in unit tests and with scripted clients of both editions.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.

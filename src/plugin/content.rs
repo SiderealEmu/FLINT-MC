@@ -1880,6 +1880,11 @@ impl Registry {
         self.loot.get(name).cloned()
     }
 
+    /// The names of the plugin blocks' loot tables, in no order.
+    pub fn loot_tables(&self) -> impl Iterator<Item = &str> {
+        self.loot.keys().map(String::as_str)
+    }
+
     /// A plugin block's loot table in the data pack's form: what vanilla would have in
     /// a file for it. None when it drops nothing.
     fn loot_of(&self, b: &Block) -> Option<serde_json::Value> {

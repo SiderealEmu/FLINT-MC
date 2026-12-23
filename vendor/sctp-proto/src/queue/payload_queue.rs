@@ -158,6 +158,10 @@ impl PayloadQueue {
         core::mem::take(&mut self.dup_tsn)
     }
 
+    pub(crate) fn duplicates(&self) -> usize {
+        self.dup_tsn.len()
+    }
+
     /// Gap offsets are nonzero u16 distances, not wrapping sequence numbers.
     /// Farther TSNs remain queued for reporting once the cumulative TSN advances.
     pub(crate) fn get_gap_ack_blocks(&self, cumulative_tsn: u32) -> Vec<GapAckBlock> {

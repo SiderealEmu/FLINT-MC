@@ -5,6 +5,7 @@ import * as module from 'flint:user'
 import project from 'flint:project'
 import { events as known } from 'flint:tables'
 import { convert } from './convert.js'
+import { heard, over, pack, unpack } from './jobs.js'
 import { runJobs } from './promise.js'
 import { nowRunning, server } from './server.js'
 import { dueTask } from './time.js'
@@ -14,7 +15,6 @@ import { answered } from './web.js'
 const plugin = module.default ?? module
 if (plugin === null || typeof plugin !== 'object') throw new TypeError('the plugin has to `export default` an object')
 
-const own = ['commands', 'content', 'disable', 'enable']
 const about = ['id', 'name', 'version', 'description', 'authors', 'needs', 'clashes', 'offers', 'asked']
 for (const name of Object.keys(plugin)) {
   if (/^on[A-Z]/.test(name) && !(name in known)) {
@@ -52,6 +52,9 @@ for (const [name, command] of Object.entries(plugin.commands ?? {})) {
   if (typeof run !== 'function') throw new TypeError(`commands.${name} has no \`run\``)
   commands.set(name, { run, complete, spec: convert('CommandSpec', { usage: `/${name}`, ...spec, name }, `commands.${name}`) })
 }
+
+const jobs = plugin.jobs ?? {}
+for (const name in jobs) if (typeof jobs[name] !== 'function') throw new TypeError(`jobs.${name} has to be a function`)
 
 runJobs()
 const early = loggedBefore()
@@ -134,6 +137,13 @@ const first = {
   onPlaceFound: (request, found) => (arrived('place', request, found) ? 'allow' : undefined),
   onHttpResponse: (request, response) => (answered(request, response) ? 'allow' : undefined),
   onQuit: player => void gone(player.id),
+  onJobDone: (job, name, end) => (over(job, end) ? 'allow' : undefined),
+  onJobProgress: (job, name, part) => {
+    const tell = heard(job, part)
+    if (!tell) return undefined
+    call(`what the job ${name} tells`, tell)
+    return 'allow'
+  },
 }
 
 export const events = Object.fromEntries(
@@ -152,6 +162,26 @@ export const events = Object.fromEntries(
     ]
   }),
 )
+
+// A job. This is a copy of the plugin that is asked nothing else: it was not enabled.
+events.runJob = (name, input) => {
+  nowRunning()
+  shuffle()
+  const job = Object.hasOwn(jobs, name) ? jobs[name] : undefined
+  let end
+  const not = error => void (end = { tag: 'failed', val: trace(error) })
+  const done = found => void (end = { tag: 'done', val: pack(found) })
+  try {
+    if (!job) return convert(known.runJob, plugin.runJob?.(name, input) ?? 'unhandled', 'what runJob returns')
+    const found = job.call(plugin, unpack(input), { progress: part => server.jobProgress(pack(part)) })
+    if (typeof found?.then === 'function') found.then(done).then(undefined, not)
+    else done(found)
+  } catch (error) {
+    not(error)
+  }
+  for (const reason of runJobs()) failed(`the job ${name}`, reason)
+  return end ?? { tag: 'failed', val: 'it waits for something that does not come in a job: no ticks pass there, and nobody answers' }
+}
 
 export const info = () => self
 export const content = () => adds
