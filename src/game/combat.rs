@@ -150,6 +150,9 @@ pub struct MeleeState {
     /// player's age then.
     pub drawn: Meter,
     pub drawn_at: u32,
+    /// The tick in which the client was last told of the blocks under its feet
+    /// (`lastSupportedBlocksSend`).
+    pub support_told: u64,
     /// The rules have no attack cooldown (set when the player joins): an attack speed
     /// modifier then recharges the weapon at once.
     pub no_cooldown: bool,

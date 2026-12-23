@@ -2303,6 +2303,7 @@ impl Sim {
         // The player comes back in the dimension they left from.
         self.enter(p.snap.dim);
         p.melee.grounded = p.snap.pos.on_ground;
+        p.melee.support_told = self.tick;
         p.last_held = (p.inv.selected, p.inv.held().id);
         p.snap.gamemode = p.gamemode;
         p.snap.equipment = Arc::new(p.equipment());
@@ -2434,6 +2435,10 @@ impl Sim {
         if p.dead || p.snap.pos == pos {
             p.move_tick = 0;
             if !p.dead && p.vehicle.is_none() && p.sleep.bed.is_none() {
+                if pos.on_ground && !p.melee.stopped_below {
+                    let feet = p.feet();
+                    self.tell_support(id, feet);
+                }
                 self.stays(id, pos);
             }
             return;
@@ -2489,6 +2494,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
         p.moved = true;
+        let jumps = (if java { p.melee.grounded } else { old.on_ground }) && !pos.on_ground && pos.y > old.y;
         let step = (pos.x - old.x).powi(2) + (pos.y - old.y).powi(2) + (pos.z - old.z).powi(2);
         p.move_tick = if step > 1.0e-4 { self.tick } else { 0 };
         self.any_moved = true;
@@ -2502,9 +2508,32 @@ impl Sim {
         if let Some(p) = self.players.get_mut(&id) {
             p.melee.grounded = pos.on_ground;
         }
-        self.movement_stats(id, old, pos);
+        if pos.on_ground && !held_up {
+            // (Where the server's own move went: not far within a cobweb.)
+            let at = went.map_or([pos.x, pos.y, pos.z], |w| w.to);
+            self.tell_support(id, at);
+        }
+        self.movement_stats(id, old, pos, jumps);
         // Creative players and those who may fly fall too, without the harm.
         self.player_falls(id, old, pos);
+    }
+
+    /// `forceSendPlayerSupportBlocks`: a Java client says it stands where the server saw nothing
+    /// below its feet. It is told what is there, should it stand on a block that is long gone.
+    fn tell_support(&mut self, id: i32, feet: [f64; 3]) {
+        let now = self.tick;
+        let Some(p) = self.players.get_mut(&id).filter(|p| p.snap.edition == Edition::Java && now >= p.melee.support_told + 200) else { return };
+        p.melee.support_told = now;
+        let half = p.width() / 2.0;
+        let y = (feet[1] - 1.0e-5_f32 as f64).floor() as i32;
+        let mut told = Vec::with_capacity(4);
+        for (x, z) in [(-half, -half), (half, -half), (-half, half), (half, half)] {
+            let at = [(feet[0] + x).floor() as i32, y, (feet[2] + z).floor() as i32];
+            if !told.contains(&at) {
+                told.push(at);
+                self.resend_block(id, at);
+            }
+        }
     }
 
     // ---------- the tick ----------
@@ -4774,6 +4803,8 @@ impl Sim {
         p.env = super::player::Env { sneaking: p.env.sneaking, air_sent: p.env.air_sent, ..Default::default() };
         // It stands, however low the old one had to crouch.
         (p.stance, p.stance_shown) = Default::default();
+        // (A Java client whose new body runs on says so again.)
+        p.sprinting &= p.snap.edition == Edition::Bedrock;
         p.effects_dirty = true;
         p.worn = std::array::from_fn(|_| ItemStack::EMPTY);
         super::attribute::forget_modifiers(&mut p.extra);

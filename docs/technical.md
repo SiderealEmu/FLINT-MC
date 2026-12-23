@@ -1811,6 +1811,10 @@ identity, so a login naming a player who is already on the console is taken as a
   (rules, difficulty, border, scores, teams, boss bars, the clock ...), at random on both servers,
   and compares every packet of the first second after they join again. `WAY=die` looks at a death
   and rebirth instead, `WAY=the_nether` at a journey.
+- **Fights.** [`tools/parity/fight_fuzz.py`](../tools/parity/fight_fuzz.py) lets one player hit
+  another with random weapons, enchantments, armour, shields, effects and attributes, sneaking,
+  sprinting or falling, several times in a row. What both have, wear and feel is written down every
+  tick, and compared together with all that the two were told.
 - **How does one sleep?** [`tools/parity/bed_fuzz.py`](../tools/parity/bed_fuzz.py) puts a bed
   among random blocks and mobs, at any hour and in any weather. A player clicks it from somewhere
   near, sleeps a little or through the night (or the bed is broken or buried meanwhile), gets up,

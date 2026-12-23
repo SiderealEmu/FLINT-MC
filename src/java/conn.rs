@@ -211,6 +211,13 @@ fn load_icon(cfg: &Config) -> Option<String> {
 }
 
 
+/// How a player looks who says so: clients count their turns on and on, the server keeps them
+/// within one, and heads up or down no further than they go.
+fn turned(yaw: f32, pitch: f32) -> [f32; 2] {
+    use crate::game::mob::wrap_degrees;
+    [wrap_degrees(yaw), wrap_degrees(pitch).clamp(-90.0, 90.0)]
+}
+
 /// `containsInvalidValues`: a client says it, or what it rides, is where nobody can be. (Too far
 /// out is no such place: it counts as the edge.)
 fn no_place(at: [f64; 3], yaw: f32, pitch: f32) -> bool {
@@ -2217,6 +2224,7 @@ impl Play {
                 if self.dead || self.awaiting_tp != 0 {
                     return Ok(());
                 }
+                let [yaw, pitch] = turned(yaw, pitch);
                 self.pos = Pos { x, y, z, yaw, pitch, on_ground: flags & 1 != 0 };
                 self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                 self.update_chunks(false);
@@ -2234,7 +2242,7 @@ impl Play {
                     self.kick_now(&crate::text::Text::key("multiplayer.disconnect.invalid_player_movement"));
                     return Ok(());
                 }
-                (self.pos.yaw, self.pos.pitch) = (yaw, pitch);
+                [self.pos.yaw, self.pos.pitch] = turned(yaw, pitch);
                 self.pos.on_ground = r.u8()? & 1 != 0;
                 if !self.dead {
                     self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
@@ -2493,9 +2501,9 @@ impl Play {
                 // Vanilla turns the player to the packet's rotation first (handleUseItem).
                 if r.remaining() >= 8 {
                     let (yaw, pitch) = (r.f32_be()?, r.f32_be()?);
-                    if (yaw, pitch) != (self.pos.yaw, self.pos.pitch) && yaw.is_finite() && pitch.is_finite() && self.awaiting_tp == 0 && !self.dead {
-                        self.pos.yaw = yaw;
-                        self.pos.pitch = pitch.clamp(-90.0, 90.0);
+                    let turn = turned(yaw, pitch);
+                    if turn != [self.pos.yaw, self.pos.pitch] && yaw.is_finite() && pitch.is_finite() && self.awaiting_tp == 0 && !self.dead {
+                        [self.pos.yaw, self.pos.pitch] = turn;
                         self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                     }
                 }
@@ -2566,6 +2574,7 @@ impl Play {
                 if no_place(pos, yaw, pitch) {
                     self.kick_now(&crate::text::Text::key("multiplayer.disconnect.invalid_vehicle_movement"));
                 } else if self.awaiting_tp == 0 {
+                    let (yaw, pitch) = (crate::game::mob::wrap_degrees(yaw), crate::game::mob::wrap_degrees(pitch));
                     self.game.send(ToGame::MoveVehicle { id: me, pos, yaw, pitch, on_ground: Some(on_ground) });
                 }
             }

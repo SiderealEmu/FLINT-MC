@@ -690,18 +690,23 @@ impl Player {
         [self.snap.pos.x, self.snap.pos.y, self.snap.pos.z]
     }
 
+    /// `EntityDimensions.scale`, which counts in small numbers.
+    fn scaled(&self, d: f64) -> f64 {
+        (d as f32 * self.scale() as f32) as f64
+    }
+
     /// `getDimensions(pose)`: the width of the box; sleepers are small cubes, not scaled.
     pub fn width(&self) -> f64 {
-        super::stance::width(self.stance.pose) * self.scale()
+        self.scaled(super::stance::width(self.stance.pose))
     }
 
     /// The height of the box: lower for sneaking, crawling, swimming and gliding players.
     pub fn height(&self) -> f64 {
-        super::stance::height(self.stance.pose) * self.scale()
+        self.scaled(super::stance::height(self.stance.pose))
     }
 
     pub fn eye_height(&self) -> f64 {
-        super::stance::eye_height(self.stance.pose) * self.scale()
+        self.scaled(super::stance::eye_height(self.stance.pose))
     }
 
     /// The `scale` attribute (a sleeper's box ignores it).

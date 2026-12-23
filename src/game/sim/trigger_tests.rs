@@ -328,3 +328,21 @@ fn the_reborn_stand_on_the_ground() {
     s.respawn(p);
     assert!(!s.players[&p].flying);
 }
+
+/// Who claims to stand where there is nothing is told so, but not again and again
+/// (`forceSendPlayerSupportBlocks`).
+#[test]
+fn who_stands_on_a_ghost_block_is_told() {
+    let mut s = sim("trigger-ghost-block");
+    let (p, mut rx) = join(&mut s, [0.5, -50.0, 0.5]);
+    let mut told = |s: &mut Sim, ticks: u32| {
+        for _ in 0..ticks {
+            s.run_tick();
+        }
+        while rx.try_recv().is_ok() {}
+        let at = s.players[&p].snap.pos;
+        s.moved(p, Pos { x: at.x + 0.1, on_ground: true, ..at });
+        std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(**e, Event::BlockChanged { y: -51, .. })).count()
+    };
+    assert_eq!([told(&mut s, 210), told(&mut s, 2), told(&mut s, 200)], [1, 0, 1]);
+}

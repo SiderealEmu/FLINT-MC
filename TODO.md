@@ -274,6 +274,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Beds among random blocks and mobs at any hour: who may lie down, what is said, where one gets
   up and is born again (`tools/parity/bed_fuzz.py`): sleepers' heads lie straight, the reborn
   stand on the ground and hear of the rain
+- [x] Fights between two players with random weapons, enchantments, armour, shields, effects and
+  stances (`tools/parity/fight_fuzz.py`): health, wear, pushes, sounds and particles as in
+  vanilla; nobody is reborn sprinting; who stands on a block that is long gone is told so
 - [x] Bedrock's recipe book makes any number of stacks with one tap, as on Mojang's server
   (`bedrock_diff` script `bulkcraft`)
 - [x] What a Bedrock player may ask to move in a screen: cursed armour and locked slots of a
