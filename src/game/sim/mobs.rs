@@ -23,8 +23,19 @@ use crate::game::mob::scene::Ent;
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene, SpawnReason, combat};
+use crate::nbt::Tag;
+use crate::world::worldgen::rand::Random;
+use crate::world::worldgen::structure::FINALIZE;
 use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The random of the land that the mobs of its structures get their looks and gear by, from one
+/// to the next.
+#[derive(Default)]
+pub(crate) struct LandDice {
+    from: Vec<i64>,
+    now: Option<Box<Random>>,
+}
 
 /// Every mob in the world and who sees which.
 #[derive(Default)]
@@ -623,6 +634,30 @@ impl Sim {
         id
     }
 
+    /// An entity a structure or feature made comes into the world, a mob with what every new
+    /// one gets if its maker said so (`FINALIZE`). Its riders are as they were saved.
+    /// `dice`: the land's random as the mob before this one left it, and where it began.
+    pub(crate) fn add_generated(&mut self, c: &crate::nbt::Compound, dice: &mut LandDice) -> Option<i32> {
+        if c.get(FINALIZE).is_none() || super::entity_save::kind_of(c).is_some() {
+            return self.load_tree(c, 0, None, &mut |m, _| m.spawn_reason = SpawnReason::Structure);
+        }
+        if let Some(Tag::LongArray(from)) = c.get(FINALIZE)
+            && *from != dice.from
+        {
+            *dice = LandDice { from: from.clone(), now: Random::resumed(from).map(Box::new) };
+        }
+        let id = self.alloc_id();
+        let mut m = mob::save::load(c, id)?;
+        m.spawn_reason = SpawnReason::Structure;
+        m.rng.land = dice.now.take();
+        let id = self.finish_spawn(m, SpawnReason::Structure, |mut m| {
+            dice.now = m.rng.land.take();
+            m
+        });
+        self.load_riders(id, c, 0, None, &mut |m, _| m.spawn_reason = SpawnReason::Structure);
+        Some(id)
+    }
+
     /// `/summon`: a mob of a type by name ("pig" or "minecraft:pig") or a plugin's own
     /// ("gems:ruby_knight") at a position.
     #[allow(dead_code)] // the commands thread calls it
@@ -667,14 +702,15 @@ impl Sim {
             let fresh = generated.is_some();
             let generated = generated.unwrap_or_default();
             had |= !generated.is_empty();
-            list.extend(generated);
             self.mobs.chunks.insert((l.cx, l.cz), Saved::Loaded { had });
             if fresh {
                 self.spawn_for_chunk_generation(env, l.cx, l.cz);
             }
-            for c in list {
+            let (saved, mut dice) = (list.len(), LandDice::default());
+            for (i, c) in list.into_iter().chain(generated).enumerate() {
                 // With whatever rides it (`Passengers`).
-                if self.load_with_passengers(&c).is_none()
+                let new = if i < saved { self.load_with_passengers(&c) } else { self.add_generated(&c, &mut dice) };
+                if new.is_none()
                     && let Some(n) = c.str("id")
                 {
                     log::debug!("not loading entity {n} in chunk {} {}", l.cx, l.cz);

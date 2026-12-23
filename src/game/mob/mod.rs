@@ -68,6 +68,7 @@ use crate::game::effect::{self, Effect};
 use crate::game::envattr::{Attr, Now, Val};
 use crate::game::physics::Aabb;
 use crate::nbt::Tag;
+use crate::world::worldgen::rand::Random;
 use attrs::Attrs;
 use data::Data;
 use std::sync::Arc;
@@ -96,14 +97,32 @@ pub mod slot {
 /// `java.util.Random`-like helpers over a fast generator (entities in vanilla each have
 /// their own unseeded random, so only the distributions matter).
 #[derive(Clone, Debug)]
-pub struct Rng(fastrand::Rng);
+pub struct Rng {
+    own: fastrand::Rng,
+    /// The random of the land being made, while a mob that comes with it gets its looks and gear:
+    /// the same seed makes the same animals as in vanilla. `None` at all other times.
+    pub land: Option<Box<Random>>,
+}
+
+/// A throw of the land's random, if a mob has it now.
+macro_rules! land {
+    ($rng:expr, $r:ident => $e:expr) => {
+        if let Some($r) = &mut $rng.land {
+            return $e;
+        }
+    };
+}
 
 impl Rng {
     pub fn new() -> Rng {
-        Rng(fastrand::Rng::new())
+        Rng { own: fastrand::Rng::new(), land: None }
     }
     pub fn seeded(seed: u64) -> Rng {
-        Rng(fastrand::Rng::with_seed(seed))
+        Rng { own: fastrand::Rng::with_seed(seed), land: None }
+    }
+    /// One that only throws the land's.
+    pub fn of_land(r: Random) -> Rng {
+        Rng { own: fastrand::Rng::with_seed(0), land: Some(Box::new(r)) }
     }
     /// Dice of one's own for a thing at a place, made of a tick's: whoever throws them, and
     /// when, they fall the same.
@@ -119,30 +138,42 @@ impl Rng {
     /// 0..n (n > 0; 0 for n <= 0).
     #[inline]
     pub fn int(&mut self, n: i32) -> i32 {
-        if n <= 0 { 0 } else { self.0.i32(0..n) }
+        if n <= 0 {
+            return 0;
+        }
+        land!(self, r => r.next_int_bound(n));
+        self.own.i32(0..n)
     }
     /// lo..=hi.
     #[inline]
     pub fn range(&mut self, lo: i32, hi: i32) -> i32 {
-        if hi <= lo { lo } else { self.0.i32(lo..=hi) }
+        if hi <= lo {
+            return lo;
+        }
+        land!(self, r => lo + r.next_int_bound(hi - lo + 1));
+        self.own.i32(lo..=hi)
     }
     #[inline]
     pub fn float(&mut self) -> f32 {
-        self.0.f32()
+        land!(self, r => r.next_float());
+        self.own.f32()
     }
     #[inline]
     pub fn double(&mut self) -> f64 {
-        self.0.f64()
+        land!(self, r => r.next_double());
+        self.own.f64()
     }
     #[inline]
     pub fn bool(&mut self) -> bool {
-        self.0.bool()
+        land!(self, r => r.next_bool());
+        self.own.bool()
     }
     /// Vanilla `RandomSource.triangle`: mode ± deviation, peaked at the mode.
     pub fn triangle(&mut self, mode: f64, deviation: f64) -> f64 {
         mode + deviation * (self.double() - self.double())
     }
     pub fn gaussian(&mut self) -> f64 {
+        land!(self, r => r.next_gaussian());
         // Box-Muller (vanilla uses Marsaglia's polar method; only the distribution matters).
         let u1 = self.double().max(1e-12);
         let u2 = self.double();
@@ -153,7 +184,7 @@ impl Rng {
         self.float() * (hi - lo) + lo
     }
     pub fn u64(&mut self) -> u64 {
-        self.0.u64(..)
+        self.own.u64(..)
     }
 }
 
@@ -1601,6 +1632,15 @@ impl SpawnReason {
 }
 
 impl Mob {
+    /// `finalizeSpawn` for the one that comes riding or ridden by this one, thrown with the same
+    /// dice where they are the land's.
+    pub fn finalize_other(&mut self, other: &mut Mob, cx: &mut Cx, group: &mut spawn::Group) {
+        std::mem::swap(&mut self.rng.land, &mut other.rng.land);
+        let b = other.b;
+        b.finalize_spawn(other, cx, group);
+        std::mem::swap(&mut self.rng.land, &mut other.rng.land);
+    }
+
     /// Why it came into the world in the first place, as far as that is known: being saved with
     /// its chunk or going through a portal is no news about it.
     pub fn first_reason(&self) -> SpawnReason {

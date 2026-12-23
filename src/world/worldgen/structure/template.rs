@@ -677,6 +677,9 @@ impl Template {
             };
             let y = (rotated + mirrored - yaw) % 360.0;
             tag.insert("Rotation", Tag::List(5, vec![Tag::Float(y), Tag::Float(pitch)]));
+            if s.finalize_entities {
+                tag.insert(super::FINALIZE, Tag::Byte(1));
+            }
             l.add_entity(tag);
         }
     }

@@ -83,8 +83,7 @@ impl Behavior for Spider {
             // A new skeleton (spawn reason JOCKEY) that rides the spider.
             let mut s = Mob::new(ty::SKELETON, 0, m.pos, SpawnReason::Jockey);
             (s.yaw, s.head_yaw, s.body_yaw) = (m.yaw, m.yaw, m.yaw);
-            let b = s.b;
-            b.finalize_spawn(&mut s, cx, &mut Group::default());
+            m.finalize_other(&mut s, cx, &mut Group::default());
             m.jockey = Some(Jockey::Carry(Box::new(s)));
         }
         if !group.started {
