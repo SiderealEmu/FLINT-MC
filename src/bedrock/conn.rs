@@ -9,6 +9,7 @@ use crate::data;
 use crate::game::{BedrockProfile, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, stored_block, with_deflater};
+use crate::net::pieces::Pieces;
 use crate::looks::SwordPlace;
 use crate::plugin::content::{self, BedrockPack};
 use crate::world::ChunkPos;
@@ -931,15 +932,14 @@ impl Conn {
     }
 
     /// Puts packets into the batch that were compressed once for everybody (`Deflater::part`),
-    /// after the ones it has.
-    fn splice(&mut self, part: &[u8]) {
-        if self.spliced.is_empty() {
-            self.spliced.reserve(part.len() + self.batch.len() + 64);
-            self.spliced.extend([ID_GAME, 0x00]);
-        }
+    /// after the ones it has. `put` writes them.
+    fn splice(&mut self, put: impl FnOnce(&mut Vec<u8>)) {
         let mut out = std::mem::take(&mut self.spliced);
+        if out.is_empty() {
+            out.extend([ID_GAME, 0x00]);
+        }
         self.press_batch(&mut out);
-        out.extend_from_slice(part);
+        put(&mut out);
         self.spliced = out;
     }
 
@@ -2365,8 +2365,7 @@ impl Conn {
         let (full, profile, now) = (self.tune.full_detail(), self.tune.tuner.profile(), Instant::now());
         // (The packets of a second player on one device name that player.)
         let first_player = self.split.sub == 0;
-        let mut picked = shared.pick();
-        let (mut out, mut reseat, mut held) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut picks, mut out, mut reseat, mut held) = (Vec::with_capacity(list.len().min(256)), Vec::new(), Vec::new(), Vec::new());
         // The mob that was last told something in its own way: the rest follows after that.
         let mut own = None;
         let mut at = 0;
@@ -2405,7 +2404,7 @@ impl Conn {
                 shown = again;
             }
             match shared.entry(i) {
-                Entry::Packet { crowd, .. } if first_player && own != Some(id) && shown.follow(u) => picked.take(i, crowd),
+                Entry::Packet(n) if first_player && own != Some(id) && shown.follow(u) => picks.push(n),
                 Entry::Along if matches!(u, MobUpdate::Head { head_yaw, .. } if shown.faces(*head_yaw)) => {}
                 _ => {
                     own = Some(id);
@@ -2413,11 +2412,7 @@ impl Conn {
                 }
             }
         }
-        let splices = self.compression && self.cfg.bedrock.compression_threshold as usize <= super::shared::CROWD_FROM;
-        for crowd in picked.crowds().filter(|_| splices) {
-            self.splice(shared.pressed(crowd, self.level));
-        }
-        shared.copy(&picked, splices, &mut self.batch);
+        self.send_pieces(&shared.packets, &picks);
         for (pid, body) in out {
             self.send(pid, |b| b.extend_from_slice(&body));
         }
@@ -2486,14 +2481,53 @@ impl Conn {
     }
 
     fn move_player(&mut self, id: i32, p: Pos) {
-        self.send(MOVE_ACTOR_ABSOLUTE, |b| {
-            b.uvar64(id as u64);
-            b.u8(if p.on_ground { 1 } else { 0 });
-            b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
-            b.u8(angle_byte(p.pitch));
-            b.u8(angle_byte(p.yaw));
-            b.u8(angle_byte(p.yaw)); // head yaw
-        });
+        self.send(MOVE_ACTOR_ABSOLUTE, |b| put_player_move(b, id, p));
+    }
+
+    /// The players who moved this tick. Their packets are made once for everybody, and
+    /// compressed once too, although everyone is told of others (`net::pieces`).
+    fn player_moves(&mut self, moved: &[crate::game::MoveUpdate], shared: &std::sync::OnceLock<Pieces>) {
+        let playing = self.stage == Stage::Playing;
+        // (The packets of a second player on one device name that player.)
+        let first_player = self.split.sub == 0;
+        let mut picks = Vec::with_capacity(moved.len());
+        for (i, m) in moved.iter().enumerate() {
+            if m.id == self.id {
+                continue;
+            }
+            let Some(o) = self.others.get_mut(&m.id) else { continue };
+            let turned = angle_byte(o.pos.yaw) != angle_byte(m.pos.yaw) || angle_byte(o.pos.pitch) != angle_byte(m.pos.pitch);
+            o.pos = m.pos;
+            // A rider goes where the vehicle goes.
+            if !playing || !turned && self.seated.contains(&m.id) {
+                continue;
+            }
+            if first_player {
+                picks.push(i as u32);
+            } else {
+                self.move_player(m.id, m.pos);
+            }
+        }
+        let make = || {
+            let mut all = Pieces::default();
+            for m in moved {
+                all.push(|b| super::shared::put_packet(b, MOVE_ACTOR_ABSOLUTE, |b| put_player_move(b, m.id, m.pos)));
+            }
+            all
+        };
+        if !picks.is_empty() {
+            self.send_pieces(shared.get_or_init(make), &picks);
+        }
+    }
+
+    /// Queues packets that were made for everybody.
+    fn send_pieces(&mut self, all: &Pieces, picks: &[u32]) {
+        if self.compression && all.len_of(picks) >= self.cfg.bedrock.compression_threshold as usize {
+            let level = self.level;
+            self.splice(|out| all.deflate(picks, level, out));
+        } else {
+            all.copy(picks, &mut self.batch);
+        }
     }
 
     fn auth_input(&mut self, r: &mut Reader) -> DResult<()> {
@@ -3358,22 +3392,7 @@ impl Conn {
                 self.waypoint_left(uuid);
                 self.player_list_remove(uuid);
             }
-            Event::Moves { moved, .. } => {
-                let playing = self.stage == Stage::Playing;
-                for m in moved {
-                    if m.id == self.id {
-                        continue;
-                    }
-                    if let Some(o) = self.others.get_mut(&m.id) {
-                        let turned = angle_byte(o.pos.yaw) != angle_byte(m.pos.yaw) || angle_byte(o.pos.pitch) != angle_byte(m.pos.pitch);
-                        o.pos = m.pos;
-                        // A rider goes where the vehicle goes.
-                        if playing && (turned || !self.seated.contains(&m.id)) {
-                            self.move_player(m.id, m.pos);
-                        }
-                    }
-                }
-            }
+            Event::Moves { moved, bedrock, .. } => self.player_moves(moved, bedrock),
             Event::Inventory { slots, cursor, .. } => self.inventory_event(slots, cursor.as_ref()),
             Event::StackResponse { req, ok, slots } => self.stack_response(*req, *ok, slots),
             Event::OpenScreen { window, kind, block, entity, title } => self.open_screen_event(*window, *kind, *block, *entity, title.as_ref()),
@@ -3738,6 +3757,16 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str, body: &survival::Body, effec
     b.zz64(body.flags2);
     meta(b, META_VISIBLE_EFFECTS, META_T_I64);
     b.zz64(effects);
+}
+
+/// MoveActorAbsolute for a player.
+fn put_player_move(b: &mut Vec<u8>, id: i32, p: Pos) {
+    b.uvar64(id as u64);
+    b.u8(if p.on_ground { 1 } else { 0 });
+    b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
+    b.u8(angle_byte(p.pitch));
+    b.u8(angle_byte(p.yaw));
+    b.u8(angle_byte(p.yaw)); // head yaw
 }
 
 /// Degrees to the 1/256-turn byte used by MoveActorAbsolute.
