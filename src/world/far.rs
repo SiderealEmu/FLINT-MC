@@ -425,7 +425,7 @@ mod tests {
         // A surface chunk has ground, sky light above it and none deep inside it.
         let f = w.far.as_ref().unwrap().state.chunks.lock().get(&center).unwrap().clone();
         let seen = f.chunk.glance();
-        let top = seen.heightmaps[chunk::HM_WORLD_SURFACE][0] as i32;
+        let top = seen.heightmaps.get(chunk::HM_WORLD_SURFACE, 0) as i32;
         assert!(top > 64, "ground at {top}");
         assert_eq!(seen.light(true, 0, top + 16 + 1, 0), 15);
         assert_eq!(seen.light(true, 0, 16 + 8, 0), 0);
@@ -464,7 +464,7 @@ mod tests {
         let direct = w.java_chunk_ready(center).unwrap();
         assert!(Arc::ptr_eq(&shown, &direct));
         // A tower is built on it, at its very side.
-        let (gold, base) = (crate::data::blocks::registry().block("gold_block").unwrap().default, real.heightmaps[chunk::HM_WORLD_SURFACE][0] as i32 + crate::world::min_y());
+        let (gold, base) = (crate::data::blocks::registry().block("gold_block").unwrap().default, real.heightmaps.get(chunk::HM_WORLD_SURFACE, 0) as i32 + crate::world::min_y());
         (base..base + 60).for_each(|y| drop(w.set_block(center.x * 16, y, center.z * 16, gold)));
         let real = w.read_chunk(center, |c| c.clone());
         // Saved and unloaded, it is shown from disk without being loaded again.
@@ -521,7 +521,7 @@ mod tests {
             real_paths += paths(&real);
             for i in 0..256 {
                 columns += 1;
-                same += (f.heightmaps[chunk::HM_WORLD_SURFACE][i] == real.heightmaps[chunk::HM_WORLD_SURFACE][i]) as usize;
+                same += (f.heightmaps.get(chunk::HM_WORLD_SURFACE, i) == real.heightmaps.get(chunk::HM_WORLD_SURFACE, i)) as usize;
             }
         }
         eprintln!("village: {far_paths} path blocks from afar, {real_paths} in the real chunks; {same} of {columns} columns the same height");

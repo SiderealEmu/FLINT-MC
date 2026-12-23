@@ -702,7 +702,7 @@ impl MapData {
                     world.read_chunk(ChunkPos::of_block(ax, az), |ch| {
                         for k in 0..n {
                             let (bx, bz) = (ax + (k as i32) / scale, az + (k as i32) % scale);
-                            let hm = ch.heightmaps[crate::world::chunk::HM_WORLD_SURFACE][((bz & 15) * 16 + (bx & 15)) as usize] as i32;
+                            let hm = ch.heightmaps.get(crate::world::chunk::HM_WORLD_SURFACE, ((bz & 15) * 16 + (bx & 15)) as usize) as i32;
                             // Vanilla: getHeight (the top non-air block) + 1, then down past
                             // blocks that show nothing.
                             let mut y = hm; // relative to the world bottom
