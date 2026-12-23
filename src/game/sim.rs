@@ -5270,6 +5270,7 @@ impl Sim {
         p.inv.begin();
         p.snap.equipment = Arc::new(p.equipment());
         // Others see the new body whole (not with the health it died with).
+        p.snap.look = Default::default();
         p.snap.look = Arc::new(p.look());
         let pos = Pos { x: sx, y: sy, z: sz, yaw: spawn_yaw, pitch: spawn_pitch, on_ground: true };
         if from != to {

@@ -67,6 +67,7 @@ use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
 use crate::game::envattr::{Attr, Now, Val};
 use crate::game::physics::Aabb;
+use crate::game::sim::arm::Motion;
 use crate::nbt::Tag;
 use crate::world::worldgen::rand::Random;
 use attrs::Attrs;
@@ -738,10 +739,11 @@ pub enum Action {
         id: i32,
         item: i32,
     },
-    /// Swing an arm (melee attacks).
+    /// Swing an arm (`Mob::blow`: melee attacks), unless it is in the first half of a swing.
     Swing {
         id: i32,
         offhand: bool,
+        motion: Motion,
     },
     /// An entity event (Java `ENTITY_EVENT` id; Bedrock translates).
     EntityEvent {
@@ -1382,7 +1384,8 @@ pub struct Mob {
     /// Bumped whenever something worn or held changes, so an open mount's screen knows to
     /// look again.
     pub gear_version: u32,
-    pub swing_time: i8,
+    /// The arm swing under way (`SwingState`): its ticks so far, and how many it takes.
+    pub swing: Option<(i32, i32)>,
 
     // ----- Mob -----
     pub persistent: bool,
@@ -1511,7 +1514,7 @@ crate::clone_fields!(Mob {
     sprinting, crouching, moves, no_physics, fitted, solid, jumping, no_jump_delay, xxa, yya, zza, speed, health, absorption, dead, death_time,
     hurt_time, hurt_duration, invulnerable_time, last_hurt, last_hurt_by_mob, last_hurt_by_uuid, last_hurt_by_mob_time, last_hurt_by_player,
     last_hurt_by_player_time, last_hurt_mob, last_hurt_mob_time, last_damage, last_damage_tick, boots_at, fx, fire_ticks, extinguish_cooldown, air,
-    frozen_ticks, age, no_action_time, attrs, effects, effects_dirty, equipment, drop_chances, equipment_dirty, gear_version, swing_time, persistent,
+    frozen_ticks, age, no_action_time, attrs, effects, effects_dirty, equipment, drop_chances, equipment_dirty, gear_version, swing, persistent,
     death_loot, spared, visual_fire, impulse, locator_icon, no_ai, left_handed, can_pick_up_loot, silent, no_gravity, glowing, invulnerable, custom_name, custom_data, tags, team, target,
     unfit_target, home, leash, leash_spin, passengers, controller, vehicle, controlled_by_mob, steer, boarding_cooldown, portal, controlled, jockey,
     using, stabbed, in_boat, dry_below, ambient_sound_time, xp_reward, spawn_reason, came_as, seen_by, unsaved, baby_age, forced_age, forced_age_timer, age_lock_timer, in_love,
@@ -1756,7 +1759,7 @@ impl Mob {
             drop_chances: [DROP_CHANCE; slot::COUNT],
             gear_version: 0,
             equipment_dirty: false,
-            swing_time: 0,
+            swing: None,
             persistent: false,
             death_loot: None,
             spared: 0,
@@ -1966,6 +1969,20 @@ impl Mob {
     /// Amplifier + 1 of an effect, 0 without it.
     pub fn effect_level(&self, id: u8) -> i32 {
         self.effect(id).map_or(0, |e| e.amplifier as i32 + 1)
+    }
+    /// `LivingEntity.swing`: false during the first half of a swing under way, which goes on.
+    pub fn swings(&mut self, motion: Motion) -> bool {
+        if self.swing.is_some_and(|(t, of)| t > 0 && t <= of / 2) {
+            return false;
+        }
+        let dig = self.effect_level(effect::HASTE).max(self.effect_level(effect::CONDUIT_POWER));
+        self.swing = Some((0, motion.lasting(dig, self.effect_level(effect::MINING_FATIGUE))));
+        true
+    }
+    /// `Mob.swingForAttack`: the hand moves as what it holds does.
+    pub fn blow(&self, offhand: bool) -> Action {
+        let held = &self.equipment[if offhand { slot::OFFHAND } else { slot::MAINHAND }];
+        Action::Swing { id: self.id, offhand, motion: Motion::attack(held) }
     }
     pub fn on_fire(&self) -> bool {
         self.fire_ticks > 0 && !self.fire_immune()
@@ -2200,14 +2217,19 @@ impl Mob {
     /// Effects as viewers see them (particles, invisibility, glowing).
     pub fn refresh_look(&mut self) {
         let look = effect::look(&self.effects);
-        // An armor stand is hidden by its own switch only (`updateInvisibilityStatus`).
-        let invisible = if let kinds::Kind::ArmorStand(s) = &self.kind { s.invisible } else { look.invisible };
+        // An armor stand is hidden by its own switch only, and shows no swirls
+        // (`updateInvisibilityStatus`).
+        let stand = if let kinds::Kind::ArmorStand(s) = &self.kind { Some(s.invisible) } else { None };
+        let invisible = stand.unwrap_or(look.invisible);
         self.set_shared_flag(data::flag::INVISIBLE, invisible);
         self.set_shared_flag(data::flag::GLOWING, look.glowing || self.glowing);
-        if self.t.has(MobType::LIVING) {
+        if self.t.has(MobType::LIVING) && stand.is_none() {
             let parts: Vec<data::Particle> = look.particles.iter().map(|&(ty, c)| data::Particle { ty: ty as i32, color: c as i32 }).collect();
             self.data.set(meta::LIVING_ENTITY_EFFECT_PARTICLES, data::Value::Particles(parts.into()));
-            self.data.set_bool(meta::LIVING_ENTITY_EFFECT_AMBIENCE, look.ambient);
+            // (Whether the last ones were a beacon's stays as it was.)
+            if !self.effects.is_empty() {
+                self.data.set_bool(meta::LIVING_ENTITY_EFFECT_AMBIENCE, look.ambient);
+            }
         }
     }
 

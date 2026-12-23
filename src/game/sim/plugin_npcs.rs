@@ -239,9 +239,12 @@ impl Sim {
         }
         self.plug_walker(id)?;
         if let Some(m) = self.mobs.list.get_mut(&id) {
-            mob::body::swung(m);
+            let motion = Motion::attack(&m.equipment[if offhand { mob::slot::OFFHAND } else { mob::slot::MAINHAND }]);
+            if m.swings(motion) {
+                mob::body::swung(m);
+                self.broadcast(Event::MobUpdates(vec![MobUpdate::Swing { id, offhand, motion }].into()));
+            }
         }
-        self.broadcast(Event::MobUpdates(vec![MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } }].into()));
         Ok(())
     }
 }

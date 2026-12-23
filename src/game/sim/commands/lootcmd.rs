@@ -168,7 +168,7 @@ impl Sim {
             if let Some(p) = self.players.get(&id) {
                 return Ok(if off { p.inv.slots[crate::game::inventory::OFFHAND].clone() } else { p.inv.held().clone() });
             }
-            if let Some(m) = self.mob(id).filter(|m| m.t.has(MobType::LIVING)) {
+            if let Some(m) = self.mob_anywhere(id).filter(|m| m.t.has(MobType::LIVING)) {
                 use crate::game::mob::slot;
                 return Ok(m.equipment[if off { slot::OFFHAND } else { slot::MAINHAND }].clone());
             }
@@ -183,7 +183,7 @@ impl Sim {
     /// `kill <target>`: the entity's loot table, as if killed by magic by the source.
     fn kill_loot(&mut self, target: i32, src: &Source) -> CResult<(Vec<ItemStack>, Option<String>)> {
         let player = self.players.contains_key(&target).then_some("entities/player");
-        let Some(table) = player.or_else(|| self.mob(target).and_then(|m| m.loot_table())).map(|t| t.strip_prefix("minecraft:").unwrap_or(t).to_string()) else {
+        let Some(table) = player.or_else(|| self.mob_anywhere(target).and_then(|m| m.loot_table())).map(|t| t.strip_prefix("minecraft:").unwrap_or(t).to_string()) else {
             return Err(CmdError::tr("commands.drop.no_loot_table.entity", vec![self.display_name(target)]));
         };
         let at = LootCtx {

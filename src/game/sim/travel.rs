@@ -48,7 +48,8 @@ impl Turn {
     pub fn of(self, own: f32) -> f32 {
         match self {
             Turn::By(d) => own + d,
-            Turn::To(a) => a,
+            // (Vanilla adds it to nothing, which makes -0 a 0.)
+            Turn::To(a) => 0.0 + a,
         }
     }
 
