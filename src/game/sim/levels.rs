@@ -438,9 +438,23 @@ impl Sim {
         if let Some(p) = self.players.get(&id) {
             self.mirages_there(p, to);
         }
+        self.plugins.skins.has_new_body(id);
+        // The client starts the new dimension with nothing.
+        self.tell_all_about_them(id);
+        self.tick_rate_sync(id);
+        self.track_players();
+        self.send_post_effects(id);
+        if !respawn {
+            self.adv_changed_dimension(id, from, to, was);
+        }
+        self.flush();
+        self.plugin_change_dimension(id, from);
+    }
+
+    /// Everything about a player goes out to them again, since their client has a new body for them
+    /// (vanilla resends abilities, experience, health and effects).
+    pub(super) fn tell_all_about_them(&mut self, id: i32) {
         let Some(p) = self.players.get_mut(&id) else { return };
-        // The client starts the new dimension with nothing: everything about the player goes
-        // out again (vanilla resends abilities, experience, health and effects).
         p.inv.all_dirty();
         p.health_dirty = true;
         p.xp_dirty = true;
@@ -451,13 +465,5 @@ impl Sim {
         for e in &p.effects {
             p.send(Event::EffectSet { effect: e.id, amplifier: e.amplifier, duration: e.duration, flags: e.java_flags(false), new: true });
         }
-        self.tick_rate_sync(id);
-        self.track_players();
-        self.send_post_effects(id);
-        if !respawn {
-            self.adv_changed_dimension(id, from, to, was);
-        }
-        self.flush();
-        self.plugin_change_dimension(id, from);
     }
 }

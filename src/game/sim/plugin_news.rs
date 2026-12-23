@@ -59,6 +59,7 @@ impl Sim {
                 News::ItemBreak(p, item) => rt.on_item_break(h, p, item),
                 News::EffectEnd(p, effect) => rt.on_effect_end(h, p, effect),
                 News::Offer(p, plugin, number, offer) => rt.on_offer_taken(h, plugin, p, *number, *offer),
+                News::Skin(p, plugin, skin, problem) => rt.on_skin(h, plugin, p, skin, problem.as_deref()),
                 News::Menu(p, plugin, number, slots) => rt.on_menu_change(h, plugin, p, *number, slots),
                 News::Redstone { .. } => {}
             });

@@ -461,6 +461,12 @@ impl Behavior for Interaction {
         (w, h, if clicks(m).is_some_and(|c| c.sized) { h * 0.85 } else { 0.0 })
     }
 
+    /// Who sits on one sits at its feet, until it was given another size than the usual one:
+    /// only then does vanilla look at the size again (`refreshDimensions`).
+    fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
+        if clicks(m).is_some_and(|c| c.sized) { crate::game::mob::ride::default_seat(m, index) } else { [0.0; 3] }
+    }
+
     fn pushable(&self, _m: &Mob) -> bool {
         false
     }

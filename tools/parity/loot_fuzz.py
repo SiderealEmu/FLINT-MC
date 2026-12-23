@@ -48,8 +48,9 @@ player_head[rotation=3]{profile:"Steve",custom_name:"me"}
 hopper[facing=down]{Items:[{id:hopper,count:2,Slot:0b}],TransferCooldown:1000}
 oak_stairs[facing=east,half=top,shape=inner_left] wheat[age=3] redstone_ore[lit=true] snow[layers=4] candle[candles=3,lit=true] oak_log[axis=x] cake[bites=2]
 potatoes[age=7] oak_leaves[persistent=true] stone_slab[type=double] repeater[delay=3] pink_petals[flower_amount=2] sea_pickle[pickles=3,waterlogged=false]""".split()
+EMPTY = "barrel chest shulker_box decorated_pot white_banner beehive smoker oak_sign[rotation=3] chiseled_bookshelf campfire oak_shelf skeleton_skull beacon enchanting_table spawner jukebox crafter bee_nest{bees:[{entity_data:{id:bee},min_ticks_in_hive:600,ticks_in_hive:1}]} spruce_hanging_sign{is_waxed:1b,front_text:{messages:[a,b,"",""]}} oak_wall_sign[facing=west]{back_text:{color:red,messages:["","","",""]}}".split()
 COLOURS = "white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black".split()
-MINED = FULL + "gold_block iron_block lapis_block bricks obsidian bookshelf sponge melon".split() + [c + k for k in ("_wool", "_concrete", "_terracotta", "_stained_glass") for c in COLOURS]
+MINED = FULL + EMPTY + "gold_block iron_block lapis_block bricks obsidian bookshelf sponge melon".split() + [c + k for k in ("_wool", "_concrete", "_terracotta", "_stained_glass") for c in COLOURS]
 STATES = {"age": ["3", "7", {"min": "2"}], "facing": ["east", "west", "down"], "lit": ["true", "false"], "half": ["top"], "layers": ["4", {"max": "3"}]}
 TOOLS = ["air", "stick", "iron_pickaxe", "diamond_pickaxe[enchantments={fortune:3}]", "shears", "fishing_rod[enchantments={luck_of_the_sea:2,lure:1}]", "diamond_axe[enchantments={silk_touch:1},damage=100]"]
 
@@ -223,7 +224,7 @@ class Tables:
         if self.kind == "mine":
             options += [
                 ("explosion_decay", lambda: {}),
-                ("copy_components", lambda: self.copied("block_entity")),
+                *[("copy_components", lambda: self.copied("block_entity"))] * (4 if self.block in FULL + EMPTY else 1),
                 ("copy_state", lambda: {"block": self.block_id(), "properties": self.held() or ["waterlogged"][:0]}),
             ]
         if self.kind == "kill":
@@ -250,7 +251,7 @@ class Tables:
         return self.some(found, 1, 3) if found else []
 
     def copied(self, source):
-        some = lambda: self.some("custom_name damage enchantments container max_damage profile banner_patterns pot_decorations repair_cost rarity".split(), 1, 4)  # noqa: E731
+        some = lambda: self.some("custom_name damage enchantments container max_damage profile banner_patterns pot_decorations repair_cost rarity bees sign_text_front sign_text_back waxed lock container_loot note_block_sound".split(), 1, 4)  # noqa: E731
         return {"source": source, **self.pick({}, {"include": some()}, {"exclude": some()}, {"include": some(), "exclude": some()})}
 
     def onto(self, most):

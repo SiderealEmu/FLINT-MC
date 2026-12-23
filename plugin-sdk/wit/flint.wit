@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.88.0;
+package flint:plugin@0.91.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2210,6 +2210,23 @@ interface types {
         textures(tuple<string, option<string>>),
     }
 
+    /// What a player looks like to everyone else (`set-disguise`).
+    record disguise {
+        /// What they are seen as: a creature of the game (`minecraft:fox`), a mob of a plugin's
+        /// (`hollow:knight`, or just `knight` for one of this plugin's), or `minecraft:mannequin`
+        /// for a person with a skin of your choice. A display (`minecraft:block_display`) works too,
+        /// but games do not let anybody click on one or hit it.
+        kind: string,
+        /// More about it, as `/summon` takes it: `{Color:14b}`, `{VillagerData:{profession:"farmer"}}`,
+        /// `{block_state:"minecraft:barrel"}`. Empty: nothing.
+        data: string,
+        /// For a person: whose skin they have. None: what `data` says of it, or one of the game's own.
+        skin: option<npc-skin>,
+        /// The name over their head: none for the one others see over them without a disguise,
+        /// an empty one for no name at all.
+        name: option<string>,
+    }
+
     /// How a person holds themself. (For one who sits, `mount` them on something.)
     enum npc-pose { standing, crouching, swimming, gliding, sleeping }
 
@@ -2838,6 +2855,31 @@ interface types {
         /// to the right of the middle, negative to the left), and down from the top.
         x: s32,
         y: u8,
+    }
+
+    /// A place for a player's camera to go to (`server.move-camera`).
+    record camera-shot {
+        /// Where the camera is, and which way it looks. This is the place of the eye, not of the
+        /// feet of somebody who stands there (a player's eyes are 1.62 blocks above their feet).
+        at: location,
+        /// How long it flies there from where it was, in ticks. 0: it is there at once.
+        ticks: u32,
+        ease: ease,
+        /// How long it stays there before it goes on to the next shot, in ticks. After the last
+        /// one it stays until `release-camera`.
+        stay: u32,
+    }
+
+    /// How a flight of the camera gathers speed and slows down.
+    enum ease {
+        /// The same speed all the way.
+        linear,
+        /// Slowly at first, then faster and faster.
+        speed-up,
+        /// Fast at first, then slower and slower.
+        slow-down,
+        /// Slowly at first and at the end.
+        smooth,
     }
 
     /// A mark on a player's locator bar (`server.set-mark`).
@@ -3579,7 +3621,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -3794,6 +3836,41 @@ interface server {
     set-mark: func(player: s32, name: string, mark: mark) -> result<_, string>;
     remove-mark: func(player: s32, name: string);
 
+    // ----- the camera -----
+
+    /// Show a player the world through a camera that is not their eyes: a scene of a story, a
+    /// flight over the map, a look at the boss that has just woken up. The camera goes from shot to
+    /// shot, the first time from the player's eyes, and stays at the last one until
+    /// `release-camera`. While it is on its way or stays somewhere, a second call sends it on from
+    /// where it is.
+    ///
+    /// Meanwhile the player's own body stays where it is: they walk nowhere, hit, use and drop
+    /// nothing, and their hotbar, hearts and hand are not on the screen; chat, titles, the line
+    /// above the hotbar, boss bars and the sidebar are. `held-keys` and `on-toggle-sneak` still
+    /// tell what they press. They can be hurt like anyone (`on-damage` may cancel that).
+    ///
+    /// A game only has the land round its player: take them there first (`teleport`) if the
+    /// scene is further away than they see. On Bedrock they see their own body, on Java they do not
+    /// (`spawn-npc` can put somebody there who looks like them).
+    ///
+    /// It ends by itself when the player dies, goes to another dimension or leaves, and when the
+    /// plugin stops. Fails for a player who is not there or is dead, for a place in another
+    /// dimension than theirs, for no shots or more than 256, and for shots of more than an hour.
+    move-camera: func(player: s32, shots: list<camera-shot>) -> result<_, string>;
+    /// Give a player their own eyes back. (Does nothing for a scene of another plugin's.)
+    release-camera: func(player: s32);
+    /// Where a player's camera is right now, if a plugin has it: none once the scene has ended.
+    get-camera: func(player: s32) -> option<location>;
+    /// Cover a player's whole screen with a colour (0xRRGGBB), slowly, and clear it again: ticks
+    /// until it is all there, ticks it stays, ticks until it is gone. Titles, chat and the sidebar
+    /// are above it. A second call takes the place of the first: to open a scene in the dark, cover
+    /// the screen for a long time and later call this again with 0, 0 and the time to clear it.
+    ///
+    /// Bedrock's game does this by itself. Java's draws it from the server's resource pack, if a
+    /// plugin has asked for pictures (`content.pictures`): false when nothing is drawn because the
+    /// player does not have that pack, or is not there.
+    fade-screen: func(player: s32, color: u32, fade-in: u32, stay: u32, fade-out: u32) -> bool;
+
     // ----- pictures and maps -----
 
     /// Put a picture on a player's screen, or change the one that is there. `id` is the
@@ -3941,6 +4018,37 @@ interface server {
     unnoticed-by: func(player: s32) -> onlookers;
     /// Whether `viewer` may see `player` (false only for one hidden from them).
     can-see: func(viewer: s32, player: s32) -> bool;
+    /// Make a player look like something else to everybody but themself: a wolf, a mob of the
+    /// plugin's own, a person with another skin. It goes where they go and looks where they
+    /// look, it swings, crouches, burns, glows, is hurt and dies with them, and it holds and wears
+    /// what they do, where games draw that on its kind. Clicks and blows on it are clicks and blows
+    /// on the player. It takes the place of the disguise they had; none: they are themself again.
+    /// It lasts until then, until they leave or until the plugin stops.
+    ///
+    /// Only the look is changed: they are as large, as fast and as strong as ever, mobs take them for
+    /// the player they are, and chat, the player list and `/list` name them.
+    set-disguise: func(player: s32, disguise: option<disguise>) -> result<_, string>;
+    /// What a player is disguised as, by whichever plugin.
+    get-disguise: func(player: s32) -> option<disguise>;
+    /// Give a player another skin: some player's, one of this plugin's `content.skins`, one that a
+    /// skin service signed (`textures`), or one of the game's own. None: their own again. It is seen by
+    /// everybody and by themself, and lasts until they leave or the plugins stop.
+    ///
+    /// What the server has at hand is on them at once; the skin of a player who is not here has to be
+    /// asked for at Mojang first. `on-skin` tells this plugin when it is on them, or why it cannot be had
+    /// (and nothing of one that another call came before).
+    ///
+    /// Java games show only skins that Mojang signed on a player. A plugin's own one is sent to be
+    /// signed if the server's owner has a key for that (`mineskin_key` in flint.toml); without one, or
+    /// until it is back, other Java players see a person with that skin in the player's place, as with
+    /// `set-disguise`, and Java players see their old skin on themself.
+    set-skin: func(player: s32, skin: option<npc-skin>) -> result<_, string>;
+    /// The skin a plugin gave a player with `set-skin`, once it is on them.
+    get-skin: func(player: s32) -> option<npc-skin>;
+    /// The skin a player wears now, as skin services give it: the value and the signature of a
+    /// `textures` property, good for `npc-skin.textures`, the profile of a head and web sites. None: one
+    /// of the game's own, or one of a Bedrock player or a plugin that nobody signed.
+    skin-textures: func(player: s32) -> option<tuple<string, option<string>>>;
     /// Show one player other blocks than the ones that are there: the outline of what they are
     /// about to build, a path to follow, a door that only they find open. Nobody else sees them,
     /// and nothing in the world changes: mobs, redstone, light and the rest of the server go by
@@ -4914,7 +5022,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{tcp-event, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
 
     // ----- players coming and going -----
 
@@ -4986,7 +5094,7 @@ interface events {
     on-toggle-glide: func(player: player, gliding: bool) -> outcome;
     /// A player's armour or off hand is another item than before (`was`), whichever way it came
     /// to be; that an item only wore down does not count. Told once a tick. What they wear as
-    /// they join is not told: `equipment` says it.
+    /// they join is not told: `inventory` says it.
     on-wear: func(player: player, slot: equipment-slot, item: option<item-stack>, was: option<item-stack>) -> outcome;
     /// Something a player held or wore is worn out and gone. `item` is what it was.
     on-item-break: func(player: player, item: item-stack) -> outcome;
@@ -5340,6 +5448,9 @@ interface events {
     /// that call returned): here is the answer, or why there is none (the host could not
     /// be reached, it took too long, the answer was too big).
     on-http-response: func(request: u32, response: result<http-response, string>) -> outcome;
+    /// A skin that this plugin gave a player with `set-skin` is on them now, or cannot be had:
+    /// `problem` says why, and they look as before.
+    on-skin: func(player: player, skin: npc-skin, problem: option<string>) -> outcome;
     /// What this plugin looked for with `find-place` (`request` is the number that call
     /// returned); none: there is no such place near enough.
     on-place-found: func(request: u32, found: option<found-place>) -> outcome;

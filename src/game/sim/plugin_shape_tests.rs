@@ -191,6 +191,26 @@ fn a_shape_is_bones_on_java_and_a_type_on_bedrock() {
     assert!(s.mobs.bodies.is_empty() && java.bones.is_empty());
 }
 
+/// One that is carried to somebody's side from far off brings its bones along: they come where it
+/// is, not where those who saw it before had it.
+#[test]
+fn a_shape_brings_its_bones_from_afar() {
+    let (mut s, _content) = zoo("shape_afar");
+    let (_there, _rx) = join(&mut s, [300.5, -60.0, 303.5]);
+    let (_, rx) = join(&mut s, [0.5, -60.0, 3.5]);
+    let id = new(&mut s, "zoo:beetle", 300.5, 300.5, Some("{NoAI:1b}"));
+    let mut c = Client::new(rx);
+    step(&mut s, &mut c, 3);
+    assert!(c.shown.iter().all(|m| m.id != id));
+    s.teleport(id, pl::Location { dimension: pl::Dimension::Overworld, x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 });
+    let mut bones = Vec::new();
+    for _ in 0..3 {
+        step(&mut s, &mut c, 1);
+        bones.extend(c.shown.iter().filter(|m| m.id > id && m.id <= id + BONES).map(|m| m.pos));
+    }
+    assert_eq!(bones, [[0.5, -60.0, 0.5]; BONES as usize]);
+}
+
 /// Clients let bones glide in straight lines: those stay close to the real movement, and
 /// most ticks nothing has to be said about most bones.
 #[test]

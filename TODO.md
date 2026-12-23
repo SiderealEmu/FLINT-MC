@@ -461,6 +461,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   kinds are faster than there
 - [x] Loot tables compared with vanilla by random ones with chance in every part, 2,600 of them
   (`tools/parity/loot_fuzz.py`): the same items from the same random sequences
+- [x] Random predicates about 65 mobs, items, vehicles and other entities asked on both servers
+  (`tools/parity/predicate_fuzz.py`): the same entities found by all of them
 - [x] Loot tables, item modifiers and their conditions made ready once, not read at each roll
 - [x] Commands on Bedrock are completed while typing: what may follow, players, items, blocks,
   mobs, effects, sounds, recipes, teams, objectives, boss bars, functions
@@ -583,6 +585,11 @@ side ([guide](plugin-sdk/README.md)).
   commands are completed too
 - [x] Marks of a plugin's own on a player's locator bar, to places, mobs and players, with the plugin's
   pictures; players sent to another server (API 0.88)
+- [x] Scenes: a plugin flies a player's camera from place to place and covers their screen with a
+  colour (API 0.89)
+- [x] Disguises: a player whom everybody else sees as a fox, a plugin's own mob or another person
+  (API 0.90)
+- [x] Skins that plugins give players while they play: their own, anybody's or signed ones (API 0.91)
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes

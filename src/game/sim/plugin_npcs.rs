@@ -50,9 +50,8 @@ fn whole(id: uuid::Uuid) -> Compound {
 }
 
 /// The profile that gives a person this skin (`ResolvableProfile`).
-fn profile(plugin: &str, npc: &pl::Npc, of: uuid::Uuid) -> Result<Compound, String> {
-    let mut slim = npc.slim;
-    let mut c = match &npc.skin {
+pub(super) fn profile(plugin: &str, skin: &pl::NpcSkin, mut slim: Option<bool>, of: uuid::Uuid) -> Result<Compound, String> {
+    let mut c = match skin {
         pl::NpcSkin::Default => whole(of),
         pl::NpcSkin::Player(name) => {
             let mut c = Compound::new();
@@ -159,7 +158,7 @@ fn write(m: &mut mob::Mob, plugin: &str, npc: &pl::Npc) -> Result<(), String> {
     let profile = if same && was.slim == npc.slim {
         (*mannequin::profile(m)).clone()
     } else {
-        Tag::Compound(profile(plugin, npc, uuid::Uuid::from_u128(m.uuid.as_u128()))?)
+        Tag::Compound(profile(plugin, &npc.skin, npc.slim, uuid::Uuid::from_u128(m.uuid.as_u128()))?)
     };
     c.insert("profile", profile);
     let hidden = PARTS.iter().zip(HIDDEN).filter(|(_, p)| npc.hidden.contains(*p)).map(|(n, _)| text(n)).collect();
@@ -198,7 +197,7 @@ impl Sim {
     pub(super) fn plug_spawn_npc(&mut self, plugin: &str, at: pl::Location, npc: &pl::Npc) -> Result<i32, String> {
         // Asked first, so that nobody is there for a moment who then goes again.
         sees(npc)?;
-        profile(plugin, npc, uuid::Uuid::nil())?;
+        profile(plugin, &npc.skin, npc.slim, uuid::Uuid::nil())?;
         let d = self.plug_enter(at.dimension)?;
         self.enter(d);
         let mut nbt = Compound::new();

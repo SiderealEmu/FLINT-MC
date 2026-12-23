@@ -286,7 +286,6 @@ impl Sim {
         if let Some(put) = put {
             self.broadcast(Event::MobUpdates(vec![put].into()));
         }
-        self.reseat_riders_of(id);
         self.hold(trip, pos);
         self.pearl_arrived(kind, pos);
         // `sendTeleportTransitionToPlayers`: whoever steers it has its place on their own
@@ -417,7 +416,6 @@ impl Sim {
             if !as_rider {
                 self.light_teleported(id);
             }
-            self.reseat_riders_of(id);
         }
         self.hold(trip, trip.pos);
         // `ItemEntity.teleport`: it joins the stacks lying where it arrives.

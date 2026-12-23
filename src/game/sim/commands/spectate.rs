@@ -46,7 +46,8 @@ impl Sim {
             let (pos, rot) = (e.pos, self.players.get(&player).map(|p| [p.snap.pos.yaw, p.snap.pos.pitch]));
             self.teleport_ent(player, pos, rot);
         }
-        if let Some(p) = self.players.get(&player) {
+        // (A plugin's scene goes on, and leaves them with this camera.)
+        if let Some(p) = self.players.get(&player).filter(|p| !p.in_scene) {
             p.send(Event::Cmd(Arc::new(CmdEvent::Camera(cam))));
         }
     }

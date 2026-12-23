@@ -691,22 +691,28 @@ impl Sim {
     /// solid between.
     pub(in crate::game::sim) fn smokey_pos(&self, b: [i32; 3]) -> bool {
         let r = registry();
+        let lit_campfire = |s: u16| r.prop(s, "lit") == Some("true") && items::tags().block("campfires").is_some_and(|t| t.contains(r.block_index(s)));
+        let at = |i: i32| self.world.get_block(b[0], b[1] - i, b[2]);
         for i in 1..=5 {
-            let s = self.world.get_block(b[0], b[1] - i, b[2]);
-            let name = r.block_of(s).name;
-            if matches!(name, "campfire" | "soul_campfire") {
-                return r.prop(s, "lit") == Some("true");
+            let s = at(i);
+            if lit_campfire(s) {
+                return true;
             }
-            if !crate::data::behavior::air(s) && crate::data::behavior::solid(s) {
-                return false;
+            // The smoke goes up in the middle: what stands there keeps it from going on, but
+            // not from coming out on top of it.
+            const POST: [f32; 6] = [6.0 / 16.0, 0.0, 6.0 / 16.0, 10.0 / 16.0, 1.0, 10.0 / 16.0];
+            if crate::game::collide::shape_at(s, b).iter().any(|s| (0..3).all(|a| s[a] < POST[a + 3] && s[a + 3] > POST[a])) {
+                return lit_campfire(at(i + 1));
             }
         }
         false
     }
 
-    /// `BlockPredicate.matches` for the block at `pos`.
+    /// `BlockPredicate.matches` for the block at `pos` as `can_break` and `can_place_on` ask it:
+    /// nobody looks at what they say of components.
     pub(in crate::game::sim) fn block_pred_at(&self, p: &BlockPred, pos: [i32; 3]) -> bool {
-        self.block_state_matches(p, self.world.get_block(pos[0], pos[1], pos[2])) && self.block_entity_matches(p, pos, None)
+        self.block_state_matches(p, self.world.get_block(pos[0], pos[1], pos[2]))
+            && p.nbt.as_ref().is_none_or(|n| self.block_entity_view(pos).is_some_and(|be| select::nbt_matches(&Tag::Compound(n.clone()), &Tag::Compound(be))))
     }
 
     fn block_state_matches(&self, p: &BlockPred, state: u16) -> bool {
@@ -732,7 +738,8 @@ impl Sim {
                 return false;
             }
         }
-        let comps = be.compound("components").cloned().unwrap_or_default();
+        let ty = be.str("id").map(crate::command::reader::short_id).unwrap_or_default();
+        let comps = crate::game::block_data::collect(ty, &be);
         crate::game::component_tests::matchers(p.components.as_ref(), &p.partial, &|k| comps.get(&full_key(k)).map(std::borrow::Cow::Borrowed))
     }
 

@@ -35,6 +35,7 @@ mod locator;
 mod mob_list;
 mod plugin_menu;
 mod resume;
+mod scene;
 mod split;
 mod survival;
 mod trade;
@@ -315,6 +316,8 @@ struct Conn {
     want_join: bool,
     /// The client has the pack that gives it Java's look (src/looks).
     java_look: bool,
+    /// A plugin has the camera (`scene`).
+    in_scene: bool,
     /// The pictures plugins show, which go as titles, and whether it has their pack.
     titles: pictures::Titles,
     /// It took the pictures' pack over this connection.
@@ -344,6 +347,8 @@ struct Conn {
     others: FxHashMap<i32, PlayerSnapshot>,
     /// The other players on its player list, which holds all who are online.
     listed: HashMap<i32, Uuid>,
+    /// The client was told that its player wears another skin than its own (a plugin gave it one).
+    dressed: bool,
     /// Other players' bodies as this client was last told (survival.rs other_data).
     bodies: FxHashMap<i32, survival::Shown>,
     /// What this client was last told each inventory slot (and the cursor) holds, with the
@@ -639,6 +644,7 @@ impl Conn {
             joined: false,
             want_join: false,
             java_look: false,
+            in_scene: false,
             titles: pictures::Titles::default(),
             pictures_sent: false,
             packs_asked: Default::default(),
@@ -652,6 +658,7 @@ impl Conn {
             skin_changed: None,
             others: Default::default(),
             listed: HashMap::new(),
+            dressed: false,
             bodies: Default::default(),
             absorption: 0.0,
             max_health: 20.0,
@@ -3510,7 +3517,14 @@ impl Conn {
             // A player's skin arrived late or changed: the client takes a listed player's
             // skin from the player list entry, so the entry is sent again.
             Event::PlayerSkin { player: p, bedrock, .. } => {
-                if *bedrock && self.listed.contains_key(&p.id) {
+                let told = if p.id == self.id {
+                    // (Its own skin it knows, unless it was told of another.)
+                    let others = self.profile.as_ref().is_some_and(|own| *own.skin != *skin_of(p));
+                    std::mem::replace(&mut self.dressed, others) || others
+                } else {
+                    self.listed.contains_key(&p.id)
+                };
+                if *bedrock && told {
                     self.player_list_add(std::iter::once(p));
                 }
             }
