@@ -1,7 +1,8 @@
 //! The picture of a level's players, mobs and dropped items that mobs read (`Scene`): in
 //! their own turns, and when something happens to one of them (a hit, an effect, a click, a
-//! summoning). Making one means looking at everything. So the level keeps the last one of the
-//! tick and puts right only what was touched since, which the lists log (`moblist.rs`).
+//! summoning). Making one means looking at everything. So the level keeps the last one, also
+//! into the next tick, and puts right only what was touched since, which the lists log
+//! (`moblist.rs`).
 //!
 //! Vanilla has no picture: there each entity sees all the others as they are at that moment.
 //! This one comes to the same, because it is put right after every turn (`turns.rs`) and
@@ -14,8 +15,9 @@ use super::*;
 use crate::game::mob::scene::{Collision, Ent, ItemEnt, TeamRule, Teams};
 use crate::game::mob::types_gen::base;
 use crate::game::mob::{self, Mob, Scene};
+use std::borrow::Cow;
 
-/// The last picture of the tick, and what it goes by.
+/// The last picture, and what it goes by.
 pub struct Kept {
     pub(super) scene: Arc<Scene>,
     /// The tick it is of.
@@ -70,27 +72,28 @@ impl Sim {
     /// The small parts, looked up each time; `moved`: how players move, and those who carry
     /// them, may have changed too.
     fn finish_picture(&self, s: &mut Scene, moved: bool) {
-        s.teams = self.scene_teams();
+        s.set_teams(self.scene_teams());
         if s.sequences.is_none() {
             s.sequences = Some(self.sequences.clone());
         }
-        s.open.clear();
-        s.open.extend(self.openers.keys());
+        s.set_open(self.openers.keys().copied());
         if moved {
             // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
             let steered = self.players.values().filter_map(|p| p.vehicle).filter(|v| self.mobs.list.get(v).is_some_and(|m| m.controller.is_some()));
-            s.moves = steered.map(|v| (v, self.known_motion(v))).collect();
-            s.moves.extend(self.players.keys().map(|&p| (p, self.known_motion(p))).filter(|m| m.1 != [0.0; 3]));
-            s.moves.sort_unstable_by_key(|m| m.0);
-            s.moves.dedup_by_key(|m| m.0);
-            s.riders = self
+            let mut moves: Vec<_> = steered.map(|v| (v, self.known_motion(v))).collect();
+            moves.extend(self.players.keys().map(|&p| (p, self.known_motion(p))).filter(|m| m.1 != [0.0; 3]));
+            moves.sort_unstable_by_key(|m| m.0);
+            moves.dedup_by_key(|m| m.0);
+            s.set_moves(moves);
+            let riders = self
                 .players
                 .values()
                 .filter(|p| p.vehicle.is_some())
                 .map(|p| mob::steer::RideInput { player: p.snap.id, keys: p.ride_keys, stick: p.ride_stick, server: p.server_steers })
                 .collect();
+            s.set_riders(riders);
         }
-        s.raids = self.raid_infos();
+        s.set_raids(self.raid_infos());
     }
 
     /// What the teams of the scoreboard say about shoving and harming.
@@ -141,13 +144,18 @@ impl Sim {
         self.mobs.kept = Some(k);
     }
 
-    /// The tick is over, or everything is about to change: nobody needs the picture again.
+    /// Everything may be about to look different (data packs are read anew).
     pub(super) fn forget_scene(&mut self) {
-        if self.mobs.kept.take().is_some() {
-            self.mobs.list.touched.all();
-            self.players.touched.all();
-            self.entities.touched.all();
-        }
+        self.mobs.kept = None;
+        self.mobs.list.touched.all();
+        self.scene_rests();
+    }
+
+    /// The tick is over. The picture is kept for the next one, but for players and dropped
+    /// items: they change all the time, and are looked at anew then (`put_right`).
+    pub(super) fn scene_rests(&mut self) {
+        self.players.touched.all();
+        self.entities.touched.all();
     }
 
     fn picture_tick(&self) -> (u64, u64) {
@@ -159,18 +167,33 @@ impl Sim {
     }
 
     /// Bring what was touched since into a kept picture; `None` if a new one has to be made.
+    /// In a new tick that is every player and item, too, and what goes by the time.
     fn put_right(&mut self, mut k: Kept) -> Option<Kept> {
         let teams = !self.cmd.scores.teams.is_empty();
-        if k.of != self.picture_tick() || k.teams != teams {
+        if k.teams != teams {
             return None;
         }
-        let (mobs, players) = (self.mobs.list.touched.since(k.read[0])?, self.players.touched.since(k.read[1])?);
-        let lights = self.entities.touched.since(k.read[2])?;
+        let new_tick = k.of != self.picture_tick();
+        let mobs = self.mobs.list.touched.since(k.read[0])?;
+        if mobs.len() > self.mobs.list.len() || new_tick && (k.scene.worn() || !k.scene.players().map(|p| p.id).eq(self.players.keys().copied())) {
+            return None;
+        }
         let now = self.world.game_time();
         // (Copied if somebody up the stack still reads the last one.)
         let s = Arc::make_mut(&mut k.scene);
-        let mut moved = !players.is_empty();
-        for &id in players {
+        let (players, lights): (Cow<[i32]>, &[i32]) = if new_tick {
+            s.new_tick(now as i64);
+            s.sequences = Some(self.sequences.clone());
+            s.ships = self.ships();
+            for id in s.villagers_there() {
+                s.put_kin(id, self.mobs.list.get(&id).filter(|m| !m.removed).map(|m| &**m));
+            }
+            (self.players.keys().copied().collect(), &[])
+        } else {
+            (self.players.touched.since(k.read[1])?.into(), self.entities.touched.since(k.read[2])?)
+        };
+        let mut moved = new_tick || !players.is_empty();
+        for &id in &*players {
             match self.players.get(&id).filter(|p| p.snap.dim == self.players.dim) {
                 // Players come before all mobs, in the list's own order.
                 Some(_) if !s.knows(id) => return None,
@@ -226,11 +249,11 @@ impl Sim {
                 None => s.item(*id).is_none(),
             }
         };
-        if !lights.iter().all(told) {
+        if new_tick || !lights.iter().all(told) {
             self.picture_items(s);
         }
         self.finish_picture(s, moved);
-        k.read = self.picture_marks();
+        (k.read, k.of) = (self.picture_marks(), self.picture_tick());
         Some(k)
     }
 }

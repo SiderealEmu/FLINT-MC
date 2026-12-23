@@ -114,6 +114,10 @@ pub struct NearestBed {
     last_update: i64,
 }
 
+crate::clone_fields!(NearestBed {
+    cache, tried, last_update,
+});
+
 impl Sense for NearestBed {
     fn requires(&self) -> &'static [Mem] {
         &[Mem::NearestBed]
@@ -150,6 +154,7 @@ impl Sense for NearestBed {
 
 /// `VillagerHostilesSensor`: the nearest monster in sight close enough to frighten
 /// (NEAREST_HOSTILE).
+#[derive(Clone)]
 pub struct Hostiles;
 
 /// `VillagerHostilesSensor.ACCEPTABLE_DISTANCE_FROM_HOSTILES`.
@@ -174,6 +179,7 @@ impl Sense for Hostiles {
 }
 
 /// `VillagerBabiesSensor`: the baby villagers in sight.
+#[derive(Clone)]
 pub struct Babies;
 
 impl Sense for Babies {
@@ -188,6 +194,7 @@ impl Sense for Babies {
 
 /// `SecondaryPoiSensor`: the blocks around that its profession also works at (farmland
 /// for farmers), every two seconds.
+#[derive(Clone)]
 pub struct SecondaryPois;
 
 impl Sense for SecondaryPois {
@@ -219,6 +226,7 @@ impl Sense for SecondaryPois {
 
 /// `GolemSensor`: an iron golem among the living around it is remembered for 30 seconds
 /// (villagers then do not summon another).
+#[derive(Clone)]
 pub struct GolemDetected;
 
 impl Sense for GolemDetected {
@@ -240,6 +248,7 @@ impl Sense for GolemDetected {
 
 /// `AcquirePoi.JitteredLinearRetry`: a place it could not get to is tried again later,
 /// a little later each time.
+#[derive(Clone)]
 struct Retry {
     prev: i64,
     next: i64,
@@ -408,6 +417,7 @@ fn reset_profession() -> Box<dyn Task> {
 
 /// `GoToPotentialJobSite`: walk to the job block it claimed, for at most a minute, while
 /// idle, working or playing. Ending, it gives the claim back.
+#[derive(Clone)]
 struct GoToPotentialJobSite {
     speed: f32,
 }
@@ -516,6 +526,7 @@ fn scared(m: &Mob) -> bool {
 }
 
 /// `VillagerPanicTrigger`: hurt or near a monster, it drops what it was doing and panics.
+#[derive(Clone)]
 struct PanicTrigger;
 
 impl Run for PanicTrigger {
@@ -674,6 +685,7 @@ fn stroll_to_poi_list(list: Mem, speed: f32, close_enough: i32, max_dist: i32, s
 
 /// `WorkAtPoi`: at its job block, every 15 seconds or so, work there for a while (look at
 /// it, make the work sound).
+#[derive(Clone)]
 struct WorkAtPoi {
     last_check: i64,
     /// `WorkAtComposter` (farmers): bake bread and compost seeds at each visit.
@@ -724,6 +736,7 @@ fn trading_player<'a>(m: &Mob, cx: &'a Cx) -> Option<&'a Ent> {
 
 /// `LookAndFollowTradingPlayerSink`: while someone trades with it (within four blocks, and
 /// it is not in water or just hurt), a villager looks at them and walks to two blocks off.
+#[derive(Clone)]
 struct FollowTradingPlayer {
     speed: f32,
 }
@@ -771,6 +784,7 @@ impl Run for FollowTradingPlayer {
 /// in and, when that player holds something one of its offers asks for, holds up what
 /// those offers sell, a new one every two seconds (looking for up to 45 seconds; without
 /// anything to show, two at most).
+#[derive(Clone)]
 struct ShowTrades {
     /// The item the player held when last looked at (`isSameItem` compares items only).
     player_item: Option<u16>,
@@ -943,6 +957,10 @@ struct HarvestFarmland {
     around: Vec<[i32; 3]>,
 }
 
+crate::clone_fields!(HarvestFarmland {
+    target, next_ok_start, worked, around,
+});
+
 impl HarvestFarmland {
     fn valid(cx: &Cx, p: [i32; 3]) -> bool {
         let s = cx.view.block(p[0], p[1], p[2]);
@@ -1036,6 +1054,7 @@ impl Run for HarvestFarmland {
 /// `UseBonemeal`: every half second, at least eight seconds after its last session, a
 /// villager carrying bone meal picks a growing crop around it, holds bone meal and uses it
 /// on the crop (and the next one, two seconds later) for up to 80 ticks at the crop.
+#[derive(Clone)]
 struct UseBonemeal {
     next_cycle: i64,
     last_session: i64,
@@ -1255,6 +1274,7 @@ fn socialize_at_bell() -> Box<dyn Task> {
 }
 
 /// `JumpOnBed`: a baby bounces on the bed it knows of, three to six times.
+#[derive(Clone)]
 struct JumpOnBed {
     speed: f32,
     bed: Option<[i32; 3]>,
@@ -1397,6 +1417,7 @@ fn job_site_test(k: Kind, prof: i32) -> bool {
 /// is free and it was not woken in the last five seconds, it shuts the doors it came
 /// through and lies down. It sleeps while it rests and stays on the bed; getting up, it
 /// waits two seconds before it lies down again.
+#[derive(Clone)]
 struct SleepInBed {
     next_ok_start: i64,
 }
@@ -1603,6 +1624,7 @@ fn trade_with_villager() -> Box<dyn Task> {
 /// `TradeWithVillager`: two villagers that met walk up to each other and, close enough,
 /// gossip and hand over food (a farmer whenever it has plenty, others to a hungry one),
 /// a farmer's spare wheat, and what the other's job asks for and its own does not.
+#[derive(Clone)]
 struct TradeWithVillager {
     /// `figureOutWhatIAmWillingToTrade`: only farmers ask for anything, so this is "the
     /// other is a farmer and this one is not" (it gives seeds, wheat and bone meal).
@@ -1695,6 +1717,7 @@ fn give_gift_to_hero() -> Box<dyn Task> {
     timed(GiveGiftToHero { time_until_next: 600, given: false, started: 0 })
 }
 
+#[derive(Clone)]
 struct GiveGiftToHero {
     time_until_next: i32,
     given: bool,
@@ -1794,6 +1817,7 @@ fn find_breed_partner(speed: f32) -> Box<dyn Task> {
 /// given a free bed within 48 blocks that a path reaches, have a baby. Without a bed both
 /// look angry. The sim does the eating, claims the bed and makes the baby
 /// (`Action::VillagerBirth`), as both villagers change.
+#[derive(Clone)]
 struct VillagerMakeLove {
     birth: i64,
 }
@@ -1958,6 +1982,7 @@ fn raid_on(m: &Mob, cx: &Cx) -> bool {
 /// `CelebrateVillagersSurvivedRaid(600, 600)`: out under the sky after a won raid, for 30
 /// seconds or until the raid is over, it cheers 1 tick in 100 and sets off a firework 1
 /// tick in 200.
+#[derive(Clone)]
 struct CelebrateSurvivedRaid {
     raid: Option<i32>,
 }

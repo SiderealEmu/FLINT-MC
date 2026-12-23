@@ -1,6 +1,7 @@
 //! Goals of swimmers: strolling through water, coming up for air, finding water again, and
 //! schools of fish.
 
+use crate::game::mob::scene::Kinds;
 use super::super::goal::{Goal, adjusted, flag, reduced};
 use super::super::kinds::fish;
 use super::super::scene::Ent;
@@ -40,6 +41,7 @@ pub fn random_swimming(speed: f64, interval: i32) -> RandomStroll {
 }
 
 /// `BreathAirGoal`: up to the surface when the air runs low.
+#[derive(Clone)]
 pub struct BreathAir;
 
 impl BreathAir {
@@ -81,6 +83,7 @@ impl Goal for BreathAir {
 }
 
 /// `TryFindLiquidGoal` for `#dolphin_tries_to_find`: a stranded swimmer throws itself at water close by.
+#[derive(Clone)]
 pub struct TryFindWater;
 
 impl TryFindWater {
@@ -113,6 +116,7 @@ impl Goal for TryFindWater {
 }
 
 /// `MoveTowardsRestrictionGoal`: back to the home area when outside it.
+#[derive(Clone)]
 pub struct MoveTowardsRestriction {
     speed: f64,
     flags: u8,
@@ -156,6 +160,7 @@ impl Goal for MoveTowardsRestriction {
 }
 
 /// `FollowFlockLeaderGoal`: fish of a kind gather behind a leader and follow it.
+#[derive(Clone)]
 pub struct FollowFlockLeader {
     recalc: i32,
     next_start: i32,
@@ -189,7 +194,7 @@ impl Goal for FollowFlockLeader {
         let area = m.bb().inflate(8.0, 8.0, 8.0);
         let near: Vec<(i32, bool, bool)> = cx
             .scene
-            .near(&area)
+            .near_of(&area, Kinds::One(m.ty))
             .filter(|e| e.ty == m.ty && e.alive() && e.bb.intersects(&area))
             .map(|e| (e.id, e.has(Ent::LEADS_SCHOOL), e.has(Ent::FOLLOWS_SCHOOL)))
             .collect();
@@ -224,6 +229,7 @@ impl Goal for FollowFlockLeader {
 }
 
 /// `FollowPlayerRiddenEntityGoal`: swim along with a boat (or a nautilus) a player steers.
+#[derive(Clone)]
 pub struct FollowRiddenEntity {
     /// The class of what is ridden (`types_gen::base`).
     kind: u64,

@@ -252,6 +252,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] What the one who clicks and a player beside them see and hear of such clicks, packet by
   packet, on Flint and on vanilla (`tools/parity/hear_fuzz.py`): doors in water, spawn eggs
   beside walls, screens over screens, door sounds, what stands on a shulker box that opens
+- [x] Food, drinks, bows, horns, spyglasses, buckets and made up items used in the air by hungry,
+  wounded or enchanted players and followed tick by tick (`tools/parity/hold_fuzz.py`): clicks
+  in the middle of a meal, when bites are heard, bows called off, bundles, snowballs that
+  burst at once
 - [x] What rolls dice, by numbers: crops, trees, vines, copper, ice, dripstone, coral, bone meal,
   rain and snow in 118 scenes, each a few hundred times over on Flint and on vanilla
   (`tools/parity/growth_stats.py`): everything grows, spreads, melts and weathers as often
@@ -689,7 +693,9 @@ for what Flint already does):
 - [ ] Benchmark again against vanilla, Paper, Folia and Pumpkin, with the whole game running
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
   players stay connected ([how it works](docs/live-updates.md))
+- [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
+  (`multi_core_ticking` in flint.toml turns it off)
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
-  multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
+  the rest of multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
   spectating, a tiny footprint, and automatic TPS-target scaling (Flint adjusts its own
   settings to hold a chosen tick rate; after the raw speed work)

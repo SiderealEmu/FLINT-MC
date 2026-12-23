@@ -3,6 +3,7 @@
 //! places, hurt in water and rain, and lose their pumpkin to shears. Players build them
 //! from two snow blocks and a carved pumpkin (sim/golems.rs).
 
+use crate::game::mob::scene::Kinds;
 use crate::game::mob::drops::{self, About};
 use super::super::goals::basic::{LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
 use super::super::goals::monster::RangedAttack;
@@ -45,7 +46,7 @@ impl Behavior for SnowGolem {
         m.ai.goals.add(2, RandomStroll::avoiding_water_with(1.0, 1.0000001E-5));
         m.ai.goals.add(3, LookAtPlayer::new(LookTarget::Player, 6.0));
         m.ai.goals.add(4, RandomLookAround::new());
-        m.ai.targets.add(1, NearestAttackableTarget::of(enemy, true).interval(10));
+        m.ai.targets.add(1, NearestAttackableTarget::of(enemy, true).only(Kinds::Is(base::ENEMY)).interval(10));
     }
     /// Java's idle sound; BDS 1.26.71 plays none for a snow golem.
     fn ambient_sound(&self, _m: &mut Mob) -> (&'static str, &'static str) {

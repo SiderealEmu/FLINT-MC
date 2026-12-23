@@ -435,6 +435,7 @@ fn tilt(power: [f32; 2], full: [f32; 2], from: [f64; 3], to: [f64; 3]) -> [f32; 
 // ----- goals -----
 
 /// `SulfurCubeTemptGoal`: hop after a player with a block to swallow (babies: a slime ball).
+#[derive(Clone)]
 struct CubeTempt {
     player: Option<i32>,
     calm_down: i32,
@@ -482,6 +483,7 @@ impl Goal for CubeTempt {
 }
 
 /// `SulfurCubeSearchForItemsGoal`: hop at a block lying within 8 blocks.
+#[derive(Clone)]
 struct SearchForItems {
     item: Option<[f64; 3]>,
 }

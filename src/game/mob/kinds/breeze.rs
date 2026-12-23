@@ -80,6 +80,7 @@ fn clear_to(m: &Mob, cx: &Cx, to: V3) -> bool {
 }
 
 /// `BreezeAttackEntitySensor`: the nearest thing it may attack.
+#[derive(Clone)]
 struct AttackSensor;
 
 impl sense::Sense for AttackSensor {
@@ -102,6 +103,7 @@ fn hurt_by(m: &mut Mob, cx: &Cx) -> Option<i32> {
 }
 
 /// `SlideToTargetSink`: a short walk with a pose of its own; it shoots after it.
+#[derive(Clone)]
 struct SlideSink(MoveToTargetSink);
 
 impl Run for SlideSink {
@@ -135,6 +137,7 @@ impl Run for SlideSink {
 }
 
 /// `Shoot`: a breath, a wind charge, a moment's rest.
+#[derive(Clone)]
 struct Shoot;
 
 impl Run for Shoot {
@@ -206,6 +209,7 @@ impl Run for Shoot {
 }
 
 /// `LongJump`.
+#[derive(Clone)]
 struct LongJump;
 
 impl LongJump {
@@ -352,6 +356,7 @@ impl Run for LongJump {
 
 /// `ShootWhenStuck`: riding, wet or floating it can't leap or slide, so it shoots.
 fn shoot_when_stuck() -> Box<dyn Task> {
+    #[derive(Clone)]
     struct WhenStuck;
     impl Run for WhenStuck {
         fn conds(&self) -> &[(Mem, Status)] {
@@ -376,6 +381,7 @@ fn shoot_when_stuck() -> Box<dyn Task> {
 /// `Slide`: pick a spot to slide to: away from a target that is too close, else behind it
 /// or somewhere on the ring around it.
 fn slide() -> Box<dyn Task> {
+    #[derive(Clone)]
     struct Slide;
     impl Run for Slide {
         fn conds(&self) -> &[(Mem, Status)] {

@@ -1,5 +1,6 @@
 //! Goals almost every mob has: floating, panicking, strolling and looking around.
 
+use crate::game::mob::scene::Kinds;
 use super::super::goal::{Goal, adjusted, flag, reduced};
 use super::super::nav::look_at;
 use super::super::scene::Ent;
@@ -8,6 +9,7 @@ use super::{Targeting, manhattan_find, nav, nav_of, pos};
 use crate::goal_any;
 
 /// `FloatGoal`: jump to stay at the surface of water (and lava).
+#[derive(Clone)]
 pub struct Float;
 
 impl Float {
@@ -46,6 +48,7 @@ pub enum PanicCause {
 }
 
 /// `PanicGoal`: run somewhere random (or into nearby water when burning) after being hurt.
+#[derive(Clone)]
 pub struct Panic {
     pub speed: f64,
     pub cause: PanicCause,
@@ -223,6 +226,7 @@ fn tree_pos(m: &Mob, cx: &Cx) -> Option<[f64; 3]> {
 }
 
 /// `RandomStrollGoal` and `WaterAvoidingRandomStrollGoal`.
+#[derive(Clone)]
 pub struct RandomStroll {
     pub speed: f64,
     pub interval: i32,
@@ -350,6 +354,7 @@ pub enum LookTarget {
 }
 
 /// `LookAtPlayerGoal`: now and then, watch the nearest player (or mob of a kind).
+#[derive(Clone)]
 pub struct LookAtPlayer {
     pub what: LookTarget,
     pub distance: f32,
@@ -415,7 +420,14 @@ impl Goal for LookAtPlayer {
                 let area = m.bb().inflate(r, 3.0, r);
                 let cands: Vec<&Ent> = cx
                     .scene
-                    .near(&area)
+                    .near_of(
+                        &area,
+                        match what {
+                            LookTarget::Mob(t) => Kinds::One(t),
+                            LookTarget::Base(b) => Kinds::Is(b),
+                            LookTarget::Player => Kinds::One(super::super::types_gen::id::PLAYER),
+                        },
+                    )
                     .filter(|e| {
                         !e.player
                             && e.living()
@@ -475,7 +487,7 @@ impl Goal for LookAtPlayer {
 }
 
 /// `RandomLookAroundGoal`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct RandomLookAround {
     rel: [f64; 2],
     look_time: i32,
@@ -514,6 +526,7 @@ impl Goal for RandomLookAround {
 }
 
 /// `FollowMobGoal`: keep near some other kind of mob (parrots flock around anything).
+#[derive(Clone)]
 pub struct FollowMob {
     speed: f64,
     stop_distance: f32,

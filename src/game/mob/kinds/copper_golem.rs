@@ -3,6 +3,7 @@
 //! still as statues, and are waxed and scraped like copper. What they do to chests and
 //! blocks is in sim/copper_golem.rs.
 
+use crate::game::mob::scene::Kinds;
 use super::super::brain::memory::{GlobalPos, Tracker};
 use super::super::brain::{self, Activity, Brain, Mem, Run, Status, Val, animal as animals, sense, tasks};
 use super::super::data::Value;
@@ -173,12 +174,12 @@ pub fn other_half(p: [i32; 3], block: u16) -> Option<[i32; 3]> {
 fn blocked(cx: &Cx, [x, y, z]: [i32; 3]) -> bool {
     let above = Aabb { min: [x as f64, y as f64 + 1.0, z as f64], max: [x as f64 + 1.0, y as f64 + 2.0, z as f64 + 1.0] };
     registry().info(cx.view.block(x, y + 1, z)).has(flag::CONDUCTOR)
-        || cx.scene.near(&above).any(|e| e.ty == ty::CAT && e.has(Ent::SITTING) && e.bb.intersects(&above))
+        || cx.scene.near_of(&above, Kinds::One(ty::CAT)).any(|e| e.ty == ty::CAT && e.has(Ent::SITTING) && e.bb.intersects(&above))
 }
 
 /// `isAnotherMobInteractingWithTarget`: someone has the lid of either half open.
 fn in_use(cx: &Cx, p: [i32; 3]) -> bool {
-    let open = &cx.scene.open;
+    let open = cx.scene.open();
     open.contains(&p) || other_half(p, cx.view.block(p[0], p[1], p[2])).is_some_and(|q| open.contains(&q))
 }
 
@@ -309,6 +310,7 @@ fn cannot_reach(m: &mut Mob, cx: &Cx, p: [i32; 3]) {
 }
 
 /// `TransportItemsBetweenContainers`.
+#[derive(Clone)]
 struct Transport;
 
 impl Transport {

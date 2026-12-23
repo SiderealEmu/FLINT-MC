@@ -41,7 +41,7 @@ pub const VALID_RAID_RADIUS_SQR: f64 = 9216.0;
 pub const MAX_NO_ACTION_TIME: i32 = 2400;
 
 /// A raid as mobs see it this tick.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RaidInfo {
     pub id: i32,
     pub center: [i32; 3],

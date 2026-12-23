@@ -1,6 +1,7 @@
 //! Goals of animals: breeding, following food, following parents and eating grass
 //! (vanilla `BreedGoal`, `TemptGoal`, `FollowParentGoal`, `EatBlockGoal`).
 
+use crate::game::mob::scene::Kinds;
 use super::super::goal::{Goal, adjusted, flag, reduced};
 use super::super::scene::Ent;
 use super::super::types_gen::attr;
@@ -10,6 +11,7 @@ use crate::data::blocks::registry;
 use crate::goal_any;
 
 /// `BreedGoal`: walk to a partner that is also in love and make a baby together.
+#[derive(Clone)]
 pub struct Breed {
     pub speed: f64,
     /// A subclass's extra test, asked once a partner is found.
@@ -93,6 +95,7 @@ impl Goal for Breed {
 }
 
 /// `TemptGoal`: follow a player holding something the mob likes.
+#[derive(Clone)]
 pub struct Tempt {
     pub speed: f64,
     pub items: fn(u16) -> bool,
@@ -182,6 +185,7 @@ impl Goal for Tempt {
 }
 
 /// `FollowParentGoal`: a baby keeps within a few blocks of the nearest adult of its kind.
+#[derive(Clone)]
 pub struct FollowParent {
     pub speed: f64,
     parent: Option<i32>,
@@ -201,7 +205,7 @@ impl Goal for FollowParent {
         }
         let area = m.bb().inflate(8.0, 4.0, 8.0);
         let mut best: Option<(f64, i32)> = None;
-        for e in cx.scene.near(&area) {
+        for e in cx.scene.near_of(&area, Kinds::One(m.ty)) {
             if e.player || e.ty != m.ty || e.id == m.id || e.has(Ent::BABY) {
                 continue;
             }
@@ -249,7 +253,7 @@ impl Goal for FollowParent {
 }
 
 /// `EatBlockGoal`: now and then eat the grass underfoot (sheep regrow their wool).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct EatBlock {
     pub tick: i32,
 }

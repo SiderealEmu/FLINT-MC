@@ -29,6 +29,7 @@ pub mod kinds;
 pub mod leash;
 pub mod motion;
 pub mod nav;
+pub mod notes;
 pub mod path;
 pub mod pickup;
 pub mod poi;
@@ -1201,6 +1202,24 @@ impl Leash {
     }
 }
 
+/// `Clone` for a struct with everything in it copied field by field, also into another one
+/// (`clone_from`), whose vectors and boxes are used again. A mob that is thought ahead is copied
+/// every tick (`sim/ahead.rs`): allocating it all anew would take longer than its turn.
+#[macro_export]
+macro_rules! clone_fields {
+    ($t:ident { $($f:ident),* $(,)? }) => {
+        impl Clone for $t {
+            fn clone(&self) -> Self {
+                $t { $($f: self.$f.clone()),* }
+            }
+            #[inline]
+            fn clone_from(&mut self, from: &Self) {
+                $(self.$f.clone_from(&from.$f);)*
+            }
+        }
+    };
+}
+
 /// One mob.
 pub struct Mob {
     pub id: i32,
@@ -1420,6 +1439,21 @@ pub struct Mob {
     pub b: &'static dyn kinds::Behavior,
 }
 
+// (Every field: a new one goes in here too.)
+crate::clone_fields!(Mob {
+    id, uuid, ty, t, own, body, missing_own, errand, hunt, rng, pos, listed, old_pos, last_known_pos, known_speed, vel, yaw, pitch, old_yaw,
+    head_yaw, body_yaw, on_ground, h_collision, v_collision, v_collision_below, minor_h_collision, fall_distance, support, on_ground_no_blocks,
+    stuck, water, lava, in_powder_snow, move_dist, fly_dist, next_step, crystal_intensity, last_crystal_tick, was_in_powder_snow, swimming,
+    sprinting, crouching, moves, no_physics, fitted, solid, jumping, no_jump_delay, xxa, yya, zza, speed, health, absorption, dead, death_time,
+    hurt_time, hurt_duration, invulnerable_time, last_hurt, last_hurt_by_mob, last_hurt_by_uuid, last_hurt_by_mob_time, last_hurt_by_player,
+    last_hurt_by_player_time, last_hurt_mob, last_hurt_mob_time, last_damage, last_damage_tick, boots_at, fx, fire_ticks, extinguish_cooldown, air,
+    frozen_ticks, age, no_action_time, attrs, effects, effects_dirty, equipment, drop_chances, equipment_dirty, gear_version, swing_time, persistent,
+    death_loot, no_ai, left_handed, can_pick_up_loot, silent, no_gravity, glowing, invulnerable, custom_name, custom_data, tags, team, target,
+    unfit_target, home, leash, leash_spin, passengers, controller, vehicle, controlled_by_mob, steer, boarding_cooldown, portal, controlled, jockey,
+    using, stabbed, in_boat, dry_below, ambient_sound_time, xp_reward, spawn_reason, baby_age, forced_age, forced_age_timer, age_lock_timer, in_love,
+    love_cause, owner, vibration, stuck_things, sitting, anger_end, angry_at, data, tracker, viewers, removed, fresh, ai, kind, raider, b,
+});
+
 /// An item in use (`LivingEntity.useItem`, `useItemRemaining`).
 #[derive(Clone, Copy, Debug)]
 pub struct Using {
@@ -1438,6 +1472,7 @@ pub fn use_duration(item: &ItemStack) -> i32 {
 
 /// The mount a new mob takes when it joins the world, or the rider it brings (see
 /// `Mob::jockey`).
+#[derive(Clone)]
 pub enum Jockey {
     /// A mob already in the world.
     Ride(i32),

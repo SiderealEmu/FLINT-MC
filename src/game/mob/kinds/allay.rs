@@ -124,6 +124,7 @@ fn has_items(m: &Mob) -> bool {
 }
 
 /// `GoAndGiveItemsToTarget`: fly to whoever gets the items and throw them one by one.
+#[derive(Clone)]
 struct GiveItems;
 
 impl brain::Run for GiveItems {

@@ -2097,9 +2097,9 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     let root = cx.scene.root(m.id, m.vehicle);
     let stacked = m.vehicle.is_some() || !m.passengers.is_empty();
     let scene = cx.scene;
-    let team = if scene.teams.rules.is_empty() { None } else { scene.team_of(m) };
+    let team = if scene.teams().rules.is_empty() { None } else { scene.team_of(m) };
     for e in scene.bumped(&bb, m.id) {
-        if !e.pushable() || climbing(e, e.pos, cx.view) || !scene.teams.may_push(&team, &e.team) {
+        if !e.pushable() || climbing(e, e.pos, cx.view) || !scene.teams().may_push(&team, &e.team) {
             continue;
         }
         count += 1;

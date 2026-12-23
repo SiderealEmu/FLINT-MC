@@ -46,6 +46,7 @@ pub fn mid_jump(m: &Mob) -> bool {
 }
 
 /// `LongJumpMidJump`.
+#[derive(Clone)]
 struct MidJump {
     cooldown: (i32, i32),
     land: (&'static str, &'static str),
@@ -82,6 +83,7 @@ impl Run for MidJump {
 }
 
 /// `LongJumpToRandomPos` and `LongJumpToPreferredBlock`.
+#[derive(Clone)]
 struct LongJump {
     how: Jumper,
     /// Blocks left to try, with their weights.

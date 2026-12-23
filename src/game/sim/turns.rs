@@ -11,13 +11,18 @@
 //! Most mobs do nothing in their turn that the others could notice but move and shove. Those
 //! go through one loop that lends out one mob after another (`mob_turns`), with a picture of
 //! all the others that is put right after each. All else goes one by one through `turn_of`.
+//! With more than one core, what these mobs do is thought ahead (`ahead.rs`), and the loop only
+//! has to take it over where nothing has come between.
 //! What a turn only tells clients (sounds, particles, animations) is sent later, in order.
 
-use super::mobs::{Awake, Env, mob_ent};
+use super::ahead::{Ahead, Look};
+use super::mobs::{Awake, Env, Known, mob_ent};
 use super::projectile::Flights;
+use super::sections::{aside, turn};
 use super::stacks::LightPass;
 use super::*;
 use crate::game::mob::projectile as pj;
+use crate::game::mob::scene::Ent;
 use crate::game::mob::vehicle::minecart::is_minecart;
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, Mob, MobType, slot};
@@ -36,6 +41,8 @@ pub(super) struct Turns<'w> {
     /// What has been done but not told yet, and the actions of the turn that is on.
     pub out: Vec<Action>,
     pub flights: Flights,
+    /// Mobs thought ahead.
+    pub ahead: Ahead,
     /// Nothing listens for what is heard: a step is only a sound.
     quiet: bool,
     /// Data packs have enchantments that do something in their wearers' ticks.
@@ -97,6 +104,7 @@ pub(super) fn only_tells(a: &Action, quiet: bool) -> bool {
 impl Sim {
     /// Every entity of the level has its turn, but for players (sim.rs).
     pub(super) fn entities_have_their_turns(&mut self, who: Who) {
+        let began = std::time::Instant::now();
         let world = self.world.clone();
         let (lights, mobs) = match who {
             Who::All => (true, true),
@@ -118,6 +126,7 @@ impl Sim {
             lights: self.light_pass(!lights.is_empty()),
             out: Vec::new(),
             flights: Flights::default(),
+            ahead: Ahead::new(newest, self.mobs.list.len(), &mut self.mobs.luck),
             quiet: self.eng.listeners.is_empty(),
             fx: crate::game::enchant_fx::any(),
         };
@@ -158,6 +167,8 @@ impl Sim {
         }
         if mobs {
             self.riders_over();
+            let n = self.mobs.list.len();
+            self.mobs.luck.took(began.elapsed(), n);
         }
         self.settle_shoves();
         t.region.forget();
@@ -198,40 +209,78 @@ impl Sim {
         let scene = Arc::make_mut(&mut kept.scene);
         let hives = &self.eng.spawners.hive;
         let hive_full = |p: [i32; 3]| hives.get(&p).is_some_and(|h| h.full());
+        let look = Look { env: &t.env, world: t.region.world(), poi: &self.mobs.poi, hives };
         let (mut stop, mut carried) = (None, false);
-        let (list, sections) = self.mobs.list.turns(*last, upto);
-        for m in list {
-            *last = m.id;
-            if m.removed || !t.awake.at(&self.cmd.forced, &t.region, m.pos) {
-                continue;
+        t.ahead.go_on(look.world, &self.mobs.list);
+        loop {
+            let mut due = false;
+            let (list, sections) = self.mobs.list.turns(*last, upto);
+            for (id, m) in list {
+                if t.ahead.due(id) {
+                    due = true;
+                    break;
+                }
+                *last = id;
+                let start = t.out.len();
+                let awake = |pos| t.awake.at(&self.cmd.forced, &t.region, pos);
+                let ridden;
+                match t.ahead.turn(id, m, scene, &self.mobs.shoves, &look, &mut self.mobs.luck, &mut t.out, awake) {
+                    // Thought ahead: the mob itself need not be looked at, which is most of the
+                    // time this takes.
+                    Some(Some(mut ent)) => {
+                        sections.had_turn_at(&mut m.listed, ent.pos, &ent.bb, aside(ent.ty));
+                        ent.turn = turn(&m.listed, ent.pos);
+                        ridden = ent.has(Ent::RIDDEN);
+                        scene.had_turn(m, ent);
+                    }
+                    Some(None) => {
+                        sections.had_turn(m);
+                        scene.take_out(id);
+                        scene.put_kin(id, None);
+                        ridden = !m.passengers.is_empty();
+                    }
+                    None => {
+                        if m.removed || !awake(m.pos) {
+                            continue;
+                        }
+                        if alone(m, t.fx) {
+                            stop = Some(Stop::Turn);
+                            break;
+                        }
+                        self.mobs.shoves.give(m);
+                        let mut cx = t.env.cx(&t.region, scene, &mut t.out);
+                        cx.poi = look.poi;
+                        cx.hive_full = &hive_full;
+                        mob::tick::tick(m, &mut cx);
+                        ridden = !m.passengers.is_empty();
+                        if mob::decor::display::is_inert(m.ty, m.t.base) && !ridden {
+                            // (It only grew older.)
+                            continue;
+                        }
+                        sections.had_turn(m);
+                        if m.removed {
+                            scene.take_out(id);
+                            scene.put_kin(id, None);
+                        } else {
+                            let mut ent = mob_ent(m);
+                            ent.turn = turn(&m.listed, m.pos);
+                            scene.had_turn(m, ent);
+                        }
+                    }
+                }
+                let act = t.out.len() > start && self.mobs.shoves.collect(&mut t.out, start, t.quiet);
+                if act || ridden {
+                    stop = Some(Stop::After { act });
+                    carried = m.passengers.iter().any(|p| self.players.contains_key(p));
+                    break;
+                }
             }
-            if alone(m, t.fx) {
-                stop = Some(Stop::Turn);
+            if !due {
                 break;
             }
-            self.mobs.shoves.give(m);
-            let start = t.out.len();
-            let mut cx = t.env.cx(&t.region, scene, &mut t.out);
-            cx.poi = &self.mobs.poi;
-            cx.hive_full = &hive_full;
-            mob::tick::tick(m, &mut cx);
-            if mob::decor::display::is_inert(m.ty, m.t.base) && m.passengers.is_empty() {
-                // (It only grew older.)
-                continue;
-            }
-            sections.had_turn(m);
-            if m.removed {
-                scene.take_out(m.id);
-                scene.put_kin(m.id, None);
-            } else {
-                scene.had_turn(m, mob_ent(m));
-            }
-            let act = t.out.len() > start && self.mobs.shoves.collect(&mut t.out, start, t.quiet);
-            if act || !m.passengers.is_empty() {
-                stop = Some(Stop::After { act });
-                carried = m.passengers.iter().any(|p| self.players.contains_key(p));
-                break;
-            }
+            let (rules, forced, fx) = (&t.awake.rules, &self.cmd.forced, t.fx);
+            let has_turn = |m: &Mob, region: &Region, known: &mut Known| !m.removed && !alone(m, fx) && rules.at(known, forced, region, m.pos);
+            t.ahead.think(*last, &mut self.mobs.list, scene, &mut self.mobs.luck, &look, has_turn);
         }
         self.keep_picture(kept, carried);
         stop

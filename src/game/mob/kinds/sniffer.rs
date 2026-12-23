@@ -141,6 +141,7 @@ fn drop_seed(m: &mut Mob, cx: &mut Cx) {
 
 /// Another behaviour with `resetSniffing` before its start (the overrides in
 /// `SnifferAi.initIdleActivity`).
+#[derive(Clone)]
 struct ResetFirst<R>(R);
 
 impl<R: Run> Run for ResetFirst<R> {
@@ -172,6 +173,7 @@ impl<R: Run> Run for ResetFirst<R> {
 }
 
 /// `SnifferAi.Digging`.
+#[derive(Clone)]
 struct Digging;
 
 impl Run for Digging {
@@ -200,6 +202,7 @@ impl Run for Digging {
 }
 
 /// `SnifferAi.FinishedDigging`: it gets up again.
+#[derive(Clone)]
 struct FinishedDigging;
 
 impl Run for FinishedDigging {
@@ -228,6 +231,7 @@ impl Run for FinishedDigging {
 }
 
 /// `SnifferAi.FeelingHappy`.
+#[derive(Clone)]
 struct FeelingHappy;
 
 impl Run for FeelingHappy {
@@ -250,6 +254,7 @@ impl Run for FeelingHappy {
 }
 
 /// `SnifferAi.Scenting`: nose up in the wind.
+#[derive(Clone)]
 struct Scenting;
 
 impl Run for Scenting {
@@ -274,6 +279,7 @@ impl Run for Scenting {
 }
 
 /// `SnifferAi.Sniffing`: afterwards it knows where to dig, if there is such a place.
+#[derive(Clone)]
 struct Sniffing;
 
 impl Run for Sniffing {
@@ -305,6 +311,7 @@ impl Run for Sniffing {
 }
 
 /// `SnifferAi.Searching`: nose to the ground on the way there.
+#[derive(Clone)]
 struct Searching;
 
 impl Run for Searching {

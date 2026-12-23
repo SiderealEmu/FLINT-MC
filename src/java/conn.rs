@@ -2437,7 +2437,8 @@ impl Play {
                     3 => self.game.send(dig(Dig::Finish)),
                     4 => self.game.send(ToGame::DropHeld { id: me, all: true }),
                     5 => self.game.send(ToGame::DropHeld { id: me, all: false }),
-                    6 | 7 => self.game.send(ToGame::ReleaseUse { id: me }),
+                    6 => self.game.send(ToGame::ReleaseUse { id: me }),
+                    7 => self.game.send(ToGame::CancelUse { id: me }),
                     8 => self.game.send(ToGame::SwapHands { id: me }),
                     9 => self.game.send(ToGame::Stab { id: me }),
                     _ => {}

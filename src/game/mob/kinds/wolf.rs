@@ -2,6 +2,7 @@
 //! a dyed collar; wild wolves hunt sheep, rabbits, foxes and baby turtles, and turn on
 //! whoever hits them.
 
+use crate::game::mob::scene::Kinds;
 use super::animal::{
     ItemRef, ItemTag, SoundSet, animal_interact, death_or_default, hurt_or_default, mixed_color, select_variant, sound_sets, use_item, variant_id, variant_name,
     variant_names,
@@ -185,7 +186,7 @@ impl Behavior for Wolf {
         m.ai.goals.add(1, float);
         m.ai.goals.add(1, Panic::tamable(1.5, PanicCause::Environmental));
         m.ai.goals.add(2, SitWhenOrderedTo);
-        m.ai.goals.add(3, AvoidEntity::new(llama, 24.0, 1.5, 1.5).clearing_target());
+        m.ai.goals.add(3, AvoidEntity::new(llama, 24.0, 1.5, 1.5).only(Kinds::Few(&[ty::LLAMA, ty::TRADER_LLAMA])).clearing_target());
         m.ai.goals.add(4, LeapAtTarget::new(0.4));
         m.ai.goals.add(5, MeleeAttack::new(1.0, true));
         m.ai.goals.add(6, FollowOwner::new(1.0, 10.0, 2.0));
@@ -198,9 +199,9 @@ impl Behavior for Wolf {
         m.ai.targets.add(2, OwnerTarget::hurt());
         m.ai.targets.add(3, HurtByTarget::new().alert_others());
         m.ai.targets.add(4, NearestAttackableTarget::players(true).selector(angry_at));
-        m.ai.targets.add(5, NearestAttackableTarget::of(prey, false).non_tame());
-        m.ai.targets.add(6, NearestAttackableTarget::of(baby_turtle_on_land, false).non_tame());
-        m.ai.targets.add(7, NearestAttackableTarget::of(skeleton, false));
+        m.ai.targets.add(5, NearestAttackableTarget::of(prey, false).only(Kinds::Few(&[ty::SHEEP, ty::RABBIT, ty::FOX])).non_tame());
+        m.ai.targets.add(6, NearestAttackableTarget::of(baby_turtle_on_land, false).only(Kinds::One(ty::TURTLE)).non_tame());
+        m.ai.targets.add(7, NearestAttackableTarget::of(skeleton, false).only(Kinds::Is(base::ABSTRACTSKELETON)));
         m.ai.targets.add(8, ResetUniversalAnger::new(true));
     }
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {

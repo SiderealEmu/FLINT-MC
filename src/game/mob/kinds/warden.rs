@@ -154,6 +154,7 @@ fn attack(m: &mut Mob, target: i32) {
 }
 
 /// `WardenEntitySensor`: the nearest thing it may go after, players first.
+#[derive(Clone)]
 struct PreySensor;
 
 impl sense::Sense for PreySensor {
@@ -216,6 +217,7 @@ fn stand_up(m: &mut Mob, from: i32) {
 }
 
 /// `Emerging`.
+#[derive(Clone)]
 struct Emerging;
 
 impl Run for Emerging {
@@ -238,6 +240,7 @@ impl Run for Emerging {
 }
 
 /// `ForceUnmount`.
+#[derive(Clone)]
 struct ForceUnmount;
 
 impl Run for ForceUnmount {
@@ -253,6 +256,7 @@ impl Run for ForceUnmount {
 }
 
 /// `Digging`: into the ground, and gone.
+#[derive(Clone)]
 struct Digging;
 
 impl Run for Digging {
@@ -283,6 +287,7 @@ impl Run for Digging {
 }
 
 /// `Sniffing`: it finds out about the nearest thing around, and minds it if it is close.
+#[derive(Clone)]
 struct Sniffing;
 
 impl Run for Sniffing {
@@ -320,6 +325,7 @@ impl Run for Sniffing {
 }
 
 /// `Roar`: then it attacks.
+#[derive(Clone)]
 struct Roar;
 
 impl Run for Roar {
@@ -358,6 +364,7 @@ impl Run for Roar {
 }
 
 /// `SonicBoom`: it goes through walls and armour.
+#[derive(Clone)]
 struct SonicBoom;
 
 impl SonicBoom {
