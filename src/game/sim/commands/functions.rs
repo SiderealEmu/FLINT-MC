@@ -3,9 +3,7 @@
 //! `/schedule` (vanilla `TimerQueue`, saved in `data/minecraft/scheduled_events.dat`),
 //! `/reload` and `/datapack`, and the `#minecraft:load` and `#minecraft:tick` tags.
 //!
-//! Vanilla queues function calls; Flint runs them depth-first in place, which gives the
-//! same order. `return` ends the innermost function, `return run` hands a command's result
-//! to it, and `max_command_sequence_length` caps the commands one call chain may run.
+//! How they run, in which order and what `return` ends: chain.rs.
 
 use super::packs::{self, Pack};
 use super::packcheck;
@@ -20,7 +18,7 @@ use smallvec::{SmallVec, smallvec};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 
-type Body = Arc<Vec<Line>>;
+pub(super) type Body = Arc<Commands>;
 
 /// One command of a function: its text (for `/debug function`) and its parse.
 #[derive(Clone)]
@@ -28,6 +26,31 @@ pub(in crate::game::sim) struct Line {
     pub text: Arc<str>,
     /// (Shared by all that is made of a macro.)
     pub stages: Arc<[Stage]>,
+    /// What runs the last of them.
+    pub run: Runner,
+}
+
+/// The commands of a function.
+pub(super) struct Commands {
+    pub id: Arc<str>,
+    lines: Vec<Line>,
+    /// Made of a macro: a number for the names of its arguments (`List.hashCode`), which is
+    /// in the name that `/debug function` writes.
+    pub made: Option<i32>,
+}
+
+impl std::ops::Deref for Commands {
+    type Target = [Line];
+    fn deref(&self) -> &[Line] {
+        &self.lines
+    }
+}
+
+impl Commands {
+    /// Just a command somebody typed.
+    pub fn one(line: Line) -> Commands {
+        Commands { id: "".into(), lines: vec![line], made: None }
+    }
 }
 
 enum Entry {
@@ -37,7 +60,7 @@ enum Entry {
 }
 
 /// Functions to run, nearly always one, and what they do with the arguments given.
-pub(super) type Called = SmallVec<[(Arc<Function>, Body); 1]>;
+pub(super) type Called = SmallVec<[Body; 1]>;
 
 pub(in crate::game::sim) struct Function {
     pub id: Arc<str>,
@@ -470,12 +493,13 @@ fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx) -> Result<F
             }
             _ => {
                 let stages = dispatch::parse(tree, &line, ctx).map_err(|e| format!("Whilst parsing command on line {number}: {}", e.message()))?;
-                entries.push(Entry::Cmd(Line { text: line.as_str().into(), stages: stages.into() }));
+                entries.push(Entry::Cmd(Line::new(&line, stages)));
             }
         }
     }
     let plain = if entries.iter().all(|e| matches!(e, Entry::Cmd(_))) {
-        Some(Arc::new(entries.iter().map(|e| if let Entry::Cmd(s) = e { s.clone() } else { unreachable!() }).collect()))
+        let lines = entries.iter().map(|e| if let Entry::Cmd(s) = e { s.clone() } else { unreachable!() }).collect();
+        Some(Arc::new(Commands { id: id.into(), lines, made: None }))
     } else {
         None
     };
@@ -514,15 +538,27 @@ pub(in crate::game) fn template(s: &str) -> Result<(Vec<String>, Vec<String>), S
 
 /// Vanilla `MacroFunction.stringify`.
 fn stringify(tag: &Tag) -> String {
+    use crate::command::snbt::tag_zero;
     fn decimal(v: f64) -> String {
-        // DecimalFormat("#") with at most 15 fraction digits: no exponent, no trailing zeros.
-        let s = format!("{v:.15}");
-        let s = s.trim_end_matches('0').trim_end_matches('.');
-        if s == "-0" { "-0".into() } else { s.to_string() }
+        // DecimalFormat("#") with at most 15 fraction digits: no exponent, no trailing zeros
+        // and no zero in front of the point either (`.5`).
+        if v.is_infinite() {
+            return if v > 0.0 { "∞" } else { "-∞" }.into();
+        }
+        let mut s = v.to_string();
+        if s.split_once('.').is_some_and(|(_, f)| f.len() > 15) {
+            s = format!("{v:.15}");
+            s.truncate(s.trim_end_matches('0').trim_end_matches('.').len());
+        }
+        match s.strip_prefix('-') {
+            Some(p) if p.starts_with("0.") => format!("-{}", &p[1..]),
+            None if s.starts_with("0.") => s[1..].into(),
+            _ => s,
+        }
     }
     match tag {
-        Tag::Float(v) => decimal(*v as f64),
-        Tag::Double(v) => decimal(*v),
+        Tag::Float(v) => decimal(tag_zero(*v as f64)),
+        Tag::Double(v) => decimal(tag_zero(*v)),
         Tag::Byte(v) => (*v as i32).to_string(),
         Tag::Short(v) => (*v as i32).to_string(),
         Tag::Long(v) => v.to_string(),
@@ -632,36 +668,15 @@ fn type_name(t: &Tag) -> &'static str {
 impl Sim {
     // ---------- running ----------
 
-    /// Start a new call chain (a command typed by someone, a tick function, a scheduled
-    /// call): vanilla gives each its own `max_command_sequence_length` commands.
-    pub(in crate::game::sim) fn begin_chain(&mut self) {
-        self.cmd.quota = self.rules.int("max_command_sequence_length").max(1) as i64;
-        self.cmd.fork_limit = self.rules.int("max_command_forks") as i64;
-        self.cmd.aborted = false;
-        self.cmd.ret = None;
-    }
-
-    /// Count one command against the chain's quota. True when the chain must stop.
-    pub(in crate::game::sim) fn spend(&mut self) -> bool {
-        let stop = self.spent();
-        self.cmd.quota -= 1;
-        stop
-    }
-
-    /// Whether the chain's quota is used up: the chain stops then.
-    pub(in crate::game::sim) fn spent(&mut self) -> bool {
-        if !self.cmd.aborted && self.cmd.quota <= 0 {
-            log::info!("Command execution stopped due to limit (executed {} commands)", self.rules.int("max_command_sequence_length"));
-            self.cmd.aborted = true;
-        }
-        self.cmd.aborted
-    }
-
     /// Vanilla `FunctionCommand.modifySenderForExecution`: quiet, at least level 2.
     /// A trace (`/debug function`) always accepts output, so it stays loud.
-    fn function_source(src: &Source) -> Source {
+    /// (`shared` is the source itself: it goes on if nothing about it changes.)
+    pub(super) fn function_source(src: &Source, shared: Option<&Arc<Source>>) -> Arc<Source> {
+        if let Some(s) = shared.filter(|s| s.silent && s.level >= 2 && s.told.is_empty()) {
+            return s.clone();
+        }
         let Source { origin, level, entity, pos, rot, eyes, silent, dim, .. } = *src;
-        Source { origin, level: level.max(2), entity, pos, rot, eyes, silent: silent || origin != Origin::Trace, stores: Vec::new(), forked: false, returning: false, dim }
+        Arc::new(Source { origin, level: level.max(2), entity, pos, rot, eyes, silent: silent || origin != Origin::Trace, told: Default::default(), dim })
     }
 
     /// The source tick, load and scheduled functions run as (vanilla `getGameLoopSender`).
@@ -670,38 +685,6 @@ impl Sim {
         s.level = self.cmd.admin.settings.function_permission_level;
         s.silent = true;
         s
-    }
-
-    /// Run a function's commands. `Some((success, value))` when it used `return`.
-    pub(super) fn call_function(&mut self, id: &str, body: &Body, src: &Source) -> Option<(bool, i32)> {
-        if self.spend() {
-            return None;
-        }
-        if let Some(tr) = self.cmd.trace.as_mut() {
-            tr.on_call(self.cmd.depth, id, body.len());
-        }
-        self.cmd.depth += 1;
-        let saved_line = self.cmd.trace_line.take();
-        let r = stacker::maybe_grow(128 * 1024, 4 * 1024 * 1024, || {
-            let tree = tree();
-            for line in body.iter() {
-                if self.cmd.aborted {
-                    return None;
-                }
-                if let Some(tr) = self.cmd.trace.as_mut() {
-                    tr.on_command(self.cmd.depth, &line.text);
-                    self.cmd.trace_line = Some(line.text.clone());
-                }
-                self.execute_stages(tree, &line.stages, src);
-                if let Some(r) = self.cmd.ret.take() {
-                    return Some(r);
-                }
-            }
-            None
-        });
-        self.cmd.trace_line = saved_line;
-        self.cmd.depth -= 1;
-        r
     }
 
     /// A function's commands for these macro arguments (vanilla `instantiate`).
@@ -739,13 +722,14 @@ impl Sim {
                         line.push_str(&segs[segs.len() - 1]);
                     }
                     match dispatch::parse(tree, &line, &ctx) {
-                        Ok(s) => out.push(Line { text: line.as_str().into(), stages: s.into() }),
+                        Ok(s) => out.push(Line::new(&line, s)),
                         Err(err) => return Err(Text::tr("commands.function.error.parse", vec![t(&f.id), t(&line), t(err.message())])),
                     }
                 }
             }
         }
-        let body: Body = Arc::new(out);
+        let made = f.params.iter().fold(1i32, |h, v| h.wrapping_mul(31).wrapping_add(super::hashorder::java_hash(v)));
+        let body: Body = Arc::new(Commands { id: f.id.clone(), lines: out, made: Some(made) });
         let cache = self.cmd.fns.macros.entry(f.id.clone()).or_default();
         if cache.len() >= 8 {
             cache.pop_front();
@@ -782,7 +766,7 @@ impl Sim {
         self.with_data(&target, |root| single_compound(path, root)).map(Some)
     }
 
-    pub(super) fn cmd_function(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+    pub(super) fn cmd_function(&mut self, frame: &Arc<chain::Frame>, a: &Args, src: &Source, shared: Option<&Arc<Source>>, alone: bool, returning: bool) -> CResult<()> {
         let (name, list) = self.function_arg(a, "name")?;
         if list.is_empty() {
             return Err(CmdError::tr("commands.function.scheduled.no_functions", vec![t(&name)]));
@@ -794,108 +778,7 @@ impl Sim {
             let names = Text::list(list.iter().map(|f| t(&f.id)).collect());
             ok!(self, src, Text::tr("commands.function.scheduled.multiple", vec![names]), true);
         }
-        let mut bodies = Called::with_capacity(list.len());
-        for f in &list {
-            match self.instantiate(f, args.as_ref()) {
-                Ok(body) => bodies.push((f.clone(), body)),
-                Err(e) => {
-                    let e = CmdError::tr("commands.function.instantiationFailure", vec![t(&f.id), e]);
-                    if bodies.is_empty() {
-                        return Err(e);
-                    }
-                    // Those before it run all the same, after the complaint.
-                    self.trace_error(&e.msg);
-                    if !src.forked {
-                        self.fail(src, e.msg);
-                    }
-                    self.apply_stores(src, false, 0);
-                    break;
-                }
-            }
-        }
-        let fsrc = Self::function_source(src);
-        let returned = |s: &mut Sim, id: &str, v: i32| {
-            if !src.silent {
-                s.ok(src, Text::tr("commands.function.result", vec![t(id), t(v)]), true);
-            }
-        };
-        if src.returning {
-            // `return run function`: the first function that returns ends the caller too;
-            // if none does, the caller fails.
-            for (f, body) in &bodies {
-                if let Some((ok, v)) = self.call_function(&f.id, body, &fsrc) {
-                    returned(self, &f.id, v);
-                    if !ok {
-                        self.cmd.silent_fail = true;
-                    }
-                    return Ok(v);
-                }
-                if self.cmd.aborted {
-                    break;
-                }
-            }
-            self.cmd.silent_fail = true;
-            return Ok(0);
-        }
-        let mut any = None;
-        for (f, body) in &bodies {
-            if let Some((_, v)) = self.call_function(&f.id, body, &fsrc) {
-                returned(self, &f.id, v);
-                any = Some(any.unwrap_or(0i32).wrapping_add(v));
-            }
-            if self.cmd.aborted {
-                break;
-            }
-        }
-        match any {
-            Some(v) => Ok(v),
-            None => {
-                // Without `return` a function has no result: `execute store` stores nothing.
-                self.cmd.no_result = true;
-                Ok(0)
-            }
-        }
-    }
-
-    /// `execute if|unless function`: the first function that returns decides; none = 0.
-    pub(in crate::game::sim) fn function_condition(&mut self, a: &Args, src: &Source) -> CResult<i32> {
-        let (_, list) = self.function_arg(a, "name")?;
-        let mut bodies = Called::with_capacity(list.len());
-        for f in &list {
-            // (A function that wants arguments counts as one that returned nothing, and those
-            // after it are left out.)
-            match self.instantiate(f, None) {
-                Ok(body) => bodies.push((f.clone(), body)),
-                Err(e) => {
-                    let msg = Text::tr("commands.execute.function.instantiationFailure", vec![t(&f.id), e]);
-                    self.trace_error(&msg);
-                    break;
-                }
-            }
-        }
-        let fsrc = Self::function_source(src);
-        let saved = self.cmd.ret.take();
-        let mut result = 0;
-        for (f, body) in &bodies {
-            if let Some((_, v)) = self.call_function(&f.id, body, &fsrc) {
-                result = v;
-                break;
-            }
-        }
-        self.cmd.ret = saved;
-        self.cmd.silent_fail = list.is_empty();
-        Ok(result)
-    }
-
-    pub(super) fn cmd_return(&mut self, a: &Args, _src: &Source) -> CResult<i32> {
-        if a.path().get(1) == Some(&"fail") {
-            self.cmd.ret = Some((false, 0));
-            self.cmd.silent_fail = true;
-            return Ok(0);
-        }
-        let v = a.int("value").unwrap_or(0);
-        self.cmd.ret = Some((true, v));
-        Ok(v)
+        self.chain_functions(frame, &list, args.as_ref(), src, shared, alone, returning)
     }
 
     // ---------- ticking ----------
@@ -922,14 +805,12 @@ impl Sim {
         self.run_function_as(id, &src);
     }
 
-    /// Run a function in a chain of its own with the given source (`ServerFunctionManager.
-    /// execute`).
+    /// Run a function with the given source (`ServerFunctionManager.execute`): at once, or
+    /// after the command that brought it about.
     pub(in crate::game::sim) fn run_function_as(&mut self, id: &str, src: &Source) {
         let Some(f) = self.cmd.fns.fns.get(id).cloned() else { return };
         let Ok(body) = self.instantiate(&f, None) else { return };
-        self.begin_chain();
-        self.call_function(id, &body, src);
-        self.cmd.ret = None;
+        self.chain_function(body, src);
     }
 
     /// `RunFunction` of an enchantment: by an entity, where the effect takes place.
@@ -1198,7 +1079,12 @@ mod tests {
     fn macro_values_like_vanilla() {
         assert_eq!(stringify(&Tag::Double(2.0)), "2");
         assert_eq!(stringify(&Tag::Double(1.5)), "1.5");
-        assert_eq!(stringify(&Tag::Float(0.1)), "0.100000001490116");
+        assert_eq!(stringify(&Tag::Double(0.5)), ".5");
+        assert_eq!(stringify(&Tag::Double(-0.25)), "-.25");
+        assert_eq!(stringify(&Tag::Double(-1e-20)), "-0");
+        assert_eq!(stringify(&Tag::Double(-0.0)), "0");
+        assert_eq!(stringify(&Tag::Double(1.0e20)), "100000000000000000000");
+        assert_eq!(stringify(&Tag::Float(0.1)), ".100000001490116");
         assert_eq!(stringify(&Tag::Byte(3)), "3");
         assert_eq!(stringify(&Tag::Int(7)), "7");
         assert_eq!(stringify(&Tag::Long(9)), "9");
@@ -1216,6 +1102,81 @@ mod tests {
         assert!(parse_function("t:b", "/say hi", tree, &ctx).err().unwrap().contains("preceding forwards slash"));
         assert!(parse_function("t:c", "notacommand", tree, &ctx).err().unwrap().contains("line 1"));
         assert!(parse_function("t:d", "say hi", tree, &ctx).unwrap().plain.is_some());
+    }
+
+    /// A world with these functions and the objective `s`.
+    fn with_functions(name: &str, list: &[(&str, &str)]) -> crate::game::sim::redstone_tests::TestSim {
+        let mut s = crate::game::sim::redstone_tests::sim(name);
+        for (id, text) in list {
+            let f = parse_function(id, text, tree(), &ParseCtx::new(2)).unwrap();
+            s.cmd.fns.fns.insert((*id).into(), Arc::new(f));
+        }
+        s.console_command("scoreboard objectives add s dummy", false);
+        s
+    }
+
+    fn score(s: &mut Sim, who: &str) -> Option<i32> {
+        s.console_command(&format!("scoreboard players get {who} s"), false).concat().split(" has ").nth(1)?.split(' ').next()?.parse().ok()
+    }
+
+    /// `return run` ends the function before its command runs: also when that fails. A
+    /// function that returned nothing leaves nothing to `execute store`, one whose command
+    /// failed 0; if there was no such command (a macro without its arguments), nothing again.
+    #[test]
+    fn return_run_ends_the_function_first() {
+        let mut s = with_functions("return-run", &[
+            ("t:fails", "return run scoreboard players get #nobody s\nscoreboard players add #after s 1\n"),
+            ("t:wants", "$say $(a)\n"),
+            ("t:asks", "return run function t:wants\nscoreboard players add #after s 1\n"),
+            ("t:none", "return run execute if score #nobody s matches 1 run return 5\nscoreboard players add #after s 1\n"),
+            ("t:silent", "scoreboard players add #ran s 1\n"),
+            ("t:first", "execute as @e[tag=many] run return run scoreboard players add #ran s 1\nscoreboard players add #after s 1\n"),
+        ]);
+        for (f, left) in [("fails", 0), ("asks", 5), ("none", 0), ("silent", 5)] {
+            s.console_command("scoreboard players set #r s 5", false);
+            s.console_command(&format!("execute store result score #r s run function t:{f}"), false);
+            assert_eq!((score(&mut s, "#r"), score(&mut s, "#after")), (Some(left), None), "{f}");
+        }
+        // Of several only the first one's command runs.
+        for x in 0..3 {
+            s.console_command(&format!("summon marker {x} 1 0 {{Tags:[many]}}"), false);
+        }
+        s.console_command("scoreboard players set #ran s 10", false);
+        s.console_command("execute store result score #r s run function t:first", false);
+        assert_eq!((score(&mut s, "#r"), score(&mut s, "#ran"), score(&mut s, "#after")), (Some(11), Some(11), None));
+    }
+
+    /// What a function calls is done before its next line, for each of several entities and
+    /// however deep it goes; `if function` asks for all of them before anything is run.
+    #[test]
+    fn functions_run_in_their_order() {
+        let mut s = with_functions("function-order", &[
+            ("t:a", "function t:b\ndata modify storage t:t l append value a\n"),
+            ("t:b", "execute as @e[tag=many,sort=nearest] run function t:c\ndata modify storage t:t l append value b\n"),
+            ("t:c", "data modify storage t:t l append from entity @s data.n\n"),
+            ("t:d", "execute as @e[tag=many,sort=nearest] if function t:e run function t:c\n"),
+            ("t:e", "data modify storage t:t l append value e\nreturn 1\n"),
+            ("t:deep", "scoreboard players add #n s 1\nfunction t:deep\n"),
+            ("t:one", "return 1\n"),
+        ]);
+        s.cmd.fns.tags.insert("t:both".into(), vec!["t:one".into(), "t:one".into()]);
+        for x in 0..2 {
+            s.console_command(&format!("execute positioned 0 1 0 run summon marker {x} 1 0 {{Tags:[many],data:{{n:{x}}}}}"), false);
+        }
+        let mut order = |f: &str| {
+            s.console_command("data modify storage t:t l set value []", false);
+            s.console_command(&format!("execute positioned 0 1 0 run function {f}"), false);
+            s.console_command("data get storage t:t l", false).concat().split(": ").nth(1).map(str::to_string)
+        };
+        assert_eq!(order("t:a").as_deref(), Some("[0, 1, \"b\", \"a\"]"));
+        assert_eq!(order("t:d").as_deref(), Some("[\"e\", \"e\", 0, 1]"));
+        // Each of several entities has a sum of its own.
+        s.console_command("execute as @e[tag=many] store result score @s s run function #t:both", false);
+        assert!(s.console_command("scoreboard players get @e[tag=many,limit=1,sort=furthest] s", false).concat().contains(" has 2 "));
+        assert!(s.console_command("scoreboard players get @e[tag=many,limit=1,sort=nearest] s", false).concat().contains(" has 2 "));
+        // 65,536 calls deep, and each call and command counts.
+        s.console_command("function t:deep", false);
+        assert_eq!(score(&mut s, "#n"), Some(32768));
     }
 
     /// A function scheduled for the next tick runs in the next tick, after the game time has

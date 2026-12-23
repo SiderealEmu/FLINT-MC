@@ -15,13 +15,12 @@ impl Sim {
     /// One tick of a player's stance; a change goes out with the player's look.
     pub(in crate::game::sim) fn stance_tick(&mut self, id: i32) {
         let Some(p) = self.players.get(&id) else { return };
-        if p.dead {
-            return;
-        }
+        // (`hasClientLoaded`: the keys of someone on the death screen are not heard; the body
+        // stays as it was, but gets up where a blast made room.)
+        let (sneaking, sprinting) = if p.dead { (p.stance.crouching, p.stance.sprinting) } else { (p.env.sneaking, p.sprinting) };
         // Only a player that may fly flies (`Abilities.flying` needs `mayfly`).
         let flying = p.is_flying();
         let passenger = p.vehicle.is_some();
-        let sprinting = p.sprinting;
         let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         // Bedrock clients send single-precision positions, a float step or so off (a player
         // on the ground can be a millionth of a block into it): allow for that step.
@@ -50,7 +49,7 @@ impl Sim {
             pose::FALL_FLYING
         } else if self.eng.spins.contains_key(&id) {
             pose::SPIN_ATTACK
-        } else if p.env.sneaking && !flying {
+        } else if sneaking && !flying {
             pose::CROUCHING
         } else {
             pose::STANDING
@@ -78,7 +77,7 @@ impl Sim {
         // that it stands still, so silence from it is a slow connection, not a stop.
         let wait = if p.snap.edition == crate::game::Edition::Bedrock { 20 } else { 1 };
         let moving = p.move_tick != 0 && self.tick.saturating_sub(p.move_tick) <= wait;
-        let now = Stance { crouching: p.env.sneaking, sprinting, swimming, pose: new_pose, moving };
+        let now = Stance { crouching: sneaking, sprinting, swimming, pose: new_pose, moving };
         // Vanilla's tracker sends the keys the client pressed before the player's tick works
         // out swimming and the pose, which go out on the next tick: what was worked out last
         // tick shows now.
@@ -196,5 +195,27 @@ mod tests {
         assert_eq!(step(&mut s), [(0x10, pose::SWIMMING), (0x00, pose::SWIMMING)], "crawling");
         s.set_block_flags([0, -59, 0], st("air", &[]), fl::CLIENTS);
         assert_eq!(step(&mut s), [(0x00, pose::STANDING)]);
+    }
+
+    /// Someone dead gets up where a blast made room, and stays as low as they were whatever
+    /// the keys say on the death screen.
+    #[test]
+    fn the_dead_get_up_where_there_is_room() {
+        let mut s = sim("stance_dead");
+        let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        s.set_block(0, -59, 0, st("stone", &[]), true);
+        s.stance_tick(id);
+        assert_eq!(s.players[&id].stance.pose, pose::SWIMMING);
+        s.players.get_mut(&id).unwrap().dead = true;
+        s.set_block(0, -59, 0, 0, true);
+        s.stance_tick(id);
+        assert_eq!(s.players[&id].stance.pose, pose::STANDING);
+        let p = s.players.get_mut(&id).unwrap();
+        (p.dead, p.env.sneaking) = (false, true);
+        s.stance_tick(id);
+        let p = s.players.get_mut(&id).unwrap();
+        (p.dead, p.env.sneaking) = (true, false);
+        s.stance_tick(id);
+        assert_eq!(s.players[&id].stance.pose, pose::CROUCHING);
     }
 }

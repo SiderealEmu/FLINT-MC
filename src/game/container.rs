@@ -227,6 +227,8 @@ fn known_keys(ty: &str) -> Option<&'static [&'static [&'static str]]> {
         "sculk_shrieker" => &[&["warning_level", "listener"]],
         "skull" => &[&["custom_name", "note_block_sound", "profile"]],
         "mob_spawner" => &[&["Delay", "MinSpawnDelay", "MaxSpawnDelay", "SpawnCount", "MaxNearbyEntities", "RequiredPlayerRange", "SpawnRange", "SpawnData", "SpawnPotentials"]],
+        "trial_spawner" => &[&["registered_players", "current_mobs", "cooldown_ends_at", "next_mob_spawns_at", "total_mobs_spawned", "spawn_data", "ejecting_loot_table"], &["normal_config", "ominous_config", "target_cooldown_length", "required_player_range"]],
+        "vault" => &[&["config", "shared_data", "server_data"]],
         "end_gateway" => &[&["Age", "exit_portal", "ExactTeleport"]],
         "bed" | "bell" | "conduit" | "copper_golem_statue" | "daylight_detector" | "end_portal" | "ender_chest" => &[],
         _ => return None,
@@ -239,6 +241,19 @@ fn known_keys(ty: &str) -> Option<&'static [&'static [&'static str]]> {
 pub fn settle_items(ty: &'static str, c: &mut Compound) {
     if matches!(ty, "sign" | "hanging_sign") {
         return settle_sign(c);
+    }
+    // Spawners and vaults: nothing that is as it always is, ranges and names in full.
+    let own = match ty {
+        "mob_spawner" => Some(super::spawner::MobSpawner::load(Some(c)).save()),
+        "trial_spawner" => Some(super::trial::TrialSpawner::load(Some(c)).save()),
+        "vault" => Some(super::trial::Vault::load(Some(c)).save()),
+        _ => None,
+    };
+    if let Some(own) = own {
+        c.0.retain(|(k, _)| matches!(k.as_str(), "id" | "x" | "y" | "z" | "components"));
+        for (k, v) in own.0 {
+            c.insert(k, v);
+        }
     }
     if let Some(known) = known_keys(ty) {
         c.0.retain(|(k, _)| matches!(k.as_str(), "id" | "x" | "y" | "z" | "components") || known.iter().any(|g| g.contains(&k.as_str())));
@@ -430,6 +445,10 @@ mod tests {
             ("lectern", r#"{Book:{id:"written_book",components:{written_book_content:{title:t,author:x,pages:["a","b"]}}},Page:9}"#, r#"{Book: {components: {"minecraft:written_book_content": {author: "x", pages: [{raw: "a"}, {raw: "b"}], title: {raw: "t"}}}, count: 1, id: "minecraft:written_book"}, Page: 1}"#),
             ("chest", r#"{Items:[{id:"stone",components:{damage:3,enchantments:{sharpness:3,smite:300},lore:["a",{nope:1}],food:{nutrition:1}}}]}"#, r#"{Items: [{Slot: 0b, components: {"minecraft:damage": 3, "minecraft:enchantments": {"minecraft:sharpness": 3}, "minecraft:lore": ["a"]}, count: 1, id: "minecraft:stone"}]}"#),
             ("lectern", r#"{Book:{id:"nope"},Page:3}"#, "{}"),
+            // What is as it always is goes, but for a config that is there; light limits are lists.
+            ("vault", r#"{config:{activation_range:4d,loot_table:"blocks/dirt"},server_data:{total_ejections_needed:3}}"#, r#"{config: {loot_table: "minecraft:blocks/dirt"}, server_data: {}, shared_data: {}}"#),
+            ("trial_spawner", r#"{required_player_range:14,registered_players:[],nope:1,normal_config:{spawn_range:4,total_mobs:2f},ominous_config:{total_mobs:2f}}"#, r#"{normal_config: {total_mobs: 2.0f}, ominous_config: {total_mobs: 2.0f}}"#),
+            ("trial_spawner", r#"{spawn_data:{entity:{id:"pig"},custom_spawn_rules:{block_light_limit:{min_inclusive:0,max_inclusive:7}}}}"#, r#"{spawn_data: {custom_spawn_rules: {block_light_limit: [0, 7]}, entity: {id: "minecraft:pig"}}}"#),
             ("jukebox", r#"{RecordItem:{id:"music_disc_cat"}}"#, r#"{RecordItem: {count: 1, id: "minecraft:music_disc_cat"}}"#),
             ("decorated_pot", r#"{item:{id:"stone"}}"#, r#"{item: {count: 1, id: "minecraft:stone"}}"#),
         ] {

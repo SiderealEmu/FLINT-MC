@@ -765,10 +765,10 @@ fn settle(m: &mut Mob) {
 /// The end of the tick, after the cart pushed what it touches: the fluids it is in, lava,
 /// and what its cargo does each tick (fuel burning down, the fuse).
 pub fn tick_end(m: &mut Mob, cx: &mut Cx) {
-    if let Some(c) = cart_mut(m) {
-        c.first_tick = false;
-    }
-    motion::update_fluid_interaction(m, cx);
+    // (A summoned cart, or one from disk, has had its first tick already: `HasTicked` says the
+    // opposite. In water it splashes at once.)
+    let first = cart_mut(m).is_some_and(|c| std::mem::take(&mut c.first_tick));
+    motion::update_fluid_interaction(m, cx, first);
     if m.in_lava() {
         motion::lava_ignite_and_hurt(m, cx);
         m.fall_distance *= 0.5;

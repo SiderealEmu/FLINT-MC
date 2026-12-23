@@ -1023,7 +1023,6 @@ impl Sim {
             }
             Tag::Compound(c)
         }
-        let blank_side = || compound(&[("messages", Tag::List(8, vec![Tag::String(String::new()); 4])), ("color", Tag::String("black".into())), ("has_glowing_text", Tag::Byte(0))]);
         let vault = || compound(&[("key_item", compound(&[("id", Tag::String("minecraft:trial_key".into())), ("count", Tag::Int(1))]))]);
         let unloaded = || {
             compound(&[
@@ -1034,7 +1033,6 @@ impl Sim {
             ])
         };
         let defaults: &[(&str, fn() -> Tag)] = match id.as_str() {
-            "sign" | "hanging_sign" => &[("front_text", blank_side), ("back_text", blank_side), ("is_waxed", || Tag::Byte(0))],
             "end_gateway" => &[("Age", || Tag::Long(0))],
             "vault" => &[("config", vault), ("shared_data", || Tag::Compound(Compound::new())), ("server_data", || Tag::Compound(Compound::new()))],
             "test_block" => &[("powered", || Tag::Byte(0)), ("message", || Tag::String(String::new()))],
@@ -1184,7 +1182,7 @@ impl Sim {
                     inv.saved = inv.version;
                     // A beacon's levels are never read, so those it has counted stay.
                     if let (Some(Machine::Beacon(b)), Some(Machine::Beacon(o))) = (&mut inv.machine, &old.machine) {
-                        (b.levels, b.beam, b.checked) = (o.levels, o.beam, o.checked);
+                        (b.levels, b.beam, b.check, b.checked) = (o.levels, o.beam, o.check, o.checked);
                         inv.machine_dirty = true;
                         levels = o.levels;
                     }

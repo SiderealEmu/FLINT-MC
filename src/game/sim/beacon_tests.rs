@@ -35,6 +35,8 @@ fn beacon(s: &Sim) -> Beacon {
 #[test]
 fn a_beacon_goes_by_the_time_of_the_world() {
     let (mut s, id, _rx) = build("beacon_clock", "minecraft:speed");
+    s.world.set_game_time(159);
+    s.tick_beacon(B); // (The beam goes up.)
     s.world.set_game_time(160);
     s.tick = 33;
     s.tick_beacon(B);
@@ -52,6 +54,8 @@ fn a_beacon_goes_by_the_time_of_the_world() {
 #[test]
 fn editing_a_beacon_keeps_its_levels() {
     let (mut s, _id, mut rx) = build("beacon_edit", "minecraft:speed");
+    s.world.set_game_time(79);
+    s.tick_beacon(B);
     s.world.set_game_time(80);
     s.tick_beacon(B);
     drain(&mut rx);
@@ -66,4 +70,44 @@ fn editing_a_beacon_keeps_its_levels() {
     assert_eq!(told.whole("Levels"), Some(1));
     assert_eq!(told.str("primary_effect"), Some("minecraft:haste"));
     assert!(told.get("secondary_effect").is_none());
+}
+
+/// The beam is followed ten blocks a tick. Under glass 35 blocks up that takes four ticks,
+/// so whether the beacon is heard going on depends on where it was when the levels came.
+#[test]
+fn a_long_beam_takes_its_time() {
+    for (from, first, heard) in [(77, 160, true), (76, 80, false), (78, 160, false)] {
+        let (mut s, _id, mut rx) = build(&format!("beacon_beam_{from}"), "minecraft:speed");
+        s.command_setblock([B[0], B[1] + 35, B[2]], "glass");
+        drain(&mut rx);
+        let mut came = None;
+        for t in from..=170 {
+            s.world.set_game_time(t);
+            s.tick_beacon(B);
+            if came.is_none() && beacon(&s).levels > 0 {
+                came = Some(t);
+            }
+        }
+        assert_eq!(came, Some(first), "from {from}");
+        let on = drain(&mut rx).iter().any(|e| matches!(&**e, Event::Sound { java: "block.beacon.activate", .. }));
+        assert_eq!(on, heard, "from {from}");
+    }
+}
+
+/// Stone over the beacon: the beam is gone once it was followed again, the levels stay.
+#[test]
+fn a_blocked_beam_gives_nothing() {
+    let (mut s, id, _rx) = build("beacon_blocked", "minecraft:speed");
+    for t in 79..=80 {
+        s.world.set_game_time(t);
+        s.tick_beacon(B);
+    }
+    assert!(s.players.get_mut(&id).unwrap().effects.drain(..).count() > 0);
+    s.command_setblock([B[0], B[1] + 5, B[2]], "stone");
+    for t in 159..=160 {
+        s.world.set_game_time(t);
+        s.tick_beacon(B);
+    }
+    assert!(s.players[&id].effects.is_empty());
+    assert_eq!((beacon(&s).levels, beacon(&s).beam), (1, false));
 }

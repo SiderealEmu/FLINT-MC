@@ -85,85 +85,87 @@ pub struct RTree {
     key: usize,
 }
 
-fn sub(children: Vec<Node>) -> Node {
-    let mut space: [Option<Param>; 7] = [None; 7];
-    for c in &children {
-        for d in 0..7 {
-            space[d] = Some(c.space()[d].span(space[d]));
-        }
-    }
-    Node::Sub { space: space.map(|p| p.unwrap()), children }
+/// `Climate.RTree.build`. Vanilla sorts and copies whole nodes; here only the numbers of the
+/// parameter points move (`Builder`), which comes to the same tree.
+fn build(leaves: &[([Param; 7], BiomeId)], per_node: usize) -> Node {
+    let keys = leaves.iter().map(|(s, _)| Builder::key(s, 0, false)).collect();
+    Builder { leaves, keys, per_node }.node((0..leaves.len() as u32).collect())
 }
 
-fn sort_dim(nodes: &mut [Node], dim: usize, absolute: bool) {
-    let key = |n: &Node| -> [i64; 7] {
-        let s = n.space();
-        std::array::from_fn(|i| {
-            let c = s[(dim + i) % 7].center();
-            if absolute { c.abs() } else { c }
+struct Builder<'a> {
+    leaves: &'a [([Param; 7], BiomeId)],
+    /// The middles of each point's seven spans: `KEY_BITS` bits each, the first one on top.
+    keys: Vec<u128>,
+    per_node: usize,
+}
+
+/// Enough for every quantized climate value (within -20000..=20000) made positive.
+const KEY_BITS: u32 = 18;
+
+impl Builder<'_> {
+    /// What nodes are sorted by: their middles, those of dimension `dim` first and the
+    /// dimensions after it next.
+    fn key(space: &[Param; 7], dim: usize, absolute: bool) -> u128 {
+        (0..7).fold(0, |k, i| {
+            let c = space[(dim + i) % 7].center();
+            let c = if absolute { c.abs() } else { c } + (1 << (KEY_BITS - 1));
+            debug_assert!((0..1 << KEY_BITS).contains(&c));
+            k << KEY_BITS | c as u128
         })
-    };
-    nodes.sort_by_cached_key(key);
-}
+    }
 
-fn bucketize(nodes: Vec<Node>, per_node: usize) -> Vec<Node> {
-    let expected = (per_node as f64).powf(((nodes.len() as f64 - 0.01).ln() / (per_node as f64).ln()).floor()) as usize;
-    let mut buckets = Vec::new();
-    let mut cur = Vec::new();
-    for n in nodes {
-        cur.push(n);
-        if cur.len() >= expected {
-            buckets.push(sub(std::mem::take(&mut cur)));
+    fn space(&self, of: &[u32]) -> [Param; 7] {
+        let mut all = self.leaves[of[0] as usize].0;
+        for &i in &of[1..] {
+            for (a, p) in all.iter_mut().zip(&self.leaves[i as usize].0) {
+                *a = p.span(Some(*a));
+            }
         }
+        all
     }
-    if !cur.is_empty() {
-        buckets.push(sub(cur));
-    }
-    buckets
-}
 
-fn cost(space: &[Param; 7]) -> i64 {
-    space.iter().map(|p| (p.max - p.min).abs()).sum()
-}
+    fn sub(&self, of: &[u32]) -> Node {
+        let leaf = |&i: &u32| {
+            let (space, value) = self.leaves[i as usize];
+            Node::Leaf { space, value, id: i }
+        };
+        Node::Sub { space: self.space(of), children: of.iter().map(leaf).collect() }
+    }
 
-/// Clone a node tree (bucketize consumes; vanilla keeps sorting the same list).
-fn clone_node(n: &Node) -> Node {
-    match n {
-        Node::Leaf { space, value, id } => Node::Leaf { space: *space, value: *value, id: *id },
-        Node::Sub { space, children } => Node::Sub { space: *space, children: children.iter().map(clone_node).collect() },
-    }
-}
-
-fn build(mut children: Vec<Node>, per_node: usize) -> Node {
-    if children.len() == 1 {
-        return children.pop().unwrap();
-    }
-    if children.len() <= per_node {
-        children.sort_by_cached_key(|n| n.space().iter().map(|p| p.center().abs()).sum::<i64>());
-        return sub(children);
-    }
-    let mut min_cost = i64::MAX;
-    let mut min_dim = 0;
-    let mut min_buckets: Option<Vec<Node>> = None;
-    for d in 0..7 {
-        sort_dim(&mut children, d, false);
-        let buckets = bucketize(children.iter().map(clone_node).collect(), per_node);
-        let total: i64 = buckets.iter().map(|b| cost(b.space())).sum();
-        if min_cost > total {
-            min_cost = total;
-            min_dim = d;
-            min_buckets = Some(buckets);
+    fn node(&self, mut of: Vec<u32>) -> Node {
+        if of.len() <= self.per_node {
+            if of.len() > 1 {
+                of.sort_by_cached_key(|&i| self.leaves[i as usize].0.iter().map(|p| p.center().abs()).sum::<i64>());
+            }
+            let Node::Sub { mut children, space } = self.sub(&of) else { unreachable!() };
+            return if children.len() == 1 { children.pop().unwrap() } else { Node::Sub { space, children } };
         }
+        let per_node = self.per_node as f64;
+        let size = per_node.powf(((of.len() as f64 - 0.01).ln() / per_node.ln()).floor()) as usize;
+        let mut best: Option<(i64, usize, Vec<u32>)> = None;
+        let mut sorted: Vec<(u128, u32)> = Vec::with_capacity(of.len());
+        for dim in 0..7 {
+            // (Each sort starts from the order the last one left, as in vanilla.)
+            let (low, all) = (KEY_BITS * (7 - dim as u32), (1u128 << (KEY_BITS * 7)) - 1);
+            sorted.clear();
+            sorted.extend(of.iter().map(|&i| {
+                let k = self.keys[i as usize];
+                ((k << (KEY_BITS * dim as u32) | k >> low) & all, i)
+            }));
+            sorted.sort_by_key(|e| e.0);
+            of.clear();
+            of.extend(sorted.iter().map(|e| e.1));
+            let cost: i64 = of.chunks(size).flat_map(|b| self.space(b)).map(|p| (p.max - p.min).abs()).sum();
+            if best.as_ref().is_none_or(|b| b.0 > cost) {
+                best = Some((cost, dim, of.clone()));
+            }
+        }
+        let (_, dim, of) = best.unwrap();
+        let mut parts: Vec<(u128, &[u32])> = of.chunks(size).map(|b| (Self::key(&self.space(b), dim, true), b)).collect();
+        parts.sort_by_key(|p| p.0);
+        let space = self.space(&of);
+        Node::Sub { space, children: parts.into_iter().map(|(_, b)| self.node(b.to_vec())).collect() }
     }
-    let mut buckets = min_buckets.unwrap();
-    sort_dim(&mut buckets, min_dim, true);
-    sub(buckets
-        .into_iter()
-        .map(|b| match b {
-            Node::Sub { children, .. } => build(children, per_node),
-            leaf => leaf,
-        })
-        .collect())
 }
 
 thread_local! {
@@ -177,7 +179,7 @@ impl RTree {
     }
 
     fn root(&self) -> &Node {
-        self.root.get_or_init(|| build(self.leaves.iter().enumerate().map(|(i, (s, v))| Node::Leaf { space: *s, value: *v, id: i as u32 }).collect(), 19))
+        self.root.get_or_init(|| build(&self.leaves, 19))
     }
 
     fn leaf_distance(&self, i: usize, t: &[i64; 7]) -> i64 {
@@ -860,3 +862,111 @@ pub fn cold_enough_to_snow(b: BiomeId, x: i32, y: i32, z: i32, sea_level: i32) -
 #[allow(dead_code)]
 fn _unused(_: &Sampler) {}
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sub(children: Vec<Node>) -> Node {
+        let mut space: [Option<Param>; 7] = [None; 7];
+        for c in &children {
+            for d in 0..7 {
+                space[d] = Some(c.space()[d].span(space[d]));
+            }
+        }
+        Node::Sub { space: space.map(|p| p.unwrap()), children }
+    }
+
+    fn sort_dim(nodes: &mut [Node], dim: usize, absolute: bool) {
+        let key = |n: &Node| -> [i64; 7] {
+            let s = n.space();
+            std::array::from_fn(|i| {
+                let c = s[(dim + i) % 7].center();
+                if absolute { c.abs() } else { c }
+            })
+        };
+        nodes.sort_by_cached_key(key);
+    }
+
+    fn bucketize(nodes: Vec<Node>, per_node: usize) -> Vec<Node> {
+        let expected = (per_node as f64).powf(((nodes.len() as f64 - 0.01).ln() / (per_node as f64).ln()).floor()) as usize;
+        let mut buckets = Vec::new();
+        let mut cur = Vec::new();
+        for n in nodes {
+            cur.push(n);
+            if cur.len() >= expected {
+                buckets.push(sub(std::mem::take(&mut cur)));
+            }
+        }
+        if !cur.is_empty() {
+            buckets.push(sub(cur));
+        }
+        buckets
+    }
+
+    fn cost(space: &[Param; 7]) -> i64 {
+        space.iter().map(|p| (p.max - p.min).abs()).sum()
+    }
+
+    /// Clone a node tree (bucketize consumes; vanilla keeps sorting the same list).
+    fn clone_node(n: &Node) -> Node {
+        match n {
+            Node::Leaf { space, value, id } => Node::Leaf { space: *space, value: *value, id: *id },
+            Node::Sub { space, children } => Node::Sub { space: *space, children: children.iter().map(clone_node).collect() },
+        }
+    }
+
+    fn as_vanilla(mut children: Vec<Node>, per_node: usize) -> Node {
+        if children.len() == 1 {
+            return children.pop().unwrap();
+        }
+        if children.len() <= per_node {
+            children.sort_by_cached_key(|n| n.space().iter().map(|p| p.center().abs()).sum::<i64>());
+            return sub(children);
+        }
+        let mut min_cost = i64::MAX;
+        let mut min_dim = 0;
+        let mut min_buckets: Option<Vec<Node>> = None;
+        for d in 0..7 {
+            sort_dim(&mut children, d, false);
+            let buckets = bucketize(children.iter().map(clone_node).collect(), per_node);
+            let total: i64 = buckets.iter().map(|b| cost(b.space())).sum();
+            if min_cost > total {
+                min_cost = total;
+                min_dim = d;
+                min_buckets = Some(buckets);
+            }
+        }
+        let mut buckets = min_buckets.unwrap();
+        sort_dim(&mut buckets, min_dim, true);
+        sub(buckets
+            .into_iter()
+            .map(|b| match b {
+                Node::Sub { children, .. } => as_vanilla(children, per_node),
+                leaf => leaf,
+            })
+            .collect())
+    }
+
+    fn same(a: &Node, b: &Node) -> bool {
+        a.space() == b.space()
+            && match (a, b) {
+                (Node::Leaf { value: v, id: i, .. }, Node::Leaf { value: w, id: j, .. }) => (v, i) == (w, j),
+                (Node::Sub { children: c, .. }, Node::Sub { children: d, .. }) => c.len() == d.len() && c.iter().zip(d).all(|(c, d)| same(c, d)),
+                _ => false,
+            }
+    }
+
+    /// The tree is the one vanilla's `RTree.build` makes by sorting and copying nodes: which
+    /// of two equally near biomes is found depends on its shape.
+    #[test]
+    fn climate_trees_are_vanillas() {
+        for name in ["overworld", "nether"] {
+            let t = preset(name).unwrap();
+            for n in [1, 2, 19, 20, 361, 362, 1000, t.leaves.len()] {
+                let Some(leaves) = t.leaves.get(..n) else { continue };
+                let nodes = leaves.iter().enumerate().map(|(i, (s, v))| Node::Leaf { space: *s, value: *v, id: i as u32 }).collect();
+                assert!(same(&build(leaves, 19), &as_vanilla(nodes, 19)), "{name}, {n} points");
+            }
+        }
+    }
+}

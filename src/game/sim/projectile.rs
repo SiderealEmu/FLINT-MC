@@ -2481,7 +2481,7 @@ impl Sim {
     /// `AbstractArrow.playerTouch` for every player: stuck arrows and tridents within reach
     /// go into their inventory.
     pub(super) fn projectile_pickups(&mut self) {
-        let players: Vec<(i32, Aabb, bool, uuid::Uuid)> = self
+        let mut players: Vec<(i32, Aabb, bool, uuid::Uuid)> = self
             .players
             .values()
             .filter(|p| !p.dead && p.gamemode != 3)
@@ -2497,6 +2497,8 @@ impl Sim {
         if players.is_empty() {
             return;
         }
+        // (Who joined first has their turn first.)
+        players.sort_unstable_by_key(|p| p.0);
         let mut taken = Vec::new();
         for (pid, reach, creative, uuid) in players {
             for m in self.mobs.list.near(&reach) {

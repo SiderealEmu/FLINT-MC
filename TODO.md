@@ -303,9 +303,14 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   boats, crystals and item frames do not wear a weapon out
 - [x] Beacons and conduits at random (`tools/parity/power_fuzz.py`): pyramids and frames that break
   and are mended, beams in the way, players at the edge of the range, powers set by commands
+- [x] Mob spawners, trial spawners and vaults at random (`tools/parity/spawner_fuzz.py`): their
+  settings, Bad Omen, keys, players at the edge of the range; what `/data get` shows of them
 - [x] Maps at random (`tools/parity/map_fuzz.py`): every block's colour, all five scales, water depths,
   two carriers, banners, item frames, markers, and maps of the Nether and the End
 - [x] A frozen game (`/tick freeze`): chunks still bring their mobs, and what carries a player moves
+- [x] The random tests again under the rules of the Nether and the End (`tools/parity/odd_dims.py`):
+  exploding beds, explosions, fights, digging, clicks, dispensers, redstone; and who comes first
+  when two players reach the same thing
 - [x] What rolls dice, by numbers: crops, trees, vines, copper, ice, dripstone, coral, bone meal,
   rain and snow in 118 scenes, each a few hundred times over on Flint and on vanilla
   (`tools/parity/growth_stats.py`): everything grows, spreads, melts and weathers as often
@@ -407,9 +412,12 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
-- [x] Commands compared with vanilla by random input: about 31,000 random commands and 17,000
+- [x] Commands compared with vanilla by random input: about 33,000 random commands and 17,000
   half-typed ones for tab completion (`tools/parity/command_fuzz.py`), with the same answers,
   mistakes and effects on the world, players and scores
+- [x] Functions compared with vanilla by random data packs (`tools/parity/function_fuzz.py`):
+  `return`, `return run`, `execute if function`, macros, tags, stores, forks, schedules, limits
+  and `/debug function` traces, 5,000 chains without a difference in order or result
 - [x] Commands of functions timed against vanilla (`tools/parity/command_speed.py`): most
   kinds are faster than there
 - [x] Loot tables, item modifiers and their conditions made ready once, not read at each roll

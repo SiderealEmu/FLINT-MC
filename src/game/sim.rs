@@ -837,9 +837,13 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     sim.cmd.control.tick_millis.store(period.0.as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
     // Keeps the chunks around players loaded (everything else unloads when idle).
     let mut keep = tokio::time::interval(Duration::from_secs(5));
+    // Whether the land is there for those who want to join.
+    let mut door = tokio::time::interval(Duration::from_millis(5));
+    door.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut stopped = None;
     enum Turn {
         Mail(Option<ToGame>),
+        Door,
         Keep,
         Tick { sprint: bool },
     }
@@ -864,6 +868,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             None => tokio::select! {
                 msg = rx.recv() => Turn::Mail(msg),
                 _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => Turn::Keep,
+                _ = door.tick(), if sim.land.at_the_door() => Turn::Door,
                 // Plugin timers keep running while nobody is online (the game itself waits).
                 // With nobody online the game runs for pause_when_empty_seconds, then only plugin
                 // timers and profilers keep the loop going.
@@ -939,6 +944,13 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                             }
                         }
                     }
+                }
+            }
+            Turn::Door => {
+                sim.cmd.control.begin();
+                if sim.let_in() {
+                    sim.flush_chat();
+                    sim.players.ring(None);
                 }
             }
             Turn::Keep => {
@@ -2737,8 +2749,10 @@ impl Sim {
             self.post_process_chunks();
             self.send_block_changes();
         }
-        let ids: Vec<i32> = self.players.keys().copied().collect();
-        for id in ids {
+        // (As they came into the level, like all entities.)
+        let mut here: Vec<_> = self.players.values().map(|p| (p.level_place(), p.snap.id)).collect();
+        here.sort_unstable();
+        for (_, id) in here {
             if self.has_land(id) {
                 self.player_in_level(id);
             }
@@ -2784,7 +2798,9 @@ impl Sim {
         let mut turns = Vec::with_capacity(levels.len());
         for &d in levels {
             self.enter(d);
-            let ids: Vec<i32> = self.players.keys().copied().collect();
+            // (The order of the connections: who joined first takes what two could take.)
+            let mut ids: Vec<i32> = self.players.keys().copied().collect();
+            ids.sort_unstable();
             if !ids.is_empty() {
                 turns.push((d, ids));
             }
@@ -5194,10 +5210,11 @@ impl Sim {
         let mut events = Vec::new();
         // Items someone threw: who took them, who threw them, and the stack.
         let mut thrown: Vec<(i32, Uuid, ItemStack)> = Vec::new();
-        for p in self.players.values_mut() {
-            if p.dead || p.gamemode == 3 {
-                continue;
-            }
+        let mut takers: Vec<i32> = self.players.values().filter(|p| !p.dead && p.gamemode != 3).map(|p| p.snap.id).collect();
+        // (Who joined first has their turn first.)
+        takers.sort_unstable();
+        for id in takers {
+            let Some(p) = self.players.get_mut(&id) else { continue };
             let body = p.bb();
             // `Player.aiStep`: a rider reaches around the mount too.
             let mount = p.vehicle.and_then(|v| match self.mobs.list.get(&v) {

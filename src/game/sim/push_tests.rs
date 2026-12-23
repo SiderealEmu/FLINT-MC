@@ -5,7 +5,7 @@
 use super::brain_tests::nbt;
 use super::hit_push_tests::{Rx, standing, ticks};
 use super::interact_tests::{drain, sounds, survival};
-use super::redstone_tests::{TestSim, st};
+use super::redstone_tests::{TestSim, sim, st};
 use super::*;
 use crate::game::mob::types_gen::id as ty;
 use crate::game::stance::pose;
@@ -310,4 +310,19 @@ fn too_many_in_one_place_hurt_a_player() {
         }
     }
     assert_eq!(t.players[&p].health, 14.0);
+}
+
+/// Players take their turns in the order in which they joined: what several could take goes to
+/// the first of them.
+#[test]
+fn the_first_to_join_takes_what_all_can_reach() {
+    let mut t = sim("first_takes");
+    let ids: Vec<i32> = (0..12).map(|_| environment_tests::join(&mut t, [0.5, -60.0, 0.5])).map(|p| p.0).collect();
+    for round in 0..4 {
+        t.spawn_entity([0.5, -60.0, 0.5], [0.0; 3], Body::Xp { value: 3, count: 1 });
+        t.players.values_mut().for_each(|p| p.xp_delay = 0);
+        t.pickups();
+        let score = |id: &i32| t.players[id].score;
+        assert_eq!(ids.iter().map(score).collect::<Vec<_>>()[..3], [3 * (round + 1), 0, 0]);
+    }
 }

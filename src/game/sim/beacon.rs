@@ -23,31 +23,72 @@ pub(super) fn sound(pos: [i32; 3], java: &'static str) -> Event {
 impl Sim {
     pub(super) fn tick_beacon(&mut self, pos: [i32; 3]) {
         let [x, y, z] = pos;
-        {
-            let Some(c) = self.containers.get_mut(&pos) else { return };
-            let Some(Machine::Beacon(b)) = &mut c.machine else { return };
-            if !b.checked {
-                b.checked = true;
-                if self.world.block_entity(x, y, z).is_none() {
-                    // A new beacon: give it a block entity, so it ticks again after a restart.
-                    c.machine_dirty = true;
-                }
+        let Some(c) = self.containers.get_mut(&pos) else { return };
+        let Some(Machine::Beacon(b)) = &mut c.machine else { return };
+        if !b.checked {
+            b.checked = true;
+            if self.world.block_entity(x, y, z).is_none() {
+                // A new beacon: give it a block entity, so it ticks again after a restart.
+                c.machine_dirty = true;
             }
         }
-        if self.world.game_time() % 80 != 0 {
+        let check = b.check;
+        let Some((surface, last, free)) = self.follow_beam(pos, check) else { return };
+        let Some(c) = self.containers.get_mut(&pos) else { return };
+        let Some(Machine::Beacon(b)) = &mut c.machine else { return };
+        b.check = Some((last, free));
+        let (prev, lit) = (b.levels, b.beam);
+        if self.world.game_time() % 80 == 0 {
+            self.beacon_count(pos, lit);
+        }
+        if last < surface {
             return;
         }
-        let beam = self.beam_reaches_sky(pos);
+        // Followed to the top. (Only now a beacon goes on or off for those who hear it: one
+        // whose levels changed while the beam was still on its way says nothing.)
+        let Some(c) = self.containers.get_mut(&pos) else { return };
+        let Some(Machine::Beacon(b)) = &mut c.machine else { return };
+        (b.check, b.beam) = (None, free);
+        let now = b.levels;
+        self.beacon_switched(pos, prev, now);
+    }
+
+    /// Ten more blocks of the beam (the first half of `BeaconBlockEntity.tick`): the first
+    /// free height of the column, how far it was followed, and whether it is free up to there.
+    fn follow_beam(&self, [x, y, z]: [i32; 3], check: Option<(i32, bool)>) -> Option<(i32, i32, bool)> {
+        let r = registry();
+        self.world.with_loaded_chunk(crate::world::ChunkPos::of_block(x, z), |c| {
+            let surface = c.top(crate::world::chunk::HM_WORLD_SURFACE, x, z);
+            let (mut last, mut free) = check.unwrap_or((y - 1, false));
+            for _ in 0..10 {
+                let at = last + 1;
+                if at > surface {
+                    break;
+                }
+                // (The beacon itself is where the beam begins.)
+                let s = c.at(x, at, z);
+                free = at == y || free && (r.info(s).dampening < 15 || r.block_of(s).name == "bedrock");
+                if !free {
+                    last = surface;
+                    break;
+                }
+                last = at;
+            }
+            (surface, last, free)
+        })
+    }
+
+    /// Every four seconds: the levels, and what the beacon gives.
+    fn beacon_count(&mut self, pos: [i32; 3], beam: bool) {
+        // A blocked beam leaves the levels as they were (vanilla only recounts with a beam).
         let levels = beam.then(|| self.pyramid_levels(pos));
         let Some(c) = self.containers.get_mut(&pos) else { return };
         let Some(m @ Machine::Beacon(_)) = &mut c.machine else { return };
         let Machine::Beacon(b) = m else { return };
         let prev = b.levels;
-        // A blocked beam leaves the levels as they were (vanilla only recounts with a beam).
         if let Some(l) = levels {
             b.levels = l;
         }
-        b.beam = beam;
         let (now, primary, secondary) = (b.levels, b.primary, b.secondary);
         if now != prev {
             c.machine_dirty = true;
@@ -58,6 +99,11 @@ impl Sim {
             self.beacon_effects(pos, now, primary, secondary);
             self.broadcast_near(pos_f(pos), 16.0, sound(pos, AMBIENT));
         }
+    }
+
+    /// The beacon goes on or off, for those around it.
+    fn beacon_switched(&mut self, pos: [i32; 3], prev: i32, now: i32) {
+        let [x, y, z] = pos;
         if prev == 0 && now > 0 {
             self.broadcast_near(pos_f(pos), 16.0, sound(pos, ACTIVATE));
             // `ConstructBeaconTrigger` for the players (not spectators) whose box touches
@@ -77,16 +123,6 @@ impl Sim {
         } else if prev > 0 && now == 0 {
             self.broadcast_near(pos_f(pos), 16.0, sound(pos, DEACTIVATE));
         }
-    }
-
-    /// Whether nothing opaque stands between the beacon and the sky (bedrock lets the beam
-    /// through, as in vanilla; glass and stained glass colour it).
-    fn beam_reaches_sky(&self, [x, y, z]: [i32; 3]) -> bool {
-        let r = registry();
-        (y + 1..self.dim().max_y()).all(|by| {
-            let s = self.world.get_block(x, by, z);
-            r.info(s).dampening < 15 || r.block_of(s).name == "bedrock"
-        })
     }
 
     /// Vanilla `updateBase`: how many complete layers of beacon base blocks lie under it.

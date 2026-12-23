@@ -54,7 +54,7 @@ impl Sim {
         let tree = own.as_deref().unwrap_or_else(|| tree());
         let ctx = ParseCtx::new(src.level).with_selectors(self.may_select(src));
         let at = dispatch::spot(tree, line, &ctx);
-        let args = Args { tree, st: &at.stage };
+        let args = Args { st: &at.stage };
         let input: Vec<char> = line.chars().collect();
         let mut all = Vec::new();
         for &child in &tree.node(at.parent).children {

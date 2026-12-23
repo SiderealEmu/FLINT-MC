@@ -3,11 +3,12 @@
 
   python3 command_speed.py pack <world folder>...     write the pack (before the servers start,
                                                       or /reload after it)
-  python3 command_speed.py <vanilla rcon> <flint rcon> [-r rounds] [-c case,...]
+  python3 command_speed.py <vanilla rcon> <flint rcon> [-r rounds] [-c case,...] [-x 8]
 
 Both servers: flat world, RCON password `parity`, `pause_when_empty_seconds` 0. A case is a
 function of a few lines that runs many times in a row; a round runs each case once, and the
-fastest round counts (Java compiles while it runs, so give it 12 or more).
+fastest round counts (Java compiles while it runs, so give it 12 or more). `-x 8` runs everything
+eight times in a round and divides: the stopwatch counts whole milliseconds.
 """
 import json, os, sys
 
@@ -77,7 +78,8 @@ def write(world):
     for name, (lines, times) in CASES.items():
         fn(f'{name}/body', lines)
         fn(f'{name}/hundred', [f'function {NS}:{name}/body'] * 100)
-        fn(f'{name}/run', ['stopwatch restart speed:w'] + [f'function {NS}:{name}/hundred'] * times + ['return run stopwatch query speed:w 1000'])
+        for more, suffix in ((1, ''), (8, '8')):
+            fn(f'{name}/run{suffix}', ['stopwatch restart speed:w'] + [f'function {NS}:{name}/hundred'] * times * more + ['return run stopwatch query speed:w 1000'])
     files[f'data/{NS}/predicate/grounded.json'] = json.dumps({'type': 'minecraft:entity_properties', 'entity': 'this', 'predicate': {'flags': {'is_on_ground': False}}})
     files[f'data/{NS}/predicate/chance.json'] = json.dumps({'type': 'minecraft:random_chance', 'chance': 0.5})
     for path, text in files.items():
@@ -95,6 +97,7 @@ def main():
     ports = [int(sys.argv[1]), int(sys.argv[2])]
     opts = dict(zip(sys.argv[3::2], sys.argv[4::2]))
     rounds = int(opts.get('-r', 12))
+    more = 8 if opts.get('-x') == '8' else 1
     cases = opts['-c'].split(',') if '-c' in opts else list(CASES)
     import re
     out = []
@@ -107,7 +110,7 @@ def main():
         best = {}
         for _ in range(rounds):
             for c in cases:
-                said = r.cmd(f'execute store result score #time speed run function speed:{c}/run')
+                said = r.cmd(f'execute store result score #time speed run function speed:{c}/run{more if more > 1 else ""}')
                 got = re.search(r'has (-?\d+)', r.cmd('scoreboard players get #time speed'))
                 if not got:
                     sys.exit(f'{port} {c}: {said}')
@@ -115,9 +118,9 @@ def main():
         out.append(best)
     print(f'{"case":12} {"commands":>9} {"vanilla ms":>11} {"flint ms":>9}  flint/vanilla')
     for c in cases:
-        a, b = (o[c] for o in out)
+        a, b = (o[c] / more for o in out)
         n = (len(CASES[c][0]) + 1) * CASES[c][1] * 100
-        print(f'{c:12} {n:9} {a:11} {b:9}  {b / max(a, 1):.2f}')
+        print(f'{c:12} {n:9} {a:11.1f} {b:9.1f}  {b / max(a, 1 / more):.2f}')
 
 
 main()

@@ -1845,8 +1845,7 @@ fn living_fall_damage(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: Da
 
 /// `Entity.updateFluidInteraction`, for entities that run it from their own tick instead
 /// of `baseTick` (minecarts, after they moved).
-pub fn update_fluid_interaction(m: &mut Mob, cx: &mut Cx) {
-    let first = m.age <= 1;
+pub fn update_fluid_interaction(m: &mut Mob, cx: &mut Cx, first: bool) {
     update_fluids(m, cx, first);
 }
 
