@@ -244,7 +244,7 @@ impl Synced {
 }
 
 /// A mob's data with change tracking; readers get cheap shared snapshots.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Data {
     cur: Arc<Synced>,
     /// Ids changed since the last `take_dirty`.
@@ -258,6 +258,10 @@ pub struct Data {
     /// or `wobble` changed since the last `take_dirty` (only Bedrock needs to hear).
     pub riding_dirty: bool,
 }
+
+crate::clone_fields!(Data {
+    cur, dirty, before, riding_dirty,
+});
 
 impl Data {
     pub fn new(ty: u16) -> Data {

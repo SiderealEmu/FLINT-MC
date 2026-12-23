@@ -4,6 +4,7 @@
 //! see its target and not reach it. What it hits freezes for three seconds. It walks through
 //! powder snow unhindered, never freezes, and drowns into a plain zombie (see `zombie.rs`).
 
+use crate::game::mob::scene::Kinds;
 use super::super::blocks::PathType;
 use super::super::goal::Goal;
 use super::super::goals::basic::RandomStroll;
@@ -62,9 +63,9 @@ pub fn goals(m: &mut Mob) {
     m.ai.goals.add(3, RandomStroll::new(1.0));
     m.ai.targets.add(1, HurtByTarget::new().alert_others_except(|t| t == ty::ZOMBIFIED_PIGLIN));
     m.ai.targets.add(2, NearestAttackableTarget::players(true));
-    m.ai.targets.add(3, NearestAttackableTarget::of(villager, false));
-    m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true));
-    m.ai.targets.add(5, NearestAttackableTarget::of(baby_turtle_on_land, true).interval(10));
+    m.ai.targets.add(3, NearestAttackableTarget::of(villager, false).only(Kinds::Is(super::super::types_gen::base::ABSTRACTVILLAGER)));
+    m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true).only(Kinds::One(ty::IRON_GOLEM)));
+    m.ai.targets.add(5, NearestAttackableTarget::of(baby_turtle_on_land, true).only(Kinds::One(ty::TURTLE)).interval(10));
 }
 
 /// `populateDefaultEquipmentSlots`: one in four holds an ice ball, none wears armour.
@@ -104,6 +105,7 @@ fn should_throw(m: &mut Mob, cx: &Cx) -> bool {
 }
 
 /// `RangedZombieRangedAttackGoal`.
+#[derive(Clone)]
 struct ThrowIceBalls(RangedAttack);
 
 impl Goal for ThrowIceBalls {

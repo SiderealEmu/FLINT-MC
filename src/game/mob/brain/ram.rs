@@ -58,6 +58,7 @@ impl Rammer {
 
 // ----- lining up -----
 
+#[derive(Clone)]
 struct Candidate {
     start: [i32; 3],
     /// Where the target stood when the spot was chosen.
@@ -65,6 +66,7 @@ struct Candidate {
     target: i32,
 }
 
+#[derive(Clone)]
 struct Prepare {
     how: Rammer,
     reached: Option<u64>,
@@ -165,6 +167,7 @@ impl Run for Prepare {
 
 // ----- the charge -----
 
+#[derive(Clone)]
 struct Ram {
     how: Rammer,
     direction: [f64; 2],

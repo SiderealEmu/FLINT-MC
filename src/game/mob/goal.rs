@@ -15,7 +15,7 @@ pub mod flag {
 
 /// A vanilla goal. `can_use` and `can_continue` may update the goal's own state (most pick
 /// a target there), as vanilla's do.
-pub trait Goal: Send + Any {
+pub trait Goal: Send + Any + CopyGoal {
     fn flags(&self) -> u8 {
         0
     }
@@ -36,6 +36,40 @@ pub trait Goal: Send + Any {
     fn as_any_mut(&mut self) -> &mut dyn Any;
     fn name(&self) -> &'static str {
         std::any::type_name::<Self>()
+    }
+}
+
+/// A goal can be copied with all it remembers, for a mob that is thought ahead
+/// (`sim/ahead.rs`). `#[derive(Clone)]` on the goal is all it takes.
+pub trait CopyGoal {
+    fn copied(&self) -> Box<dyn Goal>;
+    /// The same into one that is there already: as a rule of the same type, so that nothing has
+    /// to be allocated.
+    fn copy_to(&self, to: &mut Box<dyn Goal>);
+    fn any(&mut self) -> &mut dyn std::any::Any;
+}
+
+impl<G: Goal + Clone> CopyGoal for G {
+    fn copied(&self) -> Box<dyn Goal> {
+        Box::new(self.clone())
+    }
+    fn copy_to(&self, to: &mut Box<dyn Goal>) {
+        match (**to).any().downcast_mut::<G>() {
+            Some(to) => to.clone_from(self),
+            None => *to = self.copied(),
+        }
+    }
+    fn any(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Clone for Box<dyn Goal> {
+    fn clone(&self) -> Self {
+        (**self).copied()
+    }
+    fn clone_from(&mut self, from: &Self) {
+        (**from).copy_to(self);
     }
 }
 
@@ -68,6 +102,10 @@ struct Wrapped {
     goal: Box<dyn Goal>,
 }
 
+crate::clone_fields!(Wrapped {
+    prio, running, goal,
+});
+
 /// Goals by priority and the controls each running one holds.
 #[derive(Default)]
 pub struct GoalSelector {
@@ -76,6 +114,10 @@ pub struct GoalSelector {
     locked: [Option<u16>; 4],
     disabled: u8,
 }
+
+crate::clone_fields!(GoalSelector {
+    goals, locked, disabled,
+});
 
 impl GoalSelector {
     pub fn add(&mut self, prio: i32, goal: impl Goal) {
@@ -248,6 +290,10 @@ pub struct Ai {
     pub mind: super::brain::Mind,
     pub brain: Option<Box<super::brain::Brain>>,
 }
+
+crate::clone_fields!(Ai {
+    goals, targets, nav, mover, look, jump, body, malus, seen, unseen, mind, brain,
+});
 
 impl Ai {
     /// Whether another mob of the kind has the same goals (they depend on its saved data).

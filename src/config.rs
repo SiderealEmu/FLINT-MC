@@ -39,6 +39,10 @@ pub struct Config {
     pub generate_structures: bool,
     /// Threads generating terrain; 0 = one fewer than the CPU cores.
     pub generation_threads: usize,
+    /// Mobs think side by side on several cores (sim/ahead.rs); off: one core does it all.
+    pub multi_core_ticking: bool,
+    /// Threads a tick may use then, the game's own among them; 0 = one for each core (at most 12).
+    pub tick_threads: usize,
     /// Permission level `/op` gives (1-4), like vanilla's op-permission-level.
     pub op_permission_level: u8,
     /// Permission level of functions (1-4).
@@ -505,6 +509,8 @@ impl Default for Config {
             generator_settings: "{}".into(),
             generate_structures: true,
             generation_threads: 0,
+            multi_core_ticking: true,
+            tick_threads: 0,
             online_mode: true,
             op_permission_level: 4,
             function_permission_level: 2,
@@ -627,6 +633,11 @@ generator_settings = "{}"
 generate_structures = true
 # Threads that generate terrain; 0 = one fewer than the CPU cores.
 generation_threads = 0
+# Use several CPU cores for each tick of a world: mobs think side by side. The world does
+# exactly the same with it on or off. false = one core does it all.
+multi_core_ticking = true
+# How many threads a tick may use then; 0 = one for each core (at most 12).
+tick_threads = 0
 # Check accounts with Mojang (Java) and Xbox Live (Bedrock) and encrypt traffic, like
 # vanilla. Set to false only on a LAN or behind a proxy that authenticates players.
 online_mode = true

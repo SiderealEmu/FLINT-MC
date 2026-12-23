@@ -1,5 +1,6 @@
 //! Attack and flee goals: `MeleeAttackGoal`, `LeapAtTargetGoal`, `AvoidEntityGoal`.
 
+use crate::game::mob::scene::Kinds;
 use super::super::goal::{Goal, adjusted, flag, reduced};
 use super::super::path::Path;
 use super::super::scene::Ent;
@@ -46,6 +47,11 @@ pub struct MeleeAttack {
     on_start: Option<fn(&mut Mob)>,
     on_stop: Option<fn(&mut Mob)>,
 }
+
+crate::clone_fields!(MeleeAttack {
+    speed, follow_unseen, interval, path, pathed, recalc, next_attack, last_can_use, raise_arms, spider, only_if, start_if, perform, on_start,
+    on_stop,
+});
 
 impl MeleeAttack {
     pub fn new(speed: f64, follow_unseen: bool) -> MeleeAttack {
@@ -239,6 +245,7 @@ impl Goal for MeleeAttack {
 }
 
 /// `LeapAtTargetGoal`: jump at a target 2 to 4 blocks away.
+#[derive(Clone)]
 pub struct LeapAtTarget {
     pub yd: f32,
     target: [f64; 3],
@@ -295,13 +302,23 @@ pub struct AvoidEntity {
     pub only_if: Option<fn(&Mob) -> bool>,
     /// Asked only when the goal would start (`PandaAvoidGoal`, `RabbitAvoidEntityGoal`).
     pub start_if: Option<fn(&Mob) -> bool>,
+    kinds: Kinds,
     avoid: Option<i32>,
     path: Option<Path>,
 }
 
+crate::clone_fields!(AvoidEntity {
+    kind, max_dist, walk, sprint, clear_target, only_if, start_if, kinds, avoid, path,
+});
+
 impl AvoidEntity {
     pub fn new(kind: fn(&Mob, &Cx, &Ent) -> bool, max_dist: f32, walk: f64, sprint: f64) -> AvoidEntity {
-        AvoidEntity { kind, max_dist, walk, sprint, clear_target: false, only_if: None, start_if: None, avoid: None, path: None }
+        AvoidEntity { kind, max_dist, walk, sprint, clear_target: false, only_if: None, start_if: None, kinds: Kinds::Any, avoid: None, path: None }
+    }
+    /// Whom `kind` can mean at all, by type: others are not even looked at.
+    pub fn only(mut self, kinds: Kinds) -> Self {
+        self.kinds = kinds;
+        self
     }
     pub fn clearing_target(mut self) -> Self {
         self.clear_target = true;
@@ -337,10 +354,12 @@ impl Goal for AvoidEntity {
         let d = self.max_dist as f64;
         let area = m.bb().inflate(d, 3.0, d);
         let cond = Targeting::combat().range(d);
+        #[cfg(test)]
+        cx.scene.check_kinds(&area, self.kinds, |e| (self.kind)(m, cx, e));
         let mut cands: Vec<(f64, Ent)> = cx
             .scene
-            .near(&area)
-            .filter(|e| e.id != m.id && e.bb.intersects(&area) && !e.has(Ent::CREATIVE) && !e.has(Ent::SPECTATOR) && (self.kind)(m, cx, e))
+            .search(&area, self.kinds)
+            .filter(|e| e.id != m.id && !e.has(Ent::CREATIVE) && !e.has(Ent::SPECTATOR) && (self.kind)(m, cx, e))
             .map(|e| (e.dist_sqr(m.pos), e.clone()))
             .collect();
         cands.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -387,6 +406,7 @@ impl Goal for AvoidEntity {
 
 
 /// `OcelotAttackGoal`: cats and ocelots stalk their target, sprint in close and bite.
+#[derive(Clone)]
 pub struct OcelotAttack {
     target: Option<i32>,
     attack_time: i32,

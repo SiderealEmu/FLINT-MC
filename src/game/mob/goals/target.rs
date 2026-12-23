@@ -1,6 +1,7 @@
 //! Target goals (vanilla `net.minecraft.world.entity.ai.goal.target`): who a mob decides to
 //! attack. They only set `Mob.target`; attack goals (melee, ranged) act on it.
 
+use crate::game::mob::scene::Kinds;
 use super::super::goal::{Goal, flag, reduced};
 use super::super::scene::Ent;
 use super::super::types_gen::attr;
@@ -114,6 +115,7 @@ fn block_of(p: [f64; 3]) -> [i32; 3] {
 pub type Selector = fn(&Mob, &Cx, &Ent) -> bool;
 
 /// `NearestAttackableTargetGoal` (players, or entities of some types).
+#[derive(Clone)]
 pub struct NearestAttackableTarget {
     pub base: TargetBase,
     pub players: bool,
@@ -128,6 +130,7 @@ pub struct NearestAttackableTarget {
     pub dark_only: bool,
     /// `targetType` `LivingEntity`: players count too, found among the entities around.
     pub living: bool,
+    kinds: Kinds,
 }
 
 impl NearestAttackableTarget {
@@ -152,7 +155,13 @@ impl NearestAttackableTarget {
             non_tame: false,
             dark_only: false,
             living: false,
+            kinds: Kinds::Any,
         }
+    }
+    /// Whom `kind` can mean at all, by type: others are not even looked at.
+    pub fn only(mut self, kinds: Kinds) -> Self {
+        self.kinds = kinds;
+        self
     }
     pub fn interval(mut self, ticks: i32) -> Self {
         self.interval = reduced(ticks);
@@ -200,7 +209,9 @@ impl NearestAttackableTarget {
             cx.scene.players().filter(|e| self.matches(m, cx, e)).map(|e| (e.dist_sqr(from), e.clone())).collect()
         } else {
             let area = m.bb().inflate(d, d, d);
-            cx.scene.near(&area).filter(|e| e.id != m.id && e.bb.intersects(&area) && self.matches(m, cx, e)).map(|e| (e.dist_sqr(from), e.clone())).collect()
+            #[cfg(test)]
+            cx.scene.check_kinds(&area, self.kinds, |e| self.matches(m, cx, e));
+            cx.scene.search(&area, self.kinds).filter(|e| e.id != m.id && self.matches(m, cx, e)).map(|e| (e.dist_sqr(from), e.clone())).collect()
         };
         // getNearestEntity keeps the first of equal distances, in list order.
         cands.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -253,6 +264,7 @@ impl Goal for NearestAttackableTarget {
 pub type TypeFilter = fn(u16) -> bool;
 
 /// `HurtByTargetGoal`: hit back whoever hurt the mob, maybe calling others of its type.
+#[derive(Clone)]
 pub struct HurtByTarget {
     pub base: TargetBase,
     pub ignore_damage: Option<TypeFilter>,
@@ -294,7 +306,7 @@ impl HurtByTarget {
         let p = m.pos;
         let area = Aabb { min: p, max: [p[0] + 1.0, p[1] + 1.0, p[2] + 1.0] }.inflate(within, 10.0, within);
         let mut alerted = Vec::new();
-        for o in cx.scene.near(&area) {
+        for o in cx.scene.search(&area, Kinds::One(m.ty)) {
             if o.id == m.id || o.ty != m.ty || !o.bb.intersects(&area) || o.has(Ent::SPECTATOR) || o.target.is_some() {
                 continue;
             }
@@ -363,6 +375,7 @@ impl Goal for HurtByTarget {
 
 /// `OwnerHurtByTargetGoal` (`by` true) and `OwnerHurtTargetGoal` (`by` false): a tamed
 /// animal goes for whatever hurt its owner, or whatever its owner hurt.
+#[derive(Clone)]
 pub struct OwnerTarget {
     pub base: TargetBase,
     pub by: bool,
@@ -407,7 +420,7 @@ impl Goal for OwnerTarget {
             return false;
         }
         // `Wolf.wantsToAttack`: not a player its owner may not harm (`canHarmPlayer`).
-        let teams = &cx.scene.teams;
+        let teams = cx.scene.teams();
         if t.player && owner.player && m.ty == super::super::types_gen::id::WOLF && !(teams.pvp && teams.may_harm(&owner.team, &t.team)) {
             return false;
         }
@@ -433,6 +446,7 @@ impl Goal for OwnerTarget {
 
 /// `ResetUniversalAngerTargetGoal`: with the universal_anger rule, a hit from a player
 /// makes the mob (and others of its type) angry at every player instead of that one.
+#[derive(Clone)]
 pub struct ResetUniversalAnger {
     pub alert_others: bool,
     last: u32,
@@ -458,7 +472,7 @@ impl Goal for ResetUniversalAnger {
             let p = m.pos;
             let area = Aabb { min: p, max: [p[0] + 1.0, p[1] + 1.0, p[2] + 1.0] }.inflate(within, 10.0, within);
             let others: Vec<i32> =
-                cx.scene.near(&area).filter(|o| o.id != m.id && o.ty == m.ty && o.bb.intersects(&area) && !o.has(Ent::SPECTATOR)).map(|o| o.id).collect();
+                cx.scene.search(&area, Kinds::One(m.ty)).filter(|o| o.id != m.id && o.ty == m.ty && o.bb.intersects(&area) && !o.has(Ent::SPECTATOR)).map(|o| o.id).collect();
             for id in others {
                 cx.push(Action::RefreshUniversalAnger { id });
             }

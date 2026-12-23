@@ -175,6 +175,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         far: cfg.far_terrain.options(),
         generator_settings: Some(generator_settings),
     };
+    game::crew::set_threads(if cfg.multi_core_ticking { cfg.tick_threads } else { 1 });
     let prepared = world::World::prepare(std::path::Path::new(&cfg.world), &gen_opts);
     if cfg.bedrock.enabled {
         bedrock::warm(&cfg);

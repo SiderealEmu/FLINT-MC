@@ -56,6 +56,7 @@ fn target_ent(m: &Mob, cx: &Cx) -> Option<Ent> {
 }
 
 /// `BlazeAttackGoal`.
+#[derive(Clone)]
 struct BlazeAttack {
     step: i32,
     time: i32,

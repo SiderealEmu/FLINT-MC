@@ -191,6 +191,7 @@ fn set_dashing(m: &mut Mob, on: bool) {
 // ----- the brain -----
 
 /// `CamelAi.RandomSitting`: after twenty seconds one way, it may sit down or get up.
+#[derive(Clone)]
 struct RandomSitting;
 
 impl Run for RandomSitting {
