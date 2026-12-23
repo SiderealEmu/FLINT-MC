@@ -45,7 +45,7 @@ fn turn_model(e: &mut mob::Mob, look: &Look, angle: f32, glide: u32) {
     e.data.force(dmeta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS, DataValue::Int(0));
 }
 
-/// Glowing plugin blocks of one chunk section that plain Java clients need light for
+/// Plugin blocks of one chunk section that plain Java clients need light for
 /// (`Sim::plugin_glow_keep`): a single block, or the box around all of a section's when
 /// there are many.
 struct Glow {
@@ -68,18 +68,17 @@ fn section_glows(world: &World, sx: i32, sy: i32, sz: i32) -> Vec<Glow> {
     let Some(chunk) = world.chunk_if_loaded(ChunkPos { x: sx, z: sz }) else { return Vec::new() };
     let blocks = &chunk.sections[si as usize].blocks;
     let any = match blocks {
-        Blocks::Single(s) => hidden_glow(*s) > 0,
-        Blocks::Paletted { palette, .. } => palette.iter().any(|&s| hidden_glow(s) > 0),
+        Blocks::Single(s) => hidden_glow(*s).is_some(),
+        Blocks::Paletted { palette, .. } => palette.iter().any(|&s| hidden_glow(s).is_some()),
     };
     if !any {
         return Vec::new();
     }
     let mut out: Vec<Glow> = Vec::new();
     for i in 0..4096usize {
-        let light = hidden_glow(blocks.get(i)) as i32;
-        if light > 0 {
+        if let Some((faintest, brightest)) = hidden_glow(blocks.get(i)) {
             let at = [sx * 16 + (i & 15) as i32, sy * 16 + (i >> 8) as i32, sz * 16 + ((i >> 4) & 15) as i32];
-            out.push(Glow { lo: at, hi: at, faintest: light, brightest: light });
+            out.push(Glow { lo: at, hi: at, faintest: faintest as i32, brightest: brightest as i32 });
         }
     }
     // Many in one section (a wall of them): one box around them all keeps the work per
@@ -789,9 +788,12 @@ impl Sim {
     /// for the block's surroundings goes out again (`Event::BlockLight`, which Java
     /// connections pass on; Bedrock clients know the block and its light).
     ///
+    /// (The same goes for a block that is shown as a lantern and gives less light than one: the
+    /// client lights it anew whenever the light around it goes out.)
+    ///
     /// A change at Manhattan distance `d` can wipe a light of level `l` only when
     /// `l <= 15 - d`, so this reads up to 14 blocks around a change. It changes nothing
-    /// in the world, and costs nothing when no plugin block glows.
+    /// in the world, and costs nothing when there is no such block.
     pub(super) fn plugin_glow_keep(&mut self, changed: &[[i32; 3]]) {
         let Some(faintest) = crate::data::java_blocks::faintest_glow() else { return };
         let reach = 15 - faintest as i32;

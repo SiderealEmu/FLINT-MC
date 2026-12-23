@@ -7,7 +7,7 @@
 
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
-use crate::data::items::{block_extra, tags};
+use crate::data::items::{PANEL, block_extra, tags};
 use crate::world::World;
 
 mod plants;
@@ -285,7 +285,7 @@ fn support_dir(state: u16) -> Option<u8> {
     match cls {
         "TorchBlock" | "RedstoneTorchBlock" | "CandleBlock" | "CarpetBlock" | "WoolCarpetBlock" | "PressurePlateBlock" | "WeightedPressurePlateBlock" | "RailBlock" | "PoweredRailBlock" | "DetectorRailBlock" | "RedstoneWireBlock" | "RepeaterBlock" | "ComparatorBlock" | "StandingSignBlock" | "BannerBlock" | "SnowLayerBlock" | "CoralPlantBlock" | "CoralFanBlock" | "BaseCoralPlantBlock" | "BaseCoralFanBlock" => Some(DOWN),
         "DoorBlock" | "WeatheringCopperDoorBlock" => (r.prop(state, "half") == Some("lower")).then_some(DOWN),
-        "WallTorchBlock" | "RedstoneWallTorchBlock" | "LadderBlock" | "WallSignBlock" | "WallBannerBlock" | "TripWireHookBlock" | "CocoaBlock" | "BaseCoralWallFanBlock" | "CoralWallFanBlock" => facing().map(opposite),
+        "WallTorchBlock" | "RedstoneWallTorchBlock" | "LadderBlock" | "WallSignBlock" | "WallBannerBlock" | "TripWireHookBlock" | "CocoaBlock" | "BaseCoralWallFanBlock" | "CoralWallFanBlock" | PANEL => facing().map(opposite),
         "ButtonBlock" | "LeverBlock" => match r.prop(state, "face") {
             Some("floor") => Some(DOWN),
             Some("ceiling") => Some(UP),
@@ -358,7 +358,7 @@ pub fn can_survive(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
         "LanternBlock" | "WeatheringLanternBlock" => survive::support_center(world, P { x: sx, y: sy, z: sz }, Dir::ALL[opposite(d) as usize]),
         "CeilingHangingSignBlock" => facts().sturdy_center(holder, Dir::Down),
         // `isSolid`.
-        "StandingSignBlock" | "BannerBlock" | "WallSignBlock" | "WallBannerBlock" => registry().info(below).has(flag::SOLID),
+        "StandingSignBlock" | "BannerBlock" | "WallSignBlock" | "WallBannerBlock" | PANEL => registry().info(below).has(flag::SOLID),
         // `Block.canSupportCenter`: a fence post, a wall or a glass pane's middle holds a
         // torch as well; pressure plates also sit on anything rigid.
         "TorchBlock" | "RedstoneTorchBlock" | "CandleBlock" => facts().sturdy_center(holder, Dir::Up),
@@ -661,8 +661,8 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             _ if r.prop(s, "axis").is_some() && cls != "NetherPortalBlock" => s = set(s, "axis", axis_name(face)),
             // A plugin block that turns faces the player: six ways as a dispenser does, or
             // four as a furnace does (`plugin::content`). Its stairs, doors and the like go by
-            // vanilla's rules.
-            _ if r.is_custom(s) && r.prop(s, "facing").is_some() && r.kin_of(r.block_index(s)).is_none() => {
+            // vanilla's rules, and what hangs on a wall as those of vanilla's do that hang there.
+            _ if cls != PANEL && r.is_custom(s) && r.prop(s, "facing").is_some() && r.kin_of(r.block_index(s)).is_none() => {
                 let six = r.block_of(s).props.iter().any(|p| p.values.len() == 6);
                 s = set(s, "facing", DIR_NAMES[opposite(if six { look_any(c) } else { h }) as usize]);
             }
@@ -764,7 +764,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 }
                 s = chosen?;
             }
-            "LadderBlock" | "TripWireHookBlock" | "CocoaBlock" => {
+            "LadderBlock" | "TripWireHookBlock" | "CocoaBlock" | PANEL => {
                 // Not in front of a ladder.
                 if cls == "LadderBlock" && !replace_clicked && class(clicked) == cls && r.prop(clicked, "facing") == Some(DIR_NAMES[face as usize]) {
                     return None;
@@ -1181,7 +1181,7 @@ pub fn shape_from(world: &World, [x, y, z]: [i32; 3], state: u16, d: u8, nb: u16
             survives()
         }
         // What hangs on a wall or lies against one looks at that side alone.
-        "LadderBlock" | "WallTorchBlock" | "WallSignBlock" | "WallBannerBlock" | "BaseCoralWallFanBlock" | "CoralWallFanBlock" | "ShelfMushroomBlock" | "AmethystClusterBlock" | "IceCrystalBlock" | "AbstractCrystalClusterBlock"
+        PANEL | "LadderBlock" | "WallTorchBlock" | "WallSignBlock" | "WallBannerBlock" | "BaseCoralWallFanBlock" | "CoralWallFanBlock" | "ShelfMushroomBlock" | "AmethystClusterBlock" | "IceCrystalBlock" | "AbstractCrystalClusterBlock"
             if facing().is_some_and(|f| d == opposite(f)) =>
         {
             survives()

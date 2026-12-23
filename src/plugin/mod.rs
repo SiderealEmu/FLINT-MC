@@ -26,6 +26,7 @@ pub mod doors;
 pub mod enchants;
 pub mod fences;
 pub mod flats;
+pub mod hung;
 pub mod in_hand;
 pub mod item_uses;
 pub mod land;

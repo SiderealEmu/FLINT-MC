@@ -9,7 +9,8 @@ pub(super) fn put_sound(b: &mut Vec<u8>, java: &str) {
         Some(id) => b.var(id + 1),
         None => {
             b.var(0); // a direct sound event: identifier, no fixed range
-            b.str(&format!("minecraft:{java}"));
+            // (That of a plugin's block may be a plugin's own.)
+            if java.contains(':') { b.str(java) } else { b.str(&format!("minecraft:{java}")) }
             b.bool(false);
         }
     }

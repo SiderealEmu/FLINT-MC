@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.75.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.76.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
 plugins.
 
@@ -1676,6 +1676,78 @@ content.block_with_cuts("gems", bricks, "ruby_brick", "Ruby Brick")
   a rail or rug shown as one may blink once when a player starts to dig it; it takes as long as
   it has to all the same.
 
+**What hangs, and what one climbs: ladders, chains, lanterns and boards.** The rigging example has
+one of each ([`rigging`](examples/rigging/src/lib.rs)):
+
+```rust
+// A chain of wool that players climb: a rope.
+.block(
+    CustomBlock::chain("rope", "Rope", include_bytes!("../assets/rope.png"))
+        .material(BlockMaterial::Wool)
+        .hardness(0.4)
+        .climbable(),
+)
+.block(CustomBlock::ladder("iron_ladder", "Iron Ladder", include_bytes!("../assets/iron_ladder.png")))
+.block(CustomBlock::lantern("ember_lantern", "Ember Lantern", include_bytes!("../assets/ember_lantern.png")).light(9))
+// A gauge that hangs on a wall and shows how full a chest is.
+.block(
+    CustomBlock::panel("gauge", "Gauge", include_bytes!("../assets/gauge_empty.png")).property(
+        "level",
+        [BlockValue::new("empty"), BlockValue::new("full").front(include_bytes!("../assets/gauge_full.png"))],
+    ),
+)
+```
+
+- Ladders, chains and lanterns are vanilla's in all but their look: a ladder hangs on the side of a
+  full block, a chain runs along the axis it is placed on and needs no hold, a lantern stands or
+  hangs, and all three let water in. Their states are vanilla's too:
+  `rigging:iron_ladder[facing=east,waterlogged=false]`, `rigging:rope[axis=y,waterlogged=false]`,
+  `rigging:ember_lantern[hanging=true,waterlogged=false]`. They have one picture, no model, no
+  properties of their own and no recipes until you add some.
+- The pictures of a chain and a lantern are laid out as vanilla's. A chain's first three columns of
+  pixels are the links seen from one side, the next three those from the other. A lantern has its
+  lid and its glass from the side in the upper left corner (4 by 2 and 6 by 7 pixels), their ends
+  below them, and the chain in the columns 12 to 14. The items are flat pictures cut out of these;
+  `item_texture(png)` gives another one.
+- `climbable()` lets players and mobs climb in a chain, or in a [plant](#plants-and-crops) one block
+  high that says so: a vine. A ladder needs no such word.
+- A board (`panel`) hangs on the side of a solid block, shows its front to who placed it and drops
+  when what it hangs on goes. It may have properties, a front, a model and light like any other
+  block, and water stands in it if it says `waterlogs()`. It is three sixteenths of a block deep.
+- Java has few places for these, all plugins of a server together: 4 chains, 4 lanterns, 75 looks of
+  what one climbs in (a ladder takes 4, a plant one for each of its states) and 39 looks of boards
+  for each way they face. A ladder, chain or lantern past that looks like vanilla's to Java players,
+  a board becomes a full block for everybody, and a climbing plant is left out; the server's log
+  says so. In water, ladders share the 25 places of rails.
+- Java players see them as spare states of cave vines, of waxed copper chains and lanterns, and of
+  crimson shelves. So a board has two ledges in the way, two sixteenths further out, at its top and
+  its foot, as a shelf has.
+- On Bedrock a plugin's ladders, ropes and vines are climbed by a part of blocks that Mojang still
+  calls experimental, so a server that has any of them turns on the experiment "Upcoming Creator
+  Features" for its Bedrock players. This has been tried with scripted clients only.
+
+**What a block sounds like.** As what it is made of (`material`), or as you say:
+
+```rust
+.block(
+    CustomBlock::new("bell_stone", "Bell Stone", include_bytes!("../assets/bell_stone.png")).sounds(
+        BlockSounds::new()
+            .breaks("minecraft:block.bell.resonate") // one of the game's
+            .places("gems:chime")                    // or one of your own
+            .steps("")                               // or none at all
+            .volume(0.6)
+            .pitch(1.4),
+    ),
+)
+```
+
+What you leave out stays as it is, but for the volume and the pitch, which are for all of them.
+`BlockSounds::all("gems:chime")` is the same sound for everything. `hits` is heard again and again
+while somebody digs the block, and `falls` when somebody falls onto it and is hurt. Players of both
+editions hear them, but for a Java player's own steps: those sound like steps on the vanilla block
+their game shows it as. (With the companion mod, all that a player does to the block themselves
+sounds like its material.)
+
 **Blocks that stand in water.** Water washes round a vanilla slab or fence; round a block of
 yours it does when you say `.waterlogs()`:
 
@@ -1882,7 +1954,7 @@ Good to know:
   also with an error. Vanilla items are named in full: `minecraft:diamond`.
 - A solid block whose picture has clear places gets a warning in the log: it probably
   wants `see_through()`.
-- Not yet: buttons and torches, shapes of your own to walk against, and a block's own behaviour
+- Not yet: buttons, levers and torches, shapes of your own to walk against, and a block's own behaviour
   beyond the events.
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
@@ -3705,6 +3777,8 @@ The [`examples/`](examples) folder shows all of this.
   boots that leap, blades that heal who swings them, a curse, and one for its own wand.
 - [`vats`](examples/vats/src/lib.rs) has two liquids: honey that holds on to who is in it, and acid that
   hurts, eats what is thrown in and makes two ingots of a piece of raw ore.
+- [`rigging`](examples/rigging/src/lib.rs) has ropes to climb that are let down block by block and come
+  down when they are cut, an iron ladder, a dim lantern, and gauges that show how full a chest is.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest

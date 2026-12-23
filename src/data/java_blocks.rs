@@ -56,12 +56,20 @@
 //!   in water, and swims. The picture around it is a little larger than that water. What flows
 //!   and what falls borrows what lies flat, and one wades through it. One past the last of them
 //!   looks like water.
+//! - A ladder, and a plant one climbs in, borrow what a client climbs in by itself: the tip of a
+//!   vine of the Nether or of the caves, whose age nobody sees. Nobody bumps into those. In water a
+//!   ladder borrows a kelp's, where a client swims up. A chain and a lantern borrow waxed copper
+//!   ones, four kinds each, and a client is told that one climbs on those that carry a chain that
+//!   says so (`climbed`).
+//! - A board on a wall borrows a shelf without redstone power: which of its neighbours it goes on
+//!   to shows only with it.
 //! - A block that is not drawn at all needs one state for all its ways that have one shape
 //!   (and one more in water).
 //!
 //! Without plugin blocks nothing is translated.
 
-use super::blocks::{BlockDef, Body, COVERED, Look, Opens, Registry, SIDES, Shape, Stand, registry};
+use super::blocks::{BlockDef, Body, COVERED, Custom, Look, Opens, Registry, SIDES, Shape, Stand, Turn, registry};
+use crate::net::buf::{DecodeError, Put, Reader};
 use std::sync::OnceLock;
 
 /// The vanilla block whose spare states carry solid plugin blocks.
@@ -175,8 +183,10 @@ fn like_carriers(shape: Shape) -> (&'static [&'static str], &'static [bool]) {
         Shape::Trapdoor(Opens::Iron) => (&["iron_trapdoor"], &[true]),
         Shape::Gate => (&GATES, &[true]),
         Shape::Pane => (&PANE_CARRIERS, &[true]),
+        Shape::Chain => (&CHAIN_CARRIERS, &[true]),
+        Shape::Lantern => (&LANTERN_CARRIERS, &[true]),
         Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::TallPlant | Shape::Fence | Shape::Wall => (&[], &[]),
-        Shape::Thin | Shape::Plate(_) | Shape::Rail(_) | Shape::Fluid => (&[], &[]),
+        Shape::Thin | Shape::Plate(_) | Shape::Rail(_) | Shape::Fluid | Shape::Ladder | Shape::Panel => (&[], &[]),
     }
 }
 
@@ -201,6 +211,31 @@ const PLANT_CARRIERS: [&str; 11] = [
 /// plates come first: a client takes a tripwire for gone at the first tap.)
 const FLAT_CARRIERS: [&str; 3] = ["light_weighted_pressure_plate", "heavy_weighted_pressure_plate", "tripwire"];
 const WET_FLAT_CARRIER: &str = "kelp";
+
+/// The ones that carry chains and lanterns.
+const CHAIN_CARRIERS: [&str; 4] = ["waxed_copper_chain", "waxed_exposed_copper_chain", "waxed_weathered_copper_chain", "waxed_oxidized_copper_chain"];
+const LANTERN_CARRIERS: [&str; 4] = ["waxed_copper_lantern", "waxed_exposed_copper_lantern", "waxed_weathered_copper_lantern", "waxed_oxidized_copper_lantern"];
+
+/// The ones that carry what one climbs in, the one that is easiest to point at first. (One of the
+/// caves with berries gives off light.)
+const VINE_CARRIERS: [&str; 3] = ["cave_vines", "twisting_vines", "weeping_vines"];
+
+/// The ones that carry boards on a wall, those people build least with first.
+const SHELF_CARRIERS: [&str; 13] = [
+    "crimson_shelf",
+    "warped_shelf",
+    "poplar_shelf",
+    "pale_oak_shelf",
+    "mangrove_shelf",
+    "bamboo_shelf",
+    "cherry_shelf",
+    "acacia_shelf",
+    "jungle_shelf",
+    "dark_oak_shelf",
+    "birch_shelf",
+    "spruce_shelf",
+    "oak_shelf",
+];
 
 /// The spare vanilla states that can carry one kind of plugin block state: blocks of a form,
 /// dry or in water.
@@ -227,8 +262,13 @@ pub enum Form {
     Like(Shape, usize),
     /// Fences and walls that go on to these of the four `SIDES`, one at least.
     Barrier([bool; 4]),
-    /// What lies flat on the ground: sheets, pressure plates and rails, and liquids.
+    /// What lies flat on the ground: sheets, pressure plates and rails, and liquids. In water
+    /// ladders too.
     Flat,
+    /// Ladders, and plants one climbs in.
+    Climbed,
+    /// Boards on a wall, by the way they face (an index into `Turn::Horizontal`'s).
+    Panel(usize),
 }
 
 /// The state of a fence or wall that one of its states is drawn as: a wall stands without a post
@@ -255,7 +295,16 @@ impl Pool {
             (_, Shape::Cube) => Form::Open,
             (_, Shape::Slab) => Form::Slab,
             (_, Shape::Rod) => Form::Rod(body.axis(stand.way)),
+            (_, Shape::Plant) if body.climbs => Form::Climbed,
             (_, Shape::Plant | Shape::TallPlant) => Form::Plant,
+            (_, Shape::Ladder) => {
+                if stand.wet {
+                    Form::Flat
+                } else {
+                    Form::Climbed
+                }
+            }
+            (_, Shape::Panel) => Form::Panel(stand.way),
             (_, Shape::Thin | Shape::Plate(_) | Shape::Rail(_)) => Form::Flat,
             (_, Shape::Fluid) => return Pool { form: Form::Flat, wet: body.shape.is_deep(stand.way) },
             (_, Shape::Fence | Shape::Wall) => match body.shape.joins(stand.way) {
@@ -284,6 +333,11 @@ impl Pool {
             Form::Flat if self.wet => 25,
             // Two plates that give 2 to 15, and the 64 tripwires that are tied less 16.
             Form::Flat => 2 * 14 + 48,
+            Form::Climbed if self.wet => 0,
+            // The ages of three vines but one of each.
+            Form::Climbed => VINE_CARRIERS.len() * 25,
+            // The ways a shelf can go on to its neighbours, but for the one alone.
+            Form::Panel(_) => SHELF_CARRIERS.len() * 3,
             Form::Rod(_) => ROD_CARRIERS.len() * 4,
             Form::Like(shape, _) => {
                 let (names, powers) = like_carriers(shape);
@@ -314,6 +368,11 @@ impl Pool {
             Form::Plant => Box::new(PLANT_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet)).filter(|&s| reg.prop(s, "attached") != Some("true"))),
             Form::Flat if wet => Box::new(spare(reg, WET_FLAT_CARRIER, false)),
             Form::Flat => Box::new(FLAT_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet)).filter(|&s| reg.prop(s, "attached") != Some("false"))),
+            Form::Climbed => Box::new(VINE_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet)).filter(|&s| reg.prop(s, "berries") != Some("true"))),
+            Form::Panel(way) => {
+                let facing = Turn::Horizontal.property().map(|(_, values, _)| values[way]);
+                Box::new(SHELF_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet)).filter(move |&s| reg.prop(s, "facing") == facing))
+            }
             Form::Like(shape, state) => {
                 let (names, powers) = like_carriers(shape);
                 let of = move |b: &BlockDef| powers.iter().map(|&p| b.base + shape.powered(state, p) as u16).collect::<Vec<_>>();
@@ -363,8 +422,8 @@ pub fn pools(body: Body) -> Vec<Pool> {
 }
 
 /// Whether a block finds a spare state for each of its looks: for those out of water, and for
-/// those in it. The two go together for all but what lies flat, which can have a look of its own
-/// on land alone.
+/// those in it. The two go together for all but ladders and what lies flat, which can have a look
+/// of their own on land alone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Room {
     pub dry: bool,
@@ -374,7 +433,7 @@ pub struct Room {
 /// Which of these blocks find a spare state for each of their looks: the first ones do. The
 /// others have a look of their own in none of their states. (Fences and walls come after all
 /// other blocks: they can take the last of the rods, but those cannot do without. So do plates and
-/// rails, which can take the last of what sheets lie on.)
+/// rails, which can take the last of what sheets lie on, and ladders, which climbing plants need.)
 pub fn find_room(blocks: &[Body]) -> Vec<Room> {
     let mut used = std::collections::BTreeMap::new();
     let mut take = |some: &[Pool]| {
@@ -391,10 +450,10 @@ pub fn find_room(blocks: &[Body]) -> Vec<Room> {
     };
     let mut out = vec![Room::default(); blocks.len()];
     let mut order: Vec<usize> = (0..blocks.len()).collect();
-    order.sort_by_key(|&k| blocks[k].shape.is_barrier() || matches!(blocks[k].shape, Shape::Plate(_) | Shape::Rail(_) | Shape::Fluid));
+    order.sort_by_key(|&k| blocks[k].shape.is_barrier() || matches!(blocks[k].shape, Shape::Plate(_) | Shape::Rail(_) | Shape::Fluid | Shape::Ladder));
     for k in order {
         let all = pools(blocks[k]);
-        out[k] = if blocks[k].shape.is_flat() {
+        out[k] = if blocks[k].shape.is_flat() || blocks[k].shape == Shape::Ladder {
             let (wet, dry): (Vec<Pool>, Vec<Pool>) = all.into_iter().partition(|pool| pool.wet);
             let dry = take(&dry);
             Room { dry, wet: dry && take(&wet) }
@@ -427,6 +486,10 @@ fn kept(reg: &Registry, carrier: &BlockDef, state: u16) -> u16 {
         if reg.prop(state, "power") == Some("0") { state } else { reg.with_prop(state, "power", "1") }
     } else if PLANT_CARRIERS.contains(&carrier.name) || carrier.name == WET_FLAT_CARRIER {
         carrier.default
+    } else if VINE_CARRIERS.contains(&carrier.name) {
+        reg.with_prop(state, "age", "0")
+    } else if SHELF_CARRIERS.contains(&carrier.name) {
+        if reg.prop(state, "powered") == Some("true") { state } else { reg.with_prop(state, "side_chain", "unconnected") }
     } else if reg.prop(state, "powered").is_some() {
         // A door, trapdoor or fence gate.
         reg.with_prop(state, "powered", "false")
@@ -527,25 +590,26 @@ pub fn shown(state: u16) -> u16 {
     }
 }
 
-/// The light a plugin block gives that a Java client does not know of, because the state
-/// it is shown gives less (a note block gives none): 0 for every other state.
+/// The light of a plugin block that a Java client has wrong, because the state it is shown gives
+/// less (a note block gives none) or more (a lantern gives all there is): the faintest there may be
+/// where it stands, and the brightest a client may take it for. None for every other state.
 #[inline]
-pub fn hidden_glow(state: u16) -> u8 {
+pub fn hidden_glow(state: u16) -> Option<(u8, u8)> {
     let reg = registry();
     if !reg.is_custom(state) {
-        return 0;
+        return None;
     }
-    let light = reg.info(state).emission;
-    if light > reg.info(shown(state)).emission { light } else { 0 }
+    let (light, taken) = (reg.info(state).emission, reg.info(shown(state)).emission);
+    (light != taken).then_some((light.max(1), light.max(taken)))
 }
 
-/// The faintest such light among the plugin blocks, or None when none of them glows:
+/// The faintest such light among the plugin blocks, or None when there is none of them:
 /// then no Java client ever needs light from the server.
 pub fn faintest_glow() -> Option<u8> {
     static T: OnceLock<Option<u8>> = OnceLock::new();
     *T.get_or_init(|| {
         let reg = registry();
-        (reg.vanilla_states..reg.state_count()).map(|s| hidden_glow(s as u16)).filter(|&l| l > 0).min()
+        (reg.vanilla_states..reg.state_count()).filter_map(|s| hidden_glow(s as u16)).map(|(faintest, _)| faintest).min()
     })
 }
 
@@ -557,8 +621,10 @@ fn variant(reg: &Registry, state: u16) -> String {
 /// A vanilla block that carries plugin blocks, for the resource pack.
 pub struct Carrier {
     pub name: &'static str,
-    /// The shape it has if it is put together from more than one model: a wall or a pane.
-    pub joined: Option<Shape>,
+    /// It is put together from more than one model: a wall, a pane or a shelf.
+    pub joined: bool,
+    /// Its properties, with their values.
+    properties: Vec<(&'static str, Vec<&'static str>)>,
     pub variants: Vec<Variant>,
 }
 
@@ -589,12 +655,7 @@ pub struct Model {
 /// with it, or not (`turns`).
 pub fn swing_model(shape: Shape, state: usize, turns: bool) -> (&'static str, (u32, u32)) {
     let is = |name: &str, value: &str| shape.says(state, name) == value;
-    let from_north = match shape.says(state, "facing") {
-        "east" => 90,
-        "south" => 180,
-        "west" => 270,
-        _ => 0,
-    };
+    let from_north = way_turned(shape.says(state, "facing"));
     let (open, top) = (is("open", "true"), is("half", "top"));
     match shape {
         Shape::Door(_) => {
@@ -648,8 +709,16 @@ pub fn wall_models(state: usize) -> Vec<(&'static str, u32)> {
 /// The states of a wall, fence or pane in as few conditions as say which they are: in each, the
 /// values that some of the properties may have. (The game's `when` in a `multipart`.)
 pub fn conditions(shape: Shape, states: impl Iterator<Item = usize>) -> Vec<Vec<(&'static str, Vec<&'static str>)>> {
-    let all = shape.properties().unwrap_or_default();
-    let exact = |state| all.iter().map(|(name, _)| vec![shape.says(state, name)]).collect::<Vec<_>>();
+    conditions_of(shape.properties().unwrap_or_default(), states)
+}
+
+/// The same for the states of any block with these properties.
+fn conditions_of<'a>(all: &[(&'a str, &[&'a str])], states: impl Iterator<Item = usize>) -> Vec<Vec<(&'a str, Vec<&'a str>)>> {
+    let exact = |mut state: usize| {
+        let mut one: Vec<Vec<&str>> = all.iter().rev().map(|(_, values)| (vec![values[state % values.len()]], state /= values.len()).0).collect();
+        one.reverse();
+        one
+    };
     let mut out: std::collections::BTreeSet<Vec<Vec<&str>>> = states.map(exact).collect();
     for i in 0..all.len() {
         // Those that differ in this property alone are one.
@@ -660,12 +729,22 @@ pub fn conditions(shape: Shape, states: impl Iterator<Item = usize>) -> Vec<Vec<
         }
         out = by_rest.into_iter().map(|(rest, values)| [&rest[..i], &[values], &rest[i + 1..]].concat()).collect();
     }
-    let said = |one: Vec<Vec<&'static str>>| all.iter().zip(one).filter(|((_, values), some)| some.len() < values.len()).map(|((name, _), some)| (*name, some));
+    let said = |one: Vec<Vec<&'a str>>| all.iter().zip(one).filter(|((_, values), some)| some.len() < values.len()).map(|((name, _), some)| (*name, some));
     out.into_iter().map(|one| said(one).collect()).collect()
 }
 
-/// The models the game itself draws a carrier's state with. (Waxed rods and bars are never sent
-/// as themselves, so which way those point does not matter.)
+/// How far what faces a way is turned about y, if it faces north by itself.
+fn way_turned(facing: &str) -> u32 {
+    match facing {
+        "east" => 90,
+        "south" => 180,
+        "west" => 270,
+        _ => 0,
+    }
+}
+
+/// The models the game itself draws a carrier's state with. (Waxed rods, chains and bars are never
+/// sent as themselves, so which way those point does not matter.)
 fn own_models(reg: &Registry, carrier: &BlockDef, state: u16) -> Vec<Model> {
     if WALL_CARRIERS.contains(&carrier.name) {
         let part = |(model, y)| Model { name: format!("{}{model}", carrier.name), turned: (0, y), locked: true };
@@ -673,6 +752,12 @@ fn own_models(reg: &Registry, carrier: &BlockDef, state: u16) -> Vec<Model> {
     }
     if PANE_CARRIERS.contains(&carrier.name) {
         return Vec::new();
+    }
+    if SHELF_CARRIERS.contains(&carrier.name) {
+        let is = |k: &str| reg.prop(state, k).unwrap_or_default();
+        let turned = (0, way_turned(is("facing")));
+        let more = if is("powered") == "true" { is("side_chain") } else { "unpowered" };
+        return [String::new(), format!("_{more}")].map(|part| Model { name: format!("{}{part}", carrier.name), turned, locked: false }).to_vec();
     }
     vec![own_model(reg, carrier, state)]
 }
@@ -710,10 +795,69 @@ fn own_model(reg: &Registry, carrier: &BlockDef, state: u16) -> Model {
             };
             (format!("tripwire_{}{model}", if is("attached", "true") { "attached_" } else { "" }), y)
         }
+        "cave_vines" if is("berries", "true") => ("cave_vines_lit".into(), 0),
+        name if LANTERN_CARRIERS.contains(&name) && is("hanging", "true") => (format!("{bare}_hanging"), 0),
         name if FLAT_CARRIERS.contains(&name) => (format!("{name}{}", if is("power", "0") { "" } else { "_down" }), 0),
         _ => (bare.into(), 0),
     };
     Model { name, turned: (0, y), locked: false }
+}
+
+impl Carrier {
+    /// Some of its states as few conditions as say which they are (see `conditions`).
+    pub fn conditions(&self, states: impl Iterator<Item = usize>) -> Vec<Vec<(&'static str, Vec<&'static str>)>> {
+        let all: Vec<(&'static str, &[&'static str])> = self.properties.iter().map(|(name, values)| (*name, values.as_slice())).collect();
+        conditions_of(&all, states)
+    }
+}
+
+/// The vanilla blocks a Java client is to climb on though it would not by itself: those that carry
+/// chains of plugins' that one climbs on. (No real block is shown as one of them.)
+pub fn climbed() -> impl Iterator<Item = &'static BlockDef> {
+    let reg = registry();
+    let ropes = reg.custom().filter(|(c, ..)| c.climbs && c.shape == Shape::Chain).filter_map(|(c, ..)| reg.block(c.name));
+    ropes.filter(|b| has_own_look(b.base)).map(|b| reg.block_of(shown(b.base)))
+}
+
+/// The tags a Java client is told, with those blocks among the ones it climbs on (`body` is that of
+/// `ClientboundUpdateTagsPacket`). None: there are no such blocks.
+pub fn tags_with_climbed(body: &[u8]) -> Option<Vec<u8>> {
+    let reg = registry();
+    let mut more: Vec<i32> = climbed().map(|b| reg.network_id(reg.block_index(b.default)) as i32).collect();
+    more.sort_unstable();
+    more.dedup();
+    if more.is_empty() {
+        return None;
+    }
+    with_climbed(body, &more).ok()
+}
+
+/// The same for blocks with these ids.
+fn with_climbed(body: &[u8], more: &[i32]) -> Result<Vec<u8>, DecodeError> {
+    let mut r = Reader::new(body);
+    let mut out = Vec::with_capacity(body.len() + 8);
+    for _ in 0..r.uvar()? {
+        let blocks = r.str(256)? == "minecraft:block";
+        for _ in 0..r.uvar()? {
+            let climbable = r.str(256)? == "minecraft:climbable";
+            let count = r.uvar()?;
+            if blocks && climbable {
+                // (All up to the number of them stays, and so does all from the first of them on.)
+                let from = body.len() - r.remaining();
+                let mut head = Vec::new();
+                head.var(count as i32);
+                out.extend_from_slice(&body[..from - head.len()]);
+                out.var((count as usize + more.len()) as i32);
+                more.iter().for_each(|&id| out.var(id));
+                out.extend_from_slice(&body[from..]);
+                return Ok(out);
+            }
+            for _ in 0..count {
+                r.uvar()?;
+            }
+        }
+    }
+    Ok(body.to_vec())
 }
 
 /// The carriers in use for plugin blocks given as `assign` takes them.
@@ -731,11 +875,8 @@ pub fn carriers(blocks: impl Iterator<Item = Body>) -> Vec<Carrier> {
         .map(|b| &reg.blocks[b as usize])
         .map(|b| Carrier {
             name: b.name,
-            joined: match b.name {
-                name if WALL_CARRIERS.contains(&name) => Some(Shape::Wall),
-                name if PANE_CARRIERS.contains(&name) => Some(Shape::Pane),
-                _ => None,
-            },
+            joined: WALL_CARRIERS.contains(&b.name) || PANE_CARRIERS.contains(&b.name) || SHELF_CARRIERS.contains(&b.name),
+            properties: b.props.iter().map(|p| (p.name, p.values.clone())).collect(),
             variants: states_of(b).map(|s| Variant { name: variant(reg, s), carries: by_state.get(&s).copied(), own: own_models(reg, b, s) }).collect(),
         })
         .collect()
@@ -746,6 +887,7 @@ mod tests {
     use super::*;
     use crate::data::blocks::{Rails, TEST_BOOSTER, TEST_DETECTOR, TEST_PAD, TEST_PLATE, TEST_RAIL, TEST_SCALE, TEST_WALL, TEST_WINDOW, Turn};
     use crate::data::blocks::{TEST_AXLE, TEST_DOOR, TEST_FENCE, TEST_GATE, TEST_HALVES, TEST_HATCH, TEST_HERB, TEST_PANE, TEST_SHAFT, TEST_STAIRS, TEST_STEP};
+    use crate::data::blocks::{TEST_CHAIN, TEST_LADDER, TEST_LANTERN, TEST_PANEL, TEST_VINE};
 
     /// The blocks every test build has, as `assign` takes them.
     fn blocks() -> impl Iterator<Item = Body> {
@@ -757,7 +899,19 @@ mod tests {
         let reg = registry();
         let dry = |form| Pool { form, wet: false };
         assert_eq!(reg.block(CARRIER).unwrap().state_count(), 1350);
-        for form in [Form::Solid, Form::Open, Form::Slab, Form::Rod(0), Form::Rod(1), Form::Rod(2), Form::Plant, Form::Flat] {
+        for form in [
+            Form::Solid,
+            Form::Open,
+            Form::Slab,
+            Form::Rod(0),
+            Form::Rod(1),
+            Form::Rod(2),
+            Form::Plant,
+            Form::Flat,
+            Form::Climbed,
+            Form::Panel(0),
+            Form::Panel(3),
+        ] {
             for wet in [false, true] {
                 let pool = Pool { form, wet };
                 assert_eq!(pool.states(reg).count(), pool.capacity(), "{pool:?}");
@@ -847,7 +1001,7 @@ mod tests {
             all.iter().map(|c| c.name).collect::<std::collections::BTreeSet<_>>(),
             [CARRIER, "spruce_leaves", rod, SLAB_CARRIER, "sugar_cane", STAIR_CARRIERS[0], HALF_CARRIERS[0], "oak_door", "oak_fence_gate", "iron_trapdoor"]
                 .into_iter()
-                .chain([PANE_CARRIERS[0], WET_FLAT_CARRIER])
+                .chain([PANE_CARRIERS[0], WET_FLAT_CARRIER, CHAIN_CARRIERS[0], LANTERN_CARRIERS[0], VINE_CARRIERS[0], SHELF_CARRIERS[0]])
                 .chain(FLAT_CARRIERS)
                 .chain(WALL_CARRIERS[..3].iter().copied())
                 .collect()
@@ -1060,6 +1214,126 @@ mod tests {
         }
     }
 
+    /// What hangs borrows what hangs as it does, and what one climbs in what a client climbs in.
+    #[test]
+    fn what_hangs_borrows_what_hangs() {
+        let reg = registry();
+        let sent = |name: &str| -> Vec<(&str, u16)> {
+            let b = reg.block(name).unwrap();
+            states_of(b).map(|s| (reg.block_of(shown(s)).name, s)).collect()
+        };
+        let facts = |s: u16| {
+            let i = reg.info(s);
+            (i.shape, i.dampening, i.has(crate::data::blocks::flag::HAS_FLUID), crate::data::outlines::bounds(s, [0; 3]))
+        };
+        // Ladders and climbing plants: vines whose age nobody sees, and in water kelp.
+        for (carrier, s) in sent(TEST_LADDER) {
+            let wet = reg.prop(s, "waterlogged") == Some("true");
+            assert_eq!(carrier, if wet { WET_FLAT_CARRIER } else { "cave_vines" });
+            assert!(has_own_look(s) && reg.prop(shown(s), "berries") != Some("true"));
+            assert_eq!(reg.info(s).shape, reg.info(shown(s)).shape, "nobody bumps into it");
+        }
+        let looks: std::collections::BTreeSet<u16> = [TEST_LADDER, TEST_VINE].into_iter().flat_map(sent).map(|(_, s)| shown(s)).collect();
+        assert_eq!(looks.len(), 8 + 1);
+        for s in (Pool { form: Form::Climbed, wet: false }).states(reg) {
+            assert!(crate::game::mob::motion::tag_has("climbable", s), "{}", reg.block_of(s).name);
+            assert_eq!((reg.info(s).shape, reg.info(s).emission, reg.info(s).hardness), (0, 0, 0.0));
+            assert_eq!(reg.prop(kept(reg, reg.block_of(s), s), "age"), Some("0"));
+        }
+        // Chains and lanterns are all they are shown as, but for its light.
+        for (name, carrier) in [(TEST_CHAIN, CHAIN_CARRIERS[0]), (TEST_LANTERN, LANTERN_CARRIERS[0])] {
+            for (sent, s) in sent(name) {
+                assert_eq!((sent, facts(s)), (carrier, facts(shown(s))), "{:?}", reg.props(s).collect::<Vec<_>>());
+                assert!(reg.props(s).eq(reg.props(shown(s))));
+            }
+            let real = reg.block(carrier).unwrap().default;
+            let seen = shown(real);
+            assert_eq!(reg.block_of(seen).name, carrier.strip_prefix("waxed_").unwrap(), "a real waxed one looks like a bare one");
+        }
+        // A board: a shelf without power that goes on to another, which none does by itself.
+        for (carrier, s) in sent(TEST_PANEL) {
+            let to = shown(s);
+            assert_eq!((carrier, reg.prop(to, "powered")), (SHELF_CARRIERS[0], Some("false")));
+            assert_ne!(reg.prop(to, "side_chain"), Some("unconnected"));
+            assert_eq!((reg.prop(s, "facing"), reg.prop(s, "waterlogged"), facts(s)), (reg.prop(to, "facing"), reg.prop(to, "waterlogged"), facts(to)));
+        }
+        let real = |powered, chain| {
+            reg.state(SHELF_CARRIERS[0], |k| {
+                Some(match k {
+                    "powered" => powered,
+                    "side_chain" => chain,
+                    "waterlogged" => "false",
+                    _ => "east",
+                })
+            })
+            .unwrap()
+        };
+        assert_eq!(shown(real("true", "left")), real("true", "left"));
+        assert_eq!((shown(real("false", "left")), shown(real("false", "unconnected"))), (real("false", "unconnected"), real("false", "unconnected")));
+        // The game's own models for those stay (`blockstates` puts a shelf together from two).
+        let own = |s: u16| own_models(reg, reg.block_of(s), s).into_iter().map(|m| (m.name, m.turned.1)).collect::<Vec<_>>();
+        assert_eq!(own(real("false", "unconnected")), [("crimson_shelf".into(), 90), ("crimson_shelf_unpowered".into(), 90)]);
+        assert_eq!(own(real("true", "center")), [("crimson_shelf".into(), 90), ("crimson_shelf_center".into(), 90)]);
+
+        // There are 75 looks for what one climbs in, 4 chains and lanterns, 39 boards a side.
+        let body = |shape, turn, climbs| Body { look: Look::SeeThrough, shape, turn, climbs, wet: !shape.is_plant(), ..Default::default() };
+        let missing = |body: Body, n: usize| find_room(&vec![body; n]).iter().filter(|room| !room.dry).count();
+        assert_eq!((missing(body(Shape::Ladder, Turn::Fixed, true), 20), missing(body(Shape::Plant, Turn::Fixed, true), 80)), (2, 5));
+        assert_eq!((missing(body(Shape::Chain, Turn::Fixed, false), 5), missing(body(Shape::Lantern, Turn::Fixed, false), 6)), (1, 2));
+        assert_eq!(missing(body(Shape::Panel, Turn::Horizontal, false), 40), 1);
+        // (In water only 25 states of ladders are to be seen.)
+        assert_eq!(find_room(&vec![body(Shape::Ladder, Turn::Fixed, true); 7]).iter().filter(|room| room.dry && !room.wet).count(), 1);
+        // A climbing plant cannot do without its state, a ladder can.
+        let mixed: Vec<Body> = std::iter::repeat_n(body(Shape::Ladder, Turn::Fixed, true), 18).chain([body(Shape::Plant, Turn::Fixed, true); 4]).collect();
+        let dry: Vec<bool> = find_room(&mixed).iter().map(|room| room.dry).collect();
+        assert!(dry[..17].iter().chain(&dry[18..]).all(|d| *d) && !dry[17]);
+    }
+
+    /// Java clients climb on nothing they are not told of: the chains' carriers are put among the
+    /// blocks they climb on, and every other tag stays as it is.
+    #[test]
+    fn clients_are_told_what_one_climbs_on() {
+        let reg = registry();
+        assert_eq!(climbed().map(|b| b.name).collect::<Vec<_>>(), [CHAIN_CARRIERS[0]]);
+        let tags = |body: &[u8]| {
+            let mut r = Reader::new(body);
+            let mut out = std::collections::BTreeMap::new();
+            for _ in 0..r.uvar().unwrap() {
+                let of = r.str(256).unwrap().to_string();
+                for _ in 0..r.uvar().unwrap() {
+                    let tag = r.str(256).unwrap().to_string();
+                    let mut ids: Vec<u32> = (0..r.uvar().unwrap()).map(|_| r.uvar().unwrap()).collect();
+                    ids.sort_unstable();
+                    out.insert((of.clone(), tag), ids);
+                }
+            }
+            assert_eq!(r.remaining(), 0);
+            out
+        };
+        let vanilla = crate::data::vanilla_java_tags();
+        let (before, mut after) = (tags(vanilla), tags(&crate::data::java_tags().unwrap()));
+        let climbable = ("minecraft:block".to_string(), "minecraft:climbable".to_string());
+        let id = reg.network_id(reg.block_index(reg.block(CHAIN_CARRIERS[0]).unwrap().default));
+        let list = after.get_mut(&climbable).unwrap();
+        assert!(list.contains(&id) && !before[&climbable].contains(&id));
+        list.retain(|i| *i != id);
+        assert_eq!(before, after);
+        // A tag with so many blocks that their number takes another byte, and no such tag at all.
+        let body = |tag: &str, n: i32| {
+            let mut b = Vec::new();
+            b.var(1);
+            b.str("minecraft:block");
+            b.var(1);
+            b.str(tag);
+            b.var(n);
+            (0..n).for_each(|i| b.var(i));
+            b
+        };
+        let more = with_climbed(&body("minecraft:climbable", 127), &[500, 501]).unwrap();
+        assert_eq!(tags(&more)[&climbable], (0..127).chain([500, 501]).collect::<Vec<u32>>());
+        assert_eq!(with_climbed(&body("minecraft:other", 3), &[500]).unwrap(), body("minecraft:other", 3));
+    }
+
     /// Plants borrow vanilla's: nobody bumps into those, they break at a touch, and the real
     /// ones look as they did.
     #[test]
@@ -1125,11 +1399,11 @@ mod tests {
             let b = reg.block(block).unwrap();
             let shape = reg.custom().find(|(c, ..)| c.name == block).unwrap().0.shape;
             let own: std::collections::BTreeSet<u16> = states_of(b).filter(|&s| has_own_look(s)).map(shown).collect();
-            // (There are 25 states in water for the 34 looks that these three rails have there: the
-            // powered one is before the others, by its id, but the plain one is first.)
+            // (There are 25 states in water for the 38 looks that a ladder and these three rails have
+            // there. The ladder and the plain rail are first, which leaves too few for the others.)
             let in_water = |s: u16| reg.prop(s, "waterlogged") == Some("true");
             let expected = match block {
-                TEST_DETECTOR => looks / 2,
+                TEST_BOOSTER | TEST_DETECTOR => looks / 2,
                 _ => looks,
             };
             assert_eq!(own.len(), expected, "{block}");
@@ -1144,7 +1418,7 @@ mod tests {
             for (i, s) in states_of(b).enumerate() {
                 let is = shown(s);
                 if !has_own_look(s) {
-                    assert_eq!((name(is), in_water(s)), ("detector_rail", true));
+                    assert_eq!((name(is), in_water(s)), (if block == TEST_BOOSTER { "powered_rail" } else { "detector_rail" }, true));
                     assert_eq!(reg.props(is).collect::<Vec<_>>(), reg.props(s).collect::<Vec<_>>());
                     continue;
                 }
@@ -1199,7 +1473,8 @@ mod tests {
             let carry =
                 [CARRIER, "spruce_leaves", "waxed_lightning_rod", SLAB_CARRIER, "sugar_cane", STAIR_CARRIERS[0], HALF_CARRIERS[0], WOOD_DOORS[0], GATES[0]];
             let others = ["iron_trapdoor", PANE_CARRIERS[0], WALL_CARRIERS[0], WALL_CARRIERS[1], WALL_CARRIERS[2], WET_FLAT_CARRIER];
-            if !carry.iter().chain(&others).chain(&FLAT_CARRIERS).any(|name| *name == reg.block_of(s).name) {
+            let hung = [CHAIN_CARRIERS[0], LANTERN_CARRIERS[0], VINE_CARRIERS[0], SHELF_CARRIERS[0]];
+            if !carry.iter().chain(&others).chain(&hung).chain(&FLAT_CARRIERS).any(|name| *name == reg.block_of(s).name) {
                 assert_eq!(shown(s), s);
             }
         }
