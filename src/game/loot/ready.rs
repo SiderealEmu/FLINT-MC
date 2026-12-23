@@ -174,7 +174,7 @@ impl Pool {
     fn roll(&self, ctx: &Ctx, out: Out) {
         let mut cands = Cands::new();
         for e in &self.entries {
-            e.expand(ctx, &mut cands);
+            e.expand(ctx, &mut |c| cands.push(c));
         }
         // Entries that weigh nothing drop out.
         cands.retain(|c| c.entry.weight(ctx) > 0);
@@ -296,20 +296,22 @@ impl Entry {
     }
 
     /// Vanilla `LootPoolEntryContainer.expand`: returns false when the entry's conditions fail.
-    pub(super) fn expand<'a>(&'a self, ctx: &Ctx, cands: &mut Cands<'a>) -> bool {
+    /// (Contents of an item are made one after the other: the chance of an entry's condition
+    /// comes after the items before it.)
+    pub(super) fn expand<'a, F: FnMut(Cand<'a>)>(&'a self, ctx: &Ctx, found: &mut F) -> bool {
         if !hold(&self.when, ctx) {
             return false;
         }
         match &self.kind {
-            Kind::First(l) => return l.iter().any(|c| c.expand(ctx, cands)),
+            Kind::First(l) => return l.iter().any(|c| c.expand(ctx, found)),
             Kind::All(l) => l.iter().for_each(|c| {
-                c.expand(ctx, cands);
+                c.expand(ctx, found);
             }),
-            Kind::InTurn(l) => return l.iter().all(|c| c.expand(ctx, cands)),
+            Kind::InTurn(l) => return l.iter().all(|c| c.expand(ctx, found)),
             // Each item in the tag is a candidate of its own, with the entry's weight.
-            Kind::Tag(l, true) => cands.extend(l.iter().map(|&i| Cand { entry: self, one: One::Item(i) })),
-            Kind::Tables(l, true) => cands.extend(l.iter().map(|t| Cand { entry: self, one: One::Table(t) })),
-            _ => cands.push(Cand { entry: self, one: One::Whole }),
+            Kind::Tag(l, true) => l.iter().for_each(|&i| found(Cand { entry: self, one: One::Item(i) })),
+            Kind::Tables(l, true) => l.iter().for_each(|t| found(Cand { entry: self, one: One::Table(t) })),
+            _ => found(Cand { entry: self, one: One::Whole }),
         }
         true
     }
@@ -980,9 +982,7 @@ impl Do {
                 if let Some(holds) = holds.filter(|_| !r.stack.is_empty()) {
                     let mut inside = Vec::new();
                     for e in entries {
-                        let mut cands = Cands::new();
-                        e.expand(ctx, &mut cands);
-                        cands.iter().for_each(|c| c.give(ctx, &mut |r| split_stack(r, true, &mut inside)));
+                        e.expand(ctx, &mut |c| c.give(ctx, &mut |r| split_stack(r, true, &mut inside)));
                     }
                     holds.fill(&mut r.stack, inside);
                 }

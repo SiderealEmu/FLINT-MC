@@ -559,7 +559,9 @@ fn tag_members(e: &Value) -> Vec<u16> {
     }
     let tag = e["name"].as_str().or_else(|| e["items"].as_str()).unwrap_or("");
     let tag = tag.strip_prefix('#').unwrap_or(tag);
-    (0..items::ITEMS.len() as u16).filter(|&i| item_in_tag(i, tag)).collect()
+    // (In the order the tag lists them: a table that takes one of them, or all, goes by it.)
+    let named = if tag.contains(':') { tag.to_string() } else { format!("minecraft:{tag}") };
+    registry_tag("item", &named).unwrap_or_default().iter().filter_map(|i| items::item_id(i)).collect()
 }
 
 fn level_on(s: Option<&ItemStack>, enchantment: &str) -> i32 {

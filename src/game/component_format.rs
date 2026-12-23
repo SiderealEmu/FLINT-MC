@@ -123,7 +123,7 @@ pub(super) const DOUBLE_BOUNDS: C = Then(&C::Either(&Rec(&[May("min", Double), M
     }
 });
 /// `NbtPredicate`: a string with an object in it, which an object is made into.
-const NBT_LIKE: C = Then(&C::Either(&C::Own(flattened), &C::Own(compound)), |t| Read::ok(Tag::String(crate::command::snbt::to_snbt(&t))));
+pub(super) const NBT_LIKE: C = Then(&C::Either(&C::Own(flattened), &C::Own(compound)), |t| Read::ok(Tag::String(crate::command::snbt::to_snbt(&t))));
 const MATCHERS: &[F] = &[Or("components", C::Own(exact), D::Empty), Or("predicates", C::Own(predicates), D::Empty)];
 pub(super) const STATE: C = Map(&Str, &C::Either(&Str, &Rec(&[May("min", Str), May("max", Str)])));
 pub(super) const BLOCK_FIELDS: &[F] = &[May("blocks", Set("block")), May("state", STATE), May("nbt", NBT_LIKE), All(MATCHERS)];
@@ -574,8 +574,29 @@ fn slots(t: Tag) -> Tag {
 
 fn compound(t: &Tag) -> Read {
     match t {
+        Tag::Compound(_) if super::codec::is_json() => Read::ok(smallest(t)),
         Tag::Compound(_) => Read::ok(t.clone()),
         _ => Read::fail(format!("Not a compound tag: {}", crate::command::snbt::to_snbt(t))),
+    }
+}
+
+/// Data as it comes out of a JSON file, where a number does not say what kind it is: each is of
+/// the smallest kind that holds it (`JsonOps.convertTo`).
+fn smallest(t: &Tag) -> Tag {
+    let whole = |n: i64| match (i8::try_from(n), i16::try_from(n), i32::try_from(n)) {
+        (Ok(n), ..) => Tag::Byte(n),
+        (_, Ok(n), _) => Tag::Short(n),
+        (_, _, Ok(n)) => Tag::Int(n),
+        _ => Tag::Long(n),
+    };
+    match t {
+        Tag::Int(n) => whole(*n as i64),
+        Tag::Long(n) => whole(*n),
+        Tag::Double(d) if d.fract() == 0.0 && (-(2f64.powi(63))..2f64.powi(63)).contains(d) => whole(*d as i64),
+        Tag::Double(d) if *d as f32 as f64 == *d => Tag::Float(*d as f32),
+        Tag::List(_, l) => super::codec::list_of(l.iter().map(smallest).collect()),
+        Tag::Compound(c) => Tag::Compound(Compound(c.0.iter().map(|(k, v)| (k.clone(), smallest(v))).collect())),
+        t => t.clone(),
     }
 }
 
@@ -586,6 +607,12 @@ fn flattened(t: &Tag) -> Read {
         Ok(t) => Read::fail(format!("Expected compound tag, got {}", crate::command::snbt::to_snbt(&t))),
         Err(e) => Read::fail(syntax_message(&e)),
     })
+}
+
+/// A value of item data as a string that `predicate::json_tag` makes the same value of: what a
+/// file says goes on as JSON, which has only one kind of number.
+pub(super) fn kept(r: Read) -> Read {
+    r.map(|t| super::predicate::typed(&t))
 }
 
 /// `TagParser.LENIENT_CODEC`: the same the other way round, which shows in what is said.

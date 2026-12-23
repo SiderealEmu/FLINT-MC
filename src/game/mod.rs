@@ -286,7 +286,7 @@ pub struct MoveUpdate {
 }
 
 /// A non-player entity Flint simulates.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EntityKind {
     Item(ItemStack),
     /// An experience orb worth this many points.
@@ -310,8 +310,7 @@ pub struct EntitySnapshot {
     pub held: bool,
     /// Shown burning (vanilla's shared flag 0, set from `remainingFireTicks` each tick).
     pub on_fire: bool,
-    /// Its name, outline and silence, if it has any of them. In an `EntityChanged`: what
-    /// they are now, given when they may have changed.
+    /// Its name, outline and silence, if it has any of them.
     pub look: Option<Box<EntityLook>>,
     pub kind: EntityKind,
 }
@@ -327,6 +326,10 @@ pub struct EntityLook {
 }
 
 impl EntitySnapshot {
+    /// Whether clients that know the other one know this one too, but for where it is.
+    pub fn shows_as(&self, was: &EntitySnapshot) -> bool {
+        (self.java_flags(), self.no_gravity, self.held, &self.look, &self.kind) == (was.java_flags(), was.no_gravity, was.held, &was.look, &was.kind)
+    }
     /// Java's shared flags (entity data 0): burning and the glowing outline.
     pub fn java_flags(&self) -> u8 {
         self.on_fire as u8 | (self.look.as_ref().is_some_and(|l| l.glowing) as u8) << 6
@@ -543,10 +546,13 @@ pub enum Event {
     /// Where riders sit now that Bedrock clients cannot seat themselves (nothing rides an
     /// item there). Java clients seat everyone by `Riders`.
     SeatsMoved(Vec<(i32, [f64; 3])>),
-    /// An entity's contents changed (stacks merged).
-    EntityChanged(EntitySnapshot),
+    /// What clients are shown of an entity is another. `was`: what it was, None when only its
+    /// stack changed.
+    EntityChanged { now: EntitySnapshot, was: Option<Box<EntitySnapshot>> },
     /// An entity started or stopped being shown burning (`EntitySnapshot::on_fire`).
     EntityFlags(EntitySnapshot),
+    /// It sits on something now, or no longer does (`EntitySnapshot::held`, for Bedrock).
+    EntityHeld(EntitySnapshot),
     EntitiesRemoved(Vec<i32>),
     /// `collector` picked up `count` from entity `item` (the pickup animation).
     /// `orb`: it is an experience orb, there (Bedrock gets a sound then, not an animation).
