@@ -115,6 +115,42 @@ export class Dice {
   chance(often: number): boolean
   pick<T>(of: readonly T[]): T
 }
+/**
+ * Blocks to read from the world, to change and to put (back) into it, thousands at a time. Places are
+ * counted from its own corner with the smallest x, y and z. An empty name is no block at all: what
+ * the world has there stays. A million blocks (1,048,576) go at a time.
+ */
+export class Area implements BlockArea {
+  /** An area in which no block is said yet. */
+  constructor(width: number, height: number, depth: number)
+  /** All the blocks from one corner to the other, with what is in the chests there. */
+  static read(from: BlockPos, to: BlockPos): Area
+  readonly width: number
+  readonly height: number
+  readonly depth: number
+  palette: string[]
+  /** The place in `palette` of every block, by `x + z * width + y * width * depth`. */
+  blocks: Uint16Array
+  data: [place: number, snbt: string][]
+  /** The same once more, to change it and keep the first. */
+  copy(): Area
+  get(x: number, y: number, z: number): string
+  set(x: number, y: number, z: number, block: string): void
+  /** The number a block has in it, for `fillWith`: a number is put down faster than a name. */
+  kind(block: string): number
+  /** Says every block anew: `block` gets the number of the one that is there and gives the new one's. */
+  fillWith(block: (x: number, y: number, z: number, now: number) => number): void
+  fill(block: string): void
+  /** Puts another block in the place of some; how many there were. */
+  replace(old: string, block: string): number
+  /** How many there are of each block, the most first. */
+  count(): [block: string, count: number][]
+  /** What a chest holds, a sign says and the like, as SNBT. */
+  dataAt(x: number, y: number, z: number): string | undefined
+  setData(x: number, y: number, z: number, data: string): void
+  /** Puts it into the world, its corner with the smallest x, y and z at `at`; how many blocks changed. */
+  place(at: BlockPos, how?: Partial<AreaPlacing>): number
+}
 /** Gives back what it is given. It is there for editors, which then know what belongs in it. */
 export function plugin<T extends Plugin>(is: T & ThisType<T>): T
 

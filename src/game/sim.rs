@@ -319,6 +319,9 @@ mod plugin_trade_tests;
 #[cfg(test)]
 mod plugin_npc_tests;
 mod plugin_templates;
+mod plugin_areas;
+#[cfg(test)]
+mod plugin_area_tests;
 #[cfg(test)]
 mod plugin_records_tests;
 mod plugin_worlds;

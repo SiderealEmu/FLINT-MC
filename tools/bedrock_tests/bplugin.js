@@ -3509,6 +3509,79 @@ async function realms(c, run) {
   check('/realm home brings them back', short(g[0]) === '[2,0]' && await is('if dimension minecraft:overworld') && await is('positioned 60.5 -60 30.5 if entity @s[distance=..1]'), short(g))
 }
 
+// A level_chunk as the game reads it: a function that says which block (its hash) is at a place.
+function chunkBlocks(p) {
+  const b = p.payload, sections = new Map()
+  let j = 0
+  const signed = () => {
+    let v = 0, shift = 0, more = true
+    while (more) { v |= (b[j] & 127) << shift; shift += 7; more = b[j++] > 127 }
+    return (v >>> 1) ^ -(v & 1)
+  }
+  for (let s = 0; s < p.sub_chunk_count; s++) {
+    const layers = b[j + 1], sy = b.readInt8(j + 2)
+    j += 3
+    for (let layer = 0; layer < layers; layer++) {
+      const bits = b[j++] >> 1, from = j, per = bits && Math.floor(32 / bits)
+      if (bits) j += Math.ceil(4096 / per) * 4
+      const palette = Array.from({ length: bits ? signed() : 1 }, () => signed() >>> 0)
+      if (layer === 0) sections.set(sy, { bits, from, per, palette })
+    }
+  }
+  return (x, y, z) => {
+    const s = sections.get(y >> 4)
+    if (!s) return blockHash('minecraft:air') >>> 0
+    const i = (x & 15) << 8 | (z & 15) << 4 | y & 15
+    return s.palette[s.bits ? b.readUInt32LE(s.from + Math.floor(i / s.per) * 4) >>> i % s.per * s.bits & (1 << s.bits) - 1 : 0]
+  }
+}
+
+// Many blocks changed at once (API 0.82), with the small world editor.
+async function mason(c, run, rid) {
+  const [X, Y, Z] = [300, -60, 300], here = { x: X + 1.5, y: Y + 1.62, z: Z - 1.5 }
+  const is = async test => (await run('/execute ' + test)).some(t => t.includes('Test passed'))
+  const tips = () => (c.got.text || []).map(t => t.message)
+  await run('/gamemode creative'); await run('/clear'); await run(`/tp BedPlug ${here.x} ${Y} ${here.z}`, 1500)
+  await run(`/setblock ${X} ${Y} ${Z} minecraft:oak_planks`); await run(`/setblock ${X + 1} ${Y} ${Z + 1} minecraft:chest{Items:[{Slot:3b,id:"minecraft:apple",count:5}]}`)
+  await run(`/setblock ${X + 2} ${Y + 1} ${Z + 1} minecraft:stone`)
+  c.got.inventory_slot = []
+  await run('/mason wand', 500)
+  const axe = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id !== 0).pop()
+  if (axe) c.queue('mob_equipment', { runtime_entity_id: rid, item: axe.item, slot: axe.slot, selected_slot: axe.slot, window_id: 'inventory' })
+  await sleep(200)
+  c.got.text = []
+  input(c, here, { block_action: [{ action: 'start_break', position: { x: X, y: Y, z: Z }, face: 1 }] })
+  await sleep(400)
+  if (axe) c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: { x: X + 2, y: Y + 1, z: Z + 1 }, face: 2, hotbar_slot: axe.slot, hand: 'main_hand',
+      held_item: axe.item, player_pos: here, click_pos: { x: 0.5, y: 0.5, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(400)
+  const told = tips()
+  check('a Bedrock player marks a box with the axe', axe && told.some(t => t.includes(`Corner 1: ${X} ${Y} ${Z}`)) && told.some(t => t.includes(`Corner 2: ${X + 2} ${Y + 1} ${Z + 1}`) && t.includes('(12 blocks)')) &&
+    await is(`if block ${X} ${Y} ${Z} oak_planks`) && await is(`if block ${X + 2} ${Y + 1} ${Z} air`), short(told))
+  // 32 by 20 by 32, over parts of nine chunks.
+  const [lo, hi] = [[X - 4, Y, Z - 4], [X + 27, Y + 19, Z + 27]]
+  for (const [i, p] of [lo, hi].entries()) { await run(`/tp BedPlug ${p[0]}.5 ${p[1]} ${p[2]}.5`, 300); await run(`/mason ${i + 1}`) }
+  await run(`/tp BedPlug ${X - 6}.5 ${Y} ${Z - 6}.5`, 1000)
+  const change = async cmd => {
+    c.got.level_chunk = []
+    const said = await run(cmd, 1500)
+    const have = new Map((c.got.level_chunk || []).filter(k => k.sub_chunk_count > 0).map(k => [k.x + ' ' + k.z, chunkBlocks(k)]))
+    const sums = {}
+    for (let x = lo[0]; x <= hi[0]; x++) for (let z = lo[2]; z <= hi[2]; z++) {
+      const at = have.get((x >> 4) + ' ' + (z >> 4))
+      for (let y = lo[1]; y <= hi[1]; y++) { const b = at ? at(x, y, z) : 'none'; sums[b] = (sums[b] || 0) + 1 }
+    }
+    return [said.map(t => t.replace(/§./g, '')).find(t => t.includes('changed')), sums]
+  }
+  const [stone, air] = ['stone', 'air'].map(b => blockHash('minecraft:' + b) >>> 0)
+  let r = await change('/mason set stone')
+  check('20,480 blocks are stone at once, and the chunks come again with them', r[0] === '20,479 blocks changed' && r[1][stone] === 20480, short(r))
+  r = await change('/mason undo')
+  check('and all is as it was again, with what the chest holds', r[0] === '20,479 blocks changed' && r[1][air] === 20477 && r[1][stone] === 1 && await is(`if block ${X + 1} ${Y} ${Z + 1} chest{Items:[{Slot:3b,id:"minecraft:apple",count:5}]}`), short(r))
+  await run('/mason set air', 800); await run('/clear')
+}
+
 async function main() {
   fs.appendFileSync(consoleFile, 'deop BedPlug\n') // a clean start after an earlier run
   await sleep(300)
@@ -3692,6 +3765,7 @@ async function main() {
   if (has('almanac')) await almanac(c, run)
   if (has('survey')) await survey(c, run)
   if (has('realms')) await realms(c, run)
+  if (has('mason')) await mason(c, run, BigInt(start.runtime_entity_id))
   if (has('bakery')) await care(c, run, cmds)
 
   report()

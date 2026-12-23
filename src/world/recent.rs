@@ -107,6 +107,21 @@ impl Changes {
         self.seen_to_change.store(false, Ordering::Relaxed);
         w.drain(..).map(block).collect()
     }
+
+    /// Many have: whatever was read before is read again.
+    pub fn many(&self, blocks: impl Iterator<Item = [i32; 3]>) {
+        let mut watched = self.writing.lock();
+        let n = self.count.load(Ordering::Relaxed);
+        self.count.store(n + LAST as u64, Ordering::Release);
+        if self.watched.get().is_none() {
+            return;
+        }
+        let before = watched.len();
+        watched.extend(blocks.map(|[x, y, z]| key(x, y, z)).filter(|&k| self.is_watched(k)));
+        if watched.len() > before {
+            self.seen_to_change.store(true, Ordering::Release);
+        }
+    }
 }
 
 /// Blocks read since the last `forget`, for one thread and one world.

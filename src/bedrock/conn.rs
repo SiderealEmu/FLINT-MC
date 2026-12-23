@@ -3177,6 +3177,12 @@ impl Conn {
                 let changes = self.mirages.shades.set(s);
                 self.shades_changed(changes);
             }
+            Event::ChunksAgain(list) => {
+                if list.iter().filter(|p| self.loaded.remove(p)).count() > 0 {
+                    self.center = None;
+                    self.update_chunks();
+                }
+            }
             Event::Mirages(list) => {
                 for &(pos, state) in list.iter() {
                     self.mirages.set(pos, state);

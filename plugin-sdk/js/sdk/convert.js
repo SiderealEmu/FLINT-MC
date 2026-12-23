@@ -99,12 +99,17 @@ const kinds = {
   },
 }
 
+// Arrays of numbers that can only hold what the list takes: they go over as they are.
+const arrays = { u16: Uint16Array, s16: Int16Array, u32: Uint32Array, s32: Int32Array, u64: BigUint64Array, s64: BigInt64Array }
+
 const lists = {
   list([, of]) {
     const to = converter(of)
+    const fits = Object.hasOwn(arrays, of) ? arrays[of] : null
     // Pairs of a name and something can be an object or a map.
     const pairs = of[0] === 'tuple' && of.length === 3
     return (value, where) => {
+      if (fits && value instanceof fits) return value
       if (pairs && !Array.isArray(value)) value = value instanceof Map ? [...value] : isPlain(value) ? Object.entries(value) : value
       if (ArrayBuffer.isView(value) || value instanceof Set) value = [...value]
       if (!Array.isArray(value)) wrong(where, 'a list', value)
