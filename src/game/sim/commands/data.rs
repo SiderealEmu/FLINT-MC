@@ -1203,7 +1203,7 @@ impl Sim {
             DataTarget::Block([x, y, z]) => Text::tr("commands.data.block.modified", vec![t(x), t(y), t(z)]),
             DataTarget::Entity(id) => {
                 // (An item whose stack is nothing any more is gone at once.)
-                let name = self.name_anywhere(*id);
+                let name = self.display_name(*id);
                 Text::tr("commands.data.entity.modified", vec![if name == Text::empty() { Text::key("block.minecraft.air") } else { name }])
             }
             DataTarget::Storage(id) => Text::tr("commands.data.storage.modified", vec![t(id)]),
@@ -1214,7 +1214,7 @@ impl Sim {
         let p = pretty(data);
         match target {
             DataTarget::Block([x, y, z]) => Text::tr("commands.data.block.query", vec![t(x), t(y), t(z), p]),
-            DataTarget::Entity(id) => Text::tr("commands.data.entity.query", vec![self.name_anywhere(*id), p]),
+            DataTarget::Entity(id) => Text::tr("commands.data.entity.query", vec![self.display_name(*id), p]),
             DataTarget::Storage(id) => Text::tr("commands.data.storage.query", vec![t(id), p]),
         }
     }
@@ -1223,7 +1223,7 @@ impl Sim {
         let s = t(format!("{scale:.2}"));
         match target {
             DataTarget::Block([x, y, z]) => Text::tr("commands.data.block.get", vec![t(&path.text), t(x), t(y), t(z), s, t(value)]),
-            DataTarget::Entity(id) => Text::tr("commands.data.entity.get", vec![t(&path.text), self.name_anywhere(*id), s, t(value)]),
+            DataTarget::Entity(id) => Text::tr("commands.data.entity.get", vec![t(&path.text), self.display_name(*id), s, t(value)]),
             DataTarget::Storage(id) => Text::tr("commands.data.storage.get", vec![t(&path.text), t(id), s, t(value)]),
         }
     }

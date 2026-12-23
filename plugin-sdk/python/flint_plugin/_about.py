@@ -16,7 +16,7 @@ def folder() -> str:
 
 def about(**info) -> None:
     """Says more of the plugin than `pyproject.toml` does: `name` (what players see), `needs`, `clashes`,
-    `offers`, `asked`; and its `id`, `version`, `description` and `authors`, where there is no such file."""
+    `offers`, `asked`, `updates`; and its `id`, `version`, `description` and `authors`, where there is no such file."""
     known = [name for name, *_ in _convert.tables.types["PluginInfo"][1]]
     for name in info:
         if name not in known:

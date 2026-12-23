@@ -17,7 +17,7 @@ import { answered } from './web.js'
 const plugin = module.default ?? module
 if (plugin === null || typeof plugin !== 'object') throw new TypeError('the plugin has to `export default` an object')
 
-const about = ['id', 'name', 'version', 'description', 'authors', 'needs', 'clashes', 'offers', 'asked']
+const about = ['id', 'name', 'version', 'description', 'authors', 'needs', 'clashes', 'offers', 'asked', 'updates']
 for (const name of Object.keys(plugin)) {
   if (/^on[A-Z]/.test(name) && !(name in known)) {
     const close = Object.keys(known).filter(event => event.toLowerCase().includes(name.slice(2, 7).toLowerCase()))

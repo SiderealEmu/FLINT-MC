@@ -12,6 +12,7 @@ use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, stored_blo
 use crate::net::pieces::Pieces;
 use crate::looks::SwordPlace;
 use crate::plugin::content::{self, BedrockPack};
+use crate::plugin::pictures::bedrock as pictures;
 use crate::text::Text;
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
@@ -57,6 +58,8 @@ const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
 const EYE: f64 = 1.62001;
 /// When the animations of a fox that holds a display are played a second time.
 const REPLAY: Duration = Duration::from_millis(1000);
+/// Emotes that come faster than this are left out: everybody near is sent each.
+const EMOTE_EVERY: Duration = Duration::from_millis(500);
 /// A batch that others' compressed parts go into has its own packets as they are up to this size.
 const STORED_BELOW: usize = 100;
 
@@ -274,14 +277,19 @@ struct Conn {
     spliced: Vec<u8>,
     // player
     id: i32,
+    /// Who they are in the game, and their name there: their Java account when it is linked
+    /// (`game/links.rs`).
     uuid: Uuid,
     name: Arc<str>,
+    /// The UUID of the account they signed in with, by which their client knows itself.
+    own_id: Uuid,
     gamemode: u8,
     last_death: Option<crate::game::DeathPlace>,
     flight: crate::game::Flight,
     pos: Pos,
     radius: i32,
     sneaking: bool,
+    last_emote: Option<std::time::Instant>,
     center: Option<ChunkPos>,
     loaded: FxHashSet<ChunkPos>,
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
@@ -306,6 +314,10 @@ struct Conn {
     want_join: bool,
     /// The client has the pack that gives it Java's look (src/looks).
     java_look: bool,
+    /// The pictures plugins show, which go as titles, and whether it has their pack.
+    titles: pictures::Titles,
+    /// It took the pictures' pack over this connection.
+    pictures_sent: bool,
     /// The packs the client still waits for: they go one after the other.
     packs_asked: std::collections::VecDeque<&'static BedrockPack>,
     /// It took the look's pack over this connection.
@@ -354,6 +366,9 @@ struct Conn {
     shopkeeper: bool,
     /// The chest this client was shown so that a plugin's item menu can open on it.
     fake_chest: Option<plugin_menu::FakeChest>,
+    /// The screen the server closed last, until the client has answered.
+    closing: Option<(u8, Instant)>,
+    sent_form: Option<plugin_menu::SentForm>,
     dead: bool,
     /// Item and experience-orb entities spawned on this client.
     entities: FxHashSet<i32>,
@@ -599,12 +614,14 @@ impl Conn {
             id: 0,
             uuid: Uuid::nil(),
             name: "".into(),
+            own_id: Uuid::nil(),
             gamemode,
             last_death: None,
             flight: Default::default(),
             pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
             radius,
             sneaking: false,
+            last_emote: None,
             center: None,
             loaded: Default::default(),
             far_sent: FxHashSet::default(),
@@ -619,6 +636,8 @@ impl Conn {
             joined: false,
             want_join: false,
             java_look: false,
+            titles: pictures::Titles::default(),
+            pictures_sent: false,
             packs_asked: Default::default(),
             look_sent: false,
             sword_place,
@@ -650,6 +669,8 @@ impl Conn {
             screen_block: [0; 3],
             shopkeeper: false,
             fake_chest: None,
+            closing: None,
+            sent_form: None,
             dead: false,
             entities: Default::default(),
             tnt: HashSet::new(),
@@ -704,7 +725,8 @@ impl Conn {
         let mut idle = tokio::time::interval(Duration::from_secs(5));
         idle.tick().await;
         loop {
-            let deadline = [self.link.next_deadline(), self.tune_deadline(), self.fake_chest_deadline()].into_iter().flatten().min();
+            let deadline = [self.link.next_deadline(), self.tune_deadline(), self.screens_deadline()];
+            let deadline = deadline.into_iter().chain(self.split.subs.iter().flatten().map(|s| s.screens_deadline())).flatten().min();
             let [sub1, sub2, sub3] = &mut self.split.subs;
             tokio::select! {
                 d = rx.recv() => {
@@ -726,6 +748,7 @@ impl Conn {
                         if self.want_join {
                             self.want_join = false;
                             let (tx, rx) = crate::game::post::post();
+                            self.settle_identity();
                             let skin = self.java_skin();
                             self.say_language();
                             let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, skin, self.profile.clone(), Some(self.link.peer().ip()), tx).await;
@@ -787,7 +810,8 @@ impl Conn {
                 return Ok(());
             }
             self.tune_turn();
-            self.fake_chest_turn();
+            self.screens_turn();
+            self.pictures_turn();
             self.split_drain();
             self.flush_batch();
             self.flush_net().await?;
@@ -1053,7 +1077,7 @@ impl Conn {
             log::info!("{} signed in with Xbox Live (XUID {})", id.name, id.xuid);
         }
         self.name = id.name.clone().into();
-        self.uuid = id.uuid;
+        (self.uuid, self.own_id) = (id.uuid, id.uuid);
         self.tune.tuner.set_device(id.device.clone());
         self.level = self.tune.tuner.profile().compression;
         match &id.skin_note {
@@ -1086,6 +1110,14 @@ impl Conn {
             self.login_success();
         }
         Ok(())
+    }
+
+    /// A player whose accounts are linked plays as their Java account: with its save and name.
+    fn settle_identity(&mut self) {
+        if let Some(java) = self.game.control.links.plays_as(self.own_id) {
+            log::info!("{} plays as {}: their accounts are linked", self.name, java.name);
+            (self.uuid, self.name) = (java.uuid, java.name);
+        }
     }
 
     /// The overworld clock's time (SyncWorldClocks, sync state).
@@ -1130,21 +1162,32 @@ impl Conn {
 
     /// The packs this server has for Bedrock clients, and whether they have to be taken: the
     /// one built from what plugins add (their items' icons and names), if they add anything,
-    /// and the one that gives them Java's look (src/looks).
+    /// the one that draws pictures on the screen, if a plugin shows any, and the one that gives
+    /// them Java's look (src/looks).
     fn packs(&self) -> (Vec<&'static BedrockPack>, bool) {
         let (plugins, look) = (content::get().and_then(|c| c.bedrock_pack()), crate::looks::bedrock_pack());
+        let drawn = Self::pictures_pack();
         let required = plugins.is_some() && self.cfg.plugins.require_pack || look.is_some() && self.cfg.looks.require_pack;
-        (plugins.into_iter().chain(look).collect(), required)
+        (plugins.into_iter().chain(drawn).chain(look).collect(), required)
     }
 
-    /// The client has its packs. Does it have Java's look? A client that may say no does not
-    /// tell whether it did, only that it is done.
+    fn pictures_pack() -> Option<&'static BedrockPack> {
+        content::get().filter(|c| c.pictures).map(|_| pictures::pack())
+    }
+
+    /// The client has its packs. Does it have Java's look, and the one that draws pictures? A
+    /// client that may say no does not tell whether it did, only that it is done.
     fn packs_done(&mut self) {
-        let Some(pack) = crate::looks::bedrock_pack() else { return };
-        if self.look_sent {
-            crate::looks::note_taken(pack, self.uuid);
-        }
-        self.java_look = self.packs().1 || self.look_sent || crate::looks::has_taken(pack, self.uuid);
+        let required = self.packs().1;
+        let taken = |pack: &BedrockPack, file: &str, sent: bool| {
+            if sent {
+                crate::looks::note_taken(file, pack, self.uuid);
+            }
+            required || sent || crate::looks::has_taken(file, pack, self.uuid)
+        };
+        let look = crate::looks::bedrock_pack().map(|p| taken(p, "java_on_bedrock", self.look_sent));
+        self.titles.on = Self::pictures_pack().is_some_and(|p| taken(p, "pictures_on_bedrock", self.pictures_sent));
+        self.java_look = look.unwrap_or(self.java_look);
     }
 
     /// ResourcePackStack: the packs the client applies, in order, which ends the pack
@@ -1212,6 +1255,7 @@ impl Conn {
         self.flush_batch();
         if start + PACK_CHUNK >= p.zip.len() {
             self.look_sent |= crate::looks::bedrock_pack().is_some_and(|l| l.id == p.id);
+            self.pictures_sent |= p.id == pictures::pack().id;
             self.next_pack();
         }
         Ok(())
@@ -1358,6 +1402,10 @@ impl Conn {
             (Stage::Spawning | Stage::Playing, MODAL_FORM_RESPONSE) => {
                 let form = r.uvar().map_err(derr)?;
                 let data = if r.bool().map_err(derr)? { Some(r.str(65536).map_err(derr)?.to_string()) } else { None };
+                let busy = data.is_none() && r.bool().unwrap_or(false) && r.u8().unwrap_or(0) == 1;
+                if self.form_refused(form, busy) {
+                    return Ok(());
+                }
                 self.game.send(ToGame::FormAnswer { id: self.id, form, answer: crate::game::form::Raw::Bedrock(data) });
             }
             (Stage::Spawning | Stage::Playing, COMMAND_BLOCK_UPDATE) => {
@@ -1462,6 +1510,18 @@ impl Conn {
                     self.game.send(ToGame::SwingFor { id: self.id, source });
                 }
             }
+            // (Whose it is stands in it too, but this client plays only this player.)
+            (Stage::Playing, EMOTE) => {
+                r.uvar64().map_err(derr)?;
+                let id = r.str(64).map_err(derr)?.to_string();
+                let ticks = r.uvar().map_err(derr)?;
+                let (_xuid, _platform) = (r.str(64).map_err(derr)?, r.str(256).map_err(derr)?);
+                let quiet = r.u8().map_err(derr)? & EMOTE_MUTE_CHAT != 0;
+                if uuid::Uuid::try_parse(&id).is_ok() && self.last_emote.is_none_or(|t| t.elapsed() >= EMOTE_EVERY) {
+                    self.last_emote = Some(std::time::Instant::now());
+                    self.game.send(ToGame::Emote { id: self.id, emote: crate::game::Emote { id: id.into(), ticks, quiet } });
+                }
+            }
             (Stage::Playing, BLOCK_ACTOR_DATA | BOOK_EDIT | LECTERN_UPDATE) => {
                 if let Err(e) = self.fx_packet(id, r) {
                     log::trace!("block interaction packet {id}: {}", e.0);
@@ -1501,6 +1561,7 @@ impl Conn {
         self.world = join.world.clone();
         self.events = Some(rx);
         self.tell_look();
+        self.tell_pictures();
         self.stage = Stage::Spawning;
         self.gamemode = join.gamemode;
         self.flight.flying = join.flying;
@@ -1701,7 +1762,7 @@ impl Conn {
         // entry carries their skin marked not to replace the one their game has equipped.
         let me = PlayerSnapshot {
             id: self.id,
-            uuid: self.uuid,
+            uuid: self.own_id,
             name: self.name.clone(),
             edition: Edition::Bedrock,
             pos: self.pos,
@@ -1843,6 +1904,7 @@ impl Conn {
         }
         let mut p = p.clone();
         if own {
+            p.uuid = self.own_id;
             p.skin = self.profile.as_ref().and_then(|p| super::skin::own_view(&p.skin)).map(Arc::from);
         } else if let Some(o) = self.others.get_mut(&p.id) {
             o.list_name = p.list_name.clone();
@@ -2518,6 +2580,21 @@ impl Conn {
         });
     }
 
+    /// Someone else's emote. (Everyone's own client plays its own.)
+    fn emote_event(&mut self, id: i32, emote: &crate::game::Emote) {
+        if id == self.id || !self.others.contains_key(&id) || self.stage != Stage::Playing {
+            return;
+        }
+        self.send(EMOTE, |b| {
+            b.uvar64(id as u64);
+            b.str(&emote.id);
+            b.uvar(emote.ticks);
+            b.str(""); // xuid
+            b.str(""); // platform id
+            b.u8(EMOTE_SERVER_SIDE | if emote.quiet { EMOTE_MUTE_CHAT } else { 0 });
+        });
+    }
+
     fn move_player(&mut self, id: i32, p: Pos) {
         self.send(MOVE_ACTOR_ABSOLUTE, |b| put_player_move(b, id, p));
     }
@@ -3140,13 +3217,12 @@ impl Conn {
             }
             // A plugin's form: the game lays it out from JSON and answers with its number.
             Event::Form { id, form } => {
-                let json = form.bedrock();
-                self.send(MODAL_FORM_REQUEST, |b| {
-                    b.uvar(*id);
-                    b.str(&json);
-                });
+                self.form_open(*id, form.bedrock());
             }
-            Event::CloseForm => self.send(CLIENTBOUND_CLOSE_FORM, |_| {}),
+            Event::CloseForm => {
+                self.sent_form = None;
+                self.send(CLIENTBOUND_CLOSE_FORM, |_| {});
+            }
             Event::Toast { title, message, .. } => self.send(TOAST_REQUEST, |b| {
                 b.str(title);
                 b.str(message);
@@ -3156,10 +3232,7 @@ impl Conn {
                 // are shown one below the other in a window. Nobody waits for its answer
                 // (form 0 is no plugin's).
                 let json = serde_json::json!({ "type": "form", "title": title, "content": pages.join("\n\n"), "buttons": [{ "text": "OK" }] });
-                self.send(MODAL_FORM_REQUEST, |b| {
-                    b.uvar(0);
-                    b.str(&json.to_string());
-                });
+                self.form_open(0, json.to_string());
             }
             Event::Cmd(ev) => self.cmd_event(ev),
             Event::Fx(fx) => self.fx_event(fx),
@@ -3726,6 +3799,7 @@ impl Conn {
             Event::BreakProgress { by, x, y, z, stage, ticks } => self.break_progress(*by, *x, *y, *z, *stage, *ticks),
             Event::Swing { id, offhand, .. } => self.swing_event(*id, "", false, *offhand),
             Event::SwingFor { id, source, own } => self.swing_event(*id, source, *own, false),
+            Event::Emote { id, emote } => self.emote_event(*id, emote),
             _ => {}
         }
     }

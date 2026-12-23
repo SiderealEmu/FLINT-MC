@@ -226,6 +226,62 @@ fn who_stands_still_far_out_is_there() {
     assert_eq!(which(&|id| s.mobs.list.get(&id).is_some_and(|m| m.age > 0)), [3]);
 }
 
+/// Monsters that stand still far out go when everybody is more than 128 blocks away, and those a player
+/// teleports away from do not wait there. Named ones and animals do, and all of them if nobody is left in the world.
+#[test]
+fn monsters_do_not_wait_where_nobody_is() {
+    let mut s = sim("nobody-there");
+    s.eng.tick_all = false;
+    s.s.simulation_distance = 4;
+    for (cx, cz) in (-1..=12).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        s.world.get_block(cx * 16, 0, cz * 16);
+    }
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&p).unwrap().gamemode = 1;
+    let mut put = |c: i32| {
+        let ids = ["zombie", "zombie", "cow"].map(|ty| s.summon(ty, [c as f64 * 16.0 + 8.0, -60.0, 0.5]).unwrap());
+        s.mobs.list.get_mut(&ids[1]).unwrap().persistent = true;
+        ids
+    };
+    let (close, still, out) = (put(1), put(6), put(9));
+    for _ in 0..10 {
+        s.run_tick();
+    }
+    let there = |s: &Sim, ids: [i32; 3]| ids.map(|id| s.mobs.list.contains_key(&id));
+    assert_eq!([close, still, out].map(|g| there(&s, g)), [[true; 3], [true; 3], [false, true, true]]);
+    let away = |s: &mut Sim, x: f64| {
+        s.players.get_mut(&p).unwrap().snap.pos.x = x;
+        for _ in 0..10 {
+            s.run_tick();
+        }
+    };
+    let count = |s: &Sim, ty: &str| s.mobs.list.values().filter(|m| !m.removed && m.t.name == ty).count();
+    away(&mut s, 50_000.5);
+    assert_eq!((count(&s, "zombie"), count(&s, "cow")), (0, 0), "all are away");
+    away(&mut s, 0.5);
+    until(&mut s, "they are back", |s| count(s, "cow") == 3);
+    assert_eq!(count(&s, "zombie"), 3, "the named ones");
+}
+
+/// Mobs come up to eight chunks from a player also where nothing ticks, as far as the view goes, and stand still there.
+#[test]
+fn mobs_come_past_the_simulation_distance() {
+    let mut s = sim("come-far-out");
+    s.eng.tick_all = false;
+    s.rules.set("spawn_mobs", 1);
+    s.s.simulation_distance = 2;
+    s.s.difficulty = 3;
+    cmd(&mut s, "time set midnight");
+    for (cx, cz) in (-7..=7).flat_map(|x| (-7..=7).map(move |z| (x, z))) {
+        s.world.get_block(cx * 16, 0, cz * 16);
+    }
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&p).unwrap().gamemode = 1;
+    let far = |s: &Sim| s.mobs.list.values().filter(|m| m.pos[0].abs().max(m.pos[2].abs()) > 64.0).map(|m| m.age).collect::<Vec<_>>();
+    until(&mut s, "some are far out", |s| far(s).len() > 3);
+    assert!(far(&s).iter().all(|&age| age == 0));
+}
+
 /// What a full inventory leaves of `/give` is for that player alone.
 #[test]
 fn a_gift_is_for_its_player() {

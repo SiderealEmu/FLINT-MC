@@ -401,6 +401,10 @@ pub trait Plugin: 'static {
     fn on_swap_hands(&mut self, player: Player) -> Outcome {
         Outcome::Unhandled
     }
+    /// A Bedrock player does an emote, by its id, a UUID (cancellable: others do not see it).
+    fn on_emote(&mut self, player: Player, emote: String) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A player is dropping an item (cancellable: they keep it).
     fn on_drop_item(&mut self, player: Player, item: ItemStack) -> Outcome {
         Outcome::Unhandled
@@ -643,8 +647,9 @@ pub trait Plugin: 'static {
     fn on_launch(&mut self, projectile: Entity, shooter: Entity) -> Outcome {
         Outcome::Unhandled
     }
-    /// A projectile hit a block or an entity (`shooter`: who shot or threw it). Plugins
-    /// only hear of it. (Moving structures: [`Plugin::on_structure_shot`].)
+    /// A projectile hit a block or an entity (`shooter`: who shot or threw it). Cancellable: it
+    /// flies on through the entity, or the block does nothing (a target gives no signal, a pot
+    /// does not break) but still stops it. (Moving structures: [`Plugin::on_structure_shot`].)
     fn on_projectile_hit(&mut self, projectile: Entity, shooter: Option<i32>, hit: ProjectileHit) -> Outcome {
         Outcome::Unhandled
     }
@@ -4860,6 +4865,13 @@ impl PluginInfo {
         self.offers.push(what.to_string());
         self
     }
+    /// Where newer versions of it are: `github:owner/name`, whose newest release has the
+    /// plugin's file, or an https address. The owner gets them with `/plugins update`; nothing
+    /// is asked or got without them.
+    pub fn updates(mut self, from: &str) -> PluginInfo {
+        self.updates = from.to_string();
+        self
+    }
     /// It forbids things (claims, protected blocks, anti-cheat) and is asked before other
     /// plugins, so that none of them acts on what it does not allow.
     pub fn asked_first(mut self) -> PluginInfo {
@@ -5087,6 +5099,7 @@ macro_rules! export {
                 clashes: ::std::vec::Vec::new(),
                 offers: ::std::vec::Vec::new(),
                 asked: $crate::Asked::Normally,
+                updates: ::std::string::String::new(),
             })
         }
         #[doc(hidden)]
@@ -5264,6 +5277,9 @@ pub mod rt {
         }
         fn on_swap_hands(player: Player) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_swap_hands(player))
+        }
+        fn on_emote(player: Player, emote: String) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_emote(player, emote))
         }
         fn on_drop_item(player: Player, item: ItemStack) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_drop_item(player, item))

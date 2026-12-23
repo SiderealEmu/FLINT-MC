@@ -155,5 +155,5 @@ pub fn perform_ranged_attack(m: &mut Mob, cx: &mut Cx, target: i32) {
     cx.push(Action::Spawn(Spawned(Box::new(ball))));
     let pitch = 0.4 / (m.rng.float() * 0.4 + 0.8);
     cx.push(super::own_sound(m, "entity.frostbite.throw", "shoot", 1.0, pitch));
-    cx.push(Action::Swing { id: m.id, offhand: false });
+    cx.push(m.blow(false));
 }

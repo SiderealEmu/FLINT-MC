@@ -147,7 +147,7 @@ impl MeleeAttack {
         }
         if self.can_perform(m, cx, t) {
             self.reset_cooldown();
-            cx.push(Action::Swing { id: m.id, offhand: false });
+            cx.push(m.blow(false));
             let b = m.b;
             b.do_hurt_target(m, cx, t.id);
         }

@@ -54,6 +54,9 @@ pub(super) struct Mobs {
     /// What clients are told of the mobs' turns, all at once when they are over
     /// (sim/turns.rs).
     pub updates: Option<Vec<MobUpdate>>,
+    /// What clients are told of mobs right after they were shown them: commands may make one
+    /// do something in the tick it came.
+    pub at_sight: Vec<Event>,
     /// What each player has to click on blocks of moving structures with
     /// (`sim/structure_clicks.rs`).
     pub grips: BTreeMap<i32, super::structure_clicks::Grips>,
@@ -89,6 +92,8 @@ pub(super) struct Mobs {
     store: Option<mob::store::Store>,
     /// Chunks whose saved entities are being read or are in the world.
     chunks: FxHashMap<(i32, i32), Saved>,
+    /// Where the players of this level were when idle mobs were last asked whether they stay.
+    pub watched_from: FxHashMap<i32, (i32, i32)>,
     /// The level's random for spawning.
     rng: mob::Rng,
     /// Points of interest (job blocks, beds, bells...) of the chunks whose entities are in
@@ -821,6 +826,61 @@ impl Sim {
         }
     }
 
+    /// `Entity.checkDespawn` for the mobs that do not tick: `ServerLevel.tick` asks everybody who is within the
+    /// view of a player, however short the simulation distance is, and once more those a player has just gone
+    /// away from (a chunk is let go of only after that). So monsters do not wait where somebody teleported away.
+    fn idle_mobs_despawn(&mut self, env: &Env) {
+        const EVERY: u64 = 5; // as often as chunks are let go of
+        if self.tick % EVERY != 0 {
+            return;
+        }
+        let now = self.kept_going();
+        let spectators = self.rules.bool("spectators_generate_chunks");
+        let there = self.players.iter().filter(|(_, p)| p.keeps_going(spectators)).map(|(id, p)| (*id, p.chunk())).collect();
+        let before = std::mem::replace(&mut self.mobs.watched_from, there);
+        // (Who went to another world or was born again was taken out at once, with the chunks.)
+        let before: Vec<_> = before.into_iter().filter(|(id, _)| self.players.contains_key(id)).map(|(_, c)| c).collect();
+        if self.players.is_empty() {
+            return;
+        }
+        let (ticks, view) = (self.s.simulation_distance, self.s.view_distance.max(self.s.simulation_distance));
+        let held: HashSet<(i32, i32)> = self.cmd.forced.held().collect();
+        let arena = self.arena_active();
+        let away = |from: &[(i32, i32)], c: (i32, i32)| from.iter().map(|p| (p.0 - c.0).abs().max((p.1 - c.1).abs())).min().unwrap_or(i32::MAX);
+        // How often a mob in a chunk is asked now.
+        let asked = |c: (i32, i32)| match away(&now, c) {
+            d if d <= ticks || held.contains(&c) || arena && c.0.abs().max(c.1.abs()) <= super::dragon_fight::ARENA_RADIUS => 0,
+            d if d <= view => EVERY,
+            _ => (away(&before, c) <= view) as u64,
+        };
+        let mut known: rustc_hash::FxHashMap<(i32, i32), u64> = Default::default();
+        let idle: Vec<(i32, u64)> = (self.mobs.list.iter())
+            .filter(|(_, m)| !m.removed && (!m.persistent || env.difficulty == mob::Difficulty::Peaceful) && m.t.is_a(mob::types_gen::base::MOB))
+            .map(|(id, m)| (*id, *known.entry(chunk_at(m.pos)).or_insert_with_key(|c| asked(*c))))
+            .filter(|(_, times)| *times > 0)
+            .collect();
+        if idle.is_empty() {
+            return;
+        }
+        let scene = self.scene_now();
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let mut out = Vec::new();
+        for &(id, times) in &idle {
+            let m = self.mobs.list.get_mut(&id).unwrap();
+            for _ in 0..times {
+                if !m.removed {
+                    mob::tick::check_despawn(m, &mut env.cx(&region, &scene, &mut out));
+                }
+            }
+        }
+        drop(scene);
+        for (id, _) in idle {
+            self.riders_off_the_gone(id);
+        }
+        self.run_mob_actions(env, &region, out);
+    }
+
     /// Whether a chunk's saved entities are in the world.
     pub(super) fn entities_loaded(&self, c: (i32, i32)) -> bool {
         matches!(self.mobs.chunks.get(&c), Some(Saved::Loaded { .. }))
@@ -1136,6 +1196,7 @@ impl Sim {
 
     fn entities_come_and_go(&mut self) {
         let env = self.mob_env();
+        self.idle_mobs_despawn(&env);
         self.update_entity_chunks(&env);
         self.count_inhabited(env.tick);
         self.tick_spawning(&env);
@@ -1546,11 +1607,13 @@ impl Sim {
                     let crumbles = event == 3 && self.mobs.list.get(&id).is_some_and(|m| m.b.crumbles(m));
                     updates.push(if crumbles { MobUpdate::JavaEvent { id, event } } else { MobUpdate::Event { id, event } })
                 }
-                Action::Swing { id, offhand } => {
-                    if let Some(m) = self.mobs.list.get_mut(&id) {
+                Action::Swing { id, offhand, motion } => {
+                    if let Some(m) = self.mobs.list.get_mut(&id)
+                        && m.swings(motion)
+                    {
                         mob::body::swung(m);
+                        updates.push(MobUpdate::Swing { id, offhand, motion });
                     }
-                    updates.push(MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } })
                 }
                 Action::Alert { id, target } => {
                     let scene = self.scene_now();
@@ -2405,6 +2468,9 @@ impl Sim {
             if let Some(p) = self.players.get(&pid) {
                 p.send(Event::MobsShown(list));
             }
+        }
+        for ev in std::mem::take(&mut self.mobs.at_sight) {
+            self.broadcast(ev);
         }
         let list = &self.mobs.list;
         self.mobs.moving.retain(|id, _| list.contains_key(id));

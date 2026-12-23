@@ -4,6 +4,8 @@
 use super::environment_tests::join;
 use super::redstone_tests::sim;
 use super::Sim;
+use crate::game::command_out::CmdEvent;
+use crate::game::Event;
 
 fn cmd(s: &mut Sim, c: &str) -> String {
     s.console_command(c, false).join("\n")
@@ -165,6 +167,53 @@ fn the_killed_are_gone_from_their_tags() {
     }
 }
 
+/// `/execute as … in …`: who runs a command need not be in the level it runs in, and still has
+/// its name, its eyes and its loot.
+#[test]
+fn an_entity_runs_commands_in_another_level() {
+    let mut s = sim("command-elsewhere");
+    let (_, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    cmd(&mut s, "execute in the_nether run forceload add 0 0");
+    cmd(&mut s, "summon pig 2 -60 2 {NoAI:1b,CustomName:\"Bacon\"}");
+    let eye = s.mobs.list.values().next().unwrap().eye_height();
+    cmd(&mut s, "summon item 2 -60 4 {Item:{id:\"stone\"}}");
+    cmd(&mut s, "execute in the_nether run summon marker 0 90 0 {Tags:[\"mark\"]}");
+    while rx.try_recv().is_ok() {}
+    cmd(&mut s, "execute as @e[type=pig] in the_nether run me waves");
+    cmd(&mut s, "execute as @e[type=item] in the_nether run w p1000 psst");
+    let mut said = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        if let Event::ChatLine(l) = &*ev {
+            said.push(l.text().to_plain());
+        }
+    }
+    assert_eq!(said, ["* Bacon waves", "Stone whispers to you: psst"]);
+    cmd(&mut s, "execute as @e[type=pig] at @s anchored eyes in the_nether run tp @e[tag=mark] ^ ^ ^");
+    assert_eq!(cmd(&mut s, "data get entity @e[tag=mark,limit=1] Pos[1] 1000"), format!("Pos[1] on Marker after scale factor of 1000.00 is {}", ((eye - 60.0) * 1000.0).floor()));
+    let loot = cmd(&mut s, "execute as @e[type=pig] in the_nether run loot spawn 0 100 0 kill @s");
+    assert!(loot.contains("minecraft:entities/pig"), "{loot}");
+}
+
+/// What a new mob is told to do comes after the mob.
+#[test]
+fn a_new_mob_swings_once_it_is_seen() {
+    let mut s = sim("command-swing");
+    let (_, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.run_tick();
+    while rx.try_recv().is_ok() {}
+    assert_eq!(cmd(&mut s, "execute summon pig run swing @s offhand"), "Made Pig swing an arm");
+    s.track_mobs();
+    let mut seen = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        match &*ev {
+            Event::MobsShown(l) => seen.extend(l.iter().map(|_| "shown")),
+            Event::Cmd(c) if matches!(**c, CmdEvent::SwingArm { hand: 1, .. }) => seen.push("swings"),
+            _ => {}
+        }
+    }
+    assert_eq!(seen, ["shown", "swings"]);
+}
+
 #[test]
 fn the_source_itself_has_to_be_in_the_box() {
     let mut s = sim("command-source-box");
@@ -175,4 +224,72 @@ fn the_source_itself_has_to_be_in_the_box() {
         let said = cmd(&mut s, &format!("execute as @e[tag=a] at @s if entity @s[{only}]"));
         assert_eq!(said.matches("Test passed").count(), both, "{only}: {said}");
     }
+}
+
+/// `updateInvisibilityStatus`: armor stands show no swirls, and whether somebody's last ones
+/// were a beacon's stays as it was.
+#[test]
+fn swirls_of_effects_as_clients_are_told() {
+    use crate::game::effect::Effect;
+    use crate::game::mob::{data::Value, types_gen::{id as ty, meta}};
+    let mut s = sim("command-swirls");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    cmd(&mut s, "summon armor_stand 2 -60 2");
+    cmd(&mut s, "summon pig 2 -60 4 {NoAI:1b,active_effects:[{id:speed,duration:3,ambient:1b}]}");
+    cmd(&mut s, "effect give @e[type=armor_stand] glowing 30");
+    let told = |s: &Sim, ty: u16| {
+        let m = s.mobs.list.values().find(|m| m.ty == ty).unwrap();
+        let swirls = matches!(m.data.get(meta::LIVING_ENTITY_EFFECT_PARTICLES), Value::Particles(p) if !p.is_empty());
+        (swirls, m.data.bool(meta::LIVING_ENTITY_EFFECT_AMBIENCE))
+    };
+    s.run_tick();
+    assert_eq!((told(&s, ty::ARMOR_STAND), told(&s, ty::PIG)), ((false, false), (true, true)));
+    for _ in 0..4 {
+        s.run_tick();
+    }
+    assert_eq!(told(&s, ty::PIG), (false, true));
+    cmd(&mut s, "effect give @e[type=pig] luck");
+    s.run_tick();
+    assert_eq!(told(&s, ty::PIG), (true, false));
+    // Players' too.
+    let look = |s: &Sim| (!s.players[&id].snap.look.particles.is_empty(), s.players[&id].snap.look.ambient);
+    s.add_effect(id, Effect { ambient: true, ..Effect::new(crate::game::effect::by_name("speed").unwrap(), 2, 0) });
+    s.run_tick();
+    assert_eq!(look(&s), (true, true));
+    for _ in 0..3 {
+        s.run_tick();
+    }
+    assert_eq!(look(&s), (false, true));
+}
+
+/// `SwingState.startIfAble`: nobody begins another swing in the first half of one, and mobs
+/// strike with what they hold as players do.
+#[test]
+fn an_arm_swings_half_way_before_it_begins_again() {
+    use crate::game::{mob::Action, sim::arm::Motion};
+    let mut s = sim("command-swing-half");
+    let (_, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    cmd(&mut s, "summon zombie 3 -60 3 {NoAI:1b,equipment:{mainhand:{id:golden_spear}}}");
+    s.run_tick();
+    let mut swings = |s: &mut Sim, who: &str| {
+        while rx.try_recv().is_ok() {}
+        assert!(cmd(s, &format!("swing {who} mainhand stab 10")).ends_with("swing an arm"));
+        let mut n = 0;
+        while let Ok(ev) = rx.try_recv() {
+            n += matches!(&*ev, Event::Cmd(c) if matches!(**c, CmdEvent::SwingArm { kind: 2, duration: 10, .. })) as i32;
+        }
+        n
+    };
+    for who in ["@p", "@e[type=zombie]"] {
+        let seen: Vec<i32> = (0..8)
+            .map(|_| {
+                let n = swings(&mut s, who);
+                s.run_tick();
+                n
+            })
+            .collect();
+        assert_eq!(seen, [1, 0, 0, 0, 0, 0, 1, 0], "{who}");
+    }
+    let zombie = s.mobs.list.values().next().unwrap();
+    assert!(matches!(zombie.blow(false), Action::Swing { motion: Motion { kind: 2, ticks: 19 }, .. }));
 }
