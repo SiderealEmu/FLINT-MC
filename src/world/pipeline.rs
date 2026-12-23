@@ -25,6 +25,7 @@ use super::worldgen::structure::beard::Beardifier;
 use super::worldgen::terrain::{Generator, Proto};
 use crate::data::blocks::{flag, registry};
 use crate::nbt::{Compound, Tag};
+use crate::net::deflate::{keep_buffer, take_buffer};
 use parking_lot::{Condvar, Mutex};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -124,13 +125,15 @@ impl Held {
 
     fn pack(p: Box<Proto>) -> Held {
         let mut p = *p;
-        let mut out = Vec::with_capacity(64 * 1024);
+        let mut out = take_buffer();
         p.blocks.sections().for_each(|s| stow::put_blocks(&pack_section(s, |v| v, BLOCK_MIN_BITS), &mut out));
         p.biomes.sections().for_each(|s| stow::put_blocks(&pack_section(s, |b| b as u16, BIOME_MIN_BITS), &mut out));
         let heights = std::mem::take(&mut p.extra.heights);
         out.extend((heights.len() as u32).to_le_bytes());
         heights.iter().flatten().for_each(|h| out.extend(h.to_le_bytes()));
-        Held::Packed(Box::new(PackedProto { cx: p.cx, cz: p.cz, min_y: p.min_y, height: p.height, body: Small::new(&out), post: p.post, extra: p.extra }))
+        let body = Small::new(&out);
+        keep_buffer(out);
+        Held::Packed(Box::new(PackedProto { cx: p.cx, cz: p.cz, min_y: p.min_y, height: p.height, body, post: p.post, extra: p.extra }))
     }
 }
 
@@ -508,7 +511,8 @@ impl Pipeline {
         }
         if g.slots.get(&pos).is_some_and(|s| s.stage == Stage::Full) {
             // Already a full chunk (it existed, or was generated before): hand it over.
-            let c = g.slots[&pos].chunk.as_ref().unwrap().lock().copy();
+            let mut c = g.slots[&pos].chunk.as_ref().unwrap().lock().copy();
+            c.settle();
             self.found_full(g, &existing);
             return Some(c);
         }
@@ -892,6 +896,10 @@ impl Pipeline {
                         for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
                             l.normalize();
                         }
+                        // Its blocks are what they will be, for the players as for the neighbours
+                        // that still need it: made small here, it is copied, stowed away and kept
+                        // in a third of the memory.
+                        c.settle();
                         c.clone()
                     };
                     let mut g = self.inner.lock();

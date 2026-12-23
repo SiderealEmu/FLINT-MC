@@ -25,6 +25,9 @@ pub struct Scheduled {
     pub ty: TickType,
 }
 
+/// Room for so many ticks is kept in a chunk where none is waiting.
+const FEW: usize = 28;
+
 #[derive(Default)]
 struct ChunkTicks {
     /// What the chunk came with, in order, as long as nothing happened to it: most chunks that
@@ -52,6 +55,11 @@ impl ChunkTicks {
         self.wake();
         let t = self.queue.pop_first()?;
         self.keys.remove(&(t.pos, t.ty));
+        // New land comes with hundreds of ticks, and most of it never has one again. (Where a
+        // few come and go all the time, as with redstone, the room for them stays.)
+        if self.queue.is_empty() && self.keys.capacity() > FEW {
+            self.keys = HashSet::default();
+        }
         Some(t)
     }
 }
