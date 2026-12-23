@@ -816,7 +816,8 @@ split_screen = true
 # here (comma-separated for several) if they reach the server some other way, like a proxy.
 public_address = ""
 # Optional HTTPS for signaling, so players are not asked to trust the server the first time:
-# a certificate for the domain players type (PEM, full chain) and its private key.
+# a certificate for the domain players type (PEM, full chain) and its private key. Consoles
+# on other networks need it (docs/consoles.md). A renewed one is used without a restart.
 tls_cert = ""
 tls_key = ""
 
