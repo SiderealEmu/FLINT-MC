@@ -2678,7 +2678,7 @@ async function market(c, run, eye, me) {
     { type_id: 'consume', legacy_type_id: 5, count: 2, source: slot('trade2_ingredient1', 4, g ? g.slots[0].item_stack_id : 0) },
     { type_id: 'take', legacy_type_id: 0, count: 8, source: slot('creative_output', 50, 0), destination: slot('hotbar', 3, 0) }])
   c.queue('container_close', { window_id: trade ? trade.window_id : 0, window_type: 'none', server: false }); await sleep(500)
-  const inv = (await run('/data get entity @s Inventory', 600)).join(' ')
+  const inv = (await run('/data get entity @s Inventory', 600)).join(' ').replace(/§./g, '')
   check('emeralds become the market\'s coins', done && done.status === 'ok' && /market:coin/.test(inv) && /count: 8/.test(inv) && /emerald/.test(inv), short([put && put.status, done && done.status, inv]))
   check('and the villager goes with the screen', clerk && (c.got.remove_entity || []).some(p => BigInt(p.entity_id_self) === BigInt(clerk.unique_id)), short(c.got.remove_entity))
   c.got.text = []

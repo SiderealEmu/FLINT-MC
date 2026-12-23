@@ -2118,7 +2118,9 @@ pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f
 /// the same. Returns the AddActor and the SetActorLink.
 pub fn shopkeeper(actor: i32, player: i32, pos: [f32; 3]) -> (Vec<u8>, Vec<u8>) {
     let mut meta = metadata(&crate::game::mob::data::Data::new(ty::VILLAGER).snapshot(), actor, [0.0; 2]);
-    for k in [key::SCALE, key::WIDTH, key::HEIGHT] {
+    const NONE: [u32; 3] = [key::SCALE, key::WIDTH, key::HEIGHT];
+    meta.entries.retain(|e| !NONE.contains(&e.0));
+    for k in NONE {
         meta.put(k, META_T_F32, |b| b.f32_le(0.0));
     }
     let mut b = Vec::with_capacity(160);
