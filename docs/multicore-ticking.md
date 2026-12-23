@@ -568,7 +568,7 @@ With 30 players spread over natural land and 4,000 natural mobs (hard, at night)
 98 ms before the searches were shared and 55 to 65 ms after, both on four cores that also had to
 serve the players. The next stage (all mobs in one go, a fair trial of both ways, less looked up
 twice) took another quarter off, measured in turns at normal speed: 76 and 86 ms before, 62 and
-71 after the first half of it, and 4 to 9 in 100 less again after the second.
+71 after the first half of it, and about 8 in 100 less again after the second.
 
 What holds it back now is the ordered part, about 1 microsecond a mob on one thread, and the
 copying. Taking over many thoughts at once, where nobody in between needs a turn of its own, is
