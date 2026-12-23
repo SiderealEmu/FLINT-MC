@@ -4115,9 +4115,12 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode == 3 {
-            // Spectators can look into containers, nothing else.
+            let java = p.snap.edition == Edition::Java;
+            // Spectators can look into containers and go through portals, nothing else.
             if let Some(kind) = menu::screen_of(registry().block_of(world.get_block(x, y, z)).name) {
                 self.open_screen(id, kind, [x, y, z]);
+                self.block_answered = Some((commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], ItemStack::EMPTY));
+            } else if java && self.spectator_uses_portal(id, [x, y, z]) {
                 self.block_answered = Some((commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], ItemStack::EMPTY));
             }
             return;

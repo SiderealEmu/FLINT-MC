@@ -34,6 +34,8 @@ fn heard(rx: &mut EventRx) -> Vec<String> {
 
 #[test]
 fn a_second_login_sends_the_first_away() {
+    let threads = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _in = threads.enter();
     let mut s = sim("second-login");
     let (ann, bob) = (Uuid::from_u128(5), Uuid::from_u128(6));
     let (first, mut old) = come(&mut s, ann, "Ann");
