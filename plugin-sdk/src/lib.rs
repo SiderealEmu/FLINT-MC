@@ -67,8 +67,8 @@ pub use bindings::flint::plugin::types::{
 pub use bindings::flint::plugin::types::{
     BlockClick, Click, CreativeTab, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemInfo, ItemUse,
     LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, PackEdition, PackFile, RecipeInfo, RecipePlace, Reply, ScorePlace,
-    ServerList, Shot, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide,
-    TeleportCause, TextColour, WorldGround,
+    ServerList, Shot, ShownBlock, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team,
+    TeamSide, TeleportCause, TextColour, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -104,8 +104,8 @@ pub mod prelude {
         Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand,
         HttpRequest, HttpResponse, ItemMenu, ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, ModelAxis,
         ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops,
-        RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, SignOutcome, SocketEnd, SocketEvent, SocketMessage, SoundCategory, StructureBlock, StructureMotion,
-        Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
+        RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent, SocketMessage, SoundCategory, StructureBlock,
+        StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{
         BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
@@ -247,6 +247,12 @@ pub trait Plugin: 'static {
     }
     /// A player hits a block, which starts to dig it (cancellable: it stays whole).
     fn on_block_hit(&mut self, player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player clicked on a block that only they are shown ([`Player::show_block`]): to hit or
+    /// dig it (`attack`), or with the button that uses things. `block` is what they see there.
+    /// Nothing else comes of the click.
+    fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String, attack: bool) -> Outcome {
         Outcome::Unhandled
     }
     /// A player started or stopped sneaking.
@@ -1113,6 +1119,21 @@ impl Player {
     pub fn can_see(&self, other: &Player) -> bool {
         server::can_see(self.id, other.id)
     }
+    /// Show them, and nobody else, another block than the one at `pos` (none: the real one
+    /// again). Nothing in the world changes. A click on it comes as
+    /// [`Plugin::on_shown_block_click`].
+    pub fn show_block(&self, pos: BlockPos, block: Option<&str>) -> Result<(), String> {
+        server::show_blocks(self.id, &[ShownBlock { pos, block: block.map(Into::into) }])
+    }
+    /// The same block at many places at once.
+    pub fn show_blocks(&self, places: impl IntoIterator<Item = BlockPos>, block: Option<&str>) -> Result<(), String> {
+        let list: Vec<ShownBlock> = places.into_iter().map(|pos| ShownBlock { pos, block: block.map(Into::into) }).collect();
+        server::show_blocks(self.id, &list)
+    }
+    /// They see every block as it is again.
+    pub fn show_real_blocks(&self) {
+        server::show_real_blocks(self.id)
+    }
     /// Milliseconds a message takes to them and back.
     pub fn ping(&self) -> Option<u32> {
         server::ping(self.id)
@@ -1254,6 +1275,16 @@ impl Entity {
     }
     pub fn teleport(&self, to: Location) {
         server::teleport(self.id, to)
+    }
+    /// Let only these players see it, by their UUIDs: for everybody else it is not on the
+    /// screen. Say so in the same call that spawns it and nobody else sees it at all.
+    pub fn show_only_to<S: ToString>(&self, uuids: &[S]) -> Result<(), String> {
+        let uuids: Vec<String> = uuids.iter().map(|u| u.to_string()).collect();
+        server::set_seen_by(self.id, Some(&uuids))
+    }
+    /// Everybody sees it.
+    pub fn show_to_all(&self) -> Result<(), String> {
+        server::set_seen_by(self.id, None)
     }
     /// Shoot or throw something from its eyes ([`Shot::new`]). Returns what flies, by its
     /// entity id: `server::set_data(DataHolder::Entity(id), ..)` marks it for
@@ -3728,6 +3759,9 @@ pub mod rt {
         }
         fn on_block_hit(player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_block_hit(player, pos, block, face))
+        }
+        fn on_shown_block_click(player: Player, pos: BlockPos, block: String, attack: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_shown_block_click(player, pos, block, attack))
         }
         fn on_toggle_sneak(player: Player, sneaking: bool) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_toggle_sneak(player, sneaking))

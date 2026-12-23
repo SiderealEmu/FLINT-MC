@@ -240,6 +240,10 @@ pub struct Player {
     pub hidden: Option<Option<String>>,
     /// The hidden players this one may not see, sorted.
     pub cannot_see: Vec<i32>,
+    /// The blocks plugins show this player in place of the real ones, and whether it digs at
+    /// one of them (sim/plugin_mirages.rs).
+    pub mirages: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3]), u16>,
+    pub at_mirage: bool,
     /// The time of day and the weather (rain, thunder) a plugin shows them.
     pub(in crate::game) own_time: Option<super::sim::OwnTime>,
     pub own_weather: Option<(f32, f32)>,
@@ -605,6 +609,8 @@ impl Player {
             held_still: false,
             hidden: None,
             cannot_see: Vec::new(),
+            mirages: Default::default(),
+            at_mirage: false,
             own_time: None,
             own_weather: None,
             name_tag: None,

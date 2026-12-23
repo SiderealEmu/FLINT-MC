@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.60.0";
+pub const API_VERSION: &str = "0.61.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -1147,6 +1147,10 @@ impl Runtime {
         self.ask(host, Ev::BlockHit, |b, s| b.flint_plugin_events().call_on_block_hit(s, player, pos, block, face))
     }
 
+    pub fn on_shown_block_click(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str, attack: bool) {
+        self.tell(host, Ev::ShownBlockClick, |b, s| b.flint_plugin_events().call_on_shown_block_click(s, player, pos, block, attack));
+    }
+
     /// A player let go of an item they held in use (`finished`: it ended by itself).
     pub fn on_item_release(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack, hand: Hand, ticks: u32, finished: bool) {
         self.tell(host, Ev::ItemRelease, |b, s| b.flint_plugin_events().call_on_item_release(s, player, item, hand, ticks, finished));
@@ -1905,6 +1909,22 @@ impl server::Host for State {
 
     fn show_player(&mut self, player: i32) {
         self.host().show_player(player)
+    }
+
+    fn show_blocks(&mut self, player: i32, blocks: Vec<ShownBlock>) -> Result<(), String> {
+        self.host().show_blocks(player, &blocks)
+    }
+
+    fn show_real_blocks(&mut self, player: i32) {
+        self.host().show_real_blocks(player)
+    }
+
+    fn set_seen_by(&mut self, entity: i32, players: Option<Vec<String>>) -> Result<(), String> {
+        self.host().set_seen_by(entity, players)
+    }
+
+    fn seen_by(&mut self, entity: i32) -> Option<Vec<String>> {
+        self.host().seen_by(entity)
     }
 
     fn can_see(&mut self, viewer: i32, player: i32) -> bool {

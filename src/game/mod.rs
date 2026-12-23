@@ -51,6 +51,7 @@ pub mod predicate_format;
 pub mod machine;
 pub mod map;
 pub mod menu;
+pub mod mirage;
 pub mod mob;
 pub mod particle;
 pub mod physics;
@@ -444,6 +445,9 @@ pub enum Event {
     BlockChanged { x: i32, y: i32, z: i32, state: u16, layer: bool },
     /// Two or more blocks of one chunk section that changed together.
     BlocksChanged(SectionChange),
+    /// Blocks this player is shown in place of the real ones from now on, whatever becomes of
+    /// those (None: no longer; the real one follows). In the dimension they are in.
+    Mirages(Arc<[([i32; 3], Option<u16>)]>),
     /// Block light as the server worked it out, for clients that cannot work it out
     /// themselves (`Sim::plugin_glow_keep`): chunks, each with the lowest and the highest
     /// block height whose light is to be sent again.

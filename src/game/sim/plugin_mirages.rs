@@ -1,0 +1,184 @@
+//! What only one player sees, or only a few: blocks a plugin shows in place of the real ones
+//! (`show-blocks`), and entities that only some players are sent (`set-seen-by`).
+
+use super::plugins::{api_pos, block_input, game_dim, state_string};
+use super::*;
+use crate::plugin::{self as pl, Ev};
+use crate::world::dim::Dim;
+
+/// How many blocks one player can be shown at a time.
+const MOST: usize = 16384;
+
+impl Sim {
+    // ---------- blocks ----------
+
+    /// Show a player blocks that are not there (None: the real one again). All of them or, when
+    /// something is wrong with one, none.
+    pub(super) fn plug_show_blocks(&mut self, id: i32, blocks: &[pl::ShownBlock]) -> Result<(), String> {
+        let mut list = Vec::with_capacity(blocks.len());
+        // (Often the same block over and over.)
+        let mut last: Option<(&str, u16)> = None;
+        for b in blocks {
+            let dim = game_dim(b.pos.dimension);
+            if !(dim.min_y()..dim.max_y()).contains(&b.pos.y) || b.pos.x.abs() >= 30_000_000 || b.pos.z.abs() >= 30_000_000 {
+                return Err(format!("{} {} {} is outside the world", b.pos.x, b.pos.y, b.pos.z));
+            }
+            let state = match (&b.block, last) {
+                (None, _) => None,
+                (Some(b), Some((name, state))) if b == name => Some(state),
+                (Some(b), _) => {
+                    let state = block_input(b)?.state;
+                    last = Some((b, state));
+                    Some(state)
+                }
+            };
+            list.push(((dim, [b.pos.x, b.pos.y, b.pos.z]), state));
+        }
+        let Some(p) = self.players.get_mut(&id) else { return Err("no such player".into()) };
+        let new = list.iter().filter(|(at, state)| state.is_some() && !p.mirages.contains_key(at)).count();
+        if p.mirages.len() + new > MOST {
+            return Err(format!("one player can be shown {MOST} blocks at most"));
+        }
+        let here = p.snap.dim;
+        let mut tell = Vec::new();
+        for (at, state) in list {
+            let was = match state {
+                Some(state) => p.mirages.insert(at, state),
+                None => p.mirages.remove(&at),
+            };
+            if was != state && at.0 == here {
+                tell.push((at.1, state));
+            }
+        }
+        self.tell_mirages(id, tell);
+        Ok(())
+    }
+
+    /// A player sees everything as it is again.
+    pub(super) fn plug_show_real(&mut self, id: i32) {
+        let Some(p) = self.players.get_mut(&id).filter(|p| !p.mirages.is_empty()) else { return };
+        let here = p.snap.dim;
+        let gone = std::mem::take(&mut p.mirages);
+        let tell = gone.into_keys().filter(|(dim, _)| *dim == here).map(|(_, pos)| (pos, None)).collect();
+        self.tell_mirages(id, tell);
+    }
+
+    fn tell_mirages(&mut self, id: i32, list: Vec<([i32; 3], Option<u16>)>) {
+        if list.is_empty() {
+            return;
+        }
+        let real: Vec<[i32; 3]> = list.iter().filter(|(_, state)| state.is_none()).map(|(pos, _)| *pos).collect();
+        if let Some(p) = self.players.get(&id) {
+            p.send(Event::Mirages(list.into()));
+        }
+        if real.is_empty() {
+            return;
+        }
+        // The real ones, with what is in them (a sign's words).
+        self.enter_player(id);
+        for pos in real {
+            if self.world.is_loaded(ChunkPos::of_block(pos[0], pos[2])) {
+                self.resend_block(id, pos);
+            }
+        }
+    }
+
+    /// A player is in another dimension now: their connection hears what they are shown there.
+    pub(super) fn mirages_there(&self, p: &Player, dim: Dim) {
+        let list: Vec<_> = p.mirages.iter().filter(|((d, _), _)| *d == dim).map(|(&(_, pos), &state)| (pos, Some(state))).collect();
+        if !list.is_empty() {
+            p.send(Event::Mirages(list.into()));
+        }
+    }
+
+    /// What a player is shown in place of the block at `pos` of the level they are in.
+    fn mirage(&self, id: i32, pos: [i32; 3]) -> Option<u16> {
+        let p = self.players.get(&id).filter(|p| !p.mirages.is_empty())?;
+        p.mirages.get(&(p.snap.dim, pos)).copied()
+    }
+
+    /// A player digs. True when it is at a block that only they are shown: the plugins hear of it,
+    /// and nothing else comes of it.
+    pub(super) fn mirage_dug(&mut self, id: i32, pos: [i32; 3], action: Dig) -> bool {
+        let shown = self.mirage(id, pos);
+        if let Some(p) = self.players.get_mut(&id) {
+            p.at_mirage = shown.is_some() && action == Dig::Start;
+        }
+        let Some(state) = shown else { return false };
+        if action == Dig::Abort {
+            return true;
+        }
+        // Their game takes it for broken now, or soon will.
+        self.resend_block(id, pos);
+        if action == Dig::Start {
+            self.mirage_clicked(id, pos, state, true);
+        }
+        true
+    }
+
+    /// The same for the button that uses things.
+    pub(super) fn mirage_used(&mut self, id: i32, hand: u8, pos: [i32; 3], face: u8) -> bool {
+        let Some(state) = self.mirage(id, pos) else { return false };
+        // Their game may have put a block against it.
+        self.resend_block(id, pos);
+        self.resend_block(id, commands::face_step(pos, face.min(5)));
+        if hand == 0 {
+            self.mirage_clicked(id, pos, state, false);
+        }
+        true
+    }
+
+    fn mirage_clicked(&mut self, id: i32, pos: [i32; 3], state: u16, attack: bool) {
+        if !self.plugins.wants(Ev::ShownBlockClick) {
+            return;
+        }
+        let far = |p: &Player| p.dead || p.gamemode == 3 || !in_reach(p, pos[0], pos[1], pos[2], self.s.combat.block_reach_buffer);
+        if self.players.get(&id).is_none_or(far) {
+            return;
+        }
+        let Some(player) = self.api_player(id) else { return };
+        let (at, block) = (api_pos(pos, self.dim()), state_string(state));
+        self.with_plugins(|rt, h| rt.on_shown_block_click(h, &player, at, &block, attack));
+    }
+
+    // ---------- entities ----------
+
+    /// Let only these players see an entity (None: everybody).
+    pub(super) fn plug_set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
+        if self.players.contains_key(&id) {
+            return Err("that is a player: hide-player is for those".into());
+        }
+        let by = match players {
+            None => None,
+            Some(list) => {
+                let mut uuids = Vec::with_capacity(list.len());
+                for u in &list {
+                    uuids.push(Uuid::parse_str(u).map_err(|_| format!("{u} is not a UUID"))?);
+                }
+                uuids.sort_unstable();
+                uuids.dedup();
+                Some(Arc::<[Uuid]>::from(uuids))
+            }
+        };
+        if !self.plug_find(id) {
+            return Err("no such entity".into());
+        }
+        match (self.mobs.list.get_mut(&id), self.entities.get_mut(&id)) {
+            (Some(m), _) => m.seen_by = by,
+            (None, Some(e)) if by.is_some() || e.more.is_some() => e.more_mut().seen_by = by,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn plug_seen_by(&mut self, id: i32) -> Option<Vec<String>> {
+        if self.players.contains_key(&id) || !self.plug_find(id) {
+            return None;
+        }
+        let by = match self.mobs.list.get(&id) {
+            Some(m) => m.seen_by.as_ref(),
+            None => self.entities.get(&id)?.seen_by(),
+        };
+        Some(by?.iter().map(|u| u.to_string()).collect())
+    }
+}

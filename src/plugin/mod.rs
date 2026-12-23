@@ -316,6 +316,7 @@ pub enum Ev {
     Ask,
     Swing,
     Make,
+    ShownBlockClick,
     WeatherChange,
 }
 
@@ -398,6 +399,16 @@ pub trait Host {
     fn hold_still(&mut self, id: i32, still: bool) {}
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
     fn show_player(&mut self, id: i32) {}
+    fn show_blocks(&mut self, id: i32, blocks: &[ShownBlock]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn show_real_blocks(&mut self, id: i32) {}
+    fn set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn seen_by(&mut self, id: i32) -> Option<Vec<String>> {
+        None
+    }
     fn can_see(&self, viewer: i32, id: i32) -> bool {
         true
     }

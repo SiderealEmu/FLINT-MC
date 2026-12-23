@@ -46,6 +46,20 @@ fn byte(on: bool) -> Tag {
 /// so it is only there where plugins run.
 const REASON: &str = "flint:spawn_reason";
 
+/// The only players who are shown an entity (`Mob::seen_by`): a list of UUIDs. Not a field of
+/// vanilla's either; only a plugin's entities have it.
+const SEEN_BY: &str = "flint:seen_by";
+
+pub fn save_seen_by(c: &mut Compound, by: Option<&[Uuid]>) {
+    if let Some(by) = by {
+        c.insert(SEEN_BY, Tag::List(11, by.iter().map(|&u| uuid_tag(u)).collect()));
+    }
+}
+
+pub fn read_seen_by(c: &Compound) -> Option<Arc<[Uuid]>> {
+    Some(c.list(SEEN_BY)?.iter().filter_map(uuid_of).collect())
+}
+
 /// `save`, and why it came where `plugins` run, which may ask for it when it is back.
 pub fn save_known(m: &Mob, plugins: bool) -> Compound {
     let mut c = save(m);
@@ -62,6 +76,7 @@ pub fn save(m: &Mob) -> Compound {
     if let Some(own) = m.own.map(|o| o.id.as_str()).or(m.missing_own.as_deref()) {
         c.insert(own::KEY, Tag::String(own.into()));
     }
+    save_seen_by(&mut c, m.seen_by.as_deref());
     // Entity
     c.insert("Pos", doubles(m.pos));
     c.insert("Motion", doubles(m.vel));
@@ -256,6 +271,7 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
     let mut m = Mob::new_of(ty, kind, id, pos, SpawnReason::Load);
     m.missing_own = saved.filter(|_| kind.is_none()).map(Into::into);
     m.came_as = c.str(REASON).and_then(SpawnReason::named);
+    m.seen_by = read_seen_by(c);
     m.old_pos = pos;
     if let Some(v) = read_doubles(c, "Motion") {
         m.vel = v.map(|x| if x.abs() > 10.0 { 0.0 } else { x });

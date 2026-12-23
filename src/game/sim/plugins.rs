@@ -2063,6 +2063,22 @@ impl pl::Host for Sim {
         self.plug_hide(id, None)
     }
 
+    fn show_blocks(&mut self, id: i32, blocks: &[pl::ShownBlock]) -> Result<(), String> {
+        self.plug_show_blocks(id, blocks)
+    }
+
+    fn show_real_blocks(&mut self, id: i32) {
+        self.plug_show_real(id)
+    }
+
+    fn set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
+        self.plug_set_seen_by(id, players)
+    }
+
+    fn seen_by(&mut self, id: i32) -> Option<Vec<String>> {
+        self.plug_seen_by(id)
+    }
+
     fn can_see(&self, viewer: i32, id: i32) -> bool {
         self.players.get(&viewer).is_none_or(|p| !p.cannot_see.contains(&id))
     }

@@ -92,7 +92,7 @@ impl Sim {
         let Some(p) = self.players.get(&id).filter(|p| !p.dead && p.gamemode != 3) else { return };
         let just = |t: Option<u64>, ago: u64| t.is_some_and(|t| now - t <= ago);
         // The swing may come in the tick after the hit it belongs to.
-        if just(p.struck, 1) || just(p.missed, 0) || p.dig.is_some() || !self.swings_at_nothing(p) {
+        if just(p.struck, 1) || just(p.missed, 0) || p.dig.is_some() || p.at_mirage || !self.swings_at_nothing(p) {
             return;
         }
         let item = api_stack(p.inv.held());
