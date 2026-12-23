@@ -586,10 +586,10 @@ impl Sim {
         }
         let (_, list) = self.function_arg(a, "name")?;
         let file = format!("debug-trace-{}.txt", file_stamp("_", "", true));
-        let mut bodies = Vec::with_capacity(list.len());
+        let mut bodies = super::functions::Called::with_capacity(list.len());
         for f in &list {
             match self.instantiate(f, None) {
-                Ok(body) => bodies.push((f.id.clone(), body)),
+                Ok(body) => bodies.push((f.clone(), body)),
                 Err(e) => self.fail(src, e),
             }
         }
@@ -597,12 +597,12 @@ impl Sim {
         let tsrc = Source { origin: Origin::Trace, level: src.level.max(2), stores: Vec::new(), forked: false, returning: false, ..src.clone() };
         self.cmd.trace = Some(Tracer::default());
         let depth = std::mem::replace(&mut self.cmd.depth, 0);
-        for (id, body) in &bodies {
+        for (f, body) in &bodies {
             if let Some(tr) = self.cmd.trace.as_mut() {
-                tr.out.push_str(id);
+                tr.out.push_str(&f.id);
                 tr.out.push('\n');
             }
-            self.call_function(id, body, &tsrc);
+            self.call_function(&f.id, body, &tsrc);
             self.cmd.ret = None;
             if self.cmd.aborted {
                 break;
@@ -616,7 +616,7 @@ impl Sim {
             self.fail(src, Text::key("commands.debug.function.traceFailed"));
         }
         let msg = if bodies.len() == 1 {
-            Text::tr("commands.debug.function.success.single", vec![t(total), t(&bodies[0].0), t(&file)])
+            Text::tr("commands.debug.function.success.single", vec![t(total), t(&bodies[0].0.id), t(&file)])
         } else {
             Text::tr("commands.debug.function.success.multiple", vec![t(total), t(bodies.len()), t(&file)])
         };

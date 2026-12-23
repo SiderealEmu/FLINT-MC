@@ -15,6 +15,8 @@ use crate::command::args::NbtPath;
 use crate::game::features::Features;
 use crate::game::plugin_packs;
 use crate::nbt::{Compound, Tag};
+use rustc_hash::FxHashMap;
+use smallvec::{SmallVec, smallvec};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -24,7 +26,8 @@ type Body = Arc<Vec<Line>>;
 #[derive(Clone)]
 pub(in crate::game::sim) struct Line {
     pub text: Arc<str>,
-    pub stages: Vec<Stage>,
+    /// (Shared by all that is made of a macro.)
+    pub stages: Arc<[Stage]>,
 }
 
 enum Entry {
@@ -33,8 +36,11 @@ enum Entry {
     Macro { segs: Vec<String>, vars: Vec<usize> },
 }
 
+/// Functions to run, nearly always one, and what they do with the arguments given.
+pub(super) type Called = SmallVec<[(Arc<Function>, Body); 1]>;
+
 pub(in crate::game::sim) struct Function {
-    pub id: String,
+    pub id: Arc<str>,
     /// A function without macro lines, parsed once.
     plain: Option<Body>,
     entries: Vec<Entry>,
@@ -64,15 +70,15 @@ pub(in crate::game::sim) struct Functions {
     pub features: Features,
     pub packs: Vec<Pack>,
     pub selected: Vec<String>,
-    pub fns: HashMap<String, Arc<Function>>,
-    pub tags: HashMap<String, Vec<String>>,
+    pub fns: FxHashMap<Arc<str>, Arc<Function>>,
+    pub tags: FxHashMap<String, Vec<String>>,
     /// Run `#minecraft:load` on the next tick.
     post_reload: bool,
     events: Vec<Event>,
     seq: u64,
     events_dirty: bool,
     /// The last few instantiations of each macro function (vanilla keeps 8).
-    macros: HashMap<String, VecDeque<(Vec<String>, Body)>>,
+    macros: FxHashMap<Arc<str>, VecDeque<(Vec<String>, Body)>>,
     /// Advancement files from the enabled packs (id -> JSON bytes), and a counter bumped by
     /// every reload so the advancements know to rebuild.
     pub adv_files: BTreeMap<String, serde_json::Value>,
@@ -87,13 +93,13 @@ impl Functions {
             features,
             packs: Vec::new(),
             selected: Vec::new(),
-            fns: HashMap::new(),
-            tags: HashMap::new(),
+            fns: Default::default(),
+            tags: Default::default(),
             post_reload: true,
             events: Vec::new(),
             seq: 0,
             events_dirty: false,
-            macros: HashMap::new(),
+            macros: Default::default(),
             adv_files: BTreeMap::new(),
             generation: 0,
         };
@@ -327,7 +333,7 @@ impl Functions {
         for (fid, text) in sources {
             match parse_function(&fid, &text, tree, &ctx) {
                 Ok(f) => {
-                    self.fns.insert(fid, Arc::new(f));
+                    self.fns.insert(f.id.clone(), Arc::new(f));
                 }
                 Err(e) => log::error!("Failed to load function {fid}: {e}"),
             }
@@ -398,8 +404,8 @@ impl Functions {
         self.events.iter().map(|e| &e.id).filter(|id| !id.starts_with('#'))
     }
 
-    pub fn names(&self) -> impl Iterator<Item = &String> {
-        self.fns.keys()
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.fns.keys().map(|id| &**id)
     }
 
     /// The function tags, without their `#`.
@@ -464,7 +470,7 @@ fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx) -> Result<F
             }
             _ => {
                 let stages = dispatch::parse(tree, &line, ctx).map_err(|e| format!("Whilst parsing command on line {number}: {}", e.message()))?;
-                entries.push(Entry::Cmd(Line { text: line.as_str().into(), stages }));
+                entries.push(Entry::Cmd(Line { text: line.as_str().into(), stages: stages.into() }));
             }
         }
     }
@@ -473,7 +479,7 @@ fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx) -> Result<F
     } else {
         None
     };
-    Ok(Function { id: id.to_string(), plain, entries, params })
+    Ok(Function { id: id.into(), plain, entries, params })
 }
 
 /// Vanilla `StringTemplate.fromString`: text segments and `$(name)` variables.
@@ -527,7 +533,7 @@ fn stringify(tag: &Tag) -> String {
 
 /// Vanilla `TagLoader`: merge each tag's files, then expand `#tag` references. A tag with
 /// a missing required reference is left out.
-fn resolve_tags(files: &BTreeMap<String, Vec<serde_json::Value>>, fns: &HashMap<String, Arc<Function>>) -> HashMap<String, Vec<String>> {
+fn resolve_tags(files: &BTreeMap<String, Vec<serde_json::Value>>, fns: &FxHashMap<Arc<str>, Arc<Function>>) -> FxHashMap<String, Vec<String>> {
     let mut raw: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
     for (id, list) in files {
         let mut entries: Vec<(String, bool)> = Vec::new();
@@ -550,7 +556,7 @@ fn resolve_tags(files: &BTreeMap<String, Vec<serde_json::Value>>, fns: &HashMap<
         }
         raw.insert(id.clone(), entries);
     }
-    fn expand(id: &str, raw: &BTreeMap<String, Vec<(String, bool)>>, fns: &HashMap<String, Arc<Function>>, stack: &mut Vec<String>, done: &mut HashMap<String, Option<Vec<String>>>) -> Option<Vec<String>> {
+    fn expand(id: &str, raw: &BTreeMap<String, Vec<(String, bool)>>, fns: &FxHashMap<Arc<str>, Arc<Function>>, stack: &mut Vec<String>, done: &mut HashMap<String, Option<Vec<String>>>) -> Option<Vec<String>> {
         if let Some(r) = done.get(id) {
             return r.clone();
         }
@@ -573,7 +579,7 @@ fn resolve_tags(files: &BTreeMap<String, Vec<serde_json::Value>>, fns: &HashMap<
                     None if *required => missing.push(e.clone()),
                     None => {}
                 }
-            } else if fns.contains_key(e) {
+            } else if fns.contains_key(&**e) {
                 if !out.contains(e) {
                     out.push(e.clone());
                 }
@@ -592,7 +598,7 @@ fn resolve_tags(files: &BTreeMap<String, Vec<serde_json::Value>>, fns: &HashMap<
         r
     }
     let mut done = HashMap::new();
-    let mut out = HashMap::new();
+    let mut out = FxHashMap::default();
     for id in raw.keys() {
         if let Some(list) = expand(id, &raw, fns, &mut Vec::new(), &mut done) {
             out.insert(id.clone(), list);
@@ -630,6 +636,7 @@ impl Sim {
     /// call): vanilla gives each its own `max_command_sequence_length` commands.
     pub(in crate::game::sim) fn begin_chain(&mut self) {
         self.cmd.quota = self.rules.int("max_command_sequence_length").max(1) as i64;
+        self.cmd.fork_limit = self.rules.int("max_command_forks") as i64;
         self.cmd.aborted = false;
         self.cmd.ret = None;
     }
@@ -653,8 +660,8 @@ impl Sim {
     /// Vanilla `FunctionCommand.modifySenderForExecution`: quiet, at least level 2.
     /// A trace (`/debug function`) always accepts output, so it stays loud.
     fn function_source(src: &Source) -> Source {
-        let silent = src.silent || src.origin != Origin::Trace;
-        Source { silent, level: src.level.max(2), stores: Vec::new(), forked: false, returning: false, ..src.clone() }
+        let Source { origin, level, entity, pos, rot, eyes, silent, dim, .. } = *src;
+        Source { origin, level: level.max(2), entity, pos, rot, eyes, silent: silent || origin != Origin::Trace, stores: Vec::new(), forked: false, returning: false, dim }
     }
 
     /// The source tick, load and scheduled functions run as (vanilla `getGameLoopSender`).
@@ -732,7 +739,7 @@ impl Sim {
                         line.push_str(&segs[segs.len() - 1]);
                     }
                     match dispatch::parse(tree, &line, &ctx) {
-                        Ok(s) => out.push(Line { text: line.as_str().into(), stages: s }),
+                        Ok(s) => out.push(Line { text: line.as_str().into(), stages: s.into() }),
                         Err(err) => return Err(Text::tr("commands.function.error.parse", vec![t(&f.id), t(&line), t(err.message())])),
                     }
                 }
@@ -748,15 +755,15 @@ impl Sim {
     }
 
     /// The functions a `function` argument names: (name, functions).
-    pub(super) fn function_arg(&self, a: &Args, name: &str) -> CResult<(String, Vec<Arc<Function>>)> {
+    pub(super) fn function_arg<'a>(&self, a: &Args<'a>, name: &str) -> CResult<(&'a str, SmallVec<[Arc<Function>; 1]>)> {
         match a.get(name) {
             Some(Arg::TagId(tag)) => {
                 let list = self.cmd.fns.tags.get(tag).ok_or_else(|| CmdError::tr("arguments.function.tag.unknown", vec![t(tag)]))?;
-                Ok((tag.clone(), list.iter().filter_map(|id| self.cmd.fns.fns.get(id).cloned()).collect()))
+                Ok((tag, list.iter().filter_map(|id| self.cmd.fns.fns.get(&**id).cloned()).collect()))
             }
             Some(Arg::Id(id)) => {
-                let f = self.cmd.fns.fns.get(id).ok_or_else(|| CmdError::tr("arguments.function.unknown", vec![t(id)]))?;
-                Ok((id.clone(), vec![f.clone()]))
+                let f = self.cmd.fns.fns.get(&**id).ok_or_else(|| CmdError::tr("arguments.function.unknown", vec![t(id)]))?;
+                Ok((id, smallvec![f.clone()]))
             }
             _ => Err(CmdError::key("arguments.function.unknown")),
         }
@@ -787,10 +794,10 @@ impl Sim {
             let names = Text::list(list.iter().map(|f| t(&f.id)).collect());
             ok!(self, src, Text::tr("commands.function.scheduled.multiple", vec![names]), true);
         }
-        let mut bodies = Vec::with_capacity(list.len());
+        let mut bodies = Called::with_capacity(list.len());
         for f in &list {
             match self.instantiate(f, args.as_ref()) {
-                Ok(body) => bodies.push((f.id.clone(), body)),
+                Ok(body) => bodies.push((f.clone(), body)),
                 Err(e) => {
                     let e = CmdError::tr("commands.function.instantiationFailure", vec![t(&f.id), e]);
                     if bodies.is_empty() {
@@ -815,9 +822,9 @@ impl Sim {
         if src.returning {
             // `return run function`: the first function that returns ends the caller too;
             // if none does, the caller fails.
-            for (id, body) in &bodies {
-                if let Some((ok, v)) = self.call_function(id, body, &fsrc) {
-                    returned(self, id, v);
+            for (f, body) in &bodies {
+                if let Some((ok, v)) = self.call_function(&f.id, body, &fsrc) {
+                    returned(self, &f.id, v);
                     if !ok {
                         self.cmd.silent_fail = true;
                     }
@@ -831,9 +838,9 @@ impl Sim {
             return Ok(0);
         }
         let mut any = None;
-        for (id, body) in &bodies {
-            if let Some((_, v)) = self.call_function(id, body, &fsrc) {
-                returned(self, id, v);
+        for (f, body) in &bodies {
+            if let Some((_, v)) = self.call_function(&f.id, body, &fsrc) {
+                returned(self, &f.id, v);
                 any = Some(any.unwrap_or(0i32).wrapping_add(v));
             }
             if self.cmd.aborted {
@@ -853,12 +860,12 @@ impl Sim {
     /// `execute if|unless function`: the first function that returns decides; none = 0.
     pub(in crate::game::sim) fn function_condition(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let (_, list) = self.function_arg(a, "name")?;
-        let mut bodies = Vec::with_capacity(list.len());
+        let mut bodies = Called::with_capacity(list.len());
         for f in &list {
             // (A function that wants arguments counts as one that returned nothing, and those
             // after it are left out.)
             match self.instantiate(f, None) {
-                Ok(body) => bodies.push((f.id.clone(), body)),
+                Ok(body) => bodies.push((f.clone(), body)),
                 Err(e) => {
                     let msg = Text::tr("commands.execute.function.instantiationFailure", vec![t(&f.id), e]);
                     self.trace_error(&msg);
@@ -869,8 +876,8 @@ impl Sim {
         let fsrc = Self::function_source(src);
         let saved = self.cmd.ret.take();
         let mut result = 0;
-        for (id, body) in &bodies {
-            if let Some((_, v)) = self.call_function(id, body, &fsrc) {
+        for (f, body) in &bodies {
+            if let Some((_, v)) = self.call_function(&f.id, body, &fsrc) {
                 result = v;
                 break;
             }
@@ -984,7 +991,7 @@ impl Sim {
                 (tag.clone(), true)
             }
             Some(Arg::Id(id)) => {
-                let f = self.cmd.fns.fns.get(id).ok_or_else(|| CmdError::tr("arguments.function.unknown", vec![t(id)]))?;
+                let f = self.cmd.fns.fns.get(&**id).ok_or_else(|| CmdError::tr("arguments.function.unknown", vec![t(id)]))?;
                 if f.is_macro() {
                     return Err(CmdError::key("commands.schedule.macro"));
                 }

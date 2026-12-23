@@ -3,7 +3,7 @@
 
 use super::super::travel::{Trip, Turn};
 use super::*;
-use crate::command::args::{Coords, ItemPredicate, ItemTest};
+use crate::command::args::{Coords, ItemInput, ItemPredicate, ItemTest};
 use crate::game::effect::{self, Effect};
 use crate::game::mob::angle_of;
 
@@ -382,7 +382,7 @@ impl Sim {
         let Some(Arg::Item(input)) = a.get("item") else { return Err(CmdError::key("argument.item.id.invalid")) };
         let count = a.int("count").unwrap_or(1);
         let proto = input.stack(1)?;
-        let max = proto.max_stack().max(1) as i32;
+        let max = ItemInput::most(&proto);
         if count > max * 100 {
             return Err(CmdError::tr("commands.give.failed.toomanyitems", vec![t(max * 100), self.item_display(&proto)]));
         }
@@ -687,33 +687,16 @@ impl Sim {
         let op = path.get(2).copied().unwrap_or("");
         let name = a.str("name").unwrap_or("");
         let mut tr = Tracker::new();
+        if matches!(op, "add" | "remove") {
+            for &id in &targets {
+                tr.track(id, self.set_ent_tag(id, name, op == "add") as i32);
+            }
+        }
         match op {
             "add" => {
-                for &id in &targets {
-                    self.enter_ent(id);
-                    let ok = self.change_ent_tags(id, |tags| {
-                        let new = tags.len() < 1024 && !tags.iter().any(|x| *x == *name);
-                        if new {
-                            tags.push(name.to_string());
-                        }
-                        new
-                    });
-                    tr.track(id, ok as i32);
-                }
-                self.enter(src.dim);
                 self.respond(src, &tr, true, true, Some("commands.tag.add.failed"), |n, _| Text::tr("commands.tag.add.success.single", vec![t(name), n]), |c, _| Text::tr("commands.tag.add.success.multiple", vec![t(name), t(c)]))
             }
             "remove" => {
-                for &id in &targets {
-                    self.enter_ent(id);
-                    let ok = self.change_ent_tags(id, |tags| {
-                        let before = tags.len();
-                        tags.retain(|x| *x != *name);
-                        tags.len() != before
-                    });
-                    tr.track(id, ok as i32);
-                }
-                self.enter(src.dim);
                 self.respond(src, &tr, true, true, Some("commands.tag.remove.failed"), |n, _| Text::tr("commands.tag.remove.success.single", vec![t(name), n]), |c, _| Text::tr("commands.tag.remove.success.multiple", vec![t(name), t(c)]))
             }
             _ => {

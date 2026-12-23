@@ -14,6 +14,9 @@ pub(in crate::game::sim) enum Holder {
     Name(Arc<str>),
 }
 
+/// Whom a command means: nearly always one.
+pub(in crate::game::sim) type Holders = smallvec::SmallVec<[Holder; 1]>;
+
 impl Holder {
     pub fn of(name: &str) -> Holder {
         match Self::entity(name) {

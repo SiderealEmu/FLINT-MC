@@ -1,7 +1,7 @@
 //! The game's own scores and teams, for plugins (plugin API 0.47): what `/scoreboard` and
 //! `/team` show and change. Names and texts were checked before (`words::check_board`).
 
-use super::commands::{Holder, Objective, READ_ONLY, Team, valid_criteria};
+use super::commands::{Holder, Objective, Team, valid_criteria};
 use super::*;
 use crate::plugin as pl;
 use crate::text::Text;
@@ -94,7 +94,7 @@ impl Sim {
     /// Set somebody's score, or add to it: what it is now.
     pub(super) fn plug_set_score(&mut self, holder: &str, name: &str, value: i32, add: bool) -> Result<i32, String> {
         let o = self.has_objective(name)?;
-        if READ_ONLY.contains(&o.criteria.as_str()) {
+        if o.read_only {
             return Err(format!("only the game counts {name} ({})", o.criteria));
         }
         let holder = Holder::of(holder);

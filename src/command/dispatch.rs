@@ -5,6 +5,7 @@
 use super::args::{self, Arg, ParseCtx};
 use super::reader::{CResult, CmdError, Reader, t};
 use super::tree::{Kind, ROOT, Tree};
+use smallvec::{SmallVec, smallvec};
 
 /// One Brigadier context: the nodes parsed from `root`, and the arguments among them.
 #[derive(Clone, Debug, Default)]
@@ -12,7 +13,11 @@ pub struct Stage {
     /// The node parsing started from (the tree root, or a redirect target).
     pub root: u32,
     pub nodes: Vec<u32>,
-    pub args: Vec<(u32, Arg)>,
+    pub args: Vec<(&'static str, Arg)>,
+    /// The names of the nodes in order (literals and argument names alike), starting with the
+    /// command's own also when the stage began at a redirect (`/xp add` gives `experience`,
+    /// `add`...).
+    pub words: Box<[&'static str]>,
     /// Character range of the stage in the input.
     pub start: usize,
     pub end: usize,
@@ -44,63 +49,17 @@ pub enum Step {
     Modifier,
 }
 
-/// The names of a stage's nodes. (They are few, and asked for each time a command runs.)
-#[derive(Clone, Copy)]
-pub struct Path<'t> {
-    names: [&'t str; Path::MOST],
-    from: u8,
-    to: u8,
-}
-
-impl<'t> Path<'t> {
-    /// More than the longest command has (checked by a test).
-    pub const MOST: usize = 24;
-
-    fn push(&mut self, name: &'t str) {
-        if let Some(n) = self.names.get_mut(self.to as usize) {
-            *n = name;
-            self.to += 1;
-        }
-    }
-    /// Without the first.
-    pub fn rest(mut self) -> Path<'t> {
-        self.from = (self.from + 1).min(self.to);
-        self
-    }
-}
-
-impl<'t> std::ops::Deref for Path<'t> {
-    type Target = [&'t str];
-    fn deref(&self) -> &[&'t str] {
-        &self.names[self.from as usize..self.to as usize]
-    }
-}
-
 impl Stage {
     /// The command this stage belongs to (`teleport` for `tp`, `execute` for its parts).
-    pub fn command<'t>(&self, tree: &'t Tree) -> &'t str {
-        let first = if self.root == ROOT { self.nodes.first().copied().unwrap_or(ROOT) } else { self.root };
-        &tree.node(first).name
-    }
-    /// Names of the nodes, in order (literals and argument names alike).
-    pub fn path<'t>(&self, tree: &'t Tree) -> Path<'t> {
-        let mut p = Path { names: [""; Path::MOST], from: 0, to: 0 };
-        self.nodes.iter().for_each(|&n| p.push(&tree.node(n).name));
-        p
-    }
-    /// The same, starting with the command's own name also when the stage began at a redirect
-    /// (`/xp add` gives `experience`, `add`...).
-    pub fn full_path<'t>(&self, tree: &'t Tree) -> Path<'t> {
-        let mut p = Path { names: [""; Path::MOST], from: 0, to: 0 };
-        if self.root != ROOT {
-            p.push(&tree.node(self.root).name);
-        }
-        self.nodes.iter().for_each(|&n| p.push(&tree.node(n).name));
-        p
+    #[inline]
+    pub fn command(&self) -> &'static str {
+        self.words.first().copied().unwrap_or("")
     }
     /// Notes what the stage is to the runner.
     fn settle(&mut self, tree: &Tree) {
-        self.step = match self.command(tree) {
+        let start = Some(self.root).filter(|&r| r != ROOT);
+        self.words = start.iter().chain(&self.nodes).map(|&n| tree.node(n).name).collect();
+        self.step = match self.command() {
             "execute" => Step::Modifier,
             "return" => Step::Return,
             _ => Step::Pass,
@@ -108,7 +67,7 @@ impl Stage {
         if self.step != Step::Modifier {
             return;
         }
-        let p = self.full_path(tree).rest();
+        let p = &self.words[1..];
         (self.step, self.fork) = match (p.first().copied().unwrap_or("run"), p.get(1).copied()) {
             ("run", _) => (Step::Pass, false),
             ("if" | "unless", Some("function")) => (Step::Functions, true),
@@ -117,12 +76,13 @@ impl Stage {
         };
     }
     /// Whether a literal or argument with this name was parsed.
-    pub fn has(&self, tree: &Tree, name: &str) -> bool {
-        self.nodes.iter().any(|&n| &*tree.node(n).name == name)
+    pub fn has(&self, name: &str) -> bool {
+        self.words[(self.root != ROOT) as usize..].contains(&name)
     }
     /// The argument with this name.
-    pub fn arg(&self, tree: &Tree, name: &str) -> Option<&Arg> {
-        self.args.iter().find(|(n, _)| &*tree.node(*n).name == name).map(|(_, a)| a)
+    #[inline]
+    pub fn arg(&self, name: &str) -> Option<&Arg> {
+        self.args.iter().find(|(n, _)| *n == name).map(|(_, a)| a)
     }
     /// The last node parsed.
     pub fn last(&self) -> u32 {
@@ -130,7 +90,7 @@ impl Stage {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct Ctx {
     stage: Stage,
     child: Option<Box<Ctx>>,
@@ -143,68 +103,79 @@ struct Outcome {
 }
 
 /// The children worth trying: a literal matching the next word, else every argument child.
-fn relevant(tree: &Tree, node: u32, r: &Reader) -> Vec<u32> {
+fn relevant(tree: &Tree, node: u32, r: &Reader) -> SmallVec<[u32; 4]> {
     if tree.has_literals(node) {
-        let mut end = r.pos;
-        while end < r.s.len() && r.s[end] != ' ' {
-            end += 1;
-        }
-        let word = r.slice(r.pos, end);
-        if let Some(l) = tree.literal_child(node, &word) {
-            return vec![l];
+        // (No literal has a letter beyond ASCII.)
+        let word: Option<SmallVec<[u8; 32]>> = r.s[r.pos..].iter().take_while(|&&c| c != ' ').map(|&c| c.is_ascii().then_some(c as u8)).collect();
+        let word = word.as_deref().and_then(|w| std::str::from_utf8(w).ok());
+        if let Some(l) = word.and_then(|w| tree.literal_child(node, w)) {
+            return smallvec![l];
         }
     }
-    tree.arg_children(node).to_vec()
+    tree.arg_children(node).into()
 }
 
-fn parse_one(tree: &Tree, child: u32, r: &mut Reader, st: &mut Stage, pctx: &ParseCtx) -> CResult<()> {
+/// Reads one node: its argument, if it is one.
+fn parse_one(tree: &Tree, child: u32, r: &mut Reader, pctx: &ParseCtx) -> CResult<Option<Arg>> {
     let n = tree.node(child);
-    let start = r.pos;
     match &n.kind {
         Kind::Literal => {
-            let lit: Vec<char> = n.name.chars().collect();
-            let ok = r.s.len() >= start + lit.len() && r.s[start..start + lit.len()] == lit[..] && (start + lit.len() == r.s.len() || r.s[start + lit.len()] == ' ');
+            let rest = &r.s[r.pos..];
+            let len = n.name.chars().count();
+            let ok = rest.len() >= len && n.name.chars().eq(rest[..len].iter().copied()) && rest.get(len).is_none_or(|&c| c == ' ');
             if !ok {
                 return Err(CmdError::tr("argument.literal.incorrect", vec![t(&n.name)]).at(r));
             }
-            r.pos = start + lit.len();
+            r.pos += len;
+            Ok(None)
         }
-        Kind::Argument(p) => {
-            let a = args::parse(p, r, pctx)?;
-            if matches!(a, Arg::Message(_)) {
-                st.message = Some((child, start));
-            }
-            st.args.push((child, a));
-        }
-        Kind::Root => {}
+        Kind::Argument(p) => args::parse(p, r, pctx).map(Some),
+        Kind::Root => Ok(None),
     }
-    if st.nodes.is_empty() {
-        st.start = start;
-    }
-    st.nodes.push(child);
-    st.last_start = start;
-    st.end = r.pos;
-    Ok(())
 }
 
-fn parse_nodes(tree: &Tree, node: u32, reader: &Reader, so_far: Ctx, pctx: &ParseCtx) -> Outcome {
+impl Stage {
+    /// Adds the node read from `start` to `end`.
+    fn add(&mut self, tree: &Tree, node: u32, arg: Option<Arg>, start: usize, end: usize) {
+        if let Some(a) = arg {
+            if matches!(a, Arg::Message(_)) {
+                self.message = Some((node, start));
+            }
+            self.args.push((tree.node(node).name, a));
+        }
+        if self.nodes.is_empty() {
+            self.start = start;
+        }
+        self.nodes.push(node);
+        self.last_start = start;
+        self.end = end;
+    }
+}
+
+fn parse_nodes(tree: &Tree, node: u32, reader: &Reader, mut so_far: Ctx, pctx: &ParseCtx) -> Outcome {
     let mut errors = Vec::new();
-    let mut potentials: Vec<Outcome> = Vec::new();
-    for child in relevant(tree, node, reader) {
+    let mut potentials: SmallVec<[Outcome; 1]> = SmallVec::new();
+    let children = relevant(tree, node, reader);
+    for (i, &child) in children.iter().enumerate() {
         let cn = tree.node(child);
         if cn.level > pctx.level {
             continue;
         }
-        let mut ctx = so_far.clone();
         let mut r = reader.clone();
-        if let Err(e) = parse_one(tree, child, &mut r, &mut ctx.stage, pctx) {
-            errors.push((child, e));
-            continue;
-        }
+        let arg = match parse_one(tree, child, &mut r, pctx) {
+            Ok(a) => a,
+            Err(e) => {
+                errors.push((child, e));
+                continue;
+            }
+        };
         if r.can_read() && r.peek() != ' ' {
             errors.push((child, CmdError::key("command.expected.separator").at(&r)));
             continue;
         }
+        // From here on there is an outcome: the last child has no need for a copy.
+        let mut ctx = if i + 1 == children.len() { std::mem::take(&mut so_far) } else { so_far.clone() };
+        ctx.stage.add(tree, child, arg, reader.pos, r.pos);
         ctx.stage.executable = cn.executable;
         let need = if cn.redirect.is_none() { 2 } else { 1 };
         if r.can_read_n(need) {
@@ -281,7 +252,8 @@ pub fn spot(tree: &Tree, input: &str, pctx: &ParseCtx) -> Spot {
     {
         ctx = *child;
     }
-    let stage = ctx.stage;
+    let mut stage = ctx.stage;
+    stage.settle(tree);
     let (parent, start) = match stage.nodes[..] {
         [] => (stage.root, stage.start),
         // Read to its end already: something else could still stand in its place.
@@ -303,7 +275,7 @@ pub fn signables(tree: &Tree, input: &str, pctx: &ParseCtx) -> Vec<(Box<str>, St
     let mut cur = Some(&ctx);
     while let Some(c) = cur {
         if let Some((node, at)) = c.stage.message {
-            out.push((tree.node(node).name.as_ref().into(), r.slice(at, r.s.len())));
+            out.push((tree.node(node).name.into(), r.slice(at, r.s.len())));
         }
         cur = c.child.as_deref().filter(|c| c.stage.root != ROOT);
     }
@@ -395,17 +367,6 @@ mod tests {
     fn p(s: &str, level: u8) -> CResult<Vec<Stage>> {
         parse(tree(), s, &ParseCtx::new(level))
     }
-    /// No command has more nodes than a `Path` holds.
-    #[test]
-    fn paths_hold_every_command() {
-        fn deepest(tree: &Tree, n: u32) -> usize {
-            let node = tree.node(n);
-            1 + node.children.iter().map(|&c| deepest(tree, c)).max().unwrap_or(0)
-        }
-        let most = deepest(tree(), ROOT);
-        assert!(most < Path::MOST, "{most} nodes");
-    }
-
     /// What a client signs of a command: its message arguments, not those behind `execute run`.
     #[test]
     fn finds_signable_arguments() {
@@ -426,16 +387,16 @@ mod tests {
         let t = tree();
         let st = p("gamemode creative @a", 4).unwrap();
         assert_eq!(st.len(), 1);
-        assert_eq!(st[0].command(t), "gamemode");
-        assert_eq!(st[0].path(t)[..], ["gamemode", "gamemode", "target"]);
+        assert_eq!(st[0].command(), "gamemode");
+        assert_eq!(st[0].words[..], ["gamemode", "gamemode", "target"]);
         let st = p("tp @s 1 2 3", 4).unwrap();
         assert_eq!(st.len(), 2);
-        assert_eq!(st[1].command(t), "teleport");
-        assert_eq!(st[1].path(t)[..], ["targets", "location"]);
+        assert_eq!(st[1].command(), "teleport");
+        assert_eq!(st[1].words[..], ["teleport", "targets", "location"]);
         let st = p("execute as @a at @s run say hi", 4).unwrap();
         assert_eq!(st.len(), 4);
-        assert_eq!(st[3].command(t), "say");
-        assert_eq!(st[1].path(t)[..], ["at", "targets"]);
+        assert_eq!(st[3].command(), "say");
+        assert_eq!(st[1].words[..], ["execute", "at", "targets"]);
         // Errors.
         let e = p("gamemode", 4).unwrap_err();
         assert_eq!(e.msg, crate::text::Text::key("command.unknown.command"));
@@ -449,12 +410,12 @@ mod tests {
         assert!(p("gamemode creative", 0).is_err());
         assert!(p("list", 0).is_ok());
         let st = p("give @s diamond 5", 2).unwrap();
-        assert_eq!(st[0].arg(t, "count"), Some(&Arg::Int(5)));
+        assert_eq!(st[0].arg("count"), Some(&Arg::Int(5)));
         // 26.x: `time set day` names a time marker; numbers parse as a time.
         let st = p("time set day", 2).unwrap();
-        assert_eq!(st[0].path(t)[..], ["time", "set", "timemarker"]);
+        assert_eq!(st[0].words[..], ["time", "set", "timemarker"]);
         let st = p("time set 1000", 2).unwrap();
-        assert_eq!(st[0].path(t)[..], ["time", "set", "time"]);
+        assert_eq!(st[0].words[..], ["time", "set", "time"]);
     }
     #[test]
     fn usage_matches_vanilla_help() {

@@ -3,14 +3,14 @@
 
 use super::*;
 use crate::command::args::ScoreHolder;
-use crate::command::dispatch::Path;
 use crate::command::selector::in_range;
 use crate::nbt::Tag;
+use smallvec::smallvec;
 
 /// Where `execute store` puts a result.
 #[derive(Clone, Debug)]
 pub(in crate::game::sim) enum StoreTarget {
-    Score { holders: Vec<Holder>, objective: String },
+    Score { holders: Holders, objective: String },
     Bossbar { id: String, max: bool },
     Nbt { target: super::data::DataTarget, path: crate::command::args::NbtPath, ty: &'static str, scale: f64 },
     /// The running command block counts its successes (`BaseCommandBlock.performCommand`).
@@ -25,8 +25,8 @@ pub(in crate::game::sim) struct Store {
 }
 
 /// The names of an `execute` stage's nodes, without `execute` itself.
-fn exec_path<'a>(a: &Args<'a>) -> Path<'a> {
-    a.path().rest()
+fn exec_path<'a>(a: &Args<'a>) -> &'a [&'static str] {
+    &a.path()[1..]
 }
 
 impl Sim {
@@ -406,6 +406,9 @@ impl Sim {
 
     /// One score holder (`ScoreHolderArgument.getName`).
     pub(in crate::game::sim) fn score_holder_one(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Holder> {
+        if let Some(h) = self.sure_holder(a, name, src) {
+            return Ok(h);
+        }
         let list = self.score_holders(a, name, src)?;
         // (`*` is for commands that take several.)
         if list.len() > 1 || matches!(a.get(name), Some(Arg::ScoreHolder(ScoreHolder::All))) {
@@ -414,20 +417,32 @@ impl Sim {
         list.into_iter().next().ok_or_else(|| CmdError::key("argument.scoreHolder.empty"))
     }
 
+    /// The one an argument means by name or as `@s`.
+    #[inline]
+    fn sure_holder(&self, a: &Args, name: &str, src: &Source) -> Option<Holder> {
+        match a.get(name)? {
+            // (A player's name in whatever case.)
+            Arg::ScoreHolder(ScoreHolder::Name(n)) => {
+                let player = if n.starts_with('#') { None } else { self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(n)) };
+                Some(Holder::Name(player.map_or(n, |p| &p.snap.name).clone()))
+            }
+            Arg::ScoreHolder(ScoreHolder::Selector(s)) if s.is_source() => src.entity.and_then(|id| self.holder_here(id)),
+            _ => None,
+        }
+    }
+
     /// Score holders (`*` is everyone with a score).
-    pub(in crate::game::sim) fn score_holders(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Vec<Holder>> {
+    pub(in crate::game::sim) fn score_holders(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Holders> {
+        if let Some(h) = self.sure_holder(a, name, src) {
+            return Ok(smallvec![h]);
+        }
         match a.get(name) {
             Some(Arg::ScoreHolder(ScoreHolder::All)) if self.cmd.scores.no_holders() => Err(CmdError::key("argument.scoreHolder.empty")),
-            Some(Arg::ScoreHolder(ScoreHolder::All)) => Ok(self.cmd.scores.holders_listed()),
-            // (A player's name in whatever case.)
-            Some(Arg::ScoreHolder(ScoreHolder::Name(n))) => {
-                let player = if n.starts_with('#') { None } else { self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(n)) };
-                Ok(vec![Holder::Name(player.map_or(n, |p| &p.snap.name).clone())])
-            }
+            Some(Arg::ScoreHolder(ScoreHolder::All)) => Ok(self.cmd.scores.holders_listed().into()),
             // A UUID names its entity while there is one, and stays a plain name after.
             Some(Arg::ScoreHolder(ScoreHolder::Uuid(u, text))) => {
                 let ids = self.select(&crate::command::selector::Selector::uuid(*u), src).unwrap_or_default();
-                Ok(vec![ids.first().map_or_else(|| Holder::of(text), |&id| self.in_ent_level(id, |s| s.score_name(id)))])
+                Ok(smallvec![ids.first().map_or_else(|| Holder::of(text), |&id| self.in_ent_level(id, |s| s.score_name(id)))])
             }
             Some(Arg::ScoreHolder(ScoreHolder::Selector(s))) => {
                 let ids = self.select(s, src)?;

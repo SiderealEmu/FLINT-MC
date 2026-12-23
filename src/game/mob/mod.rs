@@ -1612,7 +1612,7 @@ impl Mob {
         let b = kinds::behavior(ty);
         let mut m = Mob {
             id,
-            uuid: Uuid::new_v4(),
+            uuid: crate::game::ids::new_uuid(),
             ty,
             t,
             own: None,

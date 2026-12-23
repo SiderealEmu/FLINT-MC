@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 pub(in crate::game::sim) struct Objective {
     pub name: String,
     pub criteria: String,
+    /// Only the game sets its scores.
+    pub read_only: bool,
     pub display: Text,
     /// `integer` or `hearts`.
     pub hearts: bool,
@@ -68,6 +70,11 @@ impl Score {
     pub fn format(&self) -> Option<&Tag> {
         self.look.as_ref()?.format.as_ref()
     }
+    /// A new value, and a new name if there is one. Whether anything changed.
+    pub fn write(&mut self, value: i32, name: Option<Text>) -> bool {
+        let new = std::mem::replace(&mut self.value, value) != value;
+        name.is_some_and(|n| self.set_display(Some(n))) | new
+    }
     /// Whether it changed.
     pub fn set_display(&mut self, d: Option<Text>) -> bool {
         self.set_look(Look { display: d, format: self.format().cloned() })
@@ -85,7 +92,8 @@ impl Score {
 
 impl Objective {
     pub fn new(name: String, criteria: String, display: Text) -> Objective {
-        Objective { name, criteria, display, hearts: false, display_auto_update: false, format: None, scores: FxHashMap::default() }
+        let read_only = super::READ_ONLY.contains(&criteria.as_str());
+        Objective { name, criteria, read_only, display, hearts: false, display_auto_update: false, format: None, scores: FxHashMap::default() }
     }
 }
 
@@ -187,9 +195,10 @@ impl Scoreboard {
                     log::error!("Unknown objective {obj} for name {holder}, ignoring");
                     continue;
                 };
-                let (score, _) = sb.score_in(i, &Holder::of(holder));
-                (score.value, score.locked) = (s.int("Score").unwrap_or(0) as i32, s.int("Locked").unwrap_or(0) != 0);
-                score.set_look(Look { display: s.get("display").map(|t| Text(t.clone())), format: s.get("format").cloned() });
+                sb.score_in(i, &Holder::of(holder), |score, _| {
+                    (score.value, score.locked) = (s.int("Score").unwrap_or(0) as i32, s.int("Locked").unwrap_or(0) != 0);
+                    score.set_look(Look { display: s.get("display").map(|t| Text(t.clone())), format: s.get("format").cloned() });
+                });
             }
         }
         if let Some(Tag::List(_, list)) = data.get("Teams") {
@@ -380,21 +389,20 @@ impl Scoreboard {
         Some(o)
     }
     /// A holder's score in the objective at a place, made if there is none: whether it was.
-    pub fn score_in(&mut self, i: usize, holder: &Holder) -> (&mut Score, bool) {
+    pub fn score_in<R>(&mut self, i: usize, holder: &Holder, f: impl FnOnce(&mut Score, bool) -> R) -> R {
         let scores = &mut self.objectives[i].scores;
-        let new = !scores.contains_key(holder);
-        if new {
-            scores.insert(holder.clone(), Score::default());
-            match self.holders.get_mut(holder) {
-                Some(n) => *n += 1,
-                None => {
-                    self.holders.insert(holder.clone(), 1);
-                    holder.with(|h| self.holder_order.insert(h));
-                }
-            }
-            self.dirty = true;
+        if let Some(s) = scores.get_mut(holder) {
+            return f(s, false);
         }
-        (scores.get_mut(holder).expect("there now"), new)
+        match self.holders.get_mut(holder) {
+            Some(n) => *n += 1,
+            None => {
+                self.holders.insert(holder.clone(), 1);
+                holder.with(|h| self.holder_order.insert(h));
+            }
+        }
+        self.dirty = true;
+        f(scores.entry(holder.clone()).or_default(), true)
     }
     /// Take all scores of a holder away (`resetAllPlayerScores`): false if it has never had one.
     pub fn forget(&mut self, holder: &Holder) -> bool {

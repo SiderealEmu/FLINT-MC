@@ -6,6 +6,10 @@
 
 use rustc_hash::FxHashMap;
 use std::ops::Deref;
+use std::sync::Arc;
+
+/// So many tags an entity can have (`Entity.addTag`).
+pub const MOST: usize = 1024;
 
 /// The tags of an entity.
 #[derive(Debug, Default)]
@@ -22,6 +26,19 @@ impl Tags {
     pub fn names_mut(&mut self) -> &mut Vec<String> {
         self.noted = false;
         &mut self.names
+    }
+
+    /// One more. Whether the list knows of the others: then it has to hear only of this one
+    /// (`Tagged::add`).
+    pub fn push(&mut self, name: &str) -> bool {
+        self.noted = self.noted();
+        self.names.push(name.to_string());
+        self.noted
+    }
+
+    /// One less, which is nothing to tell the list.
+    pub fn take_away(&mut self, name: &str) {
+        self.names.retain(|t| t != name);
     }
 
     /// Nothing is left to tell the list.
@@ -59,7 +76,12 @@ impl Clone for Tags {
 
 /// Who has had which tag.
 #[derive(Default)]
-pub struct Tagged(FxHashMap<Box<str>, Ids>);
+pub struct Tagged {
+    places: FxHashMap<Arc<str>, usize>,
+    tags: Vec<(Arc<str>, Ids)>,
+    /// The one that was noted last: the next is often the same.
+    last: usize,
+}
 
 /// Ids going up. Some of them may be gone, or have lost the tag since.
 #[derive(Default)]
@@ -80,11 +102,20 @@ impl Tagged {
         }
     }
 
-    fn add(&mut self, id: i32, tag: &str, has: &impl Fn(i32, &str) -> bool) {
-        let ids = match self.0.get_mut(tag) {
-            Some(ids) => ids,
-            None => self.0.entry(tag.into()).or_default(),
-        };
+    /// Notes that somebody has got a tag.
+    pub fn add(&mut self, id: i32, tag: &str, has: &impl Fn(i32, &str) -> bool) {
+        if self.tags.get(self.last).is_none_or(|t| &*t.0 != tag) {
+            self.last = match self.places.get(tag) {
+                Some(&at) => at,
+                None => {
+                    let name: Arc<str> = tag.into();
+                    self.places.insert(name.clone(), self.tags.len());
+                    self.tags.push((name, Ids::default()));
+                    self.tags.len() - 1
+                }
+            };
+        }
+        let ids = &mut self.tags[self.last].1;
         if ids.list.len() >= ids.room.max(FEW) {
             ids.list.retain(|&i| has(i, tag));
             ids.room = ids.list.len() * 2;
@@ -98,7 +129,7 @@ impl Tagged {
 
     /// The ids of all with a tag, going up, and of some who had it.
     pub fn with(&self, tag: &str) -> &[i32] {
-        self.0.get(tag).map_or(&[], |ids| &ids.list)
+        self.places.get(tag).map_or(&[], |&at| &self.tags[at].1.list)
     }
 }
 

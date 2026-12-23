@@ -186,12 +186,12 @@ impl<'a> IntoIterator for &'a Players {
 pub(super) struct Level {
     world: Arc<World>,
     entities: super::moblist::LightList,
-    containers: HashMap<[i32; 3], BlockInv>,
+    containers: super::Containers,
     openers: HashMap<[i32; 3], u16>,
     tickers: Vec<[i32; 3]>,
     ticking: HashSet<[i32; 3]>,
     tickers_seen: u32,
-    hopper_used: HashMap<[i32; 3], u64>,
+    hopper_used: rustc_hash::FxHashMap<[i32; 3], u64>,
     item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
     eng: update::Engine,
     mobs: mobs::Mobs,
@@ -207,12 +207,12 @@ impl Level {
         Level {
             world,
             entities,
-            containers: HashMap::new(),
+            containers: Default::default(),
             openers: HashMap::new(),
             tickers: Vec::new(),
             ticking: HashSet::new(),
             tickers_seen: u32::MAX,
-            hopper_used: HashMap::new(),
+            hopper_used: Default::default(),
             item_index: (u64::MAX, HashMap::new()),
             eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() },
             mobs,
@@ -227,6 +227,7 @@ impl Sim {
     /// Swap a stored level with the active one.
     fn swap_level(&mut self, l: &mut Level) {
         use std::mem::swap;
+        self.near.forget();
         swap(&mut self.world, &mut l.world);
         swap(&mut self.entities, &mut l.entities);
         swap(&mut self.containers, &mut l.containers);

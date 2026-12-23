@@ -167,15 +167,32 @@ impl LiveChunk {
 
 /// The loaded chunks a run of block reads (`World::block_near`) has met: reading another block
 /// of one of them takes no lookup. It holds the chunks themselves, not copies, so what changes
-/// in the meantime is read as it is. Chunks in it do not unload: keep one for a tick at most.
+/// in the meantime is read as it is. Chunks in it do not unload: keep one for a tick at most,
+/// or `forget` them.
 pub struct Near {
     /// One place for each chunk of an area of 8 x 8.
     chunks: RefCell<[Option<(ChunkPos, Arc<LiveChunk>)>; 64]>,
+    /// The places taken, a bit for each.
+    taken: std::cell::Cell<u64>,
 }
 
 impl Default for Near {
     fn default() -> Near {
-        Near { chunks: RefCell::new([const { None }; 64]) }
+        Near { chunks: RefCell::new([const { None }; 64]), taken: Default::default() }
+    }
+}
+
+impl Near {
+    /// Let go of all chunks.
+    pub fn forget(&self) {
+        let mut taken = self.taken.take();
+        if taken != 0 {
+            let mut chunks = self.chunks.borrow_mut();
+            while taken != 0 {
+                chunks[taken.trailing_zeros() as usize] = None;
+                taken &= taken - 1;
+            }
+        }
     }
 }
 
@@ -419,6 +436,9 @@ fn find_tickers(c: &Chunk) -> Vec<[i32; 3]> {
 /// Whether a block has a block entity that ticks (`EntityBlock.getTicker`).
 fn works(state: u16) -> bool {
     let r = registry();
+    if !r.info(state).has(flag::BLOCK_ENTITY) {
+        return false;
+    }
     let name = r.block_of(state).name;
     crate::data::block_entities::of_block(name).is_some_and(crate::game::container::ticks)
         && (name != "jukebox" || ["has_record", "playlist_mode"].iter().any(|p| r.prop(state, p) == Some("true")))
@@ -1685,8 +1705,8 @@ impl World {
     /// The block to ask whether it carries redstone power: the one there, but for an open shulker
     /// box one with just its back.
     #[inline]
-    pub fn unlidded(&self, x: i32, y: i32, z: i32) -> u16 {
-        self.lids.stand_in([x, y, z]).unwrap_or_else(|| self.get_block(x, y, z))
+    pub fn unlidded(&self, near: &Near, x: i32, y: i32, z: i32) -> u16 {
+        self.lids.stand_in([x, y, z]).unwrap_or_else(|| self.block_near(near, x, y, z))
     }
 
     /// The block to ask what can lean on it (`getBlockSupportShape`): as above, and for one that
@@ -1715,10 +1735,15 @@ impl World {
         }
         let pos = ChunkPos::of_block(x, z);
         let mut chunks = near.chunks.borrow_mut();
-        let place = &mut chunks[((pos.x & 7) << 3 | (pos.z & 7)) as usize];
+        let i = ((pos.x & 7) << 3 | (pos.z & 7)) as usize;
+        let place = &mut chunks[i];
         let l = match place {
             Some((p, l)) if *p == pos => l,
-            _ => &place.insert((pos, find(pos)?)).1,
+            _ => {
+                let l = find(pos)?;
+                near.taken.set(near.taken.get() | 1 << i);
+                &place.insert((pos, l)).1
+            }
         };
         Some(l.chunk.read().get(x & 15, y - min_y(), z & 15))
     }

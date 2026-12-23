@@ -7,6 +7,7 @@ use super::holder::Holder;
 use super::*;
 use crate::command::args::{Operation, ScoreHolder, TEAM_COLORS};
 use crate::nbt::{Compound, Tag};
+use smallvec::SmallVec;
 
 /// Criteria whose scores only the game sets.
 pub(in crate::game::sim) const READ_ONLY: [&str; 6] = ["health", "food", "air", "armor", "xp", "level"];
@@ -134,22 +135,21 @@ impl Sim {
     /// at a place in the list: made as 0 if there is none; the display name is copied for
     /// auto-updating objectives, and clients hear of any change.
     fn change_score(&mut self, at: usize, holder: &Holder, f: impl FnOnce(i32) -> i32) -> i32 {
-        let (s, new) = self.cmd.scores.score_in(at, holder);
-        let value = f(s.value);
-        self.write_score(at, holder, value, new);
+        let auto = if self.cmd.scores.objectives[at].display_auto_update { self.auto_display(holder) } else { None };
+        let (value, changed) = self.cmd.scores.score_in(at, holder, |s, new| {
+            let value = f(s.value);
+            (value, s.write(value, auto) | new)
+        });
+        if changed {
+            self.score_changed(at, holder);
+        }
         value
     }
 
     /// `ScoreAccess.set`; `new`: the score was only just made, so clients do not know it.
     fn write_score(&mut self, at: usize, holder: &Holder, value: i32, new: bool) {
         let auto = if self.cmd.scores.objectives[at].display_auto_update { self.auto_display(holder) } else { None };
-        let (s, _) = self.cmd.scores.score_in(at, holder);
-        let mut changed = new | (s.value != value);
-        s.value = value;
-        if let Some(d) = auto {
-            changed |= s.set_display(Some(d));
-        }
-        if changed {
+        if self.cmd.scores.score_in(at, holder, |s, _| s.write(value, auto)) | new {
             self.score_changed(at, holder);
         }
     }
@@ -427,7 +427,7 @@ impl Sim {
     fn writable_objective(&self, a: &Args, name: &str) -> CResult<usize> {
         let at = self.objective_at(a, name)?;
         let o = &self.cmd.scores.objectives[at];
-        if READ_ONLY.contains(&o.criteria.as_str()) {
+        if o.read_only {
             return Err(CmdError::tr("arguments.objective.readonly", vec![t(&o.name)]));
         }
         Ok(at)
@@ -578,7 +578,7 @@ impl Sim {
                 let holders = self.score_holders(a, "targets", src)?;
                 let at = self.writable_objective(a, "objective")?;
                 let n = a.int("score").unwrap_or(0);
-                let mut items = Vec::with_capacity(holders.len());
+                let mut items: SmallVec<[(Holder, i32); 1]> = SmallVec::with_capacity(holders.len());
                 for h in holders {
                     let v = self.change_score(at, &h, |v| match op {
                         "set" => n,
@@ -656,8 +656,7 @@ impl Sim {
                 }
                 let mut items = Vec::with_capacity(holders.len());
                 for h in holders {
-                    let (s, new) = self.cmd.scores.score_in(at, &h);
-                    let locked = std::mem::take(&mut s.locked);
+                    let (locked, new) = self.cmd.scores.score_in(at, &h, |s, new| (std::mem::take(&mut s.locked), new));
                     if new {
                         self.score_changed(at, &h);
                     }
@@ -683,13 +682,12 @@ impl Sim {
                 let Some(Arg::Op(op)) = a.get("operation") else { return Err(CmdError::key("arguments.operation.invalid")) };
                 let sources = self.score_holders(a, "source", src)?;
                 let from = self.objective_at(a, "sourceObjective")?;
-                let mut items = Vec::with_capacity(targets.len());
+                let mut items: SmallVec<[(Holder, i32); 1]> = SmallVec::with_capacity(targets.len());
                 for tgt in targets {
-                    let (_, mut new) = self.cmd.scores.score_in(to, &tgt);
+                    let (mut v, mut new) = self.cmd.scores.score_in(to, &tgt, |s, new| (s.value, new));
                     for s in &sources {
-                        let (sv, new_source) = self.cmd.scores.score_in(from, s);
-                        let mut sv = sv.value;
-                        let mut tv = self.cmd.scores.score_in(to, &tgt).0.value;
+                        let (mut sv, new_source) = self.cmd.scores.score_in(from, s, |s, new| (s.value, new));
+                        let mut tv = v;
                         match op {
                             Operation::Set => tv = sv,
                             Operation::Add => tv = tv.wrapping_add(sv),
@@ -715,8 +713,8 @@ impl Sim {
                             self.write_score(from, s, sv, new_source);
                         }
                         self.write_score(to, &tgt, tv, std::mem::take(&mut new));
+                        v = tv;
                     }
-                    let v = self.cmd.scores.score_in(to, &tgt).0.value;
                     items.push((tgt, v));
                 }
                 let on = self.objective_for(src, to);
@@ -824,8 +822,7 @@ impl Sim {
                 None => None,
             };
             for h in &holders {
-                let (s, new) = self.cmd.scores.score_in(at, h);
-                if s.set_display(display.clone()) | new {
+                if self.cmd.scores.score_in(at, h, |s, new| s.set_display(display.clone()) | new) {
                     self.score_changed(at, h);
                 }
             }
@@ -856,7 +853,7 @@ impl Sim {
             let f = self.number_format(a, p, src)?;
             let set = f.is_some();
             for h in &holders {
-                self.cmd.scores.score_in(at, h).0.set_format(f.clone());
+                self.cmd.scores.score_in(at, h, |s, _| s.set_format(f.clone()));
                 self.score_changed(at, h);
             }
             let k = if set { "set" } else { "clear" };
@@ -939,7 +936,7 @@ impl Sim {
                 let members = if a.has("members") {
                     self.score_holders(a, "members", src)?
                 } else {
-                    vec![self.score_name(self.source_entity(src)?)]
+                    smallvec::smallvec![self.score_name(self.source_entity(src)?)]
                 };
                 let mut items = Vec::with_capacity(members.len());
                 for m in members {
@@ -1104,7 +1101,7 @@ impl Sim {
             _ => (cur.wrapping_add(1), Text::tr("commands.trigger.simple.success", vec![on])),
         };
         self.write_score(at, &holder, v, false);
-        self.cmd.scores.score_in(at, &holder).0.locked = true;
+        self.cmd.scores.score_in(at, &holder, |s, _| s.locked = true);
         self.cmd.scores.dirty = true;
         ok!(self, src, msg, true);
         Ok(v)

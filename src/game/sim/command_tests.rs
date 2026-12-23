@@ -90,3 +90,34 @@ fn players_wear_body_armour_and_saddles_by_command() {
     assert_eq!(count(&mut s, "@e[type=item]"), 1);
     assert!(s.players[&id].inv.tack.iter().all(|t| t.is_empty()));
 }
+
+/// Vanilla's empty stack has no components, so it says that it holds one, whatever was typed.
+#[test]
+fn air_stacks_to_one() {
+    let mut s = sim("command-air");
+    let (_id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let one = "minecraft:air can only stack up to 1";
+    assert_eq!(cmd(&mut s, "item replace entity @p container.0 with air 2"), one);
+    assert_eq!(cmd(&mut s, "item replace entity @p container.0 with air[max_stack_size=5] 4"), one);
+    assert_eq!(cmd(&mut s, "give @p air 101"), "Can't give more than 100 of [Air]");
+    assert!(cmd(&mut s, "give @p air 100").starts_with("Gave 100 [Air]"));
+}
+
+/// A chest that commands reach into stays at hand, and still everybody sees what is in it.
+#[test]
+fn item_commands_leave_the_chest_as_it_is_saved() {
+    let mut s = sim("command-chest");
+    cmd(&mut s, "setblock 3 -60 3 chest");
+    cmd(&mut s, "item replace block 3 -60 3 container.4 with diamond 7");
+    let saved = |s: &Sim| s.world.block_entity(3, -60, 3).and_then(|c| c.list("Items").map(|l| l.len()));
+    assert_eq!(saved(&s), Some(1), "written back at once");
+    cmd(&mut s, "data modify block 3 -60 3 Items[0].count set value 9");
+    assert_eq!(cmd(&mut s, "execute if items block 3 -60 3 container.4 diamond"), "Test passed. Count: 9");
+    cmd(&mut s, "setblock 3 -60 3 air");
+    cmd(&mut s, "setblock 3 -60 3 barrel");
+    assert_eq!(cmd(&mut s, "execute if items block 3 -60 3 container.* *"), "Test failed", "a new block is a new container");
+    for _ in 0..400 {
+        s.run_tick();
+    }
+    assert!(s.containers.is_empty(), "and it is let go after a while");
+}

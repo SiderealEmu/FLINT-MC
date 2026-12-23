@@ -6,7 +6,7 @@
 
 use super::Entity;
 use super::sections::{Lives, Reach, Sections, turn};
-use super::tagged::Tagged;
+use super::tagged::{MOST, Tagged};
 use crate::game::crew::{Shares, crew};
 use crate::game::mob::Mob;
 use crate::game::physics::Aabb;
@@ -209,15 +209,27 @@ macro_rules! logged {
                 self.map.get(&id).map_or_else(|| self.sections.is_out(id), |e| has_tag(e, tag))
             }
 
-            /// Lets `f` change the scoreboard tags of one, which moves nobody. `f` says whether it
-            /// did.
-            pub fn change_tags(&mut self, id: i32, f: impl FnOnce(&mut Vec<String>) -> bool) -> bool {
+            /// Gives one a scoreboard tag, or takes it away, which moves nobody. Whether that
+            /// changed anything; None if it is not here, or has nothing to keep tags in.
+            pub fn set_tag(&mut self, id: i32, tag: &str, on: bool) -> Option<bool> {
+                let e = self.map.get_mut(&id).filter(|e| !e.gone())?;
+                e.tags_mut()?;
+                if has_tag(e, tag) == on || on && e.tags().len() >= MOST {
+                    return Some(false);
+                }
                 self.touched.one(id);
-                let Some(e) = self.map.get_mut(&id) else { return false };
                 e.listed_mut().lent = self.sections.moment();
-                let changed = e.tags_mut().is_some_and(|t| f(t.names_mut()));
-                self.note_tags(id);
-                changed
+                let tags = e.tags_mut()?;
+                if !on {
+                    tags.take_away(tag);
+                } else if tags.push(tag) {
+                    let mut tagged = std::mem::take(&mut self.tagged);
+                    tagged.add(id, tag, &|id, tag| self.keeps_tag(id, tag));
+                    self.tagged = tagged;
+                } else {
+                    self.note_tags(id);
+                }
+                Some(true)
             }
 
             /// No more than so many have a scoreboard tag, and `with_tag` finds them.

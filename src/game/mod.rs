@@ -38,6 +38,7 @@ pub mod features;
 pub mod fluid;
 pub mod form;
 pub mod gameevent;
+pub mod ids;
 pub mod inventory;
 pub mod item;
 pub mod item_defaults;

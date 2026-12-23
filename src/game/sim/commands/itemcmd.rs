@@ -451,8 +451,8 @@ impl Sim {
         Ok(())
     }
 
-    /// Done with container blocks: comparators look again, and copies nobody else uses are
-    /// written back and let go.
+    /// Done with container blocks: comparators look again, and what changed is written back.
+    /// They stay at hand for a while, as after a hopper: the next command often wants the same.
     pub(super) fn item_blocks_done(&mut self, blocks: &[[i32; 3]]) {
         for &pos in blocks {
             let Some(c) = self.containers.get(&pos) else { continue };
@@ -461,10 +461,10 @@ impl Sim {
             if c.unsaved() && c.ty != "decorated_pot" {
                 self.contents_changed(pos);
             }
-            let viewed = self.players.values().any(|p| p.menu.sources.contains(&crate::game::menu::Store::Block(pos)));
-            if !viewed && !self.ticking.contains(&pos) && !self.hopper_used.contains_key(&pos) {
-                self.store_container(pos, true);
+            if !self.ticking.contains(&pos) {
+                self.hopper_used.insert(pos, self.tick);
             }
+            self.store_container(pos, false);
         }
     }
 

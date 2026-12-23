@@ -111,7 +111,7 @@ impl Sim {
     }
 
     fn suggest_asked(&mut self, b: &mut Builder, a: &Args, src: &Source, name: &str, parser: &Parser) -> bool {
-        let command = a.st.command(a.tree);
+        let command = a.st.command();
         let path = a.path();
         let admin = &self.cmd.admin;
         let online = || self.players.online().into_iter().map(|p| (p.snap.uuid, p.snap.name.to_string()));
@@ -220,7 +220,7 @@ impl Sim {
                 Live::TimeMarkers => clock.map(Self::time_markers).unwrap_or_default(),
                 Live::Timelines => clock.map(Self::timelines_of).unwrap_or_default(),
                 Live::Dimensions => Dim::all().map(|d| d.key().to_string()).collect(),
-                Live::Functions => c.fns.names().cloned().chain(c.fns.tag_names().map(|t| format!("#{t}"))).collect(),
+                Live::Functions => c.fns.names().map(String::from).chain(c.fns.tag_names().map(|t| format!("#{t}"))).collect(),
                 Live::Templates => crate::world::worldgen::structure::template::ids(),
             };
             names.sort_unstable();
@@ -273,7 +273,7 @@ impl Sim {
                 let s = s.clone();
                 self.select(&s, src).unwrap_or_default().into_iter().map(|id| self.score_name(id)).collect()
             }
-            _ => self.score_holders(a, "targets", src).unwrap_or_default(),
+            _ => self.score_holders(a, "targets", src).unwrap_or_default().into_vec(),
         }
     }
 
