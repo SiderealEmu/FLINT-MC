@@ -316,8 +316,10 @@ fn what_a_grid_makes_is_what_plugins_say() {
     let evs = drain(&mut rb);
     assert!(evs.iter().any(|e| matches!(&**e, Event::StackResponse { ok: true, .. })));
     let theirs = &s.players[&b].inv;
-    assert!(evs.iter().any(|e| matches!(&**e, Event::ScreenContent { .. })) && theirs.dirty >> 3 & 1 == 1, "its guess is put right");
-    assert_eq!(lore(&s.players[&b].inv.slots[3]), mark(&s, b));
+    assert_eq!((short(&theirs.slots[3]), lore(&theirs.slots[3])), ("diamond_sword 1".into(), mark(&s, b)));
+    let screen = evs.iter().any(|e| matches!(&**e, Event::ScreenContent { .. }));
+    let slot = evs.iter().any(|e| matches!(&**e, Event::Inventory { slots, .. } if slots.iter().any(|(i, item)| *i == 3 && *item == theirs.slots[3])));
+    assert!(screen && slot, "its guess is put right: {screen}, {slot}");
     assert_eq!(own(&s, b)[..9], ["-", "diamond 1", "-", "-", "diamond 1", "-", "-", "stick 1", "-"]);
     for (i, slot) in s.players.get_mut(&b).unwrap().menu.own[..9].iter_mut().enumerate() {
         *slot = stack(if i % 2 == 0 { "gunpowder" } else { "sand" }, 1);

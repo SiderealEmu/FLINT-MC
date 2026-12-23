@@ -5006,9 +5006,11 @@ def news(op):
     forbid('experience'); dull = seen('summon experience_orb ~ ~ ~ {Value:7}', 1.0); allow('experience')
     expect(learnt == ['PlugOp learns 7'] and dull == ['PlugOp learns 7, but that is forbidden'], f'who learns, and who may not ({learnt}, {dull})')
     op.run('item replace entity @s weapon.mainhand with minecraft:snowball 3', 0.3); op.chat.clear()
-    op.pk.clear(); op.use_item(0, -60); shot = heard(); balls = len(op.got(1))
-    forbid('shooting'); op.pk.clear(); op.chat.clear(); op.use_item(0, -60); shot += heard(); balls = (balls, len(op.got(1))); allow('shooting')
-    expect(shot == ['PlugOp shoots a snowball', 'PlugOp shoots a snowball, but that is forbidden'] and balls == (1, 0), f'who shoots, and who may not ({shot}, {balls})')
+    came = lambda: [rvi(d, rvi(d, 0)[1] + 16)[0] for d in op.got(1)]
+    op.pk.clear(); op.use_item(0, -60); shot = heard(); balls = came()
+    forbid('shooting'); op.pk.clear(); op.chat.clear(); op.use_item(0, -60); shot += heard(); balls = (balls, came()); allow('shooting')
+    # (Something else may come near meanwhile.)
+    expect(shot == ['PlugOp shoots a snowball', 'PlugOp shoots a snowball, but that is forbidden'] and len(balls[0]) > 0 and balls[0][0] not in balls[1], f'who shoots, and who may not ({shot}, {balls})')
     op.run('gamerule spawn_mobs true', 0.2); op.run('clear', 0.3)
 
     # The sky.

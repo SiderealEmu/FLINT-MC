@@ -819,7 +819,7 @@ async function gemCog(c, run, files, eye) {
     ids.length + ' ' + short(cog))
   const props = (c.got.sync_entity_property || []).map(p => p.nbt.value).find(v => v.type && v.type.value === 'gems:cog')
   const names = props ? props.properties.value.value.map(p => p.name.value + ':' + p.type.value) : []
-  check('the cog\'s properties are defined, sorted by name', JSON.stringify(names) === JSON.stringify(['flint:axis:0', 'flint:pose_x:1', 'flint:pose_y:1', 'flint:spin:1']), short(names))
+  check('the cog\'s properties are defined, sorted by name', JSON.stringify(names) === JSON.stringify(['flint:axis:0', 'flint:phase:1', 'flint:pose_x:1', 'flint:pose_y:1', 'flint:spin:1']), short(names))
   let entity = {}, geo = {}
   try { entity = JSON.parse(files['entity/flint_gems_cog.entity.json']); geo = JSON.parse(files['models/entity/flint_gems_cog.geo.json']) } catch (e) { console.log('ERR cog pack', e.message) }
   const desc = (entity['minecraft:client_entity'] || {}).description || {}
@@ -833,8 +833,10 @@ async function gemCog(c, run, files, eye) {
   const added = (c.got.add_entity || []).find(p => String(p.runtime_id) === id)
   const ints = added ? added.properties.ints.map(p => [p.index, p.value]) : []
   const floats = added ? added.properties.floats.map(p => [p.index, p.value]) : []
-  check('/gems cog shows the cog to a Bedrock player as its own entity, standing and spinning by its properties',
-    added && added.entity_type === 'gems:cog' && JSON.stringify(ints) === '[[0,1]]' && JSON.stringify(floats) === '[[1,90],[2,90],[3,18]]' && Math.abs(added.position.y - Math.round(added.position.y)) < 1e-4 && Math.abs(added.position.x - Math.floor(added.position.x) - 0.5) < 1e-4,
+  // (The phase is where the clock that all models share has a spin of 18 degrees a tick now.)
+  const phase = (floats.shift() || [])[1]
+  check('/gems cog shows the cog to a Bedrock player as its own entity, standing and spinning by its properties', phase >= 0 && phase < 360 && phase % 18 === 0 &&
+    added && added.entity_type === 'gems:cog' && JSON.stringify(ints) === '[[0,1]]' && JSON.stringify(floats) === '[[2,90],[3,90],[4,18]]' && Math.abs(added.position.y - Math.round(added.position.y)) < 1e-4 && Math.abs(added.position.x - Math.floor(added.position.x) - 0.5) < 1e-4,
     short(r) + ' ' + short(added && { type: added.entity_type, position: added.position, properties: added.properties }))
   await run('/kill @e[type=item_display]')
 }
@@ -1010,8 +1012,8 @@ async function gemOpen(c, run, eye, defs, reg, files, rid) {
   const r = await run(`/execute if block ${spot.x} ${spot.y} ${spot.z} gems:drive_shaft[axis=x]`)
   check('a placed drive shaft lies along the face it is put against, under its own id', sent.length >= 1 && sent.every(h => h === want) && r.some(t => t.includes('Test passed')), short(sent) + ' want ' + want + ' ' + short(r))
   const rod = (c.got.add_entity || []).find(p => p.entity_type === 'gems:shaft')
-  const spins = (c.got.set_entity_data || []).filter(p => rod && p.runtime_entity_id === rod.runtime_id).map(p => (p.properties.floats.find(f => f.index === 3) || {}).value)
-  const spin = rod && [...rod.properties.floats.filter(f => f.index === 3).map(f => f.value), ...spins].pop()
+  const spins = (c.got.set_entity_data || []).filter(p => rod && p.runtime_entity_id === rod.runtime_id).map(p => (p.properties.floats.find(f => f.index === 4) || {}).value)
+  const spin = rod && [...rod.properties.floats.filter(f => f.index === 4).map(f => f.value), ...spins].pop()
   check('and a rod turns in its place', rod && Math.abs(rod.position.x - (spot.x + 0.5)) < 1e-4 && Math.abs(rod.position.y - spot.y) < 1e-4 && Math.abs(rod.position.z - (spot.z + 0.5)) < 1e-4 && spin === 6,
     short(rod && { position: rod.position, properties: rod.properties }) + ' ' + short(spins))
   await run('/gamemode creative')
@@ -2019,7 +2021,7 @@ async function gemTurns(c, run, eye, defs, reg, rid) {
   const cog = (c.got.add_entity || []).find(p => p.entity_type === 'gems:cog')
   check('a placed gem cutter gets a cog on its front, which a Bedrock player sees',
     cog && Math.abs(cog.position.x - (spot.x + 1.0625)) < 1e-4 && Math.abs(cog.position.y - spot.y) < 1e-4 && Math.abs(cog.position.z - (spot.z + 0.5)) < 1e-4 &&
-    JSON.stringify(cog.properties.floats.map(p => p.value)) === '[90,90,0]', short(cog && { position: cog.position, properties: cog.properties }) + ' spot ' + short(spot))
+    JSON.stringify(cog.properties.floats.map(p => p.value)) === '[0,90,90,0]', short(cog && { position: cog.position, properties: cog.properties }) + ' spot ' + short(spot))
   const sent = (c.got.update_block || []).filter(p => p.position.x === spot.x && p.position.y === spot.y && p.position.z === spot.z && p.layer === 0).map(p => p.block_runtime_id >>> 0)
   const want = blockHashState('gems:gem_cutter', 'flint:facing', 'east')
   const r = await run(`/execute if block ${spot.x} ${spot.y} ${spot.z} gems:gem_cutter[facing=east]`)
@@ -2034,7 +2036,7 @@ async function gemTurns(c, run, eye, defs, reg, rid) {
   await run(`/setblock ${lamp.x} ${lamp.y} ${lamp.z} minecraft:redstone_lamp`)
   c.got.update_block = []; c.got.add_item_entity = []; c.got.set_entity_data = []
   await run(`/setblock ${spot.x} ${fy + 1} ${spot.z} minecraft:redstone_block`, 600)
-  const spins = () => (c.got.set_entity_data || []).filter(p => cog && p.runtime_entity_id === cog.runtime_id).map(p => (p.properties.floats.find(f => f.index === 3) || {}).value)
+  const spins = () => (c.got.set_entity_data || []).filter(p => cog && p.runtime_entity_id === cog.runtime_id).map(p => (p.properties.floats.find(f => f.index === 4) || {}).value)
   const lit = at(lamp)
   const ruby = (reg.find(i => i.name === 'gems:ruby') || {}).runtime_id
   const cut = (c.got.add_item_entity || []).filter(p => p.item && p.item.network_id === ruby && Math.floor(p.position.x) === spot.x + 1)
