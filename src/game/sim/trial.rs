@@ -446,7 +446,7 @@ impl Sim {
         let mut near: Vec<(i32, Uuid, [f64; 3])> = self
             .players
             .values()
-            .filter(|q| q.gamemode != 1 && q.gamemode != 3 && dist2(floor([q.snap.pos.x, q.snap.pos.y, q.snap.pos.z]), p) < r2)
+            .filter(|q| q.gamemode != 1 && q.draws_mobs() && dist2(floor([q.snap.pos.x, q.snap.pos.y, q.snap.pos.z]), p) < r2)
             .map(|q| (q.snap.id, q.snap.uuid, q.eye()))
             .collect();
         if near.is_empty() {
@@ -750,7 +750,7 @@ impl Sim {
             .players
             .iter()
             .filter_map(|u| self.players.values().find(|q| q.snap.uuid == *u))
-            .filter(|q| q.gamemode != 1 && q.gamemode != 3 && !q.dead)
+            .filter(|q| q.gamemode != 1 && q.draws_mobs() && !q.dead)
             .map(|q| ([q.snap.pos.x, q.snap.pos.y, q.snap.pos.z], q.height()))
             .filter(|e| dist2f(e.0, c) <= r2)
             .collect();

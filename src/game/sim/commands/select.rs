@@ -373,7 +373,7 @@ impl Sim {
     /// selector is limited to the source's world).
     pub(in crate::game::sim) fn select_here(&self, sel: &Selector, src: &Source) -> CResult<Vec<i32>> {
         if let Target::Name(name) = &sel.target {
-            return Ok(self.player_by_name(name).into_iter().collect());
+            return Ok(self.player_by_name(name).filter(|&id| !self.out_of_reach(src, id)).into_iter().collect());
         }
         let look = self.look_for(sel, src);
         if sel.current {
@@ -406,6 +406,7 @@ impl Sim {
             mobs: if sel.include_entities { Kinds::All } else { Kinds::None },
             tags: Vec::new(),
             names: Default::default(),
+            hidden: self.players.all().map(|p| p.snap.id).filter(|&id| self.out_of_reach(src, id)).collect(),
         };
         if let Target::Uuid(_) = sel.target {
             l.limit = 1;
@@ -432,7 +433,8 @@ impl Sim {
     /// in the order they joined (ids are handed out in order).
     fn find_here(&self, look: &Look, every_dim: bool, found: &mut Vec<Hit>) {
         if let Target::Uuid(u) = look.sel.target {
-            let player = if every_dim { self.players.all().find(|p| p.snap.uuid == u) } else { self.players.values().find(|p| p.snap.uuid == u && !p.body_gone()) };
+            let there = |p: &&Player| p.snap.uuid == u && !look.hidden.contains(&p.snap.id);
+            let player = if every_dim { self.players.all().find(there) } else { self.players.values().find(|p| there(p) && !p.body_gone()) };
             let id = player.map(|p| p.snap.id).or_else(|| if look.lights { self.entities.by_uuid(u).or_else(|| self.mobs.list.by_uuid(u)) } else { None });
             found.extend(id.map(|id| Hit { id, dist: 0.0 }));
             return;
@@ -446,7 +448,7 @@ impl Sim {
             // (Who has been dead for a second and not come back is online, but in no level.)
             self.players.values().filter(|p| !p.body_gone()).map(Seen::Player).collect()
         };
-        players.retain(|e| self.matches(look, *e));
+        players.retain(|e| !look.hidden.contains(&e.id()) && self.matches(look, *e));
         players.sort_unstable_by_key(|e| if let Seen::Player(p) = e && every_dim { p.online_place() } else { e.place() });
         if !look.lights && matches!(look.mobs, Kinds::None) {
             let room = look.limit - found.len();
@@ -856,6 +858,8 @@ struct Look<'a> {
     tags: Vec<Arc<crate::data::entity_tags::EntityTag>>,
     /// Whether the names of these types are the one asked for.
     names: std::cell::RefCell<Vec<(u16, bool)>>,
+    /// Players whom the one who gives the command is not to find.
+    hidden: Vec<i32>,
 }
 
 impl Look<'_> {

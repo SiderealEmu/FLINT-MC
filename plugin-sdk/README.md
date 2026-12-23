@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.76.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.77.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
 plugins.
 
@@ -413,8 +413,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `set_frozen_ticks` (mobs too), `ping`.
   `Player::looking_at(range)`, `target_block` and `target_entity` tell what they point
   at.
-- **One player at a time:** `set_flight` and `get_flight`, `hold_still`, `hide_player`, `show_player` and
-  `can_see`, `set_player_time` and `set_player_weather`, `set_list_name`,
+- **One player at a time:** `set_flight` and `get_flight`, `hold_still`, `hide_player`, `show_player`,
+  `can_see` and `set_unnoticed_by`, `set_player_time` and `set_player_weather`, `set_list_name`,
   `set_list_order`, `set_name_tag`,
   `open_inventory`, `open_workstation`, `open_disposal`, and `known_players` and
   `get_away_player` for those who are not here: see "Looking after players" below.
@@ -852,9 +852,14 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   and are not told when they come or go in it. With a permission named, whoever has it
   sees them still, and that follows `/perm` within a second. A player who joins is shown
   to the others *after* `on_announce`, so hide them there to have nobody catch a glimpse.
-  Mobs, commands and selectors still find a hidden player, and `online_players` lists
-  them: ask `can_see` before you tell one player about another. What a hidden player does
-  to blocks can be seen, and some sounds they make can be heard.
+  `online_players` still lists them: ask `can_see` before you tell one player about
+  another.
+- **Unnoticed:** hiding is for the eyes alone: mobs still attack a hidden player, commands
+  find them, a pressure plate gives them away. `p.set_unnoticed_by(Onlookers::all())` ends that,
+  or name what you mean: `Onlookers::MOBS`, `BLOCKS` (plates, tripwires, sculk), `ITEMS` (nothing is
+  picked up), `SLEEPERS`, `COMMANDS` (of players who may not see them: names, selectors, `/list`)
+  and `PLAYERS` (the same players hear and see nothing of what they do; a block that is
+  placed or broken is there or gone all the same). `p.vanish(seen_by)` does both, `p.appear()` takes both back.
 - **Another player's things:** `open_inventory` shows the real inventory (backpack, then
   hotbar, then armour from the head down and the offhand) or ender chest, wherever its
   owner is. Changes go both ways at once. With `can_change` false nothing can be moved.

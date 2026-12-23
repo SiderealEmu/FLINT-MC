@@ -68,7 +68,7 @@
 //!
 //! Without plugin blocks nothing is translated.
 
-use super::blocks::{BlockDef, Body, COVERED, Custom, Look, Opens, Registry, SIDES, Shape, Stand, Turn, registry};
+use super::blocks::{BlockDef, Body, COVERED, Look, Opens, Registry, SIDES, Shape, Stand, Turn, registry};
 use crate::net::buf::{DecodeError, Put, Reader};
 use std::sync::OnceLock;
 

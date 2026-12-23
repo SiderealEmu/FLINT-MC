@@ -6,7 +6,7 @@ use super::hopper::{Face, Inv, most, reachable, takes};
 use super::plugins::{api_stack, hopper_side, item_name, keep_in, named_state, parse_snbt, slot_stack, snbt, state_string};
 use super::*;
 use crate::data::{behavior, block_entities};
-use crate::game::container::{self, keeps_block_entity, settle_items};
+use crate::game::container::{keeps_block_entity, settle_items};
 use crate::game::kind::{set_bool, set_str};
 use crate::game::mob::decor::moving::{self, MAX_PARTS, Moving, Part};
 use crate::nbt::{Compound, Tag};
@@ -300,6 +300,6 @@ mod tests {
         let mut bread = stack("bread", 10);
         stow(&mut c, &mut bread, Some(Face::Up));
         assert_eq!((bread.count, held(&c)), (0, vec![(0, "bread", 10), (1, "bread", 60)]), "the first slot that takes it, as hoppers do");
-        assert_eq!(container::size_of("barrel"), 27);
+        assert_eq!(crate::game::container::size_of("barrel"), 27);
     }
 }

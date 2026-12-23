@@ -37,7 +37,7 @@ impl Sim {
 
     pub(super) fn cmd_list(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let uuids = a.has("uuids");
-        let ids: Vec<i32> = self.players.online().iter().map(|p| p.snap.id).collect();
+        let ids: Vec<i32> = self.players.online().iter().map(|p| p.snap.id).filter(|&id| !self.out_of_reach(src, id)).collect();
         let names: Vec<Text> = ids
             .iter()
             .map(|&id| {

@@ -2499,7 +2499,7 @@ impl Sim {
         let mut players: Vec<(i32, Aabb, bool, uuid::Uuid)> = self
             .players
             .values()
-            .filter(|p| !p.dead && p.gamemode != 3)
+            .filter(|p| !p.dead && p.picks_up())
             .map(|p| {
                 (
                     p.snap.id,

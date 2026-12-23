@@ -647,6 +647,9 @@ side ([guide](plugin-sdk/README.md)).
   0.76; Java has room for 4 chains, 4 lanterns, 75 looks of ladders and vines and 39 of boards).
   Tested with scripted clients.
 - [ ] More shapes for plugin blocks (buttons, levers, torches, beds)
+- [x] Plugins that make a player vanish for good: mobs, sculk, plates, sleepers, commands of others and
+  the player list take no notice of them, and plugins that are told of redstone their own calls cause
+  (API 0.77). Tested with scripted clients.
 - [x] Plugins that break many blocks for a player (a whole tree) so that other plugins are asked
   about each, mobs from spawners that stay known as such after their chunk was put away, and the
   boxes of any block (API 0.58). Tested with scripted clients.

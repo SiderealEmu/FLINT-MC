@@ -7,7 +7,7 @@ use crate::plugin::older;
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{OnceLock, Weak};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime};
@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.76.0";
+pub const API_VERSION: &str = "0.77.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -2342,6 +2342,14 @@ impl server::Host for State {
 
     fn show_player(&mut self, player: i32) {
         self.host().show_player(player)
+    }
+
+    fn set_unnoticed_by(&mut self, player: i32, by: Onlookers) {
+        self.host().set_unnoticed_by(player, by)
+    }
+
+    fn unnoticed_by(&mut self, player: i32) -> Onlookers {
+        self.host().unnoticed_by(player)
     }
 
     fn show_blocks(&mut self, player: i32, blocks: Vec<ShownBlock>) -> Result<(), String> {

@@ -13,6 +13,9 @@ impl Sim {
     /// `FarmlandBlock.fallOn` and `TurtleEggBlock.fallOn` for a player that fell `fell`
     /// blocks onto the block at `p` (not under spawn protection).
     pub(super) fn player_landed_on(&mut self, id: i32, p: P, fell: f64) {
+        if !self.players.get(&id).is_some_and(Player::stirs_blocks) {
+            return;
+        }
         match special(self.bs(p)) {
             Special::Farmland => {
                 if ((fastrand::f32() as f64) < fell - 0.5) && !self.under_spawn_protection(id, p) {
