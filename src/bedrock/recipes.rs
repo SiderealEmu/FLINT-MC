@@ -86,6 +86,8 @@ pub fn table() -> &'static Table {
     if let Some(&(_, t)) = tables.iter().find(|(s, _)| *s == set) {
         return t;
     }
+    // (One for every player.)
+    let _reader = crate::text::read_by(None);
     let t: &'static Table = Box::leak(Box::new(build()));
     tables.push((set, t));
     t

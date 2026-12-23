@@ -282,7 +282,7 @@ impl Sim {
             let there = match t {
                 Target::Player(id) => self.players.get(&id).map(|p| (p.feet(), p.bb(), p.eye())),
                 Target::Simple(id) => self.entities.get(&id).map(|e| {
-                    let from = if matches!(e.body, Body::Tnt(_)) { e.pos } else { [e.pos[0], e.pos[1] + e.size() * 0.85, e.pos[2]] };
+                    let from = if matches!(e.body, Body::Tnt(_)) { e.pos } else { [e.pos[0], e.pos[1] + e.eye_height(), e.pos[2]] };
                     (e.pos, e.bb(), from)
                 }),
                 Target::Mob(id) => self.mobs.list.get(&id).map(|m| (m.pos, m.bb(), [m.pos[0], m.pos[1] + m.eye_height(), m.pos[2]])),

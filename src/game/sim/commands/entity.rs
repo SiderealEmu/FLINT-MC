@@ -82,11 +82,8 @@ impl Sim {
             (p.dig, p.late_dig) = (None, None);
         }
         let (uuid, bedrock) = (p.snap.uuid, p.snap.edition == crate::game::Edition::Bedrock);
-        p.send(Event::GameMode(g));
-        if lands {
-            p.flying = false;
-            p.send_flight();
-        }
+        p.flying &= !lands;
+        p.send(Event::GameMode { mode: g, lands });
         if g == 3 {
             self.drop_shoulder_parrots(id);
             // (An open screen stays; spectators may look but not touch.)
