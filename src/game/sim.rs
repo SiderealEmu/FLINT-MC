@@ -2952,8 +2952,8 @@ impl Sim {
         self.flush();
     }
 
-    /// Which block entities tick: those in chunks within view distance of a player (vanilla
-    /// ticks block entities in chunks within simulation distance) and those in chunks that
+    /// Which block entities tick: those in chunks up to one further from a player than the
+    /// simulation distance (`chunk_ticks`) and those in chunks that
     /// tickets keep going (`/forceload`, portals). Looked at again when the world's list changes and every
     /// second as players move.
     fn refresh_tickers(&mut self) {
@@ -2962,7 +2962,7 @@ impl Sim {
             return;
         }
         self.tickers_seen = v;
-        let dist = self.s.simulation_distance;
+        let dist = self.s.simulation_distance + 1;
         let near = self.kept_going();
         let mut active = HashSet::new();
         let mut turns = HashMap::new();

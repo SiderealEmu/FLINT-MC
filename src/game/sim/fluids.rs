@@ -668,7 +668,7 @@ impl Sim {
         self.liquid_neighbor_changed(is, p);
     }
 
-    /// Generation's `PostProcessing` for chunks that just started ticking (vanilla
+    /// Generation's `PostProcessing` for chunks whose neighbours have come (vanilla
     /// `LevelChunk.postProcessGeneration`): fluids at marked positions tick (aquifer and lake
     /// edges start flowing) and other blocks fix their shape against their neighbours.
     pub(super) fn post_process_chunks(&mut self) {
@@ -681,7 +681,8 @@ impl Sim {
             if !self.world.is_loaded(cp) {
                 continue; // it comes back when the chunk loads again
             }
-            if !self.chunk_ticks(cp) {
+            // (Not only where blocks tick: all that players see has its shape.)
+            if !self.eng.tick_all && !self.surrounded(cp) {
                 keep.push(cp);
                 continue;
             }

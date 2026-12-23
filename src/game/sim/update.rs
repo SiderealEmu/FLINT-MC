@@ -630,14 +630,24 @@ impl Sim {
         self.players.values().filter(|p| p.keeps_going(spectators)).map(|p| p.chunk()).collect()
     }
 
-    /// Whether blocks at a chunk tick: loaded with its neighbours, near a player.
+    /// Whether scheduled ticks, block events and block entities of a chunk go on (`shouldTickBlocksAt`):
+    /// loaded with its neighbours, and up to one chunk further from a player than entities tick.
     pub(super) fn chunk_ticks(&self, cp: ChunkPos) -> bool {
+        self.goes_on(cp, 1, self.cmd.forced.blocks_tick((cp.x, cp.z)))
+    }
+
+    /// Whether entities tick in a chunk, plants grow and storms strike (`inEntityTickingRange`).
+    pub(super) fn chunk_lives(&self, cp: ChunkPos) -> bool {
+        self.goes_on(cp, 0, self.cmd.forced.entities_tick((cp.x, cp.z)))
+    }
+
+    fn goes_on(&self, cp: ChunkPos, more: i32, forced: bool) -> bool {
         if self.eng.tick_all {
             return self.world.is_loaded(cp);
         }
-        let d = self.s.simulation_distance;
+        let d = self.s.simulation_distance + more;
         let spectators = self.rules.bool("spectators_generate_chunks");
-        let near = self.cmd.forced.blocks_tick((cp.x, cp.z))
+        let near = forced
             || self.players.values().filter(|p| p.keeps_going(spectators)).any(|p| {
                 let (px, pz) = p.chunk();
                 (cp.x - px).abs() <= d && (cp.z - pz).abs() <= d
