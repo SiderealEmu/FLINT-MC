@@ -78,6 +78,7 @@ join/join/Recipes[made]:make at deprecated: * (missing)  # recipes Bedrock keeps
 join/join/ItemBlocks[recipes]:@* (missing)  # items only Mojang's recipes make (as above); the block id of every item both list must match
 join/join/ItemBlocks[recipes]:@* (extra)  # as above, for items only Flint lists
 join/join/AvailableCommands:* (*)  # Flint offers its own (Java) commands, Mojang's server Bedrock's
+*/UpdateSoftEnum (*)  # names of this world that commands complete (objectives, teams...): both tell what changed, Flint for its own lists and every two seconds
 
 # ---------------------------------------------------------------- the player's own state
 */SetActorData[self*]:EntityMetadata.<keys not sent> (missing)  # Mojang sends its whole entity data table (mostly zeros); Flint sends what a player uses
@@ -489,7 +490,6 @@ dimensions@*/*/LevelSoundEvent[fizz] (only-flint)  # lava at work in Flint's own
 typed@Typist/*/CommandOutput (never-sent)  # Mojang answers with translation keys of its own commands; Flint has Java's commands and answers with their text in the chat
 typed@*/*/Text[type *] (*)  # as above; also the text of /say, /me, /tell and /tellraw, which Flint sends ready to read, as it does all chat
 typed@Typist/*/Event[self] (never-sent)  # telemetry
-typed@*/*/UpdateSoftEnum (never-sent)  # completion of objective names; Flint completes the fixed words of commands only
 typed@Typist/*op/AvailableCommands (only-flint)  # Flint's list holds only what the player may use, so it changes with the rights
 typed@Typist/clear/InventorySlot[window 124 slot *] (never-sent)  # the empty cursor again
 typed@Typist/nolevels/UpdateAttributes[self] (*)  # the two servers bundle the bar and the level differently
