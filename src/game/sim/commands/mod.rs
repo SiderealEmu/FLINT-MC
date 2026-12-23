@@ -204,6 +204,8 @@ pub(super) struct CmdState {
     pub storage: data::Storage,
     /// Each online player's address (for `ban-ip <player>`).
     pub ips: HashMap<i32, std::net::IpAddr>,
+    /// Whoever leaves now comes back at once: their files have to be written by then.
+    pub back_at_once: bool,
     /// The world seed (`/seed`).
     pub seed: i64,
     pub bars: bossbar::Bars,
@@ -367,6 +369,7 @@ impl CmdState {
             scores: scoreboard::Scoreboard::load(dir),
             storage: data::Storage::load(dir),
             ips: HashMap::new(),
+            back_at_once: false,
             seed: read_seed(dir),
             bars: bossbar::Bars::load(dir),
             borders,

@@ -2406,7 +2406,9 @@ impl Sim {
         for id in old {
             self.enter_player(id);
             self.kick(id, Text::key("multiplayer.disconnect.duplicate_login"));
+            self.cmd.back_at_once = true;
             self.leave(id);
+            self.cmd.back_at_once = false;
         }
     }
 

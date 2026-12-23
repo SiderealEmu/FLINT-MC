@@ -45,6 +45,8 @@ fn a_second_login_sends_the_first_away() {
     assert_eq!(heard(&mut old), ["(goes: You logged in from another location)"]);
     assert_eq!(heard(&mut watcher), ["Ann left the game"]);
     assert_eq!(s.players.total(), 1);
+    // (What they have done is on file at once, too.)
+    assert!(s.world.dir.join("players/stats").join(format!("{ann}.json")).exists());
     // Their connection says so too, later: that changes nothing.
     s.handle(ToGame::Leave { id: first });
     let (again, _rx) = come(&mut s, ann, "Ann");
