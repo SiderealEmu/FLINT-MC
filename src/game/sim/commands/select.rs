@@ -406,6 +406,7 @@ impl Sim {
             mobs: if sel.include_entities { Kinds::All } else { Kinds::None },
             tags: Vec::new(),
             names: Default::default(),
+            land: Default::default(),
         };
         if let Target::Uuid(_) = sel.target {
             l.limit = 1;
@@ -433,7 +434,8 @@ impl Sim {
     fn find_here(&self, look: &Look, every_dim: bool, found: &mut Vec<Hit>) {
         if let Target::Uuid(u) = look.sel.target {
             let player = if every_dim { self.players.all().find(|p| p.snap.uuid == u) } else { self.players.values().find(|p| p.snap.uuid == u && !p.body_gone()) };
-            let id = player.map(|p| p.snap.id).or_else(|| if look.lights { self.entities.by_uuid(u).or_else(|| self.mobs.list.by_uuid(u)) } else { None });
+            let other = || self.entities.by_uuid(u).or_else(|| self.mobs.list.by_uuid(u)).filter(|id| self.seen(*id).is_some_and(|e| self.in_sight(look, e)));
+            let id = player.map(|p| p.snap.id).or_else(|| if look.lights { other() } else { None });
             found.extend(id.map(|id| Hit { id, dist: 0.0 }));
             return;
         }
@@ -568,7 +570,26 @@ impl Sim {
             Filter::TypeTag(_, inv) => tags.next().is_some_and(|t| t.has(e.ty())) != *inv,
             Filter::Tag(tag, inv) => e.has_tag(tag) != *inv,
             _ => true,
-        }) && sel.filters.iter().all(|f| self.asks(look, e, f))
+        }) && (sel.current || self.in_sight(look, e))
+            && sel.filters.iter().all(|f| self.asks(look, e, f))
+    }
+
+    /// Whether anybody can find an entity where it is (`Visibility.isAccessible`): not in land that
+    /// is not loaded, until that comes in with all that is there.
+    fn in_sight(&self, look: &Look, e: Seen) -> bool {
+        if let Seen::Player(_) = e {
+            return true;
+        }
+        let pos = e.pos();
+        let c = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
+        match look.land.get() {
+            Some((last, there)) if last == c => there,
+            _ => {
+                let there = self.chunk_held(ChunkPos { x: c.0, z: c.1 });
+                look.land.set(Some((c, there)));
+                there
+            }
+        }
     }
 
     /// The options of a selector that take longer to look at.
@@ -697,18 +718,10 @@ impl Sim {
                 let p = &self.players[&id];
                 return Ok(vec![(p.snap.uuid, p.snap.name.to_string())]);
             }
-            if let Some((u, real)) = self.cmd.admin.cached_profile(n) {
-                return Ok(vec![(u, real)]);
-            }
-            if !self.cmd.admin.settings.online_mode {
-                // Vanilla's offline name lookup (`CachedUserNameToIdResolver`) keys names in
-                // lower case and remembers the profile it made.
-                let lower = n.to_lowercase();
-                let uuid = admin::offline_uuid(&lower);
-                self.cmd.admin.remember(uuid, &lower);
-                return Ok(vec![(uuid, lower)]);
-            }
-            return Err(CmdError::key("argument.player.unknown"));
+            return match self.cmd.admin.profile_of(n) {
+                Some(known) => Ok(vec![known]),
+                None => Err(CmdError::key("argument.player.unknown")),
+            };
         }
         let list: Vec<(Uuid, String)> = self.select(sel, src)?.into_iter().filter_map(|id| self.players.get(&id)).map(|p| (p.snap.uuid, p.snap.name.to_string())).collect();
         if list.is_empty() {
@@ -856,6 +869,8 @@ struct Look<'a> {
     tags: Vec<Arc<crate::data::entity_tags::EntityTag>>,
     /// Whether the names of these types are the one asked for.
     names: std::cell::RefCell<Vec<(u16, bool)>>,
+    /// The chunk asked for last, and whether entities can be seen there.
+    land: std::cell::Cell<Option<((i32, i32), bool)>>,
 }
 
 impl Look<'_> {

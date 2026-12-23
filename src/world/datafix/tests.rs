@@ -182,7 +182,7 @@ fn opens_an_old_world() {
     let rules = read("data/minecraft/game_rules.dat");
     let rules = rules.compound("data").unwrap();
     assert_eq!((rules.int("minecraft:keep_inventory"), rules.int("minecraft:random_tick_speed")), (Some(1), Some(5)));
-    assert!(read("data/minecraft/weather.dat").compound("data").unwrap().flag("raining", false));
+    assert!(read("data/minecraft/weather.dat").compound("data").unwrap().flag_or("raining", false));
     let centre = |dim: &str| read(&format!("dimensions/minecraft/{dim}/data/minecraft/world_border.dat")).compound("data").unwrap().float("center_x");
     assert_eq!((centre("overworld"), centre("the_nether")), (Some(16.0), Some(2.0)));
     read("data/minecraft/maps/last_id.dat");

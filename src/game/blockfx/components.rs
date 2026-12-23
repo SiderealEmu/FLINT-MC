@@ -6,14 +6,6 @@
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 
-/// A text component in a list as saved: mixed lists come wrapped as `{"": value}`.
-fn unwrapped(t: &Tag) -> &Tag {
-    match t {
-        Tag::Compound(c) if c.0.len() == 1 && c.0[0].0.is_empty() => &c.0[0].1,
-        _ => t,
-    }
-}
-
 fn read_nbt(r: &mut Reader) -> DResult<Tag> {
     let (t, used) = crate::nbt::read_network(r.buf).map_err(|_| DecodeError("bad nbt"))?;
     r.skip(used)?;
@@ -29,7 +21,6 @@ fn text_list(lines: Vec<Tag>) -> Tag {
 /// Vanilla `Filterable`: a value and what the chat filter made of it. Saved as
 /// `{raw, filtered}`, or as the bare value.
 pub fn filterable(t: &Tag) -> (&Tag, Option<&Tag>) {
-    let t = unwrapped(t);
     match t {
         Tag::Compound(c) if c.get("raw").is_some() => (c.get("raw").unwrap(), c.get("filtered")),
         _ => (t, None),
@@ -86,19 +77,19 @@ pub fn encode(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             let Tag::Compound(c) = v else { return false };
             let Some(lines) = c.list("messages").filter(|l| l.len() == 4) else { return false };
             for l in lines {
-                crate::nbt::write_network(unwrapped(l), b);
+                crate::nbt::write_network(l, b);
             }
             match c.list("filtered_messages").filter(|l| l.len() == 4) {
                 Some(f) => {
                     b.bool(true);
                     for l in f {
-                        crate::nbt::write_network(unwrapped(l), b);
+                        crate::nbt::write_network(l, b);
                     }
                 }
                 None => b.bool(false),
             }
             b.var(c.str("color").and_then(crate::game::banner::dye_id).unwrap_or(15) as i32);
-            b.bool(c.int("has_glowing_text").unwrap_or(0) != 0);
+            b.bool(c.flag("has_glowing_text"));
             true
         }
         // `Unit`.
@@ -150,7 +141,7 @@ pub fn encode(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
                     None => b.bool(false),
                 }
             }
-            b.bool(c.int("resolved").unwrap_or(0) != 0);
+            b.bool(c.flag("resolved"));
             true
         }
         _ => false,

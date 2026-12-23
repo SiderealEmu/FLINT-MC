@@ -173,7 +173,7 @@ impl Behavior for Tadpole {
         if let Some(a) = tag.int("Age") {
             m.kind = Kind::Tadpole(a as i32);
         }
-        m.data.set_bool(meta::TADPOLE_AGE_LOCKED, tag.int("AgeLocked").unwrap_or(0) != 0);
+        m.data.set_bool(meta::TADPOLE_AGE_LOCKED, tag.flag("AgeLocked"));
     }
 
     fn save(&self, m: &Mob, c: &mut Compound) {
@@ -183,7 +183,7 @@ impl Behavior for Tadpole {
     fn load(&self, m: &mut Mob, c: &Compound) {
         // (Old enough, it turns into a frog on its first tick.)
         m.kind = Kind::Tadpole(c.int("Age").unwrap_or(0) as i32);
-        m.data.set_bool(meta::TADPOLE_AGE_LOCKED, c.int("AgeLocked").unwrap_or(0) != 0);
+        m.data.set_bool(meta::TADPOLE_AGE_LOCKED, c.flag("AgeLocked"));
     }
 }
 

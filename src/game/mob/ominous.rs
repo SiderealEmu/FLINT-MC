@@ -71,6 +71,6 @@ impl Behavior for ItemSpawnerBehavior {
 
     fn load(&self, m: &mut Mob, c: &Compound) {
         set_item(m, c.compound("item").map_or(ItemStack::EMPTY, ItemStack::from_nbt));
-        m.kind = Kind::ItemSpawner { after: c.int("spawn_item_after_ticks").unwrap_or(0) };
+        m.kind = Kind::ItemSpawner { after: c.long("spawn_item_after_ticks").unwrap_or(0) };
     }
 }

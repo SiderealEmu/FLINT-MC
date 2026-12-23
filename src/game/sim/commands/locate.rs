@@ -1,8 +1,9 @@
 //! `/locate` (vanilla `LocateCommand`): structures (`ChunkGenerator.findNearestMapStructure`)
 //! and biomes (`BiomeSource.findClosestBiome3d`) from the world generator, points of
-//! interest from the blocks of loaded chunks.
+//! interest from their store (mob/poi.rs), loaded or on the disk.
 
 use super::*;
+use crate::game::mob::poi::{self, Kind, Record};
 use crate::world::worldgen::sampler::Ctx;
 use crate::world::worldgen::structure;
 
@@ -194,97 +195,60 @@ impl Sim {
     }
 
     fn locate_poi(&mut self, a: &Args, src: &Source) -> CResult<i32> {
-        let (printable, ids, tag) = self.resource_or_tag(a, "poi", "point_of_interest_type", "minecraft:point_of_interest_type", |id| poi_blocks(strip(id)).is_some())?;
-        let types: Vec<(String, Vec<u16>)> = ids.iter().filter_map(|id| Some((full(id), poi_blocks(strip(id))?))).collect();
+        let (printable, ids, tag) = self.resource_or_tag(a, "poi", "point_of_interest_type", "minecraft:point_of_interest_type", |id| Kind::from_name(id).is_some())?;
+        let types: Vec<Kind> = ids.iter().filter_map(|id| Kind::from_name(id)).collect();
         let origin = Self::origin_of(src);
         let started = std::time::Instant::now();
         let Some((pos, ty)) = self.find_closest_poi(&types, origin, 256) else {
             return Err(CmdError::tr("commands.locate.poi.not_found", vec![Text::plain(printable)]));
         };
-        let name = if tag { format!("{printable} ({ty})") } else { printable };
+        let name = if tag { format!("{printable} (minecraft:{})", ty.name()) } else { printable };
         log::info!("Locating element {name} took {} ms", started.elapsed().as_millis());
         Ok(self.locate_result(src, "commands.locate.poi.success", name, origin, pos, false))
     }
 
     /// Vanilla `PoiManager.findClosestWithType`: the nearest point of interest within
-    /// `radius` (by squared distance), looked for in the loaded chunks' blocks.
-    fn find_closest_poi(&self, types: &[(String, Vec<u16>)], origin: [i32; 3], radius: i32) -> Option<([i32; 3], String)> {
-        let r2 = (radius as i64) * (radius as i64);
+    /// `radius` (by squared distance; of two as near the one met first, chunk by chunk). Those of
+    /// chunks that are not loaded are read from the disk, the nearest chunks first, for as long
+    /// as something nearer can be there.
+    fn find_closest_poi(&mut self, wanted: &[Kind], origin: [i32; 3], radius: i32) -> Option<([i32; 3], Kind)> {
         let (cr, ocx, ocz) = (radius / 16 + 1, origin[0] >> 4, origin[2] >> 4);
-        let mut best: Option<(i64, [i32; 3], usize)> = None;
-        for cz in ocz - cr..=ocz + cr {
-            for cx in ocx - cr..=ocx + cr {
-                self.world.with_loaded_chunk(ChunkPos { x: cx, z: cz }, |c| {
-                    for (s, sec) in c.sections.iter().enumerate() {
-                        if !types.iter().any(|(_, states)| states.iter().any(|&st| may_contain(&sec.blocks, st))) {
-                            continue;
-                        }
-                        for i in 0..4096usize {
-                            let st = sec.blocks.get(i);
-                            let Some(t) = types.iter().position(|(_, states)| states.contains(&st)) else { continue };
-                            let p = [cx * 16 + (i & 15) as i32, crate::world::min_y() + s as i32 * 16 + (i >> 8) as i32, cz * 16 + ((i >> 4) & 15) as i32];
-                            let d = [(p[0] - origin[0]) as i64, (p[1] - origin[1]) as i64, (p[2] - origin[2]) as i64];
-                            let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-                            if d2 <= r2 && best.is_none_or(|b| d2 < b.0) {
-                                best = Some((d2, p, t));
-                            }
-                        }
-                    }
-                });
+        let mut best = ((radius as i64).pow(2), usize::MAX, None);
+        let mut look = |nth: usize, r: &Record| {
+            let d2: i64 = (0..3).map(|i| ((r.pos[i] - origin[i]) as i64).pow(2)).sum();
+            if wanted.contains(&r.kind) && (d2 < best.0 || d2 == best.0 && nth < best.1) {
+                best = (d2, nth, Some((r.pos, r.kind)));
+            }
+            best.0
+        };
+        let mut far = Vec::new();
+        let chunks = (ocz - cr..=ocz + cr).flat_map(|cz| (ocx - cr..=ocx + cr).map(move |cx| (cx, cz)));
+        let mut most = (radius as i64).pow(2);
+        for (nth, (cx, cz)) in chunks.enumerate() {
+            let side = |o: i32, c: i32| (c * 16 - o).max(o - (c * 16 + 15)).max(0) as i64;
+            let least = side(origin[0], cx).pow(2) + side(origin[2], cz).pow(2);
+            if least > most {
+                continue;
+            }
+            if self.mobs.poi.is_loaded(cx, cz) {
+                self.mobs.poi.in_chunk(cx, cz).for_each(|r| most = look(nth, r));
+            } else if let Some(list) = self.world.with_loaded_chunk(ChunkPos { x: cx, z: cz }, |c| poi::built_in(c, cx, cz)) {
+                list.iter().for_each(|r| most = look(nth, r));
+            } else {
+                far.push((least, nth, (cx, cz)));
             }
         }
-        best.map(|(_, p, t)| (p, types[t].0.clone()))
-    }
-}
-
-/// Whether a section's blocks can hold a state (its palette lists it).
-fn may_contain(b: &crate::world::chunk::Blocks, st: u16) -> bool {
-    match b {
-        crate::world::chunk::Blocks::Single(s) => *s == st,
-        crate::world::chunk::Blocks::Paletted { palette, .. } => palette.contains(&st),
-    }
-}
-
-/// The block states of a point of interest type (vanilla `PoiTypes`).
-fn poi_blocks(ty: &str) -> Option<Vec<u16>> {
-    let r = registry();
-    let all = |names: &[&str]| -> Vec<u16> {
-        let mut out = Vec::new();
-        for n in names {
-            if let Some(b) = r.block(n) {
-                out.extend(b.base..b.base + b.state_count());
+        far.sort_unstable();
+        for some in far.chunks(64) {
+            let some: Vec<_> = some.iter().take_while(|f| f.0 <= most).collect();
+            if some.is_empty() {
+                break;
+            }
+            for (at, saved) in self.mob_store().read_pois(some.iter().map(|f| f.2).collect()) {
+                let nth = some.iter().find(|f| f.2 == at).map_or(0, |f| f.1);
+                poi::saved_in(&saved, at.0, at.1).iter().for_each(|r| most = look(nth, r));
             }
         }
-        out
-    };
-    let named = |suffix: &str| -> Vec<&'static str> { r.blocks.iter().map(|b| b.name).filter(|n| n.ends_with(suffix)).collect() };
-    Some(match ty {
-        "armorer" => all(&["blast_furnace"]),
-        "butcher" => all(&["smoker"]),
-        "cartographer" => all(&["cartography_table"]),
-        "cleric" => all(&["brewing_stand"]),
-        "farmer" => all(&["composter"]),
-        "fisherman" => all(&["barrel"]),
-        "fletcher" => all(&["fletching_table"]),
-        "leatherworker" => all(&["cauldron", "water_cauldron", "lava_cauldron", "powder_snow_cauldron"]),
-        "librarian" => all(&["lectern"]),
-        "mason" => all(&["stonecutter"]),
-        "shepherd" => all(&["loom"]),
-        "toolsmith" => all(&["smithing_table"]),
-        "weaponsmith" => all(&["grindstone"]),
-        // Beds count by their head half.
-        "home" => {
-            all(&named("_bed")).into_iter().filter(|&s| r.prop(s, "part") == Some("head") && r.block_of(s).name != "straw_bed").collect()
-        }
-        "meeting" => all(&["bell"]),
-        "beehive" => all(&["beehive"]),
-        "bee_nest" => all(&["bee_nest"]),
-        "nether_portal" => all(&["nether_portal"]),
-        "lodestone" => all(&["lodestone"]),
-        "test_instance" => all(&["test_instance_block"]),
-        "lightning_rod" => {
-            all(&named("lightning_rod"))
-        }
-        _ => return None,
-    })
+        best.2
+    }
 }

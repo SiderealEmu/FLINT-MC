@@ -273,7 +273,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::SMELTS_LOOT, smelts_loot(&m.equipment[slot::MAINHAND]));
     set(Ent::SPRINTING, m.sprinting);
     set(Ent::CROUCHING, m.crouching);
-    set(Ent::NOT_TARGETABLE, m.invulnerable);
+    set(Ent::NOT_TARGETABLE, m.is_invulnerable());
     set(Ent::IN_LOVE, m.in_love > 0);
     set(Ent::PANICKING, m.ai.goals.running::<mob::goals::basic::Panic>() || m.ai.mind.has(mob::brain::Mem::IsPanicking));
     set(Ent::SITTING, m.in_sitting_pose());
@@ -927,6 +927,21 @@ impl Sim {
         self.save_with_passengers(id)
     }
 
+    /// `EntityReference.readWithOldOwnerConversion`: the owner of an animal may be given by name.
+    /// Its data with the UUID instead, if it is.
+    pub(super) fn with_owner(&mut self, c: &crate::nbt::Compound) -> Option<crate::nbt::Compound> {
+        let name = c.str("Owner")?;
+        let (ty, _) = mob::own::named(c.str("id")?)?;
+        let t = mob::types::get(ty);
+        if !t.is_a(mob::types_gen::base::TAMABLEANIMAL) && !t.is_a(mob::types_gen::base::ABSTRACTHORSE) {
+            return None;
+        }
+        let owner = if (1..=16).contains(&name.encode_utf16().count()) { self.cmd.admin.profile_of(name)?.0 } else { crate::command::reader::java_uuid(name)? };
+        let mut c = c.clone();
+        c.insert("Owner", mob::save::uuid_tag(owner));
+        Some(c)
+    }
+
     /// Replace a mob's state with a saved form (/data merge entity: the caller merges into
     /// `mob_nbt` and hands the result back). The mob keeps its id and UUID (vanilla
     /// `EntityDataAccessor.setData`).
@@ -942,8 +957,11 @@ impl Sim {
             None if old.missing_own.is_none() => _ = c.remove(mob::own::KEY),
             None => {}
         }
+        mob::save::keep_unread(old, &mut c);
         // `Entity.load` ignores Passengers: who rides what stays as it is.
         c.remove("Passengers");
+        let c = self.with_owner(&c).unwrap_or(c);
+        let Some(old) = self.mobs.list.get(&id) else { return false };
         let Some(mut m) = mob::save::load(&c, id) else { return false };
         mob::save::anger_from_now(&mut m, self.world.game_time() as i64);
         m.uuid = uuid;

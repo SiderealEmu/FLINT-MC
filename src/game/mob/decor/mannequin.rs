@@ -114,12 +114,11 @@ fn valid_name(s: &str) -> bool {
 /// A UUID as the codecs read it: four ints, or the dashed string.
 fn read_uuid(t: &Tag) -> Option<[i32; 4]> {
     match t {
-        Tag::IntArray(a) if a.len() == 4 => Some([a[0], a[1], a[2], a[3]]),
         Tag::String(s) => {
             let u = uuid::Uuid::parse_str(s).ok()?.as_u128();
             Some([(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32])
         }
-        _ => None,
+        _ => t.ints(),
     }
 }
 
@@ -338,8 +337,8 @@ impl Behavior for MannequinKind {
         m.data.set_int(meta::AVATAR_PLAYER_MAIN_HAND, hand);
         let p = c.str("pose").and_then(|name| POSES.iter().find(|(_, n)| *n == name)).map_or(pose::STANDING, |(p, _)| *p);
         m.set_pose(p);
-        m.data.set_bool(meta::MANNEQUIN_IMMOVABLE, c.get("immovable").and_then(Tag::as_i64).is_some_and(|v| v != 0));
-        let hide = c.get("hide_description").and_then(Tag::as_i64).is_some_and(|v| v != 0);
+        m.data.set_bool(meta::MANNEQUIN_IMMOVABLE, c.flag("immovable"));
+        let hide = c.flag("hide_description");
         let description = c.get("description").map_or_else(default_description, |d| Arc::new(d.clone()));
         if let Kind::Mannequin(s) = &mut m.kind {
             s.hide_description = hide;

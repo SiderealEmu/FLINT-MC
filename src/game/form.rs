@@ -342,7 +342,7 @@ impl Form {
 
     fn java_answer(&self, id: u32, payload: &Tag) -> Option<Answer> {
         let Tag::Compound(p) = payload else { return None };
-        if p.get("form").and_then(Tag::as_i64) != Some(id as i64) {
+        if p.int("form") != Some(id as i64) {
             return None;
         }
         if p.get("closed").is_some() {
@@ -350,10 +350,10 @@ impl Form {
         }
         match self {
             Form::Buttons { buttons, .. } => {
-                let b = p.get("button").and_then(Tag::as_i64)?;
+                let b = p.int("button")?;
                 (0..buttons.len() as i64).contains(&b).then_some(Answer::Button(b as u32))
             }
-            Form::Confirm { .. } => Some(Answer::Confirmed(p.get("confirmed").and_then(Tag::as_i64)? != 0)),
+            Form::Confirm { .. } => Some(Answer::Confirmed(p.int("confirmed")? != 0)),
             Form::Input { fields, .. } => {
                 let mut out = Vec::with_capacity(fields.len());
                 for (i, f) in fields.iter().enumerate() {
@@ -507,10 +507,10 @@ mod tests {
         let action = second.compound("action").unwrap();
         assert_eq!((action.get("type").and_then(Tag::as_str), action.get("id").and_then(Tag::as_str)), (Some("minecraft:custom"), Some("flint:form")));
         let payload = action.compound("payload").unwrap();
-        assert_eq!((payload.get("form").and_then(Tag::as_i64), payload.get("button").and_then(Tag::as_i64)), (Some(7), Some(1)));
+        assert_eq!((payload.int("form"), payload.int("button")), (Some(7), Some(1)));
         // Escape presses the exit button, so the server hears of it.
         let exit = d.compound("exit_action").unwrap().compound("action").unwrap().compound("payload").unwrap();
-        assert_eq!((exit.get("form").and_then(Tag::as_i64), exit.get("closed").and_then(Tag::as_i64)), (Some(7), Some(1)));
+        assert_eq!((exit.int("form"), exit.int("closed")), (Some(7), Some(1)));
 
         // A single button is a notice; a question a confirmation.
         let one = Form::Buttons { title: "Hi".into(), body: String::new(), buttons: vec!["OK".into()] };
@@ -540,7 +540,7 @@ mod tests {
         let Tag::Compound(send) = &actions[0] else { panic!() };
         let action = send.compound("action").unwrap();
         assert_eq!(action.get("type").and_then(Tag::as_str), Some("minecraft:dynamic/custom"));
-        assert_eq!(action.compound("additions").unwrap().get("form").and_then(Tag::as_i64), Some(9));
+        assert_eq!(action.compound("additions").unwrap().int("form"), Some(9));
     }
 
     #[test]

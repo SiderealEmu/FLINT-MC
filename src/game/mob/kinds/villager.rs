@@ -419,15 +419,26 @@ pub type Gossip = (uuid::Uuid, &'static str, i32);
 
 /// Its gossip ("Gossips", in saved order; vanilla's comes in hash order).
 pub fn gossips(m: &Mob) -> Vec<Gossip> {
-    let Some(Tag::List(_, l)) = state(m).and_then(|s| s.kept.get("Gossips")) else { return Vec::new() };
-    l.iter()
-        .filter_map(Tag::as_compound)
-        .filter_map(|g| {
+    state(m).and_then(|s| s.kept.get("Gossips")).and_then(read_gossips).unwrap_or_default()
+}
+
+/// `GossipContainer.CODEC`: what is no gossip in the list is passed over, and what is told twice
+/// of somebody counts as it was told last.
+pub fn read_gossips(t: &Tag) -> Option<Vec<Gossip>> {
+    let l = crate::game::codec::elements(t)?;
+    let mut out: Vec<Gossip> = Vec::with_capacity(l.len());
+    for g in l.iter().filter_map(Tag::as_compound) {
+        let read = |g: &Compound| {
             let who = g.get("Target").and_then(super::super::save::uuid_of)?;
-            let kind = gossip_type(g.str("Type")?)?.0;
-            Some((who, kind, g.int("Value")? as i32))
-        })
-        .collect()
+            Some((who, gossip_type(g.str("Type")?)?.0, g.whole("Value").filter(|v| *v > 0)? as i32))
+        };
+        let Some(g) = read(g) else { continue };
+        match out.iter_mut().find(|o| (o.0, o.1) == (g.0, g.1)) {
+            Some(o) => o.2 = g.2,
+            None => out.push(g),
+        }
+    }
+    Some(out)
 }
 
 fn set_gossips(m: &mut Mob, list: Vec<Gossip>) {
@@ -441,17 +452,18 @@ fn write_gossips(m: &mut Mob, list: Vec<Gossip>) {
         kept.remove("Gossips");
         return;
     }
-    let tags = list
-        .into_iter()
-        .map(|(who, kind, value)| {
-            let mut g = Compound::new();
-            g.insert("Target", super::super::save::uuid_tag(who));
-            g.insert("Type", Tag::String(kind.into()));
-            g.insert("Value", Tag::Int(value));
-            Tag::Compound(g)
-        })
-        .collect();
-    kept.insert("Gossips", Tag::List(10, tags));
+    kept.insert("Gossips", gossips_tag(list));
+}
+
+pub fn gossips_tag(list: Vec<Gossip>) -> Tag {
+    let one = |(who, kind, value): Gossip| {
+        let mut g = Compound::new();
+        g.insert("Target", super::super::save::uuid_tag(who));
+        g.insert("Type", Tag::String(kind.into()));
+        g.insert("Value", Tag::Int(value));
+        Tag::Compound(g)
+    };
+    Tag::List(10, list.into_iter().map(one).collect())
 }
 
 /// `getPlayerReputation`: what its gossip says about someone, each kind weighed.
@@ -1116,28 +1128,24 @@ impl Behavior for Villager {
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
         let d = c.get("VillagerData").and_then(from_nbt);
-        if c.int("VillagerDataFinalized").unwrap_or(0) != 0 || d.is_some() {
+        if c.flag("VillagerDataFinalized") || d.is_some() {
             set_finalized(m, true);
             set(m, d.unwrap_or(Data::DEFAULT));
         }
         let s = st(m);
         for k in KEPT {
-            if let Some(v) = c.get(k) {
-                s.kept.insert(k, v.clone());
+            if let Some(v) = c.get(k).and_then(read_gossips) {
+                s.kept.insert(k, gossips_tag(v));
             }
         }
         if let Some(o) = c.get("Offers") {
             set_offers_tag(s, o);
         }
-        s.last_gossip_decay = c.get("LastGossipDecay").and_then(Tag::as_i64).unwrap_or(0);
-        s.last_restock = c.get("LastRestock").and_then(Tag::as_i64).unwrap_or(0);
+        s.last_gossip_decay = c.long("LastGossipDecay").unwrap_or(0);
+        s.last_restock = c.long("LastRestock").unwrap_or(0);
         s.restocks_today = c.int("RestocksToday").unwrap_or(0) as i32;
-        if let Some(x) = c.int("Xp") {
-            s.xp = x as i32;
-        }
-        if let Some(f) = c.int("FoodLevel") {
-            s.food = f as i32;
-        }
+        s.xp = c.int("Xp").unwrap_or(0) as i32;
+        s.food = c.byte("FoodLevel").unwrap_or(0) as i32;
         if let Some(list) = c.list("Inventory") {
             // `fromItemList`: emptied, then each stack added (so stacks merge).
             s.inventory = Default::default();

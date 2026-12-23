@@ -58,7 +58,7 @@ pub fn pour_out(m: &mut Mob, bucket: &ItemStack) {
     let empty = Compound::new();
     let tag = bucket.component("bucket_entity_data").and_then(|t| t.as_compound()).unwrap_or(&empty);
     // `Bucketable.loadDefaultDataFromBucketTag`.
-    let flag = |key: &str| tag.int(key).map(|v| v != 0);
+    let flag = |key: &str| tag.bool(key);
     if let Some(v) = flag("NoAI") {
         m.set_no_ai(v);
     }

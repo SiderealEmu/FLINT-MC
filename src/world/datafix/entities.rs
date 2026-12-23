@@ -391,7 +391,7 @@ pub fn saddle(c: &mut Compound) {
             c.rename("SaddleItem", "saddle");
         }
         "pig" | "strider" => {
-            let on = c.flag("Saddle", false);
+            let on = c.flag_or("Saddle", false);
             c.remove("Saddle");
             if !on {
                 return;
@@ -536,7 +536,7 @@ pub fn sign_sides(c: &mut Compound) {
 
 /// `DropInvalidSignDataFix`.
 pub fn sign_filtered(c: &mut Compound) {
-    if c.flag("_filtered_correct", false) {
+    if c.flag_or("_filtered_correct", false) {
         c.remove("_filtered_correct");
         return;
     }

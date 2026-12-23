@@ -83,6 +83,8 @@ pub struct Proj {
     pub last_deflected_by: Option<i32>,
     pub left_owner_checked: bool,
     pub has_been_shot: bool,
+    /// Blocks it may break whoever shot it (`canBreak`): the `can_break` of an arrow's item.
+    pub can_break: Option<Box<Tag>>,
     /// `Entity.firstTick`.
     pub first_tick: bool,
     // ----- AbstractArrow -----
@@ -352,6 +354,7 @@ pub fn set_item(m: &mut Mob, item: ItemStack) {
             let item = if item.is_empty() { default_item(ty) } else { item };
             let color = if ty == id::ARROW { potion_color(item.component("potion_contents")) } else { None };
             if let Some(p) = proj_mut(m) {
+                p.can_break = item.component("can_break").cloned().map(Box::new);
                 p.item = item;
             }
             if ty == id::ARROW {
@@ -915,6 +918,9 @@ impl Behavior for ProjectileBehavior {
             c.insert("LeftOwner", Tag::Byte(1));
         }
         c.insert("HasBeenShot", Tag::Byte(p.has_been_shot as i8));
+        if let Some(b) = &p.can_break {
+            c.insert("can_break", (**b).clone());
+        }
         match class(m.ty) {
             Some(Class::Arrow) => {
                 c.insert("life", Tag::Short(p.life as i16));
@@ -980,19 +986,19 @@ impl Behavior for ProjectileBehavior {
     fn load(&self, m: &mut Mob, c: &Compound) {
         let ty = m.ty;
         let owner = c.get("Owner").and_then(super::save::uuid_of);
-        let flag = |k: &str| c.int(k).is_some_and(|v| v != 0);
+        let flag = |k: &str| c.flag(k);
         match class(ty) {
             Some(Class::Arrow) => {
                 let item = c.compound("item").map(ItemStack::from_nbt).unwrap_or_else(|| default_item(ty));
                 set_item(m, item);
                 set_crit(m, flag("crit"));
-                set_pierce_level(m, c.int("PierceLevel").unwrap_or(0).clamp(0, 127) as u8);
+                set_pierce_level(m, c.byte("PierceLevel").unwrap_or(0) as u8);
                 set_in_ground(m, flag("inGround"));
                 let last = c.get("inBlockState").and_then(crate::world::chunk::palette_entry);
                 let p = proj_mut(m).unwrap();
-                p.life = c.int("life").unwrap_or(0) as i32;
+                p.life = c.short("life").unwrap_or(0) as i32;
                 p.last_state = last;
-                p.shake = (c.int("shake").unwrap_or(0) & 255) as i32;
+                p.shake = c.byte("shake").unwrap_or(0) as u8 as i32;
                 p.base_damage = c.float("damage").unwrap_or(ARROW_BASE_DAMAGE);
                 p.pickup = match c.int("pickup").unwrap_or(0) {
                     1 => Pickup::Allowed,
@@ -1024,7 +1030,7 @@ impl Behavior for ProjectileBehavior {
                     set_item(m, item);
                 }
                 if ty == id::FIREBALL {
-                    proj_mut(m).unwrap().explosion_power = c.int("ExplosionPower").map_or(1, |v| v as i8 as i32);
+                    proj_mut(m).unwrap().explosion_power = c.byte("ExplosionPower").map_or(1, i32::from);
                 }
                 if ty == id::WITHER_SKULL {
                     set_dangerous(m, flag("dangerous"));
@@ -1043,7 +1049,7 @@ impl Behavior for ProjectileBehavior {
                 p.bullet = Bullet {
                     target: c.get("Target").and_then(super::save::uuid_of),
                     target_id: 0,
-                    dir: c.int("Dir").filter(|d| (0..6).contains(d)).map(|d| d as u8),
+                    dir: c.whole("Dir").map(|d| super::decor::from_3d(d as i8 as i32)),
                     steps: c.int("Steps").unwrap_or(0) as i32,
                     delta: [c.float("TXD").unwrap_or(0.0), c.float("TYD").unwrap_or(0.0), c.float("TZD").unwrap_or(0.0)],
                     first_pick: None,
@@ -1059,6 +1065,7 @@ impl Behavior for ProjectileBehavior {
             p.owner = owner;
             p.left_owner = flag("LeftOwner");
             p.has_been_shot = flag("HasBeenShot");
+            p.can_break = c.get("can_break").cloned().map(Box::new);
         }
     }
 }

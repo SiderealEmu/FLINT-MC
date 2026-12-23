@@ -43,7 +43,7 @@ pub(in crate::game) struct Gateway {
 pub(in crate::game) type Gateways = HashMap<(Dim, P), Gateway>;
 
 /// `Level.isInSpawnableBounds`.
-fn spawnable(p: P) -> bool {
+pub(in crate::game) fn spawnable(p: P) -> bool {
     p[0].abs() < 30_000_000 && p[2].abs() < 30_000_000 && (-20_000_000..20_000_000).contains(&p[1])
 }
 
@@ -54,7 +54,7 @@ impl Gateway {
             Some(Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]).filter(|&p| spawnable(p)),
             _ => None,
         };
-        Gateway { age: c.int("Age").unwrap_or(0), cooldown: 0, exit, exact: c.int("ExactTeleport").unwrap_or(0) != 0 }
+        Gateway { age: c.long("Age").unwrap_or(0), cooldown: 0, exit, exact: c.flag("ExactTeleport") }
     }
 
     /// `saveAdditional`, over what the block entity already holds.

@@ -75,7 +75,7 @@ impl Behavior for CrystalBehavior {
         }
         let attacker = d.attacker.and_then(|a| cx.scene.get(a));
         let creative = attacker.is_some_and(|e| e.player && e.has(super::scene::Ent::CREATIVE));
-        if m.invulnerable && !d.kind.bypasses_invulnerability() && !creative {
+        if m.is_invulnerable() && !d.kind.bypasses_invulnerability() && !creative {
             return false;
         }
         if d.kind.is_fire() {
@@ -98,11 +98,8 @@ impl Behavior for CrystalBehavior {
         c.insert("ShowBottom", Tag::Byte(m.data.bool(meta::END_CRYSTAL_SHOW_BOTTOM) as i8));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        let t = match c.get("beam_target") {
-            Some(Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]),
-            _ => None,
-        };
+        let t = c.ints("beam_target");
         set_beam_target(m, t);
-        set_show_bottom(m, c.get("ShowBottom").and_then(|t| t.as_i64()).is_none_or(|v| v != 0));
+        set_show_bottom(m, c.bool("ShowBottom") != Some(false));
     }
 }

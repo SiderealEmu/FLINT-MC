@@ -38,15 +38,7 @@ impl Default for SignText {
 
 fn four(list: Option<&[Tag]>) -> Option<[Tag; 4]> {
     let l = list?;
-    (l.len() == 4).then(|| [unwrap(&l[0]), unwrap(&l[1]), unwrap(&l[2]), unwrap(&l[3])])
-}
-
-/// A list element as a text component: mixed lists come wrapped as `{"": value}`.
-fn unwrap(t: &Tag) -> Tag {
-    match t {
-        Tag::Compound(c) if c.0.len() == 1 && c.0[0].0.is_empty() => c.0[0].1.clone(),
-        _ => t.clone(),
-    }
+    l.to_vec().try_into().ok()
 }
 
 impl SignText {
@@ -60,7 +52,7 @@ impl SignText {
     pub(super) fn of(c: &Compound) -> SignText {
         let Some(messages) = four(c.list("messages")) else { return SignText::default() };
         let color = c.str("color").filter(|n| crate::game::banner::DYES.contains(n)).unwrap_or("black").to_string();
-        SignText { messages, filtered: four(c.list("filtered_messages")), color, glowing: c.int("has_glowing_text").unwrap_or(0) != 0 }
+        SignText { messages, filtered: four(c.list("filtered_messages")), color, glowing: c.flag("has_glowing_text") }
     }
 
     pub(super) fn to_nbt(&self) -> Compound {
@@ -292,7 +284,7 @@ impl Sim {
     /// allows them, else tell the player they are off. Returns whether a line had one.
     fn sign_click_commands(&mut self, id: i32, pos: P, be: &Compound, front: bool) -> bool {
         let text = SignText::read(be, front);
-        let allowed = be.int("allow_op_features").unwrap_or(0) != 0;
+        let allowed = be.flag("allow_op_features");
         let mut any = false;
         let mut commands = Vec::new();
         for (action, command) in text.click_events(self.filters(id)) {
@@ -337,7 +329,7 @@ impl Sim {
         let stack = p.inv.slots[slot].clone();
         let (may_build, filter) = (p.gamemode != 2, p.text_filter);
         let front = facing_front(state, kind, pos, p.snap.pos.x, p.snap.pos.z);
-        let waxed = be.int("is_waxed").unwrap_or(0) != 0;
+        let waxed = be.flag("is_waxed");
         let text = SignText::read(&be, front);
         // A hanging sign held against the underside (or the narrow side of a wall hanging
         // sign) hangs below it instead (`shouldTryToChainAnotherHangingSign`).
@@ -407,7 +399,7 @@ impl Sim {
                 (if glow { "item.glow_ink_sac.use" } else { "item.ink_sac.use" }, "sign.ink_sac.use")
             }
             Applicator::Honeycomb => {
-                if be.int("is_waxed").unwrap_or(0) != 0 {
+                if be.flag("is_waxed") {
                     return false;
                 }
                 ("item.honeycomb.wax_on", "")
@@ -445,7 +437,7 @@ impl Sim {
         let Some((ty, mut be)) = self.sign_entity(pos) else { return };
         let k = pos;
         let editor = self.bx.sign_editors.get(&k).map(|e| e.0);
-        if be.int("is_waxed").unwrap_or(0) != 0 || editor != Some(id) || self.sign_editor_gone(id, pos) {
+        if be.flag("is_waxed") || editor != Some(id) || self.sign_editor_gone(id, pos) {
             if editor.is_some_and(|e| self.sign_editor_gone(e, pos)) {
                 self.bx.sign_editors.remove(&k);
             }

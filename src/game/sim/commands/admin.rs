@@ -300,6 +300,22 @@ impl Admin {
         self.cache.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(n, u)| (*u, n.clone()))
     }
 
+    /// The profile of a name: that of somebody who has been here, or made of the name in offline mode.
+    pub fn profile_of(&mut self, name: &str) -> Option<(Uuid, String)> {
+        if let Some(known) = self.cached_profile(name) {
+            return Some(known);
+        }
+        if self.settings.online_mode {
+            return None;
+        }
+        // Vanilla's offline name lookup (`CachedUserNameToIdResolver`) keys names in
+        // lower case and remembers the profile it made.
+        let lower = name.to_lowercase();
+        let uuid = offline_uuid(&lower);
+        self.remember(uuid, &lower);
+        Some((uuid, lower))
+    }
+
     /// Remember a player who joined.
     pub fn remember(&mut self, uuid: Uuid, name: &str) {
         if self.cache.iter().any(|(n, u)| *u == uuid && n == name) {

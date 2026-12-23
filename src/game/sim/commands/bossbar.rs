@@ -63,14 +63,14 @@ impl Bars {
         for (id, v) in &data.0 {
             let Tag::Compound(c) = v else { continue };
             let mut bar = Bar::new(id, c.get("Name").map(|t| Text(t.clone())).unwrap_or_default());
-            bar.visible = c.int("Visible").unwrap_or(0) != 0;
+            bar.visible = c.flag("Visible");
             bar.value = c.int("Value").unwrap_or(0) as i32;
             bar.max = c.int("Max").unwrap_or(100) as i32;
             bar.color = c.str("Color").and_then(|s| COLORS.iter().position(|x| *x == s)).unwrap_or(6) as u8;
             bar.style = c.str("Overlay").and_then(|s| STYLES.iter().position(|x| *x == s)).unwrap_or(0) as u8;
-            bar.darken = c.int("DarkenScreen").unwrap_or(0) != 0;
-            bar.music = c.int("PlayBossMusic").unwrap_or(0) != 0;
-            bar.fog = c.int("CreateWorldFog").unwrap_or(0) != 0;
+            bar.darken = c.flag("DarkenScreen");
+            bar.music = c.flag("PlayBossMusic");
+            bar.fog = c.flag("CreateWorldFog");
             if let Some(list) = c.list("Players") {
                 bar.players = list.iter().filter_map(|t| if let Tag::IntArray(a) = t { select::ints_uuid(a) } else { None }).collect();
             }

@@ -294,9 +294,7 @@ impl Attrs {
                 continue;
             };
             let a = a as u8;
-            if let Some(b) = c.float("base") {
-                self.set_base(a, b);
-            }
+            self.set_base(a, c.float("base").unwrap_or(0.0));
             if let Some(mods) = c.list("modifiers") {
                 for m in mods {
                     let crate::nbt::Tag::Compound(m) = m else {

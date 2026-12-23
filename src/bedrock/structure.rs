@@ -175,9 +175,9 @@ fn entity(e: &EntityInfo, i: usize, origin: [i32; 3]) -> Option<Compound> {
     c.insert("Persistent", Tag::Byte(1));
     if let Some(n) = e.nbt.get("CustomName") {
         c.insert("CustomName", Tag::String(crate::text::Text(n.clone()).to_bedrock()));
-        c.insert("CustomNameVisible", Tag::Byte(e.nbt.int("CustomNameVisible").is_some_and(|v| v != 0) as i8));
+        c.insert("CustomNameVisible", Tag::Byte(e.nbt.flag("CustomNameVisible") as i8));
     }
-    let baby = e.nbt.int("Age").is_some_and(|a| a < 0) || e.nbt.int("IsBaby").is_some_and(|b| b != 0);
+    let baby = e.nbt.int("Age").is_some_and(|a| a < 0) || e.nbt.flag("IsBaby");
     if baby {
         // Bedrock keeps what a mob is made of by name, and its age as Java does: a baby
         // without either grows up as it loads.
@@ -191,7 +191,7 @@ fn entity(e: &EntityInfo, i: usize, origin: [i32; 3]) -> Option<Compound> {
         "item" => c.insert("Item", Tag::Compound(disk_nbt(&ItemStack::from_nbt(e.nbt.compound("Item")?))?)),
         "sheep" => {
             c.insert("Color", Tag::Byte(e.nbt.int("Color").unwrap_or(0) as i8));
-            c.insert("Sheared", Tag::Byte(e.nbt.int("Sheared").is_some_and(|v| v != 0) as i8));
+            c.insert("Sheared", Tag::Byte(e.nbt.flag("Sheared") as i8));
         }
         "chest_minecart" | "hopper_minecart" => c.insert("ChestItems", items(&e.nbt, |i| i)),
         _ => {}

@@ -131,6 +131,6 @@ impl Behavior for Ocelot {
         c.insert("Trusting", Tag::Byte(trusting(m) as i8));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        m.data.set_bool(meta::OCELOT_TRUSTING, c.int("Trusting").is_some_and(|v| v != 0));
+        m.data.set_bool(meta::OCELOT_TRUSTING, c.flag("Trusting"));
     }
 }

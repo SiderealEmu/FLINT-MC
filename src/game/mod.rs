@@ -12,6 +12,7 @@
 pub mod advancement;
 pub mod advancement_format;
 pub mod banner;
+pub mod be_data;
 pub mod block_data;
 pub mod blockfx;
 pub mod chat;

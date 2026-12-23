@@ -67,8 +67,13 @@ impl SpawnData {
         SpawnData { entity: e, rules: None, equipment: None }
     }
 
-    /// `SpawnData.CODEC`. None when it does not read (vanilla then keeps what it had).
+    /// `SpawnData.CODEC`, where anything wrong with it means that there is none.
     pub fn load(c: &Compound) -> Option<SpawnData> {
+        Self::read(c).filter(|(_, whole)| *whole).map(|(d, _)| d)
+    }
+
+    /// The same where what can be read of it is taken; whether that was all.
+    pub fn read(c: &Compound) -> Option<(SpawnData, bool)> {
         let mut entity = c.compound("entity")?.clone();
         // The constructor writes the id back in its full form, or drops one that is no id.
         match entity.str("id").map(namespaced) {
@@ -77,17 +82,12 @@ impl SpawnData {
                 entity.remove("id");
             }
         }
-        let rules = match c.get("custom_spawn_rules") {
-            None => None,
-            Some(Tag::Compound(r)) => Some(LightRules { block: light_range(r.get("block_light_limit"))?, sky: light_range(r.get("sky_light_limit"))? }),
-            Some(_) => return None,
-        };
-        let equipment = match c.get("equipment") {
-            None => None,
-            Some(Tag::Compound(e)) if e.str("loot_table").is_some() => Some(e.clone()),
-            Some(_) => return None,
-        };
-        Some(SpawnData { entity, rules, equipment })
+        let rules = c.compound("custom_spawn_rules").and_then(|r| {
+            Some(LightRules { block: light_range(r.get("block_light_limit"))?, sky: light_range(r.get("sky_light_limit"))? })
+        });
+        let equipment = c.compound("equipment").filter(|e| e.str("loot_table").is_some()).cloned();
+        let whole = rules.is_some() == c.get("custom_spawn_rules").is_some() && equipment.is_some() == c.get("equipment").is_some();
+        Some((SpawnData { entity, rules, equipment }, whole))
     }
 
     pub fn save(&self) -> Compound {
@@ -132,18 +132,14 @@ fn valid_id(id: &str) -> bool {
 /// `WeightedList<SpawnData>`: entries with their weights, in saved order.
 pub type Potentials = Vec<(SpawnData, i32)>;
 
-/// `SpawnData.LIST_CODEC`: `[{data: {...}, weight: n}]`. None when the list does not read.
-pub fn load_potentials(list: &[Tag]) -> Option<Potentials> {
-    let mut out = Vec::with_capacity(list.len());
-    for t in list {
+/// `SpawnData.LIST_CODEC`: `[{data: {...}, weight: n}]`. What does not read is left out.
+pub fn load_potentials(list: &[Tag]) -> Potentials {
+    let one = |t: &Tag| {
         let c = t.as_compound()?;
-        let weight = c.int("weight")?;
-        if !(0..=i32::MAX as i64).contains(&weight) {
-            return None;
-        }
-        out.push((SpawnData::load(c.compound("data")?)?, weight as i32));
-    }
-    Some(out)
+        let weight = c.whole("weight").filter(|w| *w >= 0)?;
+        Some((SpawnData::read(c.compound("data")?)?.0, weight as i32))
+    };
+    list.iter().filter_map(one).collect()
 }
 
 pub fn save_potentials(list: &Potentials) -> Tag {
@@ -200,16 +196,16 @@ impl MobSpawner {
         let empty = Compound::new();
         let c = be.unwrap_or(&empty);
         let int = |k: &str, d: i32| c.int(k).map_or(d, |v| v as i32);
-        let next = c.compound("SpawnData").and_then(SpawnData::load);
+        let next = c.compound("SpawnData").and_then(SpawnData::read).map(|(d, _)| d);
         // One just placed has read nothing yet, so its list is empty.
         let fresh = c.0.iter().all(|(k, _)| matches!(k.as_str(), "id" | "x" | "y" | "z"));
-        let potentials = c.list("SpawnPotentials").and_then(load_potentials).unwrap_or_else(|| if fresh { Vec::new() } else { vec![(next.clone().unwrap_or_default(), 1)] });
+        let potentials = c.get("SpawnPotentials").and_then(crate::game::codec::elements).map(|l| load_potentials(&l)).unwrap_or_else(|| if fresh { Vec::new() } else { vec![(next.clone().unwrap_or_default(), 1)] });
         let mut rest = c.clone();
         for k in KEYS {
             rest.remove(k);
         }
         MobSpawner {
-            delay: c.int("Delay").map_or(20, |v| v as i16 as i32),
+            delay: c.short("Delay").map_or(20, i32::from),
             potentials,
             next,
             min_delay: int("MinSpawnDelay", 200),

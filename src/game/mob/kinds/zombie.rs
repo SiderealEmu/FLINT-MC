@@ -581,8 +581,8 @@ impl Behavior for Zombie {
         }
     }
     fn load(&self, m: &mut Mob, c: &crate::nbt::Compound) {
-        set_baby(m, c.int("IsBaby").unwrap_or(0) != 0);
-        set_can_break_doors(m, c.int("CanBreakDoors").unwrap_or(0) != 0);
+        set_baby(m, c.flag("IsBaby"));
+        set_can_break_doors(m, c.flag("CanBreakDoors"));
         if self.v == V::Villager {
             super::zombie_villager::load(m, c);
         }

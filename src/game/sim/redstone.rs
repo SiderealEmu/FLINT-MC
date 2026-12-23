@@ -1918,7 +1918,7 @@ impl Sim {
     pub(super) fn crafter_set_triggered(&mut self, p: P, on: bool) {
         if let Some(c) = self.containers.get_mut(&p) {
             if let Some(super::super::machine::Machine::Crafter(m)) = &mut c.machine {
-                m.triggered = on;
+                m.triggered = on as i32;
                 c.machine_dirty = true;
                 return;
             }

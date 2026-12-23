@@ -1900,7 +1900,7 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
     if m.pos[1] < (cx.dim.min_y - 64) as f64 {
         combat::hurt(m, cx, Damage::of(DamageKind::Void), 4.0);
     }
-    let fire = m.fire_ticks > 0;
+    let fire = m.fire_ticks > 0 || m.visual_fire;
     m.set_shared_flag(super::data::flag::ON_FIRE, fire);
     // The end of Entity.baseTick: leads.
     if m.leash.is_some() {
@@ -1945,6 +1945,7 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
     if m.invulnerable_time > 0 {
         m.invulnerable_time -= 1;
     }
+    m.impulse.0 -= (m.impulse.0 > 0) as i32;
 }
 
 pub fn set_air(m: &mut Mob, air: i32) {

@@ -208,13 +208,13 @@ impl Behavior for Creeper {
         c.insert("ignited", Tag::Byte(is_ignited(m) as i8));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        m.data.set_bool(meta::CREEPER_IS_POWERED, c.int("powered").unwrap_or(0) != 0);
-        let fuse = c.int("Fuse").map_or(DEFAULT_MAX_SWELL, |v| v as i16 as i32);
-        let r = c.int("ExplosionRadius").map_or(DEFAULT_RADIUS, |v| v as i8 as i32);
+        m.data.set_bool(meta::CREEPER_IS_POWERED, c.flag("powered"));
+        let fuse = c.short("Fuse").map_or(DEFAULT_MAX_SWELL, i32::from);
+        let r = c.byte("ExplosionRadius").map_or(DEFAULT_RADIUS, i32::from);
         let (_, _, max, radius, _) = state(m);
         *max = fuse;
         *radius = r;
-        if c.int("ignited").unwrap_or(0) != 0 {
+        if c.flag("ignited") {
             ignite(m);
         }
     }
