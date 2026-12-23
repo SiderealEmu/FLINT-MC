@@ -205,6 +205,11 @@ impl Admin {
         Self::load_from(admin_dir(world), settings)
     }
 
+    /// Nobody, and no files.
+    pub(super) fn blank(settings: CmdSettings) -> Admin {
+        Admin { settings, dir: PathBuf::new(), ops: Vec::new(), whitelist: Vec::new(), bans: Vec::new(), ip_bans: Vec::new(), cache: Default::default(), tables: [16; 4] }
+    }
+
     pub fn load_from(dir: PathBuf, settings: CmdSettings) -> Admin {
         let ops = read_json(&dir.join("ops.json"))
             .iter()

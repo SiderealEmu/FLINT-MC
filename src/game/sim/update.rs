@@ -130,6 +130,38 @@ fn water_layer_changes(was: u8, state: u16) -> bool {
     crate::world::encode::bedrock_water_layer(state) || was & WAS_WET != 0 || (was & WAS_WATER != 0 && behavior::fluid(state).0 != behavior::WATER)
 }
 
+/// When redstone torches went on or off lately (vanilla `RedstoneTorchBlock.RECENT_TOGGLES`).
+#[derive(Default)]
+pub struct Toggles {
+    of: rustc_hash::FxHashMap<P, Vec<u64>>,
+    /// When those long past were last cleared away.
+    tidied: u64,
+}
+
+impl Toggles {
+    /// For so many ticks a toggle counts.
+    const COUNTS: u64 = 60;
+
+    pub fn add(&mut self, p: P, now: u64) {
+        if now.abs_diff(self.tidied) > 600 {
+            self.tidied = now;
+            self.of.retain(|_, t| t.last().is_some_and(|&t| now.saturating_sub(t) <= Self::COUNTS));
+        }
+        let t = self.of.entry(p).or_default();
+        t.retain(|&t| now.saturating_sub(t) <= Self::COUNTS);
+        t.push(now);
+    }
+
+    /// How often it has in the last 60 ticks.
+    pub fn lately(&self, p: P, now: u64) -> usize {
+        self.of.get(&p).map_or(0, |t| t.iter().filter(|&&t| now.saturating_sub(t) <= Self::COUNTS).count())
+    }
+
+    pub fn clear(&mut self) {
+        self.of.clear();
+    }
+}
+
 /// Engine state the simulation carries.
 #[derive(Default)]
 pub struct Engine {
@@ -145,13 +177,15 @@ pub struct Engine {
     pub block_events: VecDeque<(P, u16, i32, i32)>,
     /// Shulker boxes that are open or moving: how many tenths open, and whether opening.
     pub box_lids: std::collections::BTreeMap<P, (u8, bool)>,
-    /// Redstone torches toggled in the last 60 ticks (burnout), with the game time.
-    pub torch_toggles: VecDeque<(P, u64)>,
+    /// Redstone torches toggled in the last 60 ticks (burnout).
+    pub torches: Toggles,
     /// Comparator output signals (their block entity's `OutputSignal`).
     pub comparators: rustc_hash::FxHashMap<P, i32>,
     /// Vanilla `RedstoneWireBlock.shouldSignal` turned off: wires give no power while a wire
     /// works out its own.
     pub no_wire_signal: bool,
+    /// The chunks whose blocks tick at random.
+    pub living: super::plants::Living,
     /// Tests: every loaded chunk ticks, players or not.
     pub tick_all: bool,
     /// Moving piston block entities.
@@ -189,7 +223,7 @@ pub struct Engine {
 /// Whether a block without a behaviour of its own in redstone does something all the same when a
 /// neighbour changes: a table, because stone and the like are told far more often than anything
 /// else.
-fn hears(state: u16) -> bool {
+pub(super) fn hears(state: u16) -> bool {
     static T: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
     T.get_or_init(|| {
         let of = |b: &crate::data::blocks::BlockDef| {
@@ -240,6 +274,9 @@ impl Sim {
         let [x, y, z] = p;
         // LevelChunk.setBlockState.
         let Some(prev) = self.world.set_block(x, y, z, state) else { return false };
+        if self.replaces_beyond_thought(prev, state) {
+            return false;
+        }
         if flags & fl::CLIENTS != 0 {
             // Noted here, before the block's own placing logic can change it again: what
             // counts is the water the clients last saw in this spot.
@@ -338,7 +375,7 @@ impl Sim {
     /// `destroyBlock` with the entity that broke the block (the loot's "this").
     pub(super) fn destroy_block_by(&mut self, p: P, drop: bool, limit: i32, by: Option<i32>) -> bool {
         let state = self.bs(p);
-        if registry().info(state).has(flag::AIR) {
+        if registry().info(state).has(flag::AIR) || self.beyond_thought() {
             return false;
         }
         // Plugins are asked before the drops, so a block they keep drops nothing.
@@ -370,6 +407,9 @@ impl Sim {
     }
 
     fn drop_block_resources_by(&mut self, state: u16, p: P, by: Option<i32>) {
+        if self.beyond_thought() {
+            return;
+        }
         self.drop_loot_of(state, p, by);
         // `spawnAfterBreak`.
         self.infested_broken(p, state, None);
@@ -456,6 +496,9 @@ impl Sim {
 
     fn run_updates(&mut self) {
         while !self.eng.upd.stack.is_empty() || !self.eng.upd.added.is_empty() {
+            if self.helper.is_some() && crate::world::over::spoiled() {
+                break;
+            }
             while let Some(u) = self.eng.upd.added.pop() {
                 self.eng.upd.stack.push(u);
             }
@@ -631,11 +674,11 @@ impl Sim {
     }
 
     pub(super) fn has_block_tick(&self, p: P, block: u16) -> bool {
-        self.world.ticks.lock().has(ticks::Kind::Block, p, block)
+        self.world.has_tick(ticks::Kind::Block, p, block)
     }
 
     pub(super) fn will_tick_this_tick(&self, p: P, block: u16) -> bool {
-        self.world.ticks.lock().will_tick_this_tick(ticks::Kind::Block, p, block)
+        self.world.will_tick(ticks::Kind::Block, p, block)
     }
 
     /// Queue a block event (vanilla `blockEvent`), run after this tick's block ticks.
@@ -704,22 +747,7 @@ impl Sim {
                 let ticking: HashSet<ChunkPos> = candidates.into_iter().filter(|&cp| me.chunk_ticks(cp)).collect();
                 me.world.ticks.lock().collect(k, now, 65536, &mut |cp| ticking.contains(&cp))
             };
-            for t in due {
-                self.world.ticks.lock().running(k, &t);
-                let state = self.bs(t.pos);
-                match k {
-                    ticks::Kind::Block => {
-                        if kind::block(state) == t.ty {
-                            self.tick_block(state, t.pos);
-                        }
-                    }
-                    ticks::Kind::Fluid => {
-                        if behavior::fluid(state).0 as u16 == t.ty {
-                            self.tick_fluid(state, t.pos);
-                        }
-                    }
-                }
-            }
+            self.run_due(k, &due);
             self.world.ticks.lock().end_tick();
         }
         self.eng.pistons.handling_tick = false;
@@ -751,6 +779,9 @@ impl Sim {
 
     /// Vanilla `neighborChanged`.
     fn exec_neighbor_changed(&mut self, state: u16, p: P, block: u16, way: Way, moved: bool) {
+        if self.hears_beyond_thought(state) {
+            return;
+        }
         if registry().is_custom(state) {
             // Plugin blocks hear redstone through their plugin (sim/plugins.rs).
             self.plugin_block_neighbor_changed(state, p);
@@ -776,6 +807,9 @@ impl Sim {
 
     /// Vanilla `updateShape`: the block's new state after its neighbour in `dir` changed.
     pub(super) fn update_shape(&mut self, state: u16, p: P, dir: u8, npos: P, nstate: u16) -> u16 {
+        if self.helper.is_some() && super::interact::ib(state) != super::interact::Ib::None && self.beyond_thought() {
+            return state;
+        }
         // Plants handle their own fluids (kelp, waterlogged leaves).
         if let Some(s) = self.plant_update_shape(state, p, dir, nstate) {
             return s;
@@ -832,6 +866,9 @@ impl Sim {
 
     /// Vanilla `onPlace` (also for state changes of the same block).
     fn on_place(&mut self, state: u16, p: P, old: u16, moved: bool) {
+        if self.beyond_thought_of(state) {
+            return;
+        }
         match kind::of(state) {
             Kind::Air => {}
             Kind::Other => {
@@ -851,6 +888,9 @@ impl Sim {
 
     /// Vanilla `affectNeighborsAfterRemoval`: the old block was replaced by another.
     pub(super) fn affect_neighbors_after_removal(&mut self, old: u16, p: P, moved: bool) {
+        if kind::of(old) != Kind::Other && self.beyond_thought_of(old) {
+            return;
+        }
         match kind::of(old) {
             Kind::Air | Kind::Other | Kind::Liquid => {}
             Kind::SculkSensor => self.sensor_after_removal(old, p),
@@ -859,7 +899,7 @@ impl Sim {
     }
 
     /// A scheduled block tick.
-    fn tick_block(&mut self, state: u16, p: P) {
+    pub(super) fn tick_block(&mut self, state: u16, p: P) {
         match kind::of(state) {
             Kind::Air => {}
             Kind::Other => {
