@@ -182,6 +182,10 @@ names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 Implement any of these `Plugin` methods. Leave out the ones you don't need: Flint stops
 sending an event that no plugin handles, so unused events cost nothing.
 
+A method you do write answers `Outcome::Allow` when one event is none of its business.
+`Outcome::Unhandled` is what the methods you leave out answer: Flint takes it as "never tell me
+of these again".
+
 | Method | When | Can cancel |
 | --- | --- | --- |
 | `on_login` | someone is about to join (name, UUID, edition, address) | `LoginOutcome::Deny(reason)` |
@@ -729,7 +733,7 @@ plugins stop. Mobs, arrows and blocks go by the dimension's.
 seconds, so it goes on in the background, and the answer comes later:
 
 ```rust
-self.search = p.location.block().find_structure("#minecraft:village")?;
+self.search = p.block_pos().find_structure("#minecraft:village")?;
 
 fn on_place_found(&mut self, request: u32, found: Option<FoundPlace>) -> Outcome {
     // found.id: "minecraft:village_plains"; found.pos (a structure's y says nothing)

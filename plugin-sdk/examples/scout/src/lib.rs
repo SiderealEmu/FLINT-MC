@@ -125,7 +125,7 @@ impl Plugin for Scout {
     }
 
     fn on_place_found(&mut self, request: u32, found: Option<FoundPlace>) -> Outcome {
-        let Some((uuid, from)) = self.searches.remove(&request) else { return Outcome::Unhandled };
+        let Some((uuid, from)) = self.searches.remove(&request) else { return Outcome::Allow };
         let Some(p) = server::player_by_uuid(&uuid) else { return Outcome::Allow };
         p.send_message(&match found {
             Some(f) => {

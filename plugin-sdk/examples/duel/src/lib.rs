@@ -68,7 +68,7 @@ impl Plugin for Duel {
 
     fn on_blow(&mut self, player: Player, blow: Blow) -> Outcome {
         if !has_greatsword(&player) {
-            return Outcome::Unhandled;
+            return Outcome::Allow;
         }
         let now = server::current_tick();
         let (next, last) = self.combos.get(&player.id).copied().unwrap_or_default();
@@ -85,14 +85,14 @@ impl Plugin for Duel {
         } else if has_greatsword(&player) {
             player.play("guard")
         } else {
-            return Outcome::Unhandled;
+            return Outcome::Allow;
         };
         Outcome::Allow
     }
 
     fn on_quit(&mut self, player: Player) -> Outcome {
         self.combos.remove(&player.id);
-        Outcome::Unhandled
+        Outcome::Allow
     }
 }
 

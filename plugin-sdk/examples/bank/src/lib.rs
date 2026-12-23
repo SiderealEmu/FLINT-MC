@@ -207,7 +207,7 @@ impl Plugin for Bank {
     }
 
     fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, String>) -> Outcome {
-        let Some(payer) = self.posts.remove(&request) else { return Outcome::Unhandled };
+        let Some(payer) = self.posts.remove(&request) else { return Outcome::Allow };
         let note = match response {
             Ok(r) if r.ok() => format!("§7(The payment was posted: {})", r.status),
             Ok(r) => format!("§7(The web service refused the payment's post: {} {})", r.status, r.text().chars().take(80).collect::<String>()),

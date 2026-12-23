@@ -211,7 +211,7 @@ impl Plugin for Menus {
                 }
                 server::reply("HUD on");
             }
-            _ => return Outcome::Unhandled,
+            _ => return Outcome::Allow,
         }
         Outcome::Allow
     }
