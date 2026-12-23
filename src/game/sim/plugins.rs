@@ -1710,7 +1710,10 @@ impl Sim {
                 self.plugins.spinning.remove(&id);
                 continue;
             };
-            s.angle = models::wrap(s.angle + look.spin);
+            // Every model's angle comes from one clock, the world's age, so models spinning
+            // alike stand alike however long each has spun (Create works out its parts'
+            // angles the same way).
+            s.angle = models::clock_angle(look.spin, self.worlds.overworld.game_time());
             if s.due == 0 {
                 let n = models::glide_ticks(look.spin);
                 if let Some(e) = self.mobs.list.get_mut(&id) {

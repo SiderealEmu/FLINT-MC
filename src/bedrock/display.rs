@@ -556,17 +556,30 @@ mod tests {
         assert_eq!(shift(&d, 0.0, 0.0), [0.0, -0.5, 0.0]);
         let l = look(&d, 0.0, 0.0).unwrap();
         assert!((l.scale, l.invisible, l.gravity) == (1.0, false, false));
-        // Properties as AddActor and SetActorData carry them: the axis, then pose x and y
-        // and the spin, by their places in the sorted list.
-        let mut b = Vec::new();
-        crate::plugin::models::write_properties(&mut b, &read);
-        let mut want = vec![1, 0, 4, 3, 1];
-        want.extend(90f32.to_le_bytes());
-        want.push(2);
-        want.extend(0f32.to_le_bytes());
-        want.push(3);
-        want.extend((-4.5f32).to_le_bytes());
-        assert_eq!(b, want);
+        // Properties as AddActor and SetActorData carry them: the axis, then the phase,
+        // pose x and y and the spin, by their places in the sorted list. The phase is where
+        // the clock stood when the client first drew the model.
+        let props = |seen: u64| {
+            let mut b = Vec::new();
+            crate::plugin::models::write_properties(&mut b, &read, seen);
+            b
+        };
+        let want = |phase: f32| {
+            let mut want = vec![1, 0, 4, 4, 1];
+            want.extend(phase.to_le_bytes());
+            want.push(2);
+            want.extend(90f32.to_le_bytes());
+            want.push(3);
+            want.extend(0f32.to_le_bytes());
+            want.push(4);
+            want.extend((-4.5f32).to_le_bytes());
+            want
+        };
+        assert_eq!(props(0), want(0.0));
+        // 10 ticks at -4.5 a tick: 45 degrees back.
+        assert_eq!(props(10), want(315.0));
+        // A model first drawn a minute later stands where the first one has got to then.
+        assert_eq!(props(1210), want(crate::plugin::models::clock_angle(-4.5, 1210)));
         // A model no plugin declared is the item that carries it.
         let gone = Model::new("flint_test:gone".into(), &crate::plugin::content::tests::test_model(), Vec::new(), 1);
         d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(gone.stack(reg.carrier, &seen));
