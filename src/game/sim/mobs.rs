@@ -54,6 +54,9 @@ pub(super) struct Mobs {
     /// What clients are told of the mobs' turns, all at once when they are over
     /// (sim/turns.rs).
     pub updates: Option<Vec<MobUpdate>>,
+    /// What clients are told of mobs right after they were shown them: commands may make one
+    /// do something in the tick it came.
+    pub at_sight: Vec<Event>,
     /// What each player has to click on blocks of moving structures with
     /// (`sim/structure_clicks.rs`).
     pub grips: BTreeMap<i32, super::structure_clicks::Grips>,
@@ -1604,11 +1607,13 @@ impl Sim {
                     let crumbles = event == 3 && self.mobs.list.get(&id).is_some_and(|m| m.b.crumbles(m));
                     updates.push(if crumbles { MobUpdate::JavaEvent { id, event } } else { MobUpdate::Event { id, event } })
                 }
-                Action::Swing { id, offhand } => {
-                    if let Some(m) = self.mobs.list.get_mut(&id) {
+                Action::Swing { id, offhand, motion } => {
+                    if let Some(m) = self.mobs.list.get_mut(&id)
+                        && m.swings(motion)
+                    {
                         mob::body::swung(m);
+                        updates.push(MobUpdate::Swing { id, offhand, motion });
                     }
-                    updates.push(MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } })
                 }
                 Action::Alert { id, target } => {
                     let scene = self.scene_now();
@@ -2463,6 +2468,9 @@ impl Sim {
             if let Some(p) = self.players.get(&pid) {
                 p.send(Event::MobsShown(list));
             }
+        }
+        for ev in std::mem::take(&mut self.mobs.at_sight) {
+            self.broadcast(ev);
         }
         let list = &self.mobs.list;
         self.mobs.moving.retain(|id, _| list.contains_key(id));

@@ -317,7 +317,7 @@ impl Sim {
             args.extend(item);
             Text::tr(&format!("commands.item.block.{what}.success{suffix}"), args)
         } else if changed.len() == 1 {
-            let mut args = vec![t(total), self.name_anywhere(changed[0].0)];
+            let mut args = vec![t(total), self.display_name(changed[0].0)];
             args.extend(item);
             Text::tr(&format!("commands.item.entity.{what}.success.single{suffix}"), args)
         } else {
