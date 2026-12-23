@@ -321,6 +321,7 @@ pub enum Ev {
     ContentsChange,
     StructureArrive,
     StructureClick,
+    StructureShot,
     Fish,
     FishWait,
     Announce,
@@ -877,6 +878,9 @@ pub trait Host {
         Err("not supported".into())
     }
     fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn set_structure_hoppers(&mut self, id: i32, reach: bool) -> Result<(), String> {
         Err("not supported".into())
     }
     fn structure_standing(&mut self, id: i32) -> Vec<i32> {

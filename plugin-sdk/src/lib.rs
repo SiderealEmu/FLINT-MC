@@ -180,7 +180,7 @@ pub mod prelude {
         HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition, LootLine, MachineOutcome, Made, MadeOutcome, MenuItem,
         MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy,
         Product, Rarity, RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks,
-        StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+        StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
@@ -644,7 +644,7 @@ pub trait Plugin: 'static {
         Outcome::Unhandled
     }
     /// A projectile hit a block or an entity (`shooter`: who shot or threw it). Plugins
-    /// only hear of it.
+    /// only hear of it. (Moving structures: [`Plugin::on_structure_shot`].)
     fn on_projectile_hit(&mut self, projectile: Entity, shooter: Option<i32>, hit: ProjectileHit) -> Outcome {
         Outcome::Unhandled
     }
@@ -733,6 +733,12 @@ pub trait Plugin: 'static {
     /// [`server::set_structure_clicks`] made to take clicks. Every plugin hears of every
     /// structure's: `click.target.pos.structure` says which one it is.
     fn on_structure_click(&mut self, player: Player, click: StructureClick) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Something shot or thrown hit a block of a solid moving structure
+    /// ([`server::set_structure_solid`]; cancellable: it flies on through that structure).
+    /// `shooter`: who shot or threw it. An arrow sticks in the structure and goes along.
+    fn on_structure_shot(&mut self, projectile: Entity, shooter: Option<i32>, hit: StructureHit) -> Outcome {
         Outcome::Unhandled
     }
     /// Chunks this plugin asked for with [`server::hold_chunks`] are all there (the same list
@@ -5327,6 +5333,9 @@ pub mod rt {
         }
         fn on_structure_click(player: Player, click: StructureClick) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_structure_click(player, click))
+        }
+        fn on_structure_shot(projectile: Entity, shooter: Option<i32>, hit: StructureHit) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_structure_shot(projectile, shooter, hit))
         }
         fn on_chunks_ready(chunks: Vec<ChunkPos>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_chunks_ready(chunks))

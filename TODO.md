@@ -652,8 +652,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Moving structures one can stand on, ride and bump into: lifts, ships, trains (API 0.55).
   Tried in the official Java game; on Bedrock with scripted clients only.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
-- [ ] Mobs that find their way on moving structures, and arrows that hit them
-- [ ] Plugin entities that hoppers can feed
+- [x] Shots hit solid moving structures, and arrows stick in them and go along; hoppers, droppers and
+  crafters fill and empty the chests on a structure that lets them (API 0.84; tried with scripted
+  clients only)
+- [ ] Mobs that find their way on moving structures
 - [x] What lies flat, of a plugin's own: rugs and other sheets, pressure plates and rails that work as
   vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
   has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.
@@ -724,7 +726,7 @@ side ([guide](plugin-sdk/README.md)).
   they were before the round), with a small world editor as the example (API 0.82). Tested with
   scripted clients.
 - [x] Plugins that talk with mods in Java players' games (custom payload channels), and look at land from
-  afar that nobody has been to (API 0.84). Tested with scripted clients and the Distant Horizons mod.
+  afar that nobody has been to (API 0.85). Tested with scripted clients and the Distant Horizons mod.
 - [ ] Structures and caves in the land that plugins make themselves
 - [x] TCP connections for plugins, and ports they listen on, where the server's owner allows them,
   with a plugin that rewards votes from server lists as the example (API 0.83). Tested with a

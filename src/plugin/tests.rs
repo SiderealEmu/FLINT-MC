@@ -575,7 +575,7 @@ impl Host for Mock {
     }
     fn structure(&mut self, id: i32) -> Option<Structure> {
         let at = Location { dimension: Dimension::Overworld, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0 };
-        (id == 600).then_some(Structure { at, turn: Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, moving: true, blocks: 3, solid: false })
+        (id == 600).then_some(Structure { at, turn: Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, moving: true, blocks: 3, solid: false, hoppers: false })
     }
     fn spawn_structure(&mut self, blocks: &[StructureBlock], at: Location) -> Result<i32, String> {
         self.log.push(format!("build {} at {} {} {}", blocks.len(), at.x, at.y, at.z));
@@ -592,6 +592,10 @@ impl Host for Mock {
     }
     fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), String> {
         self.log.push(format!("solid {id} {solid}"));
+        Ok(())
+    }
+    fn set_structure_hoppers(&mut self, id: i32, reach: bool) -> Result<(), String> {
+        self.log.push(format!("hoppers {id} {reach}"));
         Ok(())
     }
     fn set_structure_block(&mut self, pos: StructurePos, block: Option<&str>) -> Result<(), String> {

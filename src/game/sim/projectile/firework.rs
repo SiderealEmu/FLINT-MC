@@ -99,7 +99,7 @@ impl Sim {
     fn move_vector_hit(&self, m: &Mob, owner: Option<Owner>) -> Option<Hit> {
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_flight(&self.world, &shot_who(m), from, to).map(Hit::Block);
+        let mut hit = self.clip_way(m, from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -151,7 +151,7 @@ impl Sim {
             Hit::Entity(..) => self.firework_explode(m, owner),
             Hit::Block(b) => {
                 let state = self.world.get_block(b.block[0], b.block[1], b.block[2]);
-                if Self::reacts_to_entities(state) {
+                if b.aboard.is_none() && Self::reacts_to_entities(state) {
                     self.eng.mover = Some((m.bb(), false));
                     if kind::of(state) == Kind::Tripwire {
                         self.wire_entity_inside(b.block, state, true);

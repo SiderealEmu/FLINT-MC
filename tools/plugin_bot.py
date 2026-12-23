@@ -55,6 +55,8 @@
 # spoken to in German and chooses Spanish then.
 # With the almanac plugin (plugin-sdk/examples/almanac) it asks where things come from.
 # With the votes plugin (plugin-sdk/examples/votes) it is a list of servers that tells of votes.
+# With the wagon plugin (plugin-sdk/examples/wagon) it loads a freight wagon with hoppers, shoots at it and pulls
+# the arrow out.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
 # table of plugin blocks while it joins, the mod answers it, and then digs them itself.
 #
@@ -2171,7 +2173,7 @@ def gem_beetle(op, host, port):
     expect(any('Ruby Beetle' in t for t in r) and {eid, *bones} <= gone, f'it dies with all its bones ({r}, {sorted(gone)})')
     op.run('kill @e[type=item]', 0.2); op.run('clear', 0.2); op.run('effect clear PlugOp', 0.2)
 
-SET_PASSENGERS, MOVE_POS, POSITION_SYNC, BLOCK_DISPLAY = 110, 55, 36, 15
+SET_PASSENGERS, MOVE_POS, MOVE_POS_ROT, POSITION_SYNC, BLOCK_DISPLAY = 110, 55, 56, 36, 15
 TEXT_DISPLAY = 137
 
 def notes(op):
@@ -5945,7 +5947,7 @@ def survey(op):
     expect(op.run('survey stop') == ['§cYou have no survey under way'], f'none is under way after that ({op.chat})')
 
 def outlook(op, out):
-    """A mod in the player's game that talks with a plugin (API 0.84), and land from afar: the bot is the mod."""
+    """A mod in the player's game that talks with a plugin (API 0.85), and land from afar: the bot is the mod."""
     channel = 'outlook:land'
     def says(data): op.send(22, st(channel) + data)
     def heard(name, by=op):
@@ -6187,6 +6189,7 @@ def votes(op, user, out, folder):
     config(port); reload(op); before = os.path.getmtime(os.path.join(mine, 'token.txt'))
     with open(os.path.join(mine, 'token.txt')) as f: token = f.read().strip()
     r = re.sub('§.', '', ' '.join(op.run('votes')))
+    def counted(name, before=r): return int(m[1]) if (m := re.search(rf'{name} (\d+)', before)) else 0   # (votes of earlier runs stay)
     expect(re.fullmatch('[a-z2-7]{32}', token) and f'Votes come in on port {port}' in r, f'a plugin listens on the port its owner allowed, with a token it made up ({r})')
 
     fresh(); s, challenge = call(); ok = answer(s, message('pluguser', 'Best Servers', challenge, token))
@@ -6215,7 +6218,7 @@ def votes(op, user, out, folder):
     wait(away, 'Thank you', 4.0); got = owned('PlugAway')
     expect(r == [{'status': 'ok'}] * 2 and any('Thank you for 2 votes while you were away!' in c for c in away.chat) and got == '4', f'who was away gets it when they come ({r}, {away.chat[-2:]}, {got})')
     away.run('clear'); r = re.sub('§.', '', ' '.join(away.run('votes')))
-    expect('PlugUser 3' in r and 'Yours: 2' in r and 'token' not in r, f'/votes tells who votes the most, and no secrets ({r})')
+    expect(f'PlugUser {counted("PlugUser") + 3}' in r and f'Yours: {counted("plugaway") + 2}' in r and 'token' not in r, f'/votes tells who votes the most, and no secrets ({r})')
     r = away.run('votes test PlugOp', 0.5); no = owned('PlugOp'); op.run('votes test PlugOp', 0.5)
     expect(not no and owned('PlugOp') == '2', f'operators can try it out, and only they ({r}, {owned("PlugOp")})')
     away.sock.close()
@@ -6235,6 +6238,90 @@ def votes(op, user, out, folder):
     except OSError: pass
     expect('has not allowed' in r and shut, f'a port the owner did not list stays shut ({r}, {shut})')
     config(port); op.run('clear @a minecraft:diamond'); op.run('tag PlugUser remove voter')
+
+def wagon(op, user):
+    """Freight wagons, moving structures (API 0.84): hoppers of the world load and unload one, and
+    arrows stick in it and go along."""
+    x, y, z = 1240, -60, 1240
+    at = {}
+    def heard():
+        """Where the client has each entity by now."""
+        news, op.pk[:] = list(op.pk), []
+        for p, d in news:
+            if p == 1:
+                e, j = rvi(d, 0); ty, j = rvi(d, j + 16); at[e] = [ty, *struct.unpack('>ddd', d[j:j+24])]
+            elif p == POSITION_SYNC:
+                e, j = rvi(d, 0); _, j = rvi(d, j)
+                if e in at: at[e][1:] = struct.unpack('>ddd', d[j:j+24])
+            elif p in (MOVE_POS, MOVE_POS_ROT):
+                e, j = rvi(d, 0)
+                if e in at: at[e][1:] = [a + b for a, b in zip(at[e][1:], javabot.read_delta(d, j)[0])]
+    def there(what): return passed(op, what)
+    def place(what, secs=0.25):
+        r = list(op.run(f'data get entity {what} Pos', secs)); heard()
+        return [float(v) for v in re.findall(r'(-?[\d.]+(?:E-?\d+)?)d', ' '.join(r))]
+    def held(cx, cy, cz): return sum(int(n) for n in re.findall(r'count: (\d+)', ' '.join(op.run(f'data get block {cx} {cy} {cz} Items', 0.25))))
+    car, arrow = f'@e[type=block_display,x={x},y={y},z={z},distance=..60,limit=1]', f'@e[type=arrow,x={x},y={y},z={z},distance=..60,limit=1]'
+    op.run('gamemode creative'); op.run('clear'); op.run(f'tp PlugOp {x}.5 {y} {z}.5 -90 0', 1.5)
+    op.run(f'fill {x - 6} {y} {z - 12} {x + 30} {y + 9} {z + 12} air'); op.run(f'fill {x - 6} {y - 1} {z - 12} {x + 30} {y - 1} {z + 12} grass_block')
+    op.run(f'kill {car}'); op.run('kill @e[type=arrow]'); op.run('kill @e[type=item]')
+    # One end of the line, with a hopper over the barrel, and the other with one under it.
+    op.run(f'setblock {x + 19} {y - 2} {z} barrel'); op.run(f'setblock {x + 19} {y - 1} {z} hopper[facing=down]')
+    op.run(f'setblock {x + 3} {y + 1} {z} hopper[facing=down]{{Items:[{{Slot:0b,id:"minecraft:dirt",count:9}}]}}')
+    op.pump(1.5); before = held(x + 3, y + 1, z)
+    user.run('wagon 16', 0.4); op.pk.clear(); r = list(op.run('wagon 16', 0.3))
+    expect(before == 9 and any('nknown' in c or 'ermission' in c for c in user.chat) and any('Off it goes' in c for c in r), f'an operator gets a wagon ({before}, {user.chat}, {r})')
+    began = time.time()
+    while time.time() - began < 6 and held(x + 3, y + 1, z): op.pump(0.2)
+    aboard = place(car)
+    expect(held(x + 3, y + 1, z) == 0 and time.time() - began < 6 and aboard == [x + 3.5, y + 0.5, z + 0.5], f'the hopper over it loads it before it leaves ({time.time() - began:.1f} s, {aboard})')
+    # On its way an arrow hits its side, below the target: the wagon goes on with it.
+    while time.time() - began < 9 and place(car, 0.1)[0] < x + 4: pass
+    now = place(car, 0.1)
+    op.run('summon arrow %.2f %.2f %.2f {Motion:[0.0,0.0,-2.5],NoGravity:1b,pickup:1b}' % (now[0] + 1.4, y + 0.5, z + 4.5), 0.25); heard()
+    one = (place(car, 0.1), place(arrow, 0.1))
+    two = (place(car), place(arrow)); op.pump(2.0); heard(); three = (place(car), place(arrow))
+    off = [[a - c for a, c in zip(who, on)] for on, who in (two, three)]
+    # (The two are asked for one after the other, some ticks apart while it moves.)
+    expect(all(len(v) == 3 for v in (*one, *two, *three)) and three[0][0] == x + 19.5 and abs(three[1][2] - (z + 2.05)) < 0.02 and abs(off[1][0]) < 1.51 and one[0][0] < x + 19.5 and three[1][0] > one[1][0] + 0.5,
+           f'an arrow sticks in its side and goes along ({one}, {two}, {three})')
+    seen = [v[1:] for v in at.values() if abs(v[3] - (z + 2.05)) < 0.02 and abs(v[2] - three[1][1]) < 0.05]
+    expect(any(max(abs(a - b) for a, b in zip(v, three[1])) < 0.02 for v in seen), f'and players see it there ({seen}, {three[1]})')
+    began = time.time()
+    while time.time() - began < 6 and held(x + 19, y - 2, z) < 9: op.pump(0.2)
+    expect(held(x + 19, y - 2, z) == 9, f'the hopper under the other end unloads it ({held(x + 19, y - 2, z)})')
+    # The target on its side stops it, and sends it on again.
+    began = time.time()
+    while time.time() - began < 8 and place(car)[0] > x + 18: op.pump(0.05)
+    def shoot(what='arrow', extra=''):
+        now = place(car)
+        op.run('summon %s %.2f %.2f %.2f {Motion:[0.0,0.0,-2.5],NoGravity:1b%s}' % (what, now[0], y + 1.5, z + 5.5, extra), 0.4)
+    # (It goes a quarter of a block a tick: straight ahead of where it was is too late, so stand still first.)
+    hits = 0
+    for lead in (0.0, -0.5, 0.5, -1.0):
+        now = place(car); op.sounds.clear()
+        op.run('summon arrow %.2f %.2f %.2f {Motion:[0.0,0.0,-2.5],NoGravity:1b}' % (now[0] - 0.6 + lead, y + 1.5, z + 2.4), 0.4)
+        if any(n == 'minecraft:block.bell.use' for n, *_ in op.sounds): hits = 1; break
+    stood = place(car); op.pump(1.0); still = place(car)
+    expect(hits and stood == still and x + 3.5 < stood[0] < x + 19.5, f'an arrow in its target stops it on the way ({stood}, {still})')
+    op.run('kill @e[type=snowball]'); shoot('snowball'); op.pump(0.3); ball = place('@e[type=snowball,limit=1]')
+    expect(len(ball) == 3 and ball[2] < z - 3, f'a snowball flies through it, as the plugin wants ({ball})')
+    # Who walks up to it takes the arrow out.
+    op.run('clear'); op.run('gamemode survival'); three = place(arrow)
+    held_before = there('if items entity PlugOp container.* arrow')
+    op.run('tp PlugOp %.2f %d %.2f 180 0' % (still[0] + 1.6, y, z + 2.9), 1.2)
+    got = there('if items entity PlugOp container.* arrow'); op.run('gamemode creative')
+    expect(not held_before and got, f'a player pulls an arrow out of it ({three}, {place("PlugOp")})')
+    op.run(f'tp PlugOp {x}.5 {y} {z + 8}.5 -90 0', 0.4)
+    shoot(); op.pump(1.0); on = place(car)
+    expect(abs(on[0] - still[0]) > 0.3, f'one more hit sends it on ({still}, {on})')
+    began = time.time()
+    while time.time() - began < 6 and place(car)[0] > x + 3.5: op.pump(0.2)
+    op.run(f'setblock {x + 3} {y + 1} {z} hopper[facing=down]{{Items:[{{Slot:0b,id:"minecraft:apple",count:2}}]}}', 1.5)
+    op.run(f'tp PlugOp {x}.5 {y} {z}.5 -90 0', 0.4); r = list(op.run('wagon gone', 0.5))
+    lies = there('if entity @e[type=item,nbt={Item:{id:"minecraft:apple"}}]') or there('if items entity PlugOp container.* apple')
+    expect(any('gone' in c for c in r) and there(f'unless entity {car}') and lies, f'/wagon gone leaves what was in it ({r}, {lies})')
+    op.run(f'fill {x - 6} {y} {z - 12} {x + 30} {y + 9} {z + 12} air'); op.run(f'fill {x + 19} {y - 2} {z} {x + 19} {y - 1} {z} grass_block'); op.run('clear'); op.run('kill @e[type=item]'); op.run('kill @e[type=arrow]')
 
 def runes(op, user):
     """Enchantments of a plugin's own: the names a Java game is told, one put on by command, by an enchanting table and at
@@ -6617,8 +6704,9 @@ def main():
     has_realms = any('realms' in x for x in r)
     has_mason = any('mason' in x for x in r)
     has_votes = any('votes' in x for x in r)
+    has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -6626,7 +6714,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'votes', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'votes', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -6768,6 +6856,8 @@ def main():
         mason(op, user)
     if has_votes and 'votes' in parts:
         votes(op, user, out, folder)
+    if has_wagon and 'wagon' in parts:
+        wagon(op, user)
     if has_bakery and 'care' in parts:
         return care(op, user, out, folder)
     op.sock.close(); user.sock.close()

@@ -270,6 +270,7 @@ interface types {
         moving: bool,
         blocks: u32,
         solid: bool,
+        hoppers: bool,
     }
     record structure-pos {
         structure: s32,
@@ -1721,6 +1722,7 @@ interface server {
     structure-blocks: func(id: s32) -> list<structure-block>;
     set-structure-clicks: func(id: s32, blocks: structure-clicks) -> result<_, string>;
     set-structure-solid: func(id: s32, solid: bool) -> result<_, string>;
+    set-structure-hoppers: func(id: s32, reach: bool) -> result<_, string>;
     structure-standing: func(id: s32) -> list<s32>;
     raycast-structures: func(start: location, direction: vec3, distance: f64) -> option<structure-hit>;
     structure-point: func(id: s32, point: vec3) -> option<vec3>;
@@ -1785,13 +1787,9 @@ interface server {
     clicked: func() -> option<block-click>;
     show-cracks: func(pos: block-pos, progress: option<f32>) -> result<_, string>;
     read-chunk: func(chunk: chunk-pos) -> option<chunk-blocks>;
-    look-from-afar: func(chunks: list<chunk-pos>) -> result<list<chunk-blocks>, string>;
     saved-regions: func(dimension: dimension) -> list<tuple<s32, s32>>;
     saved-chunks: func(dimension: dimension, region-x: s32, region-z: s32) -> list<chunk-pos>;
     changed-chunks: func(dimension: dimension, since: u64) -> chunk-changes;
-    open-mod-channel: func(channel: string) -> result<_, string>;
-    mod-channels: func(player: s32) -> list<string>;
-    send-to-mod: func(player: s32, channel: string, data: list<u8>) -> result<_, string>;
     spawn-location: func() -> location;
     set-spawn-location: func(to: location) -> result<_, string>;
     get-border: func(dimension: dimension) -> option<border>;
@@ -1855,7 +1853,7 @@ interface server {
     ask: func(who: string, question: string, details: string) -> result<option<string>, string>;
 }
 interface events {
-    use types.{tcp-event, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
+    use types.{tcp-event, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
     on-login: func(name: string, uuid: string, edition: edition, address: option<string>) -> login-outcome;
     on-join: func(player: player) -> outcome;
     on-quit: func(player: player) -> outcome;
@@ -1948,6 +1946,7 @@ interface events {
     on-contents-change: func(pos: block-pos, block: string) -> outcome;
     on-structure-arrive: func(id: s32) -> outcome;
     on-structure-click: func(player: player, click: structure-click) -> outcome;
+    on-structure-shot: func(projectile: entity, shooter: option<s32>, hit: structure-hit) -> outcome;
     on-chunks-ready: func(chunks: list<chunk-pos>) -> outcome;
     on-form-response: func(player: player, form: u32, response: form-response) -> outcome;
     on-menu-click: func(player: player, menu: u32, slot: u32, click: menu-click) -> outcome;
@@ -1957,7 +1956,6 @@ interface events {
     on-offer-taken: func(player: player, menu: u32, offer: u32) -> outcome;
     on-timer: func(task: u32) -> outcome;
     on-message: func(%from: string, topic: string, payload: string) -> outcome;
-    on-mod-message: func(player: player, channel: string, data: list<u8>) -> outcome;
     on-ask: func(%from: string, question: string, details: string) -> reply;
     on-http-response: func(request: u32, response: result<http-response, string>) -> outcome;
     on-place-found: func(request: u32, found: option<found-place>) -> outcome;

@@ -3053,6 +3053,7 @@ impl pl::Host for Sim {
             moving: s.motion != Motion::Still,
             blocks: s.parts.len() as u32,
             solid: s.solid().is_some(),
+            hoppers: s.hoppers,
         })
     }
 
@@ -3095,6 +3096,11 @@ impl pl::Host for Sim {
                 self.solid_at_once();
             }
         }
+        Ok(())
+    }
+
+    fn set_structure_hoppers(&mut self, id: i32, reach: bool) -> Result<(), String> {
+        self.find_structure(id)?.hoppers = reach;
         Ok(())
     }
 

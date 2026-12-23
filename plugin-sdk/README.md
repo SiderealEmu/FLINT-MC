@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.84.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.85.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
 plugins.
 
@@ -293,6 +293,7 @@ of these again".
 | `on_contents_change` | the items in a plugin's block that holds some changed: a hopper, a player or a command did it (once a tick; also when its chunk comes into play with items in it; see [blocks](#blocks-of-your-own)) | |
 | `on_structure_arrive` | a moving structure got to where `move_structure` sent it (see [structures](#structures-that-move)) | |
 | `on_structure_click` | a player clicked, with either button, on a block of a moving structure that can be clicked on (see [structures](#clicks-and-chests-on-the-way)) | |
+| `on_structure_shot` | an arrow, trident, snowball or other projectile hit a block of a solid moving structure (see [structures](#shots-and-hoppers)) | it flies on through that structure |
 | `on_chunks_ready` | chunks the plugin asked for with `hold_chunks` are all there (only that plugin hears of it) | |
 | `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
@@ -2369,7 +2370,8 @@ fn on_structure_arrive(&mut self, id: i32) -> Outcome {
   world ahead of it is not loaded.
 - **Players and mobs pass through it** unless you make it solid, see below. Its blocks do
   nothing by themselves until they are put down: no redstone, no hoppers, no screens. A plugin
-  can make them do something, see [further below](#clicks-and-chests-on-the-way).
+  can make them do something, see [further below](#clicks-and-chests-on-the-way), and hoppers of
+  the world can [fill and empty](#shots-and-hoppers) its chests.
 - Java players see it move and turn smoothly, for one small packet every five ticks however
   many blocks it has, and one more for each block while it turns. Bedrock cannot show a block
   at any angle but its own: there each block goes round the middle but stands the nearest
@@ -2413,8 +2415,8 @@ if aboard {
   torches and plants are not solid. While it turns, its blocks are upright cubes round where they
   are, so walls are a bit rough then, and it has to turn round an upright line for anyone to stay
   on it.
-- A player's view does not turn with it. Mobs stay on it but find no way on it, and arrows fly
-  through it.
+- A player's view does not turn with it. Mobs stay on it but find no way on it.
+- What is shot or thrown [hits it](#shots-and-hoppers).
 - It is saved with the structure, and costs little: each player near one gets an unseen box for
   each block close to them, up to 160, and nobody else gets any.
 - **Java:** walked, jumped and ridden on in the official game, at up to ten blocks a second in
@@ -2476,6 +2478,43 @@ fn on_structure_click(&mut self, player: Player, click: StructureClick) -> Outco
 - For players of both editions each clickable block near them is an unseen entity just big
   enough to click on, for that player alone and only while the block is in reach. Structures
   with clicks nobody is near cost next to nothing.
+
+#### Shots and hoppers
+
+What is shot or thrown hits a solid structure as it hits blocks of the world: snowballs burst,
+fireballs go off, an ender pearl takes its thrower there, and arrows and tridents stick in it, go
+along and turn with it, and can be picked up. Its blocks do nothing of their own accord: a target
+gives no signal, a bell does not ring, TNT is not lit. `on_structure_shot` says what was hit, and
+your plugin what comes of it. Cancel the event and the shot flies on, through all of that
+structure.
+
+```rust
+fn on_structure_shot(&mut self, projectile: Entity, shooter: Option<i32>, hit: StructureHit) -> Outcome {
+    if hit.block.starts_with("minecraft:target") {
+        let _ = server::drive_structure(hit.pos.structure, StructureMotion::STILL);
+    }
+    if projectile.kind == "minecraft:snowball" { Outcome::Cancel } else { Outcome::Allow }
+}
+```
+
+`set_structure_hoppers(id, true)` lets hoppers, hopper carts, droppers and crafters of the world,
+and `insert_item` and `extract_item`, reach the chests, barrels, furnaces and plugin blocks of a
+structure while it stands beside them or goes past: a wagon that is loaded at one station and
+unloaded at the other.
+
+```rust
+server::set_structure_hoppers(wagon, true)?;
+```
+
+- Each block of the structure counts as if it stood in the place of the world that its middle is
+  in, upright. A block of the world in the same place that holds items comes first.
+- A hopper beside a structure looks 8 ticks after its last look, as it does after each item.
+  `on_hopper_move` tells of every item (`DataHolder::Structure`), and can be cancelled.
+- It is off for a new structure, and saved with it. Hoppers that are blocks of a structure
+  themselves do nothing.
+- A structure of one barrel, which nobody needs to see move, is also a way to give an entity of
+  yours something hoppers can feed.
+- The example `wagon` does both. Tried with scripted clients of both editions.
 
 ### Recipes
 
@@ -4192,6 +4231,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`votes`](examples/votes/src/lib.rs) rewards players who vote for the server on a list of servers:
   it listens on a port and speaks version 2 of the Votifier protocol, checks what comes against a
   token it made up, and keeps the rewards of those who are away.
+- [`wagon`](examples/wagon/src/lib.rs) makes freight wagons, moving structures that hoppers load at
+  one end and unload at the other, and that stop when an arrow hits their target.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest

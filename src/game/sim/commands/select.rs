@@ -522,10 +522,8 @@ impl Sim {
         if sel.only_type.as_ref().is_some_and(|ty| !e.is(ty)) {
             return false;
         }
-        // (`seen_near` finds nothing else.)
-        if let Seen::Player(p) = e
-            && look.area.as_ref().is_some_and(|a| !p.bb().intersects(a))
-        {
+        // (`seen_near` finds nothing else, but nobody searched for `@s`.)
+        if (sel.current || matches!(e, Seen::Player(_))) && look.area.as_ref().is_some_and(|a| !e.bb().intersects(a)) {
             return false;
         }
         if let Some((lo, hi)) = &sel.distance {
