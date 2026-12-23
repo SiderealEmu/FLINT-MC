@@ -2302,7 +2302,7 @@ impl pl::Host for Sim {
                 return;
             }
             if health <= 0.0 {
-                self.die(id, &crate::game::mob::Damage::of(DamageKind::Generic));
+                self.die(id, &crate::game::mob::Damage::of(DamageKind::Generic), false);
             } else {
                 p.health = health.min(p.max_health());
                 p.health_dirty = true;

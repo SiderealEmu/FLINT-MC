@@ -104,7 +104,7 @@ impl Sim {
         } else {
             p.inv.set(from, left);
             if !worn.is_empty() {
-                dropped = p.inv.add(worn);
+                dropped = p.add_item(worn);
             }
         }
         // A piece of the same kind is still a change to hear.

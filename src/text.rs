@@ -104,6 +104,10 @@ impl Text {
     pub fn is_empty(&self) -> bool {
         matches!(&self.0, Tag::String(s) if s.is_empty())
     }
+    /// As vanilla stores it: a text with nothing to it but its words is just those.
+    pub fn stored(self) -> Text {
+        Text(natural(self.0))
+    }
     /// The component as a compound (a plain string becomes `{text: ...}`).
     pub fn into_compound(self) -> Compound {
         match self.0 {
@@ -191,13 +195,20 @@ impl Text {
     }
     /// Add a sibling after this text.
     pub fn append(self, t: impl Into<Text>) -> Text {
-        let t = t.into();
+        self.append_all([t.into()])
+    }
+    /// `append` for several.
+    pub fn append_all(self, more: impl IntoIterator<Item = Text>) -> Text {
+        let mut more = more.into_iter().peekable();
+        if more.peek().is_none() {
+            return self;
+        }
         let mut c = self.into_compound();
         let mut extra: Vec<Tag> = match c.remove("extra") {
             Some(Tag::List(_, v)) => v.into_iter().map(natural).collect(),
             _ => Vec::new(),
         };
-        extra.push(natural(t.0));
+        extra.extend(more.map(|t| natural(t.0)));
         c.insert("extra", parts(extra));
         Text(Tag::Compound(c))
     }
@@ -207,14 +218,7 @@ impl Text {
         if items.len() == 1 {
             return items.into_iter().next().unwrap_or_else(Text::empty);
         }
-        let mut out = Text::empty();
-        for (i, t) in items.into_iter().enumerate() {
-            if i > 0 {
-                out = out.append(sep.clone());
-            }
-            out = out.append(t);
-        }
-        out
+        Text::empty().append_all(between(items, sep))
     }
     /// `join_with` an unstyled separator.
     pub fn join(items: Vec<Text>, sep: &str) -> Text {
@@ -271,6 +275,11 @@ impl Text {
 
 /// A component the way vanilla's codec writes it: a literal with no style and no siblings
 /// is a plain string; a list is its first part with the rest as siblings.
+/// The texts with `sep` between each two.
+pub fn between(items: Vec<Text>, sep: Text) -> impl Iterator<Item = Text> {
+    items.into_iter().enumerate().flat_map(move |(i, t)| [(i > 0).then(|| sep.clone()), Some(t)]).flatten()
+}
+
 fn natural(t: Tag) -> Tag {
     match t {
         Tag::Compound(mut c) => {

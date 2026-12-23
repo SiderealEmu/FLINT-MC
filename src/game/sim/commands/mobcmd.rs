@@ -13,11 +13,14 @@ impl Sim {
         let name = match self.summon_from(a, src)? {
             Some(id) => self.display_name(id),
             // Vanilla says it is there, though it discarded itself while loading.
-            None => match a.get("nbt") {
-                Some(Arg::Compound(c)) => c.get("CustomName").map(|n| Text(n.clone())),
-                _ => None,
+            None => {
+                let (own, uuid) = match a.get("nbt") {
+                    Some(Arg::Compound(c)) => (c.get("CustomName").map(|n| Text(n.clone())), c.get("UUID").and_then(mob::save::uuid_of)),
+                    _ => (None, None),
+                };
+                let (name, uuid) = (own.unwrap_or_else(|| Text::key("block.minecraft.air")), uuid.unwrap_or_else(crate::game::ids::new_uuid));
+                select::names_entity(name.clone(), name, "minecraft:item", uuid).insertion(&uuid.to_string())
             }
-            .unwrap_or_else(|| Text::tr("block.minecraft.air", vec![])),
         };
         ok!(self, src, Text::tr("commands.summon.success", vec![name]), true);
         Ok(1)

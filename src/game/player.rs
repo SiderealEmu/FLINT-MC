@@ -835,6 +835,12 @@ impl Player {
         }
     }
 
+    /// `Inventory.add`: what there is no room for comes back, but in creative mode it is gone.
+    pub fn add_item(&mut self, stack: ItemStack) -> ItemStack {
+        let left = self.inv.add(stack);
+        if self.gamemode == 1 { ItemStack::EMPTY } else { left }
+    }
+
     pub fn give_xp(&mut self, n: i32) {
         // (Both run over as Java's numbers do: past the largest one, the total is 0.)
         self.score = self.score.wrapping_add(n);

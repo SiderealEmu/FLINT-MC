@@ -614,7 +614,7 @@ impl Sim {
             mob::own::finalize_spawn(&mut m, &mut cx, &mut mob::spawn::Group::default());
         }
         m = last(m);
-        if is_mob && (matches!(reason, SpawnReason::SpawnItemUse | SpawnReason::Dispenser | SpawnReason::Command)) {
+        if is_mob && (matches!(reason, SpawnReason::SpawnItemUse | SpawnReason::Dispenser)) {
             mob::tick::play_ambient_sound(&mut m, &mut env.cx(&region, &scene, &mut out));
         }
         let id = self.add_mob(m);

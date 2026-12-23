@@ -56,10 +56,13 @@ impl Ench {
         // A data pack's enchantment names itself.
         let own = crate::data::start_files::get(&format!("enchantment/{}", self.key)).flatten().and_then(|j| j.get("description"));
         let mut name = own.map_or_else(|| Text::key(&format!("enchantment.minecraft.{}", self.key)), |d| Text(super::predicate::json_tag(d)));
+        if !matches!(&name.0, crate::nbt::Tag::Compound(c) if c.get("color").is_some()) {
+            name = name.color(if is_curse(self.id) { "red" } else { "gray" });
+        }
         if level != 1 || self.max_level != 1 {
             name = name.append(Text::plain(" ")).append(Text::key(&format!("enchantment.level.{level}")));
         }
-        Text::empty().append(name).color(if is_curse(self.id) { "red" } else { "gray" })
+        name
     }
 
     pub fn min_cost(&self, level: i32) -> i32 {

@@ -407,7 +407,7 @@ impl Sim {
                 let mut stack = proto.clone();
                 stack.count = size as u8;
                 let Some(p) = self.players.get_mut(&id) else { break };
-                let left = p.inv.add(stack);
+                let left = p.add_item(stack);
                 self.tell_inventory(id);
                 if left.is_empty() {
                     self.show_gift(id, proto.clone());
@@ -587,6 +587,7 @@ impl Sim {
         let mut tr = Tracker::new();
         for &id in &targets {
             let Some(p) = self.players.get_mut(&id) else { continue };
+            let (told, was) = (!p.xp_dirty, (p.xp_level, p.xp_progress));
             let ok = match (op, levels) {
                 ("add", false) => {
                     p.give_xp(amount);
@@ -610,7 +611,8 @@ impl Sim {
                     true
                 }
             };
-            p.xp_dirty = true;
+            // (A client hears of what is new to it.)
+            p.xp_dirty = !told || if op == "add" { amount != 0 } else { was != (p.xp_level, p.xp_progress) };
             tr.track(id, ok as i32);
         }
         let zero = (op == "set" && !levels).then_some("commands.experience.set.points.invalid");

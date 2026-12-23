@@ -208,47 +208,27 @@ impl Sim {
     pub(in crate::game::sim) fn display_name(&self, id: i32) -> Text {
         let Some(e) = self.ent(id) else { return Text::empty() };
         let name = self.ent_name(id);
-        let name = self.team_decorate(id, name);
-        let mut hover = Compound::new();
-        hover.insert("action", Tag::String("show_entity".into()));
-        hover.insert("id", Tag::String(e.ty.into()));
-        hover.insert("uuid", Tag::IntArray(uuid_ints(e.uuid)));
-        hover.insert("name", self.ent_name(id).0);
-        let mut c = name.into_compound();
-        c.insert("hover_event", Tag::Compound(hover));
-        let mut t = Text(Tag::Compound(c));
+        let shown = self.team_decorate(id, name.clone());
+        let t = names_entity(shown, name, e.ty, e.uuid);
         if let Some(p) = self.players.get(&id) {
-            t = t.suggest(&format!("/tell {} ", p.snap.name)).insertion(&p.snap.name);
+            t.suggest(&format!("/tell {} ", p.snap.name)).insertion(&p.snap.name)
         } else {
-            t = t.insertion(&e.uuid.to_string());
+            t.insertion(&e.uuid.to_string())
         }
-        t
     }
 
     /// `display_name` of a mob that may be out of the mob list (a flying projectile).
     pub(in crate::game::sim) fn mob_display_name(&self, m: &mob::Mob) -> Text {
         let name = mob_name(m);
-        let mut hover = Compound::new();
-        hover.insert("action", Tag::String("show_entity".into()));
-        hover.insert("id", Tag::String(mob_type_id(m.ty).into()));
-        hover.insert("uuid", Tag::IntArray(uuid_ints(m.uuid)));
-        hover.insert("name", name.0.clone());
-        let mut c = self.team_decorate_holder(&m.uuid.to_string(), name).into_compound();
-        c.insert("hover_event", Tag::Compound(hover));
-        Text(Tag::Compound(c)).insertion(&m.uuid.to_string())
+        let uuid = m.uuid.to_string();
+        names_entity(self.team_decorate_holder(&uuid, name.clone()), name, mob_type_id(m.ty), m.uuid).insertion(&uuid)
     }
 
     /// A player's display name from the profile alone (joining and leaving players are not
     /// in the player list): the same as `display_name` gives a player.
     pub(in crate::game::sim) fn profile_display_name(&self, uuid: Uuid, name: &str) -> Text {
-        let mut hover = Compound::new();
-        hover.insert("action", Tag::String("show_entity".into()));
-        hover.insert("id", Tag::String("minecraft:player".into()));
-        hover.insert("uuid", Tag::IntArray(uuid_ints(uuid)));
-        hover.insert("name", Text::plain(name).0);
-        let mut c = self.team_decorate_holder(name, Text::plain(name)).into_compound();
-        c.insert("hover_event", Tag::Compound(hover));
-        Text(Tag::Compound(c)).suggest(&format!("/tell {name} ")).insertion(name)
+        let shown = self.team_decorate_holder(name, Text::plain(name));
+        names_entity(shown, Text::plain(name), "minecraft:player", uuid).suggest(&format!("/tell {name} ")).insertion(name)
     }
 
     /// Scoreboard tags (`/tag`, `Tags` in saves).
@@ -829,6 +809,18 @@ impl Seen<'_> {
             Seen::Mob(m) => turn(&m.listed, m.pos),
         }
     }
+}
+
+/// `Entity.getDisplayName`: what is shown, with the entity itself in a note under the pointer.
+pub(in crate::game::sim) fn names_entity(shown: Text, name: Text, ty: &str, uuid: Uuid) -> Text {
+    let mut hover = Compound::new();
+    hover.insert("action", Tag::String("show_entity".into()));
+    hover.insert("id", Tag::String(ty.into()));
+    hover.insert("uuid", Tag::IntArray(uuid_ints(uuid)));
+    hover.insert("name", name.0);
+    let mut c = shown.into_compound();
+    c.insert("hover_event", Tag::Compound(hover));
+    Text(Tag::Compound(c))
 }
 
 fn player_tags(p: &Player) -> impl Iterator<Item = &str> {
