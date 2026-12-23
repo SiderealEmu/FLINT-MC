@@ -853,6 +853,9 @@ pub struct JoinInfo {
     pub time: time::TimeSync,
     /// Rain and thunder strengths (0 to 1) when it is raining, else None.
     pub weather: Option<(f32, f32)>,
+    /// The difficulty and the game rules as they are now (not as the settings file has them).
+    pub difficulty: u8,
+    pub rules: rules::Values,
 }
 
 /// What a connection needs to move its player to another dimension.

@@ -267,6 +267,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   vanilla's (`tools/parity/enchant_fuzz.py`)
 - [x] A player who watched thousands of blocks, mobs and things change knows the same as one who
   joins afterwards, on Bedrock (`bedrock_diff watch`) and on Java (`tools/parity/watch.py`)
+- [x] What a Java player is told on joining, rebirth or in another world after rules, difficulty,
+  border, scores, teams, boss bars, effects and attributes were changed at random
+  (`tools/parity/join_fuzz.py`): newcomers hear of the difficulty and rules as they are, limited
+  crafting works, changed attributes hold after a death, no particles around spectators
 - [x] What a Bedrock player may ask to move in a screen: cursed armour and locked slots of a
   plugin's menu stay however they are asked for, and random requests neither make nor lose items
 - [x] What counts in the statistics after thousands of random clicks, uses and broken blocks, on

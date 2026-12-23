@@ -1800,6 +1800,11 @@ identity, so a login naming a player who is already on the console is taken as a
   or a crowd of every mob to which things happen
   ([`tools/parity/crowd.py`](../tools/parity/crowd.py)), and compares all it was told with what a
   second player is told who joins afterwards.
+- **What is somebody told on arrival?** [`tools/parity/join_fuzz.py`](../tools/parity/join_fuzz.py)
+  changes a player (effects, attributes, experience, recipes ...), and once they left the world
+  (rules, difficulty, border, scores, teams, boss bars, the clock ...), at random on both servers,
+  and compares every packet of the first second after they join again. `WAY=die` looks at a death
+  and rebirth instead, `WAY=the_nether` at a journey.
 - **What is counted.** [`tools/parity/stats_diff.py`](../tools/parity/stats_diff.py) runs any of
   these random tests and compares how much every statistic of the players grew on both servers and
   which advancement criteria they met.

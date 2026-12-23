@@ -27,13 +27,22 @@ impl Sim {
             let changed = if give { p.book.add(&list) } else { p.book.remove(&list) };
             // Vanilla counts recipe book entries (a recipe may have several, or none).
             let n = changed.iter().map(|i| r.displays_of.get(i).map_or(0, Vec::len)).sum::<usize>() as i32;
-            if !changed.is_empty() {
-                p.send(if give { Event::RecipesUnlocked(changed) } else { Event::RecipesRemoved(changed) });
-            }
+            self.recipe_book_changed(id, changed, give);
             tr.track(id, n);
         }
         let key = if give { "give" } else { "take" };
         let zero = CmdError::key(&format!("commands.recipe.{key}.failed"));
         self.respond(src, &tr, true, true, Some(zero), |n, v| Text::tr(&format!("commands.recipe.{key}.success.single"), vec![t(v), n]), |c, v| Text::tr(&format!("commands.recipe.{key}.success.multiple"), vec![t(v), t(c)]))
+    }
+
+    /// The player learned or forgot these. Learning counts for advancements at once: a recipe
+    /// may be gone again before the player's next turn.
+    pub(in crate::game::sim) fn recipe_book_changed(&mut self, id: i32, changed: Vec<u16>, learned: bool) {
+        let Some(p) = self.players.get(&id) else { return };
+        if changed.is_empty() {
+            return;
+        }
+        p.send(if learned { Event::RecipesUnlocked(changed) } else { Event::RecipesRemoved(changed) });
+        self.adv_new_recipes(id);
     }
 }

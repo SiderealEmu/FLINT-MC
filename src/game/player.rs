@@ -65,6 +65,8 @@ pub struct Player {
     /// The open screen (the inventory screen when nothing else is open).
     pub menu: super::menu::Menu,
     pub book: super::recipe_book::RecipeBook,
+    /// The rule `limited_crafting`: only recipes in the book can be crafted.
+    pub limited_crafting: bool,
     /// Last container id handed out (1..=99, shared by both editions' numbering).
     pub window: u8,
     /// The ender chest inventory (27 slots, vanilla `EnderItems`).
@@ -392,7 +394,9 @@ impl Player {
     /// The open screen with the storage behind it, for applying clicks.
     pub fn view(&mut self) -> super::menu::View<'_> {
         let creative = self.gamemode == 1;
-        super::menu::View::new(&mut self.inv, &mut [], &mut self.menu, creative)
+        let mut v = super::menu::View::new(&mut self.inv, &mut [], &mut self.menu, creative);
+        v.only = self.limited_crafting.then_some(&self.book.known);
+        v
     }
 
     /// Close the open screen: the cursor and any crafting grid go back into the inventory.
@@ -508,6 +512,7 @@ impl Player {
             ender_version: 0,
             window: 0,
             book: Default::default(),
+            limited_crafting: false,
             gamemode,
             team: None,
             health: 20.0,
@@ -660,6 +665,11 @@ impl Player {
         (l.left_handed, l.skin_parts) = (self.left_handed, self.skin_parts);
         (l.absorption, l.score) = (self.absorption, self.score);
         l.spectator = self.gamemode == 3;
+        if l.spectator {
+            // `ServerPlayer.updateInvisibilityStatus`: no swirls around somebody nobody sees.
+            l.particles.clear();
+            (l.ambient, l.bedrock) = (false, 0);
+        }
         l
     }
 

@@ -1146,6 +1146,8 @@ struct Play {
     gamemode: u8,
     flight: crate::game::Flight,
     difficulty: u8,
+    /// The game rules when the player joined.
+    rules: crate::game::rules::Values,
     /// The world is hardcore (hearts and the death screen show it).
     hardcore: bool,
     pos: Pos,
@@ -1276,7 +1278,8 @@ impl Play {
             properties,
             gamemode: join.gamemode,
             flight: Default::default(),
-            difficulty: cfg.difficulty_id(),
+            difficulty: join.difficulty,
+            rules: join.rules.clone(),
             hardcore: cfg.hardcore,
             pos: join.spawn,
             view,
@@ -1633,6 +1636,7 @@ impl Play {
         let secure = self.chat.secure;
         let mut info = Vec::new();
         self.spawn_info(&mut info);
+        let rule = ["reduced_debug_info", "immediate_respawn", "limited_crafting"].map(|r| self.rules.bool(r));
         self.c.send(cb::LOGIN, |b| {
             b.i32_be(id);
             b.bool(self.hardcore);
@@ -1644,9 +1648,9 @@ impl Play {
             b.var(1000); // max players (display only)
             b.var(view as i32);
             b.var(real.min(self.sim_distance)); // simulation distance
-            b.bool(false); // reduced debug info
-            b.bool(true); // respawn screen
-            b.bool(false); // limited crafting
+            b.bool(rule[0]); // reduced debug info
+            b.bool(!rule[1]); // respawn screen
+            b.bool(rule[2]); // limited crafting
             b.extend_from_slice(&info);
             b.bool(false); // online mode
             b.bool(secure); // enforces secure chat

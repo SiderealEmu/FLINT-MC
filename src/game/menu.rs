@@ -791,11 +791,13 @@ pub struct View<'a> {
     pub fx: Vec<Fx>,
     /// The world's maps, for results that make new ones (a locked or zoomed-out map).
     pub maps: Option<&'a mut super::map::Maps>,
+    /// The only recipes that can be crafted (`limited_crafting`), or None for all.
+    pub only: Option<&'a std::collections::HashSet<u16>>,
 }
 
 impl<'a> View<'a> {
     pub fn new(inv: &'a mut Inventory, cont: &'a mut [ItemStack], menu: &'a mut Menu, creative: bool) -> View<'a> {
-        View { inv, cont, menu, creative, fx: Vec::new(), maps: None }
+        View { inv, cont, menu, creative, fx: Vec::new(), maps: None, only: None }
     }
 }
 
@@ -851,8 +853,13 @@ impl View<'_> {
     pub fn update_result(&mut self) {
         let Some((grid, w, res)) = self.menu.grid() else { return };
         let items: Vec<ItemStack> = grid.iter().map(|&a| self.at(a).clone()).collect();
-        let out = recipes().craft(&items, w).map(|(_, s)| s).unwrap_or_default();
+        let out = recipes().craft(&items, w).filter(|c| self.may_craft(c.0)).map(|(_, s)| s).unwrap_or_default();
         self.put(res, out);
+    }
+
+    /// `RecipeCraftingHolder.setRecipeUsed`: with `limited_crafting` a recipe has to be known.
+    fn may_craft(&self, recipe: u16) -> bool {
+        self.only.is_none_or(|known| known.contains(&recipe) || recipes().get(recipe).kind.is_special())
     }
 
     fn rule(&self, i: usize) -> Rule {
@@ -2122,12 +2129,16 @@ impl View<'_> {
                             Some(r) => r,
                             None => recipes().craft(&items, w).ok_or("the grid makes nothing")?.0,
                         };
+                        if !v.may_craft(recipe) {
+                            return Err("an unknown recipe");
+                        }
                         let out = if auto {
                             // The recipe book: ingredients come straight from the inventory
                             // (the consume actions); check them once all are known.
                             match &recipes().get(recipe).kind {
-                                recipe::Kind::Shaped { result, .. } | recipe::Kind::Shapeless { result, .. } => result.clone(),
-                                _ => return Err("cannot auto-craft that recipe"),
+                                recipe::Kind::Shaped { w: rw, h: rh, result, .. } if *rw as usize <= w && *rh as usize * w <= grid.len() => result.clone(),
+                                recipe::Kind::Shapeless { ings, result } if ings.len() <= grid.len() => result.clone(),
+                                _ => return Err("cannot auto-craft that recipe here"),
                             }
                         } else {
                             let out = recipes().craft_with(recipe, &items, w).ok_or("grid does not match the recipe")?;
@@ -2602,6 +2613,54 @@ mod tests {
         v.click(7, 0, mode::PICKUP);
         assert!(v.close().is_empty());
         assert!(v.menu.own.iter().all(|s| s.is_empty()));
+    }
+
+    #[test]
+    fn limited_crafting_makes_known_recipes_only() {
+        let (mut inv, mut menu) = (Inventory::default(), Menu::inventory());
+        let planks = recipes().by_key["minecraft:oak_planks"];
+        let mut known = std::collections::HashSet::new();
+        let ask = [
+            StackAction::Craft { recipe: Some(planks), times: 1, auto: false },
+            StackAction::Consume { count: 1, from: ReqSlot::Slot(CRAFT as u8) },
+            StackAction::Move { count: 4, from: ReqSlot::Created, to: ReqSlot::Slot(5) },
+        ];
+        for learned in [false, true] {
+            if learned {
+                known.insert(planks);
+            }
+            let mut v = View::new(&mut inv, &mut [], &mut menu, false);
+            v.only = Some(&known);
+            v.inv.slots[CRAFT] = stack("oak_log", 1);
+            v.update_result();
+            let result = v.menu.grid().unwrap().2;
+            assert_eq!(v.at(result).is_empty(), !learned);
+            assert_eq!(v.apply_request(&ask).is_ok(), learned);
+        }
+        assert_eq!(inv.slots[5], stack("oak_planks", 4));
+    }
+
+    /// A game that asks for more than the open grid can hold gets nothing.
+    #[test]
+    fn a_recipe_from_the_book_has_to_fit_the_grid() {
+        let (mut inv, mut menu) = (Inventory::default(), Menu::inventory());
+        let mut v = View::new(&mut inv, &mut [], &mut menu, false);
+        v.inv.add(stack("cobblestone", 16));
+        let ask = |key: &str, n: u8| {
+            [
+                StackAction::Craft { recipe: Some(recipes().by_key[key]), times: 1, auto: true },
+                StackAction::Consume { count: n, from: ReqSlot::Slot(0) },
+                StackAction::Move { count: 1, from: ReqSlot::Created, to: ReqSlot::Slot(5) },
+            ]
+        };
+        assert!(v.apply_request(&ask("minecraft:furnace", 8)).is_err());
+        assert_eq!(v.inv.slots[0].count, 16);
+        // A lever is only one wide, but its two items are what fits.
+        v.inv.slots[1] = stack("stick", 1);
+        let mut lever = ask("minecraft:lever", 1).to_vec();
+        lever.insert(2, StackAction::Consume { count: 1, from: ReqSlot::Slot(1) });
+        assert!(v.apply_request(&lever).is_ok());
+        assert_eq!(v.inv.slots[5], stack("lever", 1));
     }
 
     #[test]
