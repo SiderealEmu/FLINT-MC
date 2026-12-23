@@ -2240,7 +2240,30 @@ async function shop(c, run) {
   r = await request([{ type_id: 'take', legacy_type_id: 0, count: 1, source: slot('container', 11, 0), destination: slot('cursor', 0, 0) }])
   check('a menu in place of another waits for the game to be done with the first', before === 0 && next.window_id !== undefined && next.window_id !== last.window_id && !(c.got.container_close || []).some(p => p.window_id === next.window_id),
     before + ' ' + short(next) + ' ' + short(c.got.container_close))
+
+  // A form in place of a menu: the game shows none while a chest is open, so the menu closes
+  // first and the form comes when the game has answered that.
+  clear(); c.got.text = []; c.got.modal_form_request = []
+  await run('/kits', 200)
+  const gone = (c.got.container_close || []).map(p => [p.window_id, p.server])
+  const soon = (c.got.modal_form_request || []).length
+  const told = (c.got.text || []).some(t => t.message.includes('Come again'))
   c.queue('container_close', { window_id: next.window_id, window_type: 'container', server: false })
+  await sleep(200)
+  const form = (c.got.modal_form_request || [])[0] || {}
+  check('a form closes the menu, which the plugin hears, and comes when the game is done with it', short(gone) === short([[next.window_id, true]]) && told && soon === 0 && c.got.modal_form_request.length === 1,
+    short(gone) + ' ' + told + ' ' + soon + ' ' + short(form))
+  c.queue('modal_form_response', { form_id: form.form_id || 0, has_response_data: false, has_cancel_reason: true, cancel_reason: 'closed' })
+  await sleep(300)
+  // The same for a game that does not answer the close: the form is not lost.
+  clear()
+  await run('/shop', 600)
+  const third = (c.got.container_open || [])[0] || {}
+  c.got.modal_form_request = []
+  await run('/kits', 1200)
+  const alone = c.got.modal_form_request || []
+  check('a form comes all the same when the game does not say that the menu is closed', third.window_id !== undefined && alone.length === 1, short(third) + ' ' + alone.length)
+  c.queue('modal_form_response', { form_id: (alone[0] || {}).form_id || 0, has_response_data: false, has_cancel_reason: true, cancel_reason: 'closed' })
   await sleep(300)
 }
 
@@ -2680,6 +2703,13 @@ async function news(c, run, eye, me) {
 
   const slots = [...await during(() => hold(6)), ...await during(() => hold(0))]
   check('it hears of the slot in a Bedrock hand', JSON.stringify(slots) === '["BedPlug turns from slot 0 to 6","BedPlug turns from slot 6 to 0"]', short(slots))
+
+  // An emote (API 0.86). Its own player's game plays it; the server sends it back to nobody.
+  c.got.emote = []
+  const emotes = () => c.queue('emote', { entity_id: me, emote_id: '4c8ae710-df2e-47cd-814d-cc7bf21a3d67', emote_length_ticks: 60, xuid: '', platform_id: '', flags: 0 })
+  const danced = await during(emotes)
+  await run('/herald forbid emotes'); const still = await during(emotes); await run('/herald allow emotes')
+  check('it hears of an emote', JSON.stringify([danced, still]) === '[["BedPlug does an emote"],["BedPlug does an emote, but that is forbidden"]]' && !(c.got.emote || []).length, short([danced, still]))
 
   // A click (or tap) at nothing, which the game reports as such.
   await run('/item replace entity BedPlug weapon.mainhand with minecraft:stick')
@@ -3739,6 +3769,35 @@ async function mason(c, run, rid) {
   await run('/mason set air', 800); await run('/clear')
 }
 
+// Commands whose plugin says how they are written (API 0.87): what the client is told of them,
+// and what the plugin hears.
+async function warps(c, run, cmds) {
+  const plain = async (cmd, ms) => (await run(cmd, ms)).map(t => t.replace(/§./g, ''))
+  const list = () => (c.got.available_commands || []).slice(-1)[0]
+  const forms = n => ((cmds().find(d => d.name === n) || {}).overloads || []).map(o => o.parameters.map(p => p.parameter_name).join(' '))
+  await run('/tp BedPlug 700.5 -60 700.5', 800)
+  for (const n of ['home', 'dock']) await run('/delwarp ' + n, 150)
+  const who = ((cmds().find(d => d.name === 'warp') || {}).overloads || [])[0]
+  check('a command is listed with each way to write it', forms('warp')[0] === 'name who' && who.parameters.map(p => p.optional).join() === 'false,true' && forms('parts').includes('position value') && forms('parts').length > 5, short(forms('warp')) + ' ' + short(forms('parts')))
+  c.got.update_soft_enum = []
+  let r = await plain('/setwarp home', 2600)
+  const told = (c.got.update_soft_enum || []).slice(-1)[0]
+  check('a Bedrock player gives a place a name, and is told that there is one more', r.some(t => t === 'home is at 700.5 -60.0 700.5 now') && told && told.options.includes('home') && list().dynamic_enums.some(e => e.name === told.enum_type), short(r) + ' ' + short(told))
+  await run('/setwarp dock 720 -60 720')
+  c.got.move_player = []
+  r = await plain('/warp dock')
+  check('goes there', r.some(t => t === 'BedPlug is at dock now') && await (async () => (await run('/execute if entity @s[x=720,y=-60,z=720,dx=0,dy=1,dz=0]')).some(t => t.includes('Test passed')))(), short(r))
+  r = [...await plain('/parts whole 12'), ...await plain('/parts item diamond_sword'), ...await plain('/parts players @a[name=BedPlug]'), ...await plain('/parts text "a b" c d'), ...await plain('/parts whole 99')]
+  check('and what they type is worked out', ['whole: 12', 'item: minecraft:diamond_sword, damaged by 0', 'players: players: BedPlug', 'text: the text "a b" and the text "c d"'].every(w => r.includes(w)) && r.some(t => t.includes('must not be more than 64')), short(r))
+  r = await plain('/warp nowhere')
+  check('or refused by the plugin', r.includes('There is no warp called nowhere: /warps lists them'), short(r))
+  const names = list().dynamic_enums.find(e => e.name === 'plugin_id')
+  check('/plugins and /perm are listed word by word for who runs the server', names && names.values.includes('warps') && forms('plugins').some(f => f.endsWith('plugin')) &&
+    forms('perm').some(f => f.endsWith('permission')) && forms('perm').some(f => f.endsWith('group')), short(names) + ' ' + short(forms('plugins')) + ' ' + short(forms('perm')))
+  r = [...await plain('/plugins warps'), ...await plain('/perm check BedPlug warps.edit')]
+  check('and do what they did', r.some(t => t.startsWith('warps 0.1.0')) && r.includes('BedPlug has warps.edit'), short(r))
+}
+
 async function main() {
   fs.appendFileSync(consoleFile, 'deop BedPlug\n') // a clean start after an earlier run
   await sleep(300)
@@ -3925,6 +3984,7 @@ async function main() {
   if (has('survey')) await survey(c, run)
   if (has('realms')) await realms(c, run)
   if (has('mason')) await mason(c, run, BigInt(start.runtime_entity_id))
+  if (has('warps')) await warps(c, run, cmds)
   if (has('votes')) await votes(c, run)
   if (has('wagon')) await wagon(c, run)
   if (has('bakery')) await care(c, run, cmds)

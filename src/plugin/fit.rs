@@ -279,6 +279,7 @@ mod tests {
             clashes: vec![],
             offers: vec![],
             asked: Asked::Normally,
+            updates: String::new(),
         };
         more(&mut info);
         Found { file: file.into(), modified: None, older: None, info }

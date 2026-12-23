@@ -75,6 +75,11 @@ pub const INVENTORY_SLOT: u32 = 50;
 pub const ANIMATE: u32 = 44;
 /// Plays an animation of the client's on an actor (`held`, armour stands' heads).
 pub const ANIMATE_ENTITY: u32 = 158;
+pub const EMOTE: u32 = 138;
+/// `EMOTE`: the server says it, so others play it.
+pub const EMOTE_SERVER_SIDE: u8 = 1;
+/// `EMOTE`: no line in the chat about it.
+pub const EMOTE_MUTE_CHAT: u8 = 2;
 /// What `ANIMATE` says a swing is for (absent for nothing in particular).
 const SWING_SOURCES: [&str; 9] = ["none", "build", "mine", "interact", "attack", "useitem", "throwitem", "dropitem", "event"];
 /// The swing source a client named, if there is such a one.

@@ -23,6 +23,12 @@ impl Default for Motion {
 }
 
 impl Motion {
+    /// `getModifiedSwingDuration`: Haste (or Conduit Power) of a level shortens it, Mining
+    /// Fatigue draws it out.
+    pub fn lasting(self, dig: i32, tired: i32) -> i32 {
+        if dig > 0 { self.ticks - dig } else { self.ticks + tired * 2 }
+    }
+
     fn of(stack: &ItemStack, component: &str) -> Option<Motion> {
         let Some(crate::nbt::Tag::Compound(c)) = stack.component(component) else { return None };
         let kind = match c.get("type").and_then(crate::nbt::Tag::as_str) {
@@ -116,18 +122,25 @@ impl Sim {
     /// `LivingEntity.swing`: false during the first half of a swing under way, which goes on.
     /// `own`: a Java player's own client did not foresee it and is told too.
     pub(super) fn arm_swing(&mut self, id: i32, offhand: bool, motion: Motion, own: bool) -> bool {
+        let begins = self.arm_begins(id, motion);
+        if begins {
+            self.broadcast(Event::Swing { id, offhand, motion, own });
+        }
+        begins
+    }
+
+    /// `SwingState.startIfAble` for a player (Bedrock clients report their own swings).
+    pub(super) fn arm_begins(&mut self, id: i32, motion: Motion) -> bool {
         let now = self.tick;
         let Some(p) = self.players.get_mut(&id) else { return false };
         if p.snap.edition == Edition::Java {
             if p.swinging.is_some_and(|(since, ticks)| now > since && (now - since) as i64 <= ticks as i64 / 2) {
                 return false;
             }
-            // `getModifiedSwingDuration`: Haste shortens it, Mining Fatigue draws it out.
             let dig = p.effect_level(effect::HASTE).max(p.effect_level(effect::CONDUIT_POWER)) as i32;
             let tired = p.effect_level(effect::MINING_FATIGUE) as i32;
-            p.swinging = Some((now, if dig > 0 { motion.ticks - dig } else { motion.ticks + tired * 2 }));
+            p.swinging = Some((now, motion.lasting(dig, tired)));
         }
-        self.broadcast(Event::Swing { id, offhand, motion, own });
         true
     }
 

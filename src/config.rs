@@ -25,6 +25,8 @@ pub struct Config {
     pub pvp: bool,
     /// Verify accounts with Mojang (Java) and Xbox Live (Bedrock), and encrypt connections.
     pub online_mode: bool,
+    /// Players may link their Java and Bedrock accounts to have one save on both (`/link`).
+    pub cross_save: bool,
     /// World folder (vanilla format). Created if it does not exist.
     pub world: String,
     /// The world preset of new worlds: "normal", "flat", "amplified"... or a data pack's.
@@ -419,6 +421,8 @@ pub struct PluginsConfig {
     pub database_max_mb: u32,
     /// Load the plugins again by themselves when a file in the folder changes.
     pub watch: bool,
+    /// Who may get plugins from the network with `/plugins get` and `update`.
+    pub downloads: crate::plugin::Downloads,
     /// `[plugins.network]`: plugin id (or `*`, every plugin) to the hosts it may send web
     /// requests and open web sockets and TCP lines to, and the ports it may listen on
     /// (`"listen 8192"`). Plugins have no network access without an entry.
@@ -441,6 +445,7 @@ impl Default for PluginsConfig {
             java_pack_url: String::new(),
             database_max_mb: 256,
             watch: false,
+            downloads: Default::default(),
             network: Default::default(),
             web: Default::default(),
         }
@@ -523,6 +528,7 @@ impl Default for Config {
             multi_core_ticking: true,
             tick_threads: 0,
             online_mode: true,
+            cross_save: true,
             op_permission_level: 4,
             function_permission_level: 2,
             white_list: false,
@@ -652,6 +658,9 @@ tick_threads = 0
 # Check accounts with Mojang (Java) and Xbox Live (Bedrock) and encrypt traffic, like
 # vanilla. Set to false only on a LAN or behind a proxy that authenticates players.
 online_mode = true
+# Cross-save: players may link their Java and their Bedrock account with /link, and have one
+# save on both. Operators switch it in the game with /crosssave on and /crosssave off.
+cross_save = true
 # Tokio worker threads; 0 = one per CPU core.
 worker_threads = 0
 # Network compression level, 1 (fastest) .. 9 (smallest).
@@ -807,7 +816,8 @@ split_screen = true
 # here (comma-separated for several) if they reach the server some other way, like a proxy.
 public_address = ""
 # Optional HTTPS for signaling, so players are not asked to trust the server the first time:
-# a certificate for the domain players type (PEM, full chain) and its private key.
+# a certificate for the domain players type (PEM, full chain) and its private key. Consoles
+# on other networks need it (docs/consoles.md). A renewed one is used without a restart.
 tls_cert = ""
 tls_key = ""
 
@@ -849,6 +859,11 @@ database_max_mb = 256
 # For whoever writes a plugin: load the plugins again by themselves when a file in the folder
 # changes, as /plugins reload does. (`flint --new-plugin my-plugin` makes a folder to write one in.)
 watch = false
+# /plugins get <address> installs a plugin from the network, /plugins updates and update look for
+# newer versions of the ones you have. Nothing is ever got without somebody asking for it.
+# "console": new plugins only from the console and RCON, newer versions operators of level 4 too.
+# "operators": operators of level 4 may do both. "nobody": neither.
+downloads = "console"
 
 # Plugins have no network access unless you list, for a plugin's id, the hosts it may send
 # web requests and open web sockets to ("*" as the id: every plugin). "host" allows the usual port only;

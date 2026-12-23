@@ -1,6 +1,7 @@
 // Bedrock command check against Flint: the command list follows the player's permission
 // level, typed commands run, and their output reaches the client (chat, game mode,
-// scoreboard sidebar, title, boss bar, kick).
+// scoreboard sidebar, title, boss bar, kick). A second player, whose game is in German, reads all
+// of that in German (the server fetches the game's German words when it first needs them).
 // The server must read console commands from a file: node bcommands.js <port> <console file>
 // appends "op BedOp" to it partway through.
 const bedrock = require('bedrock-protocol')
@@ -117,16 +118,72 @@ async function main() {
   r = await run('/data get storage flint:none')
   check('/data replies in Bedrock chat', r.some(t => t.includes('Storage flint:none has the following contents')), short(r))
 
+  await german(run)
+
   fs.appendFileSync(consoleFile, 'kick BedOp Done testing\n')
   await sleep(800)
   const disc = (c.got.disconnect || [])[0]
   check('/kick disconnects with the reason', disc && JSON.stringify(disc).includes('Done testing'), short(disc))
 
-  let pass = 0
-  for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }
-  console.log(`${pass}/${results.length} passed`)
+  report()
   c.close()
   process.exit(0)
 }
+
+// What the server says to a player whose game is in German, while BedOp's stays in English.
+async function german(run) {
+  const d = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'BedDe', raknetBackend: 'jsp-raknet', version: '1.26.70', skinData: { LanguageCode: 'de_DE' } })
+  d.got = {}
+  d.on('error', e => console.log('ERR', e && e.message))
+  d.on('packet', des => { const n = des.data.name; (d.got[n] = d.got[n] || []).push(des.data.params) })
+  await new Promise(ok => d.once('spawn', ok))
+  const heard = () => (d.got.text || []).map(t => t.message)
+  const own = async cmd => {
+    d.got.text = []
+    d.queue('command_request', { command: cmd, origin: { type: 'player', uuid: '00000000-0000-0000-0000-000000000000', request_id: '', player_entity_id: 0n }, internal: false, version: '1' })
+    await sleep(400)
+    return heard()
+  }
+  // (The words take a moment to come, the first time.)
+  let r = []
+  for (let i = 0; i < 30; i++) { r = await own('/list'); if (r.some(t => /online: /.test(t) && /Spieler/.test(t))) break }
+  check('the answer to a command is in German', r.some(t => /Spieler/.test(t) && /BedDe/.test(t)), short(r))
+  r = await own('/nothing')
+  check('so is a mistake in one', r.length > 0 && !r.some(t => t.includes('Unknown')), short(r))
+  d.got.text = []
+  let o = await run('/gamemode creative BedDe')
+  check('what a command does to the player is told in German', heard().some(t => t.includes('Kreativmodus')) && o.some(t => t.includes('Creative Mode')), short([heard(), o]))
+  await run('/title BedDe title {translate:"block.minecraft.crafting_table"}')
+  check('and titles are', (d.got.set_title || []).some(t => t.text.includes('Werkbank')), short(d.got.set_title))
+  await run('/bossbar add flint:de {translate:"block.minecraft.crafting_table"}')
+  await run('/bossbar set flint:de players @a')
+  check('and boss bars', (d.got.boss_event || []).some(b => (b.title || '').includes('Werkbank')), short(d.got.boss_event))
+  await run('/bossbar remove flint:de')
+  await run('/scoreboard objectives add de dummy {translate:"block.minecraft.crafting_table"}')
+  await run('/scoreboard objectives setdisplay sidebar de')
+  check('and the names of scoreboards', (d.got.set_display_objective || []).some(b => b.display_name.includes('Werkbank')), short(d.got.set_display_objective))
+  await run('/scoreboard objectives remove de')
+  d.got.inventory_slot = []
+  await run('/item replace entity BedDe hotbar.0 with minecraft:filled_map[item_name={translate:"block.minecraft.crafting_table"}]')
+  check('and the names of things', JSON.stringify([d.got.inventory_slot, d.got.inventory_content], (k, x) => typeof x === 'bigint' ? x.toString() : x).includes('Werkbank'), short(d.got.inventory_slot))
+  await run('/summon minecraft:zombie ~ ~ ~ {NoAI:1b,CustomName:{translate:"block.minecraft.crafting_table"}}', 800)
+  check('and of mobs', JSON.stringify(d.got.add_entity || [], (k, x) => typeof x === 'bigint' ? x.toString() : x).includes('Werkbank'), short((d.got.add_entity || []).slice(-1)))
+  await run('/kill @e[type=zombie]')
+  d.got.text = []
+  o = await run('/kill BedDe', 800)
+  const died = (d.got.death_info || []).slice(-1)[0]
+  check('how they died is told in German, on the screen and in the chat', died && /get\u00f6tet/.test(JSON.stringify(died)) && heard().some(t => /get\u00f6tet/.test(t)) && o.some(t => t.includes('was killed')), short([died, heard(), o]))
+  await run('/kick BedDe', 800)
+  const gone = (d.got.disconnect || [])[0]
+  check('and why they were kicked', gone && !JSON.stringify(gone).includes('Kicked by'), short(gone))
+  d.close()
+  await sleep(300)
+}
+
+function report() {
+  let pass = 0
+  for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }
+  console.log(`${pass}/${results.length} passed`)
+}
 main()
-setTimeout(() => { console.log('TIMEOUT'); process.exit(1) }, 30000)
+setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 90000)

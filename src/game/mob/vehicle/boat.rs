@@ -390,7 +390,7 @@ fn tick_bubble_column(m: &mut Mob, b: &mut Boat, cx: &mut Cx) {
         let diff = BUBBLE_TIME - t - 1;
         if diff > 0 && t == 0 {
             if b.bubble_down {
-                cx.push(Action::Eject { vehicle: m.id });
+                cx.push(Action::Eject { vehicle: m.id, at: m.pos });
                 cx.push(Action::EntityEvent { id: m.id, event: 71 });
             } else {
                 cx.push(Action::EntityEvent { id: m.id, event: 72 });
@@ -427,7 +427,7 @@ fn touch_entities(m: &mut Mob, cx: &mut Cx) {
     let scene = cx.scene;
     let team = if scene.teams().rules.is_empty() { None } else { scene.team_of(m) };
     for e in scene.bumped(&area, m.id) {
-        if !e.pushable() || motion::climbing(e, e.pos, cx.view) || !scene.teams().may_push(&team, &e.team) {
+        if !scene.takes_shoves(e, m.pos) || motion::climbing(e, e.pos, cx.view) || !scene.teams().may_push(&team, &e.team) {
             continue;
         }
         // hasPassenger(this): what the boat itself rides.
@@ -568,7 +568,7 @@ impl Behavior for BoatBehavior {
             b.out_of_control = 0.0;
         }
         if b.out_of_control >= TIME_TO_EJECT && !m.passengers.is_empty() {
-            cx.push(Action::Eject { vehicle: m.id });
+            cx.push(Action::Eject { vehicle: m.id, at: m.pos });
         }
         m.kind = Kind::Boat(b);
         super::tick_hurt(m);

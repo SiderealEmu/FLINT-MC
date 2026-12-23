@@ -3227,6 +3227,8 @@ impl Play {
                     });
                 }
             }
+            // The game has no emotes here.
+            Event::Emote { .. } => {}
             Event::SwingFor { id, .. } => {
                 if *id != self.id && self.entities.contains(id) {
                     self.c.send(cb::SWING_ANIMATION, |b| {
@@ -4126,10 +4128,11 @@ impl Play {
                     self.game_event(8, t);
                 }
             }
-            Event::GameMode(g) => {
-                self.gamemode = *g;
-                self.flight.game_mode(*g);
-                let g = *g as f32;
+            Event::GameMode { mode, lands } => {
+                self.gamemode = *mode;
+                self.flight.game_mode(*mode);
+                self.flight.flying &= !lands;
+                let g = *mode as f32;
                 self.c.send(cb::GAME_EVENT, |b| {
                     b.u8(3); // change game mode
                     b.f32_be(g);

@@ -131,10 +131,11 @@ pub enum MobUpdate {
         /// Where the mob is now (its move is sent later).
         at: Option<[f64; 3]>,
     },
-    /// Swung an arm (0 main hand, 3 off hand as Java `ANIMATE` actions).
+    /// Swung an arm.
     Swing {
         id: i32,
-        action: u8,
+        offhand: bool,
+        motion: crate::game::sim::arm::Motion,
     },
     /// Who rides the mob now. `seats`: each passenger's place on it in the mob's own frame
     /// (seat minus the passenger's attachment point; Bedrock seat offsets), filled in by the

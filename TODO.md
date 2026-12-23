@@ -406,6 +406,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Skins across editions: Java skins and capes shown to Bedrock players, and Bedrock skins
   to Java players (Java only accepts skins signed by Mojang, so they are signed once through
   MineSkin; see [docs/skins.md](docs/skins.md))
+- [x] Cross-save: players link their Java and Bedrock accounts with `/link` and have one save on
+  both; `cross_save` in flint.toml or `/crosssave on|off` turns it off (see
+  [docs/cross-save.md](docs/cross-save.md)). Tested with scripted clients in offline mode; linking
+  two real accounts still needs trying.
 
 ## Commands and data packs
 
@@ -443,10 +447,12 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
-- [x] Commands compared with vanilla by random input: about 47,000 random commands and 17,000
+- [x] Commands compared with vanilla by random input: about 50,000 random commands and 17,000
   half-typed ones for tab completion (`tools/parity/command_fuzz.py`), with the same answers,
   mistakes and effects on the world, players and scores
-- [x] Commands typed by a player, about 1,100 at random, with every packet that player and another
+- [x] Entity and block entity data with a part that is wrong, 24,000 at random, read as vanilla reads
+  it (`tools/parity/typed_data.py -r`)
+- [x] Commands typed by a player, about 3,000 at random, with every packet that player and another
   one are sent compared with vanilla (`tools/parity/typed_fuzz.py`)
 - [x] Functions compared with vanilla by random data packs (`tools/parity/function_fuzz.py`):
   `return`, `return run`, `execute if function`, macros, tags, stores, forks, schedules, limits
@@ -567,6 +573,13 @@ side ([guide](plugin-sdk/README.md)).
   the blocks of a plugin that is missing. Tested with scripted clients.
 - [x] `/plugins times`: how much of each tick every plugin takes and what for, and a line in
   the log when one of them slows the game down
+- [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
+  `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
+- [x] Plugins' commands with parts (numbers, players, places, items, lists of names of their own): shown,
+  completed and checked on both editions, and used like the game's own in functions, command blocks
+  and behind `/execute` (API 0.87); `/plugins`, `/perm` and plugins' items and blocks in the game's
+  commands are completed too
+- [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
 - [x] Item events and calls: dropping, picking up, eating, swapping hands; inventories,
@@ -658,6 +671,7 @@ side ([guide](plugin-sdk/README.md)).
   crafters fill and empty the chests on a structure that lets them (API 0.84; tried with scripted
   clients only)
 - [ ] Mobs that find their way on moving structures
+- [x] Bedrock players see each other's emotes, and plugins hear of them (API 0.86; tried with scripted clients only)
 - [x] What lies flat, of a plugin's own: rugs and other sheets, pressure plates and rails that work as
   vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
   has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.
@@ -671,7 +685,8 @@ side ([guide](plugin-sdk/README.md)).
   (API 0.77). Tested with scripted clients.
 - [x] Names of what plugins add, texts of their own and the game's names of things in each player's
   language, on both editions (API 0.78). Tested with scripted clients.
-- [ ] What the server says in the chat (deaths, commands) in each Bedrock player's language
+- [x] What the server says (command answers, deaths, kicks, titles, scoreboards, boss bars, names of
+  things and mobs) in each Bedrock player's language. Tested with scripted clients.
 - [x] Plugins that break many blocks for a player (a whole tree) so that other plugins are asked
   about each, mobs from spawners that stay known as such after their chunk was put away, and the
   boxes of any block (API 0.58). Tested with scripted clients.

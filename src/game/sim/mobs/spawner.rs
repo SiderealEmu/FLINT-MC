@@ -155,6 +155,12 @@ impl Sim {
         Level { seed: self.world.seed(), sea_level: self.world.sea_level(), worldgen: false }
     }
 
+    /// How far out mobs may come: `canSpawnEntitiesInChunk` asks whether a chunk is held for ticking, which goes by
+    /// the view distance. Past a shorter simulation distance they come too, and stand still.
+    fn spawn_reach(&self) -> i32 {
+        self.s.simulation_distance.max(self.s.view_distance)
+    }
+
     /// The chunks around players count how long somebody has been near
     /// (`ServerChunkCache.tickSpawningChunk`): what makes monsters stronger where people live.
     /// Vanilla adds one each tick; 20 a second come to the same, for difficulty grows over 50 hours.
@@ -164,7 +170,7 @@ impl Sim {
             return;
         }
         let at: Vec<[f64; 3]> = self.players.values().filter(|p| p.gamemode != 3).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]).collect();
-        let reach = SPAWN_CHUNKS.min(self.s.simulation_distance + 1);
+        let reach = SPAWN_CHUNKS.min(self.spawn_reach() + 1);
         let chunk_of = |p: &[f64; 3]| ((p[0].floor() as i32) >> 4, (p[2].floor() as i32) >> 4);
         for c in ChunkSet::around(at.iter().map(chunk_of), reach).iter() {
             if at.iter().any(|&p| State::euclid_sqr(c, p) < 16384.0) {
@@ -198,7 +204,7 @@ impl Sim {
         let n = players.len();
         let players = Nearby::new(players);
         let counted = ChunkSet::around(counting, SPAWN_CHUNKS);
-        let view = self.s.simulation_distance;
+        let view = self.spawn_reach();
         let mut st = State {
             chunk_count: counted.len() as i32,
             counts: [0; 8],

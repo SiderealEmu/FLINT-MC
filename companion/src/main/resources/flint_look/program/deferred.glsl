@@ -4,6 +4,7 @@
 #include "/lib/shadow.glsl"
 #include "/lib/light.glsl"
 #include "/lib/water.glsl"
+#include "/lib/depth.glsl"
 /*
 const int colortex0Format = RGBA16F;
 const int colortex1Format = RGBA16;
@@ -17,9 +18,6 @@ const float eyeBrightnessHalflife = 6.0;
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
 uniform sampler2D colortex2;
-uniform sampler2D depthtex0;
-uniform sampler2D depthtex1;
-uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferProjection;
 uniform vec3 cameraPosition;
 uniform float frameTimeCounter;
@@ -34,11 +32,6 @@ in vec2 uv;
 layout(location = 0) out vec4 color;
 layout(location = 1) out vec4 own; // the picture itself: what metal mirrors has its colour
 
-vec3 viewAt(vec2 at, float depth) {
-    vec4 v = gbufferProjectionInverse * vec4(vec3(at, depth) * 2.0 - 1.0, 1.0);
-    return v.xyz / v.w;
-}
-
 // Dark where surfaces meet: how much of the half sphere above is filled by what is near.
 float corners(vec3 view, vec3 n, float noise) {
     float reach = min(1.1 / -view.z, 0.25), sum = 0.0;
@@ -46,7 +39,7 @@ float corners(vec3 view, vec3 n, float noise) {
     for (int i = 0; i < 8; i++) {
         float a = (float(i) + noise) * 2.39996, r = (float(i) + noise + 0.2) / 8.2;
         vec2 at = uv + vec2(cos(a), sin(a)) * r * reach * shape;
-        vec3 to = viewAt(at, texture(depthtex1, at).r) - view;
+        vec3 to = behindClear(at).xyz - view;
         float far = length(to);
         sum += max(dot(to / max(far, 1e-3), n) - 0.12, 0.0) * (1.0 - smoothstep(0.2, 1.4, far));
     }
@@ -68,11 +61,11 @@ vec3 stars(vec3 dir) {
 void main() {
     vec4 there = texture(colortex0, uv);
     own = vec4(toLinear(there.rgb), 1.0);
-    float depth = texture(depthtex0, uv).r;
-    vec3 view = viewAt(uv, depth);
+    vec4 place = inFront(uv);
+    vec3 view = place.xyz;
     vec3 player = (gbufferModelViewInverse * vec4(view, 1.0)).xyz;
     vec3 dir = normalize(mat3(gbufferModelViewInverse) * view);
-    if (depth >= 1.0) {
+    if (place.w == 0.0) {
         #ifdef HAS_SUN
         vec3 c = skyColor(dir);
         vec3 sun = mat3(gbufferModelViewInverse) * normalize(sunPosition);
