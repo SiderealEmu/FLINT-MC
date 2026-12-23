@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.63.0;
+package flint:plugin@0.64.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2431,6 +2431,81 @@ interface types {
         last,
     }
 
+    // ----- borders, light, places and advancements -----
+
+    /// The border of a dimension, or one that a player has for themself (`get-border`).
+    record border {
+        /// Its middle.
+        center-x: f64,
+        center-z: f64,
+        /// How far it is from one side to the other, in blocks: 1 to 59999968.
+        size: f64,
+        /// Whether it grows or closes in from there.
+        moves: option<border-move>,
+        /// How near to it a player's screen turns red, in blocks, and how many ticks before a
+        /// border that closes in is there.
+        warning-blocks: u32,
+        warning-ticks: u32,
+        /// How far past it one may be without harm, in blocks, and the harm for each block
+        /// further out.
+        safe-blocks: f64,
+        damage-per-block: f64,
+    }
+
+    /// A border on its way to another size.
+    record border-move {
+        to: f64,
+        /// How many ticks it has left.
+        ticks: u32,
+    }
+
+    /// How light it is somewhere, each 0 to 15 (`light`).
+    record light-level {
+        /// From torches, lava and the like.
+        block: u8,
+        /// From the sky, as at noon.
+        sky: u8,
+        /// Both together as mobs and plants feel them now: the sky's light is less at night
+        /// and in bad weather.
+        now: u8,
+    }
+
+    /// What to look for (`find-place`).
+    enum place-kind {
+        structure,
+        biome,
+    }
+
+    /// What `find-place` found.
+    record found-place {
+        /// The structure's or biome's id, `minecraft:village_plains`.
+        id: string,
+        /// Where: a structure's `y` says nothing (0).
+        pos: block-pos,
+    }
+
+    /// An advancement the server knows (`advancements`).
+    record advancement {
+        id: string,
+        /// Its title and description as plain text.
+        title: string,
+        description: string,
+        /// The advancement it follows on; none: it is the first of its tab.
+        parent: option<string>,
+        /// The names of its steps (criteria).
+        criteria: list<string>,
+        /// Whether players only see it once they have it.
+        hidden: bool,
+    }
+
+    /// How far a player is with an advancement (`get-advancement`).
+    record advancement-progress {
+        done: bool,
+        /// The steps they have, and those they have not.
+        has: list<string>,
+        lacks: list<string>,
+    }
+
     // ----- the network and the database -----
 
     /// A request to a web service (see `http-send` in `server`).
@@ -2502,7 +2577,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info};
+    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -2851,6 +2926,33 @@ interface server {
     set-experience: func(player: s32, level: s32, progress: f32);
     /// Add experience points (negative takes them away).
     give-experience: func(player: s32, points: s32);
+
+    /// Where a player comes back after a death: the bed, anchor or place it was set to. None:
+    /// they come back at the world's spawn.
+    respawn-point: func(player: s32) -> option<location>;
+    /// Set it to any place that is safe to stand on, bed or not; none forgets it.
+    set-respawn-point: func(player: s32, to: option<location>) -> result<_, string>;
+
+    // ----- statistics and advancements -----
+
+    /// One of a player's statistics, as vanilla counts them: `kind` is `mined` (blocks),
+    /// `crafted`, `used`, `broken`, `picked_up`, `dropped` (items), `killed`, `killed_by`
+    /// (kinds of entity) or `custom` (`play_time`, `jump`, `walk_one_cm`, `deaths`...), and
+    /// `what` the block, item, entity or name.
+    statistic: func(player: s32, kind: string, what: string) -> result<s32, string>;
+    /// All that are not 0: kind, what, count.
+    statistics: func(player: s32) -> list<tuple<string, string, s32>>;
+    set-statistic: func(player: s32, kind: string, what: string, value: s32) -> result<_, string>;
+    /// The advancements players see in their screen, data packs' included. (Those without a
+    /// title, which teach recipes, are left out here; the functions below know them too.)
+    advancements: func() -> list<advancement>;
+    /// How far a player is with one.
+    get-advancement: func(player: s32, id: string) -> result<advancement-progress, string>;
+    /// Give a player an advancement with its rewards, or one step of it (`criterion`). False:
+    /// they had it.
+    grant-advancement: func(player: s32, id: string, criterion: option<string>) -> result<bool, string>;
+    /// Take it, or one step of it, away again. False: they did not have it.
+    revoke-advancement: func(player: s32, id: string, criterion: option<string>) -> result<bool, string>;
 
     // ----- status effects (players and mobs) -----
 
@@ -3251,6 +3353,16 @@ interface server {
     side-redstone-power: func(pos: block-pos, side: direction) -> u8;
     /// The biome at a position, `minecraft:plains`.
     biome: func(pos: block-pos) -> string;
+    /// Make the biome another between two corners (both included; up to 32768 blocks, as the
+    /// game rule `max_block_modifications` has it). Gives how many blocks changed.
+    set-biome: func(%from: block-pos, to: block-pos, biome: string) -> result<u32, string>;
+    /// How light it is at a position; none where not loaded.
+    light: func(pos: block-pos) -> option<light-level>;
+    /// Look for the nearest structure or biome: an id (`minecraft:village_plains`) or a tag
+    /// (`#minecraft:village`), as `/locate` does. That can take a while, so it is done in the
+    /// background while the game goes on: the answer comes to `on-place-found` with the number
+    /// this returns. Up to 4 at a time.
+    find-place: func(near: block-pos, kind: place-kind, what: string) -> result<u32, string>;
     /// Whether the chunk holding a position is loaded.
     is-loaded: func(pos: block-pos) -> bool;
     /// Ask for a chunk to be read, or generated if it never was, without anyone going
@@ -3319,6 +3431,21 @@ interface server {
 
     /// The world's spawn point.
     spawn-location: func() -> location;
+    set-spawn-location: func(to: location) -> result<_, string>;
+    /// The border of a dimension.
+    get-border: func(dimension: dimension) -> option<border>;
+    /// Change it. Where it goes on moving (`moves`), it does so from `size`.
+    set-border: func(dimension: dimension, border: border) -> result<_, string>;
+    /// The border a player has for themself, if any.
+    player-border: func(player: s32) -> option<border>;
+    /// Give a player a border of their own in the dimension they are in: they see it, are stopped
+    /// and harmed by it and cannot build past it, in place of the dimension's. In other dimensions
+    /// they have those dimensions' borders. None, or leaving the server, ends it.
+    set-player-border: func(player: s32, border: option<border>) -> result<_, string>;
+    /// What a loot table gives (`minecraft:chests/simple_dungeon`, `minecraft:entities/zombie`, a
+    /// data pack's own), rolled as if at that place. `who`: the entity it is about (who opens
+    /// the chest, or who died). The items go nowhere: that is up to the plugin.
+    roll-loot: func(table: string, at: location, who: option<s32>, luck: f32) -> result<list<item-stack>, string>;
     /// The time of day in ticks: 0 sunrise, 6000 noon, 12000 sunset, 18000 midnight.
     time-of-day: func() -> u32;
     set-time-of-day: func(ticks: u32);
@@ -3517,7 +3644,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, announcement, teleport-cause, weather, structure-click, reply};
+    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
 
     // ----- players coming and going -----
 
@@ -3840,6 +3967,9 @@ interface events {
     /// that call returned): here is the answer, or why there is none (the host could not
     /// be reached, it took too long, the answer was too big).
     on-http-response: func(request: u32, response: result<http-response, string>) -> outcome;
+    /// What this plugin looked for with `find-place` (`request` is the number that call
+    /// returned); none: there is no such place near enough.
+    on-place-found: func(request: u32, found: option<found-place>) -> outcome;
     /// News from a web socket this plugin opened (`socket` is the number `socket-open` gave):
     /// it is open, a message came, or it is closed. Messages come in the order they were sent, up
     /// to 4 MiB each.

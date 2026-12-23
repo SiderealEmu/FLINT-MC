@@ -40,6 +40,8 @@
 # With the bridge plugin (plugin-sdk/examples/bridge) too, it is the service at the other end of
 # the plugin's web socket.
 # With the hunt plugin (plugin-sdk/examples/hunt) too, it looks for gold that only it is shown.
+# With the scout plugin (plugin-sdk/examples/scout) too, it looks for places, makes a camp and
+# gets a world border of its own.
 # With the arena plugin (plugin-sdk/examples/arena) too, it goes into worlds made and thrown
 # away on the spot, and back.
 # With the bakery plugin (plugin-sdk/examples/bakery) too, it looks after the plugins as an
@@ -52,7 +54,7 @@
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
-# The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, worlds and care;
+# The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, scout, worlds and care;
 # all of them when none is named (beetle and cart are pieces of gems). Each needs only what it names, so with a server each they can run at the same time.
 import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
@@ -4950,6 +4952,82 @@ def worlds(op, user, out):
     op.run('effect clear PlugOp')   # (/wild lets one fall slowly)
     return op, user
 
+def scout(op, user):
+    """The scout plugin: the nearest places, what the game counts, a camp, and a world border that
+    one player has for themself."""
+    INITIALIZE_BORDER, CHUNKS_BIOMES = 45, 14
+    fy, x, z = -60, 340, 340
+    there = 'tp %s %d.5 %d %d.5 0 0'
+    op.run('gamemode creative'); op.run(f'fill {x - 9} {fy} {z - 9} {x + 9} {fy + 4} {z + 9} minecraft:air')
+    op.run(there % ('PlugOp', x, fy, z), 1.0); op.run(there % ('PlugUser', x, fy, z), 1.0); user.pump(0.5)
+    op.run('clear')
+
+    plain = lambda lines: [re.sub('§.', '', l) for l in lines]
+    # The search runs beside the game: the answer comes a moment after the command's own.
+    def find(kind, what, secs=20.0):
+        op.run(f'find {kind} {what}', 0.1)
+        wait(op, ' blocks to the ', secs) if not any('no ' in c for c in op.chat) else None
+        return plain(op.chat)
+    r = find('biome', 'minecraft:plains')
+    expect(r == ['Looking for minecraft:plains...', f'minecraft:plains is 0 blocks to the east, at {x} {z}'], f'a plugin looks for the nearest biome ({r})')
+    said = ' '.join(op.run('locate structure #minecraft:village', 3.0))
+    at = re.search(r'\[?(-?\d+), ~, (-?\d+)', said)
+    r = find('structure', '#minecraft:village')
+    expect(bool(at) and len(r) == 2 and r[1].startswith('minecraft:village_') and r[1].endswith(f'at {at[1]} {at[2]}'), f'and the nearest structure, which is the one /locate finds ({r}, {said})')
+    r = plain(op.run('find structure minecraft:cheese')) + plain(op.run('find biome #minecraft:cheese'))
+    expect(r == ['there is no structure minecraft:cheese', 'there is no tag #minecraft:cheese'], f'what is not there cannot be looked for ({r})')
+
+    # What the game counts.
+    op.run('advancement revoke PlugOp everything'); op.run('advancement grant PlugOp only minecraft:story/root')
+    r = plain(op.run('record', 1.0))
+    counted = re.match(r'(\d+) blocks mined, (\d+) mobs killed, (\d+) blocks walked$', r[0]) if r else None
+    expect(counted and len(r) == 2 and re.match(r'1 of 1\d\d advancements; next: Stone Age$', r[1]), f'a plugin reads statistics and advancements ({r})')
+
+    # A camp: another biome, things from a loot table, and the place one comes back to.
+    op.pk.clear(); user.pk.clear()
+    r = plain(op.run('camp', 1.0)); user.pump(0.3)
+    unpacked = [int(m[1]) for m in (re.match(r'You unpack (\d+) things', l) for l in r) if m]
+    expect('This is your camp: you come back here' in r and 'The land round it is a cherry grove now' in r and len(unpacked) == 1 and unpacked[0] > 0, f'/camp says what it does ({r})')
+    expect(op.got(CHUNKS_BIOMES) and user.got(CHUNKS_BIOMES) and passed(op, f'if biome {x + 8} {fy} {z - 8} minecraft:cherry_grove') and passed(op, f'unless biome {x + 9} {fy} {z} minecraft:cherry_grove'),
+           'the land round it is another biome, for whoever is near')
+    have = number(op.run('clear PlugOp * 0'))
+    expect(have >= unpacked[0] > 0, f'what a village chest holds is in the inventory ({have}, {unpacked})')
+    r = plain(op.run('camp', 0.8))
+    expect(not any('unpack' in l or 'cherry' in l for l in r), f'but only once ({r})')
+    op.run(f'tp PlugOp {x + 60} {fy} {z}', 0.8)
+    op.run('kill PlugOp', 0.5); op.send(12, vi(0)); op.pump(1.5)
+    expect(op.pos and all(abs(a - b) < 0.2 for a, b in zip(op.pos, (x + 0.5, fy, z + 0.5))), f'who dies comes back to the camp ({op.pos})')
+    op.run('spawnpoint PlugOp 0 -60 0')
+
+    # A border of one's own.
+    borders = lambda bot: [struct.unpack('>dddd', d[:32]) for d in bot.got(INITIALIZE_BORDER)]
+    op.run(there % ('PlugOp', x, fy, z), 0.6); op.pk.clear(); user.pk.clear()
+    r = list(op.run('ring 20 1', 0.3)); user.pump(0.2)
+    mine, theirs = borders(op), borders(user)
+    expect(mine == [(x + 0.5, z + 0.5, 20.0, 4.0)] and not theirs, f'/ring gives one player a border that closes in ({r}, {mine}, {theirs})')
+    op.pump(1.2)
+    # (Who is in creative mode is believed, as on vanilla: the game itself stops them.)
+    op.run('gamemode survival'); op.run('gamemode survival PlugUser')
+    op.move(x + 1.5, fy, z + 0.5); op.pump(0.3)
+    inside = op.pos[0]
+    op.move(x + 6.5, fy, z + 0.5); op.pump(0.5)
+    user.move(x + 1.5, fy, z + 0.5); user.pump(0.3); user.move(x + 6.5, fy, z + 0.5); user.pump(0.5)
+    where = [re.search(r'\[(-?[\d.]+)d', ' '.join(op.run(f'data get entity {n} Pos'))) for n in ('PlugOp', 'PlugUser')]
+    where = [float(m[1]) for m in where if m]
+    expect(inside == x + 1.5 and len(where) == 2 and where[0] < x + 3.2 and where[1] == x + 6.5, f'they cannot walk out of it, and others walk about ({inside}, {where})')
+    op.run('gamemode creative'); op.run('gamemode creative PlugUser')
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:stone 8'); op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    for dx in (1, 4): op.use_on(x + dx, fy - 1, z + 1, 1); op.pump(0.4)
+    built = [passed(op, f'if block {x + dx} {fy} {z + 1} minecraft:stone') for dx in (1, 4)]
+    expect(built == [True, False], f'and build inside only ({built})')
+    op.pk.clear()
+    r = list(op.run('ring off', 0.5))
+    expect(r == ['The ring is gone'] and len(borders(op)) == 1 and borders(op)[0][2] > 1e7, f'/ring off gives them the world\'s again ({r}, {borders(op)})')
+    op.move(x + 6.5, fy, z + 0.5); op.pump(0.4)
+    expect(op.pos[0] == x + 6.5, f'and they walk on ({op.pos})')
+    op.run('clear'); op.run('advancement revoke PlugOp everything')
+    op.run(f'fill {x - 9} {fy} {z - 9} {x + 9} {fy + 4} {z + 9} minecraft:air'); user.run('spawn', 0.2); op.run('spawn', 0.2)
+
 def hunt(op, user, out):
     """The hunt plugin's gold, which only the player who looks for it is shown, and their words."""
     fy, x, z = -60, 300, 300
@@ -5125,7 +5203,8 @@ def main():
     has_arena = any('arena' in x for x in r)
     has_bridge = any('bridge' in x for x in r)
     has_hunt = any('hunt' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt
+    has_scout = any('scout' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -5133,7 +5212,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'worlds', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'worlds', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -5189,6 +5268,8 @@ def main():
         news(op)
     if has_hunt and 'hunt' in parts:
         hunt(op, user, out)
+    if has_scout and 'scout' in parts:
+        scout(op, user)
     if has_arena and 'worlds' in parts:
         op, user = worlds(op, user, out)
 

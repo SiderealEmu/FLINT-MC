@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.63.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.64.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -258,6 +258,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_message` | another plugin published a message | |
 | `on_ask` | another plugin asks this one something and waits for the answer (see [asking another plugin](#asking-another-plugin)) | `Reply` is the answer |
 | `on_http_response`, `on_socket` | an answer to a web request, or news from a web socket (see [web requests](#web-requests)) | |
+| `on_place_found` | the nearest structure or biome a plugin looked for (see [records, borders and finding places](#records-borders-and-finding-places)) | |
 
 Return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
 plugins handle the same event, they are asked in file-name order and the first `Cancel`
@@ -372,6 +373,10 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `set_list_order`, `set_name_tag`,
   `open_inventory`, `open_workstation`, `open_disposal`, and `known_players` and
   `get_away_player` for those who are not here: see "Looking after players" below.
+- **What the game counts, and where things are:** `statistic` and `set_statistic`,
+  `advancements`, `get_advancement`, `grant_advancement` and `revoke_advancement`,
+  `respawn_point`, `player_border` and `set_player_border`; `find_place`, `set_biome`, `light`,
+  `roll_loot`, `get_border` and `set_border`: see "Records, borders and finding places" below.
 - **Text:** `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
   answer whoever ran the current command (a player or the console). Text is a plain string
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
@@ -463,8 +468,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **Lines:** `raycast(start, direction, distance, stops, ignore)` finds the first block or
   entity on a line, with the point where it meets it and the side of the block.
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
-  `set_weather`, `game_rule` and `set_game_rule`, `spawn_location`, `explode`,
-  `strike_lightning`, `play_sound`, `stop_sound`, `spawn_particle`.
+  `set_weather`, `game_rule` and `set_game_rule`, `spawn_location` and `set_spawn_location`,
+  `explode`, `strike_lightning`, `play_sound`, `stop_sound`, `spawn_particle`.
 - **Server:** `get_server_info` (versions, seed, view distance, player limit) and
   `plugins` (what else is loaded).
 - **Commands:** `register_command` (or the `Command` builder) adds a command to both
@@ -678,6 +683,68 @@ player.join_team("arena.red")?;
 - Bedrock knows no teams of its own: its players see the colours and the words around the
   names, and the rules hold for them too, but for who sees which name: there, a name is
   hidden from everybody or from nobody.
+
+### Records, borders and finding places
+
+**Statistics** are what the game counts for each player, as in Java's statistics screen. The
+kinds are `mined` (blocks), `crafted`, `used`, `broken`, `picked_up` and `dropped` (items),
+`killed` and `killed_by` (kinds of entity), and `custom` for the rest (`play_time`, `jump`,
+`walk_one_cm`, `deaths`...). **Advancements** are those of the game and of data packs:
+
+```rust
+let stone = p.statistic("mined", "minecraft:stone");
+let hours = p.statistic("custom", "play_time") / 72_000;
+p.set_statistic("custom", "jump", 0)?;
+for (kind, what, count) in server::statistics(p.id) { /* all that are not 0 */ }
+
+if !p.has_advancement("minecraft:story/mine_diamond") { /* ... */ }
+p.grant_advancement("mypack:welcome")?;                  // with its toast and its rewards
+p.grant_step("minecraft:adventure/adventuring_time", "minecraft:plains")?;
+for a in server::advancements() { /* a.id, a.title, a.parent, a.criteria */ }
+```
+
+An advancement of the plugin's own is a file (`data/<plugin>/advancement/welcome.json`): see
+[data pack files](#world-generation-and-other-data-pack-files). Bedrock players have no
+advancements screen: they get the message in the chat and the rewards.
+
+**Where players come back:** `p.set_respawn_point(Some(location))` works without a bed there, and
+`None` sends them to the world's spawn, which is `server::set_spawn_location(location)`.
+
+**Borders** are the world border of a dimension, or one that a single player has in its place:
+
+```rust
+Dimension::Overworld.set_border(Border::around(0.0, 0.0, 2000.0))?;                 // for all
+let ring = Border::around(x, z, 200.0).moving_to(20.0, 5 * 60 * 20).harm(1.0, 0.0); // 5 minutes
+p.set_border(Some(ring))?;                                                          // for p only
+p.set_border(None)?;
+```
+
+Bedrock's own game has no world border: Flint shows its players a wall that they cannot walk
+through either. A player's own border holds in the dimension they were in when they got it, is
+what they see, are stopped and harmed by, and cannot build past, and ends when they leave or the
+plugins stop. Mobs, arrows and blocks go by the dimension's.
+
+**Finding places:** the nearest structure or biome, or the nearest of a tag. This can take
+seconds, so it goes on in the background, and the answer comes later:
+
+```rust
+self.search = p.location.block().find_structure("#minecraft:village")?;
+
+fn on_place_found(&mut self, request: u32, found: Option<FoundPlace>) -> Outcome {
+    // found.id: "minecraft:village_plains"; found.pos (a structure's y says nothing)
+    Outcome::Allow
+}
+```
+
+A search asks what the world generator would build, so it finds land nobody has been to, as
+`/locate` does. A plugin can have four under way.
+
+**The land:** `server::set_biome(from, to, "minecraft:cherry_grove")` changes the biome of a box
+of blocks (its colours and weather, and which mobs come), `pos.light()` says how light it is from
+torches, from the sky, and as a mob feels it now, and `server::roll_loot(table, location, who,
+luck)` gives what a chest, a mob or a data pack's own table would hold.
+
+The [`scout`](examples/scout/src/lib.rs) example has a command for each of these.
 
 ### Looking after players
 
@@ -3018,6 +3085,8 @@ The [`examples/`](examples) folder shows all of this.
   `/wild <seed>`, a world like the overworld with another seed.
 - [`hunt`](examples/hunt/src/lib.rs) hides gold that only the player who typed `/hunt` sees,
   under words that only they can read.
+- [`scout`](examples/scout/src/lib.rs) is for explorers: the way to the nearest village, a record
+  of what one has done, a camp to come back to, and a border that closes in on one player only.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest

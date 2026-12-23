@@ -536,6 +536,7 @@ impl Sim {
     pub(super) fn stop_plugins(&mut self, in_use: &[Dim]) {
         self.with_plugins(|rt, h| rt.disable_all(h));
         self.plugin_screens_clear();
+        self.end_own_borders();
         // (Half a copy of a world would be thrown away at the next start.)
         while self.plugins.copies.iter().any(|&d| self.worlds.copying(d)) {
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -674,7 +675,7 @@ impl Sim {
 
     /// Make a dimension the active level if it is open (plugins that only look do not
     /// open a dimension nobody has been to).
-    fn plug_peek(&mut self, d: pl::Dimension) -> bool {
+    pub(super) fn plug_peek(&mut self, d: pl::Dimension) -> bool {
         let d = game_dim(d);
         let open = self.open_levels().contains(&d);
         if open {
@@ -685,7 +686,7 @@ impl Sim {
 
     /// Make a dimension the active level, opening it if nobody was there yet. One of vanilla's
     /// that the world was made without stays closed.
-    fn plug_enter(&mut self, d: pl::Dimension) -> Result<Dim, String> {
+    pub(super) fn plug_enter(&mut self, d: pl::Dimension) -> Result<Dim, String> {
         let d = game_dim(d);
         if !d.there() {
             return Err(format!("this world has no {}", d.key()));
@@ -3571,6 +3572,74 @@ impl pl::Host for Sim {
     fn spawn_location(&self) -> pl::Location {
         let ((x, y, z), at) = (self.world.spawn(), self.world.spawn_point());
         pl::Location { dimension: api_dim(at.dim), x, y, z, yaw: at.yaw, pitch: at.pitch }
+    }
+
+    fn set_spawn_location(&mut self, to: pl::Location) -> Result<(), String> {
+        self.plug_set_spawn(to)
+    }
+
+    fn border(&self, dimension: pl::Dimension) -> Option<pl::Border> {
+        self.plug_border(dimension)
+    }
+
+    fn set_border(&mut self, dimension: pl::Dimension, border: &pl::Border) -> Result<(), String> {
+        self.plug_set_border(dimension, border)
+    }
+
+    fn player_border(&self, id: i32) -> Option<pl::Border> {
+        self.plug_player_border(id)
+    }
+
+    fn set_player_border(&mut self, id: i32, border: Option<&pl::Border>) -> Result<(), String> {
+        self.plug_set_player_border(id, border)
+    }
+
+    fn roll_loot(&mut self, table: &str, at: pl::Location, who: Option<i32>, luck: f32) -> Result<Vec<pl::ItemStack>, String> {
+        self.plug_roll_loot(table, at, who, luck)
+    }
+
+    fn find_place(&mut self, near: pl::BlockPos, kind: pl::PlaceKind, what: &str) -> Result<pl::Finder, String> {
+        self.plug_find_place(near, kind, what)
+    }
+
+    fn set_biome(&mut self, from: pl::BlockPos, to: pl::BlockPos, biome: &str) -> Result<u32, String> {
+        self.plug_set_biome(from, to, biome)
+    }
+
+    fn light(&mut self, pos: pl::BlockPos) -> Option<pl::LightLevel> {
+        self.plug_light(pos)
+    }
+
+    fn respawn_point(&self, id: i32) -> Option<pl::Location> {
+        self.plug_respawn_point(id)
+    }
+
+    fn set_respawn_point(&mut self, id: i32, to: Option<pl::Location>) -> Result<(), String> {
+        self.plug_set_respawn_point(id, to)
+    }
+
+    fn statistic(&self, id: i32, kind: &str, what: &str) -> Result<i32, String> {
+        self.plug_statistic(id, kind, what)
+    }
+
+    fn statistics(&self, id: i32) -> Vec<(String, String, i32)> {
+        self.plug_statistics(id)
+    }
+
+    fn set_statistic(&mut self, id: i32, kind: &str, what: &str, value: i32) -> Result<(), String> {
+        self.plug_set_statistic(id, kind, what, value)
+    }
+
+    fn advancements(&mut self) -> Vec<pl::Advancement> {
+        self.plug_advancements()
+    }
+
+    fn advancement(&mut self, id: i32, advancement: &str) -> Result<pl::AdvancementProgress, String> {
+        self.plug_advancement(id, advancement)
+    }
+
+    fn set_advancement(&mut self, id: i32, advancement: &str, step: Option<&str>, has: bool) -> Result<bool, String> {
+        self.plug_set_advancement(id, advancement, step, has)
     }
 
     fn time_of_day(&self) -> u32 {

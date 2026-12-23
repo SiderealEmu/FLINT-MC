@@ -2584,6 +2584,45 @@ async function news(c, run, eye, me) {
   await run('/clear')
 }
 
+// What the game counts and where things are (API 0.64), with the scout plugin. The border one player
+// has is a wall of barriers on Bedrock, which has no world border of its own.
+async function scout(c, run, eye) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const texts = () => (c.got.text || []).map(t => (t.message || '').replace(/§./g, ''))
+  await run('/gamemode creative'); await run('/clear')
+  await run(`/fill ${fx - 9} ${fy} ${fz - 9} ${fx + 9} ${fy + 2} ${fz + 9} air`); await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`, 600)
+  for (let i = 0; i < 4; i++) { input(c, eye); await sleep(50) }
+  c.got.text = []
+  let r = (await run('/find biome minecraft:plains', 700)).map(t => t.replace(/§./g, ''))
+  const all = [...r, ...texts()]
+  check('a plugin finds the nearest biome for a Bedrock player', all.some(t => t.includes(`minecraft:plains is 0 blocks to the east, at ${fx} ${fz}`)), short(all))
+  r = (await run('/record', 700)).join(' ')
+  check('and tells what they have done', /\d+ blocks mined, \d+ mobs killed, \d+ blocks walked/.test(r) && /\d+ of 1\d\d advancements/.test(r), r)
+  r = (await run('/camp', 700)).join(' ')
+  const grove = await run(`/execute if biome ${fx + 8} ${fy} ${fz} minecraft:cherry_grove`)
+  check('/camp works for them', r.includes('This is your camp') && r.includes('You unpack') && grove.some(t => t.includes('Test passed')), short([r, grove]))
+  await run('/clear')
+
+  const walls = () => {
+    const at = new Map()
+    for (const p of c.got.update_block || []) if ((p.layer || 0) === 0) at.set([p.position.x, p.position.y, p.position.z].join(' '), p.block_runtime_id)
+    return [...at].filter(([, b]) => b === blockHash('minecraft:barrier')).map(([p]) => p)
+  }
+  const ticks = async n => { for (let i = 0; i < n; i++) { input(c, eye); await sleep(50) } }
+  c.got.update_block = []; c.got.player_fog = []
+  r = (await run('/ring 9 1', 100)).join(' ')
+  await ticks(40)
+  // Closed in on four blocks: the walls stand on the third block to each side of the middle.
+  const stand = walls(), fog = (c.got.player_fog || []).length
+  const side = (dx, dz) => stand.includes([fx + dx, fy, fz + dz].join(' '))
+  check('a border of their own stands round them as barriers', r.includes('closes in on you') && side(3, 0) && side(-3, 0) && side(0, 3) && side(0, -3) && !side(1, 0) && !side(5, 0) && fog > 0,
+    short([r, stand.length, stand.slice(0, 12), fog]))
+  r = (await run('/ring off', 300)).join(' ')
+  await ticks(10)
+  check('/ring off takes them away again', r.includes('The ring is gone') && walls().length === 0, short([r, walls().slice(0, 8)]))
+  await run('/clear'); await run('/spawnpoint BedPlug 0 -60 0')
+}
+
 // What only one player sees (API 0.61), with the hunt plugin: gold that is not there, and words.
 async function hunt(c, run, eye, me) {
   const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
@@ -2856,6 +2895,7 @@ async function main() {
   if (has('staff')) await staff(c, run)
   if (has('herald')) await news(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('hunt')) await hunt(c, run, eye, BigInt(start.runtime_entity_id))
+  if (has('scout')) await scout(c, run, eye)
   if (has('arena')) await worlds(c, run)
   if (has('bakery')) await care(c, run, cmds)
 

@@ -4,6 +4,7 @@
 use crate::nbt::Tag;
 use std::sync::Arc;
 use crate::text::Text;
+use crate::world::border::Edges;
 use uuid::Uuid;
 
 /// Title screen parts (`/title`).
@@ -141,10 +142,14 @@ pub struct TeamInfo {
     pub suffix: Text,
 }
 
-/// World border changes (Java only: Bedrock has no world border).
+/// World border changes (Bedrock clients have no world border: the connection makes one,
+/// bedrock/conn/border.rs).
 #[derive(Debug, Clone)]
 pub enum BorderOp {
-    Init { center: [f64; 2], old: f64, new: f64, lerp: i64, max: i32, warning_blocks: i32, warning_time: i32 },
+    /// `own`: the edges, where this is a border the player has for themself.
+    Init { center: [f64; 2], old: f64, new: f64, lerp: i64, max: i32, warning_blocks: i32, warning_time: i32, own: Option<Edges> },
+    /// The edges of a player's own border while it moves (Java clients move it themselves).
+    Own(Edges),
     Center([f64; 2]),
     Size(f64),
     Lerp { old: f64, new: f64, ticks: i64 },

@@ -694,6 +694,9 @@ side ([guide](plugin-sdk/README.md)).
   scripted clients of both editions.
 - [x] Layered stone in newly made land, for plugins: lumps of a plugin's own blocks in beds, with
   ores in them.
+- [x] What the game counts and where things are, for plugins: statistics, advancements, respawn
+  points, light, biomes, loot tables, world borders (also one for a single player), and the
+  nearest structure or biome. Tested with scripted clients of both editions.
 - [ ] Plugin plants of two blocks, and ones that grow into trees
 - [ ] SDKs and tested examples for languages other than Rust
 

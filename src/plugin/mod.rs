@@ -367,6 +367,9 @@ pub enum Blast {
     KeepBlocks,
 }
 
+/// Looks for a place away from the game thread (`Host::find_place`).
+pub type Finder = Box<dyn FnOnce() -> Option<FoundPlace> + Send>;
+
 /// What plugins may do to the game. The simulation implements it; every method works the
 /// same for both editions. (The defaults do nothing: tests implement what they check.)
 #[allow(unused_variables)]
@@ -533,6 +536,31 @@ pub trait Host {
         true
     }
     fn add_exhaustion(&mut self, id: i32, amount: f32) {}
+    fn respawn_point(&self, id: i32) -> Option<Location> {
+        None
+    }
+    fn set_respawn_point(&mut self, id: i32, to: Option<Location>) -> Result<(), String> {
+        Ok(())
+    }
+    fn statistic(&self, id: i32, kind: &str, what: &str) -> Result<i32, String> {
+        Ok(0)
+    }
+    fn statistics(&self, id: i32) -> Vec<(String, String, i32)> {
+        Vec::new()
+    }
+    fn set_statistic(&mut self, id: i32, kind: &str, what: &str, value: i32) -> Result<(), String> {
+        Ok(())
+    }
+    fn advancements(&mut self) -> Vec<Advancement> {
+        Vec::new()
+    }
+    fn advancement(&mut self, id: i32, advancement: &str) -> Result<AdvancementProgress, String> {
+        Err(format!("there is no advancement {advancement}"))
+    }
+    /// Give or take away an advancement, or one step of it.
+    fn set_advancement(&mut self, id: i32, advancement: &str, step: Option<&str>, has: bool) -> Result<bool, String> {
+        Ok(true)
+    }
     fn set_experience(&mut self, id: i32, level: i32, progress: f32) {}
     fn give_experience(&mut self, id: i32, points: i32) {}
     fn add_effect(&mut self, id: i32, effect: &Effect) -> bool {
@@ -819,6 +847,12 @@ pub trait Host {
     fn biome(&mut self, pos: BlockPos) -> String {
         "minecraft:plains".into()
     }
+    fn set_biome(&mut self, from: BlockPos, to: BlockPos, biome: &str) -> Result<u32, String> {
+        Ok(0)
+    }
+    fn light(&mut self, pos: BlockPos) -> Option<LightLevel> {
+        None
+    }
     fn is_loaded(&mut self, pos: BlockPos) -> bool {
         true
     }
@@ -884,6 +918,28 @@ pub trait Host {
         None
     }
     fn spawn_location(&self) -> Location;
+    fn set_spawn_location(&mut self, to: Location) -> Result<(), String> {
+        Ok(())
+    }
+    fn border(&self, dimension: Dimension) -> Option<Border> {
+        None
+    }
+    fn set_border(&mut self, dimension: Dimension, border: &Border) -> Result<(), String> {
+        Ok(())
+    }
+    fn player_border(&self, id: i32) -> Option<Border> {
+        None
+    }
+    fn set_player_border(&mut self, id: i32, border: Option<&Border>) -> Result<(), String> {
+        Ok(())
+    }
+    fn roll_loot(&mut self, table: &str, at: Location, who: Option<i32>, luck: f32) -> Result<Vec<ItemStack>, String> {
+        Ok(Vec::new())
+    }
+    /// What finds the place (it runs on another thread), or why there is nothing to look for.
+    fn find_place(&mut self, near: BlockPos, kind: PlaceKind, what: &str) -> Result<Finder, String> {
+        Err("there is no land here".into())
+    }
     fn time_of_day(&self) -> u32 {
         0
     }

@@ -414,7 +414,7 @@ impl Sim {
         self.enter(to);
         let Some(p) = self.players.get(&id) else { return };
         let (time, weather) = (Self::time_for(p, self.full_time_sync()), self.weather_for(p));
-        let border = self.border_event(to);
+        let border = self.border_event(id, to);
         let Some(p) = self.players.get_mut(&id) else { return };
         let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, own: p.spawn_info(), respawn, time, weather };
         p.send(Event::ChangeDimension(Box::new(change)));

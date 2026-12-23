@@ -65,10 +65,11 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{
-    BedBlock, BlockClick, Click, CreativeTab, DamageOutcome, DataHolder, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, HealCause, HealOutcome,
-    HeldPose, HeldSpec, HeldStage, ItemInfo, ItemUse, KnownPlayer, LayeredOre, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot,
-    OreBed, PackEdition, PackFile, RecipeInfo, RecipePlace, Reply, ScorePlace, ServerList, Shot, ShownBlock, SlotUse, SocketEnd, SocketEvent, SocketMessage,
-    StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour, WorldGround,
+    Advancement, AdvancementProgress, BedBlock, BlockClick, Border, BorderMove, Click, CreativeTab, DamageOutcome, DataHolder, ExperienceOutcome, FishOutcome,
+    FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, ItemInfo, ItemUse, KnownPlayer, LayeredOre, LightLevel,
+    LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, RecipeInfo, RecipePlace, Reply,
+    ScorePlace, ServerList, Shot, ShownBlock, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos,
+    TagKind, Team, TeamSide, TeleportCause, TextColour, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -108,9 +109,9 @@ pub mod prelude {
         SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{
-        BlockClick, Click, DamageOutcome, DataHolder, ExperienceOutcome, FishOutcome, FishWaitOutcome, HealCause, HealOutcome, HeldPose, HeldSpec, ItemUse,
-        MenuItem, MessagePart, NameTag, NewWorld, Objective, OreBed, PressedBy, Reply, ScorePlace, ServerList, Shot, StructureClick, StructureClicks,
-        StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour,
+        BlockClick, Border, Click, DamageOutcome, DataHolder, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause, HealOutcome, HeldPose,
+        HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld, Objective, OreBed, PressedBy, Reply, ScorePlace, ServerList, Shot, StructureClick,
+        StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour,
     };
     pub use crate::{block_property, db, http, permission, stash};
 }
@@ -595,6 +596,12 @@ pub trait Plugin: 'static {
     /// News from a [`WebSocket`] this plugin opened: it is open, a message came, or it is over
     /// (also if it never came about). One that broke off is not opened again by itself.
     fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// The nearest structure or biome this plugin looked for ([`BlockPos::find_structure`],
+    /// [`BlockPos::find_biome`]): `request` is the number that call returned. None: there is no
+    /// such place near enough.
+    fn on_place_found(&mut self, request: u32, found: Option<FoundPlace>) -> Outcome {
         Outcome::Unhandled
     }
 }
@@ -1321,6 +1328,86 @@ impl Player {
         let eyes = self.eyes();
         let hit = server::raycast_structures(eyes, eyes.direction(), range)?;
         server::raycast(eyes, eyes.direction(), hit.distance, RayStops::BLOCKS, Some(self.id)).is_none().then_some(hit)
+    }
+}
+
+/// What the game keeps count of for a player.
+impl Player {
+    /// One of their statistics: `player.statistic("mined", "minecraft:stone")`,
+    /// `("killed", "minecraft:zombie")`, `("custom", "jump")`. 0 if there is no such statistic.
+    pub fn statistic(&self, kind: &str, what: &str) -> i32 {
+        server::statistic(self.id, kind, what).unwrap_or(0)
+    }
+    pub fn set_statistic(&self, kind: &str, what: &str, value: i32) -> Result<(), String> {
+        server::set_statistic(self.id, kind, what, value)
+    }
+    /// How far they are with an advancement (`minecraft:story/mine_stone`).
+    pub fn advancement(&self, id: &str) -> Result<AdvancementProgress, String> {
+        server::get_advancement(self.id, id)
+    }
+    /// Whether they have an advancement.
+    pub fn has_advancement(&self, id: &str) -> bool {
+        self.advancement(id).is_ok_and(|a| a.done)
+    }
+    /// Give them an advancement, with its toast and rewards. False: they had it.
+    pub fn grant_advancement(&self, id: &str) -> Result<bool, String> {
+        server::grant_advancement(self.id, id, None)
+    }
+    /// Give them one step of an advancement; the last one that is missing completes it.
+    pub fn grant_step(&self, id: &str, criterion: &str) -> Result<bool, String> {
+        server::grant_advancement(self.id, id, Some(criterion))
+    }
+    /// Take an advancement away, with all its steps. False: they had none of them.
+    pub fn revoke_advancement(&self, id: &str) -> Result<bool, String> {
+        server::revoke_advancement(self.id, id, None)
+    }
+    pub fn revoke_step(&self, id: &str, criterion: &str) -> Result<bool, String> {
+        server::revoke_advancement(self.id, id, Some(criterion))
+    }
+    /// Where they come back after a death; none: at the world's spawn.
+    pub fn respawn_point(&self) -> Option<Location> {
+        server::respawn_point(self.id)
+    }
+    /// Have them come back at this place (or, with none, at the world's spawn).
+    pub fn set_respawn_point(&self, to: Option<Location>) -> Result<(), String> {
+        server::set_respawn_point(self.id, to)
+    }
+    /// The border they have for themself, if any.
+    pub fn border(&self) -> Option<Border> {
+        server::player_border(self.id)
+    }
+    /// Give them a border of their own in the dimension they are in, which only they see and
+    /// are stopped by ([`Border::around`]); none gives them the dimension's again.
+    pub fn set_border(&self, border: Option<Border>) -> Result<(), String> {
+        server::set_player_border(self.id, border)
+    }
+}
+
+/// `Border::around(x, z, 100.0).closing_in(20.0, 60 * 20)`.
+impl Border {
+    /// A border with its middle there, this many blocks from one side to the other, which else is
+    /// as a new world's: it warns 5 blocks (or 15 seconds) ahead, and harms from 5 blocks past it.
+    pub fn around(x: f64, z: f64, size: f64) -> Border {
+        Border { center_x: x, center_z: z, size, moves: None, warning_blocks: 5, warning_ticks: 300, safe_blocks: 5.0, damage_per_block: 0.2 }
+    }
+    /// It goes to another size, for this many ticks.
+    pub fn moving_to(mut self, size: f64, ticks: u32) -> Border {
+        self.moves = Some(BorderMove { to: size, ticks });
+        self
+    }
+    /// Screens turn red this many blocks from it, or this many ticks before it comes.
+    pub fn warning(mut self, blocks: u32, ticks: u32) -> Border {
+        (self.warning_blocks, self.warning_ticks) = (blocks, ticks);
+        self
+    }
+    /// The harm for each block somebody is further out than `safe` blocks.
+    pub fn harm(mut self, per_block: f64, safe: f64) -> Border {
+        (self.damage_per_block, self.safe_blocks) = (per_block, safe);
+        self
+    }
+    /// Whether a place is inside it.
+    pub fn holds(&self, x: f64, z: f64) -> bool {
+        (x - self.center_x).abs() < self.size / 2.0 && (z - self.center_z).abs() < self.size / 2.0
     }
 }
 
@@ -3210,6 +3297,14 @@ impl Dimension {
     pub fn remove(self) -> Result<(), String> {
         server::remove_world(self)
     }
+    /// Its border.
+    pub fn border(self) -> Option<Border> {
+        server::get_border(self)
+    }
+    /// Change its border, for everybody ([`Border::around`]).
+    pub fn set_border(self, border: Border) -> Result<(), String> {
+        server::set_border(self, border)
+    }
     /// A place in this dimension.
     pub fn at(self, x: f64, y: f64, z: f64) -> Location {
         Location { dimension: self, x, y, z, yaw: 0.0, pitch: 0.0 }
@@ -3360,6 +3455,21 @@ impl BlockPos {
     pub fn next(&self, to: Direction) -> BlockPos {
         let (x, y, z) = to.step();
         self.offset(x, y, z)
+    }
+    /// How light it is there; none where the world is not loaded.
+    pub fn light(&self) -> Option<LightLevel> {
+        server::light(*self)
+    }
+    /// Look for the nearest structure from here: an id (`minecraft:village_plains`) or a tag
+    /// (`#minecraft:village`). The answer comes to [`Plugin::on_place_found`] with the number
+    /// this returns.
+    pub fn find_structure(&self, what: &str) -> Result<u32, String> {
+        server::find_place(*self, PlaceKind::Structure, what)
+    }
+    /// Look for the nearest place with this biome, or one of a tag's. The answer comes to
+    /// [`Plugin::on_place_found`].
+    pub fn find_biome(&self, what: &str) -> Result<u32, String> {
+        server::find_place(*self, PlaceKind::Biome, what)
     }
     /// What this plugin keeps on the block under a key (see [`BlockPos::set_data`]).
     pub fn data(&self, key: &str) -> Option<String> {
@@ -4151,6 +4261,9 @@ pub mod rt {
         }
         fn on_socket(socket: u32, event: SocketEvent) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_socket(WebSocket(socket), event))
+        }
+        fn on_place_found(request: u32, found: Option<FoundPlace>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_place_found(request, found))
         }
     }
 }

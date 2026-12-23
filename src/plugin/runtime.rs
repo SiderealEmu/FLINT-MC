@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.63.0";
+pub const API_VERSION: &str = "0.64.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -83,6 +83,11 @@ pub struct State {
     net_next: u32,
     net_in_flight: u32,
     net_done: (Sender<net::Done>, Receiver<net::Done>),
+    /// Places looked for on threads of their own (`find-place`): the next number, how many are
+    /// under way, and what was found.
+    find_next: u32,
+    finding: u32,
+    found: (Sender<Found>, Receiver<Found>),
     sockets: sockets::Sockets,
     /// The other plugins (none while this one only says who it is).
     shelf: Weak<Shelf>,
@@ -129,6 +134,9 @@ impl State {
             net_next: 1,
             net_in_flight: 0,
             net_done: std::sync::mpsc::channel(),
+            find_next: 1,
+            finding: 0,
+            found: std::sync::mpsc::channel(),
             sockets: Default::default(),
             shelf: Weak::new(),
             depth: 0,
@@ -804,7 +812,7 @@ impl Runtime {
     pub fn has_timers(&self) -> bool {
         self.plugins.iter().any(|p| {
             let st = p.store.data();
-            p.enabled && !p.failed && (!st.timers.is_empty() || st.storage_dirty || st.net_in_flight > 0 || !st.sockets.is_empty())
+            p.enabled && !p.failed && (!st.timers.is_empty() || st.storage_dirty || st.net_in_flight > 0 || st.finding > 0 || !st.sockets.is_empty())
         })
     }
 
@@ -1655,6 +1663,14 @@ impl Runtime {
                     break;
                 }
             }
+            // Places it looked for.
+            while p.store.data().finding > 0 {
+                let Ok((request, found)) = p.store.data().found.1.try_recv() else { break };
+                p.store.data_mut().finding -= 1;
+                if call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_place_found(s, request, found.as_ref())).is_none() {
+                    break;
+                }
+            }
             // What its sockets have to say, no more than was waiting for it.
             let mut left = BTreeMap::new();
             while !p.failed && !p.store.data().sockets.is_empty() {
@@ -2184,6 +2200,45 @@ impl server::Host for State {
         self.host().set_food(player, food.min(20))
     }
 
+    fn respawn_point(&mut self, player: i32) -> Option<Location> {
+        self.host().respawn_point(player)
+    }
+
+    fn set_respawn_point(&mut self, player: i32, to: Option<Location>) -> Result<(), String> {
+        if to.is_some_and(|to| !sane(to)) {
+            return Err("not a place".into());
+        }
+        self.host().set_respawn_point(player, to)
+    }
+
+    fn statistic(&mut self, player: i32, kind: String, what: String) -> Result<i32, String> {
+        self.host().statistic(player, &kind, &what)
+    }
+
+    fn statistics(&mut self, player: i32) -> Vec<(String, String, i32)> {
+        self.host().statistics(player)
+    }
+
+    fn set_statistic(&mut self, player: i32, kind: String, what: String, value: i32) -> Result<(), String> {
+        self.host().set_statistic(player, &kind, &what, value)
+    }
+
+    fn advancements(&mut self) -> Vec<Advancement> {
+        self.host().advancements()
+    }
+
+    fn get_advancement(&mut self, player: i32, id: String) -> Result<AdvancementProgress, String> {
+        self.host().advancement(player, &id)
+    }
+
+    fn grant_advancement(&mut self, player: i32, id: String, criterion: Option<String>) -> Result<bool, String> {
+        self.host().set_advancement(player, &id, criterion.as_deref(), true)
+    }
+
+    fn revoke_advancement(&mut self, player: i32, id: String, criterion: Option<String>) -> Result<bool, String> {
+        self.host().set_advancement(player, &id, criterion.as_deref(), false)
+    }
+
     fn add_exhaustion(&mut self, player: i32, amount: f32) {
         if amount.is_finite() && amount > 0.0 {
             self.host().add_exhaustion(player, amount);
@@ -2697,6 +2752,26 @@ impl server::Host for State {
         self.host().biome(pos)
     }
 
+    fn set_biome(&mut self, from: BlockPos, to: BlockPos, biome: String) -> Result<u32, String> {
+        self.host().set_biome(from, to, &biome)
+    }
+
+    fn light(&mut self, pos: BlockPos) -> Option<LightLevel> {
+        self.host().light(pos)
+    }
+
+    fn find_place(&mut self, near: BlockPos, kind: PlaceKind, what: String) -> Result<u32, String> {
+        if self.finding >= FINDS_MAX {
+            return Err(format!("{FINDS_MAX} places are looked for already: wait for an answer"));
+        }
+        let find = self.host().find_place(near, kind, &what)?;
+        let (number, tell) = (self.find_next, self.found.0.clone());
+        std::thread::Builder::new().name("find-place".into()).spawn(move || _ = tell.send((number, find()))).map_err(|e| e.to_string())?;
+        self.find_next = self.find_next.wrapping_add(1).max(1);
+        self.finding += 1;
+        Ok(number)
+    }
+
     fn is_loaded(&mut self, pos: BlockPos) -> bool {
         self.host().is_loaded(pos)
     }
@@ -2818,6 +2893,38 @@ impl server::Host for State {
 
     fn spawn_location(&mut self) -> Location {
         self.host().spawn_location()
+    }
+
+    fn set_spawn_location(&mut self, to: Location) -> Result<(), String> {
+        if !sane(to) {
+            return Err("not a place".into());
+        }
+        self.host().set_spawn_location(to)
+    }
+
+    fn get_border(&mut self, dimension: Dimension) -> Option<Border> {
+        self.host().border(dimension)
+    }
+
+    fn set_border(&mut self, dimension: Dimension, border: Border) -> Result<(), String> {
+        check_border(&border)?;
+        self.host().set_border(dimension, &border)
+    }
+
+    fn player_border(&mut self, player: i32) -> Option<Border> {
+        self.host().player_border(player)
+    }
+
+    fn set_player_border(&mut self, player: i32, border: Option<Border>) -> Result<(), String> {
+        border.as_ref().map_or(Ok(()), check_border)?;
+        self.host().set_player_border(player, border.as_ref())
+    }
+
+    fn roll_loot(&mut self, table: String, at: Location, who: Option<i32>, luck: f32) -> Result<Vec<ItemStack>, String> {
+        if !sane(at) || !luck.is_finite() {
+            return Err("not a place, or not a number for the luck".into());
+        }
+        self.host().roll_loot(&table, at, who, luck)
     }
 
     fn time_of_day(&mut self) -> u32 {
@@ -3170,6 +3277,25 @@ fn db_out(v: db::Value) -> DbValue {
         db::Value::Text(t) => DbValue::Text(t),
         db::Value::Blob(b) => DbValue::Blob(b),
     }
+}
+
+/// Most places a plugin looks for at once.
+const FINDS_MAX: u32 = 4;
+/// The number of a `find-place`, and what it found.
+type Found = (u32, Option<FoundPlace>);
+
+fn check_border(b: &Border) -> Result<(), String> {
+    let size = |s: f64| (1.0..=59_999_968.0).contains(&s);
+    if !size(b.size) || b.moves.is_some_and(|m| !size(m.to)) {
+        return Err("a border is 1 to 59999968 blocks wide".into());
+    }
+    if ![b.center_x, b.center_z].iter().all(|c| c.abs() <= 29_999_984.0) {
+        return Err("a border's middle is no further out than 29999984".into());
+    }
+    if ![b.safe_blocks, b.damage_per_block].iter().all(|v| v.is_finite() && *v >= 0.0) {
+        return Err("the harm past a border, and how far it is safe, are 0 or more".into());
+    }
+    Ok(())
 }
 
 fn sane(l: Location) -> bool {

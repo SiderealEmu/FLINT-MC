@@ -280,6 +280,9 @@ mod structure_click_tests;
 #[cfg(test)]
 mod structure_solid_tests;
 mod structure_contents;
+mod plugin_records;
+#[cfg(test)]
+mod plugin_records_tests;
 mod plugin_worlds;
 mod plugin_scores;
 mod plugin_slots;
@@ -1789,6 +1792,7 @@ impl Sim {
                 self.cmd.ips.remove(&id);
                 self.cameras_forget(id);
                 self.adv_leave(id);
+                self.cmd.borders.forget(id);
                 self.stats_leave(id);
                 self.leave_bed_on_quit(id);
                 self.block_player_left(id);
@@ -2153,13 +2157,13 @@ impl Sim {
             ToGame::PickEntity { id, target, data } => self.pick_entity(id, target, data),
             ToGame::Attack { id, target } => {
                 self.plugin_struck(id);
-                if !self.grip_clicked(id, target, 0, true) && self.within_border(target) {
+                if !self.grip_clicked(id, target, 0, true) && self.within_border(id, target) {
                     self.attack(id, target);
                 }
             }
             ToGame::InteractEntity { id, target, hand, at } => {
                 self.arm_click(id, hand);
-                if !self.grip_clicked(id, target, hand, false) && self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
+                if !self.grip_clicked(id, target, hand, false) && self.within_border(id, target) && self.plugin_interact_entity(id, target, hand) {
                     self.interact_mob_at(id, target, hand, at)
                 }
             }
@@ -4447,8 +4451,8 @@ impl Sim {
     // ---------- combat ----------
 
     /// Players cannot hit or click what stands outside the world border.
-    fn within_border(&self, target: i32) -> bool {
-        self.entity_position(target).is_none_or(|p| self.world.border().contains(p[0].floor(), p[2].floor()))
+    fn within_border(&self, id: i32, target: i32) -> bool {
+        self.entity_position(target).is_none_or(|p| self.border_for(id).contains(p[0].floor(), p[2].floor()))
     }
 
     fn attack(&mut self, id: i32, target: i32) {

@@ -27,7 +27,7 @@ impl Sim {
     /// Vanilla `ServerLevel.mayInteract` for a player: not under spawn protection and inside
     /// the world border.
     pub(in crate::game::sim) fn may_interact(&self, id: i32, pos: [i32; 3]) -> bool {
-        !self.under_spawn_protection(id, pos) && self.border_contains(self.world.dim(), pos)
+        !self.under_spawn_protection(id, pos) && self.border_for(id).contains_block(pos)
     }
 
     /// Vanilla `sendSpawnProtectionMessage`: "x, y, z is under spawn protection" above the hotbar.
