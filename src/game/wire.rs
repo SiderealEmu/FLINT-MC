@@ -374,19 +374,11 @@ fn entry(reg: &str, n: i32) -> DResult<Tag> {
 /// The elements of a list, an int array or a byte array.
 fn elements(t: &Tag) -> Option<Vec<Tag>> {
     Some(match t {
-        Tag::List(_, l) => l.iter().map(|e| unwrapped(e).clone()).collect(),
+        Tag::List(_, l) => l.clone(),
         Tag::IntArray(v) => v.iter().map(|&i| Tag::Int(i)).collect(),
         Tag::ByteArray(v) => v.iter().map(|&i| Tag::Byte(i as i8)).collect(),
         _ => return None,
     })
-}
-
-/// A value in a list of mixed kinds is saved as `{"": value}`.
-pub(super) fn unwrapped(t: &Tag) -> &Tag {
-    match t {
-        Tag::Compound(c) if c.0.len() == 1 && c.0[0].0.is_empty() => &c.0[0].1,
-        _ => t,
-    }
 }
 
 fn is_empty(t: &Tag) -> bool {

@@ -62,7 +62,7 @@ struct Occupant {
 
 impl Occupant {
     fn load(c: &Compound) -> Option<Occupant> {
-        let int = |k: &str| c.get(k).and_then(|t| t.as_i64()).unwrap_or(0) as i32;
+        let int = |k: &str| c.int(k).unwrap_or(0) as i32;
         Some(Occupant { entity: c.compound("entity_data")?.clone(), ticks: int("ticks_in_hive"), min_ticks: int("min_ticks_in_hive") })
     }
     fn save(&self) -> Tag {
@@ -81,7 +81,7 @@ impl Occupant {
         Occupant { entity, ticks: 0, min_ticks: if bee::has_nectar(m) { STAY_WITH_NECTAR } else { STAY_WITHOUT } }
     }
     fn has_nectar(&self) -> bool {
-        self.entity.get("HasNectar").and_then(|t| t.as_i64()).unwrap_or(0) != 0
+        self.entity.flag("HasNectar")
     }
     /// `Occupant.createEntity`: the bee, older by the time it spent inside.
     fn bee(&self, hive: P) -> Option<Mob> {
@@ -119,10 +119,7 @@ impl Hive {
     fn load(be: Option<&Compound>) -> Hive {
         let Some(be) = be else { return Hive::default() };
         let bees = be.list("bees").unwrap_or(&[]).iter().filter_map(|t| Occupant::load(t.as_compound()?)).collect();
-        let flower = match be.get("flower_pos") {
-            Some(Tag::IntArray(a)) if a.len() == 3 => Some([a[0], a[1], a[2]]),
-            _ => None,
-        };
+        let flower = be.ints("flower_pos");
         Hive { bees, flower }
     }
     fn save_into(&self, be: &mut Compound) {

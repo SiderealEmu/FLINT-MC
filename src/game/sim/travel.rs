@@ -557,7 +557,7 @@ pub(super) const ENTITY_COOLDOWN: i32 = 300;
 
 /// `ServerPlayer.seenCredits`.
 pub(super) fn seen_credits(p: &Player) -> bool {
-    p.extra.int("seenCredits").unwrap_or(0) != 0
+    p.extra.flag("seenCredits")
 }
 
 /// `Entity.teleportSetPosition`.

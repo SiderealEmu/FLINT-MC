@@ -388,7 +388,7 @@ impl Behavior for Axolotl {
     }
     fn load_from_bucket(&self, m: &mut Mob, tag: &Compound) {
         m.set_baby_age(tag.int("Age").unwrap_or(0) as i32);
-        m.data.set_bool(meta::AGEABLE_MOB_AGE_LOCKED, tag.int("AgeLocked").unwrap_or(0) != 0);
+        m.data.set_bool(meta::AGEABLE_MOB_AGE_LOCKED, tag.flag("AgeLocked"));
         match tag.int("HuntingCooldown") {
             Some(t) => m.ai.mind.set_for(Mem::HasHuntingCooldown, Val::Bool(true), t),
             None => m.ai.mind.erase(Mem::HasHuntingCooldown),
@@ -408,6 +408,6 @@ impl Behavior for Axolotl {
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
         set_variant(m, c.int("Variant").unwrap_or(0) as i32);
-        m.data.set_bool(meta::AXOLOTL_FROM_BUCKET, c.int("FromBucket").unwrap_or(0) != 0);
+        m.data.set_bool(meta::AXOLOTL_FROM_BUCKET, c.flag("FromBucket"));
     }
 }

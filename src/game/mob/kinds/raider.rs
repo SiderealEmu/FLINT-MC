@@ -325,11 +325,8 @@ pub fn save(r: &Raider, c: &mut Compound) {
 /// `readAdditionalSaveData`. The raid is taken as saved: the simulation lets the raider
 /// back into it when it enters the world, or forgets it if the raid is gone.
 pub fn load(r: &mut Raider, c: &Compound) {
-    let flag = |k: &str| c.int(k).is_some_and(|v| v != 0);
-    r.patrol_target = match c.get("patrol_target") {
-        Some(Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]),
-        _ => None,
-    };
+    let flag = |k: &str| c.flag(k);
+    r.patrol_target = c.ints("patrol_target");
     r.leader = flag("PatrolLeader");
     r.patrolling = flag("Patrolling");
     r.wave = c.int("Wave").unwrap_or(0) as i32;

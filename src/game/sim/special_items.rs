@@ -38,7 +38,12 @@ pub(crate) fn lodestone_target(stack: &ItemStack) -> Option<(&str, P)> {
 
 /// The predicates of `can_break` or `can_place_on`: one, or a list of them.
 pub(crate) fn block_predicates(stack: &ItemStack, component: &str) -> Vec<predicate::BlockPred> {
-    let list = match stack.component(component) {
+    preds_of(stack.component(component))
+}
+
+/// The same from the component's value.
+pub(super) fn preds_of(t: Option<&Tag>) -> Vec<predicate::BlockPred> {
+    let list = match t {
         Some(Tag::List(_, l)) => l.iter().collect(),
         Some(t) => vec![t],
         None => return Vec::new(),

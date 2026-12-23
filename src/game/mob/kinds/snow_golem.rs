@@ -108,7 +108,7 @@ impl Behavior for SnowGolem {
         c.insert("Pumpkin", Tag::Byte(has_pumpkin(m) as i8));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        set_pumpkin(m, c.get("Pumpkin").and_then(|t| t.as_i64()).is_none_or(|v| v != 0));
+        set_pumpkin(m, c.bool("Pumpkin") != Some(false));
     }
 }
 

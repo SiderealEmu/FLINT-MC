@@ -236,6 +236,9 @@ pub(super) struct CmdState {
     pub signed: crate::game::chat::SignedArgs,
     /// The player who typed that command.
     pub typist: Option<i32>,
+    /// A command of RCON runs: vanilla does it as a task, and what a task hands to
+    /// `server.execute` waits until it is over.
+    pub task: bool,
     /// The entity dealing the next damage to a player when nothing is behind it
     /// (deaths.rs `note_direct`): read and cleared by `Sim::hurt`.
     pub damage_direct: Option<crate::text::Text>,
@@ -381,6 +384,7 @@ impl CmdState {
             pending_chat: Vec::new(),
             signed: None,
             typist: None,
+            task: false,
             damage_direct: None,
             mob_combat: HashMap::new(),
             empty_ticks: 0,
@@ -407,11 +411,11 @@ impl CmdState {
 fn read_seed(dir: &std::path::Path) -> i64 {
     use crate::world::read_gzip_nbt;
     if let Ok(c) = read_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat")) {
-        if let Some(s) = c.compound("data").and_then(|d| d.int("seed")) {
+        if let Some(s) = c.compound("data").and_then(|d| d.long("seed")) {
             return s;
         }
     }
-    read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|c| c.compound("Data")?.compound("WorldGenSettings")?.int("seed")).unwrap_or(0)
+    read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|c| c.compound("Data")?.compound("WorldGenSettings")?.long("seed")).unwrap_or(0)
 }
 
 /// A command's arguments for one source: the parsed stage and the tree to name them.
@@ -560,7 +564,12 @@ impl Sim {
             return std::mem::take(&mut self.cmd.out);
         }
         self.settle_tickets();
+        // (`RconConsoleSource`: a task of the server's. What it hands to `server.execute` comes after it.)
+        self.cmd.task = rcon;
         self.own_chain(|s| s.run_command(src, line));
+        if std::mem::take(&mut self.cmd.task) {
+            Dim::all().for_each(|d| if let Some(p) = self.poi_of(d) { p.apply_changes() });
+        }
         std::mem::take(&mut self.cmd.out)
     }
 

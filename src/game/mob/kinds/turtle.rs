@@ -239,12 +239,9 @@ impl Behavior for Turtle {
         c.insert("has_egg", Tag::Byte(has_egg(m) as i8));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        let home = match c.get("home_pos") {
-            Some(Tag::IntArray(a)) if a.len() == 3 => [a[0], a[1], a[2]],
-            _ => m.block_pos(),
-        };
+        let home = c.ints("home_pos").unwrap_or_else(|| m.block_pos());
         set_home(m, home);
-        m.data.set_bool(meta::TURTLE_HAS_EGG, c.get("has_egg").and_then(|t| t.as_i64()).unwrap_or(0) != 0);
+        m.data.set_bool(meta::TURTLE_HAS_EGG, c.flag("has_egg"));
     }
 }
 

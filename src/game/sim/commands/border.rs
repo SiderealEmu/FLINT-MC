@@ -59,7 +59,7 @@ impl Border {
         b.warning_blocks = d.int("warning_blocks").unwrap_or(5) as i32;
         b.warning_time = d.int("warning_time").unwrap_or(300) as i32;
         b.size = f("size", MAX_SIZE);
-        let lerp_time = d.int("lerp_time").unwrap_or(0);
+        let lerp_time = d.long("lerp_time").unwrap_or(0);
         if lerp_time > 0 {
             b.lerp_between(b.size, f("lerp_target", b.size), lerp_time);
         }

@@ -311,7 +311,7 @@ impl Behavior for Skeleton {
             m.data.set_bool(meta::SKELETON_STRAY_CONVERSION, conv != -1);
         }
         if self.kind == Sk::Bogged {
-            m.data.set_bool(meta::BOGGED_SHEARED, c.int("sheared").unwrap_or(0) != 0);
+            m.data.set_bool(meta::BOGGED_SHEARED, c.flag("sheared"));
         }
     }
 }

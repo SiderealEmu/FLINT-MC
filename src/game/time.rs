@@ -93,10 +93,10 @@ impl Clock {
 
     fn from_nbt(c: &Compound) -> Option<Self> {
         Some(Clock {
-            total: c.int("total_ticks")?,
+            total: c.long("total_ticks")?,
             partial: c.float("partial_tick").unwrap_or(0.0) as f32,
             rate: c.float("rate").map_or(1.0, |r| r as f32).max(f32::MIN_POSITIVE),
-            paused: c.int("paused").unwrap_or(0) != 0,
+            paused: c.flag("paused"),
         })
     }
 }
@@ -223,7 +223,7 @@ impl Time {
                     let clocks = d.compound("world_clocks");
                     match clocks.and_then(|c| c.compound("minecraft:overworld")).and_then(Clock::from_nbt) {
                         Some(c) => t.clocks[OVERWORLD] = c,
-                        None => t.clocks[OVERWORLD].total = d.int("DayTime").or(d.int("Time")).unwrap_or(0),
+                        None => t.clocks[OVERWORLD].total = d.long("DayTime").or(d.long("Time")).unwrap_or(0),
                     }
                 }
             }
@@ -617,7 +617,7 @@ mod tests {
         assert_eq!((&u.clocks, u.weather), (&t.clocks, t.weather));
         let level = crate::world::read_gzip_nbt(&dir.join("level.dat")).unwrap();
         assert!(level.compound("Data").unwrap().get("DayTime").is_none());
-        assert_eq!(level.compound("Data").unwrap().int("Time"), Some(600));
+        assert_eq!(level.compound("Data").unwrap().long("Time"), Some(600));
         assert_eq!(level.compound("Data").unwrap().int("GameType"), Some(2));
         let _ = std::fs::remove_dir_all(&dir);
     }

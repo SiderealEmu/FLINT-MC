@@ -114,6 +114,7 @@ impl Sim {
                         c.insert(k.clone(), v.clone());
                     }
                 }
+                crate::game::be_data::keep_unread(ty, || self.world.block_entity(pos[0], pos[1], pos[2]), &mut c);
                 crate::game::container::settle_items(ty, &mut c);
                 if ty == "lectern" {
                     self.lectern_loaded(pos, &mut c);
@@ -208,8 +209,9 @@ impl Sim {
         let air = BlockInput { state: ids::AIR, props: Vec::new(), nbt: None };
         let mut count = 0;
         let mut updates = Vec::new();
-        for y in lo[1]..=hi[1] {
-            for z in lo[2]..=hi[2] {
+        // (`BlockPos.betweenClosed`: x runs fastest, then y, then z. It shows in what needs support.)
+        for z in lo[2]..=hi[2] {
+            for y in lo[1]..=hi[1] {
                 for x in lo[0]..=hi[0] {
                     let pos = [x, y, z];
                     if let Some(f) = &filter {

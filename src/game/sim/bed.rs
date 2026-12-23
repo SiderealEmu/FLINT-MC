@@ -58,7 +58,7 @@ impl BedRule {
     pub(super) fn read(rule: &Val) -> BedRule {
         static NOTHING: Compound = Compound(Vec::new());
         let c = if let Val::Data(t) = rule { t.as_compound() } else { None }.unwrap_or(&NOTHING);
-        let flag = |k: &str| c.int(k).is_some_and(|v| v != 0);
+        let flag = |k: &str| c.flag(k);
         BedRule {
             can_sleep: When::read(c.str("can_sleep")),
             can_set_spawn: When::read(c.str("can_set_spawn")),
@@ -107,7 +107,7 @@ impl Spawn {
             pos: [v[0], v[1], v[2]],
             yaw: c.float("yaw").unwrap_or(0.0) as f32,
             pitch: c.float("pitch").unwrap_or(0.0) as f32,
-            forced: c.int("forced").unwrap_or(0) != 0,
+            forced: c.flag("forced"),
         })
     }
 

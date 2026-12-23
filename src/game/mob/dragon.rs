@@ -1472,11 +1472,11 @@ impl Behavior for DragonBehavior {
         c.insert("sitting_damage_received", Tag::Float(d.sitting_damage));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        if let Some(p) = c.get("DragonPhase").and_then(|t| t.as_i64()) {
+        if let Some(p) = c.int("DragonPhase") {
             set_phase_quiet(m, Phase::by_id(p as i32));
         }
         let d = d(m);
-        d.death_time = c.get("DragonDeathTime").and_then(|t| t.as_i64()).unwrap_or(0) as i32;
+        d.death_time = c.int("DragonDeathTime").unwrap_or(0) as i32;
         d.sitting_damage = c.get("sitting_damage_received").and_then(|t| t.as_f64()).unwrap_or(0.0) as f32;
     }
 }

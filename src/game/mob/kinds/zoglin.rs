@@ -128,6 +128,6 @@ impl Behavior for Zoglin {
         c.insert("IsBaby", Tag::Byte(m.is_baby() as i8));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        set_baby(m, c.int("IsBaby").unwrap_or(0) != 0);
+        set_baby(m, c.flag("IsBaby"));
     }
 }

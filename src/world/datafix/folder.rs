@@ -58,7 +58,7 @@ pub fn upgrade_world(dir: &Path) -> io::Result<()> {
     }
     if from < 4899 {
         // Whoever died in a hardcore world of their own can see it all.
-        let hardcore = level.compound("difficulty_settings").is_some_and(|d| d.flag("hardcore", false));
+        let hardcore = level.compound("difficulty_settings").is_some_and(|d| d.flag_or("hardcore", false));
         let rules = dir.join("data/minecraft/game_rules.dat");
         if hardcore && level.get("singleplayer_uuid").is_some() && rules.exists() {
             let mut file = read_gzip_nbt(&rules)?;

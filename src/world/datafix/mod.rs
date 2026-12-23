@@ -159,7 +159,7 @@ trait Fields {
     }
     fn number(&self, field: &str, or: f64) -> f64;
     /// A flag: any number but 0.
-    fn flag(&self, field: &str, or: bool) -> bool {
+    fn flag_or(&self, field: &str, or: bool) -> bool {
         self.number(field, or as u8 as f64) != 0.0
     }
 }

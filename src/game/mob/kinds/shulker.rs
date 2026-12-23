@@ -546,7 +546,7 @@ impl Behavior for Shulker {
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
         set_face(m, c.int("AttachFace").filter(|f| (0..6).contains(f)).unwrap_or(DOWN as i64) as u8);
-        m.data.set_byte(meta::SHULKER_PEEK, c.int("Peek").unwrap_or(0) as u8);
-        m.data.set_byte(meta::SHULKER_COLOR, c.int("Color").unwrap_or(NO_COLOR as i64) as u8);
+        m.data.set_byte(meta::SHULKER_PEEK, c.byte("Peek").unwrap_or(0) as u8);
+        m.data.set_byte(meta::SHULKER_COLOR, c.byte("Color").unwrap_or(NO_COLOR as i8) as u8);
     }
 }

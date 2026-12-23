@@ -54,7 +54,7 @@ pub fn frost_walker(m: &Mob) -> bool {
 /// `isInvulnerableTo`.
 pub fn invulnerable_to(m: &Mob, cx: &Cx, kind: DamageKind) -> bool {
     m.removed
-        || (m.invulnerable && !kind.bypasses_invulnerability())
+        || (m.is_invulnerable() && !kind.bypasses_invulnerability())
         || (kind.is_fire() && m.fire_immune())
         || (kind.is_fall() && m.tagged("fall_damage_immune"))
         || (kind.burns_from_stepping() && !kind.bypasses_invulnerability() && frost_walker(m))

@@ -849,7 +849,7 @@ impl Behavior for Chicken {
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
         self.0.load(m, c);
-        let jockey = c.get("IsChickenJockey").and_then(|t| t.as_i64()).unwrap_or(0) != 0;
+        let jockey = c.flag("IsChickenJockey");
         let (egg, j) = chicken_state(m);
         *j = jockey;
         if let Some(t) = c.int("EggLayTime") {
@@ -1007,10 +1007,10 @@ impl Behavior for Sheep {
         c.insert("Color", Tag::Byte(sheep_color(m) as i8));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        let sheared = c.get("Sheared").and_then(|t| t.as_i64()).unwrap_or(0) != 0;
+        let sheared = c.flag("Sheared");
         set_sheep_sheared(m, sheared);
-        let color = c.get("Color").and_then(|t| t.as_i64()).unwrap_or(0);
-        set_sheep_color(m, color.clamp(0, 15) as u8);
+        // (`DyeColor.byId`: white for numbers no dye has.)
+        set_sheep_color(m, c.whole("Color").map(|c| c as i8).filter(|c| (0..16).contains(c)).unwrap_or(0) as u8);
     }
     fn loot_this(&self, m: &Mob, t: &mut This) {
         t.components.push(("sheep/color".to_string(), COLORS[sheep_color(m) as usize].to_string()));

@@ -117,10 +117,6 @@ fn bedrock_sign_side(side: Option<&Compound>, max_width: u32) -> Compound {
     let mut text = String::new();
     if let Some(Tag::List(_, lines)) = side.and_then(|s| s.get("messages")) {
         for l in lines.iter().take(4) {
-            let l = match l {
-                Tag::Compound(c) if c.0.len() == 1 && c.0[0].0.is_empty() => &c.0[0].1,
-                other => other,
-            };
             let line = crate::text::Text(l.clone()).to_bedrock();
             let mut width = 0;
             let mut code = false;
@@ -390,7 +386,7 @@ fn brushable_actor(state: u16, x: i32, y: i32, z: i32, be: &Compound) -> Compoun
             _ => "empty_brushable_block",
         };
         c.insert("LootTable", Tag::String(format!("loot_tables/entities/{table}.json")));
-        c.insert("LootTableSeed", Tag::Int(be.int("LootTableSeed").unwrap_or(0) as i32));
+        c.insert("LootTableSeed", Tag::Int(be.long("LootTableSeed").unwrap_or(0) as i32));
     }
     c
 }

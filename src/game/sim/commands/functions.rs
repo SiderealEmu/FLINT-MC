@@ -382,7 +382,7 @@ impl Functions {
         let Some(list) = root.compound("data").and_then(|d| d.list("events")) else { return };
         for e in list {
             let Tag::Compound(e) = e else { continue };
-            let (Some(trigger), Some(id), Some(cb)) = (e.int("trigger_time"), e.str("id"), e.compound("callback")) else { continue };
+            let (Some(trigger), Some(id), Some(cb)) = (e.long("trigger_time"), e.str("id"), e.compound("callback")) else { continue };
             let tag = cb.str("type") == Some("minecraft:function_tag");
             let Some(name) = cb.str("id") else { continue };
             self.seq += 1;

@@ -423,10 +423,7 @@ impl Behavior for Phantom {
         c.insert("size", Tag::Int(size(m)));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        st(m).anchor = match c.get("anchor_pos") {
-            Some(Tag::IntArray(p)) if p.len() == 3 => Some([p[0], p[1], p[2]]),
-            _ => None,
-        };
+        st(m).anchor = c.ints("anchor_pos");
         set_size(m, c.int("size").unwrap_or(0) as i32);
     }
 }
