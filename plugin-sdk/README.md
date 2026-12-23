@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.68.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.69.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -1271,7 +1271,8 @@ shape (see "Models and shapes" below). Any side can have a picture of its own: `
   adds one that comes only now and then: 0.05 is every twentieth time. Explosions drop it
   the way they drop vanilla blocks.
 - **Tags** go with the content: `Content::tag(TagKind::Block, "minecraft:logs", &["gems:ruby_log"])`
-  puts your block among the game's logs. See [data pack files](#world-generation-and-other-data-pack-files).
+  puts your block among the game's logs, and `TagKind::Item` its item. (Recipes that ask for a tag
+  still take the game's own items only.) See [data pack files](#world-generation-and-other-data-pack-files).
 
 In the game these are ordinary blocks. Players dig them at their own speed with the right
 tool, pistons push them, TNT breaks them, mobs walk on them, light spreads from them, and
@@ -1779,10 +1780,20 @@ CustomBlock::plant("ruby_wheat", "Ruby Seeds", include_bytes!("../assets/ruby_wh
     .grows("age", 8)
     .least_light(9)
     .bone_meal()
+
+// Two blocks high: the picture of the lower one, and that of the upper one, which its item has too.
+CustomBlock::tall_plant(
+    "ruby_rose_bush",
+    "Ruby Rose Bush",
+    include_bytes!("../assets/ruby_rose_bush.png"),
+    include_bytes!("../assets/ruby_rose_bush_top.png"),
+)
+.bone_meal_multiplies()
 ```
 
 - `grows_on` names the blocks it can stand on, vanilla's, your own (`gems:ruby_soil`) or all in
-  a `#tag`. Without it that is grass, dirt and farmland. Commands and data packs' features ask
+  a `#tag`. Without it that is `#minecraft:supports_vegetation`: grass, dirt and farmland. (The
+  game's tag `minecraft:dirt` has no grass blocks in it.) Commands and data packs' features ask
   the same question, so land you make with `LandAddition` has no flowers on stone.
   A plant that can stand on farmland keeps it from turning back to dirt.
 - `replaceable()` lets another block be put right in its place, as with short grass.
@@ -1793,6 +1804,15 @@ CustomBlock::plant("ruby_wheat", "Ruby Seeds", include_bytes!("../assets/ruby_wh
   `one_in` of those it takes a step. `least_light` is what it needs for that (vanilla's crops
   want 9), and `bone_meal()` lets bone meal help. Any block can grow, not only a plant.
   `server::set_block_property` changes its age as well, and never waits for light.
+- `tall_plant` is two blocks high, as the game's rose bush is. Placing it puts both there if
+  there is room, and when one goes so does the other, with one drop for both. Its property `half`
+  is `lower` or `upper`: a plugin that places one by itself sets `gems:ruby_rose_bush[half=lower]`
+  and, above it, `gems:ruby_rose_bush[half=upper]`. In a data pack's feature a `minecraft:simple_block`
+  places both. A tall plant has no properties of its own, no model, and does not grow; a sapling
+  can grow into one (a template of the two blocks as its tree).
+- On a plant that does not grow, `bone_meal_turns_into(id)` says which other plant bone meal makes
+  of it, vanilla's or yours, as short grass becomes tall grass, and `bone_meal_multiplies()` lets its
+  item drop once more, as with the game's rose bush.
 - `drops` on a value says what the block drops then, in place of its own drops: say it once for
   each item (the plant's own id is its seeds). `drops_nothing()` is for one picked too early.
 - A plant can have a [model](#models-that-turn-and-spin), light, tags, redstone and data like any other
@@ -1800,8 +1820,8 @@ CustomBlock::plant("ruby_wheat", "Ruby Seeds", include_bytes!("../assets/ruby_wh
   not matter: it sounds like grass and burns like a flower.
 - **Java** players see a plant as a state of a vanilla one that their game does not need:
   sugar canes of other ages, saplings, then tripwires that hang free. There are 72 of those,
-  and a plant takes one for each way to combine the values of its properties, so 72 flowers or
-  18 crops with four ages fit on one server. More are left out, and `/plugins` says so. The
+  and a plant takes one for each way to combine the values of its properties, and a tall one two,
+  so 72 flowers or 18 crops with four ages fit on one server. More are left out, and `/plugins` says so. The
   first 24 sound like grass to break, the others like stone; the real canes, saplings and
   tripwires keep working and look as always. **Bedrock** players get real plants of
   the plugin's, as many as there are.
@@ -3269,7 +3289,8 @@ The [`examples/`](examples) folder shows all of this.
   pump`, which brings the water you look at to you, `/gems lift`, which takes the blocks you
   look at (all of that kind that hang together) five blocks up, and `/gems swing`, which tips
   them over, away from you. `/gems cart` makes a cart of planks with a lever that sends it off
-  and stops it, and a barrel one can use on the way. It has a ruby rose that glows, ruby wheat that grows on
+  and stops it, and a barrel one can use on the way. It has a ruby rose that glows and that bone meal turns
+  into a bush, ruby wheat that grows on
   farmland and gives rubies, and ruby trees with their logs, leaves and saplings. New land has its ruby ore in it, and `/gems ore` tells where
   the nearest is. Its wand rings with a chime of its own (`/gems chime`, `/gems hush`). Its
   ruby knights live in forests: `/gems knight` calls one to you, `/gems duel` sets it on the

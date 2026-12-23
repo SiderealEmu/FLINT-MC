@@ -6,7 +6,7 @@
 
 use super::update::*;
 use super::*;
-use crate::data::blocks::{self, Look, registry};
+use crate::data::blocks::{self, Fed, Look, flag, registry};
 
 /// How far from a trunk leaves still hold on, from one to the next.
 const HOLD: usize = 6;
@@ -80,10 +80,27 @@ impl Sim {
     }
 
     /// Whether bone meal helps the plugin block: it grows with it, and has not grown up yet, or
-    /// is a sapling that has.
-    pub(super) fn plugin_bonemeal_valid(&self, state: u16) -> bool {
+    /// is a sapling that has, or a plant whose plugin says what bone meal does to it.
+    pub(super) fn plugin_bonemeal_valid(&self, state: u16, p: P) -> bool {
         let Some(c) = blocks::custom_of(state) else { return false };
-        if blocks::grown(state, 1).is_some() { c.growth.is_some_and(|g| g.bone_meal) } else { c.sapling.is_some_and(|t| t.bone_meal) }
+        if blocks::grown(state, 1).is_some() {
+            return c.growth.is_some_and(|g| g.bone_meal);
+        }
+        match c.plant.and_then(|p| p.bone_meal) {
+            Some(Fed::Another) => true,
+            Some(Fed::Into(plant)) => self.plant_with_room(plant, p).is_some(),
+            None => c.sapling.is_some_and(|t| t.bone_meal),
+        }
+    }
+
+    /// The first state of the block of this id, if it could stand here in place of a plant: with
+    /// air above for one two blocks high.
+    fn plant_with_room(&self, id: &str, p: P) -> Option<u16> {
+        let r = registry();
+        let to = r.block(id.strip_prefix("minecraft:").unwrap_or(id))?.default;
+        let tall = r.prop(to, "half") == Some("lower");
+        let up = rel(p, UP);
+        ((!tall || self.in_height(up[1]) && r.info(self.bs(up)).has(flag::AIR)) && self.survives_here(to, p)).then_some(to)
     }
 
     /// Bone meal on it: as much of the way as wheat goes, which has 7 steps and takes 2 to 5 of
@@ -95,7 +112,28 @@ impl Sim {
             self.plugin_grow(state, p, ((all * wheat * 2 + 7) / 14).max(1));
             return true;
         }
-        let Some(tree) = blocks::custom_of(state).and_then(|c| c.sapling.as_ref()) else { return blocks::growth_of(state).is_some() };
+        let own = blocks::custom_of(state);
+        match own.and_then(|c| c.plant?.bone_meal) {
+            Some(Fed::Another) => {
+                let content = crate::plugin::content::get();
+                if let Some(stack) = own.zip(content).and_then(|(b, c)| Some(c.stack(c.item(b.name)?, 1))) {
+                    self.pop_resource(p[0], p[1], p[2], stack);
+                }
+                return true;
+            }
+            Some(Fed::Into(plant)) => {
+                match self.plant_with_room(plant, p) {
+                    Some(to) if registry().prop(to, "half").is_some() => self.place_double_plant(to, p, fl::CLIENTS),
+                    Some(to) => {
+                        self.set_and_update(p, to);
+                    }
+                    None => {}
+                }
+                return true;
+            }
+            None => {}
+        }
+        let Some(tree) = own.and_then(|c| c.sapling.as_ref()) else { return blocks::growth_of(state).is_some() };
         if fastrand::f32() < 0.45 {
             self.plugin_tree(tree, state, p);
         }
@@ -109,7 +147,7 @@ mod tests {
     use super::super::redstone_tests::{sim, st};
     use super::*;
     use crate::data::behavior;
-    use crate::data::blocks::{Sapling, TEST_CRATE, TEST_HERB, TEST_LEAVES, TEST_SAPLING, Tree, flag};
+    use crate::data::blocks::{Sapling, TEST_CRATE, TEST_HERB, TEST_LEAVES, TEST_SAPLING, TEST_SHRUB, TEST_SPROUT, Tree};
     use crate::plugin::content::{self, tests::with_test_blocks};
 
     fn herb(age: &str) -> u16 {
@@ -228,6 +266,89 @@ mod tests {
             s.console_command("setblock 0 -60 0 minecraft:air destroy", false);
             let want: Vec<(String, u8)> = drops.into_iter().map(|(id, n)| (id.to_string(), n)).collect();
             assert_eq!(dropped(&mut s), want, "at age {age}");
+        }
+    }
+
+    /// What stands in a place and in the one above it.
+    fn two(s: &Sim, at: P) -> [u16; 2] {
+        [s.bs(at), s.bs(rel(at, UP))]
+    }
+
+    /// The halves of the tall test plant.
+    fn shrub() -> [u16; 2] {
+        ["lower", "upper"].map(|half| st(TEST_SHRUB, &[("half", half)]))
+    }
+
+    /// One two blocks high is placed whole or not at all, comes off whole with one drop, whichever
+    /// half goes first, and stands where its plugin says.
+    #[test]
+    fn a_tall_plant_is_one_plant() {
+        let _content = with_test_blocks();
+        let c = content::get().unwrap();
+        let mut s = sim("plugin_tall_plant");
+        assert_eq!(st(TEST_SHRUB, &[]), shrub()[0]);
+        for half in shrub() {
+            let info = registry().info(half);
+            assert!(!behavior::solid(half) && info.hardness == 0.0 && info.dampening == 0 && !info.has(flag::REPLACEABLE) && !info.has(flag::RANDOM_TICKS));
+        }
+        let (id, _rx) = join(&mut s, [2.5, -60.0, 2.5]);
+        s.players.get_mut(&id).unwrap().gamemode = 0;
+        let slot = s.players[&id].inv.selected;
+        s.players.get_mut(&id).unwrap().inv.set(slot, c.stack(c.item(TEST_SHRUB).unwrap(), 9));
+        s.console_command("setblock 1 -61 0 minecraft:sand", false);
+        s.console_command("setblock 2 -61 0 minecraft:stone", false);
+        s.console_command("setblock 3 -59 0 minecraft:stone", false);
+        for x in 0..4 {
+            s.use_item_on(id, 0, x, -61, 0, 1, [0.5, 1.0, 0.5], false);
+        }
+        let stone = st("stone", &[]);
+        assert_eq!([0, 1, 2, 3].map(|x| two(&s, [x, -60, 0])), [shrub(), shrub(), [0, 0], [0, stone]], "on grass, sand, stone, under a stone");
+        assert_eq!(s.players[&id].inv.held().count, 7);
+
+        // Its upper half dug, its ground taken, and the lower half dug in creative mode.
+        let one = [(TEST_SHRUB.to_string(), 1)];
+        s.dig(id, crate::game::Dig::Start, 0, -59, 0);
+        assert_eq!((two(&s, [0, -60, 0]), dropped(&mut s)), ([0, 0], one.to_vec()));
+        s.console_command("setblock 1 -61 0 minecraft:stone", false);
+        assert_eq!((two(&s, [1, -60, 0]), dropped(&mut s)), ([0, 0], one.to_vec()));
+        for (mode, y, falls) in [(0, -60, &one[..]), (1, -60, &[]), (1, -59, &[])] {
+            s.players.get_mut(&id).unwrap().gamemode = mode;
+            s.use_item_on(id, 0, 0, -61, 0, 1, [0.5, 1.0, 0.5], false);
+            assert_eq!(two(&s, [0, -60, 0]), shrub());
+            s.dig(id, crate::game::Dig::Start, 0, y, 0);
+            assert_eq!((two(&s, [0, -60, 0]), dropped(&mut s)), ([0, 0], falls.to_vec()), "mode {mode}, at {y}");
+        }
+        // Whoever puts one half there by a command has half a plant, until something moves beside it.
+        s.console_command(&format!("setblock 0 -60 0 {TEST_SHRUB}"), false);
+        assert_eq!(two(&s, [0, -60, 0]), [shrub()[0], 0]);
+    }
+
+    /// Bone meal makes a small plant the tall one its plugin names, if there is room, and lets that
+    /// one drop another; it is spent only where it does something.
+    #[test]
+    fn bone_meal_does_to_a_plant_what_its_plugin_says() {
+        let _content = with_test_blocks();
+        let mut s = sim("plugin_plant_fed");
+        let (id, _rx) = join(&mut s, [2.5, -60.0, 2.5]);
+        s.players.get_mut(&id).unwrap().gamemode = 0;
+        let slot = s.players[&id].inv.selected;
+        s.players.get_mut(&id).unwrap().inv.set(slot, ItemStack::new(items::item_id("bone_meal").unwrap(), 9));
+        let sprout = st(TEST_SPROUT, &[]);
+        assert!(registry().info(sprout).has(flag::REPLACEABLE));
+        let at = [0, -60, 0];
+        s.set_block_flags(at, sprout, fl::ALL);
+        s.console_command("setblock 0 -59 0 minecraft:stone", false);
+        let mut feed = |s: &mut Sim, y: i32| {
+            s.use_item_on(id, 0, 0, y, 0, 1, [0.5, 0.5, 0.5], false);
+            s.players[&id].inv.held().count
+        };
+        assert_eq!((feed(&mut s, -60), s.bs(at)), (9, sprout), "a stone above it");
+        s.console_command("setblock 0 -59 0 minecraft:air", false);
+        assert_eq!((feed(&mut s, -60), two(&s, at)), (8, shrub()));
+        assert!(dropped(&mut s).is_empty());
+        for (y, left) in [(-60, 7), (-59, 6)] {
+            assert_eq!((feed(&mut s, y), two(&s, at)), (left, shrub()));
+            assert_eq!(dropped(&mut s), [(TEST_SHRUB.to_string(), 1)]);
         }
     }
 

@@ -314,14 +314,16 @@ fn resolve_tags(reg: &str, names: &[&'static str], id: &dyn Fn(&str) -> Option<u
 /// Blocks plugins add are in the tags that say how they are mined (their tool's, and the
 /// ones a vanilla block of the same tool material is in), plants in the one of what water
 /// washes away, stairs, doors and the like in all other ones of the vanilla block they behave
-/// as (as leaves and saplings are in those of the oak's), and the rest in no other.
+/// as (as leaves and saplings are in those of the oak's), and the rest in no other. (Tall plants
+/// are in no other either: whether bees love them is for their plugin to say.)
 fn add_plugin_blocks(block: &mut [(&'static str, Bits)]) {
     let r = super::blocks::registry();
     let witness = |name: &str| r.block(name).map(|b| r.block_index(b.default));
     for (k, (c, _, _)) in r.custom().enumerate() {
         let needs = tier_witness(c.tier).and_then(witness);
         let of_oak = if c.decays { Some("oak_leaves") } else { c.sapling.is_some().then_some("oak_sapling") };
-        let kin = r.kin_of((r.vanilla_blocks + k) as u16).or_else(|| witness(of_oak?));
+        let tall = c.body().shape == super::blocks::Shape::TallPlant;
+        let kin = r.kin_of((r.vanilla_blocks + k) as u16).filter(|_| !tall).or_else(|| witness(of_oak?));
         for (name, bits) in block.iter_mut() {
             let tool = name.strip_prefix("mineable/").is_some_and(|t| c.tool == Some(t));
             let of_tier = name.starts_with("needs_") || name.starts_with("incorrect_for_");

@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.68.0;
+package flint:plugin@0.69.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1099,14 +1099,32 @@ interface types {
     ///
     /// Java players see a plant as a state of a vanilla one that their game never uses, and
     /// there are 72 of those on one server: a plant takes one for each way to combine the
-    /// values of its properties.
+    /// values of its properties, and a tall one two.
     record plant-spec {
         /// The blocks it can stand on (`minecraft:sand`, `gems:ruby_soil`), and tags of blocks
-        /// (`#minecraft:dirt`). Empty: what vanilla's flowers stand on, which is grass, dirt
-        /// and farmland.
+        /// (`#minecraft:supports_vegetation`: grass, dirt, farmland and the like). Empty: what
+        /// vanilla's flowers stand on, which is that tag.
         grows-on: list<string>,
         /// Another block can be put right in its place, as with vanilla's short grass.
         replaceable: bool,
+        /// It is two blocks high, as vanilla's rose bush is: `texture` is the picture of its lower
+        /// block, `top` that of the upper one and of its item. Their property `half` says which is
+        /// which (`gems:ruby_rose_bush[half=upper]`; `lower` when nothing is said). Placing the
+        /// item puts both there, and when one goes the other goes too; a plugin that places it by
+        /// itself sets both. It has no properties of its own, no model and does not grow.
+        tall: bool,
+        /// What bone meal does to it. Only for one that neither grows nor is a sapling: what it
+        /// does to those is said there.
+        bone-meal: option<plant-bone-meal>,
+    }
+
+    /// What bone meal does to a plant that is already grown.
+    variant plant-bone-meal {
+        /// Its item drops once more, as with vanilla's rose bush.
+        another,
+        /// It turns into another plant, by its id, if that can stand there and has room:
+        /// `gems:ruby_rose_bush`, `minecraft:tall_grass`. Not for a tall one.
+        into(string),
     }
 
     /// How a block of a plugin's own grows by itself: one of its properties goes from one of

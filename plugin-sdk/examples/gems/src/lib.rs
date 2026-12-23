@@ -680,7 +680,19 @@ impl Plugin for Gems {
                     .property("lit", [BlockValue::new("false"), BlockValue::new("true").light(10)]),
             )
             // A flower that glows a little, and stands where the game's own flowers do.
-            .block(CustomBlock::plant("ruby_rose", "Ruby Rose", include_bytes!("../assets/ruby_rose.png")).light(3))
+            // Bone meal turns it into a bush, two blocks high, if it has room above it, and makes
+            // the bush drop another one.
+            .block(CustomBlock::plant("ruby_rose", "Ruby Rose", include_bytes!("../assets/ruby_rose.png")).light(3).bone_meal_turns_into("gems:ruby_rose_bush"))
+            .block(
+                CustomBlock::tall_plant(
+                    "ruby_rose_bush",
+                    "Ruby Rose Bush",
+                    include_bytes!("../assets/ruby_rose_bush.png"),
+                    include_bytes!("../assets/ruby_rose_bush_top.png"),
+                )
+                .light(5)
+                .bone_meal_multiplies(),
+            )
             // A crop: its seeds go on farmland, it ripens in the light or with bone meal, and
             // what a ripe one gives is rubies and more seeds. Its id is its seeds'.
             .block(

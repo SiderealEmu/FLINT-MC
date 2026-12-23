@@ -123,7 +123,7 @@ pub struct Custom {
     /// Water can fill the rest of its place, as it does with a vanilla slab (never of a
     /// solid cube).
     pub waterlogs: bool,
-    /// How it lives, if it is a plant (its shape is then `Shape::Plant`).
+    /// How it lives, if it is a plant (its shape is then `Shape::Plant` or `Shape::TallPlant`).
     pub plant: Option<Plant>,
     /// How it grows by itself, if it does.
     pub growth: Option<Growth>,
@@ -150,6 +150,17 @@ pub struct Plant {
     pub grows_on: &'static [&'static str],
     /// Another block can be put in its place, as in that of short grass.
     pub replaceable: bool,
+    /// What bone meal does to one that neither grows nor is a sapling.
+    pub bone_meal: Option<Fed>,
+}
+
+/// What bone meal makes of a plugin's plant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fed {
+    /// Its item drops once more, as with vanilla's rose bush.
+    Another,
+    /// It turns into another plant, by its id, as short grass into tall grass.
+    Into(&'static str),
 }
 
 /// How a plugin block grows: at random ticks a property of its own goes from one of its
@@ -427,7 +438,7 @@ impl Body {
                 ("cobblestone_wall", props)
             }
             // (Theirs is that of `Shape::kin`, state by state.)
-            Shape::Stairs | Shape::Halves | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Gate | Shape::Pane | Shape::Plate(_) | Shape::Rail(_) => {
+            Shape::Stairs | Shape::Halves | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Gate | Shape::Pane | Shape::Plate(_) | Shape::Rail(_) | Shape::TallPlant => {
                 ("air", Vec::new())
             }
         }
@@ -445,6 +456,8 @@ pub enum Shape {
     Rod,
     /// A plant: two crossed sheets that nobody bumps into.
     Plant,
+    /// A plant two blocks high, with the states of vanilla's.
+    TallPlant,
     /// Stairs with the states of vanilla's, which decide by themselves how they stand and
     /// which corners they make.
     Stairs,
@@ -552,6 +565,9 @@ const WALL: &[(&str, &[&str])] = &[
     ("west", &["none", "low", "tall"]),
 ];
 
+/// The one of its plants two blocks high.
+const TALL_PLANT: &[(&str, &[&str])] = &[("half", &["upper", "lower"])];
+
 /// Those of its pressure plates, and of the ones that count.
 const PLATE: &[(&str, &[&str])] = &[("powered", &["true", "false"])];
 const COUNTING_PLATE: &[(&str, &[&str])] = &[("power", &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"])];
@@ -597,6 +613,7 @@ impl Shape {
             Shape::Plate(_) => Some(PLATE),
             Shape::Rail(Rails::Plain) => Some(RAIL),
             Shape::Rail(_) => Some(STRAIGHT_RAIL),
+            Shape::TallPlant => Some(TALL_PLANT),
             Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin => None,
         }
     }
@@ -622,6 +639,11 @@ impl Shape {
     /// look: doors, trapdoors and fence gates.
     pub fn has_power(self) -> bool {
         matches!(self, Shape::Door(_) | Shape::Trapdoor(_) | Shape::Gate)
+    }
+
+    /// Whether its blocks are plants.
+    pub fn is_plant(self) -> bool {
+        matches!(self, Shape::Plant | Shape::TallPlant)
     }
 
     /// Whether its blocks lie flat on the ground, where nobody bumps into them.
@@ -692,6 +714,9 @@ impl Shape {
             Shape::Rail(Rails::Powered) => Some("powered_rail"),
             Shape::Rail(Rails::Activator) => Some("activator_rail"),
             Shape::Rail(Rails::Detector) => Some("detector_rail"),
+            // (The one that nothing can be put in the place of. What bone meal does to it is the
+            // plugin's word.)
+            Shape::TallPlant => Some("pitcher_plant"),
             Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin => None,
         }
     }
@@ -800,7 +825,7 @@ fn custom_list() -> &'static [Custom] {
             lights: &[],
             waterlogs: false,
         };
-        static TEST: [Custom; 25] = [
+        static TEST: [Custom; 27] = [
             // In the order of their ids, as plugin content is.
             Custom {
                 name: TEST_AXLE,
@@ -884,7 +909,7 @@ fn custom_list() -> &'static [Custom] {
                 tier: 0,
                 requires_tool: false,
                 loot: "flint_test:blocks/herb",
-                plant: Some(Plant { grows_on: &["minecraft:sand", "#minecraft:supports_vegetation"], replaceable: false }),
+                plant: Some(Plant { grows_on: &["minecraft:sand", "#minecraft:supports_vegetation"], replaceable: false, bone_meal: None }),
                 growth: Some(Growth { property: "age", one_in: 2, light: 9, bone_meal: true }),
                 sapling: None,
                 decays: false,
@@ -1236,7 +1261,7 @@ fn custom_list() -> &'static [Custom] {
                 tool: None,
                 loot: "flint_test:blocks/yew_sapling",
                 shape: Shape::Plant,
-                plant: Some(Plant { grows_on: &[], replaceable: false }),
+                plant: Some(Plant { grows_on: &[], replaceable: false, bone_meal: None }),
                 sapling: Some(Sapling {
                     trees: &[(Tree::Feature("minecraft:birch"), 1)],
                     big: &[(Tree::Feature("minecraft:mega_spruce"), 1)],
@@ -1244,6 +1269,26 @@ fn custom_list() -> &'static [Custom] {
                     light: 9,
                     bone_meal: true,
                 }),
+                ..FLAT_ONE
+            },
+            Custom {
+                name: TEST_SHRUB,
+                template: PLANT_TEMPLATE,
+                hardness: Some(0.0),
+                tool: None,
+                loot: "flint_test:blocks/yew_shrub",
+                shape: Shape::TallPlant,
+                plant: Some(Plant { grows_on: &["minecraft:sand", "#minecraft:supports_vegetation"], replaceable: false, bone_meal: Some(Fed::Another) }),
+                ..FLAT_ONE
+            },
+            Custom {
+                name: TEST_SPROUT,
+                template: PLANT_TEMPLATE,
+                hardness: Some(0.0),
+                tool: None,
+                loot: "flint_test:blocks/yew_sprout",
+                shape: Shape::Plant,
+                plant: Some(Plant { grows_on: &[], replaceable: true, bone_meal: Some(Fed::Into(TEST_SHRUB)) }),
                 ..FLAT_ONE
             },
         ];
@@ -1318,6 +1363,12 @@ pub const TEST_DETECTOR: &str = "flint_test:yard_rail_detector";
 pub const TEST_LEAVES: &str = "flint_test:yew_leaves";
 #[cfg(test)]
 pub const TEST_SAPLING: &str = "flint_test:yew_sapling";
+/// A plant two blocks high, on sand too, that bone meal makes more of, and a small one that it
+/// turns into the other.
+#[cfg(test)]
+pub const TEST_SHRUB: &str = "flint_test:yew_shrub";
+#[cfg(test)]
+pub const TEST_SPROUT: &str = "flint_test:yew_sprout";
 
 pub mod flag {
     pub const AIR: u32 = 1;
@@ -1865,9 +1916,9 @@ mod tests {
         let r = registry();
         // The axle lies three ways, dry or in water, and the crate turns six: twelve states,
         // before the others' (ids in order). What lies flat comes near the end, then leaves (with a
-        // property of their own) and a sapling.
+        // property of their own), a sapling, a plant of two halves and one that becomes that.
         let flat = 4 + 2 + 16 + 20 + 24 + 24;
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat + 2 + 1));
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat + 2 + 1 + 2 + 1));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
         assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 12, ids::JAVA_STATE_COUNT + 16));
@@ -1909,7 +1960,9 @@ mod tests {
                 (TEST_STAIRS, oak),
                 (TEST_WALL, ids::STONE),
                 (TEST_LEAVES, r.block(LEAVES_TEMPLATE).unwrap().default),
-                (TEST_SAPLING, r.block(PLANT_TEMPLATE).unwrap().default)
+                (TEST_SAPLING, r.block(PLANT_TEMPLATE).unwrap().default),
+                (TEST_SHRUB, r.block(PLANT_TEMPLATE).unwrap().default),
+                (TEST_SPROUT, r.block(PLANT_TEMPLATE).unwrap().default)
             ]
         );
         assert_eq!(r.props(glow).count(), 0);

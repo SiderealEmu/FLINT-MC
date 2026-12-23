@@ -43,7 +43,7 @@ use super::pack_files::{self, Extra};
 use super::player_moves::{self, Move};
 use super::skins::{self, OwnSkin};
 use super::sounds::{self, Sound};
-use super::runtime::bindings::flint::plugin::types::Tree as PluginTree;
+use super::runtime::bindings::flint::plugin::types::{PlantBoneMeal, Tree as PluginTree};
 use super::zip::Zip;
 use super::{
     BlockDrop, BlockDrops, BlockHolds, BlockLook, BlockMaterial, BlockProperty, BlockShape, BlockTurn, BlockValue, CustomBlock, CustomIcon, CustomItem, CustomModel,
@@ -195,7 +195,7 @@ pub struct Block {
     pub waterlogs: bool,
     /// How it lives, if it is a plant, and how it grows by itself, if it does: as the plugin
     /// said it, for `Registry::same_as` (the game goes by `blocks::Custom`).
-    pub plant: Option<(Vec<String>, bool)>,
+    pub plant: Option<PlantFacts>,
     pub growth: Option<(String, u32, u8, bool)>,
     /// The trees it turns into, if it is a sapling: what the plugin said, for `Registry::same_as`.
     pub sapling: Option<String>,
@@ -633,6 +633,28 @@ fn plant_problem(b: &CustomBlock) -> Option<String> {
     if b.holds.is_some() {
         return Some("a plant cannot hold items".into());
     }
+    if p.tall && !b.properties.is_empty() {
+        return Some("a plant two blocks high cannot have properties of its own".into());
+    }
+    if p.tall && b.model.is_some() {
+        return Some("a plant two blocks high is drawn with its pictures, not with a model".into());
+    }
+    if p.tall && b.sapling.is_some() {
+        return Some("a sapling is one block high".into());
+    }
+    if p.tall && sides_of(b)[2..].iter().any(Option::is_some) {
+        return Some("a plant two blocks high has a picture for its lower half and one for the upper (`top`) only".into());
+    }
+    match &p.bone_meal {
+        Some(_) if b.sapling.is_some() || b.growth.is_some() => {
+            return Some("what bone meal does to a sapling or to a plant that grows is said there, not in `plant`".into());
+        }
+        Some(PlantBoneMeal::Into(_)) if p.tall => return Some("bone meal turns a plant two blocks high into no other".into()),
+        Some(PlantBoneMeal::Into(id)) if !names_something(id) => {
+            return Some(format!("bone meal turns it into \"{id}\", which is no id of a block (such as minecraft:tall_grass)"));
+        }
+        _ => {}
+    }
     p.grows_on.iter().find(|what| !names_something(what.strip_prefix('#').unwrap_or(what))).map(|what| format!("it grows on \"{what}\", which is no block or tag (such as minecraft:sand or #minecraft:dirt)"))
 }
 
@@ -1011,6 +1033,12 @@ pub fn check(mut declared: Declared) -> Checked {
             blocks.push((id, b));
         }
     }
+    for (id, b) in &blocks {
+        let Some(PlantBoneMeal::Into(other)) = b.plant.as_ref().and_then(|p| p.bone_meal.as_ref()) else { continue };
+        if !other.starts_with("minecraft:") && !blocks.iter().any(|(there, _)| there == other) {
+            log::warn!("bone meal does nothing to {id}: there is no block {other} for it to turn into");
+        }
+    }
     let (mut mobs, eggs) = mobs::check(std::mem::take(&mut declared.mobs), &mut left_out);
     declared.items.extend(eggs);
     let mut items: Vec<(String, CustomItem)> = Vec::new();
@@ -1226,6 +1254,10 @@ impl Checked {
                     plant: b.plant.as_ref().map(|p| blocks::Plant {
                         grows_on: Box::leak(p.grows_on.iter().map(|on| keep(on.clone())).collect()),
                         replaceable: p.replaceable,
+                        bone_meal: p.bone_meal.as_ref().map(|does| match does {
+                            PlantBoneMeal::Another => blocks::Fed::Another,
+                            PlantBoneMeal::Into(id) => blocks::Fed::Into(keep(id.clone())),
+                        }),
                     }),
                     growth: b.growth.as_ref().map(|g| blocks::Growth {
                         property: keep(g.property.clone()),
@@ -1314,6 +1346,8 @@ impl Registry {
             .iter()
             .map(|(_, b)| match &b.item_texture {
                 Some(own) => Some(Cow::Borrowed(own.as_slice())),
+                // (Of a tall one the upper half, as of vanilla's.)
+                None if shape_of(b) == blocks::Shape::TallPlant => Some(Cow::Borrowed(b.top.as_ref().unwrap_or(&b.texture).as_slice())),
                 None if b.plant.is_some() || matches!(shape_of(b), blocks::Shape::Pane | blocks::Shape::Rail(_)) => Some(Cow::Borrowed(b.texture.as_slice())),
                 None if b.shape == BlockShape::Door => Some(Cow::Owned(door_icon(&b.texture, b.top.as_ref().unwrap_or(&b.texture)))),
                 None => None,
@@ -1391,7 +1425,7 @@ impl Registry {
                     needs: if material_facts(b.material).1.is_some() { b.needs } else { ToolLevel::Hand },
                     drops: drops_of(b),
                     drops_when: drops_when(b),
-                    plant: b.plant.as_ref().map(|p| (p.grows_on.clone(), p.replaceable)),
+                    plant: b.plant.as_ref().map(|p| (p.grows_on.clone(), p.replaceable, p.bone_meal.as_ref().map(|does| format!("{does:?}")))),
                     growth: b.growth.as_ref().map(|g| (g.property.clone(), g.one_in, g.light, g.bone_meal)),
                     sapling: b.sapling.as_ref().map(|s| format!("{s:?}")),
                     decays: b.decays,
@@ -1419,7 +1453,7 @@ impl Registry {
                                 None if matches!(shape, blocks::Shape::Door(_)) => pictures.push((doors::UPPER.into(), textures[1].clone())),
                                 None if shape == blocks::Shape::Pane => pictures.push((fences::EDGE.into(), textures[1].clone())),
                                 // (Their other picture comes with a state: see `custom_blocks`.)
-                                None if flats::is_laid(shape) => {}
+                                None if flats::is_laid(shape) || shape == blocks::Shape::TallPlant => {}
                                 None => pictures.extend(
                                     FACES.iter().zip(&textures[1..]).filter(|(_, t)| **t != textures[0]).map(|(face, t)| (face.to_string(), t.clone())),
                                 ),
@@ -1430,7 +1464,7 @@ impl Registry {
                                 geometry: match (model, shape) {
                                     (Some(m), _) => format!("geometry.{}", model_names[m]),
                                     (None, blocks::Shape::Cube) => FULL_CUBE.into(),
-                                    (None, blocks::Shape::Plant) => CROSS.into(),
+                                    (None, blocks::Shape::Plant | blocks::Shape::TallPlant) => CROSS.into(),
                                     (None, blocks::Shape::Stairs | blocks::Shape::Halves) => {
                                         cuts::bedrock_geometry(cuts::fills(shape, cuts::dry_states(shape)[0]))
                                     }
@@ -1699,8 +1733,8 @@ impl Registry {
             pools.extend(b.drops.iter().filter_map(|d| self.loot_pool(b, d)));
         }
         let both = serde_json::json!({ "condition": "minecraft:block_state_property", "block": b.id, "properties": { "type": "double" } });
-        if matches!(b.shape, blocks::Shape::Door(_)) {
-            // As vanilla's: what a door drops comes from its lower half.
+        if matches!(b.shape, blocks::Shape::Door(_) | blocks::Shape::TallPlant) {
+            // As vanilla's: what a door or a tall plant drops comes from its lower half.
             let lower = serde_json::json!({ "condition": "minecraft:block_state_property", "block": b.id, "properties": { "half": "lower" } });
             for entry in pools.iter_mut().filter_map(|pool| pool["entries"].as_array_mut()).flatten() {
                 entry["conditions"] = serde_json::json!([lower]);
@@ -1838,6 +1872,10 @@ impl Registry {
     }
 }
 
+/// What a plant stands on, whether something can be put in its place, and what bone meal does to
+/// it (as text).
+type PlantFacts = (Vec<String>, bool, Option<String>);
+
 /// How a block behaves, for `Registry::same_as`: a new setting of a block goes here too, or
 /// a reload does not tell the owner that it needs a restart.
 #[derive(PartialEq)]
@@ -1857,7 +1895,7 @@ struct BlockFacts<'a> {
     own: &'a [(String, Vec<String>)],
     waterlogs: bool,
     fireproof: bool,
-    plant: Option<&'a (Vec<String>, bool)>,
+    plant: Option<&'a PlantFacts>,
     growth: Option<&'a (String, u32, u8, bool)>,
     sapling: Option<&'a str>,
     decays: bool,
@@ -1929,6 +1967,7 @@ fn look_of(l: BlockLook) -> blocks::Look {
 /// What a block takes up, as the block tables say it.
 fn shape_of(b: &CustomBlock) -> blocks::Shape {
     match b.shape {
+        _ if b.plant.as_ref().is_some_and(|p| p.tall) => blocks::Shape::TallPlant,
         _ if b.plant.is_some() => blocks::Shape::Plant,
         BlockShape::Cube => blocks::Shape::Cube,
         BlockShape::Slab => blocks::Shape::Slab,
@@ -2039,7 +2078,7 @@ pub fn shape_box(shape: blocks::Shape, turn: blocks::Turn) -> ([f32; 3], [f32; 3
         (blocks::Shape::Rod, blocks::Turn::Fixed | blocks::Turn::Axis) => ([6.0, 0.0, 6.0], [10.0, 16.0, 10.0]),
         (blocks::Shape::Rod, _) => ([6.0, 6.0, 0.0], [10.0, 10.0, 16.0]),
         // (Only to point at: as wide and high as a sugar cane.)
-        (blocks::Shape::Plant, _) => ([2.0, 0.0, 2.0], [14.0, 16.0, 14.0]),
+        (blocks::Shape::Plant | blocks::Shape::TallPlant, _) => ([2.0, 0.0, 2.0], [14.0, 16.0, 14.0]),
         // (What their first states take up between two corners: see `cuts` for the rest.)
         (blocks::Shape::Stairs, _) => ([0.0; 3], [16.0; 3]),
         (blocks::Shape::Halves, _) => ([0.0; 3], [16.0, 8.0, 16.0]),
@@ -2061,6 +2100,9 @@ pub fn shape_box(shape: blocks::Shape, turn: blocks::Turn) -> ([f32; 3], [f32; 3
 /// Bedrock's geometry for a full cube, and its own for a plant.
 pub const FULL_CUBE: &str = "minecraft:geometry.full_block";
 const CROSS: &str = "minecraft:geometry.cross";
+
+/// The folder of the Java models of tall plants' upper halves.
+const UPPER_HALF: &str = "plant_top/";
 
 /// The geometry a block smaller than a cube is drawn with on Bedrock when it has no model
 /// (one the pack holds for all such blocks), and the name of its file. (Those of models have
@@ -2259,6 +2301,12 @@ fn java_pack(
                 v
             } else if b.shape == blocks::Shape::Plant {
                 serde_json::json!({ "parent": "minecraft:block/cross", "textures": { "cross": side } })
+            } else if b.shape == blocks::Shape::TallPlant {
+                for (folder, picture) in [("", &side), (UPPER_HALF, &top)] {
+                    let model = serde_json::json!({ "parent": "minecraft:block/cross", "textures": { "cross": picture } });
+                    zip.file(&format!("assets/{ns}/models/block/{folder}{file}.json"), &json(model));
+                }
+                continue;
             } else if flats::is_laid(b.shape) {
                 let key = if matches!(b.shape, blocks::Shape::Rail(_)) { "rail" } else { "texture" };
                 for (folder, parent, other) in flats::java_models(b.shape) {
@@ -2351,6 +2399,7 @@ fn java_pack(
                         blocks::Shape::Stairs | blocks::Shape::Halves => cuts::java_model(shape, stand.way),
                         _ if shape.has_power() => doors::java_model(shape, stand.way),
                         _ if flats::is_laid(shape) => flats::java_model(shape, stand.way),
+                        blocks::Shape::TallPlant => (if shape.says(stand.way, "half") == "upper" { UPPER_HALF } else { "" }, (0, 0)),
                         _ => ("", java_turn(blocks[k].turn, stand.way)),
                     };
                     let mut v = serde_json::json!({ "model": format!("{ns}:block/{folder}{}", blocks[k].java_model(stand.value)) });
@@ -2434,7 +2483,7 @@ pub const UNSEEN: &str = "flint_unseen";
 /// door from the same set, so one has the set of vanilla's that open like it.
 fn bedrock_sound(b: &Block) -> &'static str {
     match b.shape {
-        blocks::Shape::Plant => return "grass",
+        blocks::Shape::Plant | blocks::Shape::TallPlant => return "grass",
         blocks::Shape::Door(opens) | blocks::Shape::Trapdoor(opens) => {
             return match opens {
                 blocks::Opens::Wood => "wood",
@@ -2587,13 +2636,13 @@ fn bedrock_pack(
                 for pose in doors::looks(b.shape).into_iter().filter_map(|s| doors::pose(b.shape, s)) {
                     door_shapes.entry(pose.geometry()).or_insert(pose);
                 }
-            } else if b.shape.properties().is_some() {
+            } else if b.shape.properties().is_some() && !b.shape.is_plant() {
                 for way in cuts::dry_states(b.shape).into_iter().map(|s| cuts::fills(b.shape, s)) {
                     if let Some(name) = way.geometry() {
                         cut_shapes.entry(name).or_insert(way);
                     }
                 }
-            } else if !matches!(b.shape, blocks::Shape::Cube | blocks::Shape::Plant) {
+            } else if b.shape != blocks::Shape::Cube && !b.shape.is_plant() {
                 let (from, to) = shape_box(b.shape, b.turn);
                 let (id, file) = box_geometry(b.shape, b.turn);
                 shapes.entry(file).or_insert_with(|| json(models::block_geometry(id, &models::box_elements(from, to), |_| None)));
@@ -2831,6 +2880,8 @@ pub mod tests {
                 plant: Some(crate::plugin::PlantSpec {
                     grows_on: vec!["minecraft:sand".into(), "#minecraft:supports_vegetation".into()],
                     replaceable: false,
+                    tall: false,
+                    bone_meal: None,
                 }),
                 item_texture: Some(png(16, [90, 60, 20, 255])),
                 growth: Some(crate::plugin::BlockGrowth { property: "age".into(), one_in: 2, light: 9, bone_meal: true }),
@@ -2924,7 +2975,7 @@ pub mod tests {
             };
             let tree = |id: &str| vec![(PluginTree::Feature(id.into()), 1)];
             let sapling = CustomBlock {
-                plant: Some(crate::plugin::PlantSpec { grows_on: Vec::new(), replaceable: false }),
+                plant: Some(crate::plugin::PlantSpec { grows_on: Vec::new(), replaceable: false, tall: false, bone_meal: None }),
                 sapling: Some(crate::plugin::SaplingSpec {
                     trees: tree("minecraft:birch"),
                     big_trees: tree("minecraft:mega_spruce"),
@@ -2934,7 +2985,16 @@ pub mod tests {
                 }),
                 ..block("yew_sapling", "Yew Sapling")
             };
-            let blocks = [planks, stone, krate, window, shaft, step, axle, herb, bin].into_iter().chain(yard).chain([leaves, sapling]);
+            let grown = |tall, replaceable, on: &[&str], does| {
+                Some(crate::plugin::PlantSpec { grows_on: on.iter().map(|s| s.to_string()).collect(), replaceable, tall, bone_meal: Some(does) })
+            };
+            let shrub = CustomBlock {
+                top: Some(png(16, [60, 160, 60, 0])),
+                plant: grown(true, false, &["minecraft:sand", "#minecraft:dirt"], PlantBoneMeal::Another),
+                ..block("yew_shrub", "Yew Shrub")
+            };
+            let sprout = CustomBlock { plant: grown(false, true, &[], PlantBoneMeal::Into("flint_test:yew_shrub".into())), ..block("yew_sprout", "Yew Sprout") };
+            let blocks = [planks, stone, krate, window, shaft, step, axle, herb, bin].into_iter().chain(yard).chain([leaves, sapling, shrub, sprout]);
             let declared = Declared {
                 skins: vec![("flint_test".into(), crate::plugin::CustomSkin { name: "keeper".into(), picture: png(64, [120, 80, 40, 255]), slim: true })],
                 player_animations: vec![(
@@ -3533,7 +3593,7 @@ pub mod tests {
         assert!(java.iter().any(|(n, _)| n == "assets/flint_test/textures/block/crate_front.png"));
         let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
         let ways = plugin_states(&test.blocks);
-        assert_eq!(ways.len(), 34 + 6 + 80 + 160 + 32 + 32 + 324 + (4 + 2 + 16 + 20 + 24 + 24) + 2 + 1, "those with the states of vanilla's come after the others");
+        assert_eq!(ways.len(), 34 + 6 + 80 + 160 + 32 + 32 + 324 + (4 + 2 + 16 + 20 + 24 + 24) + 2 + 1 + 2 + 1, "those with the states of vanilla's come after the others");
         let carriers = java_blocks::carriers(bodies(&test.blocks));
         let note = carriers.iter().find(|c| c.name == java_blocks::CARRIER).unwrap();
         // (After the six states of the axle, which the note block does not carry.)
@@ -4247,12 +4307,62 @@ pub mod tests {
         assert!(reg.block("gems:bare").unwrap().drops.is_empty() && reg.loot_table("gems:blocks/bare").is_none());
     }
 
+    /// What a plant two blocks high cannot have, and what bone meal can do.
+    #[test]
+    fn tall_plants_are_checked() {
+        let plant = |tall, bone_meal| CustomBlock {
+            plant: Some(crate::plugin::PlantSpec { grows_on: Vec::new(), replaceable: false, tall, bone_meal }),
+            top: Some(png(16, [200, 30, 60, 0])),
+            ..block("bush", "Bush")
+        };
+        let into = |id: &str| Some(PlantBoneMeal::Into(id.into()));
+        assert_eq!(block_problem(&plant(true, Some(PlantBoneMeal::Another))), None);
+        assert_eq!(block_problem(&plant(false, into("minecraft:tall_grass"))), None);
+        let age = || vec![BlockProperty { name: "age".into(), values: vec![value("0"), value("1")] }];
+        let growth = || Some(crate::plugin::BlockGrowth { property: "age".into(), one_in: 1, light: 0, bone_meal: false });
+        for (wrong, why) in [
+            (CustomBlock { properties: age(), ..plant(true, None) }, "properties of its own"),
+            (CustomBlock { model: Some("cog".into()), ..plant(true, None) }, "not with a model"),
+            (CustomBlock { front: Some(png(16, [1, 2, 3, 255])), ..plant(true, None) }, "one for the upper"),
+            (plant(true, into("gems:rose")), "into no other"),
+            (plant(false, into("rose")), "no id of a block"),
+            (CustomBlock { properties: age(), growth: growth(), ..plant(false, into("gems:rose")) }, "is said there"),
+        ] {
+            let said = block_problem(&wrong).unwrap_or_default();
+            assert!(said.contains(why), "{said:?} does not say {why:?}");
+        }
+    }
+
+    /// One two blocks high has a picture for each half, on both editions, and drops what it drops
+    /// once.
+    #[test]
+    fn tall_plants_go_into_both_packs() {
+        let _content = with_test_blocks();
+        let reg = get().unwrap();
+        let b = reg.block("flint_test:yew_shrub").unwrap();
+        let states: Vec<_> = plugin_states(std::slice::from_ref(b)).into_iter().map(|(_, stand)| b.shape.says(stand.way, "half")).collect();
+        assert_eq!((b.shape, states.as_slice()), (blocks::Shape::TallPlant, &["upper", "lower"][..]));
+        let java = crate::plugin::zip::read(&reg.java.zip);
+        let read = |name: &str| -> serde_json::Value { serde_json::from_slice(&java.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("{name}")).1).unwrap() };
+        for (folder, picture) in [("", "yew_shrub"), ("plant_top/", "yew_shrub_top")] {
+            let model = read(&format!("assets/flint_test/models/block/{folder}yew_shrub.json"));
+            assert_eq!(model, serde_json::json!({ "parent": "minecraft:block/cross", "textures": { "cross": format!("flint_test:block/{picture}") } }));
+        }
+        let shown = java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).map(|(_, d)| String::from_utf8_lossy(d).matches("yew_shrub\"").count()).sum::<usize>();
+        assert_eq!(shown, 2, "a state for each half");
+        // The item is a flat picture of the upper half.
+        let (item, block) = (|n: &str| java.iter().find(|(name, _)| name == n).unwrap().1.clone(), "assets/flint_test/textures/block/yew_shrub_top.png");
+        assert_eq!(item("assets/flint_test/textures/item/yew_shrub.png"), item(block));
+        let lower = serde_json::json!([{ "condition": "minecraft:block_state_property", "block": "flint_test:yew_shrub", "properties": { "half": "lower" } }]);
+        assert_eq!(reg.loot_table("flint_test:blocks/yew_shrub").unwrap()["pools"][0]["entries"][0]["conditions"], lower);
+    }
+
     /// What a sapling and leaves have to say of themselves.
     #[test]
     fn saplings_and_leaves_are_checked() {
         let tree = |id: &str, weight: u32| (PluginTree::Template(id.into()), weight);
         let sapling = |trees: Vec<(PluginTree, u32)>, one_in: u32| CustomBlock {
-            plant: Some(crate::plugin::PlantSpec { grows_on: Vec::new(), replaceable: false }),
+            plant: Some(crate::plugin::PlantSpec { grows_on: Vec::new(), replaceable: false, tall: false, bone_meal: None }),
             sapling: Some(crate::plugin::SaplingSpec { trees, big_trees: Vec::new(), one_in, light: 9, bone_meal: true }),
             ..block("tree", "Tree")
         };
