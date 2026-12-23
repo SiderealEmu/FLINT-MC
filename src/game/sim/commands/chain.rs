@@ -118,6 +118,8 @@ enum Task {
 #[derive(Default)]
 pub(in crate::game::sim) struct Chain {
     running: bool,
+    /// Something went wrong that ends all of it, as an exception does in vanilla.
+    broken: bool,
     /// `return` was met: what is left of the function that runs is not to be done.
     ended: bool,
     /// Functions that run inside each other without the queue.
@@ -201,6 +203,9 @@ impl Sim {
         begin(c);
         loop {
             let c = &mut self.cmd.chain;
+            if c.broken {
+                break;
+            }
             if c.quota <= 0 {
                 log::info!("Command execution stopped due to limit (executed {} commands)", c.limit);
                 break;
@@ -240,11 +245,22 @@ impl Sim {
 
     /// Run a parsed command (`queueInitialCommandExecution`).
     pub(super) fn chain_command(&mut self, line: Line, src: Source) {
+        let told = src.clone();
         self.in_chain(|c| {
             let (sources, frame) = (c.list(&src), c.top());
             let at = Place { body: Arc::new(Commands::one(line)), line: 0, stage: 0 };
             c.new.push((frame, Task::Go { at, modes: Modes::default(), original: Arc::new(src), sources }));
         });
+        if !self.cmd.chain.running && std::mem::take(&mut self.cmd.chain.broken) {
+            self.fail(&told, Text::key("command.failed"));
+        }
+    }
+
+    /// End the chain that runs with all that waits in it.
+    pub(super) fn break_chain(&mut self, why: &str) {
+        log::warn!("A command failed: {why}");
+        // (A quota of nothing keeps what runs in place from going on.)
+        (self.cmd.chain.broken, self.cmd.chain.quota) = (true, 0);
     }
 
     /// Run a function (`queueInitialFunctionCall`).
@@ -253,6 +269,9 @@ impl Sim {
             let task = Task::Call { body, src: Arc::new(src.clone()), told: src.told.clone(), inner: false, traced: false };
             c.new.push((c.top(), task));
         });
+        if !self.cmd.chain.running {
+            self.cmd.chain.broken = false;
+        }
     }
 
     fn chain_task(&mut self, frame: Arc<Frame>, task: Task) {

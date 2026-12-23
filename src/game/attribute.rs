@@ -199,14 +199,18 @@ pub fn put_effect_modifiers(p: &Player, data: &mut Compound) {
     }
 }
 
-/// `ServerPlayer.updatePlayerAttributes` asks for these every tick, and what was asked for once
-/// is saved.
-pub fn put_used(data: &mut Compound) {
-    let there: Vec<u8> = read_saved(data).into_iter().map(|s| s.0).collect();
-    for a in [BLOCK_INTERACTION_RANGE, ENTITY_INTERACTION_RANGE, WAYPOINT_TRANSMIT_RANGE] {
-        if !there.contains(&a) {
-            save(data, a, player_default(a), &[]);
-        }
+/// The attributes a player has of their own (vanilla `AttributeMap.attributes`), a bit for each:
+/// what something once changed, and four that every player's tick or speed asks for.
+pub fn in_use(list: &[Attr]) -> u64 {
+    let changed = list.iter().filter(|a| a.mods.iter().any(|m| !m.id.starts_with("flint:")));
+    changed.map(|a| a.id).chain([BLOCK_INTERACTION_RANGE, ENTITY_INTERACTION_RANGE, WAYPOINT_TRANSMIT_RANGE, MOVEMENT_SPEED]).fold(0, |all, a| all | 1 << a)
+}
+
+/// Those are in the save, also with nothing but their base value.
+pub fn put_used(p: &Player, data: &mut Compound) {
+    let there = read_saved(data).iter().fold(0u64, |all, s| all | 1 << s.0);
+    for t in TRACKED.iter().filter(|t| (p.attrs_used & !there) >> t.0 & 1 != 0) {
+        save(data, t.0, t.2, &[]);
     }
 }
 

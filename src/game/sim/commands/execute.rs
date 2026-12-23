@@ -481,6 +481,9 @@ impl Sim {
     pub(super) fn store_result(&mut self, s: &Store, ok: bool, value: i32) {
         let v = if s.success { ok as i32 } else if ok { value } else { 0 };
         match &s.target {
+            StoreTarget::Score { objective, .. } if self.cmd.scores.objective(objective).is_some_and(|o| o.read_only) => {
+                self.break_chain("Cannot modify read-only score");
+            }
             StoreTarget::Score { holders, objective } => {
                 for h in holders {
                     self.set_score(h, objective, v);
