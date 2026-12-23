@@ -634,7 +634,10 @@ pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, n
     let ysize = (height >> 2) + 2;
     let n = (6 * ysize * 6) as usize;
     let mut cells = vec![0u8; n];
-    let mut fid = vec![0f64; n * 3];
+    // Written in full below, and large enough to be kept for the next chunk.
+    thread_local!(static FIDDLES: std::cell::Cell<Vec<f64>> = const { std::cell::Cell::new(Vec::new()) });
+    let mut fid = FIDDLES.take();
+    fid.resize(n * 3, 0.0);
     let index = |x: i32, y: i32, z: i32| ((x * 6 + z) * ysize + y) as usize;
     let chunks: Vec<Arc<NoiseBiomes>> = (0..9).map(|i| nb(i / 3 - 1, i % 3 - 1)).collect();
     for x in 0..6 {
@@ -710,6 +713,7 @@ pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, n
             }
         }
     }
+    FIDDLES.set(fid);
 }
 
 // ---------------------------------------------------------------- biome data

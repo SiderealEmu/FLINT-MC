@@ -703,6 +703,9 @@ side ([guide](plugin-sdk/README.md)).
   part of newly made land. Tested with scripted clients.
 - [x] Blocks and entities that only one player sees, for plugins: previews, words for one
   player, clicks on what is not there. Tested with scripted clients of both editions.
+- [x] Players who are away, for plugins: when they were last here and where, their items (also
+  on another player's screen) and another place to come back to. And entities the world does
+  not keep. Tested with scripted clients.
 - [ ] Plugin plants of two blocks, and ones that grow into trees
 - [ ] SDKs and tested examples for languages other than Rust
 

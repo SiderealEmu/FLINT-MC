@@ -23,6 +23,9 @@ use std::time::Duration;
 
 pub mod arm;
 mod ahead;
+mod away;
+#[cfg(test)]
+mod away_tests;
 mod beacon;
 mod hives;
 mod bonemeal;
@@ -754,6 +757,8 @@ struct Sim {
     mobs: mobs::Mobs,
     /// WebAssembly plugins, and their settings (for `/plugins reload`).
     plugins: crate::plugin::Plugins,
+    /// Players who are not here, whom plugins ask for.
+    aways: away::Aways,
     plugin_settings: crate::plugin::Settings,
     /// Items each player can't use yet (`ItemCooldowns`): (player, item) to the tick it ends.
     item_cooldowns: HashMap<(i32, std::borrow::Cow<'static, str>), u64>,
@@ -968,7 +973,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
+        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -1809,7 +1814,8 @@ impl Sim {
                     if !self.parking {
                         log::info!("{} left; {} online", p.snap.name, self.players.total());
                     }
-                    self.save_player(&p);
+                    let data = self.save_player(&p, false);
+                    self.away_from_now(p.snap.uuid, data);
                     // (What they took out of a stash is in their own file now.)
                     self.save_stashes(false);
                     self.maps_forget(id);
@@ -2251,7 +2257,7 @@ impl Sim {
         self.cmd.admin.remember(uuid, &name);
         // Same account again (reconnect after a crash): the new login wins, like vanilla, and
         // keeps the old session's unsaved state.
-        let mut saved = saved;
+        let mut saved = self.away_back(uuid).or(saved);
         let stale: Vec<i32> = self.players.all().filter(|p| p.snap.uuid == uuid || *p.snap.name == *name).map(|p| p.snap.id).collect();
         for old in stale {
             self.enter_player(old);
@@ -2263,7 +2269,7 @@ impl Sim {
                 if p.snap.uuid == uuid {
                     saved = Some(p.to_nbt());
                 }
-                self.save_player(&p);
+                self.save_player(&p, false);
                 self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
                 self.broadcast(Event::PlayerLeft { id: old, uuid: p.snap.uuid });
                 if p.name_tag.is_some() {
@@ -2593,7 +2599,7 @@ impl Sim {
         }
         if self.tick % SAVE_INTERVAL == 0 {
             for p in self.players.all() {
-                self.save_player(p);
+                self.save_player(p, false);
             }
             self.cmd.save();
             self.rules.save();
@@ -2602,6 +2608,7 @@ impl Sim {
             self.save_stashes(false);
             self.stats_save_all();
         }
+        self.tick_aways();
         self.players_hold_chunks();
         self.plugin_tick();
         self.flush_chat();
@@ -5150,16 +5157,6 @@ impl Sim {
 
     // ---------- saving ----------
 
-    fn save_player(&self, p: &Player) {
-        let path = player::data_path(&self.world.dir, &p.snap.uuid);
-        let data = p.to_nbt();
-        tokio::task::spawn_blocking(move || {
-            if let Err(e) = player::write_file(&path, &data) {
-                log::warn!("could not save {}: {e}", path.display());
-            }
-        });
-    }
-
     /// Hand what the game itself keeps of the active level's blocks to its chunks.
     fn save_level(&mut self) {
         self.store_gateways();
@@ -5184,11 +5181,9 @@ impl Sim {
             s.save_mobs(false);
             s.save_level();
         });
+        self.write_aways(true);
         for p in self.players.all() {
-            let path = player::data_path(&self.world.dir, &p.snap.uuid);
-            if let Err(e) = player::write_file(&path, &p.to_nbt()) {
-                log::warn!("could not save {}: {e}", path.display());
-            }
+            self.save_player(p, true);
         }
     }
 }

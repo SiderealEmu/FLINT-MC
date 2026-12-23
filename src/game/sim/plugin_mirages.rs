@@ -171,6 +171,39 @@ impl Sim {
         Ok(())
     }
 
+    /// Whether the world keeps an entity, or it is gone when its chunk goes out of play.
+    pub(super) fn plug_set_saved(&mut self, id: i32, saved: bool) -> Result<(), String> {
+        if self.players.contains_key(&id) {
+            return Err("that is a player".into());
+        }
+        if !self.plug_find(id) {
+            return Err("no such entity".into());
+        }
+        match (self.mobs.list.get_mut(&id), self.entities.get_mut(&id)) {
+            (Some(m), _) => m.unsaved = !saved,
+            (None, Some(e)) if !saved || e.more.is_some() => e.more_mut().unsaved = !saved,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The plugins stop, and what they made for the moment goes with them.
+    pub(super) fn plugin_entities_clear(&mut self) {
+        self.each_level(|s| {
+            for m in s.mobs.list.values_mut().filter(|m| m.unsaved) {
+                m.removed = true;
+            }
+            let mut gone: Vec<i32> = s.entities.iter().filter(|(_, e)| e.unsaved()).map(|(id, _)| *id).collect();
+            gone.sort_unstable();
+            for id in &gone {
+                s.remove_light(*id);
+            }
+            if !gone.is_empty() {
+                s.broadcast(Event::EntitiesRemoved(gone));
+            }
+        });
+    }
+
     pub(super) fn plug_seen_by(&mut self, id: i32) -> Option<Vec<String>> {
         if self.players.contains_key(&id) || !self.plug_find(id) {
             return None;

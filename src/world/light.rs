@@ -344,7 +344,7 @@ pub fn relight_borders<V: LightView + ?Sized>(v: &mut V, cx: i32, cz: i32) {
         if sky && !v.has_sky() {
             continue;
         }
-        let mut q = VecDeque::new();
+        let mut q = BORDER_QUEUE.take();
         for b in [16, 32] {
             for t in 0..48 {
                 // Each pair of columns facing each other across a border. Above both
@@ -362,7 +362,18 @@ pub fn relight_borders<V: LightView + ?Sized>(v: &mut V, cx: i32, cz: i32) {
             }
         }
         propagate(v, sky, &mut q);
+        BORDER_QUEUE.set(q);
     }
+}
+
+thread_local! {
+    /// Grows large with every chunk, so it is kept from one to the next.
+    static BORDER_QUEUE: std::cell::Cell<VecDeque<(i32, i32, i32)>> = const { std::cell::Cell::new(VecDeque::new()) };
+}
+
+/// This thread will not light chunks for a while.
+pub fn drop_buffers() {
+    BORDER_QUEUE.take();
 }
 
 #[cfg(test)]
