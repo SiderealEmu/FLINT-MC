@@ -804,7 +804,7 @@ pub(crate) fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             let Tag::List(_, l) = v else { return false };
             b.var(l.len() as i32);
             for t in l {
-                write_text(b, super::wire::unwrapped(t));
+                write_text(b, t);
             }
             true
         }

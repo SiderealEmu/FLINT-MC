@@ -947,8 +947,9 @@ mod le {
                 out.extend_from_slice(v);
             }
             Tag::String(s) => put_str(out, s),
-            Tag::List(et, v) => {
-                out.push(if v.is_empty() { 0 } else { *et });
+            Tag::List(_, v) => {
+                let (ty, v) = crate::nbt::list_as_written(v);
+                out.push(ty);
                 out.extend_from_slice(&(v.len() as i32).to_le_bytes());
                 v.iter().for_each(|e| put(out, e));
             }

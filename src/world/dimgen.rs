@@ -51,14 +51,7 @@ pub(crate) fn to_json(t: &Tag) -> Value {
         Tag::Long(v) => Value::from(*v),
         Tag::Float(v) => Value::from(*v),
         Tag::Double(v) => Value::from(*v),
-        Tag::List(_, l) => l
-            .iter()
-            .map(|t| match t {
-                // An entry of a list of mixed types is saved in a compound of its own.
-                Tag::Compound(c) if c.0.len() == 1 && c.get("").is_some() => to_json(c.get("").unwrap()),
-                t => to_json(t),
-            })
-            .collect(),
+        Tag::List(_, l) => l.iter().map(to_json).collect(),
         Tag::Compound(c) => Value::Object(c.0.iter().map(|(k, v)| (k.to_string(), to_json(v))).collect()),
         Tag::IntArray(a) => a.iter().copied().map(Value::from).collect(),
         Tag::LongArray(a) => a.iter().copied().map(Value::from).collect(),

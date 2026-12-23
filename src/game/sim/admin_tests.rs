@@ -116,6 +116,28 @@ fn join_saved(s: &mut Sim, name: &str, c: crate::nbt::Compound) -> (JoinInfo, Ev
     (told.try_recv().unwrap().expect("in"), rx)
 }
 
+/// Numbers of different kinds in one list are read as numbers all the same (`execute store` and
+/// `/data` write whole numbers into places).
+#[test]
+fn numbers_of_several_kinds_make_a_place() {
+    let mut s = sim("mixed-lists");
+    let mut run = |c: &str| self::run(&mut s, c).rsplit(": ").next().unwrap().to_string();
+    for (what, pos) in [("cow", "minecraft:cow"), ("item", "minecraft:item")] {
+        let more = if what == "item" { ",Item:{id:stone}" } else { "" };
+        run(&format!("summon {pos} 2 -50 2 {{Tags:[{what}],NoGravity:1b,NoAI:1b,Motion:[0,0.5,1b]{more}}}"));
+        let at = format!("@e[tag={what},limit=1]");
+        assert_eq!(run(&format!("data get entity {at} Motion")), "[0.0d, 0.5d, 1.0d]");
+        run(&format!("execute store result entity {at} Pos[1] long 10.5 run data get storage a:b"));
+        run(&format!("data modify entity {at} Pos[1] set value 30"));
+        assert_eq!(run(&format!("data get entity {at} Pos")), "[2.5d, 30.0d, 2.5d]");
+    }
+    run("data modify storage a:b l set value [1, 'two', {three: 3}, {'': 4}]");
+    run("data modify storage a:b l append from storage a:b l[1]");
+    run("data remove storage a:b l[0]");
+    assert_eq!(run("data get storage a:b l[-1]"), "\"two\"");
+    assert_eq!(run("execute if data storage a:b {l: [{'': 4}, 'two']}"), "2");
+}
+
 /// What `/waypoint modify` made of a mob's mark on the locator bar is saved with the mob.
 #[test]
 fn a_mob_keeps_its_mark_on_the_locator_bar() {

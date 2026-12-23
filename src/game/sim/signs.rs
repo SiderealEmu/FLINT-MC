@@ -38,15 +38,7 @@ impl Default for SignText {
 
 fn four(list: Option<&[Tag]>) -> Option<[Tag; 4]> {
     let l = list?;
-    (l.len() == 4).then(|| [unwrap(&l[0]), unwrap(&l[1]), unwrap(&l[2]), unwrap(&l[3])])
-}
-
-/// A list element as a text component: mixed lists come wrapped as `{"": value}`.
-fn unwrap(t: &Tag) -> Tag {
-    match t {
-        Tag::Compound(c) if c.0.len() == 1 && c.0[0].0.is_empty() => c.0[0].1.clone(),
-        _ => t.clone(),
-    }
+    l.to_vec().try_into().ok()
 }
 
 impl SignText {

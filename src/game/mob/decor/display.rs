@@ -121,8 +121,6 @@ pub fn set_text(m: &mut Mob, t: Tag) {
 /// is a plain string, and a list is its first part with the rest as `extra`.
 fn stored_text(t: Tag) -> Tag {
     match t {
-        // A list of mixed kinds arrives with its plain parts wrapped (`{"": part}`).
-        Tag::Compound(mut c) if c.0.len() == 1 && c.0[0].0.is_empty() => stored_text(c.0.pop().map_or(Tag::String(String::new()), |(_, v)| v)),
         Tag::Compound(mut c) => {
             if c.0.len() == 1 && matches!(c.0.first(), Some((k, Tag::String(_))) if k == "text") {
                 return c.0.pop().map_or(Tag::String(String::new()), |(_, v)| v);

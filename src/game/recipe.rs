@@ -375,8 +375,6 @@ fn ing(t: Option<&Tag>) -> Option<Ing> {
             }
             all
         }
-        // NBT lists hold one tag type, so vanilla wraps mixed list entries as {"": value}.
-        Tag::Compound(c) if c.0.len() == 1 && c.get("").is_some() => return ing(c.get("")),
         _ => return None,
     };
     Some(Ing::new(vanilla, own))

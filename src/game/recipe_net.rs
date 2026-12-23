@@ -75,14 +75,6 @@ pub struct Net {
     pub stonecutter: Vec<u16>,
 }
 
-/// NBT lists of mixed types wrap each entry as {"": value}.
-fn unwrap(t: &Tag) -> &Tag {
-    match t {
-        Tag::Compound(c) if c.0.len() == 1 => c.get("").unwrap_or(t),
-        _ => t,
-    }
-}
-
 fn full(id: &str) -> String {
     if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
 }
@@ -93,7 +85,7 @@ fn item(name: &str) -> Option<i32> {
 
 /// `ByteBufCodecs.holderSet(ITEM)`: 0 and the tag's name, or the count + 1 and the items.
 fn holder_set(b: &mut Vec<u8>, t: &Tag) -> Option<()> {
-    match unwrap(t) {
+    match t {
         Tag::String(s) => match s.strip_prefix('#') {
             Some(tag) => {
                 b.var(0);
@@ -107,7 +99,7 @@ fn holder_set(b: &mut Vec<u8>, t: &Tag) -> Option<()> {
         Tag::List(_, l) => {
             b.var(l.len() as i32 + 1);
             for e in l {
-                b.var(item(unwrap(e).as_str()?)?);
+                b.var(item(e.as_str()?)?);
             }
         }
         _ => return None,
@@ -117,19 +109,19 @@ fn holder_set(b: &mut Vec<u8>, t: &Tag) -> Option<()> {
 
 /// The items of an ingredient in the order vanilla's holder set has them.
 fn ing_items(t: &Tag) -> Vec<u16> {
-    match unwrap(t) {
+    match t {
         Tag::String(s) => match s.strip_prefix('#') {
             Some(tag) => crate::game::predicate::tag_members("item", &full(tag)).unwrap_or_default().iter().filter_map(|n| items::item_id(n)).collect(),
             None => items::item_id(s).into_iter().collect(),
         },
-        Tag::List(_, l) => l.iter().filter_map(|e| unwrap(e).as_str().and_then(items::item_id)).collect(),
+        Tag::List(_, l) => l.iter().filter_map(|e| e.as_str().and_then(items::item_id)).collect(),
         _ => Vec::new(),
     }
 }
 
 /// The plugin item an ingredient of a plugin's recipe names, if it names one.
 fn plugin_item(t: &Tag) -> Option<ItemStack> {
-    let name = unwrap(t).as_str().filter(|n| !n.starts_with('#') && item(n).is_none())?;
+    let name = t.as_str().filter(|n| !n.starts_with('#') && item(n).is_none())?;
     let content = crate::plugin::content::get()?;
     Some(content.stack(content.item(name)?, 1))
 }
@@ -162,7 +154,7 @@ fn item_display(b: &mut Vec<u8>, name: &str) {
 
 /// An `ItemStackTemplate` from its codec form (a compound or a bare item name).
 fn template(t: &Tag) -> Option<ItemStack> {
-    let s = match unwrap(t) {
+    let s = match t {
         Tag::Compound(c) => ItemStack::from_nbt(c),
         Tag::String(s) => ItemStack::new(items::item_id(s)?, 1),
         _ => return None,
@@ -177,7 +169,7 @@ fn stack_display(b: &mut Vec<u8>, s: &ItemStack) {
 
 /// `TransmuteRecipe.material_count` as (min, max) for the display (`orElse(1)`, `orElse(8)`).
 fn material_bounds(t: Option<&Tag>) -> (i32, i32) {
-    match t.map(unwrap) {
+    match t {
         None => (1, 1),
         Some(Tag::Compound(c)) => (c.int("min").map_or(1, |n| n as i32), c.int("max").map_or(8, |n| n as i32)),
         Some(t) => t.as_i64().map_or((1, 1), |n| (n as i32, n as i32)),
@@ -207,7 +199,7 @@ fn crafting_category(r: &Compound) -> usize {
 }
 
 fn shaped_cells(r: &Compound) -> Option<(usize, usize, Vec<Option<&Tag>>)> {
-    let pattern: Vec<&str> = r.list("pattern")?.iter().filter_map(|t| unwrap(t).as_str()).collect();
+    let pattern: Vec<&str> = r.list("pattern")?.iter().filter_map(|t| t.as_str()).collect();
     let key = r.compound("key")?;
     let width = pattern.iter().map(|l| l.chars().count()).max()?;
     let (mut left, mut right, mut top, mut bottom) = (width, 0usize, pattern.len(), 0usize);
@@ -288,7 +280,7 @@ fn info(r: &Compound) -> Option<Info<'_>> {
             let (min, max) = material_bounds(r.get("material_count"));
             let add = r.int("add_material_count_to_result").unwrap_or(0) != 0;
             let res = r.get("result")?;
-            let (res_item, res_count, res_components) = match unwrap(res) {
+            let (res_item, res_count, res_components) = match res {
                 Tag::Compound(c) => (c.str("id").and_then(items::item_id), c.int("count").unwrap_or(1) as i32, c.compound("components").cloned()),
                 Tag::String(s) => (items::item_id(s), 1, None),
                 _ => return None,
@@ -441,7 +433,7 @@ fn info(r: &Compound) -> Option<Info<'_>> {
     };
     // `PlacementInfo.NOT_PLACEABLE`: an ingredient that nothing is.
     if let Some(p) = &mut info.placement
-        && p.iter().any(|t| unwrap(t).as_str().is_some_and(|s| s.starts_with('#')) && ing_items(t).is_empty())
+        && p.iter().any(|t| t.as_str().is_some_and(|s| s.starts_with('#')) && ing_items(t).is_empty())
     {
         p.clear();
     }

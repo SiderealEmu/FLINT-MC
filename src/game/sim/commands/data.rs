@@ -26,15 +26,6 @@ fn matches_ref(pattern: &Compound, tag: Option<&Tag>) -> bool {
     tag.is_some_and(|t| matches(pattern, t))
 }
 
-/// A list's elements as vanilla holds them: a mixed list is saved as compounds wrapping
-/// each element under "", which vanilla unwraps when it loads.
-fn unwrap(t: &Tag) -> &Tag {
-    match t {
-        Tag::Compound(c) if c.0.len() == 1 && c.0[0].0.is_empty() => &c.0[0].1,
-        _ => t,
-    }
-}
-
 fn collection_len(t: &Tag) -> Option<usize> {
     Some(match t {
         Tag::List(_, v) => v.len(),
@@ -47,7 +38,7 @@ fn collection_len(t: &Tag) -> Option<usize> {
 
 fn collection_get(t: &Tag, i: usize) -> Option<Tag> {
     Some(match t {
-        Tag::List(_, v) => unwrap(v.get(i)?).clone(),
+        Tag::List(_, v) => v.get(i)?.clone(),
         Tag::ByteArray(v) => Tag::Byte(*v.get(i)? as i8),
         Tag::IntArray(v) => Tag::Int(*v.get(i)?),
         Tag::LongArray(v) => Tag::Long(*v.get(i)?),
@@ -66,25 +57,7 @@ fn numeric(t: &Tag) -> Option<f64> {
 /// array cannot hold it.
 fn collection_insert(t: &mut Tag, i: usize, v: Tag) -> bool {
     match t {
-        Tag::List(ty, list) => {
-            let v = match v {
-                Tag::Compound(c) if c.0.len() == 1 && c.0[0].0.is_empty() => c.0.into_iter().next().unwrap().1,
-                v => v,
-            };
-            let id = v.id();
-            if list.is_empty() {
-                *ty = id;
-            } else if *ty != id {
-                // Mixed list: wrap every element that is not a plain compound.
-                if *ty != 10 {
-                    for e in list.iter_mut() {
-                        let inner = std::mem::replace(e, Tag::Byte(0));
-                        *e = wrap(inner);
-                    }
-                    *ty = 10;
-                }
-            }
-            let v = if *ty == 10 && id != 10 { wrap(v) } else if *ty == 10 { wrap_if_wrapper(v) } else { v };
+        Tag::List(_, list) => {
             list.insert(i, v);
             true
         }
@@ -101,19 +74,6 @@ fn collection_insert(t: &mut Tag, i: usize, v: Tag) -> bool {
             true
         }),
         _ => false,
-    }
-}
-
-fn wrap(t: Tag) -> Tag {
-    let mut c = Compound::new();
-    c.insert("", t);
-    Tag::Compound(c)
-}
-
-fn wrap_if_wrapper(t: Tag) -> Tag {
-    match t {
-        Tag::Compound(c) if c.0.len() == 1 && c.0[0].0.is_empty() => wrap(Tag::Compound(c)),
-        t => t,
     }
 }
 
@@ -175,7 +135,7 @@ fn resolve_index(index: i32, len: usize) -> Option<usize> {
 /// An element of a list or number array: arrays hold bare numbers, so theirs are made.
 fn element(t: &Tag, i: usize) -> Option<Cow<'_, Tag>> {
     match t {
-        Tag::List(_, v) => v.get(i).map(|e| Cow::Borrowed(unwrap(e))),
+        Tag::List(_, v) => v.get(i).map(Cow::Borrowed),
         _ => collection_get(t, i).map(Cow::Owned),
     }
 }
@@ -208,7 +168,7 @@ fn node_get<'a>(node: &PathNode, parent: &'a Tag, out: &mut Vec<Cow<'a, Tag>>) {
         }
         PathNode::MatchElements(pattern) => {
             if let Tag::List(_, v) = parent {
-                out.extend(v.iter().map(unwrap).filter(|t| matches(pattern, t)).map(Cow::Borrowed));
+                out.extend(v.iter().filter(|t| matches(pattern, t)).map(Cow::Borrowed));
             }
         }
         PathNode::MatchRoot(pattern) => {
@@ -311,7 +271,7 @@ fn walk(nodes: &[PathNode], i: usize, last: usize, t: &mut Tag, reached: &mut [u
                 if let Some(j) = resolve_index(*idx, len) {
                     reached[i] += 1;
                     if let Tag::List(_, v) = t {
-                        walk(nodes, i + 1, last, unwrap_mut(&mut v[j]), reached, total, f)?;
+                        walk(nodes, i + 1, last, &mut v[j], reached, total, f)?;
                     }
                 }
             }
@@ -322,14 +282,14 @@ fn walk(nodes: &[PathNode], i: usize, last: usize, t: &mut Tag, reached: &mut [u
                     if collection_insert(t, 0, child()) {
                         reached[i] += 1;
                         if let Tag::List(_, v) = t {
-                            walk(nodes, i + 1, last, unwrap_mut(&mut v[0]), reached, total, f)?;
+                            walk(nodes, i + 1, last, &mut v[0], reached, total, f)?;
                         }
                     }
                 } else {
                     reached[i] += len;
                     if let Tag::List(_, v) = t {
                         for e in v.iter_mut() {
-                            walk(nodes, i + 1, last, unwrap_mut(e), reached, total, f)?;
+                            walk(nodes, i + 1, last, e, reached, total, f)?;
                         }
                     }
                 }
@@ -337,19 +297,19 @@ fn walk(nodes: &[PathNode], i: usize, last: usize, t: &mut Tag, reached: &mut [u
         }
         PathNode::MatchElements(pattern) => {
             if let Tag::List(_, v) = t {
-                let hits: Vec<usize> = (0..v.len()).filter(|&j| matches(pattern, unwrap(&v[j]))).collect();
+                let hits: Vec<usize> = (0..v.len()).filter(|&j| matches(pattern, &v[j])).collect();
                 if hits.is_empty() {
                     let end = v.len();
                     collection_insert(t, end, Tag::Compound(pattern.clone()));
                     if let Tag::List(_, v) = t {
                         let j = v.len() - 1;
                         reached[i] += 1;
-                        walk(nodes, i + 1, last, unwrap_mut(&mut v[j]), reached, total, f)?;
+                        walk(nodes, i + 1, last, &mut v[j], reached, total, f)?;
                     }
                 } else if let Tag::List(_, v) = t {
                     reached[i] += hits.len();
                     for j in hits {
-                        walk(nodes, i + 1, last, unwrap_mut(&mut v[j]), reached, total, f)?;
+                        walk(nodes, i + 1, last, &mut v[j], reached, total, f)?;
                     }
                 }
             }
@@ -362,16 +322,6 @@ fn walk(nodes: &[PathNode], i: usize, last: usize, t: &mut Tag, reached: &mut [u
         }
     }
     Ok(())
-}
-
-fn unwrap_mut(t: &mut Tag) -> &mut Tag {
-    let wrapped = matches!(t, Tag::Compound(c) if c.0.len() == 1 && c.0[0].0.is_empty());
-    if wrapped {
-        let Tag::Compound(c) = t else { unreachable!() };
-        &mut c.0[0].1
-    } else {
-        t
-    }
 }
 
 /// The last node's `setTag` on one parent.
@@ -431,7 +381,7 @@ fn node_set(node: &PathNode, parent: &mut Tag, value: &Tag) -> i32 {
             let mut changed = 0;
             for j in 0..v.len() {
                 let Tag::List(_, v) = &*parent else { break };
-                let cur = unwrap(&v[j]);
+                let cur = &v[j];
                 if matches(pattern, cur) && cur != value && collection_set(parent, j, value.clone()) {
                     changed += 1;
                 }
@@ -470,7 +420,7 @@ fn node_remove(node: &PathNode, parent: &mut Tag) -> i32 {
         PathNode::MatchElements(pattern) => {
             let Tag::List(_, v) = parent else { return 0 };
             let before = v.len();
-            v.retain(|e| !matches(pattern, unwrap(e)));
+            v.retain(|e| !matches(pattern, e));
             (before - v.len()) as i32
         }
         PathNode::MatchRoot(_) => 0,
@@ -516,15 +466,15 @@ pub(in crate::game::sim) fn path_remove(path: &NbtPath, root: &mut Tag) -> i32 {
                 _ => 0,
             },
             PathNode::Index(i) => match t {
-                Tag::List(_, v) => resolve_index(*i, v.len()).map_or(0, |j| go(rest, unwrap_mut(&mut v[j]))),
+                Tag::List(_, v) => resolve_index(*i, v.len()).map_or(0, |j| go(rest, &mut v[j])),
                 _ => 0,
             },
             PathNode::All => match t {
-                Tag::List(_, v) => v.iter_mut().map(|e| go(rest, unwrap_mut(e))).sum(),
+                Tag::List(_, v) => v.iter_mut().map(|e| go(rest, e)).sum(),
                 _ => 0,
             },
             PathNode::MatchElements(pattern) => match t {
-                Tag::List(_, v) => v.iter_mut().filter(|e| matches(pattern, unwrap(e))).map(|e| go(rest, unwrap_mut(e))).sum(),
+                Tag::List(_, v) => v.iter_mut().filter(|e| matches(pattern, e)).map(|e| go(rest, e)).sum(),
                 _ => 0,
             },
             PathNode::MatchRoot(pattern) => {
@@ -544,7 +494,7 @@ pub(in crate::game::sim) fn path_remove(path: &NbtPath, root: &mut Tag) -> i32 {
 /// Calls `f` for one element. (That of an array is made anew for each who asks.)
 fn in_collection(t: &mut Tag, i: usize, f: &mut dyn FnMut(&mut Tag) -> CResult<i32>) -> CResult<i32> {
     match t {
-        Tag::List(_, v) => f(unwrap_mut(&mut v[i])),
+        Tag::List(_, v) => f(&mut v[i]),
         t => collection_get(t, i).map_or(Ok(0), |mut e| f(&mut e)),
     }
 }
@@ -589,17 +539,17 @@ fn path_each(path: &NbtPath, root: &mut Tag, default: Tag, f: &mut dyn FnMut(&mu
             }
             PathNode::MatchElements(pattern) => {
                 if let Tag::List(_, v) = p {
-                    let hits: Vec<usize> = (0..v.len()).filter(|&j| matches(pattern, unwrap(&v[j]))).collect();
+                    let hits: Vec<usize> = (0..v.len()).filter(|&j| matches(pattern, &v[j])).collect();
                     if hits.is_empty() {
                         let end = v.len();
                         collection_insert(p, end, Tag::Compound(pattern.clone()));
                         if let Tag::List(_, v) = p {
-                            n += f(unwrap_mut(&mut v[end]))?;
+                            n += f(&mut v[end])?;
                         }
                     } else {
                         for j in hits {
                             if let Tag::List(_, v) = p {
-                                n += f(unwrap_mut(&mut v[j]))?;
+                                n += f(&mut v[j])?;
                             }
                         }
                     }
@@ -772,7 +722,7 @@ impl Pretty {
                     self.styled("<...>", "gray");
                     self.lit("]");
                 } else {
-                    let wrap = v.len() < 8 && v.iter().any(|e| numeric(unwrap(e)).is_none());
+                    let wrap = v.len() < 8 && v.iter().any(|e| numeric(e).is_none());
                     self.lit("[");
                     let n = v.len();
                     let limit = if wrap { 128 } else { usize::MAX };
@@ -781,7 +731,7 @@ impl Pretty {
                             self.lits(&[",", " "]);
                         }
                         self.depth += 1;
-                        self.visit(unwrap(e));
+                        self.visit(e);
                         self.depth -= 1;
                         if wrap && i != n - 1 {
                             self.lits(&[",", " "]);

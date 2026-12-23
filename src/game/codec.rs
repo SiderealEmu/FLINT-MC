@@ -494,8 +494,6 @@ fn no_element(reg: &str, id: &str) -> String {
 
 pub fn elements(t: &Tag) -> Option<Cow<'_, [Tag]>> {
     Some(match t {
-        // (A mixed list's plain values stand in objects of their own.)
-        Tag::List(10, l) => l.iter().map(|e| super::wire::unwrapped(e).clone()).collect(),
         Tag::List(_, l) => Cow::Borrowed(l.as_slice()),
         Tag::IntArray(v) => Cow::Owned(v.iter().map(|&i| Tag::Int(i)).collect()),
         Tag::LongArray(v) => Cow::Owned(v.iter().map(|&i| Tag::Long(i)).collect()),

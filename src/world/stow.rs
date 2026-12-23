@@ -267,21 +267,7 @@ fn put(c: &Compound, out: &mut Vec<u8>) -> Option<()> {
     nbt::write_root(c, out);
     let len = (out.len() - at - 4) as u32;
     out[at..at + 4].copy_from_slice(&len.to_le_bytes());
-    nbt::read_root(&out[at + 4..]).is_ok_and(|back| same_compound(&back, c)).then_some(())
-}
-
-fn same_compound(a: &Compound, b: &Compound) -> bool {
-    a.0.len() == b.0.len() && a.0.iter().zip(&b.0).all(|((k, v), (l, w))| k == l && same(v, w))
-}
-
-/// Whether two tags are the same, but for the type that a list without elements has (nothing
-/// can tell, and files do not keep it).
-fn same(a: &Tag, b: &Tag) -> bool {
-    match (a, b) {
-        (Tag::List(t, v), Tag::List(u, w)) => v.is_empty() && w.is_empty() || t == u && v.len() == w.len() && v.iter().zip(w).all(|(v, w)| same(v, w)),
-        (Tag::Compound(a), Tag::Compound(b)) => same_compound(a, b),
-        _ => a == b,
-    }
+    nbt::read_root(&out[at + 4..]).is_ok_and(|back| back == *c).then_some(())
 }
 
 /// Reads what `pack` and `put_blocks` wrote.
