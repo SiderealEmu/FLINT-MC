@@ -22,7 +22,8 @@ TICKS = int(sys.argv[4]) if len(sys.argv) > 4 else 24000
 ws.PORTS.update({'vanilla': (29520, 29521), 'flint': (29522, 29523)})
 G, APART, EACH = -60, 48, 2
 POOLS = [('open sky', 0), ('roof', 0), ('Lure I', 1), ('Lure II', 2), ('Lure III', 3), ('Lure III, roof', 3), ('current', 0), ('one block', 0), ('kelp', 0)]
-SCENES = [p for p in POOLS for _ in range(EACH)]
+ONLY = os.environ.get('ONLY')
+SCENES = [p for p in POOLS for _ in range(EACH * len(POOLS) if ONLY else EACH) if ONLY in (None, p[0])]
 
 
 def pack(world):
