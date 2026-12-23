@@ -3,18 +3,20 @@
 //! Bedrock's screens are drawn from files a pack may add to, and what a server can put in
 //! them is text. So, much as for Java, a picture is text in characters of the pack's own.
 //! There is no colour to give a character (text has the 16 of chat), so each colour has one:
-//! `font/glyph_F0.png` to `glyph_F7.png` hold a pixel of each of 2028 colours, and a
+//! `font/glyph_E8.png` to `glyph_EF.png` hold a pixel of each of 2028 colours, and a
 //! picture's are shown as the nearest. The text goes as a title, the one text of any
 //! length, with a mark in front. `ui/hud_screen.json` of the pack keeps marked titles from
-//! showing as titles, and keeps the last of each mark on the screen, so real titles can
-//! come and go meanwhile. (`Titles` sees to it that a picture does not cut a real one short.)
+//! showing as titles, and draws them in their corner: the title of the moment as it is, and
+//! the last of each mark, which it keeps, while another title shows. (`Titles` sees to it that
+//! a picture does not cut a real one short.)
 //!
 //! It is a pack apart from the one with what plugins add: both that one (a plugin's own
 //! files) and the look's may have a `ui/hud_screen.json`, and the game puts those of
 //! several packs together.
 //!
 //! What is known of the client's text (measured on 1.26.70 by the wujie-minimap project):
-//! a line is 10 units high, a character as wide as what is painted in its cell, and one unit
+//! labels bound to the title of the moment show it for as long as it stays, and stop at its
+//! end, so a picture is said again before that. A line is 10 units high, a character as wide as what is painted in its cell, and one unit
 //! stands between characters. A pixel painted 9 wide and 10 high is then 10 by 10.
 
 use super::super::content::BedrockPack;
@@ -24,8 +26,9 @@ use crate::skin::image::Image;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-/// The first of the characters: U+F000, far from plugins' icons (U+E300 to U+E6FF).
-const FIRST: u32 = 0xF000;
+/// The first of the characters: U+E800, clear of the game's own (U+E000 to U+E1FF) and of
+/// plugins' icons (U+E300 to U+E6FF).
+const FIRST: u32 = 0xE800;
 const PAGES: u32 = 8;
 /// How many shades of red, green and blue there are: close to equal, so that greys stay grey.
 const SHADES: [u32; 3] = [13, 13, 12];
@@ -36,12 +39,15 @@ const CLEAR: u32 = PAGES * 256 - 1;
 const AWAY: i32 = 96;
 
 /// The marks, by corner: left, middle, right. As in the pack's `ui/hud_screen.json`.
-const MARKS: [&str; 3] = ["flint:pic:l:", "flint:pic:m:", "flint:pic:r:"];
+const MARKS: [&str; 3] = ["flint_pic_l_", "flint_pic_m_", "flint_pic_r_"];
 
 /// The least time between two pictures: the client takes one over in a few frames.
 const APART: Duration = Duration::from_millis(150);
-/// A picture is said again after this long: a screen the client has set up anew has none.
-const AGAIN: Duration = Duration::from_secs(5);
+/// Fade in, stay and fade out of a picture's title, in ticks: it is there at once.
+pub const PICTURE_TIMES: [i32; 3] = [0, 100, 0];
+/// A picture is said again after this long: before its title ends, and because a screen the
+/// client has set up anew has none.
+const AGAIN: Duration = Duration::from_secs(3);
 
 /// The pack that draws pictures, the same for every server.
 pub fn pack() -> &'static BedrockPack {
@@ -145,6 +151,8 @@ pub struct Titles {
     sent: Option<Instant>,
     /// Fade in, stay and fade out of real titles, in ticks.
     times: [i32; 3],
+    /// The client has a picture's times in place of those.
+    for_pictures: bool,
 }
 
 #[derive(Default, Clone)]
@@ -159,7 +167,7 @@ const TIMES: [i32; 3] = [10, 70, 20];
 
 impl Default for Titles {
     fn default() -> Titles {
-        Titles { on: false, corners: Default::default(), busy: None, sent: None, times: TIMES }
+        Titles { on: false, corners: Default::default(), busy: None, sent: None, times: TIMES, for_pictures: false }
     }
 }
 
@@ -178,26 +186,36 @@ impl Titles {
         }
     }
 
-    /// A real title goes to the client, or the subtitle ahead of it.
-    pub fn title(&mut self, now: Instant) {
+    /// A real title goes to the client, or the subtitle ahead of it. The times to send first,
+    /// if the client has others.
+    pub fn title(&mut self, now: Instant) -> Option<[i32; 3]> {
         let ticks: i64 = self.times.iter().map(|t| i64::from((*t).max(0))).sum();
         // (A moment more, for the way there. No title is longer than an hour here.)
         self.busy = Some(now + Duration::from_millis((ticks * 50 + 250).clamp(0, 3_600_000) as u64));
+        std::mem::take(&mut self.for_pictures).then_some(self.times)
     }
 
-    /// The times of the titles to come (-1: left as it is).
-    pub fn times(&mut self, times: [i32; 3]) {
+    /// A picture's title goes to the client. The same, for its times.
+    pub fn picture(&mut self) -> Option<[i32; 3]> {
+        (!std::mem::replace(&mut self.for_pictures, true)).then_some(PICTURE_TIMES)
+    }
+
+    /// The times of the titles to come (-1: left as it is), all of them known.
+    pub fn times(&mut self, times: [i32; 3]) -> [i32; 3] {
         for (old, new) in self.times.iter_mut().zip(times) {
             if new >= 0 {
                 *old = new;
             }
         }
+        self.for_pictures = false;
+        self.times
     }
 
     pub fn clear(&mut self, reset: bool) {
         self.busy = None;
         if reset {
             self.times = TIMES;
+            self.for_pictures = false;
         }
     }
 
@@ -303,16 +321,19 @@ pub(crate) mod tests {
         assert!(t.next(ms(150)).unwrap().starts_with(MARKS[2]));
         // The same is not sent again at once, but after a while.
         t.show(&[red.clone(), picture(ScreenCorner::TopRight, 0, 0, 1, 0)], ms(400));
-        assert_eq!(t.next(ms(4900)), None);
-        assert!(t.next(ms(5000)).unwrap().starts_with(MARKS[0]));
+        assert_eq!(t.next(ms(2900)), None);
+        assert!(t.next(ms(3000)).unwrap().starts_with(MARKS[0]));
+        assert!(t.next(ms(3150)).unwrap().starts_with(MARKS[2]));
         // A real title has its time: 10 + 20 + 10 ticks here.
-        t.times([-1, 20, 10]);
-        t.title(ms(5200));
+        assert_eq!((t.picture(), t.picture()), (Some(PICTURE_TIMES), None));
+        assert_eq!(t.times([-1, 20, 10]), [10, 20, 10]);
+        assert_eq!(t.title(ms(5200)), None, "it was just told them");
         t.show(&[], ms(5300));
         assert_eq!((t.next(ms(7400)), t.deadline()), (None, Some(ms(7450))));
         assert_eq!(t.next(ms(7450)).as_deref(), Some(MARKS[0]), "nothing is left there");
+        t.picture();
         // Taken away early, it makes room.
-        t.title(ms(7460));
+        assert_eq!((t.title(ms(7460)), t.title(ms(7460))), (Some([10, 20, 10]), None));
         t.clear(true);
         assert_eq!(t.next(ms(7600)).as_deref(), Some(MARKS[2]));
         assert_eq!((t.deadline(), t.times), (None, TIMES));
@@ -324,16 +345,17 @@ pub(crate) mod tests {
         let hud = std::str::from_utf8(&files["ui/hud_screen.json"]).unwrap();
         for m in MARKS {
             assert_eq!(hud.matches(&format!("\"$mark\": \"{m}\"")).count(), 1);
-            assert!(m.starts_with("flint:pic:"));
+            assert_eq!(hud.matches(&format!("_string - '{m}')")).count(), 2, "its text, and whether it shows");
+            assert!(m.starts_with("flint_pic_"));
         }
         serde_json::from_str::<serde_json::Value>(hud).expect("json without comments");
         for n in (0..CLEAR + 1).filter(|n| color(*n).is_some() || *n == CLEAR) {
             assert!(char::from_u32(FIRST + n).is_some());
         }
-        let sheet = Image::decode_png(&files["font/glyph_F0.png"]).unwrap();
+        let sheet = Image::decode_png(&files["font/glyph_E8.png"]).unwrap();
         assert_eq!((sheet.w, sheet.h), (256, 256));
         // The second character: painted 9 wide and 10 high, nothing around it.
         assert_eq!([sheet.get(16, 0)[3], sheet.get(24, 9)[3], sheet.get(25, 0)[3], sheet.get(16, 10)[3]], [255, 255, 0, 0]);
-        assert!(files.contains_key("font/glyph_F7.png"));
+        assert!(files.contains_key("font/glyph_EF.png"));
     }
 }
