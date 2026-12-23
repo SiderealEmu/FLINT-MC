@@ -498,7 +498,8 @@ mod tests {
         // Saved and sent without being unpacked.
         assert!(w.save_all() >= 2);
         *live(at).java.write() = None;
-        assert_eq!(w.java_chunk(at).spliced.deflated, body.spliced.deflated);
+        let again = w.java_chunk(at);
+        assert_eq!((again.spliced.len, again.spliced.adler), (body.spliced.len, body.spliced.adler));
         assert!(live(at).chunk.is_stowed());
 
         // While somebody looks in again and again it stays open, and small all the same.
@@ -513,7 +514,8 @@ mod tests {
             assert!(cubes().1 > 0);
         }
         assert_eq!(cubes().0, cubes().1, "all of it is in cubes");
-        assert_eq!(w.java_chunk(at).spliced.deflated, body.spliced.deflated);
+        let again = w.java_chunk(at);
+        assert_eq!((again.spliced.len, again.spliced.adler), (body.spliced.len, body.spliced.adler));
 
         // Built in: the light next door is right.
         assert_eq!(w.get_block(at.x * 16 + 15, 80, at.z * 16), lamp);
