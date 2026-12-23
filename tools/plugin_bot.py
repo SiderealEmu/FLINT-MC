@@ -213,8 +213,24 @@ def patch(raw):
         elif t == 0: out['custom_data'], j = nbt(raw, j + 1, raw[j])
         elif t == 26: out['use_cooldown'], j = use_cooldown(raw, j)
         else:
-            out['?'] = t; break
+            known = good_for(raw, j, t, out)
+            if known is None: out['?'] = t; break
+            j = known
     return out
+
+def good_for(d, j, t, out):
+    """The components that say what an item is good for and how rare it is, into `out`; the
+    index after it, or None for any other component."""
+    if t == 12: r, j = rvi(d, j); out['rarity'] = ('common', 'uncommon', 'rare', 'epic')[r]
+    elif t == 25:   # what is left after eating it: an item, how many, and no components
+        item, j = rvi(d, j); n, j = rvi(d, j); add, j = rvi(d, j); rem, j = rvi(d, j)
+        if add or rem: raise ValueError('a remainder with components')
+        out['use_remainder'] = (item, n)
+    elif t == 27: out['damage_resistant'], j = holder_set(d, j)
+    elif t == 85: out['compostable'] = struct.unpack('>i', d[j+1:j+5])[0]; j += 5
+    elif t == 86: out['cooking_fuel'] = (struct.unpack('>i', d[j+1:j+5])[0], struct.unpack('>f', d[j+6:j+10])[0]); j += 10
+    else: return None
+    return j
 
 def use_cooldown(d, j):
     """Seconds, and the cooldown group an item shares with others of its kind."""
@@ -762,13 +778,13 @@ def gems(op, user, out, host, port):
     carrier = item_id('recovery_compass')
     wand, ruby = op.slots.get((0, 36)), op.slots.get((0, 37))
     wp, rp = patch(op.comps.get((0, 36), b'\0\0')), patch(op.comps.get((0, 37), b'\0\0'))
-    expect(wand == (carrier, 1) and wp == {'item_model': 'gems:wand', 'item_name': 'Magic Wand', 'max_stack_size': 1, 'glint': True, 'custom_data': {'flint:item': 'gems:wand'}, 'use_cooldown': (0.05, 'gems:wand')},
+    expect(wand == (carrier, 1) and wp == {'item_model': 'gems:wand', 'item_name': 'Magic Wand', 'max_stack_size': 1, 'glint': True, 'custom_data': {'flint:item': 'gems:wand'}, 'use_cooldown': (0.05, 'gems:wand'), 'rarity': 'common'},
            f'the wand arrives with its model, name, stack size of 1 and glint ({wand}, {wp})')
-    expect(ruby == (carrier, 8) and rp == {'item_model': 'gems:ruby', 'item_name': 'Ruby', 'custom_data': {'flint:item': 'gems:ruby'}, 'use_cooldown': (0.05, 'gems:ruby')}, f'the rubies arrive as one stack with their model and name ({ruby}, {rp})')
+    expect(ruby == (carrier, 8) and rp == {'item_model': 'gems:ruby', 'item_name': 'Ruby', 'custom_data': {'flint:item': 'gems:ruby'}, 'use_cooldown': (0.05, 'gems:ruby'), 'rarity': 'common'}, f'the rubies arrive as one stack with their model and name ({ruby}, {rp})')
     ore, block = op.slots.get((0, 38)), op.slots.get((0, 39))
     op_, bp = patch(op.comps.get((0, 38), b'\0\0')), patch(op.comps.get((0, 39), b'\0\0'))
-    expect(ore == (carrier, 4) and op_ == {'item_model': 'gems:ruby_ore', 'item_name': 'Ruby Ore', 'custom_data': {'flint:item': 'gems:ruby_ore'}, 'use_cooldown': (0.05, 'gems:ruby_ore')}
-           and block == (carrier, 4) and bp == {'item_model': 'gems:ruby_block', 'item_name': 'Block of Ruby', 'custom_data': {'flint:item': 'gems:ruby_block'}, 'use_cooldown': (0.05, 'gems:ruby_block')},
+    expect(ore == (carrier, 4) and op_ == {'item_model': 'gems:ruby_ore', 'item_name': 'Ruby Ore', 'custom_data': {'flint:item': 'gems:ruby_ore'}, 'use_cooldown': (0.05, 'gems:ruby_ore'), 'rarity': 'common'}
+           and block == (carrier, 4) and bp == {'item_model': 'gems:ruby_block', 'item_name': 'Block of Ruby', 'custom_data': {'flint:item': 'gems:ruby_block'}, 'use_cooldown': (0.05, 'gems:ruby_block'), 'rarity': 'common'},
            f'the blocks arrive as items with their model and name ({ore}, {op_}, {block}, {bp})')
     r = list(op.run('gems count'))
     expect(any('You hold 8 rubies' in x for x in r), f'the plugin finds its items in an inventory by id ({r})')
@@ -867,6 +883,7 @@ def gems(op, user, out, host, port):
     wind_rose(op)
     plants(op)
     trees(op)
+    used_up(op)
 
     # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
@@ -1857,6 +1874,54 @@ def trees(op):
     expect(passed(op, 'if items block %d %d %d container.2 minecraft:charcoal' % oven), 'and a furnace makes charcoal of a ruby log')
     op.run('fill %d %d %d %d %d %d minecraft:air' % (x - 6, fy, z - 9, x + 9, fy + 20, z + 10))
     op.run('kill @e[type=item]'); op.run('clear')
+
+def used_up(op):
+    """What a plugin's items are good for (API 0.70): the ruby crown says what it is and lava
+    spares it, a ruby sapling burns, ruby leaves go into a composter, the ruby pickaxe stays in
+    the crafting grid and wears, and the tonic leaves its bottle."""
+    x, fy, z = 110, int(round(op.pos[1])), 150
+    here = lambda at, block: passed(op, 'if block %d %d %d %s' % (*at, block))
+    at = (x + 2, fy, z)
+    op.run('gamemode survival'); op.run('tp PlugOp %d.5 %d %d.5 -90 30' % (x, fy, z), 0.5); op.run('clear')
+    op.run('give PlugOp gems:ruby_crown', 0.4)
+    got = [item_at(op, 0, k) for k in range(36, 45)]
+    crown = next((s[2] for s in got if s[2].get('item_model') == 'gems:ruby_crown'), {})
+    expect(crown.get('rarity') == 'epic' and crown.get('damage_resistant') == 'minecraft:is_fire' and crown.get('lore') == ['Fit for a king of the hill.', '§cOpen at the top: no shade.'],
+           f'the crown comes with two lines, a rare name and nothing to fear from fire ({crown})')
+
+    # Shift-clicked, a sapling goes where fuel goes, and the furnace lights.
+    op.run('clear'); op.run('setblock %d %d %d minecraft:furnace' % at)
+    op.run('item replace block %d %d %d container.0 with minecraft:raw_iron 4' % at)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_sapling 2')
+    op.use_on(*at, 1); op.pump(0.4); op.click(30, 0, 1); op.pump(0.4); op.close()
+    lit = here(at, 'minecraft:furnace[lit=true]')
+    left = passed(op, 'if items block %d %d %d container.1 gems:ruby_sapling' % at)
+    expect(lit and left, f'a ruby sapling is fuel: the furnace burns one of two ({lit}, {left})')
+
+    op.run('setblock %d %d %d minecraft:composter' % at)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_leaves 3')
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2); op.use_on(*at, 1); op.pump(0.4)
+    layer, said = here(at, 'minecraft:composter[level=1]'), list(op.run('clear PlugOp gems:ruby_leaves 0'))
+    expect(layer and any('Found 2 matching' in t for t in said), f'ruby leaves go into a composter ({layer}, {said})')
+
+    # Two lots of ore split with one pickaxe: it stays in its place and is worn by eight each time.
+    op.run('clear'); op.run('setblock %d %d %d minecraft:crafting_table' % at)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_pickaxe'); op.run('item replace entity PlugOp hotbar.1 with gems:ruby_ore 2')
+    op.use_on(*at, 1); op.pump(0.4)
+    for slot in (37, 1, 38, 2): op.click(slot)
+    op.pump(0.3); makes = op.slot(0)
+    op.click(0, 0, 1); op.pump(0.4); grid = [op.slot(k) for k in (0, 1, 2)]
+    op.close()
+    worn = passed(op, 'if items entity PlugOp container.* minecraft:recovery_compass[minecraft:damage=16]')
+    said = list(op.run('clear PlugOp gems:ruby 0'))
+    carrier = item_id('recovery_compass')
+    expect(makes == (carrier, 2) and grid[1] == (carrier, 1) and not grid[0][1] and not grid[2][1] and worn and any('Found 4 matching' in t for t in said),
+           f'the ruby pickaxe splits ore in the grid, stays there and wears ({makes}, {grid}, {worn}, {said})')
+
+    op.run('clear'); op.run('item replace entity PlugOp hotbar.0 with gems:ruby_tonic')
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2); op.use_item(0, 0); op.pump(2.2)
+    expect(passed(op, 'if items entity PlugOp hotbar.0 minecraft:glass_bottle'), 'the bottle is left of the tonic')
+    op.run('setblock %d %d %d minecraft:air' % at); op.run('clear'); op.run('effect clear PlugOp'); op.run('gamemode creative')
 
 def land(op):
     """Newly made land has the plugin's ore in it, where the plugin says."""
@@ -3856,6 +3921,7 @@ def stack_at(d, j):
             out['enchantments' if t == 13 else 'stored_enchantments'] = have
         elif t == 19: out['repair_cost'], j = rvi(d, j)
         elif t == 33: out['repairable'], j = holder_set(d, j)
+        elif t in (12, 25, 27, 85, 86): j = good_for(d, j, t, out)
         elif t == 43: out['block_transformer'], j = rvi(d, j)
         elif t == 32:
             slot_, j = rvi(d, j)

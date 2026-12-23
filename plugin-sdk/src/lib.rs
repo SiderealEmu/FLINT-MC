@@ -66,11 +66,11 @@ pub use bindings::flint::plugin::types::{
 
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, ArmMotion, ArmMotionKind, BedBlock, BlockClick, Blow, Border, BorderMove, Click, CreativeTab, DamageOutcome, DataHolder,
-    ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemUse,
-    KnownPlayer, LayeredOre, LightLevel, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OpenSlot, OreBed,
-    PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ServerList, Shot, ShownBlock,
-    SkinParts, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide,
-    TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
+    ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo,
+    ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin,
+    Objective, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec,
+    ScorePlace, ServerList, Shot, ShownBlock, SkinParts, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit,
+    StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
 };
 
 impl Tree {
@@ -122,9 +122,9 @@ pub mod prelude {
     };
     pub use crate::{
         ArmMotionKind, BlockClick, Blow, Border, Click, DamageOutcome, DataHolder, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause,
-        HealOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OreBed, PlainMove, PressedBy,
-        Reply, ScorePlace, ServerList, Shot, SkinParts, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror,
-        TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+        HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, Leftover, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OreBed,
+        PlainMove, PressedBy, Rarity, Reply, ScorePlace, ServerList, Shot, SkinParts, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide,
+        TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{block_property, db, http, permission, stash, template};
 }
@@ -2161,6 +2161,7 @@ impl CustomBlock {
             redstone_only: false,
             sapling: None,
             decays: false,
+            item_traits: None,
         }
     }
     /// Stairs that go with this block: made of the same, as hard, with its pictures. They are
@@ -2384,6 +2385,12 @@ impl CustomBlock {
         if let Some(p) = &mut self.plant {
             p.replaceable = true;
         }
+        self
+    }
+    /// What its item is good for besides placing it, and what its tooltip says:
+    /// `.item_traits(ItemTraits::new().burns(300))` for planks that burn as vanilla's do.
+    pub fn item_traits(mut self, traits: ItemTraits) -> CustomBlock {
+        self.item_traits = Some(traits);
         self
     }
     /// A flat picture for its item, which otherwise looks like the block: the seeds of a
@@ -2969,6 +2976,54 @@ impl Default for Content {
     }
 }
 
+impl Default for ItemTraits {
+    fn default() -> ItemTraits {
+        ItemTraits::new()
+    }
+}
+
+impl ItemTraits {
+    /// Nothing yet: `ItemTraits::new().burns(300).composts(0.3)`.
+    pub fn new() -> ItemTraits {
+        ItemTraits { description: Vec::new(), rarity: Rarity::Common, burns: 0, composts: 0.0, leaves: Leftover::Nothing, leaves_eaten: None, fireproof: false }
+    }
+    /// See [`CustomItem::description`].
+    pub fn description(mut self, text: &str) -> ItemTraits {
+        self.description.extend(text.lines().map(String::from));
+        self
+    }
+    /// See [`CustomItem::rarity`].
+    pub fn rarity(mut self, rarity: Rarity) -> ItemTraits {
+        self.rarity = rarity;
+        self
+    }
+    /// See [`CustomItem::burns`].
+    pub fn burns(mut self, ticks: u16) -> ItemTraits {
+        self.burns = ticks;
+        self
+    }
+    /// See [`CustomItem::composts`].
+    pub fn composts(mut self, chance: f32) -> ItemTraits {
+        self.composts = chance;
+        self
+    }
+    /// See [`CustomItem::leaves`].
+    pub fn leaves(mut self, leftover: Leftover) -> ItemTraits {
+        self.leaves = leftover;
+        self
+    }
+    /// See [`CustomItem::leaves_eaten`].
+    pub fn leaves_eaten(mut self, item: &str) -> ItemTraits {
+        self.leaves_eaten = Some(item.to_string());
+        self
+    }
+    /// See [`CustomItem::fireproof`].
+    pub fn fireproof(mut self) -> ItemTraits {
+        self.fireproof = true;
+        self
+    }
+}
+
 impl CustomItem {
     /// An item of this plugin's own: its name within the plugin (`ruby` makes
     /// `<plugin id>:ruby`), the name players see, and its picture as PNG file bytes
@@ -2985,7 +3040,51 @@ impl CustomItem {
             repaired_by: None,
             enchanting: None,
             in_hand: None,
+            traits: None,
         }
+    }
+    /// What it is good for and what its tooltip says, all at once: the same as the methods
+    /// from [`CustomItem::description`] to [`CustomItem::fireproof`] one by one.
+    pub fn traits(mut self, traits: ItemTraits) -> CustomItem {
+        self.traits = Some(traits);
+        self
+    }
+    fn with(mut self, set: impl FnOnce(ItemTraits) -> ItemTraits) -> CustomItem {
+        self.traits = Some(set(self.traits.take().unwrap_or_default()));
+        self
+    }
+    /// Lines under its name in the tooltip, one for each line of the text. They are grey unless
+    /// `§` codes in them say otherwise.
+    pub fn description(self, text: &str) -> CustomItem {
+        self.with(|t| t.description(text))
+    }
+    /// How rare it is: the colour of its name.
+    pub fn rarity(self, rarity: Rarity) -> CustomItem {
+        self.with(|t| t.rarity(rarity))
+    }
+    /// It is fuel: for how many ticks one burns in a furnace (a stick 100, planks 300, coal
+    /// 1600).
+    pub fn burns(self, ticks: u16) -> CustomItem {
+        self.with(|t| t.burns(ticks))
+    }
+    /// A composter takes it: the chance that one fills it by a layer (seeds 0.3, a crop 0.65,
+    /// a cake 1.0).
+    pub fn composts(self, chance: f32) -> CustomItem {
+        self.with(|t| t.composts(chance))
+    }
+    /// What stays of it where it is used up to make something: `Leftover::Worn(1)` for a hammer,
+    /// `Leftover::Itself` for a mould, `Leftover::Item("minecraft:bucket".into())` for something
+    /// in a bucket.
+    pub fn leaves(self, leftover: Leftover) -> CustomItem {
+        self.with(|t| t.leaves(leftover))
+    }
+    /// What is left in the hand of who eats or drinks one: `minecraft:bowl` of a stew.
+    pub fn leaves_eaten(self, item: &str) -> CustomItem {
+        self.with(|t| t.leaves_eaten(item))
+    }
+    /// Fire and lava do not destroy it where it lies on the ground.
+    pub fn fireproof(self) -> CustomItem {
+        self.with(|t| t.fireproof())
     }
     /// Food or drink: `.food(FoodSpec::new(5, 6.0))` eats like bread.
     pub fn food(mut self, food: FoodSpec) -> CustomItem {

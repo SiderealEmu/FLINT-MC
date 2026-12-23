@@ -258,6 +258,7 @@ pub fn check(declared: Vec<(String, CustomMob)>, left_out: &mut Vec<String>) -> 
                         repaired_by: None,
                         enchanting: None,
                         in_hand: None,
+                        traits: None,
                     },
                 )),
             }

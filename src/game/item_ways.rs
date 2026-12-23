@@ -284,6 +284,7 @@ impl ItemStack {
     pub fn use_remainder(&self) -> Option<ItemStack> {
         match self.own_object("use_remainder") {
             Ok(c) => Some(ItemStack::from_nbt(c)).filter(|s| !s.is_empty()),
+            Err(true) if crate::plugin::content::item_id_of(self).is_some() => crate::plugin::traits::leaves_eaten(self),
             Err(true) => match super::item_defaults::get(self.id, "use_remainder") {
                 Some(t) if self.info().remainder.is_empty() => t.as_compound().map(ItemStack::from_nbt),
                 _ => items::item_id(self.info().remainder).filter(|&i| i != 0).map(|i| ItemStack::new(i, 1)),
@@ -373,7 +374,8 @@ impl ItemStack {
                 let speed = known("speed_multiplier").map(|k| k.1).or_else(|| float_provider(c.get("speed_multiplier")?).ok().map(|p| provided_float(&p, state)));
                 Some((ticks.unwrap_or(0), speed.unwrap_or(1.0)))
             }
-            Err(true) => Some(table(self.id)).filter(|_| self.info().fuel[0] > 0),
+            // (A plugin's item has numbers of its own.)
+            Err(true) => Some((self.info().fuel[fast as usize] as i32, self.info().fuel_speed[fast as usize])).filter(|f| f.0 > 0),
             Err(false) => None,
         }
     }
@@ -401,7 +403,10 @@ impl ItemStack {
                 let known = item_with("compostable", "layers", layers).map(super::blockfx::tables::compost_chance);
                 Some(known.map_or(Compost::Layers(layers), Compost::Chance))
             }
-            Err(true) => Some(super::blockfx::tables::compost_chance(self.id)).filter(|&c| c > 0).map(Compost::Chance),
+            Err(true) => {
+                let chance = crate::plugin::traits::compost(self).unwrap_or_else(|| super::blockfx::tables::compost_chance(self.id));
+                Some(chance).filter(|&c| c > 0).map(Compost::Chance)
+            }
             Err(false) => None,
         }
     }
