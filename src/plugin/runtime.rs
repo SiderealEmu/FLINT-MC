@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.62.0";
+pub const API_VERSION: &str = "0.63.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -1263,6 +1263,93 @@ impl Runtime {
             },
         );
         now.get()
+    }
+
+    /// How much health a player gets back (None: a plugin cancelled). Each plugin sees what the
+    /// one before it made of it.
+    pub fn on_heal(&mut self, host: &mut (dyn Host + 'static), player: &Player, amount: f32, cause: HealCause) -> Option<f32> {
+        let now = Cell::new(Some(amount));
+        self.each(
+            host,
+            Ev::Heal,
+            |b, s| b.flint_plugin_events().call_on_heal(s, player, now.get().unwrap_or(0.0), cause),
+            |o| match *o {
+                HealOutcome::Unhandled => Answer::Unhandled,
+                HealOutcome::Change(to) if to > 0.0 => {
+                    now.set(Some(to.min(f32::MAX)));
+                    Answer::Go
+                }
+                // (Not a number: as if it had not answered.)
+                HealOutcome::Change(to) if to.is_nan() => Answer::Go,
+                HealOutcome::Allow => Answer::Go,
+                HealOutcome::Cancel | HealOutcome::Change(_) => {
+                    now.set(None);
+                    Answer::Stop
+                }
+            },
+        );
+        now.get()
+    }
+
+    /// How many points of experience a player gets (0: none).
+    pub fn on_experience(&mut self, host: &mut (dyn Host + 'static), player: &Player, points: u32) -> u32 {
+        let now = Cell::new(points);
+        self.each(
+            host,
+            Ev::Experience,
+            |b, s| b.flint_plugin_events().call_on_experience(s, player, now.get()),
+            |o| match *o {
+                ExperienceOutcome::Unhandled => Answer::Unhandled,
+                ExperienceOutcome::Allow => Answer::Go,
+                ExperienceOutcome::Change(to) if to > 0 => {
+                    now.set(to);
+                    Answer::Go
+                }
+                ExperienceOutcome::Cancel | ExperienceOutcome::Change(_) => {
+                    now.set(0);
+                    Answer::Stop
+                }
+            },
+        );
+        now.get()
+    }
+
+    /// A player is about to get an effect: whether they do.
+    pub fn on_effect(&mut self, host: &mut (dyn Host + 'static), player: &Player, effect: &Effect, source: Option<i32>) -> bool {
+        self.ask(host, Ev::Effect, |b, s| b.flint_plugin_events().call_on_effect(s, player, effect, source))
+    }
+
+    pub fn on_effect_end(&mut self, host: &mut (dyn Host + 'static), player: &Player, effect: &str) {
+        self.tell(host, Ev::EffectEnd, |b, s| b.flint_plugin_events().call_on_effect_end(s, player, effect));
+    }
+
+    pub fn on_jump(&mut self, host: &mut (dyn Host + 'static), player: &Player) {
+        self.tell(host, Ev::Jump, |b, s| b.flint_plugin_events().call_on_jump(s, player));
+    }
+
+    pub fn on_toggle_sprint(&mut self, host: &mut (dyn Host + 'static), player: &Player, sprinting: bool) {
+        self.tell(host, Ev::ToggleSprint, |b, s| b.flint_plugin_events().call_on_toggle_sprint(s, player, sprinting));
+    }
+
+    pub fn on_toggle_flight(&mut self, host: &mut (dyn Host + 'static), player: &Player, flying: bool) -> bool {
+        self.ask(host, Ev::ToggleFlight, |b, s| b.flint_plugin_events().call_on_toggle_flight(s, player, flying))
+    }
+
+    pub fn on_toggle_glide(&mut self, host: &mut (dyn Host + 'static), player: &Player, gliding: bool) -> bool {
+        self.ask(host, Ev::ToggleGlide, |b, s| b.flint_plugin_events().call_on_toggle_glide(s, player, gliding))
+    }
+
+    pub fn on_wear(&mut self, host: &mut (dyn Host + 'static), player: &Player, slot: EquipmentSlot, item: Option<&ItemStack>, was: Option<&ItemStack>) {
+        self.tell(host, Ev::Wear, |b, s| b.flint_plugin_events().call_on_wear(s, player, slot, item, was));
+    }
+
+    pub fn on_item_break(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack) {
+        self.tell(host, Ev::ItemBreak, |b, s| b.flint_plugin_events().call_on_item_break(s, player, item));
+    }
+
+    /// Somebody shot or threw something: whether it flies on.
+    pub fn on_launch(&mut self, host: &mut (dyn Host + 'static), projectile: &Entity, shooter: &Entity) -> bool {
+        self.ask(host, Ev::Launch, |b, s| b.flint_plugin_events().call_on_launch(s, projectile, shooter))
     }
 
     pub fn on_death(&mut self, host: &mut (dyn Host + 'static), player: &Player, message: &str) {

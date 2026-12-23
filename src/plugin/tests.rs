@@ -979,6 +979,7 @@ fn plugins_bring_their_own_items() {
         [
             ("gems:ruby_ore", "minecraft:overworld", 6, "minecraft:ore"),
             ("gems:nether_ruby_ore", "minecraft:the_nether", 6, "minecraft:ore"),
+            ("gems:ruby_beds", "minecraft:overworld", 6, "flint:layered_ore"),
             ("gems:ruby_pillar", "minecraft:the_end", 9, "minecraft:block_column"),
             ("gems:ruby_roses", "minecraft:overworld", 9, "minecraft:simple_block")
         ]

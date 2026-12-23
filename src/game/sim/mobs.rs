@@ -551,6 +551,7 @@ impl Sim {
         self.raider_entered(id);
         self.boss_entered(id);
         self.plugin_mob_spawn(id);
+        self.plugin_launch(id);
         id
     }
 

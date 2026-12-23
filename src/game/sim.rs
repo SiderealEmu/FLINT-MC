@@ -17,6 +17,7 @@ use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::items::{self, block_extra, tags};
 use crate::data::reloaded::ItemTag;
+use crate::plugin::HealCause;
 use crate::world::{ChunkPos, Near, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
@@ -251,6 +252,9 @@ mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
 mod plugin_care;
+mod plugin_doings;
+#[cfg(test)]
+mod plugin_doings_tests;
 mod plugin_items;
 mod plugin_machines;
 mod plugin_mirages;
@@ -1723,10 +1727,7 @@ impl Sim {
             ToGame::SetTestBlock { id, pos, mode, message } => self.set_test_block(id, pos, mode, message),
             ToGame::TestInstanceAction { id, pos, action, request } => self.test_instance_action(id, pos, action, *request),
             ToGame::Flying { id, on } => {
-                if let Some(p) = self.players.get_mut(&id) {
-                    // `handlePlayerAbilities`: only when the abilities allow flying.
-                    p.flying = on && p.may_fly();
-                }
+                self.player_flies(id, on);
             }
             ToGame::Ping { id, ms } => {
                 if let Some(p) = self.players.get_mut(&id) {
@@ -2191,6 +2192,7 @@ impl Sim {
                     if p.sprinting != on {
                         p.sprinting = on;
                         p.refresh_attrs();
+                        self.plugin_sprint(id, on);
                     }
                 }
             }
@@ -2991,10 +2993,11 @@ impl Sim {
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let eye = p.eye();
         let alive = !p.dead;
-        for slot in std::mem::take(&mut p.broke_later) {
+        for (slot, item) in std::mem::take(&mut p.broke_later) {
             // `LivingEntity.onEquippedItemBroken`: the player was told at once.
             self.broadcast_near_except(Some(id), pos, 512.0, Event::ItemBroke { id, slot });
             self.broadcast_near_except(Some(id), pos, 64.0, Event::break_sound(eye));
+            self.plugin_broke(id, slot, &item);
         }
         if alive {
             self.env_base_tick(id);
@@ -3103,17 +3106,16 @@ impl Sim {
 
         // `ServerPlayer.tickRegeneration`: in peace health, food and what lies behind it
         // come back on their own.
+        if self.players.get(&id).is_some_and(|p| !p.dead && p.changed_clothes()) {
+            self.plugin_wears(id);
+        }
         let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return };
         if p.changed_clothes() {
             p.dress();
         }
         if difficulty == 0 && regen {
-            let max = p.max_health();
+            let heals = p.age % 20 == 0 && p.health < p.max_health();
             if p.age % 20 == 0 {
-                if p.health < max {
-                    p.health = (p.health + 1.0).min(max);
-                    p.health_dirty = true;
-                }
                 if p.saturation < 20.0 {
                     p.saturation += 1.0;
                     p.health_dirty = true;
@@ -3122,6 +3124,9 @@ impl Sim {
             if p.age % 10 == 0 && p.food < 20 {
                 p.food += 1;
                 p.health_dirty = true;
+            }
+            if heals {
+                self.heal_player(id, 1.0, HealCause::Peaceful);
             }
         }
     }
@@ -3136,6 +3141,8 @@ impl Sim {
         let hungrier = difficulty != 0 && self.plugin_hunger(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let mut hurt_by_hunger = false;
+        // Health to come back, and how much it tires.
+        let mut heals = None;
         let max = p.max_health();
         // `FoodData.tick` (in creative too, where nothing exhausts).
         if p.exhaustion > 4.0 {
@@ -3152,18 +3159,14 @@ impl Sim {
             p.food_timer += 1;
             if p.food_timer >= 10 {
                 let f = p.saturation.min(6.0);
-                p.health = (p.health + f / 6.0).min(max);
-                p.exhaustion = (p.exhaustion + f).min(40.0);
+                heals = Some((f / 6.0, f));
                 p.food_timer = 0;
-                p.health_dirty = true;
             }
         } else if regen && p.food >= 18 && hurt {
             p.food_timer += 1;
             if p.food_timer >= 80 {
-                p.health = (p.health + 1.0).min(max);
-                p.exhaustion = (p.exhaustion + 6.0).min(40.0);
+                heals = Some((1.0, 6.0));
                 p.food_timer = 0;
-                p.health_dirty = true;
             }
         } else if p.food == 0 {
             p.food_timer += 1;
@@ -3173,6 +3176,12 @@ impl Sim {
             }
         } else {
             p.food_timer = 0;
+        }
+        if let Some((amount, tires)) = heals
+            && self.heal_player(id, amount, HealCause::Food)
+            && let Some(p) = self.players.get_mut(&id)
+        {
+            p.exhaustion = (p.exhaustion + tires).min(40.0);
         }
         if hurt_by_hunger {
             self.hurt(id, 1.0, DamageKind::Starve, None, 0.0);
@@ -5003,6 +5012,8 @@ impl Sim {
     fn pickups(&mut self) {
         // (player, item) pairs a plugin said no to this tick.
         let denied = self.plugin_pickups();
+        let ask_xp = self.plugins.wants(crate::plugin::Ev::Experience);
+        let mut gained: Vec<(i32, i32)> = Vec::new();
         let mut removed = Vec::new();
         let mut events = Vec::new();
         // Items someone threw: who took them, who threw them, and the stack.
@@ -5061,7 +5072,9 @@ impl Sim {
                         p.xp_delay = 2;
                         let v = *value as i32;
                         let left = enchant_fx::mend(p, v);
-                        if left > 0 {
+                        if left > 0 && ask_xp {
+                            gained.push((p.snap.id, left));
+                        } else if left > 0 {
                             p.give_xp(left);
                         }
                         events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: 1, orb: Some(e.pos) });
@@ -5085,6 +5098,7 @@ impl Sim {
         for (id, thrower, stack) in thrown {
             self.thrown_item_taken(id, thrower, &stack);
         }
+        self.plugin_experience(gained);
     }
 
     /// `LivingEntity.onItemPickup` and `ServerPlayer.onItemPickup`: a player or mob took an
@@ -5335,7 +5349,7 @@ fn wear_item(p: &mut Player, slot: usize, amount: i32) {
         };
         p.send(Event::ItemBroke { id: p.snap.id, slot: which });
         p.send(Event::break_sound(p.eye()));
-        p.broke_later.push(which);
+        p.broke_later.push((which, s));
         p.worn[which as usize] = ItemStack::EMPTY;
         // `onEquippedItemBroken`: what it gave is gone at once, also for the blow that broke it.
         p.refresh_attrs();

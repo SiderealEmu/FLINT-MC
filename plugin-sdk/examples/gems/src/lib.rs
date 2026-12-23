@@ -794,6 +794,16 @@ impl Plugin for Gems {
                     .veins(6.0)
                     .heights(10, 117),
             )
+            // Here and there under the overworld a lump of calcite in beds, with ruby in some.
+            .land(
+                LandAddition::layers("ruby_beds")
+                    .size(20)
+                    .veins(0.05)
+                    .heights(-20, 50)
+                    .bed(OreBed::new(1, 3).weight(3).block("minecraft:calcite"))
+                    .bed(OreBed::new(1, 2).weight(2).stone())
+                    .bed(OreBed::new(1, 1).block(RUBY_ORE).block("minecraft:diorite")),
+            )
             .land(
                 LandAddition::surface("ruby_pillar", include_str!("../assets/ruby_pillar.json"))
                     .dimension(Dimension::TheEnd)

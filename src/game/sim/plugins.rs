@@ -392,7 +392,7 @@ pub(super) fn api_hand(hand: u8) -> pl::Hand {
     if hand == 0 { pl::Hand::MainHand } else { pl::Hand::OffHand }
 }
 
-fn api_effect(e: &effect::Effect) -> pl::Effect {
+pub(super) fn api_effect(e: &effect::Effect) -> pl::Effect {
     pl::Effect { id: format!("minecraft:{}", effect::name(e.id)), amplifier: e.amplifier, duration: e.duration, particles: e.particles }
 }
 

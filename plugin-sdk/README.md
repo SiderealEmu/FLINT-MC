@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.62.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.63.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -197,6 +197,14 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_interact_entity` | a player right-clicks a mob or another entity | yes |
 | `on_move` | a player moved (every movement packet, so keep it quick) | yes (they are put back) |
 | `on_toggle_sneak` | a player starts or stops sneaking | |
+| `on_jump`, `on_toggle_sprint` | a player jumped; started or stopped sprinting | |
+| `on_toggle_flight` | a player who may fly takes off, or stops flying in the air. With `set_flight` anybody may, so a plugin that lets them and cancels the take-off hears of a second jump in the air | yes (they go on as they were) |
+| `on_toggle_glide` | a player starts to glide with an elytra, or has stopped | starting: yes |
+| `on_wear` | a player's armour or off hand is another item than before (`was`), whichever way it came to be | |
+| `on_item_break` | something a player held or wore is worn out and gone | |
+| `on_effect`, `on_effect_end` | a player is about to get an effect, or a stronger one than they have (`source` is the entity that gives it, if one does); one ran out or was taken away | getting one: yes |
+| `on_heal` | a player who is hurt is about to get health back (`HealCause`: food, a peaceful world, regeneration or a potion) | `HealOutcome::Cancel`, or another amount (`Change`) |
+| `on_experience` | a player is about to get the experience of an orb they picked up | `ExperienceOutcome::Cancel`, or another number (`Change`) |
 | `on_swap_hands` | a player presses the swap-hands key (handy for opening a menu) | yes |
 | `on_drop_item`, `on_pickup_item` | a player throws an item out, or walks over one | yes |
 | `on_consume` | a player finishes eating or drinking | yes |
@@ -228,6 +236,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_weather_change` | the weather is about to turn: by itself, by a command, or after a night's sleep | yes (it stays as it is) |
 | `on_fish` | a player reels in a catch | `FishOutcome::Cancel` (an empty hook), or another item (`Replace`) |
 | `on_fish_wait` | a bobber starts to wait for a fish (`ticks`, with Lure counted) | another wait (`FishWaitOutcome::Change`) |
+| `on_launch` | a player or a mob shot or threw a projectile, which is on its way (change its speed or its data right there) | yes (it is gone) |
 | `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | |
 | `on_portal` | a player, mob or item is about to go through a portal (`to` is where it leads) | yes (it stays) |
 | `on_sign_change` | a player finished writing on a sign | yes, or other lines (`SignOutcome::Rewrite`) |
@@ -2101,6 +2110,16 @@ Content::new()
     .land(LandAddition::ore("ruby_ore").replaces("#minecraft:stone_ore_replaceables", "gems:ruby_ore").size(6).veins(4.0).heights_around_middle(-32, 48))
     // The same ore in the Nether, at every height alike.
     .land(LandAddition::ore("nether_ruby_ore").replaces("minecraft:netherrack", "gems:ruby_ore").dimension(Dimension::Nether).size(9).veins(6.0).heights(10, 117))
+    // Now and then a lump of layered stone with ruby in it, 20 blocks across.
+    .land(
+        LandAddition::layers("ruby_beds")
+            .size(20)
+            .veins(0.05)
+            .heights(-20, 50)
+            .bed(OreBed::new(1, 3).weight(3).block("minecraft:calcite"))
+            .bed(OreBed::new(1, 2).weight(2).stone())
+            .bed(OreBed::new(1, 1).block("gems:ruby_ore").block("minecraft:diorite")),
+    )
     // Pillars on the End's outer islands, written as a data pack writes them.
     .land(LandAddition::surface("ruby_pillar", include_str!("../assets/ruby_pillar.json")).dimension(Dimension::TheEnd).biomes(&["minecraft:end_highlands"]))
 ```
@@ -2113,6 +2132,15 @@ Content::new()
   gets, up to 256; `0.25` is one in every four chunks. `heights(lowest, highest)` makes
   every height as likely, `heights_around_middle` puts most in the middle, as iron has it.
   `hidden(0.5)` leaves out half of the ore that would show in the walls of caves.
+- **Stone in layers** (`LandAddition::layers`) comes in lumps: beds of several stones, one on
+  another, level, at a slant or on end. Which bed comes next is chance (`weight`), but the same
+  never lies on itself. `OreBed::new(thinnest, thickest)` says how thick one is, in blocks, and
+  `block` what is in it: with several, each place gets one of them, so
+  `.block(ore).block(stone).block(stone)` has ore in a third. `stone()` leaves the stone as it
+  is, and `ore(block, &[(kind of stone, other block)])` has another look in deepslate, say. The
+  lumps go into the overworld's stone and deepslate, or into what `within` names. `size` is how
+  far one goes from end to end (4 to 32 blocks), `veins` how many a chunk gets (up to 16, and
+  0.05 is one in twenty chunks: they are big).
 - **Anything else** a data pack can describe goes in as JSON: a placed feature with its
   `feature` and its `placement`, as in the
   [data pack format](https://minecraft.wiki/w/Placed_feature), with plugin blocks by their
@@ -2129,7 +2157,7 @@ Content::new()
   their settings turn features on.
 - An addition that breaks a rule, or names a block, biome or feature there is none of, is
   left out with a warning in the log.
-- Checked with unit tests and with a scripted Java client that finds the ore in the Nether;
+- Checked with unit tests, and the ore in the Nether with a scripted Java client;
   not yet in a real game.
 
 ### World generation and other data pack files

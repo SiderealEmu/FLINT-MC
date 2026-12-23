@@ -10,10 +10,10 @@ use crate::game::mob::Action;
 use crate::game::mob::view::Region;
 use crate::plugin as pl;
 
-type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+pub(super) type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
 /// A flat world with one player and the herald (None: the example plugins are not built).
-fn heralded(name: &str) -> Option<(TestSim, i32, Rx)> {
+pub(super) fn heralded(name: &str) -> Option<(TestSim, i32, Rx)> {
     let mut s = sim(name);
     calm(&mut s);
     let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
@@ -29,14 +29,14 @@ fn heralded(name: &str) -> Option<(TestSim, i32, Rx)> {
 }
 
 /// What the herald has said since the last time, after a turn of the plugins.
-fn told(s: &mut Sim, rx: &mut Rx) -> Vec<String> {
+pub(super) fn told(s: &mut Sim, rx: &mut Rx) -> Vec<String> {
     s.plugin_tick();
     let said =
         |e: Arc<Event>| if let Event::Message { text, .. } = &*e { plugins::strip_codes(&text.to_plain()).strip_prefix("* ").map(String::from) } else { None };
     std::iter::from_fn(|| rx.try_recv().ok()).filter_map(said).collect()
 }
 
-fn console(s: &mut Sim, line: &str) {
+pub(super) fn console(s: &mut Sim, line: &str) {
     s.console_command(line, false);
 }
 

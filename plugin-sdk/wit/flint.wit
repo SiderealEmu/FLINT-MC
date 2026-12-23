@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.62.0;
+package flint:plugin@0.63.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1521,9 +1521,49 @@ interface types {
         hidden: f32,
     }
 
+    /// One of the blocks a bed is made of.
+    record bed-block {
+        /// The block (`gems:ruby_stone`), one of the game's too. None: here the stone stays as
+        /// it is.
+        block: option<string>,
+        /// Another block where the stone is one of these (an ore's own look in deepslate). At
+        /// most 16, and the first that fits counts.
+        instead: list<ore-target>,
+    }
+
+    /// One bed of a lump of layered stone.
+    record ore-bed {
+        /// 1 to 16. Every block of the bed is one of these, by chance: name one more often to
+        /// have more of it.
+        blocks: list<bed-block>,
+        /// How thick it is, in blocks: 1 to 16.
+        thinnest: u32,
+        thickest: u32,
+        /// How often it comes, next to the others: 1 to 1000.
+        weight: u32,
+    }
+
+    /// Lumps of stone that lie in beds, one on another, level, at a slant or on end: a find of
+    /// several stones and ores together.
+    record layered-ore {
+        /// What it takes the place of: 1 to 16 blocks or tags, as in `ore-target.replaces`.
+        replaces: list<string>,
+        /// 1 to 32. Which come, and in which order, is chance; the same never lies on itself.
+        beds: list<ore-bed>,
+        /// How far a lump goes from end to end: 4 to 32 blocks.
+        size: u32,
+        /// How many lumps a chunk gets, above 0 and up to 16. 0.05 is one in twenty chunks.
+        lumps: f32,
+        /// The heights their middles lie at.
+        lowest: s32,
+        highest: s32,
+        spread: ore-spread,
+    }
+
     /// What a land addition puts into the land.
     variant land-part {
         ore(ore),
+        layers(layered-ore),
         /// Anything else that lies underground, as a data pack writes a placed feature
         /// (JSON: `feature` and `placement`), or the name of one of the game's own.
         /// It is put in where vanilla puts its ores.
@@ -2269,6 +2309,38 @@ interface types {
         unhandled,
         allow,
         /// It takes this many ticks instead (at least 1).
+        change(u32),
+    }
+
+    /// Why a player gets health back.
+    enum heal-cause {
+        /// They have eaten well.
+        food,
+        /// The game is peaceful.
+        peaceful,
+        /// The effect of that name.
+        regeneration,
+        /// A potion of healing, or something else with that effect.
+        healing,
+    }
+
+    /// A plugin's answer to a player about to get health back.
+    variant heal-outcome {
+        unhandled,
+        allow,
+        /// They get none (and what they ate lasts longer).
+        cancel,
+        /// They get this much, in half hearts. Plugins asked after this one see the new amount.
+        change(f32),
+    }
+
+    /// A plugin's answer to a player about to get experience.
+    variant experience-outcome {
+        unhandled,
+        allow,
+        /// None at all.
+        cancel,
+        /// They get this many points. Plugins asked after this one see the new number.
         change(u32),
     }
 
@@ -3445,7 +3517,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, socket-event, announcement, teleport-cause, weather, structure-click, reply};
+    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, announcement, teleport-cause, weather, structure-click, reply};
 
     // ----- players coming and going -----
 
@@ -3503,6 +3575,37 @@ interface events {
     on-move: func(player: player, %from: location, to: location) -> outcome;
     /// A player started or stopped sneaking.
     on-toggle-sneak: func(player: player, sneaking: bool) -> outcome;
+    /// A player jumped: they left the ground upwards.
+    on-jump: func(player: player) -> outcome;
+    /// A player started or stopped sprinting.
+    on-toggle-sprint: func(player: player, sprinting: bool) -> outcome;
+    /// A player who may fly takes off (they press jump twice), or stops flying in the air. Can be
+    /// cancelled: they go on as they were. With `set-flight` anybody may fly, so a plugin that
+    /// lets them and cancels the take-off knows of a second jump in the air.
+    on-toggle-flight: func(player: player, flying: bool) -> outcome;
+    /// A player starts to glide with an elytra, or has stopped. Starting can be cancelled.
+    on-toggle-glide: func(player: player, gliding: bool) -> outcome;
+    /// A player's armour or off hand is another item than before (`was`), whichever way it came
+    /// to be; that an item only wore down does not count. Told once a tick. What they wear as
+    /// they join is not told: `equipment` says it.
+    on-wear: func(player: player, slot: equipment-slot, item: option<item-stack>, was: option<item-stack>) -> outcome;
+    /// Something a player held or wore is worn out and gone. `item` is what it was.
+    on-item-break: func(player: player, item: item-stack) -> outcome;
+    /// A player is about to get an effect they do not have, or a stronger one than the one they
+    /// have (that it only lasts longer again, as in the light of a beacon, is not told).
+    /// `source` is the entity that gives it, if one does. Can be cancelled. Effects given by a
+    /// plugin do not ask, nor do healing and harming, which are over at once (`on-heal`,
+    /// `on-damage`).
+    on-effect: func(player: player, effect: effect, source: option<s32>) -> outcome;
+    /// An effect of a player's ran out or was taken away (`minecraft:speed`). Not told of those
+    /// who die.
+    on-effect-end: func(player: player, effect: string) -> outcome;
+    /// A player who is hurt is about to get `amount` half hearts back. Can be cancelled or
+    /// changed. Health a plugin gives does not ask.
+    on-heal: func(player: player, amount: f32, cause: heal-cause) -> heal-outcome;
+    /// A player picked up an orb and is about to get its experience, after what Mending took of
+    /// it. Can be cancelled or changed: twice the points for a weekend, say.
+    on-experience: func(player: player, points: u32) -> experience-outcome;
     /// A player pressed the swap-hands key. Can be cancelled (a handy menu key).
     on-swap-hands: func(player: player) -> outcome;
     /// A player is dropping an item from their inventory. Can be cancelled (they keep it).
@@ -3627,6 +3730,12 @@ interface events {
     /// A mob goes after someone now. Can be cancelled: it leaves them alone, and is asked about
     /// the same one again only five seconds later.
     on-target: func(mob: entity, target: entity) -> outcome;
+    /// Somebody shot or threw a projectile: an arrow, a trident, a snowball, a potion, a fishing
+    /// bobber, a ghast's fireball. `shooter` is a player (as a `minecraft:player` entity whose id
+    /// is their player id) or a mob. It is on its way when this comes, so its speed and its data
+    /// can be changed (`set-velocity`, `merge-entity-data`). Can be cancelled: it is gone, and
+    /// what it was shot with is not given back. Comes after its `on-entity-spawn`.
+    on-launch: func(projectile: entity, shooter: entity) -> outcome;
     /// A projectile (an arrow, trident, snowball, egg, potion, fireball, wind charge...)
     /// hit a block or an entity; `shooter` is the entity id of who shot or threw it.
     /// Plugins only hear of it (cancel the damage in `on-entity-damage` or `on-damage`).

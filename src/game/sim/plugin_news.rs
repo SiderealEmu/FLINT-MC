@@ -46,6 +46,12 @@ impl Sim {
                 News::Tame(p, entity) => rt.on_tame(h, p, entity),
                 News::Breed { by, parent, other, .. } => rt.on_breed(h, by.as_ref(), parent, other, young.as_ref()),
                 News::Dismount(rider, vehicle) => rt.on_dismount(h, rider, vehicle.as_ref()),
+                News::Jump(p) => rt.on_jump(h, p),
+                News::Sprint(p, on) => rt.on_toggle_sprint(h, p, *on),
+                News::Landed(p) => _ = rt.on_toggle_glide(h, p, false),
+                News::Wear(p, slot, item, was) => rt.on_wear(h, p, *slot, item.as_ref(), was.as_ref()),
+                News::ItemBreak(p, item) => rt.on_item_break(h, p, item),
+                News::EffectEnd(p, effect) => rt.on_effect_end(h, p, effect),
                 News::Menu(p, plugin, number, slots) => rt.on_menu_change(h, plugin, p, *number, slots),
             });
         }

@@ -2488,6 +2488,30 @@ async function news(c, run, eye, me) {
   const swung = await during(() => input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { input_data: ['vertical_collision', 'missed_swing'] }))
   check('it hears of a swing at nothing on Bedrock', JSON.stringify(swung) === '["BedPlug swings a stick at nothing"]', short(swung))
 
+  // Running, jumping, flying and gliding (API 0.63).
+  const at0 = { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, keys = (...flags) => () => input(c, at0, { input_data: ['vertical_collision', ...flags] })
+  const ways = [...await during(keys('start_sprint')), ...await during(keys('stop_sprint')), ...await during(async () => {
+    for (const up of [0.42, 0.75, 1.0, 1.17, 1.25, 1.17, 1.0, 0.76, 0.44, 0.04]) { input(c, { ...at0, y: at0.y + up }, { input_data: [] }); await sleep(50) }
+    input(c, at0); await sleep(50)
+  })]
+  check('who runs and jumps on Bedrock', JSON.stringify(ways) === '["BedPlug starts running","BedPlug stops running","BedPlug jumps"]', short(ways))
+  await run('/herald forbid flying')
+  c.got.update_abilities = []
+  const low = await during(keys('start_flying'))
+  const flags = (((c.got.update_abilities || []).pop() || {}).abilities || [{}])[0].enabled || {}
+  await run('/herald allow flying')
+  const high = [...await during(keys('start_flying')), ...await during(keys('stop_flying'))]
+  check('who flies on Bedrock, and who may not', JSON.stringify([low, high]) === '[["BedPlug takes off, but that is forbidden"],["BedPlug takes off","BedPlug stops flying"]]' && flags.may_fly === true && !flags.flying,
+    short([low, high, flags]))
+  const dressed = told(await run('/item replace entity BedPlug armor.chest with minecraft:elytra', 500))
+  await run(`/tp BedPlug ${fx + 0.5} ${fy + 12} ${fz + 0.5}`)
+  const falls = { ...at0, y: at0.y + 11.9 }
+  for (let i = 0; i < 3; i++) { input(c, falls, { input_data: [] }); await sleep(50) }
+  const glides = [...await during(() => input(c, falls, { input_data: ['start_glide'] })), ...await during(() => input(c, falls, { input_data: ['stop_glide'] }))]
+  check('who wears an elytra on Bedrock, and glides', JSON.stringify([dressed, glides]) === '[["BedPlug has elytra on the chest, not nothing"],["BedPlug glides","BedPlug stops gliding"]]', short([dressed, glides]))
+  await run('/item replace entity BedPlug armor.chest with air'); await run(home)
+  for (let i = 0; i < 3; i++) { input(c, at0); await sleep(50) }
+
   const chest = { x: fx + 1, y: fy, z: fz }
   await run(`/setblock ${chest.x} ${chest.y} ${chest.z} minecraft:chest`)
   await run('/herald forbid containers')

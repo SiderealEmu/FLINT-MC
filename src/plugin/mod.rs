@@ -317,6 +317,17 @@ pub enum Ev {
     Swing,
     Make,
     ShownBlockClick,
+    Jump,
+    ToggleSprint,
+    ToggleFlight,
+    ToggleGlide,
+    Wear,
+    ItemBreak,
+    Effect,
+    EffectEnd,
+    Heal,
+    Experience,
+    Launch,
     WeatherChange,
 }
 
@@ -972,6 +983,16 @@ pub enum News {
     Tame(Player, Entity),
     Breed { by: Option<Player>, parent: Entity, other: Entity, child: Option<i32> },
     Dismount(Entity, Option<Entity>),
+    Jump(Player),
+    Sprint(Player, bool),
+    /// They stopped gliding.
+    Landed(Player),
+    /// What they wear there now, and what they wore before.
+    Wear(Player, EquipmentSlot, Option<ItemStack>, Option<ItemStack>),
+    /// What is worn out.
+    ItemBreak(Player, ItemStack),
+    /// Its id.
+    EffectEnd(Player, String),
     /// Slots of an item menu that changed: the plugin that showed it and the menu's number.
     Menu(Player, String, u32, Vec<u32>),
 }
@@ -981,6 +1002,7 @@ impl News {
     pub fn player(&self) -> Option<i32> {
         match self {
             News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) | News::Menu(p, ..) => Some(p.id),
+            News::Jump(p) | News::Landed(p) | News::Sprint(p, ..) | News::Wear(p, ..) | News::ItemBreak(p, ..) | News::EffectEnd(p, ..) => Some(p.id),
             News::Trade(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
             News::Breed { .. } | News::Dismount(..) | News::Make(..) => None,
         }
@@ -1545,6 +1567,12 @@ impl Ev {
             Ev::Piston => "a piston moving",
             Ev::Dispense => "a dispenser firing",
             Ev::Announce => "an announcement",
+            Ev::ToggleFlight => "taking off or landing",
+            Ev::ToggleGlide => "gliding",
+            Ev::Effect => "an effect",
+            Ev::Heal => "healing",
+            Ev::Experience => "experience",
+            Ev::Launch => "a shot",
             _ => "something else",
         }
     }

@@ -65,10 +65,10 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{
-    BlockClick, Click, CreativeTab, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemInfo, ItemUse,
-    KnownPlayer, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, PackEdition, PackFile, RecipeInfo, RecipePlace, Reply,
-    ScorePlace, ServerList, Shot, ShownBlock, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos,
-    TagKind, Team, TeamSide, TeleportCause, TextColour, WorldGround,
+    BedBlock, BlockClick, Click, CreativeTab, DamageOutcome, DataHolder, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, HealCause, HealOutcome,
+    HeldPose, HeldSpec, HeldStage, ItemInfo, ItemUse, KnownPlayer, LayeredOre, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot,
+    OreBed, PackEdition, PackFile, RecipeInfo, RecipePlace, Reply, ScorePlace, ServerList, Shot, ShownBlock, SlotUse, SocketEnd, SocketEvent, SocketMessage,
+    StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -108,9 +108,9 @@ pub mod prelude {
         SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{
-        BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
-        Objective, PressedBy, Reply, ScorePlace, ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause,
-        TextColour,
+        BlockClick, Click, DamageOutcome, DataHolder, ExperienceOutcome, FishOutcome, FishWaitOutcome, HealCause, HealOutcome, HeldPose, HeldSpec, ItemUse,
+        MenuItem, MessagePart, NameTag, NewWorld, Objective, OreBed, PressedBy, Reply, ScorePlace, ServerList, Shot, StructureClick, StructureClicks,
+        StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour,
     };
     pub use crate::{block_property, db, http, permission, stash};
 }
@@ -258,6 +258,49 @@ pub trait Plugin: 'static {
     /// A player started or stopped sneaking.
     fn on_toggle_sneak(&mut self, player: Player, sneaking: bool) -> Outcome {
         Outcome::Unhandled
+    }
+    /// A player jumped.
+    fn on_jump(&mut self, player: Player) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player started or stopped sprinting.
+    fn on_toggle_sprint(&mut self, player: Player, sprinting: bool) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player who may fly takes off, or stops flying (cancellable: they go on as they were).
+    fn on_toggle_flight(&mut self, player: Player, flying: bool) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player starts to glide with an elytra (cancellable), or has stopped.
+    fn on_toggle_glide(&mut self, player: Player, gliding: bool) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player's armour or off hand is another item than before.
+    fn on_wear(&mut self, player: Player, slot: EquipmentSlot, item: Option<ItemStack>, was: Option<ItemStack>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Something a player held or wore is worn out and gone.
+    fn on_item_break(&mut self, player: Player, item: ItemStack) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is about to get an effect, or a stronger one than they have (cancellable).
+    /// `source` is the entity that gives it, if one does.
+    fn on_effect(&mut self, player: Player, effect: Effect, source: Option<i32>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// An effect of a player's ran out or was taken away.
+    fn on_effect_end(&mut self, player: Player, effect: String) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is about to get `amount` half hearts back (cancellable, and the amount can be
+    /// changed).
+    fn on_heal(&mut self, player: Player, amount: f32, cause: HealCause) -> HealOutcome {
+        HealOutcome::Unhandled
+    }
+    /// A player is about to get the experience of an orb they picked up (cancellable, and the
+    /// number can be changed).
+    fn on_experience(&mut self, player: Player, points: u32) -> ExperienceOutcome {
+        ExperienceOutcome::Unhandled
     }
     /// A player pressed the swap-hands key (cancellable).
     fn on_swap_hands(&mut self, player: Player) -> Outcome {
@@ -420,6 +463,11 @@ pub trait Plugin: 'static {
     }
     /// A mob goes after someone (cancellable: it leaves them alone for five seconds).
     fn on_target(&mut self, mob: Entity, target: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Somebody, a player or a mob, shot or threw a projectile, which is on its way
+    /// (cancellable: it is gone).
+    fn on_launch(&mut self, projectile: Entity, shooter: Entity) -> Outcome {
         Outcome::Unhandled
     }
     /// A projectile hit a block or an entity (`shooter`: who shot or threw it). Plugins
@@ -2305,36 +2353,81 @@ impl LandAddition {
     pub fn surface(name: &str, feature: &str) -> LandAddition {
         LandAddition::new(name, LandPart::Surface(feature.to_string()))
     }
-    fn with_ore(mut self, change: impl FnOnce(&mut Ore)) -> LandAddition {
-        if let LandPart::Ore(ore) = &mut self.part {
-            change(ore);
+    /// Lumps of layered stone in newly made land, as big as a house and rare: beds of several
+    /// stones and ores, one on another. One lump of 24 blocks in every ten chunks, at heights
+    /// from 0 to 64, in the overworld's stone and deepslate, unless the other methods say
+    /// otherwise. Say what it is made of with `bed`.
+    pub fn layers(name: &str) -> LandAddition {
+        let replaces = ["#minecraft:stone_ore_replaceables", "#minecraft:deepslate_ore_replaceables"].map(String::from).to_vec();
+        LandAddition::new(
+            name,
+            LandPart::Layers(LayeredOre { replaces, beds: Vec::new(), size: 24, lumps: 0.1, lowest: 0, highest: 64, spread: OreSpread::Even }),
+        )
+    }
+    /// One more bed of a layered lump.
+    pub fn bed(mut self, bed: OreBed) -> LandAddition {
+        if let LandPart::Layers(l) = &mut self.part {
+            l.beds.push(bed);
+        }
+        self
+    }
+    /// The blocks and `#tags` a layered lump takes the place of, instead of the overworld's stone
+    /// and deepslate.
+    pub fn within(mut self, stones: &[&str]) -> LandAddition {
+        if let LandPart::Layers(l) = &mut self.part {
+            l.replaces = stones.iter().map(|s| s.to_string()).collect();
         }
         self
     }
     /// The ore takes the place of this block, or of the blocks in this `#tag`. Call it again
-    /// for another kind of stone; the first that fits is used.
-    pub fn replaces(self, what: &str, block: &str) -> LandAddition {
-        self.with_ore(|o| o.targets.push(OreTarget { replaces: what.to_string(), block: block.to_string() }))
+    /// for another kind of stone; the first that fits is used. (Beds: see [`OreBed::ore`].)
+    pub fn replaces(mut self, what: &str, block: &str) -> LandAddition {
+        if let LandPart::Ore(o) = &mut self.part {
+            o.targets.push(OreTarget { replaces: what.to_string(), block: block.to_string() });
+        }
+        self
     }
-    /// How big a vein is, 1 to 64, counted like vanilla's (iron has 9).
-    pub fn size(self, size: u32) -> LandAddition {
-        self.with_ore(|o| o.size = size)
+    /// How big a vein is, 1 to 64, counted like vanilla's (iron has 9). A layered lump: how many
+    /// blocks from end to end, 4 to 32.
+    pub fn size(mut self, size: u32) -> LandAddition {
+        match &mut self.part {
+            LandPart::Ore(o) => o.size = size,
+            LandPart::Layers(l) => l.size = size,
+            _ => {}
+        }
+        self
     }
-    /// How many veins a chunk gets; 0.25 is one in every four chunks.
-    pub fn veins(self, veins: f32) -> LandAddition {
-        self.with_ore(|o| o.veins = veins)
+    /// How many veins or lumps a chunk gets; 0.25 is one in every four chunks.
+    pub fn veins(mut self, veins: f32) -> LandAddition {
+        match &mut self.part {
+            LandPart::Ore(o) => o.veins = veins,
+            LandPart::Layers(l) => l.lumps = veins,
+            _ => {}
+        }
+        self
+    }
+    fn lies(mut self, lowest: i32, highest: i32, spread: OreSpread) -> LandAddition {
+        match &mut self.part {
+            LandPart::Ore(o) => (o.lowest, o.highest, o.spread) = (lowest, highest, spread),
+            LandPart::Layers(l) => (l.lowest, l.highest, l.spread) = (lowest, highest, spread),
+            _ => {}
+        }
+        self
     }
     /// The heights the veins lie at, every height as likely.
     pub fn heights(self, lowest: i32, highest: i32) -> LandAddition {
-        self.with_ore(|o| (o.lowest, o.highest, o.spread) = (lowest, highest, OreSpread::Even))
+        self.lies(lowest, highest, OreSpread::Even)
     }
     /// The heights the veins lie at, most in the middle and fewer towards both ends.
     pub fn heights_around_middle(self, lowest: i32, highest: i32) -> LandAddition {
-        self.with_ore(|o| (o.lowest, o.highest, o.spread) = (lowest, highest, OreSpread::Middle))
+        self.lies(lowest, highest, OreSpread::Middle)
     }
     /// The chance, 0 to 1, that a block of ore open to the air is left out.
-    pub fn hidden(self, chance: f32) -> LandAddition {
-        self.with_ore(|o| o.hidden = chance)
+    pub fn hidden(mut self, chance: f32) -> LandAddition {
+        if let LandPart::Ore(o) = &mut self.part {
+            o.hidden = chance;
+        }
+        self
     }
     /// Which of vanilla's dimensions it is in.
     pub fn dimension(self, dimension: Dimension) -> LandAddition {
@@ -2349,6 +2442,36 @@ impl LandAddition {
     /// Only in these biomes (`minecraft:plains`, `#minecraft:is_forest`).
     pub fn biomes(mut self, biomes: &[&str]) -> LandAddition {
         self.biomes = biomes.iter().map(|b| b.to_string()).collect();
+        self
+    }
+}
+
+impl OreBed {
+    /// A bed between `thinnest` and `thickest` blocks thick (1 to 16), as likely as any other.
+    /// Say what it is made of with the other methods; of several blocks each place gets one by
+    /// chance.
+    pub fn new(thinnest: u32, thickest: u32) -> OreBed {
+        OreBed { blocks: Vec::new(), thinnest, thickest, weight: 1 }
+    }
+    /// How often it comes, next to the other beds.
+    pub fn weight(mut self, weight: u32) -> OreBed {
+        self.weight = weight;
+        self
+    }
+    /// It has this block in it. Call it again for another one, or for more of the same.
+    pub fn block(self, block: &str) -> OreBed {
+        self.ore(block, &[])
+    }
+    /// The same with another block where the stone is of a certain kind:
+    /// `.ore("gems:ruby_ore", &[("#minecraft:deepslate_ore_replaceables", "gems:deep_ruby_ore")])`.
+    pub fn ore(mut self, block: &str, instead: &[(&str, &str)]) -> OreBed {
+        let instead = instead.iter().map(|(stone, block)| OreTarget { replaces: stone.to_string(), block: block.to_string() }).collect();
+        self.blocks.push(BedBlock { block: Some(block.to_string()), instead });
+        self
+    }
+    /// Here and there (or everywhere, as the only one) the stone stays as it is.
+    pub fn stone(mut self) -> OreBed {
+        self.blocks.push(BedBlock { block: None, instead: Vec::new() });
         self
     }
 }
@@ -3827,6 +3950,39 @@ pub mod rt {
         }
         fn on_item_release(player: Player, item: ItemStack, hand: Hand, ticks: u32, finished: bool) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_item_release(player, item, hand, ticks, finished))
+        }
+        fn on_jump(player: Player) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_jump(player))
+        }
+        fn on_toggle_sprint(player: Player, sprinting: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_toggle_sprint(player, sprinting))
+        }
+        fn on_toggle_flight(player: Player, flying: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_toggle_flight(player, flying))
+        }
+        fn on_toggle_glide(player: Player, gliding: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_toggle_glide(player, gliding))
+        }
+        fn on_wear(player: Player, slot: EquipmentSlot, item: Option<ItemStack>, was: Option<ItemStack>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_wear(player, slot, item, was))
+        }
+        fn on_item_break(player: Player, item: ItemStack) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_item_break(player, item))
+        }
+        fn on_effect(player: Player, effect: Effect, source: Option<i32>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_effect(player, effect, source))
+        }
+        fn on_effect_end(player: Player, effect: String) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_effect_end(player, effect))
+        }
+        fn on_heal(player: Player, amount: f32, cause: HealCause) -> HealOutcome {
+            with(HealOutcome::Unhandled, |p| p.on_heal(player, amount, cause))
+        }
+        fn on_experience(player: Player, points: u32) -> ExperienceOutcome {
+            with(ExperienceOutcome::Unhandled, |p| p.on_experience(player, points))
+        }
+        fn on_launch(projectile: Entity, shooter: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_launch(projectile, shooter))
         }
         fn on_swap_hands(player: Player) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_swap_hands(player))

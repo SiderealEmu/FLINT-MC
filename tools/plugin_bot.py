@@ -3160,7 +3160,8 @@ def gem_blocks(op, carrier, own, pack_states):
         op.pk.clear()
         op.run('setblock %d %d %d minecraft:stone' % at)
         again.append(sorted({(rvi(d, 0)[0], rvi(d, rvi(d, 0)[1])[0]) for d in op.got(50)}))
-        op.run('setblock %d %d %d minecraft:air' % at)
+        # (That it goes sends the light too, which may come after the command's answer.)
+        op.run('setblock %d %d %d minecraft:air' % at); op.pump(0.3)
     expect(again == [lit, []], f'its light is sent again when a block changes close to it, and only then ({again})')
     op.run('setblock %d %d %d minecraft:air' % pillar)
     op.run('setblock %d %d %d minecraft:air' % (pillar[0], pillar[1] + 1, pillar[2]))
@@ -4655,7 +4656,7 @@ def news(op):
     op.run('item replace entity @s hotbar.1 with minecraft:wheat 20', 0.4); op.chat.clear()
     interact(otto); op.pump(0.5)
     op.click(31); op.click(0); op.pump(0.2); op.click(2); op.pump(0.2); op.click(30); op.pump(0.2); op.close()
-    trade = heard()
+    trade = [t for t in heard() if ' learns ' not in t]
     expect(trade == ['PlugOp looks into Otto (minecraft:merchant)', 'PlugOp buys 1 emerald from Otto', 'PlugOp closes it (minecraft:merchant)'], f'what is traded ({trade})')
     op.run('kill @e[tag=news]', 0.3); op.run('kill @e[type=item]', 0.2); op.run('clear')
 
@@ -4710,7 +4711,7 @@ def news(op):
         interact(c); op.pump(0.1)
     young = []
     for _ in range(20):
-        young += heard(0.5)
+        young += [t for t in heard(0.5) if ' learns ' not in t]
         if young: break
     expect(young == ['a cow and a cow have a young one, thanks to PlugOp'], f'who has young ({young})')
     op.run('kill @e[type=cow,distance=..20]', 0.3); op.run('clear')
@@ -4744,6 +4745,57 @@ def news(op):
     mine = lambda lines: [t for t in lines if t.startswith('a zombie goes after')]
     expect(mine(alone) and all(t.endswith('but that is forbidden') for t in mine(alone)) and len(mine(alone)) <= 2 and unhurt and mine(after)[-1:] == ['a zombie goes after PlugOp'],
            f'a zombie leaves a player alone, or goes after them ({alone}, {after}, unhurt at first: {unhurt})')
+
+    # Running, jumping, flying and gliding (API 0.63).
+    MOTION, ABILITIES, FLIGHT = 42, 40, 66
+    def motion(what): op.send(MOTION, vi(op.id) + vi(what) + vi(0))
+    op.run('time set noon', 0.2); op.run('effect clear PlugOp', 0.2); op.run('clear', 0.2)
+    op.run('tp PlugOp %d.5 %d %d.5 0 0' % (x, y, z), 0.4)
+    op.move(x + 0.5, y, z + 0.5); op.pump(0.2); op.chat.clear()
+    motion(1); op.pump(0.2); motion(2); op.pump(0.2)
+    for up in (0.42, 0.75, 1.0, 1.17, 1.25, 1.25, 1.17, 1.0, 0.76, 0.44, 0.04, 0.0):
+        op.move(x + 0.5, y + up, z + 0.5, ground=up == 0); op.pump(0.05)
+    moved = heard()
+    expect(moved == ['PlugOp starts running', 'PlugOp stops running', 'PlugOp jumps'], f'who runs and jumps ({moved})')
+    forbid('flying'); op.pk.clear(); op.chat.clear()
+    op.send(ABILITIES, b'\2'); low = heard(); told_so = [d[0] & 2 for d in op.got(FLIGHT)]
+    allow('flying'); op.chat.clear()
+    op.send(ABILITIES, b'\2'); high = heard(); op.send(ABILITIES, b'\0'); high += heard()
+    expect(low == ['PlugOp takes off, but that is forbidden'] and told_so[-1:] == [0] and high == ['PlugOp takes off', 'PlugOp stops flying'], f'who flies, and who may not ({low}, {told_so}, {high})')
+    op.chat.clear(); op.run('item replace entity @s armor.chest with minecraft:elytra', 0.4); glide = heard()
+    glide = told(list(op.chat)) + glide
+    def high_up():
+        op.run('tp PlugOp %d.5 %d %d.5 0 0' % (x, y + 12, z), 0.4)
+        op.move(x + 0.5, y + 11.9, z + 0.5, ground=False); op.pump(0.2); op.chat.clear()
+        motion(6); return heard()
+    forbid('gliding'); no = high_up(); allow('gliding'); yes = high_up()
+    op.run('tp PlugOp %d.5 %d %d.5 0 0' % (x, y, z), 0.1); op.move(x + 0.5, y, z + 0.5); yes += heard()
+    expect(no == ['PlugOp glides, but that is forbidden'] and yes[0] == 'PlugOp glides' and 'PlugOp stops gliding' in yes, f'who glides, and who may not ({no}, {yes})')
+
+    # What is worn, and worn out; effects; health; orbs; shots.
+    op.run('gamerule spawn_mobs false', 0.2); op.run('kill @e[type=!player]', 0.3)
+    worn = do('item replace entity @s armor.head with minecraft:golden_helmet[damage=76]')
+    worn += [t for t in heard(0.2)]
+    op.run('gamemode survival', 0.3); op.run('effect give PlugOp saturation 1 20 true', 0.3); forbid('healing'); op.chat.clear()
+    broke = do('damage PlugOp 8 minecraft:mob_attack') + heard(0.6)
+    expect(worn == ['PlugOp has golden helmet on the head, not nothing'] and [t for t in broke if 'helmet' in t] == ['the golden helmet of PlugOp breaks', 'PlugOp has nothing on the head, not golden helmet'],
+           f'what is put on, and what breaks ({worn}, {broke})')
+    life = op.health; held = heard(1.5); same = op.health
+    allow('healing'); op.chat.clear(); back = heard(1.5)
+    expect(any(re.fullmatch(r'PlugOp gets [\d.]+ back \(food\), but that is forbidden', t) for t in held) and same == life < 20 and any(re.fullmatch(r'PlugOp gets [\d.]+ back \(food\)', t) for t in back) and op.health > life,
+           f'who heals, and who may not ({held}, {life}, {same}, {back}, {op.health})')
+    op.run('gamemode creative', 0.3); op.run('item replace entity @s armor.chest with air', 0.3); op.chat.clear()
+    fast = do('effect give PlugOp speed 1 1') + heard(1.5)
+    forbid('effects'); slow = do('effect give PlugOp speed 1 1'); allow('effects')
+    expect(fast == ['PlugOp gets speed 2', 'PlugOp has no speed any more'] and slow == ['PlugOp gets speed 2, but that is forbidden'], f'who gets an effect, and who may not ({fast}, {slow})')
+    learnt = do('summon experience_orb ~ ~ ~ {Value:7}') + heard(1.0)
+    forbid('experience'); dull = do('summon experience_orb ~ ~ ~ {Value:7}') + heard(1.0); allow('experience')
+    expect(learnt == ['PlugOp learns 7'] and dull == ['PlugOp learns 7, but that is forbidden'], f'who learns, and who may not ({learnt}, {dull})')
+    op.run('item replace entity @s weapon.mainhand with minecraft:snowball 3', 0.3); op.chat.clear()
+    op.pk.clear(); op.use_item(0, -60); shot = heard(); balls = len(op.got(1))
+    forbid('shooting'); op.pk.clear(); op.chat.clear(); op.use_item(0, -60); shot += heard(); balls = (balls, len(op.got(1))); allow('shooting')
+    expect(shot == ['PlugOp shoots a snowball', 'PlugOp shoots a snowball, but that is forbidden'] and balls == (1, 0), f'who shoots, and who may not ({shot}, {balls})')
+    op.run('gamerule spawn_mobs true', 0.2); op.run('clear', 0.3)
 
     # The sky.
     op.run('time set noon', 0.2)
