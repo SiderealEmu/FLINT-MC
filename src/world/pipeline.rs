@@ -126,10 +126,15 @@ impl Held {
 
 fn unpack<T: Copy + Default>(height: i32, r: &mut stow::Reader, f: impl Fn(u16) -> T) -> Vec<T> {
     let mut out = vec![T::default(); height as usize * 256];
+    let mut at = [0u16; 4096];
     for dst in out.chunks_mut(4096) {
         match r.blocks() {
             Blocks::Single(v) => dst.fill(f(v)),
-            b => dst.iter_mut().enumerate().for_each(|(i, d)| *d = f(b.get(i))),
+            Blocks::Paletted { palette, idx } => {
+                let palette: Vec<T> = palette.into_iter().map(&f).collect();
+                idx.unpack(&mut at);
+                dst.iter_mut().zip(&at).for_each(|(d, &i)| *d = palette[i as usize]);
+            }
         }
     }
     out

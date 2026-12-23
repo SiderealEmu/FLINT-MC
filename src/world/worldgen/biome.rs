@@ -78,7 +78,9 @@ impl Node {
 /// `Climate.RTree`: nearest parameter point search, built and searched exactly like vanilla
 /// (ties go to the previous result of the same thread, as vanilla's thread-local does).
 pub struct RTree {
-    root: Node,
+    /// Made when a biome is first asked for: it takes a few ms, and most servers never open
+    /// all the dimensions.
+    root: OnceLock<Node>,
     leaves: Vec<([Param; 7], BiomeId)>,
     key: usize,
 }
@@ -170,9 +172,12 @@ thread_local! {
 
 impl RTree {
     pub fn new(entries: Vec<([Param; 7], BiomeId)>) -> Self {
-        let leaves: Vec<Node> = entries.iter().enumerate().map(|(i, (s, v))| Node::Leaf { space: *s, value: *v, id: i as u32 }).collect();
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
-        RTree { root: build(leaves, 19), leaves: entries, key: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
+        RTree { root: OnceLock::new(), leaves: entries, key: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
+    }
+
+    fn root(&self) -> &Node {
+        self.root.get_or_init(|| build(self.leaves.iter().enumerate().map(|(i, (s, v))| Node::Leaf { space: *s, value: *v, id: i as u32 }).collect(), 19))
     }
 
     fn leaf_distance(&self, i: usize, t: &[i64; 7]) -> i64 {
@@ -214,7 +219,7 @@ impl RTree {
     pub fn find(&self, target: [i64; 6]) -> BiomeId {
         let t = [target[0], target[1], target[2], target[3], target[4], target[5], 0];
         let last = LAST.with(|l| l.borrow().get(&self.key).copied());
-        let leaf = self.search_node(&self.root, &t, last).unwrap();
+        let leaf = self.search_node(self.root(), &t, last).unwrap();
         LAST.with(|l| l.borrow_mut().insert(self.key, leaf));
         self.leaves[leaf].1
     }

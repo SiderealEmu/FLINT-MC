@@ -12,6 +12,7 @@ use super::sampler::{self, Ctx};
 use super::volume::Volume;
 use crate::data::blocks::registry;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Blocks and biomes of a chunk being generated (`ProtoChunk`).
@@ -67,6 +68,7 @@ pub struct Generator {
     pub rules: Rules,
     pub(super) picker: FluidPicker,
     noise_biomes: Mutex<HashMap<(i32, i32), Arc<NoiseBiomes>>>,
+    carver_biomes: CarverBiomes,
     decorator: std::sync::OnceLock<super::feature::Decorator>,
     /// Features no biome lists (`feature::added`), the plugins' for this dimension.
     pub added: Vec<Arc<super::feature::added::Added>>,
@@ -82,8 +84,49 @@ pub struct Generator {
     flat_blocks: Option<Vec<u16>>,
     /// A superflat world's structure sets (its structure overrides; None: every set).
     flat_sets: Option<Vec<usize>>,
+    /// What a superflat world's own features are made from (`Features::for_flat`).
+    flat_features: Option<FlatFeatures>,
     /// The debug world: a grid of every block state (`DebugLevelSource`).
     debug: Option<DebugGrid>,
+}
+
+/// See `Features::for_flat`.
+struct FlatFeatures {
+    biome: BiomeId,
+    lakes: bool,
+    decoration: bool,
+    fills: Vec<(i32, u16)>,
+}
+
+/// The biomes that decide which carvers start in a chunk. Every chunk of terrain asks for all
+/// those within 8 chunks, so its neighbours ask for nearly the same ones. A table without
+/// locks: a place holds the last chunk that belongs there.
+#[derive(Default)]
+struct CarverBiomes(std::sync::OnceLock<Box<[AtomicU64]>>);
+
+impl CarverBiomes {
+    /// Places along each axis.
+    const SIDE: usize = 64;
+
+    fn place(&self, x: i32, z: i32) -> &AtomicU64 {
+        let all = self.0.get_or_init(|| (0..Self::SIDE * Self::SIDE).map(|_| AtomicU64::new(0)).collect());
+        &all[(x as usize % Self::SIDE) * Self::SIDE + z as usize % Self::SIDE]
+    }
+
+    /// The chunk as a place holds it: 27 bits an axis (a world has 22), and a bit for "in use".
+    fn key(x: i32, z: i32) -> u64 {
+        const AXIS: u64 = (1 << 27) - 1;
+        1 << 63 | (x as u64 & AXIS) << 35 | (z as u64 & AXIS) << 8
+    }
+
+    fn get(&self, x: i32, z: i32) -> Option<BiomeId> {
+        let v = self.place(x, z).load(Ordering::Relaxed);
+        (v & !0xFF == Self::key(x, z)).then_some(v as BiomeId)
+    }
+
+    fn set(&self, x: i32, z: i32, b: BiomeId) {
+        self.place(x, z).store(Self::key(x, z) | b as u64, Ordering::Relaxed);
+    }
 }
 
 /// `DebugLevelSource`'s blocks: the states in the order of vanilla's block registry, on every
@@ -169,7 +212,7 @@ impl Generator {
             }
             spawn_target.push(list);
         }
-        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), decorator: Default::default(), added: Vec::new(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, flat_sets: None, debug: None })
+        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), carver_biomes: Default::default(), decorator: Default::default(), added: Vec::new(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, flat_sets: None, flat_features: None, debug: None })
     }
 
     /// The debug world's generator (vanilla `DebugLevelSource`).
@@ -216,8 +259,7 @@ impl Generator {
         let void = spec.layers.iter().all(|&s| s == AIR);
         let decoration = spec.features && (!void || registry().biomes.get(spec.biome as usize).is_some_and(|b| b.0.trim_start_matches("minecraft:") == "the_void"));
         let fills: Vec<(i32, u16)> = spec.layers.iter().enumerate().filter(|&(i, &s)| i < height.max(0) as usize && !crate::world::chunk::motion_blocking(s)).map(|(i, &s)| (i as i32, s)).collect();
-        let features = super::feature::Features::for_flat(spec.biome, spec.lakes, decoration, &fills);
-        let _ = g.decorator.set(super::feature::Decorator::with_features(&g.source, Some(features)));
+        g.flat_features = Some(FlatFeatures { biome: spec.biome, lakes: spec.lakes, decoration, fills });
         g.flat_blocks = Some(column);
         g.flat_sets = spec.structure_overrides.map(super::structure::sets_named);
         Ok(g)
@@ -226,7 +268,15 @@ impl Generator {
     /// Whether the biomes' features can be put in one order (vanilla only finds out while it
     /// generates its first chunk).
     pub fn check_features(&self) -> Result<(), String> {
-        self.decorator.get_or_init(|| super::feature::Decorator::new(&self.source)).check()
+        self.decorator().check()
+    }
+
+    /// The features in the order they are placed (worked out on first use).
+    fn decorator(&self) -> &super::feature::Decorator {
+        self.decorator.get_or_init(|| match &self.flat_features {
+            Some(f) => super::feature::Decorator::with_features(&self.source, Some(super::feature::Features::for_flat(f.biome, f.lakes, f.decoration, &f.fills))),
+            None => super::feature::Decorator::new(&self.source),
+        })
     }
 
     /// Whether this is a superflat world's generator.
@@ -445,7 +495,7 @@ impl Generator {
             frozen_wg: None,
             log: None,
         };
-        self.decorator.get_or_init(|| super::feature::Decorator::new(&self.source)).decorate_steps(&mut region, structures.map(|r| (self, r)), steps, &self.added);
+        self.decorator().decorate_steps(&mut region, structures.map(|r| (self, r)), steps, &self.added);
     }
 
     /// `NoiseBasedChunkGenerator.getBaseColumn` at a block column: the noise blocks (`AIR`,
@@ -531,6 +581,7 @@ impl Generator {
         let top = *max_ys.iter().max().unwrap();
         let with_blocks = Volume::blocks(16, (vol.block_y(top) - vol.min_y + 1).max(1), 16, vol.min_x, vol.min_y, vol.min_z);
         let mut st = State::new(&self.rules, rs, &mut ctx, with_blocks);
+        st.see_biomes(&p.biomes);
         let eroded = registry().biome("eroded_badlands");
         let frozen = registry().biome("frozen_ocean");
         let deep_frozen = registry().biome("deep_frozen_ocean");
@@ -592,6 +643,20 @@ impl Generator {
         st.release(&mut ctx);
     }
 
+    /// The biome at the corner of a chunk, for its carvers.
+    fn carver_biome(&self, ctx: &mut Ctx, sx: i32, sz: i32) -> BiomeId {
+        // Near the grids of the chunk being made the answer can hang on them.
+        let own = ctx.grid_near(sx << 4, sz << 4, 16);
+        if let Some(b) = self.carver_biomes.get(sx, sz).filter(|_| !own) {
+            return b;
+        }
+        let b = self.source.noise_biome(&self.rs, ctx, (sx << 4) >> 2, 0, (sz << 4) >> 2);
+        if !own {
+            self.carver_biomes.set(sx, sz, b);
+        }
+        b
+    }
+
     fn carving_mask(&self, ctx: &mut Ctx, cx: i32, cz: i32) -> Option<Mask> {
         let a = self.settings.anchors();
         let min_y = a.min_y.max(self.min_y) + 1;
@@ -602,7 +667,7 @@ impl Generator {
         for dx in -8..=8 {
             for dz in -8..=8 {
                 let (sx, sz) = (cx + dx, cz + dz);
-                let b = self.source.noise_biome(&self.rs, ctx, (sx << 4) >> 2, 0, (sz << 4) >> 2);
+                let b = self.carver_biome(ctx, sx, sz);
                 for (index, id) in data[b as usize].carvers.iter().enumerate() {
                     let Some(carver) = Carver::get(id) else { continue };
                     random.set_large_feature_seed(self.seed.wrapping_add(index as i64), sx, sz);
@@ -649,6 +714,8 @@ impl Generator {
         let idx = |x: i32, y: i32, z: i32| (((y - pmin) * 16 + z) * 16 + x) as usize;
         let biomes = |_bx: i32, by: i32, _bz: i32| all_biomes[idx(x, by.clamp(pmin, pmin + ph - 1), z)];
         let mut y = top_index;
+        // Where the next stretch of solid ground is tried as a whole.
+        let mut try_from = i32::MAX;
         while y >= bottom {
             let by = min_y + y;
             let carved = mask.is_some_and(|m| m.is_carved(x, by, z));
@@ -682,6 +749,31 @@ impl Generator {
                 }
                 solid_above += 1;
                 let solid_below = y - next_ceiling + 1;
+                if solid_above == 1 {
+                    // (The surface's own blocks come first.)
+                    try_from = y - 3;
+                } else if y <= try_from && !carved && !carved_top {
+                    let mut low = st.next_cut(by).max(min_y + next_ceiling.max(bottom));
+                    if let Some(c) = mask.and_then(|m| m.highest_carved(x, low, by, z)) {
+                        low = c + 1;
+                    }
+                    if low < by {
+                        let stretch = super::material::Stretch { low, high: by, stone_above: solid_above, stone_below: solid_below, water_height: fluid_height };
+                        match st.over(ctx, &stretch) {
+                            Ok(found) if !found.is_some_and(|b| registry().info(b).has(crate::data::blocks::flag::HAS_FLUID)) => {
+                                if let Some(b) = found {
+                                    for i in (idx(x, low, z)..=idx(x, by, z)).step_by(256) {
+                                        blocks[i] = b;
+                                    }
+                                }
+                                solid_above += by - low;
+                                y -= by - low + 1;
+                                continue;
+                            }
+                            _ => try_from = y - 6,
+                        }
+                    }
+                }
                 st.update_y(solid_above, solid_below, fluid_height, by);
                 let mut block = st.apply(ctx, &biomes);
                 if carved && !block.is_some_and(|b| uncarvable.is_some_and(|t| t.contains(registry().block_index(b)))) {

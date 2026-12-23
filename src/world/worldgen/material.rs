@@ -59,6 +59,43 @@ pub struct Rules {
     noise_random: Positional,
     pub ext: Extensions,
     anchors: super::df::Anchors,
+    /// Heights the rules treat differently from the block below, highest first: where
+    /// stretches of a column are cut (`next_cut`).
+    cuts: Vec<i32>,
+}
+
+/// A stretch of a column of solid blocks, for `State::over`.
+#[derive(Clone, Copy)]
+pub struct Stretch {
+    pub low: i32,
+    pub high: i32,
+    /// At the highest block (`State::update_y`): further down, one more and one less a block.
+    pub stone_above: i32,
+    pub stone_below: i32,
+    pub water_height: i32,
+}
+
+/// The rules do not come to one answer for a whole stretch, or it is not worth finding out.
+pub struct Varies;
+
+/// The heights at which a rule can change its mind by height alone.
+fn collect_cuts(r: &Rule, out: &mut Vec<i32>) {
+    fn of_cond(c: &Cond, out: &mut Vec<i32>) {
+        match c {
+            Cond::VGrad { true_at, false_at, .. } => out.extend([*false_at, *true_at + 1]),
+            Cond::Y { anchor, mul: 0, .. } => out.push(*anchor),
+            Cond::Not(c) => of_cond(c, out),
+            _ => {}
+        }
+    }
+    match r {
+        Rule::Sequence(rs) => rs.iter().for_each(|r| collect_cuts(r, out)),
+        Rule::If(c, inner) => {
+            of_cond(c, out);
+            collect_cuts(inner, out);
+        }
+        _ => {}
+    }
 }
 
 pub(crate) fn block_state(s: &str) -> Result<u16, String> {
@@ -281,6 +318,10 @@ impl Rules {
         let mut b = Builder { rs, loader, getters: Vec::new(), keys: Vec::new(), prefilled: Vec::new(), prefill: Vec::new(), noises: Vec::new(), anchors };
         let root = b.rule(rule)?;
         let Builder { getters, keys, prefill, noises, .. } = b;
+        let mut cuts = Vec::new();
+        collect_cuts(&root, &mut cuts);
+        cuts.sort_unstable_by(|a, b| b.cmp(a));
+        cuts.dedup();
         let mut bands_random = rs.random.from_hash("minecraft:clay_bands");
         Ok(Rules {
             root,
@@ -296,6 +337,7 @@ impl Rules {
             noise_random: rs.random,
             ext: Extensions::new(rs, loader, sea_level)?,
             anchors,
+            cuts,
         })
     }
 
@@ -346,6 +388,8 @@ pub struct State<'r> {
     secondary: (i64, f64),
     min_surface: (i64, i32),
     biome: Option<BiomeId>,
+    /// Which biomes the chunk has (`see_biomes`).
+    biomes: Vec<BiomeId>,
     pub block_y: i32,
     water_height: i32,
     stone_below: i32,
@@ -400,6 +444,7 @@ impl<'r> State<'r> {
             secondary: (start - 1, 0.0),
             min_surface: (start - 1, 0),
             biome: None,
+            biomes: Vec::new(),
             block_y: 0,
             water_height: 0,
             stone_below: 0,
@@ -524,19 +569,25 @@ impl<'r> State<'r> {
             Cond::Not(c) => !self.test(ctx, c, biomes),
             Cond::Hole => self.surface_depth <= 0,
             Cond::AbovePrelim => self.block_y >= self.min_surface_level(ctx),
-            Cond::StoneDepth { offset, add_surface, secondary, ceiling } => {
+            Cond::StoneDepth { ceiling, .. } => {
                 let depth = if *ceiling { self.stone_below } else { self.stone_above };
-                let sd = if *add_surface { self.surface_depth } else { 0 };
-                let sec = if *secondary == 0 {
-                    0
-                } else {
-                    let s = self.secondary();
-                    let t = (s - -1.0) / (1.0 - -1.0);
-                    (0.0 + t * (*secondary as f64 - 0.0)) as i32
-                };
-                depth <= 1 + offset + sd + sec
+                depth <= self.stone_depth(c)
             }
         }
+    }
+
+    /// The most stone above (or below) a block that a `StoneDepth` condition lets through.
+    fn stone_depth(&mut self, c: &Cond) -> i32 {
+        let Cond::StoneDepth { offset, add_surface, secondary, .. } = c else { return 0 };
+        let sd = if *add_surface { self.surface_depth } else { 0 };
+        let sec = if *secondary == 0 {
+            0
+        } else {
+            let s = self.secondary();
+            let t = (s - -1.0) / (1.0 - -1.0);
+            (0.0 + t * (*secondary as f64 - 0.0)) as i32
+        };
+        1 + offset + sd + sec
     }
 
     fn biome(&mut self, biomes: &dyn Fn(i32, i32, i32) -> BiomeId) -> BiomeId {
@@ -554,6 +605,116 @@ impl<'r> State<'r> {
     pub fn apply(&mut self, ctx: &mut Ctx, biomes: &dyn Fn(i32, i32, i32) -> BiomeId) -> Option<u16> {
         let rules = self.rules;
         self.eval(ctx, &rules.root, biomes)
+    }
+
+    /// The lowest height of this column down to which a stretch from `y` is not cut.
+    pub fn next_cut(&self, y: i32) -> i32 {
+        let cut = self.rules.cuts.iter().copied().find(|&c| c <= y).unwrap_or(i32::MIN);
+        // (Above the preliminary surface the surface's rules hold, where there are any.)
+        let (of, surface) = self.min_surface;
+        if of == self.update_xz && surface <= y { cut.max(surface) } else { cut }
+    }
+
+    /// The biomes the chunk's blocks are in: `over` needs to know which there are.
+    pub fn see_biomes(&mut self, all: &[BiomeId]) {
+        self.biomes.clear();
+        for row in all.chunks(256) {
+            // (Most chunks have one or two, in large areas.)
+            if self.biomes.last().is_some_and(|b| row.iter().all(|r| r == b)) {
+                continue;
+            }
+            for b in row {
+                if !self.biomes.contains(b) {
+                    self.biomes.push(*b);
+                }
+            }
+        }
+    }
+
+    /// What `apply` gives for every block of a stretch, if that is the same and can be told
+    /// without going over them: deep in the ground nearly all are stone or deepslate.
+    pub fn over(&mut self, ctx: &mut Ctx, s: &Stretch) -> Result<Option<u16>, Varies> {
+        let rules = self.rules;
+        self.eval_over(ctx, &rules.root, s)
+    }
+
+    fn eval_over(&mut self, ctx: &mut Ctx, r: &Rule, s: &Stretch) -> Result<Option<u16>, Varies> {
+        match r {
+            Rule::Block(b) => Ok(Some(*b)),
+            Rule::Bandlands => Err(Varies),
+            Rule::Sequence(rs) => {
+                for child in rs {
+                    if let Some(found) = self.eval_over(ctx, child, s)? {
+                        return Ok(Some(found));
+                    }
+                }
+                Ok(None)
+            }
+            Rule::If(c, inner) => match self.test_over(ctx, c, s) {
+                Some(true) => self.eval_over(ctx, inner, s),
+                Some(false) => Ok(None),
+                None => Err(Varies),
+            },
+            Rule::OreVein { density, .. } => {
+                if self.veins_off || self.never_positive[*density] && self.xz_in_volume && s.low >= self.vol.min_y && s.high <= self.vol.max_y() {
+                    return Ok(None);
+                }
+                // No ore where the vein's density is not above zero.
+                let (Some(buf), false) = (&self.getters[*density].0, self.rules.getters[*density].is2d) else { return Err(Varies) };
+                let at = |y: i32| self.vol.index_of_block(self.block_x, y, self.block_z);
+                match (at(s.low), at(s.high)) {
+                    (Some(a), Some(b)) if self.vol.step_y == 1 && buf[a..=b].iter().all(|&d| d <= 0.0) => Ok(None),
+                    _ => Err(Varies),
+                }
+            }
+        }
+    }
+
+    /// `test` for every block of a stretch: None when it differs or is not known.
+    fn test_over(&mut self, ctx: &mut Ctx, c: &Cond, s: &Stretch) -> Option<bool> {
+        // Whether something that grows with the height is at least `at`, given it at both ends.
+        let from = |low: i32, high: i32, at: i32| if low >= at { Some(true) } else if high < at { Some(false) } else { None };
+        // `block_y + stone_above` is the same all the way down.
+        let (low, high) = (s.low, s.high);
+        let with_stone = |add: bool| if add { (high + s.stone_above, high + s.stone_above) } else { (low, high) };
+        match c {
+            Cond::Biome(set) => {
+                let first = set[*self.biomes.first()? as usize];
+                self.biomes.iter().all(|&b| set[b as usize] == first).then_some(first)
+            }
+            Cond::Noise { is3d: true, .. } | Cond::Temperature => None,
+            Cond::VGrad { true_at, false_at, .. } => {
+                if high <= *true_at {
+                    Some(true)
+                } else if low >= *false_at && low > *true_at {
+                    Some(false)
+                } else {
+                    None
+                }
+            }
+            Cond::Y { anchor, mul, add_stone } => {
+                let (low, high) = with_stone(*add_stone);
+                from(low, high, anchor + self.surface_depth * mul)
+            }
+            Cond::Water { offset, mul, add_stone } => {
+                if s.water_height == i32::MIN {
+                    return Some(true);
+                }
+                let (low, high) = with_stone(*add_stone);
+                from(low, high, s.water_height + offset + self.surface_depth * mul)
+            }
+            Cond::Not(c) => self.test_over(ctx, c, s).map(|b| !b),
+            Cond::AbovePrelim => from(low, high, self.min_surface_level(ctx)),
+            Cond::StoneDepth { ceiling, .. } => {
+                let most = self.stone_depth(c);
+                let rest = high - low;
+                // (Deeper than `most` is at least `most + 1`.)
+                let (least_deep, deepest) = if *ceiling { (s.stone_below - rest, s.stone_below) } else { (s.stone_above, s.stone_above + rest) };
+                from(least_deep, deepest, most.saturating_add(1)).map(|deeper| !deeper)
+            }
+            // The same in the whole column.
+            Cond::Noise { is3d: false, .. } | Cond::Steep | Cond::Hole => Some(self.test(ctx, c, &|_, _, _| 0)),
+        }
     }
 
     fn eval(&mut self, ctx: &mut Ctx, mut r: &Rule, biomes: &dyn Fn(i32, i32, i32) -> BiomeId) -> Option<u16> {
