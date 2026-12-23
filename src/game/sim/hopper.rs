@@ -200,23 +200,9 @@ impl Sim {
     /// side one around a point, one at random when there are several. Reaching into a loot
     /// chest fills it.
     pub(super) fn vehicle_inv(&mut self, c: [f64; 3]) -> Option<Inv> {
-        if self.mobs.chests.is_empty() {
-            return None;
-        }
         let area = Aabb { min: [c[0] - 0.5, c[1] - 0.5, c[2] - 0.5], max: [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5] };
-        // In id order (the set's), so the pick does not hang on how the mobs are stored.
-        let mut found: Vec<i32> = Vec::new();
-        let mut gone: Vec<i32> = Vec::new();
-        for &id in &self.mobs.chests {
-            match self.mobs.list.get(&id) {
-                Some(m) if !m.removed && m.bb().intersects(&area) => found.push(id),
-                Some(_) => {}
-                None => gone.push(id),
-            }
-        }
-        for id in gone {
-            self.mobs.chests.remove(&id);
-        }
+        let mut found: Vec<i32> = self.mobs.list.near(&area).iter().filter(|m| mob::vehicle::chest(m).is_some()).map(|m| m.id).collect();
+        found.sort_unstable();
         let id = match found.len() {
             0 => return None,
             1 => found[0],

@@ -26,6 +26,7 @@ mod blockfx;
 mod border;
 mod bundle;
 pub(in crate::bedrock) mod cmd;
+mod cmdlist;
 mod decor;
 mod locator;
 mod mob_list;
@@ -2985,7 +2986,8 @@ impl Conn {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
             Event::ChatLine(line) => self.message_event(&line.text(), false),
             Event::Distances { view, .. } => self.new_view_distance(*view),
-            Event::Commands { level, tree } => self.commands_event(*level, tree.as_deref()),
+            Event::Commands { level, tree, lists } => self.commands_event(*level, tree.as_deref(), lists.as_ref()),
+            Event::CommandLists(lists) => self.command_lists(lists),
             Event::Kick(reason) => self.kick_event(reason),
             // A data pack reload changed the recipes: the new table replaces the old one (the
             // packet clears the client's recipes first). Before the spawn, the spawn sends it.

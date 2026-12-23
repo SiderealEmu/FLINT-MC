@@ -771,8 +771,11 @@ pub enum Event {
     /// The key this player's messages are signed with from now on (Java clients).
     ChatKey { uuid: Uuid, key: Arc<crate::java::signed::ChatKey> },
     /// The commands this player may use: send the command tree for this permission level.
-    /// `tree` is vanilla's with plugin commands added (None: vanilla's).
-    Commands { level: u8, tree: Option<Arc<crate::command::tree::Tree>> },
+    /// `tree` is vanilla's with plugin commands added (None: vanilla's), `lists` the names of
+    /// this world that commands take (None: a Java client, which asks for them).
+    Commands { level: u8, tree: Option<Arc<crate::command::tree::Tree>>, lists: Option<Arc<crate::command::live::Lists>> },
+    /// Bedrock: some of those names are others now.
+    CommandLists(Arc<crate::command::live::Lists>),
     /// The server's view and simulation distances are others now.
     Distances { view: i32, sim: i32 },
     /// Java: the tags after a data pack reload (an update_tags packet body).
