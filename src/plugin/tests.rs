@@ -701,6 +701,10 @@ impl Host for Mock {
         Ok(())
     }
     fn run_command(&mut self, line: &str) -> Vec<String> {
+        // One that takes long.
+        if line == "locate structure rare" {
+            std::thread::sleep(Duration::from_millis(600));
+        }
         self.log.push(format!("run {line}"));
         Vec::new()
     }
@@ -2247,6 +2251,12 @@ fn sandbox_holds_against_a_misbehaving_plugin() {
     assert_eq!(out.len(), 1);
     assert!(out[0].starts_with("console napped "), "{out:?}");
 
+    // A command that takes longer than a call may is not the plugin's fault.
+    let (out, took) = run(&mut rt, &mut g, "order");
+    assert!(took >= Duration::from_millis(600), "{took:?}");
+    assert_eq!(out, ["run locate structure rare", "console found"]);
+    assert!(rt.list()[0].2, "still enabled");
+
     // An endless loop is stopped after the time limit and the plugin is disabled.
     let (out, took) = run(&mut rt, &mut g, "spin");
     assert!(out.is_empty());
@@ -2260,6 +2270,15 @@ fn sandbox_holds_against_a_misbehaving_plugin() {
     // A disabled plugin is not called again.
     let (out, took) = run(&mut rt, &mut g, "spin");
     assert!(out.is_empty() && took < Duration::from_millis(50));
+
+    // Nor may it have the server work for it without end.
+    let mut patient = Runtime::load(&Settings { timeout_ms: 100, ..settings(&dir) }).unwrap();
+    patient.enable_all(&mut g);
+    patient.take_commands();
+    let (out, took) = run(&mut patient, &mut g, "orders");
+    assert!((3..6).contains(&out.len()), "{out:?}");
+    assert!((1800..3500).contains(&took.as_millis()), "{took:?}");
+    assert!(!patient.list()[0].2);
 
     // Running out of memory and panicking also stop only that plugin.
     for cmd in ["hog", "crash"] {

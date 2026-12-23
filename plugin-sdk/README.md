@@ -2640,7 +2640,7 @@ Content::new().skin("keeper", include_bytes!("../assets/keeper.png"), false) // 
 
 let otto = Npc::new("§6Otto")
     .described("§7Click to trade")             // a line under the name
-    .skin(NpcSkin::Custom("keeper".into()))       // or Player("Notch"), Textures(..), Default
+    .skin(NpcSkin::Custom("keeper".into()))    // or Player("Notch"), Textures(..), Default
     .watching(8.0)                             // looks at the nearest player in 8 blocks
     .movable()                                 // can walk, fall and be pushed
     .spawn(at)?;                               // `at` says where they look as well
@@ -3309,6 +3309,8 @@ database_max_mb = 256  # how big each plugin's database may grow
 - A plugin that panics, runs out of memory or runs longer than `timeout_ms` in one event is
   stopped and disabled. Its commands disappear, the error is logged, and the server and
   other plugins carry on. `/plugins reload` starts it again.
+  What the server does for it in between (a command, a structure to build, another plugin's
+  answer) is not held against it, up to 20 times `timeout_ms`.
 - Plugins see only their own data folder and their own database. They have no network
   access beyond the web requests and the web site the owner allows them, no environment variables and no
   other files.

@@ -69,12 +69,12 @@ fn is_keeper(e: &Entity) -> bool {
 }
 
 fn keepers(p: &Player) -> Vec<Entity> {
-    p.location().map_or(Vec::new(), |at| server::entities_near(at, 48.0).into_iter().filter(is_keeper).collect())
+    server::entities_near(p.location, 48.0).into_iter().filter(is_keeper).collect()
 }
 
 /// Somebody to sell the market's things, where a player stands.
 fn hire(p: &Player, skin: Option<&str>) -> Result<String, String> {
-    let at = p.location().ok_or("Where are you?")?;
+    let at = p.location;
     let skin = skin.map_or(NpcSkin::Custom(KEEPER.into()), |name| NpcSkin::Player(name.into()));
     let who = Npc::new("§6Otto").described(SELLS).skin(skin).watching(8.0).movable().spawn(at)?;
     server::set_equipment(who.id, EquipmentSlot::MainHand, Some(&ItemStack::new(COIN, 1)), Some(0.0))?;
@@ -126,8 +126,7 @@ impl Plugin for Market {
             (Some("clerk"), _) => clerk(p),
             (Some("keeper"), _) => hire(p, word),
             (Some("call"), _) => {
-                let to = p.location().map(Vec3::from);
-                let on_the_way = keepers(p).iter().filter(|k| to.is_some_and(|to| k.walk_to(to, 1.0) == Ok(true))).count();
+                let on_the_way = keepers(p).iter().filter(|k| k.walk_to(p.location, 1.0) == Ok(true)).count();
                 Ok(format!("{on_the_way} on the way"))
             }
             (Some("close"), _) => Ok(format!("{} went home", keepers(p).iter().filter(|k| server::remove_entity(k.id)).count())),

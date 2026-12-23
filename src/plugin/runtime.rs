@@ -93,9 +93,11 @@ pub struct State {
     shelf: Weak<Shelf>,
     /// How many plugins wait for the answer of this one, each for the next.
     depth: u32,
-    /// Time it waited in this call for others' answers, or for the server to build something: not
-    /// its own.
+    /// Time it waited in this call for others' answers, for commands and for what the server
+    /// builds, since it was last let off for that: not its own.
     waited: Duration,
+    /// All it was let off for in this call; no more than `PATIENCE` allows.
+    let_off: Duration,
 }
 
 /// A plugin's store may hold this much (keys and values).
@@ -142,6 +144,7 @@ impl State {
             shelf: Weak::new(),
             depth: 0,
             waited: Duration::ZERO,
+            let_off: Duration::ZERO,
             id: id.to_string(),
             host: HostPtr::default(),
             sender: None,
@@ -1764,6 +1767,7 @@ fn call<R>(
         st.sender = sender;
         st.call_started = Instant::now();
         st.waited = Duration::ZERO;
+        st.let_off = Duration::ZERO;
     }
     p.store.set_epoch_deadline(deadline);
     let r = f(&p.bindings, &mut p.store);
@@ -1791,6 +1795,10 @@ fn call<R>(
 /// How many times longer than anything else a plugin's `enable` may take: it may have files to
 /// read and a database to make, on a slow disk.
 const START: u32 = 5;
+
+/// How many times as long as a plugin itself the server and other plugins may work for it in one
+/// call.
+const PATIENCE: u32 = 20;
 
 /// How long a call into a plugin may take, in epochs.
 fn deadline(s: &Settings) -> u64 {
@@ -1839,7 +1847,7 @@ fn instantiate(engine: &Engine, pre: &bindings::PluginPre<State>, info: &PluginI
     let mut store = Store::new(engine, state);
     store.limiter(|s| &mut s.limits);
     store.set_epoch_deadline(deadline(s));
-    // Out of time. But the time others took to answer it was not its own.
+    // Out of time. But the time others took to answer it, and commands took, was not its own.
     store.epoch_deadline_callback(|mut s| {
         let more = std::mem::take(&mut s.data_mut().waited).as_millis() as u64 / EPOCH_MS;
         Ok(if more > 0 { UpdateDeadline::Continue(more) } else { UpdateDeadline::Interrupt })
@@ -1853,12 +1861,22 @@ impl State {
         self.host.get()
     }
 
-    /// Have the server build something, which may take it longer than a plugin has.
+    /// Have the server do something that may take it longer than a plugin has: a command, a
+    /// structure to build.
     fn build<R>(&mut self, work: impl FnOnce(&mut dyn Host) -> R) -> R {
         let began = Instant::now();
         let r = work(self.host());
-        self.waited += began.elapsed();
+        self.not_mine(began);
         r
+    }
+
+    /// The time since `began` does not count towards how long this call may take, within reason:
+    /// a plugin that has the server work without end is stopped too.
+    fn not_mine(&mut self, began: Instant) {
+        let took = began.elapsed().min((self.timeout * PATIENCE).saturating_sub(self.let_off));
+        self.let_off += took;
+        self.waited += took;
+        self.call_started += took;
     }
 
     /// A permission this plugin may declare: well formed, and under its own id.
@@ -3116,11 +3134,11 @@ impl server::Host for State {
     }
 
     fn run_command(&mut self, line: String) -> Vec<String> {
-        self.host().run_command(&line)
+        self.build(|h| h.run_command(&line))
     }
 
     fn run_command_as(&mut self, player: i32, line: String) {
-        self.host().run_command_as(player, &line)
+        self.build(|h| h.run_command_as(player, &line))
     }
 
     fn show_form(&mut self, player: i32, form: Form) -> Result<u32, String> {
@@ -3350,8 +3368,7 @@ impl server::Host for State {
         let Some(shelf) = self.shelf.upgrade() else { return Ok(None) };
         let began = Instant::now();
         let r = shelf.ask(self, &who, &question, &details);
-        self.waited += began.elapsed();
-        self.call_started += began.elapsed();
+        self.not_mine(began);
         r
     }
 
