@@ -286,7 +286,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] What Java's game asks for by itself (`tools/parity/ask_sweep.py`): the game mode switcher
   (F3+F4), the menus for difficulty and game rules, copied data of blocks and mobs (F3+I),
   a spectator's clicks on mobs and journeys to players, and the middle mouse button on every
-  kind of block and mob, filled cauldrons and piston heads too
+  kind of block and mob, filled cauldrons and piston heads too; what creative players put into
+  slots or throw, what is written into books and on signs
+- [x] Clicks in Java's recipe book in every screen that has one (`tools/parity/book_fuzz.py`): what
+  is laid out, taken back and hinted at; a hint no longer leaves an old result to take for free
 - [x] Bedrock's recipe book makes any number of stacks with one tap, as on Mojang's server
   (`bedrock_diff` script `bulkcraft`)
 - [x] What a Bedrock player may ask to move in a screen: cursed armour and locked slots of a

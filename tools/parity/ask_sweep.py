@@ -144,7 +144,11 @@ def told(label, names, answers, noise=lambda x: x):
     """Print where two lists of answers differ."""
     differ = 0
     for name, a, b in zip(names, *answers):
-        a, b = ([noise(x) for x in v] for v in (a, b))
+        # (Flint leaves `minecraft:` out of a waypoint's style.)
+        style = lambda x: x.replace('116d696e6563726166743a64656661756c74', '0764656661756c74') if 'waypoint' in x else x
+        # (Vanilla swings the arm twice at once for a block that was used, and tells what it told again of a new item.)
+        again = lambda x, before: x == before and re.match('(watcher: )?(swing_anim|set_entity_d)', x)
+        a, b = ([style(noise(x)) for x, before in zip(v, [None] + v) if not again(x, before)] for v in (a, b))
         if 'SHOW' in os.environ: print(f'{name}:', *(f'\n    {x[:300]}' for x in a))
         # (The parts of an item come in the order of a hash map: the same bytes will do.)
         key = lambda x: ''.join(sorted(x)) if x.startswith('container_set_slot') and len(x) > 60 else x
@@ -154,7 +158,7 @@ def told(label, names, answers, noise=lambda x: x):
             differ += 1
             print(f'{label}: {name}')
             for who, l in zip(('vanilla', 'flint  '), only): [print(f'    only {who} {x[:600]}') for x in l]
-            if not any(only): print(f'    how often: vanilla {a} flint {b}'[:600])
+            if not any(only): print(f'    how often: vanilla {[x for x in a if a.count(x) != b.count(x)]} flint {[x for x in b if a.count(x) != b.count(x)]}'[:900])
     print(f'{label}: {len(names)} asked, {differ} differ', flush=True)
 
 
@@ -316,6 +320,7 @@ def writing(sides):
 
     at = (2, -60, 0)
     sign = lambda lines, side=1, at=at: ('sign_update', javabot.pos_long(*at) + b''.join(map(st, lines)) + vi(side))
+    click = ('use_item_on', vi(0) + javabot.pos_long(*at) + vi(3) + struct.pack('>fff', 0.5, 1.0, 0.5) + b'\0\0' + vi(1))
     signs = ('oak_sign', 'oak_sign{front_text:{messages:[{text:"x",color:"red",bold:true},"b","c","d"],color:"blue",has_glowing_text:1b}}', 'oak_hanging_sign', 'oak_sign{is_waxed:1b}', 'stone')
     lines = (['a', 'b', 'c', 'd'], ['', '', '', ''], ['§cred', '{"text":"x"}', 'x' * 384, ' a '], ['§k§l', 'ü\n', '\x07', '§'])
     asks = [(f'{b}, {"clicked" if c else "not clicked"}, side {side}, lines {i}', b, c, sign(l, side)) for b in signs for c in (1, 0) for side in (0, 1) for i, l in enumerate(lines)]
@@ -324,12 +329,11 @@ def writing(sides):
     def one_sign(s, a):
         s.cmd('setblock {} {} {} air strict'.format(*at))
         s.cmd('setblock {} {} {} {} strict'.format(*at, a[1]))
-        # (Seen from its front, or not at all.)
-        if a[2]: s.bot.use_on(*at, face=3)
-        s.bot.pump(0.03)
-        first = s.ask(a[3])[0]
+        s.wait(0.24)
+        first = s.ask(click)[0] if a[2] else []
+        first += s.ask(a[3])[0]
         return first + ['again: ' + x for x in s.ask(a[3])[0]] + [s.cmd('data get block {} {} {}'.format(*at))]
-    both(sides, lambda s: (s.cmd(f'clear {ME}'), s.wait(0.3)))
+    both(sides, lambda s: (s.cmd(f'clear {ME}'), s.cmd(f'tp {ME} 1.5 -60 2.5 160 20'), s.wait(0.3)))
     told('signs written', [a[0] for a in asks], both(sides, lambda s: [one_sign(s, a) for a in asks]))
     both(sides, lambda s: s.cmd('setblock {} {} {} air strict'.format(*at)))
 

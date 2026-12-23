@@ -1802,8 +1802,13 @@ identity, so a login naming a player who is already on the console is taken as a
 - **What clients ask for.** [`tools/parity/ask_sweep.py`](../tools/parity/ask_sweep.py) sends what
   the game sends from its own menus and debug keys, as an operator and as nobody: another game
   mode, difficulty or game rules, the data of every kind of mob and block entity, what a
-  spectator looks through or travels to, and middle clicks on every block and mob. The
-  answers of both servers are compared (`src/game/sim/commands/client_asks.rs`, `pick.rs`).
+  spectator looks through or travels to, middle clicks on every block and mob, stacks put into
+  slots by a creative player, pages of books and lines of signs. The answers of both servers
+  are compared (`src/game/sim/commands/client_asks.rs`, `pick.rs`).
+- **The recipe book.** [`tools/parity/book_fuzz.py`](../tools/parity/book_fuzz.py) clicks random
+  recipes in Java's recipe book with random things in the bag, the grid and the furnaces, once
+  or for as many as there are, and compares all slots and hints after every click. What still
+  differs is vanilla's own random choice among several things that would do.
 - **Explosions.** [`tools/parity/blast_fuzz.py`](../tools/parity/blast_fuzz.py) lets TNT, creepers,
   crystals, fireballs, skulls, wind charges and fireworks go off next to two players with random
   cover, armour, shields, effects and attributes, under water too: harm, pushes, sounds.
