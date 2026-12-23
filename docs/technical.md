@@ -95,6 +95,15 @@ what it sends.
   most kinds take less time than on vanilla (`@e[tag=x,limit=1]` a twentieth, scores, predicates
   and returns half to four fifths). Commands that put items in chests take longer than there,
   about 2 microseconds each.
+- **Blocks that change are lit together.** A block that changes is put on a list
+  ([`src/world/due.rs`](../src/world/due.rs)), and all of a tick's changes are lit in one pass at
+  its end, or as soon as somebody asks for light near one of them, so nobody ever sees old light
+  (a chunk on its way to a player is one who asks). Light goes from the brightest place down, so
+  each place gets it once however many lamps there are, and what is back as it was needs
+  nothing. A roof of 1,024 blocks is lit in a fourteenth of the time it took block by block, a
+  floor of 256 lamps in a sixteenth, flowing water in a half to a fifth, and new land, whose
+  chunks only trade light where one side of a border is darker, in a third (`cargo test --release
+  how_long_light_takes -- --ignored --nocapture`).
 - **Functions run in vanilla's order without vanilla's queue.** Vanilla puts every command into a
   queue and takes it out again. Flint keeps the same queue
   ([`chain.rs`](../src/game/sim/commands/chain.rs)) for what has to wait, and runs what would be
@@ -277,7 +286,7 @@ what it sends.
   `player_movement_check` and `elytra_movement_check` turn the first of these off. Test
   clients have to walk: a jump of 20 blocks is refused on Flint now as on vanilla. Bedrock
   clients are only held to the world border so far.
-- Lighting: sky light and block light, updated incrementally on every block change,
+- Lighting: sky light and block light, updated incrementally as blocks change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
   under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two
   part-covered faces that close the gap between them stop it too (face shapes dumped from
