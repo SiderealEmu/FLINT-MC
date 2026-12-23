@@ -344,6 +344,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
                     // connections.
                     if autosave {
                         notify.send_bare("server/saving");
+                        saver.await_containers();
                     }
                     let low = open.first().is_some_and(|w| world::disk::low(&w.dir));
                     for w in open {

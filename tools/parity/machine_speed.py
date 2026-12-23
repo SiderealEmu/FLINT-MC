@@ -75,6 +75,22 @@ def hoppers_full():
         yield f'fill {x} {Y + 2} 2 {x} {Y + 2} 90 chest[facing=west]'
 
 
+def hall_and_pistons():
+    # The same with a few machines at work beside it, which make and take away block entities.
+    for x in range(2, 90, 2):
+        yield f'fill {x} {Y} 2 {x} {Y} 70 chest[facing=west]{{Items:[]}}'
+        yield f'fill {x} {Y + 1} 2 {x} {Y + 1} 70 hopper[facing=down]'
+        yield f'fill {x} {Y + 2} 2 {x} {Y + 2} 70 chest[facing=west]'
+    for x in range(2, 90, 6):
+        yield f'setblock {x + 2} {Y} 80 piston[facing=up]'
+        yield from clock(x, 80)
+
+
+def furnaces_cold():
+    for x in range(2, 90, 3):
+        yield f'fill {x} {Y} 2 {x} {Y} 60 furnace'
+
+
 def furnaces():
     for x in range(2, 90, 3):
         yield f'fill {x} {Y} 2 {x} {Y} 60 furnace{{Items:[{{Slot:0b,id:"minecraft:raw_iron",count:64}},{{Slot:1b,id:"minecraft:coal",count:64}}]}}'
@@ -110,6 +126,8 @@ CASES = {
     'hopper_rings': (hopper_rings, 400, False),
     'hoppers_empty': (hoppers_empty, 400, False),
     'hoppers_full': (hoppers_full, 400, False),
+    'hall_and_pistons': (hall_and_pistons, 400, False),
+    'furnaces_cold': (furnaces_cold, 400, False),
     'furnaces': (furnaces, 400, False),
     'comparators': (comparators, 400, False),
     'water': (water, 80, True),
