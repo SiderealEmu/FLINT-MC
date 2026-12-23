@@ -581,6 +581,7 @@ impl Sim {
         p.sleep.bed = Some(bed);
         p.stance.pose = crate::game::stance::pose::SLEEPING;
         p.melee.server_vel = [0.0; 3];
+        p.tracker.force = true;
         p.moved = true;
         p.send(Event::Teleport(np));
         self.any_moved = true;

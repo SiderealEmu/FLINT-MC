@@ -33,7 +33,8 @@ impl Sim {
     }
 
     pub(super) fn player_meets(&mut self, id: i32, by_x: &ByX) {
-        let Some(p) = self.players.get(&id).filter(|p| !p.dead && p.gamemode != 3) else { return };
+        let Some(p) = self.players.get(&id).filter(|p| !p.body_gone() && p.gamemode != 3) else { return };
+        let dead = p.dead;
         // From where the server's copy of the player got to (`Player::slid`): somebody shoved
         // hard enough no longer touches what shoves them.
         let at = [0, 1, 2].map(|a| p.feet()[a] + p.melee.slid[a]);
@@ -47,7 +48,9 @@ impl Sim {
         if by_x.shove && !(players.is_empty() && mobs.is_empty()) {
             self.player_shoves(id, at, &bb, players, &mobs);
         }
-        self.player_touches(id, &mobs);
+        if !dead {
+            self.player_touches(id, &mobs);
+        }
     }
 
     /// `ServerPlayer.pushEntities`.
@@ -62,7 +65,9 @@ impl Sim {
         let teams = if self.cmd.scores.teams.is_empty() { Teams::default() } else { self.scene_teams() };
         let world = self.world.clone();
         let region = Region::new(&world);
-        let moves = p.is_flying() || !motion::climbs_at(&region, at.map(|v| v.floor() as i32), p.fall_flying);
+        // (The dead shove, but are not shoved.)
+        let dead = p.dead;
+        let moves = !dead && (p.is_flying() || !motion::climbs_at(&region, at.map(|v| v.floor() as i32), p.fall_flying));
         let (mut pushed, mut back) = ([0.0; 3], [0.0; 3]);
         // How many there are, and how many of them ride nothing.
         let (mut count, mut free) = (0, 0);
@@ -108,7 +113,7 @@ impl Sim {
         }
         // Too many in one place.
         let most = self.rules.int("max_entity_cramming") as i64;
-        if most > 0 && count > most - 1 && fastrand::i32(0..4) == 0 && free > most - 1 {
+        if !dead && most > 0 && count > most - 1 && fastrand::i32(0..4) == 0 && free > most - 1 {
             self.hurt(id, 6.0, DamageKind::Cramming, None, 0.0);
         }
     }

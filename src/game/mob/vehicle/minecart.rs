@@ -827,7 +827,7 @@ pub fn tick_end(m: &mut Mob, cx: &mut Cx) {
 pub fn pushed_by(cart: &mut Mob, other: [f64; 3]) -> Option<[f64; 2]> {
     let (xa, za) = push_dir(cart.pos, other)?;
     cart.vel = [cart.vel[0] - xa, cart.vel[1], cart.vel[2] - za];
-    cart.tracker.sync_velocity = true;
+    cart.tracker.force = true;
     Some([xa / 4.0, za / 4.0])
 }
 
@@ -872,7 +872,7 @@ pub fn push_cart(this: &mut Mob, other: &mut Mob, experimental: bool) {
     let add = |m: &mut Mob, x: f64, z: f64| {
         if x.is_finite() && z.is_finite() {
             m.vel = [m.vel[0] + x, m.vel[1], m.vel[2] + z];
-            m.tracker.sync_velocity = true;
+            m.tracker.force = true;
         }
     };
     if is_furnace(other) && !is_furnace(this) {

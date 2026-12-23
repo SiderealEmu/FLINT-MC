@@ -453,7 +453,7 @@ impl Sim {
                         }
                     }
                 }
-                m.tracker.sync_velocity = true;
+                m.tracker.force = true;
             };
             if st.hurts {
                 let blow = mob::Damage { breach: weapon.enchantment("breach"), ..mob::Damage::by(kind, id) };

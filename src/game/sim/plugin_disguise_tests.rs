@@ -37,7 +37,7 @@ fn like(kind: &str) -> pl::Disguise {
 }
 
 fn shown_as_players(seen: &[Arc<Event>]) -> Vec<i32> {
-    seen.iter().filter_map(|e| if let Event::PlayerShown(p) = &**e { Some(p.id) } else { None }).collect()
+    seen.iter().filter_map(|e| if let Event::PlayerShown(p, _) = &**e { Some(p.id) } else { None }).collect()
 }
 
 fn shown_as_mobs(seen: &[Arc<Event>]) -> Vec<&MobSpawn> {

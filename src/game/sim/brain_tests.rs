@@ -56,7 +56,7 @@ pub(super) fn blows(t: &mut Sim, z: i32, p: i32, rx: &mut tokio::sync::mpsc::Unb
     (melee.server_vel, melee.grounded) = ([0.0, -0.0784, 0.0], true);
     for tick in 0..6000 {
         run(t, 1);
-        t.tell_speeds();
+        t.tell_of_players();
         let pl = t.players.get_mut(&p).unwrap();
         (pl.melee.server_vel, pl.melee.grounded) = ([0.0, -0.0784, 0.0], true);
         let lost = 20.0 - pl.health;
