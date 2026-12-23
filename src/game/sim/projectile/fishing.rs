@@ -384,7 +384,9 @@ impl Sim {
     /// `ServerLevel.sendParticles` for the players within 32 blocks: `count` 0 is one
     /// particle moving along `delta` times `speed`, else `count` spread by `delta`.
     pub(in crate::game::sim) fn send_particles(&self, name: &str, pos: [f64; 3], count: i32, delta: [f64; 3], speed: f64) {
-        let Some(ty) = crate::game::particle::by_name(name) else { return };
+        let ty = crate::game::particle::by_name(name);
+        debug_assert!(ty.is_some(), "no particle {name}");
+        let Some(ty) = ty else { return };
         let Ok(particle) = crate::game::particle::parse(ty, None) else { return };
         let ev = Arc::new(CmdEvent::Particle { particle, force: false, pos, delta: delta.map(|v| v as f32), speed: speed as f32, count });
         for p in self.players.values() {

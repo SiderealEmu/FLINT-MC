@@ -121,19 +121,25 @@ impl Sim {
         self.mobs.list.get(&o.id).is_some_and(|e| if o.dim == to { e.alive() && !e.removed && !mob::sleep::sleeping(e) } else { mob::portal::can_use(e, true) })
     }
 
+    /// `ServerPlayer.saveEnderPearls`: a player's pearls in the air of this level, as saved.
+    pub(super) fn pearls_saved(&self, owner: uuid::Uuid) -> Vec<(i32, Tag)> {
+        let mine = self.mobs.list.of_kind(ty::ENDER_PEARL).filter(|m| pj::proj(m).is_some_and(|p| p.owner == Some(owner)));
+        let saved = mine.filter_map(|m| {
+            let mut c = self.save_with_passengers(m.id)?;
+            c.insert("ender_pearl_dimension", Tag::String(self.dim().key().into()));
+            Some((m.id, Tag::Compound(c)))
+        });
+        saved.collect()
+    }
+
     /// `PlayerList.remove`: a leaving player's pearls in the air go with them (saved as
     /// `ender_pearls` with the player).
     pub(super) fn leave_pearls_on_quit(&mut self, id: i32) {
         let Some(uuid) = self.players.get(&id).map(|p| p.snap.uuid) else { return };
         let mut list = Vec::new();
         self.each_level(|s| {
-            let dim = s.dim();
-            let pearls: Vec<i32> = s.mobs.list.of_kind(ty::ENDER_PEARL).filter(|m| pj::proj(m).is_some_and(|p| p.owner == Some(uuid))).map(|m| m.id).collect();
-            for id in pearls {
-                if let Some(mut c) = s.save_with_passengers(id) {
-                    c.insert("ender_pearl_dimension", Tag::String(dim.key().into()));
-                    list.push(Tag::Compound(c));
-                }
+            for (id, c) in s.pearls_saved(uuid) {
+                list.push(c);
                 s.remove_with_passengers(id);
             }
         });

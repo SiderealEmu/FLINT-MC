@@ -44,7 +44,7 @@ pub struct MobSpawn {
 }
 
 /// One change to a mob that its viewers need to hear about.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum MobUpdate {
     /// Moved and/or turned. `from` is the base the move is relative to (Java), `to` the
     /// new position; `sync` asks for an absolute position (Java `ENTITY_POSITION_SYNC`).
@@ -241,8 +241,8 @@ pub struct Tracker {
     pub sync_velocity: bool,
     /// Started (the first `start` call sets the base).
     pub started: bool,
-    /// Entity events for the viewers once they have the mob (`spawnAnim` on a new mob).
-    pub events: Vec<u8>,
+    /// What viewers are told once they have the mob (`spawnAnim` on a new mob).
+    pub early: Vec<MobUpdate>,
     /// The equipment changed since the viewers were told (`detectEquipmentUpdates`).
     pub equipment: bool,
     /// The lead was tied, moved to another holder or taken off.
@@ -255,7 +255,7 @@ pub struct Tracker {
 }
 
 crate::clone_fields!(Tracker {
-    base, yaw, pitch, head, vel, ticks, teleport_delay, was_on_ground, was_riding, precise, passengers, force, sync_velocity, started, events,
+    base, yaw, pitch, head, vel, ticks, teleport_delay, was_on_ground, was_riding, precise, passengers, force, sync_velocity, started, early,
     equipment, leash, steered, last,
 });
 
@@ -277,7 +277,7 @@ impl Tracker {
             force: false,
             sync_velocity: false,
             started: true,
-            events: Vec::new(),
+            early: Vec::new(),
             equipment: false,
             leash: false,
             steered: false,
@@ -356,9 +356,7 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     m.data.set_grown(size);
     // Nobody saw it before this pass: what it has now came along with its spawn.
     let first = m.tracker.ticks == 0;
-    for event in std::mem::take(&mut m.tracker.events) {
-        out.push(MobUpdate::Event { id: m.id, event });
-    }
+    out.append(&mut m.tracker.early);
     // `handleEquipmentChanges`: what a mob spawned with came along with it, so only a later
     // change is sent. Every slot goes (vanilla sends the changed ones; clients end up the same).
     if std::mem::take(&mut m.tracker.equipment) && m.tracker.ticks > 0 {

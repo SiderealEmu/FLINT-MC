@@ -546,11 +546,9 @@ fn block_reach_is_measured_from_the_eyes_to_the_block() {
     let mut t = sim("melee_block_reach");
     let (id, _rx) = join(&mut t, [0.5, -60.0, 0.5]);
     let stone = super::redstone_tests::st("stone", &[]);
+    t.set_gamemode(id, 1);
     let break_at = |t: &mut TestSim, z: i32| {
         t.set_block(0, -59, z, stone, false);
-        let p = t.players.get_mut(&id).unwrap();
-        p.gamemode = 1;
-        p.dress();
         t.handle(ToGame::Dig { id, action: Dig::Start, x: 0, y: -59, z, face: 1, seq: 1 });
         t.world.get_block(0, -59, z) != stone
     };
@@ -558,6 +556,11 @@ fn block_reach_is_measured_from_the_eyes_to_the_block() {
     // near face.
     assert!(break_at(&mut t, 6), "5.5 blocks away");
     assert!(!break_at(&mut t, 7), "6.5 blocks away");
+    t.players.get_mut(&id).unwrap().snap.pos.z += 0.7;
+    assert!(break_at(&mut t, 7), "5.8 blocks away");
+    t.players.get_mut(&id).unwrap().snap.pos.z -= 0.6;
+    assert!(!break_at(&mut t, 7), "6.4 blocks away");
+    t.players.get_mut(&id).unwrap().snap.pos.z = 0.5;
     // A Bedrock client reaches 12 blocks in creative by itself.
     t.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
     assert!(break_at(&mut t, 7), "Bedrock creative, 6.5 blocks away");

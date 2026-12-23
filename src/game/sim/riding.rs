@@ -565,7 +565,7 @@ impl Sim {
                 self.remove_vehicle(passenger);
                 return false;
             }
-            if p.env.sneaking || p.gamemode == 3 {
+            if p.env.sneaking {
                 self.stop_riding(passenger);
                 return false;
             }
@@ -786,24 +786,26 @@ impl Sim {
         }
     }
 
+    /// `ServerPlayer.saveParentVehicle`: the stack a player rides alone, as saved with them,
+    /// the player still on and passengers other than the player included.
+    pub(super) fn mount_saved(&self, id: i32) -> Option<crate::nbt::Compound> {
+        let attach = self.ent(self.vehicle_of(id)?)?.uuid;
+        let root = self.root_vehicle(id);
+        if self.indirect_passengers(root).iter().filter(|p| self.players.contains_key(p)).count() != 1 {
+            return None;
+        }
+        let mut c = crate::nbt::Compound::new();
+        c.insert("Attach", mob::save::uuid_tag(attach));
+        c.insert("Entity", crate::nbt::Tag::Compound(self.save_with_passengers(root)?));
+        Some(c)
+    }
+
     /// `PlayerList.remove`: a player leaving on a mount they ride alone takes the whole stack
     /// with them (saved as `RootVehicle` with the player). Returns that save.
     pub(super) fn take_root_vehicle(&mut self, id: i32) -> Option<crate::nbt::Compound> {
         let attach = self.vehicle_of(id)?;
         let root = self.root_vehicle(id);
-        let players = self.indirect_passengers(root).into_iter().filter(|p| self.players.contains_key(p)).count();
-        let attach_uuid = self.ent(attach)?.uuid;
-        let mut out = None;
-        if players == 1 {
-            // Saved with the player still on (vanilla saves before removing), passengers
-            // other than the player included.
-            if let Some(entity) = self.save_with_passengers(root) {
-                let mut c = crate::nbt::Compound::new();
-                c.insert("Attach", mob::save::uuid_tag(attach_uuid));
-                c.insert("Entity", crate::nbt::Tag::Compound(entity));
-                out = Some(c);
-            }
-        }
+        let out = self.mount_saved(id);
         // stopRiding without stepping off (the player is going), then the stack goes.
         if let Some(p) = self.players.get_mut(&id) {
             p.vehicle = None;
