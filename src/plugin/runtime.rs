@@ -25,7 +25,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.58.0";
+pub const API_VERSION: &str = "0.59.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -82,6 +82,7 @@ pub struct State {
     net_next: u32,
     net_in_flight: u32,
     net_done: (Sender<net::Done>, Receiver<net::Done>),
+    sockets: sockets::Sockets,
 }
 
 /// A plugin's store may hold this much (keys and values).
@@ -116,6 +117,7 @@ impl State {
             net_next: 1,
             net_in_flight: 0,
             net_done: std::sync::mpsc::channel(),
+            sockets: Default::default(),
             id: id.to_string(),
             host: HostPtr::default(),
             sender: None,
@@ -697,6 +699,7 @@ impl Runtime {
             if p.enabled && !p.failed {
                 call(p, host, deadline, None, |b, s| b.call_disable(s));
                 p.enabled = false;
+                p.store.data_mut().sockets = Default::default();
             }
             web::site(&p.info.id).clear();
             p.store.data_mut().save_storage(true);
@@ -712,7 +715,7 @@ impl Runtime {
     pub fn has_timers(&self) -> bool {
         self.plugins.iter().any(|p| {
             let st = p.store.data();
-            p.enabled && !p.failed && (!st.timers.is_empty() || st.storage_dirty || st.net_in_flight > 0)
+            p.enabled && !p.failed && (!st.timers.is_empty() || st.storage_dirty || st.net_in_flight > 0 || !st.sockets.is_empty())
         })
     }
 
@@ -1465,7 +1468,20 @@ impl Runtime {
                     break;
                 }
             }
+            // What its sockets have to say, no more than was waiting for it.
+            let mut left = BTreeMap::new();
+            while !p.failed && !p.store.data().sockets.is_empty() {
+                let Some((socket, news)) = p.store.data_mut().sockets.next(&mut left) else { break };
+                let event = match news {
+                    sockets::News::Open => SocketEvent::Open,
+                    sockets::News::Word(sockets::Word::Text(t)) => SocketEvent::Message(SocketMessage::Text(t)),
+                    sockets::News::Word(sockets::Word::Data(d)) => SocketEvent::Message(SocketMessage::Data(d)),
+                    sockets::News::Closed(code, reason) => SocketEvent::Closed(SocketEnd { code, reason }),
+                };
+                call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_socket(s, socket, &event));
+            }
             if p.failed {
+                p.store.data_mut().sockets = Default::default();
                 continue;
             }
             let due: Vec<u32> = {
@@ -2063,6 +2079,10 @@ impl server::Host for State {
 
     fn set_equipment(&mut self, id: i32, slot: EquipmentSlot, item: Option<ItemStack>, drop_chance: Option<f32>) -> Result<(), String> {
         self.host().set_equipment(id, slot, item.as_ref(), drop_chance)
+    }
+
+    fn killer(&mut self, id: i32) -> Option<i32> {
+        self.host().killer(id)
     }
 
     fn spawn_reason(&mut self, id: i32) -> Option<String> {
@@ -2831,6 +2851,22 @@ impl server::Host for State {
 
     fn http_allowed(&mut self, url: String) -> bool {
         net::allowed(&self.net_policy, &self.id, &url)
+    }
+
+    fn socket_open(&mut self, url: String, headers: Vec<(String, String)>) -> Result<u32, String> {
+        self.sockets.open(&self.net_policy, &self.id, &url, headers)
+    }
+
+    fn socket_send(&mut self, socket: u32, message: SocketMessage) -> Result<(), String> {
+        let word = match message {
+            SocketMessage::Text(t) => sockets::Word::Text(t),
+            SocketMessage::Data(d) => sockets::Word::Data(d),
+        };
+        self.sockets.send(socket, word)
+    }
+
+    fn socket_close(&mut self, socket: u32, code: u16, reason: String) -> Result<(), String> {
+        self.sockets.close(socket, code, &reason)
     }
 
     fn web_address(&mut self) -> Option<String> {

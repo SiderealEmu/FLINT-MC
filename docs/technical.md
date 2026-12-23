@@ -1049,7 +1049,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   is looked up once and the connection goes to the addresses that passed the check, a
   host matched by a `*` pattern may only be an address out on the internet, and redirects
   are handed back instead of followed, so a wide pattern or a redirect cannot lead a
-  plugin into the owner's own network.
+  plugin into the owner's own network. Web sockets go by the same rules (`plugin/sockets.rs`):
+  one thread looks after all of them, what comes in waits in a channel for the plugin clock,
+  and a full channel stops the reading, so a service that talks faster than the plugin
+  listens is slowed down.
   Recipes: a plugin's recipes (shaped and shapeless crafting, the four cooking blocks,
   the stonecutter) are written as vanilla writes its own and read by the same code after
   vanilla's, so every crafting grid, furnace, campfire and stonecutter treats them alike;

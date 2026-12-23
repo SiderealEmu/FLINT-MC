@@ -81,6 +81,27 @@ fn a_mob_knows_why_it_spawned() {
     assert_eq!((s.spawn_reason(orb), s.spawn_reason(-5)), (None, None));
 }
 
+/// The credit for a death: who hit last, for a few seconds and only while they are there.
+#[test]
+fn a_death_has_a_killer() {
+    let mut s = sim("plugin_killer");
+    let (one, _a) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (two, _b) = join(&mut s, [2.5, -60.0, 0.5]);
+    let place = pl::Location { dimension: pl::Dimension::Overworld, x: 1.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 };
+    let pig = Host::spawn_entity(&mut *s, "minecraft:pig", place, None).unwrap();
+    assert_eq!((s.killer(one), s.killer(pig), s.killer(-5)), (None, None, None));
+    let p = s.players.get_mut(&one).unwrap();
+    (p.gamemode, p.attack_ticker) = (0, 100);
+    s.attack_mob(one, pig);
+    s.tick_mobs();
+    assert_eq!(s.killer(pig), Some(one));
+    // Between players, through the front door of the game.
+    let p = s.players.get_mut(&two).unwrap();
+    (p.gamemode, p.spawn_protection) = (0, 0);
+    s.console_command(&format!("damage p{two} 1 minecraft:player_attack by p{one}"), false);
+    assert_eq!((s.killer(two), s.killer(one)), (Some(one), None));
+}
+
 /// The reason is saved with the mob where plugins run, and stays the first one.
 #[test]
 fn why_a_mob_spawned_is_kept_with_it() {
