@@ -3198,6 +3198,8 @@ impl Play {
                     });
                 }
             }
+            // The game has no emotes here.
+            Event::Emote { .. } => {}
             Event::SwingFor { id, .. } => {
                 if *id != self.id && self.entities.contains(id) {
                     self.c.send(cb::SWING_ANIMATION, |b| {

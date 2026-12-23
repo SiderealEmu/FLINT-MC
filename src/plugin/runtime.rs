@@ -29,7 +29,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.84.0";
+pub const API_VERSION: &str = "0.85.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -1761,6 +1761,10 @@ impl Runtime {
 
     pub fn on_swap_hands(&mut self, host: &mut (dyn Host + 'static), player: &Player) -> bool {
         self.ask(host, Ev::SwapHands, |b, s| b.flint_plugin_events().call_on_swap_hands(s, player))
+    }
+
+    pub fn on_emote(&mut self, host: &mut (dyn Host + 'static), player: &Player, emote: &str) -> bool {
+        self.ask(host, Ev::Emote, |b, s| b.flint_plugin_events().call_on_emote(s, player, emote))
     }
 
     pub fn on_drop_item(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack) -> bool {

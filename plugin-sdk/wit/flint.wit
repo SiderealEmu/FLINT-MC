@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.84.0;
+package flint:plugin@0.85.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -4830,6 +4830,10 @@ interface events {
     on-experience: func(player: player, points: u32) -> experience-outcome;
     /// A player pressed the swap-hands key. Can be cancelled (a handy menu key).
     on-swap-hands: func(player: player) -> outcome;
+    /// A Bedrock player does an emote (`emote` is the number the game knows it by, a UUID),
+    /// a button that can open a menu too. Can be cancelled: then nobody else sees it, but
+    /// their own game has begun to play it already. Java Edition has no emotes.
+    on-emote: func(player: player, emote: string) -> outcome;
     /// A player is dropping an item from their inventory. Can be cancelled (they keep it).
     on-drop-item: func(player: player, item: item-stack) -> outcome;
     /// A player is picking up a dropped item (`entity` is the item on the ground). Can

@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.84.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.85.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
 plugins.
 
@@ -238,6 +238,7 @@ of these again".
 | `on_heal` | a player who is hurt is about to get health back (`HealCause`: food, a peaceful world, regeneration or a potion) | `HealOutcome::Cancel`, or another amount (`Change`) |
 | `on_experience` | a player is about to get the experience of an orb they picked up | `ExperienceOutcome::Cancel`, or another number (`Change`) |
 | `on_swap_hands` | a player presses the swap-hands key (handy for opening a menu) | yes |
+| `on_emote` | a Bedrock player does an emote; its id is a UUID (a way to open a menu without a command, where there is no key for it) | yes (others do not see it; the player's own game plays it anyway) |
 | `on_drop_item`, `on_pickup_item` | a player throws an item out, or walks over one | yes |
 | `on_consume` | a player finishes eating or drinking | yes |
 | `on_item_release` | a player lets go of an item they held in use for `ticks` ticks: one of your own that is held, or a bow, a trident, a shield, a meal they did not finish (see [items held in use](#items-held-in-use)) | |

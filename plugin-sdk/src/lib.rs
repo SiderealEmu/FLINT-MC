@@ -401,6 +401,10 @@ pub trait Plugin: 'static {
     fn on_swap_hands(&mut self, player: Player) -> Outcome {
         Outcome::Unhandled
     }
+    /// A Bedrock player does an emote, by its id, a UUID (cancellable: others do not see it).
+    fn on_emote(&mut self, player: Player, emote: String) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A player is dropping an item (cancellable: they keep it).
     fn on_drop_item(&mut self, player: Player, item: ItemStack) -> Outcome {
         Outcome::Unhandled
@@ -5250,6 +5254,9 @@ pub mod rt {
         }
         fn on_swap_hands(player: Player) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_swap_hands(player))
+        }
+        fn on_emote(player: Player, emote: String) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_emote(player, emote))
         }
         fn on_drop_item(player: Player, item: ItemStack) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_drop_item(player, item))
