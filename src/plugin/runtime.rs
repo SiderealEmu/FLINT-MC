@@ -30,7 +30,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.92.0";
+pub const API_VERSION: &str = "0.93.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -2189,6 +2189,21 @@ impl Runtime {
         self.ask(host, Ev::Target, |b, s| b.flint_plugin_events().call_on_target(s, mob, target))
     }
 
+    /// Somebody was banned, or their ban was lifted.
+    pub fn on_ban(&mut self, host: &mut (dyn Host + 'static), ban: &Ban, lifted: bool) {
+        self.tell(host, Ev::Ban, |b, s| b.flint_plugin_events().call_on_ban(s, ban, lifted));
+    }
+
+    /// Somebody is on the allow list now, or off it.
+    pub fn on_allow(&mut self, host: &mut (dyn Host + 'static), who: &KnownPlayer, allowed: bool) {
+        self.tell(host, Ev::Allow, |b, s| b.flint_plugin_events().call_on_allow(s, who, allowed));
+    }
+
+    /// Somebody's level as an operator is not what it `was`.
+    pub fn on_operator(&mut self, host: &mut (dyn Host + 'static), who: &Operator, was: u8) {
+        self.tell(host, Ev::Operator, |b, s| b.flint_plugin_events().call_on_operator(s, who, was));
+    }
+
     pub fn on_weather_change(&mut self, host: &mut (dyn Host + 'static), weather: Weather) -> bool {
         self.ask(host, Ev::WeatherChange, |b, s| b.flint_plugin_events().call_on_weather_change(s, weather))
     }
@@ -2611,6 +2626,52 @@ impl server::Host for State {
 
     fn known_players(&mut self) -> Vec<KnownPlayer> {
         self.host().known_players()
+    }
+
+    fn bans(&mut self) -> Vec<Ban> {
+        self.host().bans()
+    }
+
+    fn get_ban(&mut self, who: String) -> Option<Ban> {
+        self.host().get_ban(&who)
+    }
+
+    fn add_ban(&mut self, who: String, reason: Option<String>, seconds: Option<u64>, source: Option<String>) -> Result<Ban, String> {
+        let source = source.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| self.id.clone());
+        self.host().add_ban(&who, reason, seconds, source)
+    }
+
+    fn lift_ban(&mut self, who: String) -> bool {
+        self.host().lift_ban(&who)
+    }
+
+    fn allow_list(&mut self) -> Vec<KnownPlayer> {
+        self.host().allow_list()
+    }
+
+    fn set_allowed(&mut self, who: String, allowed: bool) -> Result<bool, String> {
+        self.host().set_allowed(&who, allowed)
+    }
+
+    fn operators(&mut self) -> Vec<Operator> {
+        self.host().operators()
+    }
+
+    fn set_operator(&mut self, who: String, level: u8) -> Result<(), String> {
+        self.host().set_operator(&who, level)
+    }
+
+    fn player_address(&mut self, player: i32) -> Option<String> {
+        self.host().player_address(player)
+    }
+
+    fn server_setting(&mut self, name: String) -> Option<String> {
+        self.host().server_setting(&name)
+    }
+
+    fn set_server_setting(&mut self, name: String, value: String) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().set_server_setting(&plugin, &name, &value)
     }
 
     fn get_away_player(&mut self, uuid: String) -> Option<AwayPlayer> {

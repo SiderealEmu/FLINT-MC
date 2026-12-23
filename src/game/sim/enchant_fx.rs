@@ -473,8 +473,8 @@ impl Sim {
 
     // ---------- every tick, and where one stands ----------
 
-    /// A living entity's tick: its `tick` effects, and those of the place when it is in
-    /// another block or has something else on or in hand.
+    /// The start of a living entity's tick (`LivingEntity.baseTick`): its `tick` effects, and those of
+    /// the place when it is in another block. Its mob effects run down after that.
     pub(super) fn fx_tick(&mut self, id: i32) {
         let wears = self.fx_wears(id);
         if !wears && self.fx_state(id).is_none() {
@@ -492,7 +492,7 @@ impl Sim {
         };
         let here = block_of(pos);
         // (Someone who has just put the first such thing on has been here before.)
-        let new = self.players.get(&id).map(|p| p.age).or(self.mobs.list.get(&id).map(|m| m.age)).is_none_or(|age| age <= 1);
+        let new = self.players.get(&id).map(|p| p.age <= 1).or(self.mobs.list.get(&id).map(|m| m.age == 0)).unwrap_or(true);
         let was = self.fx_state(id).map_or((Some(here).filter(|_| !new), false), |w| (w.at, w.spectator));
         if spectator != was.1 {
             // `ServerPlayer.setGameMode`: a spectator's effects of the place end.
@@ -509,7 +509,15 @@ impl Sim {
                 self.fx_places(id, slot);
             }
         }
-        // `detectEquipmentUpdates`.
+    }
+
+    /// `LivingEntity.detectEquipmentUpdates`, once its mob effects have run down: what the packs'
+    /// enchantments on something else it has on or in hand do in this place.
+    pub(super) fn fx_gear(&mut self, id: i32) {
+        if !self.fx_wears(id) && self.fx_state(id).is_none() {
+            return;
+        }
+        let here = self.ent_pos(id).map(block_of);
         let mut changed = [false; 8];
         for slot in 0..SLOTS.len() {
             let now = self.equipment_of(id)[slot].filter(|s| ef::has_any(s));
@@ -526,8 +534,15 @@ impl Sim {
             let now = if ef::has_any(&now) { now } else { ItemStack::EMPTY };
             let w = self.fx_state_mut(id);
             w.seen[slot] = now;
-            w.at = w.at.or(Some(here));
+            w.at = w.at.or(here);
             self.fx_places(id, slot);
+        }
+        // (With the wear that this alone gave it.)
+        for slot in (0..SLOTS.len()).filter(|s| changed[*s]) {
+            let now = self.in_slot(id, slot);
+            if ef::has_any(&now) {
+                self.fx_state_mut(id).seen[slot] = now;
+            }
         }
         if !self.fx_wears(id) && self.fx_state(id).is_some_and(|w| !w.spectator && w.active.is_empty() && w.seen.iter().all(|s| s.is_empty())) {
             match self.players.get_mut(&id) {
@@ -624,16 +639,18 @@ impl Sim {
                 (ctx.level, ctx.active) = (level, Some(on));
                 if holds(Some(self), &w.cond, &ctx) {
                     if !on {
+                        let was = self.fx_modifiers(id);
                         self.fx_state_mut(id).active.push(ef::Active { slot: slot as u8, id: fx.id, index: i as u16, level });
                         if w.fx.has_attribute() {
-                            self.fx_attributes(id);
+                            self.fx_attributes(id, was);
                         }
                     }
                     self.act(&w.fx, level, &mut InUse::worn(id, slot), id, pos);
                 } else if on {
+                    let was = self.fx_modifiers(id);
                     self.fx_state_mut(id).active.retain(|a| (a.slot as usize, a.id, a.index as usize) != (slot, fx.id, i));
                     if w.fx.has_attribute() {
-                        self.fx_attributes(id);
+                        self.fx_attributes(id, was);
                     }
                 }
             }
@@ -643,17 +660,33 @@ impl Sim {
     /// `Enchantment.stopLocationBasedEffects` for everything one slot started.
     fn fx_stop(&mut self, id: i32, slot: usize) {
         if self.fx_state(id).is_some_and(|w| w.active.iter().any(|a| a.slot as usize == slot)) {
+            let was = self.fx_modifiers(id);
             self.fx_state_mut(id).active.retain(|a| a.slot as usize != slot);
-            self.fx_attributes(id);
+            self.fx_attributes(id, was);
         }
     }
 
-    /// The attributes of a place's effects came or went.
-    fn fx_attributes(&mut self, id: i32) {
+    /// What the effects of its place do to its attributes, by attribute and name of the modifier.
+    fn fx_modifiers(&self, id: i32) -> Vec<(u8, String)> {
+        let mut l = Vec::new();
+        if let Some(w) = self.fx_state(id) {
+            w.modifiers(&mut |a, name, _, _| l.push((a, name)));
+        }
+        l
+    }
+
+    /// The attributes of a place's effects came or went; `was`: those there were before. What it wears
+    /// counts from its own look at that on (`mob::tick::lives`).
+    fn fx_attributes(&mut self, id: i32, was: Vec<(u8, String)>) {
         if let Some(p) = self.players.get_mut(&id) {
             p.refresh_attrs();
         } else if let Some(m) = self.mobs.list.get_mut(&id) {
-            mob::combat::refresh_equipment(m);
+            for (a, name) in was {
+                m.attrs.remove_modifier(a, &name);
+            }
+            if let Some(fx) = m.fx.clone() {
+                fx.modifiers(&mut |a, name, amount, op| m.attrs.set_equipment_modifier(a, name, amount, op));
+            }
         }
     }
 
@@ -728,6 +761,9 @@ impl Sim {
                     p.send(Event::Velocity(v));
                 } else if let Some(v) = self.entity_velocity(id) {
                     self.set_entity_velocity(id, [v[0] + push[0], v[1] + push[1], v[2] + push[2]]);
+                    if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| m.t.has(MobType::LIVING)) {
+                        m.impulse.0 = m.impulse.0.max(10);
+                    }
                 }
             }
             Act::Exhaust(n) => {
@@ -818,10 +854,19 @@ impl Sim {
 
     /// A sound by its Java name, for everyone near (`Level.playSound`).
     pub(super) fn fx_sound(&self, id: &str, category: u8, pos: [f64; 3], volume: f32, pitch: f32) {
+        self.fx_heard(id, pos, volume, CmdEvent::Sound { id: id.to_string(), category, pos, volume, pitch, seed: fastrand::i64(..) });
+    }
+
+    /// The same from an entity: it goes along with it.
+    pub(super) fn fx_sound_from(&self, entity: i32, id: &str, category: u8, pos: [f64; 3]) {
+        self.fx_heard(id, pos, 1.0, CmdEvent::SoundFrom { entity, id: id.to_string(), category, pos, volume: 1.0, pitch: 1.0, seed: fastrand::i64(..) });
+    }
+
+    fn fx_heard(&self, id: &str, pos: [f64; 3], volume: f32, told: CmdEvent) {
         // (A plugin's own sound says how far it carries.)
         let carries = crate::plugin::content::get().and_then(|c| c.sound(id)).map_or(16.0, |s| s.range as f64);
         let range = if volume > 1.0 { carries * volume as f64 } else { carries };
-        self.broadcast_near(pos, range, Event::Cmd(Arc::new(CmdEvent::Sound { id: id.to_string(), category, pos, volume, pitch, seed: fastrand::i64(..) })));
+        self.broadcast_near(pos, range, Event::Cmd(Arc::new(told)));
     }
 
     fn fx_replace(

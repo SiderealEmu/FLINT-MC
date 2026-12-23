@@ -66,12 +66,12 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{
-    Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, BedBlock, BlockArea, BlockClick, BlockSounds,
+    Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, Ban, BedBlock, BlockArea, BlockClick, BlockSounds,
     Blow, Border, BorderMove, CameraShot, Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer,
     EnchantOutcome, EnchantmentAttribute, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace,
     HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, Leftover,
     LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark, MarkPlace, MenuKeeping, MessagePart, NameTag, Named,
-    NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, OreBed, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations,
+    NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations,
     PlayerDrops, PlayerDropsOutcome, Product, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock,
     SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller,
     TcpEvent, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
@@ -187,16 +187,16 @@ pub mod prelude {
         TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
-        Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
+        Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, Ban, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
         BlockLook, BlockMaterial, BlockPos, BlockShape, BlockSounds, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command,
         CommandGiven, CommandPart, CommandSender, CommandTakes, CommandValue, Content, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem,
         CustomMob, CustomModel, CustomPainting, CustomRecipe, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition, Effect,
         Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Given, Hand, HttpRequest,
         HttpResponse, ItemMenu, ItemStack, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, ModelAxis,
-        ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops,
-        RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent, SocketMessage, SoundCategory, StructureBlock,
-        StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation,
-        WornLook,
+        ModelPose, Operator, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit,
+        RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent, SocketMessage, SoundCategory,
+        StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
+        WebSocket, Workstation, WornLook,
     };
     pub use crate::{Dice, LandChunk, Noise};
     pub use crate::{block_property, db, http, part, permission, stash, tcp, template};
@@ -687,6 +687,20 @@ pub trait Plugin: 'static {
     /// }
     /// ```
     fn on_fluid_touch(&mut self, entity: Entity, pos: BlockPos, fluid: String, eyes: bool) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Somebody was banned, or their ban was `lifted`: by a command, a plugin or a tool that manages
+    /// the server.
+    fn on_ban(&mut self, ban: Ban, lifted: bool) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Somebody was put on the allow list (whitelist), or taken off it.
+    fn on_allow(&mut self, who: KnownPlayer, allowed: bool) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Somebody is an operator of another level now; with level 0 they are none any more. `was` is the
+    /// level they had, 0 for none.
+    fn on_operator(&mut self, who: Operator, was: u8) -> Outcome {
         Outcome::Unhandled
     }
     /// The weather is about to turn (cancellable).
@@ -1623,6 +1637,15 @@ impl Player {
     pub fn kick(&self, reason: &str) {
         server::kick(self.id, reason)
     }
+    /// Ban them, for so many seconds or for good, and disconnect them. `by` is who does it, as
+    /// `/banlist` shows it.
+    pub fn ban(&self, reason: &str, seconds: Option<u64>, by: &str) -> Result<Ban, String> {
+        server::add_ban(&self.uuid, Some(reason), seconds, Some(by))
+    }
+    /// The address they play from.
+    pub fn address(&self) -> Option<String> {
+        server::player_address(self.id)
+    }
     /// Send them to another server: their game leaves this one and joins that one. (A Java server
     /// has to accept transfers.) False when they are not here any more.
     pub fn transfer(&self, host: &str, port: u16) -> bool {
@@ -1834,6 +1857,14 @@ impl Border {
     }
 }
 
+impl Ban {
+    /// For how many seconds it goes on. None: for good.
+    pub fn left(&self) -> Option<u64> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        Some((self.until? as u64).saturating_sub(now))
+    }
+}
+
 /// Whether they are here or away, it is the same to these.
 impl KnownPlayer {
     /// Somebody who has been on this server, by name (any letter case) or UUID.
@@ -1843,6 +1874,14 @@ impl KnownPlayer {
     /// The player, if they are online now.
     pub fn player(&self) -> Option<Player> {
         server::player_by_uuid(&self.uuid)
+    }
+    /// Ban them, for so many seconds or for good. `by` is who does it, as `/banlist` shows it.
+    pub fn ban(&self, reason: &str, seconds: Option<u64>, by: &str) -> Result<Ban, String> {
+        server::add_ban(&self.uuid, Some(reason), seconds, Some(by))
+    }
+    /// Their ban, if they are banned.
+    pub fn banned(&self) -> Option<Ban> {
+        server::get_ban(&self.uuid)
     }
     /// What they were like when they left, if they are away.
     pub fn away(&self) -> Option<AwayPlayer> {
@@ -5663,6 +5702,15 @@ pub mod rt {
         }
         fn on_fluid_touch(entity: Entity, pos: BlockPos, fluid: String, eyes: bool) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_fluid_touch(entity, pos, fluid, eyes))
+        }
+        fn on_ban(ban: Ban, lifted: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_ban(ban, lifted))
+        }
+        fn on_allow(who: KnownPlayer, allowed: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_allow(who, allowed))
+        }
+        fn on_operator(who: Operator, was: u8) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_operator(who, was))
         }
         fn on_weather_change(weather: Weather) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_weather_change(weather))

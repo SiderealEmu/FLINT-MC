@@ -2013,6 +2013,50 @@ impl pl::Host for Sim {
         self.plug_known_players()
     }
 
+    fn bans(&mut self) -> Vec<pl::Ban> {
+        self.plug_bans()
+    }
+
+    fn get_ban(&mut self, who: &str) -> Option<pl::Ban> {
+        self.plug_ban(who)
+    }
+
+    fn add_ban(&mut self, who: &str, reason: Option<String>, seconds: Option<u64>, source: String) -> Result<pl::Ban, String> {
+        self.plug_add_ban(who, reason, seconds, source)
+    }
+
+    fn lift_ban(&mut self, who: &str) -> bool {
+        self.plug_lift_ban(who)
+    }
+
+    fn allow_list(&mut self) -> Vec<pl::KnownPlayer> {
+        self.plug_allow_list()
+    }
+
+    fn set_allowed(&mut self, who: &str, allowed: bool) -> Result<bool, String> {
+        self.plug_set_allowed(who, allowed)
+    }
+
+    fn operators(&mut self) -> Vec<pl::Operator> {
+        self.plug_operators()
+    }
+
+    fn set_operator(&mut self, who: &str, level: u8) -> Result<(), String> {
+        self.plug_set_operator(who, level)
+    }
+
+    fn player_address(&mut self, id: i32) -> Option<String> {
+        self.plug_address(id)
+    }
+
+    fn server_setting(&mut self, name: &str) -> Option<String> {
+        self.plug_setting(name)
+    }
+
+    fn set_server_setting(&mut self, plugin: &str, name: &str, value: &str) -> Result<(), String> {
+        self.plug_set_setting(plugin, name, value)
+    }
+
     fn away_player(&mut self, uuid: &str) -> Option<pl::AwayPlayer> {
         self.plug_away_player(uuid)
     }
