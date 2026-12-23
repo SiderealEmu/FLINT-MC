@@ -199,6 +199,17 @@ pub fn put_effect_modifiers(p: &Player, data: &mut Compound) {
     }
 }
 
+/// `ServerPlayer.updatePlayerAttributes` asks for these every tick, and what was asked for once
+/// is saved.
+pub fn put_used(data: &mut Compound) {
+    let there: Vec<u8> = read_saved(data).into_iter().map(|s| s.0).collect();
+    for a in [BLOCK_INTERACTION_RANGE, ENTITY_INTERACTION_RANGE, WAYPOINT_TRANSMIT_RANGE] {
+        if !there.contains(&a) {
+            save(data, a, player_default(a), &[]);
+        }
+    }
+}
+
 pub fn by_name(n: &str) -> Option<u8> {
     let n = n.strip_prefix("minecraft:").unwrap_or(n);
     TRACKED.iter().find(|t| t.1 == n).map(|t| t.0)

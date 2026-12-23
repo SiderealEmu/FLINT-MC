@@ -1031,6 +1031,7 @@ impl Player {
             c.insert("active_effects", Tag::List(10, self.effects.iter().map(|e| Tag::Compound(e.write())).collect()));
             super::attribute::put_effect_modifiers(self, &mut c);
         }
+        super::attribute::put_used(&mut c);
         c.insert("foodLevel", Tag::Int(self.food as i32));
         c.insert("foodSaturationLevel", Tag::Float(self.saturation));
         c.insert("foodExhaustionLevel", Tag::Float(self.exhaustion));
@@ -1077,12 +1078,8 @@ impl Player {
             }
         }
         c.insert("SelectedItemSlot", Tag::Int(self.inv.selected as i32));
-        // The held stack, for commands to read (vanilla writes it and never reads it back).
-        if self.inv.held().is_empty() {
-            c.remove("SelectedItem");
-        } else {
-            c.insert("SelectedItem", Tag::Compound(self.inv.held().to_nbt()));
-        }
+        // (`/data` shows the held stack too, the file does not: `Sim::ent_compare_nbt`.)
+        c.remove("SelectedItem");
         let (inv, eq) = self.inv.to_nbt();
         c.insert("Inventory", inv);
         // (`PlayerEquipment.isEmpty` asks the hand, which is not among them, as well.)
