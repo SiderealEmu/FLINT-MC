@@ -62,7 +62,7 @@ fn a_disc_goes_in_plays_and_pops_out() {
     let evs = drain(&mut rx);
     assert_eq!(level_events(&evs), [(1010, song_id("cat"))]);
     assert_eq!(bedrock_sounds(&evs), ["record.cat"]);
-    assert!(evs.iter().any(|e| matches!(&**e, Event::Fx(Fx::NowPlaying { song }) if *song as i32 == song_id("cat"))));
+    assert!(evs.iter().any(|e| matches!(&**e, Event::Fx(Fx::Record { song, .. }) if *song as i32 == song_id("cat"))));
     // It powers the blocks around it while it plays; a comparator reads the disc.
     assert_eq!(s.jukebox_signal(B), 15);
     assert_eq!(s.jukebox_comparator(B), song(song_by_name("cat").unwrap()).unwrap().comparator as i32);

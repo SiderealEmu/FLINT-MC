@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.90.0;
+package flint:plugin@0.92.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -852,6 +852,11 @@ interface types {
         /// What it is good for besides (fuel, compost, a mould that is used again) and what
         /// its tooltip says. None: nothing more than its name.
         traits: option<item-traits>,
+        /// It is a music disc: the song a jukebox plays with it in, one of the plugin's own by
+        /// its name (`waltz`) or any other by its id (`minecraft:cat`, `gems:waltz`). Players
+        /// put it into jukeboxes and hoppers do, as they do the game's discs; its tooltip says
+        /// what the song is called.
+        song: option<string>,
     }
 
     /// What an item of a plugin's own is good for besides its behaviour, and what its tooltip
@@ -2197,6 +2202,65 @@ interface types {
         slim: bool,
     }
 
+    /// A song for jukeboxes. A disc that plays it is an item whose `song` names it. Everybody
+    /// within 64 blocks hears it from the jukebox and reads what it is called; it powers
+    /// redstone, allays dance to it, and a chest on the jukebox goes on to the next, as with the
+    /// game's.
+    record custom-song {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin `gems`
+        /// with a song named `waltz` makes `gems:waltz`.
+        name: string,
+        /// The sound it is: one of the plugin's own by its name, or any other by its id
+        /// (`minecraft:music_disc.cat`, `minecraft:entity.wolf.howl.classic`).
+        sound: string,
+        /// What players read: `C418 - cat`. Its key in the plugin's `languages` is
+        /// `song.<name>`.
+        title: string,
+        /// How long it plays, in seconds. None: as long as its recording (the longest, if the
+        /// sound has several), which Flint can tell of plugins' own sounds only.
+        seconds: option<f32>,
+        /// What a comparator reads from a jukebox with it in, 0 to 15.
+        comparator: u8,
+    }
+
+    /// A call for goat horns. A horn with it is a `minecraft:goat_horn` whose components say
+    /// `{"minecraft:instrument":"gems:muster"}`.
+    record custom-horn {
+        /// Its name within the plugin: lowercase letters, digits and `_`.
+        name: string,
+        /// The sound it is: one of the plugin's own by its name, or any other by its id.
+        sound: string,
+        /// What the horn's tooltip says: `Muster`. Its key in the plugin's `languages` is
+        /// `horn.<name>`.
+        title: string,
+        /// How long a player holds it up, and until any horn sounds for them again, in
+        /// seconds, up to 600 (vanilla: 7).
+        seconds: f32,
+        /// How far away it is heard, in blocks, 1 to 1024 (vanilla: 256).
+        range: f32,
+    }
+
+    /// A painting for walls. A painting item that becomes this one and no other is a
+    /// `minecraft:painting` whose components say `{"minecraft:painting/variant":"gems:dawn"}`,
+    /// and that is what it drops when it is taken down.
+    record custom-painting {
+        /// Its name within the plugin: lowercase letters, digits and `_`.
+        name: string,
+        /// The picture, a PNG with the painting's proportions, such as 32x16 for one 2 blocks
+        /// wide and 1 high. The game's have 16 pixels to a block; up to 1024 on a side.
+        picture: list<u8>,
+        /// How many blocks wide and high it is, 1 to 16 each.
+        width: u8,
+        height: u8,
+        /// What the item's tooltip says. The title's key in the plugin's `languages` is
+        /// `painting.<name>`.
+        title: option<string>,
+        author: option<string>,
+        /// The game's own painting items may turn into it too, as they do into one of the game's
+        /// pictures by chance. What is taken down is then a plain painting again.
+        common: bool,
+    }
+
     /// Whose skin a person has.
     variant npc-skin {
         /// One of the game's own nine; the same one for as long as the person is there.
@@ -2472,6 +2536,12 @@ interface types {
         player-animations: list<player-animations>,
         /// Skins for people (`server.spawn-npc`).
         skins: list<custom-skin>,
+        /// Songs for jukeboxes, which an item plays that names one (`custom-item.song`).
+        songs: list<custom-song>,
+        /// Calls for goat horns.
+        horns: list<custom-horn>,
+        /// Paintings to hang on walls.
+        paintings: list<custom-painting>,
         /// Enchantments for items, the game's and plugins'.
         enchantments: list<custom-enchantment>,
         /// What the plugin says in several languages: names of what is above, and texts of its
@@ -2489,8 +2559,9 @@ interface types {
         /// `{"item.ruby": "Rubin", "welcome": "Willkommen, %s!"}`.
         ///
         /// Names of what the plugin adds have the keys `item.<name>`, `block.<name>`,
-        /// `entity.<name>` (a mob) and `enchantment.<name>`, and `name` is the plugin's own name
-        /// (its category in Bedrock's creative inventory). Each player's game shows them in its
+        /// `entity.<name>` (a mob), `enchantment.<name>`, `song.<name>`, `horn.<name>` and
+        /// `painting.<name>`, and `name` is the plugin's own name (its category in Bedrock's
+        /// creative inventory). Each player's game shows them in its
         /// own language, on both editions; `display-name` is for all others. They are read as
         /// the server starts. Any other key is the plugin's own to choose.
         texts: string,
@@ -3621,7 +3692,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{camera-shot, disguise, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4030,6 +4101,25 @@ interface server {
     set-disguise: func(player: s32, disguise: option<disguise>) -> result<_, string>;
     /// What a player is disguised as, by whichever plugin.
     get-disguise: func(player: s32) -> option<disguise>;
+    /// Give a player another skin: some player's, one of this plugin's `content.skins`, one that a
+    /// skin service signed (`textures`), or one of the game's own. None: their own again. It is seen by
+    /// everybody and by themself, and lasts until they leave or the plugins stop.
+    ///
+    /// What the server has at hand is on them at once; the skin of a player who is not here has to be
+    /// asked for at Mojang first. `on-skin` tells this plugin when it is on them, or why it cannot be had
+    /// (and nothing of one that another call came before).
+    ///
+    /// Java games show only skins that Mojang signed on a player. A plugin's own one is sent to be
+    /// signed if the server's owner has a key for that (`mineskin_key` in flint.toml); without one, or
+    /// until it is back, other Java players see a person with that skin in the player's place, as with
+    /// `set-disguise`, and Java players see their old skin on themself.
+    set-skin: func(player: s32, skin: option<npc-skin>) -> result<_, string>;
+    /// The skin a plugin gave a player with `set-skin`, once it is on them.
+    get-skin: func(player: s32) -> option<npc-skin>;
+    /// The skin a player wears now, as skin services give it: the value and the signature of a
+    /// `textures` property, good for `npc-skin.textures`, the profile of a head and web sites. None: one
+    /// of the game's own, or one of a Bedrock player or a plugin that nobody signed.
+    skin-textures: func(player: s32) -> option<tuple<string, option<string>>>;
     /// Show one player other blocks than the ones that are there: the outline of what they are
     /// about to build, a path to follow, a door that only they find open. Nobody else sees them,
     /// and nothing in the world changes: mobs, redstone, light and the rest of the server go by
@@ -5003,7 +5093,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{tcp-event, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
 
     // ----- players coming and going -----
 
@@ -5429,6 +5519,9 @@ interface events {
     /// that call returned): here is the answer, or why there is none (the host could not
     /// be reached, it took too long, the answer was too big).
     on-http-response: func(request: u32, response: result<http-response, string>) -> outcome;
+    /// A skin that this plugin gave a player with `set-skin` is on them now, or cannot be had:
+    /// `problem` says why, and they look as before.
+    on-skin: func(player: player, skin: npc-skin, problem: option<string>) -> outcome;
     /// What this plugin looked for with `find-place` (`request` is the number that call
     /// returned); none: there is no such place near enough.
     on-place-found: func(request: u32, found: option<found-place>) -> outcome;

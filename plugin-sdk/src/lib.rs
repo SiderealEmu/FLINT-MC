@@ -54,15 +54,15 @@ pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
     BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput,
     ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandGiven, CommandPart, CommandSender, CommandSpec, CommandTakes, CommandValue,
-    ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSkin, CustomSound,
-    DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome,
-    Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu,
-    ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook,
-    MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec, PlantBoneMeal, PlantSpec, Player, PlayerItems,
-    PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput,
-    ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock,
-    StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode,
-    WornLook,
+    ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem, CustomMob, CustomModel, CustomPainting, CustomRecipe,
+    CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchanting, Enchantment, Entity,
+    EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse,
+    InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool,
+    MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec,
+    PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock,
+    RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome, SliderField, SmithingInput,
+    SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
+    Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
@@ -189,13 +189,14 @@ pub mod prelude {
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
         BlockLook, BlockMaterial, BlockPos, BlockShape, BlockSounds, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command,
-        CommandGiven, CommandPart, CommandSender, CommandTakes, CommandValue, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob,
-        CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot,
-        ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Given, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack,
-        KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, ModelAxis, ModelPose, Outcome, Player,
-        PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner,
-        ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent, SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller,
-        TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
+        CommandGiven, CommandPart, CommandSender, CommandTakes, CommandValue, Content, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem,
+        CustomMob, CustomModel, CustomPainting, CustomRecipe, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition, Effect,
+        Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Given, Hand, HttpRequest,
+        HttpResponse, ItemMenu, ItemStack, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, ModelAxis,
+        ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops,
+        RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent, SocketMessage, SoundCategory, StructureBlock,
+        StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation,
+        WornLook,
     };
     pub use crate::{Dice, LandChunk, Noise};
     pub use crate::{block_property, db, http, part, permission, stash, tcp, template};
@@ -820,6 +821,11 @@ pub trait Plugin: 'static {
     /// [`Player::open_trades`]; `menu` is the number that call returned. They have paid and have
     /// what they bought.
     fn on_offer_taken(&mut self, player: Player, menu: u32, offer: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A skin this plugin gave a player with [`Player::set_skin`] is on them now, or cannot be had:
+    /// `problem` says why, and they look as before.
+    fn on_skin(&mut self, player: Player, skin: NpcSkin, problem: Option<String>) -> Outcome {
         Outcome::Unhandled
     }
     /// The nearest structure or biome this plugin looked for ([`BlockPos::find_structure`],
@@ -1511,6 +1517,24 @@ impl Player {
     pub fn disguised_as(&self) -> Option<Disguise> {
         server::get_disguise(self.id)
     }
+    /// Give them another skin, for everybody and themself:
+    /// `p.set_skin(NpcSkin::Player("Notch".into()))?`. [`Plugin::on_skin`] says when it is on them.
+    pub fn set_skin(&self, skin: NpcSkin) -> Result<(), String> {
+        server::set_skin(self.id, Some(&skin))
+    }
+    /// Their own skin again.
+    pub fn reset_skin(&self) {
+        let _ = server::set_skin(self.id, None);
+    }
+    /// The skin a plugin gave them.
+    pub fn skin(&self) -> Option<NpcSkin> {
+        server::get_skin(self.id)
+    }
+    /// The skin they wear now, as one that can be given to a person or another player; none if it is
+    /// one of the game's own or was never signed.
+    pub fn signed_skin(&self) -> Option<NpcSkin> {
+        server::skin_textures(self.id).map(NpcSkin::Textures)
+    }
     /// Say who and what takes no notice of them (`Onlookers::empty()`: all do, as at first).
     pub fn set_unnoticed_by(&self, by: Onlookers) {
         server::set_unnoticed_by(self.id, by)
@@ -1960,7 +1984,7 @@ impl Entity {
 impl Content {
     /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land`,
     /// `world_file`, `tag`, `sound`, `mob`, `enchantment`, `java_file`, `bedrock_file`, `look`,
-    /// `player_animations`, `skin` and `language`.
+    /// `player_animations`, `skin`, `song`, `horn`, `painting` and `language`.
     pub fn new() -> Content {
         Content {
             items: Vec::new(),
@@ -1978,6 +2002,9 @@ impl Content {
             look: Vec::new(),
             player_animations: Vec::new(),
             skins: Vec::new(),
+            songs: Vec::new(),
+            horns: Vec::new(),
+            paintings: Vec::new(),
             enchantments: Vec::new(),
             languages: Vec::new(),
         }
@@ -2010,6 +2037,21 @@ impl Content {
     /// they have it (`NpcSkin::Custom`), and whether it is drawn for thin arms.
     pub fn skin(mut self, name: &str, picture: impl Into<Vec<u8>>, slim: bool) -> Content {
         self.skins.push(CustomSkin { name: name.into(), picture: picture.into(), slim });
+        self
+    }
+    /// A song for jukeboxes, which the disc plays that names it ([`CustomItem::disc`]).
+    pub fn song(mut self, song: CustomSong) -> Content {
+        self.songs.push(song);
+        self
+    }
+    /// A call for goat horns ([`ItemStack::horn`]).
+    pub fn horn(mut self, horn: CustomHorn) -> Content {
+        self.horns.push(horn);
+        self
+    }
+    /// A painting for walls ([`ItemStack::painting`]).
+    pub fn painting(mut self, painting: CustomPainting) -> Content {
+        self.paintings.push(painting);
         self
     }
     /// An enchantment for items, the game's and plugins'.
@@ -2185,6 +2227,70 @@ impl CustomSound {
     /// It takes longer than a few seconds, as music does.
     pub fn long(mut self) -> CustomSound {
         self.long = true;
+        self
+    }
+}
+
+impl CustomSong {
+    /// A song of this plugin's own: its name within the plugin (`waltz` makes
+    /// `<plugin id>:waltz`), the sound it is (one of the plugin's by its name, or any other by its
+    /// id, `minecraft:music_disc.cat`) and what players read as it starts: `Ruby - Waltz`. It
+    /// plays as long as its recording is, and a comparator reads 15 from it.
+    pub fn new(name: &str, sound: &str, title: &str) -> CustomSong {
+        CustomSong { name: name.into(), sound: sound.into(), title: title.into(), seconds: None, comparator: 15 }
+    }
+    /// How long it plays. Flint can tell of this plugin's own sounds only.
+    pub fn seconds(mut self, seconds: f32) -> CustomSong {
+        self.seconds = Some(seconds);
+        self
+    }
+    /// What a comparator reads from a jukebox with its disc in, 0 to 15.
+    pub fn comparator(mut self, signal: u8) -> CustomSong {
+        self.comparator = signal;
+        self
+    }
+}
+
+impl CustomHorn {
+    /// A call for goat horns: its name within the plugin, the sound it is (one of the plugin's
+    /// by its name, or any other by its id) and what the horn's tooltip says. It is heard 256
+    /// blocks away and takes 7 seconds, as the game's do.
+    pub fn new(name: &str, sound: &str, title: &str) -> CustomHorn {
+        CustomHorn { name: name.into(), sound: sound.into(), title: title.into(), seconds: 7.0, range: 256.0 }
+    }
+    /// How long a player holds it up, and until any horn sounds for them again.
+    pub fn seconds(mut self, seconds: f32) -> CustomHorn {
+        self.seconds = seconds;
+        self
+    }
+    /// How far away it is heard, in blocks.
+    pub fn range(mut self, blocks: f32) -> CustomHorn {
+        self.range = blocks;
+        self
+    }
+}
+
+impl CustomPainting {
+    /// A painting: its name within the plugin, its picture (a PNG with the painting's
+    /// proportions, 16 pixels to a block like the game's or more) and how many blocks wide and
+    /// high it is. Only its own item becomes it ([`ItemStack::painting`]), unless you say
+    /// [`CustomPainting::common`].
+    pub fn new(name: &str, picture: &[u8], width: u8, height: u8) -> CustomPainting {
+        CustomPainting { name: name.into(), picture: picture.into(), width, height, title: None, author: None, common: false }
+    }
+    /// What its item's tooltip says it is called.
+    pub fn title(mut self, title: &str) -> CustomPainting {
+        self.title = Some(title.into());
+        self
+    }
+    /// Who painted it, for the tooltip.
+    pub fn author(mut self, author: &str) -> CustomPainting {
+        self.author = Some(author.into());
+        self
+    }
+    /// The game's own painting items turn into it by chance too.
+    pub fn common(mut self) -> CustomPainting {
+        self.common = true;
         self
     }
 }
@@ -3532,7 +3638,15 @@ impl CustomItem {
             enchanting: None,
             in_hand: None,
             traits: None,
+            song: None,
         }
+    }
+    /// It is a music disc that plays a song: one of this plugin's by its name (`waltz`), or any
+    /// other by its id (`minecraft:cat`). It stacks to 1.
+    pub fn disc(mut self, song: &str) -> CustomItem {
+        self.song = Some(song.to_string());
+        self.max_stack = 1;
+        self
     }
     /// What it is good for and what its tooltip says, all at once: the same as the methods
     /// from [`CustomItem::description`] to [`CustomItem::fireproof`] one by one.
@@ -4168,6 +4282,14 @@ impl ItemStack {
     /// items: `ItemStack::new("gems:ruby", 3)`.
     pub fn new(id: &str, count: u8) -> ItemStack {
         ItemStack { id: id.to_string(), count, name: None, lore: Vec::new(), enchantments: Vec::new(), damage: 0, components: None }
+    }
+    /// A painting that shows this picture and no other: `ItemStack::painting("gallery:dawn")`.
+    pub fn painting(id: &str) -> ItemStack {
+        ItemStack::new("minecraft:painting", 1).components(&format!("{{\"minecraft:painting/variant\":\"{id}\"}}"))
+    }
+    /// A goat horn with this call: `ItemStack::horn("gallery:muster")`.
+    pub fn horn(id: &str) -> ItemStack {
+        ItemStack::new("minecraft:goat_horn", 1).components(&format!("{{\"minecraft:instrument\":\"{id}\"}}"))
     }
     /// A custom name (with `§` codes).
     pub fn named(mut self, name: &str) -> ItemStack {
@@ -5580,6 +5702,9 @@ pub mod rt {
         }
         fn on_offer_taken(player: Player, menu: u32, offer: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_offer_taken(player, menu, offer))
+        }
+        fn on_skin(player: Player, skin: NpcSkin, problem: Option<String>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_skin(player, skin, problem))
         }
         fn on_place_found(request: u32, found: Option<FoundPlace>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_place_found(request, found))

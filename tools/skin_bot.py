@@ -163,7 +163,7 @@ class Mock:
                         fields[name] = value[:-2]
                     n = len(mock.uploads) + 1
                     w, h, rgba = png_decode(fields['file'])
-                    value = base64.b64encode(json.dumps({'timestamp': n, 'profileId': 'mock', 'profileName': 'mock', 'textures': {'SKIN': {'url': f'http://textures.minecraft.net/texture/{hashlib.sha256(rgba).hexdigest()}'}}}).encode()).decode()
+                    value = base64.b64encode(json.dumps({'timestamp': n, 'profileId': '33333333333343338333333333333333', 'profileName': 'mock', 'textures': {'SKIN': {'url': f'http://textures.minecraft.net/texture/{hashlib.sha256(rgba).hexdigest()}'}}}).encode()).decode()
                     job = {'id': f'job{n}', 'asked': 0, 'value': value, 'signature': base64.b64encode(f'signature {n}'.encode()).decode()}
                     mock.jobs[job['id']] = job
                     mock.uploads.append({'variant': fields.get('variant', b'').decode(), 'visibility': fields.get('visibility', b'').decode(), 'size': (w, h), 'rgba': rgba, 'value': value, 'signature': job['signature'], 'at': time.time()})

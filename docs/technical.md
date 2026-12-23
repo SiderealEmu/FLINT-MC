@@ -1259,6 +1259,11 @@ what it sends.
   client: one that is in no world, copied from the player once a tick and told by the same code as real
   mobs (`game/mob/track.rs`), under the player's own entity id. So clicks and blows on it reach the
   player by themselves, and clients pass over what they hear of a player's body that they do not have.
+  A skin that a plugin gives a player (`game/sim/plugin_skins.rs`) takes the place of their own in what
+  joining clients are told of them, and `PlayerSkin` tells those who are here. Lookups and signing run on
+  other threads. A Java client reads its own player's skin once for each body, so it gets a respawn
+  packet that keeps everything, and then all that is known of the player again. Unsigned skins are worn by
+  such a stand-in, for Java clients alone.
   A mob of a plugin's own is one of the game's mobs with the plugin's id beside it
   (`game/mob/own.rs`). One with a shape of its own (`plugin/shapes.rs` reads what Blockbench
   exports) is an entity type of its own to Bedrock clients, which the pack Flint builds draws

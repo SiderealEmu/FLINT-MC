@@ -679,8 +679,8 @@ pub fn write_properties(b: &mut Vec<u8>, look: &Look, seen: u64) {
 }
 
 /// The body of AvailableActorIdentifiers: Mojang's list with the models and the shapes of
-/// mobs added.
-pub fn actor_identifiers<'a>(models: &[Model], shapes: impl Iterator<Item = &'a super::shapes::Shape>) -> Compound {
+/// mobs and the paintings added.
+pub fn actor_identifiers<'a>(models: &[Model], shapes: impl Iterator<Item = &'a super::shapes::Shape>, paintings: &[super::arts::Painting]) -> Compound {
     let entry = |id: &str, rid: i32, bid: &str, egg: u8, summonable: u8| {
         let mut c = Compound::new();
         c.insert("bid", Tag::String(bid.into()));
@@ -703,6 +703,9 @@ pub fn actor_identifiers<'a>(models: &[Model], shapes: impl Iterator<Item = &'a 
     }
     for s in shapes {
         list.push(entry(&s.actor, s.rid, "", 0, 0));
+    }
+    for p in paintings {
+        list.push(entry(&p.actor, p.rid, "", 0, 0));
     }
     let mut c = Compound::new();
     c.insert("idlist", Tag::List(10, list));

@@ -138,7 +138,8 @@ impl Sim {
         }
         self.mobs.sight = Sight { eyes, rows: last.rows };
         for (viewer, id) in shown {
-            if self.plugins.disguises.contains_key(&id) {
+            let costume = self.plugins.disguises.get(&id);
+            if costume.is_some_and(|c| self.players.get(&viewer).is_some_and(|p| c.is_for(p))) {
                 self.show_disguise(viewer, id);
             } else {
                 self.show_body(viewer, id);
@@ -188,7 +189,12 @@ impl Sim {
     /// Take a player's body away from everyone who has it: it left the level, or is about to
     /// come back as a new one (`PlayerList.respawn`). `track_players` shows it again.
     pub(super) fn take_body(&mut self, id: i32) {
-        for p in self.players.values_mut() {
+        self.take_body_from(id, |_| true);
+    }
+
+    /// The same, from some of them.
+    pub(super) fn take_body_from(&mut self, id: i32, whom: impl Fn(&Player) -> bool) {
+        for p in self.players.values_mut().filter(|p| whom(p)) {
             if let Ok(i) = p.sees.binary_search(&id) {
                 p.sees.remove(i);
                 bodies_gone(p, vec![id], &self.plugins.disguises);

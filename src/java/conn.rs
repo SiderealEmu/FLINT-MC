@@ -1825,6 +1825,25 @@ impl Play {
         self.entity_event(self.id, 24 + self.commands.0.min(4));
     }
 
+    /// The client's player starts over where it is, with what it wears now.
+    fn body_anew(&mut self) {
+        // It keeps its attributes and data, which has it look and move as before.
+        const KEEP_ALL: u8 = 3;
+        // The way it looks and moves, as something to add nothing to (`Relative`).
+        const AS_IT_WAS: u16 = 0xf8;
+        self.end_slow_dig();
+        let mut info = Vec::new();
+        self.spawn_info(&mut info);
+        self.c.send(cb::RESPAWN, |b| {
+            b.extend_from_slice(&info);
+            b.u8(KEEP_ALL);
+        });
+        self.new_body();
+        self.abilities();
+        self.game_event(13, 0.0); // level chunks load start
+        self.teleport_by(Pos { yaw: 0.0, pitch: 0.0, ..self.pos }, AS_IT_WAS);
+    }
+
     fn game_event(&mut self, event: u8, value: f32) {
         self.c.send(cb::GAME_EVENT, |b| {
             b.u8(event);
@@ -2974,7 +2993,7 @@ impl Play {
             // client only reads a profile when the player is added, so they are taken off the
             // tab list and put back, and their body with them.
             Event::PlayerSkin { player: p, java, .. } => {
-                if *java && p.id != self.id {
+                if *java {
                     if self.tab.remove(&p.uuid) {
                         self.c.send(cb::PLAYER_INFO_REMOVE, |b| {
                             b.var(1);
@@ -2991,6 +3010,7 @@ impl Play {
                     }
                 }
             }
+            Event::NewBody => self.body_anew(),
             Event::PlayerShown(p) => self.spawn_player(p),
             Event::PlayersHidden(list) => {
                 let gone: Vec<i32> = list.iter().copied().filter(|id| self.entities.remove(id)).collect();

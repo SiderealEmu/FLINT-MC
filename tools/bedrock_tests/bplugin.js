@@ -3817,6 +3817,108 @@ async function masks(c, run, eye) {
   await run('/gamemode creative'); await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
 }
 
+// The wardrobe plugin (API 0.91): a player in another skin, for everybody and themself.
+async function wardrobe(c, run) {
+  await run('/gamemode creative')
+  const d = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'BedSkin', raknetBackend: 'jsp-raknet', version: '1.26.70' })
+  d.got = {}
+  d.on('error', e => console.log('ERR', e && e.message))
+  d.on('packet', des => { const n = des.data.name; (d.got[n] = d.got[n] || []).push(des.data.params) })
+  await new Promise(ok => d.once('spawn', ok))
+  await sleep(900)
+  const fresh = () => { for (const x of [c, d]) for (const n of ['player_list', 'add_player', 'remove_entity', 'text', 'modal_form_request']) x.got[n] = [] }
+  const ids = x => (x.got.player_list || []).flatMap(p => (p.records || [])).filter(r => r.username === 'BedPlug' && r.skin_data).map(r => r.skin_data.skin_id)
+  const own = (d.got.player_list || []).flatMap(p => (p.records || [])).filter(r => r.username === 'BedPlug' && r.skin_data).map(r => r.skin_data.skin_id).pop()
+  const choose = async button => {
+    fresh(); await run('/skin', 600)
+    const f = (c.got.modal_form_request || []).pop(); if (!f) return {}
+    c.got.text = []
+    c.queue('modal_form_response', { form_id: f.form_id, has_response_data: true, data: button + '\n', has_cancel_reason: false })
+    await sleep(600)
+    return JSON.parse(f.data)
+  }
+  const told = () => (c.got.text || []).map(t => t.message)
+
+  const form = await choose(1)
+  check('/skin opens the wardrobe', short((form.buttons || []).map(b => b.text)) === short(['Diver', 'Knight', 'Gardener', 'My own skin']), short(form))
+  const seen = [ids(d), ids(c)]
+  check('the skin that was chosen is on the player, for others and themself', seen.every(s => s.length === 1 && s[0].includes('wardrobe:knight')), short(seen))
+  check('nobody goes and comes back for that, and the plugin hears of it', !(d.got.remove_entity || []).length && !(d.got.add_player || []).length && short(told()) === short(['You wear the Knight skin now']), short([(d.got.remove_entity || []).length, told()]))
+  fresh(); let r = await run('/skin of BedSkin', 700)
+  const lent = ids(d)
+  check('somebody who is here lends theirs', lent.length === 1 && !lent[0].includes('wardrobe') && r.some(t => t.includes("You wear BedSkin's skin now")), short([lent, r]))
+  fresh(); r = await run('/skin of Nobody99', 4000)
+  check('a skin that cannot be had is said to be so', r.some(t => t.includes('Mojang knows no player Nobody99')) && !ids(d).length, short([r, ids(d)]))
+  await choose(0); fresh(); r = await run('/skin off', 600)
+  check('/skin off brings back their own', short(ids(d)) === short([own]) && short(ids(c)) === short([own]) && r.some(t => t.includes('You wear your own skin')), short([own, ids(d), ids(c), r]))
+  d.close(); await sleep(300)
+}
+
+// The gallery plugin (API 0.92): a disc, a goat horn's call and paintings of its own. Bedrock's game knows none of the
+// three: it is played the sounds by their names in the pack, and the picture lies over a painting of the game's own.
+async function gallery(c, run, eye) {
+  const [X, Y, Z] = [300, -60, 460], at = { x: X + 0.5, y: Y + 1.62, z: Z + 0.5 }
+  const list = (((((c.got.available_entity_identifiers || [])[0] || {}).nbt || {}).value || {}).idlist || {}).value || {}
+  const kinds = (list.value || []).map(e => e.id.value).filter(id => id.startsWith('gallery:'))
+  check('the pictures are kinds of actors the game is told of', short(kinds) === short(['gallery:painting_dawn', 'gallery:painting_spark']), short(kinds))
+  await run('/gamemode survival'); await run('/clear'); await run(`/tp BedPlug ${X + 0.5} ${Y} ${Z + 0.5} 0 0`, 700)
+  await run(`/fill ${X - 4} ${Y} ${Z - 4} ${X + 6} ${Y + 4} ${Z + 6} minecraft:air`); await run('/kill @e[type=!player]')
+  const fresh = () => { for (const n of ['play_sound', 'stop_sound', 'level_sound_event', 'text', 'add_painting', 'add_entity', 'remove_entity', 'add_item_entity', 'player_start_item_cooldown']) c.got[n] = [] }
+  const take = async piece => {
+    await run('/clear'); c.got.inventory_slot = []; await run('/gallery ' + piece, 500)
+    const s = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id).pop()
+    if (s) c.queue('mob_equipment', { runtime_entity_id: c.got.start_game[0].runtime_entity_id, item: s.item, slot: s.slot, selected_slot: s.slot, window_id: 'inventory' })
+    await sleep(200)
+    return s || { slot: 0, item: { network_id: 0 } }
+  }
+  const lore = s => ((((((s.item.extra || {}).nbt || {}).nbt || {}).value || {}).display || {}).value || {}).Lore
+  const says = s => { const l = lore(s); return l ? l.value.value.map(t => t.replace(/§./g, '')) : [] }
+  const use = async (s, pos, face, type) => {
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+      transaction_data: { action_type: type || 'click_block', trigger_type: 'player_input', block_position: pos, face, hotbar_slot: s.slot, hand: 'main_hand',
+        held_item: s.item, player_pos: at, click_pos: { x: 0.5, y: 0.5, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    await sleep(500)
+  }
+  const played = () => (c.got.play_sound || []).filter(p => p.name.startsWith('gallery')).map(p => [p.name, p.volume, ...['x', 'y', 'z'].map(a => p.coordinates[a] / 8)])
+  const stopped = () => (c.got.stop_sound || []).map(p => p.name)
+
+  const juke = { x: X + 2, y: Y, z: Z }
+  await run(`/setblock ${juke.x} ${Y} ${Z} minecraft:jukebox`)
+  const disc = await take('disc'); fresh(); await use(disc, juke, 1)
+  check('the disc says what is on it', short(says(disc)) === short(['Flint - Waltz for Sparks']), short(says(disc)))
+  check('the jukebox plays it to Bedrock players from where it stands, heard 64 blocks away', short(played()) === short([['gallery.waltz.far', 4, X + 2.5, Y + 0.5, Z + 0.5]]), short(c.got.play_sound))
+  check('and no record of the game', !(c.got.level_sound_event || []).some(p => String(p.sound_id).startsWith('record.') && p.sound_id !== 'record.null'), short(c.got.level_sound_event))
+  const popup = (c.got.text || []).filter(p => p.type === 'jukebox_popup').map(p => p.parameters)
+  check('they read its name', short(popup) === short([['Flint - Waltz for Sparks']]), short(popup))
+  fresh(); await run('/clear'); await use({ slot: 0, item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined } }, juke, 1)
+  check('a click stops it', short(stopped()) === short(['gallery.waltz.far']), short(stopped()))
+  await run(`/setblock ${juke.x} ${Y} ${Z} minecraft:air`); await run('/kill @e[type=item]')
+
+  const horn = await take('horn'); fresh(); await use(horn, { x: 0, y: 0, z: 0 }, 255, 'click_air')
+  check('the horn says what it plays', short(says(horn)) === short(['Muster']), short(says(horn)))
+  const call = played()
+  check('and its call is heard, as far as the plugin says', call.length === 1 && call[0][0] === 'gallery.muster.far' && call[0][1] === 8 && !(c.got.level_sound_event || []).some(p => String(p.sound_id).startsWith('horn')), short(c.got.play_sound))
+  await sleep(300)
+
+  await run(`/fill ${X - 3} ${Y} ${Z + 3} ${X + 3} ${Y + 3} ${Z + 3} minecraft:stone`)
+  const dawn = await take('dawn'); fresh(); await use(dawn, { x: X, y: Y + 1, z: Z + 3 }, 2)
+  check('a painting says what it shows', short(says(dawn)) === short(['Dawn over the Hills', 'Flint', '4x2']), short(says(dawn)))
+  const hung = (c.got.add_painting || [])[0], over = (c.got.add_entity || []).find(p => p.entity_type === 'gallery:painting_dawn')
+  const where = p => p && ['x', 'y', 'z'].map(a => +(p.coordinates || p.position)[a].toFixed(3))
+  check('it hangs as one of the game\'s own of that size, with the picture over it', hung && over && short(where(hung)) === short([X, Y + 2, Z + 2.969]) && short(where(over)) === short([X, Y + 1, Z + 2.969]) && over.yaw === 180, short([hung, over]))
+  const box = over ? over.metadata.filter(m => ['boundingbox_width', 'boundingbox_height'].includes(m.key)).map(m => m.value) : []
+  check('the picture has no box, so clicks go to the painting', short(box) === short([0, 0]), short(box))
+  if (hung) {
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+      transaction_data: { entity_runtime_id: BigInt(hung.runtime_entity_id), action_type: 'attack', hotbar_slot: 8, hand: 'main_hand',
+        held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }, player_pos: at, click_pos: { x: 0, y: 0, z: 0 } } } })
+    await sleep(600)
+    const gone = (c.got.remove_entity || []).map(p => BigInt(p.entity_id_self))
+    check('a blow takes both off the wall', gone.includes(BigInt(hung.entity_id_self)) && gone.includes(BigInt(over.unique_id)), short([gone, hung.entity_id_self, over.unique_id]))
+  }
+  await run(`/fill ${X - 4} ${Y} ${Z - 4} ${X + 6} ${Y + 4} ${Z + 6} minecraft:air`); await run('/kill @e[type=item]'); await run('/clear')
+}
+
 // The votes plugin: a vote (a pretended one here, /votes test) rewards a Bedrock player too.
 async function votes(c, run) {
   await run('/gamemode creative'); await run('/clear'); c.got.text = []
@@ -4122,6 +4224,8 @@ async function main() {
   if (has('hub')) await hub(c, run, cmds)
   if (has('cinema')) await cinema(c, run, eye)
   if (has('masks')) await masks(c, run, eye)
+  if (has('wardrobe')) await wardrobe(c, run)
+  if (has('gallery')) await gallery(c, run, eye)
   if (has('votes')) await votes(c, run)
   if (has('wagon')) await wagon(c, run)
   if (has('bakery')) await care(c, run, cmds)

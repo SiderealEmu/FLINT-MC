@@ -6,8 +6,12 @@
 //! hangs, and its clicks and punches on that block are passed on as a click and a hit on
 //! the entity (the mapping Geyser uses). Paintings are entities on both, but Bedrock adds
 //! them with a packet of their own (AddPainting) that names the picture.
+//!
+//! A plugin's painting is one of the game's own as far as clicks and blows go, with an actor
+//! over it that wears the plugin's picture (`plugin::arts`).
 
 use super::*;
+use crate::bedrock::mobs::tag_actor;
 use crate::game::item::ItemStack;
 use crate::game::mob::decor;
 use crate::game::mob::track::{MobSpawn, MobUpdate};
@@ -45,7 +49,11 @@ impl Decors {
 
     /// The ids of those that are actors on the client (the paintings).
     pub(super) fn actors(&self) -> Vec<i64> {
-        let mut ids: Vec<i64> = self.shown.iter().filter(|(_, d)| matches!(d, Decor::Painting { .. })).map(|(id, _)| *id as i64).collect();
+        let of = |(id, d): (&i32, &Decor)| match d {
+            Decor::Painting { variant, .. } => [Some(*id as i64), overlay(*variant).map(|_| tag_actor(*id) as i64)],
+            Decor::Frame { .. } => [None; 2],
+        };
+        let mut ids: Vec<i64> = self.shown.iter().flat_map(of).flatten().collect();
         ids.sort_unstable();
         ids
     }
@@ -165,6 +173,11 @@ fn motive(variant: i32) -> String {
     name.split('_').map(|w| w[..1].to_ascii_uppercase() + &w[1..]).collect()
 }
 
+/// A plugin's painting, whose picture goes over the one Bedrock's game hangs there.
+fn overlay(variant: i32) -> Option<&'static crate::plugin::arts::Painting> {
+    crate::plugin::content::get()?.painting(decor::variant_name(variant))
+}
+
 /// The picture shown for a painting: itself, or for one a data pack brought, which Bedrock
 /// does not know, the largest of the game's own that fits in its place.
 fn stand_in(variant: i32) -> &'static str {
@@ -257,7 +270,7 @@ impl Conn {
                 });
             }
             Some(Decor::Painting { pos, dir, variant }) => {
-                let (pos, title) = (*pos, motive(*variant));
+                let (pos, title, over) = (*pos, motive(*variant), overlay(*variant));
                 // South 0, west 1, north 2, east 3: Java's horizontal numbering.
                 let facing = decor::dir_2d(*dir);
                 self.send(ADD_PAINTING, |b| {
@@ -267,6 +280,11 @@ impl Conn {
                     b.zz32(facing);
                     b.str(&title);
                 });
+                if let Some(p) = over {
+                    let foot = [pos[0] as f32, (pos[1] - p.size.1 as f64 / 2.0) as f32, pos[2] as f32];
+                    let (packet, body) = crate::bedrock::mobs::picture(tag_actor(id), &p.actor, foot, facing as f32 * 90.0);
+                    self.send(packet, |b| b.extend_from_slice(&body));
+                }
             }
             None => {}
         }
@@ -290,11 +308,19 @@ impl Conn {
                 }
                 true
             }
-            Some(Decor::Painting { .. }) => {
-                self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
+            Some(Decor::Painting { variant, .. }) => {
+                self.take_down(id, variant);
                 true
             }
             None => false,
+        }
+    }
+
+    /// The packets that take a painting off the wall.
+    fn take_down(&mut self, id: i32, variant: i32) {
+        self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
+        if overlay(variant).is_some() {
+            self.send(REMOVE_ACTOR, |b| b.zz64(tag_actor(id) as i64));
         }
     }
 
@@ -334,7 +360,8 @@ impl Conn {
                 // Only a painting that really moved is taken down and put up again.
                 if new != *pos {
                     *pos = new;
-                    self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
+                    let variant = *variant;
+                    self.take_down(id, variant);
                     self.send_decor(id);
                 }
             }

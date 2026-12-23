@@ -52,7 +52,7 @@ impl Play {
                     });
                 }
             }
-            Fx::BedrockSound { .. } | Fx::BlockActor { .. } | Fx::NowPlaying { .. } | Fx::UseRanOut { .. } => {}
+            Fx::BedrockSound { .. } | Fx::BlockActor { .. } | Fx::Record { .. } | Fx::RecordEnds { .. } | Fx::Call { .. } | Fx::UseRanOut { .. } => {}
         }
     }
 

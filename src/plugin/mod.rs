@@ -17,6 +17,7 @@
 //! allowed it ([`net`]) and show a web site where the owner lets it ([`web`]); none of
 //! these goes through the simulation.
 
+pub mod arts;
 mod biome_looks;
 mod compiled;
 mod fit;
@@ -1238,6 +1239,17 @@ pub trait Host {
     fn disguise(&self, id: i32) -> Option<Disguise> {
         None
     }
+    /// Give player `id` another skin, or their own again.
+    fn set_skin(&mut self, plugin: &str, id: i32, skin: Option<&NpcSkin>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn skin(&self, id: i32) -> Option<NpcSkin> {
+        None
+    }
+    /// The signed skin a player wears now: a value and its signature.
+    fn skin_textures(&self, id: i32) -> Option<(String, Option<String>)> {
+        None
+    }
     /// Send player `id`'s camera from shot to shot (`game::scene`).
     fn move_camera(&mut self, plugin: &str, id: i32, shots: &[CameraShot]) -> Result<(), String> {
         Err("not supported".into())
@@ -1305,6 +1317,8 @@ pub enum News {
     Menu(Player, String, u32, Vec<u32>),
     /// An offer that was taken on a plugin's trade screen: the plugin, the menu's number, which.
     Offer(Player, String, u32, u32),
+    /// A skin that a plugin gave them is on them, or what is wrong with it.
+    Skin(Player, String, NpcSkin, Option<String>),
 }
 
 impl News {
@@ -1313,7 +1327,7 @@ impl News {
         match self {
             News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Blow(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) | News::Menu(p, ..) => Some(p.id),
             News::Jump(p) | News::Landed(p) | News::Sprint(p, ..) | News::Wear(p, ..) | News::ItemBreak(p, ..) | News::EffectEnd(p, ..) => Some(p.id),
-            News::Trade(p, ..) | News::Offer(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
+            News::Trade(p, ..) | News::Offer(p, ..) | News::Skin(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
             News::Breed { .. } | News::Dismount(..) | News::Make(..) | News::Redstone { .. } => None,
         }
     }
@@ -1543,6 +1557,8 @@ pub struct Plugins {
     pub screens: Screens,
     /// What players look like to the others, by their ids.
     pub disguises: std::collections::BTreeMap<i32, crate::game::disguise::Costume>,
+    /// The skins that plugins gave players.
+    pub skins: crate::game::PluginSkins,
     /// Who has which permission (`permissions.json`), and the nodes plugins declared.
     pub perms: perms::Permissions,
     /// Command trees for players who may not use every plugin command they would see by

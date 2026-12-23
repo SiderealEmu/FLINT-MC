@@ -347,6 +347,8 @@ struct Conn {
     others: FxHashMap<i32, PlayerSnapshot>,
     /// The other players on its player list, which holds all who are online.
     listed: HashMap<i32, Uuid>,
+    /// The client was told that its player wears another skin than its own (a plugin gave it one).
+    dressed: bool,
     /// Other players' bodies as this client was last told (survival.rs other_data).
     bodies: FxHashMap<i32, survival::Shown>,
     /// What this client was last told each inventory slot (and the cursor) holds, with the
@@ -384,6 +386,8 @@ struct Conn {
     mobs: mob_list::Mobs,
     /// The item frames (shown as blocks) and paintings this client has.
     decor: decor::Decors,
+    /// The jukeboxes near that play what Bedrock has no record of: where, and the sound.
+    records: Vec<([i32; 3], &'static str)>,
     /// Mobs shown while the client is still loading in (kept up to date until then).
     pending_mobs: HashMap<i32, crate::game::mob::track::MobSpawn>,
     /// Shoulder parrots shown for each player (this one too), and this player's own (shown
@@ -656,6 +660,7 @@ impl Conn {
             skin_changed: None,
             others: Default::default(),
             listed: HashMap::new(),
+            dressed: false,
             bodies: Default::default(),
             absorption: 0.0,
             max_health: 20.0,
@@ -684,6 +689,7 @@ impl Conn {
             pending_entities: HashMap::new(),
             mobs: Default::default(),
             decor: Default::default(),
+            records: Vec::new(),
             pending_mobs: HashMap::new(),
             shoulders: HashMap::new(),
             my_shoulders: [None; 2],
@@ -957,6 +963,15 @@ impl Conn {
             b.bool(false); // no playback position
             b.bool(false); // no start delay
             b.bool(false); // not attached to an entity
+        });
+    }
+
+    /// StopSound: a sound by its resource pack name, or all of them.
+    fn stop_sound(&mut self, name: Option<&str>) {
+        self.send(STOP_SOUND, |b| {
+            b.str(name.unwrap_or(""));
+            b.bool(name.is_none()); // stop all
+            b.bool(false);
         });
     }
 
@@ -1730,6 +1745,7 @@ impl Conn {
         for m in models {
             self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::property_definitions(m), b));
         }
+        let paintings = crate::plugin::content::get().map_or(&[][..], |r| r.paintings());
         let shapes = || crate::plugin::mobs::shapes_of(crate::plugin::content::get().map_or(&[][..], |r| r.mobs()));
         for s in shapes() {
             self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&crate::plugin::shapes::property_definitions(s), b));
@@ -1746,7 +1762,7 @@ impl Conn {
         // What armour can be trimmed with (the smithing table, and trims worn by anyone).
         self.send(TRIM_DATA, super::item::trim_data);
         // Mojang's list of entity types, with those of plugins' models and mobs added.
-        self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(models, shapes()), b));
+        self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(models, shapes(), paintings), b));
         self.send(CAMERA_PRESETS, super::camera::presets);
         self.send(CAMERA_AIM_ASSIST_PRESETS, super::camera::aim_assist);
         self.send(CAMERA_SPLINE, |b| b.uvar(0)); // none
@@ -2892,6 +2908,7 @@ impl Conn {
         }
         let mut gone: Vec<i64> = self.entities.drain().map(|i| i as i64).collect();
         gone.extend(self.decor.take_actors());
+        self.records_end();
         for (i, m) in std::mem::take(&mut self.mobs).iter() {
             if m.form != Form::Hidden {
                 gone.push(i as i64);
@@ -3514,7 +3531,14 @@ impl Conn {
             // A player's skin arrived late or changed: the client takes a listed player's
             // skin from the player list entry, so the entry is sent again.
             Event::PlayerSkin { player: p, bedrock, .. } => {
-                if *bedrock && self.listed.contains_key(&p.id) {
+                let told = if p.id == self.id {
+                    // (Its own skin it knows, unless it was told of another.)
+                    let others = self.profile.as_ref().is_some_and(|own| *own.skin != *skin_of(p));
+                    std::mem::replace(&mut self.dressed, others) || others
+                } else {
+                    self.listed.contains_key(&p.id)
+                };
+                if *bedrock && told {
                     self.player_list_add(std::iter::once(p));
                 }
             }

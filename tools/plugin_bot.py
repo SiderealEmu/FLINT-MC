@@ -57,6 +57,9 @@
 # With the tongues plugin (plugin-sdk/examples/tongues) a player whose game is in German joins, is
 # spoken to in German and chooses Spanish then.
 # With the almanac plugin (plugin-sdk/examples/almanac) it asks where things come from.
+# With the gallery plugin (plugin-sdk/examples/gallery) there is a disc to play, a horn to blow and paintings to hang.
+# With the wardrobe plugin (plugin-sdk/examples/wardrobe) players wear other skins; with the settings that
+# `skin_bot.py config <port>` prints in the server's flint.toml it is Mojang and MineSkin, too.
 # With the votes plugin (plugin-sdk/examples/votes) it is a list of servers that tells of votes.
 # With the hub plugin (plugin-sdk/examples/hub) it is sent to other servers, but does not go.
 # With the wagon plugin (plugin-sdk/examples/wagon) it loads a freight wagon with hoppers, shoots at it and pulls
@@ -70,7 +73,7 @@
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
 # The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, scout, worlds, fortune, quiz, graves and care;
 # all of them when none is named (beetle and cart are pieces of gems). Each needs only what it names, so with a server each they can run at the same time.
-import sys, os, io, re, json, math, select, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error, http.server, threading
+import sys, os, io, re, json, math, base64, select, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error, http.server, threading
 sys.path.insert(0, os.path.dirname(__file__))
 import javabot
 from javabot import vi, rvi, st
@@ -6535,6 +6538,182 @@ def masks(op, user):
     fresh(); op.run('mask as fox', 0.4); reload(op); user.pump(0.5)
     expect(came(user, op)[-1:] == [PLAYER], f'who is disguised is themself once the plugin stops ({came(user, op)})')
 
+def wardrobe(op, user, out, folder):
+    """The wardrobe plugin (API 0.91): players in other skins, which others and their own games are told of. Gives the
+    second player, who comes back meanwhile. A server whose flint.toml has what `skin_bot.py config <port>` prints finds
+    Mojang's and MineSkin's stand-ins here; any other has nobody to ask or to sign anything."""
+    ADD, GONE, UNLISTED, LISTED, RESPAWN, DATA = 1, 79, 71, 72, 85, 102
+    PERSON, PLAYER = 86, 161
+    try: port = int(re.search(r'^mineskin_url = "http://127.0.0.1:(\d+)/', open(f'{folder}/flint.toml').read(), re.M).group(1))
+    except (AttributeError, OSError): port = None
+    import skin_bot
+    mock = skin_bot.Mock(port) if port else None
+    user.send(12, vi(0)); user.pump(0.5)   # (main() has had them killed)
+    for bot in (op, user): op.run(f'gamemode survival {bot.name}'); op.run(f'clear {bot.name}')
+    x, y, z = 340, -60, 380
+    op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 0', 0.4); op.run(f'tp PlugUser {x}.5 {y} {z + 3}.5 180 0', 0.6); user.pump(0.4)
+    def asked(): return [n for n in mock.name_hits if not n.startswith('Plug')]
+    def fresh(): op.pk.clear(); user.pk.clear()
+    def bodies(bot, who):
+        """What this client was given with somebody's id: kinds, in order."""
+        out = []
+        for d in bot.got(ADD):
+            n, i = rvi(d, 0)
+            if n == who.id: out.append(rvi(d, i + 16)[0])
+        return out
+    def look(bot, who): return b''.join(d for d in bot.got(DATA) if rvi(d, 0)[0] == who.id)
+    def says(r): return [re.sub('§.', '', c) for c in r]
+    def both(secs): user.pump(secs); op.pump(0.2)
+    def choose(who, button):
+        who.run('skin', 0.5); d = dialog(who) or {}; acts = d.get('actions', [])
+        if button is None: return [a['label'] for a in acts]
+        return says(press(who, {'form': acts[0]['action']['payload']['form'], 'button': button}, 0.4))
+    def wears(bot, who, value):
+        """Whether this client heard last that somebody has this skin (None: no signed one)."""
+        told = [d for d in bot.got(LISTED) if who.name.encode() in d]
+        return bool(told) and (value.encode() in told[-1] if value else b'textures' not in told[-1])
+    def waits(what, secs=8.0):
+        end = time.time() + secs
+        while not what() and time.time() < end: both(0.2)
+        return what()
+
+    r = choose(user, None)
+    expect(r == ['Diver', 'Knight', 'Gardener', 'My own skin'], f'/skin opens the wardrobe ({r})')
+    fresh(); said = choose(user, 1); op.pump(0.3)
+    seen = bodies(op, user)
+    expect(seen[:1] == [PERSON] and b'wardrobe:skin/knight' in look(op, user) and b'PlugUser' in look(op, user), f"others see a person in the plugin's skin in the player's place, with their name ({seen}, {look(op, user)[:90]})")
+    if not mock:
+        expect(said == ['You wear the Knight skin now'] and not user.got(RESPAWN), f'the plugin hears that they have it on ({said}, {len(user.got(RESPAWN))})')
+        fresh(); said = says(user.run('skin of Nobody99', 6.0))
+        expect(any(s.startswith("You cannot have Nobody99's skin: Mojang knows no player Nobody99") for s in said), f'a skin that cannot be had is said to be so ({said})')
+    else:
+        expect(not said, f'the plugin waits for the signature ({said})')
+        user.chat.clear()
+        ok = waits(lambda: len(mock.uploads) == 1 and wears(op, user, mock.uploads[0]['value']) and user.got(RESPAWN))
+        up = mock.uploads[0] if mock.uploads else {}
+        expect(ok and up['variant'] == 'classic' and up['signature'].encode() in b''.join(op.got(LISTED)), f"once it is signed the player themself has it, with Mojang's signature ({len(mock.uploads)}, {bodies(op, user)})")
+        both(0.5)
+        expect(bodies(op, user) == [PERSON, PLAYER] and op.got(UNLISTED), f'and the person is gone ({bodies(op, user)})')
+        expect(says(user.chat)[-1:] == ['You wear the Knight skin now'], f'the plugin hears of it then ({user.chat})')
+        order = [p for p, _ in user.pk if p in (LISTED, RESPAWN, 74, 21, 107)]
+        back = user.got(RESPAWN)
+        expect(len(back) == 1 and back[0][-1] == 3 and order.index(LISTED) < order.index(RESPAWN) < order.index(74) and 107 in order[order.index(RESPAWN):],
+               f'their own game makes their body anew, where it was, with all that it had ({order})')
+        expect(math.dist(user.pos[:3], (x + 0.5, y, z + 3.5)) < 0.1, f'they stand where they stood ({user.pos})')
+        fresh(); user.move(x + 0.5, y, z + 3.3); user.pump(0.2); op.pump(0.4)
+        expect(any(rvi(d, 0)[0] == user.id for p in (36, 55, 56) for d in op.got(p)), 'and walk on')
+
+        fresh(); said = choose(op, 1); user.pump(0.4)
+        expect(said == ['You wear the Knight skin now'] and wears(user, op, up['value']) and bodies(user, op) == [PLAYER] and len(mock.uploads) == 1, f'the next one has it at once, and nothing is uploaded again ({said}, {bodies(user, op)}, {len(mock.uploads)})')
+        fresh(); user.chat.clear(); user.run('skin of SkinAlex', 0.3)
+        alex = lambda: wears(op, user, None) is False and any(b'mojang signature of' in base64.b64decode(m) for m in re.findall(rb'[A-Za-z0-9+/]{24,}={0,2}', op.got(LISTED)[-1]) if len(m) % 4 == 0) if op.got(LISTED) else False
+        ok = waits(alex)
+        expect(ok and bodies(op, user) == [PLAYER] and asked() == ['SkinAlex'], f"the skin of somebody who is not here comes from Mojang ({bodies(op, user)}, {asked()})")
+        user.pump(0.3); expect(says(user.chat)[-1:] == ["You wear SkinAlex's skin now"], f'the plugin says so ({user.chat})')
+        fresh(); said = says(user.run('skin of Nobody99', 1.2)); op.pump(0.2)
+        expect(said == ["You cannot have Nobody99's skin: Mojang knows no player Nobody99, or could not be asked"] and not bodies(op, user) and not op.got(LISTED), f'a skin that cannot be had is said to be so, and they look as before ({said})')
+
+        # They come back in it, and it is there again when the plugins start over.
+        user.sock.close(); op.pump(1.0); fresh()
+        user = join('PlugUser', out); both(0.6)
+        expect(waits(alex) and asked() == ['SkinAlex', 'Nobody99'], f'somebody who comes back has it on again ({asked()})')
+        fresh(); reload(op); both(0.6)
+        expect(waits(alex) and wears(user, op, up['value']), 'also when the plugins start over')
+    r = says(op.run('skin of')) + says(op.run('skin of "not a name"'))
+    expect(any('is no player\'s name' in s for s in r), f'what is no name is refused ({r})')
+    op.run('skin off', 0.4); both(0.4); fresh()
+    said = says(user.run('skin off', 0.5)); op.pump(0.4)
+    expect(said == ['You wear your own skin'] and bodies(op, user) == [PLAYER] and b'wardrobe' not in look(op, user), f'/skin off: they are themself again ({said}, {bodies(op, user)})')
+    if mock:
+        expect(wears(op, user, None), 'with no skin from anywhere')
+        expect(not mock.bad, f'every request names Flint ({mock.bad})'); mock.server.shutdown(); mock.server.server_close()
+    return user
+
+def gallery(op, user):
+    """The gallery plugin (API 0.92): a music disc, a goat horn's call and paintings of its own. Their songs, calls and
+    pictures are entries of the game's registries, which every client was told of as it joined."""
+    ADD, GONE, COOLDOWN, DATA = 1, 79, 23, 102
+    PAINTING, x, y, z = 96, 300, -60, 430
+    user.send(12, vi(0)); user.pump(0.5)   # (main() has had them killed)
+    def entries(registry):
+        data = next((d for d in op.registries if d.startswith(st('minecraft:' + registry))), None)
+        if not data: return {}
+        n, j = rvi(data, 0); count, j = rvi(data, j + n); out = {}
+        for _ in range(count):
+            n, j = rvi(data, j); name = data[j:j+n].decode(); j += n + 1; at = j
+            if data[j-1]: _, j = nbt(data, j + 1, data[j])
+            out[name] = (len(out), data[at:j])
+        return out
+    songs, horns, pictures = entries('jukebox_song'), entries('instrument'), entries('painting_variant')
+    has = [songs.get('gallery:waltz', (0, b''))[1], horns.get('gallery:muster', (0, b''))[1], pictures.get('gallery:dawn', (0, b''))[1]]
+    expect(b'song.gallery.waltz' in has[0] and b'Waltz for Sparks' in has[0] and b'gallery:muster' in has[1] and b'Dawn over the Hills' in has[2] and len(songs) > 20,
+           f'every client is told of the song, the call and the pictures ({[len(h) for h in has]})')
+    pack = zipfile.ZipFile(io.BytesIO(http(op.pack['url'])[1])) if op.pack else None
+    names = set(pack.namelist()) if pack else set()
+    expect({f'assets/gallery/textures/painting/{p}.png' for p in ('dawn', 'spark')} <= names and pack.read('assets/gallery/textures/painting/dawn.png')[:4] == b'\x89PNG', 'the pictures are in the pack')
+
+    op.run('gamemode survival PlugOp'); op.run('gamemode survival PlugUser'); op.run('clear PlugOp'); op.run('kill @e[type=!player,distance=..200]')
+    op.run(f'fill {x - 4} {y} {z - 4} {x + 6} {y + 4} {z + 6} air'); op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 0', 0.4); op.run(f'tp PlugUser {x}.5 {y} {z - 3}.5 0 0', 0.6); user.pump(0.4)
+    op.pk.clear(); r = op.run('gallery', 0.5)
+    given = [d for p, d in op.pk if p == 21]
+    expect(any(b'gallery:waltz_disc' in d for d in given), f'/gallery hands them over ({len(given)}, {r})')
+    counts = [passed(op, f'if items entity @s container.* {i}') for i in ('minecraft:goat_horn[instrument="gallery:muster"]', 'minecraft:painting[painting/variant="gallery:dawn"]', 'minecraft:painting[painting/variant="gallery:spark"]')]
+    expect(counts == [True] * 3, f'the horn and the paintings are the game\'s, with the plugin\'s call and pictures ({counts})')
+
+    def only(piece):
+        op.run('clear PlugOp'); op.run(f'gallery {piece}', 0.3); op.send(54, struct.pack('>h', 0)); op.pump(0.1)
+    def fresh():
+        for b in (op, user): b.pk.clear(); b.events.clear(); b.sounds.clear()
+    def levels(bot, event): return [e[3] for e in bot.events if e[0] == 'level_event' and e[1] == event and tuple(e[2]) == juke]
+
+    # ---- the disc ----
+    juke = (x + 2, y, z)
+    op.run('setblock %d %d %d jukebox' % juke); op.run(f'setblock {x + 2} {y} {z + 1} comparator[facing=north]'); op.run(f'setblock {x + 3} {y} {z} redstone_lamp')
+    only('disc'); fresh(); op.use_on(*juke); op.pump(0.5); user.pump(0.3)
+    number = songs.get('gallery:waltz', (None,))[0]
+    expect(levels(op, 1010) == [number] and levels(user, 1010) == [number], f'the disc plays its song for everybody near ({levels(op, 1010)}, {levels(user, 1010)}, {number})')
+    on = [passed(op, 'if block %d %d %d jukebox[has_record=true]' % juke), passed(op, f'if block {x + 3} {y} {z} redstone_lamp[lit=true]')]
+    strength = [c for c in op.run(f'data get block {x + 2} {y} {z + 1} OutputSignal')]
+    expect(on == [True, True] and any(c.endswith(' 9') for c in strength), f'the jukebox powers a lamp, and a comparator reads the song ({on}, {strength})')
+    fresh(); op.use_on(*juke); op.pump(0.6); user.pump(0.3)
+    expect(levels(op, 1011) and levels(user, 1011), 'a click stops it')
+    r = list(op.run('data get entity @e[type=item,limit=1,sort=nearest] Item'))
+    expect(any('gallery:waltz_disc' in c and 'jukebox_playable' not in c for c in r) or passed(op, 'if items entity @s container.* recovery_compass'), f'and the disc comes out as it went in ({r})')
+    # A hopper puts it in as well.
+    only('disc'); op.run('kill @e[type=item]'); op.run(f'setblock {x + 2} {y + 1} {z} hopper[facing=down]'); fresh()
+    op.run(f'item replace block {x + 2} {y + 1} {z} container.0 from entity PlugOp hotbar.0', 1.2); user.pump(0.3)
+    expect(levels(user, 1010) == [number], f'a hopper puts it in too ({levels(user, 1010)})')
+    op.run('setblock %d %d %d air' % juke); op.run(f'fill {x + 2} {y} {z} {x + 3} {y + 1} {z + 1} air'); op.run('kill @e[type=item]')
+
+    # ---- the horn ----
+    only('horn'); fresh(); op.use_item(0, 0); op.pump(0.4); user.pump(0.3)
+    heard = [(n, src, vol) for n, src, _, vol, _ in user.sounds if 'muster' in n]
+    follows = [d for p, d in user.pk if p == 119 and b'gallery:muster' in d]
+    expect(heard == [('gallery:muster', 2, 8.0)] or len(follows) == 1, f'the horn is heard ({heard}, {len(follows)}, {user.sounds})')
+    cool = [d for p, d in op.pk if p == COOLDOWN]
+    expect(not any('muster' in n for n, *_ in op.sounds) and cool == [st('minecraft:goat_horn') + vi(60)], f'who blows it plays it alone, and waits for three seconds ({cool})')
+
+    # ---- the paintings ----
+    op.run(f'fill {x - 3} {y} {z + 3} {x + 3} {y + 3} {z + 3} stone'); op.run('gamemode survival PlugOp')
+    def hangs(piece, at):
+        only(piece); fresh(); op.look(*op.look_at(at[0] + 0.5, at[1] + 0.5, at[2])); op.use_on(*at, 2); op.pump(0.5); user.pump(0.3)
+        for d in user.got(ADD):
+            n, i = rvi(d, 0)
+            if rvi(d, i + 16)[0] == PAINTING: return n, b''.join(m for m in user.got(DATA) if rvi(m, 0)[0] == n)
+        return None, b''
+    dawn, shown = hangs('dawn', (x, y + 1, z + 3))
+    r = list(op.run('data get entity @e[type=painting,limit=1,sort=nearest] variant'))
+    expect(dawn and any('gallery:dawn' in c for c in r) and vi(pictures['gallery:dawn'][0] + 1) in shown, f'the painting item becomes its own picture ({dawn}, {r}, {shown})')
+    fresh(); op.send(1, vi(dawn or 0)); op.pump(0.5); user.pump(0.3)
+    r = passed(op, 'if items entity @s container.* minecraft:painting[painting/variant="gallery:dawn"]') or any('gallery:dawn' in c for c in op.run('data get entity @e[type=item,limit=1,sort=nearest] Item'))
+    expect(user.got(GONE) and r, f'and comes off the wall as that item ({len(user.got(GONE))}, {r})')
+    spark, _ = hangs('spark', (x + 1, y + 1, z + 3))
+    op.run('clear PlugOp'); op.run('kill @e[type=item]'); op.send(1, vi(spark or 0)); op.pump(0.7)
+    plain = passed(op, 'if items entity @s container.* minecraft:painting') or any('minecraft:painting' in c for c in op.run('data get entity @e[type=item,limit=1,sort=nearest] Item'))
+    own = passed(op, 'if items entity @s container.* minecraft:painting[painting/variant="gallery:spark"]') or any('gallery:spark' in c for c in op.run('data get entity @e[type=item,limit=1,sort=nearest] Item'))
+    expect(spark and plain and not own, f'the common one comes off as a plain painting ({spark}, {plain}, {own})')
+    op.run(f'fill {x - 4} {y} {z - 4} {x + 6} {y + 4} {z + 6} air'); op.run('kill @e[type=item]'); op.run('clear PlugOp')
+
 def votes(op, user, out, folder):
     """The votes plugin (API 0.83): it listens on a port the server's flint.toml allows it
     ([plugins.network] votes = ["listen 25614"]), and what calls it here is a list of servers that
@@ -7103,9 +7282,11 @@ def main():
     has_hub = any('hub' in x for x in r)
     has_cinema = any('cinema' in x for x in r)
     has_masks = any('masks' in x for x in r)
+    has_wardrobe = any('wardrobe' in x for x in r)
+    has_gallery = any('gallery' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -7113,7 +7294,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'votes', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'votes', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -7263,6 +7444,10 @@ def main():
         cinema(op, user)
     if has_masks and 'masks' in parts:
         masks(op, user)
+    if has_wardrobe and 'wardrobe' in parts:
+        user = wardrobe(op, user, out, folder)
+    if has_gallery and 'gallery' in parts:
+        gallery(op, user)
     if has_votes and 'votes' in parts:
         votes(op, user, out, folder)
     if has_wagon and 'wagon' in parts:

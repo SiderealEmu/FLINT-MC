@@ -377,7 +377,7 @@ mod tests {
         let tag = start_files::tag_ids("enchantment", "non_treasure").unwrap();
         assert_eq!((tag.last().map(String::as_str), tag.iter().any(|t| t == "fl:gone")), (Some("fl:zap"), false));
         let song = crate::game::blockfx::tables::song(crate::game::blockfx::tables::song_by_name("fl:hum").unwrap()).unwrap();
-        assert_eq!((song.ticks, song.comparator, song.bedrock, song.bedrock_name.as_str()), (250, 9, "record.cat", "Hum"));
+        assert_eq!((song.ticks, song.comparator, song.bedrock, song.bedrock_name().as_str()), (250, 9, Some("record.cat"), "Hum"));
         // And the world is made of the pack's biome.
         let w = World::open_with(&dir, 1, 256, &normal()).unwrap();
         let p = ChunkPos { x: 3, z: -2 };

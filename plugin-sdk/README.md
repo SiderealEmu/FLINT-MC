@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.90.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.92.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -568,6 +568,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   see [people](#people-who-are-no-players).
 - **Disguises:** `Player::disguise` makes a fox, a mob of your own or somebody else of a player,
   for everybody but themself: see [disguises](#disguises).
+- **Skins:** `Player::set_skin` gives a player another skin, one of your own or anybody else's, for
+  everybody and themself: see [skins for players](#skins-for-players).
 - **Riding:** `mount(entity, vehicle)` seats a player or mob on any entity that takes
   riders (a display or a model of your own too), `dismount` gets it off, `vehicle` and
   `passengers` say who rides what. `held_keys(player)` gives the movement keys a rider
@@ -3346,11 +3348,12 @@ fn on_join(&mut self, player: Player) -> Outcome {
 }
 ```
 
-- **Names** of what the plugin adds have the keys `item.<name>`, `block.<name>`, `entity.<name>`
-  and `enchantment.<name>`; `name` is the plugin's own. Every player's game shows them in its own
-  language: in inventories and chests, in death messages, in Bedrock's creative inventory.
-  (Bedrock's games are told names of blocks and items; enchantments and what stands in the chat
-  come in English there.) They are read as the server starts.
+- **Names** of what the plugin adds have the keys `item.<name>`, `block.<name>`, `entity.<name>`,
+  `enchantment.<name>`, `song.<name>`, `horn.<name>` and `painting.<name>`; `name` is the plugin's
+  own. Every player's game shows them in its own language: in inventories and chests, in death
+  messages, in Bedrock's creative inventory. (Bedrock's games are told names of blocks and items;
+  the others, and what stands in the chat, come in English there.) They are read as the server
+  starts.
 - **Texts of its own** have any other key. `player.translate(key, args)` gives one in the
   player's language, `player.send_translated` sends it, and `server::translate(key, args, language)`
   takes any language. `%s` is the next argument, `%2$s` the second one. A reload takes new ones.
@@ -3394,6 +3397,48 @@ travel in the pack Flint sends to players of both editions.
 - `category` is the volume slider it goes by, `long()` is for music and anything else that
   takes longer than a few seconds, and `subtitle` is what Java players with subtitles on
   read.
+
+### Music discs, goat horns and paintings
+
+```rust
+fn content() -> Content {
+    Content::new()
+        .sound(CustomSound::new("waltz", include_bytes!("../assets/waltz.ogg")).category(SoundCategory::Record).long())
+        .song(CustomSong::new("waltz", "waltz", "Flint - Waltz for Sparks").comparator(9))
+        .item(CustomItem::new("waltz_disc", "Music Disc", include_bytes!("../assets/waltz_disc.png")).disc("waltz"))
+        .sound(CustomSound::new("muster", include_bytes!("../assets/muster.ogg")).category(SoundCategory::Record))
+        .horn(CustomHorn::new("muster", "muster", "Muster").seconds(3.0).range(128.0))
+        .painting(CustomPainting::new("dawn", include_bytes!("../assets/dawn.png"), 4, 2).title("Dawn").author("Flint"))
+}
+
+player.give("gallery:waltz_disc", 1)?;
+player.give_stack(&ItemStack::horn("gallery:muster"))?;
+player.give_stack(&ItemStack::painting("gallery:dawn"))?;
+```
+
+All three work as the game's own do, for players of both editions.
+
+- **A song** has a sound, one of the plugin's or any other by its id, and a title that players read as
+  it starts. `.disc("waltz")` makes an item a music disc with it. Players put it into jukeboxes, and so
+  do hoppers; everybody within 64 blocks hears it, the jukebox gives off redstone power until it is
+  over, allays dance, and a comparator reads what `.comparator(...)` says. It plays as long as its
+  recording is. For a sound that is not the plugin's say how long: `.seconds(95.0)`.
+- An item can play a song of the game (`.disc("minecraft:cat")`) or of another plugin. Any other item
+  becomes a disc by the component `{"minecraft:jukebox_playable":"gallery:waltz"}`.
+- **A horn's call** has a sound, how long a player holds the horn up (and has to wait until any horn
+  sounds for them again), and how far it carries. The item is the game's goat horn with that call.
+- **A painting** has a picture with the painting's proportions, 16 pixels to a block like the game's or
+  finer, and a size in blocks, up to 16 on a side. Only its own item becomes it, and that is what it
+  drops. With `.common()` the game's painting items turn into it by chance too, and it drops one of
+  those again.
+- To put one of the last two into a recipe's result, a chest or an offer, use the stack
+  `ItemStack::horn` and `ItemStack::painting` give.
+- Titles can be in several [languages](#several-languages): `song.waltz`, `horn.muster` and
+  `painting.dawn`.
+- The paintings of a plugin that is switched off stay where they hang. Once the plugin is gone
+  altogether, one of the game's own hangs there, for good, as with those of a data pack.
+
+The [`gallery`](examples/gallery/src/lib.rs) example has one of each: `/gallery`.
 
 ### Files of your own in the resource packs
 
@@ -3603,6 +3648,40 @@ player.disguised_as(); // Option<Disguise>: also one that another plugin made
 
 The [`masks`](examples/masks/src/lib.rs) example has two masks to wear, and `/mask as <what>` for
 operators.
+
+### Skins for players
+
+A uniform for each team, a costume from a shop, the skin of a friend: a plugin can give players
+another skin while they play. It is on their body, in their hand, in the menus and on the player list,
+for everybody and for themself, on both editions.
+
+```rust
+player.set_skin(NpcSkin::Player("Notch".into()))?;      // anybody who has the game
+player.set_skin(NpcSkin::Custom("knight".into()))?;     // one of your `Content::skin`s
+player.set_skin(NpcSkin::Textures((value, Some(signature))))?; // one that a skin service signed
+player.reset_skin();
+
+player.skin();         // Option<NpcSkin>: what a plugin gave them, also another one
+player.signed_skin();  // Option<NpcSkin>: what they wear now, to keep or give to somebody else
+```
+
+- What the server has is on them at once: your own skins, signed ones and those of players who are
+  here. The skin of anybody else is asked for at Mojang, which takes a moment. `on_skin(player, skin,
+  problem)` tells you when it is on them, or why it cannot be had.
+- **Java games show only skins that Mojang signed on a player**, and your own are not. Flint has them
+  signed if the server's owner has a free key for it (`mineskin_key`, see [skins](../docs/skins.md)):
+  once for each skin, for all players and for good. Without a key, or in the few seconds until it is
+  back, other Java players see a person with your skin in the player's place, much as with a
+  [disguise](#disguises), and the player sees their old skin on themself. Bedrock games take any skin.
+- A Java player's own game has to make their body anew to show it to them: they see the screen
+  *Loading terrain* for a blink. It waits until they are neither dead, asleep, riding, eating nor
+  in a screen.
+- It stays through death and other worlds, and goes when the player leaves or your plugin stops. So
+  write down who wears what, and put it on again in `on_join`, as the example does.
+- A disguise goes before it, and brings it back when it ends.
+
+The [`wardrobe`](examples/wardrobe/src/lib.rs) example has three skins in a menu, and
+`/skin of <player>`.
 
 ### Animations for players
 
@@ -4481,6 +4560,10 @@ The [`examples/`](examples) folder shows all of this.
 - [`cinema`](examples/cinema/src/lib.rs) flies players' cameras along places that somebody chose in the
   game, with the screen dark before and after: scenes made without a line of code.
 - [`masks`](examples/masks/src/lib.rs) makes a fox or a stranger of whoever puts on one of its masks.
+- [`wardrobe`](examples/wardrobe/src/lib.rs) gives players another skin: one of its own from a menu, or
+  anybody's with `/skin of <player>`.
+- [`gallery`](examples/gallery/src/lib.rs) has a music disc with a waltz of its own, a goat horn that
+  musters, and two paintings.
 - [`hub`](examples/hub/src/lib.rs) takes players from one server of a network to another, from a menu
   or with `/server <name>`.
 - [`scout`](examples/scout/src/lib.rs) is for explorers: the way to the nearest village, with a flag
