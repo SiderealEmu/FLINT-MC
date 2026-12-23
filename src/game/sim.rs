@@ -341,6 +341,9 @@ mod plugin_area_tests;
 #[cfg(test)]
 mod plugin_records_tests;
 mod plugin_worlds;
+mod plugin_scenes;
+#[cfg(test)]
+mod plugin_scene_tests;
 mod plugin_scores;
 mod plugin_makes;
 #[cfg(test)]
@@ -1865,6 +1868,9 @@ impl Sim {
             None => self.enter(Dim::Overworld),
         }
         self.on_packet(&msg);
+        if self.only_watches(&msg) {
+            return;
+        }
         // Vanilla counts chat and commands against the spam limits after handling them.
         let spam = match &msg {
             ToGame::Chat { id, .. } => Some((*id, false)),
@@ -2852,6 +2858,7 @@ impl Sim {
             }
         }
         self.players_have_their_turns(&ticked, runs);
+        self.tick_plugin_scenes();
         for d in ticked {
             self.enter(d);
             self.finish_level();

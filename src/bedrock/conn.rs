@@ -35,6 +35,7 @@ mod locator;
 mod mob_list;
 mod plugin_menu;
 mod resume;
+mod scene;
 mod split;
 mod survival;
 mod trade;
@@ -314,6 +315,8 @@ struct Conn {
     want_join: bool,
     /// The client has the pack that gives it Java's look (src/looks).
     java_look: bool,
+    /// A plugin has the camera (`scene`).
+    in_scene: bool,
     /// The pictures plugins show, which go as titles, and whether it has their pack.
     titles: pictures::Titles,
     /// It took the pictures' pack over this connection.
@@ -638,6 +641,7 @@ impl Conn {
             joined: false,
             want_join: false,
             java_look: false,
+            in_scene: false,
             titles: pictures::Titles::default(),
             pictures_sent: false,
             packs_asked: Default::default(),

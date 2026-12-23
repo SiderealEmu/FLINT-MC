@@ -3730,6 +3730,29 @@ async function hub(c, run, cmds) {
   check('/transfer sends them too', short(three) === '[["localhost",19132]]', short(three))
 }
 
+// The cinema plugin (API 0.89): Bedrock's own camera flies along places, by one instruction for each.
+async function cinema(c, run, eye) {
+  const seen = () => (c.got.camera_instruction || []).map(p => p.fade ? { dark: [p.fade.fade_in_duration, p.fade.wait_duration, p.fade.fade_out_duration, p.fade.color_rgb].map(v => typeof v === 'number' ? +v.toFixed(2) : v) }
+    : p.clear ? 'clear'
+      : p.instruction_set ? { at: Object.values(p.instruction_set.position).map(v => +v.toFixed(2)), look: Object.values(p.instruction_set.rotation), preset: p.instruction_set.runtime_id, ease: p.instruction_set.ease_data && [p.instruction_set.ease_data.type, p.instruction_set.ease_data.duration] } : p)
+  const hud = () => (c.got.set_hud || []).map(p => [p.elements.length, p.visibility])
+  const locks = () => (c.got.update_client_input_locks || []).map(p => Number(typeof p.locks === 'object' ? p.locks._value : p.locks))
+  await run('/gamemode creative'); await run('/scene remove tour')
+  await run('/tp BedPlug 300.5 -50 340.5 0 0', 700); let r = [...await run('/scene add tour')]
+  await run('/tp BedPlug 310.5 -48 340.5 90 20', 700); r = [...r, ...await run('/scene add tour 30t 5t')]
+  check('a Bedrock player makes a scene', r.some(t => t.includes('Place 1 of the scene tour')) && r.some(t => t.includes('Place 2 of')), short(r))
+  c.got.camera_instruction = []; c.got.set_hud = []; c.got.update_client_input_locks = []; c.got.set_title = []
+  r = await run('/scene play tour', 1500)
+  const s = seen()
+  check('the screen goes dark, the camera is put at the first place and the dark clears', short(s.slice(0, 3)) === short([{ dark: [0.6, 5, 0.6, { x: 0, y: 0, z: 0 }] },
+    { dark: [0, 0.1, 0.6, { x: 0, y: 0, z: 0 }] }, { at: [300.5, -48.38, 340.5], look: [0, 0], preset: 3 }]), short(s) + short(r))
+  check('and flies to the next in one go', short(s[3]) === short({ at: [310.5, -46.38, 340.5], look: [20, 90], preset: 3, ease: ['InOutSine', 1.5] }), short(s[3]))
+  check('while the player stands still, with nothing but the scene on the screen', short(hud()) === '[[13,"hide"]]' && locks().length === 1 && locks()[0] !== 0, short([hud(), locks()]))
+  await sleep(3500)
+  check('and then has their own eyes back', seen().includes('clear') && short(hud()) === '[[13,"hide"],[13,"reset"]]' && locks()[1] === 0, short([seen().slice(4), hud(), locks()]))
+  await run('/scene remove tour'); await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
+}
+
 // The votes plugin: a vote (a pretended one here, /votes test) rewards a Bedrock player too.
 async function votes(c, run) {
   await run('/gamemode creative'); await run('/clear'); c.got.text = []
@@ -4033,6 +4056,7 @@ async function main() {
   if (has('mason')) await mason(c, run, BigInt(start.runtime_entity_id))
   if (has('warps')) await warps(c, run, cmds)
   if (has('hub')) await hub(c, run, cmds)
+  if (has('cinema')) await cinema(c, run, eye)
   if (has('votes')) await votes(c, run)
   if (has('wagon')) await wagon(c, run)
   if (has('bakery')) await care(c, run, cmds)

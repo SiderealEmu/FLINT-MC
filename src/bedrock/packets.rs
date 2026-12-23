@@ -137,7 +137,9 @@ pub const VOXEL_SHAPES: u32 = 337;
 pub const OPEN_SIGN: u32 = 303;
 /// Which of the player's own controls the client leaves alone, as one bit each.
 pub const UPDATE_CLIENT_INPUT_LOCKS: u32 = 196;
+pub const CAMERA_INSTRUCTION: u32 = 300;
 pub const TRIM_DATA: u32 = 302;
+pub const SET_HUD: u32 = 308;
 pub const CAMERA_AIM_ASSIST_PRESETS: u32 = 320;
 pub const CAMERA_SPLINE: u32 = 338;
 pub const PLAYER_LOCATION: u32 = 326;

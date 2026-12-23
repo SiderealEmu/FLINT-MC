@@ -34,6 +34,7 @@ mod farewell;
 mod shown;
 mod plugin_blocks;
 mod plugin_screen;
+mod scene;
 mod sounds;
 mod tune;
 
@@ -1258,6 +1259,8 @@ mod ser {
 
 struct Play {
     c: Conn,
+    /// The entity the player looks through while a plugin has their camera (`scene`).
+    scene: Option<i32>,
     /// What the server list says of this server (text, icon), for the client to keep.
     listed: Option<(String, Option<Vec<u8>>)>,
     game: GameHandle,
@@ -1437,6 +1440,7 @@ impl Play {
             looks: FxHashMap::from_iter([(join.id, Arc::new(crate::game::effect::Look { health: 20.0, ..Default::default() }))]),
             mobs: Default::default(),
             fresh_players: Default::default(),
+            scene: None,
             sneaking: false,
             slow_dig: None,
             slow_broke: None,
@@ -3112,7 +3116,9 @@ impl Play {
             Event::CloseForm => self.c.send(cb::CLEAR_DIALOG, |_| {}),
             Event::Flight(f) => {
                 self.flight = *f;
-                self.abilities();
+                if self.scene.is_none() {
+                    self.abilities();
+                }
             }
             Event::ListOrder { uuid, order } => {
                 if self.tab.contains(uuid) {
@@ -4132,12 +4138,11 @@ impl Play {
                 self.gamemode = *mode;
                 self.flight.game_mode(*mode);
                 self.flight.flying &= !lands;
-                let g = *mode as f32;
-                self.c.send(cb::GAME_EVENT, |b| {
-                    b.u8(3); // change game mode
-                    b.f32_be(g);
-                });
-                self.abilities();
+                // (Not in a scene: that ends with this.)
+                if self.scene.is_none() {
+                    self.game_event(3, *mode as f32); // change game mode
+                    self.abilities();
+                }
             }
             Event::Experience { progress, level, total } => {
                 let (p, l, t) = (*progress, *level, *total);

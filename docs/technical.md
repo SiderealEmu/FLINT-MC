@@ -1232,6 +1232,13 @@ what it sends.
   those of players, with ids of their own and always an exact block: the client works out the
   direction. A mark's icon is a waypoint style in the Java pack and a texture named to the client on
   Bedrock (`plugin/marks.rs`).
+  Scenes (`game/scene.rs`, `game/sim/plugin_scenes.rs`): the server knows where a player's camera is
+  at every tick. A Java client looks through an empty item display that only it was told of, moved
+  every tick, and takes itself for a spectator meanwhile, which hides the hotbar and the hand
+  (`java/conn/scene.rs`); a Bedrock client gets one `CameraInstruction` for each flight. What the
+  player's body does in a scene is dropped as it comes in (`only_watches`). A colour over the screen is
+  Bedrock's own camera fade, and on Java one enormous character of a font in the pack, as the title of
+  a blank boss bar, sent again for each of its 32 strengths (`plugin/pictures.rs`).
   A mob of a plugin's own is one of the game's mobs with the plugin's id beside it
   (`game/mob/own.rs`). One with a shape of its own (`plugin/shapes.rs` reads what Blockbench
   exports) is an entity type of its own to Bedrock clients, which the pack Flint builds draws

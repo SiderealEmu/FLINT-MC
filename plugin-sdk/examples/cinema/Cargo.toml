@@ -1,0 +1,14 @@
+[package]
+name = "cinema"
+version = "0.1.0"
+edition = "2024"
+description = "Scenes: flights of a player's camera along places that were chosen in the game"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }
