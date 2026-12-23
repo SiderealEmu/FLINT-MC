@@ -141,6 +141,7 @@ type Client struct {
 	// For `watch`: only packets that could not be read are kept.
 	forget               bool
 	rawPackets, rawBytes atomic.Int64
+	rawKinds             map[uint32][2]int64 // by packet id: how many, and their bytes
 
 	closed chan struct{}
 	done   sync.WaitGroup
@@ -271,6 +272,13 @@ func (c *Client) onPacket(h packet.Header, payload []byte, src, dst net.Addr) {
 		if src.String() != c.local {
 			c.rawPackets.Add(1)
 			c.rawBytes.Add(int64(len(payload)))
+			c.mu.Lock()
+			if c.rawKinds == nil {
+				c.rawKinds = map[uint32][2]int64{}
+			}
+			k := c.rawKinds[h.PacketID]
+			c.rawKinds[h.PacketID] = [2]int64{k[0] + 1, k[1] + int64(len(payload))}
+			c.mu.Unlock()
 		}
 		if h.PacketID != packet.IDNetworkStackLatency {
 			return
