@@ -2325,7 +2325,13 @@ impl LightView for Area<'_> {
         }
     }
     fn column_top(&self, x: i32, z: i32) -> i32 {
-        self.chunk(x, z).map_or(i32::MAX, |c| c.column_top(x & 15, z & 15))
+        self.chunk(x, z).map_or(i32::MAX, |c| {
+            // (`Chunk::set` keeps the heights; what stands elsewhere in the chunk costs nothing.)
+            let top = c.heightmaps[chunk::HM_WORLD_SURFACE][((z & 15) << 4 | x & 15) as usize] as i32 + 16;
+            #[cfg(test)]
+            assert!((top..c.column_top(x & 15, z & 15)).all(|ly| c.block(x & 15, ly, z & 15).is_none_or(|s| registry().info(s).has(flag::AIR))), "something above the height of {x} {z}");
+            top
+        })
     }
     fn has_sky(&self) -> bool {
         self.slots[4].as_deref().is_none_or(|c| c.dim.has_skylight())

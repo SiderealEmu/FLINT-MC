@@ -180,11 +180,21 @@ fn zombies_turn_the_villagers_they_kill_on_hard() {
     assert_eq!(saved.int("ConversionTime"), Some(-1));
     // Nobody had looked at its trades yet: they were drawn when it turned.
     assert_eq!(saved.compound("Offers").and_then(|o| o.list("Recipes")).map(|l| l.len()), Some(2));
+    // Those that depend on where it comes from are among them (a swamp fisherman's boat).
+    let fisher = nbt("{VillagerData:{type:\"minecraft:swamp\",profession:\"minecraft:fisherman\",level:5},NoAI:1b}");
+    let v = t.summon_nbt("villager", [3.5, -60.0, 6.5], &fisher).unwrap();
+    t.hurt_mob(v, 100.0, DamageKind::MobAttack, Some(z));
+    run(&mut t, 1);
+    let zf = *of_type(&t, ty::ZOMBIE_VILLAGER).iter().find(|i| !zv.contains(i)).unwrap();
+    let offers = t.mob_nbt(zf).unwrap().compound("Offers").and_then(|o| o.list("Recipes")).unwrap().to_vec();
+    let mut wants: Vec<_> = offers.iter().filter_map(|o| o.as_compound()?.compound("buy")?.str("id").map(str::to_string)).collect();
+    wants.sort();
+    assert_eq!(wants, ["minecraft:dark_oak_boat", "minecraft:pufferfish"]);
     // Something else killing a villager on hard: no zombie villager.
     let v = t.summon_nbt("villager", [3.5, -60.0, 8.5], &villager_nbt).unwrap();
     t.hurt_mob(v, 100.0, DamageKind::Generic, None);
     run(&mut t, 1);
-    assert_eq!(of_type(&t, ty::ZOMBIE_VILLAGER).len(), 1);
+    assert_eq!(of_type(&t, ty::ZOMBIE_VILLAGER).len(), 2);
 }
 
 #[test]
