@@ -29,7 +29,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.81.0";
+pub const API_VERSION: &str = "0.82.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -3146,6 +3146,18 @@ impl server::Host for State {
         self.host().fill_blocks(from, to, &block)
     }
 
+    fn read_blocks(&mut self, from: BlockPos, to: BlockPos) -> Result<BlockArea, String> {
+        self.build(|h| h.read_blocks(from, to))
+    }
+
+    fn set_blocks(&mut self, at: BlockPos, area: BlockArea, how: AreaPlacing) -> Result<u32, String> {
+        self.build(|h| h.set_blocks(at, &area, how))
+    }
+
+    fn turned_block(&mut self, block: String, turn: TemplateTurn, mirror: TemplateMirror) -> Result<String, String> {
+        self.host().turned_block(&block, turn, mirror)
+    }
+
     fn set_block_property(&mut self, pos: BlockPos, name: String, value: String) -> Result<(), String> {
         self.host().set_block_property(pos, &name, &value)
     }
@@ -3361,7 +3373,8 @@ impl server::Host for State {
     }
 
     fn light(&mut self, pos: BlockPos) -> Option<LightLevel> {
-        self.host().light(pos)
+        // (Who asks first after many blocks changed has all their light made.)
+        self.build(|h| h.light(pos))
     }
 
     fn templates(&mut self) -> Vec<String> {

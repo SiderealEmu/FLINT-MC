@@ -214,6 +214,16 @@ impl Host for Mock {
         self.log.push(format!("fill {} {} {} to {} {} {} {block}", from.x, from.y, from.z, to.x, to.y, to.z));
         Ok(1)
     }
+    fn read_blocks(&mut self, from: BlockPos, to: BlockPos) -> Result<BlockArea, String> {
+        let [width, height, depth] = [(from.x, to.x), (from.y, to.y), (from.z, to.z)].map(|(a, b)| a.abs_diff(b) + 1);
+        let blocks = (0..width * height * depth).map(|i| (i % 7 == 0) as u16).collect();
+        Ok(BlockArea { width, height, depth, palette: vec!["minecraft:air".into(), "minecraft:stone".into()], blocks, data: vec![(0, "{Items:[]}".into())] })
+    }
+    fn set_blocks(&mut self, at: BlockPos, area: &BlockArea, how: AreaPlacing) -> Result<u32, String> {
+        let (n, names) = (area.blocks.iter().filter(|b| !area.palette[**b as usize].is_empty()).count(), area.palette.join(" "));
+        self.log.push(format!("set {n} of {}x{}x{} at {} {} {} ({names}) {:?} {}", area.width, area.height, area.depth, at.x, at.y, at.z, how.turn, area.data.len()));
+        Ok(n as u32)
+    }
     fn dimensions(&self) -> Vec<DimensionInfo> {
         let moon = self.moon.map(|n| (Dimension::Other(n), "mypack:moon"));
         let made = self.worlds.iter().enumerate().map(|(i, w)| (Dimension::Other(50 + i as u32), w.as_str()));
@@ -2322,6 +2332,39 @@ fn wait_for(rt: &mut Runtime, g: &mut Mock, lines: usize) -> Vec<String> {
         rt.tick(g);
     }
     g.take()
+}
+
+/// The world editor: areas go from the server to the plugin and back, piece by piece.
+#[test]
+fn a_plugin_changes_many_blocks_at_once() {
+    let Some(dir) = folder("mason", &["mason"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = Runtime::load(&settings(&dir)).unwrap();
+    rt.enable_all(&mut g);
+    let cmds = rt.take_commands().unwrap();
+    let mut steve = player(1, "Steve", Edition::Java);
+    g.players = vec![steve.clone()];
+    (steve.location.x, steve.location.y, steve.location.z) = (30.5, 64.0, 5.5);
+    let run = |rt: &mut Runtime, g: &mut Mock, p: &Player, what: &str| {
+        g.take();
+        let words: Vec<&str> = what.split(' ').collect();
+        rt.on_command(g, command(&cmds, "mason"), CommandSender::Player(p.clone()), &args(&words));
+        g.take()
+    };
+    run(&mut rt, &mut g, &steve, "1");
+    assert!(run(&mut rt, &mut g, &steve, "set stone").iter().any(|l| l.contains("Mark two corners first")));
+    steve.location.x = 33.5;
+    steve.location.y = 65.0;
+    run(&mut rt, &mut g, &steve, "2");
+    let sets = |log: Vec<String>| log.into_iter().filter(|l| l.starts_with("set ")).collect::<Vec<_>>();
+    // It is cut where chunks meet.
+    assert_eq!(sets(run(&mut rt, &mut g, &steve, "set stone")), ["set 4 of 2x2x1 at 30 64 5 ( minecraft:stone) TemplateTurn::None 0", "set 4 of 2x2x1 at 32 64 5 ( minecraft:stone) TemplateTurn::None 0"]);
+    // Back as it was, from the last to the first, with what was in the chests.
+    let was = ["set 4 of 2x2x1 at 32 64 5 (minecraft:air minecraft:stone) TemplateTurn::None 1", "set 4 of 2x2x1 at 30 64 5 (minecraft:air minecraft:stone) TemplateTurn::None 1"];
+    assert_eq!(sets(run(&mut rt, &mut g, &steve, "undo")), was);
+    assert!(run(&mut rt, &mut g, &steve, "copy").iter().any(|l| l.contains("8 blocks copied")));
+    // It turns round whoever pastes it: 3 to the west is 3 to the north.
+    assert_eq!(sets(run(&mut rt, &mut g, &steve, "paste right noair")), ["set 2 of 4x2x1 at 33 64 2 ( minecraft:stone) TemplateTurn::Right 1"]);
 }
 
 #[test]

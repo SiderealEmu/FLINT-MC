@@ -6000,6 +6000,107 @@ def realms(op):
     go('realm maze'); r = go('realm home')
     expect(r == ('minecraft:overworld', 9) and abs(op.pos[0] - 3108.5) < 0.6, f'/realm home brings them back ({r}, {op.pos})')
 
+def chunk_blocks(data):
+    """level_chunk_with_light as a Java client reads it: the chunk's x and z, and a function that says
+    which state is at a place (of the overworld)."""
+    cx, cz = struct.unpack('>ii', data[:8])
+    n, j = rvi(data, 8)
+    for _ in range(n):   # the heightmaps
+        _, j = rvi(data, j); longs, j = rvi(data, j); j += longs * 8
+    _, j = rvi(data, j)
+    def container(j, most, all_bits):
+        """Its palette (None: the numbers are the values), its bits and where its longs start; then the end."""
+        bits = data[j]; j += 1
+        if bits == 0:
+            v, j = rvi(data, j)
+            return ([v], 0, j), j
+        palette = None
+        if bits <= most:
+            count, j = rvi(data, j); palette = []
+            for _ in range(count): v, j = rvi(data, j); palette.append(v)
+        size = 4096 if most == 8 else 64
+        return (palette, bits, j), j + -(-size // (64 // bits)) * 8
+    sections = []
+    for _ in range(24):
+        blocks, j = container(j + 4, 8, 15)
+        _, j = container(j, 3, 7)
+        sections.append(blocks)
+    def at(x, y, z):
+        palette, bits, start = sections[(y + 64) >> 4]
+        if bits == 0: return palette[0]
+        i = (y & 15) << 8 | (z & 15) << 4 | x & 15
+        long = struct.unpack_from('>Q', data, start + i // (64 // bits) * 8)[0]
+        v = long >> i % (64 // bits) * bits & (1 << bits) - 1
+        return palette[v] if palette else v
+    return cx, cz, at
+
+def mason(op, user):
+    """Many blocks changed at once (API 0.82), with the small world editor."""
+    x, y, z = 1196, -60, 1196
+    def said(): return re.sub('§.', '', ' '.join(op.chat))
+    def there(what): return passed(op, what)
+    def changed(what, want, secs=6):
+        """Run it, and say whether so many blocks were said to change."""
+        op.chat.clear(); op.pk.clear(); op.run(what, 0.05); wait(op, f'{want} block', secs)
+        return re.search(rf'(?<![\d,]){want} blocks? changed', said())
+    op.run('gamemode creative'); op.run('clear'); op.run(f'tp PlugOp {x + 1}.5 {y} {z - 2}.5 0 20', 1.5)
+    op.run(f'fill {x - 8} {y} {z - 8} {x + 24} {y + 29} {z + 24} air')
+    user.run('mason wand', 0.4)
+    expect(not any('axe' in c for c in user.chat) and any('nknown' in c or 'ermission' in c for c in user.chat), f'who may not build does not get the axe ({user.chat})')
+    # A small house: stairs that face north, a chest with an apple, a torch at the wall.
+    for i, (dx, dy, dz, b) in enumerate([(0, 0, 0, 'oak_stairs[facing=north]'), (1, 0, 0, 'chest[facing=north]{Items:[{Slot:3b,id:"minecraft:apple",count:5}]}'),
+                                         (2, 0, 0, 'stone'), (2, 1, 0, 'stone'), (1, 1, 0, 'wall_torch[facing=west]'), (2, 1, 1, 'oak_planks'), (0, 1, 1, 'oak_planks')]):
+        op.run(f'setblock {x + dx} {y + dy} {z + dz} {b}', 0.1)
+    op.run('mason wand', 0.4); op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.pk.clear(); op.dig(x, y, z); op.pump(0.4)
+    first = [d for p, d in op.pk if f'Corner 1: {x} {y} {z}'.encode() in d]
+    op.pk.clear(); op.use_on(x + 2, y + 1, z + 1); op.pump(0.4)
+    second = [d for p, d in op.pk if f'Corner 2: {x + 2} {y + 1} {z + 1}'.encode() in d and b'(12 blocks)' in d]
+    expect(first and second and there(f'if block {x} {y} {z} oak_stairs') and there(f'if block {x + 2} {y + 2} {z + 1} air'), f'the axe marks two corners and does nothing else ({len(first)}, {len(second)})')
+    op.run('mason size'); r = said()
+    expect('3 x 2 x 2' in r and 'oak_planks 2' in r and 'stone 2' in r and 'air 5' in r, f'/mason size counts what is in it ({r})')
+
+    # Copied, and put down a quarter round.
+    op.run(f'tp PlugOp {x}.5 {y} {z - 2}.5 0 20', 0.4); op.run('mason copy'); r = said()
+    op.run(f'tp PlugOp {x + 10}.5 {y} {z}.5', 0.4)
+    ok = changed('mason paste right noair', 7); fx, fz = x + 8, z   # two before the feet is now two to the west
+    house = [there(f'if block {fx} {y} {fz} oak_stairs[facing=east]'), there(f'if block {fx} {y} {fz + 1} chest[facing=east]{{Items:[{{Slot:3b,id:"minecraft:apple",count:5}}]}}'),
+             there(f'if block {fx} {y + 1} {fz + 1} wall_torch[facing=north]'), there(f'if block {fx - 1} {y + 1} {fz + 2} oak_planks'), there(f'if block {fx} {y + 1} {fz + 2} stone')]
+    expect('12 blocks copied' in r and ok and all(house), f'a house is copied and put down a quarter round, with what is in its chest ({r}, {said()}, {house})')
+    ok = changed('mason undo', 7)
+    expect(ok and there(f'if block {fx} {y} {fz + 1} air') and there(f'if block {fx} {y + 1} {fz + 1} air') and not there('if entity @e[type=item,distance=..20]'), f'/mason undo takes it away and nothing drops ({said()})')
+
+    # A large box: the chunks come again, and hold what the server says.
+    lo, hi = (x - 4, y, z - 4), (x + 27, y + 23, z + 27)
+    op.run(f'tp PlugOp {lo[0]}.5 {lo[1]} {lo[2]}.5', 0.3); op.run('mason 1'); op.run(f'tp PlugOp {hi[0]}.5 {hi[1]} {hi[2]}.5', 0.3); op.run('mason 2')
+    op.run(f'tp PlugOp {x - 7}.5 {y} {z - 7}.5', 1.0)
+    def chunks():
+        op.pump(0.5); return {c[:2]: c[2] for c in map(chunk_blocks, op.got(47))}
+    def seen(have, state):
+        """Whether each block of the box is this one in the chunks that came."""
+        every = [(i, j, k) for i in range(lo[0], hi[0] + 1) for j in range(lo[1], hi[1] + 1) for k in range(lo[2], hi[2] + 1)]
+        return all((i >> 4, k >> 4) in have for i, _, k in every) and sum(have[i >> 4, k >> 4](i, j, k) != state for i, j, k in every)
+    t = time.time()
+    ok = changed('mason set stone', '24,574'); took = time.time() - t; r = said()
+    have = chunks(); wrong = seen(have, 1)
+    expect(ok and wrong == 0 and wrong is not False and there(f'if block {lo[0]} {hi[1]} {hi[2]} stone') and there(f'if block {x} {hi[1] + 1} {z} air'),
+           f'24,576 blocks are stone at once, and the chunks come again with them ({r}, {took:.2f} s, {sorted(have)}, {wrong} wrong)')
+    ok = changed('mason undo', '24,574'); r = said(); back = seen(chunks(), 0)
+    expect(ok and back == 7 and there(f'if block {x + 1} {y} {z} chest{{Items:[{{Slot:3b,id:"minecraft:apple",count:5}}]}}') and there(f'if block {x} {y} {z} oak_stairs[facing=north]') and there(f'if block {x + 1} {y + 1} {z} wall_torch[facing=west]'),
+           f'and all of it is as it was again, the chest with its apples ({r}, {back})')
+    ok = changed('mason redo', '24,574'); r = said()
+    gone = changed('mason set air', '24,576')
+    expect(ok and gone, f'/mason redo, and air ({r}, {said()})')
+    ok = changed('mason walls glass', '2,976'); r = said()   # (4 * 31 around, 24 high)
+    expect(ok and there(f'if block {lo[0]} {hi[1]} {z} glass') and there(f'if block {x} {y} {z} air'), f'walls go around it ({r})')
+    ok = changed('mason replace glass oak_leaves[persistent=true]', '2,976')
+    expect(ok and there(f'if block {lo[0]} {y} {hi[2]} oak_leaves[persistent=true]'), f'one block takes the place of another ({said()})')
+    ok = changed('mason set water', '24,576'); op.pump(1.0)
+    expect(ok and there(f'if block {lo[0] - 1} {y} {z} air') and there(f'if block {x} {y + 1} {z} water[level=0]'), f'water stays where it was put ({said()})')
+    ok = changed('mason set nonsense', 'nothing', 1); r = said()
+    expect('nonsense' in r, f'a block that is none is told ({r})')
+    changed('mason set air', '24,576'); op.run('clear'); op.run('kill @e[type=item]')
+
 def runes(op, user):
     """Enchantments of a plugin's own: the names a Java game is told, one put on by command, by an enchanting table and at
     an anvil, and what they do."""
@@ -6378,8 +6479,9 @@ def main():
     has_almanac = any('almanac' in x for x in r)
     has_survey = any('survey' in x for x in r)
     has_realms = any('realms' in x for x in r)
+    has_mason = any('mason' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_realms + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_mason + has_realms + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -6387,7 +6489,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'realms', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'realms', 'mason', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -6523,6 +6625,8 @@ def main():
         survey(op)
     if has_realms and 'realms' in parts:
         realms(op)
+    if has_mason and 'mason' in parts:
+        mason(op, user)
     if has_bakery and 'care' in parts:
         return care(op, user, out, folder)
     op.sock.close(); user.sock.close()

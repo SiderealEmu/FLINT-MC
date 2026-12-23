@@ -20,6 +20,7 @@ pub mod encode;
 mod flood;
 pub mod light;
 mod recent;
+pub mod bulk;
 pub mod made;
 pub mod missing;
 mod old;

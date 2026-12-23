@@ -720,6 +720,9 @@ side ([guide](plugin-sdk/README.md)).
   on, and can read the world there (API 0.80). Tested with scripted clients.
 - [x] Worlds whose land a plugin makes itself, chunk by chunk on other cores, with the game's
   ground, trees and ores on it if wanted (API 0.81). Tested with scripted clients.
+- [x] Plugins that change hundreds of thousands of blocks at once (world editors, arenas that are as
+  they were before the round), with a small world editor as the example (API 0.82). Tested with
+  scripted clients.
 - [ ] Structures and caves in the land that plugins make themselves
 - [ ] Raw TCP connections for plugins, and ports they listen on
 - [x] What a server's staff needs, per player: flying in any mode and its speed, hiding

@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.81.0;
+package flint:plugin@0.82.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3320,6 +3320,34 @@ interface types {
         entities: bool,
     }
 
+    /// A box full of blocks, with what is in its chests (`read-blocks`, `set-blocks`).
+    record block-area {
+        /// How many blocks it goes along x, y and z.
+        width: u32,
+        height: u32,
+        depth: u32,
+        /// The block states in it, as `get-block` names them. An empty name is no block at all:
+        /// `set-blocks` leaves what is there.
+        palette: list<string>,
+        /// The place in `palette` of every block, by `x + z * width + y * width * depth`.
+        blocks: list<u16>,
+        /// What chests hold, signs say and the like, as `block-data` has it, each with its block's
+        /// place in `blocks`.
+        data: list<tuple<u32, string>>,
+    }
+
+    /// How to put an area into the world (`set-blocks`).
+    record area-placing {
+        turn: template-turn,
+        /// Before it is turned.
+        mirror: template-mirror,
+        /// Whether the blocks hear of each other and those around them of it, as after
+        /// `set-block`: water flows, sand falls, fences join, torches without a wall drop. Not:
+        /// all stays just as it was put, until something else touches it, and it is many times
+        /// as fast.
+        updates: bool,
+    }
+
     /// An advancement the server knows (`advancements`).
     record advancement {
         id: string,
@@ -3413,7 +3441,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4192,6 +4220,22 @@ interface server {
     /// unknown block, and when part of the box is outside the world or not loaded (nothing is
     /// changed then).
     fill-blocks: func(%from: block-pos, to: block-pos, block: string) -> result<u32, string>;
+    /// All the blocks of a box, from one corner to the other, with what is in its chests: to copy
+    /// it, to look for something, or to put it back later. At most 1,048,576 blocks at a time
+    /// (as many as 64 x 256 x 64). Fails when part of the box is outside the world or not loaded.
+    read-blocks: func(%from: block-pos, to: block-pos) -> result<block-area, string>;
+    /// Put many blocks into the world at once, each its own, and say how many changed. `at` is
+    /// where the corner with the smallest x, y and z goes, turned or not. For whatever changes
+    /// thousands of blocks (an editor's paste and undo, an arena that is as it was before the
+    /// round) this is many times as fast as block after block: a hundred thousand blocks take 2 to
+    /// 25 thousandths of a second with their light. At most 1,048,576 at a time, but do so many in
+    /// several ticks, and the game goes on smoothly. Without `updates` no plugin is asked about each block
+    /// (`on-block-change`). Fails, with nothing changed, for a block nobody knows, when the lists do
+    /// not fit the size, and when part of it is outside the world or not loaded.
+    set-blocks: func(at: block-pos, area: block-area, how: area-placing) -> result<u32, string>;
+    /// A block state as it is after the area it is in was mirrored and turned: stairs that faced
+    /// east face south after a quarter to the right.
+    turned-block: func(block: string, turn: template-turn, mirror: template-mirror) -> result<string, string>;
     /// Change one property of the block at a position and leave the rest of it as it is, the
     /// items it holds included: `("lit", "true")` for a furnace or a block of the plugin's
     /// own. Fails when the block there has no such property or value, or nothing is loaded

@@ -4,6 +4,7 @@
 const sameAs = field => ({ sameAs: field })
 
 export const defaults = {
+  AreaPlacing: { turn: 'none', mirror: 'none', updates: false },
   ArmourSpec: { shades: true },
   BlockDrop: { min: 1, max: 1 },
   BlockGrowth: { light: 0 },
