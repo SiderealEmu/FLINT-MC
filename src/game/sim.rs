@@ -3450,6 +3450,8 @@ impl Sim {
             return;
         }
         let survival = p.survival_like();
+        // Who has seen it break already: whoever dug it, but nobody where a plugin wanted it.
+        let by = if self.plugins.breaking_for.is_some() { 0 } else { id };
         // `TntBlock.playerWillDestroy`: unstable TNT lights when broken outside creative.
         if p.gamemode != 1 && kind::of(state) == Kind::Tnt && reg.prop(state, "unstable") == Some("true") {
             self.prime_tnt([x, y, z], None);
@@ -3503,7 +3505,7 @@ impl Sim {
                 let o = world.get_block(ox, oy, oz);
                 if reg.block_of(o).name == reg.block_of(state).name {
                     self.set_block_flags([ox, oy, oz], super::fluid::legacy_block(o), update::fl::ALL | update::fl::SUPPRESS_DROPS);
-                    self.broadcast(Event::BlockBroken { by: id, x: ox, y: oy, z: oz, state: o });
+                    self.broadcast(Event::BlockBroken { by, x: ox, y: oy, z: oz, state: o });
                 }
             }
         }
@@ -3519,7 +3521,7 @@ impl Sim {
         // `Level.removeBlock`: the water it stood in stays (kelp and seagrass always have some).
         let changed = world.get_block(x, y, z) != super::fluid::legacy_block(state);
         self.set_block(x, y, z, super::fluid::legacy_block(state), true);
-        self.broadcast(Event::BlockBroken { by: id, x, y, z, state });
+        self.broadcast(Event::BlockBroken { by, x, y, z, state });
         let name = reg.block_of(state).name;
         let shulker = name.ends_with("shulker_box");
         if let Some(be) = &mut be {
