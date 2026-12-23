@@ -1736,6 +1736,11 @@ impl Conn {
     pub(super) fn respawned_event(&mut self, pos: Pos) {
         self.dead = false;
         self.pos = pos;
+        // (Of the new body only what is unlike the usual is told.)
+        self.jump_effect = None;
+        if std::mem::take(&mut self.jump_more) > 0 {
+            self.tell_effect_gone(crate::game::effect::JUMP_BOOST);
+        }
         let id = self.id;
         self.send(RESPAWN, |b| {
             b.vec3(pos.x as f32, (pos.y + EYE) as f32, pos.z as f32);

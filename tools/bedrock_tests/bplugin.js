@@ -3084,6 +3084,18 @@ async function runes(c, run, eye, rid) {
   await run('/item replace entity @s armor.feet with air', 500)
   check('boots with Leap III have them jump higher, by itself and with Jump Boost', short([worn, both, one, jumps()]) === '[[["add",2]],[["add",3]],[["update",2]],[["remove",0]]]', short([worn, both, one, jumps()]))
 
+  // Whoever dies with them on has a new body, which jumps as usual.
+  await run('/item replace entity @s armor.feet with minecraft:iron_boots[enchantments={"runes:leap":3}]', 500)
+  await run('/kill @s', 700)
+  c.got.mob_effect = []
+  c.queue('respawn', { position: { x: 0, y: 0, z: 0 }, state: 2, runtime_entity_id: rid })
+  c.queue('player_action', { runtime_entity_id: rid, action: 'respawn', position: { x: 0, y: 0, z: 0 }, result_position: { x: 0, y: 0, z: 0 }, face: 0 })
+  await sleep(900)
+  const born = jumps().filter(j => j[0] !== 'remove'); c.got.mob_effect = []
+  await run('/effect give @s jump_boost 60 0', 400)
+  check('and no longer once they died and lost the boots', !born.length && short(jumps()) === '[["add",0]]', short([born, jumps()]))
+  await run('/effect clear @s'); await run(`/kill @e[type=item,x=${fx},y=${fy},z=${fz},distance=..40]`); await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`, 600)
+
   // A wand at an enchanting table.
   await run('/clear'); await run(`/setblock ${spot} minecraft:enchanting_table`)
   for (let i = 0; i < 4; i++) { input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { yaw: 0, head_yaw: 0, pitch: 29 }); await sleep(50) }
