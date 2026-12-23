@@ -24,6 +24,7 @@ fn shield(name: &str, spec: ShieldSpec) -> (String, pl::CustomItem) {
         enchanting: None,
         in_hand: None,
         traits: None,
+        song: None,
     };
     ("gems".to_string(), item)
 }

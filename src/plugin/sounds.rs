@@ -28,8 +28,16 @@ pub struct Sound {
     subtitle: Option<String>,
     /// How far away it can be heard at volume 1, in blocks.
     pub range: u32,
+    /// How far it is heard as a song or a horn's call, where that is further.
+    pub far: Option<u32>,
     pub category: SoundCategory,
     long: bool,
+}
+
+/// What Bedrock calls a sound that is heard further than usual: the distance is a part of the
+/// sound there.
+pub fn far_name(bedrock: &str) -> String {
+    format!("{bedrock}.far")
 }
 
 /// The game's number for a category (Java's `SoundSource` order).
@@ -111,6 +119,7 @@ pub fn check(declared: Vec<(String, CustomSound)>, left_out: &mut Vec<String>) -
                 files: s.files,
                 subtitle: s.subtitle.filter(|t| !t.is_empty()),
                 range: s.range.unwrap_or(USUAL_RANGE).clamp(1, MAX_RANGE),
+                far: None,
                 category: s.category,
                 long: s.long,
             });
@@ -161,7 +170,9 @@ pub fn bedrock_files(sounds: &[Sound], out: &mut Vec<(String, Vec<u8>)>) {
         let choice = |(path, f): (String, &Vec<u8>)| serde_json::json!({ "name": format!("sounds/{path}"), "stream": s.long, "is3D": channels(f) != Ok(2) });
         let choices: Vec<serde_json::Value> = paths(s).map(choice).collect();
         // (Alone, the distance is where the sound fades to nothing, evenly on the way.)
-        list.insert(s.bedrock.clone(), serde_json::json!({ "category": bedrock_category(s.category), "max_distance": s.range as f32, "sounds": choices }));
+        let heard = |blocks: u32| serde_json::json!({ "category": bedrock_category(s.category), "max_distance": blocks as f32, "sounds": choices });
+        list.insert(s.bedrock.clone(), heard(s.range));
+        list.extend(s.far.map(|far| (far_name(&s.bedrock), heard(far))));
         out.extend(paths(s).map(|(path, f)| (format!("sounds/{path}.ogg"), f.clone())));
     }
     out.push(("sounds/sound_definitions.json".into(), json(serde_json::json!({ "format_version": "1.14.0", "sound_definitions": list }))));

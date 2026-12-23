@@ -24,6 +24,7 @@ fn item(name: &str, behaviour: ItemBehaviour) -> pl::CustomItem {
         enchanting: None,
         in_hand: None,
         traits: None,
+        song: None,
     }
 }
 

@@ -590,6 +590,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Disguises: a player whom everybody else sees as a fox, a plugin's own mob or another person
   (API 0.90)
 - [x] Skins that plugins give players while they play: their own, anybody's or signed ones (API 0.91)
+- [x] Music discs with songs of a plugin's own, goat horns with calls of its own, and paintings, on both
+  editions (API 0.92); goat horns of data packs sound too
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
@@ -914,6 +916,7 @@ for what Flint already does):
   players stay connected ([how it works](docs/live-updates.md))
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
+- [x] Multi-core ticking, second part: redstone, water and lava on every core, same results
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
   the rest of multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
   spectating, a tiny footprint, and automatic TPS-target scaling (Flint adjusts its own

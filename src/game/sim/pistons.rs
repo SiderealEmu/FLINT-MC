@@ -331,7 +331,7 @@ impl Sim {
             let pushed = rel_n(p, dir, 2);
             let ps = self.bs(pushed);
             let mut event = 1;
-            if is(ps, ids().moving) && facing(ps) == dir {
+            if is(ps, ids().moving) && facing(ps) == dir && !self.beyond_thought() {
                 if let Some(m) = self.eng.pistons.map.get(&pushed) {
                     if m.extending && (m.progress_o.max(0.0) < 0.5 || self.game_time() == m.last_ticked || self.eng.pistons.handling_tick) {
                         event = 2;

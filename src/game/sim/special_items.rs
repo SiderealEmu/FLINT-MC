@@ -6,24 +6,10 @@ use super::update::{P, fl};
 use super::*;
 use crate::data::items;
 use crate::game::blockfx::Fx;
+use crate::game::blockfx::tables::horn_of;
 use crate::game::{kind, predicate, recipe, stats};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
-
-/// The eight goat horn instruments: name, Java's sound, Bedrock's.
-const HORNS: [(&str, &str, &str); 8] = [
-    ("ponder_goat_horn", "item.goat_horn.sound.0", "horn_call0"),
-    ("sing_goat_horn", "item.goat_horn.sound.1", "horn_call1"),
-    ("seek_goat_horn", "item.goat_horn.sound.2", "horn_call2"),
-    ("feel_goat_horn", "item.goat_horn.sound.3", "horn_call3"),
-    ("admire_goat_horn", "item.goat_horn.sound.4", "horn_call4"),
-    ("call_goat_horn", "item.goat_horn.sound.5", "horn_call5"),
-    ("yearn_goat_horn", "item.goat_horn.sound.6", "horn_call6"),
-    ("dream_goat_horn", "item.goat_horn.sound.7", "horn_call7"),
-];
-/// How long a horn is held up, and how long until any horn sounds again.
-pub(super) const HORN_TICKS: u64 = 140;
-const HORN_RANGE: f64 = 256.0;
 
 fn strip(s: &str) -> &str {
     s.strip_prefix("minecraft:").unwrap_or(s)
@@ -60,23 +46,35 @@ impl Sim {
             return false;
         }
         let (item, held) = (stack.id, stack.clone());
-        let horn = stack.component("instrument").and_then(Tag::as_str).map(strip).map_or(HORNS.first(), |i| HORNS.iter().find(|h| h.0 == i));
-        let Some(&(_, java, bedrock)) = horn.filter(|_| !self.on_cooldown(id, stack)) else { return true };
+        let Some(horn) = horn_of(stack).filter(|_| !self.on_cooldown(id, stack)) else { return true };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         self.start_using(id, hand);
         // The player's own Java client plays it itself.
-        let volume = (HORN_RANGE / 16.0) as f32;
-        self.sound_from(Some(id), id, pos, java, volume, 1.0, 2);
-        self.broadcast_near(pos, HORN_RANGE, Event::PlayerSound { id, pos: [pos[0], pos[1] + 1.52, pos[2]], name: bedrock, extra: -1 });
+        self.sound_from(Some(id), id, pos, horn.sound, horn.range / 16.0, 1.0, 2);
+        let mouth = [pos[0], pos[1] + 1.52, pos[2]];
+        let told = match horn.bedrock {
+            Some(name) => Event::PlayerSound { id, pos: mouth, name, extra: -1 },
+            None => Event::Fx(Fx::Call { sound: horn.sound, pos: mouth, range: horn.range }),
+        };
+        self.broadcast_near(pos, horn.range as f64, told);
         self.game_event(GameEvent::InstrumentPlay, pos, GameCtx::by(id));
-        self.start_cooldown(id, &held, HORN_TICKS as i32);
+        if horn.wear > 0 {
+            if let Some(p) = self.players.get_mut(&id) {
+                let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+                wear_item(p, slot, horn.wear);
+            }
+        }
+        if horn.ticks > 0 {
+            self.start_cooldown(id, &held, horn.ticks);
+        }
         self.award_item_stat(id, stats::USED, item, 1);
         true
     }
 
     /// A horn held up its full time (`LivingEntity.completeUsingItem`).
     pub(super) fn horn_tick(&mut self, id: i32, used: u64) {
-        if used >= HORN_TICKS {
+        let held = self.players.get(&id).and_then(|p| Some((p, p.using.as_ref()?))).map(|(p, u)| if u.hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] });
+        if held.and_then(horn_of).is_none_or(|horn| used >= horn.ticks as u64) {
             self.stop_using(id);
         }
     }
