@@ -1298,6 +1298,7 @@ fn owners_get_plugins_and_newer_versions_from_inside_the_game() {
     s.plugin_settings.downloads = pl::Downloads::Nobody;
     assert!(asked(&mut s, rx, id, "plugins updates")[0].starts_with("flint.toml says that nobody"));
     s.plugin_settings.downloads = pl::Downloads::Operators;
+    assert_eq!(asked(&mut s, rx, id, "plugins get shop"), ["shop is no address: it is github:owner/name, or starts with https://"]);
     let told = asked(&mut s, rx, id, &format!("{get} bank"));
     assert_eq!(told[1], "the file there is another plugin, bakery");
     let told = asked(&mut s, rx, id, &get);

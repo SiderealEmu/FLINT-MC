@@ -139,8 +139,8 @@ impl Asker {
             ureq::Error::BodyExceedsLimit(_) => format!("what is there is bigger than {} MiB", most >> 20),
             ureq::Error::HostNotFound => format!("{} was not found", host_of(url)),
             ureq::Error::RequireHttpsOnly(_) => "it leads to an address without https".into(),
-            ureq::Error::Io(io) => io.to_string(),
-            other => other.to_string(),
+            ureq::Error::Io(io) => format!("{}: {io}", host_of(url)),
+            other => format!("{}: {other}", host_of(url)),
         };
         let mut r = self.agent.get(url).config().timeout_global(Some(time)).build().call().map_err(said)?;
         match r.status().as_u16() {
@@ -294,6 +294,15 @@ pub enum Wish {
     Update(Vec<Have>),
     /// A plugin from this place, and which one of those that are there.
     Get(String, Option<String>),
+}
+
+impl Wish {
+    /// What is wrong with it, as far as one can tell without asking anybody.
+    pub fn trouble(&self) -> Option<String> {
+        let Wish::Get(address, id) = self else { return None };
+        let bad = id.as_ref().filter(|id| !valid_name(id)).map(|id| format!("{id} is no plugin's id"));
+        Place::read(address).err().or(bad)
+    }
 }
 
 /// A plugin's file that was got and looked at, to be put to use.

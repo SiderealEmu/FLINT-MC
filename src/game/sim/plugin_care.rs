@@ -187,14 +187,16 @@ impl Sim {
     /// whoever asks for it. The game goes on meanwhile.
     fn fetch_plugins(&mut self, origin: Origin, wish: Wish) {
         let by = if let Origin::Player(id) = origin { AskedBy::Player(id) } else { AskedBy::Console };
+        let trouble = wish.trouble();
         let no = match (self.plugin_settings.downloads, &wish) {
             (Downloads::Nobody, _) => Some("flint.toml says that nobody gets plugins from here ([plugins], downloads)"),
             (Downloads::Console, Wish::Get(..)) if by != AskedBy::Console => {
                 Some("New plugins are got from the server's console (or flint.toml, [plugins], lets operators: downloads = \"operators\")")
             }
-            (_, Wish::Look(all) | Wish::Update(all)) if all.is_empty() => Some("There is no such plugin"),
+            (_, Wish::Look(all)) if all.is_empty() => Some("There are no plugins"),
+            (_, Wish::Update(all)) if all.is_empty() => Some("There is no such plugin"),
             _ if self.plugins.fetching.is_some() => Some("That is being done already: try again in a moment"),
-            _ => None,
+            _ => trouble.as_deref(),
         };
         let answer = match (no, &wish) {
             (Some(no), _) => format!("§c{no}"),
