@@ -5,7 +5,8 @@
 
 SET=still (default): farms that need no natural spawning. SET=dark: a mob tower, a gold farm and the slimes of flat land,
 each with a player of its own nearby. EACH: how often a farm stands there, ONLY=iron,wool: only those. Items are counted
-and taken away as they come. * marks what is far apart.
+and taken away as they come. AWAY=300 (with SET=still): nothing holds the land loaded, everybody is taken far away and back
+every 300 ticks, at 100 ticks a second. * marks what is far apart.
 """
 import collections
 import math
@@ -21,6 +22,7 @@ from beside_sweep import Sitter
 
 TICKS = int(sys.argv[4]) if len(sys.argv) > 4 else 24000
 SET, EACH = os.environ.get('SET', 'still'), int(os.environ.get('EACH', 4))
+AWAY = int(os.environ.get('AWAY', 0))
 ws.PORTS.update({'vanilla': (29534, 29535), 'flint': (29536, 29537)})
 G = -60
 
@@ -89,6 +91,8 @@ DARK = {
 FARMS = STILL if SET == 'still' else DARK
 SCENES = [k for k in FARMS for _ in range(EACH) if not os.environ.get('ONLY') or k in os.environ['ONLY'].split(',')]
 APART = 32 if SET == 'still' else 512
+# Somebody sits in a glass box beside each spawner and every second farm, or 45 blocks from each tower.
+SEATS = [(i * APART + 20, G + (26 if 'zombie' in k else 4), 8) for i, k in enumerate(SCENES) if 'spawner' in k or i % 2 == 0] if SET == 'still' else [(i * APART + 48, G, 8) for i in range(len(SCENES))]
 # Counted and killed as they come (a slime without splitting).
 KILLED = {'zombified_piglin': 'type=zombified_piglin', **{f'slime of size {n}': 'type=slime,nbt={Size:%d}' % n for n in (0, 1, 3)}} if SET == 'dark' else {'iron_golem': 'type=iron_golem'}
 
@@ -100,7 +104,7 @@ def pack(world):
     open(f'{base}/pack.mcmeta', 'w').write('{"pack": {"description": "", "min_format": 48, "max_format": 1000, "supported_formats": [48, 1000]}}')
     open(f'{base}/data/minecraft/tags/function/tick.json', 'w').write('{"values": ["t:tick"]}')
     reach = 15 if SET == 'still' else 250
-    tick = ['execute unless score go go matches 1 run return 0', *[c for n, k in enumerate(KILLED.values()) for c in (f'execute store result score now go if entity @e[{k}]', f'scoreboard players operation K{n} go += now go')], 'execute as @e[type=slime] run data merge entity @s {Size:0}', *[f'kill @e[type={k}]' for k in ('zombified_piglin', 'slime', 'iron_golem')]]
+    tick = ['execute unless score go go matches 1 run return 0', *[c for n, k in enumerate(KILLED.values()) for c in (f'execute store result score now go if entity @e[{k}]', f'scoreboard players operation K{n} go += now go')], 'execute as @e[type=slime] run data merge entity @s {Size:0,DeathLootTable:"minecraft:empty"}', *[f'kill @e[type={k}]' for k in ('zombified_piglin', 'slime', 'iron_golem')]]
     for i, k in enumerate(SCENES):
         # (What a hopper has not got within 20 ticks counts as lying there.)
         at = f'execute positioned {i * APART + 8} {G} 8'
@@ -108,6 +112,9 @@ def pack(world):
         lines = ['tag @s add seen', 'data modify storage t: e set value {}', 'data modify storage t: e.id set from entity @s Item.id', 'data modify storage t: e.n set from entity @s Item.count', f'data modify storage t:s{i} came append from storage t: e', 'kill @s']
         open(f'{base}/data/t/function/item{i}.mcfunction', 'w').write('\n'.join(lines) + '\n')
         open(f'{base}/data/t/function/build{i}.mcfunction', 'w').write('\n'.join(FARMS[k]) + '\n')
+    if AWAY:
+        tick += ['scoreboard players add clock go 1', *[f'execute if score clock go matches {AWAY * back} run tp P{n} {x}.5 {y} {z + 5000 * (2 - back)}.5' for back in (1, 2) for n, (x, y, z) in enumerate(SEATS)],
+                 f'execute if score clock go matches {AWAY * 2}.. run scoreboard players set clock go 0']
     open(f'{base}/data/t/function/tick.mcfunction', 'w').write('\n'.join(tick) + '\n')
 
 
@@ -120,9 +127,7 @@ def run(kind, folder, where, out):
     s.cmd('scoreboard objectives add go dummy')
     for c in ('gamerule respawn_radius 0', f'gamerule spawn_mobs {"false" if SET == "still" else "true"}', 'gamerule advance_weather false', 'weather clear', 'time set noon', 'difficulty hard', f'gamerule advance_time {"true" if SET == "still" else "false"}', f'gamerule random_tick_speed {os.environ.get("SPEED", 30 if SET == "still" else 3)}'): s.cmd(c)
     sitters = []
-    # Somebody sits in a glass box beside each spawner and every second farm, or 45 blocks from each tower.
-    seats = [(i * APART + 20, G + (26 if 'zombie' in k else 4), 8) for i, k in enumerate(SCENES) if 'spawner' in k or i % 2 == 0] if SET == 'still' else [(i * APART + 48, G, 8) for i in range(len(SCENES))]
-    for n, (x, y, z) in enumerate(seats):
+    for n, (x, y, z) in enumerate(SEATS):
         with ws.JOIN:
             ws.javabot.setup('127.0.0.1', ws.PORTS[kind][0], '/tmp/farms', {})
             w = Sitter(f'P{n}', {})
@@ -133,7 +138,7 @@ def run(kind, folder, where, out):
     if SET == 'still': s.cmd(f'forceload add -16 -16 {len(SCENES) * APART + 16} 32')
     for i in range(len(SCENES)):
         while 'passed' not in s.cmd(f'execute if loaded {i * APART + 8} {G} 8'): time.sleep(0.1)
-    for x, y, z in seats: s.cmd(f'fill {x - 1} {y - 1} {z - 1} {x + 1} {y + 2} {z + 1} glass hollow')
+    for x, y, z in SEATS: s.cmd(f'fill {x - 1} {y - 1} {z - 1} {x + 1} {y + 2} {z + 1} glass hollow')
     s.cmd('tick freeze')
     for i in range(len(SCENES)):
         s.cmd(f'execute positioned {i * APART + 8}.5 {G}.0 8.5 run function t:build{i}')
@@ -142,11 +147,20 @@ def run(kind, folder, where, out):
     s.cmd('tick unfreeze')
     now = lambda: int(re.search(r'is (\d+)', s.cmd('time query gametime'))[1])
     began, start = time.time(), now()
-    s.cmd(f'tick sprint {TICKS}')
+    if AWAY:
+        s.cmd('forceload remove all')
+        s.cmd('tick rate 100')
+    else: s.cmd(f'tick sprint {TICKS}')
     while now() < start + TICKS:
         time.sleep(0.5)
         if s.run.poll() is not None: sys.exit(f'{kind} stopped')
     print(kind, 'took', round(time.time() - began), 's', flush=True)
+    if AWAY:
+        while 'has 0 ' not in s.cmd('scoreboard players get clock go'): time.sleep(0.005)
+        s.cmd('scoreboard players set go go 0')
+        s.cmd(f'forceload add -16 -16 {len(SCENES) * APART + 16} 32')
+        for i in range(len(SCENES)):
+            while 'passed' not in s.cmd(f'execute if loaded {i * APART + 8} {G} 8'): time.sleep(0.1)
     s.cmd('tick freeze')
     for i, k in enumerate(SCENES):
         o = out.setdefault(k, collections.Counter())
