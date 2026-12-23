@@ -47,6 +47,8 @@ pub(super) struct Mobs {
     pub grips: BTreeMap<i32, super::structure_clicks::Grips>,
     /// Those that are solid, and what players have to stand on them (`structure_solids.rs`).
     pub solids: super::structure_solids::Solids,
+    /// What they look like from afar (`structure_shades.rs`).
+    pub shades: super::structure_shades::Shades,
     /// The mobs with a shape of their own, and how many client entities each has beside its
     /// own on Java (`mob::body`).
     pub bodies: BTreeMap<i32, i32>,
@@ -92,6 +94,11 @@ pub(super) struct Mobs {
 }
 
 impl Mobs {
+    #[cfg(test)]
+    pub(super) fn all_in_play(&mut self, chunk: (i32, i32)) {
+        self.chunks.insert(chunk, Saved::Loaded { had: false });
+    }
+
     /// The chunks whose entities are in the world, or about to be (in no order).
     pub(super) fn chunks_in_play(&self) -> Vec<(i32, i32)> {
         self.chunks.keys().copied().collect()
@@ -824,6 +831,7 @@ impl Sim {
     pub(super) fn write_mobs(&mut self, shutdown: bool) -> Vec<((i32, i32), Vec<crate::nbt::Compound>)> {
         self.save_trader_data();
         self.save_raids();
+        self.save_shades();
         if self.mobs.chunks.is_empty() && self.mobs.list.is_empty() && self.entities.is_empty() {
             return Vec::new();
         }
@@ -2222,7 +2230,11 @@ impl Sim {
         for id in &gone {
             if let Some(m) = self.mobs.list.remove(id) {
                 // A destroyed mob's scores and team place go with it (commands/scores.rs).
+                let away = self.cmd.saved_away.contains(id);
                 self.scores_mob_gone(*id, m.uuid, m.team.is_some());
+                if !away {
+                    self.mobs.shades.gone(m.uuid);
+                }
             }
         }
         let still = gone.is_empty() && self.mobs.moving.is_empty();
@@ -2249,7 +2261,12 @@ impl Sim {
         for w in &players {
             let seen = self.mobs.seen.entry(w.id).or_default();
             let (mut new, mut lost) = (Vec::new(), Vec::new());
-            let kept: Vec<i32> = private.iter().filter(|(_, by)| !by.contains(&w.uuid)).map(|(id, _)| *id).collect();
+            let mut kept: Vec<i32> = private.iter().filter(|(_, by)| !by.contains(&w.uuid)).map(|(id, _)| *id).collect();
+            if !w.java && !self.mobs.moving.is_empty() {
+                kept.extend(self.mobs.shades.beyond(w, seen));
+                kept.sort_unstable();
+                kept.dedup();
+            }
             w.look(&marks, seen, &kept, &mut now, &mut new, &mut lost);
             std::mem::swap(seen, &mut now);
             if !new.is_empty() {
@@ -2301,6 +2318,7 @@ impl Sim {
         }
         self.track_grips();
         self.track_solids();
+        self.shade_structures(&players);
         self.tell_minds();
         self.track_boss_bars();
     }

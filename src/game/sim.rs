@@ -254,6 +254,9 @@ mod plugin_care;
 mod plugin_items;
 mod plugin_machines;
 mod plugin_mirages;
+mod structure_shades;
+#[cfg(test)]
+mod structure_shade_tests;
 #[cfg(test)]
 mod plugin_mirage_tests;
 mod plugin_names;

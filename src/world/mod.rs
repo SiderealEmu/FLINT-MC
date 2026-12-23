@@ -18,6 +18,7 @@ pub mod made;
 pub mod missing;
 pub mod movers;
 pub mod far;
+mod hollow;
 pub mod flat;
 mod packing;
 pub mod pipeline;
@@ -1399,9 +1400,6 @@ impl World {
     /// Mark the chunks around a player as in use so they stay loaded.
     pub fn keep_loaded(&self, center: ChunkPos, radius: i32) {
         let now = self.now();
-        if let Some(f) = &self.far {
-            f.viewer(center, now);
-        }
         for dz in -radius..=radius {
             for dx in -radius..=radius {
                 let p = ChunkPos { x: center.x + dx, z: center.z + dz };
@@ -2060,7 +2058,7 @@ impl World {
         let now = self.now();
         let mut n = 0;
         if let Some(f) = &self.far {
-            f.evict(now);
+            f.evict(self.views.all().iter().map(|v| (v.center, v.far)), now);
         }
         if let Some(p) = self.gen_pipeline() {
             p.tidy();
@@ -2112,7 +2110,7 @@ impl World {
                 }
             }
         }
-        n
+        n + self.far.as_ref().map_or(0, |f| f.stow(now, ENCODED_SECS))
     }
 
     /// Give memory that was freed back to the system: what other threads freed of the chunks

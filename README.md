@@ -17,15 +17,15 @@ Flint is a Minecraft server built from scratch in Rust. It is made to use as lit
 memory and bandwidth as possible. Java Edition and Bedrock Edition players join the same
 world directly, with no proxy and no plugins needed.
 
-Flint runs on Windows, macOS and Linux as a single small file (about 2 MB). You don't need
-to install Java.
+Flint runs on Windows, macOS and Linux as a single file (about 50 MB). You don't need to
+install Java.
 
 Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
 
 ## Why Flint?
 
-- **Light on resources.** An idle Flint server uses about 21 MB of memory, where vanilla
-  uses about 1 GB.
+- **Light on resources.** Flint needs a fraction of the memory and CPU that vanilla and Paper
+  use for the same players (numbers below).
 - **Fast.** It starts in a fraction of a second, and players join in a few milliseconds.
 - **One world for everyone.** Java and Bedrock players see each other, chat and build
   together, and see each other's skins ([how](docs/skins.md)).
@@ -56,15 +56,20 @@ Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
   the new version fails to start, the old one just carries on. See
   [live updates](docs/live-updates.md).
 
-| | Flint | Vanilla | Paper |
-|---|---:|---:|---:|
-| Startup time | **0.02 s** | 7.6 s | 14.3 s |
-| Memory when idle | **21 MB** | 1,021 MB | 1,417 MB |
-| CPU with 100 players | **7.4 %** | 180.6 % | 242.3 % |
+<!-- benchmark:start (written by bench/compare.py) -->
+| | Flint | Vanilla | Paper | Pumpkin |
+|---|---:|---:|---:|---:|
+| Starting up with a new world | 0.97 s | 11.2 s | 15.6 s | **0.14 s** |
+| Memory with nobody online | **77 MB** | 1,083 MB | 1,406 MB | 78 MB |
+| CPU with 100 players | **25 %** | 336 % | 313 % | 177 % |
+| Memory with 100 players | **245 MB** | 1,685 MB | 1,866 MB | 550 MB |
+| Time per game tick with 100 players | **6.7 ms** | 80.9 ms | 51.2 ms | 28.9 ms |
+| CPU with 10 players flying over new land | 225 % | 311 % | 199 % | **194 %** |
 
-These numbers are from December 2026, when Flint did less of the vanilla game than it does
-now, so treat them as an early preview. The [technical details](docs/technical.md) explain
-how they were measured.
+Measured on December 23, 2026 with bots on a normal world; 100 % CPU is one
+core fully busy. Flint does not do everything vanilla does yet. The [benchmark page](docs/benchmarks.md)
+is updated every week and has more numbers and how they are measured.
+<!-- benchmark:end -->
 
 ## Where it's at
 
@@ -122,6 +127,8 @@ players stay connected) were on this list and are done.
 
 ## Learn more
 
+- [Benchmarks](docs/benchmarks.md): Flint next to vanilla, Paper and Pumpkin, measured again
+  every week.
 - [Technical details](docs/technical.md): performance, how Flint works, how it's tested, all
   settings and the repository layout.
 - [Live updates](docs/live-updates.md): updating a running server without disconnecting
