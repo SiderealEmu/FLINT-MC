@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.85.0;
+package flint:plugin@0.86.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3164,6 +3164,11 @@ interface types {
         offers: list<string>,
         /// When it is asked about what happens in the game, compared to other plugins.
         asked: asked,
+        /// Where newer versions of it are, for `/plugins updates` and `/plugins update`:
+        /// `github:owner/name` (the newest release there, with the plugin's file `<id>.wasm`), or
+        /// the https address of a small file that names the newest version (see "Newer versions"
+        /// in the guide) or of the plugin's file itself. Empty: nobody says.
+        updates: string,
     }
 
     /// Another plugin that a plugin needs or can use.
@@ -3582,7 +3587,9 @@ interface server {
 
     /// Ask a player something. The answer arrives as `on-form-response`, with the number
     /// this returns. A player has one form at a time: a new one closes the one before
-    /// (which is answered `closed`). An error says what is wrong with the form.
+    /// (which is answered `closed`). On Bedrock it also closes the chest or menu that was
+    /// open (`on-menu-close`); Java shows it over that. An error says what is wrong with
+    /// the form.
     show-form: func(player: s32, form: form) -> result<u32, string>;
     /// Close the form this plugin is showing the player (answered `closed`).
     close-form: func(player: s32);
@@ -4859,6 +4866,10 @@ interface events {
     on-experience: func(player: player, points: u32) -> experience-outcome;
     /// A player pressed the swap-hands key. Can be cancelled (a handy menu key).
     on-swap-hands: func(player: player) -> outcome;
+    /// A Bedrock player does an emote (`emote` is the number the game knows it by, a UUID),
+    /// a button that can open a menu too. Can be cancelled: then nobody else sees it, but
+    /// their own game has begun to play it already. Java Edition has no emotes.
+    on-emote: func(player: player, emote: string) -> outcome;
     /// A player is dropping an item from their inventory. Can be cancelled (they keep it).
     on-drop-item: func(player: player, item: item-stack) -> outcome;
     /// A player is picking up a dropped item (`entity` is the item on the ground). Can
@@ -5052,8 +5063,10 @@ interface events {
     /// what it was shot with is not given back. Comes after its `on-entity-spawn`.
     on-launch: func(projectile: entity, shooter: entity) -> outcome;
     /// A projectile (an arrow, trident, snowball, egg, potion, fireball, wind charge...)
-    /// hit a block or an entity; `shooter` is the entity id of who shot or threw it.
-    /// Plugins only hear of it (cancel the damage in `on-entity-damage` or `on-damage`).
+    /// hit a block or an entity; `shooter` is the entity id of who shot or threw it. Can be
+    /// cancelled: it flies on through that entity as if nobody were there, or the block does
+    /// nothing (a target gives no signal, a bell does not ring, a pot does not break, TNT is not
+    /// lit; the projectile still ends there).
     on-projectile-hit: func(projectile: entity, shooter: option<s32>, hit: projectile-hit) -> outcome;
     /// A player or another entity is about to go through a portal: a nether portal, an
     /// end portal or an end gateway (`to` is then the same dimension). A player comes as

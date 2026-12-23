@@ -1301,6 +1301,8 @@ pub struct Mob {
     pub yaw: f32,
     pub pitch: f32,
     pub old_yaw: f32,
+    /// The head's yaw and the pitch before this tick (`yHeadRotO`, `xRotO`); no head's before the first one.
+    pub old_look: [f32; 2],
     pub head_yaw: f32,
     pub body_yaw: f32,
     pub on_ground: bool,
@@ -1508,7 +1510,7 @@ pub struct Mob {
 
 // (Every field: a new one goes in here too.)
 crate::clone_fields!(Mob {
-    id, uuid, ty, t, own, body, missing_own, errand, hunt, stays_until, rng, pos, listed, old_pos, last_known_pos, known_speed, vel, yaw, pitch, old_yaw,
+    id, uuid, ty, t, own, body, missing_own, errand, hunt, stays_until, rng, pos, listed, old_pos, last_known_pos, known_speed, vel, yaw, pitch, old_yaw, old_look,
     head_yaw, body_yaw, on_ground, h_collision, v_collision, v_collision_below, minor_h_collision, fall_distance, support, on_ground_no_blocks,
     stuck, water, lava, in_powder_snow, move_dist, fly_dist, next_step, crystal_intensity, last_crystal_tick, was_in_powder_snow, swimming,
     sprinting, crouching, moves, no_physics, fitted, solid, jumping, no_jump_delay, xxa, yya, zza, speed, health, absorption, dead, death_time,
@@ -1694,6 +1696,7 @@ impl Mob {
             yaw: 0.0,
             pitch: 0.0,
             old_yaw: 0.0,
+            old_look: [0.0; 2],
             head_yaw: 0.0,
             body_yaw: 0.0,
             on_ground: false,

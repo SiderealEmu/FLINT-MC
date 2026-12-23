@@ -58,6 +58,8 @@ const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
 const EYE: f64 = 1.62001;
 /// When the animations of a fox that holds a display are played a second time.
 const REPLAY: Duration = Duration::from_millis(1000);
+/// Emotes that come faster than this are left out: everybody near is sent each.
+const EMOTE_EVERY: Duration = Duration::from_millis(500);
 /// A batch that others' compressed parts go into has its own packets as they are up to this size.
 const STORED_BELOW: usize = 100;
 
@@ -287,6 +289,7 @@ struct Conn {
     pos: Pos,
     radius: i32,
     sneaking: bool,
+    last_emote: Option<std::time::Instant>,
     center: Option<ChunkPos>,
     loaded: FxHashSet<ChunkPos>,
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
@@ -620,6 +623,7 @@ impl Conn {
             pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
             radius,
             sneaking: false,
+            last_emote: None,
             center: None,
             loaded: Default::default(),
             far_sent: FxHashSet::default(),
@@ -1509,6 +1513,18 @@ impl Conn {
                     r.f32_le().map_err(derr)?;
                     let source = if r.bool().map_err(derr)? { swing_source(r.str(32).map_err(derr)?) } else { "" };
                     self.game.send(ToGame::SwingFor { id: self.id, source });
+                }
+            }
+            // (Whose it is stands in it too, but this client plays only this player.)
+            (Stage::Playing, EMOTE) => {
+                r.uvar64().map_err(derr)?;
+                let id = r.str(64).map_err(derr)?.to_string();
+                let ticks = r.uvar().map_err(derr)?;
+                let (_xuid, _platform) = (r.str(64).map_err(derr)?, r.str(256).map_err(derr)?);
+                let quiet = r.u8().map_err(derr)? & EMOTE_MUTE_CHAT != 0;
+                if uuid::Uuid::try_parse(&id).is_ok() && self.last_emote.is_none_or(|t| t.elapsed() >= EMOTE_EVERY) {
+                    self.last_emote = Some(std::time::Instant::now());
+                    self.game.send(ToGame::Emote { id: self.id, emote: crate::game::Emote { id: id.into(), ticks, quiet } });
                 }
             }
             (Stage::Playing, BLOCK_ACTOR_DATA | BOOK_EDIT | LECTERN_UPDATE) => {
@@ -2569,6 +2585,21 @@ impl Conn {
                 b.str(source);
             }
             b.u8(offhand as u8);
+        });
+    }
+
+    /// Someone else's emote. (Everyone's own client plays its own.)
+    fn emote_event(&mut self, id: i32, emote: &crate::game::Emote) {
+        if id == self.id || !self.others.contains_key(&id) || self.stage != Stage::Playing {
+            return;
+        }
+        self.send(EMOTE, |b| {
+            b.uvar64(id as u64);
+            b.str(&emote.id);
+            b.uvar(emote.ticks);
+            b.str(""); // xuid
+            b.str(""); // platform id
+            b.u8(EMOTE_SERVER_SIDE | if emote.quiet { EMOTE_MUTE_CHAT } else { 0 });
         });
     }
 
@@ -3777,6 +3808,7 @@ impl Conn {
             Event::BreakProgress { by, x, y, z, stage, ticks } => self.break_progress(*by, *x, *y, *z, *stage, *ticks),
             Event::Swing { id, offhand, .. } => self.swing_event(*id, "", false, *offhand),
             Event::SwingFor { id, source, own } => self.swing_event(*id, source, *own, false),
+            Event::Emote { id, emote } => self.emote_event(*id, emote),
             _ => {}
         }
     }

@@ -30,7 +30,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.85.0";
+pub const API_VERSION: &str = "0.86.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -48,6 +48,8 @@ fn now_tick() -> u64 {
 /// A plugin's store data: its sandbox, and what it registered.
 pub struct State {
     id: String,
+    /// The version of the plugin API it was built for (the 85 of 0.85), when that is an older one.
+    older: Option<u32>,
     host: HostPtr,
     /// Who ran the command being handled (for `reply`).
     sender: Option<CommandSender>,
@@ -170,6 +172,7 @@ impl State {
             let_off: Duration::ZERO,
             others: Duration::ZERO,
             id: id.to_string(),
+            older: None,
             host: HostPtr::default(),
             sender: None,
             wasi,
@@ -655,6 +658,15 @@ impl Ready {
         Some(Ready { engine, found, code, broken, plan, took: started.elapsed() })
     }
 
+    /// Who the plugin in this file is, once it is known that it runs here. Its code is kept for
+    /// when it is put to use.
+    pub fn look_at(s: &Settings, file: &std::path::Path) -> Result<PluginInfo, String> {
+        let engine = engine().map_err(|e| format!("cannot start the WebAssembly engine: {e}"))?;
+        let linker = linker(&engine).map_err(|e| e.to_string())?;
+        let code = compiled::component(&engine, file, &s.code_folder)?;
+        identify(&engine, &linker, &code, s).map(|(_, info, _)| info)
+    }
+
     /// What becomes of each plugin file, a line for each, and whether every one that is to run does.
     pub fn report(&self) -> (Vec<String>, bool) {
         let mut out = Vec::new();
@@ -751,6 +763,7 @@ impl Runtime {
                         Some(fit::Held::Copy(_)) | None => {}
                     }
                     (p.modified, p.older) = (*modified, older.clone());
+                    p.store.data_mut().older = older.as_ref().and_then(|v| v.split('.').nth(1)?.parse().ok());
                     place.insert(i, plugins.len());
                     plugins.push(p);
                 }
@@ -1759,8 +1772,12 @@ impl Runtime {
         self.ask(host, Ev::BookSign, |b, s| b.flint_plugin_events().call_on_book_sign(s, player, title, pages))
     }
 
-    pub fn on_projectile_hit(&mut self, host: &mut (dyn Host + 'static), projectile: &Entity, shooter: Option<i32>, hit: &ProjectileHit) {
-        self.tell(host, Ev::ProjectileHit, |b, s| b.flint_plugin_events().call_on_projectile_hit(s, projectile, shooter, hit));
+    pub fn on_projectile_hit(&mut self, host: &mut (dyn Host + 'static), projectile: &Entity, shooter: Option<i32>, hit: &ProjectileHit) -> bool {
+        self.ask(host, Ev::ProjectileHit, |b, s| {
+            let said = b.flint_plugin_events().call_on_projectile_hit(&mut *s, projectile, shooter, hit)?;
+            // (There was nothing to cancel before API 0.86.)
+            Ok(if said == Outcome::Cancel && s.data().older.is_some_and(|v| v < 86) { Outcome::Allow } else { said })
+        })
     }
 
     pub fn on_portal(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, to: Dimension) -> bool {
@@ -1805,6 +1822,10 @@ impl Runtime {
 
     pub fn on_swap_hands(&mut self, host: &mut (dyn Host + 'static), player: &Player) -> bool {
         self.ask(host, Ev::SwapHands, |b, s| b.flint_plugin_events().call_on_swap_hands(s, player))
+    }
+
+    pub fn on_emote(&mut self, host: &mut (dyn Host + 'static), player: &Player, emote: &str) -> bool {
+        self.ask(host, Ev::Emote, |b, s| b.flint_plugin_events().call_on_emote(s, player, emote))
     }
 
     pub fn on_drop_item(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack) -> bool {

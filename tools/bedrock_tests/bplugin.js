@@ -2240,7 +2240,30 @@ async function shop(c, run) {
   r = await request([{ type_id: 'take', legacy_type_id: 0, count: 1, source: slot('container', 11, 0), destination: slot('cursor', 0, 0) }])
   check('a menu in place of another waits for the game to be done with the first', before === 0 && next.window_id !== undefined && next.window_id !== last.window_id && !(c.got.container_close || []).some(p => p.window_id === next.window_id),
     before + ' ' + short(next) + ' ' + short(c.got.container_close))
+
+  // A form in place of a menu: the game shows none while a chest is open, so the menu closes
+  // first and the form comes when the game has answered that.
+  clear(); c.got.text = []; c.got.modal_form_request = []
+  await run('/kits', 200)
+  const gone = (c.got.container_close || []).map(p => [p.window_id, p.server])
+  const soon = (c.got.modal_form_request || []).length
+  const told = (c.got.text || []).some(t => t.message.includes('Come again'))
   c.queue('container_close', { window_id: next.window_id, window_type: 'container', server: false })
+  await sleep(200)
+  const form = (c.got.modal_form_request || [])[0] || {}
+  check('a form closes the menu, which the plugin hears, and comes when the game is done with it', short(gone) === short([[next.window_id, true]]) && told && soon === 0 && c.got.modal_form_request.length === 1,
+    short(gone) + ' ' + told + ' ' + soon + ' ' + short(form))
+  c.queue('modal_form_response', { form_id: form.form_id || 0, has_response_data: false, has_cancel_reason: true, cancel_reason: 'closed' })
+  await sleep(300)
+  // The same for a game that does not answer the close: the form is not lost.
+  clear()
+  await run('/shop', 600)
+  const third = (c.got.container_open || [])[0] || {}
+  c.got.modal_form_request = []
+  await run('/kits', 1200)
+  const alone = c.got.modal_form_request || []
+  check('a form comes all the same when the game does not say that the menu is closed', third.window_id !== undefined && alone.length === 1, short(third) + ' ' + alone.length)
+  c.queue('modal_form_response', { form_id: (alone[0] || {}).form_id || 0, has_response_data: false, has_cancel_reason: true, cancel_reason: 'closed' })
   await sleep(300)
 }
 
@@ -2680,6 +2703,13 @@ async function news(c, run, eye, me) {
 
   const slots = [...await during(() => hold(6)), ...await during(() => hold(0))]
   check('it hears of the slot in a Bedrock hand', JSON.stringify(slots) === '["BedPlug turns from slot 0 to 6","BedPlug turns from slot 6 to 0"]', short(slots))
+
+  // An emote (API 0.86). Its own player's game plays it; the server sends it back to nobody.
+  c.got.emote = []
+  const emotes = () => c.queue('emote', { entity_id: me, emote_id: '4c8ae710-df2e-47cd-814d-cc7bf21a3d67', emote_length_ticks: 60, xuid: '', platform_id: '', flags: 0 })
+  const danced = await during(emotes)
+  await run('/herald forbid emotes'); const still = await during(emotes); await run('/herald allow emotes')
+  check('it hears of an emote', JSON.stringify([danced, still]) === '[["BedPlug does an emote"],["BedPlug does an emote, but that is forbidden"]]' && !(c.got.emote || []).length, short([danced, still]))
 
   // A click (or tap) at nothing, which the game reports as such.
   await run('/item replace entity BedPlug weapon.mainhand with minecraft:stick')

@@ -1235,6 +1235,10 @@ what it sends.
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
   A clock runs during each call (`src/plugin/times.rs`): `/plugins times` adds up the last
   1,200 ticks, and a plugin that waits for another one's answer is not charged for it.
+  `/plugins get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub's releases or a web
+  site on a thread of their own, and load, check and compile the file there; the game only moves
+  files and keeps the version before. Addresses a plugin or a list names lead out into the internet
+  by https and nowhere else.
   Which plugins run together, and in which order, is worked out by Flint
   (`src/plugin/fit.rs`) from what each says about itself: the plugins it needs or can use
   with their versions, what it does not go with, what it offers, and whether it wants to be
@@ -1399,6 +1403,7 @@ job_seconds = 60          # longest one of them may take
 require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
 watch = false             # true: load the plugins again when a file in the folder changes (for whoever writes one)
+downloads = "console"     # who installs plugins from the network (/plugins get): console | operators | nobody
 
 [plugins.web]             # where a plugin may show its web site, by plugin id (nowhere by default)
 # maps = "0.0.0.0:8123"

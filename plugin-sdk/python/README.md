@@ -64,7 +64,8 @@ def keep_gold(player, pos, block):
 
 The plugin's id, version, description and authors come from `[project]` in `pyproject.toml`. What players see it called,
 and `needs`, `clashes`, `offers` and `asked` (see [Plugins that go together](../README.md#plugins-that-go-together)) are said
-with `about(name="Rubies", needs=["bank"])`. It starts with `plugin.py` or `main.py`, or with the module that
+with `about(name="Rubies", needs=["bank"])`, and so is `updates`, where [newer versions](../README.md#newer-versions-of-your-plugin)
+are. It starts with `plugin.py` or `main.py`, or with the module that
 `[tool.flint] main = "..."` names, and may have as many other files and packages as you like. A single file can be built
 too: `flint-plugin build ruby.py`.
 

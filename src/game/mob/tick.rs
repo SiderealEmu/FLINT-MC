@@ -28,6 +28,7 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     // setOldPosAndRot, tickCount++
     m.old_pos = m.pos;
     m.old_yaw = m.yaw;
+    m.old_look = [m.head_yaw, m.pitch];
     m.age = m.age.wrapping_add(1);
     m.spared -= (m.spared > 0) as i32;
     // Displays, interactions and markers have an empty tick: they only grow older.
