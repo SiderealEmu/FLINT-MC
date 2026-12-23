@@ -25,7 +25,7 @@ fn seen(s: &mut Sim, rx: &mut Rx) -> Vec<String> {
         .filter_map(|e| match &**e {
             Event::PlayerJoined(p) => Some(format!("+{}", p.id)),
             Event::PlayerLeft { id, .. } => Some(format!("-{id}")),
-            Event::PlayerShown(p) => Some(format!("body {} in mode {}", p.id, p.gamemode)),
+            Event::PlayerShown(p, _) => Some(format!("body {} in mode {}", p.id, p.gamemode)),
             Event::PlayersHidden(l) => Some(format!("no body {l:?}")),
             Event::PlayerSkin { player, .. } => Some(format!("skin {}", player.id)),
             Event::Cmd(c) if matches!(&**c, command_out::CmdEvent::PlayerGameMode { .. }) => Some("game mode".into()),

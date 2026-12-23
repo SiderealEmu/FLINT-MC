@@ -101,6 +101,7 @@ pub(super) fn note_move(p: &mut Player, old: Pos, pos: Pos, tick: u64) {
         let power = p.attr_values[19] + boost; // jump_strength
         let m = &mut p.melee;
         m.server_vel[1] = m.server_vel[1].max(power);
+        p.tracker.force = true;
         if p.sprinting {
             let r = (pos.yaw as f64).to_radians();
             m.server_vel[0] -= r.sin() * 0.2;
@@ -319,7 +320,14 @@ impl Sim {
         a.add_exhaustion(0.1);
         if h.knock_extra() > 0.0 {
             (a.melee.server_vel[0], a.melee.server_vel[2]) = (a.melee.server_vel[0] * 0.6, a.melee.server_vel[2] * 0.6);
+            // (A Java client stops too, and says so; a Bedrock player runs on.)
+            if a.sprinting && a.snap.edition == Edition::Java {
+                a.sprinting = false;
+                a.refresh_attrs();
+                self.plugin_sprint(id, false);
+            }
         }
+        let Some(a) = self.players.get(&id) else { return };
         let slot = a.inv.selected;
         self.weapon_landed(id, slot, &h.weapon, h.lives, h.survival);
     }

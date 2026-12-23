@@ -449,7 +449,13 @@ impl Sim {
         let vel = [m.vel[0] + push[0], m.vel[1] + push[1], m.vel[2] + push[2]];
         match m.controller.filter(|_| !m.controlled_by_mob).and_then(|p| self.players.get(&p)) {
             Some(p) => p.send(Event::MountImpulse { id, push, vel }),
-            None => self.set_entity_velocity(id, vel),
+            // (`Entity.push`: told with where it is, and not again as a hit's motion is.)
+            None => {
+                // (`Shulker.setDeltaMovement` does nothing.)
+                if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| m.ty != ty::SHULKER) {
+                    (m.vel, m.tracker.force) = (vel, true);
+                }
+            }
         }
     }
 

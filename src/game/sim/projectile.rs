@@ -1342,7 +1342,7 @@ impl Sim {
                     let hurt = combat::hurt(mm, cx, d, amount);
                     if hurt && push != [0.0; 3] {
                         mm.vel = add(mm.vel, push);
-                        mm.tracker.sync_velocity = true;
+                        mm.tracker.force = true;
                     }
                     hurt
                 })
@@ -1492,7 +1492,7 @@ impl Sim {
             self.push_player(t.id, push, false);
         } else if let Some(mm) = self.mobs.list.get_mut(&t.id) {
             mm.vel = add(mm.vel, push);
-            mm.tracker.sync_velocity = true;
+            mm.tracker.force = true;
         }
     }
 
@@ -1610,7 +1610,7 @@ impl Sim {
         }
         if let Some(v) = look {
             o.vel = v;
-            o.tracker.sync_velocity = true;
+            o.tracker.force = true;
             o.mark_moved();
         }
         pj::set_owner(o, owner);

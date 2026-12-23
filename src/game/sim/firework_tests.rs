@@ -205,11 +205,12 @@ fn elytra_glide_only_in_the_air_and_wear_down_each_second() {
     drain(&mut rx);
     s.player_glide(id, true);
     assert!(!s.players[&id].fall_flying);
-    assert!(drain(&mut rx).iter().any(|e| matches!(&**e, Event::Look { id: i, look } if *i == id && !look.gliding)), "the client is told to stop");
+    s.tell_of_players();
+    assert!(drain(&mut rx).iter().any(|e| matches!(&**e, Event::LookAgain { id: i, look } if *i == id && !look.gliding)), "the client is told to stop");
     airborne(&mut s, id, -40.0);
     s.player_glide(id, true);
     assert!(s.players[&id].fall_flying, "gliding");
-    s.flush();
+    s.tell_of_players();
     assert!(s.players[&id].snap.look.gliding, "others see it");
     s.players.get_mut(&id).unwrap().fall_distance = 15.0;
     for _ in 0..20 {

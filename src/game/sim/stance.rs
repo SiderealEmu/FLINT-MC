@@ -5,14 +5,36 @@
 
 use super::*;
 use crate::data::behavior::{LAVA, WATER};
-use crate::game::collide::Who;
 use crate::game::mob::fluid::SWIMMABLE;
-use crate::game::mob::view::{Region, has_collision_for};
+use super::player_moves::Walls;
 use crate::game::physics::Aabb;
 use crate::game::stance::{self, Stance, pose};
 
+impl Player {
+    /// What others are shown (`stance_shown`): the keys the client pressed since the player's
+    /// last turn, with the swimming and the pose that turn came to. Vanilla's tracker sends
+    /// them before the player's own tick.
+    pub(super) fn show_stance(&mut self) {
+        // Lying down in a bed and getting up set the pose at once (`startSleeping`,
+        // `stopSleeping`), sent with the bed.
+        let pose = if self.sleep.bed.is_some() {
+            pose::SLEEPING
+        } else if self.stance.pose == pose::SLEEPING {
+            pose::STANDING
+        } else {
+            self.stance.pose
+        };
+        let keys = if self.dead { (self.stance.crouching, self.stance.sprinting) } else { (self.env.sneaking, self.sprinting) };
+        let shown = Stance { crouching: keys.0, sprinting: keys.1, pose, ..self.stance };
+        if self.stance_shown != shown {
+            self.stance_shown = shown;
+            self.effects_dirty = true;
+        }
+    }
+}
+
 impl Sim {
-    /// One tick of a player's stance; a change goes out with the player's look.
+    /// One tick of a player's stance; a change goes out with the player's look in the next.
     pub(in crate::game::sim) fn stance_tick(&mut self, id: i32) {
         let Some(p) = self.players.get(&id) else { return };
         // (`hasClientLoaded`: the keys of someone on the death screen are not heard; the body
@@ -56,12 +78,12 @@ impl Sim {
         };
         // `updatePlayerPose`: a pose the player doesn't fit in gives way to crouching, then
         // to crawling; with no room even to crawl the pose stays as it was.
-        let who = Who::player(p);
+        let walls = self.walls_for(p);
         let scale = p.attr(crate::game::attribute::SCALE);
         // (On Java's server that is asked where the server's own moving of the player took it in
         // this tick, before it goes back to where the client says it is.)
         let there = if p.snap.edition == crate::game::Edition::Java { std::array::from_fn(|i| at[i] + p.melee.slid[i]) } else { at };
-        let fits = |p: u8| self.player_fits(&who, there, p, scale, slack);
+        let fits = |p: u8| player_fits(&walls, there, p, scale, slack);
         let mut new_pose = p.stance.pose;
         if fits(pose::SWIMMING) {
             new_pose = if p.gamemode == 3 || passenger || fits(desired) {
@@ -78,35 +100,22 @@ impl Sim {
         let wait = if p.snap.edition == crate::game::Edition::Bedrock { 20 } else { 1 };
         let moving = p.move_tick != 0 && self.tick.saturating_sub(p.move_tick) <= wait;
         let now = Stance { crouching: sneaking, sprinting, swimming, pose: new_pose, moving };
-        // Vanilla's tracker sends the keys the client pressed before the player's tick works
-        // out swimming and the pose, which go out on the next tick: what was worked out last
-        // tick shows now.
-        // Lying down in a bed and getting up set the pose at once (`startSleeping`,
-        // `stopSleeping`), sent with the bed.
-        let shown_pose = if p.sleep.bed.is_some() {
-            pose::SLEEPING
-        } else if p.stance.pose == pose::SLEEPING {
-            pose::STANDING
-        } else {
-            p.stance.pose
-        };
-        let shown = Stance { swimming: p.stance.swimming, pose: shown_pose, ..now };
-        let Some(p) = self.players.get_mut(&id) else { return };
-        p.stance = now;
-        if p.stance_shown != shown {
-            p.stance_shown = shown;
-            p.effects_dirty = true;
+        if let Some(p) = self.players.get_mut(&id) {
+            if p.stance.pose != now.pose {
+                p.scale_now = scale;
+            }
+            p.stance = now;
         }
     }
 
-    /// `canPlayerFitWithinBlocksAndEntitiesWhen`, blocks only: the box of `pose` at `at`
-    /// (shrunk by 1.0E-7, and by `slack` more) touches no block.
-    fn player_fits(&self, who: &Who, at: [f64; 3], p: u8, scale: f64, slack: f64) -> bool {
-        let e = 1.0e-7 + slack;
-        let b = Aabb::at(at, stance::width(p) * scale, stance::height(p) * scale);
-        let b = Aabb { min: [b.min[0] + e, b.min[1] + e, b.min[2] + e], max: [b.max[0] - e, b.max[1] - e, b.max[2] - e] };
-        !has_collision_for(&Region::new(&self.world), who, &b)
-    }
+}
+
+/// `canPlayerFitWithinBlocksAndEntitiesWhen`: the box of `pose` at `at` (shrunk by 1.0E-7, and
+/// by `slack` more) touches no block, no boat or the like, and not the world border.
+fn player_fits(walls: &Walls, at: [f64; 3], p: u8, scale: f64, slack: f64) -> bool {
+    let e = 1.0e-7 + slack;
+    let b = Aabb::at(at, stance::width(p) * scale, stance::height(p) * scale);
+    walls.free(&Aabb { min: b.min.map(|v| v + e), max: b.max.map(|v| v - e) })
 }
 
 #[cfg(test)]
@@ -153,8 +162,8 @@ mod tests {
         let mut step = |s: &mut crate::game::sim::Sim| {
             let mut seen_now = Vec::new();
             for _ in 0..2 {
+                s.tell_of_players();
                 s.stance_tick(id);
-                s.flush();
                 while let Ok(e) = seen.try_recv() {
                     if let Event::Look { id: i, look } = &*e {
                         if *i == id {

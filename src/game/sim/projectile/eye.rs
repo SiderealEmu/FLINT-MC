@@ -40,7 +40,6 @@ impl Sim {
         let to = add(m.pos, m.vel);
         if let Some(t) = pj::proj(m).and_then(|p| p.signal) {
             m.vel = eye_motion(m.vel, to, t);
-            m.tracker.sync_velocity = true;
         }
         m.pos = to;
         let p = pj::proj_mut(m).unwrap();

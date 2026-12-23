@@ -2,7 +2,7 @@
 //! the vanilla server's (tools/steps_bot.py plays the same against either).
 
 use super::environment_tests::join;
-use super::redstone_tests::{TestSim, sim, stack};
+use super::redstone_tests::{TestSim, sim, st, stack};
 use super::*;
 
 const G0: f64 = 0.08 * 0.98_f32 as f64;
@@ -104,8 +104,8 @@ fn the_server_feels_gravity_for_a_player() {
     w.tick(1);
     assert!(w.t.players[&w.a].melee.grounded);
     assert!(close(w.vel()[1], -G0));
-    // Riding, nothing is left but the pull of its own tick.
-    w.t.players.get_mut(&w.a).unwrap().melee.server_vel = [1.0; 3];
+    // Riding (`rideTick` stopped it before) there is the pull of its own tick.
+    w.t.players.get_mut(&w.a).unwrap().melee.server_vel = [0.0; 3];
     w.t.players.get_mut(&w.a).unwrap().vehicle = Some(999);
     w.t.player_server_motion(w.a);
     assert!(w.vel()[0] == 0.0 && close(w.vel()[1], -G0) && w.vel()[2] == 0.0);
@@ -314,7 +314,7 @@ fn hurts_push_players_or_stop_them_short() {
     // The speed sent, along the ground and up.
     let hit = |w: &mut Two, kind: DamageKind, attacker: Option<i32>, amount: f32| {
         w.t.hurt(w.a, amount, kind, attacker, 0.0);
-        w.t.tell_speeds();
+        w.t.tell_of_players();
         let mut sent = Vec::new();
         while let Ok(e) = w.own.try_recv() {
             if let Event::Velocity(v) = *e {
@@ -362,4 +362,68 @@ fn hurts_push_players_or_stop_them_short() {
     assert_eq!(hit(&mut w, OnFire, None, 1.0), None);
     rest(&mut w);
     assert!(hit(&mut w, MobAttack, Some(by), 1.0).is_some());
+}
+
+/// Who only claims to stand in the air does not jump from there: by then the server's own move
+/// found nothing below.
+#[test]
+fn nobody_jumps_off_the_air() {
+    let mut s = sim("motion-air-jump");
+    let (id, _rx) = join(&mut s, [0.5, -50.0, 0.5]);
+    s.run_tick();
+    let at = |y: f64, yaw: f32, on_ground: bool| Pos { x: 0.5, y, z: 0.5, yaw, pitch: 0.0, on_ground };
+    for (y, yaw, ground) in [(-50.0, 0.0, true), (-50.0, 10.0, true), (-49.8, 10.0, false)] {
+        s.moved(id, at(y, yaw, ground));
+        assert!(!s.players[&id].tracker.force, "{y} {ground}");
+        s.run_tick();
+    }
+}
+
+/// Somebody the server moves without a word on their speed goes on as their client last moved
+/// them, not as the server's copy fell (`PositionMoveRotation.of`: `getKnownMovement`).
+#[test]
+fn a_nudge_keeps_the_way_the_client_went() {
+    let mut s = sim("motion-nudge");
+    let (id, _rx) = join(&mut s, [0.5, -50.0, 0.5]);
+    s.run_tick();
+    s.moved(id, Pos { x: 0.7, y: -50.0, z: 0.25, yaw: 0.0, pitch: 0.0, on_ground: false });
+    s.players.get_mut(&id).unwrap().melee.server_vel = [0.0, -0.9, 0.0];
+    s.teleport_ent(id, [3.0, -50.0, 0.5], None);
+    let v = s.players[&id].melee.server_vel;
+    assert!((v[0] - 0.2).abs() < 1.0e-9 && v[1] == 0.0 && (v[2] + 0.25).abs() < 1.0e-9, "{v:?}");
+    // Put somewhere for good they stop.
+    s.teleport_ent(id, [3.0, -50.0, 0.5], Some([0.0, 0.0]));
+    assert_eq!(s.players[&id].melee.server_vel, [0.0; 3]);
+}
+
+/// A jump into a wall is a jump, though the player is put back.
+#[test]
+fn a_refused_jump_is_told() {
+    let mut s = sim("motion-refused");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.set_gamemode(id, 0);
+    s.set_block(0, -58, 0, st("stone", &[]), false);
+    (0..3).for_each(|_| s.run_tick());
+    let at = |y: f64, on_ground: bool| Pos { x: 0.5, y, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground };
+    s.moved(id, at(-60.0, true));
+    s.run_tick();
+    assert!(s.players[&id].melee.grounded);
+    s.moved(id, at(-59.0, false));
+    let p = &s.players[&id];
+    assert_eq!(p.snap.pos.y, -60.0);
+    assert!(p.tracker.force && !p.melee.grounded);
+}
+
+/// A spectator stands on nothing, whatever its client says.
+#[test]
+fn a_spectator_never_jumps() {
+    let mut s = sim("motion-spectator");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.set_gamemode(id, 3);
+    s.run_tick();
+    let at = |y: f64, on_ground: bool| Pos { x: 0.5, y, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground };
+    s.moved(id, at(-60.0, true));
+    s.run_tick();
+    s.moved(id, at(-59.6, false));
+    assert!(!s.players[&id].tracker.force);
 }

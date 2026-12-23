@@ -195,7 +195,7 @@ impl Sim {
         }
         if m.passengers.is_empty() {
             m.vel = [m.vel[0] + ours[0], m.vel[1], m.vel[2] + ours[1]];
-            m.tracker.sync_velocity = true;
+            m.tracker.force = true;
         }
     }
 

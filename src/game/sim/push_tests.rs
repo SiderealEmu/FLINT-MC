@@ -109,6 +109,8 @@ fn a_player_is_as_big_as_its_pose_and_its_scale() {
         let pl = t.players.get_mut(&p).unwrap();
         pl.stance.pose = pose;
         t.console_command(&format!("attribute p1000 minecraft:scale base set {scale}"), false);
+        // (The size follows at the end of the player's tick.)
+        t.players.get_mut(&p).unwrap().fit_health();
         let pl = &t.players[&p];
         [pl.width(), pl.height(), pl.eye_height()].map(|v| (v * 1000.0).round() / 1000.0)
     };

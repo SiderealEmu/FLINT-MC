@@ -317,14 +317,16 @@ pub struct EntitySnapshot {
     pub kind: EntityKind,
 }
 
-/// Where Java viewers of an item, orb, falling block or lit TNT were last told it is
-/// (sim/light_tracker.rs).
+/// Where Java viewers of an item, orb, falling block or lit TNT (sim/light_tracker.rs) or of a
+/// player (`PlayerTracker`) were last told it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EntityToldAt {
     pub pos: [f64; 3],
     pub vel: [f64; 3],
     pub yaw: f32,
     pub pitch: f32,
+    /// Where the head points; only players have one.
+    pub head: f32,
 }
 
 /// A name and the like that commands gave an item, orb, falling block or lit TNT.
@@ -606,11 +608,11 @@ pub enum Event {
     ItemBroke { id: i32, slot: u8 },
     /// Another player came into view, or bodies the client has went out of it
     /// (sim/player_tracking.rs).
-    PlayerShown(PlayerSnapshot),
+    PlayerShown(PlayerSnapshot, EntityToldAt),
     PlayersHidden(Vec<i32>),
     /// A player's skin arrived or changed after they joined. `java`: the profile properties
     /// (what Java clients draw) changed; `bedrock`: the Bedrock skin did. Everyone gets it.
-    PlayerSkin { player: PlayerSnapshot, java: bool, bedrock: bool },
+    PlayerSkin { player: PlayerSnapshot, told: EntityToldAt, java: bool, bedrock: bool },
     /// This player goes to another dimension (portal, command or respawn).
     ChangeDimension(Box<DimChange>),
     /// Vanilla `blockEvent`: a chest or shulker lid (action 1, param = viewers), a note...
@@ -618,6 +620,9 @@ pub enum Event {
     BlockAction { x: i32, y: i32, z: i32, action: u8, param: u8, block: u16 },
     /// How a player's effects look to others changed (invisible, glowing, particles).
     Look { id: i32, look: Arc<effect::Look> },
+    /// The same, and the flags in any case: something was set and taken back (gliding refused),
+    /// which a client may have gone ahead with.
+    LookAgain { id: i32, look: Arc<effect::Look> },
     /// The parrots on a player's shoulders changed (sent to everyone, the player too).
     Shoulders { id: i32, shoulders: [Option<Shoulder>; 2] },
     /// A totem of undying saved `id` (animation and sound).

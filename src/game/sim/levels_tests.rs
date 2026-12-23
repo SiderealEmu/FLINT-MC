@@ -76,7 +76,7 @@ fn players_in_two_dimensions() {
     assert_eq!(changes(&drain(&mut rb)), vec![(Dim::Nether, false)]);
     assert_eq!(t.players[&b].snap.dim, Dim::Nether);
     // `a` sees `b` arrive.
-    assert!(drain(&mut ra).iter().any(|e| matches!(&**e, Event::PlayerShown(p) if p.id == b && p.dim == Dim::Nether)));
+    assert!(drain(&mut ra).iter().any(|e| matches!(&**e, Event::PlayerShown(p, _) if p.id == b && p.dim == Dim::Nether)));
     // Selectors without a position see every dimension; the console's `/tp` (overworld)
     // brings a player back.
     t.console_command(&format!("tp p{a} 0.5 -60 0.5"), false);
@@ -119,7 +119,7 @@ fn a_new_skin_reaches_every_dimension() {
     let seen = |evs: Vec<Arc<Event>>| -> Vec<(bool, bool)> {
         evs.iter()
             .filter_map(|e| match &**e {
-                Event::PlayerSkin { player, java, bedrock } if player.id == a => Some((*java, *bedrock)),
+                Event::PlayerSkin { player, java, bedrock, .. } if player.id == a => Some((*java, *bedrock)),
                 _ => None,
             })
             .collect()

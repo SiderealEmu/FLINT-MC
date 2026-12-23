@@ -143,6 +143,7 @@ impl Sim {
         let in_boat = self.mobs.list.get(&vehicle).is_some_and(|v| mob::vehicle::boat::is_boat(v.ty));
         if let Some(p) = self.players.get_mut(&passenger) {
             p.vehicle = Some(vehicle);
+            p.stance.pose = crate::game::stance::pose::STANDING;
         } else if let Some(m) = self.mobs.list.get_mut(&passenger) {
             m.vehicle = Some(vehicle);
             m.in_boat = in_boat;
@@ -196,6 +197,7 @@ impl Sim {
                 // The client goes on facing where it does.
                 p.send(Event::TeleportBy { pos: np, by: Pos { yaw: 0.0, pitch: 0.0, ..np }, rel: super::commands::KEEP_TURN });
                 self.any_moved = true;
+                self.face_in_boat(vehicle, passenger);
             }
             self.tell_rider(passenger, vehicle);
         }
@@ -580,6 +582,10 @@ impl Sim {
                 self.stop_riding(passenger);
                 return false;
             }
+            // `Entity.rideTick`: no motion of its own.
+            if let Some(p) = self.players.get_mut(&passenger) {
+                p.melee.server_vel = [0.0; 3];
+            }
         } else if self.mobs.list.get(&passenger).is_some_and(|m| m.removed) {
             self.stop_riding(passenger);
             return false;
@@ -613,6 +619,7 @@ impl Sim {
                 self.any_moved = true;
             }
             p.end_fall();
+            self.face_in_boat(vehicle, passenger);
         } else if let Some(e) = self.entities.get_mut(&passenger) {
             e.pos = pos;
         } else if let Some(m) = self.mobs.list.get_mut(&passenger) {
@@ -652,6 +659,19 @@ impl Sim {
             }
         }
         true
+    }
+
+    /// `AbstractBoat.clampRotation` for a player: who sits in a boat cannot look behind. (A
+    /// Bedrock client keeps to the rules of its own.)
+    fn face_in_boat(&mut self, vehicle: i32, player: i32) {
+        let Some(boat) = self.mobs.list.get(&vehicle).filter(|v| mob::vehicle::boat::is_boat(v.ty)).map(|v| v.yaw) else { return };
+        let Some(p) = self.players.get_mut(&player).filter(|p| p.snap.edition == Edition::Java) else { return };
+        let delta = mob::wrap_degrees(p.snap.pos.yaw - boat);
+        if delta.abs() > 105.0 {
+            p.snap.pos.yaw += delta.clamp(-105.0, 105.0) - delta;
+            p.moved = true;
+            self.any_moved = true;
+        }
     }
 
     /// Players whose mount does not know of them get off.

@@ -196,7 +196,7 @@ impl Sim {
         b.dir = sel;
         b.delta = if dist == 0.0 { [0.0; 3] } else { d.map(|v| v / dist * SPEED) };
         b.steps = steps;
-        m.tracker.sync_velocity = true;
+        m.tracker.force = true;
     }
 
     /// `Level.loadedAndEntityCanStandOn`: a loaded block whose collision shape covers its top.

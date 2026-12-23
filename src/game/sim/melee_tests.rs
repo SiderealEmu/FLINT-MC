@@ -57,7 +57,7 @@ fn duel(name: &str, rules: Rules, edition: Edition, weapon: ItemStack) -> Duel {
     p.snap.edition = edition;
     p.melee.no_cooldown = !rules.cooldown;
     p.inv.set(0, weapon);
-    p.last_held = (p.inv.selected, p.inv.held().id);
+    p.last_held = p.inv.held().id;
     p.dress();
     p.age = 100;
     let mut d = Duel { t, a, v, rx };
@@ -166,7 +166,7 @@ fn java_knockback_is_the_same_for_both_editions() {
         let (_, evs) = d.click();
         assert!(near(pushes(&evs)[0], [0.0, 0.4, 0.7]), "{ed:?}: sprint hit {:?}", pushes(&evs));
         assert_eq!(sounds(&evs), ["knockback", "strong"], "{ed:?}");
-        assert!(d.attacker().sprinting, "{ed:?}: sprinting is the client's to stop");
+        assert_eq!(d.attacker().sprinting, ed == Edition::Bedrock, "{ed:?}: a Java player stops");
         // A victim in the air is not lifted (Java).
         d.rest(20);
         d.attacker().sprinting = false;

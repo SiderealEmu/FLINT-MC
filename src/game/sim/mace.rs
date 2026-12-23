@@ -125,7 +125,7 @@ impl Sim {
             }
             if let Some(k) = push(m.pos, m.attr(mob::types_gen::attr::KNOCKBACK_RESISTANCE)) {
                 m.vel = [m.vel[0] + k[0], m.vel[1] + k[1], m.vel[2] + k[2]];
-                m.tracker.sync_velocity = true;
+                m.tracker.force = true;
             }
         }
     }

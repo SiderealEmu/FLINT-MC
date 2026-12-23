@@ -30,7 +30,7 @@ fn smash(name: &str, enchant: &[(&str, i32)]) -> Smash {
     }
     let p = s.players.get_mut(&a).unwrap();
     p.inv.set(0, mace);
-    p.last_held = (p.inv.selected, p.inv.held().id);
+    p.last_held = p.inv.held().id;
     p.dress();
     p.snap.pos.on_ground = false;
     p.melee.grounded = false;

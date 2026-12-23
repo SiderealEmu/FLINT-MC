@@ -112,8 +112,10 @@ impl Walls<'_> {
     }
 
     /// `noCollision`.
-    fn free(&self, area: &Aabb) -> bool {
-        !has_collision_for(&self.region, &self.who, area) && !self.any_solid(area, |_| true)
+    pub fn free(&self, area: &Aabb) -> bool {
+        !has_collision_for(&self.region, &self.who, area)
+            && !self.any_solid(area, |_| true)
+            && !self.who.walls(self.border, area).any(|b| b.intersects(area))
     }
 
     /// `isEntityCollidingWithAnythingNew`: `now` touches something that `before` did not.
@@ -228,6 +230,10 @@ impl Sim {
         }
         self.stepped_on(id, pos);
         self.player_moved_along(id, pos, pos, Some(Went { to: at, asked: [0.0; 3], moved: [0.0; 3], fine: true }));
+        // A step that was due already is taken by a move to nowhere too.
+        if let Some(p) = self.players.get(&id).filter(|p| p.emit.move_dist > p.emit.next_step) {
+            self.walked(id, [0.0; 3], at, p.melee.grounded);
+        }
         if let Some(p) = self.players.get_mut(&id) {
             p.melee.grounded = pos.on_ground;
             (p.melee.known, p.melee.known_tick) = ([0.0; 3], self.tick);

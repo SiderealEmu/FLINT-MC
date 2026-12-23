@@ -7,7 +7,8 @@ A Java client hangs between every four lanes (so 80 lanes at most) and notes eac
 cart is said to be and how fast, what it looks like, who sits in it, blocks, sounds and particles. A second vanilla runs
 beside, and lanes in which those two disagree are left out. ONLY=zoo stands every kind of entity there instead (40 lanes
 show all), ONLY=deeds has commands move, hurt, dress and mount them as well. LANE, ONLY and NEW_CARTS=1 as in course_fuzz.py,
-SHOW=1 prints all that was said of the lane, LINES=n how much of each lane is shown, BUT=regex leaves out lines.
+SHOW=1 prints all that was said of the lane, LINES=n how much of each lane is shown, BUT=regex leaves out lines, DICE=1 shows
+where the two vanillas differ instead (the second as `flint`).
 """
 import collections
 import os
@@ -28,6 +29,9 @@ from javabot import rvi
 LANE, SHOW, LINES = os.environ.get('LANE'), os.environ.get('SHOW'), int(os.environ.get('LINES', 6))
 TICKS = 112
 BUT = os.environ.get('BUT')
+# What a player starts with, which vanilla tells all the same.
+USUAL = {f'player? minecraft:{k}': v for k, v in (('movement_speed', '0.1'), ('block_interaction_range', '4.5'), ('entity_interaction_range', '3'), ('scale', '1'))}
+REPEATS = os.environ.get('REPEATS')  # values told again as they were count too
 # (Chunks are chunk_compare.py's; the rest is told by the clock.)
 SKIP = set('''set_time keep_alive level_chunk_with_light light_update chunk_batch_start chunk_batch_finished forget_level_chunk bundle_delimiter
 set_chunk_cache_center set_chunk_cache_radius chunks_biomes commands server_data player_info_update ticking_state ticking_step'''.split())
@@ -121,10 +125,12 @@ class Watcher(java_diff.Bot):
 
     def note(self, lane, who, name, said):
         # (Vanilla tells values again that are what they were.)
-        if name in ('set_entity_data', 'update_attributes') and ('=' in said):
+        if name in ('set_entity_data', 'update_attributes') and '=' in said and not REPEATS:
             what, value = said.split('=', 1)
-            if self.told.get((who, name, what)) == value: return
-            self.told[who, name, what] = value
+            if self.told.get((lane, who, name, what), USUAL.get(re.sub(r'^[WV]\d+ ', 'player? ', what))) == value: return
+            self.told[lane, who, name, what] = value
+        # (A new one with an old one's name: nothing was said of it yet.)
+        if name == 'add_entity': self.told = {k: v for k, v in self.told.items() if k[:2] != (lane, who)}
         if self.tick and lane is not None: self.notes.append((self.tick, lane, who, name, said))
 
     def ent(self, i):
@@ -134,14 +140,20 @@ class Watcher(java_diff.Bot):
     def norm(self, name, d):
         if name == 'system_chat':
             if b'a tick' in d: self.tick += 1
+            elif re.search(rb'speed [WV]', d):
+                # (The pieces of the text one after the other.)
+                text = ''.join(d[m.end():m.end() + int.from_bytes(m[1], 'big')].decode() for m in re.finditer(rb'\x04text(..)', d, re.S))
+                n, speed, ground = re.search(r'[WV](\d+)', text), re.findall(r'(-?[\d.]+(?:E-?\d+)?)d', text), re.search(r'([01])b', text)
+                self.note(int(n[1]), n[0], 'speed', ' '.join(f'{float(v) + 0:.3f}' for v in speed) + f' ground {ground[1]}')
         elif name == 'add_entity':
             i, j = rvi(d, 0)
             a, b, c, mark = struct.unpack_from('>iiii', d, j)
             kind, k = rvi(d, j + 16)
             x, y, z = struct.unpack_from('>ddd', d, k)
-            named = mark == 7 and 0 <= a < 999
+            named, old = mark == 7 and 0 <= a < 999, self.ents.get(i)
             self.ents[i] = f't{a}x{b}' + 'p' * c if named else self.one_of('entity_type', kind).removeprefix('minecraft:') + '?'
             if self.one_of('entity_type', kind) in ('minecraft:mannequin', 'minecraft:player'): self.usual[i] = 2
+            if old and self.one_of('entity_type', kind) == 'minecraft:player': self.ents[i] = old
             self.lane_of[i] = a if named else lane_at(x, z)
             self.note(self.lane_of[i], self.ents[i], name, f'at {x:.4f} {y:.4f} {z:.4f} {d[k + 24:].hex()}')
         elif name == 'remove_entities':
@@ -256,6 +268,7 @@ def compare(said, title, kind_of):
     """What vanilla and Flint said of each lane, where a second vanilla said the same as the first."""
     differ, dice, kinds = 0, 0, collections.Counter()
     a, twin, b = said
+    if os.environ.get('DICE'): b, twin = twin, a
     for n in range(cf.COUNT):
         if LANE and n != int(LANE): continue
         if sorted(a[n]) != sorted(twin[n]): dice += 1

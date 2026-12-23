@@ -157,6 +157,7 @@ pub fn finish(m: &mut Mob, cx: &mut Cx) {
     if is_mob && m.age % 5 == 0 {
         update_control_flags(m, cx);
     }
+    m.ai.look.held = false;
     // `onAttributeUpdated`: nobody has more health than their most.
     if m.t.has(MobType::LIVING) && m.health > m.max_health() {
         m.set_health(m.max_health());
@@ -273,7 +274,9 @@ pub fn server_ai_step(m: &mut Mob, cx: &mut Cx) {
         return;
     }
     move_tick(m, cx);
-    look_tick(m, cx);
+    if !m.ai.look.held {
+        look_tick(m, cx);
+    }
     // JumpControl.tick
     if !b.jump_tick(m, cx) {
         m.jumping = m.ai.jump.jump;

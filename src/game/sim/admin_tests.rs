@@ -343,10 +343,26 @@ fn riders_are_told_of_a_teleport() {
     };
     let small = trip(&mut s, 5.5);
     run(&mut s, "attribute p1000 scale base set 2");
-    super::decor_tests::step(&mut s, 1);
+    s.run_tick();
     let large = trip(&mut s, 7.5);
     assert!(s.players[&p].vehicle.is_some());
     assert!((small - large - 0.6).abs() < 1e-6, "{small} {large}");
+}
+
+/// Who is moved by some steps goes them from the seat, not from the spot beside the mount
+/// (`ServerPlayer.teleport` only takes the vehicle away).
+#[test]
+fn a_rider_is_moved_from_the_seat() {
+    let mut s = sim("rider-from-seat");
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    run(&mut s, "summon pig 0.5 -60 0.5 {Tags:[m],NoAI:1b}");
+    run(&mut s, "ride p1000 mount @e[tag=m,limit=1]");
+    let at = |s: &Sim| s.players[&p].snap.pos;
+    let seat = at(&s);
+    run(&mut s, "execute as p1000 at @s run tp @s ~ ~1 ~ 30 0");
+    assert!(s.players[&p].vehicle.is_none());
+    let now = at(&s);
+    assert_eq!((now.x, now.y, now.z), (seat.x, seat.y + 1.0, seat.z));
 }
 
 /// What a function lets the server say and what it tells stay in order.

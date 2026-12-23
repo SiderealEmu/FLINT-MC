@@ -243,11 +243,12 @@ impl Sim {
     }
 
     /// `Entity.push` on a living entity (the dragon's wings): it speeds up. `sync`: a player
-    /// is told even if no hurt goes with it (sim/player_motion.rs).
+    /// is told even if no hurt goes with it, and so are those who see a mob (sim/player_motion.rs).
     pub(super) fn push_entity(&mut self, id: i32, vel: [f64; 3], sync: bool) {
         if let Some(m) = self.mobs.list.get_mut(&id) {
             m.vel = [m.vel[0] + vel[0], m.vel[1] + vel[1], m.vel[2] + vel[2]];
-            m.tracker.sync_velocity = true;
+            m.tracker.force = true;
+            m.tracker.sync_velocity |= sync;
         } else {
             self.push_player(id, vel, sync);
         }
