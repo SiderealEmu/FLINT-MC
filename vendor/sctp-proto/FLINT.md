@@ -22,6 +22,10 @@ The bytes on the wire are ordinary SCTP; only when what is sent has changed.
   that were not lost after all are not sent twice.
 - **Timeouts.** At least 400 ms (was 1 s), and 1 s before anything was measured (was 3 s), as
   in Chrome's dcSCTP.
+- **Acknowledgements** travel in the packet of the next message (RFC 9260 asks for it, dcSCTP does
+  it; the original sends each in a packet of its own). Up to one packet's worth of small messages
+  waits for that, at most 200 ms; the original answers every second message, however small.
+  Between two who talk 20 times a second, a third of the packets is gone.
 - **`Stream::buffered_amount`** is what has not been sent yet, as WebRTC defines it. The original
   adds what is under way.
 
@@ -43,7 +47,7 @@ The bytes on the wire are ordinary SCTP; only when what is sent has changed.
 
 Changed files: `association/{mod,path,stream,timer}.rs`, `chunk/chunk_payload_data.rs`,
 `config.rs`, `queue/{outbound,payload}_queue.rs`, and the tests that expected the old window,
-timeouts or buffered amount. `doc/`, `deny.toml` and `.github/` are left out.
+timeouts, acknowledgements or buffered amount. `doc/`, `deny.toml` and `.github/` are left out.
 
 ## Tests
 
