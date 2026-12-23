@@ -255,6 +255,16 @@ fn summon_with_passengers() {
     assert!(mpos(&t, chicken)[1] > mpos(&t, pig)[1] && mpos(&t, pig)[1] > mpos(&t, cow)[1]);
 }
 
+/// Nothing rides a marker: what is saved on one does not come into the world.
+#[test]
+fn a_marker_comes_without_its_passengers() {
+    let mut t = sim("riding-marker");
+    let c = crate::command::snbt::parse_str(r#"{Passengers:[{id:"minecraft:marker"},{id:"minecraft:pig",Passengers:[{id:"minecraft:chicken"}]}]}"#).ok().unwrap();
+    let marker = t.summon_nbt("marker", [0.5, -60.0, 0.5], c.as_compound().unwrap()).unwrap();
+    let there: Vec<i32> = t.mobs.list.iter().filter(|(_, m)| !m.removed).map(|(id, _)| *id).collect();
+    assert_eq!(there, [marker]);
+}
+
 /// Turning into a spectator gets a player off; one that is put on something stays there.
 #[test]
 fn a_spectator_rides_what_a_command_puts_it_on() {

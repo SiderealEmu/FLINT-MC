@@ -781,8 +781,16 @@ impl Sim {
             // A rider saved without a place starts where its mount is.
             let at = at.or_else(|| if pc.get("Pos").is_none() { self.entity_position(id) } else { None });
             if let Some(p) = self.load_tree(pc, depth + 1, at, f) {
-                self.get_on(p, id, true, false);
+                self.seat_or_drop(p, id);
             }
+        }
+    }
+
+    /// A saved passenger gets on what it was saved with. What cannot be ridden (a marker) comes
+    /// alone: vanilla adds only who sits on it.
+    pub(super) fn seat_or_drop(&mut self, passenger: i32, vehicle: i32) {
+        if !self.get_on(passenger, vehicle, true, false) {
+            self.remove_with_passengers(passenger);
         }
     }
 

@@ -203,6 +203,9 @@ fn save_living(m: &Mob, c: &mut Compound) {
     if !eq.0.is_empty() {
         c.insert("equipment", Tag::Compound(eq));
     }
+    if let Some(icon) = &m.locator_icon {
+        c.insert("locator_bar_icon", Tag::Compound((**icon).clone()));
+    }
     if !m.t.is_a(base::MOB) {
         return;
     }
@@ -426,6 +429,7 @@ fn load_living(m: &mut Mob, c: &Compound) {
             }
         }
     }
+    m.locator_icon = c.compound("locator_bar_icon").filter(|i| i.str("style").is_some()).map(|i| Box::new(i.clone()));
     if !m.t.is_a(base::MOB) {
         return;
     }

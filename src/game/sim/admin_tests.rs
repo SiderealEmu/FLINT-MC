@@ -96,3 +96,71 @@ fn a_turn_of_more_than_a_circle_is_taken_back() {
         assert_eq!(s.players[&id].snap.pos.yaw, left);
     }
 }
+
+/// Joins with the save `c`, and what the connection is told.
+fn join_saved(s: &mut Sim, name: &str, c: crate::nbt::Compound) -> (JoinInfo, EventRx) {
+    let ((tx, rx), (reply, mut told)) = (super::super::post::post(), tokio::sync::oneshot::channel());
+    s.handle(ToGame::Join {
+        uuid: crate::game::ids::new_uuid(),
+        name: name.into(),
+        edition: Edition::Java,
+        properties: Arc::new([]),
+        bedrock: None,
+        skin: None,
+        ip: None,
+        saved: Some(c),
+        resume: None,
+        tx,
+        reply,
+    });
+    (told.try_recv().unwrap().expect("in"), rx)
+}
+
+/// What `/waypoint modify` made of a mob's mark on the locator bar is saved with the mob.
+#[test]
+fn a_mob_keeps_its_mark_on_the_locator_bar() {
+    let mut s = sim("mob-icon");
+    run(&mut s, "summon cow 0 -60 0 {Tags:[a],NoAI:1b}");
+    let icon = |s: &mut Sim, tag: &str| run(s, &format!("data get entity @e[tag={tag},limit=1] locator_bar_icon"));
+    assert!(icon(&mut s, "a").starts_with("Found no elements"));
+    run(&mut s, "waypoint modify @e[tag=a,limit=1] color dark_aqua");
+    let said = icon(&mut s, "a");
+    assert!(said.contains("color: 43690") && said.contains("style: \"minecraft:default\""), "{said}");
+    run(&mut s, "summon armor_stand 4 -60 0 {Tags:[b],locator_bar_icon:{style:'minecraft:bowtie'}}");
+    assert!(icon(&mut s, "b").contains("{style: \"minecraft:bowtie\"}"));
+    run(&mut s, "waypoint modify @e[tag=a,limit=1] color reset");
+    assert!(icon(&mut s, "a").starts_with("Found no elements"));
+}
+
+/// `abilities.flying` is saved and comes back in a mode that may fly.
+#[test]
+fn who_left_in_the_air_is_still_flying() {
+    let mut s = sim("fly-rejoin");
+    let (p, _rx) = join(&mut s, [8.5, -60.0, 8.5]);
+    s.set_gamemode(p, 1);
+    s.handle(ToGame::Flying { id: p, on: true });
+    let save = s.players[&p].to_nbt();
+    let flies = |c: &crate::nbt::Compound| c.compound("abilities").unwrap().int("flying");
+    assert_eq!(flies(&save), Some(1));
+    let mut back = |mode: i32| {
+        let mut c = save.clone();
+        c.insert("playerGameType", crate::nbt::Tag::Int(mode));
+        let (told, _rx) = join_saved(&mut s, &format!("Back{mode}"), c);
+        (told.flying, s.players[&told.id].is_flying())
+    };
+    assert_eq!([0, 1, 2, 3].map(&mut back), [(false, false), (true, true), (false, false), (true, true)]);
+    s.handle(ToGame::Flying { id: p, on: false });
+    assert_eq!(flies(&s.players[&p].to_nbt()), Some(0));
+}
+
+/// `ServerPlayer.calculateGameModeForNewPlayer`: force-gamemode counts for who comes back.
+#[test]
+fn a_forced_game_mode_meets_who_joins() {
+    let mut s = sim("force-gamemode");
+    let mut c = crate::nbt::Compound::new();
+    c.insert("playerGameType", crate::nbt::Tag::Int(1));
+    s.s.gamemode = 2;
+    assert_eq!(join_saved(&mut s, "Free", c.clone()).0.gamemode, 1);
+    s.cmd.admin.settings.force_gamemode = true;
+    assert_eq!(join_saved(&mut s, "Forced", c).0.gamemode, 2);
+}

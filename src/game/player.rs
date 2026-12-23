@@ -193,6 +193,8 @@ pub struct Player {
     pub attr_values: [f64; super::attribute::COUNT],
     pub attrs_sent: Vec<super::attribute::Attr>,
     pub attrs_changed: bool,
+    /// Which ones their save tells of (`attribute::in_use`).
+    pub attrs_used: u64,
     /// Ticks since the player joined or respawned (endless effects tick by it).
     pub age: u32,
     /// The client's view distance in chunks (vanilla `ChunkMap.getPlayerViewDistance`);
@@ -455,6 +457,7 @@ impl Player {
     /// Work the attributes out again after worn items, effects or sprinting changed.
     pub fn refresh_attrs(&mut self) {
         let list = super::attribute::snapshot(self);
+        self.attrs_used |= super::attribute::in_use(&list);
         self.attr_values = super::attribute::values(&list);
         self.attrs = list;
         self.attrs_changed = true;
@@ -537,6 +540,7 @@ impl Player {
             attr_values: super::attribute::values(&[]),
             attrs_sent: Vec::new(),
             attrs_changed: false,
+            attrs_used: 0,
             age: 0,
             view: 0,
             chunk_radius: 0,
@@ -791,7 +795,7 @@ impl Player {
     /// Experience needed to go from `level` to the next (vanilla `getXpNeededForNextLevel`).
     pub fn xp_needed(level: i32) -> i32 {
         if level >= 30 {
-            112 + (level - 30) * 9
+            (level - 30).wrapping_mul(9).wrapping_add(112)
         } else if level >= 15 {
             37 + (level - 15) * 5
         } else {
@@ -800,9 +804,10 @@ impl Player {
     }
 
     pub fn give_xp(&mut self, n: i32) {
-        self.score = self.score.saturating_add(n);
+        // (Both run over as Java's numbers do: past the largest one, the total is 0.)
+        self.score = self.score.wrapping_add(n);
         self.xp_progress += n as f32 / Self::xp_needed(self.xp_level) as f32;
-        self.xp_total = self.xp_total.saturating_add(n).max(0);
+        self.xp_total = self.xp_total.wrapping_add(n).max(0);
         while self.xp_progress < 0.0 {
             let f = self.xp_progress * Self::xp_needed(self.xp_level) as f32;
             if self.xp_level > 0 {
@@ -956,6 +961,7 @@ impl Player {
                 self.gamemode = g as u8;
             }
         }
+        self.flying = c.compound("abilities").and_then(|a| a.int("flying")).is_some_and(|v| v != 0);
         self.previous_gamemode = c.int("previousPlayerGameType").and_then(|g| u8::try_from(g).ok()).filter(|g| *g <= 3);
         self.last_death = c.compound("LastDeathLocation").and_then(|d| match d.get("pos") {
             Some(Tag::IntArray(p)) => Some((d.str("dimension")?.to_string(), <[i32; 3]>::try_from(p.as_slice()).ok()?)),
@@ -1031,7 +1037,7 @@ impl Player {
             c.insert("active_effects", Tag::List(10, self.effects.iter().map(|e| Tag::Compound(e.write())).collect()));
             super::attribute::put_effect_modifiers(self, &mut c);
         }
-        super::attribute::put_used(&mut c);
+        super::attribute::put_used(self, &mut c);
         c.insert("foodLevel", Tag::Int(self.food as i32));
         c.insert("foodSaturationLevel", Tag::Float(self.saturation));
         c.insert("foodExhaustionLevel", Tag::Float(self.exhaustion));
@@ -1109,9 +1115,7 @@ impl Player {
         ab.insert("mayfly", Tag::Byte((creative || spectator) as i8));
         ab.insert("instabuild", Tag::Byte(creative as i8));
         ab.insert("mayBuild", Tag::Byte((self.gamemode != 2 && !spectator) as i8));
-        if ab.get("flying").is_none() || !(creative || spectator) {
-            ab.insert("flying", Tag::Byte(spectator as i8));
-        }
+        ab.insert("flying", Tag::Byte(self.is_flying() as i8));
         if ab.get("flySpeed").is_none() {
             ab.insert("flySpeed", Tag::Float(0.05));
             ab.insert("walkSpeed", Tag::Float(0.1));
@@ -1203,6 +1207,44 @@ mod tests {
         p.extra = p.to_nbt();
         p.extra.0.reverse();
         assert_eq!(keys(&p), first);
+    }
+
+    /// Points past the largest number leave a total of nothing, as Java's numbers run over.
+    #[test]
+    fn too_many_points() {
+        let mut p = player();
+        p.give_xp(7270);
+        p.give_xp(i32::MAX);
+        assert_eq!((p.xp_total, p.xp_level), (0, 21863));
+        p.give_xp(100);
+        p.give_xp(-5000);
+        assert_eq!(p.xp_total, 0);
+    }
+
+    /// The save names the attributes vanilla's names: four always, and what was ever changed. The
+    /// recipe book tells of its switches when they are on.
+    #[test]
+    fn what_a_save_says_of_attributes_and_recipes() {
+        let names = |p: &Player| {
+            let c = p.to_nbt();
+            let list = c.list("attributes").unwrap();
+            let mut names: Vec<_> = list.iter().map(|t| t.as_compound().unwrap().get("id").unwrap().as_str().unwrap()["minecraft:".len()..].to_string()).collect();
+            names.sort();
+            names
+        };
+        let mut p = player();
+        p.refresh_attrs();
+        let four = ["block_interaction_range", "entity_interaction_range", "movement_speed", "waypoint_transmit_range"];
+        assert_eq!(names(&p), four);
+        p.inv.slots[inventory::HEAD] = ItemStack::new(item_id("diamond_helmet").unwrap(), 1);
+        p.dress();
+        p.inv.slots[inventory::HEAD] = ItemStack::EMPTY;
+        p.dress();
+        assert_eq!(names(&p), [&["armor", "armor_toughness"], &four[..]].concat());
+        let book = |p: &Player| p.to_nbt().compound("recipeBook").unwrap().0.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>();
+        assert_eq!(book(&p), ["recipes", "toBeDisplayed"]);
+        p.book.settings[1][0] = true;
+        assert_eq!(book(&p), ["recipes", "toBeDisplayed", "isFurnaceGuiOpen"]);
     }
 
     #[test]
