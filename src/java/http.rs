@@ -93,7 +93,7 @@ mod tests {
         assert_eq!(pack_url("play.example.com", 25565, sha).unwrap(), format!("http://play.example.com:25565/flint-pack/{sha}.zip"));
         // an SRV target's trailing dot, a mod loader's marker after a NUL, IPv6
         assert_eq!(pack_url("mc.example.com.", 25570, sha).unwrap(), format!("http://mc.example.com:25570/flint-pack/{sha}.zip"));
-        assert_eq!(pack_url("192.168.1.236\0FML3\0", 25565, sha).unwrap(), format!("http://192.168.1.236:25565/flint-pack/{sha}.zip"));
+        assert_eq!(pack_url("192.168.1.20\0FML3\0", 25565, sha).unwrap(), format!("http://192.168.1.20:25565/flint-pack/{sha}.zip"));
         assert_eq!(pack_url("::1", 25565, sha).unwrap(), format!("http://[::1]:25565/flint-pack/{sha}.zip"));
         assert_eq!(pack_url("", 25565, sha), None);
         assert_eq!(pack_url("bad host/../x", 25565, sha), None);

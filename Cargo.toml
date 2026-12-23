@@ -41,13 +41,12 @@ log = { version = "0.4", features = ["std"] }
 aes = "0.8"
 hkdf = "0.12"
 ring = "0.17"
-rsa = { version = "0.9", default-features = false, features = ["std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 sha1 = "0.10"
 sha2 = { version = "0.10", features = ["oid"] }
-p384 = { version = "0.13", default-features = false, features = ["std", "ecdh", "ecdsa", "pkcs8", "pem"] }
+p384 = { version = "0.14", default-features = false, features = ["std", "ecdh", "ecdsa", "pkcs8", "pem"] }
 # Management server TLS: keytool writes EC keys without their public half, which rustls needs.
-p256 = { version = "0.13", default-features = false, features = ["std", "arithmetic", "pkcs8"] }
+p256 = { version = "0.14", default-features = false, features = ["std", "arithmetic", "pkcs8"] }
 ctr = "0.9"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -80,6 +79,8 @@ rusqlite = { version = "0.44", default-features = false, features = ["bundled", 
 unicode_names2 = "4.0.0"
 
 [dev-dependencies]
+# Signatures as Mojang's and Xbox Live's services make them (the server only checks them, by ring).
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 # Plugins made in the tests, one for each older version of the plugin API.
 wit-component = { version = "0.263", features = ["dummy-module"] }
 
