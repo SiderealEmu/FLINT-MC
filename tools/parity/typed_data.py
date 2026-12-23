@@ -278,13 +278,14 @@ def work(a, names, told):
             # (Vanilla knows the speed of who has never been ticked only when asked for it.)
             off = sorted(x for x in dumps[0].keys() | dumps[1].keys() if dumps[0].get(x) != dumps[1].get(x) and not (x == SPEED and x not in dumps[0]) and not (x in DRAWN and k not in x))
             count += 1
-            if said[0] != said[1] and (name, k, "said") not in told:
+            # (Vanilla writes attributes in the order of a hash map, so they may be "the same" by chance.)
+            if said[0] != said[1] and k != "attributes" and (name, k, "said") not in told:
                 told.add((name, k, "said"))
                 print(f"{name} {change}\n    says V {said[0][:150]}\n         F {said[1][:150]}", flush=True)
             for x in off[:4]:
                 if (name, x) not in told:
                     told.add((name, x))
-                    print(f"{name} {change}\n    {x}: V {str(dumps[0].get(x))[:150]}  F {str(dumps[1].get(x))[:150]}", flush=True)
+                    print(f"{name} {change}\n    {x}: V {str(dumps[0].get(x))[:a.w]}  F {str(dumps[1].get(x))[:a.w]}", flush=True)
             if off or "" in dumps[0]:
                 [t.make() for t in both]
     return count
@@ -307,6 +308,7 @@ def main():
     p.add_argument("-t", default="")
     p.add_argument("-n", type=int, default=20)
     p.add_argument("-s", type=int, default=1)
+    p.add_argument("-w", type=int, default=150, help="how much of a value is told")
     p.add_argument("-r", action="store_true", help="only fields that hold more than one value, one part of them off")
     a = p.parse_args()
     names = [t for t, _ in types()] if a.k == "entity" else BLOCKS

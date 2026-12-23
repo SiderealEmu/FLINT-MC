@@ -358,7 +358,7 @@ mod tests {
         assert_eq!(ev.float("distance"), Some(3.5));
         assert!(matches!(ev.get("source"), Some(Tag::IntArray(a)) if a.len() == 4));
         assert_eq!(c.compound("selector").unwrap().long("tick"), Some(42));
-        let back = Data::load(Some(&c));
+        let back = Data::load(Some(&Tag::Compound(c)));
         assert_eq!(back.travel_time, 3);
         assert!(back.reload_particle);
         let cur = back.current.unwrap();
@@ -369,7 +369,7 @@ mod tests {
         let e = Data::default().save();
         assert_eq!(e.compound("selector").unwrap().long("tick"), Some(-1));
         assert!(e.get("event").is_none());
-        assert!(Data::load(Some(&e)).idle());
+        assert!(Data::load(Some(&Tag::Compound(e))).idle());
         assert!(Data::load(None).idle());
     }
 

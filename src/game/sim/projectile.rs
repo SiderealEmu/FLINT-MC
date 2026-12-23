@@ -2983,9 +2983,8 @@ impl Sim {
             let n = wear(&thrown, 1, &mut fastrand::f32);
             if n != 0 {
                 thrown.set_damage((thrown.damage() as i32 + n).clamp(0, thrown.max_damage() as i32 - 1) as u16);
-                if let Some(p) = self.players.get_mut(&id) {
-                    p.wear_later.push((trident, thrown.damage()));
-                }
+                // (While it is still in the hand.)
+                self.adv_durability(id, &trident, thrown.damage());
             }
         }
         if riptide != 0.0 {

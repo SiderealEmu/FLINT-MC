@@ -95,8 +95,8 @@ impl Sim {
         let Some(at) = attr_named(&name) else {
             return Err(CmdError::tr("argument.resource.not_found", vec![t(&name), t("minecraft:attribute")]));
         };
-        let desc = Text::key(&format!("attribute.name.{short}"));
-        let who = self.display_name(target);
+        let desc = if src.silent { Text::empty() } else { Text::key(&format!("attribute.name.{short}")) };
+        let who = self.name_told(target, src);
         let view = match self.attr_view(target, at) {
             Err(()) => return Err(CmdError::tr("commands.attribute.failed.entity", vec![who])),
             Ok(None) => return Err(CmdError::tr("commands.attribute.failed.no_attribute", vec![who, desc])),

@@ -12,7 +12,7 @@ impl Sim {
             let Some(vehicle) = self.vehicle_of(target) else {
                 return Err(CmdError::tr("commands.ride.not_riding", vec![self.display_name(target)]));
             };
-            let (tn, vn) = (self.display_name(target), self.display_name(vehicle));
+            let (tn, vn) = (self.name_told(target, src), self.name_told(vehicle, src));
             self.stop_riding(target);
             ok!(self, src, Text::tr("commands.ride.dismount.success", vec![tn, vn]), true);
             return Ok(1);
@@ -35,8 +35,7 @@ impl Sim {
         if !self.start_riding(target, vehicle, true) {
             return Err(CmdError::tr("commands.ride.mount.failure.generic", vec![self.display_name(target), self.display_name(vehicle)]));
         }
-        let (tn, vn) = (self.display_name(target), self.display_name(vehicle));
-        ok!(self, src, Text::tr("commands.ride.mount.success", vec![tn, vn]), true);
+        ok!(self, src, Text::tr("commands.ride.mount.success", vec![self.display_name(target), self.display_name(vehicle)]), true);
         Ok(1)
     }
 }

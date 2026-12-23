@@ -319,8 +319,7 @@ impl Sim {
                 }
             });
         }
-        let name = self.name_anywhere(id);
-        ok!(self, src, Text::tr("commands.rotate.success", vec![name]), true);
+        ok!(self, src, Text::tr("commands.rotate.success", vec![self.name_anywhere(id)]), true);
         Ok(1)
     }
 
@@ -336,7 +335,7 @@ impl Sim {
     pub(super) fn cmd_teleport(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let targets = if a.has("targets") { self.arg_entities(a, "targets", src)? } else { vec![self.source_entity(src)?] };
         // Something that changes dimension is another entity after it.
-        let first = self.name_anywhere(targets[0]);
+        let first = self.name_told(targets[0], src);
         if a.has("destination") {
             let dest = self.arg_entity(a, "destination", src)?;
             for &id in &targets {
@@ -345,7 +344,7 @@ impl Sim {
                 self.tp_one(id, &Trip::to(to, d.pos, Some(d.rot.map(wrap_degrees))), None);
             }
             self.enter(src.dim);
-            let dname = self.name_anywhere(dest);
+            let dname = self.name_told(dest, src);
             if targets.len() == 1 {
                 let n = first;
                 ok!(self, src, Text::tr("commands.teleport.success.entity.single", vec![n, dname]), true);
@@ -376,8 +375,10 @@ impl Sim {
             n += 1;
         }
         self.enter(src.dim);
-        let at = pos.map(|v| t(fmt_f(v)));
-        let [x, y, z] = at;
+        if src.silent {
+            return Ok(n);
+        }
+        let [x, y, z] = pos.map(|v| t(fmt_f(v)));
         if targets.len() == 1 {
             ok!(self, src, Text::tr("commands.teleport.success.location.single", vec![first, x, y, z]), true);
         } else {
@@ -418,6 +419,9 @@ impl Sim {
             }
         }
         self.enter(src.dim);
+        if src.silent {
+            return Ok(targets.len() as i32);
+        }
         let item = self.item_display(&proto);
         if targets.len() == 1 {
             let n = self.display_name(targets[0]);
@@ -541,7 +545,7 @@ impl Sim {
         // Removed world entities by level (each level's players are told).
         let mut gone: Vec<Vec<i32>> = Dim::every().map(|_| Vec::new()).collect();
         // Vanilla names the (now removed) entity object: keep the name before it goes.
-        let first = (targets.len() == 1).then(|| self.name_anywhere(targets[0]));
+        let first = (targets.len() == 1 && !src.silent).then(|| self.name_anywhere(targets[0]));
         for &id in &targets {
             // Each entity dies in its own level.
             self.enter_ent(id);

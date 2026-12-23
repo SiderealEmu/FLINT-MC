@@ -206,7 +206,7 @@ macro_rules! logged {
 
             /// Whether one has a tag. Those that are out for their turn may.
             fn keeps_tag(&self, id: i32, tag: &str) -> bool {
-                self.map.get(&id).map_or_else(|| self.sections.is_out(id), |e| has_tag(e, tag))
+                self.map.get(&id).map_or_else(|| self.sections.is_out(id), |e| !e.gone() && has_tag(e, tag))
             }
 
             /// Gives one a scoreboard tag, or takes it away, which moves nobody. Whether that
@@ -244,6 +244,7 @@ macro_rules! logged {
                 let here = |id: &i32| self.map.get(id).filter(|e| !e.gone() && has_tag(*e, tag)).map(|e| (*id, e));
                 let mut found: Vec<(i32, &$of)> = self.tagged.with(tag).iter().filter(|id| !loose.contains(id)).filter_map(here).collect();
                 let known = found.len();
+                self.tagged.had(tag, known + loose.len());
                 found.extend(loose.iter().filter_map(here));
                 if found.len() > known {
                     found.sort_unstable_by_key(|e| e.0);

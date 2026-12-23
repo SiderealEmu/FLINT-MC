@@ -936,6 +936,16 @@ impl Sim {
         if self.breaking_denied_at(id, attacker) {
             return false;
         }
+        // `Entity.kill` of one that does nothing else then (markers, displays): packs do it all the time.
+        if kind == DamageKind::Kill
+            && let Some(m) = self.mobs.list.get_mut(&id).filter(|m| mob::decor::display::is_inert(m.ty, m.t.base))
+        {
+            m.removed = true;
+            let at = m.pos;
+            self.riders_off_the_gone(id);
+            self.game_event(GameEvent::EntityDie, at, GameCtx::by(id));
+            return true;
+        }
         let env = self.mob_env();
         let scene = self.scene_now();
         let world = self.world.clone();

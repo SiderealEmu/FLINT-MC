@@ -7,6 +7,7 @@
 use rustc_hash::FxHashMap;
 use std::ops::Deref;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// So many tags an entity can have (`Entity.addTag`).
 pub const MOST: usize = 1024;
@@ -89,6 +90,8 @@ struct Ids {
     list: Vec<i32>,
     /// How long the list may get before those are taken out.
     room: usize,
+    /// They are to be taken out right away.
+    thin: AtomicBool,
 }
 
 const FEW: usize = 16;
@@ -116,9 +119,10 @@ impl Tagged {
             };
         }
         let ids = &mut self.tags[self.last].1;
-        if ids.list.len() >= ids.room.max(FEW) {
+        if ids.list.len() >= ids.room.max(FEW) || *ids.thin.get_mut() {
             ids.list.retain(|&i| has(i, tag));
             ids.room = ids.list.len() * 2;
+            *ids.thin.get_mut() = false;
         }
         if ids.list.last().is_none_or(|&l| l < id) {
             ids.list.push(id);
@@ -130,6 +134,17 @@ impl Tagged {
     /// The ids of all with a tag, going up, and of some who had it.
     pub fn with(&self, tag: &str) -> &[i32] {
         self.places.get(tag).map_or(&[], |&at| &self.tags[at].1.list)
+    }
+
+    /// So many of those that `with` gave had the tag. If most had not, they are taken out as soon
+    /// as somebody gets it: a function that makes something and kills it again, over and over,
+    /// does not look at all the dead of the tick each time.
+    pub fn had(&self, tag: &str, those: usize) {
+        if let Some(&at) = self.places.get(tag)
+            && self.tags[at].1.list.len() > those * 2 + FEW / 4
+        {
+            self.tags[at].1.thin.store(true, Relaxed);
+        }
     }
 }
 
@@ -161,5 +176,14 @@ mod tests {
             assert!(all.with("x").len() <= FEW + 1);
         }
         assert_eq!(all.with("x")[..2], [3, 5]);
+        // Not even where many had it at once.
+        have.borrow_mut().extend(20_000..21_000);
+        for id in 20_000..21_000 {
+            all.note(id, &mut vec!["x".to_string()].into(), has);
+        }
+        have.borrow_mut().retain(|&id| id < 20_000);
+        all.had("x", 2);
+        all.note(21_000, &mut vec!["x".to_string()].into(), has);
+        assert_eq!(all.with("x"), [3, 5, 21_000]);
     }
 }

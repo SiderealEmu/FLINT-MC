@@ -10,7 +10,11 @@ impl Sim {
     // ---------------------------------------------------------------- summon
 
     pub(super) fn cmd_summon(&mut self, a: &Args, src: &Source) -> CResult<i32> {
-        let name = match self.summon_from(a, src)? {
+        let summoned = self.summon_from(a, src)?;
+        if src.silent {
+            return Ok(1);
+        }
+        let name = match summoned {
             Some(id) => self.display_name(id),
             // Vanilla says it is there, though it discarded itself while loading.
             None => {
@@ -22,7 +26,7 @@ impl Sim {
                 select::names_entity(name.clone(), name, "minecraft:item", uuid).insertion(&uuid.to_string())
             }
         };
-        ok!(self, src, Text::tr("commands.summon.success", vec![name]), true);
+        self.ok(src, Text::tr("commands.summon.success", vec![name]), true);
         Ok(1)
     }
 

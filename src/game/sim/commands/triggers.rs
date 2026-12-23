@@ -703,7 +703,7 @@ impl Sim {
 
     /// `ItemDurabilityTrigger` (`ItemStack.applyDamage`): `stack` as it was and its new
     /// damage; durability is what is left after, delta the old damage minus the new.
-    fn adv_durability(&mut self, id: i32, stack: &ItemStack, new_damage: u16) {
+    pub(in crate::game::sim) fn adv_durability(&mut self, id: i32, stack: &ItemStack, new_damage: u16) {
         let left = stack.max_damage() as i32 - new_damage as i32;
         let delta = stack.damage() as i32 - new_damage as i32;
         self.fire(id, kind::ITEM_DURABILITY_CHANGED, None, |s, e| {

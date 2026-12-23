@@ -180,7 +180,8 @@ impl ItemStack {
     }
 
     pub fn component(&self, name: &str) -> Option<&Tag> {
-        self.components.as_ref()?.get(&format!("minecraft:{name}"))
+        let mine = |(k, _): &&(String, Tag)| k.strip_prefix("minecraft:") == Some(name);
+        self.components.as_ref()?.0.iter().find(mine).map(|(_, v)| v)
     }
 
     fn int_component(&self, name: &str) -> Option<i64> {

@@ -140,6 +140,11 @@ impl Sim {
         self.in_ent_level(id, |s| s.display_name(id))
     }
 
+    /// Its name for an answer, if anybody is told one: texts take longer than most commands.
+    pub(super) fn name_told(&mut self, id: i32, src: &Source) -> Text {
+        if src.silent { Text::empty() } else { self.name_anywhere(id) }
+    }
+
     /// Make entity `id`'s level the active one (commands acting on targets one by one call
     /// this before each, and go back to the source's level after).
     pub(in crate::game::sim) fn enter_ent(&mut self, id: i32) {
