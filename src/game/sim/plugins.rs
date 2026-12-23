@@ -1867,7 +1867,8 @@ impl Sim {
     /// The command tree a player gets (None: vanilla's): plugin commands they may use.
     pub(super) fn command_tree_for(&mut self, id: i32) -> Option<std::sync::Arc<crate::command::tree::Tree>> {
         let (uuid, level) = self.players.get(&id).map(|p| (p.snap.uuid, self.cmd.admin.level(p.snap.uuid, &p.snap.name)))?;
-        self.plugins.tree_for(uuid, level)
+        let tree = self.plugins.tree_for(uuid, level);
+        self.with_cross_save(tree)
     }
 
     /// Put plugins that were made ready in the place of the ones there are (the end of

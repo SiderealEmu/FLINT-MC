@@ -406,6 +406,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Skins across editions: Java skins and capes shown to Bedrock players, and Bedrock skins
   to Java players (Java only accepts skins signed by Mojang, so they are signed once through
   MineSkin; see [docs/skins.md](docs/skins.md))
+- [x] Cross-save: players link their Java and Bedrock accounts with `/link` and have one save on
+  both; `cross_save` in flint.toml or `/crosssave on|off` turns it off (see
+  [docs/cross-save.md](docs/cross-save.md)). Tested with scripted clients in offline mode; linking
+  two real accounts still needs trying.
 
 ## Commands and data packs
 
