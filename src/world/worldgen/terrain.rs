@@ -5,6 +5,7 @@ use super::aquifer::{AIR, Aquifer, FluidPicker, SOLID, WAY_BELOW_MIN_Y};
 use super::biome::{self, BiomeId, NoiseBiomes, Source};
 use super::carver::{Carver, Mask};
 use super::df::Loader;
+use super::layers::Layers;
 use super::material::{Rules, State};
 use super::rand::Random;
 use super::router::{self, NoiseSettings, RandomState};
@@ -21,9 +22,9 @@ pub struct Proto {
     pub min_y: i32,
     pub height: i32,
     /// Block states, index ((y - min_y) * 16 + z) * 16 + x.
-    pub blocks: Vec<u16>,
+    pub blocks: Layers<u16>,
     /// Biome per block, same indexing.
-    pub biomes: Vec<BiomeId>,
+    pub biomes: Layers<BiomeId>,
     /// Blocks whose fluid needs a tick once the chunk is live (`markPosForPostProcessing`).
     pub post: Vec<u32>,
     /// Heightmaps, block entities and ticks, once the terrain step is done.
@@ -32,8 +33,7 @@ pub struct Proto {
 
 impl Proto {
     pub fn new(cx: i32, cz: i32, min_y: i32, height: i32) -> Self {
-        let n = (16 * 16 * height) as usize;
-        Proto { cx, cz, min_y, height, blocks: vec![AIR; n], biomes: vec![0; n], post: Vec::new(), extra: Default::default() }
+        Proto { cx, cz, min_y, height, blocks: Layers::new(height, AIR), biomes: Layers::new(height, 0), post: Vec::new(), extra: Default::default() }
     }
 
     #[inline]
@@ -377,7 +377,7 @@ impl Generator {
                 for z in 0..16 {
                     for (y, s) in [(60, grid.barrier), (70, grid.at((cx << 4) + x, (cz << 4) + z))] {
                         let i = p.idx(x, y, z);
-                        p.blocks[i] = s;
+                        p.blocks.set(i, s);
                     }
                 }
             }
@@ -390,7 +390,7 @@ impl Generator {
             p.biomes.fill(*biome);
             for (y, &s) in column.iter().enumerate() {
                 if s != AIR {
-                    p.blocks[y * 256..(y + 1) * 256].fill(s);
+                    p.blocks.fill_layer(y, s);
                 }
             }
             p.prime();
@@ -398,7 +398,7 @@ impl Generator {
             p.collect_palette(|_| b);
             return p;
         }
-        biome::fill_block_biomes(cx, cz, self.min_y, self.height, self.seed, &|dx, dz| self.noise_biomes(cx + dx, cz + dz), &mut p.biomes);
+        p.biomes = self.block_biomes(cx, cz);
         if self.settings.height > 0 {
             self.build_terrain(&mut p, beardifier);
         }
@@ -407,6 +407,14 @@ impl Generator {
         let min_y = self.min_y;
         p.collect_palette(|i| nb.get(0, (min_y + 16 * i as i32) >> 2, 0));
         p
+    }
+
+    /// The biome of every block of a chunk.
+    pub(super) fn block_biomes(&self, cx: i32, cz: i32) -> Layers<BiomeId> {
+        biome::with_block_buffer(self.height, |all| {
+            biome::fill_block_biomes(cx, cz, self.min_y, self.height, self.seed, &|dx, dz| self.noise_biomes(cx + dx, cz + dz), all);
+            Layers::from_slice(all)
+        })
     }
 
     /// Which chunks start structures (computed on first use).
@@ -505,7 +513,7 @@ impl Generator {
         let sampled = ground.max(aquifer.air_from() - s.min_y).clamp(1, s.height);
         let dvol = Volume::blocks(16, sampled, 16, vol.min_x, vol.min_y, vol.min_z);
         let mut density = ctx.acquire(dvol.size());
-        rs.router[router::FINAL_DENSITY].sample_volume(&mut ctx, &mut density, &dvol);
+        rs.router[router::FINAL_DENSITY].sample_in_parts(&mut ctx, &mut density, &dvol);
         let sy = vol.size_y;
         let mut max_ys = [0i32; 256];
         for z in 0..16 {
@@ -581,7 +589,7 @@ impl Generator {
                             if y >= min_y && y <= max_y && !carved(y) {
                                 let mut p = cell.borrow_mut();
                                 let i = p.idx(x, y, z);
-                                p.blocks[i] = b;
+                                p.blocks.set(i, b);
                             }
                         },
                     );
@@ -645,7 +653,7 @@ impl Generator {
         let (pmin, ph) = (p.min_y, p.height);
         // The column's biomes are read straight from the proto while its blocks are written.
         let Proto { blocks, biomes: all_biomes, post, .. } = p;
-        let all_biomes: &[BiomeId] = all_biomes;
+        let all_biomes: &Layers<BiomeId> = all_biomes;
         let idx = |x: i32, y: i32, z: i32| (((y - pmin) * 16 + z) * 16 + x) as usize;
         let biomes = |_bx: i32, by: i32, _bz: i32| all_biomes[idx(x, by.clamp(pmin, pmin + ph - 1), z)];
         let mut y = top_index;
@@ -662,7 +670,7 @@ impl Generator {
                     fluid_height = by + 1;
                 }
                 let i = idx(x, by, z);
-                blocks[i] = noise;
+                blocks.set(i, noise);
                 if fluid_updates[y as usize] {
                     post.push(i as u32);
                 }
@@ -694,7 +702,7 @@ impl Generator {
                     if a != SOLID {
                         carved_top |= solid_above == 1;
                         let i = idx(x, by, z);
-                        blocks[i] = a;
+                        blocks.set(i, a);
                         if aquifer.should_schedule_fluid_update() {
                             post.push(i as u32);
                         }
@@ -711,7 +719,7 @@ impl Generator {
                 }
                 if let Some(b) = block {
                     let i = idx(x, by, z);
-                    blocks[i] = b;
+                    blocks.set(i, b);
                     if registry().info(b).has(crate::data::blocks::flag::HAS_FLUID) {
                         post.push(i as u32);
                     }

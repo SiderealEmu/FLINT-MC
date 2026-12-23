@@ -145,7 +145,7 @@ mod tests {
         let ore = places(&with, emerald);
         assert!((30..120).contains(&ore.len()), "ten veins of size 9: {}", ore.len());
         let other = |a: &[Proto], b: &[Proto], but: &[u16]| {
-            a.iter().zip(b).flat_map(|(a, b)| a.blocks.iter().zip(&b.blocks)).filter(|(x, y)| x != y && !but.contains(x) && !but.contains(y)).count()
+            a.iter().zip(b).flat_map(|(a, b)| a.blocks.iter().zip(b.blocks.iter())).filter(|(x, y)| x != y && !but.contains(x) && !but.contains(y)).count()
         };
         assert_eq!(other(&plain, &with, &[emerald]), 0, "all else is where it was");
         // A second one leaves the first where it is, and has places of its own.

@@ -952,7 +952,7 @@ mod order_probe {
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let k = (c.0 + dx, c.1 + dz);
-                let n = a[&k].blocks.iter().zip(&b[&k].blocks).filter(|(x, y)| x != y).count();
+                let n = a[&k].blocks.iter().zip(b[&k].blocks.iter()).filter(|(x, y)| x != y).count();
                 eprintln!("chunk {:?}: {n} blocks differ between orders", k);
             }
         }

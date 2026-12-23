@@ -19,6 +19,7 @@ use super::light::{self, LightView};
 use super::stow::{self, Made, Small};
 use super::worldgen::biome::BiomeId;
 use super::worldgen::feature::level::facts;
+use super::worldgen::layers::{Layers, Values};
 use super::worldgen::sampler::{FieldSampler, keep_buffers};
 use super::worldgen::structure::beard::Beardifier;
 use super::worldgen::terrain::{Generator, Proto};
@@ -101,11 +102,12 @@ impl Held {
             Held::Open(p) => p,
             Held::Packed(k) => {
                 let k = *k;
-                let mut p = Box::new(Proto { cx: k.cx, cz: k.cz, min_y: k.min_y, height: k.height, blocks: vec![0; 0], biomes: Vec::new(), post: k.post, extra: k.extra });
+                let mut p = Box::new(Proto { cx: k.cx, cz: k.cz, min_y: k.min_y, height: k.height, blocks: Layers::new(0, 0), biomes: Layers::new(0, 0), post: k.post, extra: k.extra });
                 let raw = k.body.unpack();
                 let mut r = stow::Reader(&raw);
-                p.blocks = unpack(k.height, &mut r, |v| v);
-                p.biomes = unpack(k.height, &mut r, |v| v as BiomeId);
+                let sections = k.height as usize / 16;
+                p.blocks = Layers::from_packed(k.height, (0..sections).map(|_| r.blocks()), |v| v);
+                p.biomes = Layers::from_packed(k.height, (0..sections).map(|_| r.blocks()), |v| v as BiomeId);
                 p.extra.heights = (0..r.u32()).map(|_| std::array::from_fn(|_| r.u32() as i32)).collect();
                 p
             }
@@ -115,24 +117,13 @@ impl Held {
     fn pack(p: Box<Proto>) -> Held {
         let mut p = *p;
         let mut out = Vec::with_capacity(64 * 1024);
-        p.blocks.chunks(4096).for_each(|s| stow::put_blocks(&pack_slice(s, |v| v, BLOCK_MIN_BITS), &mut out));
-        p.biomes.chunks(4096).for_each(|s| stow::put_blocks(&pack_slice(s, |b| b as u16, BIOME_MIN_BITS), &mut out));
+        p.blocks.sections().for_each(|s| stow::put_blocks(&pack_section(s, |v| v, BLOCK_MIN_BITS), &mut out));
+        p.biomes.sections().for_each(|s| stow::put_blocks(&pack_section(s, |b| b as u16, BIOME_MIN_BITS), &mut out));
         let heights = std::mem::take(&mut p.extra.heights);
         out.extend((heights.len() as u32).to_le_bytes());
         heights.iter().flatten().for_each(|h| out.extend(h.to_le_bytes()));
         Held::Packed(Box::new(PackedProto { cx: p.cx, cz: p.cz, min_y: p.min_y, height: p.height, body: Small::new(&out), post: p.post, extra: p.extra }))
     }
-}
-
-fn unpack<T: Copy + Default>(height: i32, r: &mut stow::Reader, f: impl Fn(u16) -> T) -> Vec<T> {
-    let mut out = vec![T::default(); height as usize * 256];
-    for dst in out.chunks_mut(4096) {
-        match r.blocks() {
-            Blocks::Single(v) => dst.fill(f(v)),
-            b => dst.iter_mut().enumerate().for_each(|(i, d)| *d = f(b.get(i))),
-        }
-    }
-    out
 }
 
 #[derive(Default)]
@@ -1004,9 +995,13 @@ impl LightView for Area<'_> {
     }
 }
 
-/// `pack` for a section held as a slice: one that is the same value throughout (the air
-/// above the ground, the stone below, most biomes) is found without building anything.
-fn pack_slice<T: Copy + PartialEq>(vals: &[T], to: impl Fn(T) -> u16, min_bits: u8) -> Blocks {
+/// `pack` for a section of a chunk that was made: one that is the same value throughout (the
+/// air above the ground, the stone below, most biomes) is found without building anything.
+fn pack_section<T: Copy + PartialEq>(vals: Values<T>, to: impl Fn(T) -> u16, min_bits: u8) -> Blocks {
+    let vals = match vals {
+        Values::All(v) => return Blocks::Single(to(v)),
+        Values::Each(vals) => vals,
+    };
     let first = vals[0];
     if vals.iter().all(|&v| v == first) {
         return Blocks::Single(to(first));
@@ -1043,11 +1038,10 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
     assert_eq!((p.min_y, p.height), (dim.min_y(), dim.height()), "proto range of {}", dim.key());
     let mut c = Chunk::empty_in(0, dim);
     let first = dim.first_section();
-    for s in 0..dim.sections() {
-        let r = s * 4096..(s + 1) * 4096;
+    for (s, (blocks, biomes)) in p.blocks.sections().zip(p.biomes.sections()).enumerate() {
         let sec = &mut c.sections[first + s];
-        sec.blocks = pack_slice(&p.blocks[r.clone()], |v| v, BLOCK_MIN_BITS);
-        sec.biomes = pack_slice(&p.biomes[r], |b| b as u16, BIOME_MIN_BITS);
+        sec.blocks = pack_section(blocks, |v| v, BLOCK_MIN_BITS);
+        sec.biomes = pack_section(biomes, |b| b as u16, BIOME_MIN_BITS);
         sec.recount();
     }
     c.recompute_heightmaps();
@@ -1137,19 +1131,12 @@ pub fn from_chunk(c: &Chunk, cx: i32, cz: i32) -> Proto {
     let mut p = Proto::new(cx, cz, dim.min_y(), dim.height());
     let mut palette = [0u64; 4];
     let first = dim.first_section();
-    for (s, sec) in c.sections.range(dim.section_range()).enumerate() {
-        let r = s * 4096..(s + 1) * 4096;
-        match &sec.blocks {
-            Blocks::Single(b) => p.blocks[r.clone()].fill(*b),
-            b => p.blocks[r.clone()].iter_mut().enumerate().for_each(|(i, v)| *v = b.get(i)),
-        }
+    p.blocks = Layers::from_packed(p.height, c.sections.range(dim.section_range()).map(|s| &s.blocks), |v| v);
+    p.biomes = Layers::from_packed(p.height, c.sections.range(dim.section_range()).map(|s| &s.biomes), |v| v as BiomeId);
+    for sec in c.sections.range(dim.section_range()) {
         match &sec.biomes {
-            Blocks::Single(b) => {
-                p.biomes[r].fill(*b as BiomeId);
-                palette[*b as usize / 64] |= 1 << (b % 64);
-            }
-            b @ Blocks::Paletted { palette: pal, .. } => {
-                p.biomes[r].iter_mut().enumerate().for_each(|(i, v)| *v = b.get(i) as BiomeId);
+            Blocks::Single(b) => palette[*b as usize / 64] |= 1 << (b % 64),
+            Blocks::Paletted { palette: pal, .. } => {
                 for &v in pal {
                     palette[v as usize / 64] |= 1 << (v % 64);
                 }
@@ -1178,11 +1165,11 @@ pub(super) mod tests {
         let mut rng = fastrand::Rng::with_seed(3);
         for height in [256, 384] {
             let mut p = Box::new(Proto::new(4, -9, -64, height));
-            for (s, dst) in p.blocks.chunks_mut(4096).enumerate() {
-                let kinds = [1, 2, 16, 17, 900][s % 5];
-                dst.iter_mut().for_each(|b| *b = s as u16 * 7 + rng.u16(..kinds));
+            for i in 0..p.blocks.len() {
+                let s = i / 4096;
+                p.blocks.set(i, s as u16 * 7 + rng.u16(..[1, 2, 16, 17, 900][s % 5]));
+                p.biomes.set(i, (i / 9000) as BiomeId);
             }
-            p.biomes.iter_mut().enumerate().for_each(|(i, b)| *b = (i / 9000) as BiomeId);
             p.prime();
             p.post = vec![5, 9];
             p.extra.fluid_ticks = vec![(7, 8, 9)];
