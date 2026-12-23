@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.92.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.93.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -364,6 +364,9 @@ of these again".
 | `on_fluid_touch` | somebody or something is in a [liquid of a plugin's own](#liquids-of-your-own): within half a second of getting in, and every half second while they stay (`eyes`: in over their head) | |
 | `on_tame` | a player tamed an animal | |
 | `on_breed` | two animals had a young one, or laid eggs (`player` fed them) | (cancel the young one's `on_entity_spawn`) |
+| `on_ban` | somebody was banned or their ban was lifted, by a command, a plugin or a tool that manages the server | |
+| `on_allow` | somebody was put on the allow list (whitelist), or taken off it | |
+| `on_operator` | somebody became an operator, is one of another level now, or is none any more | |
 | `on_weather_change` | the weather is about to turn: by itself, by a command, or after a night's sleep | yes (it stays as it is) |
 | `on_fish` | a player reels in a catch | `FishOutcome::Cancel` (an empty hook), or another item (`Replace`) |
 | `on_fish_wait` | a bobber starts to wait for a fish (`ticks`, with Lure counted) | another wait (`FishWaitOutcome::Change`) |
@@ -509,6 +512,9 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `set_list_order`, `set_name_tag`,
   `open_inventory`, `open_workstation`, `open_disposal`, and `known_players` and
   `get_away_player` for those who are not here: see "Looking after players" below.
+- **Who may come in, and the server's settings:** `bans`, `add_ban`, `lift_ban`, `allow_list`,
+  `set_allowed`, `operators`, `set_operator`, `player_address`, `server_setting` and
+  `set_server_setting`: see "Running the server" below.
 - **What the game counts, and where things are:** `statistic` and `set_statistic`,
   `advancements`, `get_advancement`, `grant_advancement` and `revoke_advancement`,
   `respawn_point`, `player_border` and `set_player_border`; `find_place`, `set_biome`, `light`,
@@ -1070,6 +1076,56 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   (`accepts_transfers = true` in Flint's `flint.toml`). Nothing goes along with them, so servers that
   share anything do it themselves, with web requests or a database. The example
   [`hub`](examples/hub/src/lib.rs) has a menu of servers.
+
+### Running the server
+
+Plugins see and change who may come in, who is an operator and how the server is set. The lists are the
+server's own: `/ban`, `/whitelist`, `/op` and tools that manage the server show and change the same ones, and
+they are in the same files as a vanilla server's.
+
+```rust
+let anna = KnownPlayer::find("Anna").ok_or("never been here")?;
+anna.ban("Griefing at spawn", Some(3 * 86_400), "Bodo")?;   // three days; `None` is for good
+server::add_ban("203.0.113.7", Some("a proxy"), None, None)?; // everybody at an address
+for ban in server::bans() {
+    // ban.name, ban.reason, ban.source, ban.created, ban.until, ban.left()
+}
+server::lift_ban("Anna");
+
+server::set_allowed("Anna", true)?;                          // on the allow list
+server::set_operator("Bodo", 3)?;                            // level 1 to 4, 0 for none
+server::set_server_setting("use_allowlist", "true")?;
+```
+
+- **Who:** a name in any letter case or a UUID, whether they are here or away. Where accounts are checked
+  (`online_mode = true`) a name that has never been here is an error: give the UUID. Of two
+  [linked accounts](../docs/cross-save.md) it is always the one that plays.
+- **Who is banned** leaves at once and reads the reason and when the ban ends, then and whenever they try
+  to come in. A ban with an end is lifted by itself, and nobody is told of that. Banning somebody again
+  puts the new ban in the old one's place.
+- **`source`** is who does it, as `/banlist` shows it: the name of the player who typed your command,
+  say. Left out, it is your plugin's id.
+- **`p.address()`** is where a player plays from. It is somebody's private matter: do not show it to
+  other players.
+- **Hearing of it:** `on_ban`, `on_allow` and `on_operator` tell of every change, whoever made it, your
+  own plugin too.
+
+`server::server_setting(name)` reads a setting as text, and `set_server_setting` changes it at once and in
+`flint.toml`, so it stays. What the setting cannot be is an error that says what it can.
+
+| Setting | What it is |
+| --- | --- |
+| `difficulty` | `peaceful`, `easy`, `normal`, `hard` |
+| `game_mode`, `force_game_mode` | the mode that new players start in, and whether everybody gets it whenever they join |
+| `max_players`, `motd`, `accept_transfers` | |
+| `use_allowlist`, `enforce_allowlist` | only who is on the allow list may come in; who is taken off it has to leave |
+| `view_distance`, `simulation_distance` | in chunks, 2 to 32 |
+| `player_idle_timeout`, `pause_when_empty_seconds` | minutes until who does nothing has to leave, and seconds until an empty server rests; 0 for never |
+| `spawn_protection_radius`, `allow_flight`, `operator_user_permission_level`, `entity_broadcast_range` | as in vanilla's `server.properties` |
+| `autosave`, `hide_online_players`, `status_replies`, `status_heartbeat_interval` | |
+
+The [`sheriff`](examples/sheriff/src/lib.rs) example has warnings that end in a ban, timeouts, a list of
+bans to press on, and a server closed to guests.
 
 ### What only one player sees
 
@@ -4562,6 +4618,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`masks`](examples/masks/src/lib.rs) makes a fox or a stranger of whoever puts on one of its masks.
 - [`wardrobe`](examples/wardrobe/src/lib.rs) gives players another skin: one of its own from a menu, or
   anybody's with `/skin of <player>`.
+- [`sheriff`](examples/sheriff/src/lib.rs) keeps order: warnings, timeouts, a list of bans, a server closed
+  to guests, and word to the staff of every ban and new operator.
 - [`gallery`](examples/gallery/src/lib.rs) has a music disc with a waltz of its own, a goat horn that
   musters, and two paintings.
 - [`hub`](examples/hub/src/lib.rs) takes players from one server of a network to another, from a menu

@@ -42,7 +42,7 @@ pub(in crate::game::sim) mod gametest;
 pub(super) mod itemcmd;
 mod living;
 pub(super) mod locate;
-mod management;
+pub(super) mod management;
 mod lootcmd;
 mod lootworld;
 #[cfg(test)]

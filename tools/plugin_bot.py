@@ -57,6 +57,7 @@
 # With the tongues plugin (plugin-sdk/examples/tongues) a player whose game is in German joins, is
 # spoken to in German and chooses Spanish then.
 # With the almanac plugin (plugin-sdk/examples/almanac) it asks where things come from.
+# With the sheriff plugin (plugin-sdk/examples/sheriff) somebody is warned, banned and let in again.
 # With the gallery plugin (plugin-sdk/examples/gallery) there is a disc to play, a horn to blow and paintings to hang.
 # With the wardrobe plugin (plugin-sdk/examples/wardrobe) players wear other skins; with the settings that
 # `skin_bot.py config <port>` prints in the server's flint.toml it is Mojang and MineSkin, too.
@@ -195,6 +196,8 @@ class Bot(CommandBot):
             content, j = text(data, 0)
             j = rvi(data, j)[1]
             self.chat.append('%s %s' % (text(data, j)[0], content))
+        # Refused at the door: the reason as JSON.
+        if self.state == 'login' and pid == 0: self.kicked = data[rvi(data, 0)[1]:].decode()
         before = self.state
         super().on_packet(pid, data)
         if self.language and before == 'login' and self.state == 'config': self.speak(self.language)
@@ -6714,6 +6717,75 @@ def gallery(op, user):
     expect(spark and plain and not own, f'the common one comes off as a plain painting ({spark}, {plain}, {own})')
     op.run(f'fill {x - 4} {y} {z - 4} {x + 6} {y + 4} {z + 6} air'); op.run('kill @e[type=item]'); op.run('clear PlugOp')
 
+def sheriff(op, user, out, folder):
+    """The sheriff plugin (API 0.93): bans, the allow list, operators and the server's settings. Returns the second
+    player, who is sent away more than once. (Everybody here plays from one address, so none is banned.)"""
+    plain = lambda t: re.sub('\u00a7.', '', t)
+    user.send(12, vi(0)); user.pump(0.5)   # (main() has had them killed)
+    said = lambda bot: [plain(c) for c in bot.chat]
+    def console(line, secs=0.6):
+        with open(folder + '/console.txt', 'a') as f: f.write(line + '\n')
+        op.pump(secs)
+    def leaves(bot):
+        try: bot.pump(0.6)
+        except (EOFError, OSError): pass
+        return plain(bot.kicked or '')
+    def comes():
+        global EXTRA_JOINS
+        bot = Bot('PlugUser', f'{out}/PlugUser')
+        try:
+            for _ in range(60):
+                bot.pump(0.05)
+                if bot.kicked or bot.pos and bot.id: break
+        except (EOFError, OSError): pass
+        EXTRA_JOINS += 1 if bot.id else 0
+        return bot
+    for line in ('pardon PlugUser', 'whitelist remove PlugUser', 'whitelist add PlugOp'): console(line, 0.2)
+
+    op.chat.clear(); console('op PlugUser')
+    expect('[Sheriff] PlugUser is an operator of level 4 now (was 0)' in said(op), f'the plugin hears of a new operator ({said(op)})')
+    r = [plain(c) for c in user.run('sheriff record PlugOp', 0.4)]
+    expect(any('PlugOp may come in' in c for c in r), f'and an operator may ask the sheriff ({r})')
+    op.chat.clear(); console('deop PlugUser')
+    expect('[Sheriff] PlugUser is no operator any more' in said(op), f'and of one who is none any more ({said(op)})')
+
+    first = [plain(c) for c in op.run('warn PlugUser too loud')]; user.pump(0.3)
+    second = [plain(c) for c in op.run('warn pluguser still loud')]
+    expect(any('PlugUser has 1 of 3 warnings' in c for c in first) and any('has 2 of 3' in c for c in second) and not user.kicked and user.got(117), f'a warning is counted, by a name in any case, and shown ({first}, {second})')
+    third = [plain(c) for c in op.run('warn PlugUser far too loud')]
+    why = leaves(user)
+    expect('Too many warnings: too loud, still loud, far too loud' in why and any('[Sheriff] PlugOp banned PlugUser 1 d' in c for c in third), f'the third sends them away with the reason ({why}, {third})')
+    user = comes()
+    expect(user.id is None and 'Too many warnings' in (user.kicked or '') and 'banned.expiration' in user.kicked, f'who comes back reads it again, and until when ({user.kicked})')
+    r = [plain(c) for c in op.run('banlist players')]
+    expect(any('PlugUser was banned by PlugOp: Too many warnings' in c for c in r), f'the game\'s own list has it ({r})')
+
+    # The list in a form: pressing the name lifts the ban.
+    op.run('sheriff bans', 0.5); shown = op.got(144)
+    expect(shown and b'PlugUser (1 d): Too many warnings' in shown[-1], f'the bans are in a menu ({shown and shown[-1][:300]})')
+    op.chat.clear(); console('pardon PlugUser')
+    expect('[Sheriff] PlugUser may come in again' in said(op), f'a pardon by the console is heard of ({said(op)})')
+    user = comes(); expect(user.id is not None, 'and they are back in')
+
+    # A ban that ends by itself.
+    op.run('timeout PlugUser 3s calm down'); why = leaves(user)
+    user = comes(); out_now = user.id is None
+    op.pump(3.2); user = comes()
+    expect('calm down' in why and out_now and user.id is not None, f'a timeout ends by itself ({why}, {out_now})')
+
+    # Guests, and what a plugin says of the settings.
+    r = [plain(c) for c in op.run('sheriff guests false')]
+    user.sock.close(); op.pump(0.6); user = comes()
+    expect(any('Only who is on the allow list may come in' in c for c in r) and user.id is None and 'not_whitelisted' in (user.kicked or ''), f'a server closed to guests lets in who is on the list ({r}, {user.kicked})')
+    console('whitelist add PlugUser'); user = comes()
+    expect(user.id is not None, f'as they are now ({user.kicked})')
+    r = [plain(c) for c in op.run('sheriff guests true')]
+    kept = open(folder + '/flint.toml').read()
+    expect(any('Everybody may come in' in c for c in r) and re.search(r'(?m)^white_list = false', kept), f'the setting is in the server\'s file ({r})')
+    for line in ('whitelist remove PlugUser', 'whitelist remove PlugOp'): console(line, 0.2)
+    user.pump(0.3)
+    return user
+
 def votes(op, user, out, folder):
     """The votes plugin (API 0.83): it listens on a port the server's flint.toml allows it
     ([plugins.network] votes = ["listen 25614"]), and what calls it here is a list of servers that
@@ -7284,9 +7356,10 @@ def main():
     has_masks = any('masks' in x for x in r)
     has_wardrobe = any('wardrobe' in x for x in r)
     has_gallery = any('gallery' in x for x in r)
+    has_sheriff = any('sheriff' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -7294,7 +7367,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'votes', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'votes', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -7448,6 +7521,8 @@ def main():
         user = wardrobe(op, user, out, folder)
     if has_gallery and 'gallery' in parts:
         gallery(op, user)
+    if has_sheriff and 'sheriff' in parts:
+        user = sheriff(op, user, out, folder)
     if has_votes and 'votes' in parts:
         votes(op, user, out, folder)
     if has_wagon and 'wagon' in parts:

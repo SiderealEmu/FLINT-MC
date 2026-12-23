@@ -3919,6 +3919,47 @@ async function gallery(c, run, eye) {
   await run(`/fill ${X - 4} ${Y} ${Z - 4} ${X + 6} ${Y + 4} ${Z + 6} minecraft:air`); await run('/kill @e[type=item]'); await run('/clear')
 }
 
+// The sheriff plugin (API 0.93): warnings that end in a ban, and the list of bans as a menu whose buttons lift them.
+async function sheriff(c, run) {
+  const plain = v => short(v).replace(/§./g, '')
+  const lines = () => (c.got.text || []).map(t => t.message || '').join('\n').replace(/§./g, '')
+  const comes = async () => {
+    const g = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'BedGuest', raknetBackend: 'jsp-raknet', version: '1.26.70' })
+    const guest = { g, why: null, here: false }
+    g.on('packet', des => { if (des.data.name === 'disconnect') guest.why = des.data.params; if (des.data.name === 'start_game') guest.here = true })
+    g.on('kick', p => { guest.why = guest.why || p })
+    g.on('error', () => {})
+    for (let i = 0; i < 60 && !guest.why && !guest.here; i++) await sleep(100)
+    await sleep(500)
+    return guest
+  }
+  fs.appendFileSync(consoleFile, 'pardon BedGuest\nwhitelist off\n'); await sleep(300)
+  let guest = await comes()
+  check('the guest is in', guest.here && !guest.why, plain(guest.why))
+  await run('/warn BedGuest too loud'); await run('/warn bedguest still loud')
+  check('two warnings are none too many', !guest.why, plain(guest.why))
+  c.got.text = []; await run('/warn BedGuest far too loud', 900)
+  check('the third sends a Bedrock player away with the reason', plain(guest.why).includes('Too many warnings: too loud, still loud, far too loud'), plain(guest.why))
+  check('the staff hears of it', lines().includes('[Sheriff] BedPlug banned BedGuest 1 d'), lines())
+  try { guest.g.close() } catch (e) {}
+  guest = await comes()
+  check('and who comes back reads it again', !guest.here && plain(guest.why).includes('Too many warnings'), plain(guest.why))
+  try { guest.g.close() } catch (e) {}
+
+  c.got.modal_form_request = []; await run('/sheriff bans', 700)
+  const f = (c.got.modal_form_request || []).pop()
+  const buttons = f ? JSON.parse(f.data).buttons.map(b => b.text) : []
+  check('the bans are in a menu', buttons.some(b => b.includes('BedGuest (1 d): Too many warnings')), short(buttons))
+  c.got.text = []
+  if (f) c.queue('modal_form_response', { form_id: f.form_id, has_response_data: true, data: String(buttons.findIndex(b => b.includes('BedGuest'))), has_cancel_reason: false })
+  await sleep(700)
+  check('a press on the name lifts the ban', lines().includes('The ban is lifted') && lines().includes('BedGuest may come in again'), lines())
+  guest = await comes()
+  check('and they are back in', guest.here && !guest.why, plain(guest.why))
+  try { guest.g.close() } catch (e) {}
+  await sleep(300)
+}
+
 // The votes plugin: a vote (a pretended one here, /votes test) rewards a Bedrock player too.
 async function votes(c, run) {
   await run('/gamemode creative'); await run('/clear'); c.got.text = []
@@ -4226,6 +4267,7 @@ async function main() {
   if (has('masks')) await masks(c, run, eye)
   if (has('wardrobe')) await wardrobe(c, run)
   if (has('gallery')) await gallery(c, run, eye)
+  if (has('sheriff')) await sheriff(c, run)
   if (has('votes')) await votes(c, run)
   if (has('wagon')) await wagon(c, run)
   if (has('bakery')) await care(c, run, cmds)
