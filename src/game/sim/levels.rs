@@ -333,7 +333,8 @@ impl Sim {
         if self.entities.contains_key(&id) || self.mobs.list.contains_key(&id) {
             return Some(self.dim());
         }
-        Dim::all().find(|d| self.levels[d.index()].as_ref().is_some_and(|l| l.entities.contains_key(&id) || l.mobs.list.contains_key(&id)))
+        let there = Dim::all().find(|d| self.levels[d.index()].as_ref().is_some_and(|l| l.entities.contains_key(&id) || l.mobs.list.contains_key(&id)));
+        there.or_else(|| self.light_went_from(id))
     }
 
     /// A mob in whatever level it is, the active one first.
@@ -344,7 +345,7 @@ impl Sim {
 
     /// The same for an item, an orb, a falling block or lit TNT.
     pub(super) fn light_anywhere(&self, id: i32) -> Option<&super::Entity> {
-        self.entities.get(&id).or_else(|| self.levels.iter().flatten().find_map(|l| l.entities.get(&id)))
+        self.light_ent(id).or_else(|| self.levels.iter().flatten().find_map(|l| l.entities.get(&id)))
     }
 
     /// Run `f` with entity `id`'s level active, then go back to the level that was active

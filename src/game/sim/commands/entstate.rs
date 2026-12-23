@@ -37,7 +37,7 @@ impl Sim {
                 Flag::Baby => m.is_baby() || m.ty == crate::game::mob::types_gen::id::ARMOR_STAND && crate::game::mob::decor::stand::is_small(m),
                 Flag::Flying | Flag::FallFlying => false,
             }
-        } else if let Some(e) = self.entities.get(&id) {
+        } else if let Some(e) = self.light_ent(id) {
             match f {
                 Flag::Baby | Flag::FallFlying => return true,
                 Flag::OnGround => e.on_ground,
@@ -53,7 +53,7 @@ impl Sim {
 
     pub(super) fn fallen(&self, id: i32) -> f64 {
         let of_mob = || self.mobs.list.get(&id).map(|m| m.fall_distance);
-        self.players.get(&id).map(|p| p.fall_distance).or_else(of_mob).or_else(|| self.entities.get(&id).map(|e| e.fall)).unwrap_or(0.0)
+        self.players.get(&id).map(|p| p.fall_distance).or_else(of_mob).or_else(|| self.light_ent(id).map(|e| e.fall)).unwrap_or(0.0)
     }
 
     /// The block it stands on (`getOnPos`), if it stands on something.
@@ -65,7 +65,7 @@ impl Sim {
         if let Some(m) = self.mobs.list.get(&id) {
             return m.on_ground.then(|| motion::on_pos(m, &view, 1.0e-5));
         }
-        self.entities.get(&id).filter(|e| e.on_ground).map(|e| e.on_pos(&view, 1.0e-5))
+        self.light_ent(id).filter(|e| e.on_ground).map(|e| e.on_pos(&view, 1.0e-5))
     }
 
     /// The block whose friction and speed it feels
@@ -80,7 +80,7 @@ impl Sim {
         if let Some(m) = self.mobs.list.get(&id) {
             return Some(motion::pos_below(m, &view));
         }
-        self.entities.get(&id).map(|e| e.pos_below(&view))
+        self.light_ent(id).map(|e| e.pos_below(&view))
     }
 
     /// The entity a player looks at, up to 100 blocks away with nothing between their eyes
