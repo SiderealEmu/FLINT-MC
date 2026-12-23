@@ -127,6 +127,7 @@ fn shoot(m: &mut Mob, cx: &mut Cx, head: usize, target: &Ent) {
 }
 
 /// `WitherDoNothingGoal`: it holds still while it charges up.
+#[derive(Clone)]
 struct DoNothing;
 
 impl Goal for DoNothing {

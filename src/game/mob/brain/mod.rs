@@ -70,7 +70,7 @@ impl Activity {
 }
 
 /// A behaviour a brain can run (vanilla `BehaviorControl`).
-pub trait Task: Send {
+pub trait Task: Send + CopyTask {
     /// `getStatus() == RUNNING`.
     fn running(&self) -> bool;
     /// `getRequiredMemories`: the memories the brain must have for this task.
@@ -81,6 +81,39 @@ pub trait Task: Send {
     /// `debugString`, asked of running tasks only.
     fn describe(&self) -> String {
         String::new()
+    }
+}
+
+/// Tasks are copied with a mob that is thought ahead (`sim/ahead.rs`), as goals are.
+pub trait CopyTask {
+    fn copied(&self) -> Box<dyn Task>;
+    /// The same into one that is there already: as a rule of the same type, so that nothing has
+    /// to be allocated.
+    fn copy_to(&self, to: &mut Box<dyn Task>);
+    fn any(&mut self) -> &mut dyn std::any::Any;
+}
+
+impl<T: Task + Clone + 'static> CopyTask for T {
+    fn copied(&self) -> Box<dyn Task> {
+        Box::new(self.clone())
+    }
+    fn copy_to(&self, to: &mut Box<dyn Task>) {
+        match (**to).any().downcast_mut::<T>() {
+            Some(to) => to.clone_from(self),
+            None => *to = self.copied(),
+        }
+    }
+    fn any(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Clone for Box<dyn Task> {
+    fn clone(&self) -> Self {
+        (**self).copied()
+    }
+    fn clone_from(&mut self, from: &Self) {
+        (**from).copy_to(self);
     }
 }
 
@@ -102,7 +135,18 @@ pub struct OneShot<F> {
     running: bool,
 }
 
-impl<F: FnMut(&mut Mob, &mut Cx) -> bool + Send> Task for OneShot<F> {
+impl<F: Clone> Clone for OneShot<F> {
+    fn clone(&self) -> Self {
+        OneShot { conds: self.conds.clone(), f: self.f.clone(), running: self.running }
+    }
+    fn clone_from(&mut self, from: &Self) {
+        self.conds.clone_from(&from.conds);
+        self.f.clone_from(&from.f);
+        self.running = from.running;
+    }
+}
+
+impl<F: FnMut(&mut Mob, &mut Cx) -> bool + Send + Clone + 'static> Task for OneShot<F> {
     fn running(&self) -> bool {
         self.running
     }
@@ -123,7 +167,7 @@ impl<F: FnMut(&mut Mob, &mut Cx) -> bool + Send> Task for OneShot<F> {
 
 /// `BehaviorBuilder.create`: run `f` when every memory condition holds; `f` says whether
 /// it did anything.
-pub fn one_shot(conds: &[(Mem, Status)], f: impl FnMut(&mut Mob, &mut Cx) -> bool + Send + 'static) -> Box<dyn Task> {
+pub fn one_shot(conds: &[(Mem, Status)], f: impl FnMut(&mut Mob, &mut Cx) -> bool + Send + Clone + 'static) -> Box<dyn Task> {
     Box::new(OneShot { conds: conds.to_vec(), f, running: false })
 }
 
@@ -138,6 +182,7 @@ pub fn trigger_if_cx(test: fn(&Mob, &Cx) -> bool, task: Box<dyn Task>) -> Box<dy
     Box::new(TriggerIf { test: Test::Cx(test), task, running: false })
 }
 
+#[derive(Clone)]
 enum Test {
     Mob(fn(&Mob) -> bool),
     Cx(fn(&Mob, &Cx) -> bool),
@@ -148,6 +193,10 @@ struct TriggerIf {
     task: Box<dyn Task>,
     running: bool,
 }
+
+crate::clone_fields!(TriggerIf {
+    test, task, running,
+});
 
 impl Task for TriggerIf {
     fn running(&self) -> bool {
@@ -177,7 +226,7 @@ impl Task for TriggerIf {
 }
 
 /// A behaviour that runs for a while (a vanilla `Behavior` subclass); wrap it in `Timed`.
-pub trait Run: Send {
+pub trait Run: Send + Clone {
     /// `entryCondition`.
     fn conds(&self) -> &[(Mem, Status)];
     /// Shortest and longest run in ticks (vanilla's default is 60).
@@ -207,6 +256,7 @@ pub trait Run: Send {
 
 /// Vanilla `Behavior`: start when the conditions hold, run until the behaviour ends or
 /// its time is up.
+#[derive(Clone)]
 pub struct Timed<R> {
     pub run: R,
     running: bool,
@@ -217,7 +267,7 @@ pub fn timed<R: Run + 'static>(run: R) -> Box<dyn Task> {
     Box::new(Timed { run, running: false, end: 0 })
 }
 
-impl<R: Run> Task for Timed<R> {
+impl<R: Run + 'static> Task for Timed<R> {
     fn running(&self) -> bool {
         self.running
     }
@@ -250,6 +300,7 @@ impl<R: Run> Task for Timed<R> {
 }
 
 /// Vanilla `DoNothing`: hold a slot for a random while.
+#[derive(Clone)]
 pub struct DoNothing {
     min: i32,
     max: i32,
@@ -291,9 +342,25 @@ pub struct Gate {
     exit_erased: Vec<Mem>,
     shuffled: bool,
     run_one: bool,
-    tasks: Vec<(Box<dyn Task>, i32, f64)>,
+    tasks: Vec<Weighed>,
+    /// The order they are tried in (which of them, and what it was sorted by last). They stay
+    /// where they are themselves, so that a copy of a mob finds each in its place.
+    order: Vec<(u8, f64)>,
     running: bool,
 }
+
+crate::clone_fields!(Gate {
+    conds, exit_erased, shuffled, run_one, tasks, order, running,
+});
+
+struct Weighed {
+    task: Box<dyn Task>,
+    weight: i32,
+}
+
+crate::clone_fields!(Weighed {
+    task, weight,
+});
 
 /// `GateBehavior` with `OrderPolicy` (shuffled or not) and `RunningPolicy` (run one or
 /// try all); `tasks` are (task, weight).
@@ -303,7 +370,8 @@ pub fn gate(conds: &[(Mem, Status)], exit_erased: &[Mem], shuffled: bool, run_on
         exit_erased: exit_erased.to_vec(),
         shuffled,
         run_one,
-        tasks: tasks.into_iter().map(|(t, w)| (t, w, 0.0)).collect(),
+        order: (0..tasks.len() as u8).map(|i| (i, 0.0)).collect(),
+        tasks: tasks.into_iter().map(|(task, weight)| Weighed { task, weight }).collect(),
         running: false,
     })
 }
@@ -325,7 +393,7 @@ impl Task for Gate {
     fn required(&self, out: &mut Vec<Mem>) {
         out.extend(self.conds.iter().map(|c| c.0));
         for t in &self.tasks {
-            t.0.required(out);
+            t.task.required(out);
         }
     }
     fn try_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
@@ -335,33 +403,36 @@ impl Task for Gate {
         self.running = true;
         if self.shuffled {
             // `ShufflingList.shuffle` (with the mob's own random numbers).
-            for t in &mut self.tasks {
-                t.2 = -(m.rng.float() as f64).powf((1.0f32 / t.1 as f32) as f64);
+            for (i, key) in &mut self.order {
+                *key = -(m.rng.float() as f64).powf((1.0f32 / self.tasks[*i as usize].weight as f32) as f64);
             }
-            self.tasks.sort_by(|a, b| a.2.total_cmp(&b.2));
+            self.order.sort_by(|a, b| a.1.total_cmp(&b.1));
         }
-        for t in &mut self.tasks {
-            if !t.0.running() && t.0.try_start(m, cx) && self.run_one {
+        for &(i, _) in &self.order {
+            let t = &mut self.tasks[i as usize].task;
+            if !t.running() && t.try_start(m, cx) && self.run_one {
                 break;
             }
         }
         true
     }
     fn tick_or_stop(&mut self, m: &mut Mob, cx: &mut Cx) {
-        for t in &mut self.tasks {
-            if t.0.running() {
-                t.0.tick_or_stop(m, cx);
+        for &(i, _) in &self.order {
+            let t = &mut self.tasks[i as usize].task;
+            if t.running() {
+                t.tick_or_stop(m, cx);
             }
         }
-        if !self.tasks.iter().any(|t| t.0.running()) {
+        if !self.tasks.iter().any(|t| t.task.running()) {
             self.do_stop(m, cx);
         }
     }
     fn do_stop(&mut self, m: &mut Mob, cx: &mut Cx) {
         self.running = false;
-        for t in &mut self.tasks {
-            if t.0.running() {
-                t.0.do_stop(m, cx);
+        for &(i, _) in &self.order {
+            let t = &mut self.tasks[i as usize].task;
+            if t.running() {
+                t.do_stop(m, cx);
             }
         }
         for &k in &self.exit_erased {
@@ -369,7 +440,7 @@ impl Task for Gate {
         }
     }
     fn describe(&self) -> String {
-        let inside: Vec<String> = self.tasks.iter().filter(|t| t.0.running()).map(|t| t.0.describe()).collect();
+        let inside: Vec<String> = self.order.iter().map(|o| &self.tasks[o.0 as usize].task).filter(|t| t.running()).map(|t| t.describe()).collect();
         format!("({}): [{}]", if self.run_one && self.shuffled { "RunOne" } else { "GateBehavior" }, inside.join(", "))
     }
 }
@@ -379,6 +450,10 @@ struct Entry {
     activity: Activity,
     task: Box<dyn Task>,
 }
+
+crate::clone_fields!(Entry {
+    prio, activity, task,
+});
 
 /// The sensors and tasks of a mob's brain. Build one, then `install` it on the mob.
 #[derive(Default)]
@@ -390,6 +465,10 @@ pub struct Brain {
     /// Memories the type registers itself (vanilla's `Brain.provider(memoryTypes, ..)`).
     extra: Vec<Mem>,
 }
+
+crate::clone_fields!(Brain {
+    sensors, tasks, rules, extra,
+});
 
 impl Brain {
     pub fn new() -> Brain {

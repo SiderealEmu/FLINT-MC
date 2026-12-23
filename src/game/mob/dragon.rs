@@ -1141,7 +1141,7 @@ fn place_parts(m: &mut Mob, cx: &mut Cx) {
                 .scene
                 .touching(&area)
                 .filter(|e| e.id != m.id && e.living() && no_creative_or_spectator(e))
-                .map(|e| (e.id, e.pos, recently_unhurt(e, cx) && cx.scene.teams.may_harm(&e.team, &m.team)))
+                .map(|e| (e.id, e.pos, recently_unhurt(e, cx) && cx.scene.teams().may_harm(&e.team, &m.team)))
                 .collect();
             for (id, p, may_hurt) in hit {
                 let (xd, zd) = (p[0] - xm, p[2] - zm);
@@ -1204,7 +1204,7 @@ fn hurt_touching(m: &Mob, cx: &mut Cx, p: usize) {
     let ids: Vec<i32> =
         cx.scene
             .touching(&area)
-            .filter(|e| e.id != m.id && e.living() && no_creative_or_spectator(e) && cx.scene.teams.may_harm(&e.team, &m.team))
+            .filter(|e| e.id != m.id && e.living() && no_creative_or_spectator(e) && cx.scene.teams().may_harm(&e.team, &m.team))
             .map(|e| e.id)
             .collect();
     for id in ids {

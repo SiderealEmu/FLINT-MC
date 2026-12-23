@@ -6,8 +6,10 @@
 
 use super::Entity;
 use super::sections::{Lives, Reach, Sections, turn};
+use crate::game::crew::{Shares, crew};
 use crate::game::mob::Mob;
 use crate::game::physics::Aabb;
+use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, btree_map, hash_map};
 use std::ops::{Bound, Deref};
@@ -83,6 +85,9 @@ macro_rules! logged {
             pub touched: Touched,
             /// Where they are.
             pub sections: Sections,
+            /// Goes up when all were lent out at once. (Of one lent out alone, its own
+            /// `Listed::lent` tells.)
+            pub swept: u64,
         }
 
         impl Deref for $list {
@@ -127,23 +132,32 @@ macro_rules! logged {
                 Some(e)
             }
             pub fn clear(&mut self) {
+                self.swept += 1;
                 self.touched.all();
                 self.map.clear();
                 self.settle_all();
             }
             /// To change them in ways that move nobody.
             pub fn still_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
+                self.swept += 1;
                 self.touched.all();
+                self.map.values_mut()
+            }
+            /// To change them in ways that nobody else can tell: what was sent to clients.
+            #[allow(dead_code)]
+            pub fn secretly_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
                 self.map.values_mut()
             }
             #[allow(dead_code)]
             pub fn values_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
+                self.swept += 1;
                 self.touched.all();
                 self.sections.adrift = true;
                 self.map.values_mut()
             }
             #[allow(dead_code)]
             pub fn retain(&mut self, f: impl FnMut(&i32, &mut $of) -> bool) {
+                self.swept += 1;
                 self.touched.all();
                 self.map.retain(f);
                 self.settle_all();
@@ -245,6 +259,7 @@ macro_rules! logged {
             type IntoIter = $kind::IterMut<'a, i32, $of>;
             fn into_iter(self) -> Self::IntoIter {
                 self.touched.all();
+                self.swept += 1;
                 self.sections.adrift = true;
                 self.map.iter_mut()
             }
@@ -268,14 +283,46 @@ logged!(
     hash_map
 );
 
+/// With fewer mobs than this, looking at each is done sooner than sharing them out.
+const FEW: usize = if cfg!(test) { 8 } else { 1024 };
+
 impl MobList {
+    /// What `f` finds of each mob, in the order of their ids, worked out on every core. What it
+    /// changes nobody else can tell (`secretly_mut`).
+    pub fn of_each<R: Send>(&mut self, f: impl Fn(i32, &mut Box<Mob>, &mut Vec<R>) + Sync) -> Vec<R> {
+        let mut out = Vec::new();
+        if self.map.len() < FEW || crew().helpers() == 0 {
+            self.map.iter_mut().for_each(|(&id, m)| f(id, m, &mut out));
+            return out;
+        }
+        let mut all: Vec<(i32, &mut Box<Mob>)> = self.map.iter_mut().map(|(&id, m)| (id, m)).collect();
+        let found = Mutex::new(Vec::new());
+        let shares = Shares::new(crew().helpers() + 1, &mut all, |m| m.0);
+        crew().run(&|me| {
+            let mut mine = Vec::new();
+            shares.work(me, |_, piece| {
+                let (first, mut list) = (piece[0].0, Vec::new());
+                piece.iter_mut().for_each(|(id, m)| f(*id, m, &mut list));
+                if !list.is_empty() {
+                    mine.push((first, list));
+                }
+            });
+            found.lock().append(&mut mine);
+        });
+        let mut found = found.into_inner();
+        found.sort_unstable_by_key(|f| f.0);
+        out.reserve(found.iter().map(|f| f.1.len()).sum());
+        found.iter_mut().for_each(|f| out.append(&mut f.1));
+        out
+    }
+
     /// To change those after `last`, up to `newest`, one by one, each being settled
     /// (`Sections::had_turn`) after it.
-    pub fn turns(&mut self, last: i32, newest: i32) -> (impl Iterator<Item = &mut Box<Mob>>, &mut Sections) {
+    pub fn turns(&mut self, last: i32, newest: i32) -> (impl Iterator<Item = (i32, &mut Box<Mob>)>, &mut Sections) {
         self.touched.all();
         self.settle();
         let after = if last < newest { (Bound::Excluded(last), Bound::Included(newest)) } else { (Bound::Excluded(newest), Bound::Included(newest)) };
-        (self.map.range_mut(after).map(|(_, m)| m), &mut self.sections)
+        (self.map.range_mut(after).map(|(&id, m)| (id, m)), &mut self.sections)
     }
 }
 

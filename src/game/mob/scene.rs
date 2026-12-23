@@ -2,6 +2,7 @@
 //! sensing, whom they run into) while each one changes only itself. It is brought up to date
 //! after every turn (sim/picture.rs): each mob sees the others as they are by then.
 
+use super::notes::{self, Changes, Notes, part};
 use crate::game::item_ways::MobVisibility;
 use crate::game::physics::Aabb;
 use rustc_hash::FxHashMap;
@@ -9,7 +10,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 /// One entity as others see it this tick.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Ent {
     pub id: i32,
     pub uuid: Uuid,
@@ -49,6 +50,28 @@ pub struct Ent {
     pub effects: u64,
     /// How well some types of mobs see it for what it wears (a head hides from its own kind).
     pub hides: Option<std::sync::Arc<[MobVisibility]>>,
+}
+
+/// Types of entities a search may find, players among them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kinds {
+    Any,
+    One(u16),
+    Few(&'static [u16]),
+    /// Of any of these classes (`types_gen::base`).
+    Is(u64),
+}
+
+impl Kinds {
+    #[inline]
+    pub fn has(self, ty: u16) -> bool {
+        match self {
+            Kinds::Any => true,
+            Kinds::One(t) => t == ty,
+            Kinds::Few(list) => list.contains(&ty),
+            Kinds::Is(base) => super::types::get(ty).is_a(base),
+        }
+    }
 }
 
 /// What llamas read of each other to walk in a caravan.
@@ -201,7 +224,9 @@ impl ItemEnt {
     }
 }
 
-/// Every entity of the tick, with a grid for area queries.
+/// Every entity of the tick, with a grid for area queries. Whatever mobs can read of it is
+/// noted for those that are thought ahead (`notes.rs`), and whatever is put into it is
+/// noted as a change: that is why nothing of it is public.
 #[derive(Clone, Default)]
 pub struct Scene {
     /// The players, then the mobs by id; also those that went since (`Scene::take_out`), which
@@ -216,34 +241,38 @@ pub struct Scene {
     /// The solid structures of plugins, which mobs run into too.
     pub ships: Vec<super::decor::solid::Ship>,
     /// Blocks whose container screen someone has open (`ContainerOpenersCounter` > 0).
-    pub open: Vec<[i32; 3]>,
+    open: Vec<[i32; 3]>,
     /// How each player and what it steers last moved in one tick (`getKnownMovement`), by id
     /// in rising order. Players are not in it while they stand still.
-    pub moves: Vec<(i32, [f64; 3])>,
+    moves: Vec<(i32, [f64; 3])>,
     /// The keys held by the players who ride something.
-    pub riders: Vec<super::steer::RideInput>,
+    riders: Vec<super::steer::RideInput>,
     /// Dropped items, by id.
-    pub items: Vec<ItemEnt>,
+    items: Vec<ItemEnt>,
     item_grid: FxHashMap<(i32, i32), Vec<u32>>,
     /// What villagers read of each other's minds, by id.
-    pub villagers: Vec<VillagerEnt>,
+    villagers: Vec<VillagerEnt>,
     /// Wandering traders and their despawn delays, by id (their trader llamas leave with
     /// them).
-    pub traders: Vec<(i32, i32)>,
+    traders: Vec<(i32, i32)>,
     /// Llamas and what their caravans go by, by id.
-    pub llamas: Vec<LlamaEnt>,
+    llamas: Vec<LlamaEnt>,
     /// The level's raids, by id.
-    pub raids: Vec<super::raid::RaidInfo>,
+    raids: Vec<super::raid::RaidInfo>,
     /// The scoreboard's teams with rules for shoving or harming each other.
-    pub teams: Teams,
+    teams: Teams,
     /// The game time it is of.
     pub now: i64,
     /// The world's random sequences, which loot draws from.
     pub sequences: Option<std::sync::Arc<crate::game::sequences::Sequences>>,
+    /// What changed since mobs were thought ahead on it.
+    changes: Changes,
+    /// Since then its dropped items were all looked at anew.
+    new_items: bool,
 }
 
 /// What the scoreboard's teams say about who shoves and who harms whom.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Teams {
     /// Players may harm each other (the `pvp` game rule).
     pub pvp: bool,
@@ -251,7 +280,7 @@ pub struct Teams {
     pub rules: Vec<TeamRule>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TeamRule {
     pub name: Arc<str>,
     pub collision: Collision,
@@ -310,7 +339,7 @@ impl Teams {
 
 /// A villager as the others see it this tick: what `PoiCompetitorScan`, `YieldJobSite` and
 /// `PlayTagWithOtherKids` read of another villager.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct VillagerEnt {
     pub id: i32,
     pub profession: i32,
@@ -343,14 +372,23 @@ fn cell(pos: [f64; 3]) -> (i32, i32) {
     ((pos[0].floor() as i32).div_euclid(CELL), (pos[2].floor() as i32).div_euclid(CELL))
 }
 
-/// One entry of a list by id: changed, added or taken out.
-fn set<T>(list: &mut Vec<T>, id: i32, key: impl Fn(&T) -> i32, new: Option<T>) {
+/// The grid's cells, from the lowest to the highest, that have what a search of an area finds.
+pub fn cells_of(area: &Aabb) -> ([i32; 2], [i32; 2]) {
+    let low = [0, 2].map(|a| ((area.min[a] - REACH).floor() as i32).div_euclid(CELL));
+    let high = [0, 2].map(|a| ((area.max[a] + REACH).floor() as i32).div_euclid(CELL));
+    (low, high)
+}
+
+/// One entry of a list by id: changed, added or taken out. Whether it is another one now.
+fn set<T: PartialEq>(list: &mut Vec<T>, id: i32, key: impl Fn(&T) -> i32, new: Option<T>) -> bool {
     match (list.binary_search_by_key(&id, key), new) {
+        (Ok(i), Some(e)) if list[i] == e => return false,
         (Ok(i), Some(e)) => list[i] = e,
         (Ok(i), None) => _ = list.remove(i),
         (Err(i), Some(e)) => list.insert(i, e),
-        (Err(_), None) => {}
+        (Err(_), None) => return false,
     }
+    true
 }
 
 /// Into a rising list, or out of it.
@@ -368,6 +406,11 @@ fn leave(list: &mut Vec<u32>, i: u32) {
 impl Scene {
     /// Dice for a loot roll (`seed` 0: none of its own, so the world's sequences).
     pub fn loot_dice(&self, seed: i64) -> crate::game::loot::Rand {
+        if notes::taking() {
+            // Nobody may draw from the world's dice before it is their turn.
+            notes::spoil();
+            return crate::game::loot::Rand::seeded(1);
+        }
         match &self.sequences {
             Some(s) => s.seeded(seed),
             None => crate::game::loot::Rand::seeded(seed),
@@ -381,7 +424,75 @@ impl Scene {
         for (i, it) in items.iter().enumerate() {
             self.item_grid.entry(cell(it.pos)).or_default().push(i as u32);
         }
+        self.new_items = self.changes.on;
         self.items = items;
+    }
+
+    // ------------------------------------------------------------ thinking ahead
+
+    /// Mobs are thought ahead on the scene as it is now: `holds` tells whether what they
+    /// looked at is still the same.
+    pub fn think_ahead(&mut self) {
+        self.changes.begin();
+        self.new_items = false;
+    }
+
+    /// Whether everything in the scene that a mob looked at is as it was at `think_ahead`.
+    pub fn holds(&self, n: &Notes) -> bool {
+        !(self.new_items && n.items) && n.any_items.is_none_or(|any| any != self.items.is_empty()) && self.changes.spare(n)
+    }
+
+    /// The small parts, for the one who keeps the scene.
+    pub fn set_teams(&mut self, teams: Teams) {
+        if self.teams != teams {
+            self.teams = teams;
+            self.changes.parts |= part::TEAMS;
+        }
+    }
+    pub fn set_open(&mut self, open: impl Iterator<Item = [i32; 3]> + Clone) {
+        if !open.clone().eq(self.open.iter().copied()) {
+            self.open.clear();
+            self.open.extend(open);
+            self.changes.parts |= part::OPEN;
+        }
+    }
+    pub fn set_moves(&mut self, moves: Vec<(i32, [f64; 3])>) {
+        if self.moves != moves {
+            self.moves = moves;
+            self.changes.parts |= part::MOVES;
+        }
+    }
+    pub fn set_riders(&mut self, riders: Vec<super::steer::RideInput>) {
+        if self.riders != riders {
+            self.riders = riders;
+            self.changes.parts |= part::RIDERS;
+        }
+    }
+    pub fn set_raids(&mut self, raids: Vec<super::raid::RaidInfo>) {
+        if self.raids != raids {
+            self.raids = raids;
+            self.changes.parts |= part::RAIDS;
+        }
+    }
+
+    pub fn teams(&self) -> &Teams {
+        notes::part(part::TEAMS);
+        &self.teams
+    }
+    /// Blocks whose container screen someone has open.
+    pub fn open(&self) -> &[[i32; 3]] {
+        notes::part(part::OPEN);
+        &self.open
+    }
+    /// The keys held by the players who ride something.
+    pub fn riders(&self) -> &[super::steer::RideInput] {
+        notes::part(part::RIDERS);
+        &self.riders
+    }
+    /// Whether there is no dropped item.
+    pub fn no_items(&self) -> bool {
+        notes::any_items(!self.items.is_empty());
+        self.items.is_empty()
     }
 
     /// A dropped item as it is now, changed or new; false if it would have to go between others.
@@ -390,6 +501,11 @@ impl Scene {
         let i = match self.items.binary_search_by_key(&it.id, |i| i.id) {
             Ok(i) => {
                 let before = cell(self.items[i].pos);
+                if self.changes.on {
+                    self.changes.item(before, self.items[i].bb());
+                    self.changes.item(now, it.bb());
+                    self.changes.entity(it.id);
+                }
                 if before != now {
                     leave(self.item_grid.entry(before).or_default(), i as u32);
                 }
@@ -397,6 +513,10 @@ impl Scene {
                 i
             }
             Err(i) if i == self.items.len() => {
+                if self.changes.on {
+                    self.changes.item(now, it.bb());
+                    self.changes.entity(it.id);
+                }
                 self.items.push(it);
                 i
             }
@@ -408,11 +528,13 @@ impl Scene {
 
     /// A dropped item by its id.
     pub fn item(&self, id: i32) -> Option<&ItemEnt> {
+        notes::item(id);
         self.items.binary_search_by_key(&id, |i| i.id).ok().map(|i| &self.items[i])
     }
 
     /// Dropped items whose box touches an area, lowest id first.
     pub fn items_near<'a>(&'a self, area: &Aabb) -> impl Iterator<Item = &'a ItemEnt> + 'a {
+        notes::item_area(area);
         let (x0, x1) = ((area.min[0] - REACH).floor() as i32, (area.max[0] + REACH).floor() as i32);
         let (z0, z1) = ((area.min[2] - REACH).floor() as i32, (area.max[2] + REACH).floor() as i32);
         let mut found: Vec<u32> = Vec::new();
@@ -447,12 +569,42 @@ impl Scene {
 
     /// A raid by id (`Raids.get`).
     pub fn raid(&self, id: i32) -> Option<&super::raid::RaidInfo> {
+        notes::part(part::RAIDS);
         self.raids.iter().find(|r| r.id == id)
     }
 
     /// `ServerLevel.getRaidAt`: the nearest active raid within 96 blocks.
     pub fn raid_at(&self, pos: [i32; 3]) -> Option<&super::raid::RaidInfo> {
+        notes::part(part::RAIDS);
         super::raid::raid_at(&self.raids, pos)
+    }
+
+    /// The scene goes on into another tick: nobody is thinking ahead on it now.
+    pub fn new_tick(&mut self, now: i64) {
+        self.now = now;
+        self.changes.on = false;
+    }
+
+    /// So many went since it was made that a new one is due.
+    pub fn worn(&self) -> bool {
+        self.gone.len() > 64 + self.index.len() / 4
+    }
+
+    /// The villagers in it. (What the others know of them goes by the time.)
+    pub fn villagers_there(&self) -> Vec<i32> {
+        self.villagers.iter().map(|v| v.id).collect()
+    }
+
+    /// Where in the scene an entity is, if it is there, so that the memory can be asked for
+    /// (`glance`) before it is put there again.
+    pub fn spot(&self, id: i32) -> u32 {
+        self.index.get(&id).copied().unwrap_or(0)
+    }
+    #[inline]
+    pub fn glance(&self, spot: u32) {
+        if let Some(e) = self.ents.get(spot as usize) {
+            crate::game::crew::fetch(e);
+        }
     }
 
     /// A mob had its turn: the others see it as it is now.
@@ -472,23 +624,29 @@ impl Scene {
     pub fn put_kin(&mut self, id: i32, m: Option<&super::Mob>) {
         use super::kinds;
         use super::types_gen::{base, id as ty};
-        let Some(m) = m else {
-            set(&mut self.villagers, id, |v| v.id, None);
-            set(&mut self.traders, id, |t| t.0, None);
-            return set(&mut self.llamas, id, |l| l.id, None);
+        let changed = match m {
+            None => {
+                let v = set(&mut self.villagers, id, |v| v.id, None);
+                let t = set(&mut self.traders, id, |t| t.0, None);
+                set(&mut self.llamas, id, |l| l.id, None) | v | t
+            }
+            Some(m) => match m.ty {
+                ty::VILLAGER => set(&mut self.villagers, id, |v| v.id, Some(kinds::villager::scene_ent(m, self.now))),
+                ty::WANDERING_TRADER => set(&mut self.traders, id, |t| t.0, Some((id, kinds::wandering_trader::despawn_delay(m)))),
+                _ if m.t.is_a(base::LLAMA) => set(&mut self.llamas, id, |l| l.id, Some(kinds::llama::scene_ent(m))),
+                _ => false,
+            },
         };
-        match m.ty {
-            ty::VILLAGER => set(&mut self.villagers, id, |v| v.id, Some(kinds::villager::scene_ent(m, self.now))),
-            ty::WANDERING_TRADER => set(&mut self.traders, id, |t| t.0, Some((id, kinds::wandering_trader::despawn_delay(m)))),
-            _ if m.t.is_a(base::LLAMA) => set(&mut self.llamas, id, |l| l.id, Some(kinds::llama::scene_ent(m))),
-            _ => {}
+        if changed && self.changes.on {
+            self.changes.kin(id);
+            self.changes.parts |= part::LLAMAS;
         }
     }
 
     /// Those alive whose box touches `area`, in the order vanilla finds them, without `but`.
     pub fn bumped(&self, area: &Aabb, but: i32) -> Vec<&Ent> {
-        let [x0, z0] = [0, 2].map(|a| ((area.min[a] - REACH).floor() as i32).div_euclid(CELL));
-        let [x1, z1] = [0, 2].map(|a| ((area.max[a] + REACH).floor() as i32).div_euclid(CELL));
+        notes::area(area);
+        let ([x0, z0], [x1, z1]) = cells_of(area);
         let mut found: Vec<&Ent> = Vec::new();
         for x in x0..=x1 {
             for z in z0..=z1 {
@@ -516,8 +674,21 @@ impl Scene {
         };
         let old = &self.ents[i as usize];
         let (before, was_solid) = (cell(old.pos), old.has(Ent::SOLID));
-        let there = self.index.insert(id, i).is_some();
-        self.gone.remove(&id);
+        let there = self.index.get(&id) == Some(&i) || self.index.insert(id, i).is_some();
+        if self.changes.on && (!there || *old != e) {
+            let c = &mut self.changes;
+            c.entity(id);
+            if there {
+                c.place(before, old.bb, old.ty);
+            } else {
+                c.parts |= part::PRESENT;
+            }
+            c.place(now, e.bb, e.ty);
+            c.parts |= if e.player { part::PLAYERS } else { 0 } | if was_solid || e.has(Ent::SOLID) { part::SOLIDS } else { 0 };
+        }
+        if !self.gone.is_empty() {
+            self.gone.remove(&id);
+        }
         if there && before != now {
             leave(self.grid.entry(before).or_default(), i);
         }
@@ -549,6 +720,12 @@ impl Scene {
     pub fn take_out(&mut self, id: i32) {
         let Some(i) = self.index.remove(&id) else { return };
         self.gone.insert(id, i);
+        if self.changes.on {
+            let (e, c) = (&self.ents[i as usize], &mut self.changes);
+            c.entity(id);
+            c.place(cell(e.pos), e.bb, e.ty);
+            c.parts |= part::PRESENT | if e.player { part::PLAYERS } else { 0 } | if e.has(Ent::SOLID) { part::SOLIDS } else { 0 };
+        }
         leave(self.grid.entry(cell(self.ents[i as usize].pos)).or_default(), i);
         leave(&mut self.solids, i);
         leave(&mut self.players, i);
@@ -556,36 +733,49 @@ impl Scene {
 
     /// The entities others collide with.
     pub fn solids(&self) -> impl ExactSizeIterator<Item = &Ent> {
+        notes::part(part::SOLIDS);
         self.solids.iter().map(|&i| &self.ents[i as usize])
     }
 
     pub fn get(&self, id: i32) -> Option<&Ent> {
+        notes::id(id);
         self.index.get(&id).map(|&i| &self.ents[i as usize])
     }
 
     /// A villager's side of the scene (`villagers` is sorted by id).
     pub fn villager(&self, id: i32) -> Option<&VillagerEnt> {
+        notes::kin(id);
         self.villagers.binary_search_by_key(&id, |v| v.id).ok().map(|i| &self.villagers[i])
     }
 
     /// A wandering trader's despawn delay, if `id` is one.
     pub fn trader_despawn_delay(&self, id: i32) -> Option<i32> {
+        notes::kin(id);
         self.traders.binary_search_by_key(&id, |t| t.0).ok().map(|i| self.traders[i].1)
     }
 
     /// A llama as the others see it.
     pub fn llama(&self, id: i32) -> Option<&LlamaEnt> {
+        notes::kin(id);
         self.llamas.binary_search_by_key(&id, |l| l.id).ok().map(|i| &self.llamas[i])
+    }
+
+    /// Whether any llama is on a lead or walks in a caravan: else none has one to join.
+    pub fn llamas_led(&self) -> bool {
+        notes::part(part::LLAMAS);
+        self.llamas.iter().any(|l| l.leashed || l.head.is_some())
     }
 
     /// Whether another llama walks behind this one (`hasCaravanTail`).
     pub fn llama_tail(&self, id: i32) -> bool {
+        notes::part(part::LLAMAS);
         self.llamas.iter().any(|l| l.head == Some(id))
     }
 
     /// `Entity.getKnownMovement`: a mob's motion; for a player and for what it steers, how its
     /// client last moved it in one tick.
     pub fn known_movement(&self, e: &Ent) -> [f64; 3] {
+        notes::part(part::MOVES);
         let own = if e.player { [0.0; 3] } else { e.vel };
         self.moves.binary_search_by_key(&e.id, |m| m.0).map_or(own, |i| self.moves[i].1)
     }
@@ -612,31 +802,59 @@ impl Scene {
     }
 
     pub fn by_uuid(&self, u: Uuid) -> Option<&Ent> {
-        self.ents.iter().find(|e| e.uuid == u && self.index.contains_key(&e.id))
+        let found = self.ents.iter().find(|e| e.uuid == u && self.index.contains_key(&e.id));
+        match found {
+            Some(e) => notes::id(e.id),
+            None => notes::part(part::PRESENT),
+        }
+        found
     }
 
     pub fn players(&self) -> impl Iterator<Item = &Ent> {
+        notes::part(part::PLAYERS);
         self.players.iter().map(|&i| &self.ents[i as usize])
     }
 
     /// Entities whose position is within reach of a box (check `bb` yourself for overlap).
     pub fn near<'a>(&'a self, area: &Aabb) -> impl Iterator<Item = &'a Ent> + 'a {
-        let x0 = ((area.min[0] - REACH).floor() as i32).div_euclid(CELL);
-        let x1 = ((area.max[0] + REACH).floor() as i32).div_euclid(CELL);
-        let z0 = ((area.min[2] - REACH).floor() as i32).div_euclid(CELL);
-        let z1 = ((area.max[2] + REACH).floor() as i32).div_euclid(CELL);
+        self.near_of(area, Kinds::Any)
+    }
+
+    /// Those of some kinds among them.
+    pub fn near_of<'a>(&'a self, area: &Aabb, kinds: Kinds) -> impl Iterator<Item = &'a Ent> + 'a {
+        let wide = area.inflate(REACH, REACH, REACH);
+        notes::area_of(&wide, kinds);
+        self.in_cells(area).filter(move |e| kinds.has(e.ty) && e.bb.intersects(&wide))
+    }
+
+    /// Entities of some kinds whose box overlaps `area`, in the order of `near`. Better than that
+    /// where the type tells who cannot be meant: who is thinking ahead needs not think again
+    /// because somebody else moved.
+    pub fn search<'a>(&'a self, area: &Aabb, kinds: Kinds) -> impl Iterator<Item = &'a Ent> + 'a {
+        notes::area_of(area, kinds);
         let area = *area;
-        (x0..=x1)
-            .flat_map(move |x| (z0..=z1).map(move |z| (x, z)))
-            .filter_map(move |k| self.grid.get(&k))
-            .flatten()
-            .map(move |&i| &self.ents[i as usize])
-            .filter(move |e| e.bb.intersects(&area.inflate(REACH, REACH, REACH)) || e.bb.intersects(&area))
+        self.in_cells(&area).filter(move |e| kinds.has(e.ty) && e.bb.intersects(&area))
+    }
+
+    /// In tests: `ok` takes nobody around that `kinds` leaves out.
+    #[cfg(test)]
+    pub fn check_kinds(&self, area: &Aabb, kinds: Kinds, ok: impl Fn(&Ent) -> bool) {
+        if let Some(e) = self.in_cells(area).find(|e| !kinds.has(e.ty) && ok(e)) {
+            panic!("{kinds:?} leaves out one that is looked for: {e:?}");
+        }
     }
 
     /// Entities whose box overlaps `area`.
-    pub fn touching<'a>(&'a self, area: &'a Aabb) -> impl Iterator<Item = &'a Ent> + 'a {
-        self.near(area).filter(move |e| e.bb.intersects(area))
+    pub fn touching<'a>(&'a self, area: &Aabb) -> impl Iterator<Item = &'a Ent> + 'a {
+        notes::area(area);
+        let area = *area;
+        self.in_cells(&area).filter(move |e| e.bb.intersects(&area))
+    }
+
+    fn in_cells<'a>(&'a self, area: &Aabb) -> impl Iterator<Item = &'a Ent> + use<'a> {
+        let ([x0, z0], [x1, z1]) = cells_of(area);
+        let cells = (x0..=x1).flat_map(move |x| (z0..=z1).map(move |z| (x, z)));
+        cells.filter_map(move |k| self.grid.get(&k)).flatten().map(move |&i| &self.ents[i as usize])
     }
 
     /// All that a query can tell, in the order it tells it (tests compare scenes by it).
@@ -676,8 +894,8 @@ impl Scene {
     /// The nearest entity in an area passing `ok` (vanilla `getNearestEntity`).
     pub fn nearest<'a>(&'a self, area: &Aabb, pos: [f64; 3], mut ok: impl FnMut(&Ent) -> bool) -> Option<&'a Ent> {
         let mut best: Option<(&Ent, f64)> = None;
-        for e in self.near(area) {
-            if !e.bb.intersects(area) || !ok(e) {
+        for e in self.touching(area) {
+            if !ok(e) {
                 continue;
             }
             let d = e.dist_sqr(pos);

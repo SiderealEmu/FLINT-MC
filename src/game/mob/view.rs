@@ -6,7 +6,7 @@ use crate::data::generated as ids;
 use crate::game::collide::{self, Who};
 use crate::game::physics::Aabb;
 use super::blocks::PathType;
-use super::path;
+use super::{notes, path};
 use crate::world::border::Edges;
 use crate::world::chunk::Chunk;
 use crate::world::walks::Walks;
@@ -114,7 +114,27 @@ impl<'w> Region<'w> {
 
     fn look_up(&self, cx: i32, cz: i32) -> Option<Rc<Seen>> {
         let load = || self.world.chunk_if_loaded(ChunkPos { x: cx, z: cz }).map(|chunk| Rc::new(Seen { chunk, walks: OnceCell::new() }));
-        self.chunks.borrow_mut().entry((cx, cz)).or_insert_with(load).clone()
+        let seen = self.chunks.borrow_mut().entry((cx, cz)).or_insert_with(load).clone();
+        // (`last` answers for the rest of a mob's turn: `another`.)
+        notes::chunk(cx, cz, seen.is_some());
+        seen
+    }
+
+    /// What `walks` keeps of a place goes by the blocks around it, also those of the next chunk.
+    #[inline]
+    fn note_around(&self, x: i32, z: i32) {
+        if notes::taking() && ((x & 15) % 15 == 0 || (z & 15) % 15 == 0) {
+            for cx in (x - 1) >> 4..=(x + 1) >> 4 {
+                for cz in (z - 1) >> 4..=(z + 1) >> 4 {
+                    self.seen(cx, cz, |_| ());
+                }
+            }
+        }
+    }
+
+    /// Another mob is thought ahead: what it reads has to be noted for it.
+    pub fn another(&self) {
+        self.last.iter().for_each(|l| *l.borrow_mut() = None);
     }
 
     #[inline]
@@ -147,7 +167,7 @@ impl<'w> Region<'w> {
     /// Forget everything: blocks anywhere may have changed.
     pub fn forget(&self) {
         self.chunks.borrow_mut().clear();
-        self.last.iter().for_each(|l| *l.borrow_mut() = None);
+        self.another();
     }
 
     /// Forget a chunk's snapshot (after a mob changed a block in it).
@@ -214,6 +234,8 @@ impl BlockView for Region<'_> {
         self.world.border()
     }
     fn structure_piece_at(&self, p: [i32; 3], defs: &[usize]) -> bool {
+        // (It may have to load the chunk.)
+        notes::spoil();
         self.world.structure_piece_at(p, |d| defs.contains(&d))
     }
     fn inhabited(&self, x: i32, z: i32) -> i64 {
@@ -224,6 +246,7 @@ impl BlockView for Region<'_> {
     fn walk_type(&self, x: i32, y: i32, z: i32, min_y: i32) -> PathType {
         let known = self.walks(x, y, z, |w, up| w.get(x, up, z) & 31);
         if let Some(t @ 1..) = known {
+            self.note_around(x, z);
             return PathType::from_u8(t - 1);
         }
         let t = path::walk_type_of(self, x, y, z, min_y);
@@ -235,6 +258,7 @@ impl BlockView for Region<'_> {
     fn danger_around(&self, x: i32, y: i32, z: i32) -> Option<PathType> {
         let known = self.walks(x, y, z, |w, up| w.get(x, up, z) >> 5);
         if let Some(d @ 1..) = known {
+            self.note_around(x, z);
             return path::DANGERS[d as usize - 1];
         }
         let d = path::danger_around_of(self, x, y, z);

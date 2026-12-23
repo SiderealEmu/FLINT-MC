@@ -1,12 +1,15 @@
 # Multi-core world ticking
 
-Status: **design only. Nothing here is built yet.** The build starts after vanilla parity.
-The [coding rules](#coding-rules-for-every-thread-starting-now) at the end apply now, so the
-code stays ready for it.
+Status: **being built, stage by stage.** Built so far: mobs think ahead on every core
+([what is built](#what-is-built)). The rest of this page is the plan. The
+[coding rules](#coding-rules-for-every-thread-starting-now) at the end apply to all code.
+
+It is on by default. `multi_core_ticking = false` in flint.toml turns it off, and
+`tick_threads` limits how many threads it uses. The world does exactly the same either way.
 
 ## Summary
 
-Flint runs the whole game on one core today. This is the plan to use every core while
+Most of the game still runs on one core. This is the plan to use every core while
 giving **exactly the result the one-core tick gives**: the same blocks, the same redstone
 timing, the same farm output, the same packets in the same order.
 
@@ -502,6 +505,49 @@ single machine owns the world.
    no gain for its block phases), and an empty server (expected: no cost). Later against
    Paper and Folia.
 
+## What is built
+
+**Mobs think ahead** (src/game/sim/ahead.rs, December 2026). Before the mobs' turns every core
+takes some mobs, copies each, and has the copy take its turn on the picture of all the others.
+What the copy looks at is noted (src/game/mob/notes.rs). Then the turns go on in vanilla's order
+on one thread. If nothing in a mob's notes has changed, the copy takes its place, and what it did
+is done. If something has, the mob has its turn as ever.
+
+- The notes are taken by the scene, the view of the blocks and the points of interest. Mob code
+  does not know of them. So mob code must read others only through `Cx`, and a new kind of
+  reading needs a note of its own.
+- A search by place that can only mean some types says so (`Scene::search` with `Kinds`, or
+  `.only(..)` on a target goal). A zombie that looks for villagers does not mind then that
+  another zombie moved. Before this a quarter of the zombies' thoughts were in vain, now none.
+  Tests check that `Kinds` leaves out nobody a goal would take.
+- A mob that rolls dice which are not its own cannot be thought ahead: the dice are put back,
+  and it has its turn as ever.
+- A copy is written over an old one of the same type (`clone_fields!`). Allocating a copy with
+  its fifteen goals anew took longer than the mob's turn.
+- Every core looks after the same mobs tick after tick, so that it has them in its cache. What
+  the ordered part needs of them is asked for a few mobs early (`crew::fetch`).
+- With few mobs one core is as quick, and all together would only burn more power. A few ticks
+  now and then go each way, and the clock decides which way the next ones go. That is the one
+  place where the clock has a say, and it only chooses who does the work.
+- In tests every thought that is taken is also had again in the mob's turn and compared, and a
+  world with 24 kinds of mobs has to come out the same with one thread and with many.
+
+**What clients are told of mobs** (`track_mobs`) is worked out on every core too, and the picture
+of all entities is kept from one tick to the next.
+
+Measured with `python3 tools/bench_mobs.py`, one player, four virtual cores, milliseconds a tick
+(the quickest of several sprints; this machine's numbers vary by a third):
+
+| Scene | Before | Now, one core | Now, four cores |
+|---|---:|---:|---:|
+| 2,500 pigs | 9.8 | 8.5 | 6.1 |
+| 1,500 animals of ten kinds | 6.5 | 5.8 | 5.4 |
+| 1,000 zombies | 5.5 | 4.6 | 3.4 |
+
+What holds it back now is the ordered part, about 1 microsecond a mob on one thread, and the
+copying. Taking over many thoughts at once, where nobody in between needs a turn of its own, is
+the next step there.
+
 ## Build stages
 
 Each stage ships on its own, keeps the one-core result, and is checked by the tests above.
@@ -509,7 +555,7 @@ Each stage ships on its own, keeps the one-core result, and is checked by the te
 | Stage | What | Risk |
 |---|---|---|
 | 0. Determinism | Keyed random streams, fixed orders everywhere, buffered output joined in order, the state hash, tests 1 and 2 as CI | Low: mechanical |
-| 1. Think in parallel | Mob thinking, spawning proposals, pathfinding, tracking and encoding on all cores | Low: no shared writes |
+| 1. Think in parallel | Mob thinking (**built**), what clients are told of mobs (**built**), who sees which mob, spawning proposals, encoding on all cores | Low: no shared writes |
 | 2. Light pass and levels | Deferred parallel light; the three levels tick side by side when nothing travels | Medium |
 | 3. Ledger and tickets | Wrappers, guard, undo record; scheduler for block entities and random ticks, then scheduled ticks and block events with circuits | High: the core of the work |
 | 4. Apply and input | Entity actions and player packets through the scheduler | Medium |
@@ -543,8 +589,8 @@ These keep new code ready and cost nothing today.
    the loop body does more than read, sort first (by id or position) or use a `BTreeMap`.
    Lookups, counts and `any`/`all` are fine.
 3. **Time.** Game logic counts ticks (`self.tick`, the world's game time). No
-   `Instant::now()` or `SystemTime` in anything that changes the world. Profiling and
-   connection timeouts are fine.
+   `Instant::now()` or `SystemTime` in anything that changes the world. Profiling,
+   connection timeouts and choosing which core does something are fine.
 4. **Use the front doors.** Change blocks through `Sim::set_block`, `set_block_flags` and
    their relatives, never by writing a chunk from game logic. Spawn through `spawn_entity`,
    `spawn_mob`, `summon`. Take ids from `alloc_id`. Schedule ticks with `schedule_block`
@@ -552,7 +598,9 @@ These keep new code ready and cost nothing today.
    `Player::send`; do not add new direct `tx.send` calls.
 5. **Mobs think, the sim applies.** Code under src/game/mob reads through `Cx` (`view`,
    `scene`) and pushes an `Action`. Do not give mob code a way to write the world or
-   another entity directly.
+   another entity directly. New goals, tasks and sensors must be `Clone`; a new field of
+   `Mob` also goes into its `clone_fields!` list (it does not compile without). Those that
+   own vectors or boxes use `clone_fields!` too, so that a copy takes no new memory.
 6. **Stay local, or say so.** A handler (block tick, neighbour update, block entity tick,
    action) touches only what is near its own position. If a feature must reach far, put the
    far part in one clearly named function and add a line to the far-reach inventory below.

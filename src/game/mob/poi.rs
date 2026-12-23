@@ -310,6 +310,8 @@ pub struct Poi {
     centers: BTreeSet<(i32, i32, i32)>,
     /// Sections that were centres once, see `sections_to_village`.
     past_centers: BTreeSet<(i32, i32, i32)>,
+    /// Goes up with every change.
+    version: u64,
 }
 
 /// No points of interest at all (what a mob sees outside the level's mob tick).
@@ -326,19 +328,26 @@ fn dist_sqr(a: [i32; 3], b: [i32; 3]) -> i64 {
 
 impl Poi {
     pub const fn empty() -> Poi {
-        Poi { cols: BTreeMap::new(), pending: Vec::new(), centers: BTreeSet::new(), past_centers: BTreeSet::new() }
+        Poi { cols: BTreeMap::new(), pending: Vec::new(), centers: BTreeSet::new(), past_centers: BTreeSet::new(), version: 0 }
+    }
+
+    /// Another number after every change.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     // ------------------------------------------------------------ columns
 
     /// Whether a chunk's records are in memory.
     pub fn is_loaded(&self, cx: i32, cz: i32) -> bool {
+        super::notes::part(super::notes::part::POI);
         self.cols.contains_key(&(cx, cz))
     }
 
     /// Take a chunk column in: what was saved (`poi` region entry, if any), checked
     /// against the chunk's blocks when the chunk is loaded.
     pub fn load_column(&mut self, cx: i32, cz: i32, saved: Option<&Compound>, chunk: Option<&Chunk>) {
+        self.version += 1;
         let mut col = Column::default();
         if let Some(secs) = saved.and_then(|c| c.compound("Sections")) {
             for (k, t) in &secs.0 {
@@ -374,6 +383,7 @@ impl Poi {
 
     /// Let a column go; returns what to write when it changed since it was read or saved.
     pub fn unload_column(&mut self, cx: i32, cz: i32) -> Option<Compound> {
+        self.version += 1;
         let col = self.cols.remove(&(cx, cz))?;
         col.dirty.then(|| pack(&col))
     }
@@ -416,11 +426,13 @@ impl Poi {
 
     /// A chunk's records, from the lowest section up.
     pub fn in_chunk(&self, cx: i32, cz: i32) -> impl Iterator<Item = &Record> {
+        super::notes::part(super::notes::part::POI);
         self.cols.get(&(cx, cz)).into_iter().flat_map(|c| c.secs.values()).flat_map(|s| &s.recs)
     }
 
     /// The sections of all villages (`is_village`).
     pub fn village_sections(&self) -> BTreeSet<[i32; 3]> {
+        super::notes::part(super::notes::part::POI);
         let near = |c: i32| c - 1..=c + 1;
         self.centers.iter().flat_map(|&(x, z, y)| near(x).flat_map(move |x| near(y).flat_map(move |y| near(z).map(move |z| [x, y, z])))).collect()
     }
@@ -428,6 +440,7 @@ impl Poi {
     /// `PoiManager.add`: false when the column is not in memory or the spot already holds
     /// that type.
     pub fn add(&mut self, pos: [i32; 3], kind: Kind) -> bool {
+        self.version += 1;
         let (cx, sy, cz) = sec_of(pos);
         let Some(col) = self.cols.get_mut(&(cx, cz)) else { return false };
         let s = col.secs.entry(sy).or_default();
@@ -445,6 +458,7 @@ impl Poi {
 
     /// `PoiManager.remove`.
     pub fn remove(&mut self, pos: [i32; 3]) {
+        self.version += 1;
         let (cx, sy, cz) = sec_of(pos);
         let Some(col) = self.cols.get_mut(&(cx, cz)) else { return };
         let Some(s) = col.secs.get_mut(&sy) else { return };
@@ -456,6 +470,7 @@ impl Poi {
     }
 
     fn section_changed(&mut self, at: (i32, i32, i32)) {
+        self.version += 1;
         let center = self.cols.get(&(at.0, at.2)).and_then(|c| c.secs.get(&at.1)).is_some_and(Section::village_center);
         let key = (at.0, at.2, at.1);
         if center {
@@ -466,6 +481,7 @@ impl Poi {
     }
 
     fn record_mut(&mut self, pos: [i32; 3]) -> Option<&mut Record> {
+        self.version += 1;
         let (cx, sy, cz) = sec_of(pos);
         let s = self.cols.get_mut(&(cx, cz))?.secs.get_mut(&sy)?;
         let i = s.find(pos)?;
@@ -474,6 +490,7 @@ impl Poi {
 
     /// The record at a spot.
     pub fn get(&self, pos: [i32; 3]) -> Option<&Record> {
+        super::notes::part(super::notes::part::POI);
         let (cx, sy, cz) = sec_of(pos);
         let s = self.cols.get(&(cx, cz))?.secs.get(&sy)?;
         s.find(pos).map(|i| &s.recs[i])
@@ -526,6 +543,7 @@ impl Poi {
     /// `PoiManager.getInSquare`: records within `radius` blocks on x and z, chunk by chunk
     /// (z then x), each chunk's sections bottom up.
     pub fn in_square<'a>(&'a self, f: impl Fn(Kind) -> bool + 'a, center: [i32; 3], radius: i32, occ: Occupancy) -> impl Iterator<Item = &'a Record> + 'a {
+        super::notes::part(super::notes::part::POI);
         let r = radius.div_euclid(16) + 1;
         let (ccx, ccz) = (center[0] >> 4, center[2] >> 4);
         (ccz - r..=ccz + r)
@@ -614,6 +632,7 @@ impl Poi {
     /// leaves one behind where it should forget the section. So foxes and zombies still
     /// wander about at night where a village was.
     pub fn sections_to_village(&self, sec: [i32; 3]) -> i32 {
+        super::notes::part(super::notes::part::POI);
         const REACH: i32 = 5;
         let nearest = |centers: &BTreeSet<(i32, i32, i32)>| {
             (sec[0] - REACH..=sec[0] + REACH)

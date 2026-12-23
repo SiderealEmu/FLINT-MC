@@ -99,6 +99,7 @@ pub fn holds_usable_ranged_weapon(m: &Mob) -> bool {
 // ----- the sinks: what turns LOOK_TARGET and WALK_TARGET into looking and walking -----
 
 /// `LookAtTargetSink`: look at LOOK_TARGET while it can be seen.
+#[derive(Clone)]
 pub struct LookAtTargetSink {
     min: i32,
     max: i32,
@@ -140,6 +141,10 @@ pub struct MoveToTargetSink {
     last_target: Option<[i32; 3]>,
     speed: f32,
 }
+
+crate::clone_fields!(MoveToTargetSink {
+    min, max, may_start, cooldown, path, walking, last_target, speed,
+});
 
 pub fn move_to_target_sink() -> Box<dyn Task> {
     move_to_target_sink_for(150, 250)
@@ -303,7 +308,7 @@ pub fn start_attacking(find: fn(&mut Mob, &Cx) -> Option<i32>) -> Box<dyn Task> 
 /// ATTACK_TARGET when it died, left, may no longer be attacked, could not be reached for
 /// 200 ticks (if `tires`) or `stop_when` says so.
 pub fn stop_attacking_if_target_invalid_with(
-    mut stop_when: impl FnMut(&mut Mob, &Cx, &Ent) -> bool + Send + 'static,
+    mut stop_when: impl FnMut(&mut Mob, &Cx, &Ent) -> bool + Send + Clone + 'static,
     on_erased: fn(&mut Mob, &mut Cx, Option<&Ent>),
     tires: bool,
 ) -> Box<dyn Task> {
@@ -538,7 +543,7 @@ pub fn baby_follow(range: (i32, i32), speed: f32, who: Mem, eyes: bool) -> Box<d
     follow_adult(range, move |_| speed, who, eyes)
 }
 
-fn follow_adult(range: (i32, i32), speed: impl Fn(&Mob) -> f32 + Send + 'static, who: Mem, eyes: bool) -> Box<dyn Task> {
+fn follow_adult(range: (i32, i32), speed: impl Fn(&Mob) -> f32 + Send + Clone + 'static, who: Mem, eyes: bool) -> Box<dyn Task> {
     let conds = [(who, Present), (Mem::LookTarget, Registered), (Mem::WalkTarget, Absent)];
     one_shot(&conds, move |m, cx| {
         if !m.is_baby() {
@@ -563,6 +568,7 @@ fn follow_adult(range: (i32, i32), speed: impl Fn(&Mob) -> f32 + Send + 'static,
 
 /// `AnimalMakeLove`: in love and seeing a partner in love, the two walk up to each other
 /// and after three to five and a half seconds, within three blocks, have a baby.
+#[derive(Clone)]
 pub struct MakeLove {
     partner_type: u16,
     speed: f32,
@@ -689,8 +695,8 @@ pub fn interact_with(test: fn(&Ent) -> bool, range: i32, mem: Mem, speed: f32, s
 /// as `interact_with`, only when the mob passes `self_test`, and only with others that
 /// pass `test` (which may look the other up in the scene).
 pub fn interact_with_if(
-    test: impl Fn(&Cx, &Ent) -> bool + Send + 'static,
-    self_test: impl Fn(&Mob) -> bool + Send + 'static,
+    test: impl Fn(&Cx, &Ent) -> bool + Send + Clone + 'static,
+    self_test: impl Fn(&Mob) -> bool + Send + Clone + 'static,
     range: i32,
     mem: Mem,
     speed: f32,
@@ -904,7 +910,7 @@ pub fn go_to_wanted_item(can: fn(&Mob) -> bool, speed: f32, interrupt: bool, max
 /// `CopyMemoryWithExpiry.create(predicate, source, target, duration)`: while the target
 /// memory is empty and the test holds, it takes the source's value for a random while
 /// (`duration` ticks, both ends included).
-pub fn copy_memory_with_expiry(mut test: impl FnMut(&mut Mob, &Cx) -> bool + Send + 'static, from: Mem, to: Mem, duration: (i32, i32)) -> Box<dyn Task> {
+pub fn copy_memory_with_expiry(mut test: impl FnMut(&mut Mob, &Cx) -> bool + Send + Clone + 'static, from: Mem, to: Mem, duration: (i32, i32)) -> Box<dyn Task> {
     one_shot(&[(from, Present), (to, Absent)], move |m, cx| {
         if !test(m, cx) {
             return false;
@@ -918,6 +924,7 @@ pub fn copy_memory_with_expiry(mut test: impl FnMut(&mut Mob, &Cx) -> bool + Sen
 
 /// `SetEntityLookTargetSometimes.Ticker`: true once, then again every `interval` ticks
 /// (a random count, both ends included) that it is asked.
+#[derive(Clone)]
 pub struct Ticker {
     interval: (i32, i32),
     left: i32,
@@ -987,6 +994,7 @@ enum Crossbow {
 
 /// Vanilla `CrossbowAttack`: with the ATTACK_TARGET in sight and in range, load the
 /// crossbow (a second and a quarter), wait one to two seconds, shoot, and again.
+#[derive(Clone)]
 pub struct CrossbowAttack {
     delay: i32,
     state: Crossbow,

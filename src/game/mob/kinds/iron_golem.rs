@@ -5,6 +5,7 @@
 //! mend one with iron ingots; now and then one holds out a poppy to a villager. Villagers
 //! call them up themselves (sim/villagers.rs `spawn_golem_if_needed`).
 
+use crate::game::mob::scene::Kinds;
 use super::super::goal::{Goal, adjusted, flag};
 use super::super::goals::basic::{LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
 use super::super::goals::combat::MeleeAttack;
@@ -99,7 +100,7 @@ fn towards_villager_wanting_golem(m: &mut Mob, cx: &Cx) -> Option<[f64; 3]> {
     let area = m.bb().inflate(32.0, 32.0, 32.0);
     let list: Vec<[f64; 3]> = cx
         .scene
-        .near(&area)
+        .near_of(&area, Kinds::One(ty::VILLAGER))
         .filter(|e| e.ty == ty::VILLAGER && e.bb.intersects(&area) && cx.scene.villager(e.id).is_some_and(|v| v.wants_golem))
         .map(|e| e.pos)
         .collect();
@@ -140,6 +141,7 @@ fn towards_poi(m: &mut Mob, cx: &Cx) -> Option<[f64; 3]> {
 }
 
 /// `MoveTowardsTargetGoal`: walk towards the target while it is within `within` blocks.
+#[derive(Clone)]
 pub struct MoveTowardsTarget {
     speed: f64,
     within: f64,
@@ -185,6 +187,7 @@ impl Goal for MoveTowardsTarget {
 /// `OfferFlowerGoal`: on a bright day, once in a long while (1 in 8000 tries), hold out a
 /// poppy to the nearest villager or copper golem within 6 blocks for 20 seconds. A copper
 /// golem then wears it on its antenna.
+#[derive(Clone)]
 pub struct OfferFlower {
     to: Option<i32>,
     ticks: i32,
@@ -250,6 +253,7 @@ fn offer_flower(m: &mut Mob, cx: &mut Cx, offer: bool) {
 /// `DefendVillageTargetGoal`: a player within 10 blocks (8 up or down) whom a villager
 /// there hates (reputation -100 or less). Vanilla never forgets the last such player it
 /// found (`potentialTarget` is not cleared), so once found it keeps coming back to them.
+#[derive(Clone)]
 pub struct DefendVillage {
     base: super::super::goals::target::TargetBase,
     potential: Option<i32>,
@@ -268,7 +272,7 @@ impl Goal for DefendVillage {
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         let area = m.bb().inflate(10.0, 8.0, 10.0);
         let cond = Targeting::combat().range(64.0);
-        let villagers: Vec<Ent> = cx.scene.near(&area).filter(|e| e.ty == ty::VILLAGER && e.bb.intersects(&area)).cloned().collect();
+        let villagers: Vec<Ent> = cx.scene.near_of(&area, Kinds::One(ty::VILLAGER)).filter(|e| e.ty == ty::VILLAGER && e.bb.intersects(&area)).cloned().collect();
         let players: Vec<Ent> = cx.scene.players().filter(|e| e.bb.intersects(&area)).cloned().collect();
         let players: Vec<Ent> = players.into_iter().filter(|p| cond.test(m, cx, p)).collect();
         for v in &villagers {
@@ -315,7 +319,7 @@ impl Behavior for IronGolem {
         m.ai.targets.add(1, DefendVillage::new());
         m.ai.targets.add(2, HurtByTarget::new());
         m.ai.targets.add(3, NearestAttackableTarget::players(true).selector(angry_at));
-        m.ai.targets.add(3, NearestAttackableTarget::of(monster, false).interval(5));
+        m.ai.targets.add(3, NearestAttackableTarget::of(monster, false).only(Kinds::Is(base::ENEMY)).interval(5));
         m.ai.targets.add(4, ResetUniversalAnger::new(false));
     }
     /// No idle sound on either edition (`getAmbientSound` is null).

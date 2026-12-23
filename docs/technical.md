@@ -251,8 +251,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (src/game/sim/moblist.rs) log whom any code borrows to change and when, and whoever keeps
   something worked out about them reads that log from its own mark on. In tests every search is
   compared with a look at everything.
-  The picture mobs have of everybody around them (src/game/sim/picture.rs) is kept through the
-  tick the same way and only put right: among 3,000 mobs a hit, an effect or a summoning costs
+  The picture mobs have of everybody around them (src/game/sim/picture.rs) is kept from
+  tick to tick the same way and only put right: among 3,000 mobs a hit, an effect or a summoning costs
   0.03 ms where it took 1.5, so a blast that reaches 300 of them no longer holds the game up.
   In tests every kept picture is compared with a new one.
   A player's way is made of the moves its client sent since the last tick and of the step the
@@ -1227,6 +1227,8 @@ world = "world"           # world folder in vanilla format; point it at an exist
 level_type = "normal"     # terrain for a new world: normal (vanilla's) or flat
 seed = ""                 # seed for a new world; empty picks a random one
 generation_threads = 0    # terrain threads; 0 = one fewer than the CPU cores
+multi_core_ticking = true # mobs think on several cores when there are many; the world does the same either way
+tick_threads = 0          # threads a tick may use then; 0 = one per CPU core (at most 12)
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
 enforce_secure_profile = true   # Java players' chat must be signed with their account's key
 compression_level = 4     # 1-9; chunks are precompressed once, so this mainly affects other packets

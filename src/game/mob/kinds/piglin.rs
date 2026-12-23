@@ -613,6 +613,7 @@ fn update_activity(m: &mut Mob, cx: &mut Cx) {
 /// soul campfire only when lit), and among what it sees: hoglins to ride, hunt and count,
 /// the grown piglins, the first player without gold armour it may attack, the first player
 /// holding gold, its nemesis (a wither skeleton or wither) and the nearest zombified one.
+#[derive(Clone)]
 struct PiglinSensor;
 
 impl sense::Sense for PiglinSensor {

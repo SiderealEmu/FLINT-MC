@@ -10,6 +10,7 @@ use crate::goal_any;
 
 /// `SitWhenOrderedToGoal`: sit while told to (and keep a tamed animal sitting if its
 /// owner is gone, unless the owner is close by and was just attacked).
+#[derive(Clone)]
 pub struct SitWhenOrderedTo;
 
 impl Goal for SitWhenOrderedTo {
@@ -46,6 +47,7 @@ impl Goal for SitWhenOrderedTo {
 }
 
 /// `FollowOwnerGoal`: walk back to the owner when they get far, teleporting past 12 blocks.
+#[derive(Clone)]
 pub struct FollowOwner {
     pub speed: f64,
     pub start: f32,
@@ -115,6 +117,7 @@ impl Goal for FollowOwner {
 }
 
 /// `BegGoal`: tilt the head at a nearby player holding something tasty.
+#[derive(Clone)]
 pub struct Beg {
     pub look_distance: f32,
     /// What counts as interesting in a hand (bones and food for wolves).

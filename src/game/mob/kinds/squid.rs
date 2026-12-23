@@ -59,6 +59,7 @@ fn is_glow(m: &Mob) -> bool {
 }
 
 /// `SquidRandomMovementGoal`.
+#[derive(Clone)]
 struct RandomMovement;
 
 impl Goal for RandomMovement {
@@ -84,6 +85,7 @@ impl Goal for RandomMovement {
 }
 
 /// `SquidFleeGoal`: away from whoever hurt it, as long as they are within ten blocks.
+#[derive(Clone)]
 struct Flee;
 
 impl Flee {

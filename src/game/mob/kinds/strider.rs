@@ -71,6 +71,7 @@ fn lava_to_stand_in(_m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
 }
 
 /// `StriderGoToLavaGoal`: out of lava, it walks to lava within eight blocks.
+#[derive(Clone)]
 struct GoToLava {
     base: MoveToBlock,
 }

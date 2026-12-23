@@ -44,7 +44,7 @@ pub fn away(m: &mut Mob, cx: &Cx, min: f64, max: f64, target: [f64; 3]) -> Optio
     pos::land_away_range(m, cx, min, max, 7, target)
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct State {
     /// `reducedTickDelay` ticks of the charge to go (None: not lowered yet; 0: over).
     engaged: Option<i32>,
@@ -54,6 +54,7 @@ struct State {
     done: bool,
 }
 
+#[derive(Clone)]
 pub struct SpearUse {
     /// Speeds in a charge and between them.
     charging: f64,

@@ -63,7 +63,7 @@ pub struct Modifier {
     pub from_equipment: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Attrs {
     /// NaN where the type leaves the attribute at its default.
     base: [f64; COUNT],
@@ -76,6 +76,10 @@ pub struct Attrs {
     /// those are saved even when they are back at the default.
     touched: u64,
 }
+
+crate::clone_fields!(Attrs {
+    base, value, mods, changed, present, touched,
+});
 
 /// The value of an attribute with this base under the modifiers of it in a list.
 pub fn value_of(a: u8, base: f64, mods: &[Modifier]) -> f64 {

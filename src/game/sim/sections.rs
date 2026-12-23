@@ -41,6 +41,10 @@ pub struct Listed {
     /// When it was last lent out to be changed: if it stands in another section, it came there
     /// then.
     pub lent: u64,
+    /// How often in a row it was thought ahead in vain, and for how many times it is left out
+    /// for that (`ahead.rs`).
+    pub vain: u8,
+    pub rest: u8,
 }
 
 impl Listed {
@@ -64,6 +68,20 @@ pub trait Lives {
     fn gone(&self) -> bool;
 }
 
+/// `Lives::aside` for a type of mob.
+pub fn aside(ty: u16) -> bool {
+    static ASIDE: Reloaded<Vec<bool>> = Reloaded::new();
+    let list = ASIDE.get_or_init(|| {
+        let in_the_way = base::LIVINGENTITY | base::VEHICLEENTITY | base::BLOCKATTACHEDENTITY;
+        types_gen::TYPES
+            .iter()
+            .zip(0..)
+            .map(|(t, ty)| t.base & in_the_way == 0 && ![id::END_CRYSTAL, id::INTERACTION].contains(&ty) && !shot_to_hit(ty))
+            .collect()
+    });
+    list[ty as usize]
+}
+
 impl Lives for Box<Mob> {
     fn listed(&self) -> &Listed {
         &self.listed
@@ -84,16 +102,7 @@ impl Lives for Box<Mob> {
         Mob::bb(self)
     }
     fn aside(&self) -> bool {
-        static ASIDE: Reloaded<Vec<bool>> = Reloaded::new();
-        let aside = ASIDE.get_or_init(|| {
-            let in_the_way = base::LIVINGENTITY | base::VEHICLEENTITY | base::BLOCKATTACHEDENTITY;
-            types_gen::TYPES
-                .iter()
-                .zip(0..)
-                .map(|(t, ty)| t.base & in_the_way == 0 && ![id::END_CRYSTAL, id::INTERACTION].contains(&ty) && !shot_to_hit(ty))
-                .collect()
-        });
-        aside[self.ty as usize]
+        aside(self.ty)
     }
     fn gone(&self) -> bool {
         self.removed
@@ -249,6 +258,13 @@ impl Sections {
         self.settle(e);
     }
 
+    /// The same for one of whom all that counts is known, so that it need not be looked at.
+    #[inline]
+    pub fn had_turn_at(&mut self, l: &mut Listed, at: [f64; 3], bb: &Aabb, aside: bool) {
+        l.lent = self.moment();
+        self.settle_at(l, at, bb, aside);
+    }
+
     /// Whether so many entries are to be looked at again that it is time to do so.
     #[inline]
     pub fn full(&self) -> bool {
@@ -258,27 +274,38 @@ impl Sections {
     /// One that is back from being changed.
     #[inline]
     pub fn settle<T: Lives>(&mut self, e: &mut T) {
-        let (l, now) = (*e.listed(), section_of(e.at()));
+        let (at, bb, aside) = (e.at(), e.bb(), e.aside());
+        self.settle_at(e.listed_mut(), at, &bb, aside);
+    }
+
+    #[inline]
+    fn settle_at(&mut self, l: &mut Listed, at: [f64; 3], bb: &Aabb, aside: bool) {
+        let now = section_of(at);
         if now == l.section
             && let Some(c) = self.cubes.get_mut(&now)
         {
-            let list = &mut c.0[e.aside() as usize];
+            let list = &mut c.0[aside as usize];
             let i = if list.get(l.slot as usize).is_some_and(|o| o.id == l.id) { Some(l.slot as usize) } else { list.iter().position(|o| o.id == l.id) };
             if let Some(i) = i {
-                list[i] = Entry::new(l.id, &e.bb());
-                e.listed_mut().slot = i as u32;
+                list[i] = Entry::new(l.id, bb);
+                l.slot = i as u32;
                 return;
             }
         }
-        self.leave(l);
+        self.leave(*l);
         let since = l.moved_at().unwrap_or_else(|| self.moment());
-        self.enter(l.id, now, since, e);
+        self.enter_at(l.id, now, since, l, bb, aside);
     }
 
     fn enter<T: Lives>(&mut self, id: i32, section: i64, since: u64, e: &mut T) {
-        let list = &mut self.cubes.entry(section).or_default().0[e.aside() as usize];
-        *e.listed_mut() = Listed { id, slot: list.len() as u32, section, since, lent: since };
-        list.push(Entry::new(id, &e.bb()));
+        let (bb, aside) = (e.bb(), e.aside());
+        self.enter_at(id, section, since, e.listed_mut(), &bb, aside);
+    }
+
+    fn enter_at(&mut self, id: i32, section: i64, since: u64, l: &mut Listed, bb: &Aabb, aside: bool) {
+        let list = &mut self.cubes.entry(section).or_default().0[aside as usize];
+        *l = Listed { id, slot: list.len() as u32, section, since, lent: since, ..*l };
+        list.push(Entry::new(id, bb));
     }
 
     fn leave(&mut self, l: Listed) {
@@ -422,7 +449,7 @@ impl super::Sim {
         for id in ids {
             let since = self.mobs.list.sections.moment();
             if let Some(p) = self.players.get_mut(&id) {
-                p.listed = Listed { id: level, slot: 0, section: section_of(p.feet()), since, lent: since };
+                p.listed = Listed { id: level, slot: 0, section: section_of(p.feet()), since, lent: since, ..Listed::default() };
             }
         }
     }
