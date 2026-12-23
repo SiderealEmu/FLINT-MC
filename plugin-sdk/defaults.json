@@ -20,6 +20,7 @@
   "custom-mob": { "look": "same", "sounds": {} },
   "custom-recipe": { "count": 1 },
   "custom-sound": { "category": "block" },
+  "disguise": { "data": "" },
   "dropdown-field": { "initial": 0 },
   "effect": { "amplifier": 0, "particles": true },
   "enchantment": { "level": 1 },

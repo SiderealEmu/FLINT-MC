@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.89.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.90.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -566,6 +566,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **People who are no players:** `Npc::new("Otto").spawn(at)` puts somebody into the world
   with a skin of your own or a player's, `Entity::npc` and `set_npc` read and change them:
   see [people](#people-who-are-no-players).
+- **Disguises:** `Player::disguise` makes a fox, a mob of your own or somebody else of a player,
+  for everybody but themself: see [disguises](#disguises).
 - **Riding:** `mount(entity, vehicle)` seats a player or mob on any entity that takes
   riders (a display or a model of your own too), `dismount` gets it off, `vehicle` and
   `passengers` say who rides what. `held_keys(player)` gives the movement keys a rider
@@ -3564,6 +3566,44 @@ otto.swing_arm(Hand::MainHand)?;
 
 The [`market`](examples/market/src/lib.rs) example has somebody who sells its things.
 
+### Disguises
+
+A mask that makes a fox of whoever puts it on, a king among his people whom nobody knows, a game of
+hide and seek in which everybody is a barrel: a disguised player looks like something else to
+everybody but themself, on both editions.
+
+```rust
+player.disguise(&Disguise::of("minecraft:fox").nameless())?;
+player.disguise(&Disguise::of("minecraft:sheep").data("{Color:14b}"))?; // as /summon takes it
+player.disguise(&Disguise::of("ruby_knight").name("§cSir Ruby"))?;     // a mob of this plugin's
+player.disguise(&Disguise::person(NpcSkin::Custom("stranger".into())).nameless())?;
+player.undisguise();
+
+player.disguised_as(); // Option<Disguise>: also one that another plugin made
+```
+
+- What others see goes where the player goes and looks where they look. It swings its arm, crouches,
+  burns, glows, sits in a boat, is hurt and dies with them, and holds and wears what they do, where
+  games draw that on its kind: a zombie wears their helmet, a cow does not. Mobs with a shape of their
+  own play their movements for walking, attacking, being hurt and dying.
+- A click or a blow on it is one on the player, for the game and for your events. What can be clicked
+  and hit is as large as the kind they are seen as, though they are as large as ever for walls
+  and arrows.
+- Over its head is the name that is over the player's without it (`set_name_tag`'s too), another one
+  (`name`) or none (`nameless`). Chat, death messages and the player list still name the player.
+- `Disguise::person` has a skin of yours, a player's or the game's own, as
+  [people](#people-who-are-no-players) do.
+- A `minecraft:block_display` or `minecraft:item_display` stands there as a block or a thing
+  (`.data("{block_state:\"minecraft:barrel\"}")`). It hangs from its corner, so give it
+  a `transformation` that moves it half a block back; and games let nobody click on a display or hit it.
+- It cannot be anything that is not alive (a boat, an arrow) nor the ender dragon.
+- It stays through death and other worlds, and goes when the player leaves or your plugin
+  stops: put it on again in `on_join`, as the example does.
+- Players do not see their own disguise, so tell them of it.
+
+The [`masks`](examples/masks/src/lib.rs) example has two masks to wear, and `/mask as <what>` for
+operators.
+
 ### Animations for players
 
 A plugin can move the bodies of players too: a slash from below, a roll, a bow before the king. Draw
@@ -4440,6 +4480,7 @@ The [`examples/`](examples) folder shows all of this.
   under words that only they can read.
 - [`cinema`](examples/cinema/src/lib.rs) flies players' cameras along places that somebody chose in the
   game, with the screen dark before and after: scenes made without a line of code.
+- [`masks`](examples/masks/src/lib.rs) makes a fox or a stranger of whoever puts on one of its masks.
 - [`hub`](examples/hub/src/lib.rs) takes players from one server of a network to another, from a menu
   or with `/server <name>`.
 - [`scout`](examples/scout/src/lib.rs) is for explorers: the way to the nearest village, with a flag

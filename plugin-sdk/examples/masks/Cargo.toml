@@ -1,0 +1,14 @@
+[package]
+name = "masks"
+version = "0.1.0"
+edition = "2024"
+description = "Masks that make a fox or a stranger of whoever puts them on"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }

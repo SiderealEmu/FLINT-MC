@@ -1293,7 +1293,7 @@ impl Sim {
             self.on_blocked(id, b);
             return false;
         }
-        self.broadcast(super::shield::told(id, kind, attacker, from, pos));
+        self.tell_hurt(super::shield::told(id, kind, attacker, from, pos));
         self.jolt(id, kind, attacker, from, false);
         true
     }

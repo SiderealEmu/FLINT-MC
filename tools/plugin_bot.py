@@ -6453,6 +6453,88 @@ def cinema(op, user):
     r = list(op.run('scene list')); gone = list(op.run('scene remove intro')); left = list(op.run('scene play intro'))
     expect(r == ['Scenes: intro'] and gone == ['The scene intro is gone'] and left == ['There is no scene called intro'], f'scenes are listed and forgotten ({r}, {gone}, {left})')
 
+def masks(op, user):
+    """The masks plugin (API 0.90): whoever puts a mask on looks like something else to everybody but themself."""
+    ADD, GONE, EVENT, DAMAGE, DATA, WEARS, SWING = 1, 79, 35, 26, 102, 105, 124
+    FOX, STRANGER, PLAYER, SHEEP, BARREL = 55, 86, 161, 116, 15
+    user.send(12, vi(0)); user.pump(0.5)   # (main() has had them killed)
+    for bot in (op, user): op.run(f'gamemode survival {bot.name}'); op.run(f'clear {bot.name}'); op.run(f'effect clear {bot.name}')
+    x, y, z = 340, -60, 340
+    op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 0', 0.4); op.run(f'tp PlugUser {x}.5 {y} {z + 3}.5 180 0', 0.6); user.pump(0.4)
+    def fresh(): op.pk.clear(); user.pk.clear()
+    def came(bot, who):
+        """What this client was given with somebody's id: kinds, in order."""
+        out = []
+        for d in bot.got(ADD):
+            n, i = rvi(d, 0)
+            if n == who.id: out.append(rvi(d, i + 16)[0])
+        return out
+    def went(bot, who):
+        n = 0
+        for d in bot.got(GONE):
+            count, i = rvi(d, 0)
+            for _ in range(count):
+                e, i = rvi(d, i); n += e == who.id
+        return n
+    def of(bot, packet, who): return [d for d in bot.got(packet) if rvi(d, 0)[0] == who.id]
+    def wear(who, what): op.run(f'item replace entity {who.name} armor.head with {what}', 0.6); user.pump(0.3)
+
+    fresh(); wear(user, 'masks:fox_mask')
+    expect(went(op, user) == 1 and came(op, user) == [FOX] and not came(user, user) and not went(user, user), f'somebody with the fox mask on is a fox to others, and not to themself ({went(op, user)}, {came(op, user)}, {came(user, user)})')
+    data = b''.join(of(op, DATA, user))
+    expect(b'PlugUser' not in data, f'with no name over it ({data[:80]})')
+    expect(not op.got(71) and not op.got(72), 'the player list stays as it is')
+
+    # It goes where they go, swings as they do, is hurt with them.
+    fresh(); user.move(x + 0.5, y, z + 2.5); user.pump(0.1); user.move(x + 0.5, y, z + 2.2); user.pump(0.1); op.pump(0.4)
+    expect(of(op, 55, user) or of(op, 56, user) or of(op, 36, user), 'it goes where they go')
+    fresh(); user.send(46, vi(0)); user.pump(0.2); op.pump(0.3)
+    expect(len(of(op, SWING, user)) == 1, f'it swings when they do ({len(of(op, SWING, user))})')
+    fresh(); user.sneak(True); user.pump(0.2); op.pump(0.3)
+    d = of(op, DATA, user)
+    expect(d and d[0][rvi(d[0], 0)[1]:][:3] == b'\x00\x00\x02', f'it ducks when they do ({d})')
+    user.sneak(False); user.pump(0.2)
+    fresh(); op.send(1, vi(user.id)); op.send(46, vi(0)); op.pump(0.4); user.pump(0.2)
+    expect(len(of(op, DAMAGE, user)) == 1 and user.got(107), f'who hits the fox hits the player ({len(of(op, DAMAGE, user))}, {len(user.got(107))})')
+    r = list(op.run('mask who PlugUser'))
+    expect(r == ['That minecraft:fox is PlugUser'], f'/mask who tells who is behind it ({r})')
+
+    # Dead, and back again with the mask that it kept.
+    op.run('gamerule keep_inventory true'); fresh(); op.run('kill PlugUser', 0.3); op.pump(1.4)
+    falls = [d for d in op.got(EVENT) if d[:4] == struct.pack('>i', user.id)]
+    expect(any(d[4] == 3 for d in falls) and went(op, user) == 1, f'it dies with them ({falls}, {went(op, user)})')
+    fresh(); user.send(12, vi(0)); user.pump(0.5); op.run(f'tp PlugUser {x}.5 {y} {z + 3}.5 180 0', 0.6)
+    expect(came(op, user) == [FOX], f'and comes back as a fox ({came(op, user)})')
+    op.run('gamerule keep_inventory false')
+
+    fresh(); wear(user, 'masks:stranger_mask')
+    data = b''.join(of(op, DATA, user))
+    expect(went(op, user) == 1 and came(op, user) == [STRANGER] and b'masks:skin/stranger' in data and b'PlugUser' not in data, f"another mask makes a stranger of them, in the plugin's skin ({came(op, user)}, {data[:90]})")
+    fresh(); op.run('item replace entity PlugUser weapon.mainhand with minecraft:iron_sword', 0.4)
+    expect(of(op, WEARS, user), 'who holds what they hold')
+    # Somebody who comes now sees no player.
+    op.run('tp PlugUser 2000 -60 2000', 0.5); user.pump(0.5); fresh(); op.run(f'tp PlugUser {x}.5 {y} {z + 3}.5 180 0', 0.6); user.pump(0.3)
+    expect(came(op, user) == [STRANGER], f'also from far away ({came(op, user)})')
+    fresh(); wear(user, 'minecraft:air')
+    expect(went(op, user) == 1 and came(op, user) == [PLAYER], f'without the mask they are themself ({went(op, user)}, {came(op, user)})')
+
+    # Anything there is, for operators.
+    fresh(); r = list(op.run('mask as sheep {Color:14b}', 0.5)); user.pump(0.3)
+    expect(r == ['Everybody takes you for a sheep now'] and came(user, op) == [SHEEP] and b'PlugOp' in b''.join(of(user, DATA, op)), f'/mask as: an operator is a red sheep with their name over it ({r}, {came(user, op)})')
+    fresh(); r = list(op.run('mask as gems:ruby_beetle', 0.5)); user.pump(0.3)
+    parts = [rvi(d, 0)[0] for d in user.got(ADD)]
+    if 'no kind' in ' '.join(r): print('note  no gems here')
+    else:
+        expect(op.id in parts and len(parts) > 5 and user.id not in parts, f"or another plugin's mob, with all its parts ({r}, {len(parts)})")
+        fresh(); op.move(x + 0.5, y, z + 0.8); op.pump(0.2); op.move(x + 0.5, y, z + 1.1); op.pump(0.2); user.pump(0.4)
+        expect(any(rvi(d, 0)[0] in parts[1:] for d in user.got(DATA) + user.got(36) + user.got(55) + user.got(56)), 'which walks')
+    r = [list(op.run(f'mask as {k}')) for k in ('minecraft:unicorn', 'minecraft:arrow')]
+    expect(r == [['there is no kind of creature minecraft:unicorn'], ['nobody can look like minecraft:arrow']], f'and what it cannot be it says ({r})')
+    fresh(); op.run('mask off', 0.4); user.pump(0.3)
+    expect(came(user, op) == [PLAYER], f'/mask off ({came(user, op)})')
+    fresh(); op.run('mask as fox', 0.4); reload(op); user.pump(0.5)
+    expect(came(user, op)[-1:] == [PLAYER], f'who is disguised is themself once the plugin stops ({came(user, op)})')
+
 def votes(op, user, out, folder):
     """The votes plugin (API 0.83): it listens on a port the server's flint.toml allows it
     ([plugins.network] votes = ["listen 25614"]), and what calls it here is a list of servers that
@@ -7020,9 +7102,10 @@ def main():
     has_votes = any('votes' in x for x in r)
     has_hub = any('hub' in x for x in r)
     has_cinema = any('cinema' in x for x in r)
+    has_masks = any('masks' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -7030,7 +7113,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'votes', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'votes', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -7178,6 +7261,8 @@ def main():
         hub(op, user, folder)
     if has_cinema and 'cinema' in parts:
         cinema(op, user)
+    if has_masks and 'masks' in parts:
+        masks(op, user)
     if has_votes and 'votes' in parts:
         votes(op, user, out, folder)
     if has_wagon and 'wagon' in parts:

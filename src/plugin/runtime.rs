@@ -30,7 +30,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.89.0";
+pub const API_VERSION: &str = "0.90.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -4025,6 +4025,15 @@ impl server::Host for State {
     fn remove_mark(&mut self, player: i32, name: String) {
         let plugin = self.id.clone();
         self.host().remove_mark(&plugin, player, &name)
+    }
+
+    fn set_disguise(&mut self, player: i32, disguise: Option<Disguise>) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().set_disguise(&plugin, player, disguise.as_ref())
+    }
+
+    fn get_disguise(&mut self, player: i32) -> Option<Disguise> {
+        self.host().disguise(player)
     }
 
     fn move_camera(&mut self, player: i32, shots: Vec<CameraShot>) -> Result<(), String> {

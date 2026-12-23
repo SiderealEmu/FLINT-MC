@@ -330,6 +330,8 @@ mod plugin_trades;
 #[cfg(test)]
 mod plugin_trade_tests;
 #[cfg(test)]
+mod plugin_disguise_tests;
+#[cfg(test)]
 mod plugin_npc_tests;
 mod plugin_templates;
 mod plugin_times;
@@ -341,6 +343,7 @@ mod plugin_area_tests;
 #[cfg(test)]
 mod plugin_records_tests;
 mod plugin_worlds;
+mod plugin_disguises;
 mod plugin_scenes;
 #[cfg(test)]
 mod plugin_scene_tests;
@@ -2001,7 +2004,10 @@ impl Sim {
                 }
             }
             ToGame::FromMod { id, channel, data } => self.from_mod(id, channel, data),
-            ToGame::SwingFor { id, source } => self.broadcast(Event::SwingFor { id, source, own: false }),
+            ToGame::SwingFor { id, source } => {
+                self.broadcast(Event::SwingFor { id, source, own: false });
+                self.disguise_swings(id, false, None);
+            }
             ToGame::Emote { id, emote } => {
                 if self.players.get(&id).is_some_and(|p| !p.dead) && self.plugin_emote(id, &emote.id) {
                     self.broadcast(Event::Emote { id, emote });
@@ -2950,6 +2956,7 @@ impl Sim {
         // The level's locator bar connections (vanilla updates them as entities move).
         self.tick_waypoints();
         self.tick_plugin_marks();
+        self.tick_disguises();
         self.refresh_tickers();
         if runs {
             self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
@@ -5108,7 +5115,7 @@ impl Sim {
         if let Some(b) = blocked.filter(|_| amount <= 0.0) {
             if full {
                 match b.broke {
-                    true => self.broadcast(super::sim::shield::told(id, kind, attacker, from, pos)),
+                    true => self.tell_hurt(super::sim::shield::told(id, kind, attacker, from, pos)),
                     false => self.on_blocked(id, b),
                 }
                 self.player_hurt_sound(id, kind, false);
@@ -5171,7 +5178,7 @@ impl Sim {
         self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
             Some(b) if full && !b.broke => self.on_blocked(id, b),
-            _ if full => self.broadcast(super::sim::shield::told(id, kind, attacker, from, pos)),
+            _ if full => self.tell_hurt(super::sim::shield::told(id, kind, attacker, from, pos)),
             _ => {}
         }
         if full {

@@ -2204,6 +2204,7 @@ impl Sim {
             }
         } else {
             self.broadcast(Event::SwingFor { id, source: "interact", own });
+            self.disguise_swings(id, false, None);
         }
     }
 
@@ -2468,7 +2469,7 @@ impl Sim {
             if !self.mobs.bodies.is_empty() && self.players.get(&pid).is_some_and(|p| p.snap.edition == Edition::Java) {
                 let mut bones = Vec::new();
                 for m in list.iter().filter_map(|s| self.mobs.list.get(&s.id)) {
-                    mob::body::show(m, &mut bones);
+                    mob::body::show(m, m.pos, &mut bones);
                 }
                 list.append(&mut bones);
             }
@@ -2512,14 +2513,14 @@ impl Sim {
             let Some(m) = self.mobs.list.get_mut(&id) else { continue };
             mob::body::watch(m, seen.iter().any(|s| s.binary_search(&id).is_ok()));
             let Some([there, eye]) = mob::body::wants_light(m) else { continue };
-            let world = &self.world;
-            let light = |[x, y, z]: [i32; 3]| match world.is_loaded(ChunkPos::of_block(x, z)) {
-                true => (world.block_light(x, y, z) as i32) << 4 | (world.sky_light(x, y, z) as i32) << 20,
-                false => 0,
-            };
-            let own = if light(there) == 0 { light(eye) } else { 0 };
-            mob::body::set_light(m, if own == 0 { -1 } else { own });
+            let light = bones_light(&self.world, [there, eye]);
+            mob::body::set_light(m, light);
         }
+    }
+
+    /// `bones_light` in the active level.
+    pub(super) fn light_for_bones(&self, places: [[i32; 3]; 2]) -> i32 {
+        bones_light(&self.world, places)
     }
 
     /// Take mobs off a player's client.
@@ -2533,6 +2534,17 @@ impl Sim {
             p.send(Event::MobsHidden(list));
         }
     }
+}
+
+/// The light to show the bones of a mob in (`mob::body::set_light`): its eyes' if the place clients
+/// look at is dark, as inside a block.
+fn bones_light(world: &World, [there, eye]: [[i32; 3]; 2]) -> i32 {
+    let light = |[x, y, z]: [i32; 3]| match world.is_loaded(ChunkPos::of_block(x, z)) {
+        true => (world.block_light(x, y, z) as i32) << 4 | (world.sky_light(x, y, z) as i32) << 20,
+        false => 0,
+    };
+    let own = if light(there) == 0 { light(eye) } else { 0 };
+    if own == 0 { -1 } else { own }
 }
 
 /// `EntityType.PLAYER.clientTrackingRange`, in chunks.

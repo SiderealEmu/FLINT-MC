@@ -37,6 +37,7 @@ pub mod env_format;
 pub mod envattr;
 pub mod features;
 pub mod fluid;
+pub mod disguise;
 pub mod form;
 pub mod gameevent;
 pub mod ids;

@@ -4118,6 +4118,14 @@ impl pl::Host for Sim {
         self.plug_remove_mark(plugin, id, name)
     }
 
+    fn set_disguise(&mut self, plugin: &str, id: i32, disguise: Option<&pl::Disguise>) -> Result<(), String> {
+        self.plug_set_disguise(plugin, id, disguise)
+    }
+
+    fn disguise(&self, id: i32) -> Option<pl::Disguise> {
+        self.plug_disguise(id)
+    }
+
     fn move_camera(&mut self, plugin: &str, id: i32, shots: &[pl::CameraShot]) -> Result<(), String> {
         self.plug_move_camera(plugin, id, shots)
     }

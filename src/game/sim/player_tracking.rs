@@ -7,6 +7,7 @@
 //! `Event::PlayersHidden`. What happens to players still goes out to the whole level, and each
 //! connection passes on what is about a body it has.
 
+use super::plugin_disguises::bodies_gone;
 use super::*;
 
 /// What decides who sees a player and whom that player sees.
@@ -95,7 +96,7 @@ impl Sim {
                     }
                 });
                 if !left.is_empty() {
-                    p.send(Event::PlayersHidden(left));
+                    bodies_gone(p, left, &self.plugins.disguises);
                 }
             }
         }
@@ -131,13 +132,17 @@ impl Sim {
             p.sees.extend(&new);
             p.sees.sort_unstable();
             if !gone.is_empty() {
-                p.send(Event::PlayersHidden(gone));
+                bodies_gone(p, gone, &self.plugins.disguises);
             }
             shown.extend(new.into_iter().map(|id| (eye.id, id)));
         }
         self.mobs.sight = Sight { eyes, rows: last.rows };
         for (viewer, id) in shown {
-            self.show_body(viewer, id);
+            if self.plugins.disguises.contains_key(&id) {
+                self.show_disguise(viewer, id);
+            } else {
+                self.show_body(viewer, id);
+            }
         }
     }
 
@@ -186,8 +191,11 @@ impl Sim {
         for p in self.players.values_mut() {
             if let Ok(i) = p.sees.binary_search(&id) {
                 p.sees.remove(i);
-                p.send(Event::PlayersHidden(vec![id]));
+                bodies_gone(p, vec![id], &self.plugins.disguises);
             }
+        }
+        if let Some(c) = self.plugins.disguises.get_mut(&id) {
+            c.put_off();
         }
         self.mobs.sight = Default::default();
     }
@@ -200,7 +208,7 @@ impl Sim {
         self.take_body(id);
         let Some(p) = self.players.get_mut(&id).filter(|p| p.unseeing()) else { return };
         let players = std::mem::take(&mut p.sees);
-        p.send(Event::PlayersHidden(players));
+        bodies_gone(p, players, &self.plugins.disguises);
         let mobs = self.mobs.seen.remove(&id).unwrap_or_default();
         let mut things: Vec<i32> = self.mobs.seen_entities.remove(&id).into_iter().flatten().collect();
         things.sort_unstable();

@@ -1248,6 +1248,10 @@ what it sends.
   player's body does in a scene is dropped as it comes in (`only_watches`). A colour over the screen is
   Bedrock's own camera fade, and on Java one enormous character of a font in the pack, as the title of
   a blank boss bar, sent again for each of its 32 strengths (`plugin/pictures.rs`).
+  A disguised player (`game/disguise.rs`, `game/sim/plugin_disguises.rs`) is a mob to every other
+  client: one that is in no world, copied from the player once a tick and told by the same code as real
+  mobs (`game/mob/track.rs`), under the player's own entity id. So clicks and blows on it reach the
+  player by themselves, and clients pass over what they hear of a player's body that they do not have.
   A mob of a plugin's own is one of the game's mobs with the plugin's id beside it
   (`game/mob/own.rs`). One with a shape of its own (`plugin/shapes.rs` reads what Blockbench
   exports) is an entity type of its own to Bedrock clients, which the pack Flint builds draws

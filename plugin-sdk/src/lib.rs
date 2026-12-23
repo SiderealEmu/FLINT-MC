@@ -67,7 +67,7 @@ pub use bindings::flint::plugin::types::{
 
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, BedBlock, BlockArea, BlockClick, BlockSounds,
-    Blow, Border, BorderMove, CameraShot, Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome, Ease, EnchantOffer,
+    Blow, Border, BorderMove, CameraShot, Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer,
     EnchantOutcome, EnchantmentAttribute, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace,
     HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, Leftover,
     LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark, MarkPlace, MenuKeeping, MessagePart, NameTag, Named,
@@ -179,12 +179,12 @@ pub mod prelude {
     pub use crate::server;
     pub use crate::{
         AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, BlockArea, BlockClick, Blow, Border, CameraShot, Click, CustomEnchantment, DamageOutcome,
-        DataHolder, Drops, DropsOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace,
-        HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition, LootLine, MachineOutcome, Made, MadeOutcome,
-        Mark, MarkPlace, MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, PlainMove, PlayerDrops,
-        PlayerDropsOutcome, PressedBy, Product, Rarity, RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange,
-        StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn,
-        TextColour, TradeOffer, Tree,
+        DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome,
+        FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition, LootLine, MachineOutcome, Made,
+        MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, PlainMove,
+        PlayerDrops, PlayerDropsOutcome, PressedBy, Product, Rarity, RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts,
+        SlotChange, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing,
+        TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
@@ -1238,6 +1238,31 @@ impl Book {
     }
 }
 
+impl Disguise {
+    /// A creature of the game (`minecraft:fox`) or of a plugin's (`knight`, `hollow:knight`).
+    pub fn of(kind: &str) -> Disguise {
+        Disguise { kind: kind.to_string(), data: String::new(), skin: None, name: None }
+    }
+    /// A person with this skin.
+    pub fn person(skin: NpcSkin) -> Disguise {
+        Disguise { skin: Some(skin), ..Disguise::of("minecraft:mannequin") }
+    }
+    /// More about it, as `/summon` takes it: `{Color:14b}`.
+    pub fn data(mut self, snbt: &str) -> Disguise {
+        self.data = snbt.to_string();
+        self
+    }
+    /// The name over their head (without this, their own).
+    pub fn name(mut self, name: &str) -> Disguise {
+        self.name = Some(name.to_string());
+        self
+    }
+    /// No name over their head.
+    pub fn nameless(self) -> Disguise {
+        self.name("")
+    }
+}
+
 impl CameraShot {
     /// The camera is here at once.
     pub fn cut(at: &Location) -> CameraShot {
@@ -1472,6 +1497,19 @@ impl Player {
     }
     pub fn show(&self) {
         server::show_player(self.id)
+    }
+    /// Make them look like something else to everybody but themself:
+    /// `p.disguise(&Disguise::of("minecraft:fox").nameless())?`.
+    pub fn disguise(&self, disguise: &Disguise) -> Result<(), String> {
+        server::set_disguise(self.id, Some(disguise))
+    }
+    /// They look like themself again.
+    pub fn undisguise(&self) {
+        let _ = server::set_disguise(self.id, None);
+    }
+    /// What they are disguised as.
+    pub fn disguised_as(&self) -> Option<Disguise> {
+        server::get_disguise(self.id)
     }
     /// Say who and what takes no notice of them (`Onlookers::empty()`: all do, as at first).
     pub fn set_unnoticed_by(&self, by: Onlookers) {
