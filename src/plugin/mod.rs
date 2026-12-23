@@ -1212,7 +1212,7 @@ impl Plugins {
         let s = s.clone();
         let made = std::thread::Builder::new().name("flint-plugin-code".into()).spawn(move || {
             let ready = Ready::make(&s);
-            crate::release_free_memory();
+            crate::memory::release();
             let _ = tx.send(ready);
         });
         if let Err(e) = made {

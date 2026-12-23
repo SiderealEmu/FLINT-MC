@@ -500,7 +500,7 @@ impl Generator {
         ctx.beardifier = beardifier;
         // NoiseChunk: aquifer first, then the density volume and each column's top.
         let mut aquifer = Aquifer::new(rs, &mut ctx, &vol, self.picker);
-        let mut density = vec![0f32; vol.size()];
+        let mut density = ctx.acquire(vol.size());
         rs.router[router::FINAL_DENSITY].sample_volume(&mut ctx, &mut density, &vol);
         let sy = vol.size_y;
         let mut max_ys = [0i32; 256];
@@ -584,6 +584,8 @@ impl Generator {
                 }
             }
         }
+        ctx.release(density);
+        st.release(&mut ctx);
     }
 
     fn carving_mask(&self, ctx: &mut Ctx, cx: i32, cz: i32) -> Option<Mask> {

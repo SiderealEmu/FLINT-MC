@@ -2150,6 +2150,7 @@ impl Play {
         self.c.send(cb::CHUNK_BATCH_START, |_| {});
         let mut head = [0u8; 9];
         head[0] = cb::LEVEL_CHUNK_WITH_LIGHT as u8; // single-byte VarInt id
+        self.c.wr.reserve(ready.iter().map(|(_, e, _)| 40 + e.raw.len().max(e.spliced.deflated.len())).sum());
         for (p, enc, near) in &ready {
             head[1..5].copy_from_slice(&p.x.to_be_bytes());
             head[5..9].copy_from_slice(&p.z.to_be_bytes());

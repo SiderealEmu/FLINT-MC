@@ -363,10 +363,10 @@ mod tests {
         eprintln!("extra per chunk as NBT: {} bytes; block entities {}", extra.len() / n as usize, far.state.chunks.lock().values().map(|f| f.chunk.block_entities.len()).sum::<usize>());
         eprintln!("per surface chunk: blocks and biomes {} bytes, light {} bytes, Java packet {} bytes", blocks / n as usize, light / n as usize, java / n as usize);
         std::thread::sleep(Duration::from_secs(3));
-        crate::release_free_memory();
+        crate::memory::release();
         eprintln!("after settling: {:.0} MB; stats {:?}", rss_mb(), w.far_stats());
         far.state.chunks.lock().clear();
-        crate::release_free_memory();
+        crate::memory::release();
         eprintln!("without the cache (pipeline only): {:.0} MB", rss_mb());
         far.viewers.lock().clear();
         w.keep_loaded(ChunkPos { x: 5000, z: 5000 }, 3);
@@ -374,7 +374,7 @@ mod tests {
             w.unload_idle(1000);
             std::thread::sleep(Duration::from_millis(200));
         }
-        crate::release_free_memory();
+        crate::memory::release();
         eprintln!("after dropping it all: {:.0} MB; stats {:?}", rss_mb(), w.far_stats());
         w.stop_generation();
         drop(w);

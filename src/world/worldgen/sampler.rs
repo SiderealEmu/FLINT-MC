@@ -23,6 +23,20 @@ struct CacheCell {
     value: f32,
 }
 
+thread_local! {
+    /// The buffers the last context of this thread is done with, on a thread that keeps them.
+    static KEPT: std::cell::RefCell<Option<Vec<Vec<f32>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The smallest buffer worth keeping (in values).
+const WORTH_KEEPING: usize = 16 * 1024;
+
+/// Whether this thread hands buffers from one context to the next. A chunk of terrain fills
+/// some 3 MB of them, so a thread that makes many keeps them, until it has nothing to do.
+pub fn keep_buffers(on: bool) {
+    KEPT.set(on.then(Vec::new));
+}
+
 /// `SamplerContext`: lives for one chunk (or one query) and holds the caches.
 pub struct Ctx<'a> {
     cells: Option<Vec<CacheCell>>,
@@ -30,16 +44,29 @@ pub struct Ctx<'a> {
     pub beardifier: Option<&'a dyn FieldSampler>,
 }
 
+impl Drop for Ctx<'_> {
+    fn drop(&mut self) {
+        KEPT.with_borrow_mut(|k| {
+            if let Some(kept) = k {
+                self.clear_caches();
+                kept.extend(self.pool.drain(..).filter(|b| b.capacity() >= WORTH_KEEPING).take(64));
+            }
+        });
+    }
+}
+
 impl<'a> Ctx<'a> {
     /// A context with caches, like the one each `NoiseChunk` uses.
     pub fn cached() -> Self {
-        Self { cells: Some(Vec::new()), pool: Vec::new(), beardifier: None }
+        let pool = KEPT.with_borrow_mut(|k| k.as_mut().map(std::mem::take)).unwrap_or_default();
+        Self { cells: Some(Vec::new()), pool, beardifier: None }
     }
     /// `SamplerContext.EMPTY_UNCACHED`.
     pub fn uncached() -> Self {
         Self { cells: None, pool: Vec::new(), beardifier: None }
     }
 
+    /// A buffer of `n` values, to be written in full: what is in it is anything.
     pub fn acquire(&mut self, n: usize) -> Vec<f32> {
         let mut v = self.pool.pop().unwrap_or_default();
         v.resize(n, 0.0);

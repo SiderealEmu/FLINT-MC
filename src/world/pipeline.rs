@@ -18,7 +18,7 @@ use super::chunk::{BIOME_MIN_BITS, BLOCK_MIN_BITS, Blocks, Chunk};
 use super::light::{self, LightView};
 use super::worldgen::biome::BiomeId;
 use super::worldgen::feature::level::facts;
-use super::worldgen::sampler::FieldSampler;
+use super::worldgen::sampler::{FieldSampler, keep_buffers};
 use super::worldgen::structure::beard::Beardifier;
 use super::worldgen::terrain::{Generator, Proto};
 use crate::data::blocks::{flag, registry};
@@ -531,6 +531,7 @@ impl Pipeline {
 
     fn worker(self: Arc<Self>) {
         let mut worked = false;
+        keep_buffers(true);
         loop {
             let job = {
                 let mut g = self.inner.lock();
@@ -549,7 +550,11 @@ impl Pipeline {
                     if worked {
                         // Going idle after a burst: give the memory it freed back.
                         worked = false;
-                        parking_lot::MutexGuard::unlocked(&mut g, crate::release_free_memory);
+                        parking_lot::MutexGuard::unlocked(&mut g, || {
+                            keep_buffers(true); // new ones: the old go
+                            light::drop_buffers();
+                            crate::memory::rest();
+                        });
                         continue;
                     }
                     self.work.wait(&mut g);

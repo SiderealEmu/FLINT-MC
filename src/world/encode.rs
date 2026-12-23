@@ -11,7 +11,7 @@ use crate::data::blocks::registry;
 use crate::data::generated as ids;
 use crate::nbt::{self, Tag};
 use crate::net::buf::Put;
-use crate::net::deflate::SplicedTail;
+use crate::net::deflate::{SplicedTail, keep_buffer, take_buffer};
 
 /// Plains in Bedrock's biome id space (fallback for biomes Bedrock lacks).
 pub const BEDROCK_PLAINS: i32 = 1;
@@ -28,7 +28,9 @@ impl JavaChunk {
     pub fn build(c: &Chunk, level: u32, keep_raw_below: usize) -> Self {
         let raw = java_tail(c);
         let spliced = SplicedTail::new(&raw, level);
-        Self { raw: if raw.len() < keep_raw_below { raw } else { Vec::new() }, spliced }
+        let kept = if raw.len() < keep_raw_below { raw.as_slice().to_vec() } else { Vec::new() };
+        keep_buffer(raw);
+        Self { raw: kept, spliced }
     }
 }
 
@@ -43,7 +45,9 @@ pub struct BedrockChunk {
 impl BedrockChunk {
     pub fn build(c: &Chunk, level: u32, pos: super::ChunkPos) -> Self {
         let (sub_chunk_count, raw) = bedrock_tail(c, pos);
-        Self { sub_chunk_count, raw_len: raw.len(), spliced: SplicedTail::new(&raw, level) }
+        let made = Self { sub_chunk_count, raw_len: raw.len(), spliced: SplicedTail::new(&raw, level) };
+        keep_buffer(raw);
+        made
     }
 }
 
@@ -111,7 +115,7 @@ pub fn java_biomes(c: &Chunk) -> Vec<u8> {
 }
 
 pub fn java_tail(c: &Chunk) -> Vec<u8> {
-    let mut out = Vec::with_capacity(4096);
+    let mut out = take_buffer();
     // Heightmaps, in vanilla's order: motion_blocking_no_leaves, world_surface, motion_blocking.
     out.var(3);
     for (ty, k) in [(5, HM_MOTION_BLOCKING_NO_LEAVES), (1, HM_WORLD_SURFACE), (4, HM_MOTION_BLOCKING)] {
@@ -570,7 +574,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
     let first = range.start;
     let count = c.highest_non_empty_section().map(|s| (s as i32 + 1 - first as i32).clamp(0, range.len() as i32) as u32).unwrap_or(0);
     let ys = super::min_y() + first as i32 * 16..super::min_y() + range.end as i32 * 16;
-    let mut out = Vec::with_capacity(2048);
+    let mut out = take_buffer();
     for si in first..first + count as usize {
         let s = &c.sections[si];
         let (pal, idx) = s.blocks.compact();
