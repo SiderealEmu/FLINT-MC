@@ -198,8 +198,9 @@ public class GenDump {
                 source = net.minecraft.world.level.biome.TheEndBiomeSource.create(ra.lookupOrThrow(Registries.BIOME));
             } else {
                 source = net.minecraft.world.level.biome.MultiNoiseBiomeSource.createFromPreset(ra.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
-                    .getOrThrow(ResourceKey.create(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST, Identifier.withDefaultNamespace(preset))));
+                    .getOrThrow(ResourceKey.create(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST, Identifier.withDefaultNamespace(preset.equals("nether") ? preset : "overworld"))));
             }
+            // (Amplified land and large biomes: the overworld's biomes with settings of their own.)
             gen = new NoiseBasedChunkGenerator(source, settingsHolder);
             // The dimension's build height (the Nether and End build up to 256, above their noise).
             height = preset.equals("nether") || preset.equals("end")

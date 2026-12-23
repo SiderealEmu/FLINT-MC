@@ -176,6 +176,56 @@ fn time_stands_still_away_from_players() {
     assert!(!s.entities.contains_key(&tnt));
 }
 
+/// One chunk further than entities tick, scheduled ticks and block entities still go on
+/// (`inBlockTickingRange`): gravel comes loose there and hangs in the air. Another chunk on, nothing does.
+#[test]
+fn blocks_tick_one_chunk_further_than_entities() {
+    let mut s = sim("one-further");
+    s.eng.tick_all = false;
+    let d = s.s.simulation_distance;
+    for (cx, cz) in (-1..=d + 3).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        s.world.get_block(cx * 16, 0, cz * 16);
+    }
+    let _p = join(&mut s, [0.5, -60.0, 0.5]);
+    for c in [d, d + 1, d + 2] {
+        s.set_block(c * 16 + 8, 100, 8, st("gravel", &[]), true);
+        s.set_block(c * 16 + 8, -60, 12, st("hopper", &[]), true);
+    }
+    for _ in 0..25 {
+        s.run_tick();
+    }
+    let block = |s: &Sim, c: i32| s.world.get_block(c * 16 + 8, 100, 8) == st("gravel", &[]);
+    assert_eq!([d, d + 1, d + 2].map(|c| block(&s, c)), [false, false, true]);
+    assert_eq!([d, d + 1, d + 2].map(|c| s.ticking.contains(&[c * 16 + 8, -60, 12])), [true, true, false]);
+    let hangs = s.entities.values().find(|e| e.chunk().0 == d + 1).expect("the loose gravel");
+    assert_eq!(hangs.pos[1], 100.0);
+}
+
+/// Past the simulation distance mobs stand still, but they are there: Java players see them as far as ever,
+/// Bedrock players do not (as with Mojang's servers), and they count when new ones want to come. Two chunks
+/// past all that they are put away.
+#[test]
+fn who_stands_still_far_out_is_there() {
+    let mut s = sim("far-out");
+    s.eng.tick_all = false;
+    s.s.simulation_distance = 4;
+    for (cx, cz) in (-1..=15).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        s.world.get_block(cx * 16, 0, cz * 16);
+    }
+    let (java, _a) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (bedrock, _b) = join(&mut s, [2.5, -60.0, 0.5]);
+    s.players.get_mut(&bedrock).unwrap().snap.edition = crate::game::Edition::Bedrock;
+    let cows = [3, 5, 6, 9, 11, 12, 14].map(|c| (c, s.summon("cow", [c as f64 * 16.0 + 8.0, -60.0, 0.5]).unwrap()));
+    for _ in 0..12 {
+        s.run_tick();
+    }
+    let which = |f: &dyn Fn(i32) -> bool| cows.iter().filter(|c| f(c.1)).map(|c| c.0).collect::<Vec<_>>();
+    assert_eq!(which(&|id| s.mobs.list.contains_key(&id)), [3, 5, 6, 9, 11, 12]);
+    assert_eq!(which(&|id| s.mobs.seen[&java].contains(&id)), [3, 5, 6, 9]);
+    assert_eq!(which(&|id| s.mobs.seen[&bedrock].contains(&id)), [3, 5]);
+    assert_eq!(which(&|id| s.mobs.list.get(&id).is_some_and(|m| m.age > 0)), [3]);
+}
+
 /// What a full inventory leaves of `/give` is for that player alone.
 #[test]
 fn a_gift_is_for_its_player() {

@@ -160,6 +160,12 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
         self.secs[at.sec as usize].blocks.get(at.i as usize)
     }
 
+    /// Whether what stands there takes all light that would go into it.
+    #[inline]
+    pub fn takes_all(&self, at: At) -> bool {
+        self.marks[self.state(at) as usize] & TAKES == TAKES
+    }
+
     #[inline]
     pub fn set(&mut self, at: At, v: u8) {
         let sec = &mut self.secs[at.sec as usize];

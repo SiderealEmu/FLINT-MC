@@ -275,7 +275,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: Resume, rx: mpsc::Rec
     let ok = match join {
         Ok(join) => c.resume_game(join, events, &rec),
         Err(reason) => {
-            c.disconnect_msg(&reason);
+            c.disconnect_msg(&reason.to_bedrock());
             false
         }
     };
@@ -353,7 +353,7 @@ impl Conn {
         let ok = match join {
             Ok(join) => sub.resume_game(join, events, rec),
             Err(reason) => {
-                sub.disconnect_msg(&reason);
+                sub.disconnect_msg(&reason.to_bedrock());
                 false
             }
         };

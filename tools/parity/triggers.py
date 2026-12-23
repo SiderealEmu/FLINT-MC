@@ -871,13 +871,60 @@ def spears(p):
     p.end("a charge with a spear", "spear_mobs", "player_hurt_entity", but=("damage: ", *(f"{w}: {c}" for w in ("entity", "player") for c in where)))
 
 
-@scene("used_ender_eye", "channeled_lightning", "thrown_item_picked_up_by_player", "allay_drop_item_on_block", "slide_down_block")
-def seldom(p):
-    """(An eye of ender needs worlds with structures.)"""
+@scene("slide_down_block")
+def slides(p):
+    p.begin(*(f"setblock 0 {y} -2 honey_block" for y in range(-60, -50)))
+    p.stand(0.5, -51.5, -2.2376, ground=False)
+    p.do(f"advancement revoke {NAME} everything")
+    for i in range(110):
+        p.both(lambda b: b.move(0.5, -51.5 - 0.05 * (i + 1), -2.2376, False))
+        p.wait(1)
+    # (Told once a second, wherever the player is by then.)
+    p.end("down a wall of honey", "slide_down_block", but=("player: y", "player: distance", "player: fell"))
+
+
+@scene("used_ender_eye")
+def eyes(p):
     p.begin()
     p.hold("ender_eye 3")
-    p.use(0.0, -20.0)
-    p.end("an eye thrown", "used_ender_eye")
+    p.use()
+    p.end("an eye of ender", "used_ender_eye", wait=20)
+
+
+@scene("thrown_item_picked_up_by_player", "allay_drop_item_on_block")
+def returned(p):
+    p.begin("summon pig 0.5 -60 2.5 {NoAI:1b,Tags:[it],UUID:[I;11,22,33,44]}")
+    p.do("summon item 0.5 -60 -3.5 {Item:{id:stick,count:2},Thrower:[I;11,22,33,44]}", "summon item 0.5 -60 -3.5 {Item:{id:stone,count:2},Thrower:[I;11,22,33,45]}")
+    p.end("sticks a pig threw", "thrown_item_picked_up_by_player", "inventory_changed", wait=30)
+    p.begin("setblock 2 -60 -1 note_block")
+    p.hold("stick")
+    p.do("summon allay 0.5 -60 -1.5 {Tags:[it]}")
+    p.wait(3)
+    p.use_entity()
+    p.wait(5)
+    p.use_on(2, -60, -1)
+    p.do("summon item 0.5 -60 0.5 {Item:{id:stick,count:2}}")
+    p.end("a stick for a note block", "allay_drop_item_on_block", "player_interacted_with_entity", wait=200, skip=("inventory_changed",), but=("player: targeted",))
+
+
+@scene("voluntary_exile", "hero_of_the_village")
+def raids(p):
+    # (Whose arrow hits, and what the thankful villagers throw, is chance. Four and a half minutes.)
+    beds = [c for x in (4, 6, 8) for c in (f"setblock {x} -60 4 white_bed[facing=south,part=foot]", f"setblock {x} -60 5 white_bed[facing=south,part=head]", f"setblock {x} -60 7 lectern", f"summon villager {x}.5 -60 6.5 {{Invulnerable:1b}}")]
+    p.begin("difficulty easy", "time set 1000", *beds)
+    p.wait(200)
+    p.do(f"effect give {NAME} resistance 1000 4 true", f"effect give {NAME} bad_omen 1000 0")
+    p.wait(700)
+    p.end("a raid begins", "voluntary_exile", "effects_changed", but=("player: health",), skip=("entity_hurt_player",))
+    for i in range(80):
+        p.do(f"execute as @e[type=#minecraft:raiders] run damage @s 1000 player_attack by {NAME}")
+        p.wait(20)
+    p.end("a raid is won", "hero_of_the_village", skip=("player_killed_entity", "player_hurt_entity", "entity_hurt_player", "thrown_item_picked_up_by_player", "inventory_changed", "killed_by_arrow", "effects_changed"), but=("player: health",))
+    p.do("difficulty normal", f"effect clear {NAME}")
+
+
+@scene("channeled_lightning")
+def seldom(p):
     p.do("weather thunder")
     for name, more in (("lightning called", []), ("lightning called on two", ["summon cow 1.7 -60 3.5 {NoAI:1b,Tags:[other]}"])):
         if only(name):
@@ -908,35 +955,6 @@ def seldom(p):
             # (Where it flies meanwhile is chance.)
             p.end(name, "allay_drop_item_on_block", wait=80, skip=("inventory_changed",), light=False)
     p.do("setblock 2 -60 0 air")
-    p.begin("fill 1 -60 -4 1 -50 -4 honey_block")
-    p.stand(0.73, -51.0, -3.5, ground=False)
-    p.do(f"advancement revoke {NAME} everything")
-    for i in range(62):
-        p.both(lambda b: b.move(0.73, b.pos[1] - 0.1274, -3.5, False))
-        p.wait(1)
-    # (Which tick of twenty it is, and so how high the player, is chance.)
-    p.end("sliding down honey", "slide_down_block", skip=("fall_from_height",), but=("player: y", "player: distance"))
-    p.do("fill 1 -60 -4 1 -50 -4 air")
-
-
-@scene("hero_of_the_village", "voluntary_exile")
-def raids(p):
-    p.begin("difficulty easy", "setblock 6 -60 -2 bell", *(f"setblock {x} -60 4 white_bed[part=foot,facing=south]" for x in (4, 6)), *(f"setblock {x} -60 5 white_bed[part=head,facing=south]" for x in (4, 6)),
-            "summon villager 5.5 -60 1.5 {Tags:[home]}", "summon villager 4.5 -60 1.5 {Tags:[home]}")
-    p.do("gamerule raids true", "tick rate 60")
-    p.wait(100)
-    p.do(f"effect give {NAME} bad_omen 100 0")
-    p.wait(20)
-    p.do(f"advancement revoke {NAME} everything")
-    p.wait(220)
-    p.end("a raid begun", "voluntary_exile", light=False)
-    for _ in range(80):
-        p.do(f"execute as @e[type=#raiders] run damage @s 1000 player_attack by {NAME}")
-        p.wait(10)
-        if all("passed" in s.r.cmd(f"execute if entity {NAME}[nbt={{active_effects:[{{id:'minecraft:hero_of_the_village'}}]}}]") for s in p.s):
-            break
-    p.end("a raid won", "hero_of_the_village", light=False, skip=("player_killed_entity", "player_hurt_entity", "entity_hurt_player", "inventory_changed"))
-    p.do("tick rate 20", "difficulty normal", "fill 2 -60 -3 7 -59 6 air")
 
 
 def main():

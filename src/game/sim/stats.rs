@@ -68,7 +68,16 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.stats.unsaved = false;
         let (file, text) = (stats::path(&self.world.dir, &p.snap.uuid), p.stats.to_json());
-        tokio::task::spawn_blocking(move || stats::write_file(&file, &text));
+        self.write_out(move || stats::write_file(&file, &text));
+    }
+
+    /// Write a file of someone who leaves, off the game thread if there is time.
+    pub(super) fn write_out<R: Send + 'static>(&self, write: impl FnOnce() -> R + Send + 'static) {
+        if self.cmd.back_at_once {
+            write();
+        } else {
+            tokio::task::spawn_blocking(write);
+        }
     }
 
     /// Save the counters of every player whose file is out of date.

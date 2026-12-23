@@ -3,6 +3,7 @@
 use super::codec::{FrameReader, FrameWriter};
 use super::packets::{JavaPut, angle, cb, offline_uuid, sb, status_json, unpack_block_pos};
 use super::signed;
+use farewell::{Listens, Stage};
 use crate::config::Config;
 use crate::data::java_blocks::shown;
 use crate::data::{self, generated as ids};
@@ -29,6 +30,7 @@ const STILL: &str = "flint.still";
 mod blockfx;
 mod bossbars;
 mod cmd;
+mod farewell;
 mod shown;
 mod plugin_blocks;
 mod plugin_screen;
@@ -275,6 +277,10 @@ struct Conn {
     sock: Sock,
     rd: FrameReader,
     wr: FrameWriter,
+    /// What the client understands now, and the packet of its that is being handled: for the
+    /// words it gets when the connection ends (conn/farewell.rs).
+    stage: Stage,
+    last: Option<i32>,
 }
 
 impl Conn {
@@ -289,10 +295,12 @@ impl Conn {
 
     /// Read until one full packet is available; returns (id, payload).
     async fn read_packet(&mut self) -> io::Result<(i32, Vec<u8>)> {
+        self.last = None;
         loop {
             if let Some(p) = self.rd.next()? {
                 let mut r = Reader::new(p.as_slice());
                 let id = r.var()?;
+                self.last = Some(id);
                 return Ok((id, r.rest().to_vec()));
             }
             let start = self.rd.buf.len();
@@ -308,13 +316,9 @@ impl Conn {
         self.wr.finish();
     }
 
-    async fn disconnect_login(&mut self, reason: &str) -> io::Result<()> {
-        self.disconnect_login_json(serde_json::json!({ "text": reason })).await
-    }
-
-    async fn disconnect_login_json(&mut self, reason: serde_json::Value) -> io::Result<()> {
-        self.send(cb::LOGIN_DISCONNECT, |b| b.str(&reason.to_string()));
-        self.flush().await
+    fn finish_configuration(&mut self) {
+        self.send(cb::CFG_FINISH, |_| {});
+        self.stage = Stage::Between(Listens::Configuration);
     }
 }
 
@@ -328,7 +332,7 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
     let local = sock.local_addr().ok();
     // A live update waits for connections that are logging in to reach the game.
     let logging_in = crate::upgrade::login();
-    let mut c = Conn { sock: Sock::Tcp(sock), rd: FrameReader::new(), wr: FrameWriter::new(cfg.compression_level) };
+    let mut c = Conn { sock: Sock::Tcp(sock), rd: FrameReader::new(), wr: FrameWriter::new(cfg.compression_level), stage: Stage::Login, last: None };
 
     // Vanilla's `LegacyQueryHandler` looks at the first bytes a connection sends: a pre-1.7
     // server list ping starts with 0xFE and gets the old kick-packet answer.
@@ -369,16 +373,14 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
         1 if !status_on => Ok(()),
         1 => status(&mut c, &cfg, &game, &shared).await,
         3 if !live.accepts_transfers.load(std::sync::atomic::Ordering::Relaxed) => {
-            c.disconnect_login_json(serde_json::json!({ "translate": "multiplayer.disconnect.transfers_disabled" })).await?;
-            Ok(())
+            c.goodbye(&crate::text::Text::key("multiplayer.disconnect.transfers_disabled")).await
         }
         2 | 3 => {
             if protocol != super::PROTOCOL {
                 // Vanilla `beginLogin`: clients older than 1.16.4 (protocol 754) are told to
                 // update; the rest that the server can't take them.
                 let key = if protocol < 754 { "multiplayer.disconnect.outdated_client" } else { "multiplayer.disconnect.incompatible" };
-                c.disconnect_login_json(serde_json::json!({ "translate": key, "with": [super::VERSION_NAME] })).await?;
-                return Ok(());
+                return c.goodbye(&crate::text::Text::tr(key, vec![super::VERSION_NAME.into()])).await;
             }
             crate::looks::settled().await;
             login(c, peer, cfg, game, shared, logging_in, Dialled { transferred: intent == 3, ..dialled }).await
@@ -388,10 +390,14 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
 }
 
 async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle, shared: &Shared) -> io::Result<()> {
-    for _ in 0..2 {
+    let mut asked = false;
+    loop {
         let (id, data) = tokio::time::timeout(Duration::from_secs(10), c.read_packet()).await.map_err(|_| err("status timeout"))??;
         match id {
+            // `ServerStatusPacketListenerImpl`: whoever asks twice is shown the door.
+            sb::STATUS_REQUEST if asked => return Ok(()),
             sb::STATUS_REQUEST => {
+                asked = true;
                 let json = {
                     let mut cached = shared.status.lock();
                     let entry = game.list_entry();
@@ -423,7 +429,6 @@ async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle, shared: &Shared) 
         }
         c.flush().await?;
     }
-    Ok(())
 }
 
 /// `ServerConnectionDetails.fromIntentPacket`: the address in a handshake, and the query
@@ -507,25 +512,52 @@ fn own_pack_url(at: &Dialled, sha1: &str) -> String {
         .unwrap_or_default()
 }
 
-async fn login(
-    mut c: Conn,
-    peer: SocketAddr,
-    cfg: Arc<Config>,
-    game: GameHandle,
-    shared: Arc<Shared>,
-    logging_in: crate::upgrade::LoginGuard,
-    dialled: Dialled,
-) -> io::Result<()> {
-    let timeout = Duration::from_secs(20);
-    let (id, data) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("login timeout"))??;
-    if id != sb::HELLO {
-        return Err(err("expected hello"));
+/// Who logged in.
+struct Account {
+    name: String,
+    uuid: Uuid,
+    properties: Vec<super::auth::Property>,
+    /// How far away they are.
+    trip: Duration,
+}
+
+/// The next packet of someone who logs in, which has to be this one.
+async fn login_packet(c: &mut Conn, id: i32) -> io::Result<Vec<u8>> {
+    let (got, data) = c.read_packet().await?;
+    match got {
+        _ if got == id => Ok(data),
+        sb::LOGIN_QUERY_ANSWER | sb::LOGIN_COOKIE_RESPONSE => Err(farewell::unasked()),
+        sb::HELLO => Err(farewell::illegal("Unexpected hello packet")),
+        sb::KEY => {
+            read_key(&data)?;
+            Err(farewell::illegal("Unexpected key packet"))
+        }
+        sb::LOGIN_ACKNOWLEDGED => Err(farewell::illegal("Unexpected login acknowledgement packet")),
+        sb::OPTIONS_APPLIED => Err(farewell::illegal("Unexpected acknowledgement packet")),
+        _ => Err(farewell::unknown_packet(got)),
     }
+}
+
+/// The client's public key and its signature.
+fn read_key(data: &[u8]) -> io::Result<(Vec<u8>, Vec<u8>)> {
+    let mut r = Reader::new(data);
+    let n = r.var()? as usize;
+    if n == 0 || n > 512 {
+        return Err(err("no client key"));
+    }
+    Ok((r.take(n)?.to_vec(), r.take(super::keys::SIGNATURE_LEN)?.to_vec()))
+}
+
+/// The login state: who is it, and may they come in?
+async fn log_in(c: &mut Conn, peer: SocketAddr, cfg: &Config, game: &GameHandle, shared: &Shared) -> io::Result<Account> {
+    let data = login_packet(c, sb::HELLO).await?;
     let mut r = Reader::new(&data);
     let mut name = r.str(16)?.to_string();
-    if name.is_empty() || name.len() > 16 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-        c.disconnect_login("Invalid username").await?;
-        return Ok(());
+    if name.encode_utf16().count() > 16 {
+        return Err(err("name too long"));
+    }
+    if !farewell::valid_name(&name) {
+        return Err(farewell::illegal("Invalid characters in username"));
     }
     // Offline mode: vanilla's offline UUID. Online mode: the account's, from Mojang.
     let mut uuid = offline_uuid(&name);
@@ -544,20 +576,11 @@ async fn login(
             b.bool(true); // should authenticate
         });
         c.flush().await?;
-        let (id, data) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("login timeout"))??;
-        if id != sb::KEY {
-            return Err(err("expected key"));
-        }
-        let mut r = Reader::new(&data);
-        let n = r.var()? as usize;
-        if n > 512 {
-            return Err(err("client key too long"));
-        }
-        let client_public = r.take(n)?.to_vec();
-        let signature = r.take(super::keys::SIGNATURE_LEN)?.to_vec();
+        let data = login_packet(c, sb::KEY).await?;
+        let (client_public, signature) = read_key(&data)?;
         let keys = match exchange.finish(&name, &client_public, super::PROTOCOL, true) {
             Some(k) if k.verify(&signature) => k,
-            _ => return Err(err("bad key exchange")),
+            _ => return Err(farewell::illegal("Protocol error")),
         };
         let hash = keys.server_id.clone();
         let (base, who) = (cfg.java.session_server.clone(), name.clone());
@@ -570,33 +593,34 @@ async fn login(
             }
             Ok(None) => {
                 log::info!("{name} ({peer}) failed to verify username");
-                c.disconnect_login("Failed to verify username!").await?;
-                return Ok(());
+                return Err(farewell::key("multiplayer.disconnect.unverified_username"));
             }
             Err(e) => {
                 log::warn!("session server unreachable while {name} logged in: {e}");
-                c.disconnect_login("Authentication servers are down. Please try again later, sorry!").await?;
-                return Ok(());
+                return Err(farewell::key("multiplayer.disconnect.authservers_down"));
             }
         }
         // Switch encryption on: apply_options is the last plain packet each way.
         c.send(cb::APPLY_OPTIONS, |b| b.u8(1)); // ConnectionOptionsPacket.FLAG_ENCRYPTION
         c.flush().await?;
-        let (id, _) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("login timeout"))??;
-        if id != sb::OPTIONS_APPLIED {
-            return Err(err("expected options_applied"));
-        }
+        login_packet(c, sb::OPTIONS_APPLIED).await?;
         c.rd.enable_encryption(&keys.client_to_server_key, &keys.client_to_server_iv);
         c.wr.enable_encryption(&keys.server_to_client_key, &keys.server_to_client_iv);
         super::services::ready().await;
     }
 
     // Offline mode with skins.offline_lookup: the skin of the Mojang account by this name.
-    if !shared.online {
+    if !shared.online && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         if let Some(skins) = crate::skin::service().filter(|s| s.offline_lookup()) {
             let who = name.clone();
             properties = tokio::task::spawn_blocking(move || skins.offline_properties(&who)).await.map(|p| p.to_vec()).unwrap_or_default();
         }
+    }
+
+    // `verifyLoginAndFinishConnectionSetup`: who may not come in hears it now, and whoever
+    // plays with this account already is sent away.
+    if let Some(reason) = game.admit(uuid, name.clone().into(), peer.ip()).await? {
+        return Err(farewell::with(reason));
     }
 
     // 26.4 flow: setup_compression, then login_finished with the compression flag; both
@@ -613,19 +637,37 @@ async fn login(
         b.u8(if compress { 2 } else { 0 });
     });
     c.flush().await?;
+    c.stage = Stage::Between(Listens::Login);
     let told = std::time::Instant::now();
-    let (id, _) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("login timeout"))??;
-    if id != sb::LOGIN_ACKNOWLEDGED {
-        return Err(err("expected login_acknowledged"));
-    }
+    login_packet(c, sb::LOGIN_ACKNOWLEDGED).await?;
     // Answered at once and with nothing else on the way: how far away the player is.
     let trip = told.elapsed();
     if compress {
         c.rd.enable_compression();
         c.wr.set_threshold(cfg.java.compression_threshold as usize);
     }
+    c.stage = Stage::Configuration;
+    Ok(Account { name, uuid, properties, trip })
+}
 
-    // ---- configuration ----
+/// What a client says about itself before it plays.
+struct Setup {
+    /// The view distance it asks for (None if it did not say): the tuner fits it to the server.
+    asked: Option<i32>,
+    particles: i32,
+    chat_mode: u8,
+    sim_view: i32,
+    allows_listing: bool,
+    worn: (u8, bool),
+    text_filter: bool,
+    locale: String,
+    companion: i32,
+    animates: bool,
+    has_pack: bool,
+}
+
+/// The configuration state: registries, packs, and what the client says about itself.
+async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared, dialled: &Dialled, name: &str, uuid: Uuid) -> io::Result<Setup> {
     c.send(cb::CFG_CUSTOM_PAYLOAD, |b| {
         b.str("minecraft:brand");
         b.str("Flint");
@@ -708,21 +750,23 @@ async fn login(
         tasks.push_back(CfgTask::PluginPack);
     }
     let mut current: Option<CfgTask> = None;
-    let mut keep_alive_sent = false;
+    let mut keep_alive: Option<i64> = None;
     loop {
-        // A player reading the code of conduct or downloading the pack takes as long as it
-        // takes: keep-alives every 15 seconds keep the connection open meanwhile.
-        let wait = if current.is_some() { Duration::from_secs(15) } else { timeout };
-        let (id, data) = match tokio::time::timeout(wait, c.read_packet()).await {
+        // `ServerCommonPacketListenerImpl.keepConnectionAlive`: a player reading the code of
+        // conduct or downloading the pack takes as long as it takes, but answers meanwhile.
+        let (id, data) = match tokio::time::timeout(Duration::from_secs(15), c.read_packet()).await {
             Ok(p) => p?,
-            Err(_) if current.is_some() && !keep_alive_sent => {
+            Err(_) if keep_alive.is_none() => {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
-                c.send(cb::CFG_KEEP_ALIVE, |b| b.i64_be(now));
-                c.flush().await?;
-                keep_alive_sent = true;
+                keep_alive = Some(now);
+                // (Once told that this state is over, the client takes no more of its packets.)
+                if c.stage == Stage::Configuration {
+                    c.send(cb::CFG_KEEP_ALIVE, |b| b.i64_be(now));
+                    c.flush().await?;
+                }
                 continue;
             }
-            Err(_) => return Err(err("config timeout")),
+            Err(_) => return Err(farewell::key("disconnect.timeout")),
         };
         let mut next_task = false;
         match id {
@@ -735,9 +779,7 @@ async fn login(
                     has_core |= ns == "minecraft" && id == "core" && ver == super::VERSION_NAME;
                 }
                 if !has_core {
-                    c.send(cb::CFG_DISCONNECT, |b| b.text_nbt("Your client does not share the vanilla data pack"));
-                    c.flush().await?;
-                    return Ok(());
+                    return Err(farewell::with("Your client does not share the vanilla data pack".into()));
                 }
                 // Registries + tags: identical for every client, framed once at startup
                 // (tags the data packs changed are framed for each client).
@@ -768,9 +810,7 @@ async fn login(
                     log::info!("Disconnecting {name} due to resource pack {pack} rejection");
                     let reason = crate::text::Text::key("multiplayer.requiredTexturePrompt.disconnect");
                     log::info!("{name} ({uuid}) lost connection: {}", reason.to_plain());
-                    c.send(cb::CFG_DISCONNECT, |b| reason.write_java(b));
-                    c.flush().await?;
-                    return Ok(());
+                    return Err(farewell::with(reason));
                 }
                 if current == Some(awaited) && action != 3 && action != 4 {
                     if (plugins || look) && action != 0 {
@@ -785,17 +825,21 @@ async fn login(
             sb::CFG_CLIENT_INFORMATION => {
                 let mut r = Reader::new(&data);
                 locale = r.str(16)?.to_lowercase();
-                if let Ok((v, allows, part, chat, skin, filter)) = tune::client_information(&mut r) {
-                    (worn, text_filter) = (skin, filter);
-                    asked = Some(v);
-                    sim_view = v.clamp(2, cfg.real_view() as i32);
-                    allows_listing = allows;
-                    particles = part;
-                    chat_mode = chat;
+                let (v, allows, part, chat, skin, filter) = tune::client_information(&mut r)?;
+                (worn, text_filter) = (skin, filter);
+                asked = Some(v);
+                sim_view = v.clamp(2, cfg.real_view() as i32);
+                allows_listing = allows;
+                particles = part;
+                chat_mode = chat;
+            }
+            sb::CFG_FINISH if c.stage == Stage::Between(Listens::Configuration) => break,
+            sb::CFG_KEEP_ALIVE => {
+                if keep_alive.take() != Some(Reader::new(&data).i64_be()?) {
+                    return Err(farewell::key("disconnect.timeout"));
                 }
             }
-            sb::CFG_FINISH => break,
-            sb::CFG_KEEP_ALIVE => keep_alive_sent = false,
+            sb::CFG_COOKIE_RESPONSE => return Err(farewell::unasked()),
             sb::CFG_CUSTOM_PAYLOAD => {
                 if let Some(v) = plugin_blocks::companion_hello(&data) {
                     log::debug!("{name} ({peer}) has the Flint companion mod (plugin block table version {v})");
@@ -803,6 +847,7 @@ async fn login(
                 }
                 animates |= crate::plugin::player_moves::answers(&data);
             }
+            _ if c.stage.packet(id).is_none() => return Err(farewell::unknown_packet(id)),
             _ => {}
         }
         if next_task {
@@ -828,7 +873,7 @@ async fn login(
                 }
                 Some(CfgTask::PluginPack) => match content::get().map(|c| &c.java) {
                     Some(p) => {
-                        let url = plugin_pack_url(&cfg, &dialled, &p.sha1);
+                        let url = plugin_pack_url(cfg, dialled, &p.sha1);
                         let required = cfg.plugins.require_pack;
                         c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
                             b.uuid(&p.id);
@@ -839,11 +884,11 @@ async fn login(
                             b.text_nbt("It holds the look of the items this server's plugins add.");
                         });
                     }
-                    None => c.send(cb::CFG_FINISH, |_| {}),
+                    None => c.finish_configuration(),
                 },
                 Some(CfgTask::LookPack) => {
                     let p = crate::looks::java_pack().unwrap();
-                    let url = own_pack_url(&dialled, &p.sha1);
+                    let url = own_pack_url(dialled, &p.sha1);
                     let required = cfg.looks.require_pack;
                     c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
                         b.uuid(&p.id);
@@ -854,11 +899,40 @@ async fn login(
                         b.text_nbt("This server plays by Bedrock Edition's rules. The pack gives your game Bedrock's look.");
                     });
                 }
-                None => c.send(cb::CFG_FINISH, |_| {}),
+                None => c.finish_configuration(),
             }
             c.flush().await?;
         }
     }
+    c.stage = Stage::Play;
+    Ok(Setup { asked, particles, chat_mode, sim_view, allows_listing, worn, text_filter, locale, companion, animates, has_pack })
+}
+
+async fn login(
+    mut c: Conn,
+    peer: SocketAddr,
+    cfg: Arc<Config>,
+    game: GameHandle,
+    shared: Arc<Shared>,
+    logging_in: crate::upgrade::LoginGuard,
+    dialled: Dialled,
+) -> io::Result<()> {
+    let entered = async {
+        // `ServerLoginPacketListenerImpl.tick`: 600 ticks are enough to log in.
+        let who = tokio::time::timeout(Duration::from_secs(30), log_in(&mut c, peer, &cfg, &game, &shared)).await;
+        let who = who.unwrap_or_else(|_| Err(farewell::key("multiplayer.disconnect.slow_login")))?;
+        let setup = configure(&mut c, peer, &cfg, &shared, &dialled, &who.name, who.uuid).await?;
+        Ok((who, setup))
+    };
+    let (who, setup) = match entered.await {
+        Ok(entered) => entered,
+        Err(e) => {
+            c.ended(&e).await;
+            return Err(e);
+        }
+    };
+    let Account { name, uuid, properties, trip } = who;
+    let Setup { asked, particles, chat_mode, sim_view, allows_listing, worn, text_filter, locale, companion, animates, has_pack } = setup;
 
     // ---- play ----
     let (tx, rx) = crate::game::post::post();
@@ -869,11 +943,7 @@ async fn login(
     game.send(ToGame::Speaks { uuid, language: language.clone() });
     let join = match game.join_as(uuid, name.clone().into(), Edition::Java, properties.clone(), None, skin.clone().flatten(), Some(peer.ip()), None, tx).await {
         Ok(j) => j,
-        Err(reason) => {
-            c.send(cb::DISCONNECT, |b| b.text_nbt(&reason));
-            c.flush().await?;
-            return Ok(());
-        }
+        Err(reason) => return c.goodbye(&reason).await,
     };
     let id = join.id;
     if skin.is_none() {
@@ -915,6 +985,9 @@ async fn play(mut p: Play, peer: SocketAddr, rx: EventRx, join: crate::game::Joi
         let rec = p.record(peer);
         let _ = reply.send(crate::upgrade::Parked::Java(Box::new(Parked { conn: p.c, rec, peer })));
         return result;
+    }
+    if let Err(e) = &result {
+        p.c.ended(e).await;
     }
     game.send(ToGame::Leave { id });
     result
@@ -1058,6 +1131,8 @@ pub fn resume_relayed(stream: crate::upgrade::relay::Stream, record: serde_json:
         sock: Sock::Relay(stream),
         rd: FrameReader::resume(&unhex(&rec.buffered), rec.compression, cipher_unhex(&rec.read_cipher)),
         wr: FrameWriter::resume(cfg.compression_level, threshold, cipher_unhex(&rec.write_cipher)),
+        stage: Stage::Play,
+        last: None,
     };
     tokio::spawn(async move {
         if let Err(e) = resume(conn, rec, resume_game, peer, cfg, game).await {
@@ -1085,10 +1160,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     game.send(ToGame::Speaks { uuid, language: language.clone() });
     let join = match game.join_as(uuid, name.clone(), Edition::Java, properties.clone(), None, skin.clone().flatten(), Some(peer.ip()), Some(resume_game), tx).await {
         Ok(j) => j,
-        Err(reason) => {
-            c.send(cb::DISCONNECT, |b| b.text_nbt(&reason));
-            return c.flush().await;
-        }
+        Err(reason) => return c.goodbye(&reason).await,
     };
     if skin.is_none() {
         fetch_skin_for_bedrock(&game, join.id, look);
@@ -1116,6 +1188,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     }
     p.sneaking = rec.sneaking;
     p.teleport_id = rec.teleport_id.max(1);
+    p.answers_the_last = true;
     p.companion = rec.companion;
     p.animates = rec.animates;
     p.set_has_pack(rec.has_pack);
@@ -1260,6 +1333,8 @@ struct Play {
     /// How often the game put the player somewhere (`Event::places`), as told by its events.
     placed: u32,
     keepalive_pending: Option<i64>,
+    /// After a live update: the client may still answer what the last process asked.
+    answers_the_last: bool,
     /// The client said where it is since its last tick ended (`receivedPositionThisTick`).
     moved_this_tick: bool,
     /// For how many more of the client's ticks the game is told when one is over
@@ -1372,6 +1447,7 @@ impl Play {
             awaiting_tp: 0,
             placed: 0,
             keepalive_pending: None,
+            answers_the_last: false,
             moved_this_tick: false,
             stamped: 0,
             kicked: false,
@@ -1454,7 +1530,7 @@ impl Play {
                 let mut r = Reader::new(p.as_slice());
                 let id = r.var()?;
                 let body = r.rest().to_vec();
-                self.handle(id, &body)?;
+                self.take_in(id, &body)?;
             }
             self.c.flush().await?;
         }
@@ -1479,7 +1555,7 @@ impl Play {
                         let mut r = Reader::new(p.as_slice());
                         let id = r.var()?;
                         let body = r.rest().to_vec();
-                        self.handle(id, &body)?;
+                        self.take_in(id, &body)?;
                     }
                 }
                 _ = second.tick(), if self.rate_limit > 0 => {
@@ -2318,6 +2394,14 @@ impl Play {
         }
     }
 
+    /// A packet of the client's.
+    fn take_in(&mut self, id: i32, data: &[u8]) -> io::Result<()> {
+        self.c.last = Some(id);
+        self.handle(id, data)?;
+        self.c.last = None;
+        Ok(())
+    }
+
     fn handle(&mut self, id: i32, data: &[u8]) -> io::Result<()> {
         let mut r = Reader::new(data);
         let me = self.id;
@@ -2370,6 +2454,8 @@ impl Play {
                 if self.keepalive_pending == Some(r.i64_be()?) {
                     self.keepalive_pending = None;
                     self.keepalive_answered();
+                } else if !std::mem::take(&mut self.answers_the_last) {
+                    return Err(farewell::key("disconnect.timeout"));
                 }
             }
             sb::CHAT => {
@@ -2791,6 +2877,8 @@ impl Play {
             }
             sb::SIGN_UPDATE | sb::EDIT_BOOK | sb::BUNDLE_ITEM_SELECTED => self.fx_packet(id, &mut r)?,
             sb::SET_COMMAND_BLOCK | sb::SET_STRUCTURE_BLOCK | sb::SET_JIGSAW_BLOCK | sb::JIGSAW_GENERATE | sb::SET_TEST_BLOCK | sb::TEST_INSTANCE_BLOCK_ACTION => self.cmd_packet(id, &mut r)?,
+            sb::COOKIE_RESPONSE => return Err(farewell::unasked()),
+            _ if self.c.stage.packet(id).is_none() => return Err(farewell::unknown_packet(id)),
             _ => {}
         }
         Ok(())
@@ -2966,6 +3054,11 @@ impl Play {
             Event::Shade(s) => {
                 let changes = self.mirages.shades.set(s);
                 self.shades_changed(changes);
+            }
+            Event::ChunksAgain(list) => {
+                if list.iter().filter(|p| self.loaded.remove(p)).count() > 0 {
+                    self.update_chunks(true);
+                }
             }
             Event::Mirages(list) => {
                 for &(pos, state) in list.iter() {

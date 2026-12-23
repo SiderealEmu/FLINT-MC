@@ -991,9 +991,9 @@ impl View<'_> {
 
     /// `Slot.onTake` with what was taken: a crafting result uses up the grid; a potion
     /// taken out of a brewing stand counts for advancements (`PotionSlot.onTake`).
-    fn on_take(&mut self, i: usize, taken: &ItemStack, drops: &mut Drops) {
+    fn on_take(&mut self, i: usize, taken: &ItemStack) {
         match self.rule(i) {
-            Rule::CraftResult => self.consume_grid(drops),
+            Rule::CraftResult => self.consume_grid(),
             Rule::FurnaceResult => self.fx.push(Fx::FurnaceOutput),
             Rule::Out => self.work_take(),
             Rule::Potion => {
@@ -1005,10 +1005,10 @@ impl View<'_> {
         }
     }
 
-    fn safe_take(&mut self, i: usize, amount: u8, max: u8, drops: &mut Drops) -> ItemStack {
+    fn safe_take(&mut self, i: usize, amount: u8, max: u8) -> ItemStack {
         match self.try_remove(i, amount, max) {
             Some(s) => {
-                self.on_take(i, &s, drops);
+                self.on_take(i, &s);
                 s
             }
             None => ItemStack::EMPTY,
@@ -1037,7 +1037,7 @@ impl View<'_> {
 
     /// `ResultSlot.onTake`: one of each grid item is used; remainders (buckets, bottles)
     /// go back into the grid, or the inventory, or are dropped.
-    fn consume_grid(&mut self, drops: &mut Drops) {
+    fn consume_grid(&mut self) {
         let Some((grid, w, res)) = self.menu.grid() else { return };
         let items: Vec<ItemStack> = grid.iter().map(|&a| self.at(a).clone()).collect();
         let rem = match recipes().craft(&items, w) {
@@ -1065,7 +1065,7 @@ impl View<'_> {
             } else {
                 let left = self.inv.add(r);
                 if !left.is_empty() {
-                    drops.push(left);
+                    self.fx.push(Fx::Spill(left));
                 }
             }
         }
@@ -1318,7 +1318,7 @@ impl View<'_> {
     }
 
     /// `quickMoveStack`: returns a copy of what was clicked, or empty when nothing moved.
-    fn quick_move(&mut self, i: usize, drops: &mut Drops) -> ItemStack {
+    fn quick_move(&mut self, i: usize) -> ItemStack {
         let mut stack = self.get(i);
         if stack.is_empty() {
             return ItemStack::EMPTY;
@@ -1365,11 +1365,11 @@ impl View<'_> {
         if stack.count == clicked.count {
             return ItemStack::EMPTY;
         }
-        self.on_take(i, &clicked, drops);
+        self.on_take(i, &clicked);
         // What did not fit: thrown for the crafting grid, the stonecutter and a plugin's menu,
         // lost for the other work blocks (their result is recomputed over it).
         if is_result && !stack.is_empty() && (matches!(self.rule(i), Rule::CraftResult | Rule::Take) || self.menu.kind == MenuKind::Stonecutter) {
-            drops.push(stack);
+            self.fx.push(Fx::Spill(stack));
         }
         clicked
     }
@@ -1406,10 +1406,10 @@ impl View<'_> {
                     if !self.may_pickup(i) {
                         return drops;
                     }
-                    let mut clicked = self.quick_move(i, &mut drops);
+                    let mut clicked = self.quick_move(i);
                     let mut guard = 0;
                     while !clicked.is_empty() && self.get(i).id == clicked.id && guard < 200 {
-                        clicked = self.quick_move(i, &mut drops);
+                        clicked = self.quick_move(i);
                         guard += 1;
                     }
                     return drops;
@@ -1431,7 +1431,7 @@ impl View<'_> {
                         let amount = if button == 0 { clicked.count } else { clicked.count.div_ceil(2) };
                         if let Some(taken) = self.try_remove(i, amount, u8::MAX) {
                             self.set_carried(taken.clone());
-                            self.on_take(i, &taken, &mut drops);
+                            self.on_take(i, &taken);
                         }
                     } else if self.may_place(i, &carried) {
                         if clicked.stacks_with(&carried) {
@@ -1447,7 +1447,7 @@ impl View<'_> {
                         if let Some(taken) = self.try_remove(i, clicked.count, room) {
                             carried.count += taken.count;
                             self.set_carried(carried);
-                            self.on_take(i, &taken, &mut drops);
+                            self.on_take(i, &taken);
                         }
                     }
                 }
@@ -1474,7 +1474,7 @@ impl View<'_> {
                         if self.taking_counts(i) && self.rule(i) != Rule::FurnaceResult && self.menu.kind != MenuKind::Merchant {
                             self.count_crafted(&target, target.count);
                         }
-                        self.on_take(i, &target, &mut drops);
+                        self.on_take(i, &target);
                     }
                 } else if target.is_empty() {
                     if self.may_place(i, &source) {
@@ -1494,7 +1494,7 @@ impl View<'_> {
                         let put = source.split(max);
                         self.inv.set(src_slot, source);
                         self.set(i, put);
-                        self.on_take(i, &target, &mut drops);
+                        self.on_take(i, &target);
                         let left = self.inv.add(target);
                         if !left.is_empty() {
                             drops.push(left);
@@ -1502,7 +1502,7 @@ impl View<'_> {
                     } else {
                         self.inv.set(src_slot, target.clone());
                         self.set(i, source);
-                        self.on_take(i, &target, &mut drops);
+                        self.on_take(i, &target);
                     }
                 }
             }
@@ -1522,14 +1522,14 @@ impl View<'_> {
                     return drops;
                 }
                 let amount = if button == 0 { 1 } else { self.get(i).count };
-                let mut out = self.safe_take(i, amount, u8::MAX, &mut drops);
+                let mut out = self.safe_take(i, amount, u8::MAX);
                 if !out.is_empty() {
                     drops.push(out.clone());
                 }
                 if button == 1 {
                     let mut guard = 0;
                     while !out.is_empty() && self.get(i).id == out.id && guard < 200 {
-                        out = self.safe_take(i, amount, u8::MAX, &mut drops);
+                        out = self.safe_take(i, amount, u8::MAX);
                         if !out.is_empty() {
                             drops.push(out.clone());
                         }
@@ -1560,7 +1560,7 @@ impl View<'_> {
                             continue;
                         }
                         let room = carried.max_stack() - carried.count;
-                        let taken = self.safe_take(t, s.count, room, &mut drops);
+                        let taken = self.safe_take(t, s.count, room);
                         carried.count += taken.count;
                     }
                 }
@@ -1723,15 +1723,14 @@ impl View<'_> {
 
     /// Fill the crafting grid (or a furnace's input) from the inventory for a recipe-book
     /// click (vanilla `ServerPlaceRecipe`). Returns whether the client should show the recipe
-    /// as a ghost (items missing), and what had to be thrown out to clear the grid.
-    pub fn place_recipe(&mut self, recipe: u16, max: bool) -> (bool, Drops) {
-        let mut drops = Drops::new();
+    /// as a ghost (items missing). What the grid held falls out if it has no room.
+    pub fn place_recipe(&mut self, recipe: u16, max: bool) -> bool {
         // A furnace's result goes back to the player along with its input, and what is in any
         // of its slots counts as there to use (`AbstractFurnaceMenu.handlePlacement`).
         let (grid, gw, clear, count) = match self.menu.grid() {
             Some((g, w, _)) => (g.clone(), w, g.clone(), g),
             None if self.menu.kind.is_furnace() => (vec![At::Cont(0)], 1, vec![At::Cont(0), At::Cont(2)], (0..3).map(At::Cont).collect()),
-            None => return (false, drops),
+            None => return false,
         };
         let gh = grid.len() / gw;
         let r = recipes();
@@ -1773,17 +1772,17 @@ impl View<'_> {
                 ings.push(ing);
                 (1, 1)
             }
-            _ => return (false, drops),
+            _ => return false,
         };
         // (`isImpossibleToPlace`: nothing is one of the ingredients.)
         if ings.is_empty() || ings.iter().any(|i| i.items().is_empty()) {
-            return (false, drops);
+            return false;
         }
         if slot_ing.is_empty() {
             slot_ing = (0..ings.len() as i32).collect();
         }
         if !self.creative && !self.test_clear_grid(&grid) {
-            return (false, drops);
+            return false;
         }
         // What can be used: the inventory (not armor) and what is already in the grid.
         let mut counts: Vec<(Stock, u32)> = Vec::new();
@@ -1800,9 +1799,9 @@ impl View<'_> {
         count.iter().for_each(|&a| account(&self.at(a).clone()));
         let assign = |n: u32| -> Option<Vec<Stock>> { pick(&ings, &counts, n) };
         if assign(1).is_none() {
-            self.clear_grid(&clear, &mut drops);
+            self.clear_grid(&clear);
             self.update_result();
-            return (true, drops);
+            return true;
         }
         let items: Vec<ItemStack> = grid.iter().map(|&a| self.at(a).clone()).collect();
         let placed = match &r.get(recipe).kind {
@@ -1816,7 +1815,7 @@ impl View<'_> {
         }
         let biggest = lo;
         if placed && items.iter().any(|s| !s.is_empty() && biggest.min(s.max_stack() as u32) < s.count as u32 + 1) {
-            return (false, drops);
+            return false;
         }
         let amount = if max {
             biggest
@@ -1825,15 +1824,15 @@ impl View<'_> {
         } else {
             1
         };
-        let Some(mut used) = assign(amount) else { return (false, drops) };
+        let Some(mut used) = assign(amount) else { return false };
         let adjusted = used.iter().fold(amount, |a, &i| a.min(stock_limit(i)));
         if adjusted != amount {
             match assign(adjusted) {
                 Some(u) => used = u,
-                None => return (false, drops),
+                None => return false,
             }
         }
-        self.clear_grid(&clear, &mut drops);
+        self.clear_grid(&clear);
         for (entry, gi) in place_positions(gw, gh, rw, rh, slot_ing.len()) {
             let e = slot_ing[entry];
             if e < 0 {
@@ -1849,7 +1848,7 @@ impl View<'_> {
             }
         }
         self.update_result();
-        (false, drops)
+        false
     }
 
     /// Vanilla `testClearGrid`: whether the grid's items would all fit back in the inventory.
@@ -1889,7 +1888,7 @@ impl View<'_> {
     }
 
     /// Put the grid's items back in the inventory (thrown when there is no room).
-    fn clear_grid(&mut self, grid: &[At], drops: &mut Drops) {
+    fn clear_grid(&mut self, grid: &[At]) {
         for &a in grid {
             let s = self.at(a).clone();
             if s.is_empty() {
@@ -1898,7 +1897,7 @@ impl View<'_> {
             self.put(a, ItemStack::EMPTY);
             let rest = self.inv.add(s);
             if !rest.is_empty() {
-                drops.push(rest);
+                self.fx.push(Fx::Spill(rest));
             }
         }
     }
@@ -1992,7 +1991,7 @@ impl View<'_> {
         // A potion taken out of a brewing stand (`PotionSlot.onTake`).
         if self.rule(i) == Rule::Potion && !matches!(to, Some(ReqSlot::Menu(t)) if self.rule(t as usize) == Rule::Potion) {
             let taken = src.with_count(count);
-            self.on_take(i, &taken, &mut Drops::new());
+            self.on_take(i, &taken);
         }
         Ok(())
     }
@@ -2036,7 +2035,7 @@ impl View<'_> {
                         if v.req_accepts(to, &out) && (dst.is_empty() || there > 0) && there as u32 + n as u32 <= v.req_max(to, &out) as u32 {
                             v.req_set(to, out.with_count(there + n), &mut created);
                         } else {
-                            v.hand_out(out, &mut drops);
+                            v.hand_out(out);
                         }
                         changed.push(to);
                     }
@@ -2217,11 +2216,11 @@ impl View<'_> {
                 }
             }
             if let Some(c) = &craft {
-                v.finish_craft(c, &mut drops)?;
+                v.finish_craft(c)?;
             }
             if v.surprise() {
                 // More came out than the client had a place for.
-                v.hand_out(std::mem::take(&mut created), &mut drops);
+                v.hand_out(std::mem::take(&mut created));
             }
             Ok(())
         };
@@ -2261,20 +2260,20 @@ impl View<'_> {
     }
 
     /// Into the inventory, or out into the world.
-    fn hand_out(&mut self, s: ItemStack, drops: &mut Drops) {
+    fn hand_out(&mut self, s: ItemStack) {
         let mut left = s;
         while !left.is_empty() {
             // (More than a stack of something may have been made at once.)
             let one = left.split(left.max_stack());
             let rest = self.inv.add(one);
             if !rest.is_empty() {
-                drops.push(rest);
+                self.fx.push(Fx::Spill(rest));
             }
         }
     }
 
     /// Check what a craft consumed and leave the remainders behind.
-    fn finish_craft(&mut self, c: &Craft, drops: &mut Drops) -> Result<(), &'static str> {
+    fn finish_craft(&mut self, c: &Craft) -> Result<(), &'static str> {
         self.count_crafted(&c.made, c.total);
         let r = recipes();
         if c.auto {
@@ -2295,7 +2294,7 @@ impl View<'_> {
                     for _ in 0..s.count {
                         let left = self.inv.add(rem.clone());
                         if !left.is_empty() {
-                            drops.push(left);
+                            self.fx.push(Fx::Spill(left));
                         }
                     }
                 }
@@ -2324,7 +2323,7 @@ impl View<'_> {
             } else {
                 let left = self.inv.add(total);
                 if !left.is_empty() {
-                    drops.push(left);
+                    self.fx.push(Fx::Spill(left));
                 }
             }
         }
@@ -2406,6 +2405,7 @@ mod tests {
         fn all(v: &View, drops: &Drops) -> std::collections::BTreeMap<u16, i32> {
             let mut sum = Default::default();
             v.inv.slots.iter().chain([&v.inv.cursor]).chain(v.cont.iter()).chain(v.menu.own.iter()).chain(drops).for_each(|s| count(&mut sum, s, 1));
+            v.fx.iter().for_each(|f| if let Fx::Spill(s) = f { count(&mut sum, s, 1) });
             sum
         }
         let mut rng = crate::game::enchant::JavaRandom::new(5);

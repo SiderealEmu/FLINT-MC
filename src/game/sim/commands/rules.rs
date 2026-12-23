@@ -72,7 +72,7 @@ mod tests {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let (reply, mut got) = tokio::sync::oneshot::channel();
         t.handle(ToGame::Join { uuid: uuid::Uuid::from_u128(7), name: "New".into(), edition: Edition::Java, properties: Arc::new([]), bedrock: None, skin: None, ip: None, saved: None, resume: None, tx: tx.into(), reply });
-        let info = got.try_recv().unwrap().unwrap_or_else(|e| panic!("{e}"));
+        let info = got.try_recv().unwrap().unwrap_or_else(|e| panic!("{}", e.to_plain()));
         assert_eq!(info.difficulty, 3);
         assert!(info.rules.bool("immediate_respawn") && !info.rules.bool("reduced_debug_info"));
         assert!(t.players[&info.id].limited_crafting);

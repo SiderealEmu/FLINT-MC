@@ -292,8 +292,27 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         let at = p.snap.pos;
-        p.portal.trip = Some(PortalTrip { kind, entry, dim: p.snap.dim, pos: [at.x, at.y, at.z] });
+        p.portal.trip = Some(PortalTrip { kind, entry, dim: p.snap.dim, pos: [at.x, at.y, at.z], clicked: false });
         self.trip_goes_on(id);
+    }
+
+    /// `ServerPlayerGameMode.useItemOn`: a spectator who clicks on a portal goes through it.
+    /// False if there is none.
+    pub(super) fn spectator_uses_portal(&mut self, id: i32, at: P) -> bool {
+        let kind = match registry().block_of(self.bs(at)).name {
+            "nether_portal" => PortalKind::Nether,
+            "end_portal" => PortalKind::End,
+            "end_gateway" => PortalKind::Gateway,
+            _ => return false,
+        };
+        if self.plugin_portal(id, kind)
+            && let Some(p) = self.players.get_mut(&id)
+        {
+            let pos = p.feet();
+            p.portal.trip = Some(PortalTrip { kind, entry: at, dim: p.snap.dim, pos, clicked: true });
+            self.trip_goes_on(id);
+        }
+        true
     }
 
     /// A player whose time in a portal is up goes through as soon as the far side is there.
@@ -302,22 +321,22 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return false };
         let Some(t) = p.portal.trip else { return false };
         let at = p.snap.pos;
-        if p.dead || p.snap.dim != t.dim || [at.x, at.y, at.z] != t.pos {
+        if p.dead || p.snap.dim != t.dim || !t.clicked && [at.x, at.y, at.z] != t.pos {
             // Something else took them away.
             p.portal.trip = None;
             return false;
         }
-        if self.exit_ready(Some(id), t.pos, t.kind, t.entry) {
+        if self.exit_ready(Some(id), [at.x, at.y, at.z], t.kind, t.entry) {
             if let Some(p) = self.players.get_mut(&id) {
                 p.portal.trip = None;
             }
-            self.player_use_portal(id, t.kind, t.entry);
+            self.player_use_portal(id, t.kind, t.entry, t.clicked);
         }
         true
     }
 
     /// Send a player through a portal (`teleportToPortalDestination`).
-    fn player_use_portal(&mut self, id: i32, kind: PortalKind, entry: P) {
+    fn player_use_portal(&mut self, id: i32, kind: PortalKind, entry: P, clicked: bool) {
         let Some(p) = self.players.get(&id) else { return };
         let height = p.height();
         let t = Traveller {
@@ -328,7 +347,16 @@ impl Sim {
             player: Some(id),
             spectator: p.gamemode == 3,
         };
-        let Some(exit) = self.portal_exit(&t, kind, entry) else { return };
+        let Some(exit) = self.portal_exit(&t, kind, entry) else {
+            // (Where nobody may enter the Nether, they hear nothing.)
+            if clicked && (kind != PortalKind::Nether || self.dim() == Dim::Nether || self.rules.bool("allow_entering_nether_using_portals")) {
+                self.overlay(id, Text::key("spectator.cannot_teleport").color("red"));
+            }
+            return;
+        };
+        if clicked {
+            self.set_camera(id, None);
+        }
         self.travel(id, &super::travel::Trip::out_of(&exit), false);
     }
 

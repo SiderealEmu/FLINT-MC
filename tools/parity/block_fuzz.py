@@ -6,6 +6,7 @@ blocks of every pile are compared after 1, 2, 4, 7, 12, 25 and 50 ticks.
   block_fuzz.py VANILLA_RCON FLINT_RCON PASSWORD REPORTS VANILLA_WORLD FLINT_WORLD [rounds] [first seed]
   block_fuzz.py ... shrink SEED PILE      (the fewest blocks that still differ)
   THINGS=1 block_fuzz.py ...              (what lies and flies in the piles, instead of the blocks)
+  ALSO='worldborder center 0 0;worldborder set 9' ...  (commands before the first round, for all that builds on this one)
   BLASTS=1 block_fuzz.py ...              (what a blast in the pile does to them)
 
 Both servers: a superflat world that does not pause when empty. No player is needed. The game is
@@ -167,7 +168,8 @@ class Side:
         os.makedirs(self.pack, exist_ok=True)
         with open(os.path.join(world, 'datapacks', 'block_fuzz', 'pack.mcmeta'), 'w') as f:
             f.write('{"pack":{"description":"","min_format":48,"max_format":1000,"supported_formats":[48,1000]}}')
-        for x in ('reload', 'datapack enable "file/block_fuzz"', 'gamerule random_tick_speed 0', 'gamerule block_drops false', 'gamerule entity_drops false', 'gamerule spawn_mobs false', 'gamerule advance_time false', 'gamerule advance_weather false', 'time set 6000', 'weather clear', f'tick rate {RATE}', 'tick freeze', 'kill @e[type=!player]'):
+        for x in ('reload', 'datapack enable "file/block_fuzz"', 'gamerule random_tick_speed 0', 'gamerule block_drops false', 'gamerule entity_drops false', 'gamerule spawn_mobs false', 'gamerule advance_time false', 'gamerule advance_weather false', 'time set 6000', 'weather clear', f'tick rate {RATE}', 'tick freeze', 'kill @e[type=!player]',
+                  *filter(None, os.environ.get('ALSO', '').split(';'))):
             self.rcon.cmd(x)
 
     def time(self):

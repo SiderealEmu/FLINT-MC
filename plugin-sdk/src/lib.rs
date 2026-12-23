@@ -65,17 +65,18 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{
-    Advancement, AdvancementProgress, AmountOutcome, ArmMotion, ArmMotionKind, AttributeChange, BedBlock, BlockClick, BlockSounds, Blow, Border, BorderMove,
-    Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome, EnchantmentAttribute,
-    EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause, HealOutcome, HeldPose,
-    HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, Leftover, LightLevel, LookSetting,
-    LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, MenuKeeping, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin,
-    Objective, Onlookers, OpenSlot, OreBed, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Product,
-    Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd,
-    SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror,
-    TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
+    Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, BedBlock, BlockArea, BlockClick, BlockSounds,
+    Blow, Border, BorderMove, Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome,
+    EnchantmentAttribute, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause,
+    HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, Leftover,
+    LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, MenuKeeping, MessagePart, NameTag, Named, NewWorld, Npc,
+    NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, OreBed, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops,
+    PlayerDropsOutcome, Product, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts,
+    SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide,
+    TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
 
+mod area;
 mod land;
 pub use land::{Dice, IntoLandBlock, LandBlock, LandChunk, Noise};
 
@@ -172,12 +173,12 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        AmountOutcome, ArmMotionKind, AttributeChange, BlockClick, Blow, Border, Click, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome,
-        EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause, HealOutcome, HeldPose,
-        HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition, LootLine, MachineOutcome, Made, MadeOutcome, MenuItem, MessagePart, NameTag, Named,
-        NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Product, Rarity, RecipeInfo,
-        RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructurePos, TagKind, Team,
-        TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+        AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, BlockArea, BlockClick, Blow, Border, Click, CustomEnchantment, DamageOutcome, DataHolder,
+        Drops, DropsOutcome, EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause,
+        HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition, LootLine, MachineOutcome, Made, MadeOutcome, MenuItem,
+        MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy,
+        Product, Rarity, RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks,
+        StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,

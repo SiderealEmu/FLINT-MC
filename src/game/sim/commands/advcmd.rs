@@ -409,7 +409,7 @@ impl Sim {
         if let Some(pa) = self.cmd.adv.players.remove(&id) {
             let file = path(&self.world.dir, &pa.uuid);
             let text = pa.to_json(&self.cmd.adv.tree);
-            tokio::task::spawn_blocking(move || write_file(&file, &text));
+            self.write_out(move || write_file(&file, &text));
         }
     }
 

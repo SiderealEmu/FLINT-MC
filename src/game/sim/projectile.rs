@@ -2982,9 +2982,13 @@ impl Sim {
         if !creative {
             let n = wear(&thrown, 1, &mut fastrand::f32);
             if n != 0 {
-                thrown.set_damage((thrown.damage() as i32 + n).clamp(0, thrown.max_damage() as i32 - 1) as u16);
-                // (While it is still in the hand.)
-                self.adv_durability(id, &trident, thrown.damage());
+                let damage = (thrown.damage() as i32 + n).clamp(0, thrown.max_damage() as i32 - 1) as u16;
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.wear_later.push((thrown.clone(), damage));
+                }
+                // (Told while it is still in the hand.)
+                self.adv_worn(id);
+                thrown.set_damage(damage);
             }
         }
         if riptide != 0.0 {
@@ -3001,7 +3005,7 @@ impl Sim {
             play(self, id, s.pos);
             return;
         }
-        // (`consumeAndReturn`: one of them flies.)
+        // (A data pack may let tridents stack: one flies, the others stay.)
         let mut left = thrown.clone();
         left.shrink(1);
         thrown.count = 1;

@@ -3,6 +3,7 @@ import { version } from 'flint:tables'
 import { server } from './server.js'
 import { waitFor } from './waiting.js'
 
+export { Area } from './area.js'
 export { job } from './jobs.js'
 export { Dice, Noise } from './land.js'
 export { server } from './server.js'

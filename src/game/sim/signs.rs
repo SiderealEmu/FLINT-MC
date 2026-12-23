@@ -363,7 +363,8 @@ impl Sim {
         }
         let executed = self.sign_click_commands(id, pos, &be, front);
         if waxed {
-            self.play(pos, "block.sign.waxed_interact_fail", "block.sign.waxed_interact_fail", 1.0, 1.0);
+            let java = if registry().block_of(state).name.ends_with("_hanging_sign") { "block.hanging_sign.waxed_interact_fail" } else { "block.sign.waxed_interact_fail" };
+            self.play(pos, java, "block.sign.waxed_interact_fail", 1.0, 1.0);
             self.swing_server(id);
             return Use::Bare;
         }

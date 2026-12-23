@@ -139,3 +139,28 @@ fn what_a_mob_absorbs_is_counted_for_the_attacker() {
     assert_eq!((value(&s, id, custom::DAMAGE_DEALT_ABSORBED), value(&s, id, custom::DAMAGE_DEALT)), (10, 0));
     assert_eq!(s.mobs.list[&pig].health, 10.0);
 }
+
+#[test]
+fn what_crafting_leaves_over_is_not_thrown() {
+    let mut s = sim("stats-leftover");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let p = s.players.get_mut(&id).unwrap();
+    p.gamemode = 0;
+    for i in (0..inventory::MAIN_END).chain([inventory::OFFHAND]) {
+        p.inv.set(i, ItemStack::new(items::item_id("dirt").unwrap(), 64));
+    }
+    p.inv.set_cursor(ItemStack::new(items::item_id("honey_bottle").unwrap(), 16));
+    let click = |s: &mut Sim, slot: i16| s.handle(ToGame::Click { id, window: 0, state_id: 0, slot, button: 0, mode: inventory::mode::PICKUP });
+    click(&mut s, 1);
+    click(&mut s, 0);
+    assert_eq!(s.players[&id].inv.cursor.info().name, "sugar");
+    let bottle = |s: &Sim| s.entities.values().find_map(|e| match &e.body {
+        Body::Item { stack, .. } if stack.info().name == "glass_bottle" => Some(e.more.as_ref().is_some_and(|m| m.thrower.is_some())),
+        _ => None,
+    });
+    assert_eq!(bottle(&s), Some(false), "the empty bottle has no room and falls out");
+    assert_eq!(value(&s, id, custom::DROP), 0);
+    // Thrown out by the player, that is another matter.
+    click(&mut s, -999);
+    assert_eq!(value(&s, id, custom::DROP), 1);
+}
