@@ -594,7 +594,7 @@ impl Conn {
             CmdEvent::Fade(f) => self.fade(f),
             // A sound named by its Java id (`/playsound`, plugins), under Bedrock's name for
             // it. Bedrock has no sound categories.
-            CmdEvent::Sound { id, pos, volume, pitch, .. } => {
+            CmdEvent::Sound { id, pos, volume, pitch, .. } | CmdEvent::SoundFrom { id, pos, volume, pitch, .. } => {
                 if let Some(name) = self.blow_sound(id) {
                     return self.play_sound(&name, pos.map(|v| v as f32), *volume, *pitch);
                 }
