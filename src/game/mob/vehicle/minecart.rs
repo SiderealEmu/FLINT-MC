@@ -261,6 +261,17 @@ pub struct Cart {
     pub experimental: bool,
     /// The stretches it went since the viewers were last told (experimental carts).
     pub steps: Vec<CartStep>,
+    /// Where it was rolling when an activator rail threw its rider out: the cart only turns
+    /// after that, and the rider lands beside it as it stood then.
+    pub threw: Option<f32>,
+}
+
+impl Cart {
+    /// `getMotionDirection` of a cart that faces `yaw`: a quarter turn clockwise from there (the
+    /// other way round when it rolls backwards); with the experiment just where it faces.
+    fn way(&self, yaw: f32) -> f32 {
+        yaw + if self.experimental { 0.0 } else if self.flipped { 270.0 } else { 90.0 }
+    }
 }
 
 pub fn cart(m: &Mob) -> Option<&Cart> {
@@ -631,11 +642,13 @@ fn prime(m: &mut Mob, c: &mut Cart, cx: &mut Cx, source: Option<i32>) {
 
 /// `activateMinecart`: what an activator rail under the cart does to it.
 pub fn activate(m: &mut Mob, c: &mut Cart, cx: &mut Cx, powered: bool) {
+    let mut threw = None;
     match &mut c.cargo {
         Cargo::Seat => {
             if powered {
                 if !m.passengers.is_empty() {
-                    cx.push(Action::Eject { vehicle: m.id });
+                    threw = Some(c.way(m.yaw));
+                    cx.push(Action::Eject { vehicle: m.id, at: m.pos });
                 }
                 if m.data.int(meta::VEHICLE_ENTITY_ID_HURT) == 0 {
                     let dir = m.data.int(meta::VEHICLE_ENTITY_ID_HURTDIR);
@@ -660,6 +673,7 @@ pub fn activate(m: &mut Mob, c: &mut Cart, cx: &mut Cx, powered: bool) {
         }
         _ => {}
     }
+    c.threw = threw;
 }
 
 /// The start of `AbstractMinecart.tick`: the wobble fades, and a cart that fell out of the
@@ -974,7 +988,7 @@ impl Behavior for CartBehavior {
             id::SPAWNER_MINECART => Cargo::Spawner(Box::new(MobSpawner::load(None))),
             _ => Cargo::Seat,
         };
-        m.kind = Kind::Minecart(Box::new(Cart { on_rails: false, flipped: false, cargo, explosions: Vec::new(), run_command: false, first_tick: true, experimental: false, steps: Vec::new() }));
+        m.kind = Kind::Minecart(Box::new(Cart { on_rails: false, flipped: false, cargo, explosions: Vec::new(), run_command: false, first_tick: true, experimental: false, threw: None, steps: Vec::new() }));
         super::define_data(m);
         m.data.define(meta::ABSTRACT_MINECART_ID_DISPLAY_OFFSET, super::super::data::Value::Int(default_display_offset(m.ty)));
         m.yaw = 0.0;
@@ -997,14 +1011,7 @@ impl Behavior for CartBehavior {
     /// `getDismountLocationForPassenger`: a free spot beside the cart (to the right of the
     /// way it rolls first), on its level, a block up or a block down.
     fn dismount_to(&self, m: &Mob, v: &dyn BlockView, _yaw: f32, _width: f64, poses: &[(f64, f64, i32)]) -> Option<([f64; 3], Option<i32>)> {
-        // getMotionDirection: a quarter turn clockwise from where the cart faces (the other
-        // way round when it rolls backwards); with the experiment just where it faces.
-        let turn = match cart(m) {
-            Some(c) if c.experimental => 0.0,
-            Some(c) if c.flipped => 270.0,
-            _ => 90.0,
-        };
-        let offsets = ride::offsets_for(m.yaw + turn);
+        let offsets = ride::offsets_for(cart(m).map_or(m.yaw, |c| c.threw.unwrap_or_else(|| c.way(m.yaw))));
         let [bx, by, bz] = m.block_pos();
         for &(w, h, pose) in poses {
             let reach = (w.min(1.0)) / 2.0;

@@ -984,6 +984,10 @@ pub enum Action {
     Dismount {
         id: i32,
     },
+    /// The same for one that has moved itself away already: it stays where it is now.
+    Unseat {
+        id: i32,
+    },
     /// A mob or boat shoves one it touches (`Entity.push`). One whose turn is still to come
     /// moves on with it in this tick (`sim/shoves.rs`).
     Nudge {
@@ -995,9 +999,10 @@ pub enum Action {
         cart: i32,
         by: i32,
     },
-    /// `ejectPassengers`: everyone gets off a vehicle.
+    /// `ejectPassengers`: everyone gets off a vehicle, beside where it was when it threw them.
     Eject {
         vehicle: i32,
+        at: [f64; 3],
     },
     /// `Containers.dropContents`: what is in a container's slots scatters around the block it
     /// stands in.

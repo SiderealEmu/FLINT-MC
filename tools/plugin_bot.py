@@ -40,7 +40,8 @@
 # With the bridge plugin (plugin-sdk/examples/bridge) too, it is the service at the other end of
 # the plugin's web socket.
 # With the hunt plugin (plugin-sdk/examples/hunt) too, it looks for gold that only it is shown.
-# With the scout plugin (plugin-sdk/examples/scout) too, it looks for places, makes a camp and
+# With the scout plugin (plugin-sdk/examples/scout) too, it looks for places, is led there by
+# marks on its locator bar, makes a camp and
 # gets a world border of its own.
 # With the arena plugin (plugin-sdk/examples/arena) too, it goes into worlds made and thrown
 # away on the spot, and back.
@@ -57,6 +58,7 @@
 # spoken to in German and chooses Spanish then.
 # With the almanac plugin (plugin-sdk/examples/almanac) it asks where things come from.
 # With the votes plugin (plugin-sdk/examples/votes) it is a list of servers that tells of votes.
+# With the hub plugin (plugin-sdk/examples/hub) it is sent to other servers, but does not go.
 # With the wagon plugin (plugin-sdk/examples/wagon) it loads a freight wagon with hoppers, shoots at it and pulls
 # the arrow out.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
@@ -68,7 +70,7 @@
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
 # The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, scout, worlds, fortune, quiz, graves and care;
 # all of them when none is named (beetle and cart are pieces of gems). Each needs only what it names, so with a server each they can run at the same time.
-import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error, http.server, threading
+import sys, os, io, re, json, math, select, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error, http.server, threading
 sys.path.insert(0, os.path.dirname(__file__))
 import javabot
 from javabot import vi, rvi, st
@@ -142,7 +144,7 @@ class Bot(CommandBot):
         while time.time() < end:
             before = self.seq
             self.pump(0.05)
-            if self.seq - before < 50: break
+            if self.seq - before < 50 and not select.select([self.sock], [], [], 0)[0]: break
 
     def run(self, cmd, secs=0.5):
         self.others()
@@ -4761,13 +4763,14 @@ def care(op, user, out, folder):
     old = open(file, 'rb').read()
     new = old.replace(b'0.1.0', b'0.2.0')
     there = {'/new/list.json': json.dumps({'version': '0.2.0', 'file': 'bakery.wasm', 'sha256': hashlib.sha256(new).hexdigest(), 'news': 'Warm bread'}).encode(), '/new/bakery.wasm': new}
-    class Site(http.server.BaseHTTPRequestHandler):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    class Site(BaseHTTPRequestHandler):
         def do_GET(self):
             body = there.get(self.path)
             self.send_response(200 if body else 404); self.send_header('Content-Length', str(len(body or b''))); self.end_headers()
             self.wfile.write(body or b'')
         def log_message(self, *a): pass
-    site = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    site = ThreadingHTTPServer(('127.0.0.1', 0), Site)
     threading.Thread(target=site.serve_forever, daemon=True).start()
     address = f'http://127.0.0.1:{site.server_port}/new/list.json'
     with open(sources, 'w') as f: f.write(f'bakery {address}\n')
@@ -5264,9 +5267,27 @@ def worlds(op, user, out):
     op.run('effect clear PlugOp')   # (/wild lets one fall slowly)
     return op, user
 
+def marks(bot, ids):
+    """What a client was told of marks on its locator bar, but not of players: + a new one with its
+    look, > one that moved, - one that is gone, each with its number in `ids`."""
+    out, players = [], [uuid.UUID(offline_uuid(n)).bytes for n in ('PlugOp', 'PlugUser')]
+    for d in bot.got(142):
+        op, i = rvi(d, 0)
+        who, i = d[i + 1:i + 17], i + 17
+        if who in players: continue
+        if who not in ids: ids.append(who)
+        n, i = rvi(d, i)
+        style, i = d[i:i + n].decode(), i + n
+        color, i = (d[i + 1:i + 4].hex(), i + 4) if d[i] else (None, i + 1)
+        kind, i = rvi(d, i); at = []
+        while kind == 1 and i < len(d):
+            v, i = rvi(d, i); at.append(v)
+        out.append({0: ('+', ids.index(who), at, style, color), 1: ('-', ids.index(who)), 2: ('>', ids.index(who), at)}[op])
+    return out
+
 def scout(op, user):
-    """The scout plugin: the nearest places, what the game counts, a camp, and a world border that
-    one player has for themself."""
+    """The scout plugin: the nearest places with a flag that leads there, marks that go along with
+    others, what the game counts, a camp, and a world border that one player has for themself."""
     INITIALIZE_BORDER, CHUNKS_BIOMES = 45, 14
     fy, x, z = -60, 340, 340
     there = 'tp %s %d.5 %d %d.5 0 0'
@@ -5286,6 +5307,21 @@ def scout(op, user):
     at = re.search(r'\[?(-?\d+), ~, (-?\d+)', said)
     r = find('structure', '#minecraft:village')
     expect(bool(at) and len(r) == 2 and r[1].startswith('minecraft:village_') and r[1].endswith(f'at {at[1]} {at[2]}'), f'and the nearest structure, which is the one /locate finds ({r}, {said})')
+    op.pump(0.2); ids = []; flag = marks(op, ids)
+    expect(flag == [('+', 0, [int(at[1]), fy, int(at[2])], 'scout:flag', 'ff5555')], f'a flag on the locator bar leads there ({flag})')
+    r = plain(op.run('find off', 0.3)); flag = marks(op, ids)
+    expect(r == ['The flag is gone'] and flag == [('-', 0)], f'until it is taken away ({r}, {flag})')
+    op.run('find biome minecraft:plains', 0.1); wait(op, 'You are there', 0.3); op.pump(1.5); flag = marks(op, ids)
+    expect(flag == [('+', 0, [x, fy, z], 'scout:flag', 'ff5555'), ('-', 0)] or flag == [('+', 1, [x, fy, z], 'scout:flag', 'ff5555'), ('-', 1)], f'or one is there ({flag})')
+    op.run(f'tp PlugUser {x + 5} {fy} {z}', 0.5); ids = []
+    r = plain(op.run('follow PlugUser', 0.3)); one = marks(op, ids)
+    op.pk.clear(); op.run(f'tp PlugUser {x + 5} {fy + 2} {z + 3}', 0.3); two = marks(op, ids)
+    op.run('execute in the_nether run tp PlugUser 0 100 0', 1.0); user.pump(1.0); three = marks(op, ids)
+    op.run(there % ('PlugUser', x, fy, z), 1.0); user.pump(1.0); four = marks(op, ids)
+    op.run('follow', 0.3); five = marks(op, ids)
+    expect(r == ['The locator bar shows where PlugUser is'] and one == [('+', 0, [x + 5, fy, z], 'default', '55ffff')] and two and two[-1] == ('>', 0, [x + 5, fy + 2, z + 3]),
+           f'a mark goes along with somebody ({r}, {one}, {two})')
+    expect(three[-1:] == [('-', 0)] and four[:1] and four[0][0] == '+' and four[0][3:] == ('default', '55ffff') and five == [('-', 0)], f'and is not there while they are in another dimension ({three}, {four}, {five})')
     r = plain(op.run('find structure minecraft:cheese')) + plain(op.run('find biome #minecraft:cheese'))
     expect(r == ['there is no structure minecraft:cheese', 'there is no tag #minecraft:cheese'], f'what is not there cannot be looked for ({r})')
 
@@ -5637,7 +5673,7 @@ def quiz(op, user):
     won = list(op.run('clear PlugUser quiz:trophy 0'))
     expect(any('Found 1 matching' in l for l in won) and score('PlugUser') == before[0] + 1, f'whoever knew it has a trophy and a point ({won}, {before}, {score("PlugUser")})')
     r = list(op.run('quiz nonsense'))
-    expect(any('/quiz [land|top|add]' in l for l in r), f'its command shows how it is used ({r})')
+    expect(r == ['Incorrect argument for command', 'quiz nonsense<--[HERE]'], f'its command takes only the words it has ({r})')
 
     # A tower to guess at: a job on another core looks for it.
     x, z = int(op.pos[0]) + 40, int(op.pos[2]) - 30
@@ -6180,6 +6216,79 @@ def chunk_blocks(data):
         return palette[v] if palette else v
     return cx, cz, at
 
+def warps(op, user, out, folder):
+    """Commands whose plugin says how they are written (API 0.87), used by players, by a command
+    block, by a data pack's function and behind /execute. Gives the two players (with
+    FLINT_RESTART the server starts again meanwhile)."""
+    def said(who, line, wait=0.3): return [re.sub('§.', '', c) for c in who.run(line, wait)]
+    def at(who): return tuple(math.floor(c) for c in who.pos[:3])
+    x, y, z = 1500, -60, 1500
+    op.run('gamemode creative'); op.run('gamemode creative PlugUser'); op.run(f'tp PlugOp {x}.5 {y} {z}.5', 1.0); op.run('tp PlugUser PlugOp', 1.0)
+    for old in ('home', 'gate', 'old'): op.run(f'delwarp {old}', 0.1)
+
+    r = said(op, 'setwarp home') + said(op, f'setwarp gate {x + 9} {y} {z + 9}')
+    expect(r == [f'home is at {x}.5 {y}.0 {z}.5 now', f'gate is at {x + 9}.5 {y}.0 {z + 9}.5 now'], f'places get a name where one stands and elsewhere ({r})')
+    r = said(user, 'setwarp mine')
+    expect(any('Unknown or incomplete command' in c for c in r), f'who may not give names has no such command ({r})')
+    r, hint = said(user, 'warp gate', 0.6), suggestions(user, '/warp ')
+    expect(r[-1:] == ['PlugUser is at gate now'] and at(user) == (x + 9, y, z + 9) and hint == (6, ['gate', 'home']), f'a player goes there, and the names are completed ({r}, {user.pos}, {hint})')
+    hint = [suggestions(op, line) for line in ('/parts whole 1', '/parts choice b', '/parts te', '/parts text he', '/parts text x a', '/execute as @a run warp h')]
+    expect([h and h[1] for h in hint] == [[], ['blue'], ['text'], ['hello'], [], ['home']], f'so are the words of a command ({hint})')
+    hint = [suggestions(op, line) for line in ('/plugins off wa', '/perm player PlugUser group add def', '/perm group default add warps.')]
+    expect([h and h[1] for h in hint] == [['warden', 'warps'], ['default'], ['warps.edit', 'warps.send']], f'/plugins and /perm are completed with what there is ({hint})')
+    hint = [suggestions(op, line) for line in ('/give PlugOp rub', '/setblock ~ ~ ~ gems:ruby_bl', '/clear PlugOp minecraft:dia')]
+    expect(all('gems:ruby' in h[1] for h in hint[:1]) and 'gems:ruby_block' in hint[1][1] and hint[2] == (0, []), f'and plugins\' items and blocks, which a game does not know ({hint})')
+    r = said(user, 'warp home PlugOp')
+    expect(r == ['You may only go there yourself'], f'but sends nobody else there ({r})')
+    r = said(op, 'warp nowhere') + said(op, 'parts whole 65') + said(op, 'parts player nobody') + said(op, 'parts')
+    expect(r[0] == 'There is no warp called nowhere: /warps lists them' and 'must not be more than 64' in ' '.join(r) and 'No player was found' in ' '.join(r) and 'incomplete command' in ' '.join(r), f'what does not fit is told by the game ({r})')
+    r = [said(op, 'parts ' + w) for w in ('whole 7', 'item diamond_sword[damage=3]', 'players @a[name=PlugUser]', 'position ~ ~1 ~', 'time 3s', 'text "a b" and more', 'dimension the_end')]
+    expect(r == [['whole: 7'], ['item: minecraft:diamond_sword, damaged by 3'], ['players: players: PlugUser'], [f'position: {x}.50 {y + 1}.00 {z}.50 in minecraft:overworld'], ['time: 60'],
+                 ['text: the text "a b" and the text "and more"'], ['dimension: minecraft:the_end']], f'and what does is worked out before the plugin has it ({r})')
+
+    # Behind /execute, in a command block, and in a function of a data pack.
+    r = said(op, 'execute as PlugUser run warp home', 0.6); user.pump(0.3)
+    expect(r == ['PlugUser is at home now'] and at(user) == (x, y, z), f'/execute as sends somebody else ({r}, {user.pos})')
+    r = said(op, 'execute positioned ~3 ~ ~ run parts here')
+    expect(r == [f'PlugOp is at {x + 3}.50 {y}.00 {z}.50 in minecraft:overworld'], f'and its place is the command\'s ({r})')
+    op.run(f'setblock {x} {y} {z + 4} command_block{{Command:"warp gate @a[name=PlugUser]",auto:1b}}', 0.8); user.pump(0.3)
+    last = ' '.join(said(op, f'data get block {x} {y} {z + 4} LastOutput'))
+    expect(at(user) == (x + 9, y, z + 9) and 'PlugUser is at gate now' in last, f'a command block does it ({user.pos}, {last})')
+    op.run(f'setblock {x} {y} {z + 4} command_block{{Command:"plugins off warps",auto:1b}}', 0.6)
+    r = said(op, 'warps')
+    expect(r == ['Warps: gate, home'], f'but does not look after plugins ({r})')
+    op.run(f'setblock {x} {y} {z + 4} air')
+    pack = os.path.join(folder, 'world', 'datapacks', 'warps')
+    os.makedirs(os.path.join(pack, 'data', 'w', 'function'), exist_ok=True)
+    with open(os.path.join(pack, 'pack.mcmeta'), 'w') as f: f.write('{"pack": {"min_format": 129, "max_format": 129, "description": "warps"}}')
+    with open(os.path.join(pack, 'data', 'w', 'function', 'back.mcfunction'), 'w') as f: f.write('warp home @a[name=PlugUser]\n')
+    op.run('reload', 1.0); op.run('datapack enable "file/warps"', 1.5)
+    r = said(op, 'function w:back', 0.6); user.pump(0.3)
+    expect(at(user) == (x, y, z) and any('w:back' in c for c in r), f'a function does it ({user.pos}, {r})')
+
+    again = os.environ.get('FLINT_RESTART')
+    if again:
+        # The pack is read before the plugins start.
+        for b in (op, user):
+            try: b.sock.close()
+            except OSError: pass
+        import subprocess
+        subprocess.run(again, shell=True, timeout=60, stdout=subprocess.DEVNULL)
+        for _ in range(60):
+            try: op = join('PlugOp', out); break
+            except ConnectionRefusedError: time.sleep(0.5)
+        user = join('PlugUser', out)
+        op.run(f'tp PlugUser {x + 5} {y} {z}', 0.6)
+        r = said(op, 'function w:back', 0.6); user.pump(0.3)
+        expect(at(user) == (x, y, z) and any('w:back' in c for c in r), f'also after the server started again, and the names are still known ({user.pos}, {r})')
+    op.run('datapack disable "file/warps"', 1.0)
+    import shutil
+    shutil.rmtree(pack)
+    r = said(op, 'delwarp gate') + said(op, 'delwarp gate')
+    hint = suggestions(op, '/warp ')
+    expect(r == ['There is no gate any more', 'There is no warp called gate'] and hint == (6, ['home']), f'a forgotten name is no longer completed ({r}, {hint})')
+    return op, user
+
 def mason(op, user):
     """Many blocks changed at once (API 0.82), with the small world editor."""
     x, y, z = 1196, -60, 1196
@@ -6241,11 +6350,36 @@ def mason(op, user):
     expect(ok and there(f'if block {lo[0]} {hi[1]} {z} glass') and there(f'if block {x} {y} {z} air'), f'walls go around it ({r})')
     ok = changed('mason replace glass oak_leaves[persistent=true]', '2,976')
     expect(ok and there(f'if block {lo[0]} {y} {hi[2]} oak_leaves[persistent=true]'), f'one block takes the place of another ({said()})')
+    # (Grass under water becomes earth sooner or later, and the water above it flows then.)
+    op.run('gamerule random_tick_speed 0', 0.2)
     ok = changed('mason set water', '24,576'); op.pump(1.0)
     expect(ok and there(f'if block {lo[0] - 1} {y} {z} air') and there(f'if block {x} {y + 1} {z} water[level=0]'), f'water stays where it was put ({said()})')
     ok = changed('mason set nonsense', 'nothing', 1); r = said()
     expect('nonsense' in r, f'a block that is none is told ({r})')
-    changed('mason set air', '24,576'); op.run('clear'); op.run('kill @e[type=item]')
+    changed('mason set air', '24,576'); op.run('gamerule random_tick_speed 3'); op.run('clear'); op.run('kill @e[type=item]')
+
+def hub(op, user, folder):
+    """The hub plugin: players are sent to other servers (which this client does not go to)."""
+    TRANSFER, mine = 133, os.path.join(folder, 'plugins', 'hub')
+    os.makedirs(mine, exist_ok=True)
+    with open(os.path.join(mine, 'config.toml'), 'w') as f:
+        f.write('# ours\nsurvival = "survival.example.org"\ncreative = "play.example.org:25570, [2001:db8::1]:19140"\n')
+    reload(op); user.send(12, vi(0)); user.pump(0.5)   # (main() has had them killed)
+    def sent(bot):
+        out = []
+        for d in bot.got(TRANSFER):
+            n, i = rvi(d, 0); out.append((d[i:i + n].decode(), rvi(d, i + n)[0]))
+        return out
+    r = list(op.run('server creative', 0.5))
+    expect(sent(op) == [('play.example.org', 25570)] and not r, f'a plugin sends a player to another server ({sent(op)}, {r})')
+    user.pk.clear(); r = list(op.run('server survival PlugUser', 0.5)); user.pump(0.3)
+    expect(r == ['1 on the way to survival'] and sent(user) == [('survival.example.org', 25565)] and not sent(op), f'and others ({r}, {sent(user)})')
+    user.pk.clear(); r = list(user.run('server creative PlugOp', 0.5)); op.pump(0.3)
+    expect(any('only go there yourself' in c for c in r) and not sent(op), f'for whom that is allowed ({r})')
+    r = suggestions(op, '/server cr')
+    expect(r and r[1] == ['creative'], f'the servers are completed ({r})')
+    user.pk.clear(); op.run('transfer localhost 25999 PlugUser', 0.4); user.pump(0.2)
+    expect(sent(user) == [('localhost', 25999)], f'as /transfer does ({sent(user)})')
 
 def votes(op, user, out, folder):
     """The votes plugin (API 0.83): it listens on a port the server's flint.toml allows it
@@ -6810,10 +6944,12 @@ def main():
     has_outlook = any('outlook' in x for x in r)
     has_realms = any('realms' in x for x in r)
     has_mason = any('mason' in x for x in r)
+    has_warps = any('warps' in x for x in r)
     has_votes = any('votes' in x for x in r)
+    has_hub = any('hub' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -6821,7 +6957,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'votes', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'votes', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -6963,6 +7099,10 @@ def main():
         realms(op)
     if has_mason and 'mason' in parts:
         mason(op, user)
+    if has_warps and 'warps' in parts:
+        op, user = warps(op, user, out, folder)
+    if has_hub and 'hub' in parts:
+        hub(op, user, folder)
     if has_votes and 'votes' in parts:
         votes(op, user, out, folder)
     if has_wagon and 'wagon' in parts:

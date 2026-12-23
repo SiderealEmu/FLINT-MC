@@ -53,15 +53,16 @@ pub mod bindings {
 pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
     BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput,
-    ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock,
-    CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSkin, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField,
-    Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue,
-    GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel,
-    LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
-    OreSpread, OreTarget, Outcome, PermissionSpec, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed,
-    PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
-    ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind,
-    ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
+    ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandGiven, CommandPart, CommandSender, CommandSpec, CommandTakes, CommandValue,
+    ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSkin, CustomSound,
+    DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome,
+    Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu,
+    ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook,
+    MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec, PlantBoneMeal, PlantSpec, Player, PlayerItems,
+    PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput,
+    ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock,
+    StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode,
+    WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
@@ -69,16 +70,18 @@ pub use bindings::flint::plugin::types::{
     Blow, Border, BorderMove, Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome,
     EnchantmentAttribute, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause,
     HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, Leftover,
-    LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, MenuKeeping, MessagePart, NameTag, Named, NewWorld, Npc,
-    NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, OreBed, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops,
-    PlayerDropsOutcome, Product, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts,
-    SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller, TcpEvent,
-    Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
+    LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark, MarkPlace, MenuKeeping, MessagePart, NameTag, Named,
+    NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, OreBed, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations,
+    PlayerDrops, PlayerDropsOutcome, Product, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock,
+    SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller,
+    TcpEvent, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
 
 mod area;
+mod command;
 mod land;
 pub mod tcp;
+pub use command::{Command, Given, part};
 pub use land::{Dice, IntoLandBlock, LandBlock, LandChunk, Noise};
 pub use tcp::{TcpInbox, TcpLine};
 
@@ -177,24 +180,25 @@ pub mod prelude {
     pub use crate::{
         AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, BlockArea, BlockClick, Blow, Border, Click, CustomEnchantment, DamageOutcome, DataHolder,
         Drops, DropsOutcome, EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause,
-        HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition, LootLine, MachineOutcome, Made, MadeOutcome, MenuItem,
-        MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy,
-        Product, Rarity, RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks,
-        StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+        HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition, LootLine, MachineOutcome, Made, MadeOutcome, Mark,
+        MarkPlace, MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, PlainMove, PlayerDrops,
+        PlayerDropsOutcome, PressedBy, Product, Rarity, RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange,
+        StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn,
+        TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
         BlockLook, BlockMaterial, BlockPos, BlockShape, BlockSounds, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command,
-        CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue,
-        Dimension, DimensionInfo, Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse,
-        FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool,
-        MapMarker, MenuClick, MobShape, ModelAxis, ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState,
-        ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent,
-        SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
-        Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
+        CommandGiven, CommandPart, CommandSender, CommandTakes, CommandValue, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob,
+        CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot,
+        ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Given, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack,
+        KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, ModelAxis, ModelPose, Outcome, Player,
+        PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner,
+        ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent, SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller,
+        TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{Dice, LandChunk, Noise};
-    pub use crate::{block_property, db, http, permission, stash, tcp, template};
+    pub use crate::{block_property, db, http, part, permission, stash, tcp, template};
 }
 
 /// Formatting codes for messages (both editions show them).
@@ -861,51 +865,6 @@ pub trait Plugin: 'static {
     }
 }
 
-/// Builds a [`CommandSpec`] and registers it.
-pub struct Command(CommandSpec);
-
-impl Command {
-    pub fn new(name: &str) -> Command {
-        Command(CommandSpec {
-            name: name.to_string(),
-            description: String::new(),
-            usage: format!("/{name}"),
-            aliases: Vec::new(),
-            op_level: 0,
-            permission: None,
-        })
-    }
-    pub fn description(mut self, d: &str) -> Command {
-        self.0.description = d.to_string();
-        self
-    }
-    pub fn usage(mut self, u: &str) -> Command {
-        self.0.usage = u.to_string();
-        self
-    }
-    pub fn alias(mut self, a: &str) -> Command {
-        self.0.aliases.push(a.to_string());
-        self
-    }
-    /// The operator level needed (0: everyone, the default).
-    pub fn op_level(mut self, level: u8) -> Command {
-        self.0.op_level = level;
-        self
-    }
-    /// A permission the player needs instead of the level (`"gems.give"`: the plugin's
-    /// id, a dot, then a name). Players the server's owner gives it to may use the
-    /// command, players it is taken from may not, and for everyone else the level set
-    /// with [`Command::op_level`] decides (unless [`permission::declare`] gave the
-    /// permission another default).
-    pub fn permission(mut self, node: &str) -> Command {
-        self.0.permission = Some(node.to_string());
-        self
-    }
-    pub fn register(self) -> Result<(), String> {
-        server::register_command(&self.0)
-    }
-}
-
 impl Form {
     /// A text with buttons under it; add them with [`Form::button`]. The answer is
     /// [`FormResponse::Button`] with the button's place, counted from 0.
@@ -1279,6 +1238,27 @@ impl Book {
     }
 }
 
+impl Mark {
+    /// A mark that points to a block.
+    pub fn at(pos: BlockPos) -> Mark {
+        Mark { at: MarkPlace::Block(pos), color: None, icon: None }
+    }
+    /// A mark that points to an entity or a player, by id, wherever they go.
+    pub fn on(entity: i32) -> Mark {
+        Mark { at: MarkPlace::Entity(entity), color: None, icon: None }
+    }
+    /// Its colour, 0xRRGGBB.
+    pub fn color(mut self, rgb: u32) -> Mark {
+        self.color = Some(rgb);
+        self
+    }
+    /// A picture of a plugin's own (`gems:coin`, a [`CustomIcon`]) in place of the game's dot.
+    pub fn icon(mut self, id: &str) -> Mark {
+        self.icon = Some(id.to_string());
+        self
+    }
+}
+
 impl BossBar {
     /// A purple bar, `progress` full (0 to 1).
     pub fn new(title: &str, progress: f32) -> BossBar {
@@ -1366,6 +1346,14 @@ impl Player {
     }
     pub fn remove_boss_bar(&self, id: &str) {
         server::remove_boss_bar(self.id, id)
+    }
+    /// Put a mark on their locator bar, which points the way to a place or somebody, or change
+    /// the one of this `name` (the plugin's own name for it).
+    pub fn set_mark(&self, name: &str, mark: &Mark) -> Result<(), String> {
+        server::set_mark(self.id, name, mark)
+    }
+    pub fn remove_mark(&self, name: &str) {
+        server::remove_mark(self.id, name)
     }
     /// Show a title and up to 15 lines at the right edge of the screen.
     pub fn set_sidebar(&self, title: &str, lines: &[&str]) {
@@ -1533,6 +1521,11 @@ impl Player {
     }
     pub fn kick(&self, reason: &str) {
         server::kick(self.id, reason)
+    }
+    /// Send them to another server: their game leaves this one and joins that one. (A Java server
+    /// has to accept transfers.) False when they are not here any more.
+    pub fn transfer(&self, host: &str, port: u16) -> bool {
+        server::transfer(self.id, host, port)
     }
     pub fn give(&self, item: &str, count: u8) -> Result<(), String> {
         server::give_item(self.id, &ItemStack::new(item, count))

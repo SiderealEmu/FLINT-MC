@@ -575,6 +575,12 @@ side ([guide](plugin-sdk/README.md)).
   the log when one of them slows the game down
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
   `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
+- [x] Plugins' commands with parts (numbers, players, places, items, lists of names of their own): shown,
+  completed and checked on both editions, and used like the game's own in functions, command blocks
+  and behind `/execute` (API 0.87); `/plugins`, `/perm` and plugins' items and blocks in the game's
+  commands are completed too
+- [x] Marks of a plugin's own on a player's locator bar, to places, mobs and players, with the plugin's
+  pictures; players sent to another server (API 0.88)
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes

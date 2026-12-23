@@ -2824,6 +2824,24 @@ async function scout(c, run, eye) {
   let r = (await run('/find biome minecraft:plains', 700)).map(t => t.replace(/§./g, ''))
   const all = [...r, ...texts()]
   check('a plugin finds the nearest biome for a Bedrock player', all.some(t => t.includes(`minecraft:plains is 0 blocks to the east, at ${fx} ${fz}`)), short(all))
+
+  // Marks on the locator bar (API 0.88): a flag where the search leads, and one that goes along with
+  // somebody. (They have ids of Flint's, F1173A2C-0000-4000 and on, which the library reads back to front.)
+  const bar = () => (c.got.locator_bar || []).flatMap(p => p.waypoints).filter(w => w.group_handle.startsWith('00400000-2c3a-17f1'))
+    .map(w => ({ action: w.action, at: w.waypoint.world_position && w.waypoint.world_position.position, texture: w.waypoint.texture_path, size: w.waypoint.icon_size, color: w.waypoint.color, id: w.group_handle }))
+  await run('/find off', 400) // (the flag at the biome)
+  c.got.locator_bar = []
+  const village = [...await run('/find structure #minecraft:village', 6000, ' blocks to the ')].map(t => t.match(/at (-?\d+) (-?\d+)/)).find(m => m)
+  await sleep(300)
+  let marks = bar()
+  const flag = marks.find(m => m.action === 'add') || {}
+  check('a flag leads a Bedrock player to a village', village && flag.at && flag.at.x === +village[1] + 0.5 && flag.at.z === +village[2] + 0.5 && flag.texture === 'textures/flint/marks/scout/flag' &&
+    flag.size && flag.size.x === 1 && (flag.color >>> 0) === 0xffff5555, short(marks) + ' ' + short(village))
+  c.got.locator_bar = []
+  r = await run('/find off', 400)
+  marks = bar()
+  check('until they do not want it any more', marks.length === 1 && marks[0].action === 'remove' && marks[0].id === flag.id, short(marks) + short(r))
+
   r = (await run('/record', 700)).join(' ')
   check('and tells what they have done', /\d+ blocks mined, \d+ mobs killed, \d+ blocks walked/.test(r) && /\d+ of 1\d\d advancements/.test(r), r)
   r = (await run('/camp', 700)).join(' ')
@@ -3683,6 +3701,35 @@ function chunkBlocks(p) {
   }
 }
 
+// The hub plugin (API 0.88): players are sent to other servers (which this client does not go to).
+async function hub(c, run, cmds) {
+  const mine = require('path').join(require('path').dirname(consoleFile), 'plugins', 'hub')
+  fs.mkdirSync(mine, { recursive: true })
+  fs.writeFileSync(mine + '/config.toml', 'creative = "play.example.org:25570, bedrock.example.org:19140"\nsurvival = "survival.example.org"\n')
+  const there = () => cmds().some(d => d.name === 'server')
+  await run('/plugins off hub', 1000)
+  for (let i = 0; i < 100 && there(); i++) await sleep(100)
+  await run('/plugins on hub', 1000)
+  for (let i = 0; i < 100 && !there(); i++) await sleep(100)
+  await sleep(500)
+  c.got.transfer = []
+  let r = await run('/server creative')
+  const one = c.got.transfer.map(p => [p.server_address, p.port, p.reload_world])
+  check('a plugin sends a Bedrock player to the address for them', short(one) === short([['bedrock.example.org', 19140, false]]), short(one) + short(r))
+  c.got.transfer = []; c.got.modal_form_request = []
+  r = await run('/server')
+  const form = c.got.modal_form_request[0]
+  const buttons = form ? JSON.parse(form.data).buttons.map(b => b.text) : []
+  if (form) c.queue('modal_form_response', { form_id: form.form_id, has_response_data: true, data: '1', has_cancel_reason: false })
+  await sleep(500)
+  const two = c.got.transfer.map(p => [p.server_address, p.port])
+  check('or from a menu, at the port Bedrock has by itself', short(buttons) === '["creative","survival"]' && short(two) === '[["survival.example.org",19132]]', short(buttons) + short(two) + short(r))
+  c.got.transfer = []
+  await run('/transfer localhost')
+  const three = c.got.transfer.map(p => [p.server_address, p.port])
+  check('/transfer sends them too', short(three) === '[["localhost",19132]]', short(three))
+}
+
 // The votes plugin: a vote (a pretended one here, /votes test) rewards a Bedrock player too.
 async function votes(c, run) {
   await run('/gamemode creative'); await run('/clear'); c.got.text = []
@@ -3767,6 +3814,35 @@ async function mason(c, run, rid) {
   r = await change('/mason undo')
   check('and all is as it was again, with what the chest holds', r[0] === '20,479 blocks changed' && r[1][air] === 20477 && r[1][stone] === 1 && await is(`if block ${X + 1} ${Y} ${Z + 1} chest{Items:[{Slot:3b,id:"minecraft:apple",count:5}]}`), short(r))
   await run('/mason set air', 800); await run('/clear')
+}
+
+// Commands whose plugin says how they are written (API 0.87): what the client is told of them,
+// and what the plugin hears.
+async function warps(c, run, cmds) {
+  const plain = async (cmd, ms) => (await run(cmd, ms)).map(t => t.replace(/§./g, ''))
+  const list = () => (c.got.available_commands || []).slice(-1)[0]
+  const forms = n => ((cmds().find(d => d.name === n) || {}).overloads || []).map(o => o.parameters.map(p => p.parameter_name).join(' '))
+  await run('/tp BedPlug 700.5 -60 700.5', 800)
+  for (const n of ['home', 'dock']) await run('/delwarp ' + n, 150)
+  const who = ((cmds().find(d => d.name === 'warp') || {}).overloads || [])[0]
+  check('a command is listed with each way to write it', forms('warp')[0] === 'name who' && who.parameters.map(p => p.optional).join() === 'false,true' && forms('parts').includes('position value') && forms('parts').length > 5, short(forms('warp')) + ' ' + short(forms('parts')))
+  c.got.update_soft_enum = []
+  let r = await plain('/setwarp home', 2600)
+  const told = (c.got.update_soft_enum || []).slice(-1)[0]
+  check('a Bedrock player gives a place a name, and is told that there is one more', r.some(t => t === 'home is at 700.5 -60.0 700.5 now') && told && told.options.includes('home') && list().dynamic_enums.some(e => e.name === told.enum_type), short(r) + ' ' + short(told))
+  await run('/setwarp dock 720 -60 720')
+  c.got.move_player = []
+  r = await plain('/warp dock')
+  check('goes there', r.some(t => t === 'BedPlug is at dock now') && await (async () => (await run('/execute if entity @s[x=720,y=-60,z=720,dx=0,dy=1,dz=0]')).some(t => t.includes('Test passed')))(), short(r))
+  r = [...await plain('/parts whole 12'), ...await plain('/parts item diamond_sword'), ...await plain('/parts players @a[name=BedPlug]'), ...await plain('/parts text "a b" c d'), ...await plain('/parts whole 99')]
+  check('and what they type is worked out', ['whole: 12', 'item: minecraft:diamond_sword, damaged by 0', 'players: players: BedPlug', 'text: the text "a b" and the text "c d"'].every(w => r.includes(w)) && r.some(t => t.includes('must not be more than 64')), short(r))
+  r = await plain('/warp nowhere')
+  check('or refused by the plugin', r.includes('There is no warp called nowhere: /warps lists them'), short(r))
+  const names = list().dynamic_enums.find(e => e.name === 'plugin_id')
+  check('/plugins and /perm are listed word by word for who runs the server', names && names.values.includes('warps') && forms('plugins').some(f => f.endsWith('plugin')) &&
+    forms('perm').some(f => f.endsWith('permission')) && forms('perm').some(f => f.endsWith('group')), short(names) + ' ' + short(forms('plugins')) + ' ' + short(forms('perm')))
+  r = [...await plain('/plugins warps'), ...await plain('/perm check BedPlug warps.edit')]
+  check('and do what they did', r.some(t => t.startsWith('warps 0.1.0')) && r.includes('BedPlug has warps.edit'), short(r))
 }
 
 async function main() {
@@ -3955,6 +4031,8 @@ async function main() {
   if (has('survey')) await survey(c, run)
   if (has('realms')) await realms(c, run)
   if (has('mason')) await mason(c, run, BigInt(start.runtime_entity_id))
+  if (has('warps')) await warps(c, run, cmds)
+  if (has('hub')) await hub(c, run, cmds)
   if (has('votes')) await votes(c, run)
   if (has('wagon')) await wagon(c, run)
   if (has('bakery')) await care(c, run, cmds)

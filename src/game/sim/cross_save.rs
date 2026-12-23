@@ -108,6 +108,10 @@ impl Sim {
         let mut words = line.split_whitespace();
         let Some(name) = words.next() else { return false };
         let args: Vec<&str> = words.collect();
+        // (A plugin's own `/link` with parts is read like the game's commands.)
+        if self.plugins.command(name).is_some_and(|c| !c.forms.is_empty()) {
+            return false;
+        }
         let who = if let Origin::Player(id) = origin { Some(id) } else { None };
         // `/crosssave link` and `/crosssave unlink` are there for servers where a plugin has
         // commands of those names.
@@ -389,7 +393,7 @@ impl Sim {
             return Some(t.clone());
         }
         let from = base.as_deref().unwrap_or_else(|| tree());
-        let extra = |name: &str, level: u8, description: &str| Extra { name: name.into(), level, description: description.into() };
+        let extra = |name: &str, level: u8, description: &str| Extra { name: name.into(), level, description: description.into(), shown: true, forms: Default::default() };
         let mut all = Vec::new();
         if on {
             all.push(extra("link", 0, "Have one save on Java and Bedrock"));

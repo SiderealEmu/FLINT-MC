@@ -764,3 +764,28 @@ fn a_mob_killed_as_it_comes_is_seen_dying() {
     }
     assert_eq!(told, ["shown", "hurt", "hurt", "dies"]);
 }
+
+/// The rail throws the rider out before the cart turns the way it went: a cart that faced south
+/// when it came puts it on the north side.
+#[test]
+fn a_rider_lands_where_the_cart_pointed_before_it_turned() {
+    let mut t = world("cart-throws");
+    rails(&mut t, 1..=10, -60, 4, "rail", EW);
+    t.set_block(5, -61, 4, st("redstone_block", &[]), false);
+    t.set_block(5, -60, 4, st("activator_rail", &[("shape", "east_west"), ("powered", "true")]), false);
+    let m = cart(&mut t, "minecart", [5.3, GROUND, 4.5], 0.3, r#",Rotation:[0f,0f],Passengers:[{id:"minecraft:pig",NoAI:1b}]"#);
+    let pig = t.passengers_of(m)[0];
+    step(&mut t, 1);
+    assert_eq!(t.vehicle_of(pig), None);
+    assert_eq!(pos(&t, pig), [5.5, GROUND, 3.5]);
+}
+
+/// Who dies in a cart is out of it at once: it rolls on as an empty one.
+#[test]
+fn the_dead_leave_their_seat_at_once() {
+    let mut t = world("cart-dead-rider");
+    let m = cart(&mut t, "minecart", [5.5, GROUND, 4.5], 0.0, r#",Passengers:[{id:"minecraft:armor_stand"}]"#);
+    let stand = t.passengers_of(m)[0];
+    assert!(t.hurt_mob(stand, f32::MAX, DamageKind::Kill, None));
+    assert!(t.mobs.list[&m].passengers.is_empty());
+}

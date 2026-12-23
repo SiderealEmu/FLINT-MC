@@ -248,10 +248,10 @@ pub fn teleport(m: &mut Mob, cx: &mut Cx) -> bool {
             continue;
         }
         if m.vehicle.is_some() {
-            cx.push(Action::Dismount { id: m.id });
+            cx.push(Action::Unseat { id: m.id });
         }
         if !m.passengers.is_empty() {
-            cx.push(Action::Eject { vehicle: m.id });
+            cx.push(Action::Eject { vehicle: m.id, at: m.pos });
         }
         set_face(m, face);
         play(m, cx, "entity.shulker.teleport", "teleport", 1.0, 1.0);
