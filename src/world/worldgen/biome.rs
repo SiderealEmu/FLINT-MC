@@ -526,6 +526,24 @@ impl Source {
         }
         NoiseBiomes { biomes, qh, min_qy: min_y >> 2 }
     }
+
+    /// The noise biomes at `x`, `z` in `n` heights, `step` blocks apart from `y` up.
+    pub fn column(&self, rs: &RandomState, [x, y, z]: [i32; 3], step: i32, n: i32) -> Vec<BiomeId> {
+        let mut ctx = Ctx::cached();
+        let Source::MultiNoise(tree) = self else {
+            return (0..n).map(|i| self.noise_biome(rs, &mut ctx, x >> 2, (y + i * step) >> 2, z >> 2)).collect();
+        };
+        let vol = Volume::stepped(1, n, 1, x, y, z, 4, step, 4);
+        let mut climate = vec![[0i64; 6]; n as usize];
+        let mut buf = vec![0f32; vol.size()];
+        for (k, &f) in CLIMATE.iter().enumerate() {
+            rs.router[f].sample_volume(&mut ctx, &mut buf, &vol);
+            for (i, t) in climate.iter_mut().enumerate() {
+                t[k] = quantize(buf[vol.index(0, i as i32, 0)]);
+            }
+        }
+        climate.into_iter().map(|t| tree.find(t)).collect()
+    }
 }
 
 #[cfg(test)]
