@@ -12,45 +12,26 @@ tested, and how the repository is laid out. What is still missing is on the
 
 ## Performance
 
-The numbers below come from the same machine, the same settings and the same load (see
-[`bench/`](../bench/)): 100 bots walking near spawn, then 50 bots moving 10 blocks/s in
-straight lines to force constant chunk streaming. CPU is shown as a percentage of one
-core.
+Flint is measured every week against vanilla, Paper and Pumpkin, with the same bots on the same
+machine. All results, the settings and the past weeks are on the [benchmark page](benchmarks.md).
 
-| | Flint (main) | Vanilla 26.4.1 | Paper 26.4.1 |
-|---|---:|---:|---:|
-| Startup time | **0.02 s** | 7.6 s | 14.3 s |
-| Idle RAM | **21 MB** | 1,021 MB | 1,417 MB |
-| Idle CPU | **0.0 %** | 2.0 % | 3.7 % |
-| 100 players: CPU | **7.4 %** | 180.6 % | 242.3 % |
-| 100 players: RAM | **57 MB** | 1,327 MB | 1,561 MB |
-| 50 players exploring: CPU | **4.7 %** | 150.3 % | 128.9 % |
-| 50 players exploring: RAM | **56 MB** | 1,441 MB | 1,676 MB |
-| Join time (median) | **5 ms** | 195 ms | 756 ms |
+<!-- benchmark:start (written by bench/compare.py) -->
+| | Flint | Vanilla | Paper | Pumpkin |
+|---|---:|---:|---:|---:|
+| Starting up with a new world | 0.97 s | 11.2 s | 15.6 s | **0.14 s** |
+| Memory with nobody online | **77 MB** | 1,083 MB | 1,406 MB | 78 MB |
+| CPU with 100 players | **25 %** | 336 % | 313 % | 177 % |
+| Memory with 100 players | **245 MB** | 1,685 MB | 1,866 MB | 550 MB |
+| Time per game tick with 100 players | **6.7 ms** | 80.9 ms | 51.2 ms | 28.9 ms |
+| CPU with 10 players flying over new land | 225 % | 311 % | 199 % | **194 %** |
 
-Test setup: a Linux container with 4 vCPUs and 15 GB RAM, with the bots running on the
-same machine as the server. OpenJDK 25 ran vanilla and Paper with `-Xms1G -Xmx2G`. All
-three servers used offline mode, a flat world and view distance 10. The raw results are in
-[`bench/results-2026-12-19.json`](../bench/results-2026-12-19.json). Each server was measured
-in a single run, so treat small differences as noise. The gaps of 20 to 30 times are not
-noise.
+Measured on December 23, 2026.
+<!-- benchmark:end -->
 
-All servers in the table ran in offline mode (no encryption), so the comparison is fair.
-With online mode on, Flint used 27 % CPU for the same 100 players: Java's AES-CFB8 cipher has
-to process one byte at a time (about 22 ns per byte here). Vanilla and Paper pay the same
-cost per byte on top of their numbers above.
-
-**Real terrain.** On a copy of a normal vanilla-generated world (hills, caves, rivers),
-Flint served 100 walking bots with 9.2 % CPU and 145 MB, and 50 exploring bots with 8.3 %
-CPU and 195 MB peak (chunks load from disk on demand and unload when nobody is near).
-Vanilla on the same world is not directly comparable with these bots: they walk at a fixed
-height, so its movement checks kicked about half of them. With roughly 50 connected it
-used 250 % CPU and 1.37 GB.
-
-**This is not a like-for-like comparison of features.** Vanilla and Paper simulate a whole
-game: mobs, physics, redstone, block ticks, world generation and more. Flint does much
-less so far, as the scope list below shows. The numbers show what that scope costs when it is
-built for efficiency. They do not show Flint running the full vanilla game 25 times faster.
+**This is not a like-for-like comparison of features.** Vanilla and Paper simulate the whole
+game, and Flint still leaves out some of it (see the [to-do list](../TODO.md)). The benchmark
+runs in offline mode; with online mode on, every Java server also spends CPU time encrypting
+what it sends.
 
 ## Why it is cheap
 
@@ -2441,6 +2422,8 @@ tools/
   fly_bot.py         fast flight at large render distances, with slow frames
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
+bench/compare.py     the weekly benchmark: sets up and measures Flint, vanilla, Paper and Pumpkin,
+                     writes docs/benchmarks.md
 ```
 
 ### Regenerating data
