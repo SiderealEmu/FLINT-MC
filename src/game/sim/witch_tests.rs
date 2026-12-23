@@ -214,9 +214,8 @@ fn witches_drink_potions_and_resist_magic() {
     let (p, mut rp) = join(&mut t, [9.5, -60.0, 0.5]);
     t.players.get_mut(&p).unwrap().gamemode = 1;
     let w = t.summon_nbt("witch", [0.5, -60.0, 0.5], &nbt("{PersistenceRequired:1b,NoAI:0b}")).unwrap();
-    // The player is told of it before it can reach for anything: a witch that drinks in its
-    // first tick (1 in 20 once it is hurt) comes along with the bottle in its hand.
-    run(&mut t, 1);
+    // (Seen by the player first, so that what it takes in hand is news.)
+    run(&mut t, 2);
     // Magic does 15% of its harm.
     assert!(t.hurt_mob(w, 10.0, DamageKind::Magic, None));
     assert!((t.mobs.list[&w].health - 24.5).abs() < 1e-4, "health {}", t.mobs.list[&w].health);

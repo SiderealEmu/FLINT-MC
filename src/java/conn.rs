@@ -8,7 +8,7 @@ use crate::config::Config;
 use crate::data::java_blocks::shown;
 use crate::data::{self, generated as ids};
 use crate::game::command_out::{CmdEvent, TeamInfo};
-use crate::game::{ClientAsk, DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
+use crate::game::{ClientAsk, DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, EntityToldAt, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
 use crate::plugin::{content, mods};
 use crate::world::{ChunkPos, view::View};
@@ -1388,8 +1388,6 @@ struct Play {
     looks: FxHashMap<i32, Arc<crate::game::effect::Look>>,
     /// Mobs this client was shown.
     mobs: shown::Ids,
-    /// Players shown here since their last position update (`Event::Moves`).
-    fresh_players: FxHashSet<i32>,
     sneaking: bool,
     /// The plugin block the server is digging for this player (`plugin_blocks`), the one
     /// it just broke that way, and the player's real block breaking speed (base and
@@ -1523,7 +1521,6 @@ impl Play {
             // The client makes its own player with full health (20) and default data.
             looks: FxHashMap::from_iter([(join.id, Arc::new(crate::game::effect::Look { health: 20.0, ..Default::default() }))]),
             mobs: Default::default(),
-            fresh_players: Default::default(),
             scene: None,
             sneaking: false,
             slow_dig: None,
@@ -2108,30 +2105,28 @@ impl Play {
         });
     }
 
-    fn spawn_player(&mut self, p: &PlayerSnapshot) {
+    fn spawn_player(&mut self, p: &PlayerSnapshot, told: &EntityToldAt) {
         if p.id == self.id {
             return;
         }
         self.entities.insert(p.id);
-        self.fresh_players.insert(p.id);
         self.spinning.remove(&p.id);
         self.c.send(cb::ADD_ENTITY, |b| {
             b.var(p.id);
             b.uuid(&p.uuid);
             b.var(ids::ENTITY_PLAYER);
-            b.f64_be(p.pos.x);
-            b.f64_be(p.pos.y);
-            b.f64_be(p.pos.z);
-            b.u8(0); // velocity (LpVec3 zero)
-            b.u8(angle(p.pos.pitch));
-            b.u8(angle(p.pos.yaw));
-            b.u8(angle(p.pos.yaw));
+            // Where viewers were last told the player is: what comes next counts from there.
+            told.pos.iter().for_each(|c| b.f64_be(*c));
+            b.lp_vec3(told.vel);
+            b.u8(angle(told.pitch));
+            b.u8(angle(told.yaw));
+            b.u8(angle(told.head));
             b.var(0);
         });
         self.equipment(p.id, &p.equipment);
         // A new viewer gets what differs from the defaults (`getNonDefaultValues`).
         self.looks.remove(&p.id);
-        self.look(p.id, &p.look);
+        self.look(p.id, &p.look, false);
         self.attributes(p.id, p.attrs.iter());
         if p.shoulders.iter().any(Option::is_some) {
             self.shoulders(p.id, &p.shoulders);
@@ -2177,13 +2172,13 @@ impl Play {
     /// gliding (shared flags), its pose, the shivering in powder snow, the swirling particles
     /// and whether they are faint (ambient), the arrows and stingers stuck in it. Like vanilla's dirty entity data, only what
     /// changed since this client was last told goes out.
-    fn look(&mut self, id: i32, look: &Arc<crate::game::effect::Look>) {
+    fn look(&mut self, id: i32, look: &Arc<crate::game::effect::Look>, again: bool) {
         // Without an earlier look the client has the defaults (health 1.0).
         let old = self.looks.insert(id, look.clone()).unwrap_or_else(|| Arc::new(crate::game::effect::Look { health: 1.0, ..Default::default() }));
         let flags = |l: &crate::game::effect::Look| {
             l.on_fire as u8 | l.stance.java_flags() | ((l.invisible || l.spectator) as u8) << 5 | (l.glowing as u8) << 6 | (l.gliding as u8) << 7
         };
-        let send_flags = flags(&old) != flags(look);
+        let send_flags = again || flags(&old) != flags(look);
         let send_pose = old.stance.pose != look.stance.pose;
         let send_frozen = old.frozen != look.frozen;
         let send_health = old.health != look.health;
@@ -2473,6 +2468,14 @@ impl Play {
         Ok(())
     }
 
+    /// `updateAwaitingTeleport`: who has yet to answer a teleport may still look around.
+    fn only_turns(&mut self, yaw: f32, pitch: f32) {
+        if !self.dead {
+            [self.pos.yaw, self.pos.pitch] = [yaw, pitch];
+            self.game.send(ToGame::Turn { id: self.id, yaw, pitch });
+        }
+    }
+
     fn handle(&mut self, id: i32, data: &[u8]) -> io::Result<()> {
         let mut r = Reader::new(data);
         let me = self.id;
@@ -2487,10 +2490,13 @@ impl Play {
                     return Ok(());
                 }
                 let (x, y, z) = (x.clamp(-3.0e7, 3.0e7), y.clamp(-2.0e7, 2.0e7), z.clamp(-3.0e7, 3.0e7));
+                let [yaw, pitch] = turned(yaw, pitch);
                 if self.dead || self.awaiting_tp != 0 {
+                    if id == sb::MOVE_PLAYER_POS_ROT {
+                        self.only_turns(yaw, pitch);
+                    }
                     return Ok(());
                 }
-                let [yaw, pitch] = turned(yaw, pitch);
                 self.pos = Pos { x, y, z, yaw, pitch, on_ground: flags & 1 != 0 };
                 self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                 self.update_chunks(false);
@@ -2502,21 +2508,25 @@ impl Play {
                     self.game.send(ToGame::Stepped { id: me });
                 }
             }
-            sb::MOVE_PLAYER_ROT if self.awaiting_tp == 0 => {
+            sb::MOVE_PLAYER_ROT => {
                 let (yaw, pitch) = (r.f32_be()?, r.f32_be()?);
                 if no_place([0.0; 3], yaw, pitch) {
                     self.kick_now(&crate::text::Text::key("multiplayer.disconnect.invalid_player_movement"));
                     return Ok(());
                 }
-                [self.pos.yaw, self.pos.pitch] = turned(yaw, pitch);
-                self.pos.on_ground = r.u8()? & 1 != 0;
-                if !self.dead {
+                let [yaw, pitch] = turned(yaw, pitch);
+                let on_ground = r.u8()? & 1 != 0;
+                if self.dead || self.awaiting_tp != 0 {
+                    self.only_turns(yaw, pitch);
+                } else {
+                    (self.pos.yaw, self.pos.pitch, self.pos.on_ground) = (yaw, pitch, on_ground);
                     self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                 }
             }
             sb::MOVE_PLAYER_STATUS_ONLY if self.awaiting_tp == 0 => {
                 let on_ground = r.u8()? & 1 != 0;
-                if on_ground != self.pos.on_ground && !self.dead {
+                // (Said again it still counts: the server may have thought the player falls.)
+                if !self.dead {
                     self.pos.on_ground = on_ground;
                     self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                 }
@@ -2774,9 +2784,8 @@ impl Play {
                 if r.remaining() >= 8 {
                     let (yaw, pitch) = (r.f32_be()?, r.f32_be()?);
                     let turn = turned(yaw, pitch);
-                    if turn != [self.pos.yaw, self.pos.pitch] && yaw.is_finite() && pitch.is_finite() && self.awaiting_tp == 0 && !self.dead {
-                        [self.pos.yaw, self.pos.pitch] = turn;
-                        self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
+                    if turn != [self.pos.yaw, self.pos.pitch] && yaw.is_finite() && pitch.is_finite() {
+                        self.only_turns(turn[0], turn[1]);
                     }
                 }
                 if (0..2).contains(&hand) {
@@ -2916,16 +2925,16 @@ impl Play {
             sb::ACCEPT_TELEPORTATION => {
                 if r.var()? == self.awaiting_tp {
                     self.awaiting_tp = 0;
-                    // The way it faces now is its own affair (part of it may have been left
-                    // to the client); the place is the one it was sent to.
-                    let turn = r.take(24).and_then(|_| Ok((r.f32_be()?, r.f32_be()?)));
-                    if let Ok((yaw, pitch)) = turn
-                        && yaw.is_finite()
-                        && pitch.is_finite()
-                        && !self.dead
-                    {
-                        // Vanilla takes it as a move to where the player is, off the ground.
-                        (self.pos.yaw, self.pos.pitch, self.pos.on_ground) = (yaw, pitch.clamp(-90.0, 90.0), false);
+                    // From where it was sent it goes on to where it says it is, off the ground: part of
+                    // the place and the turn may have been left to the client.
+                    if r.remaining() >= 32 {
+                        let (at, yaw, pitch) = ([r.f64_be()?, r.f64_be()?, r.f64_be()?], r.f32_be()?, r.f32_be()?);
+                        if no_place(at, yaw, pitch) {
+                            self.kick_now(&crate::text::Text::key("multiplayer.disconnect.invalid_player_movement"));
+                            return Ok(());
+                        }
+                        let [yaw, pitch] = turned(yaw, pitch);
+                        self.pos = Pos { x: at[0].clamp(-3.0e7, 3.0e7), y: at[1].clamp(-2.0e7, 2.0e7), z: at[2].clamp(-3.0e7, 3.0e7), yaw, pitch, on_ground: false };
                         self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                     }
                 }
@@ -2992,7 +3001,7 @@ impl Play {
             // Another player's profile changed (a Bedrock player's skin came back signed): a
             // client only reads a profile when the player is added, so they are taken off the
             // tab list and put back, and their body with them.
-            Event::PlayerSkin { player: p, java, .. } => {
+            Event::PlayerSkin { player: p, told, java, .. } => {
                 if *java {
                     if self.tab.remove(&p.uuid) {
                         self.c.send(cb::PLAYER_INFO_REMOVE, |b| {
@@ -3006,12 +3015,12 @@ impl Play {
                             b.var(1);
                             b.var(p.id);
                         });
-                        self.spawn_player(p);
+                        self.spawn_player(p, told);
                     }
                 }
             }
             Event::NewBody => self.body_anew(),
-            Event::PlayerShown(p) => self.spawn_player(p),
+            Event::PlayerShown(p, told) => self.spawn_player(p, told),
             Event::PlayersHidden(list) => {
                 let gone: Vec<i32> = list.iter().copied().filter(|id| self.entities.remove(id)).collect();
                 if !gone.is_empty() {
@@ -3036,35 +3045,12 @@ impl Play {
                 });
             }
             Event::Moves { java, wire, .. } => {
-                use crate::game::mob::track::MobUpdate;
                 let threshold = self.c.wr.threshold();
                 let wire = wire.get_or_init(|| super::mobs::updates(java, threshold));
                 let (mut run, mut shown) = (0..0, self.entities.walk());
                 for (i, u) in java.iter().enumerate() {
                     let id = u.id();
                     if id == self.id || !shown(id) {
-                        continue;
-                    }
-                    // Shown since its last position update: the shared base is not the one
-                    // this client got with the player, so it gets an absolute position once.
-                    if !self.fresh_players.is_empty()
-                        && let MobUpdate::Move { pos, sync, to, yaw, pitch, head_yaw, on_ground, .. } = u
-                        && (*pos || *sync)
-                        && self.fresh_players.remove(&id)
-                        && !sync
-                    {
-                        self.c.wr.end_shared(wire, &mut run);
-                        self.c.send(cb::ENTITY_POSITION_SYNC, |b| {
-                            b.var(id);
-                            b.var(0); // PositionPath::Linear
-                            b.f64_be(to[0]);
-                            b.f64_be(to[1]);
-                            b.f64_be(to[2]);
-                            b.f32_be(*yaw);
-                            b.f32_be(*pitch);
-                            b.f32_be(*head_yaw);
-                            b.bool(*on_ground);
-                        });
                         continue;
                     }
                     self.c.wr.shared(wire, i, &mut run);
@@ -3743,9 +3729,9 @@ impl Play {
                     });
                 }
             }
-            Event::Look { id, look } => {
+            Event::Look { id, look } | Event::LookAgain { id, look } => {
                 if *id == self.id || self.entities.contains(id) {
-                    self.look(*id, look);
+                    self.look(*id, look, matches!(ev, Event::LookAgain { .. }));
                 }
             }
             Event::Shoulders { id, shoulders } => {
@@ -3928,6 +3914,8 @@ impl Play {
             }
             Event::YouRespawned { pos, own } => {
                 self.dead = false;
+                // The client's new body has pressed no keys yet (`LocalPlayer.lastSentInput`).
+                self.sneaking = false;
                 self.flight.flying = self.gamemode == 3;
                 self.own = (**own).clone();
                 self.looks.remove(&self.id);

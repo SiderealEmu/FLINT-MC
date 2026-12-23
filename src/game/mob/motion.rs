@@ -465,6 +465,12 @@ fn check_support(m: &mut Mob, v: &dyn BlockView, mv: Option<[f64; 3]>) {
     }
 }
 
+/// `Entity.setOnGround(true)`, without a move: it stands on what is there.
+pub fn stands(m: &mut Mob, v: &dyn BlockView) {
+    m.on_ground = true;
+    check_support(m, v, None);
+}
+
 /// `Entity.getOnPos(offset)`.
 pub fn on_pos(m: &Mob, v: &dyn BlockView, off: f32) -> [i32; 3] {
     if let Some(s) = m.support {
@@ -1894,6 +1900,7 @@ pub fn fall_after_move(m: &mut Mob, cx: &mut Cx, dy: f64) {
 /// death, which `combat` ticks).
 pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
     let first = m.age <= 1;
+    let told = cx.out.len();
     if let Some((t, of)) = &mut m.swing {
         if *t > *of {
             m.swing = None;
@@ -1964,7 +1971,13 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
     if m.invulnerable_time > 0 {
         m.invulnerable_time -= 1;
     }
-    m.impulse.0 -= (m.impulse.0 > 0) as i32;
+    for a in &mut cx.out[told..] {
+        if let super::Action::Hurt { target, event_only: false, on_hit, .. } = a
+            && *target == m.id
+        {
+            on_hit.late = true;
+        }
+    }
 }
 
 pub fn set_air(m: &mut Mob, air: i32) {

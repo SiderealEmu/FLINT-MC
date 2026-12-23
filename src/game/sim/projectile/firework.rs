@@ -139,7 +139,6 @@ impl Sim {
         if m.data.flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::FALL_FLYING) {
             let look = mob::motion::view_vector(m.pitch, m.yaw);
             m.vel = rocket_push(m.vel, look);
-            m.tracker.sync_velocity = true;
         }
         Some((m.pos, m.vel))
     }

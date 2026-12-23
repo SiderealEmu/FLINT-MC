@@ -463,6 +463,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   (`tools/parity/loot_fuzz.py`): the same items from the same random sequences
 - [x] Random predicates about 65 mobs, items, vehicles and other entities asked on both servers
   (`tools/parity/predicate_fuzz.py`): the same entities found by all of them
+- [x] Random enchantments of data packs, worn and wielded, against vanilla
+  (`tools/parity/enchant_random.py`): mobs, blocks and functions the same after each step
 - [x] Loot tables, item modifiers and their conditions made ready once, not read at each roll
 - [x] Commands on Bedrock are completed while typing: what may follow, players, items, blocks,
   mobs, effects, sounds, recipes, teams, objectives, boss bars, functions
@@ -920,6 +922,7 @@ for what Flint already does):
   players stay connected ([how it works](docs/live-updates.md))
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
+- [x] Multi-core ticking, second part: redstone, water and lava on every core, same results
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
   the rest of multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
   spectating, a tiny footprint, and automatic TPS-target scaling (Flint adjusts its own

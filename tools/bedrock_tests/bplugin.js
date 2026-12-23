@@ -601,7 +601,7 @@ async function atlas(c, run, pack) {
   // with it has a picture for each. A real title keeps its time, and the picture waits.
   const sheets = {}
   for (const p of pack.all.slice(1)) for (const [n, f] of Object.entries(unzip(Buffer.concat(p.chunks.map(x => Buffer.from(x.payload)))))) sheets[n] = f
-  const pictures = () => (c.got.set_title || []).filter(t => t.text.startsWith('flint:pic:r:')).map(t => t.text.slice(12).split('\n').map(l => [...l].map(x => x.codePointAt(0))))
+  const pictures = () => (c.got.set_title || []).filter(t => t.text.startsWith('flint_pic_r_')).map(t => t.text.slice(12).split('\n').map(l => [...l].map(x => x.codePointAt(0))))
   const pixel = (rows, x, y) => {
     const n = (rows[y] || [])[x], img = n && pngPixels(sheets[`font/glyph_${(n >> 8).toString(16).toUpperCase()}.png`])
     return img ? img((n & 15) * 16 + 4, (n >> 4 & 15) * 16 + 4) : []

@@ -308,11 +308,11 @@ fn the_reborn_are_told_their_attributes() {
     let mut s = sim("trigger-reborn");
     let (p, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
     run(&mut s, "attribute @p scale base set 2");
-    s.flush();
+    s.tell_of_players();
     while rx.try_recv().is_ok() {}
     run(&mut s, "kill @a");
     s.respawn(p);
-    s.flush();
+    s.tell_of_players();
     let told: Vec<u8> = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::Attributes { list, .. } = &*e { Some(list.iter().map(|a| a.id).collect::<Vec<_>>()) } else { None }).flatten().collect();
     assert_eq!(told, [crate::game::attribute::SCALE]);
 }

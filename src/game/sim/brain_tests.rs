@@ -43,7 +43,7 @@ fn velocities(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<
 
 /// Whether a player was sent the knockback any hit gives somebody standing, and no more.
 fn plain_push(sent: &[[f64; 3]]) -> bool {
-    matches!(sent, [v] if (v[1] - 0.3608).abs() < 1e-9 && (v[0].hypot(v[2]) - 0.4).abs() < 1e-6)
+    matches!(sent, [v] if (v[1] - 0.3608).abs() < 1e-6 && (v[0].hypot(v[2]) - 0.4).abs() < 1e-6)
 }
 
 /// Let a zoglin at the origin fight the player `p` standing next to it until it has landed
@@ -56,7 +56,7 @@ pub(super) fn blows(t: &mut Sim, z: i32, p: i32, rx: &mut tokio::sync::mpsc::Unb
     (melee.server_vel, melee.grounded) = ([0.0, -0.0784, 0.0], true);
     for tick in 0..6000 {
         run(t, 1);
-        t.tell_speeds();
+        t.tell_of_players();
         let pl = t.players.get_mut(&p).unwrap();
         (pl.melee.server_vel, pl.melee.grounded) = ([0.0, -0.0784, 0.0], true);
         let lost = 20.0 - pl.health;

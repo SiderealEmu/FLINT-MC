@@ -1014,6 +1014,7 @@ impl Sim {
         let region = Region::new(&world);
         let mut out = Vec::new();
         let guard = self.fx_guard(id, &d);
+        let d = mob::Damage { breach: d.breach.max(self.breach_of(d.direct)), ..d };
         let hurt = {
             let m = self.mobs.list.get_mut(&id).unwrap();
             let mut cx = env.cx(&region, &scene, &mut out);
@@ -1393,6 +1394,7 @@ impl Sim {
                     let is_mob = !event_only && self.mobs.list.contains_key(&target);
                     let asked = if is_mob { self.plugin_entity_damage(target, amount, damage.kind, damage.attacker) } else { Some(amount) };
                     let guard = if is_mob { self.fx_guard(target, &damage) } else { None };
+                    let damage = mob::Damage { breach: damage.breach.max(self.breach_of(damage.direct)), ..damage };
                     if event_only {
                         let at = self.mobs.list.get(&target).map(|m| m.pos);
                         updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: super::shield::cause(damage.kind, damage.attacker, damage.direct), direct: damage.direct, pos: damage.pos, at });
@@ -1404,7 +1406,8 @@ impl Sim {
                         let mut cx = env.cx(region, &scene, &mut more);
                         cx.ask_damage = false; // asked above
                         cx.guard = guard;
-                        if let Some(amount) = asked && combat::hurt(m, &mut cx, damage, amount) {
+                        let hurt = if on_hit.late { combat::hurt_late } else { combat::hurt };
+                        if let Some(amount) = asked && hurt(m, &mut cx, damage, amount) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
                                 let blow = combat::Blow::of(&cx, source, amount, true);

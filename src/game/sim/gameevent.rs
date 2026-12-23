@@ -300,7 +300,7 @@ impl Sim {
     /// `Level.gameEvent(event, blockPos, context)`: at the centre of a block.
     #[inline]
     pub(super) fn game_event_at(&mut self, ev: GameEvent, p: P, ctx: GameCtx) {
-        if self.eng.listeners.is_empty() {
+        if self.beyond_thought() || self.eng.listeners.is_empty() {
             return;
         }
         self.game_event(ev, center(p), ctx);

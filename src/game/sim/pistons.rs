@@ -331,7 +331,7 @@ impl Sim {
             let pushed = rel_n(p, dir, 2);
             let ps = self.bs(pushed);
             let mut event = 1;
-            if is(ps, ids().moving) && facing(ps) == dir {
+            if is(ps, ids().moving) && facing(ps) == dir && !self.beyond_thought() {
                 if let Some(m) = self.eng.pistons.map.get(&pushed) {
                     if m.extending && (m.progress_o.max(0.0) < 0.5 || self.game_time() == m.last_ticked || self.eng.pistons.handling_tick) {
                         event = 2;
@@ -740,7 +740,11 @@ impl Sim {
                         1 => v[2] = sz as f64,
                         _ => v[0] = sx as f64,
                     }
-                    self.set_entity_velocity(id, v);
+                    // (Mobs and vehicles: nobody hears of it before their next update.)
+                    match self.mobs.list.get_mut(&id).filter(|m| m.ty != mob::types_gen::id::SHULKER) {
+                        Some(m) => m.vel = v,
+                        None => self.set_entity_velocity(id, v),
+                    }
                 }
             }
             let Some(ebb) = self.entity_box_now(id) else { continue };

@@ -1,10 +1,11 @@
 // Pictures plugins put on the screen (src/plugin/pictures/bedrock.rs). A picture arrives as a
 // title: a mark that says which corner it is for, then rows of characters that are each one
-// pixel of one colour. A title with the mark is never shown as a title; the label of its
-// corner keeps it, whatever titles come after, until the next with the same mark.
+// pixel of one colour. A title with the mark is never shown as a title, but by the
+// labels of its corner.
 {
   "namespace": "hud",
 
+  // What both kinds of label below share.
   "flint_picture_text": {
     "type": "label",
     "text": "#text",
@@ -16,6 +17,46 @@
     "font_scale_factor": 0.1,
     "line_padding": 0,
     "text_alignment": "left",
+    "anchor_from": "top_left",
+    "anchor_to": "top_left"
+  },
+
+  // The title of this moment, straight from the game, if it is a picture for this corner. The
+  // marks are written out: a binding's sum is only known to work that way.
+  "flint_picture_now_l@hud.flint_picture_text": {
+    "bindings": [
+      { "binding_name": "#hud_title_text_string" },
+      {
+        "binding_type": "view",
+        "source_property_name": "(#hud_title_text_string - 'flint_pic_l_')",
+        "target_property_name": "#text"
+      }
+    ]
+  },
+  "flint_picture_now_m@hud.flint_picture_text": {
+    "bindings": [
+      { "binding_name": "#hud_title_text_string" },
+      {
+        "binding_type": "view",
+        "source_property_name": "(#hud_title_text_string - 'flint_pic_m_')",
+        "target_property_name": "#text"
+      }
+    ]
+  },
+  "flint_picture_now_r@hud.flint_picture_text": {
+    "bindings": [
+      { "binding_name": "#hud_title_text_string" },
+      {
+        "binding_type": "view",
+        "source_property_name": "(#hud_title_text_string - 'flint_pic_r_')",
+        "target_property_name": "#text"
+      }
+    ]
+  },
+
+  // The last picture of its corner, for while another title has the screen: a real one, or
+  // another corner's picture.
+  "flint_picture_kept@hud.flint_picture_text": {
     "controls": [
       {
         "kept": {
@@ -51,14 +92,99 @@
   },
 
   // Characters stand one unit apart. The same text a quarter of a pixel to the right, below
-  // the other, fills the gaps.
-  "flint_picture": {
+  // the other, fills the gaps. The kept picture lies under the one of now, so the map is
+  // there even if the game keeps nothing.
+  "flint_picture_l": {
     "type": "panel",
     "size": ["100%cm", "100%cm"],
-    "layer": 3,
+    "layer": 20,
+    "$mark": "flint_pic_l_",
     "controls": [
-      { "below@hud.flint_picture_text": { "offset": [0.25, 0], "layer": 1, "anchor_from": "top_left", "anchor_to": "top_left" } },
-      { "above@hud.flint_picture_text": { "layer": 2, "anchor_from": "top_left", "anchor_to": "top_left" } }
+      { "kept_below@hud.flint_picture_kept": { "offset": [0.25, 0], "layer": 1 } },
+      { "kept_above@hud.flint_picture_kept": { "layer": 2 } },
+      {
+        "now": {
+          "type": "panel",
+          "size": ["100%cm", "100%cm"],
+          "anchor_from": "top_left",
+          "anchor_to": "top_left",
+          "layer": 3,
+          "controls": [
+            { "below@hud.flint_picture_now_l": { "offset": [0.25, 0], "layer": 1 } },
+            { "above@hud.flint_picture_now_l": { "layer": 2 } }
+          ],
+          "bindings": [
+            { "binding_name": "#hud_title_text_string" },
+            {
+              "binding_type": "view",
+              "source_property_name": "(not ((#hud_title_text_string - 'flint_pic_l_') = #hud_title_text_string))",
+              "target_property_name": "#visible"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "flint_picture_m": {
+    "type": "panel",
+    "size": ["100%cm", "100%cm"],
+    "layer": 20,
+    "$mark": "flint_pic_m_",
+    "controls": [
+      { "kept_below@hud.flint_picture_kept": { "offset": [0.25, 0], "layer": 1 } },
+      { "kept_above@hud.flint_picture_kept": { "layer": 2 } },
+      {
+        "now": {
+          "type": "panel",
+          "size": ["100%cm", "100%cm"],
+          "anchor_from": "top_left",
+          "anchor_to": "top_left",
+          "layer": 3,
+          "controls": [
+            { "below@hud.flint_picture_now_m": { "offset": [0.25, 0], "layer": 1 } },
+            { "above@hud.flint_picture_now_m": { "layer": 2 } }
+          ],
+          "bindings": [
+            { "binding_name": "#hud_title_text_string" },
+            {
+              "binding_type": "view",
+              "source_property_name": "(not ((#hud_title_text_string - 'flint_pic_m_') = #hud_title_text_string))",
+              "target_property_name": "#visible"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "flint_picture_r": {
+    "type": "panel",
+    "size": ["100%cm", "100%cm"],
+    "layer": 20,
+    "$mark": "flint_pic_r_",
+    "controls": [
+      { "kept_below@hud.flint_picture_kept": { "offset": [0.25, 0], "layer": 1 } },
+      { "kept_above@hud.flint_picture_kept": { "layer": 2 } },
+      {
+        "now": {
+          "type": "panel",
+          "size": ["100%cm", "100%cm"],
+          "anchor_from": "top_left",
+          "anchor_to": "top_left",
+          "layer": 3,
+          "controls": [
+            { "below@hud.flint_picture_now_r": { "offset": [0.25, 0], "layer": 1 } },
+            { "above@hud.flint_picture_now_r": { "layer": 2 } }
+          ],
+          "bindings": [
+            { "binding_name": "#hud_title_text_string" },
+            {
+              "binding_type": "view",
+              "source_property_name": "(not ((#hud_title_text_string - 'flint_pic_r_') = #hud_title_text_string))",
+              "target_property_name": "#visible"
+            }
+          ]
+        }
+      }
     ]
   },
 
@@ -68,9 +194,9 @@
         "array_name": "controls",
         "operation": "insert_front",
         "value": [
-          { "flint_picture_left@hud.flint_picture": { "$mark": "flint:pic:l:", "anchor_from": "top_left", "anchor_to": "top_left" } },
-          { "flint_picture_middle@hud.flint_picture": { "$mark": "flint:pic:m:", "anchor_from": "top_middle", "anchor_to": "top_middle" } },
-          { "flint_picture_right@hud.flint_picture": { "$mark": "flint:pic:r:", "anchor_from": "top_right", "anchor_to": "top_right" } }
+          { "flint_picture_left@hud.flint_picture_l": { "anchor_from": "top_left", "anchor_to": "top_left" } },
+          { "flint_picture_middle@hud.flint_picture_m": { "anchor_from": "top_middle", "anchor_to": "top_middle" } },
+          { "flint_picture_right@hud.flint_picture_r": { "anchor_from": "top_right", "anchor_to": "top_right" } }
         ]
       }
     ]
@@ -86,7 +212,7 @@
           { "binding_name": "#hud_title_text_string" },
           {
             "binding_type": "view",
-            "source_property_name": "((#hud_title_text_string - 'flint:pic:') = #hud_title_text_string)",
+            "source_property_name": "((#hud_title_text_string - 'flint_pic_') = #hud_title_text_string)",
             "target_property_name": "#visible"
           }
         ]
@@ -102,7 +228,7 @@
           { "binding_name": "#hud_title_text_string" },
           {
             "binding_type": "view",
-            "source_property_name": "((#hud_title_text_string - 'flint:pic:') = #hud_title_text_string)",
+            "source_property_name": "((#hud_title_text_string - 'flint_pic_') = #hud_title_text_string)",
             "target_property_name": "#visible"
           }
         ]
@@ -118,7 +244,7 @@
           { "binding_name": "#hud_title_text_string" },
           {
             "binding_type": "view",
-            "source_property_name": "((#hud_title_text_string - 'flint:pic:') = #hud_title_text_string)",
+            "source_property_name": "((#hud_title_text_string - 'flint_pic_') = #hud_title_text_string)",
             "target_property_name": "#visible"
           }
         ]
