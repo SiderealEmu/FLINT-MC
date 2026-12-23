@@ -409,7 +409,11 @@ fn pair(t: &mut TxNow, r: &Rx, center: (i32, i32), first: bool, conns: &mut [Opt
     let mut connect = |conn: &mut Option<Conn>, t: &mut TxNow| match fresh {
         Some(shown) => {
             let icon = t.icon.clone();
-            picks.push(out.say(0, t, &icon, shown));
+            // Vanilla tracks again (as when somebody crosses the edges of two blocks in one
+            // tick, or runs fast). To a client that shows the player in the same way with the
+            // same icon this is the same as an update, which takes fewer bytes.
+            let shows = conn.as_ref().is_some_and(|c| Arc::ptr_eq(&c.icon, &icon) && std::mem::discriminant(&c.shown) == std::mem::discriminant(&shown));
+            picks.push(out.say(if shows { 2 } else { 0 }, t, &icon, shown));
             *conn = Some(Conn { shown, icon });
         }
         None => {

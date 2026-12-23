@@ -1,9 +1,8 @@
-//! What the item modifiers (loot functions) do to a stack. Those that only count are in
-//! `recount`, those about other modifiers in `apply_modifiers`.
+//! What the item modifiers (loot functions) do to a stack. Those that only count, and those
+//! about other modifiers, are in `ready`.
 
 use super::*;
 use crate::data::items::COMPONENT_TYPES;
-use crate::game::contents::Holds;
 use crate::game::{block_data, component_format, recipe};
 
 /// The sound a goat horn makes; "ponder" is what a horn has by itself.
@@ -175,25 +174,6 @@ pub(super) fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool 
             });
         }
         "set_attributes" => set_attributes(f, ctx, s),
-        "set_contents" => {
-            let Some(holds) = f["component"].as_str().and_then(Holds::named).filter(|_| !s.is_empty()) else { return true };
-            let mut inside = Vec::new();
-            for e in arr(&f["entries"]) {
-                let mut cands = Vec::new();
-                expand(e, ctx, &mut cands);
-                cands.iter().for_each(|c| c.give(ctx, &mut |r| split_stack(r, true, &mut inside)));
-            }
-            holds.fill(s, inside);
-        }
-        "modify_contents" => {
-            let Some(holds) = f["component"].as_str().and_then(Holds::named) else { return true };
-            let Some(mut inside) = holds.items(s) else { return true };
-            for i in inside.iter_mut().filter(|i| !i.is_empty()) {
-                let r = apply_modifiers(&f["modifier"], ctx, Rolled::new(i.clone()));
-                *i = r.stack.with_count(r.count.min(r.stack.max_stack() as i32) as u8);
-            }
-            holds.fill(s, inside);
-        }
         "set_loot_table" => {
             if !s.is_empty() {
                 let mut c = Compound::new();

@@ -65,9 +65,12 @@ impl<T: Copy + PartialEq> Layers<T> {
         for s in sections {
             match s.borrow() {
                 Blocks::Single(v) => to.parts.push(Part::All(f(*v))),
-                s => {
-                    let at = to.array(n, f(0));
-                    to.each[at].iter_mut().enumerate().for_each(|(i, v)| *v = f(s.get(i)));
+                Blocks::Paletted { palette, idx } => {
+                    let palette: Vec<T> = palette.iter().map(|&s| f(s)).collect();
+                    let mut which = [0; PART];
+                    idx.unpack(&mut which);
+                    let at = to.array(n, palette[0]);
+                    to.each[at].iter_mut().zip(&which).for_each(|(v, &i)| *v = palette[i as usize]);
                     to.parts.push(Part::Each(at));
                 }
             }

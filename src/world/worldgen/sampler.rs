@@ -111,6 +111,15 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// Whether a kept grid comes within `reach` blocks of a column. `sample_value` answers
+    /// with a grid's value where it can, which may be rounded another way than the point's
+    /// own; away from them a point has one value, whatever this context did before.
+    pub fn grid_near(&self, x: i32, z: i32, reach: i32) -> bool {
+        self.cells.iter().flatten().any(|c| {
+            c.buf.is_some() && c.volume.as_ref().is_some_and(|v| x >= v.min_x - reach && x <= v.max_x() + reach && z >= v.min_z - reach && z <= v.max_z() + reach)
+        })
+    }
+
     fn cell(&mut self, id: usize) -> Option<&mut CacheCell> {
         let cells = self.cells.as_mut()?;
         if id >= cells.len() {
