@@ -178,6 +178,10 @@ impl Host for Mock {
     fn reads(&mut self) -> Option<Arc<dyn jobs::Reads>> {
         self.land.clone()
     }
+    fn send_to_mod(&mut self, player: i32, channel: &str, data: Vec<u8>) -> Result<(), String> {
+        self.log.push(format!("mod {player} {channel} {} bytes {:?}", data.len(), &data[..data.len().min(10)]));
+        Ok(())
+    }
     fn server_info(&self) -> ServerInfo {
         ServerInfo {
             version: "9.9.9".into(),
@@ -2408,6 +2412,9 @@ impl jobs::Reads for Plains {
             surface_biomes: vec![0; 256],
         })
     }
+    fn look_from_afar(&self, _: Dimension, chunks: &[ChunkPos], _: &dyn Fn() -> bool) -> Result<Vec<ChunkBlocks>, String> {
+        chunks.iter().map(|c| self.read_chunk(ChunkPos { x: c.x.max(0), ..*c }).ok_or("no land".into())).collect()
+    }
     fn saved_regions(&self, _: Dimension) -> Vec<(i32, i32)> {
         Vec::new()
     }
@@ -2466,6 +2473,30 @@ fn a_plugin_changes_many_blocks_at_once() {
     assert!(run(&mut rt, &mut g, &steve, "copy").iter().any(|l| l.contains("8 blocks copied")));
     // It turns round whoever pastes it: 3 to the west is 3 to the north.
     assert_eq!(sets(run(&mut rt, &mut g, &steve, "paste right noair")), ["set 2 of 4x2x1 at 33 64 2 ( minecraft:stone) TemplateTurn::Right 1"]);
+}
+
+#[test]
+fn mods_in_players_games_are_answered() {
+    let Some(dir) = folder("mods", &["outlook", "misbehave"]) else { return };
+    let mut g = Mock { land: Some(Arc::new(Plains)), ..Mock::new() };
+    let mut rt = Runtime::load(&Settings { job_threads: 2, ..settings(&dir) }).unwrap();
+    rt.enable_all(&mut g);
+    let open = || mods::open_channels().is_some_and(|c| c.split(|b| *b == 0).any(|c| c == b"outlook:land"));
+    assert!(open());
+    g.take();
+    let steve = g.get(1).unwrap();
+    // Something that is no question, and a channel nobody opened.
+    rt.on_mod_message(&mut g, &steve, "outlook:land", b"what?");
+    rt.on_mod_message(&mut g, &steve, "outlook:sea", &[0; 8]);
+    rt.on_mod_message(&mut g, &steve, "outlook:land", &[0, 0, 0, 7, 0, 0, 0, 0]);
+    // The chunk's two numbers, and 256 heights.
+    assert_eq!(wait_for(&mut rt, &mut g, 1), ["mod 1 outlook:land 520 bytes [0, 0, 0, 7, 0, 0, 0, 0, 0, 15]"]);
+    let cmds = rt.take_commands().unwrap();
+    rt.on_command(&mut g, command(&cmds, "outlook"), CommandSender::Player(steve), &[]);
+    let said = wait_for(&mut rt, &mut g, 4);
+    assert!(said.len() == 4 && said[1].contains("East: minecraft:plains, "), "{said:?}");
+    drop(rt);
+    assert!(!open());
 }
 
 #[test]

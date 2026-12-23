@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.84.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.85.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -302,6 +302,7 @@ of these again".
 | `on_timer` | a task from `server::schedule` is due | |
 | `on_job_done`, `on_job_progress` | a job the plugin started on another core is over, or says how far it is (see [work on other cores](#work-on-other-cores)) | |
 | `on_message` | another plugin published a message | |
+| `on_mod_message` | a mod in a Java player's game said something on a channel the plugin opened (see [mods in players' games](#mods-in-players-games)) | |
 | `on_ask` | another plugin asks this one something and waits for the answer (see [asking another plugin](#asking-another-plugin)) | `Reply` is the answer |
 | `on_http_response`, `on_socket`, `on_tcp` | an answer to a web request, or news from a web socket or a TCP line (see [web requests](#web-requests)) | |
 | `on_offer_taken` | a player took an offer of the trade screen the plugin opened (see [trade screens](#trade-screens)) | |
@@ -3796,6 +3797,14 @@ self.seen = news.upto;
   call, whatever changed them. The count begins again when the server starts: do not store
   it, begin with 0 in `enable`.
 
+**Land nobody has seen yet** can be looked at too, for a map of it or for a mod that draws it:
+`server::look_from_afar(&chunks)`, in a [job](#work-on-other-cores), gives up to 64 chunks as they look
+from far away. What is loaded or saved is as it is. Of the rest Flint makes the surface alone from the
+seed, with trees, structures and what plugins and data packs do to the land, much faster than real chunks,
+and saves none of it. The ground is as high as it will be, but a tree may stand elsewhere. Chunks side by
+side are quicker than scattered ones. So far only an overworld with generated land has such a surface;
+elsewhere it is an error.
+
 ### Work on other cores
 
 A plugin's events run on the game's own thread, so what takes long there makes everybody wait.
@@ -3835,8 +3844,8 @@ fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) 
   Nothing the plugin keeps in memory is there, neither its fields nor a `static`: `input` says all
   the job needs to know. Input and result are bytes, up to 64 MiB each; text, JSON or numbers,
   as the plugin likes.
-- **What a job can do:** read whole chunks (`read_chunk`, `saved_regions`, `saved_chunks`,
-  `changed_chunks`), ask what there is (`items`, `recipes_for`, `would_make`, `loot_of`, `tag_members`,
+- **What a job can do:** read whole chunks (`read_chunk`, `look_from_afar`, `saved_regions`,
+  `saved_chunks`, `changed_chunks`), ask what there is (`items`, `recipes_for`, `would_make`, `loot_of`, `tag_members`,
   `name_of`, `dimensions`...), use the plugin's folder and its database, change pages of its web
   site, write to the log. A long query is no trouble there. A job that writes a lot into the database
   does so in short transactions, since the plugin has to wait for them.
@@ -3854,6 +3863,38 @@ fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) 
   with it, at a reload too.
 - The example `survey` counts every block of the land around a player with them. Tested with
   scripted clients of both editions.
+
+### Mods in players' games
+
+A Java player may have mods in their game, and some of those talk with servers: maps, voice, far
+land. They do it with the game's custom payload packets, on a channel that has a name. A plugin can be
+the other end:
+
+```rust
+fn enable() -> Result<Self, String> {
+    server::open_mod_channel("example:hello")?;
+    Ok(Self)
+}
+
+fn on_mod_message(&mut self, player: Player, channel: String, data: Vec<u8>) -> Outcome {
+    info!("{}'s game says {} bytes on {channel}", player.name, data.len());
+    if let Err(why) = player.send_to_mod(&channel, b"hello yourself") {
+        warn!("{why}");
+    }
+    Outcome::Allow
+}
+```
+
+- What the bytes mean is up to the mod. They come from a player's machine, so check them like
+  anything from outside.
+- `player.has_mod("example:hello")` says whether the game told the server that a mod listens there. Not
+  every mod says so, and in the first moments after joining none has. Sending to a game without the
+  mod does no harm.
+- One message holds up to 1 MiB from the server, and what the game allows from the player (32 KiB).
+- Up to 32 channels for each plugin; those of `minecraft` and `flint` are the server's. A plugin hears
+  only of the channels it opened, and they close when it stops.
+- Bedrock players have no mods: nothing comes from them, and sending is an error. Nobody needs a mod to
+  play, so give the others another way to the same thing where there is one.
 
 ### A database
 
@@ -4185,6 +4226,8 @@ The [`examples/`](examples) folder shows all of this.
   `replace`, `walls`, `copy`, `paste right` and `undo`.
 - [`survey`](examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of
   chunks if you like, on other cores while the game goes on.
+- [`outlook`](examples/outlook/src/lib.rs) shows land from far away, before anyone was there: to a mod in
+  the player's game, or in the chat.
 - [`votes`](examples/votes/src/lib.rs) rewards players who vote for the server on a list of servers:
   it listens on a port and speaks version 2 of the Votifier protocol, checks what comes against a
   token it made up, and keeps the rewards of those who are away.

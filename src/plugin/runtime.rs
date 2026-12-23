@@ -29,7 +29,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.84.0";
+pub const API_VERSION: &str = "0.85.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -100,6 +100,8 @@ pub struct State {
     /// instance of the plugin that a job gets.
     jobs: Jobs,
     pool: Option<(Arc<Pool>, Arc<Maker>)>,
+    /// The channels it opened for mods in players' games.
+    mod_channels: BTreeMap<String, mods::Open>,
     /// In a job: how it talks to the plugin, and what it can read.
     job: Option<(Line, Seen)>,
     /// This instance only makes land (`make-chunk`).
@@ -158,6 +160,7 @@ impl State {
             jobs: Jobs::default(),
             pool: None,
             job: None,
+            mod_channels: BTreeMap::new(),
             land: false,
             shelf: Weak::new(),
             depth: 0,
@@ -1868,6 +1871,20 @@ impl Runtime {
         self.tell(host, Ev::Swing, |b, s| b.flint_plugin_events().call_on_swing(s, player, item));
     }
 
+    /// For the plugins that opened the channel, and no others.
+    pub fn on_mod_message(&mut self, host: &mut (dyn Host + 'static), player: &Player, channel: &str, data: &[u8]) {
+        let deadline = self.plugins.deadline;
+        for mut p in self.plugins.iter_mut() {
+            let p = &mut *p;
+            if !p.enabled || p.failed || p.wanted & Ev::ModMessage.bit() == 0 || !p.store.data().mod_channels.contains_key(channel) {
+                continue;
+            }
+            if call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_mod_message(s, player, channel, data)) == Some(Outcome::Unhandled) {
+                p.wanted &= !Ev::ModMessage.bit();
+            }
+        }
+    }
+
     pub fn on_trade(&mut self, host: &mut (dyn Host + 'static), player: &Player, trader: &Entity, item: &ItemStack) {
         self.tell(host, Ev::Trade, |b, s| b.flint_plugin_events().call_on_trade(s, player, trader, item));
     }
@@ -3474,6 +3491,52 @@ impl server::Host for State {
         }
     }
 
+    fn look_from_afar(&mut self, chunks: Vec<ChunkPos>) -> Result<Vec<ChunkBlocks>, String> {
+        let Some((line, seen)) = &self.job else { return Err("land is only looked at from afar in a job (start-job): it takes a while".into()) };
+        let Some(first) = chunks.first() else { return Ok(Vec::new()) };
+        if chunks.len() > AFAR_MAX {
+            return Err(format!("{AFAR_MAX} chunks at a time"));
+        }
+        if chunks.iter().any(|c| !(-MAX_CHUNK..=MAX_CHUNK).contains(&c.x) || !(-MAX_CHUNK..=MAX_CHUNK).contains(&c.z)) {
+            return Err("that is outside the world".into());
+        }
+        if chunks.iter().any(|c| c.dimension != first.dimension) {
+            return Err("chunks of one dimension at a time".into());
+        }
+        let until = self.call_started + self.timeout;
+        seen.reads.look_from_afar(first.dimension, &chunks, &|| line.stopped() || Instant::now() >= until)
+    }
+
+    fn open_mod_channel(&mut self, channel: String) -> Result<(), String> {
+        self.not_in_a_job()?;
+        if self.mod_channels.contains_key(&channel) {
+            return Ok(());
+        }
+        if self.mod_channels.len() >= mods::CHANNELS_MAX {
+            return Err(format!("a plugin has {} channels at most", mods::CHANNELS_MAX));
+        }
+        let (open, new) = mods::open(&channel)?;
+        self.mod_channels.insert(channel.clone(), open);
+        if new {
+            self.host().channel_opened(&channel);
+        }
+        Ok(())
+    }
+
+    fn mod_channels(&mut self, player: i32) -> Vec<String> {
+        self.host().mod_channels(player)
+    }
+
+    fn send_to_mod(&mut self, player: i32, channel: String, data: Vec<u8>) -> Result<(), String> {
+        if !self.mod_channels.contains_key(&channel) {
+            return Err(format!("the plugin has not opened the channel {channel} (open-mod-channel)"));
+        }
+        if data.len() > mods::DATA_MAX {
+            return Err(format!("that is more than {} bytes", mods::DATA_MAX));
+        }
+        self.host().send_to_mod(player, &channel, data)
+    }
+
     fn saved_regions(&mut self, dimension: Dimension) -> Vec<(i32, i32)> {
         match self.reads() {
             Some(r) => r.saved_regions(dimension),
@@ -4086,6 +4149,8 @@ fn db_out(v: db::Value) -> DbValue {
 
 /// Most places a plugin looks for at once.
 const FINDS_MAX: u32 = 4;
+/// The most chunks a job looks at from afar at once.
+const AFAR_MAX: usize = 64;
 /// The number of a `find-place`, and what it found.
 type Found = (u32, Option<FoundPlace>);
 

@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.84.0;
+package flint:plugin@0.85.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -4439,6 +4439,15 @@ interface server {
     /// the world's files when it is not in memory (which takes a millisecond or two). None
     /// for a chunk that has not been made yet; this never makes one.
     read-chunk: func(chunk: chunk-pos) -> option<chunk-blocks>;
+    /// In a job: what chunks look like from afar, whether anyone was there yet or not, for maps of
+    /// land nobody has seen and for mods that draw it. What is loaded or saved is as it is
+    /// (without what no daylight reaches, if it is only saved). Of all else the surface is made
+    /// from the seed: the ground, water, trees and the structures one sees, plain stone under it,
+    /// far quicker than the real chunk and never saved. Up to 64 chunks of one dimension at a
+    /// time, in the order asked for; chunks side by side cost less than scattered ones. It
+    /// waits until they are made. Fails outside a job, when the job's time is up, and in dimensions
+    /// that have no such surface: so far all but an overworld with land of its own.
+    look-from-afar: func(chunks: list<chunk-pos>) -> result<list<chunk-blocks>, string>;
     /// The parts of a dimension that were ever saved, as (x, z) of regions: squares of 32
     /// by 32 chunks (chunk coordinates divided by 32, rounded down).
     saved-regions: func(dimension: dimension) -> list<tuple<s32, s32>>;
@@ -4450,6 +4459,25 @@ interface server {
     /// do not store it: begin with 0 whenever the plugin is enabled. (A `since` above the
     /// count is taken as 0.) Much cheaper than hearing of every change (`on-block-change`).
     changed-chunks: func(dimension: dimension, since: u64) -> chunk-changes;
+
+    // ----- mods in players' games -----
+    //
+    // A Java player may have mods in their game, and some of them talk with servers: over the
+    // game's own custom payload packets, on a channel with a name (`distant_horizons:msg`). A
+    // plugin can be the other end. What the bytes mean is up to the mod. A Bedrock player has no
+    // mods, and nobody needs any to play: this is for those who have one anyway.
+
+    /// Listen on a channel, from here on until the plugin stops: what mods say there comes to
+    /// `on-mod-message`. The games of Java players are told that it is open. Best done in
+    /// `enable`, so that everyone who joins hears of it at once. Up to 32 for each plugin; those of
+    /// `minecraft` and `flint` are the server's.
+    open-mod-channel: func(channel: string) -> result<_, string>;
+    /// The channels that the mods in a player's game say they listen to. Empty for Bedrock
+    /// players, for a game without mods, and in the first moments after joining.
+    mod-channels: func(player: s32) -> list<string>;
+    /// Say something to the mod on a channel this plugin opened, up to 1 MiB. A game that has no
+    /// such mod takes no notice. Fails for Bedrock players.
+    send-to-mod: func(player: s32, channel: string, data: list<u8>) -> result<_, string>;
 
     // ----- the world -----
 
@@ -5142,6 +5170,9 @@ interface events {
     on-timer: func(task: u32) -> outcome;
     /// Another plugin published a message (`from` is that plugin's id).
     on-message: func(%from: string, topic: string, payload: string) -> outcome;
+    /// A mod in a Java player's game says something on a channel this plugin opened
+    /// (`open-mod-channel`). It is whatever that game sent: check it as anything from outside.
+    on-mod-message: func(player: player, channel: string, data: list<u8>) -> outcome;
     /// Another plugin asks this one something with `ask` (`from` is that plugin's id), and waits
     /// for the answer. Nothing else happens in the game meanwhile, so be quick.
     on-ask: func(%from: string, question: string, details: string) -> reply;

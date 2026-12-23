@@ -1980,6 +1980,7 @@ impl Sim {
                     self.plugin_swing(id, charge);
                 }
             }
+            ToGame::FromMod { id, channel, data } => self.from_mod(id, channel, data),
             ToGame::SwingFor { id, source } => self.broadcast(Event::SwingFor { id, source, own: false }),
             ToGame::Dig { id, action, x, y, z, face, seq } => {
                 self.plugin_struck(id);
