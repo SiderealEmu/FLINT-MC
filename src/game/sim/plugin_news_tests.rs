@@ -407,6 +407,19 @@ fn plugins_hear_of_swings_at_nothing() {
     s.handle(ToGame::Swing { id, reset: true });
     s.handle(ToGame::Swing { id, reset: true });
     assert_eq!(swing(&mut s).len(), 2);
+    // Who digs at a block that only they are shown swings at that, for as long as it takes: in
+    // creative mode it is gone at once, and the client says nothing more of it.
+    let gold = pl::ShownBlock { pos: pl::BlockPos { dimension: pl::Dimension::Overworld, x, y, z }, block: Some("gold_block".into()) };
+    s.plug_show_blocks(id, &[gold]).unwrap();
+    for (mode, goes_on) in [(1, false), (0, true)] {
+        s.players.get_mut(&id).unwrap().gamemode = mode;
+        s.tick += 2;
+        s.handle(ToGame::Dig { id, action: Dig::Start, x, y, z, face: 2, seq: 0 });
+        s.handle(ToGame::Swing { id, reset: true });
+        assert_eq!(swing(&mut s).is_empty(), goes_on, "in game mode {mode}");
+        s.handle(ToGame::Dig { id, action: Dig::Abort, x, y, z, face: 2, seq: 0 });
+        assert_eq!(swing(&mut s).len(), 1, "in game mode {mode}");
+    }
     s.players.get_mut(&id).unwrap().gamemode = 3;
     assert!(swing(&mut s).is_empty());
 }

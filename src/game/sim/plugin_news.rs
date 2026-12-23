@@ -100,8 +100,10 @@ impl Sim {
         let now = self.tick;
         let Some(p) = self.players.get(&id).filter(|p| !p.dead && p.gamemode != 3) else { return };
         let just = |t: Option<u64>, ago: u64| t.is_some_and(|t| now - t <= ago);
-        // The swing may come in the tick after the hit it belongs to.
-        if just(p.struck, 1) || just(p.missed, 0) || p.dig.is_some() || p.at_mirage || !self.swings_at_nothing(p) {
+        // The swing may come in the tick after the hit it belongs to. (A client does not say that it
+        // stops digging at what breaks at once.)
+        let at_mirage = p.at_mirage.is_some_and(|(since, takes_time)| takes_time || now - since <= 1);
+        if just(p.struck, 1) || just(p.missed, 0) || p.dig.is_some() || at_mirage || !self.swings_at_nothing(p) {
             return;
         }
         let item = api_stack(p.inv.held());
