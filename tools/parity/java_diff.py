@@ -298,8 +298,8 @@ class Bot(javabot.Client):
             return out
         if name in ('update_recipes', 'update_advancements'):
             # (In another order, and with the time of day in it.)
-            plain = re.sub(r'0000019[0-9a-f]{9}', '', d.hex())
-            return f'{len(plain) // 2} bytes, sum {sum(bytes.fromhex(plain))}'
+            plain = re.sub(rb'(?<=\x01)\0\0\x01[\x98-\xaf].{4}', b'', d, flags=re.S)
+            return f'{len(plain)} bytes, sum {sum(plain)}'
         if name == 'player_position':
             return d[rvi(d, 0)[1]:].hex()
         if name == 'game_event' and d[0] in (7, 8):
@@ -474,11 +474,16 @@ def play(s, wanted):
         s.error = traceback.format_exc()
 
 
+# How an armor stand holds its limbs, what a pig is, and which way a painting looks to begin with.
+KNOWN = re.compile(r'armor_stand (18=c120000000000000c1200000|19=c17000000000000041200000|20=bf80000000000000bf800000|21=3f800000000000003f800000)|pig (19|20)=1|painting 8=3')
+
+
 def harmless(name, x):
     """What Flint says and vanilla does not, because the client knows it."""
     return (name == 'update_attributes' and not x.endswith(']') or name == 'set_equipment' and x.endswith(': 00')
             or name == 'block_entity_data' and x.endswith(' {}') or name == 'set_entity_data' and x.endswith(' 1=300')
-            or name == 'container_set_slot' and re.fullmatch(r'window own 000[0-4]00', x) is not None)
+            or name == 'container_set_slot' and re.fullmatch(r'window own 000[0-4]00', x) is not None
+            or name == 'set_entity_data' and KNOWN.fullmatch(x) is not None)
 
 
 def main():

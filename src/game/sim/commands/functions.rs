@@ -1018,6 +1018,7 @@ impl Sim {
                 Ok(n)
             }
             Some("create") => {
+                let description = self.resolve_text(a.text("description").unwrap_or(&Text::empty()), src, src.entity, 0)?;
                 let id = a.str("id").unwrap_or("").to_string();
                 if id.is_empty() || id == "." || id == ".." || id.chars().any(|c| "/\\:*?\"<>|".contains(c) || c.is_control()) {
                     return Err(CmdError::tr("commands.datapack.create.invalid_name", vec![t(&id)]));
@@ -1032,8 +1033,7 @@ impl Sim {
                 if dir.exists() {
                     return Err(CmdError::tr("commands.datapack.create.already_exists", vec![t(&id)]));
                 }
-                let description = a.text("description").map(|d| packs::tag_to_json(&d.0)).unwrap_or(serde_json::Value::String(String::new()));
-                let meta = serde_json::json!({ "pack": { "description": description, "max_format": packs::DATA_FORMAT, "min_format": packs::DATA_FORMAT } });
+                let meta = serde_json::json!({ "pack": { "description": packs::tag_to_json(&description.0), "max_format": packs::DATA_FORMAT, "min_format": packs::DATA_FORMAT } });
                 let made = std::fs::create_dir_all(dir.join("data")).and_then(|_| std::fs::write(dir.join("pack.mcmeta"), serde_json::to_string_pretty(&meta).unwrap_or_default()));
                 if let Err(e) = made {
                     log::warn!("Failed to create pack at {}: {e}", dir.display());

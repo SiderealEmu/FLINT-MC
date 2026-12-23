@@ -198,7 +198,6 @@ impl Sim {
                 return;
             }
             self.handle(msg);
-            self.flush_chat();
         }
     }
 

@@ -8,6 +8,12 @@ use crate::game::physics::Aabb;
 
 /// `Avatar.DEFAULT_VEHICLE_ATTACHMENT`: a player sits this far below a seat.
 pub const PLAYER_VEHICLE: [f64; 3] = [0.0, 0.6, 0.0];
+
+/// The same of a player of another size (`EntityAttachments.scale`).
+pub fn player_vehicle(scale: f64) -> [f64; 3] {
+    PLAYER_VEHICLE.map(|v| v * scale as f32 as f64)
+}
+
 /// Player sizes by pose for dismount checks: standing, crouching, swimming
 /// (`Player.getDismountPoses` order) as (width, height).
 pub const PLAYER_POSES: [(f64, f64, i32); 3] = [(0.6, 1.8, 0), (0.6, 1.5, 5), (0.6, 0.6, 3)];

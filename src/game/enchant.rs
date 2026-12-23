@@ -61,10 +61,13 @@ impl Ench {
     /// Vanilla `Enchantment.getFullname`.
     pub fn full_name(&self, level: i32) -> Text {
         let mut name = self.name();
+        if !matches!(&name.0, crate::nbt::Tag::Compound(c) if c.get("color").is_some()) {
+            name = name.color(if is_curse(self.id) { "red" } else { "gray" });
+        }
         if level != 1 || self.max_level != 1 {
             name = name.append(Text::plain(" ")).append(Text::key(&format!("enchantment.level.{level}")));
         }
-        Text::empty().append(name).color(if is_curse(self.id) { "red" } else { "gray" })
+        name
     }
 
     pub fn min_cost(&self, level: i32) -> i32 {
