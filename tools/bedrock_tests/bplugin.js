@@ -2829,6 +2829,7 @@ async function scout(c, run, eye) {
   // somebody. (They have ids of Flint's, F1173A2C-0000-4000 and on, which the library reads back to front.)
   const bar = () => (c.got.locator_bar || []).flatMap(p => p.waypoints).filter(w => w.group_handle.startsWith('00400000-2c3a-17f1'))
     .map(w => ({ action: w.action, at: w.waypoint.world_position && w.waypoint.world_position.position, texture: w.waypoint.texture_path, size: w.waypoint.icon_size, color: w.waypoint.color, id: w.group_handle }))
+  await run('/find off', 400) // (the flag at the biome)
   c.got.locator_bar = []
   const village = [...await run('/find structure #minecraft:village', 6000, ' blocks to the ')].map(t => t.match(/at (-?\d+) (-?\d+)/)).find(m => m)
   await sleep(300)

@@ -27,6 +27,12 @@ fn known(icon: &str) -> bool {
     content::get().is_some_and(|c| c.icon(icon).is_some())
 }
 
+/// Whether the player's client has the pack that marks' pictures are in. (A Bedrock client does not
+/// tell whether it turned the pack down: it is sent the names of pictures, as for items and blocks.)
+fn draws_icons(p: &Player) -> bool {
+    p.has_pack || p.snap.edition == Edition::Bedrock
+}
+
 /// How a player sees a mark: with its picture if they have the pack it is in.
 fn look(mark: &pl::Mark, has_pack: bool) -> WaypointIcon {
     let color = mark.color.map(|c| (c & 0xff_ffff) as i32);
@@ -50,7 +56,7 @@ fn gone(m: &OwnMark) -> Option<WaypointMsg> {
 impl Sim {
     pub(super) fn plug_set_mark(&mut self, plugin: &str, id: i32, name: &str, mark: &pl::Mark) -> Result<(), String> {
         let Some(p) = self.players.get(&id) else { return Err("no such player".into()) };
-        let packed = p.has_pack;
+        let packed = draws_icons(p);
         let look = Arc::new(look(mark, packed));
         let sc = &mut self.plugins.screens;
         let marks = sc.marks.entry(id).or_default();
@@ -106,8 +112,9 @@ impl Sim {
             let Some(p) = self.players.get(id).filter(|p| p.snap.dim == here) else { continue };
             let mut msgs = Vec::new();
             for m in marks.values_mut() {
-                if m.packed != p.has_pack {
-                    (m.look, m.packed) = (Arc::new(look(&m.mark, p.has_pack)), p.has_pack);
+                if m.packed != draws_icons(p) {
+                    m.packed = !m.packed;
+                    m.look = Arc::new(look(&m.mark, m.packed));
                 }
                 let at = match m.mark.at {
                     MarkPlace::Block(b) => (game_dim(b.dimension) == here).then_some([b.x, b.y, b.z]),

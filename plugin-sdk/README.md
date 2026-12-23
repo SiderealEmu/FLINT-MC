@@ -3922,9 +3922,9 @@ player.remove_mark("quest");
   screen. The game's dot gets smaller with the distance; an icon does not.
 - An icon is one of `Content::icon`, of this plugin or another (see "Icons in text"). It is drawn
   9 by 9 pixels of the game's interface, so a square picture of 9x9 or 18x18 is sharpest. `color`
-  tints it: draw it white where the colour should show. Whoever turned the server's pack down sees
-  the game's dot instead, and so does everybody while no plugin has that icon (one that came with
-  `/plugins reload` waits for the next start).
+  tints it: draw it white where the colour should show. A Java player who turned the server's
+  pack down sees the game's dot instead (Bedrock does not tell the server), and so does everybody
+  while no plugin has that icon (one that came with `/plugins reload` waits for the next start).
 - Marks stay through deaths and journeys, and go when the plugin stops or the player leaves. The game
   rule `locator_bar` is about players and mobs only.
 - The example [`scout`](examples/scout/src/lib.rs) leads players to what `/find` finds, and to one

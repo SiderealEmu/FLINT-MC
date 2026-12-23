@@ -117,6 +117,12 @@ fn a_mark_with_an_icon_needs_the_pack() {
     // One that nobody has (its plugin is new, and waits for a restart) is the dot too.
     s.set_mark("quests", a, "coin", &Mark { icon: Some("gems:star".into()), ..coin(None) }).unwrap();
     assert_eq!(bar(&mut s, &mut rx, ids), ["-1", "+1 5 -60 5 minecraft:default None"]);
+
+    // Bedrock clients do not say whether they took it, and are told of the picture anyway.
+    let (b, mut rx) = join(&mut s, [4.5, -60.0, 0.5]);
+    s.players.get_mut(&b).unwrap().snap.edition = Edition::Bedrock;
+    s.set_mark("quests", b, "coin", &coin(None)).unwrap();
+    assert_eq!(bar(&mut s, &mut rx, &mut Vec::new()), ["+1 5 -60 5 gems:coin Some(ffffff)"]);
 }
 
 #[test]
