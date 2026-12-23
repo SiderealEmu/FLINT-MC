@@ -2829,7 +2829,7 @@ def workshop(op):
     op.run(f'setblock {x - 1} {fy + 1} {z} minecraft:birch_log'); op.run('kill @e[type=item]')
     put(0, 'gems:ruby_axe'); op.sneak(True); op.pump(0.3); op.events.clear()
     op.dig_seq += 1; op.send(41, vi(0) + javabot.pos_long(x, fy, z) + bytes([1]) + vi(op.dig_seq)); op.pump(0.8)
-    op.dig_seq += 1; op.send(41, vi(2) + javabot.pos_long(x, fy, z) + bytes([1]) + vi(op.dig_seq)); op.pump(0.4)
+    op.dig_seq += 1; op.send(41, vi(3) + javabot.pos_long(x, fy, z) + bytes([1]) + vi(op.dig_seq)); op.pump(0.4)
     shown = sorted(e[2] for e in op.events if e[0] == 'level_event' and e[1] == 2001)
     op.sneak(False); op.pump(0.1)
     gone = passed(op, f'if blocks {x} {fy} {z} {x} {fy + 4} {z} {x + 3} {fy} {z} all') and passed(op, f'if block {x + 1} {fy + 3} {z} minecraft:air')
