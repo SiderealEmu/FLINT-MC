@@ -41,7 +41,7 @@ impl Sim {
         };
         let name = Text::plain(holder.to_string());
         match id {
-            Some(id) => self.name_anywhere(id).hover(name),
+            Some(id) => self.display_name(id).hover(name),
             None => name,
         }
     }
@@ -128,7 +128,7 @@ impl Sim {
             Holder::Entity(u) => self.ent_by_uuid_anywhere(*u),
             Holder::Name(name) => self.player_by_name(name),
         }?;
-        Some(self.name_anywhere(id))
+        Some(self.display_name(id))
     }
 
     /// Change a score (vanilla `getOrCreatePlayerScore` and `ScoreAccess.set`) in the objective

@@ -4,6 +4,8 @@
 use super::environment_tests::join;
 use super::redstone_tests::sim;
 use super::Sim;
+use crate::game::command_out::CmdEvent;
+use crate::game::Event;
 
 fn cmd(s: &mut Sim, c: &str) -> String {
     s.console_command(c, false).join("\n")
@@ -163,4 +165,51 @@ fn the_killed_are_gone_from_their_tags() {
         assert_eq!(cmd(&mut s, "execute if entity @e[tag=new]"), "Test failed");
         assert_eq!(cmd(&mut s, "execute if entity @e[tag=old]"), format!("Test passed. Count: {}", i / 7 + 1));
     }
+}
+
+/// `/execute as … in …`: who runs a command need not be in the level it runs in, and still has
+/// its name, its eyes and its loot.
+#[test]
+fn an_entity_runs_commands_in_another_level() {
+    let mut s = sim("command-elsewhere");
+    let (_, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    cmd(&mut s, "execute in the_nether run forceload add 0 0");
+    cmd(&mut s, "summon pig 2 -60 2 {NoAI:1b,CustomName:\"Bacon\"}");
+    cmd(&mut s, "summon item 2 -60 4 {Item:{id:\"stone\"}}");
+    cmd(&mut s, "execute in the_nether run summon marker 0 90 0 {Tags:[\"mark\"]}");
+    while rx.try_recv().is_ok() {}
+    cmd(&mut s, "execute as @e[type=pig] in the_nether run me waves");
+    cmd(&mut s, "execute as @e[type=item] in the_nether run w p1000 psst");
+    let mut said = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        if let Event::ChatLine(l) = &*ev {
+            said.push(l.text().to_plain());
+        }
+    }
+    assert_eq!(said, ["* Bacon waves", "Stone whispers to you: psst"]);
+    cmd(&mut s, "execute as @e[type=pig] at @s anchored eyes in the_nether run tp @e[tag=mark] ^ ^ ^");
+    let eye = s.mobs.list.values().find(|m| m.t.tracking != 0).unwrap().eye_height();
+    assert_eq!(cmd(&mut s, "data get entity @e[tag=mark,limit=1] Pos[1] 1000"), format!("Pos[1] on Marker after scale factor of 1000.00 is {}", ((eye - 60.0) * 1000.0).floor()));
+    let loot = cmd(&mut s, "execute as @e[type=pig] in the_nether run loot spawn 0 100 0 kill @s");
+    assert!(loot.contains("minecraft:entities/pig"), "{loot}");
+}
+
+/// What a new mob is told to do comes after the mob.
+#[test]
+fn a_new_mob_swings_once_it_is_seen() {
+    let mut s = sim("command-swing");
+    let (_, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.run_tick();
+    while rx.try_recv().is_ok() {}
+    assert_eq!(cmd(&mut s, "execute summon pig run swing @s offhand"), "Made Pig swing an arm");
+    s.track_mobs();
+    let mut seen = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        match &*ev {
+            Event::MobsShown(l) => seen.extend(l.iter().map(|_| "shown")),
+            Event::Cmd(c) if matches!(**c, CmdEvent::SwingArm { hand: 1, .. }) => seen.push("swings"),
+            _ => {}
+        }
+    }
+    assert_eq!(seen, ["shown", "swings"]);
 }

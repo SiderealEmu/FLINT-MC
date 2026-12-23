@@ -54,6 +54,9 @@ pub(super) struct Mobs {
     /// What clients are told of the mobs' turns, all at once when they are over
     /// (sim/turns.rs).
     pub updates: Option<Vec<MobUpdate>>,
+    /// What clients are told of mobs right after they were shown them: commands may make one
+    /// do something in the tick it came.
+    pub at_sight: Vec<Event>,
     /// What each player has to click on blocks of moving structures with
     /// (`sim/structure_clicks.rs`).
     pub grips: BTreeMap<i32, super::structure_clicks::Grips>,
@@ -2405,6 +2408,9 @@ impl Sim {
             if let Some(p) = self.players.get(&pid) {
                 p.send(Event::MobsShown(list));
             }
+        }
+        for ev in std::mem::take(&mut self.mobs.at_sight) {
+            self.broadcast(ev);
         }
         let list = &self.mobs.list;
         self.mobs.moving.retain(|id, _| list.contains_key(id));
