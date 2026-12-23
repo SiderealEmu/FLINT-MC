@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.86.0;
+package flint:plugin@0.87.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -710,6 +710,94 @@ interface types {
         /// taken from may not. Not declared yet, it is declared with `op-level` as its
         /// default level. It starts with the plugin's id and a dot.
         permission: option<string>,
+        /// The ways to write it, each a list of parts: `/gems give <to> <count>` and
+        /// `/gems top` are two. Both editions show them and complete what is typed, as they do
+        /// for the game's own commands; what fits none of them is answered with the game's own
+        /// words, and `command-values` tells what the parts were given. With no form at all the
+        /// command takes any words, and the plugin makes of them what it likes.
+        forms: list<list<command-part>>,
+    }
+
+    /// One part of a way to write a command (`command-spec.forms`).
+    record command-part {
+        /// What it is called: players see it in the command's help, and `command-values` has
+        /// what was given under this name.
+        name: string,
+        takes: command-takes,
+    }
+
+    /// What a part of a command takes. Selectors (`@a`) are for players of operator level 2
+    /// and up, and for others whom the owner gave `minecraft.command.selector`.
+    variant command-takes {
+        /// Its own name, typed as it is: `give` in `/gems give <to>`.
+        word,
+        /// One of these words (letters, digits, `_`, `-`, `+` and `.`).
+        choice(list<string>),
+        /// `true` or `false`.
+        yes-no,
+        /// A whole number from the first to the second, both included.
+        whole(tuple<s32, s32>),
+        /// A number from the first to the second.
+        number(tuple<f64, f64>),
+        /// A length of time in ticks, or as `90s` or `2d` (days of the game).
+        time,
+        /// One player who is here: a name, or a selector that finds one (`@p`).
+        player,
+        /// Players who are here: a name or a selector (`@a[distance=..10]`).
+        players,
+        /// One entity: a selector that finds one (`@n[type=cow]`), a player's name or a UUID.
+        entity,
+        /// Entities: a selector (`@e[type=cow]`), a player's name or a UUID.
+        entities,
+        /// A point: `10 64 -3.5`, `~ ~1 ~` from where the command is run, or `^ ^ ^5` ahead of
+        /// there.
+        position,
+        /// The same for a block: `10 64 -3`, `~ ~-1 ~`.
+        block-position,
+        /// An item, the game's or a plugin's, with what is special about it:
+        /// `diamond_sword[damage=5]`.
+        item,
+        /// A block, the game's or a plugin's, with its properties: `oak_stairs[facing=east]`.
+        block,
+        /// A dimension: `the_nether`.
+        dimension,
+        /// One of the names in this list of the plugin's (`set-command-names`), such as its
+        /// warps. Any name may be typed, in quotes when it has spaces; the plugin says what
+        /// is wrong with one it does not know.
+        name(string),
+        /// One word, or several in quotes. Java completes it with what `on-complete` says.
+        text,
+        /// Everything to the end of the line; only as the last part. Java completes its last
+        /// word with what `on-complete` says.
+        rest,
+    }
+
+    /// What one part of a command was given (`command-values`).
+    record command-given {
+        name: string,
+        value: command-value,
+    }
+
+    variant command-value {
+        /// A `word` itself, or what was typed for a `choice`, a `name`, a `text` or the `rest`.
+        text(string),
+        yes-no(bool),
+        /// A `whole` number, or a `time` in ticks.
+        whole(s32),
+        number(f64),
+        player(player),
+        /// At least one.
+        players(list<player>),
+        entity(entity),
+        /// At least one.
+        entities(list<entity>),
+        position(location),
+        block-position(block-pos),
+        /// One of the item.
+        item(item-stack),
+        /// The block's id, with the properties that were typed: `minecraft:oak_stairs[facing=east]`.
+        block(string),
+        dimension(dimension),
     }
 
     /// A permission a plugin uses: a named right the server's owner can hand to players
@@ -3470,7 +3558,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -3577,8 +3665,9 @@ interface server {
     send-action-bar: func(player: s32, message: string);
     /// A title in the middle of the screen; times are in ticks (20 a second).
     send-title: func(player: s32, title: string, subtitle: string, fade-in: u32, stay: u32, fade-out: u32);
-    /// Answer whoever ran the command being handled: the player's chat, or the console.
-    /// Does nothing outside a command.
+    /// Answer whoever ran the command being handled: in the player's chat, on the console, or as what
+    /// a command block says last. (Nobody reads what a function is answered.) Does nothing outside a
+    /// command.
     reply: func(message: string);
     /// Disconnect a player with this reason.
     kick: func(player: s32, reason: string);
@@ -4552,8 +4641,28 @@ interface server {
 
     // ----- commands -----
 
-    /// Add a command. Its uses come to the plugin's `on-command` event.
+    /// Add a command. Its uses come to the plugin's `on-command` event. Besides players and the
+    /// console, command blocks and data packs' functions may use it, and `/execute` before it:
+    /// those of operator level 2 (the levels `function-permission-level` and command blocks
+    /// have). There the game's own command goes first where a plugin's has the same name;
+    /// `/<plugin>:<name>` always is the plugin's.
     register-command: func(spec: command-spec) -> result<_, string>;
+    /// In `on-command`: what the parts of the command were given, in the order they were typed,
+    /// its words included. The server has worked them out already: players are here, points
+    /// are worked out from where the command is run. Empty for a command without `forms`.
+    command-values: func() -> list<command-given>;
+    /// In `on-command`: where the command is run from, and the way it looks: where the player
+    /// stands, the command block, or what `/execute at` and `/execute positioned` said. None
+    /// outside of `on-command`.
+    command-place: func() -> option<location>;
+    /// In `on-command`: say in red why the command cannot be done, to whoever `reply` answers.
+    /// The command has failed then: a comparator behind a command block and `/execute store
+    /// success` notice.
+    refuse: func(message: string);
+    /// The names both editions show for a part of a command that takes a `name` out of this
+    /// list (lowercase letters, digits, `-` and `_`): the warps there are, the kits. Tell the
+    /// whole list again when it changes. At most 1,000 names of 64 characters.
+    set-command-names: func(name-list: string, names: list<string>) -> result<_, string>;
     /// Run a vanilla (or plugin) command as the console; returns what it printed. A plugin's
     /// command and `/plugins` run once this call into the plugin is over: the log has what they
     /// print.

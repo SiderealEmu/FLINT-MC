@@ -1,0 +1,123 @@
+//! The ways plugins' commands are written (`command-spec.forms`): looked over when a plugin adds
+//! a command, and put into the words of the game's own command tree, which both editions' clients
+//! are told and commands are read with.
+
+use super::{CommandPart, CommandTakes, valid_name};
+use crate::command::reader::Reader;
+use crate::command::tree::{Kind, Parser, Part, Suggest, kept};
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+/// A command has no more forms than this, and a form no more parts.
+const FORMS: usize = 64;
+const PARTS: usize = 16;
+/// The words of one `choice`, and the letters of a part's name.
+const WORDS: usize = 256;
+const LETTERS: usize = 32;
+/// The names in a list a plugin keeps, and the letters of each.
+const NAMES: usize = 1000;
+const NAME: usize = 64;
+
+/// What is wrong with a command's forms, for the plugin's author.
+pub fn check(forms: &[Vec<CommandPart>]) -> Result<(), String> {
+    if forms.len() > FORMS {
+        return Err(format!("a command has at most {FORMS} forms, not {}", forms.len()));
+    }
+    for form in forms {
+        if form.len() > PARTS {
+            return Err(format!("a form has at most {PARTS} parts, not {}", form.len()));
+        }
+        let mut names = BTreeSet::new();
+        for (i, part) in form.iter().enumerate() {
+            let name = &part.name;
+            if name.is_empty() || name.chars().count() > LETTERS || name.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                return Err(format!("\"{name}\" is no name for a part of a command: 1 to {LETTERS} letters without a space"));
+            }
+            if !names.insert(name) {
+                return Err(format!("two parts of a form are called \"{name}\""));
+            }
+            match &part.takes {
+                CommandTakes::Choice(words) if words.is_empty() || words.len() > WORDS => {
+                    return Err(format!("\"{name}\" is a choice of 1 to {WORDS} words, not {}", words.len()));
+                }
+                CommandTakes::Choice(words) => {
+                    if let Some(w) = words.iter().find(|w| w.is_empty() || w.len() > NAME || !w.chars().all(Reader::is_unquoted)) {
+                        return Err(format!("\"{w}\" cannot be a choice of \"{name}\": letters, digits, _, -, + and . only"));
+                    }
+                }
+                CommandTakes::Whole((least, most)) if least > most => return Err(format!("\"{name}\" cannot be from {least} to {most}")),
+                CommandTakes::Number((least, most)) if least > most || least.is_nan() || most.is_nan() => {
+                    return Err(format!("\"{name}\" cannot be from {least} to {most}"));
+                }
+                CommandTakes::Name(list) if !valid_name(list) => {
+                    return Err(format!("\"{list}\" is no name for a list of names (lowercase letters, digits, - and _)"));
+                }
+                CommandTakes::Rest if i + 1 < form.len() => return Err(format!("\"{name}\" takes the rest of the line: nothing can follow it")),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A command's forms for the command tree. `plugin`: whose it is.
+pub fn forms(plugin: &str, forms: &[Vec<CommandPart>]) -> Arc<[Vec<Part>]> {
+    forms.iter().map(|f| f.iter().map(|p| part(plugin, p)).collect()).collect()
+}
+
+/// How a command is used, when its plugin does not say: `/gems give <to> <count>`, a line for
+/// each form.
+pub fn usage(name: &str, forms: &[Vec<CommandPart>]) -> String {
+    let shown = |p: &CommandPart| if let CommandTakes::Word = p.takes { p.name.clone() } else { format!("<{}>", p.name) };
+    let lines = forms.iter().map(|f| std::iter::once(format!("/{name}")).chain(f.iter().map(shown)).collect::<Vec<_>>().join(" "));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// What a list of a plugin's names is called among all lists.
+pub fn list_name(plugin: &str, list: &str) -> String {
+    format!("{plugin}:{list}")
+}
+
+fn part(plugin: &str, p: &CommandPart) -> Part {
+    let whom = |single, players| (Parser::Entity { single, players }, None);
+    let (parser, suggest) = match &p.takes {
+        CommandTakes::Word => return Part { name: kept(&p.name), kind: Kind::Literal, suggest: None },
+        // (Clients know no such type: to them it is a word with completions.)
+        CommandTakes::Choice(words) => (Parser::Choice(words.clone().into()), Some(Suggest::Literal(words.clone()))),
+        CommandTakes::YesNo => (Parser::Bool, None),
+        // (From end to end is without an end.)
+        CommandTakes::Whole((least, most)) => (Parser::Integer((*least > i32::MIN).then_some(*least), (*most < i32::MAX).then_some(*most)), None),
+        CommandTakes::Number((least, most)) => {
+            let end = |n: &f64| (n.abs() < f64::MAX).then_some(*n);
+            (Parser::Double(end(least), end(most)), None)
+        }
+        CommandTakes::Time => (Parser::Time(Some(0)), None),
+        CommandTakes::Player => whom(true, true),
+        CommandTakes::Players => whom(false, true),
+        CommandTakes::Entity => whom(true, false),
+        CommandTakes::Entities => whom(false, false),
+        CommandTakes::Position => (Parser::Vec3 { center: true }, None),
+        CommandTakes::BlockPosition => (Parser::BlockPos, None),
+        CommandTakes::Item => (Parser::ItemStack, None),
+        CommandTakes::Block => (Parser::BlockState, None),
+        CommandTakes::Dimension => (Parser::Dimension, None),
+        CommandTakes::Name(list) => (Parser::QuotedString, Some(Suggest::Names(kept(&list_name(plugin, list))))),
+        CommandTakes::Text => (Parser::QuotedString, Some(Suggest::Plugin)),
+        CommandTakes::Rest => (Parser::Greedy, Some(Suggest::Plugin)),
+    };
+    Part { name: kept(&p.name), kind: Kind::Argument(parser), suggest }
+}
+
+/// A list of names as both editions show it: each once, in the order of the alphabet.
+pub fn names(list: &str, names: Vec<String>) -> Result<Vec<String>, String> {
+    if !valid_name(list) {
+        return Err(format!("\"{list}\" is no name for a list of names (lowercase letters, digits, - and _)"));
+    }
+    if names.len() > NAMES {
+        return Err(format!("a list has at most {NAMES} names, not {}", names.len()));
+    }
+    if let Some(n) = names.iter().find(|n| n.is_empty() || n.chars().count() > NAME || n.chars().any(char::is_control)) {
+        return Err(format!("\"{n}\" cannot be in a list of names: 1 to {NAME} letters"));
+    }
+    Ok(names.into_iter().collect::<BTreeSet<_>>().into_iter().collect())
+}

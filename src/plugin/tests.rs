@@ -287,8 +287,11 @@ impl Host for Mock {
     fn send_title(&mut self, id: i32, title: &str, subtitle: &str, _times: [u32; 3]) {
         self.log.push(format!("title {id} {title} / {subtitle}"));
     }
-    fn console_reply(&mut self, msg: &str) {
-        self.log.push(format!("console {msg}"));
+    fn reply(&mut self, to: &CommandSender, msg: &str) {
+        match to {
+            CommandSender::Player(p) => self.send_message(p.id, msg),
+            CommandSender::Console => self.log.push(format!("console {msg}")),
+        }
     }
     fn kick(&mut self, id: i32, reason: &str) {
         self.log.push(format!("kick {id} {reason}"));

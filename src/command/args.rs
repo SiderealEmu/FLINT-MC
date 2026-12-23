@@ -305,6 +305,14 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             Arg::Double(v)
         }
         Parser::Word => Arg::Str(r.read_unquoted()),
+        Parser::Choice(words) => {
+            let start = r.pos;
+            let word = r.read_unquoted();
+            if !words.contains(&word) {
+                return Err(CmdError::key("command.unknown.argument").at_pos(r, start));
+            }
+            Arg::Str(word)
+        }
         Parser::QuotedString => Arg::Str(r.read_string()?),
         Parser::Greedy => {
             let s = r.remaining();

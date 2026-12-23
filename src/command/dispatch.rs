@@ -4,8 +4,9 @@
 
 use super::args::{self, Arg, ParseCtx};
 use super::reader::{CResult, CmdError, Reader, t};
-use super::tree::{Kind, ROOT, Tree};
+use super::tree::{Kind, Parser, ROOT, Tree};
 use smallvec::{SmallVec, smallvec};
+use std::sync::Arc;
 
 /// One Brigadier context: the nodes parsed from `root`, and the arguments among them.
 #[derive(Clone, Debug, Default)]
@@ -35,6 +36,17 @@ pub struct Stage {
     /// conditions before the end): from there on, a failing branch is silent, even when only
     /// one source is left.
     pub fork: bool,
+    /// A plugin's command: what it is run by.
+    pub own: Option<Arc<Typed>>,
+}
+
+/// A plugin's command as it was typed.
+#[derive(Debug)]
+pub struct Typed {
+    /// All of it, from the command's name on.
+    pub text: Box<str>,
+    /// What each of the stage's `args` was read as.
+    pub kinds: Box<[Parser]>,
 }
 
 /// A command that the runner of commands does itself (`CustomCommandExecutor`).
@@ -67,10 +79,15 @@ impl Stage {
     pub fn command(&self) -> &'static str {
         self.words.first().copied().unwrap_or("")
     }
-    /// Notes what the stage is to the runner.
-    fn settle(&mut self, tree: &Tree) {
+    /// Notes what the stage is to the runner. `input`: all that was read.
+    fn settle(&mut self, tree: &Tree, input: &Reader) {
         let start = Some(self.root).filter(|&r| r != ROOT);
         self.words = start.iter().chain(&self.nodes).map(|&n| tree.node(n).name).collect();
+        if self.root == ROOT && self.nodes.first().is_some_and(|&n| tree.node(n).of_plugin()) {
+            let kinds = self.nodes.iter().filter_map(|&n| if let Kind::Argument(p) = &tree.node(n).kind { Some(p.clone()) } else { None });
+            self.own = Some(Arc::new(Typed { text: input.slice(self.start, self.end).into(), kinds: kinds.collect() }));
+            return;
+        }
         self.step = match self.command() {
             "execute" => Step::Modifier,
             "return" => Step::Return,
@@ -236,7 +253,7 @@ pub fn parse(tree: &Tree, input: &str, pctx: &ParseCtx) -> CResult<Vec<Stage>> {
     let mut stages = Vec::new();
     let mut cur = Some(Box::new(out.ctx));
     while let Some(mut c) = cur {
-        c.stage.settle(tree);
+        c.stage.settle(tree, &r);
         stages.push(c.stage);
         cur = c.child;
     }
@@ -274,7 +291,7 @@ pub fn spot(tree: &Tree, input: &str, pctx: &ParseCtx) -> Spot {
         ctx = *child;
     }
     let mut stage = ctx.stage;
-    stage.settle(tree);
+    stage.settle(tree, &r);
     let (parent, start) = match stage.nodes[..] {
         [] => (stage.root, stage.start),
         // Read to its end already: something else could still stand in its place.
@@ -319,7 +336,7 @@ pub fn smart_usage(tree: &Tree, node: u32, level: u8) -> Vec<String> {
 
 fn usage_of(tree: &Tree, n: u32, level: u8, optional: bool, deep: bool) -> Option<String> {
     let node = tree.node(n);
-    if node.level > level {
+    if node.level > level || node.hidden {
         return None;
     }
     let me = if optional { format!("[{}]", usage_text(tree, n)) } else { usage_text(tree, n) };

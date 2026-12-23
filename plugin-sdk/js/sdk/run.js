@@ -48,11 +48,20 @@ function contentOf({ tags = [], worldFiles = [], ...rest }) {
 }
 const adds = contentOf((typeof plugin.content === 'function' ? plugin.content() : plugin.content) ?? {})
 
+// A part of a command: `'give'` is that word, `{ count: { whole: [1, 64] } }` has a name and what it takes.
+const partOf = part => {
+  if (typeof part === 'string') return { name: part }
+  if (part === null || typeof part !== 'object' || 'takes' in part) return part
+  const [[name, takes] = [], ...more] = Object.entries(part)
+  return name === undefined || more.length ? part : { name, takes }
+}
 const commands = new Map()
 for (const [name, command] of Object.entries(plugin.commands ?? {})) {
-  const { run, complete, ...spec } = typeof command === 'function' ? { run: command } : command
+  const { run, complete, forms, ...spec } = typeof command === 'function' ? { run: command } : command
   if (typeof run !== 'function') throw new TypeError(`commands.${name} has no \`run\``)
-  commands.set(name, { run, complete, spec: convert('CommandSpec', { usage: `/${name}`, ...spec, name }, `commands.${name}`) })
+  // (The server knows how one with forms is used.)
+  const written = { usage: forms ? '' : `/${name}`, forms: forms?.map?.(form => (Array.isArray(form) ? form.map(partOf) : form)) ?? forms, ...spec, name }
+  commands.set(name, { run, complete, typed: Boolean(forms?.length), spec: convert('CommandSpec', written, `commands.${name}`) })
 }
 
 const jobs = plugin.jobs ?? {}
@@ -108,9 +117,10 @@ function runCommand(sender, name, args) {
     else if (player) server.sendMessage(player, message)
     else server.log('info', message)
   }
+  const given = command.typed ? Object.fromEntries(server.commandValues().map(({ name, value }) => [name, value.val])) : {}
   let done
   try {
-    done = call(`/${name}`, () => command.run.call(plugin, { player, args, command: name, reply }))
+    done = call(`/${name}`, () => command.run.call(plugin, { player, args, given, command: name, reply }))
   } finally {
     now = false
   }

@@ -351,6 +351,7 @@ impl Enums {
 /// The name of a list in the packet and of what stands in it.
 fn list_name(list: Live) -> &'static str {
     match list {
+        Live::Own(name) => name,
         Live::Objectives => "objective_name",
         Live::Triggers => "trigger_name",
         Live::OpenTriggers => "open_trigger_name",
@@ -397,7 +398,7 @@ pub(super) fn available_commands(t: &Tree, level: u8, lists: &Lists) -> (Vec<u8>
     let forms = Forms { tree: t, level };
     for &c in &root.children {
         let n = t.node(c);
-        if n.level > level || alias_of(c).is_some() {
+        if n.level > level || n.hidden || alias_of(c).is_some() {
             continue;
         }
         count += 1;

@@ -1221,6 +1221,13 @@ what it sends.
   levels are changed (0 given, 5 taken), so `/execute run` and completion follow it,
   and their client is sent the same copy. `minecraft.command.selector` gives or takes `@a` and
   the like inside commands.
+  A plugin can say how its commands are written (`src/plugin/typed.rs`): the forms become nodes of
+  the same tree, so Java clients draw and complete them, Bedrock clients get them as overloads, and
+  Flint's own parser reads them; the plugin gets players, places and items instead of words
+  (`game/sim/plugin_commands.rs`). Data packs' functions are read before plugins start: one that
+  misses a plugin's command waits and is read again once the plugins have added theirs. Functions and
+  command blocks were written for the game's own commands, so there these go before a plugin's of the
+  same name.
   A mob of a plugin's own is one of the game's mobs with the plugin's id beside it
   (`game/mob/own.rs`). One with a shape of its own (`plugin/shapes.rs` reads what Blockbench
   exports) is an entity type of its own to Bedrock clients, which the pack Flint builds draws

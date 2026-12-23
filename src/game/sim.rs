@@ -138,6 +138,8 @@ mod plugin_host_tests;
 #[cfg(test)]
 mod plugin_name_tests;
 #[cfg(test)]
+mod plugin_command_tests;
+#[cfg(test)]
 mod plugin_news_tests;
 #[cfg(test)]
 mod plugin_world_tests;
@@ -270,6 +272,7 @@ mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
 mod plugin_care;
+mod plugin_commands;
 mod plugin_doings;
 mod plugin_drops;
 #[cfg(test)]

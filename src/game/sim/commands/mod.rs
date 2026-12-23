@@ -56,6 +56,7 @@ pub mod start_packs;
 mod place;
 mod props;
 pub(super) use props::face_step;
+pub(in crate::game::sim) use suggest::quoted;
 pub(super) mod predicate;
 pub(super) mod profiling;
 mod recipecmd;
@@ -253,6 +254,9 @@ pub(super) struct CmdState {
     pub conns: HashMap<i32, props::ConnState>,
     /// The command block whose command is running (cmdblock.rs).
     pub block: Option<cmdblock::Run>,
+    /// The plugin's command that is being done, and those that wait until no plugin is at work.
+    pub given: Option<plugin_commands::Given>,
+    pub for_plugins: Vec<(Stage, Source)>,
     /// Mobs taken out of the world to be saved (a chunk unloading, a mount leaving with its
     /// rider), until the sweep of removed mobs has seen them: they keep their scores.
     pub saved_away: std::collections::HashSet<i32>,
@@ -394,6 +398,8 @@ impl CmdState {
             conns: HashMap::new(),
             saved_away: Default::default(),
             block: None,
+            given: None,
+            for_plugins: Vec::new(),
         }
     }
 
@@ -579,8 +585,7 @@ impl Sim {
     /// Parse and run one command line (a leading `/` is allowed).
     pub(super) fn run_command(&mut self, src: Source, line: &str) {
         let line = line.strip_prefix('/').unwrap_or(line);
-        // A player's permissions may give or take vanilla commands (`minecraft.command.*`).
-        let own = self.own_command_tree(&src);
+        let own = self.reading_tree(&src);
         let tree = own.as_deref().unwrap_or_else(|| tree());
         let ctx = ParseCtx::new(src.level).with_selectors(self.may_select(&src));
         match dispatch::parse(tree, line, &ctx) {

@@ -182,7 +182,8 @@ const MAX_QUEUE: usize = 10_000_000;
 
 impl Line {
     pub fn new(text: &str, stages: Vec<Stage>) -> Line {
-        let run = runner(stages.last().map_or("", |s| s.command()));
+        let of_plugin = stages.last().is_some_and(|s| s.own.is_some());
+        let run = if of_plugin { Sim::cmd_of_plugin } else { runner(stages.last().map_or("", |s| s.command())) };
         Line { text: text.into(), stages: stages.into(), run }
     }
 }

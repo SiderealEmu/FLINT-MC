@@ -3769,6 +3769,29 @@ async function mason(c, run, rid) {
   await run('/mason set air', 800); await run('/clear')
 }
 
+// Commands whose plugin says how they are written (API 0.87): what the client is told of them,
+// and what the plugin hears.
+async function warps(c, run, cmds) {
+  const plain = async (cmd, ms) => (await run(cmd, ms)).map(t => t.replace(/§./g, ''))
+  const list = () => (c.got.available_commands || []).slice(-1)[0]
+  const forms = n => ((cmds().find(d => d.name === n) || {}).overloads || []).map(o => o.parameters.map(p => p.parameter_name).join(' '))
+  await run('/tp BedPlug 700.5 -60 700.5', 800)
+  for (const n of ['home', 'dock']) await run('/delwarp ' + n, 150)
+  check('a command is listed with each way to write it', forms('warp').includes('name') && forms('warp').includes('name who') && forms('what').length > 5, short(forms('warp')) + ' ' + short(forms('what')))
+  c.got.update_soft_enum = []
+  let r = await plain('/setwarp home', 2600)
+  const told = (c.got.update_soft_enum || []).slice(-1)[0]
+  check('a Bedrock player gives a place a name, and is told that there is one more', r.some(t => t === 'home is at 700.5 -60.0 700.5 now') && told && told.options.includes('home') && list().dynamic_enums.some(e => e.name === told.enum_type), short(r) + ' ' + short(told))
+  await run('/setwarp dock 720 -60 720')
+  c.got.move_player = []
+  r = await plain('/warp dock')
+  check('goes there', r.some(t => t === 'BedPlug is at dock now') && await (async () => (await run('/execute if entity @s[x=720,y=-60,z=720,dx=0,dy=1,dz=0]')).some(t => t.includes('Test passed')))(), short(r))
+  r = [...await plain('/what whole 12'), ...await plain('/what item diamond_sword'), ...await plain('/what players @a[name=BedPlug]'), ...await plain('/what text "a b" c d'), ...await plain('/what whole 99')]
+  check('and what they type is worked out', ['whole: 12', 'item: minecraft:diamond_sword, damaged by 0', 'players: players: BedPlug', 'text: the text "a b" and the text "c d"'].every(w => r.includes(w)) && r.some(t => t.includes('must not be more than 64')), short(r))
+  r = await plain('/warp nowhere')
+  check('or refused by the plugin', r.includes('There is no warp called nowhere: /warps lists them'), short(r))
+}
+
 async function main() {
   fs.appendFileSync(consoleFile, 'deop BedPlug\n') // a clean start after an earlier run
   await sleep(300)
@@ -3955,6 +3978,7 @@ async function main() {
   if (has('survey')) await survey(c, run)
   if (has('realms')) await realms(c, run)
   if (has('mason')) await mason(c, run, BigInt(start.runtime_entity_id))
+  if (has('warps')) await warps(c, run, cmds)
   if (has('votes')) await votes(c, run)
   if (has('wagon')) await wagon(c, run)
   if (has('bakery')) await care(c, run, cmds)

@@ -338,8 +338,8 @@ test('commands of the plugin object', async () => {
   }`)
   plugin.enable()
   assert.deepEqual(take(), [
-    ['registerCommand', { name: 'home', description: '', usage: '/home', aliases: [], opLevel: 2, permission: undefined }],
-    ['registerCommand', { name: 'later', description: '', usage: '/later', aliases: [], opLevel: 0, permission: undefined }],
+    ['registerCommand', { name: 'home', description: '', usage: '/home', aliases: [], opLevel: 2, permission: undefined, forms: [] }],
+    ['registerCommand', { name: 'later', description: '', usage: '/later', aliases: [], opLevel: 0, permission: undefined, forms: [] }],
   ])
   const { events } = plugin
   const steve = { tag: 'player', val: player }
@@ -349,6 +349,46 @@ test('commands of the plugin object', async () => {
   assert.deepEqual(take(), [['reply', 'console'], ['reply', 'now']])
   assert.deepEqual(events.onComplete(steve, 'home', ['g']), ['Go'])
   assert.equal(events.onComplete(steve, 'later', ['g']), undefined)
+})
+
+test('commands with parts', async () => {
+  const commandValues = () => [
+    { name: 'give', value: { tag: 'text', val: 'give' } },
+    { name: 'to', value: { tag: 'players', val: [{ name: 'Steve' }] } },
+    { name: 'count', value: { tag: 'whole', val: 3 } },
+  ]
+  const { plugin, take } = await run(`export default {
+    commands: {
+      gems: {
+        forms: [
+          ['give', { to: 'players' }, { count: { whole: [1, 64] } }],
+          ['give', { to: 'players' }],
+          ['warp', { name: 'place', takes: { name: 'places' } }, { how: { choice: ['fast', 'slow'] } }],
+          [],
+        ],
+        run: ({ given, reply }) => reply(JSON.stringify(given)),
+      },
+    },
+  }`, { commandValues })
+  plugin.enable()
+  const word = name => ({ name, takes: { tag: 'word' } })
+  const to = { name: 'to', takes: { tag: 'players' } }
+  assert.deepEqual(take(), [
+    [
+      'registerCommand',
+      {
+        name: 'gems', description: '', usage: '', aliases: [], opLevel: 0, permission: undefined,
+        forms: [
+          [word('give'), to, { name: 'count', takes: { tag: 'whole', val: [1, 64] } }],
+          [word('give'), to],
+          [word('warp'), { name: 'place', takes: { tag: 'name', val: 'places' } }, { name: 'how', takes: { tag: 'choice', val: ['fast', 'slow'] } }],
+          [],
+        ],
+      },
+    ],
+  ])
+  assert.equal(plugin.events.onCommand({ tag: 'console' }, 'gems', ['give', '@a', '3']), 'allow')
+  assert.deepEqual(take().filter(([what]) => what !== 'commandValues'), [['reply', '{"give":"give","to":[{"name":"Steve"}],"count":3}']])
 })
 
 test('a plugin becomes a component, and its mistakes name its own lines', { timeout: 120_000 }, async () => {

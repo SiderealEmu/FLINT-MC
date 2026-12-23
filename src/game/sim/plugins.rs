@@ -478,6 +478,15 @@ impl Sim {
         self.plugins.perms = pl::perms::Permissions::load(self.cmd.admin.dir());
         self.plugins.perms.set_declared(declared);
         self.with_plugins(|rt, h| rt.enable_all(h));
+        self.cmd.fns.plugin_commands(self.plugins.quiet_tree());
+    }
+
+    /// Plugins have other commands: players and data packs' functions are told.
+    pub(super) fn plugin_commands_changed(&mut self) {
+        for id in self.players.all_ids().copied().collect::<Vec<_>>() {
+            self.send_commands(id);
+        }
+        self.cmd.fns.plugin_commands(self.plugins.quiet_tree());
     }
 
     /// Stop the plugins (shutdown). Worlds they want gone go, but for those in `in_use`.
@@ -508,9 +517,7 @@ impl Sim {
         self.plugins.end(rt);
         self.enter(level);
         if std::mem::take(&mut self.plugins.commands_changed) {
-            for id in self.players.all_ids().copied().collect::<Vec<_>>() {
-                self.send_commands(id);
-            }
+            self.plugin_commands_changed();
         }
         for q in std::mem::take(&mut self.plugins.queue) {
             match q {
@@ -531,6 +538,9 @@ impl Sim {
                     self.cmd.out = saved;
                 }
             }
+        }
+        if !self.cmd.for_plugins.is_empty() {
+            self.plugin_commands_waiting();
         }
         Some(r)
     }
@@ -1837,7 +1847,8 @@ impl Sim {
             return true;
         }
         let Some(cmd) = self.plugins.command(name) else { return false };
-        if who.is_some_and(|id| !self.may_use_plugin_command(id, &cmd)) {
+        // (One that says how it is written is read with the command tree, like the game's own.)
+        if !cmd.forms.is_empty() || who.is_some_and(|id| !self.may_use_plugin_command(id, &cmd)) {
             return false;
         }
         if self.plugins.busy() {
@@ -1845,16 +1856,10 @@ impl Sim {
             self.plugins.queue.push(Queued::Command(who, line.to_string()));
             return true;
         }
-        let sender = match who {
-            Some(id) => match self.api_player(id) {
-                Some(p) => CommandSender::Player(p),
-                None => return true,
-            },
-            None => CommandSender::Console,
-        };
-        let ok = self.with_plugins(|rt, h| rt.on_command(h, &cmd, sender, &args)).unwrap_or(true);
-        if !ok {
-            self.send_to(origin, Text::plain(format!("§cUsage: {}", cmd.usage)));
+        let src = who.map_or_else(|| Some(self.server_source(origin)), |id| self.player_source(id));
+        let Some(src) = src else { return true };
+        if let Err(e) = self.use_plugin_command(&cmd, &src, &args, Vec::new()) {
+            self.fail(&src, e.msg);
         }
         true
     }
@@ -1896,9 +1901,7 @@ impl Sim {
         self.plugins.replace(rt);
         self.with_plugins(|rt, h| rt.enable_all(h));
         if std::mem::take(&mut self.plugins.commands_changed) {
-            for id in self.players.all_ids().copied().collect::<Vec<_>>() {
-                self.send_commands(id);
-            }
+            self.plugin_commands_changed();
         }
         // To a plugin that just started, every chunk in play is new.
         let back = self.dim();
@@ -1916,8 +1919,8 @@ impl Sim {
         }
     }
 
-    /// Java tab completion inside a plugin command: where the last word starts (chars)
-    /// and the candidates. None when `line` (no `/`) is not one.
+    /// Java tab completion inside `/plugins`: where the last word starts (chars) and the
+    /// candidates. None when `line` (no `/`) is not one.
     pub(super) fn plugin_suggestions(&mut self, id: i32, line: &str) -> Option<(u32, Vec<(String, Option<Text>)>)> {
         let (name, rest) = line.split_once(' ')?;
         let mut args: Vec<String> = rest.split(' ').filter(|w| !w.is_empty()).map(String::from).collect();
@@ -1926,20 +1929,10 @@ impl Sim {
         }
         let last = args.last().cloned().unwrap_or_default();
         let start = (line.chars().count() - last.chars().count()) as u32;
-        let list: Vec<String> = if name == "plugins" && self.plugins.enabled {
-            self.plugins_words(id, &args)
-        } else {
-            let cmd = self.plugins.command(name)?;
-            if !self.may_use_plugin_command(id, &cmd) || !self.plugins.wants(Ev::Complete) || self.plugins.busy() {
-                return Some((start, Vec::new()));
-            }
-            let p = self.api_player(id)?;
-            self.with_plugins(|rt, h| rt.on_complete(h, &cmd, CommandSender::Player(p), &args)).unwrap_or_default()
-        };
-        // (`sadd` finds `minecraft:saddle`, as it does in the game's own commands.)
-        let typed = last.to_lowercase();
-        let fits = |s: &String| s.starts_with(&last) || s.contains(':') && crate::command::suggest::id_matches(&typed, s);
-        let mut list: Vec<String> = list.into_iter().filter(fits).collect();
+        if name != "plugins" || !self.plugins.enabled {
+            return None;
+        }
+        let mut list: Vec<String> = self.plugins_words(id, &args).into_iter().filter(|s| s.starts_with(&last)).collect();
         list.sort();
         list.dedup();
         Some((start, list.into_iter().map(|s| (s, None)).collect()))
@@ -2066,8 +2059,17 @@ impl pl::Host for Sim {
         p.send(Event::Cmd(Arc::new(CmdEvent::Title { kind: TitleKind::Title, text: Text::plain(title) })));
     }
 
-    fn console_reply(&mut self, msg: &str) {
-        self.cmd.out.push(strip_codes(msg));
+    fn reply(&mut self, _to: &CommandSender, msg: &str) {
+        self.plugin_reply(msg);
+    }
+
+    fn refuse(&mut self, why: &str) {
+        self.plugin_refuse(why);
+    }
+
+    fn set_command_names(&mut self, list: String, names: Vec<String>) {
+        let names = names.iter().map(|n| commands::quoted(n)).collect();
+        Arc::make_mut(&mut self.plugins.names).insert(list, Arc::new(names));
     }
 
     fn kick(&mut self, id: i32, reason: &str) {

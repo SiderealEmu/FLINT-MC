@@ -16,6 +16,8 @@ pub enum Parser {
     BlockPredicate,
     BlockState,
     Bool,
+    /// One of these words (plugin commands: clients are told of a word and its completions).
+    Choice(std::sync::Arc<[String]>),
     ColumnPos,
     Component,
     ContextFloatProvider(u32),
@@ -83,6 +85,10 @@ pub enum Suggest {
     SummonableEntities,
     PostEffects,
     Literal(Vec<String>),
+    /// The names in a list some plugin keeps (`gems:warps`).
+    Names(&'static str),
+    /// The plugin whose command it is says how a word goes on.
+    Plugin,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -93,7 +99,7 @@ pub enum Kind {
 }
 
 /// A node's name, for as long as the server runs: there are few, and each is kept once.
-fn kept(name: &str) -> &'static str {
+pub fn kept(name: &str) -> &'static str {
     static NAMES: parking_lot::Mutex<std::collections::BTreeSet<&'static str>> = parking_lot::Mutex::new(std::collections::BTreeSet::new());
     let mut names = NAMES.lock();
     if let Some(n) = names.get(name) {
@@ -117,6 +123,23 @@ pub struct Node {
     pub suggest: Option<Suggest>,
     /// What the command does (plugin commands; Bedrock shows it in its command list).
     pub description: Option<Box<str>>,
+    /// Works, but clients are not told of it (`/gems:find` where `/find` is the same).
+    pub hidden: bool,
+}
+
+impl Node {
+    /// The name of a plugin's command (or of `/plugins` and `/perm`).
+    pub fn of_plugin(&self) -> bool {
+        self.description.is_some()
+    }
+}
+
+/// One part of a way to write a plugin's command.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub name: &'static str,
+    pub kind: Kind,
+    pub suggest: Option<Suggest>,
 }
 
 /// A top-level command added to vanilla's (a plugin command).
@@ -126,6 +149,10 @@ pub struct Extra {
     /// Permission level needed.
     pub level: u8,
     pub description: String,
+    /// Clients are told of it.
+    pub shown: bool,
+    /// The ways to write it; none: it takes any text.
+    pub forms: std::sync::Arc<[Vec<Part>]>,
 }
 
 pub struct Tree {
@@ -324,7 +351,7 @@ impl Parser {
             Parser::Uuid => 59,
             Parser::Vec2 { .. } => 60,
             Parser::Vec3 { .. } => 61,
-            Parser::Word => 62,
+            Parser::Word | Parser::Choice(_) => 62,
         }
     }
 
@@ -387,6 +414,7 @@ impl Tree {
                 level: level_of(v.get("permissions")),
                 suggest,
                 description: None,
+                hidden: false,
             });
             if let Some(r) = v.get("redirect").and_then(Value::as_array) {
                 redirects.push((id, r.iter().filter_map(|x| x.as_str().map(String::from)).collect()));
@@ -436,20 +464,45 @@ impl Tree {
         }
     }
 
-    /// This tree with more top-level commands (plugin commands): each takes any text after
-    /// its name, which Java clients ask the server to complete. A vanilla command of the
-    /// same name is replaced.
+    /// This tree with more top-level commands (plugin commands): each is written in one of its
+    /// forms, or takes any text after its name, which Java clients ask the server to complete.
+    /// A vanilla command of the same name is replaced.
     pub fn with_extra(&self, extra: &[Extra]) -> Tree {
         let mut nodes = Vec::with_capacity(self.nodes.len() + 2 * extra.len());
         nodes.extend_from_slice(&self.nodes);
         let mut root = nodes[ROOT as usize].children.clone();
         for e in extra {
             root.retain(|&c| nodes[c as usize].name != e.name);
-            let arg = nodes.len() as u32;
-            nodes.push(Node { name: "args", kind: Kind::Argument(Parser::Greedy), children: Vec::new(), redirect: None, executable: true, level: e.level, suggest: Some(Suggest::AskServer), description: None });
-            let lit = nodes.len() as u32;
-            nodes.push(Node { name: kept(&e.name), kind: Kind::Literal, children: vec![arg], redirect: None, executable: true, level: e.level, suggest: None, description: Some(e.description.as_str().into()) });
-            root.push(lit);
+            let new = |name, kind, suggest| Node { name, kind, children: Vec::new(), redirect: None, executable: false, level: e.level, suggest, description: None, hidden: false };
+            let lit = nodes.len();
+            nodes.push(Node { executable: e.forms.is_empty(), description: Some(e.description.as_str().into()), hidden: !e.shown, ..new(kept(&e.name), Kind::Literal, None) });
+            if e.forms.is_empty() {
+                nodes[lit].children.push(lit as u32 + 1);
+                nodes.push(Node { executable: true, ..new("args", Kind::Argument(Parser::Greedy), Some(Suggest::Plugin)) });
+            }
+            for form in e.forms.iter() {
+                // Forms that begin alike share the nodes of what they have in common.
+                let mut at = lit;
+                for p in form {
+                    let same = |&c: &u32| {
+                        let n = &nodes[c as usize];
+                        n.name == p.name && n.kind == p.kind && n.suggest == p.suggest
+                    };
+                    let next = nodes[at].children.iter().copied().find(same).unwrap_or_else(|| {
+                        let id = nodes.len() as u32;
+                        nodes.push(new(p.name, p.kind.clone(), p.suggest.clone()));
+                        // Words before what is not one.
+                        let kids = nodes[at].children.clone();
+                        let words = kids.iter().filter(|&&c| nodes[c as usize].kind == Kind::Literal).count();
+                        let place = if p.kind == Kind::Literal { words } else { kids.len() };
+                        nodes[at].children.insert(place, id);
+                        id
+                    });
+                    at = next as usize;
+                }
+                nodes[at].executable = true;
+            }
+            root.push(lit as u32);
         }
         nodes[ROOT as usize].children = root;
         let mut t = Tree { nodes, literal_index: Vec::new(), arg_children: Vec::new() };
@@ -465,9 +518,9 @@ impl Tree {
         let level = nodes[gamerule as usize].level;
         for name in ["max_minecart_speed", "minecraft:max_minecart_speed"] {
             let value = nodes.len() as u32;
-            nodes.push(Node { name: "value", kind: Kind::Argument(Parser::Integer(Some(1), Some(1000))), children: Vec::new(), redirect: None, executable: true, level, suggest: None, description: None });
+            nodes.push(Node { name: "value", kind: Kind::Argument(Parser::Integer(Some(1), Some(1000))), children: Vec::new(), redirect: None, executable: true, level, suggest: None, description: None, hidden: false });
             let lit = nodes.len() as u32;
-            nodes.push(Node { name, kind: Kind::Literal, children: vec![value], redirect: None, executable: true, level, suggest: None, description: None });
+            nodes.push(Node { name, kind: Kind::Literal, children: vec![value], redirect: None, executable: true, level, suggest: None, description: None, hidden: false });
             nodes[gamerule as usize].children.push(lit);
         }
         let mut t = Tree { nodes, literal_index: Vec::new(), arg_children: Vec::new() };
@@ -511,7 +564,7 @@ impl Tree {
     /// The Java `commands` packet body for a player of this permission level: the nodes they
     /// may use, numbered breadth-first like vanilla's `ClientboundCommandsPacket`.
     pub fn java_packet(&self, level: u8) -> Vec<u8> {
-        let visible = |n: u32| self.nodes[n as usize].level <= level;
+        let visible = |n: u32| self.nodes[n as usize].level <= level && !self.nodes[n as usize].hidden;
         let mut ids: HashMap<u32, u32> = HashMap::new();
         let mut order: Vec<u32> = Vec::new();
         let mut queue = std::collections::VecDeque::from([ROOT]);
@@ -567,7 +620,7 @@ impl Tree {
                     p.write_props(&mut b);
                     if let Some(s) = &node.suggest {
                         match s {
-                            Suggest::AskServer => b.uvar(0),
+                            Suggest::AskServer | Suggest::Names(_) | Suggest::Plugin => b.uvar(0),
                             Suggest::AvailableSounds => b.uvar(1),
                             // (The client knows of no plugin's mobs: then the server is asked.)
                             Suggest::SummonableEntities if has_own_mobs() => b.uvar(0),
