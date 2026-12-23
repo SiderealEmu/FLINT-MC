@@ -3485,6 +3485,8 @@ fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse
 - A player has one form at a time. A new one closes the one before, whose plugin hears
   `Closed`. Closing a question counts as "no", and closing a menu with a single button
   counts as that button. A player who leaves the server answers nothing.
+- On Bedrock a form also closes the chest or menu that was open (`on_menu_close`), because
+  the game shows no form over one. Java shows it over the menu, which stays open.
 - Flint checks every answer against the form it showed: a button the form does not
   have, a choice outside the list, a number outside the slider or an answer to a form
   that is no longer open never reach the plugin. Text is cut at the field's length.

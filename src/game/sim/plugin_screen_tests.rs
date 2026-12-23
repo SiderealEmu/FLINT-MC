@@ -67,6 +67,32 @@ fn menu(title: &str) -> pl::Form {
     pl::Form::Buttons(pl::ButtonForm { title: title.into(), body: "Pick".into(), buttons: vec!["A".into(), "B".into()] })
 }
 
+/// A Bedrock game shows no form while a chest is open; Java shows it over the chest.
+#[test]
+fn a_form_closes_the_menu_before_it_on_bedrock() {
+    let mut s = sim("plugin_form_over_menu");
+    for edition in [Edition::Java, Edition::Bedrock] {
+        let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        s.players.get_mut(&id).unwrap().snap.edition = edition;
+        let shop = pl::ItemMenu { title: "Shop".into(), rows: 3, items: vec![], open: vec![], keeping: pl::MenuKeeping::GiveBack };
+        let number = s.show_menu("menus", id, shop).unwrap();
+        assert_eq!(s.plugin_menu(id), Some((number, "menus")));
+        drain(&mut rx);
+        s.show_form("menus", id, menu("Search")).unwrap();
+        let evs: Vec<&str> = drain(&mut rx)
+            .iter()
+            .filter_map(|e| match &**e {
+                Event::ScreenClosed { .. } => Some("menu closed"),
+                Event::Form { .. } => Some("form"),
+                _ => None,
+            })
+            .collect();
+        let bedrock = edition == Edition::Bedrock;
+        assert_eq!(evs, if bedrock { vec!["menu closed", "form"] } else { vec!["form"] });
+        assert_eq!(s.plugin_menu(id).is_none(), bedrock);
+    }
+}
+
 #[test]
 fn a_player_has_one_form_and_only_its_answers_count() {
     let mut s = sim("plugin_forms");

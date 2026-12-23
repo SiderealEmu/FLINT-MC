@@ -3582,7 +3582,9 @@ interface server {
 
     /// Ask a player something. The answer arrives as `on-form-response`, with the number
     /// this returns. A player has one form at a time: a new one closes the one before
-    /// (which is answered `closed`). An error says what is wrong with the form.
+    /// (which is answered `closed`). On Bedrock it also closes the chest or menu that was
+    /// open (`on-menu-close`); Java shows it over that. An error says what is wrong with
+    /// the form.
     show-form: func(player: s32, form: form) -> result<u32, string>;
     /// Close the form this plugin is showing the player (answered `closed`).
     close-form: func(player: s32);
