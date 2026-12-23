@@ -185,46 +185,29 @@ enum Slot<'a> {
     Written(&'a mut Chunk),
 }
 
-impl Area<'_> {
+impl LightView for Area<'_> {
     #[inline]
-    fn slot(&self, x: i32, z: i32) -> Option<usize> {
-        let (dx, dz) = ((x >> 4) - self.cx + 1, (z >> 4) - self.cz + 1);
-        if (0..3).contains(&dx) && (0..3).contains(&dz) { Some((dz * 3 + dx) as usize) } else { None }
-    }
-
-    #[inline]
-    fn chunk(&self, x: i32, z: i32) -> Option<&Chunk> {
-        match &self.slots[self.slot(x, z)?] {
+    fn chunk(&self, slot: usize) -> Option<&Chunk> {
+        match &self.slots[slot] {
             Slot::Away => None,
             Slot::Read(c) => Some(c),
             Slot::Written(c) => Some(c),
         }
     }
-}
-
-impl LightView for Area<'_> {
-    #[inline]
-    fn block(&self, x: i32, ly: i32, z: i32) -> Option<u16> {
-        self.chunk(x, z)?.block(x & 15, ly, z & 15)
-    }
-    #[inline]
-    fn light(&self, sky: bool, x: i32, ly: i32, z: i32) -> u8 {
-        self.chunk(x, z).map_or(0, |c| c.light(sky, x & 15, ly, z & 15))
-    }
-    #[inline]
-    fn set_light(&mut self, sky: bool, x: i32, ly: i32, z: i32, v: u8) {
-        let Some(i) = self.slot(x, z) else { return };
-        let slot = &mut self.slots[i];
+    fn chunk_mut(&mut self, slot: usize) -> &mut Chunk {
+        let slot = &mut self.slots[slot];
         if let Slot::Read(_) = slot {
             let Slot::Read(c) = std::mem::replace(slot, Slot::Away) else { unreachable!() };
             *slot = Slot::Written(Arc::make_mut(c));
         }
-        if let Slot::Written(c) = slot {
-            c.set_light(sky, x & 15, ly, z & 15, v);
-        }
+        let Slot::Written(c) = slot else { panic!("no chunk there") };
+        c
+    }
+    fn corner(&self) -> (i32, i32) {
+        (self.cx * 16, self.cz * 16)
     }
     fn column_top(&self, x: i32, z: i32) -> i32 {
-        self.chunk(x, z).map_or(i32::MAX, |c| {
+        self.slot(x, z).and_then(|i| self.chunk(i)).map_or(i32::MAX, |c| {
             // (`Chunk::set` keeps the heights; what stands elsewhere in the chunk costs nothing.)
             let top = c.heightmaps[chunk::HM_WORLD_SURFACE][((z & 15) << 4 | x & 15) as usize] as i32 + 16;
             #[cfg(test)]
@@ -234,12 +217,6 @@ impl LightView for Area<'_> {
             }
             top
         })
-    }
-    fn has_sky(&self) -> bool {
-        self.chunk(self.cx * 16, self.cz * 16).is_none_or(|c| c.dim.has_skylight())
-    }
-    fn lys(&self) -> Range<i32> {
-        self.chunk(self.cx * 16, self.cz * 16).expect("the middle is there").dim.light_ly()
     }
 }
 
@@ -298,7 +275,7 @@ mod tests {
             let mut chunks: Vec<Arc<Chunk>> = (0..9).map(|i| fresh(ChunkPos { x: at.x + i % 3 - 1, z: at.z + i / 3 - 1 })).collect();
             let mut area = Area { cx: at.x, cz: at.z, slots: [const { Slot::Away }; 9] };
             area.slots.iter_mut().zip(&mut chunks).for_each(|(s, c)| *s = Slot::Read(c));
-            light::relight_borders(&mut area, at.x, at.z);
+            light::relight_borders(&mut area);
             drop(area);
             let (want, have) = (&chunks[4], w.chunk_if_loaded(at).unwrap());
             for ly in want.dim.light_ly() {

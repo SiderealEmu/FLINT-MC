@@ -203,7 +203,7 @@ impl Sim {
     /// What things lean on there (`World::support`).
     #[inline]
     pub(super) fn sup(&self, p: P) -> u16 {
-        self.world.support(p[0], p[1], p[2])
+        self.world.support_near(&self.near, p[0], p[1], p[2])
     }
 
     /// Game time (ticks).

@@ -160,9 +160,26 @@ impl Packed {
             Form::Longs(d) => d,
             Form::Bricks(b) => return b.get(i) as u32,
         };
-        let per = 64 / self.bits as usize;
-        let mask = (1u64 << self.bits) - 1;
-        ((data[i / per] >> ((i % per) * self.bits as usize)) & mask) as u32
+        let (word, sh) = Self::place(self.bits, i);
+        (data[word] >> sh & ((1u64 << self.bits) - 1)) as u32
+    }
+    /// The word that value `i` is in, and how far up its bits are.
+    #[inline]
+    fn place(bits: u8, i: usize) -> (usize, usize) {
+        // Dividing by the values per word is what would take longest here, so this multiplies
+        // by one over it (right for all `i` below 2^26).
+        const ONE_OVER: [u64; 33] = {
+            let mut a = [0; 33];
+            let mut bits = 1;
+            while bits <= 32 {
+                a[bits] = (1 << 32) / (64 / bits as u64) + 1;
+                bits += 1;
+            }
+            a
+        };
+        let bits = bits as usize;
+        let word = (i as u64 * ONE_OVER[bits] >> 32) as usize;
+        (word, (i - word * (64 / bits)) * bits)
     }
     #[inline]
     pub fn set(&mut self, i: usize, v: u32) {
@@ -170,10 +187,9 @@ impl Packed {
             self.form = Form::Longs(self.longs().into_owned().into());
         }
         let Form::Longs(data) = &mut self.form else { unreachable!("laid out to be written to") };
-        let per = 64 / self.bits as usize;
         let mask = (1u64 << self.bits) - 1;
-        let sh = (i % per) * self.bits as usize;
-        let w = &mut data[i / per];
+        let (word, sh) = Self::place(self.bits, i);
+        let w = &mut data[word];
         *w = (*w & !(mask << sh)) | ((v as u64 & mask) << sh);
     }
     /// All of these values, each of which fits in `bits`.
@@ -411,6 +427,14 @@ impl Light {
             Light::Uniform(v) => Some(*v),
             Light::Array(a) => (a[0] & 15 == a[0] >> 4 && a[..128].iter().all(|&b| b == a[0])).then_some(a[0] & 15),
             Light::Bricks(b) => (1..256).all(|i| b.get(i) == b.get(0)).then(|| b.get(0) as u8),
+        }
+    }
+    /// All of them, two in a byte.
+    pub fn levels(&self) -> [u8; 2048] {
+        match self {
+            Light::Uniform(v) => [v << 4 | v; 2048],
+            Light::Array(a) => **a,
+            Light::Bricks(b) => *Self::array(b),
         }
     }
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -1008,6 +1032,16 @@ pub fn flat_template() -> Chunk {
 #[cfg(test)]
 mod ticking_tests {
     use super::*;
+
+    #[test]
+    fn packed_values_are_found_without_dividing() {
+        for bits in 1..=32u8 {
+            let per = 64 / bits as usize;
+            for i in (0..70_000).chain((1 << 26) - 1000..1 << 26) {
+                assert_eq!(Packed::place(bits, i), (i / per, i % per * bits as usize), "{bits} bits, value {i}");
+            }
+        }
+    }
 
     /// No layer with a block that takes random ticks may be missing from `ticking_layers`,
     /// or that block would stop growing.

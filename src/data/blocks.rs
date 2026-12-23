@@ -1556,6 +1556,7 @@ impl Rd {
     }
 }
 
+#[inline]
 pub fn registry() -> &'static Registry {
     static R: OnceLock<Registry> = OnceLock::new();
     R.get_or_init(|| {

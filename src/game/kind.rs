@@ -129,10 +129,22 @@ pub fn of_block(block: u16) -> Kind {
     table()[block as usize]
 }
 
+/// What redstone asks of every state: its block's behaviour, and its "power".
+fn states() -> &'static [(Kind, u8)] {
+    static T: OnceLock<Vec<(Kind, u8)>> = OnceLock::new();
+    T.get_or_init(|| (0..registry().state_count()).map(|s| (of_block(block(s as u16)), get_int(s as u16, "power") as u8)).collect())
+}
+
 /// The behaviour of a state's block.
 #[inline]
 pub fn of(state: u16) -> Kind {
-    table()[registry().block_index(state) as usize]
+    states()[state as usize].0
+}
+
+/// `get_int(state, "power")`: how much a wire, a target or the like carries.
+#[inline]
+pub fn power(state: u16) -> i32 {
+    states()[state as usize].1 as i32
 }
 
 /// A state's block index.
@@ -259,6 +271,15 @@ pub const DIR_NAMES: [&str; 6] = ["down", "up", "north", "south", "west", "east"
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn power_is_as_the_property_says() {
+        let r = registry();
+        for s in 0..r.state_count() as u16 {
+            assert_eq!(power(s), r.prop(s, "power").map_or(0, |v| v.parse().unwrap()), "state {s}");
+            assert_eq!(of(s), of_block(block(s)), "state {s}");
+        }
+    }
 
     #[test]
     fn props_fast_path() {
