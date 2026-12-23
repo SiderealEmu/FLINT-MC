@@ -768,9 +768,12 @@ fn write_waypoint(b: &mut Vec<u8>, m: &crate::game::command_out::WaypointMsg) {
     b.var(m.op as i32);
     b.bool(true);
     b.extend_from_slice(m.uuid.as_bytes());
-    let icon = m.body.as_ref().map(|(i, _)| i);
+    // Only a new waypoint's icon is read: an update takes the place alone from the packet
+    // (`TrackedWaypoint.update`), and what goes is found by its id. These go out for every
+    // player who moves to every other one, so the rest have the shortest icon there is.
+    let icon = m.body.as_ref().map(|(i, _)| i).filter(|_| m.op == 0);
     // Clients read an id without a namespace as `minecraft:`: a fifth of the packet.
-    b.str(icon.map_or("default", |i| i.style.strip_prefix("minecraft:").unwrap_or(&i.style)));
+    b.str(icon.map_or("a", |i| i.style.strip_prefix("minecraft:").unwrap_or(&i.style)));
     let color = icon.and_then(|i| i.color);
     b.bool(color.is_some());
     if let Some(c) = color {

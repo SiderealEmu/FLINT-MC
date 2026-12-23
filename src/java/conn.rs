@@ -373,6 +373,7 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
                 c.disconnect_login_json(serde_json::json!({ "translate": key, "with": [super::VERSION_NAME] })).await?;
                 return Ok(());
             }
+            crate::looks::settled().await;
             login(c, peer, cfg, game, shared, logging_in, dialled).await
         }
         _ => Err(err("bad intent")),
@@ -1453,9 +1454,9 @@ impl Play {
                                     Err(_) => break,
                                 }
                             }
-                            let (cx, cz, view) = (self.center.x, self.center.z, self.chunks_in_view());
+                            let view = self.chunks_in_view();
                             ready.retain(|p| view.has(*p, 0) && self.wants_chunk(*p));
-                            ready.sort_by_key(|p| (p.x - cx).pow(2) + (p.z - cz).pow(2));
+                            crate::world::view::nearest_first(&mut ready, self.center);
                             self.send_chunks(&ready);
                         }
                         Err(RecvError::Lagged(_)) => self.update_chunks(true),
