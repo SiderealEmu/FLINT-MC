@@ -3,10 +3,13 @@
 //! (`Sim.entities`) and everything in the mob store (`Sim.mobs`).
 
 use super::*;
-use crate::command::selector::{AdvancementCheck, Filter, Order, Target, in_range};
+use crate::command::selector::{AdvancementCheck, Filter, Order, Target, TypeName, in_range};
 use crate::game::mob::Mob;
 use crate::game::sim::sections::turn;
+use crate::game::sim::tagged::MOST;
 use crate::nbt::{Compound, Tag};
+use smallvec::SmallVec;
+use std::borrow::Cow;
 
 /// An entity as commands see it.
 #[derive(Clone, Debug)]
@@ -249,23 +252,42 @@ impl Sim {
     }
 
     /// Scoreboard tags (`/tag`, `Tags` in saves).
-    pub(in crate::game::sim) fn ent_tags(&self, id: i32) -> Vec<String> {
+    pub(in crate::game::sim) fn ent_tags(&self, id: i32) -> Cow<'_, [String]> {
         // (One that is gone keeps its tags: a snowball that hit is still asked about.)
         if let Some(m) = self.mobs.list.get(&id) {
-            return m.tags.clone();
+            return Cow::Borrowed(&m.tags);
         }
         match self.players.get(&id) {
-            Some(p) => player_tags(p).map(str::to_string).collect(),
-            None => self.entities.get(&id).and_then(|e| e.more.as_ref()).map_or_else(Vec::new, |m| m.tags.clone()),
+            Some(p) => player_tags(p).map(str::to_string).collect::<Vec<_>>().into(),
+            None => Cow::Borrowed(self.entities.get(&id).and_then(|e| e.more.as_ref()).map_or(&[], |m| &m.tags)),
         }
     }
 
-    pub(in crate::game::sim) fn set_ent_tags(&mut self, id: i32, tags: Vec<String>) {
-        if let Some(m) = self.mob_mut(id) {
-            m.tags = tags;
-            return;
+    /// Gives an entity of any level a scoreboard tag, or takes it away. Whether that changed
+    /// anything.
+    pub(in crate::game::sim) fn set_ent_tag(&mut self, id: i32, tag: &str, on: bool) -> bool {
+        if let Some(changed) = self.mobs.list.set_tag(id, tag, on).or_else(|| self.entities.set_tag(id, tag, on)) {
+            return changed;
         }
-        if let Some(p) = self.players.get_mut(&id) {
+        self.in_ent_level(id, |s| {
+            let mut tags = s.ent_tags(id).into_owned();
+            if tags.iter().any(|t| t == tag) == on || on && tags.len() >= MOST {
+                return false;
+            }
+            if on {
+                tags.push(tag.to_string());
+            } else {
+                tags.retain(|t| t != tag);
+            }
+            s.set_ent_tags(id, tags);
+            true
+        })
+    }
+
+    fn set_ent_tags(&mut self, id: i32, tags: Vec<String>) {
+        if let Some(m) = self.mobs.list.get_mut(&id) {
+            m.tags = tags.into();
+        } else if let Some(p) = self.players.get_mut(&id) {
             if tags.is_empty() {
                 p.extra.remove("Tags");
             } else {
@@ -276,7 +298,7 @@ impl Sim {
         } else if let Some(e) = self.entities.get_mut(&id)
             && !(tags.is_empty() && e.more.is_none())
         {
-            e.more_mut().tags = tags;
+            e.more_mut().tags = tags.into();
         }
     }
 
@@ -301,6 +323,12 @@ impl Sim {
     /// distance (and UUIDs) look in every level, as vanilla's do: the ids may then name
     /// entities in other levels (`ent_level`, `in_ent_level`).
     pub(in crate::game::sim) fn select(&mut self, sel: &Selector, src: &Source) -> CResult<Vec<i32>> {
+        if sel.is_source()
+            && let Some(id) = src.entity
+            && self.seen(id).is_some()
+        {
+            return Ok(vec![id]);
+        }
         // `@s`: the source entity, looked at in its own level.
         if sel.current && matches!(sel.target, Target::Selector(_)) {
             return match src.entity {
@@ -375,13 +403,13 @@ impl Sim {
         }
         // The types it can only be, by the options that say so.
         if let Some(ty) = &sel.only_type {
-            l.only(std::slice::from_ref(&crate::command::reader::short_id(ty).to_string()), true);
+            l.only_type(ty);
         }
         for f in &sel.filters {
             if let Filter::TypeTag(tag, inv) = f {
                 let tag = crate::data::entity_tags::get(tag);
                 if !inv {
-                    l.only(tag.names(), false);
+                    l.only(tag.names().iter().filter_map(|n| mob::types::by_name(n)).collect(), false);
                 }
                 l.tags.push(tag);
             }
@@ -414,15 +442,20 @@ impl Sim {
             let room = look.limit - found.len();
             return found.extend(players.into_iter().take(room).map(hit));
         }
+        let list = &self.mobs.list;
+        let tag = look.sel.filters.iter().filter_map(|f| if let Filter::Tag(t, false) = f { Some(t.as_str()).filter(|t| !t.is_empty()) } else { None }).min_by_key(|t| list.tag_count(t));
         if let Some(area) = &look.area {
-            let near = self.seen_near(area, players, look.lights, !matches!(look.mobs, Kinds::None));
+            let near = self.seen_near(area, players, look.lights, &look.mobs, tag);
             let room = look.limit - found.len();
             return found.extend(near.into_iter().filter(|e| self.matches(look, *e)).take(room).map(hit));
         }
         // Players and light entities that match, and the mobs in between.
         let mut few = players;
         if look.lights {
-            few.extend(self.entities.values().map(Seen::Light).filter(|e| self.matches(look, *e)));
+            match tag.filter(|t| self.entities.tag_count(t) < self.entities.len()) {
+                Some(t) => few.extend(self.entities.with_tag(t).into_iter().map(Seen::Light).filter(|e| self.matches(look, *e))),
+                None => few.extend(self.entities.values().map(Seen::Light).filter(|e| self.matches(look, *e))),
+            }
             few.sort_unstable_by_key(|e| e.place());
         }
         let mut few = few.into_iter().peekable();
@@ -437,9 +470,14 @@ impl Sim {
             }
             found.len() < look.limit
         };
-        let list = &self.mobs.list;
+        let of_kinds = match &look.mobs {
+            Kinds::None => 0,
+            Kinds::All => list.len(),
+            Kinds::Some(tys) => tys.iter().map(|&t| list.sections.of_kind(t).len()).sum(),
+        };
         match &look.mobs {
             Kinds::None => true,
+            _ if let Some(t) = tag.filter(|t| list.tag_count(t) < of_kinds) => list.with_tag(t).into_iter().all(|m| mob(m)),
             Kinds::All => list.values().filter(|m| !m.removed).all(|m| mob(m)),
             Kinds::Some(tys) if tys.len() == 1 => list.of_kind(tys[0]).all(|m| mob(m)),
             Kinds::Some(tys) => {
@@ -454,15 +492,19 @@ impl Sim {
 
     /// These players and the active level's light entities and mobs whose box touches `area`,
     /// in the order vanilla finds them (`Level.getEntities`).
-    fn seen_near<'a>(&'a self, area: &Aabb, players: Vec<Seen<'a>>, lights: bool, mobs: bool) -> Vec<Seen<'a>> {
+    /// With a `tag` those without it may be missing.
+    fn seen_near<'a>(&'a self, area: &Aabb, players: Vec<Seen<'a>>, lights: bool, mobs: &Kinds, tag: Option<&str>) -> Vec<Seen<'a>> {
         let mut near = players;
         if lights {
-            near.extend(self.entities.near(area).into_iter().map(Seen::Light));
+            near.extend(self.entities.near_that(area, tag, |_| true).into_iter().map(Seen::Light));
         }
         let several = !near.is_empty();
-        if mobs {
-            near.extend(self.mobs.list.near(area).into_iter().map(|m| Seen::Mob(m)));
-        }
+        let mobs = match mobs {
+            Kinds::None => Vec::new(),
+            Kinds::All => self.mobs.list.near_that(area, tag, |_| true),
+            Kinds::Some(tys) => self.mobs.list.near_that(area, tag, |m| tys.contains(&m.ty)),
+        };
+        near.extend(mobs.into_iter().map(|m| Seen::Mob(m)));
         if several {
             near.sort_by_cached_key(|e| e.turn());
         }
@@ -474,7 +516,7 @@ impl Sim {
     pub(in crate::game::sim) fn ents_near(&self, area: &Aabb, players: bool) -> Vec<i32> {
         let mut here: Vec<Seen> = if players { self.players.values().filter(|p| p.bb().intersects(area)).map(Seen::Player).collect() } else { Vec::new() };
         here.sort_unstable_by_key(|e| e.place());
-        self.seen_near(area, here, true, true).iter().map(|e| e.id()).collect()
+        self.seen_near(area, here, true, &Kinds::All, None).iter().map(|e| e.id()).collect()
     }
 
     /// Whether an entity is one a selector means.
@@ -483,12 +525,13 @@ impl Sim {
         if sel.alive_only && !e.alive() {
             return false;
         }
-        if let Some(ty) = &sel.only_type
-            && crate::command::reader::short_id(ty) != crate::command::reader::short_id(e.kind())
-        {
+        if sel.only_type.as_ref().is_some_and(|ty| !e.is(ty)) {
             return false;
         }
-        if look.area.as_ref().is_some_and(|a| !e.bb().intersects(a)) {
+        // (`seen_near` finds nothing else.)
+        if let Seen::Player(p) = e
+            && look.area.as_ref().is_some_and(|a| !p.bb().intersects(a))
+        {
             return false;
         }
         if let Some((lo, hi)) = &sel.distance {
@@ -504,14 +547,14 @@ impl Sim {
             return false;
         }
         let rot = e.rot();
-        if sel.rot_x.is_some_and(|(lo, hi)| !wrapped_in(lo, hi, wrap_degrees(rot[1]))) || sel.rot_y.is_some_and(|(lo, hi)| !wrapped_in(lo, hi, wrap_degrees(rot[0]))) {
+        if !turned_to(&sel.rot_x, rot[1]) || !turned_to(&sel.rot_y, rot[0]) {
             return false;
         }
         // The quick questions first: one no is enough.
         let mut tags = look.tags.iter();
         sel.filters.iter().all(|f| match f {
             Filter::Gamemode(g, inv) => player.is_some_and(|p| (p.gamemode == *g) != *inv),
-            Filter::Type(ty, inv) => (crate::command::reader::short_id(ty) == crate::command::reader::short_id(e.kind())) != *inv,
+            Filter::Type(ty, inv) => e.is(ty) != *inv,
             Filter::TypeTag(_, inv) => tags.next().is_some_and(|t| t.has(e.ty())) != *inv,
             Filter::Tag(tag, inv) => e.has_tag(tag) != *inv,
             _ => true,
@@ -526,12 +569,11 @@ impl Sim {
             Filter::Team(team, inv) => (self.entity_team(id).map_or("", |t| t.name.as_str()) == team) != *inv,
             Filter::Nbt(c, inv) => self.ent_compare_nbt(id).is_some_and(|a| look.has_nbt(c, a)) != *inv,
             Filter::Scores(list) => {
-                let mut buf = uuid::Uuid::encode_buffer();
-                let holder: &str = match e {
-                    Seen::Player(p) => &p.snap.name,
-                    _ => e.uuid().hyphenated().encode_lower(&mut buf),
+                let holder = match e {
+                    Seen::Player(p) => Holder::Name(p.snap.name.clone()),
+                    _ => Holder::Entity(e.uuid()),
                 };
-                list.iter().all(|(obj, range)| self.score_of(holder, obj).is_some_and(|v| in_range(range, v as i64)))
+                list.iter().all(|(obj, range)| self.score_of(&holder, obj).is_some_and(|v| in_range(range, v as i64)))
             }
             Filter::Advancements(list) => {
                 matches!(e, Seen::Player(_))
@@ -548,7 +590,7 @@ impl Sim {
             Filter::Predicate(name, inv) => {
                 let ctx = super::predicate::LootCtx { this: Some(id), origin: Some(e.pos()), ..Default::default() };
                 // A predicate that does not exist fails, negated or not.
-                crate::game::predicate::registry_has("predicate", name) && self.test_cond(&crate::game::predicate::Cond::Ref(name.clone()), &ctx, 0) != *inv
+                crate::game::predicate::CONDITIONS.get(name).is_some_and(|c| self.test_cond(&c, &ctx, 1) != *inv)
             }
             _ => true,
         }
@@ -572,11 +614,16 @@ impl Sim {
     }
 
     /// The name an entity has on the scoreboard (player name or UUID).
-    pub(in crate::game::sim) fn score_name(&self, id: i32) -> String {
-        match self.players.get(&id) {
-            Some(p) => p.snap.name.to_string(),
-            None => self.ent(id).map(|e| e.uuid.to_string()).unwrap_or_default(),
-        }
+    pub(in crate::game::sim) fn score_name(&self, id: i32) -> Holder {
+        self.holder_here(id).unwrap_or_else(|| Holder::of(""))
+    }
+
+    /// The same, if it is a player or in the active level.
+    pub(in crate::game::sim) fn holder_here(&self, id: i32) -> Option<Holder> {
+        self.seen(id).map(|e| match e {
+            Seen::Player(p) => Holder::Name(p.snap.name.clone()),
+            _ => Holder::Entity(e.uuid()),
+        })
     }
 
     // ---------- argument helpers (vanilla EntityArgument getters) ----------
@@ -721,8 +768,16 @@ impl Seen<'_> {
             Seen::Mob(m) => mob_type_id(m.ty),
         }
     }
-    fn kind(&self) -> &'static str {
-        if let Seen::Mob(m) = self { m.kind_id() } else { self.ty() }
+    /// Whether it is of a type. (A plugin's mob is not of the one it is made from.)
+    fn is(&self, ty: &TypeName) -> bool {
+        use mob::types_gen::id;
+        let is = match self {
+            Seen::Player(_) => id::PLAYER,
+            Seen::Light(e) => e.ty(),
+            Seen::Mob(m) if m.own.is_none() => m.ty,
+            Seen::Mob(m) => return m.kind_id() == ty.id,
+        };
+        ty.ty == Some(is)
     }
     fn alive(&self) -> bool {
         match self {
@@ -772,7 +827,7 @@ enum Kinds {
     None,
     All,
     /// Of these types.
-    Some(Vec<u16>),
+    Some(SmallVec<[u16; 4]>),
 }
 
 /// A selector as it is used by one source: whom to look at, and what to ask.
@@ -794,18 +849,20 @@ struct Look<'a> {
 }
 
 impl Look<'_> {
-    /// It can only be of these types (ids without `minecraft:`). `kinds`: one of them may be
-    /// that of a plugin's mob, which is one of some other type.
-    fn only(&mut self, names: &[String], kinds: bool) {
-        self.players &= names.iter().any(|n| n == "player");
-        self.lights &= names.iter().any(|n| matches!(n.as_str(), "item" | "experience_orb" | "falling_block" | "tnt"));
-        let mut tys = Vec::with_capacity(names.len());
-        for n in names {
-            match mob::types::by_name(n) {
-                Some(t) => tys.push(t),
-                None if kinds && n.contains(':') => return,
-                None => {}
-            }
+    /// It can only be of this type.
+    fn only_type(&mut self, ty: &TypeName) {
+        // (A plugin's mob is of some other type besides.)
+        let own = ty.ty.is_none() && ty.id.contains(':');
+        self.only(ty.ty.into_iter().collect(), own);
+    }
+
+    /// It can only be of these types, or a plugin's mob.
+    fn only(&mut self, tys: SmallVec<[u16; 4]>, own: bool) {
+        use mob::types_gen::id;
+        self.players &= tys.contains(&id::PLAYER);
+        self.lights &= tys.iter().any(|t| matches!(*t, id::ITEM | id::EXPERIENCE_ORB | id::FALLING_BLOCK | id::TNT));
+        if own {
+            return;
         }
         match &mut self.mobs {
             Kinds::None => {}
@@ -844,12 +901,12 @@ impl Look<'_> {
     }
 }
 
-/// Vanilla `WrappedMinMaxBounds.matches`: a min above the max wraps around.
-fn wrapped_in(lo: Option<f32>, hi: Option<f32>, v: f32) -> bool {
-    match (lo, hi) {
-        (Some(l), Some(h)) if l > h => v >= l || v <= h,
-        _ => lo.is_none_or(|l| v >= l) && hi.is_none_or(|h| v <= h),
-    }
+/// `createRotationPredicate`: an end that is not given is 0 or 359 (so -1), and a range that
+/// ends below its start goes round.
+fn turned_to(range: &Option<(Option<f32>, Option<f32>)>, v: f32) -> bool {
+    let Some((lo, hi)) = range else { return true };
+    let (lo, hi, v) = (wrap_degrees(lo.unwrap_or(0.0)), wrap_degrees(hi.unwrap_or(359.0)), wrap_degrees(v));
+    if lo > hi { v >= lo || v <= hi } else { v >= lo && v <= hi }
 }
 
 /// An item stack's name (`getHoverName`): the custom one, a written book's title or the

@@ -14,7 +14,7 @@ impl Sim {
             };
             let (tn, vn) = (self.display_name(target), self.display_name(vehicle));
             self.stop_riding(target);
-            self.ok(src, Text::tr("commands.ride.dismount.success", vec![tn, vn]), true);
+            ok!(self, src, Text::tr("commands.ride.dismount.success", vec![tn, vn]), true);
             return Ok(1);
         }
         // `mount`
@@ -36,7 +36,7 @@ impl Sim {
             return Err(CmdError::tr("commands.ride.mount.failure.generic", vec![self.display_name(target), self.display_name(vehicle)]));
         }
         let (tn, vn) = (self.display_name(target), self.display_name(vehicle));
-        self.ok(src, Text::tr("commands.ride.mount.success", vec![tn, vn]), true);
+        ok!(self, src, Text::tr("commands.ride.mount.success", vec![tn, vn]), true);
         Ok(1)
     }
 }

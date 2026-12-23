@@ -102,7 +102,7 @@ func finish(w *bufio.Writer, all []Diff, exp *Expected, full bool) int {
 }
 
 func usage() {
-	fmt.Println("usage: bedrock_diff run -flint <binary> [-bds <dir>] [-only names] [-out dir] [-expected file]\n       bedrock_diff report [-out dir] [-expected file]\n       bedrock_diff load -flint <binary> [-players 30] [-mobs 200] [-kinds cow,pig] [-seconds 20]\n       bedrock_diff watch -url <url> -rcon <host:port> -password <password> [-at \"x y z\"] command...\n       bedrock_diff hands -url <url> [-name Clicker]\n       bedrock_diff list")
+	fmt.Println("usage: bedrock_diff run -flint <binary> [-bds <dir>] [-only names] [-out dir] [-expected file]\n       bedrock_diff report [-out dir] [-expected file]\n       bedrock_diff load -flint <binary> [-players 30] [-mobs 200] [-kinds cow,pig] [-walk] [-seconds 20]\n       bedrock_diff watch -url <url> -rcon <host:port> -password <password> [-at \"x y z\"] command...\n       bedrock_diff hands -url <url> [-name Clicker]\n       bedrock_diff list")
 	os.Exit(2)
 }
 

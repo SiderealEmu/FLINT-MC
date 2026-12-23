@@ -31,8 +31,7 @@ impl Sim {
             tr.track(id, n);
         }
         let key = if give { "give" } else { "take" };
-        let zero = CmdError::key(&format!("commands.recipe.{key}.failed"));
-        self.respond(src, &tr, true, true, Some(zero), |n, v| Text::tr(&format!("commands.recipe.{key}.success.single"), vec![t(v), n]), |c, v| Text::tr(&format!("commands.recipe.{key}.success.multiple"), vec![t(v), t(c)]))
+        self.respond(src, &tr, true, true, Some(&format!("commands.recipe.{key}.failed")), |n, v| Text::tr(&format!("commands.recipe.{key}.success.single"), vec![t(v), n]), |c, v| Text::tr(&format!("commands.recipe.{key}.success.multiple"), vec![t(v), t(c)]))
     }
 
     /// The player learned or forgot these. Learning counts for advancements at once: a recipe

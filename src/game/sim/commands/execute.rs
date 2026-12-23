@@ -5,11 +5,12 @@ use super::*;
 use crate::command::args::ScoreHolder;
 use crate::command::selector::in_range;
 use crate::nbt::Tag;
+use smallvec::smallvec;
 
 /// Where `execute store` puts a result.
 #[derive(Clone, Debug)]
 pub(in crate::game::sim) enum StoreTarget {
-    Score { holders: Vec<String>, objective: String },
+    Score { holders: Holders, objective: String },
     Bossbar { id: String, max: bool },
     Nbt { target: super::data::DataTarget, path: crate::command::args::NbtPath, ty: &'static str, scale: f64 },
     /// The running command block counts its successes (`BaseCommandBlock.performCommand`).
@@ -23,113 +24,59 @@ pub(in crate::game::sim) struct Store {
     pub target: StoreTarget,
 }
 
-/// A stage's node names, with `execute` first whether or not the stage began there.
-fn exec_path<'a>(a: &Args<'a>) -> Vec<&'a str> {
-    let mut p = a.path();
-    if p.first() == Some(&"execute") {
-        p.remove(0);
-    }
-    p
-}
-
-/// Whether a stage is one of vanilla's fork nodes (as, at, positioned as, rotated as, facing
-/// entity, on, and conditions before the end): from there on, a failing branch is
-/// silent, even when only one source is left.
-pub(super) fn is_fork(tree: &Tree, st: &Stage) -> bool {
-    if st.command(tree) != "execute" {
-        return false;
-    }
-    let p = exec_path(&Args { st, tree });
-    match p.first().copied().unwrap_or("") {
-        "as" | "at" | "on" | "if" | "unless" => true,
-        "positioned" | "rotated" => p.get(1) == Some(&"as"),
-        "facing" => p.get(1) == Some(&"entity"),
-        _ => false,
-    }
-}
-
-/// What a stage before the last is to the runner of commands.
-pub(super) enum Step {
-    /// Nothing of its own: `run`, or another name for a command.
-    Pass,
-    /// `return run`.
-    Return,
-    /// `if function`, which runs commands itself.
-    Functions,
-    /// One that counts as a command run and is held to `max_command_forks`.
-    Modifier,
-}
-
-pub(super) fn step(tree: &Tree, st: &Stage) -> Step {
-    match st.command(tree) {
-        "execute" => {}
-        "return" => return Step::Return,
-        _ => return Step::Pass,
-    }
-    let p = exec_path(&Args { st, tree });
-    match (p.first().copied().unwrap_or("run"), p.get(1).copied()) {
-        ("run", _) => Step::Pass,
-        ("if" | "unless", Some("function")) => Step::Functions,
-        _ => Step::Modifier,
-    }
+/// The names of an `execute` stage's nodes, without `execute` itself.
+fn exec_path<'a>(a: &Args<'a>) -> &'a [&'static str] {
+    &a.path()[1..]
 }
 
 impl Sim {
-    /// Apply one non-final stage to a source: an alias passes it through; an `execute` part
-    /// turns it into zero or more sources.
-    pub(super) fn modify(&mut self, tree: &Tree, st: &Stage, src: Source) -> CResult<Vec<Source>> {
+    /// Apply a part of `execute` to a source: zero or more sources come of it.
+    pub(super) fn modify(&mut self, tree: &Tree, st: &Stage, mut src: Source, out: &mut Vec<Source>) -> CResult<()> {
         // Conditions and selectors look at the source's dimension.
         self.enter(src.dim);
-        match st.command(tree) {
-            "execute" => {}
-            // `return run ...`: the rest of the chain hands its result to the function.
-            "return" => return Ok(vec![Source { returning: true, ..src }]),
-            _ => return Ok(vec![src]),
-        }
         let a = Args { st, tree };
         let p = exec_path(&a);
         match p.first().copied().unwrap_or("") {
-            "run" => Ok(vec![src]),
             "as" => {
                 let ids = self.arg_entities_opt(&a, "targets", &src)?;
-                Ok(ids.into_iter().map(|id| Source { entity: Some(id), ..src.clone() }).collect())
+                out.extend(ids.into_iter().map(|id| Source { entity: Some(id), ..src.clone() }));
             }
             "at" => {
                 // Vanilla `at` also takes the entity's level.
                 let ids = self.arg_entities_opt(&a, "targets", &src)?;
-                Ok(ids
-                    .into_iter()
-                    .filter_map(|id| {
-                        let e = self.ent_anywhere(id)?;
-                        Some(Source { pos: e.pos, rot: e.rot, dim: self.ent_level(id).unwrap_or(src.dim), ..src.clone() })
-                    })
-                    .collect())
+                for id in ids {
+                    if let Some((pos, rot)) = self.place_anywhere(id) {
+                        out.push(Source { pos, rot, dim: self.ent_level(id).unwrap_or(src.dim), ..src.clone() });
+                    }
+                }
             }
             "positioned" => match p.get(1).copied() {
                 Some("as") => {
                     let ids = self.arg_entities_opt(&a, "targets", &src)?;
-                    Ok(ids.into_iter().filter_map(|id| self.ent_anywhere(id)).map(|e| Source { pos: e.pos, ..src.clone() }).collect())
+                    out.extend(ids.into_iter().filter_map(|id| self.place_anywhere(id)).map(|(pos, _)| Source { pos, ..src.clone() }));
                 }
                 Some("over") => {
-                    let Some(Arg::Enum(kind)) = a.get("heightmap") else { return Ok(Vec::new()) };
+                    let Some(Arg::Enum(kind)) = a.get("heightmap") else { return Ok(()) };
                     let kind = crate::world::chunk::HM_NAMES.iter().position(|n| n.eq_ignore_ascii_case(kind)).unwrap_or(0);
                     let (x, z) = (src.pos[0].floor() as i32, src.pos[2].floor() as i32);
                     let y = self.world.with_loaded_chunk(crate::world::ChunkPos::of_block(x, z), |c| c.top(kind, x, z)).ok_or_else(|| CmdError::key("argument.pos.unloaded"))?;
-                    Ok(vec![Source { pos: [src.pos[0], y as f64, src.pos[2]], ..src }])
+                    src.pos[1] = y as f64;
+                    out.push(src);
                 }
                 _ => {
-                    let pos = self.arg_pos(&a, "pos", &src)?;
-                    Ok(vec![Source { pos, eyes: false, ..src }])
+                    src.pos = self.arg_pos(&a, "pos", &src)?;
+                    src.eyes = false;
+                    out.push(src);
                 }
             },
             "rotated" => match p.get(1).copied() {
                 Some("as") => {
                     let ids = self.arg_entities_opt(&a, "targets", &src)?;
-                    Ok(ids.into_iter().filter_map(|id| self.ent_anywhere(id)).map(|e| Source { rot: e.rot, ..src.clone() }).collect())
+                    out.extend(ids.into_iter().filter_map(|id| self.place_anywhere(id)).map(|(_, rot)| Source { rot, ..src.clone() }));
                 }
                 _ => {
-                    let rot = self.arg_rot(&a, "rot", &src).unwrap_or(src.rot);
-                    Ok(vec![Source { rot, ..src }])
+                    src.rot = self.arg_rot(&a, "rot", &src).unwrap_or(src.rot);
+                    out.push(src);
                 }
             },
             "facing" => {
@@ -137,68 +84,78 @@ impl Sim {
                 if p.get(1) == Some(&"entity") {
                     let ids = self.arg_entities_opt(&a, "targets", &src)?;
                     let eyes = matches!(a.get("anchor"), Some(Arg::Anchor(true)));
-                    Ok(ids
-                        .into_iter()
-                        .filter_map(|id| self.ent_anywhere(id))
-                        .map(|e| {
-                            let to = [e.pos[0], e.pos[1] + if eyes { e.eye } else { 0.0 }, e.pos[2]];
-                            Source { rot: entity::look_at(from, to), ..src.clone() }
-                        })
-                        .collect())
+                    out.extend(ids.into_iter().filter_map(|id| self.ent_anywhere(id)).map(|e| {
+                        let to = [e.pos[0], e.pos[1] + if eyes { e.eye } else { 0.0 }, e.pos[2]];
+                        Source { rot: entity::look_at(from, to), ..src.clone() }
+                    }));
                 } else {
                     let to = self.arg_pos(&a, "pos", &src)?;
-                    Ok(vec![Source { rot: entity::look_at(from, to), ..src }])
+                    src.rot = entity::look_at(from, to);
+                    out.push(src);
                 }
             }
             "align" => {
-                let Some(Arg::Swizzle(axes)) = a.get("axes") else { return Ok(vec![src]) };
-                let mut pos = src.pos;
-                for (i, bit) in [1u8, 2, 4].iter().enumerate() {
-                    if axes & bit != 0 {
-                        pos[i] = pos[i].floor();
+                if let Some(Arg::Swizzle(axes)) = a.get("axes") {
+                    for (i, bit) in [1u8, 2, 4].iter().enumerate() {
+                        if axes & bit != 0 {
+                            src.pos[i] = src.pos[i].floor();
+                        }
                     }
                 }
-                Ok(vec![Source { pos, ..src }])
+                out.push(src);
             }
             "anchored" => {
-                let eyes = matches!(a.get("anchor"), Some(Arg::Anchor(true)));
-                Ok(vec![Source { eyes, ..src }])
+                src.eyes = matches!(a.get("anchor"), Some(Arg::Anchor(true)));
+                out.push(src);
             }
             "in" => {
                 let name = a.str("dimension").unwrap_or("minecraft:overworld");
                 let Some(dim) = crate::world::dim::Dim::from_key(name) else { return Err(CmdError::tr("argument.dimension.invalid", vec![t(name)])) };
                 // `withLevel`: eight blocks of the overworld are one of the Nether.
                 let scale = src.dim.coordinate_scale() / dim.coordinate_scale();
-                let pos = if dim == src.dim { src.pos } else { [src.pos[0] * scale, src.pos[1], src.pos[2] * scale] };
-                Ok(vec![Source { dim, pos, ..src }])
+                if dim != src.dim {
+                    (src.pos[0], src.pos[2], src.dim) = (src.pos[0] * scale, src.pos[2] * scale, dim);
+                }
+                out.push(src);
             }
             "on" => {
                 // `createRelationOperations`: the source entity becomes each related entity
                 // that is still there (position and rotation stay).
-                let Some(me) = src.entity else { return Ok(Vec::new()) };
+                let Some(me) = src.entity else { return Ok(()) };
                 // In the source entity's own level (the relation and its entities are there).
                 let ids = self.in_ent_level(me, |s| {
                     let ids = s.relation(me, p.get(1).copied().unwrap_or(""));
                     ids.into_iter().filter(|&id| s.present(id)).collect::<Vec<i32>>()
                 });
-                Ok(ids.into_iter().map(|id| Source { entity: Some(id), ..src.clone() }).collect())
+                out.extend(ids.into_iter().map(|id| Source { entity: Some(id), ..src.clone() }));
             }
             // `spawnEntityAndRedirect`: position and rotation stay the source's.
-            "summon" => Ok(self.summon_from(&a, &src)?.map(|id| Source { entity: Some(id), ..src }).into_iter().collect()),
+            "summon" => out.extend(self.summon_from(&a, &src)?.map(|id| Source { entity: Some(id), ..src })),
             "if" | "unless" => {
                 let want = p[0] == "if";
                 let n = self.condition(&a, &p[1..], &src)?;
-                Ok(if (n > 0) == want { vec![src] } else { Vec::new() })
+                if (n > 0) == want {
+                    out.push(src);
+                }
             }
             "store" => {
                 let store = self.store_target(&a, &p[1..], &src)?;
-                let mut s = src;
-                s.stores.push(store);
-                Ok(vec![s])
+                src.stores.push(store);
+                out.push(src);
             }
-            other => Err(CmdError::new(Text::plain(format!("execute {other} is not available on Flint yet")))),
+            other => return Err(CmdError::new(Text::plain(format!("execute {other} is not available on Flint yet")))),
         }
+        Ok(())
     }
+
+    /// Where an entity in any level is, and its turn (yaw, pitch).
+    fn place_anywhere(&mut self, id: i32) -> Option<([f64; 3], [f32; 2])> {
+        if let Some(m) = self.mobs.list.get(&id) {
+            return Some((m.pos, [m.yaw, m.pitch]));
+        }
+        self.ent_anywhere(id).map(|e| (e.pos, e.rot))
+    }
+
 
     /// Not removed (`!isRemoved()`).
     fn present(&self, id: i32) -> bool {
@@ -264,10 +221,10 @@ impl Sim {
             });
         }
         if counts && want {
-            self.ok(src, Text::tr("commands.execute.conditional.pass_count", vec![t(n)]), false);
+            ok!(self, src, Text::tr("commands.execute.conditional.pass_count", vec![t(n)]), false);
             Ok(n)
         } else {
-            self.ok(src, Text::key("commands.execute.conditional.pass"), false);
+            ok!(self, src, Text::key("commands.execute.conditional.pass"), false);
             Ok(1)
         }
     }
@@ -328,17 +285,15 @@ impl Sim {
             }
             "score" => {
                 let target = self.score_holder_one(a, "target", src)?;
-                let tobj = a.str("targetObjective").unwrap_or("").to_string();
-                self.objective_exists(&tobj)?;
-                let Some(tv) = self.score_of(&target, &tobj) else { return Ok(0) };
+                let at = self.objective_at(a, "targetObjective")?;
+                let Some(tv) = self.cmd.scores.objectives[at].scores.get(&target).map(|s| s.value) else { return Ok(0) };
                 if p.get(3) == Some(&"matches") || p.contains(&"matches") {
                     let Some(Arg::IntRange(r)) = a.get("range") else { return Ok(0) };
                     return Ok(in_range(r, tv as i64) as i32);
                 }
                 let source = self.score_holder_one(a, "source", src)?;
-                let sobj = a.str("sourceObjective").unwrap_or("").to_string();
-                self.objective_exists(&sobj)?;
-                let Some(sv) = self.score_of(&source, &sobj) else { return Ok(0) };
+                let at = self.objective_at(a, "sourceObjective")?;
+                let Some(sv) = self.cmd.scores.objectives[at].scores.get(&source).map(|s| s.value) else { return Ok(0) };
                 let op = p.iter().find(|s| matches!(**s, "=" | "<" | "<=" | ">" | ">=")).copied().unwrap_or("=");
                 Ok(match op {
                     "<" => tv < sv,
@@ -351,8 +306,7 @@ impl Sim {
             "data" => {
                 let target = self.data_target(a, p.get(1).copied().unwrap_or("storage"), "source", src)?;
                 let Some(Arg::Path(path)) = a.get("path") else { return Ok(0) };
-                let root = self.data_get_root(&target)?;
-                Ok(super::data::path_get(path, &Tag::Compound(root)).len() as i32)
+                self.with_data(&target, |root| Ok(super::data::path_get(path, root).len() as i32))
             }
             "items" | "slots" => {
                 let (stacks, size) = self.exec_slots(a, p.get(1).copied().unwrap_or("entity"), src)?;
@@ -392,6 +346,7 @@ impl Sim {
                 98 => Some(p.inv.held().clone()),
                 99 => p.inv.slots.get(crate::game::inventory::OFFHAND).cloned(),
                 100..=103 => p.inv.slots.get(crate::game::inventory::from_java((8 - (slot - 100)) as i16)?).cloned(),
+                105 | 106 => p.inv.tack.get(slot as usize - 105).cloned(),
                 200..=226 => p.ender.get((slot - 200) as usize).cloned(),
                 499 => Some(p.inv.cursor.clone()),
                 500..=503 => p.inv.slots.get(crate::game::inventory::CRAFT + (slot - 500) as usize).cloned(),
@@ -450,7 +405,10 @@ impl Sim {
     }
 
     /// One score holder (`ScoreHolderArgument.getName`).
-    pub(in crate::game::sim) fn score_holder_one(&mut self, a: &Args, name: &str, src: &Source) -> CResult<String> {
+    pub(in crate::game::sim) fn score_holder_one(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Holder> {
+        if let Some(h) = self.sure_holder(a, name, src) {
+            return Ok(h);
+        }
         let list = self.score_holders(a, name, src)?;
         // (`*` is for commands that take several.)
         if list.len() > 1 || matches!(a.get(name), Some(Arg::ScoreHolder(ScoreHolder::All))) {
@@ -459,20 +417,32 @@ impl Sim {
         list.into_iter().next().ok_or_else(|| CmdError::key("argument.scoreHolder.empty"))
     }
 
-    /// Score holders (`*` is everyone with a score).
-    pub(in crate::game::sim) fn score_holders(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Vec<String>> {
-        match a.get(name) {
-            Some(Arg::ScoreHolder(ScoreHolder::All)) if self.cmd.scores.scores.is_empty() => Err(CmdError::key("argument.scoreHolder.empty")),
-            Some(Arg::ScoreHolder(ScoreHolder::All)) => Ok(self.cmd.scores.holders_listed()),
+    /// The one an argument means by name or as `@s`.
+    #[inline]
+    fn sure_holder(&self, a: &Args, name: &str, src: &Source) -> Option<Holder> {
+        match a.get(name)? {
             // (A player's name in whatever case.)
-            Some(Arg::ScoreHolder(ScoreHolder::Name(n))) => {
-                let player = self.player_by_name(n).filter(|_| !n.starts_with('#'));
-                Ok(vec![player.and_then(|id| self.players.get(&id)).map_or_else(|| n.clone(), |p| p.snap.name.to_string())])
+            Arg::ScoreHolder(ScoreHolder::Name(n)) => {
+                let player = if n.starts_with('#') { None } else { self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(n)) };
+                Some(Holder::Name(player.map_or(n, |p| &p.snap.name).clone()))
             }
+            Arg::ScoreHolder(ScoreHolder::Selector(s)) if s.is_source() => src.entity.and_then(|id| self.holder_here(id)),
+            _ => None,
+        }
+    }
+
+    /// Score holders (`*` is everyone with a score).
+    pub(in crate::game::sim) fn score_holders(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Holders> {
+        if let Some(h) = self.sure_holder(a, name, src) {
+            return Ok(smallvec![h]);
+        }
+        match a.get(name) {
+            Some(Arg::ScoreHolder(ScoreHolder::All)) if self.cmd.scores.no_holders() => Err(CmdError::key("argument.scoreHolder.empty")),
+            Some(Arg::ScoreHolder(ScoreHolder::All)) => Ok(self.cmd.scores.holders_listed().into()),
             // A UUID names its entity while there is one, and stays a plain name after.
             Some(Arg::ScoreHolder(ScoreHolder::Uuid(u, text))) => {
                 let ids = self.select(&crate::command::selector::Selector::uuid(*u), src).unwrap_or_default();
-                Ok(vec![ids.first().map_or_else(|| text.clone(), |&id| self.in_ent_level(id, |s| s.score_name(id)))])
+                Ok(smallvec![ids.first().map_or_else(|| Holder::of(text), |&id| self.in_ent_level(id, |s| s.score_name(id)))])
             }
             Some(Arg::ScoreHolder(ScoreHolder::Selector(s))) => {
                 let ids = self.select(s, src)?;
@@ -485,21 +455,13 @@ impl Sim {
         }
     }
 
-    pub(in crate::game::sim) fn objective_exists(&self, name: &str) -> CResult<()> {
-        if self.cmd.scores.objective(name).is_none() {
-            return Err(CmdError::tr("arguments.objective.notFound", vec![t(name)]));
-        }
-        Ok(())
-    }
-
     fn store_target(&mut self, a: &Args, p: &[&str], src: &Source) -> CResult<Store> {
         let success = p.first() == Some(&"success");
         let target = match p.get(1).copied().unwrap_or("") {
             "score" => {
                 let holders = self.score_holders(a, "targets", src)?;
-                let objective = a.str("objective").unwrap_or("").to_string();
-                self.objective_exists(&objective)?;
-                StoreTarget::Score { holders, objective }
+                let at = self.objective_at(a, "objective")?;
+                StoreTarget::Score { holders, objective: self.cmd.scores.objectives[at].name.clone() }
             }
             "bossbar" => {
                 self.bar_arg(a)?;

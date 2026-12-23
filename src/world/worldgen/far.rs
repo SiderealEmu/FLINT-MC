@@ -14,6 +14,7 @@ use super::aquifer::{AIR, Aquifer, SOLID};
 use super::biome;
 use super::material::State;
 use super::router;
+use super::layers::Layers;
 use super::sampler::Ctx;
 use super::terrain::{Generator, Proto};
 use super::volume::Volume;
@@ -21,9 +22,10 @@ use crate::data::blocks::registry;
 
 /// The generation steps that show from above: lakes, local modifications (rocks, ice
 /// spikes, icebergs), surface structures, vegetation and the top layer (snow and ice).
-/// Left out: raw generation, underground structures, strongholds, ores, underground
-/// decoration and springs.
-pub const FAR_STEPS: u32 = 1 << 1 | 1 << 2 | 1 << 4 | 1 << 9 | 1 << 10;
+/// Raw generation too: vanilla has nothing in it here, and what a pack puts there is land.
+/// Left out: underground structures, strongholds, ores, underground decoration and springs.
+/// (Structures of packs and plugins are built whatever their step: `structure::Def::shows`.)
+pub const FAR_STEPS: u32 = 1 | 1 << 1 | 1 << 2 | 1 << 4 | 1 << 9 | 1 << 10;
 
 /// How far below a column's top the material rules still run (deeper is stone).
 const RULE_DEPTH: i32 = 8;
@@ -114,7 +116,7 @@ impl Generator {
         let s = &self.settings;
         let mut p = Proto::new(cx, cz, self.min_y, self.height);
         if s.height <= 0 {
-            biome::fill_block_biomes(cx, cz, self.min_y, self.height, self.seed, &|dx, dz| self.noise_biomes(cx + dx, cz + dz), &mut p.biomes);
+            p.biomes = self.block_biomes(cx, cz);
         }
         if s.height > 0 {
             let mut ctx = Ctx::cached();
@@ -183,7 +185,7 @@ impl Generator {
                     }
                     for y in 0..bottom {
                         let i = p.idx(x, s.min_y + y, z);
-                        p.blocks[i] = stone;
+                        p.blocks.set(i, stone);
                     }
                     self.fill_column(&mut p, &mut st, &mut ctx, &mut aquifer, &column, &no_updates, top_index, x, z, grad_x, grad_z, None, None, bottom);
                     if Some(surface_biome) == frozen || Some(surface_biome) == deep_frozen {
@@ -194,7 +196,7 @@ impl Generator {
                             if y >= min_y && y <= max_y {
                                 let mut p = cell.borrow_mut();
                                 let i = p.idx(x, y, z);
-                                p.blocks[i] = b;
+                                p.blocks.set(i, b);
                             }
                         });
                     }
@@ -221,15 +223,18 @@ impl Generator {
         let (cx, cz) = (p.cx, p.cz);
         let (q0, q1) = (((min_y + y0) >> 2) - 1, ((min_y + y1) >> 2) + 1);
         let (from, to) = ((y0 * 256) as usize, (y1 * 256) as usize);
-        biome::fill_block_biomes(cx, cz, min_y + y0, y1 - y0, self.seed, &|dx, dz| self.noise_biomes_within(cx + dx, cz + dz, q0, q1), &mut p.biomes[from..to]);
-        let (below, rest) = p.biomes.split_at_mut(from);
-        for layer in below.chunks_mut(256) {
-            layer.copy_from_slice(&rest[..256]);
-        }
-        let (rest, above) = p.biomes.split_at_mut(to);
-        for layer in above.chunks_mut(256) {
-            layer.copy_from_slice(&rest[to - 256..]);
-        }
+        p.biomes = biome::with_block_buffer(height, |all| {
+            biome::fill_block_biomes(cx, cz, min_y + y0, y1 - y0, self.seed, &|dx, dz| self.noise_biomes_within(cx + dx, cz + dz, q0, q1), &mut all[from..to]);
+            let (below, rest) = all.split_at_mut(from);
+            for layer in below.chunks_mut(256) {
+                layer.copy_from_slice(&rest[..256]);
+            }
+            let (rest, above) = all.split_at_mut(to);
+            for layer in above.chunks_mut(256) {
+                layer.copy_from_slice(&rest[to - 256..]);
+            }
+            Layers::from_slice(all)
+        });
     }
 
     /// The features that show from above, for the centre of a 3x3 of surface chunks (the
@@ -240,7 +245,7 @@ impl Generator {
     ///
     /// `structures`: the centre chunk's structure references, as for `decorate`. The
     /// structures of the steps that run are built: villages, outposts, temples, shipwrecks
-    /// and the like, not mineshafts or strongholds.
+    /// and the like, not mineshafts or strongholds; and all of packs' and plugins' own.
     pub fn decorate_far(&self, chunks: Vec<&mut Proto>, structures: Option<&[(usize, Vec<super::structure::Shared>)]>) {
         self.decorate_steps(chunks, structures, FAR_STEPS)
     }
@@ -301,7 +306,7 @@ mod tests {
             let (lo, hi) = (*tops.iter().min().unwrap(), *tops.iter().max().unwrap());
             for y in (lo - RULE_DEPTH - BIOME_BELOW).max(0)..(hi.max(63 + 64) + BIOME_ABOVE).min(384) {
                 let at = (y * 256) as usize;
-                assert_eq!(p.biomes[at..at + 256], want[at..at + 256], "chunk {cx},{cz} layer {y}");
+                assert!((at..at + 256).all(|i| p.biomes[i] == want[i]), "chunk {cx},{cz} layer {y}");
                 same += 1;
             }
         }

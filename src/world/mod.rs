@@ -19,6 +19,7 @@ pub mod made;
 pub mod missing;
 pub mod movers;
 pub mod far;
+mod hollow;
 pub mod flat;
 mod packing;
 pub mod pipeline;
@@ -98,6 +99,13 @@ impl ChunkPos {
 /// How long a chunk's network encodings are kept after a player was sent one.
 const ENCODED_SECS: u32 = 60;
 
+/// Tells how long the server has run.
+struct Clock {
+    started: Instant,
+    /// Seconds, as of the last look.
+    now: AtomicU32,
+}
+
 /// A loaded chunk plus its lazily built network encodings (one per edition).
 pub struct LiveChunk {
     chunk: stow::Keep,
@@ -123,6 +131,19 @@ pub struct LiveChunk {
     walks: RwLock<Option<Arc<walks::Walks>>>,
     /// The number of its last change (`World::edits`).
     edit: AtomicU64,
+    ticking: Mutex<Ticking>,
+}
+
+/// Which layers of a chunk's sections may have blocks that take random ticks: what
+/// `Section::ticking_layers` says, all in one place and 0 for a section with none. The random
+/// ticks ask every chunk near a player every tick, and need nothing else of most of them.
+#[derive(Default)]
+struct Ticking {
+    /// The chunk's `edit` this was read at (0: never).
+    edit: u64,
+    layers: [u16; 24],
+    /// All of them, where a world is higher than vanilla's.
+    more: Box<[u16]>,
 }
 
 impl LiveChunk {
@@ -141,6 +162,7 @@ impl LiveChunk {
             sites: Default::default(),
             walks: RwLock::new(None),
             edit: AtomicU64::new(0),
+            ticking: Default::default(),
         }
     }
 
@@ -157,19 +179,67 @@ impl LiveChunk {
     pub fn read(&self) -> impl std::ops::Deref<Target = Arc<Chunk>> + '_ {
         self.chunk.read()
     }
+
+    /// Whether it has not changed since a change's number (`World::edits`).
+    pub fn same_since(&self, edit: u64) -> bool {
+        self.edit.load(Ordering::Acquire) <= edit
+    }
+
+    /// Calls `f` with a number for each section (at least 24): the layers with blocks that may
+    /// take random ticks, a bit each.
+    pub fn ticking_layers<R>(&self, f: impl FnOnce(&[u16]) -> R) -> R {
+        let mut t = self.ticking.lock();
+        // (Asked before the chunk is read: what changes in between counts as a change after.)
+        let edit = self.edit.load(Ordering::Acquire);
+        if t.edit != edit || edit == 0 {
+            let c = self.chunk.read();
+            let layers = c.sections.iter().map(|s| if s.ticking > 0 { s.ticking_layers } else { 0 });
+            t.layers = [0; 24];
+            if c.sections.len() > t.layers.len() {
+                t.more = layers.collect();
+            } else {
+                t.layers.iter_mut().zip(layers).for_each(|(to, l)| *to = l);
+            }
+            t.edit = edit;
+        }
+        self.chunk.look();
+        #[cfg(test)]
+        for (i, s) in self.chunk.read().sections.iter().enumerate() {
+            let known = if t.more.is_empty() { t.layers[i] } else { t.more[i] };
+            assert!(s.ticking == 0 || known == s.ticking_layers, "section {i} has changed and nobody was told");
+        }
+        f(if t.more.is_empty() { &t.layers } else { &t.more })
+    }
 }
 
 /// The loaded chunks a run of block reads (`World::block_near`) has met: reading another block
 /// of one of them takes no lookup. It holds the chunks themselves, not copies, so what changes
-/// in the meantime is read as it is. Chunks in it do not unload: keep one for a tick at most.
+/// in the meantime is read as it is. Chunks in it do not unload: keep one for a tick at most,
+/// or `forget` them.
 pub struct Near {
     /// One place for each chunk of an area of 8 x 8.
     chunks: RefCell<[Option<(ChunkPos, Arc<LiveChunk>)>; 64]>,
+    /// The places taken, a bit for each.
+    taken: std::cell::Cell<u64>,
 }
 
 impl Default for Near {
     fn default() -> Near {
-        Near { chunks: RefCell::new([const { None }; 64]) }
+        Near { chunks: RefCell::new([const { None }; 64]), taken: Default::default() }
+    }
+}
+
+impl Near {
+    /// Let go of all chunks.
+    pub fn forget(&self) {
+        let mut taken = self.taken.take();
+        if taken != 0 {
+            let mut chunks = self.chunks.borrow_mut();
+            while taken != 0 {
+                chunks[taken.trailing_zeros() as usize] = None;
+                taken &= taken - 1;
+            }
+        }
     }
 }
 
@@ -265,7 +335,8 @@ pub struct World {
     /// Where each dimension ends (shared by all of them).
     borders: Arc<border::Borders>,
     compression_level: u32,
-    started: Instant,
+    /// (Shared by all dimensions.)
+    clock: Arc<Clock>,
     /// Block entities that work on their own (furnaces, brewing stands...) in loaded chunks.
     /// Each with its turn: vanilla lets them tick in the order they came to be.
     tickers: Mutex<HashMap<ChunkPos, Vec<(u64, [i32; 3])>>>,
@@ -412,6 +483,9 @@ fn find_tickers(c: &Chunk) -> Vec<[i32; 3]> {
 /// Whether a block has a block entity that ticks (`EntityBlock.getTicker`).
 fn works(state: u16) -> bool {
     let r = registry();
+    if !r.info(state).has(flag::BLOCK_ENTITY) {
+        return false;
+    }
     let name = r.block_of(state).name;
     crate::data::block_entities::of_block(name).is_some_and(crate::game::container::ticks)
         && (name != "jukebox" || ["has_record", "playlist_mode"].iter().any(|p| r.prop(state, p) == Some("true")))
@@ -808,7 +882,7 @@ impl World {
             spawn: Arc::new(Mutex::new(Spawn { set: spawn, now: spawn })),
             borders: Arc::new(border::Borders::new()),
             compression_level,
-            started: Instant::now(),
+            clock: Arc::new(Clock { started: Instant::now(), now: AtomicU32::new(0) }),
             lids: Default::default(),
             movers: Default::default(),
             tickers: Mutex::new(HashMap::new()),
@@ -900,7 +974,7 @@ impl World {
             spawn: overworld.spawn.clone(),
             borders: overworld.borders.clone(),
             compression_level: overworld.compression_level,
-            started: overworld.started,
+            clock: overworld.clock.clone(),
             tickers: Mutex::new(HashMap::new()),
             next_turn: AtomicU64::new(0),
             portals: Mutex::new(HashMap::new()),
@@ -1109,9 +1183,17 @@ impl World {
         }
     }
 
+    /// Seconds since the server started, as of the last look at the clock. Every read of a block
+    /// notes this, and the computer's clock takes longer than the read.
     #[inline]
     fn now(&self) -> u32 {
-        self.started.elapsed().as_secs() as u32
+        self.clock.now.load(Ordering::Relaxed)
+    }
+
+    /// Look at the clock: each tick, and where time spans are measured.
+    pub fn look_at_clock(&self) -> u32 {
+        let now = self.clock.started.elapsed().as_secs() as u32;
+        self.clock.now.fetch_max(now, Ordering::Relaxed).max(now)
     }
 
     fn load(&self, pos: ChunkPos) -> Option<Chunk> {
@@ -1158,7 +1240,7 @@ impl World {
             generated: AtomicBool::new(generated),
             dirty: AtomicBool::new(dirty),
             edit: AtomicU64::new(self.next_edit()),
-            ..LiveChunk::new(chunk, self.now())
+            ..LiveChunk::new(chunk, self.look_at_clock())
         });
         w.insert(pos, live.clone());
         if generated || dirty {
@@ -1233,7 +1315,7 @@ impl World {
         let pending = &self.pending[pos.shard()];
         if let Some(asked) = pending.lock().get_mut(&pos) {
             if game {
-                *asked = Some(self.now());
+                *asked = Some(self.look_at_clock());
             }
             return None;
         }
@@ -1246,7 +1328,7 @@ impl World {
         }
         let new = match pending.lock().entry(pos) {
             Entry::Vacant(e) => {
-                e.insert(game.then(|| self.now()));
+                e.insert(game.then(|| self.look_at_clock()));
                 true
             }
             Entry::Occupied(_) => false,
@@ -1367,7 +1449,7 @@ impl World {
         if live.generated.load(Ordering::Acquire) {
             return Some(self.template_java.get_or_init(|| Arc::new(JavaChunk::build(&self.template, self.compression_level, self.java_raw_below))).clone());
         }
-        live.sent.store(self.now(), Ordering::Relaxed);
+        live.sent.store(self.look_at_clock(), Ordering::Relaxed);
         live.java.read().clone()
     }
 
@@ -1393,7 +1475,7 @@ impl World {
         if live.generated.load(Ordering::Acquire) {
             return Some(self.template_bedrock.get_or_init(|| Arc::new(BedrockChunk::build(&self.template, self.compression_level, pos))).clone());
         }
-        live.sent.store(self.now(), Ordering::Relaxed);
+        live.sent.store(self.look_at_clock(), Ordering::Relaxed);
         live.bedrock.read().clone()
     }
 
@@ -1416,10 +1498,7 @@ impl World {
 
     /// Mark the chunks around a player as in use so they stay loaded.
     pub fn keep_loaded(&self, center: ChunkPos, radius: i32) {
-        let now = self.now();
-        if let Some(f) = &self.far {
-            f.viewer(center, now);
-        }
+        let now = self.look_at_clock();
         for dz in -radius..=radius {
             for dx in -radius..=radius {
                 let p = ChunkPos { x: center.x + dx, z: center.z + dz };
@@ -1687,8 +1766,8 @@ impl World {
     /// The block to ask whether it carries redstone power: the one there, but for an open shulker
     /// box one with just its back.
     #[inline]
-    pub fn unlidded(&self, x: i32, y: i32, z: i32) -> u16 {
-        self.lids.stand_in([x, y, z]).unwrap_or_else(|| self.get_block(x, y, z))
+    pub fn unlidded(&self, near: &Near, x: i32, y: i32, z: i32) -> u16 {
+        self.lids.stand_in([x, y, z]).unwrap_or_else(|| self.block_near(near, x, y, z))
     }
 
     /// The block to ask what can lean on it (`getBlockSupportShape`): as above, and for one that
@@ -1717,10 +1796,15 @@ impl World {
         }
         let pos = ChunkPos::of_block(x, z);
         let mut chunks = near.chunks.borrow_mut();
-        let place = &mut chunks[((pos.x & 7) << 3 | (pos.z & 7)) as usize];
+        let i = ((pos.x & 7) << 3 | (pos.z & 7)) as usize;
+        let place = &mut chunks[i];
         let l = match place {
             Some((p, l)) if *p == pos => l,
-            _ => &place.insert((pos, find(pos)?)).1,
+            _ => {
+                let l = find(pos)?;
+                near.taken.set(near.taken.get() | 1 << i);
+                &place.insert((pos, l)).1
+            }
         };
         Some(l.chunk.read().get(x & 15, y - min_y(), z & 15))
     }
@@ -1771,6 +1855,10 @@ impl World {
         // this chunk is touched (vanilla `LightEngine.hasDifferentLightProperties`).
         let cur = center_live.chunk.read().get(x & 15, y - min_y(), z & 15);
         if cur == state {
+            return None;
+        }
+        // Vanilla keeps no cave air where a whole section has nothing in it.
+        if [state, cur].iter().all(|&s| r.info(s).has(flag::AIR)) && center_live.chunk.read().sections[(y - min_y()) as usize >> 4].is_empty() {
             return None;
         }
         if !light_differs(cur, state) {
@@ -1896,7 +1984,7 @@ impl World {
         if fresh.is_empty() {
             return;
         }
-        let now = self.now();
+        let now = self.look_at_clock();
         let mut missing = Vec::new();
         for &p in &fresh {
             match self.loaded(p) {
@@ -2075,10 +2163,10 @@ impl World {
 
     /// Save and drop chunks nobody has touched for `idle_secs`.
     pub fn unload_idle(&self, idle_secs: u32) -> usize {
-        let now = self.now();
+        let now = self.look_at_clock();
         let mut n = 0;
         if let Some(f) = &self.far {
-            f.evict(now);
+            f.evict(self.views.all().iter().map(|v| (v.center, v.far)), now);
         }
         if let Some(p) = self.gen_pipeline() {
             p.tidy();
@@ -2118,7 +2206,7 @@ impl World {
     /// (`stow`), and drop the encodings nobody has been sent for a while: they are made again
     /// for the next player who comes along. Returns how many chunks were stowed away.
     pub fn stow_idle(&self) -> usize {
-        let now = self.now();
+        let now = self.look_at_clock();
         let mut n = 0;
         for shard in &self.shards {
             let all: Vec<Arc<LiveChunk>> = shard.read().values().cloned().collect();
@@ -2130,7 +2218,7 @@ impl World {
                 }
             }
         }
-        n
+        n + self.far.as_ref().map_or(0, |f| f.stow(now, ENCODED_SECS))
     }
 
     /// Give memory that was freed back to the system: what other threads freed of the chunks
@@ -2230,7 +2318,7 @@ impl pipeline::Host for World {
 
     fn interest(&self) -> Option<pipeline::Interest> {
         let views = self.views.all();
-        let now = self.now();
+        let now = self.look_at_clock();
         let mut chunks = HashSet::new();
         for shard in &self.pending {
             chunks.extend(shard.lock().iter().filter(|(_, asked)| asked_lately(**asked, now)).map(|(p, _)| *p));
@@ -2240,7 +2328,7 @@ impl pipeline::Host for World {
 
     fn called_off(&self, gone: &[ChunkPos]) {
         let Some(pl) = self.gen_pipeline() else { return };
-        let now = self.now();
+        let now = self.look_at_clock();
         for &p in gone {
             // Players name their view before they ask for its chunks, and the game marks its
             // requests here: with this lock held, nobody can be left waiting for the chunk.

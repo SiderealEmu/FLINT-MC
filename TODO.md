@@ -402,9 +402,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
-- [x] Commands compared with vanilla by random input: about 16,000 random commands and 12,000
+- [x] Commands compared with vanilla by random input: about 24,000 random commands and 15,000
   half-typed ones for tab completion (`tools/parity/command_fuzz.py`), with the same answers,
   mistakes and effects on the world, players and scores
+- [x] Commands on Bedrock are completed while typing: what may follow, players, items, blocks,
+  mobs, effects, sounds, recipes, teams, objectives, boss bars, functions
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
   respawn_radius (new players scatter around the world spawn)
@@ -742,6 +744,9 @@ for what Flint already does):
 - [x] A game loop that never waits on chunk generation (only commands to new land still do)
 - [x] Java players get the same chunks as from vanilla for a view distance: one further than it,
   with the corners rounded off
+- [x] Up to 96 chunks of view for Bedrock (`[far_terrain]`), with plugins' and packs' structures in
+  the distant land and moving structures shown as blocks from afar. Tested with scripted clients;
+  how it looks on real devices still needs checking.
 - [x] Device-aware tuning: each player's view distance, chunk pacing, far-away mob
   movement, particles and compression follow their device (Bedrock tells the server what it
   runs on) and how their connection copes (both editions). Tested with scripted clients;

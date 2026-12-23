@@ -111,11 +111,11 @@ impl Sim {
         };
         match (path.get(3).copied(), path.get(4).copied()) {
             (Some("get"), _) => {
-                self.ok(src, Text::tr("commands.attribute.value.get.success", vec![desc, who, jd(view.value)]), false);
+                ok!(self, src, Text::tr("commands.attribute.value.get.success", vec![desc, who, jd(view.value)]), false);
                 Ok((view.value * scale) as i32)
             }
             (Some("base"), Some("get")) => {
-                self.ok(src, Text::tr("commands.attribute.base_value.get.success", vec![desc, who, jd(view.base)]), false);
+                ok!(self, src, Text::tr("commands.attribute.base_value.get.success", vec![desc, who, jd(view.base)]), false);
                 Ok((view.base * scale) as i32)
             }
             (Some("base"), Some("set")) => {
@@ -125,7 +125,7 @@ impl Sim {
                 } else {
                     self.edit_mob_attr(target, at, |m, _| m.set_base(at, v));
                 }
-                self.ok(src, Text::tr("commands.attribute.base_value.set.success", vec![desc, who, jd(v)]), false);
+                ok!(self, src, Text::tr("commands.attribute.base_value.set.success", vec![desc, who, jd(v)]), false);
                 Ok(1)
             }
             (Some("base"), Some("reset")) => {
@@ -138,7 +138,7 @@ impl Sim {
                     self.edit_mob_attr(target, at, |m, _| m.set_base(at, d));
                     d
                 };
-                self.ok(src, Text::tr("commands.attribute.base_value.reset.success", vec![desc, who, jd(v)]), false);
+                ok!(self, src, Text::tr("commands.attribute.base_value.reset.success", vec![desc, who, jd(v)]), false);
                 Ok(1)
             }
             (Some("modifier"), Some("add")) => {
@@ -153,7 +153,7 @@ impl Sim {
                 } else {
                     self.edit_mob_attr(target, at, |m, _| m.set_modifier(at, mid, amount, op));
                 }
-                self.ok(src, Text::tr("commands.attribute.modifier.add.success", vec![t(&modifier_id), desc, who]), false);
+                ok!(self, src, Text::tr("commands.attribute.modifier.add.success", vec![t(&modifier_id), desc, who]), false);
                 Ok(1)
             }
             (Some("modifier"), Some("remove")) => {
@@ -176,7 +176,7 @@ impl Sim {
                 if !removed {
                     return Err(CmdError::tr("commands.attribute.failed.no_modifier", vec![desc, who, t(&modifier_id)]));
                 }
-                self.ok(src, Text::tr("commands.attribute.modifier.remove.success", vec![t(&modifier_id), desc, who]), false);
+                ok!(self, src, Text::tr("commands.attribute.modifier.remove.success", vec![t(&modifier_id), desc, who]), false);
                 Ok(1)
             }
             (Some("modifier"), Some("value")) => {
@@ -184,7 +184,7 @@ impl Sim {
                     return Err(CmdError::tr("commands.attribute.failed.no_modifier", vec![desc, who, t(&modifier_id)]));
                 };
                 let v = m.amount;
-                self.ok(src, Text::tr("commands.attribute.modifier.value.get.success", vec![t(&modifier_id), desc, who, jd(v)]), false);
+                ok!(self, src, Text::tr("commands.attribute.modifier.value.get.success", vec![t(&modifier_id), desc, who, jd(v)]), false);
                 Ok((v * scale) as i32)
             }
             _ => Err(CmdError::key("command.unknown.command")),

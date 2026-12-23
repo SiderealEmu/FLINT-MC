@@ -250,7 +250,7 @@ impl Attr {
 }
 
 /// Equipment slots as vanilla names them, with their inventory slot.
-const SLOTS: [(&str, u8); 6] = [("mainhand", 1), ("offhand", 2), ("feet", 3), ("legs", 4), ("chest", 5), ("head", 6)];
+const SLOTS: [(&str, u8); 8] = [("mainhand", 1), ("offhand", 2), ("feet", 3), ("legs", 4), ("chest", 5), ("head", 6), ("body", 7), ("saddle", 8)];
 
 /// Whether an `EquipmentSlotGroup` name covers a slot.
 fn group_has(group: &str, slot: &str) -> bool {

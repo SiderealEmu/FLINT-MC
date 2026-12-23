@@ -198,9 +198,9 @@ impl Sim {
                 let names: Vec<Text> = self.cmd.bars.bars.iter().map(Bar::display).collect();
                 let n = names.len() as i32;
                 if n == 0 {
-                    self.ok(src, Text::key("commands.bossbar.list.bars.none"), false);
+                    ok!(self, src, Text::key("commands.bossbar.list.bars.none"), false);
                 } else {
-                    self.ok(src, Text::tr("commands.bossbar.list.bars.some", vec![t(n), Text::list(names)]), false);
+                    ok!(self, src, Text::tr("commands.bossbar.list.bars.some", vec![t(n), Text::list(names)]), false);
                 }
                 Ok(n)
             }
@@ -215,7 +215,7 @@ impl Sim {
                 self.cmd.bars.bars.push(bar);
                 self.cmd.bars.settle();
                 self.cmd.bars.dirty = true;
-                self.ok(src, msg, true);
+                ok!(self, src, msg, true);
                 Ok(self.cmd.bars.bars.len() as i32)
             }
             "remove" => {
@@ -223,7 +223,7 @@ impl Sim {
                 let bar = self.cmd.bars.bars.remove(i);
                 self.bar_send(&bar, BossOp::Remove);
                 self.cmd.bars.dirty = true;
-                self.ok(src, Text::tr("commands.bossbar.remove.success", vec![bar.display()]), true);
+                ok!(self, src, Text::tr("commands.bossbar.remove.success", vec![bar.display()]), true);
                 Ok(self.cmd.bars.bars.len() as i32)
             }
             "get" => {
@@ -232,25 +232,25 @@ impl Sim {
                 let d = bar.display();
                 match p.get(3).copied().unwrap_or("") {
                     "value" => {
-                        self.ok(src, Text::tr("commands.bossbar.get.value", vec![d, t(bar.value)]), true);
+                        ok!(self, src, Text::tr("commands.bossbar.get.value", vec![d, t(bar.value)]), true);
                         Ok(bar.value)
                     }
                     "max" => {
-                        self.ok(src, Text::tr("commands.bossbar.get.max", vec![d, t(bar.max)]), true);
+                        ok!(self, src, Text::tr("commands.bossbar.get.max", vec![d, t(bar.max)]), true);
                         Ok(bar.max)
                     }
                     "visible" => {
                         let key = if bar.visible { "commands.bossbar.get.visible.visible" } else { "commands.bossbar.get.visible.hidden" };
-                        self.ok(src, Text::tr(key, vec![d]), true);
+                        ok!(self, src, Text::tr(key, vec![d]), true);
                         Ok(bar.visible as i32)
                     }
                     _ => {
                         let viewers = self.bar_viewers(&bar);
                         if viewers.is_empty() {
-                            self.ok(src, Text::tr("commands.bossbar.get.players.none", vec![d]), true);
+                            ok!(self, src, Text::tr("commands.bossbar.get.players.none", vec![d]), true);
                         } else {
                             let names = viewers.iter().map(|&id| self.display_name(id)).collect();
-                            self.ok(src, Text::tr("commands.bossbar.get.players.some", vec![d, t(viewers.len()), Text::list(names)]), true);
+                            ok!(self, src, Text::tr("commands.bossbar.get.players.some", vec![d, t(viewers.len()), Text::list(names)]), true);
                         }
                         Ok(viewers.len() as i32)
                     }
@@ -310,7 +310,7 @@ impl Sim {
                 self.cmd.bars.bars[i] = new.clone();
                 self.cmd.bars.dirty = true;
                 let key = if what == "value" { "commands.bossbar.set.value.success" } else { "commands.bossbar.set.max.success" };
-                self.ok(src, Text::tr(key, vec![new.display(), t(v)]), true);
+                ok!(self, src, Text::tr(key, vec![new.display(), t(v)]), true);
                 return Ok(v);
             }
             "visible" => {
@@ -347,17 +347,17 @@ impl Sim {
                 self.cmd.bars.dirty = true;
                 let viewers = self.bar_viewers(&new);
                 if viewers.is_empty() {
-                    self.ok(src, Text::tr("commands.bossbar.set.players.success.none", vec![new.display()]), true);
+                    ok!(self, src, Text::tr("commands.bossbar.set.players.success.none", vec![new.display()]), true);
                 } else {
                     let names = targets.iter().map(|&id| self.display_name(id)).collect();
-                    self.ok(src, Text::tr("commands.bossbar.set.players.success.some", vec![new.display(), t(targets.len()), Text::list(names)]), true);
+                    ok!(self, src, Text::tr("commands.bossbar.set.players.success.some", vec![new.display(), t(targets.len()), Text::list(names)]), true);
                 }
                 return Ok(viewers.len() as i32);
             }
         };
         self.cmd.bars.bars[i] = new.clone();
         self.cmd.bars.dirty = true;
-        self.ok(src, Text::tr(key, vec![new.display()]), true);
+        ok!(self, src, Text::tr(key, vec![new.display()]), true);
         Ok(result)
     }
 }

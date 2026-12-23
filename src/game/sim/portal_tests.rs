@@ -259,6 +259,7 @@ fn portal_search_and_index() {
     t.set_block_flags([40, -50, 0], ids::AIR, fl::CLIENTS | fl::KNOWN_SHAPE);
     assert_eq!(w.portal_blocks(ChunkPos { x: 2, z: 0 }).len(), 11);
     // After an unload, loading the chunk again finds the portals from its palettes.
+    t.near.forget(); // (as at the end of each turn)
     w.save_all();
     let pos = ChunkPos { x: 2, z: 0 };
     let mut gone = false;

@@ -3,7 +3,7 @@
 
 use super::super::travel::{Trip, Turn};
 use super::*;
-use crate::command::args::{Coords, ItemPredicate, ItemTest};
+use crate::command::args::{Coords, ItemInput, ItemPredicate, ItemTest};
 use crate::game::effect::{self, Effect};
 use crate::game::mob::angle_of;
 
@@ -37,15 +37,18 @@ pub(in crate::game::sim) fn fmt_f(v: f64) -> String {
 impl Sim {
     /// Send a tracker's feedback: `single(name, total)` for one target, else
     /// `multiple(count, total)`. Fails with `zero` when nothing was counted.
-    pub(in crate::game::sim) fn respond(&mut self, src: &Source, tr: &Tracker, nonzero: bool, broadcast: bool, zero: Option<CmdError>, single: impl Fn(Text, i32) -> Text, multiple: impl Fn(usize, i32) -> Text) -> CResult<i32> {
-        let ids = tr.counted(nonzero);
-        if ids.is_empty() {
-            if let Some(e) = zero {
-                return Err(e);
-            }
+    pub(in crate::game::sim) fn respond(&mut self, src: &Source, tr: &Tracker, nonzero: bool, broadcast: bool, zero: Option<&str>, single: impl Fn(Text, i32) -> Text, multiple: impl Fn(usize, i32) -> Text) -> CResult<i32> {
+        if let Some(e) = zero
+            && !tr.items.iter().any(|i| !nonzero || i.1 != 0)
+        {
+            return Err(CmdError::key(e));
         }
+        if src.silent {
+            return Ok(tr.total());
+        }
+        let ids = tr.counted(nonzero);
         let msg = if ids.len() == 1 { single(self.name_anywhere(ids[0]), tr.total()) } else { multiple(ids.len(), tr.total()) };
-        self.ok(src, msg, broadcast);
+        ok!(self, src, msg, broadcast);
         Ok(tr.total())
     }
 
@@ -118,7 +121,7 @@ impl Sim {
         }
         let mode = gamemode_text(g);
         if src.entity == Some(id) {
-            self.ok(src, Text::tr("commands.gamemode.success.self", vec![mode]), true);
+            ok!(self, src, Text::tr("commands.gamemode.success.self", vec![mode]), true);
             return true;
         }
         if self.rules.bool("send_command_feedback") {
@@ -127,7 +130,7 @@ impl Sim {
             }
         }
         let name = self.display_name(id);
-        self.ok(src, Text::tr("commands.gamemode.success.other", vec![name, mode]), true);
+        ok!(self, src, Text::tr("commands.gamemode.success.other", vec![name, mode]), true);
         true
     }
 
@@ -154,7 +157,7 @@ impl Sim {
                 }
             }
         }
-        self.ok(src, Text::tr("commands.defaultgamemode.success", vec![Text::key(&format!("gameMode.{}", gamemode_key(g)))]), true);
+        ok!(self, src, Text::tr("commands.defaultgamemode.success", vec![Text::key(&format!("gameMode.{}", gamemode_key(g)))]), true);
         Ok(n)
     }
 
@@ -163,7 +166,7 @@ impl Sim {
         let path = a.path();
         let Some(&name) = path.get(1) else {
             let d = self.s.difficulty;
-            self.ok(src, Text::tr("commands.difficulty.query", vec![Text::key(&format!("options.difficulty.{}", NAMES[d as usize & 3]))]), false);
+            ok!(self, src, Text::tr("commands.difficulty.query", vec![Text::key(&format!("options.difficulty.{}", NAMES[d as usize & 3]))]), false);
             return Ok(d as i32);
         };
         let d = NAMES.iter().position(|n| *n == name).unwrap_or(1) as u8;
@@ -175,7 +178,7 @@ impl Sim {
         let d = if self.cmd.admin.settings.hardcore { 3 } else { d };
         self.s.difficulty = d;
         self.tell_difficulty();
-        self.ok(src, Text::tr("commands.difficulty.success", vec![text]), true);
+        ok!(self, src, Text::tr("commands.difficulty.success", vec![text]), true);
         Ok(0)
     }
 
@@ -317,7 +320,7 @@ impl Sim {
             });
         }
         let name = self.name_anywhere(id);
-        self.ok(src, Text::tr("commands.rotate.success", vec![name]), true);
+        ok!(self, src, Text::tr("commands.rotate.success", vec![name]), true);
         Ok(1)
     }
 
@@ -345,9 +348,9 @@ impl Sim {
             let dname = self.name_anywhere(dest);
             if targets.len() == 1 {
                 let n = first;
-                self.ok(src, Text::tr("commands.teleport.success.entity.single", vec![n, dname]), true);
+                ok!(self, src, Text::tr("commands.teleport.success.entity.single", vec![n, dname]), true);
             } else {
-                self.ok(src, Text::tr("commands.teleport.success.entity.multiple", vec![t(targets.len()), dname]), true);
+                ok!(self, src, Text::tr("commands.teleport.success.entity.multiple", vec![t(targets.len()), dname]), true);
             }
             return Ok(targets.len() as i32);
         }
@@ -376,9 +379,9 @@ impl Sim {
         let at = pos.map(|v| t(fmt_f(v)));
         let [x, y, z] = at;
         if targets.len() == 1 {
-            self.ok(src, Text::tr("commands.teleport.success.location.single", vec![first, x, y, z]), true);
+            ok!(self, src, Text::tr("commands.teleport.success.location.single", vec![first, x, y, z]), true);
         } else {
-            self.ok(src, Text::tr("commands.teleport.success.location.multiple", vec![t(targets.len()), x, y, z]), true);
+            ok!(self, src, Text::tr("commands.teleport.success.location.multiple", vec![t(targets.len()), x, y, z]), true);
         }
         Ok(n)
     }
@@ -390,7 +393,7 @@ impl Sim {
         let Some(Arg::Item(input)) = a.get("item") else { return Err(CmdError::key("argument.item.id.invalid")) };
         let count = a.int("count").unwrap_or(1);
         let proto = input.stack(1)?;
-        let max = proto.max_stack().max(1) as i32;
+        let max = ItemInput::most(&proto);
         if count > max * 100 {
             return Err(CmdError::tr("commands.give.failed.toomanyitems", vec![t(max * 100), self.item_display(&proto)]));
         }
@@ -418,9 +421,9 @@ impl Sim {
         let item = self.item_display(&proto);
         if targets.len() == 1 {
             let n = self.display_name(targets[0]);
-            self.ok(src, Text::tr("commands.give.success.single", vec![t(count), item, n]), true);
+            ok!(self, src, Text::tr("commands.give.success.single", vec![t(count), item, n]), true);
         } else {
-            self.ok(src, Text::tr("commands.give.success.multiple", vec![t(count), item, t(targets.len())]), true);
+            ok!(self, src, Text::tr("commands.give.success.multiple", vec![t(count), item, t(targets.len())]), true);
         }
         Ok(targets.len() as i32)
     }
@@ -487,9 +490,10 @@ impl Sim {
         for &id in &targets {
             let Some(p) = self.players.get_mut(&id) else { continue };
             let mut removed = 0i32;
-            let n = p.inv.slots.len();
-            for i in 0..n {
-                let s = &p.inv.slots[i];
+            // (Body armour and saddle come after the other hand.)
+            let (tack, craft) = (p.inv.slots.len(), crate::game::inventory::CRAFT);
+            for i in (0..craft).chain([tack, tack + 1]).chain(craft..tack) {
+                let s = p.inv.slots.get(i).unwrap_or_else(|| &p.inv.tack[i - tack]);
                 if s.is_empty() || !pred.as_ref().is_none_or(|pr| item_matches(pr, s)) {
                     continue;
                 }
@@ -499,7 +503,10 @@ impl Sim {
                     break;
                 }
                 removed += take;
-                if !counting {
+                if counting {
+                } else if i >= tack {
+                    p.inv.tack[i - tack].split(take as u8);
+                } else {
                     p.inv.remove(i, take as u8);
                     if p.inv.slots[i].is_empty() {
                         p.forget_worn(i);
@@ -556,7 +563,7 @@ impl Sim {
         }
         self.enter(src.dim);
         if let Some(name) = first {
-            self.ok(src, Text::tr("commands.kill.success.single", vec![name]), true);
+            ok!(self, src, Text::tr("commands.kill.success.single", vec![name]), true);
             return Ok(1);
         }
         self.respond(src, &tr, false, true, None, |n, _| Text::tr("commands.kill.success.single", vec![n]), |c, _| Text::tr("commands.kill.success.multiple", vec![t(c)]))
@@ -572,7 +579,7 @@ impl Sim {
             let p = &self.players[&id];
             let v = if levels { p.xp_level } else { (p.xp_progress * Player::xp_needed(p.xp_level) as f32).floor() as i32 };
             let name = self.display_name(id);
-            self.ok(src, Text::tr(&format!("commands.experience.query.{kind}"), vec![name, t(v)]), false);
+            ok!(self, src, Text::tr(&format!("commands.experience.query.{kind}"), vec![name, t(v)]), false);
             return Ok(v);
         }
         let targets = self.arg_players(a, "target", src)?;
@@ -606,7 +613,7 @@ impl Sim {
             p.xp_dirty = true;
             tr.track(id, ok as i32);
         }
-        let zero = (op == "set" && !levels).then(|| CmdError::key("commands.experience.set.points.invalid"));
+        let zero = (op == "set" && !levels).then_some("commands.experience.set.points.invalid");
         self.respond(src, &tr, true, true, zero, |n, _| Text::tr(&format!("commands.experience.{op}.{kind}.success.single"), vec![t(amount), n]), |c, _| Text::tr(&format!("commands.experience.{op}.{kind}.success.multiple"), vec![t(amount), t(c)]))
     }
 
@@ -660,7 +667,7 @@ impl Sim {
                     tr.track(id, r as i32);
                 }
                 self.enter(src.dim);
-                self.respond(src, &tr, true, true, Some(CmdError::key("commands.effect.clear.everything.failed")), |n, _| Text::tr("commands.effect.clear.everything.success.single", vec![n]), |c, _| Text::tr("commands.effect.clear.everything.success.multiple", vec![t(c)]))
+                self.respond(src, &tr, true, true, Some("commands.effect.clear.everything.failed"), |n, _| Text::tr("commands.effect.clear.everything.success.single", vec![n]), |c, _| Text::tr("commands.effect.clear.everything.success.multiple", vec![t(c)]))
             }
             Some(list) => {
                 if list.is_empty() {
@@ -689,42 +696,24 @@ impl Sim {
         let targets = self.arg_entities(a, "targets", src)?;
         let path = a.path();
         let op = path.get(2).copied().unwrap_or("");
-        let name = a.str("name").unwrap_or("").to_string();
+        let name = a.str("name").unwrap_or("");
         let mut tr = Tracker::new();
+        if matches!(op, "add" | "remove") {
+            for &id in &targets {
+                tr.track(id, self.set_ent_tag(id, name, op == "add") as i32);
+            }
+        }
         match op {
             "add" => {
-                for &id in &targets {
-                    self.enter_ent(id);
-                    let mut tags = self.ent_tags(id);
-                    let ok = !tags.contains(&name) && tags.len() < 1024;
-                    if ok {
-                        tags.push(name.clone());
-                        self.set_ent_tags(id, tags);
-                    }
-                    tr.track(id, ok as i32);
-                }
-                self.enter(src.dim);
-                self.respond(src, &tr, true, true, Some(CmdError::key("commands.tag.add.failed")), |n, _| Text::tr("commands.tag.add.success.single", vec![t(&name), n]), |c, _| Text::tr("commands.tag.add.success.multiple", vec![t(&name), t(c)]))
+                self.respond(src, &tr, true, true, Some("commands.tag.add.failed"), |n, _| Text::tr("commands.tag.add.success.single", vec![t(name), n]), |c, _| Text::tr("commands.tag.add.success.multiple", vec![t(name), t(c)]))
             }
             "remove" => {
-                for &id in &targets {
-                    self.enter_ent(id);
-                    let mut tags = self.ent_tags(id);
-                    let before = tags.len();
-                    tags.retain(|x| *x != name);
-                    let ok = tags.len() != before;
-                    if ok {
-                        self.set_ent_tags(id, tags);
-                    }
-                    tr.track(id, ok as i32);
-                }
-                self.enter(src.dim);
-                self.respond(src, &tr, true, true, Some(CmdError::key("commands.tag.remove.failed")), |n, _| Text::tr("commands.tag.remove.success.single", vec![t(&name), n]), |c, _| Text::tr("commands.tag.remove.success.multiple", vec![t(&name), t(c)]))
+                self.respond(src, &tr, true, true, Some("commands.tag.remove.failed"), |n, _| Text::tr("commands.tag.remove.success.single", vec![t(name), n]), |c, _| Text::tr("commands.tag.remove.success.multiple", vec![t(name), t(c)]))
             }
             _ => {
                 let mut all: Vec<String> = Vec::new();
                 for &id in &targets {
-                    let tags = self.in_ent_level(id, |s| s.ent_tags(id));
+                    let tags = self.in_ent_level(id, |s| s.ent_tags(id).into_owned());
                     // (Only those with tags count: a lone entity without any is "0 entities".)
                     tr.track(id, tags.len() as i32);
                     for tag in tags {

@@ -569,7 +569,7 @@ impl Sim {
         for (uuid, name) in self.arg_profiles(a, "targets", src)? {
             if !self.cmd.admin.is_op(uuid, &name) {
                 self.admin_op(uuid, &name, None, None);
-                self.ok(src, Text::tr("commands.op.success", vec![t(&name)]), true);
+                ok!(self, src, Text::tr("commands.op.success", vec![t(&name)]), true);
                 count += 1;
             }
         }
@@ -583,7 +583,7 @@ impl Sim {
         let mut count = 0;
         for (uuid, name) in self.arg_profiles(a, "targets", src)? {
             if self.cmd.admin.is_op(uuid, &name) && self.admin_deop(uuid, &name) {
-                self.ok(src, Text::tr("commands.deop.success", vec![t(&name)]), true);
+                ok!(self, src, Text::tr("commands.deop.success", vec![t(&name)]), true);
                 count += 1;
             }
         }
@@ -600,7 +600,7 @@ impl Sim {
         for id in targets {
             let name = self.display_name(id);
             self.kick(id, reason.clone());
-            self.ok(src, Text::tr("commands.kick.success", vec![name, reason.clone()]), true);
+            ok!(self, src, Text::tr("commands.kick.success", vec![name, reason.clone()]), true);
             count += 1;
         }
         Ok(count)
@@ -619,7 +619,7 @@ impl Sim {
             let why = entry.reason_text();
             self.admin_ban(entry);
             count += 1;
-            self.ok(src, Text::tr("commands.ban.success", vec![Text::plain(name.clone()), why]), true);
+            ok!(self, src, Text::tr("commands.ban.success", vec![Text::plain(name.clone()), why]), true);
             if let Some(id) = self.players.all().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id) {
                 self.kick(id, Text::key("multiplayer.disconnect.banned"));
             }
@@ -648,10 +648,10 @@ impl Sim {
         let why = entry.reason_text();
         self.admin_ban_ip(entry);
         let hit: Vec<i32> = self.cmd.ips.iter().filter(|(_, a)| a.to_string() == ip).map(|(id, _)| *id).collect();
-        self.ok(src, Text::tr("commands.banip.success", vec![t(&ip), why]), true);
+        ok!(self, src, Text::tr("commands.banip.success", vec![t(&ip), why]), true);
         if !hit.is_empty() {
             let names: Vec<Text> = hit.iter().map(|&id| self.display_name(id)).collect();
-            self.ok(src, Text::tr("commands.banip.info", vec![t(hit.len()), Text::list(names)]), true);
+            ok!(self, src, Text::tr("commands.banip.info", vec![t(hit.len()), Text::list(names)]), true);
         }
         for &id in &hit {
             self.kick(id, Text::key("multiplayer.disconnect.ip_banned"));
@@ -670,11 +670,11 @@ impl Sim {
             list.extend(self.cmd.admin.ip_bans.iter().cloned());
         }
         if list.is_empty() {
-            self.ok(src, Text::key("commands.banlist.none"), false);
+            ok!(self, src, Text::key("commands.banlist.none"), false);
         } else {
-            self.ok(src, Text::tr("commands.banlist.list", vec![t(list.len())]), false);
+            ok!(self, src, Text::tr("commands.banlist.list", vec![t(list.len())]), false);
             for b in &list {
-                self.ok(src, Text::tr("commands.banlist.entry", vec![t(&b.target), t(&b.source), b.reason_text()]), false);
+                ok!(self, src, Text::tr("commands.banlist.entry", vec![t(&b.target), t(&b.source), b.reason_text()]), false);
             }
         }
         Ok(list.len() as i32)
@@ -685,7 +685,7 @@ impl Sim {
         for (uuid, name) in self.arg_profiles(a, "targets", src)? {
             if self.admin_pardon(uuid, &name) {
                 count += 1;
-                self.ok(src, Text::tr("commands.pardon.success", vec![Text::plain(name)]), true);
+                ok!(self, src, Text::tr("commands.pardon.success", vec![Text::plain(name)]), true);
             }
         }
         if count == 0 {
@@ -702,7 +702,7 @@ impl Sim {
         if !self.admin_pardon_ip(&ip) {
             return Err(CmdError::key("commands.pardonip.failed"));
         }
-        self.ok(src, Text::tr("commands.pardonip.success", vec![t(&ip)]), true);
+        ok!(self, src, Text::tr("commands.pardonip.success", vec![t(&ip)]), true);
         Ok(1)
     }
 
@@ -714,7 +714,7 @@ impl Sim {
                     return Err(CmdError::key("commands.whitelist.alreadyOn"));
                 }
                 self.cmd.admin.settings.white_list = true;
-                self.ok(src, Text::key("commands.whitelist.enabled"), true);
+                ok!(self, src, Text::key("commands.whitelist.enabled"), true);
                 self.kick_unlisted();
                 Ok(1)
             }
@@ -723,15 +723,15 @@ impl Sim {
                     return Err(CmdError::key("commands.whitelist.alreadyOff"));
                 }
                 self.cmd.admin.settings.white_list = false;
-                self.ok(src, Text::key("commands.whitelist.disabled"), true);
+                ok!(self, src, Text::key("commands.whitelist.disabled"), true);
                 Ok(1)
             }
             "list" => {
                 let names: Vec<String> = self.cmd.admin.whitelist.iter().map(|(_, n)| n.clone()).collect();
                 if names.is_empty() {
-                    self.ok(src, Text::key("commands.whitelist.none"), false);
+                    ok!(self, src, Text::key("commands.whitelist.none"), false);
                 } else {
-                    self.ok(src, Text::tr("commands.whitelist.list", vec![t(names.len()), t(names.join(", "))]), false);
+                    ok!(self, src, Text::tr("commands.whitelist.list", vec![t(names.len()), t(names.join(", "))]), false);
                 }
                 Ok(names.len() as i32)
             }
@@ -740,7 +740,7 @@ impl Sim {
                 for (uuid, name) in self.arg_profiles(a, "targets", src)? {
                     if !self.cmd.admin.whitelist.iter().any(|(u, _)| *u == uuid) {
                         self.admin_allow(uuid, &name);
-                        self.ok(src, Text::tr("commands.whitelist.add.success", vec![Text::plain(name)]), true);
+                        ok!(self, src, Text::tr("commands.whitelist.add.success", vec![Text::plain(name)]), true);
                         count += 1;
                     }
                 }
@@ -753,7 +753,7 @@ impl Sim {
                 let mut count = 0;
                 for (uuid, name) in self.arg_profiles(a, "targets", src)? {
                     if self.admin_disallow(uuid, &name) {
-                        self.ok(src, Text::tr("commands.whitelist.remove.success", vec![Text::plain(name)]), true);
+                        ok!(self, src, Text::tr("commands.whitelist.remove.success", vec![Text::plain(name)]), true);
                         count += 1;
                     }
                 }
@@ -773,7 +773,7 @@ impl Sim {
                     *t = (*t).max(old);
                 }
                 self.cmd.admin.order();
-                self.ok(src, Text::key("commands.whitelist.reloaded"), true);
+                ok!(self, src, Text::key("commands.whitelist.reloaded"), true);
                 self.kick_unlisted();
                 Ok(1)
             }

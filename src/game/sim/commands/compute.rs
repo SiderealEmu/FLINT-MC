@@ -32,14 +32,13 @@ impl Sim {
             }
             let result = mth_floor(original * scale);
             let shown = crate::command::reader::jf(original);
-            let msg = if result as f32 == original { exact(named.as_deref(), result) } else { rounded(named.as_deref(), result, shown) };
-            self.ok(src, msg, false);
+            ok!(self, src, if result as f32 == original { exact(named.as_deref(), result) } else { rounded(named.as_deref(), result, shown) }, false);
             Ok(result)
         } else {
             let ctx = self.compute_ctx(a, &p, src)?;
             let provider = self.int_provider_arg(named.as_deref(), tag.as_ref())?;
             let result = self.eval_int(&provider, &ctx, 0).map_err(|e| invalid(named.as_deref(), &e))?;
-            self.ok(src, exact(named.as_deref(), result), false);
+            ok!(self, src, exact(named.as_deref(), result), false);
             Ok(result)
         }
     }

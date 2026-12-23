@@ -1328,7 +1328,7 @@ impl Sim {
                 self.set_and_update(add(low, [bx, 0, bz]), bedrock);
             }
         }
-        self.ok(src, Text::tr("commands.test.create.success", vec![tib.name()]), true);
+        ok!(self, src, Text::tr("commands.test.create.success", vec![tib.name()]), true);
         Ok(1)
     }
 
@@ -1379,7 +1379,7 @@ impl Sim {
             .color("green")
             .hover(Text::key("commands.test.coordinates.copy"))
             .copy_on_click(&format!("final BlockPos {var} = new BlockPos({desc});"));
-        self.ok(src, Text::tr("commands.test.relative_position", vec![Text::plain(tib.name().to_plain()), coords]), false);
+        ok!(self, src, Text::tr("commands.test.relative_position", vec![Text::plain(tib.name().to_plain()), coords]), false);
         if let Some(p) = self.players.get(&id) {
             p.send(Event::Cmd(Arc::new(crate::game::command_out::CmdEvent::TestHighlight { abs: target, rel })));
         }
@@ -1424,7 +1424,7 @@ impl Sim {
         if n == 0 {
             return Err(CmdError::key("commands.test.clear.error.no_tests"));
         }
-        self.ok(src, Text::tr("commands.test.clear.success", vec![t(n)]), true);
+        ok!(self, src, Text::tr("commands.test.clear.success", vec![t(n)]), true);
         Ok(n)
     }
 
@@ -1441,7 +1441,7 @@ impl Sim {
         if n == 0 {
             return Err(CmdError::key("commands.test.clear.error.no_tests"));
         }
-        self.ok(src, Text::tr("commands.test.reset.success", vec![t(n)]), true);
+        ok!(self, src, Text::tr("commands.test.reset.success", vec![t(n)]), true);
         Ok(n)
     }
 
@@ -1499,14 +1499,14 @@ impl Sim {
                 .color("green")
                 .suggest(&cmd)
                 .hover(Text::key("chat.coordinates.tooltip"));
-            self.ok(src, Text::tr("commands.test.locate.found", vec![coords, t(distance)]), false);
+            ok!(self, src, Text::tr("commands.test.locate.found", vec![coords, t(distance)]), false);
         }
         let n = found.len() as i32;
         if n == 0 {
             return Err(CmdError::key("commands.test.error.no_test_instances"));
         }
         self.output_player_coordinates(src, &dims);
-        self.ok(src, Text::tr("commands.test.locate.done", vec![t(n)]), true);
+        ok!(self, src, Text::tr("commands.test.locate.done", vec![t(n)]), true);
         Ok(n)
     }
 
@@ -1531,7 +1531,7 @@ impl Sim {
             .color("gold")
             .suggest(&cmd)
             .hover(Text::key("chat.coordinates.tooltip"));
-        self.ok(src, text, false);
+        ok!(self, src, text, false);
     }
 
     /// `outputTestCoordinates`.
@@ -1548,7 +1548,7 @@ impl Sim {
                 .color("yellow")
                 .suggest(&cmd)
                 .hover(Text::key("chat.coordinates.tooltip"));
-            self.ok(src, text, false);
+            ok!(self, src, text, false);
         }
     }
 
@@ -1616,7 +1616,7 @@ impl Sim {
         let mut reports = Vec::new();
         let infos = self.infos_for(&find, retry, steps, src, &mut reports);
         if infos.is_empty() {
-            self.ok(src, Text::key("commands.test.no_tests"), false);
+            ok!(self, src, Text::key("commands.test.no_tests"), false);
             return Ok(0);
         }
         self.cmd.gametest.failed.clear();
@@ -1671,7 +1671,7 @@ impl Sim {
             i.tracked = true;
         }
         if let Some(msg) = first {
-            self.ok(src, msg, false);
+            ok!(self, src, msg, false);
         }
         self.cmd.gametest.runner = Some(Runner {
             batches,
@@ -2038,7 +2038,7 @@ impl Sim {
 
     /// Feedback from the runner: during a tick, the console's lines go to the log.
     fn gt_ok(&mut self, src: &Source, msg: Text, broadcast: bool) {
-        self.ok(src, msg, broadcast);
+        ok!(self, src, msg, broadcast);
         self.gt_flush(src);
     }
 
