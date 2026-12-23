@@ -451,7 +451,7 @@ mod tests {
             name: name.into(),
             uuid,
             xuid: if authenticated { "2535428000000001".into() } else { String::new() },
-            key: p384::SecretKey::random(&mut rand_core::OsRng).public_key(),
+            key: <p384::SecretKey as p384::elliptic_curve::Generate>::generate().public_key(),
             authenticated,
             skin: None,
             skin_note: None,

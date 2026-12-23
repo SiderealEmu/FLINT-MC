@@ -14,9 +14,11 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use p384::ecdsa::signature::{Signer, Verifier};
 use p384::ecdsa::{Signature, SigningKey, VerifyingKey};
+use p384::elliptic_curve::Generate;
 use p384::pkcs8::{DecodePublicKey, EncodePublicKey};
 use p384::{PublicKey, SecretKey};
 use parking_lot::RwLock;
+use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -123,10 +125,19 @@ fn md5_digest(data: &[u8]) -> [u8; 16] {
 
 // ---------------------------------------------------------------- OIDC keys
 
+/// An RSA public key: its modulus and exponent.
+type RsaKey = RsaPublicKeyComponents<Vec<u8>>;
+
+/// From the big-endian numbers of a JWK (`ring` takes them without zeros in front).
+fn rsa_key(n: Vec<u8>, e: Vec<u8>) -> RsaKey {
+    let bare = |b: Vec<u8>| b.into_iter().skip_while(|&b| b == 0).collect();
+    RsaPublicKeyComponents { n: bare(n), e: bare(e) }
+}
+
 /// Signing keys of Minecraft's authorization service, cached and refreshed.
 pub struct OidcKeys {
     version: String,
-    state: RwLock<Option<(String, HashMap<String, rsa::RsaPublicKey>, Instant)>>,
+    state: RwLock<Option<(String, HashMap<String, RsaKey>, Instant)>>,
     last_try: RwLock<Option<Instant>>,
 }
 
@@ -136,7 +147,7 @@ impl OidcKeys {
     }
 
     /// Fetch (blocking) discovery -> issuer -> OpenID configuration -> JWKS.
-    fn fetch(&self) -> Result<(String, HashMap<String, rsa::RsaPublicKey>), String> {
+    fn fetch(&self) -> Result<(String, HashMap<String, RsaKey>), String> {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().into();
@@ -169,9 +180,7 @@ impl OidcKeys {
                 continue;
             }
             let (Some(kid), Some(n), Some(e)) = (k["kid"].as_str(), k["n"].as_str().and_then(b64url), k["e"].as_str().and_then(b64url)) else { continue };
-            if let Ok(pk) = rsa::RsaPublicKey::new(rsa::BigUint::from_bytes_be(&n), rsa::BigUint::from_bytes_be(&e)) {
-                keys.insert(kid.to_string(), pk);
-            }
+            keys.insert(kid.to_string(), rsa_key(n, e));
         }
         if keys.is_empty() {
             return Err("JWKS has no RSA keys".into());
@@ -200,7 +209,6 @@ impl OidcKeys {
     }
 
     fn verify(&self, j: &Jwt) -> Result<(), String> {
-        use rsa::pkcs1v15::{Signature as RsaSig, VerifyingKey as RsaVk};
         if j.header["alg"] != "RS256" {
             return Err(format!("unsupported token algorithm {}", j.header["alg"]));
         }
@@ -208,8 +216,7 @@ impl OidcKeys {
         let (issuer, keys, _) = st.as_ref().ok_or("Xbox Live signing keys are not available")?;
         let kid = j.header["kid"].as_str().unwrap_or("");
         let key = keys.get(kid).ok_or("token signed by an unknown key")?;
-        let sig = RsaSig::try_from(&j.sig[..]).map_err(|_| "bad token signature")?;
-        RsaVk::<Sha256>::new(key.clone()).verify(j.signed.as_bytes(), &sig).map_err(|_| "token signature does not verify")?;
+        key.verify(&RSA_PKCS1_2048_8192_SHA256, j.signed.as_bytes(), &j.sig).map_err(|_| "token signature does not verify")?;
         if j.claims["iss"].as_str().map(|s| s.trim_end_matches('/')) != Some(issuer.trim_end_matches('/')) {
             return Err("token from the wrong issuer".into());
         }
@@ -373,7 +380,7 @@ fn legacy_chain(chain: &[String]) -> Result<Identity, String> {
 
 /// Server side of the handshake: returns the ServerToClientHandshake JWT and the key.
 pub fn server_handshake(client: &PublicKey) -> (String, [u8; 32]) {
-    let secret = SecretKey::random(&mut rand_core::OsRng);
+    let secret = SecretKey::generate();
     let shared = p384::ecdh::diffie_hellman(secret.to_nonzero_scalar(), client.as_affine());
     let salt: [u8; 16] = rand::random_bytes();
     let mut h = Sha256::new();
@@ -503,7 +510,7 @@ mod tests {
     #[test]
     fn handshake_and_batches() {
         // Client side of the exchange, as a real client would do it.
-        let client = SecretKey::random(&mut rand_core::OsRng);
+        let client = SecretKey::generate();
         let (jwt, server_key) = server_handshake(&client.public_key());
         let j = parse_jwt(&jwt).unwrap();
         let spk = parse_key(j.header["x5u"].as_str().unwrap()).unwrap();
@@ -539,7 +546,7 @@ mod tests {
 
     #[test]
     fn self_signed_legacy_chain_is_unauthenticated() {
-        let k = SecretKey::random(&mut rand_core::OsRng);
+        let k = SecretKey::generate();
         let der = STANDARD.encode(k.public_key().to_public_key_der().unwrap().as_bytes());
         let sign = |claims: serde_json::Value| {
             let h = serde_json::json!({ "alg": "ES384", "x5u": der });
@@ -570,24 +577,36 @@ mod tests {
         req
     }
 
+    /// A key as Minecraft's authorization service has them, and its public half as Flint keeps it.
+    fn service_key() -> (rsa::RsaPrivateKey, RsaKey) {
+        use p384::elliptic_curve::common::getrandom::SysRng;
+        use rsa::traits::PublicKeyParts;
+        let key = rsa::RsaPrivateKey::new(&mut SysRng, 2048).unwrap();
+        // With zeros in front, which a key service may leave there.
+        let public = rsa_key([&[0], &key.n_bytes()[..]].concat(), [&[0], &key.e_bytes()[..]].concat());
+        (key, public)
+    }
+
+    fn rs256(key: &rsa::RsaPrivateKey, said: &str) -> Vec<u8> {
+        use rsa::sha2::Digest as _;
+        key.sign(rsa::Pkcs1v15Sign::new::<rsa::sha2::Sha256>(), &rsa::sha2::Sha256::digest(said)).unwrap()
+    }
+
     #[test]
     fn multiplayer_token_rs256() {
-        use rsa::pkcs1v15::SigningKey as RsaSk;
-        use rsa::signature::{SignatureEncoding, Signer as _};
         let issuer = "https://authorization.example/";
-        let rsa_key = rsa::RsaPrivateKey::new(&mut rand_core::OsRng, 2048).unwrap();
+        let (service, public) = service_key();
         let keys = OidcKeys::new("1.26.70");
-        *keys.state.write() = Some((issuer.into(), HashMap::from([("k1".to_string(), rsa_key.to_public_key())]), Instant::now()));
+        *keys.state.write() = Some((issuer.into(), HashMap::from([("k1".to_string(), public)]), Instant::now()));
 
-        let player = SecretKey::random(&mut rand_core::OsRng);
+        let player = SecretKey::generate();
         let cpk = STANDARD.encode(player.public_key().to_public_key_der().unwrap().as_bytes());
         let token = |aud: &str, kid: &str| {
             let h = serde_json::json!({ "alg": "RS256", "kid": kid, "typ": "JWT" });
             let c = serde_json::json!({ "iss": issuer, "aud": aud, "exp": now() + 3600, "nbf": now() - 10,
                 "xid": "2535428000000000", "xname": "Alex", "cpk": cpk, "ipt": "PlayFab", "mid": "AAAA1111" });
             let s = format!("{}.{}", URL_SAFE_NO_PAD.encode(h.to_string()), URL_SAFE_NO_PAD.encode(c.to_string()));
-            let sig = RsaSk::<Sha256>::new(rsa_key.clone()).sign(s.as_bytes());
-            format!("{s}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
+            format!("{s}.{}", URL_SAFE_NO_PAD.encode(rs256(&service, &s)))
         };
         let cd = {
             let h = serde_json::json!({ "alg": "ES384", "x5u": cpk });
@@ -606,7 +625,7 @@ mod tests {
         assert!(verify_login(&request(&token("api://other", "k1"), &cd), Some(&keys)).is_err());
         assert!(verify_login(&request(&token(AUDIENCE, "k2"), &cd), Some(&keys)).is_err());
         // Client data signed by someone else.
-        let other = SecretKey::random(&mut rand_core::OsRng);
+        let other = SecretKey::generate();
         let forged = {
             let s = cd.rsplit_once('.').unwrap().0.to_string();
             let sig: Signature = SigningKey::from(&other).sign(s.as_bytes());
@@ -619,21 +638,18 @@ mod tests {
     /// connection's primary player, in the token or in the signed client data.
     #[test]
     fn sub_client_binding() {
-        use rsa::pkcs1v15::SigningKey as RsaSk;
-        use rsa::signature::{SignatureEncoding, Signer as _};
         let issuer = "https://authorization.example/";
-        let rsa_key = rsa::RsaPrivateKey::new(&mut rand_core::OsRng, 2048).unwrap();
+        let (service, public) = service_key();
         let keys = OidcKeys::new("1.26.70");
-        *keys.state.write() = Some((issuer.into(), HashMap::from([("k1".to_string(), rsa_key.to_public_key())]), Instant::now()));
-        let player = SecretKey::random(&mut rand_core::OsRng);
+        *keys.state.write() = Some((issuer.into(), HashMap::from([("k1".to_string(), public)]), Instant::now()));
+        let player = SecretKey::generate();
         let cpk = STANDARD.encode(player.public_key().to_public_key_der().unwrap().as_bytes());
         let token = |extra: serde_json::Value| {
             let h = serde_json::json!({ "alg": "RS256", "kid": "k1", "typ": "JWT" });
             let mut c = serde_json::json!({ "iss": issuer, "aud": AUDIENCE, "exp": now() + 3600, "nbf": now() - 10, "cpk": cpk, "ipt": "PlayFab", "mid": "GUEST2222" });
             c.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
             let s = format!("{}.{}", URL_SAFE_NO_PAD.encode(h.to_string()), URL_SAFE_NO_PAD.encode(c.to_string()));
-            let sig = RsaSk::<Sha256>::new(rsa_key.clone()).sign(s.as_bytes());
-            format!("{s}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
+            format!("{s}.{}", URL_SAFE_NO_PAD.encode(rs256(&service, &s)))
         };
         let client_data = |claims: serde_json::Value, signer: &SecretKey| {
             let h = serde_json::json!({ "alg": "ES384", "x5u": cpk });
@@ -651,7 +667,7 @@ mod tests {
         let in_data = verify_login(&request(&token(serde_json::json!({ "xid": "2535428000000001", "xname": "Kid" })), &client_data(serde_json::json!({ "PrimaryPlayFabId": "HOST1111" }), &player)), Some(&keys)).unwrap();
         assert!(in_data.authenticated && in_data.bound_to("HOST1111"));
         // Client data signed by another key does not verify at all.
-        let other = SecretKey::random(&mut rand_core::OsRng);
+        let other = SecretKey::generate();
         assert!(verify_login(&request(&token(serde_json::json!({})), &client_data(serde_json::json!({ "PrimaryPlayFabId": "HOST1111" }), &other)), Some(&keys)).is_err());
         // Offline mode checks no signatures: the claim is read but binds nothing.
         let offline = verify_login(&request(&token(serde_json::json!({ "PrimaryPlayFabId": "HOST1111", "xname": "Kid" })), &client_data(serde_json::json!({}), &player)), None).unwrap();
