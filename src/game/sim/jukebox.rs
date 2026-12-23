@@ -39,7 +39,7 @@ fn next_in_playlist(items: &[ItemStack], start: i32) -> Option<i32> {
 
 /// The data slot of the screen of a chest on a jukebox (`JukeboxBlockEntity.dataAccess`):
 /// the playlist slot, -1 for none.
-pub(super) fn playlist_data(containers: &HashMap<P, BlockInv>, jukebox: P) -> [i32; 10] {
+pub(super) fn playlist_data(containers: &super::Containers, jukebox: P) -> [i32; 10] {
     let mut d = [0; 10];
     d[0] = match containers.get(&jukebox).and_then(|c| c.machine.as_ref()) {
         Some(m @ Machine::Jukebox(_)) => m.data()[0],

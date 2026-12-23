@@ -1,0 +1,123 @@
+//! Commands from the console and what they do. Entities are found by tag without a look at all
+//! of them (`tagged.rs`; every search of a test build checks itself against such a look).
+
+use super::environment_tests::join;
+use super::redstone_tests::sim;
+use super::Sim;
+
+fn cmd(s: &mut Sim, c: &str) -> String {
+    s.console_command(c, false).join("\n")
+}
+
+/// How many a selector finds.
+fn count(s: &mut Sim, sel: &str) -> usize {
+    let said = cmd(s, &format!("execute if entity {sel}"));
+    if said == "Test failed" { 0 } else { said.strip_prefix("Test passed. Count: ").and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{said}")) }
+}
+
+#[test]
+fn tags_find_those_that_have_them() {
+    let mut s = sim("command-tags");
+    for i in 0..40 {
+        cmd(&mut s, &format!("summon marker {}.5 -60 0.5 {{Tags:[\"all\",\"m{}\"]}}", i % 8, i % 4));
+    }
+    cmd(&mut s, "summon pig 2.5 -60 2.5 {NoAI:1b,Tags:[\"all\",\"m1\",\"pig\"]}");
+    cmd(&mut s, "summon item 2.5 -60 3.5 {Item:{id:\"stone\"},Tags:[\"all\",\"m1\"]}");
+    assert_eq!([count(&mut s, "@e[tag=all]"), count(&mut s, "@e[tag=m1]"), count(&mut s, "@e[tag=m1,tag=all,type=marker]")], [42, 12, 10]);
+    assert_eq!([count(&mut s, "@e[tag=m1,type=!marker]"), count(&mut s, "@e[tag=pig,tag=!m1]"), count(&mut s, "@e[tag=none]"), count(&mut s, "@e[tag=]")], [2, 0, 0, 0]);
+    // By place, too: near and far, few and many.
+    assert_eq!(count(&mut s, "@e[x=2.5,y=-60,z=2.5,distance=..1.5,tag=all]"), 2);
+    assert_eq!(count(&mut s, "@e[x=2.5,y=-60,z=2.5,distance=..1.5,tag=pig]"), 1);
+    assert_eq!(count(&mut s, "@e[x=2.5,y=-60,z=2.5,distance=..100,tag=m1]"), 12);
+    assert_eq!(cmd(&mut s, "tag @e[type=marker,limit=3] add few"), "Added tag 'few' to 3 entities");
+    assert_eq!(cmd(&mut s, "tag @e[tag=all] add all"), "Target either already has the tag or has too many tags");
+    assert_eq!(count(&mut s, "@e[tag=few,tag=all]"), 3);
+    assert_eq!(cmd(&mut s, "tag @e[tag=few] remove all"), "Removed tag 'all' from 3 entities");
+    assert_eq!([count(&mut s, "@e[tag=all]"), count(&mut s, "@e[tag=few]"), count(&mut s, "@e[tag=few,tag=all]")], [39, 3, 0]);
+    // Whatever else writes them, and the world going on.
+    cmd(&mut s, "data modify entity @e[tag=pig,limit=1] Tags set value [\"other\"]");
+    cmd(&mut s, "data modify entity @e[type=item,limit=1] Tags append value \"other\"");
+    s.run_tick();
+    assert_eq!([count(&mut s, "@e[tag=pig]"), count(&mut s, "@e[tag=other]"), count(&mut s, "@e[tag=all]")], [0, 2, 38]);
+    // Elsewhere they are others.
+    cmd(&mut s, "execute in the_nether run tp @e[tag=other] 0 100 0");
+    assert_eq!(count(&mut s, "@e[tag=other]"), 2);
+    cmd(&mut s, "execute in overworld run tp @e[tag=other] 0 -60 0");
+    assert_eq!([count(&mut s, "@e[tag=other]"), count(&mut s, "@e[tag=other,distance=..100000]")], [2, 2]);
+    cmd(&mut s, "kill @e[tag=all]");
+    s.run_tick();
+    assert_eq!([count(&mut s, "@e[tag=all]"), count(&mut s, "@e[tag=few]"), count(&mut s, "@e[tag=other]")], [0, 3, 1]);
+}
+
+#[test]
+fn a_range_of_rotation_without_an_end_stops_at_359() {
+    let mut s = sim("command-rotation");
+    for (tag, yaw) in [("a", 0.0), ("b", 90.0), ("c", -90.0), ("d", -1.0)] {
+        cmd(&mut s, &format!("summon marker 0 -60 0 {{Tags:[\"{tag}\"],Rotation:[{yaw}f,0f]}}"));
+    }
+    let who = |s: &mut Sim, range: &str| ["a", "b", "c", "d"].into_iter().filter(|t| count(s, &format!("@e[tag={t},y_rotation={range}]")) == 1).collect::<String>();
+    assert_eq!(who(&mut s, "0.."), "abcd");
+    assert_eq!(who(&mut s, "-1.."), "d", "an end that is not given is 359, which is -1");
+    assert_eq!(who(&mut s, "..90"), "ab", "and a start 0");
+    assert_eq!(who(&mut s, "80..280"), "bc");
+    assert_eq!(who(&mut s, "270..10"), "acd");
+}
+
+#[test]
+fn cave_air_stays_only_where_something_is() {
+    let mut s = sim("command-cave-air");
+    // (The section at the bottom holds the ground, the next one nothing.)
+    assert_eq!(cmd(&mut s, "fill 0 -60 0 0 -40 0 cave_air"), "Successfully filled 12 block(s)");
+    assert_eq!(cmd(&mut s, "execute if block 0 -49 0 cave_air"), "Test passed");
+    assert_eq!(cmd(&mut s, "execute if block 0 -48 0 cave_air"), "Test failed");
+}
+
+#[test]
+fn players_wear_body_armour_and_saddles_by_command() {
+    let mut s = sim("command-tack");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    cmd(&mut s, "item replace entity @p armor.body with diamond_horse_armor");
+    cmd(&mut s, "item replace entity @p saddle with saddle");
+    s.run_tick();
+    assert_eq!(cmd(&mut s, "execute if items entity @p armor.body diamond_horse_armor"), "Test passed. Count: 1");
+    assert_eq!(s.players[&id].attr(crate::game::attribute::ARMOR), 11.0, "it protects them, too");
+    assert_eq!(cmd(&mut s, "item replace entity @p armor.body with apple"), "No targets accepted item 1 minecraft:apple into the specified slots");
+    let saved = s.players[&id].inv.to_nbt().1;
+    assert!(saved.compound("body").is_some() && saved.compound("saddle").is_some());
+    assert!(cmd(&mut s, "clear @p saddle").starts_with("Removed 1 item"));
+    assert_eq!(cmd(&mut s, "execute if items entity @p saddle *"), "Test failed");
+    cmd(&mut s, "kill @p");
+    assert_eq!(count(&mut s, "@e[type=item]"), 1);
+    assert!(s.players[&id].inv.tack.iter().all(|t| t.is_empty()));
+}
+
+/// Vanilla's empty stack has no components, so it says that it holds one, whatever was typed.
+#[test]
+fn air_stacks_to_one() {
+    let mut s = sim("command-air");
+    let (_id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let one = "minecraft:air can only stack up to 1";
+    assert_eq!(cmd(&mut s, "item replace entity @p container.0 with air 2"), one);
+    assert_eq!(cmd(&mut s, "item replace entity @p container.0 with air[max_stack_size=5] 4"), one);
+    assert_eq!(cmd(&mut s, "give @p air 101"), "Can't give more than 100 of [Air]");
+    assert!(cmd(&mut s, "give @p air 100").starts_with("Gave 100 [Air]"));
+}
+
+/// A chest that commands reach into stays at hand, and still everybody sees what is in it.
+#[test]
+fn item_commands_leave_the_chest_as_it_is_saved() {
+    let mut s = sim("command-chest");
+    cmd(&mut s, "setblock 3 -60 3 chest");
+    cmd(&mut s, "item replace block 3 -60 3 container.4 with diamond 7");
+    let saved = |s: &Sim| s.world.block_entity(3, -60, 3).and_then(|c| c.list("Items").map(|l| l.len()));
+    assert_eq!(saved(&s), Some(1), "written back at once");
+    cmd(&mut s, "data modify block 3 -60 3 Items[0].count set value 9");
+    assert_eq!(cmd(&mut s, "execute if items block 3 -60 3 container.4 diamond"), "Test passed. Count: 9");
+    cmd(&mut s, "setblock 3 -60 3 air");
+    cmd(&mut s, "setblock 3 -60 3 barrel");
+    assert_eq!(cmd(&mut s, "execute if items block 3 -60 3 container.* *"), "Test failed", "a new block is a new container");
+    for _ in 0..400 {
+        s.run_tick();
+    }
+    assert!(s.containers.is_empty(), "and it is let go after a while");
+}

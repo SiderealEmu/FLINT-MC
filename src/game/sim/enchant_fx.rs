@@ -195,7 +195,7 @@ impl Sim {
     pub(super) fn equipment_of(&self, id: i32) -> [Option<&ItemStack>; 8] {
         if let Some(p) = self.players.get(&id) {
             let s = |i: usize| Some(&p.inv.slots[i]);
-            return [s(p.inv.selected), s(inventory::OFFHAND), s(inventory::FEET), s(inventory::LEGS), s(inventory::CHEST), s(inventory::HEAD), None, None];
+            return [s(p.inv.selected), s(inventory::OFFHAND), s(inventory::FEET), s(inventory::LEGS), s(inventory::CHEST), s(inventory::HEAD), Some(&p.inv.tack[0]), Some(&p.inv.tack[1])];
         }
         match self.mobs.list.get(&id) {
             Some(m) => std::array::from_fn(|i| Some(&m.equipment[i])),
@@ -862,7 +862,7 @@ impl Sim {
         };
         if let (Some(team), Some(new)) = (team, new) {
             let holder = self.score_name(new);
-            self.join_team(&holder, &team);
+            self.join_team(&holder.to_string(), &team);
         }
     }
 }

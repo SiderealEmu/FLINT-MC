@@ -180,7 +180,7 @@ impl Sim {
                 Later::Ok(src, _) | Later::Fail(src, _) => src.origin,
             };
             match l {
-                Later::Ok(src, msg) => self.ok(&src, msg, false),
+                Later::Ok(src, msg) => ok!(self, &src, msg, false),
                 Later::Fail(src, msg) => self.fail(&src, msg),
             }
             // Between commands the console's replies go to the log; RCON has already
@@ -227,7 +227,7 @@ impl Sim {
         let Some(src) = run.src.clone() else { return };
         let secs = run.start.elapsed().as_secs_f64();
         let ticks = run.ticks.len();
-        self.ok(&src, Text::tr("commands.perf.stopped", vec![t(format!("{secs:.2}")), t(ticks), t(format!("{:.2}", ticks as f64 / secs))]), false);
+        ok!(self, &src, Text::tr("commands.perf.stopped", vec![t(format!("{secs:.2}")), t(ticks), t(format!("{:.2}", ticks as f64 / secs))]), false);
         let level = self.world.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "world".into());
         let system = self.system_report();
         let later = self.cmd.prof.later.clone();
@@ -304,7 +304,7 @@ impl Sim {
                     return Err(CmdError::key("commands.debug.alreadyRunning"));
                 }
                 p.debug_pending = true;
-                self.ok(src, Text::key("commands.debug.started"), true);
+                ok!(self, src, Text::key("commands.debug.started"), true);
                 Ok(0)
             }
             Some("stop") => {
@@ -320,7 +320,7 @@ impl Sim {
                 };
                 let tps = ticks as f64 / secs;
                 let tps_text = if tps.is_nan() { "NaN".to_string() } else { format!("{tps:.2}") };
-                self.ok(src, Text::tr("commands.debug.stopped", vec![t(format!("{secs:.2}")), t(ticks), t(tps_text)]), true);
+                ok!(self, src, Text::tr("commands.debug.stopped", vec![t(format!("{secs:.2}")), t(ticks), t(tps_text)]), true);
                 Ok(if tps.is_finite() { tps as i32 } else { 0 })
             }
             _ => self.debug_function(a, src),
@@ -335,7 +335,7 @@ impl Sim {
                 return Err(CmdError::key("commands.perf.alreadyRunning"));
             }
             p.perf_pending = Some(src.clone());
-            self.ok(src, Text::key("commands.perf.started"), false);
+            ok!(self, src, Text::key("commands.perf.started"), false);
         } else {
             if p.perf.is_none() {
                 return Err(CmdError::key("commands.perf.notRunning"));
@@ -356,7 +356,7 @@ impl Sim {
             let stamp = file_stamp("-", "", false);
             log::info!("Started flight recorder profiling - will dump to debug/server-{stamp}.json on stop command");
             self.cmd.prof.jfr = Some(Run::new(None, self.tick, stamp));
-            self.ok(src, Text::key("commands.jfr.started"), false);
+            ok!(self, src, Text::key("commands.jfr.started"), false);
             return Ok(1);
         }
         let Some(run) = self.cmd.prof.jfr.take() else { return Err(CmdError::tr("commands.jfr.dump.failed", vec![t("Not currently profiling")])) };
@@ -378,7 +378,7 @@ impl Sim {
         }
         let abs = std::fs::canonicalize(&path).map(|p| p.display().to_string()).unwrap_or_else(|_| path.clone());
         let file = Text::plain(path.clone()).underlined().copy_on_click(&abs).hover(Text::key("chat.copy.click"));
-        self.ok(src, Text::tr("commands.jfr.stopped", vec![file]), false);
+        ok!(self, src, Text::tr("commands.jfr.stopped", vec![file]), false);
         Ok(1)
     }
 
@@ -425,7 +425,7 @@ impl Sim {
                 let id = self.arg_entity(a, "entity", src)?;
                 self.enter_ent(id);
                 let msg = self.profile_message(id).map_err(|name| CmdError::tr("commands.fetchprofile.no_profile", vec![name]))?;
-                self.ok(src, msg, false);
+                ok!(self, src, msg, false);
                 Ok(1)
             }
         }
@@ -586,10 +586,10 @@ impl Sim {
         }
         let (_, list) = self.function_arg(a, "name")?;
         let file = format!("debug-trace-{}.txt", file_stamp("_", "", true));
-        let mut bodies = Vec::with_capacity(list.len());
+        let mut bodies = super::functions::Called::with_capacity(list.len());
         for f in &list {
             match self.instantiate(f, None) {
-                Ok(body) => bodies.push((f.id.clone(), body)),
+                Ok(body) => bodies.push((f.clone(), body)),
                 Err(e) => self.fail(src, e),
             }
         }
@@ -597,12 +597,12 @@ impl Sim {
         let tsrc = Source { origin: Origin::Trace, level: src.level.max(2), stores: Vec::new(), forked: false, returning: false, ..src.clone() };
         self.cmd.trace = Some(Tracer::default());
         let depth = std::mem::replace(&mut self.cmd.depth, 0);
-        for (id, body) in &bodies {
+        for (f, body) in &bodies {
             if let Some(tr) = self.cmd.trace.as_mut() {
-                tr.out.push_str(id);
+                tr.out.push_str(&f.id);
                 tr.out.push('\n');
             }
-            self.call_function(id, body, &tsrc);
+            self.call_function(&f.id, body, &tsrc);
             self.cmd.ret = None;
             if self.cmd.aborted {
                 break;
@@ -616,11 +616,11 @@ impl Sim {
             self.fail(src, Text::key("commands.debug.function.traceFailed"));
         }
         let msg = if bodies.len() == 1 {
-            Text::tr("commands.debug.function.success.single", vec![t(total), t(&bodies[0].0), t(&file)])
+            Text::tr("commands.debug.function.success.single", vec![t(total), t(&bodies[0].0.id), t(&file)])
         } else {
             Text::tr("commands.debug.function.success.multiple", vec![t(total), t(bodies.len()), t(&file)])
         };
-        self.ok(src, msg, true);
+        ok!(self, src, msg, true);
         Ok(total as i32)
     }
 

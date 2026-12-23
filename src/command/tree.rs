@@ -92,9 +92,21 @@ pub enum Kind {
     Argument(Parser),
 }
 
+/// A node's name, for as long as the server runs: there are few, and each is kept once.
+fn kept(name: &str) -> &'static str {
+    static NAMES: parking_lot::Mutex<std::collections::BTreeSet<&'static str>> = parking_lot::Mutex::new(std::collections::BTreeSet::new());
+    let mut names = NAMES.lock();
+    if let Some(n) = names.get(name) {
+        return n;
+    }
+    let n: &'static str = Box::leak(name.into());
+    names.insert(n);
+    n
+}
+
 #[derive(Clone, Debug)]
 pub struct Node {
-    pub name: Box<str>,
+    pub name: &'static str,
     pub kind: Kind,
     /// Literal children first, then arguments, each sorted by name (Brigadier's order).
     pub children: Vec<u32>,
@@ -119,7 +131,7 @@ pub struct Extra {
 pub struct Tree {
     pub nodes: Vec<Node>,
     /// Literal children of each node by name.
-    literal_index: Vec<HashMap<Box<str>, u32>>,
+    literal_index: Vec<HashMap<&'static str, u32>>,
     /// Argument children of each node.
     arg_children: Vec<Vec<u32>>,
 }
@@ -367,7 +379,7 @@ impl Tree {
                 _ => Suggest::Literal(s.get("values").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()),
             });
             nodes.push(Node {
-                name: name.into(),
+                name: kept(name),
                 kind,
                 children: Vec::new(),
                 redirect: None,
@@ -413,7 +425,7 @@ impl Tree {
             for &c in &n.children {
                 match self.nodes[c as usize].kind {
                     Kind::Literal => {
-                        lit.insert(self.nodes[c as usize].name.clone(), c);
+                        lit.insert(self.nodes[c as usize].name, c);
                     }
                     _ => args.push(c),
                 }
@@ -430,11 +442,11 @@ impl Tree {
         let mut nodes = self.nodes.clone();
         let mut root = nodes[ROOT as usize].children.clone();
         for e in extra {
-            root.retain(|&c| *nodes[c as usize].name != *e.name);
+            root.retain(|&c| nodes[c as usize].name != e.name);
             let arg = nodes.len() as u32;
-            nodes.push(Node { name: "args".into(), kind: Kind::Argument(Parser::Greedy), children: Vec::new(), redirect: None, executable: true, level: e.level, suggest: Some(Suggest::AskServer), description: None });
+            nodes.push(Node { name: "args", kind: Kind::Argument(Parser::Greedy), children: Vec::new(), redirect: None, executable: true, level: e.level, suggest: Some(Suggest::AskServer), description: None });
             let lit = nodes.len() as u32;
-            nodes.push(Node { name: e.name.as_str().into(), kind: Kind::Literal, children: vec![arg], redirect: None, executable: true, level: e.level, suggest: None, description: Some(e.description.as_str().into()) });
+            nodes.push(Node { name: kept(&e.name), kind: Kind::Literal, children: vec![arg], redirect: None, executable: true, level: e.level, suggest: None, description: Some(e.description.as_str().into()) });
             root.push(lit);
         }
         nodes[ROOT as usize].children = root;
@@ -451,9 +463,9 @@ impl Tree {
         let level = nodes[gamerule as usize].level;
         for name in ["max_minecart_speed", "minecraft:max_minecart_speed"] {
             let value = nodes.len() as u32;
-            nodes.push(Node { name: "value".into(), kind: Kind::Argument(Parser::Integer(Some(1), Some(1000))), children: Vec::new(), redirect: None, executable: true, level, suggest: None, description: None });
+            nodes.push(Node { name: "value", kind: Kind::Argument(Parser::Integer(Some(1), Some(1000))), children: Vec::new(), redirect: None, executable: true, level, suggest: None, description: None });
             let lit = nodes.len() as u32;
-            nodes.push(Node { name: name.into(), kind: Kind::Literal, children: vec![value], redirect: None, executable: true, level, suggest: None, description: None });
+            nodes.push(Node { name, kind: Kind::Literal, children: vec![value], redirect: None, executable: true, level, suggest: None, description: None });
             nodes[gamerule as usize].children.push(lit);
         }
         let mut t = Tree { nodes, literal_index: Vec::new(), arg_children: Vec::new() };

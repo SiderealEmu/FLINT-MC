@@ -49,7 +49,7 @@ impl Sim {
         if !hurt {
             return Err(CmdError::key("commands.damage.invulnerable"));
         }
-        self.ok(src, Text::tr("commands.damage.success", vec![jf(amount), name]), true);
+        ok!(self, src, Text::tr("commands.damage.success", vec![jf(amount), name]), true);
         Ok(1)
     }
 
@@ -105,7 +105,7 @@ impl Sim {
             &tr,
             false,
             true,
-            Some(CmdError::key("commands.enchant.failed")),
+            Some("commands.enchant.failed"),
             move |n, _| Text::tr("commands.enchant.success.single", vec![full.clone(), n]),
             move |c, _| Text::tr("commands.enchant.success.multiple", vec![f2.clone(), t(c)]),
         )
@@ -238,7 +238,7 @@ impl Sim {
             avg += closest;
         }
         let avg = if targets.len() < 2 { 0.0 } else { avg / targets.len() as f64 };
-        self.ok(src, Text::tr(&format!("commands.spreadplayers.success.{kind}"), vec![t(pos.len()), jf(center[0] as f32), jf(center[1] as f32), t(format!("{avg:.2}"))]), true);
+        ok!(self, src, Text::tr(&format!("commands.spreadplayers.success.{kind}"), vec![t(pos.len()), jf(center[0] as f32), jf(center[1] as f32), t(format!("{avg:.2}"))]), true);
         Ok(pos.len() as i32)
     }
 
@@ -344,7 +344,7 @@ impl Sim {
             &tr,
             false,
             true,
-            Some(CmdError::key("commands.swing.failed.notliving")),
+            Some("commands.swing.failed.notliving"),
             |name, _| Text::tr("commands.swing.success.single", vec![name]),
             |n, _| Text::tr("commands.swing.success.multiple", vec![t(n.to_string())]),
         )

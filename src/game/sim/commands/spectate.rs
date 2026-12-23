@@ -24,9 +24,9 @@ impl Sim {
         match target {
             Some(t) => {
                 let n = self.name_anywhere(t);
-                self.ok(src, Text::tr("commands.spectate.success.started", vec![n]), false);
+                ok!(self, src, Text::tr("commands.spectate.success.started", vec![n]), false);
             }
-            None => self.ok(src, Text::key("commands.spectate.success.stopped"), false),
+            None => ok!(self, src, Text::key("commands.spectate.success.stopped"), false),
         }
         Ok(1)
     }

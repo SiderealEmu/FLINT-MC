@@ -23,7 +23,7 @@ impl Sim {
         let show = |v: i32| if is_bool { (v != 0).to_string() } else { v.to_string() };
         let cur = self.rules.get(short);
         let Some(arg) = a.get("value") else {
-            self.ok(src, Text::tr("commands.gamerule.query", vec![t(short), t(show(cur))]), false);
+            ok!(self, src, Text::tr("commands.gamerule.query", vec![t(short), t(show(cur))]), false);
             return Ok(cur);
         };
         let v = match arg {
@@ -35,7 +35,7 @@ impl Sim {
             return Err(CmdError::tr("commands.gamerule.not_set", vec![t(short), t(show(v))]));
         }
         self.set_rule(short, v);
-        self.ok(src, Text::tr("commands.gamerule.set", vec![t(short), t(show(v))]), true);
+        ok!(self, src, Text::tr("commands.gamerule.set", vec![t(short), t(show(v))]), true);
         Ok(v)
     }
 

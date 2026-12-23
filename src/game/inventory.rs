@@ -14,6 +14,7 @@ pub const OFFHAND: usize = 40;
 pub const CRAFT: usize = 41; // 41..45: the 2×2 grid
 pub const RESULT: usize = 45;
 pub const SIZE: usize = 46;
+const TACK: [&str; 2] = ["body", "saddle"];
 
 /// Java container_click modes.
 pub mod mode {
@@ -29,6 +30,9 @@ pub mod mode {
 #[derive(Clone)]
 pub struct Inventory {
     pub slots: Vec<ItemStack>,
+    /// What horses wear: body armour and saddle. Players have these places too, but no screen
+    /// shows them: only commands get there.
+    pub tack: [ItemStack; 2],
     /// The stack held by the mouse (Java) while a screen is open.
     pub cursor: ItemStack,
     pub selected: usize,
@@ -87,7 +91,7 @@ pub type Drops = Vec<ItemStack>;
 
 impl Default for Inventory {
     fn default() -> Self {
-        Inventory { slots: vec![ItemStack::EMPTY; SIZE], cursor: ItemStack::EMPTY, selected: 0, state_id: 0, dirty: 0, cursor_dirty: false, changed: 0, behind: 0, screen: 0 }
+        Inventory { slots: vec![ItemStack::EMPTY; SIZE], tack: [ItemStack::EMPTY; 2], cursor: ItemStack::EMPTY, selected: 0, state_id: 0, dirty: 0, cursor_dirty: false, changed: 0, behind: 0, screen: 0 }
     }
 }
 
@@ -273,6 +277,11 @@ impl Inventory {
                 eq.insert(k, Tag::Compound(self.slots[i].to_nbt()));
             }
         }
+        for (s, k) in self.tack.iter().zip(TACK) {
+            if !s.is_empty() {
+                eq.insert(k, Tag::Compound(s.to_nbt()));
+            }
+        }
         (Tag::List(10, list), eq)
     }
 
@@ -295,6 +304,11 @@ impl Inventory {
             for (i, k) in [(FEET, "feet"), (LEGS, "legs"), (CHEST, "chest"), (HEAD, "head"), (OFFHAND, "offhand")] {
                 if let Some(c) = eq.compound(k) {
                     self.slots[i] = ItemStack::from_nbt(c);
+                }
+            }
+            for (s, k) in self.tack.iter_mut().zip(TACK) {
+                if let Some(c) = eq.compound(k) {
+                    *s = ItemStack::from_nbt(c);
                 }
             }
         }

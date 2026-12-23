@@ -123,7 +123,7 @@ impl Sim {
             .color("green")
             .suggest(&format!("/tp @s {} {} {}", found[0], y, found[2]))
             .hover(Text::key("chat.coordinates.tooltip"));
-        self.ok(src, Text::tr(key, vec![Text::plain(name), coords, Text::plain(distance.to_string())]), false);
+        ok!(self, src, Text::tr(key, vec![Text::plain(name), coords, Text::plain(distance.to_string())]), false);
         distance
     }
 

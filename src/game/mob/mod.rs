@@ -1363,7 +1363,7 @@ pub struct Mob {
     /// The entity's `data` (`Entity.customData`): anything commands and data packs keep
     /// on it; the game itself never reads it. Markers exist to carry it.
     pub custom_data: Option<Box<crate::nbt::Compound>>,
-    pub tags: Vec<String>,
+    pub tags: crate::game::sim::tagged::Tags,
     /// Scoreboard team name.
     pub team: Option<Arc<str>>,
     /// `getTarget`: what it goes for, as long as that may be attacked. Changed by `set_target`.
@@ -1612,7 +1612,7 @@ impl Mob {
         let b = kinds::behavior(ty);
         let mut m = Mob {
             id,
-            uuid: Uuid::new_v4(),
+            uuid: crate::game::ids::new_uuid(),
             ty,
             t,
             own: None,
@@ -1707,7 +1707,7 @@ impl Mob {
             invulnerable: false,
             custom_name: None,
             custom_data: None,
-            tags: Vec::new(),
+            tags: Default::default(),
             team: None,
             target: None,
             unfit_target: None,

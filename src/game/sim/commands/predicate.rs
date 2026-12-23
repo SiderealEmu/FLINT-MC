@@ -99,10 +99,7 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
         Cond::AllOf(l) => l.iter().all(|x| test_cond(s, x, ctx, d)),
         Cond::AnyOf(l) => l.iter().any(|x| test_cond(s, x, ctx, d)),
         Cond::Inverted(x) => !test_cond(s, x, ctx, d),
-        Cond::Ref(id) => match registry_entry("predicate", id).map(|t| condition(&t)) {
-            Some(Ok(x)) => test_cond(s, &x, ctx, d),
-            _ => false,
-        },
+        Cond::Ref(id) => CONDITIONS.get(id).is_some_and(|x| test_cond(s, &x, ctx, d)),
         Cond::RandomChance(p) => {
             let p = get_float(s, p, ctx, d);
             ctx.random.f32() < p
@@ -245,10 +242,7 @@ pub(in crate::game::sim) fn eval_float(s: Option<&Sim>, p: &FloatP, ctx: &LootCt
     let f = |x: &FloatP| eval_float(s, x, ctx, d);
     Ok(match p {
         FloatP::Const(v) => *v,
-        FloatP::Ref(id) => match registry_entry("context_float_provider", id).map(|t| float_provider(&t)) {
-            Some(Ok(x)) => get_float(s, &x, ctx, d),
-            _ => 0.0,
-        },
+        FloatP::Ref(id) => FLOATS.get(id).map_or(0.0, |x| get_float(s, &x, ctx, d)),
         FloatP::Uniform(a, b) => {
             let (lo, hi) = (f(a)?, f(b)?);
             next_float(&ctx.random, lo, hi)
@@ -332,10 +326,7 @@ pub(in crate::game::sim) fn eval_int(s: Option<&Sim>, p: &IntP, ctx: &LootCtx, d
     let f = |x: &IntP| eval_int(s, x, ctx, d);
     Ok(match p {
         IntP::Const(v) => *v,
-        IntP::Ref(id) => match registry_entry("context_int_provider", id).map(|t| int_provider(&t)) {
-            Some(Ok(x)) => get_int(s, &x, ctx, d),
-            _ => 0,
-        },
+        IntP::Ref(id) => INTS.get(id).map_or(0, |x| get_int(s, &x, ctx, d)),
         IntP::Uniform(a, b) => {
             let (lo, hi) = (f(a)?, f(b)?);
             ctx.random.between(lo, hi)
@@ -422,7 +413,7 @@ pub(in crate::game::sim) fn eval_int(s: Option<&Sim>, p: &IntP, ctx: &LootCtx, d
         IntP::Score(holder, obj, fallback) => {
             let Some(sim) = s else { return f(fallback) };
             let name = match holder {
-                ScoreHolder::Fixed(n) => Some(n.clone()),
+                ScoreHolder::Fixed(n) => Some(Holder::of(n)),
                 ScoreHolder::Context(t) => loot_entity(s, *t, ctx).map(|e| sim.score_name(e)),
             };
             match name.filter(|_| sim.cmd.scores.objective(obj).is_some()).and_then(|n| sim.score_of(&n, obj)) {
@@ -459,10 +450,9 @@ impl Sim {
 
     /// `StoredNumberAccess.getNumericTag`: exactly one numeric tag at the path.
     fn stored_number(&self, s: &Stored) -> Option<Tag> {
-        let root = Tag::Compound(self.cmd.storage.get(&s.storage));
-        let found = super::data::path_get_checked(&s.path, &root).ok()?;
-        match found.as_slice() {
-            [t] if matches!(t, Tag::Byte(_) | Tag::Short(_) | Tag::Int(_) | Tag::Long(_) | Tag::Float(_) | Tag::Double(_)) => Some(t.clone()),
+        let found = super::data::path_get(&s.path, self.cmd.storage.get(&s.storage));
+        match &found[..] {
+            [t] if matches!(**t, Tag::Byte(_) | Tag::Short(_) | Tag::Int(_) | Tag::Long(_) | Tag::Float(_) | Tag::Double(_)) => Some(t.clone().into_owned()),
             _ => None,
         }
     }
