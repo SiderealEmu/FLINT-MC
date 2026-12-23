@@ -453,9 +453,11 @@ impl Sim {
 
     /// Done with container blocks: comparators look again, and what changed is written back.
     /// They stay at hand for a while, as after a hopper: the next command often wants the same.
+    /// (What clients never see of them is written back once it stays, `store_containers`.)
     pub(super) fn item_blocks_done(&mut self, blocks: &[[i32; 3]]) {
         for &pos in blocks {
             let Some(c) = self.containers.get(&pos) else { continue };
+            let unseen = super::super::hopper::unseen(c.ty);
             // A decorated pot's `setTheItem` tells nobody: comparators keep their reading
             // until something else makes them look.
             if c.unsaved() && c.ty != "decorated_pot" {
@@ -464,7 +466,9 @@ impl Sim {
             if !self.ticking.contains(&pos) {
                 self.hopper_used.insert(pos, self.tick);
             }
-            self.store_container(pos, false);
+            if !unseen {
+                self.store_container(pos, false);
+            }
         }
     }
 

@@ -91,13 +91,18 @@ fn water_puts_burning_players_out() {
 fn fire_blocks_ignite_after_a_second() {
     let mut t = sim("env-fire");
     floor(&mut t, 0);
-    t.set_block_flags([0, 1, 0], st("fire", &[]), 2);
     let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    tick(&mut t, id, 1);
+    t.set_block_flags([0, 1, 0], st("fire", &[]), 2);
     tick(&mut t, id, 1);
     assert_eq!(health(&t, id), 19.0, "fire does 1 damage");
     assert!(t.players[&id].env.fire < 0, "not burning yet");
     tick(&mut t, id, 20);
     assert!(t.players[&id].env.fire > 100, "standing in fire sets the player alight");
+    // A new body has no such second (its count starts at 0).
+    let (new, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    tick(&mut t, new, 1);
+    assert!(t.players[&new].env.fire > 100);
 }
 
 #[test]

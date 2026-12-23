@@ -576,7 +576,7 @@ HASHES = re.compile(r"@[0-9a-f]{6,8}\b")
 
 
 # By chance, or as old as the server is; and of players what their client last said.
-CHANCE = {"XpSeed", "warden_spawn_tracker.ticks_since_last_warning", "HurtTime", "Motion"}
+CHANCE = {"XpSeed", "warden_spawn_tracker.ticks_since_last_warning", "HurtTime", "DeathTime", "Motion"}
 SAID = {"OnGround", "Rotation"}
 
 

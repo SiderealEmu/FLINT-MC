@@ -242,7 +242,7 @@ fn smithing_assemble(r: u16, b: &ItemStack, a: &ItemStack) -> ItemStack {
             trim.insert("material", mat.into_owned());
             trim.insert("pattern", pattern.clone());
             let trim = Tag::Compound(trim);
-            if b.whole("trim").is_some_and(|t| super::super::item_defaults::same(&t, &trim)) {
+            if b.whole("trim").is_some_and(|t| *t == trim) {
                 return ItemStack::EMPTY;
             }
             let mut out = b.with_count(1);

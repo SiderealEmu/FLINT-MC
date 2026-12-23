@@ -679,6 +679,6 @@ impl Behavior for Warden {
     fn load(&self, m: &mut Mob, c: &Compound) {
         *st(m) = Suspects::load(c.compound("anger"));
         show_anger(m);
-        m.vibration = Some(Box::new(Data::load(c.compound("listener"))));
+        m.vibration = Some(Box::new(Data::load(c.get("listener"))));
     }
 }

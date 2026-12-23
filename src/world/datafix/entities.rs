@@ -693,7 +693,7 @@ fn trial_like(&(name, mob, at_once, more, ticks, gear): &(&str, &str, f64, f64, 
         plain.insert("total_mobs", float(2.0));
         plain.insert("total_mobs_added_per_player", float(1.0));
     }
-    if !same(&Tag::Compound(plain.clone()), &Tag::Compound(normal.clone())) {
+    if plain != *normal {
         return false;
     }
     let loot = |table: &str, weight| compound([("data", string(format!("minecraft:spawners/ominous/trial_chamber/{table}"))), ("weight", Tag::Int(weight))]);
@@ -723,17 +723,7 @@ fn trial_like(&(name, mob, at_once, more, ticks, gear): &(&str, &str, f64, f64, 
             short.remove(k);
         }
     }
-    let told = Tag::Compound(ominous.clone());
-    [hard, full, short].into_iter().any(|c| same(&Tag::Compound(c), &told))
-}
-
-/// The same data, whatever the order of its fields.
-pub fn same(a: &Tag, b: &Tag) -> bool {
-    match (a, b) {
-        (Tag::Compound(a), Tag::Compound(b)) => a.0.len() == b.0.len() && a.0.iter().all(|(k, v)| b.get(k).is_some_and(|w| same(v, w))),
-        (Tag::List(_, a), Tag::List(_, b)) => a.len() == b.len() && a.iter().zip(b).all(|(v, w)| same(v, w)),
-        _ => a == b,
-    }
+    [hard, full, short].iter().any(|c| c == ominous)
 }
 
 /// `ContainerBlockEntityLockPredicateFix`.
