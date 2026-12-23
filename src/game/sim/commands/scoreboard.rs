@@ -256,7 +256,9 @@ impl Scoreboard {
             .filter_map(|n| self.objective(n))
             .map(|o| {
                 let mut c = Compound::new();
-                c.insert("CriteriaName", Tag::String(o.criteria.clone()));
+                if o.criteria != "dummy" {
+                    c.insert("CriteriaName", Tag::String(o.criteria.clone()));
+                }
                 c.insert("DisplayName", text_tag(&o.display));
                 c.insert("Name", Tag::String(o.name.clone()));
                 if o.hearts {
@@ -285,7 +287,9 @@ impl Scoreboard {
                 if s.locked {
                     c.insert("Locked", Tag::Byte(1));
                 }
-                c.insert("Score", Tag::Int(s.value));
+                if s.value != 0 {
+                    c.insert("Score", Tag::Int(s.value));
+                }
                 c.insert("Name", Tag::String(holder.to_string()));
                 if let Some(d) = s.display() {
                     c.insert("display", text_tag(d));

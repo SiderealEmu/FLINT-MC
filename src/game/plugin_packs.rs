@@ -41,6 +41,26 @@ impl PluginPack {
         p
     }
 
+    /// A file Flint makes for the plugin. A tag's adds to the one the plugin brings itself.
+    pub fn add(&mut self, path: String, json: Value) {
+        let whole = match self.files.get(&path).and_then(|have| serde_json::from_slice::<Value>(have).ok()) {
+            Some(Value::Object(mut have)) if path.split('/').nth(1) == Some("tags") => {
+                if let (Some(Value::Array(old)), Some(new)) = (have.get_mut("values"), json["values"].as_array()) {
+                    old.extend(new.iter().cloned());
+                }
+                Value::Object(have)
+            }
+            _ => json,
+        };
+        self.files.insert(path, whole.to_string().into_bytes());
+    }
+
+    /// Whether newly made land depends on its files.
+    pub fn shapes_land(&self) -> bool {
+        let paths = self.files.keys().chain(self.merges.iter().map(|(p, _)| p));
+        paths.into_iter().any(|p| matches!(p.split('/').nth(1), Some("worldgen" | "dimension" | "dimension_type" | "structure")))
+    }
+
     /// The plugin's id.
     pub fn plugin(&self) -> &str {
         &self.id[PREFIX.len()..]

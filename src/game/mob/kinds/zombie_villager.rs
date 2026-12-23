@@ -103,9 +103,8 @@ pub fn interact(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) -> Int
     Interact::Consume(left)
 }
 
-/// `startConverting`: Weakness gives way to Strength for the whole cure, and the cure sound
-/// plays (entity event 16 on Java, the remedy sound on Bedrock as Geyser does).
-fn start_converting(m: &mut Mob, cx: &mut Cx, starter: Option<Uuid>, time: i32) {
+/// The part of `startConverting` that data asks for too.
+fn convert(m: &mut Mob, starter: Option<Uuid>, time: i32) {
     let s = st(m);
     s.starter = starter;
     s.conversion = time;
@@ -113,6 +112,12 @@ fn start_converting(m: &mut Mob, cx: &mut Cx, starter: Option<Uuid>, time: i32) 
     combat::remove_effect(m, effect::WEAKNESS);
     // Strength min(difficulty - 1, 0): level I.
     combat::add_effect(m, Effect::new(effect::STRENGTH, time, 0));
+}
+
+/// `startConverting`: Weakness gives way to Strength for the whole cure, and the cure sound
+/// plays (entity event 16 on Java, the remedy sound on Bedrock as Geyser does).
+fn start_converting(m: &mut Mob, cx: &mut Cx, starter: Option<Uuid>, time: i32) {
+    convert(m, starter, time);
     cx.push(Action::EntityEvent { id: m.id, event: 16 });
     if !m.silent {
         let pos = [m.pos[0], m.eye()[1], m.pos[2]];
@@ -321,10 +326,7 @@ pub fn load(m: &mut Mob, c: &Compound) {
     s.gossips = gossips;
     s.xp = xp;
     if time != -1 {
-        // startConverting (its effects and sound are part of the saved state already).
-        s.starter = starter;
-        s.conversion = time;
-        m.data.set_bool(meta::ZOMBIE_VILLAGER_CONVERTING, true);
+        convert(m, starter, time); // (No sound: nobody is told of it yet.)
     } else {
         s.conversion = -1;
         m.data.set_bool(meta::ZOMBIE_VILLAGER_CONVERTING, false);

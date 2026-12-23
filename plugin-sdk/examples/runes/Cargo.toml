@@ -1,0 +1,14 @@
+[package]
+name = "runes"
+version = "0.1.0"
+edition = "2024"
+description = "Enchantments of its own: tools that smelt, boots that leap, blades that heal, and a wand"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }

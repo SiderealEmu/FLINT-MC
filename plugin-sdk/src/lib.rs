@@ -65,13 +65,14 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{
-    Advancement, AdvancementProgress, AmountOutcome, ArmMotion, ArmMotionKind, BedBlock, BlockClick, Blow, Border, BorderMove, Click, CreativeTab,
-    DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace,
-    HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting,
-    MachineOutcome, Made, MadeOutcome, MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OpenSlot, OreBed, PackEdition, PackFile,
-    PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot,
-    ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit,
-    StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
+    Advancement, AdvancementProgress, AmountOutcome, ArmMotion, ArmMotionKind, AttributeChange, BedBlock, BlockClick, Blow, Border, BorderMove, Click,
+    CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome, EnchantmentAttribute, EnchantmentFound,
+    ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo,
+    ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting, MachineOutcome, Made, MadeOutcome, MenuKeeping, MessagePart, NameTag,
+    NewWorld, Npc, NpcPose, NpcSkin, Objective, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops,
+    PlayerDropsOutcome, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange,
+    SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause,
+    TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
 };
 
 impl Tree {
@@ -112,11 +113,12 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        AmountOutcome, ArmMotionKind, BlockClick, Blow, Border, Click, DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome,
-        ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, Leftover, MachineOutcome,
-        Made, MadeOutcome, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome,
-        PressedBy, Rarity, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructurePos, TagKind,
-        Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+        AmountOutcome, ArmMotionKind, AttributeChange, BlockClick, Blow, Border, Click, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome,
+        EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause, HealOutcome, HeldPose,
+        HeldSpec, ItemTraits, ItemUse, Leftover, MachineOutcome, Made, MadeOutcome, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective,
+        OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Rarity, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts,
+        SlotChange, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn,
+        TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
@@ -1477,6 +1479,11 @@ impl Player {
 
 /// What the game keeps count of for a player.
 impl Player {
+    /// The highest level of an enchantment (`runes:ember`) on what they hold and wear, where it
+    /// works. 0: none.
+    pub fn enchantment(&self, id: &str) -> u8 {
+        server::enchantment_level(self.id, id)
+    }
     /// One of their statistics: `player.statistic("mined", "minecraft:stone")`,
     /// `("killed", "minecraft:zombie")`, `("custom", "jump")`. 0 if there is no such statistic.
     pub fn statistic(&self, kind: &str, what: &str) -> i32 {
@@ -1606,6 +1613,11 @@ impl Entity {
     pub fn is_player(&self) -> bool {
         self.kind == "minecraft:player"
     }
+    /// The highest level of an enchantment (`runes:ember`) on what it holds and wears, where it
+    /// works. 0: none.
+    pub fn enchantment(&self, id: &str) -> u8 {
+        server::enchantment_level(self.id, id)
+    }
     /// What a person who is no player is like ([`Npc::spawn`]). None for anybody else.
     pub fn npc(&self) -> Option<Npc> {
         server::get_npc(self.id)
@@ -1699,8 +1711,8 @@ impl Entity {
 
 impl Content {
     /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land`,
-    /// `world_file`, `tag`, `sound`, `mob`, `java_file`, `bedrock_file`, `look` and
-    /// `player_animations`.
+    /// `world_file`, `tag`, `sound`, `mob`, `enchantment`, `java_file`, `bedrock_file`, `look`,
+    /// `player_animations` and `skin`.
     pub fn new() -> Content {
         Content {
             items: Vec::new(),
@@ -1718,6 +1730,7 @@ impl Content {
             look: Vec::new(),
             player_animations: Vec::new(),
             skins: Vec::new(),
+            enchantments: Vec::new(),
         }
     }
     /// A file in the resource pack of Java players, by its path below `assets/`
@@ -1748,6 +1761,11 @@ impl Content {
     /// they have it (`NpcSkin::Custom`), and whether it is drawn for thin arms.
     pub fn skin(mut self, name: &str, picture: impl Into<Vec<u8>>, slim: bool) -> Content {
         self.skins.push(CustomSkin { name: name.into(), picture: picture.into(), slim });
+        self
+    }
+    /// An enchantment for items, the game's and plugins'.
+    pub fn enchantment(mut self, enchantment: CustomEnchantment) -> Content {
+        self.enchantments.push(enchantment);
         self
     }
     /// A data pack file, by its path below `data/` (`gems/worldgen/biome/cave.json`). It
@@ -3377,6 +3395,100 @@ impl ArmourSpec {
     /// still burns in daylight.
     pub fn no_shade(mut self) -> ArmourSpec {
         self.shades = false;
+        self
+    }
+}
+
+impl CustomEnchantment {
+    /// An enchantment of this plugin's own: its name within the plugin (`ember` makes
+    /// `<plugin id>:ember`), what players read, and what takes it: items (`"minecraft:bow"`,
+    /// `"gems:ruby_wand"`) and item tags (`"#minecraft:enchantable/mining"`).
+    ///
+    /// It has one level, comes as often as Unbreaking and is found wherever the game's ordinary
+    /// enchantments are, until you say otherwise. Alone it does nothing: say what the game does
+    /// with [`attribute`](Self::attribute) and [`effects`](Self::effects), and do the rest in
+    /// your events, by [`Player::enchantment`] or [`ItemStack::enchantment`].
+    pub fn new(name: &str, display_name: &str, fits: &[&str]) -> CustomEnchantment {
+        CustomEnchantment {
+            name: name.to_string(),
+            display_name: display_name.to_string(),
+            max_level: 1,
+            fits: fits.iter().map(|s| s.to_string()).collect(),
+            at_table: None,
+            found: EnchantmentFound::all(),
+            weight: 5,
+            cost: 10,
+            cost_per_level: 10,
+            cost_span: 40,
+            anvil_cost: 2,
+            curse: false,
+            excludes: Vec::new(),
+            works_in: Vec::new(),
+            attributes: Vec::new(),
+            effects: None,
+        }
+    }
+    /// The highest level that comes by itself.
+    pub fn levels(mut self, highest: u8) -> CustomEnchantment {
+        self.max_level = highest;
+        self
+    }
+    /// How often it comes next to others: 10 as Sharpness, 5 as Unbreaking, 2 as Looting, 1 as
+    /// Silk Touch.
+    pub fn weight(mut self, weight: u16) -> CustomEnchantment {
+        self.weight = weight;
+        self
+    }
+    /// How strong an enchantment is at a table to be this one: from `first` for level 1 and
+    /// `per_level` more for every further one, over a range of `span`. (Sharpness: 1, 11, 20;
+    /// Silk Touch: 15, 0, 50. The best table reaches about 45.)
+    pub fn cost(mut self, first: u16, per_level: u16, span: u16) -> CustomEnchantment {
+        (self.cost, self.cost_per_level, self.cost_span) = (first, per_level, span);
+        self
+    }
+    /// What each level adds to the price at an anvil: 1 as Sharpness, 8 as Silk Touch.
+    pub fn anvil_cost(mut self, levels: u8) -> CustomEnchantment {
+        self.anvil_cost = levels;
+        self
+    }
+    /// Where it turns up: `EnchantmentFound::LOOT | EnchantmentFound::TRADES` for a treasure such
+    /// as Mending, `EnchantmentFound::empty()` for one that only commands and plugins give.
+    pub fn found(mut self, found: EnchantmentFound) -> CustomEnchantment {
+        self.found = found;
+        self
+    }
+    /// The items an enchanting table gives it to, where that is not every item that takes it.
+    pub fn at_table(mut self, items: &[&str]) -> CustomEnchantment {
+        self.at_table = Some(items.iter().map(|s| s.to_string()).collect());
+        self
+    }
+    /// A curse: red, and no grindstone takes it off.
+    pub fn curse(mut self) -> CustomEnchantment {
+        self.curse = true;
+        self
+    }
+    /// Enchantments that cannot be on one item with it (`"minecraft:silk_touch"`), and tags of
+    /// them (`"#minecraft:exclusive_set/mining"`).
+    pub fn excludes(mut self, enchantments: &[&str]) -> CustomEnchantment {
+        self.excludes = enchantments.iter().map(|s| s.to_string()).collect();
+        self
+    }
+    /// Where the item has to be for the enchantment to work; anywhere unless you say.
+    pub fn works_in(mut self, slots: &[EquipmentSlot]) -> CustomEnchantment {
+        self.works_in = slots.to_vec();
+        self
+    }
+    /// Changes an attribute of whoever has the item where it works, by `amount` at level 1 and
+    /// `per_level` more for every further level:
+    /// `.attribute("minecraft:jump_strength", AttributeChange::AddShare, 0.2, 0.2)`.
+    pub fn attribute(mut self, name: &str, change: AttributeChange, amount: f32, per_level: f32) -> CustomEnchantment {
+        self.attributes.push(EnchantmentAttribute { attribute: name.to_string(), change, amount, per_level });
+        self
+    }
+    /// More for the game to do by itself: what a data pack's enchantment has under `effects`, as
+    /// JSON.
+    pub fn effects(mut self, json: &str) -> CustomEnchantment {
+        self.effects = Some(json.to_string());
         self
     }
 }

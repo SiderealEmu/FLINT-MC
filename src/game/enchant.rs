@@ -79,6 +79,21 @@ impl Ench {
     pub fn primary(&self, item: u16) -> bool {
         self.supports(item) && self.primary.as_ref().is_none_or(|p| p.contains(item))
     }
+
+    /// Whether a stack takes it. (Plugins' items are told apart by more than their number.)
+    pub fn fits(&self, s: &ItemStack) -> bool {
+        self.supports(s.enchants_as()) || self.is_new() && crate::plugin::enchants::fits(self.key, s, false)
+    }
+
+    /// Whether the enchanting table offers it for a stack.
+    pub fn fits_at_table(&self, s: &ItemStack) -> bool {
+        self.primary(s.enchants_as()) || self.is_new() && crate::plugin::enchants::fits(self.key, s, true)
+    }
+
+    /// Whether a data pack or a plugin brought it.
+    fn is_new(&self) -> bool {
+        self.key.contains(':')
+    }
 }
 
 /// Every enchantment, indexed by Java network id.
@@ -352,7 +367,7 @@ pub fn available(value: i32, item: &ItemStack, pool: &[u16]) -> Vec<(u16, i32)> 
     let mut out = Vec::new();
     for &id in pool {
         let en = &e[id as usize];
-        if !book && !en.primary(item.enchants_as()) {
+        if !book && !en.fits_at_table(item) {
             continue;
         }
         for level in (1..=en.max_level as i32).rev() {

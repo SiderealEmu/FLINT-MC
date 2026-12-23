@@ -1033,6 +1033,9 @@ what it sends.
   (`src/game/sim/plugin_makes.rs`): a machine before the tick it is done in, a mob once the one it
   turns into is there (which gives everything back if it may not). What wears down while a player's
   own tick or a fight goes on is put aside, and worn down at their next tick by what plugins say.
+  Enchantments of plugins' own become data pack files (`src/plugin/enchants.rs`), so that everything
+  that knows a pack's enchantments knows them; only which of plugins' items they fit is kept beside
+  that, as those share one item of the game's.
   A moving structure is drawn as block displays, which no game stands on. One made solid
   (`game/sim/structure_solids.rs`) gives each Java player near it unseen shulkers in the places
   of the blocks close to them: their game takes those for ground and walls and walks on them by
@@ -1897,6 +1900,10 @@ identity, so a login naming a player who is already on the console is taken as a
 - **What flies.** [`tools/parity/flight_fuzz.py`](../tools/parity/flight_fuzz.py) sends arrows, tridents,
   potions, pearls, charges, fireballs, fireworks, items and orbs into any blocks and at frames, boats,
   mobs and the player, and compares every value of whatever is there after each step.
+- **Worlds back and forth.** [`tools/parity/world_swap.py`](../tools/parity/world_swap.py) has vanilla
+  save a world full of everything, opens copies in vanilla and in Flint, and then what Flint saved in
+  vanilla. What `/data` says of every entity and block and what every file holds are compared.
+  `LIVED=1500` lets a village be raided and a dragon met first, `FIRST=flint` begins with Flint's world.
 - **Maps.** [`tools/parity/map_fuzz.py`](../tools/parity/map_fuzz.py) gives two players the same map over
   random land on both servers and compares every dot and marker each of them is shown.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two

@@ -1378,6 +1378,15 @@ impl Conn {
 
     /// One of this player's effects started or changed (MobEffect add 1 / modify 2).
     pub(super) fn effect_event(&mut self, effect: u8, amplifier: u8, duration: i32, flags: u8, new: bool) {
+        let mut amplifier = amplifier as i32;
+        if effect == crate::game::effect::JUMP_BOOST {
+            self.jump_effect = Some((amplifier as u8, duration, flags, std::time::Instant::now()));
+            amplifier += self.jump_more;
+        }
+        self.tell_effect(effect, amplifier, duration, flags, new);
+    }
+
+    fn tell_effect(&mut self, effect: u8, amplifier: i32, duration: i32, flags: u8, new: bool) {
         let be = crate::game::effect::bedrock_id(effect);
         if be == 0 {
             return; // Bedrock has no such effect (glowing, luck...)
@@ -1387,7 +1396,7 @@ impl Conn {
             b.uvar64(id as u64);
             b.u8(if new { 1 } else { 2 });
             b.zz32(be);
-            b.zz32(amplifier as i32);
+            b.zz32(amplifier);
             b.bool(flags & 2 != 0);
             b.zz32(duration);
             b.uvar64(0);
@@ -1396,6 +1405,16 @@ impl Conn {
     }
 
     pub(super) fn effect_removed(&mut self, effect: u8) {
+        if effect == crate::game::effect::JUMP_BOOST {
+            self.jump_effect = None;
+            if self.jump_more > 0 {
+                return self.tell_effect(effect, self.jump_more - 1, -1, 0, false);
+            }
+        }
+        self.tell_effect_gone(effect);
+    }
+
+    fn tell_effect_gone(&mut self, effect: u8) {
         let be = crate::game::effect::bedrock_id(effect);
         if be == 0 {
             return;
@@ -1411,6 +1430,28 @@ impl Conn {
             b.uvar64(0);
             b.bool(false);
         });
+    }
+
+    /// Bedrock's players have no strength of their own for jumping. What is above the usual
+    /// (`jump_strength`, of an enchantment or a plugin) comes as levels of Jump Boost, each of
+    /// which has them leave the ground 0.1 blocks a tick faster, as on Java.
+    pub(super) fn jump_event(&mut self, list: &[crate::game::attribute::Attr]) {
+        use crate::game::{attribute, effect::JUMP_BOOST};
+        let Some(jump) = list.iter().find(|a| a.id == attribute::JUMP_STRENGTH) else { return };
+        let more = ((jump.value() - attribute::player_default(attribute::JUMP_STRENGTH)) * 10.0).round().clamp(0.0, 200.0) as i32;
+        let was = std::mem::replace(&mut self.jump_more, more);
+        // (Told again when nothing changed too: a client forgets it between dimensions.)
+        if more == 0 && was == 0 {
+            return;
+        }
+        match self.jump_effect {
+            Some((amplifier, duration, flags, since)) => {
+                let left = if duration < 0 { duration } else { (duration - (since.elapsed().as_millis() / 50) as i32).max(1) };
+                self.tell_effect(JUMP_BOOST, amplifier as i32 + more, left, flags, false)
+            }
+            None if more > 0 => self.tell_effect(JUMP_BOOST, more - 1, -1, 0, true),
+            None => self.tell_effect_gone(JUMP_BOOST),
+        }
     }
 
     /// Movement speed (effects and sprinting), as Bedrock's `minecraft:movement`.
@@ -1695,6 +1736,11 @@ impl Conn {
     pub(super) fn respawned_event(&mut self, pos: Pos) {
         self.dead = false;
         self.pos = pos;
+        // (Of the new body only what is unlike the usual is told.)
+        self.jump_effect = None;
+        if std::mem::take(&mut self.jump_more) > 0 {
+            self.tell_effect_gone(crate::game::effect::JUMP_BOOST);
+        }
         let id = self.id;
         self.send(RESPAWN, |b| {
             b.vec3(pos.x as f32, (pos.y + EYE) as f32, pos.z as f32);

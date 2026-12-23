@@ -314,6 +314,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] What flies, at random (`tools/parity/flight_fuzz.py`): arrows, tridents, potions, pearls, wind
   charges, fireballs, fireworks, items and orbs against any block, frames, boats, mobs and players
 - [x] The world stands still around a player who stays on the death screen: dropped things wait
+- [x] A world goes from vanilla to Flint and back (`tools/parity/world_swap.py`): every mob and thing,
+  every block state, village, raid, dragon, rules, scores and the player, all as they were, file by file
+- [x] Villagers do not make straw beds their homes, zombie villagers summoned while being cured are
+  strong, names and pot patterns typed in commands are kept as vanilla writes them
 - [x] Maps at random (`tools/parity/map_fuzz.py`): every block's colour, all five scales, water depths,
   two carriers, banners, item frames, markers, and maps of the Nether and the End
 - [x] A frozen game (`/tick freeze`): chunks still bring their mobs, and what carries a player moves
@@ -781,6 +785,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins have a say in what the game does by itself: what furnaces, campfires, brewing stands
   and crafters make, what enchanting tables offer, how tools wear down, mobs that turn into others
   and items that vanish. Tested with scripted clients of both editions.
+- [x] Enchantments of a plugin's own, at enchanting tables, in loot and with librarians, for the
+  game's items and plugins'. Tested with scripted clients of both editions; the enchanting table
+  and the anvil of a real Bedrock game are still to be looked at with them.
 - [x] Recipes that ask for a tag take plugins' items in it (a plugin's planks make sticks and
   chests). Tested with scripted clients of both editions.
 - [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,

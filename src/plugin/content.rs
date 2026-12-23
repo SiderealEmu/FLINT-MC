@@ -854,6 +854,11 @@ pub struct Declared {
     pub land: Vec<(String, super::LandAddition)>,
     /// Each plugin's data pack files (`game::plugin_packs`), in the order of the plugins.
     pub world_files: Vec<crate::game::plugin_packs::PluginPack>,
+    /// Which plugins' items their enchantments fit. The rest of an enchantment is among the
+    /// files (`plugin::enchants`).
+    pub enchantments: Vec<super::enchants::Fits>,
+    /// What was left out already, for the owner.
+    pub notes: Vec<String>,
     /// Some plugin shows pictures on players' screens (`plugin::pictures`).
     pub pictures: bool,
     pub sounds: Vec<(String, super::CustomSound)>,

@@ -101,6 +101,8 @@ class Bot(CommandBot):
         self.table = None; self.mod = mod
         # The plugins' animations for players' bodies, of which the mod says that it plays them.
         self.moves = 0
+        # The registries it was told of while joining, as they came.
+        self.registries = []
         # How often it was told of the team of what shoves nobody (`aboard`): once is enough.
         self.still = 0
         super().__init__(name, out)
@@ -136,6 +138,7 @@ class Bot(CommandBot):
 
     def on_packet(self, pid, data):
         if self.state == 'play' and pid == SET_TEAM and b'flint.still' in data: self.still += 1
+        if self.state == 'config' and data[1:].startswith(b'minecraft:'): self.registries.append(data)
         if self.state == 'config' and pid == 1:
             t = blocks_table(data)
             if t is not None:
@@ -541,7 +544,7 @@ def warden_events(op, folder):
     # Portals: items stay on this side.
     nx, nz = x - 6, z + 6
     op.run(f'setblock {nx} {fy} {nz} minecraft:nether_portal[axis=x]')
-    op.run(f'summon minecraft:item {nx}.5 {fy}.2 {nz}.5 {{Item:{{id:"minecraft:stick",count:1}},PickupDelay:32767}}', 1.5)
+    op.run(f'summon minecraft:item {nx}.5 {fy + 0.2} {nz}.5 {{Item:{{id:"minecraft:stick",count:1}},PickupDelay:32767}}', 1.5)
     # (A busy machine may take a while to get there, and once more would have come by the end.)
     kept = []
     for _ in range(10):
@@ -5787,6 +5790,74 @@ def smithy(op, user):
     op.run(f'execute in the_nether run fill {x // 8 + 4} 69 {z // 8 + 3} {x // 8 + 7} 73 {z // 8 + 3} air'); op.run('execute in the_nether run forceload remove all')
     op.run(f'fill {x - 6} {fy} {z - 6} {x + 6} {fy + 6} {z + 8} air'); op.run('experience set PlugOp 0 levels'); op.run('gamerule spawn_mobs true')
 
+def runes(op, user):
+    """Enchantments of a plugin's own: the names a Java game is told, one put on by command, by an enchanting table and at
+    an anvil, and what they do."""
+    fy, x, z, SNOWBALL = -60, 840, 400, 125
+    op.run('gamerule spawn_mobs false'); op.run('gamemode creative'); op.run('gamerule natural_health_regeneration false')
+    op.run(f'tp PlugOp {x}.5 {fy} {z}.5', 1.2)
+    op.run(f'fill {x - 6} {fy} {z - 6} {x + 6} {fy + 6} {z + 8} air'); op.run('kill @e[type=item]'); op.run('clear')
+    def said(what, t=0.3): return ' '.join(op.run(what, t))
+    def face(at): op.look(*op.look_at(at[0] + 0.5, at[1] + 0.5, at[2] + 0.5)); op.pump(0.3)
+    def lies(item): return passed(op, f'if entity @e[type=item,distance=..12,nbt={{Item:{{id:"minecraft:{item}"}}}}]')
+
+    # The registry a game gets as it joins has them, with the names that show on items.
+    names = b''.join(d for d in op.registries if d.startswith(st('minecraft:enchantment')))
+    told = [n for n in ('ember', 'leap', 'thirst', 'rust', 'echo') if st(f'runes:{n}') in names]
+    expect(len(told) == 5 and b'Ember Touch' in names and b'Curse of Rust' in names, f'a Java game is told of the enchantments and their names ({told})')
+
+    # By command, on what takes it. A pickaxe then smelts what it digs.
+    op.run('gamemode survival'); op.run('item replace entity PlugOp hotbar.0 with minecraft:iron_pickaxe'); op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    r = said('enchant PlugOp runes:ember'), said('enchant PlugOp minecraft:silk_touch'), said('enchant PlugOp runes:thirst')
+    ore = (x - 2, fy, z + 1)
+    op.run('setblock %d %d %d minecraft:iron_ore' % ore); face(ore)
+    op.dig_seq += 1; op.send(41, vi(0) + javabot.pos_long(*ore) + bytes([1]) + vi(op.dig_seq)); op.pump(1.2)
+    op.dig_seq += 1; op.send(41, vi(3) + javabot.pos_long(*ore) + bytes([1]) + vi(op.dig_seq)); op.pump(0.6)
+    has = [passed(op, f'if items entity PlugOp container.* minecraft:{i}') or lies(i) for i in ('iron_ingot', 'raw_iron')]
+    expect('Ember Touch' in r[0] and 'Applied' in r[0] and not any('Applied' in t for t in r[1:]) and has == [True, False], f'/enchant puts Ember Touch on a pickaxe, not beside it Silk Touch, and it smelts ore ({r}, {has})')
+    op.run('kill @e[type=item]'); op.run('clear')
+
+    # An enchanting table: a wand gets nothing but Echo, and shoots once more for each level.
+    table = (x, fy, z + 2)
+    op.run('setblock %d %d %d enchanting_table' % table); op.run('experience set PlugOp 30 levels')
+    op.run(f'fill {x - 2} {fy} {z + 4} {x + 2} {fy + 1} {z + 4} bookshelf')
+    op.run('give PlugOp runes:wand'); op.run('item replace entity PlugOp hotbar.1 with minecraft:lapis_lazuli 9'); op.send(54, struct.pack('>h', 8)); op.pump(0.2)
+    face(table); op.pk.clear(); op.use_on(*table, 1); op.pump(0.6)
+    win = screen(op)[0]
+    if win: op.window = win
+    op.pk.clear()
+    op.click(29, 0, 1); op.click(30, 0, 1); op.pump(0.6)   # (the screen has 2 slots, then the backpack's 27: 29 is hotbar.0)
+    shows = {}
+    for d in op.got(20):
+        _, j = rvi(d, 0); prop, value = struct.unpack('>hh', d[j:j + 4]); shows[prop] = value
+    costs, hints, levels = [shows.get(i, 0) for i in range(3)], [shows.get(4 + i, -1) for i in range(3)], [shows.get(7 + i, -1) for i in range(3)]
+    op.send(17, vi(win or 0) + vi(2)); op.pump(0.6); op.close(); op.pump(0.3)
+    item = said('data get entity PlugOp Inventory', 0.5)
+    level = int((re.findall(r'"runes:echo": (\d+)', item) or ['0'])[0])
+    expect(win and costs[2] and len(set(hints)) == 1 and hints[0] >= 0 and level == levels[2] >= 1, f'an enchanting table offers a wand Echo, and gives it ({costs}, {hints}, {levels}, {item})')
+    op.run('clear'); op.run('give PlugOp runes:wand[enchantments={"runes:echo":3}]'); op.run('tp PlugOp ~ ~ ~ 180 -30', 0.4); op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.events.clear(); op.use_item(180.0, -30.0); op.pump(0.6)
+    snowballs = [e for e in op.events if e[0] == 'add_entity' and e[2] == SNOWBALL]
+    expect(len(snowballs) == 4, f'a wand with Echo III shoots four times at once ({len(snowballs)})')
+
+    # Boots that leap: the player's own game is told of the strength.
+    op.run('clear'); op.pk.clear()
+    op.run('item replace entity PlugOp armor.feet with minecraft:iron_boots[enchantments={"runes:leap":3}]', 0.5)
+    sent = any(b'runes:enchantment.leap.0' in d for p, d in op.pk)
+    jump = re.findall(r'is ([\d.]+)', said('attribute PlugOp minecraft:jump_strength get'))
+    expect(sent and jump and abs(float(jump[0]) - 0.672) < 0.001, f'boots with Leap III jump more than half as high again ({jump}, {sent})')
+
+    # Thirst: a blow heals who gives it.
+    op.run('clear'); op.run('item replace entity PlugOp hotbar.0 with minecraft:iron_sword[enchantments={"runes:thirst":2}]')
+    op.run('damage PlugOp 10 minecraft:magic', 0.4)
+    op.events.clear(); op.run(f'summon husk {x}.5 {fy} {z - 2}.5 {{NoAI:1b,Tags:["thirsty"]}}', 0.8)
+    mob = [e[1] for e in op.events if e[0] == 'add_entity']; before = op.health
+    op.look(180.0, 0.0); op.pump(0.2)
+    if mob: op.send(1, vi(mob[-1])); op.send(46, b''); op.pump(0.6)
+    expect(mob and before and op.health == before + 2, f'a sword with Thirst II gives a heart back at each blow ({before} to {op.health})')
+    op.run('kill @e[tag=thirsty]'); op.run('effect give PlugOp instant_health 1 5'); op.run('gamemode creative'); op.run('clear'); op.run('experience set PlugOp 0 levels')
+    op.run(f'fill {x - 6} {fy} {z - 6} {x + 6} {fy + 6} {z + 8} air'); op.run('kill @e[type=item]'); op.run('gamerule natural_health_regeneration true'); op.run('gamerule spawn_mobs true')
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -5902,7 +5973,8 @@ def main():
     has_graves = any('graves' in x for x in r)
     has_locks = any('locks' in x for x in r)
     has_smithy = any('smithy' in x for x in r)
-    count = has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    has_runes = any('runes' in x for x in r)
+    count = has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -5910,7 +5982,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -6032,6 +6104,8 @@ def main():
         locks(op, user)
     if has_smithy and 'smithy' in parts:
         smithy(op, user)
+    if has_runes and 'runes' in parts:
+        runes(op, user)
     if has_bakery and 'care' in parts:
         return care(op, user, out, folder)
     op.sock.close(); user.sock.close()

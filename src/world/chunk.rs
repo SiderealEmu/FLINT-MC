@@ -836,7 +836,9 @@ impl Chunk {
             if let Some(be) = be.as_compound() {
                 let (x, y, z) = (be.int("x").unwrap_or(0) as i32, be.int("y").unwrap_or(0) as i32, be.int("z").unwrap_or(0) as i32);
                 if dim.contains_y(y) {
-                    ch.block_entities.insert(be_key(x, y, z), be.clone());
+                    let mut be = be.clone();
+                    be.remove("keepPacked"); // a mark of the file, no data of the block's
+                    ch.block_entities.insert(be_key(x, y, z), be);
                 }
             }
         }
@@ -1009,6 +1011,22 @@ mod ticking_tests {
 
     /// No layer with a block that takes random ticks may be missing from `ticking_layers`,
     /// or that block would stop growing.
+    /// Vanilla marks each block entity in the file; `/data` never shows the mark.
+    #[test]
+    fn marks_of_the_file_stay_out_of_block_entities() {
+        let mut c = Chunk::empty(0);
+        let mut be = Compound::new();
+        be.insert("id", Tag::String("minecraft:bell".into()));
+        for (k, v) in [("x", 1), ("y", 64), ("z", 2)] {
+            be.insert(k, Tag::Int(v));
+        }
+        let plain = be.clone();
+        be.insert("keepPacked", Tag::Byte(0));
+        c.block_entities.insert(be_key(1, 64, 2), be);
+        let back = Chunk::from_nbt(&c.to_nbt(0, 0)).unwrap();
+        assert_eq!(back.block_entities.get(&be_key(1, 64, 2)), Some(&plain));
+    }
+
     #[test]
     fn ticking_layers_miss_nothing() {
         let r = registry();

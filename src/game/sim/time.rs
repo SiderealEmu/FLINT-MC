@@ -56,9 +56,22 @@ impl Sim {
     }
 
     pub(super) fn save_time(&self) {
-        if let Err(e) = self.time.save(&self.world.dir, self.world.game_time() as i64) {
+        if let Err(e) = self.time.save(&self.world.dir, self.world.game_time() as i64, |d| self.level_settings(d)) {
             log::warn!("could not save the time and weather: {e}");
         }
+    }
+
+    /// The game mode and difficulty in force, which a world takes along (to a single player's
+    /// game for one), and when it was played last.
+    fn level_settings(&self, d: &mut crate::nbt::Compound) {
+        use crate::nbt::Tag;
+        d.insert("GameType", Tag::Int(self.s.gamemode as i32));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as i64);
+        d.insert("LastPlayed", Tag::Long(now));
+        let mut ds = d.compound("difficulty_settings").cloned().unwrap_or_default();
+        let name = ["peaceful", "easy", "normal", "hard"][self.s.difficulty.min(3) as usize];
+        ds.insert("difficulty", Tag::String(name.into()));
+        d.insert("difficulty_settings", Tag::Compound(ds));
     }
 
     /// When the `advance_time` rule changes: clients need every clock again (their rates).
