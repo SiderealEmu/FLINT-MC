@@ -188,6 +188,8 @@ fn others_hear_steps() {
     assert_eq!(w.walk(from, step, 25, true), []);
     w.t.players.get_mut(&w.a).unwrap().gamemode = 0;
     // Amethyst chimes, once a second at most.
+    // (The step still due from the way back here is taken on the grass.)
+    w.walk(from, [0.0; 3], 2, true);
     for x in -1..8 {
         w.t.command_setblock([x, -61, 0], "amethyst_block");
     }

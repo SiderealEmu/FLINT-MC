@@ -40,7 +40,7 @@ OWN = 'strength strength weakness haste mining_fatigue speed slowness blindness 
 THEIRS = 'resistance resistance absorption absorption health_boost fire_resistance invisibility glowing wither regeneration weakness oozing infested wind_charged weaving'.split()
 VALUES = {'attack_damage': [0, 1, 3, 10], 'attack_knockback': [0, 1, 3], 'attack_speed': [1, 4, 100], 'sweeping_damage_ratio': [0, 0.5, 1], 'entity_interaction_range': [1, 3, 6], 'scale': [0.5, 1, 2]}
 THEIR_VALUES = {'armor': [0, 10, 30], 'armor_toughness': [0, 12], 'knockback_resistance': [0.3, 1], 'max_health': [2, 40], 'max_absorption': [0, 8], 'scale': [0.3, 1, 2]}
-BESIDE = 'cow zombie spider armor_stand villager iron_golem pig item_frame wolf'.split()
+BESIDE = 'cow husk spider armor_stand villager iron_golem pig item_frame wolf'.split()
 
 
 def enchanted(r, item, some, chance):
@@ -249,7 +249,7 @@ class Side(hold.Side):
                 last = {}
                 alike([(t, n, x) for t, n, x in b.told if t < START - 1], last)
                 also = cases[k].also(b.told) if hasattr(cases[k], 'also') else set()
-                heard.append(also | {(n, ordered(n, x)) for n, x in alike([(t, n, x) for t, n, x in b.told if t >= START - 1], last) if not re.fullmatch(r'(me|player) 10:00|item 8:.*', x)})
+                heard.append(also | {(n, y) for n, x in alike([(t, n, x) for t, n, x in b.told if t >= START - 1], last) if not re.fullmatch(r'(me|player) 10:00|item 8:.*', x) and (y := ordered(n, x)) is not None})
                 if SHOW: print(f'{self.name} {k} {b.name}:', *[f'\n    {t - START} {n} {x[:160]}' for t, n, x in b.told if t >= START - 1])
             # (One list of notes, tick by tick: what is the other one's bears a mark.)
             # (Nor do the dead count: on vanilla their effects, hunger and fire go on.)

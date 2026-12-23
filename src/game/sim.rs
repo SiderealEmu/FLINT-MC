@@ -4697,7 +4697,7 @@ impl Sim {
         self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
             Some(b) if full => self.on_blocked(id, b),
-            _ if full => self.broadcast(Event::Hurt { id, kind, attacker, pos }),
+            _ if full => self.broadcast(super::sim::shield::told(id, kind, attacker, from, pos)),
             _ => {}
         }
         if full {

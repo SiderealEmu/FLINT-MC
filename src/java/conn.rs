@@ -3096,16 +3096,16 @@ impl Play {
                     }
                 }
             }
-            Event::Hurt { id, kind, attacker, .. } => {
+            Event::Hurt { id, kind, attacker, direct, from, .. } => {
                 if *id == self.id || self.entities.contains(id) {
                     let ty = damage_type_id(*kind);
-                    let cause = attacker.map_or(0, |a| a + 1);
                     self.c.send(cb::DAMAGE_EVENT, |b| {
                         b.var(*id);
                         b.var(ty);
-                        b.var(cause);
-                        b.var(cause);
-                        b.bool(false);
+                        b.var(attacker.map_or(0, |a| a + 1));
+                        b.var(direct.map_or(0, |a| a + 1));
+                        b.bool(from.is_some());
+                        from.iter().flatten().for_each(|c| b.f64_be(*c));
                     });
                 }
             }
@@ -3656,9 +3656,14 @@ impl Play {
                         particle.iter().for_each(|p| b.extend_from_slice(&p.java));
                         b.bool(own.sound.is_some());
                         if let Some(s) = &own.sound {
-                            b.var(0); // direct sound event
-                            b.str(s);
-                            b.bool(false);
+                            match s.strip_prefix("minecraft:") {
+                                Some(s) => sounds::put_sound(b, s),
+                                None => {
+                                    b.var(0); // direct sound event
+                                    b.str(s);
+                                    b.bool(false);
+                                }
+                            }
                         }
                         b.var(own.block_particles.len() as i32);
                         for (p, scaling, speed, weight) in &own.block_particles {
@@ -3683,9 +3688,7 @@ impl Play {
                     b.bool(true);
                     b.var(big);
                     b.bool(true);
-                    b.var(0); // direct sound event
-                    b.str(sound);
-                    b.bool(false);
+                    sounds::put_sound(b, sound.trim_start_matches("minecraft:"));
                     let list: &[(i32, f32)] = if block_particles { &[(poof, 0.5), (smoke, 1.0)] } else { &[] };
                     b.var(list.len() as i32);
                     for &(p, scaling) in list {

@@ -532,7 +532,8 @@ pub enum Event {
     /// `changed` has a bit for each slot that is another than before.
     Equipment { id: i32, equipment: Arc<[ItemStack; 6]>, changed: u8, swapped: bool },
     /// Player `id`, now at `pos`, was hurt.
-    Hurt { id: i32, kind: DamageKind, attacker: Option<i32>, pos: Pos },
+    /// `direct` is what hit (the arrow of who is behind it), `from` a place that did (`DamageSource.sourcePositionRaw`).
+    Hurt { id: i32, kind: DamageKind, attacker: Option<i32>, direct: Option<i32>, from: Option<[f64; 3]>, pos: Pos },
     /// A critical hit landed on `id` (sparkles); `magic`: the blue ones of a damage
     /// enchantment (Sharpness...) instead.
     Crit { id: i32, magic: bool },

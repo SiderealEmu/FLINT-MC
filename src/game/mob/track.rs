@@ -71,6 +71,11 @@ pub enum MobUpdate {
         id: i32,
         vel: [f64; 3],
     },
+    /// How a fireball and its like speed up, told along with their motion (Java only).
+    Power {
+        id: i32,
+        power: f64,
+    },
     /// Data values that changed (bits of `dirty`) and the whole current set.
     Data {
         id: i32,
@@ -166,6 +171,7 @@ impl MobUpdate {
             MobUpdate::Move { id, .. }
             | MobUpdate::Head { id, .. }
             | MobUpdate::Motion { id, .. }
+            | MobUpdate::Power { id, .. }
             | MobUpdate::Data { id, .. }
             | MobUpdate::Attributes { id, .. }
             | MobUpdate::Equipment { id, .. }
@@ -413,6 +419,11 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
                 if dd > 1.0e-7 || (dd > 0.0 && v[0] * v[0] + v[1] * v[1] + v[2] * v[2] == 0.0) {
                     m.tracker.vel = v;
                     out.push(MobUpdate::Motion { id: m.id, vel: v });
+                    if super::projectile::class(m.ty) == Some(super::projectile::Class::Hurting)
+                        && let Some(p) = super::projectile::proj(m)
+                    {
+                        out.push(MobUpdate::Power { id: m.id, power: p.acceleration });
+                    }
                 }
             }
             if let Some(p) = pkt {

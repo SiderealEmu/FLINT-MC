@@ -280,6 +280,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Digging any block with any tool, enchantment and effect, let go too early or given up
   (`tools/parity/dig_fuzz.py`): the wrong tool makes nobody hungry, cracks are for those near and
   grow as in vanilla, and one can give up from afar
+- [x] Explosions of all kinds next to two players behind random cover, in armour, under effects,
+  under water (`tools/parity/blast_fuzz.py`): harm and push are vanilla's to the last digit;
+  clients are told what hit whom, the dead are thrown about, fireballs keep their pace
 - [x] Bedrock's recipe book makes any number of stacks with one tap, as on Mojang's server
   (`bedrock_diff` script `bulkcraft`)
 - [x] What a Bedrock player may ask to move in a screen: cursed armour and locked slots of a
