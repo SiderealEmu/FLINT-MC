@@ -618,7 +618,8 @@ side ([guide](plugin-sdk/README.md)).
   come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
-- [ ] Network connections for plugins other than web requests (WebSockets, raw TCP)
+- [x] Web sockets for plugins, to the same hosts: a chat linked with another service (API 0.59)
+- [ ] Raw TCP connections for plugins, and ports they listen on
 - [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
   players (also from everyone without a permission), other players' inventories and ender
   chests open for changes, workstations and a trash chest without a block, a time and

@@ -32,6 +32,7 @@ pub mod loot;
 pub mod mobs;
 pub mod models;
 pub mod net;
+pub mod sockets;
 mod older;
 pub mod pack_files;
 pub mod perms;
@@ -553,6 +554,9 @@ pub trait Host {
     }
     fn set_equipment(&mut self, id: i32, slot: EquipmentSlot, item: Option<&ItemStack>, drop_chance: Option<f32>) -> Result<(), String> {
         Err("not supported".into())
+    }
+    fn killer(&mut self, id: i32) -> Option<i32> {
+        None
     }
     fn spawn_reason(&mut self, id: i32) -> Option<&'static str> {
         None

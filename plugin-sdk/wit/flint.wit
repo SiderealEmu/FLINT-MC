@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.58.0;
+package flint:plugin@0.59.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2338,6 +2338,30 @@ interface types {
         body: list<u8>,
     }
 
+    /// What goes through a web socket (`socket-open`), either way.
+    variant socket-message {
+        text(string),
+        data(list<u8>),
+    }
+
+    /// How a web socket ended.
+    record socket-end {
+        /// The code it was closed with: 1000 is a normal end, 4000 and up mean what the service
+        /// says they do, 1006 is a line that broke off or never came about.
+        code: u16,
+        /// Why, in the words of whoever closed it.
+        reason: string,
+    }
+
+    /// What a plugin hears of its web socket (`on-socket`).
+    variant socket-event {
+        /// It is open: messages go through from now on.
+        open,
+        message(socket-message),
+        /// It is over. The last event of this socket.
+        closed(socket-end),
+    }
+
     /// One value in a database row, or for a `?` in a statement.
     variant db-value {
         null,
@@ -2359,7 +2383,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, block-box, block-boxes-kind, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info};
+    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -2754,6 +2778,10 @@ interface server {
     /// goes with it through portals. `load` for a mob that was saved while the server had no
     /// plugins, or by another server. None for anything that is not a mob or is gone.
     spawn-reason: func(id: s32) -> option<string>;
+    /// Who gets the credit if this player or mob dies: the player who hurt it in the last five
+    /// seconds, or else the mob that did. In `on-death` that is the killer, also of someone who was
+    /// pushed off a cliff. None when nobody did, and for one who left.
+    killer: func(id: s32) -> option<s32>;
     /// What a mob holds and wears, in the order of `equipment-slot`: main hand, off hand,
     /// feet, legs, chest, head. An empty list for players (`inventory` has theirs) and for
     /// anything that is not alive.
@@ -3238,7 +3266,8 @@ interface server {
     //     webhooks = ["discord.com", "*.example.org"]
     //
     // Without such a line every request is refused, so a plugin that needs the network
-    // should say in its description which hosts to allow.
+    // should say in its description which hosts to allow. The same goes for web sockets, lines
+    // that stay open and carry messages both ways.
 
     /// Send a request. It travels in the background while the game goes on; the answer
     /// comes to `on-http-response` with the number this returns. Fails at once when the
@@ -3247,8 +3276,27 @@ interface server {
     /// redirects to another address are not followed: a redirect comes back as the
     /// answer it is (status 301, 302 and so on, with its `location` header).
     http-send: func(request: http-request) -> result<u32, string>;
-    /// Whether the owner allowed this plugin to send requests to this address.
+    /// Whether the owner allowed this plugin to send requests to this address, or to open a
+    /// web socket to it.
     http-allowed: func(url: string) -> bool;
+    /// Open a web socket (`wss://gateway.discord.gg/?v=10&encoding=json`, or `ws://` without
+    /// encryption) and give its number. It connects in the background; `on-socket` tells when it
+    /// is open, what it says and when it is over, also if it never came about. Fails at once when
+    /// the host is not allowed for this plugin, the address or a header is malformed, or 4 are
+    /// open already.
+    ///
+    /// The server keeps a quiet line alive by itself (it asks for a sign of life every 30
+    /// seconds). It does not open a line again that broke off: do that in `on-socket`, after a
+    /// while (`schedule`). Sockets close when the plugin stops, also for a reload or a live
+    /// update of the server; `enable` is the place to open them.
+    socket-open: func(url: string, headers: list<tuple<string, string>>) -> result<u32, string>;
+    /// Send a message through a socket, at most 1 MiB. Those sent before it is open go out then.
+    /// Fails when it is closed or 256 messages wait already.
+    socket-send: func(socket: u32, message: socket-message) -> result<_, string>;
+    /// Close a socket, once what was sent before is out: with 1000 for a normal end, or a code
+    /// of the service's from 3000 to 4999, and a reason of at most 123 bytes. `on-socket` tells
+    /// when it is closed. One that is gone already is no error.
+    socket-close: func(socket: u32, code: u16, reason: string) -> result<_, string>;
 
     // ----- a web site -----
     //
@@ -3284,7 +3332,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, announcement, teleport-cause, weather, structure-click};
+    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, socket-event, announcement, teleport-cause, weather, structure-click};
 
     // ----- players coming and going -----
 
@@ -3551,6 +3599,10 @@ interface events {
     /// that call returned): here is the answer, or why there is none (the host could not
     /// be reached, it took too long, the answer was too big).
     on-http-response: func(request: u32, response: result<http-response, string>) -> outcome;
+    /// News from a web socket this plugin opened (`socket` is the number `socket-open` gave):
+    /// it is open, a message came, or it is closed. Messages come in the order they were sent, up
+    /// to 4 MiB each.
+    on-socket: func(socket: u32, event: socket-event) -> outcome;
 }
 
 /// What every Flint plugin is.
