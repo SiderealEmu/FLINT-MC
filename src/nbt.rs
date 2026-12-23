@@ -129,7 +129,9 @@ impl Compound {
 
 // ---------------- reading ----------------
 
-struct Rd<'a> {
+/// Reads NBT piece by piece, for files too big to take apart into tags first
+/// (`read_root_with`).
+pub struct Rd<'a> {
     b: &'a [u8],
     i: usize,
     depth: u32,
@@ -163,7 +165,31 @@ impl<'a> Rd<'a> {
         let n = u16::from_be_bytes(self.arr()?) as usize;
         Ok(decode_mutf8(self.take(n)?))
     }
-    fn payload(&mut self, t: u8) -> R<Tag> {
+    /// The fields of a compound, by name and tag type: `f` must read each one's payload.
+    pub fn fields(&mut self, mut f: impl FnMut(&mut Self, &[u8], u8) -> R<()>) -> R<()> {
+        self.depth += 1;
+        if self.depth > 512 {
+            return Err(NbtError("NBT too deep"));
+        }
+        loop {
+            let t = self.u8()?;
+            if t == 0 {
+                break;
+            }
+            let n = u16::from_be_bytes(self.arr()?) as usize;
+            let name = self.take(n)?;
+            f(self, name, t)?;
+        }
+        self.depth -= 1;
+        Ok(())
+    }
+    /// The elements of a list, by tag type: `f` must read each one's payload.
+    pub fn elements(&mut self, mut f: impl FnMut(&mut Self, u8) -> R<()>) -> R<()> {
+        let t = self.u8()?;
+        let n = self.len()?;
+        (0..n).try_for_each(|_| f(self, t))
+    }
+    pub fn payload(&mut self, t: u8) -> R<Tag> {
         Ok(match t {
             1 => Tag::Byte(self.u8()? as i8),
             2 => Tag::Short(i16::from_be_bytes(self.arr()?)),
@@ -239,6 +265,16 @@ pub fn read_root(b: &[u8]) -> R<Compound> {
         Tag::Compound(c) => Ok(c),
         _ => unreachable!(),
     }
+}
+
+/// Read a named root compound (files) field by field (`Rd::fields`).
+pub fn read_root_with(b: &[u8], f: impl FnMut(&mut Rd, &[u8], u8) -> R<()>) -> R<()> {
+    let mut r = Rd { b, i: 0, depth: 0 };
+    if r.u8()? != 10 {
+        return Err(NbtError("root is not a compound"));
+    }
+    r.string()?;
+    r.fields(f)
 }
 
 /// Read a nameless root tag (network NBT since 1.20.2). Returns the tag and bytes used.

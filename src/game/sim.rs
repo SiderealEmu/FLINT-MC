@@ -834,9 +834,13 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     sim.cmd.control.tick_millis.store(period.0.as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
     // Keeps the chunks around players loaded (everything else unloads when idle).
     let mut keep = tokio::time::interval(Duration::from_secs(5));
+    // Whether the land is there for those who want to join.
+    let mut door = tokio::time::interval(Duration::from_millis(5));
+    door.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut stopped = None;
     enum Turn {
         Mail(Option<ToGame>),
+        Door,
         Keep,
         Tick { sprint: bool },
     }
@@ -861,6 +865,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             None => tokio::select! {
                 msg = rx.recv() => Turn::Mail(msg),
                 _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => Turn::Keep,
+                _ = door.tick(), if sim.land.at_the_door() => Turn::Door,
                 // Plugin timers keep running while nobody is online (the game itself waits).
                 // With nobody online the game runs for pause_when_empty_seconds, then only plugin
                 // timers and profilers keep the loop going.
@@ -936,6 +941,13 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                             }
                         }
                     }
+                }
+            }
+            Turn::Door => {
+                sim.cmd.control.begin();
+                if sim.let_in() {
+                    sim.flush_chat();
+                    sim.players.ring(None);
                 }
             }
             Turn::Keep => {

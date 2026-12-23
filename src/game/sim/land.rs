@@ -163,15 +163,7 @@ impl Sim {
 
     /// Before a tick: those whose land is there now join, and do what they wanted to.
     pub(super) fn let_through(&mut self) {
-        if !self.land.joins.is_empty() {
-            for msg in std::mem::take(&mut self.land.joins) {
-                if self.join_ready(&msg) {
-                    self.handle(msg);
-                } else {
-                    self.land.joins.push(msg);
-                }
-            }
-        }
+        self.let_in();
         if !self.land.mail.is_empty() {
             let mut ids: Vec<i32> = self.land.mail.keys().copied().collect();
             ids.sort_unstable();
@@ -179,6 +171,21 @@ impl Sim {
                 self.read_mail(id, false);
             }
         }
+    }
+
+    /// Those whose land is there now join. (Also between ticks: nobody has to wait for the next
+    /// one.) Whether anybody did.
+    pub(super) fn let_in(&mut self) -> bool {
+        let mut any = false;
+        for msg in std::mem::take(&mut self.land.joins) {
+            if self.join_ready(&msg) {
+                self.handle(msg);
+                any = true;
+            } else {
+                self.land.joins.push(msg);
+            }
+        }
+        any
     }
 
     /// Do what a player's client said while the player stood still. `now`: whatever it takes.
@@ -222,6 +229,12 @@ impl Sim {
         let here = self.dim();
         self.enter(spawn.dim);
         let spot = without_waiting(|| self.find_spawn(spawn.pos));
+        if spot.is_none() {
+            // Most often the first column it tries will do: what is needed around that one is
+            // made along with it.
+            let (x, z) = self.first_spawn_column(spawn.pos);
+            self.world.ready(near_column(x, z, REACH));
+        }
         self.enter(here);
         spot.is_some_and(|s| self.land_there(spawn.dim, s[0] as f64, s[2] as f64))
     }

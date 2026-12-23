@@ -52,10 +52,31 @@ pub fn find_nearest(
     for (set, list) in &scans {
         match reg.sets[*set].placement {
             Placement::Rings { .. } => {
-                let Some((positions, _)) = state.ring_positions(g, *set) else { continue };
+                let Some(rings) = state.rings(*set) else { continue };
                 let mut closest: Option<([i32; 3], usize)> = None;
                 let mut closest_d = f64::MAX;
-                for &(cx, cz) in positions {
+                // (Only those that may be closer than what was found before them have to be
+                // looked for: these, if the structure fits everywhere.)
+                let above = (32 - origin[1]) as f64;
+                let between = |p: &super::RingPlace| {
+                    let (near, far) = p.between(origin[0] as f64, origin[2] as f64);
+                    (near + above * above, far + above * above)
+                };
+                let mut surely = f64::MAX;
+                rings.look_for(
+                    g,
+                    rings.list.iter().filter(|p| {
+                        let (near, far) = between(p);
+                        let may = near < surely;
+                        surely = surely.min(far);
+                        may
+                    }),
+                );
+                for p in &rings.list {
+                    if between(p).0 >= closest_d {
+                        continue;
+                    }
+                    let (cx, cz) = rings.place(g, p);
                     let d = dist2([cx * 16 + 8, 32, cz * 16 + 8]);
                     if closest.is_none() || d < closest_d {
                         if state.is_structure_chunk(g, *set, cx, cz)
