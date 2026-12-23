@@ -39,6 +39,14 @@ what it sends.
   plus packed indices, so a typical section takes about 2 KB instead of 8 KB, and the Java
   encoding is mostly a copy. Chunks load lazily from the region files and unload once no
   player is near. Terrain that does not exist on disk is one shared, copy-on-write template.
+- **Chunks that stay in use are kept in small cubes.** The chunks near players are read all
+  the time, so they cannot be compressed. In vanilla's form every block of a section takes as
+  many bits as the rarest block needs. But land comes in lumps, so Flint cuts these sections
+  into cubes of 4x4x4 blocks and gives each cube the smallest form that fits: two bytes for a
+  cube of one kind, twelve for one of two kinds. Equal cubes are kept once. Blocks, biomes and
+  light take a third of the memory this way, and any single block is still read directly. A
+  section that is built in goes back to vanilla's form, and is cut into cubes again a few
+  seconds after the last change.
 - **Chunks nobody looks at are packed.** Most chunks around a player are only there to be
   seen: nothing reads them once they have been sent. Every 5 seconds Flint writes each chunk
   that was not read since the last round down in one piece and compresses it with LZ4: 80 KB
@@ -104,6 +112,14 @@ what it sends.
   floor of 256 lamps in a sixteenth, flowing water in a half to a fifth, and new land, whose
   chunks only trade light where one side of a border is darker, in a third (`cargo test --release
   how_long_light_takes -- --ignored --nocapture`).
+  Light spreads section by section (`src/world/flood.rs`): it looks at a neighbour's level before
+  its block, and writes to a chunk only where the light there ends up different.
+- **Machines at rest cost next to nothing.** A hopper that can do nothing remembers the few blocks and
+  containers it saw, and looks again only when one of them has changed. Redstone asks for the same
+  blocks again and again, so the game keeps the ones it has just read and asks the world only
+  which have changed since (`src/world/recent.rs`): one plain read, no lock. A line of dust that
+  blinks takes less than half of vanilla's time (`tools/parity/machine_speed.py` times the same
+  machines on several servers).
 - **Functions run in vanilla's order without vanilla's queue.** Vanilla puts every command into a
   queue and takes it out again. Flint keeps the same queue
   ([`chain.rs`](../src/game/sim/commands/chain.rs)) for what has to wait, and runs what would be

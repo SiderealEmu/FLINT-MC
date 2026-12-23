@@ -32,6 +32,8 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..")]
 
+from mob_sweep import snbt  # noqa: E402
+
 LEFT_OUT = set("""stop transfer kick ban ban-ip perf jfr debug fetchprofile save-all save-off save-on test place reload
 datapack setidletimeout tick random spreadplayers spectate stopwatch schedule""".split())
 
@@ -188,6 +190,8 @@ PROBES = [
     "execute as Ann run attribute @s max_health get", "xp query Ann levels", "xp query Ann points", "tag Ann list", "tag @e[type=pig] list", "worldborder get", "difficulty", "time query daytime", "forceload query", "effect give Ann luck 1 0",
     "execute if blocks -9 -61 -9 9 -50 9 -9 -61 -9 all", "execute if entity @e[type=!item]", "execute if entity @e[type=!item,distance=..20]", "gamerule keep_inventory", "gamerule max_command_forks", "clear Ann * 0", "clear Bob * 0", "advancement grant Ann only f:one a",
     "recipe give Ann stick", "attribute Ann max_health get", "attribute Ann attack_damage get", "data get entity Ann active_effects",
+    # All that is saved of them.
+    *(f"data get entity {who}" for who in ("Ann", "Bob", *UUIDS.values())),
     # Whatever else was built or broken.
     *GROUND, *SKY,
 ]
@@ -570,9 +574,39 @@ class Maker:
 HASHES = re.compile(r"@[0-9a-f]{6,8}\b")
 
 
+# By chance, or as old as the server is; and of players what their client last said.
+CHANCE = {"XpSeed", "warden_spawn_tracker.ticks_since_last_warning", "HurtTime", "Motion"}
+SAID = {"OnGround", "Rotation"}
+
+
+def fields(answer):
+    """Everything saved of an entity by the way to it, lists that are sets in order."""
+    def walk(v, way):
+        if isinstance(v, dict) and v:
+            for k, w in v.items():
+                yield from walk(w, f"{way}.{k}" if way else k)
+        elif way in ("attributes", "active_effects") or way.endswith(".modifiers"):
+            for w in v:
+                yield from walk({k: x for k, x in w.items() if k != "id"}, f"{way}[{w.get('id')}]")
+        else:
+            yield way, sorted(v) if way.startswith("recipeBook") and isinstance(v, list) else v
+
+    left = CHANCE | SAID if answer.startswith(("Ann ", "Bob ")) else CHANCE
+    return {k: v for k, v in walk(snbt(answer[answer.index("{"):]), "") if k not in left and not k.endswith(".duration")}
+
+
+def whole(answer):
+    return " has the following entity data: {" in answer
+
+
 def plain(answer, line):
     """Without what differs from run to run in vanilla too."""
     s = HASHES.sub("@", answer)
+    if whole(s) and line.startswith("data get entity"):
+        try:
+            return s[:s.index("{")] + json.dumps(fields(s), sort_keys=True)
+        except (IndexError, ValueError):
+            pass
     if "scoreboard players list" in line:
         # In the order of a map keyed by addresses.
         head, _, rest = s.partition(":")
@@ -581,6 +615,9 @@ def plain(answer, line):
         # (By the addresses of the objectives.)
         s = re.sub(r"score\(s\):(.*)", lambda m: "|".join(sorted(re.findall(r"\[.*?\]: -?\d+", m[1]))), s, flags=re.S)
     s = re.sub(r"(duration: |The game time is )\d+", r"\1", s)
+    if line.startswith("bossbar get") or line.startswith("waypoint list"):
+        # (Lists by entity id or address.)
+        s = re.sub(r": (\w+(?:, \w+)+)$", lambda m: ": " + ", ".join(sorted(m[1].split(", "))), s)
     # (Recipes a player knows are a set by address.)
     s = re.sub(r"(recipes|toBeDisplayed): \[(.*?)\]", lambda m: m[1] + "|".join(sorted(m[2].split(", "))), s)
     if "active_effects" in s or line.endswith("active_effects"):
@@ -946,6 +983,11 @@ def main():
             print(f"--- batch {n}")
             for c in short:
                 print("  ", c)
+            if whole(v) and whole(f) and short[-1].startswith("data get entity"):
+                a_v, a_f = fields(v), fields(f)
+                for k in sorted(k for k in a_v.keys() | a_f.keys() if a_v.get(k) != a_f.get(k)):
+                    print(f"  {k}: V {json.dumps(a_v.get(k))[:300]}  F {json.dumps(a_f.get(k))[:300]}")
+                continue
             print("  V", v[:5000])
             print("  F", f[:5000])
             sys.stdout.flush()

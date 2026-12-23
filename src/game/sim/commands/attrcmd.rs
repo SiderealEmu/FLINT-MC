@@ -159,6 +159,10 @@ impl Sim {
             (Some("modifier"), Some("remove")) => {
                 let removed = if player {
                     let saved = self.players.get(&target).map(attribute::saved).unwrap_or_default();
+                    // (`getAttributeInstance` makes it one of their own.)
+                    if let Some(p) = self.players.get_mut(&target) {
+                        p.attrs_used |= 1 << at;
+                    }
                     let has = saved.iter().any(|s| s.0 == at && s.2.iter().any(|m| m.id == modifier_id));
                     if has {
                         let mid = modifier_id.clone();
@@ -170,6 +174,8 @@ impl Sim {
                     if has {
                         let mid = modifier_id.clone();
                         self.edit_mob_attr(target, at, |m, _| m.remove_modifier(at, &mid));
+                    } else {
+                        self.edit_mob_attr(target, at, |m, _| m.touch(at));
                     }
                     has
                 };

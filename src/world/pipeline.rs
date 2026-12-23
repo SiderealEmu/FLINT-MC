@@ -782,7 +782,7 @@ impl Pipeline {
                             }
                         }
                         let mut area = Area { cx: p.x, cz: p.z, chunks: guards.iter_mut().map(|g| g.open()).collect() };
-                        light::relight_borders(&mut area, p.x, p.z);
+                        light::relight_borders(&mut area);
                         let c = &mut *area.chunks[4];
                         for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
                             l.normalize();
@@ -968,37 +968,19 @@ struct Area<'a> {
     chunks: Vec<&'a mut Chunk>,
 }
 
-impl Area<'_> {
-    #[inline]
-    fn slot(&self, x: i32, z: i32) -> Option<usize> {
-        let (dx, dz) = ((x >> 4) - self.cx + 1, (z >> 4) - self.cz + 1);
-        if (0..3).contains(&dx) && (0..3).contains(&dz) { Some((dz * 3 + dx) as usize) } else { None }
-    }
-}
-
 impl LightView for Area<'_> {
-    fn block(&self, x: i32, ly: i32, z: i32) -> Option<u16> {
-        self.chunks[self.slot(x, z)?].block(x & 15, ly, z & 15)
+    #[inline]
+    fn chunk(&self, slot: usize) -> Option<&Chunk> {
+        Some(self.chunks[slot])
     }
-    fn light(&self, sky: bool, x: i32, ly: i32, z: i32) -> u8 {
-        self.slot(x, z).map_or(0, |i| self.chunks[i].light(sky, x & 15, ly, z & 15))
+    fn chunk_mut(&mut self, slot: usize) -> &mut Chunk {
+        self.chunks[slot]
     }
-    fn set_light(&mut self, sky: bool, x: i32, ly: i32, z: i32, v: u8) {
-        if let Some(i) = self.slot(x, z) {
-            self.chunks[i].set_light(sky, x & 15, ly, z & 15, v);
-        }
-    }
-    fn all_light(&self, sky: bool, x: i32, ly: i32, z: i32) -> Option<u8> {
-        self.chunks[self.slot(x, z)?].all_light(sky, x & 15, ly, z & 15)
+    fn corner(&self) -> (i32, i32) {
+        (self.cx * 16, self.cz * 16)
     }
     fn column_top(&self, x: i32, z: i32) -> i32 {
         self.slot(x, z).map_or(i32::MAX, |i| self.chunks[i].column_top(x & 15, z & 15))
-    }
-    fn has_sky(&self) -> bool {
-        self.chunks[4].dim.has_skylight()
-    }
-    fn lys(&self) -> std::ops::Range<i32> {
-        self.chunks[4].dim.light_ly()
     }
 }
 
@@ -1248,7 +1230,7 @@ pub(super) mod tests {
                 alone += t.elapsed() / 9;
                 let mut a = Area { cx, cz, chunks: chunks.iter_mut().collect() };
                 let t = std::time::Instant::now();
-                light::relight_borders(&mut a, cx, cz);
+                light::relight_borders(&mut a);
                 borders += t.elapsed();
                 let ours = &chunks[4];
                 let r = crate::data::blocks::registry();
@@ -1355,9 +1337,13 @@ pub(super) mod tests {
         let size = |c: &Chunk| -> usize {
             let blocks = |b: &Blocks| match b {
                 Blocks::Single(_) => 0,
-                Blocks::Paletted { palette, idx } => palette.len() * 2 + idx.data.len() * 8,
+                Blocks::Paletted { palette, idx } => palette.len() * 2 + idx.size(),
             };
-            let light = |l: &crate::world::chunk::Light| if matches!(l, crate::world::chunk::Light::Uniform(_)) { 0 } else { 2048 };
+            let light = |l: &crate::world::chunk::Light| match l {
+                crate::world::chunk::Light::Uniform(_) => 0,
+                crate::world::chunk::Light::Array(_) => 2048,
+                crate::world::chunk::Light::Bricks(b) => b.size(),
+            };
             c.sections.iter().map(|s| blocks(&s.blocks) + blocks(&s.biomes)).sum::<usize>() + c.sky.iter().chain(c.block_light.iter()).map(light).sum::<usize>()
         };
         let delivered: usize = sink_any.0.lock().values().map(size).sum();

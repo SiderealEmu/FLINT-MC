@@ -513,7 +513,7 @@ mod tests {
             let chunk = f.chunk.glance();
             let heap = |b: &chunk::Blocks| match b {
                 chunk::Blocks::Single(_) => 0,
-                chunk::Blocks::Paletted { palette, idx } => palette.len() * 2 + idx.data.len() * 8,
+                chunk::Blocks::Paletted { palette, idx } => palette.len() * 2 + idx.size(),
             };
             blocks += chunk.sections.iter().map(|s| heap(&s.blocks) + heap(&s.biomes)).sum::<usize>();
             light += chunk.sky.iter().chain(chunk.block_light.iter()).filter(|l| !matches!(l, chunk::Light::Uniform(_))).count() * 2048;

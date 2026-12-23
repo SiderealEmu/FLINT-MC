@@ -4,31 +4,55 @@
 //! per step; sky light additionally travels straight down at full strength through
 //! columns of fully transparent blocks. Changes are applied incrementally with a
 //! removal pass followed by a re-propagation pass, so a block edit touches only the cells
-//! whose light actually changes, and any number of edits are lit together (`blocks_changed`;
+//! whose light actually changes (`flood.rs` does the filling), and any number of edits are lit together (`blocks_changed`;
 //! when is in due.rs). Coordinates here use `ly`, the y offset from the bottom
 //! of the stored light (one section below the lowest a chunk has room for, `world::min_y`).
 
 use super::chunk::{Chunk, Light};
+use super::flood::{Buffers, DIRS, Flood, levels_of};
 use crate::data::blocks::registry;
 use crate::data::generated as ids;
 use std::ops::Range;
 
-/// Light-level storage the engine works on (one chunk, or a 3x3 area of the world).
+/// The chunks the engine works on: one, or 3 by 3 of the world.
 pub trait LightView {
-    /// Block at absolute x/z; `None` if that chunk is not available.
-    fn block(&self, x: i32, ly: i32, z: i32) -> Option<u16>;
-    fn light(&self, sky: bool, x: i32, ly: i32, z: i32) -> u8;
-    fn set_light(&mut self, sky: bool, x: i32, ly: i32, z: i32, v: u8);
-    /// The light everywhere in the 16 blocks high section of a place, if it is known to be one.
-    fn all_light(&self, _sky: bool, _x: i32, _ly: i32, _z: i32) -> Option<u8> {
-        None
-    }
+    /// A chunk by its slot (z times 3 plus x; the middle one is 4), if it is there.
+    fn chunk(&self, slot: usize) -> Option<&Chunk>;
+    /// The same to change its light. (Only for a slot with a chunk.)
+    fn chunk_mut(&mut self, slot: usize) -> &mut Chunk;
+    /// The lowest x and z of the middle chunk.
+    fn corner(&self) -> (i32, i32);
     /// First `ly` above which the column is known to be all air.
     fn column_top(&self, x: i32, z: i32) -> i32;
+
     /// Whether the dimension has sky light (the Nether has none: it stays 0).
-    fn has_sky(&self) -> bool;
+    fn has_sky(&self) -> bool {
+        self.chunk(4).expect("the middle chunk").dim.has_skylight()
+    }
     /// Where the dimension has light: its build range and a section more below and above.
-    fn lys(&self) -> Range<i32>;
+    fn lys(&self) -> Range<i32> {
+        self.chunk(4).expect("the middle chunk").dim.light_ly()
+    }
+    /// The slot of the chunk a block is in, if that is one of them.
+    #[inline]
+    fn slot(&self, x: i32, z: i32) -> Option<usize> {
+        let (x0, z0) = self.corner();
+        let (dx, dz) = (x - x0 + 16, z - z0 + 16);
+        ((0..48).contains(&dx) && (0..48).contains(&dz)).then_some(((dz >> 4) * 3 + (dx >> 4)) as usize)
+    }
+    /// Block at absolute x/z; `None` if that chunk is not available.
+    #[inline]
+    fn block(&self, x: i32, ly: i32, z: i32) -> Option<u16> {
+        let c = self.chunk(self.slot(x, z)?)?;
+        // One look for the section and for whether there is one.
+        let y = ly - 16;
+        Some(c.sections.get((y >> 4) as usize).map_or(ids::AIR, |s| s.blocks.get((((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize)))
+    }
+    /// Light at absolute x/z (0 where there is no chunk).
+    #[inline]
+    fn light(&self, sky: bool, x: i32, ly: i32, z: i32) -> u8 {
+        self.slot(x, z).and_then(|s| self.chunk(s)).map_or(0, |c| levels_of(c, sky, (ly >> 4) as usize).get((((ly & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize))
+    }
 }
 
 #[inline]
@@ -90,6 +114,11 @@ pub fn shape_occludes(from: u16, to: u16, dir: usize) -> bool {
     f.pairs[i * f.partial.div_ceil(8) + (j >> 3)] >> (j & 7) & 1 != 0
 }
 
+/// Whether a state covers a face, or a part of one.
+pub fn shaped(s: u16) -> bool {
+    faces().face[s as usize].iter().any(|&f| f != 0)
+}
+
 /// Whether sky light falls on from `above` into `below` undiminished (vanilla
 /// `ChunkSkyLightSources.isEdgeOccluded`, negated).
 #[inline]
@@ -115,131 +144,47 @@ pub fn sky_source<V: LightView + ?Sized>(v: &V, x: i32, z: i32) -> i32 {
     ly
 }
 
-/// The six neighbours, each with the face light leaves by.
-const DIRS: [(i32, i32, i32, usize); 6] = [(1, 0, 0, 5), (-1, 0, 0, 4), (0, 1, 0, UP), (0, -1, 0, DOWN), (0, 0, 1, 3), (0, 0, -1, 2)];
-
-/// Places whose light goes on to their neighbours, by its level: from the brightest down, each
-/// place gets its light once, however many sources there are.
-#[derive(Default)]
-struct Spread([Vec<(i32, i32, i32)>; 16]);
-
-impl Spread {
-    #[inline]
-    fn add(&mut self, at: (i32, i32, i32), level: u8) {
-        if level > 1 {
-            self.0[level as usize].push(at);
-        }
-    }
-
-    fn go<V: LightView + ?Sized>(&mut self, v: &mut V, sky: bool) {
-        let lys = v.lys();
-        for lvl in (2..16u8).rev() {
-            while let Some((x, y, z)) = self.0[lvl as usize].pop() {
-                // (Darker: it was put out after all. Brighter: it had its turn as that.)
-                if v.light(sky, x, y, z) != lvl {
-                    continue;
-                }
-                let mut from = None;
-                for (dx, dy, dz, d) in DIRS {
-                    let (nx, ny, nz) = (x + dx, y + dy, z + dz);
-                    // (Most neighbours are as bright already, whatever stands there.)
-                    if !lys.contains(&ny) || v.light(sky, nx, ny, nz) >= lvl - 1 {
-                        continue;
-                    }
-                    let Some(s) = v.block(nx, ny, nz) else { continue };
-                    let nl = lvl.saturating_sub(opacity(s).max(1));
-                    if nl > v.light(sky, nx, ny, nz) {
-                        let f = *from.get_or_insert_with(|| v.block(x, y, z).unwrap_or(ids::AIR));
-                        if !shape_occludes(f, s, d) {
-                            v.set_light(sky, nx, ny, nz, nl);
-                            self.add((nx, ny, nz), nl);
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// What lighting changed blocks takes, kept from one time to the next.
 #[derive(Default)]
 pub struct Queues {
-    /// Places put out and how bright they were: what they lit goes out too.
-    out: Vec<(i32, i32, i32, u8)>,
-    spread: Spread,
+    flood: Buffers,
     /// The columns with changed blocks: x, z, where the open sky ended and where it does now.
     columns: Vec<(i32, i32, i32, i32)>,
-}
-
-impl Queues {
-    fn put_out<V: LightView + ?Sized>(&mut self, v: &mut V, sky: bool, (x, y, z): (i32, i32, i32)) {
-        let l = v.light(sky, x, y, z);
-        if l > 0 {
-            v.set_light(sky, x, y, z, 0);
-            self.out.push((x, y, z, l));
-        }
-    }
-
-    /// Put out everything that may have had its light from the places in `out`; what lights
-    /// the hole again from around it goes to `spread`.
-    fn follow<V: LightView + ?Sized>(&mut self, v: &mut V, sky: bool) {
-        let lys = v.lys();
-        while let Some((x, y, z, lvl)) = self.out.pop() {
-            for (dx, dy, dz, _) in DIRS {
-                let n @ (nx, ny, nz) = (x + dx, y + dy, z + dz);
-                if !lys.contains(&ny) {
-                    continue;
-                }
-                let nl = v.light(sky, nx, ny, nz);
-                if nl == 0 {
-                    continue;
-                }
-                if nl >= lvl {
-                    self.spread.add(n, nl);
-                    continue;
-                }
-                let Some(s) = v.block(nx, ny, nz) else { continue };
-                v.set_light(sky, nx, ny, nz, 0);
-                self.out.push((nx, ny, nz, nl));
-                let e = if sky { 0 } else { emission(s) };
-                if e > 0 {
-                    v.set_light(false, nx, ny, nz, e);
-                    self.spread.add(n, e);
-                }
-            }
-        }
-    }
-
-    /// The light of a changed place, or at its sides, spreads.
-    fn from_around<V: LightView + ?Sized>(&mut self, v: &V, sky: bool, at: (i32, i32, i32)) {
-        let lys = v.lys();
-        self.spread.add(at, v.light(sky, at.0, at.1, at.2));
-        for (dx, dy, dz, _) in DIRS {
-            let n = (at.0 + dx, at.1 + dy, at.2 + dz);
-            if lys.contains(&n.1) {
-                self.spread.add(n, v.light(sky, n.0, n.1, n.2));
-            }
-        }
-    }
 }
 
 /// Update light after the blocks at `cells` (x, `ly`, z) changed, all of them in one go. They
 /// come column by column. Blocks elsewhere may have changed too without having been lit yet:
 /// they are when their turn comes.
 pub fn blocks_changed<V: LightView + ?Sized>(v: &mut V, cells: &[(i32, i32, i32)], q: &mut Queues) {
-    // Block light.
-    for &at in cells {
-        q.put_out(v, false, at);
-    }
-    q.follow(v, false);
-    for &(x, y, z) in cells {
-        let e = emission(v.block(x, y, z).unwrap_or(ids::AIR));
-        if e > v.light(false, x, y, z) {
-            v.set_light(false, x, y, z, e);
+    let (Some(low), Some(high)) = (cells.iter().map(|c| c.1).min(), cells.iter().map(|c| c.1).max()) else { return };
+    // Block light. (It goes no further than 15 blocks.)
+    let mut f = Flood::new(&*v, false, low - 16..high + 17, std::mem::take(&mut q.flood));
+    let around = |f: &mut Flood<'_, V>, (x, y, z): (i32, i32, i32)| {
+        let Some(at) = f.at(x, y, z) else { return };
+        f.spread_from(at);
+        for d in DIRS {
+            if let Some(n) = f.neighbour(at, d) {
+                f.spread_from(n);
+            }
         }
-        q.from_around(v, false, (x, y, z));
+    };
+    for &(x, y, z) in cells {
+        if let Some(at) = f.at(x, y, z) {
+            f.put_out(at);
+        }
     }
-    q.spread.go(v, false);
+    f.follow();
+    for &(x, y, z) in cells {
+        if let Some(at) = f.at(x, y, z) {
+            let e = emission(f.state(at));
+            if e > f.level(at) {
+                f.set(at, e);
+            }
+        }
+        around(&mut f, (x, y, z));
+    }
+    f.go();
+    q.flood = f.changed().write(v, false);
     if !v.has_sky() {
         return;
     }
@@ -248,6 +193,7 @@ pub fn blocks_changed<V: LightView + ?Sized>(v: &mut V, cells: &[(i32, i32, i32)
     // where the sky ended before.
     let lys = v.lys();
     q.columns.clear();
+    let (mut low, mut high) = (low, high);
     for &(x, _, z) in cells {
         if q.columns.last().is_some_and(|c| (c.0, c.1) == (x, z)) {
             continue;
@@ -262,197 +208,200 @@ pub fn blocks_changed<V: LightView + ?Sized>(v: &mut V, cells: &[(i32, i32, i32)
                 old += 1;
             }
         }
+        (low, high) = (low.min(old).min(new), high.max(old).max(new));
         q.columns.push((x, z, old, new));
     }
-    let columns = std::mem::take(&mut q.columns);
-    for &(x, z, old, new) in &columns {
-        (old..new).for_each(|y| q.put_out(v, true, (x, y, z)));
-    }
-    for &at in cells {
-        q.put_out(v, true, at);
-    }
-    q.follow(v, true);
-    for &(x, z, old, new) in &columns {
-        for y in new..old {
-            v.set_light(true, x, y, z, 15);
-            q.spread.add((x, y, z), 15);
+    let mut f = Flood::new(&*v, true, low - 16..high + 17, std::mem::take(&mut q.flood));
+    for &(x, z, old, new) in &q.columns {
+        for y in old..new {
+            if let Some(at) = f.at(x, y, z) {
+                f.put_out(at);
+            }
         }
     }
-    let mut of = columns.iter();
+    for &(x, y, z) in cells {
+        if let Some(at) = f.at(x, y, z) {
+            f.put_out(at);
+        }
+    }
+    f.follow();
+    for &(x, z, old, new) in &q.columns {
+        for y in new..old {
+            if let Some(at) = f.at(x, y, z) {
+                f.set(at, 15);
+                f.spread_from(at);
+            }
+        }
+    }
+    let mut of = q.columns.iter();
     let mut column = (i32::MIN, 0, 0, 0);
     for &(x, y, z) in cells {
         if (column.0, column.1) != (x, z) {
             column = *of.next().expect("each has a column");
         }
-        if y >= column.3 {
-            v.set_light(true, x, y, z, 15);
+        if y >= column.3
+            && let Some(at) = f.at(x, y, z)
+        {
+            f.set(at, 15);
         }
-        q.from_around(v, true, (x, y, z));
+        around(&mut f, (x, y, z));
     }
-    q.columns = columns;
-    q.spread.go(v, true);
+    f.go();
+    q.flood = f.changed().write(v, true);
 }
 
 // ---------------------------------------------------------------- single chunk
 
 impl LightView for Chunk {
-    fn block(&self, x: i32, ly: i32, z: i32) -> Option<u16> {
-        if !(0..16).contains(&x) || !(0..16).contains(&z) {
-            return None;
-        }
-        // One look for the section and for whether there is one (this is what light does most).
-        let y = ly - 16;
-        Some(self.sections.get((y >> 4) as usize).map_or(ids::AIR, |s| s.blocks.get((((y & 15) << 8) | (z << 4) | x) as usize)))
+    fn chunk(&self, slot: usize) -> Option<&Chunk> {
+        (slot == 4).then_some(self)
     }
-    fn light(&self, sky: bool, x: i32, ly: i32, z: i32) -> u8 {
-        if !(0..16).contains(&x) || !(0..16).contains(&z) {
-            return 0;
-        }
-        let l = if sky { &self.sky } else { &self.block_light };
-        l[(ly >> 4) as usize].get((((ly & 15) << 8) | (z << 4) | x) as usize)
+    fn chunk_mut(&mut self, _slot: usize) -> &mut Chunk {
+        self
     }
-    fn set_light(&mut self, sky: bool, x: i32, ly: i32, z: i32, v: u8) {
-        let l = if sky { &mut self.sky } else { &mut self.block_light };
-        l[(ly >> 4) as usize].set((((ly & 15) << 8) | (z << 4) | x) as usize, v);
-    }
-    fn all_light(&self, sky: bool, _x: i32, ly: i32, _z: i32) -> Option<u8> {
-        (if sky { &self.sky } else { &self.block_light })[(ly >> 4) as usize].uniform()
+    fn corner(&self) -> (i32, i32) {
+        (0, 0)
     }
     fn column_top(&self, _x: i32, _z: i32) -> i32 {
         self.highest_non_empty_section().map_or_else(|| self.dim.light_ly().start, |s| (s as i32 + 2) * 16)
-    }
-    fn has_sky(&self) -> bool {
-        self.dim.has_skylight()
-    }
-    fn lys(&self) -> Range<i32> {
-        self.dim.light_ly()
     }
 }
 
 /// Compute all light of a chunk from scratch, ignoring its neighbours.
 pub fn relight_chunk_standalone(c: &mut Chunk) {
-    let top = c.column_top(0, 0);
-    let sky = c.dim.has_skylight();
     for li in 0..c.sky.len() {
-        c.sky[li] = Light::Uniform(if sky && li as i32 * 16 >= top { 15 } else { 0 });
+        c.sky[li] = Light::Uniform(0);
         c.block_light[li] = Light::Uniform(0);
     }
-    let v = c;
-    let mut q = SPREAD.take();
-    if sky {
-        sky_light_standalone(v, top, &mut q);
+    let mut buffers = BUFFERS.take();
+    if c.dim.has_skylight() {
+        buffers = sky_light_standalone(c, buffers);
     }
-    block_light_standalone(v, &mut q);
-    SPREAD.set(q);
+    BUFFERS.set(block_light_standalone(c, buffers));
+    for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
+        l.normalize();
+    }
 }
 
-fn sky_light_standalone(v: &mut Chunk, top: i32, q: &mut Spread) {
-    let mut src = [0i32; 256];
-    let lys = v.lys();
-    for z in 0..16 {
-        for x in 0..16 {
-            let s = sky_source(&*v, x, z);
-            src[(z * 16 + x) as usize] = s;
-            for y in s..top {
-                v.set_light(true, x, y, z, 15);
-            }
-        }
+fn sky_light_standalone(c: &mut Chunk, buffers: Buffers) -> Buffers {
+    let lys = c.lys();
+    let src: [i32; 256] = std::array::from_fn(|i| sky_source(&*c, i as i32 & 15, i as i32 >> 4));
+    let (low, high) = (src.iter().copied().min().unwrap_or(0), src.iter().copied().max().unwrap_or(0));
+    for li in 0..c.sky.len() {
+        let y0 = li as i32 * 16;
+        c.sky[li] = if y0 >= high {
+            Light::Uniform(15)
+        } else if y0 + 16 <= low {
+            Light::Uniform(0)
+        } else {
+            Light::Array(Box::new(std::array::from_fn(|b| {
+                let (y, column) = (y0 + (b >> 7) as i32, (b & 127) * 2);
+                (if y >= src[column] { 15 } else { 0 }) | (if y >= src[column + 1] { 240 } else { 0 })
+            })))
+        };
     }
+    let mut f = Flood::new(&*c, true, lys.clone(), buffers);
     for z in 0..16i32 {
         for x in 0..16i32 {
             let s = src[(z * 16 + x) as usize];
             let mut hi = s;
-            for (dx, _, dz, _) in DIRS {
-                let (nx, nz) = (x + dx, z + dz);
+            for (nx, nz) in [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)] {
                 if (0..16).contains(&nx) && (0..16).contains(&nz) {
                     hi = hi.max(src[(nz * 16 + nx) as usize]);
                 }
             }
             for y in s..=hi.min(lys.end - 1) {
-                q.add((x, y, z), 15);
+                if let Some(at) = f.at(x, y, z) {
+                    f.spread_from(at);
+                }
             }
         }
     }
-    q.go(&mut *v, true);
+    f.go();
+    f.changed().write(c, true)
 }
 
-fn block_light_standalone(v: &mut Chunk, q: &mut Spread) {
-    let r = registry();
-    for si in 0..v.sections.len() {
-        let (pal, _) = v.sections[si].blocks.compact();
-        if pal.iter().all(|&s| r.info(s).emission == 0) {
+fn block_light_standalone(c: &mut Chunk, buffers: Buffers) -> Buffers {
+    let mut f = Flood::new(&*c, false, c.lys(), buffers);
+    for (si, s) in c.sections.iter().enumerate() {
+        if !s.blocks.may_have(&|s| emission(s) > 0) {
             continue;
         }
         for i in 0..4096i32 {
-            let (x, y, z) = (i & 15, i >> 8, (i >> 4) & 15);
-            let e = emission(v.sections[si].blocks.get(i as usize));
-            if e > 0 {
-                let ly = (si as i32 + 1) * 16 + y;
-                v.set_light(false, x, ly, z, e);
-                q.add((x, ly, z), e);
+            let e = emission(s.blocks.get(i as usize));
+            if e > 0
+                && let Some(at) = f.at(i & 15, (si as i32 + 1) * 16 + (i >> 8), i >> 4 & 15)
+            {
+                f.set(at, e);
+                f.spread_from(at);
             }
         }
     }
-    q.go(&mut *v, false);
-    for l in v.sky.iter_mut().chain(v.block_light.iter_mut()) {
-        l.normalize();
-    }
+    f.go();
+    f.changed().write(c, false)
 }
 
 /// Finish the light of the centre chunk of a 3x3 area whose chunks each hold their
 /// standalone light (`relight_chunk_standalone`): light flows across every border inside
 /// the area. Light only travels 15 blocks, so the centre ends up exactly as if the whole
 /// world had been lit; the neighbours only gain light, never more than their true value.
-pub fn relight_borders<V: LightView + ?Sized>(v: &mut V, cx: i32, cz: i32) {
-    let (x0, z0) = ((cx - 1) * 16, (cz - 1) * 16);
+pub fn relight_borders<V: LightView + ?Sized>(v: &mut V) {
     let lys = v.lys();
+    let (x0, z0) = v.corner();
     for sky in [true, false] {
         if sky && !v.has_sky() {
             continue;
         }
-        let mut q = SPREAD.take();
-        for b in [16, 32] {
-            for t in 0..48 {
-                // Each pair of columns facing each other across a border. Above both
-                // columns' tops everything is open sky on both sides, so nothing changes.
-                for (ax, az, bx, bz) in [(x0 + b - 1, z0 + t, x0 + b, z0 + t), (x0 + t, z0 + b - 1, x0 + t, z0 + b)] {
-                    let top = if sky { v.column_top(ax, az).max(v.column_top(bx, bz)).min(lys.end) } else { lys.end };
-                    let mut ly = lys.start;
-                    while ly < top {
-                        // (Deep down and high up it is all dark or all bright.)
-                        if ly & 15 == 0
-                            && let (Some(a), Some(b)) = (v.all_light(sky, ax, ly, az), v.all_light(sky, bx, ly, bz))
-                            && a.abs_diff(b) <= 1
-                        {
-                            ly += 16;
-                            continue;
+        let mut f = Flood::new(&*v, sky, lys.clone(), BUFFERS.take());
+        // Each pair of chunks side by side. Within a chunk light has gone where it goes. It
+        // crosses over where the other side is darker by more than the step takes.
+        for slot in 0..9 {
+            for (other, east) in [(slot + 1, true), (slot + 3, false)] {
+                if (east && slot % 3 == 2) || (!east && slot >= 6) {
+                    continue;
+                }
+                let (Some(a), Some(b)) = (v.chunk(slot), v.chunk(other)) else { continue };
+                let (cx, cz) = (x0 + (slot as i32 % 3 - 1) * 16, z0 + (slot as i32 / 3 - 1) * 16);
+                for li in lys.start >> 4..lys.end >> 4 {
+                    let (la, lb) = (levels_of(a, sky, li as usize), levels_of(b, sky, li as usize));
+                    // (Deep down and high up it is all dark or all bright.)
+                    if let (Some(a), Some(b)) = (la.uniform(), lb.uniform())
+                        && a.abs_diff(b) <= 1
+                    {
+                        continue;
+                    }
+                    for y in 0..16 {
+                        for t in 0..16 {
+                            let ((ax, az), (bx, bz)) = if east { ((15, t), (0, t)) } else { ((t, 15), (t, 0)) };
+                            let (a, b) = (la.get((y << 8 | az << 4 | ax) as usize), lb.get((y << 8 | bz << 4 | bx) as usize));
+                            let (x, z) = if a > b + 1 {
+                                (cx + ax, cz + az)
+                            } else if b > a + 1 {
+                                (cx + bx + if east { 16 } else { 0 }, cz + bz + if east { 0 } else { 16 })
+                            } else {
+                                continue;
+                            };
+                            if let Some(at) = f.at(x, li * 16 + y, z) {
+                                f.spread_from(at);
+                            }
                         }
-                        // Within a chunk light has gone where it goes. It crosses over where
-                        // the other side is darker by more than the step takes.
-                        let (a, b) = (v.light(sky, ax, ly, az), v.light(sky, bx, ly, bz));
-                        if a > b + 1 {
-                            q.add((ax, ly, az), a);
-                        } else if b > a + 1 {
-                            q.add((bx, ly, bz), b);
-                        }
-                        ly += 1;
                     }
                 }
             }
         }
-        q.go(v, sky);
-        SPREAD.set(q);
+        f.go();
+        BUFFERS.set(f.changed().write(v, sky));
     }
 }
 
 thread_local! {
     /// Grows large with every chunk, so it is kept from one to the next.
-    static SPREAD: std::cell::Cell<Spread> = const { std::cell::Cell::new(Spread([const { Vec::new() }; 16])) };
+    static BUFFERS: std::cell::Cell<Buffers> = const { std::cell::Cell::new(Buffers::new()) };
 }
 
 /// This thread will not light chunks for a while.
 pub fn drop_buffers() {
-    SPREAD.take();
+    BUFFERS.take();
 }
 
 #[cfg(test)]

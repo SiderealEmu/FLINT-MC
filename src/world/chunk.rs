@@ -8,8 +8,10 @@
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::reloaded::{BlockTag, Reloaded};
+use super::bricks::Bricks;
 use super::missing::{self, Missing};
 use crate::nbt::{Compound, Tag};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// How many sections every chunk has room for (see `world::room`).
@@ -87,10 +89,19 @@ fn bits_for(n: usize) -> u8 {
 
 // ---------------------------------------------------------------- packed arrays
 
+/// Indices of `bits` bits each. The 4096 of a section can be laid out in two ways: as in
+/// vanilla, which can be written to, and in cubes (`Bricks`), which take a third of it.
 #[derive(Clone, Debug)]
 pub struct Packed {
     pub bits: u8,
-    pub data: Box<[u64]>,
+    form: Form,
+}
+
+#[derive(Clone, Debug)]
+enum Form {
+    /// As vanilla has them: as many in each long as fit.
+    Longs(Box<[u64]>),
+    Bricks(Bricks),
 }
 
 impl Packed {
@@ -100,26 +111,94 @@ impl Packed {
         len.div_ceil(64 / bits as usize)
     }
     pub fn new(bits: u8, len: usize) -> Self {
-        Self { bits, data: vec![0u64; Self::words(bits, len)].into_boxed_slice() }
+        Self::from_words(bits, vec![0u64; Self::words(bits, len)].into())
+    }
+    pub fn from_words(bits: u8, data: Box<[u64]>) -> Self {
+        Self { bits, form: Form::Longs(data) }
+    }
+    pub fn from_bricks(bits: u8, bricks: Bricks) -> Self {
+        Self { bits, form: Form::Bricks(bricks) }
+    }
+    /// The cubes, if it is laid out so.
+    pub fn bricks(&self) -> Option<&Bricks> {
+        match &self.form {
+            Form::Bricks(b) => Some(b),
+            Form::Longs(_) => None,
+        }
+    }
+    /// The longs of vanilla's layout.
+    pub fn longs(&self) -> Cow<'_, [u64]> {
+        match &self.form {
+            Form::Longs(d) => Cow::Borrowed(d),
+            Form::Bricks(b) => {
+                let mut all = [0; 4096];
+                b.unpack(&mut all);
+                Cow::Owned(Self::words_of(self.bits, &all))
+            }
+        }
+    }
+    /// Bytes the indices take.
+    #[cfg(test)]
+    pub fn size(&self) -> usize {
+        match &self.form {
+            Form::Longs(d) => d.len() * 8,
+            Form::Bricks(b) => b.size(),
+        }
+    }
+    /// Lay a section's indices out in cubes, if that is smaller.
+    fn settle(&mut self) {
+        let Form::Longs(d) = &self.form else { return };
+        let mut all = [0; 4096];
+        self.unpack(&mut all);
+        if let Some(b) = Bricks::new(&all, d.len() * 8 - 1) {
+            self.form = Form::Bricks(b);
+        }
     }
     #[inline]
     pub fn get(&self, i: usize) -> u32 {
-        let per = 64 / self.bits as usize;
-        let mask = (1u64 << self.bits) - 1;
-        ((self.data[i / per] >> ((i % per) * self.bits as usize)) & mask) as u32
+        let data = match &self.form {
+            Form::Longs(d) => d,
+            Form::Bricks(b) => return b.get(i) as u32,
+        };
+        let (word, sh) = Self::place(self.bits, i);
+        (data[word] >> sh & ((1u64 << self.bits) - 1)) as u32
+    }
+    /// The word that value `i` is in, and how far up its bits are.
+    #[inline]
+    fn place(bits: u8, i: usize) -> (usize, usize) {
+        // Dividing by the values per word is what would take longest here, so this multiplies
+        // by one over it (right for all `i` below 2^26).
+        const ONE_OVER: [u64; 33] = {
+            let mut a = [0; 33];
+            let mut bits = 1;
+            while bits <= 32 {
+                a[bits] = (1 << 32) / (64 / bits as u64) + 1;
+                bits += 1;
+            }
+            a
+        };
+        let bits = bits as usize;
+        let word = (i as u64 * ONE_OVER[bits] >> 32) as usize;
+        (word, (i - word * (64 / bits)) * bits)
     }
     #[inline]
     pub fn set(&mut self, i: usize, v: u32) {
-        let per = 64 / self.bits as usize;
+        if let Form::Bricks(_) = self.form {
+            self.form = Form::Longs(self.longs().into_owned().into());
+        }
+        let Form::Longs(data) = &mut self.form else { unreachable!("laid out to be written to") };
         let mask = (1u64 << self.bits) - 1;
-        let sh = (i % per) * self.bits as usize;
-        let w = &mut self.data[i / per];
+        let (word, sh) = Self::place(self.bits, i);
+        let w = &mut data[word];
         *w = (*w & !(mask << sh)) | ((v as u64 & mask) << sh);
     }
     /// All of these values, each of which fits in `bits`.
     pub fn pack(bits: u8, values: &[u16]) -> Self {
+        Self::from_words(bits, Self::words_of(bits, values).into())
+    }
+    fn words_of(bits: u8, values: &[u16]) -> Vec<u64> {
         let word = |c: &[u16]| c.iter().rev().fold(0u64, |w, &v| w << bits | v as u64);
-        Self { bits, data: values.chunks(64 / bits as usize).map(word).collect() }
+        values.chunks(64 / bits as usize).map(word).collect()
     }
     /// The first `out.len()` values.
     pub fn unpack(&self, out: &mut [u16]) {
@@ -131,21 +210,31 @@ impl Packed {
                 o.iter_mut().enumerate().for_each(|(i, o)| *o = (w >> (i * bits) & mask) as u16);
             }
         }
+        let data = match &self.form {
+            Form::Longs(d) => d,
+            Form::Bricks(b) => {
+                match <&mut [u16; 4096]>::try_from(&mut *out) {
+                    Ok(all) => b.unpack(all),
+                    Err(_) => out.iter_mut().enumerate().for_each(|(i, o)| *o = b.get(i)),
+                }
+                return;
+            }
+        };
         match self.bits {
-            1 => words(1, &self.data, out),
-            2 => words(2, &self.data, out),
-            3 => words(3, &self.data, out),
-            4 => words(4, &self.data, out),
-            5 => words(5, &self.data, out),
-            6 => words(6, &self.data, out),
-            b => words(b as usize, &self.data, out),
+            1 => words(1, data, out),
+            2 => words(2, data, out),
+            3 => words(3, data, out),
+            4 => words(4, data, out),
+            5 => words(5, data, out),
+            6 => words(6, data, out),
+            b => words(b as usize, data, out),
         }
     }
     pub fn from_longs(bits: u8, longs: &[i64], len: usize) -> Option<Self> {
         if longs.len() != Self::words(bits, len) {
             return None;
         }
-        Some(Self { bits, data: longs.iter().map(|&l| l as u64).collect() })
+        Some(Self::from_words(bits, longs.iter().map(|&l| l as u64).collect()))
     }
 }
 
@@ -168,6 +257,13 @@ impl Blocks {
         match self {
             Blocks::Single(s) => *s,
             Blocks::Paletted { palette, idx } => palette[idx.get(i) as usize],
+        }
+    }
+
+    /// See `Chunk::settle`.
+    fn settle(&mut self) {
+        if let Blocks::Paletted { idx, .. } = self {
+            idx.settle();
         }
     }
 
@@ -256,6 +352,8 @@ impl Blocks {
 pub enum Light {
     Uniform(u8),
     Array(Box<[u8; 2048]>),
+    /// An array nobody has written to for a while (`Chunk::settle`).
+    Bricks(Bricks),
 }
 
 impl Light {
@@ -264,7 +362,27 @@ impl Light {
         match self {
             Light::Uniform(v) => *v,
             Light::Array(a) => (a[i >> 1] >> ((i & 1) * 4)) & 15,
+            Light::Bricks(b) => b.get(i) as u8,
         }
+    }
+    /// See `Chunk::settle`.
+    fn settle(&mut self) {
+        let Light::Array(a) = self else { return };
+        let mut all = [0; 4096];
+        for (two, &b) in all.as_chunks_mut::<2>().0.iter_mut().zip(a.iter()) {
+            *two = [(b & 15) as u16, (b >> 4) as u16];
+        }
+        if let Some(b) = Bricks::new(&all, 2047) {
+            *self = Light::Bricks(b);
+        }
+    }
+    /// Two levels in a byte, as vanilla has them.
+    fn array(b: &Bricks) -> Box<[u8; 2048]> {
+        let mut all = [0; 4096];
+        b.unpack(&mut all);
+        let mut a = Box::new([0; 2048]);
+        a.iter_mut().zip(all.as_chunks::<2>().0).for_each(|(a, two)| *a = (two[0] | two[1] << 4) as u8);
+        a
     }
     #[inline]
     pub fn set(&mut self, i: usize, v: u8) {
@@ -274,6 +392,12 @@ impl Light {
             }
             let b = *u | (*u << 4);
             *self = Light::Array(Box::new([b; 2048]));
+        }
+        if let Light::Bricks(b) = self {
+            if b.get(i) == v as u16 {
+                return;
+            }
+            *self = Light::Array(Self::array(b));
         }
         if let Light::Array(a) = self {
             let sh = (i & 1) * 4;
@@ -294,7 +418,7 @@ impl Light {
     pub fn uniform(&self) -> Option<u8> {
         match self {
             Light::Uniform(v) => Some(*v),
-            Light::Array(_) => None,
+            Light::Array(_) | Light::Bricks(_) => None,
         }
     }
     /// The one level of the lowest 16x16 blocks, if they are all the same.
@@ -302,6 +426,15 @@ impl Light {
         match self {
             Light::Uniform(v) => Some(*v),
             Light::Array(a) => (a[0] & 15 == a[0] >> 4 && a[..128].iter().all(|&b| b == a[0])).then_some(a[0] & 15),
+            Light::Bricks(b) => (1..256).all(|i| b.get(i) == b.get(0)).then(|| b.get(0) as u8),
+        }
+    }
+    /// All of them, two in a byte.
+    pub fn levels(&self) -> [u8; 2048] {
+        match self {
+            Light::Uniform(v) => [v << 4 | v; 2048],
+            Light::Array(a) => **a,
+            Light::Bricks(b) => *Self::array(b),
         }
     }
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -313,6 +446,7 @@ impl Light {
         match self {
             Light::Uniform(v) => out.resize(out.len() + 2048, *v | (*v << 4)),
             Light::Array(a) => out.extend_from_slice(&a[..]),
+            Light::Bricks(b) => out.extend_from_slice(&Self::array(b)[..]),
         }
     }
 }
@@ -443,6 +577,16 @@ pub fn be_key(x: i32, y: i32, z: i32) -> u32 {
 }
 
 impl Chunk {
+    /// Lay everything out in cubes (`Bricks`) that has not been, since it was made or written
+    /// to last. Nothing about the chunk is another for it.
+    pub fn settle(&mut self) {
+        for s in self.sections.iter_mut() {
+            s.blocks.settle();
+            s.biomes.settle();
+        }
+        self.sky.iter_mut().chain(self.block_light.iter_mut()).for_each(Light::settle);
+    }
+
     pub fn empty(biome: u8) -> Self {
         Self {
             sections: Stack::new(sections(), || Section::empty(biome)),
@@ -678,7 +822,7 @@ impl Chunk {
                     Some(l) => l,
                     None => match &above {
                         Light::Uniform(v) => Light::Uniform(*v),
-                        Light::Array(_) => {
+                        Light::Array(_) | Light::Bricks(_) => {
                             let mut l = Light::Uniform(0);
                             for z in 0..16 {
                                 for x in 0..16 {
@@ -776,7 +920,7 @@ impl Chunk {
                 bs.insert("palette", Tag::List(10, pal));
                 if let Some(idx) = idx {
                     let p = Packed::pack(bits_for(entries).max(4), &idx);
-                    bs.insert("data", Tag::LongArray(p.data.iter().map(|&l| l as i64).collect()));
+                    bs.insert("data", Tag::LongArray(p.longs().iter().map(|&l| l as i64).collect()));
                 }
                 st.insert("block_states", Tag::Compound(bs));
                 let (bpal, bidx) = sec.biomes.compact();
@@ -784,7 +928,7 @@ impl Chunk {
                 bm.insert("palette", Tag::List(8, bpal.iter().map(|&b| Tag::String(crate::data::start_files::full(r.biomes[b as usize].0))).collect()));
                 if let Some(bidx) = bidx {
                     let p = Packed::pack(bits_for(bpal.len()), &bidx);
-                    bm.insert("data", Tag::LongArray(p.data.iter().map(|&l| l as i64).collect()));
+                    bm.insert("data", Tag::LongArray(p.longs().iter().map(|&l| l as i64).collect()));
                 }
                 st.insert("biomes", Tag::Compound(bm));
             }
@@ -803,7 +947,7 @@ impl Chunk {
             for i in 0..256 {
                 p.set(i, self.heightmaps[k][i].saturating_sub(dim.heightmap_offset()) as u32);
             }
-            hm.insert(*name, Tag::LongArray(p.data.iter().map(|&l| l as i64).collect()));
+            hm.insert(*name, Tag::LongArray(p.longs().iter().map(|&l| l as i64).collect()));
         }
         c.insert("Heightmaps", Tag::Compound(hm));
         c.insert("block_entities", Tag::List(10, self.block_entities.values().cloned().map(Tag::Compound).collect()));
@@ -909,6 +1053,16 @@ pub fn flat_template() -> Chunk {
 #[cfg(test)]
 mod ticking_tests {
     use super::*;
+
+    #[test]
+    fn packed_values_are_found_without_dividing() {
+        for bits in 1..=32u8 {
+            let per = 64 / bits as usize;
+            for i in (0..70_000).chain((1 << 26) - 1000..1 << 26) {
+                assert_eq!(Packed::place(bits, i), (i / per, i % per * bits as usize), "{bits} bits, value {i}");
+            }
+        }
+    }
 
     /// No layer with a block that takes random ticks may be missing from `ticking_layers`,
     /// or that block would stop growing.

@@ -352,7 +352,7 @@ impl Sim {
                     }
                 });
                 if let Some(r) = r {
-                    self.start_riding(r, id, true);
+                    self.seat_or_drop(r, id);
                 }
             }
             drop(scene);

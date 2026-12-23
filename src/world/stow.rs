@@ -9,6 +9,7 @@
 //! Whoever reads a chunk does not notice: `Keep::read` and `Keep::write` unpack it first. What
 //! comes out is exactly what went in, down to palette entries that no block uses any more.
 
+use super::bricks::Bricks;
 use super::chunk::{Blocks, Chunk, Light, Packed};
 use super::dim::Dim;
 use super::missing::Missing;
@@ -119,6 +120,16 @@ impl Keep {
         true
     }
 
+    /// Make what was written to since the last time small again, if nobody has the chunk in
+    /// their hands. Whether it is so now.
+    pub fn settle(&self) -> bool {
+        let Some(mut g) = self.what.try_write() else { return false };
+        match &mut *g {
+            What::Open(c) => Arc::get_mut(c).map(Chunk::settle).is_some(),
+            What::Stowed(_) => true,
+        }
+    }
+
     #[cfg(test)]
     pub fn is_stowed(&self) -> bool {
         self.what.read().open().is_none()
@@ -206,6 +217,10 @@ impl Stowed {
                     out.push(1);
                     out.extend(a.iter());
                 }
+                Light::Bricks(b) => {
+                    out.push(2);
+                    put_bricks(b, &mut out);
+                }
             }
         }
         c.heightmaps.iter().flatten().for_each(|h| out.extend(h.to_le_bytes()));
@@ -231,6 +246,7 @@ impl Stowed {
         for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
             *l = match r.u8() {
                 0 => Light::Uniform(r.u8()),
+                2 => Light::Bricks(r.bricks()),
                 _ => Light::Array(Box::new(r.array())),
             };
         }
@@ -244,6 +260,14 @@ impl Stowed {
     }
 }
 
+/// Beside the number of bits: the indices are in cubes.
+const BRICKS: u8 = 0x80;
+
+fn put_bricks(b: &Bricks, out: &mut Vec<u8>) {
+    out.extend((b.raw().len() as u16).to_le_bytes());
+    b.raw().iter().for_each(|v| out.extend(v.to_le_bytes()));
+}
+
 pub(super) fn put_blocks(v: &Blocks, out: &mut Vec<u8>) {
     match v {
         Blocks::Single(v) => {
@@ -251,10 +275,13 @@ pub(super) fn put_blocks(v: &Blocks, out: &mut Vec<u8>) {
             out.extend(v.to_le_bytes());
         }
         Blocks::Paletted { palette, idx } => {
-            out.push(idx.bits);
+            out.push(idx.bits | if idx.bricks().is_some() { BRICKS } else { 0 });
             out.extend((palette.len() as u16).to_le_bytes());
             palette.iter().for_each(|v| out.extend(v.to_le_bytes()));
-            idx.data.iter().for_each(|v| out.extend(v.to_le_bytes()));
+            match idx.bricks() {
+                Some(b) => put_bricks(b, out),
+                None => idx.longs().iter().for_each(|v| out.extend(v.to_le_bytes())),
+            }
         }
     }
 }
@@ -308,9 +335,17 @@ impl<'a> Reader<'a> {
         if bits == 0 {
             return Blocks::Single(n);
         }
+        let (bits, cubes) = (bits & !BRICKS, bits & BRICKS != 0);
         let palette = self.take(n as usize * 2).as_chunks().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
+        if cubes {
+            return Blocks::Paletted { palette, idx: Packed::from_bricks(bits, self.bricks()) };
+        }
         let data = self.take(Packed::words(bits, 4096) * 8).as_chunks().0.iter().map(|b| u64::from_le_bytes(*b)).collect();
-        Blocks::Paletted { palette, idx: Packed { bits, data } }
+        Blocks::Paletted { palette, idx: Packed::from_words(bits, data) }
+    }
+    fn bricks(&mut self) -> Bricks {
+        let n = self.u16() as usize;
+        Bricks::from_raw(self.take(n * 2).as_chunks().0.iter().map(|b| u16::from_le_bytes(*b)).collect())
     }
     pub fn u32(&mut self) -> u32 {
         u32::from_le_bytes(self.array())
@@ -372,6 +407,45 @@ mod tests {
             let s = Stowed::pack(&c).expect("nothing in it that files could not hold");
             assert_eq!(whole(&s.unpack()), whole(&c));
         }
+    }
+
+    /// A chunk laid out in cubes is saved, sent, stowed away and written to as it was before.
+    #[test]
+    fn settled_chunks_are_the_same() {
+        let mut rng = fastrand::Rng::with_seed(11);
+        let mut smaller = 0;
+        for i in 0..60 {
+            let mut plain = mixed_up(&mut rng, [Dim::Overworld, Dim::Nether, Dim::End][i % 3]);
+            let mut settled = plain.clone();
+            for _ in 0..3 {
+                settled.settle();
+                smaller += settled.sections.iter().filter(|s| matches!(&s.blocks, Blocks::Paletted { idx, .. } if idx.bricks().is_some())).count();
+                let stowed = Stowed::pack(&settled).unwrap().unpack();
+                assert_eq!(whole(&stowed), whole(&settled));
+                for c in [&settled, &stowed] {
+                    assert_eq!(format!("{:?}", c.to_nbt(3, -4)), format!("{:?}", plain.to_nbt(3, -4)));
+                    assert_eq!(encode::java_tail(c), encode::java_tail(&plain));
+                    for (a, b) in c.sections.iter().zip(plain.sections.iter()) {
+                        assert!((0..4096).all(|i| a.blocks.get(i) == b.blocks.get(i) && a.biomes.get(i) == b.biomes.get(i)));
+                    }
+                    for (a, b) in c.sky.iter().chain(c.block_light.iter()).zip(plain.sky.iter().chain(plain.block_light.iter())) {
+                        assert!((0..4096).all(|i| a.get(i) == b.get(i)) && a.lowest_layer() == b.lowest_layer() && a.to_bytes() == b.to_bytes());
+                    }
+                }
+                // What has not changed stays in cubes, the rest is written to.
+                for _ in 0..rng.usize(..40) {
+                    let (x, y, z) = (rng.i32(0..16), rng.i32(0..plain.sections.len() as i32 * 16), rng.i32(0..16));
+                    let (state, level, at) = (rng.u16(..300), rng.u8(..16), rng.usize(..4096));
+                    let light = rng.usize(..plain.sky.len());
+                    for c in [&mut settled, &mut plain] {
+                        c.set(x, y, z, state);
+                        c.sky[light].set(at, level);
+                        c.block_light[light].set(at, level);
+                    }
+                }
+            }
+        }
+        assert!(smaller > 100, "{smaller}");
     }
 
     /// A chunk nobody looks into is stowed away the second time around, and is there again for
@@ -439,6 +513,20 @@ mod tests {
         *live(at).java.write() = None;
         assert_eq!(w.java_chunk(at).spliced.deflated, body.spliced.deflated);
         assert!(live(at).chunk.is_stowed());
+
+        // While somebody looks in again and again it stays open, and small all the same.
+        let cubes = || {
+            let k = &live(at).chunk;
+            let n = k.read().sections.iter().filter(|s| matches!(&s.blocks, Blocks::Paletted { idx, .. } if idx.bricks().is_some())).count();
+            (n, k.read().sections.iter().filter(|s| matches!(s.blocks, Blocks::Paletted { .. })).count())
+        };
+        assert_eq!(cubes().0, 0);
+        for _ in 0..3 {
+            w.stow_idle();
+            assert!(cubes().1 > 0);
+        }
+        assert_eq!(cubes().0, cubes().1, "all of it is in cubes");
+        assert_eq!(w.java_chunk(at).spliced.deflated, body.spliced.deflated);
 
         // Built in: the light next door is right.
         assert_eq!(w.get_block(at.x * 16 + 15, 80, at.z * 16), lamp);

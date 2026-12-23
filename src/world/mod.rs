@@ -7,6 +7,7 @@
 //! Saves use vanilla's 26.x format so the same world opens in vanilla and in Flint.
 
 pub mod border;
+pub mod bricks;
 pub mod chunk;
 pub mod copy;
 pub mod datafix;
@@ -16,7 +17,9 @@ pub mod dimtype;
 mod due;
 pub mod disk;
 pub mod encode;
+mod flood;
 pub mod light;
+mod recent;
 pub mod made;
 pub mod missing;
 mod old;
@@ -140,8 +143,16 @@ pub struct LiveChunk {
     walks: RwLock<Option<Arc<walks::Walks>>>,
     /// The number of its last change (`World::edits`).
     edit: AtomicU64,
+    /// The `edit` after which its contents were laid out in cubes (`Chunk::settle`), or one
+    /// of `FRESH` and `STAYING`.
+    settled: AtomicU64,
     ticking: Mutex<Ticking>,
 }
+
+/// `LiveChunk::settled` of a chunk `World::stow_idle` has not come by yet, and of one it has
+/// seen once. Many chunks are only loaded to be sent, and are stowed away the second time.
+const FRESH: u64 = u64::MAX;
+const STAYING: u64 = u64::MAX - 1;
 
 /// Which layers of a chunk's sections may have blocks that take random ticks: what
 /// `Section::ticking_layers` says, all in one place and 0 for a section with none. The random
@@ -171,6 +182,7 @@ impl LiveChunk {
             sites: Default::default(),
             walks: RwLock::new(None),
             edit: AtomicU64::new(0),
+            settled: AtomicU64::new(FRESH),
             ticking: Default::default(),
         }
     }
@@ -230,17 +242,28 @@ pub struct Near {
     chunks: RefCell<[Option<(ChunkPos, Arc<LiveChunk>)>; 64]>,
     /// The places taken, a bit for each.
     taken: std::cell::Cell<u64>,
+    /// The blocks read last, if they are kept (`Near::keeping`).
+    read: Option<recent::Read>,
 }
 
 impl Default for Near {
     fn default() -> Near {
-        Near { chunks: RefCell::new([const { None }; 64]), taken: Default::default() }
+        Near { chunks: RefCell::new([const { None }; 64]), taken: Default::default(), read: None }
     }
 }
 
 impl Near {
+    /// One that also keeps the blocks themselves, for who reads the same ones often. It is for
+    /// one world until `forget`.
+    pub fn keeping() -> Near {
+        Near { read: Some(Default::default()), ..Default::default() }
+    }
+
     /// Let go of all chunks.
     pub fn forget(&self) {
+        if let Some(r) = &self.read {
+            r.forget();
+        }
         let mut taken = self.taken.take();
         if taken != 0 {
             let mut chunks = self.chunks.borrow_mut();
@@ -325,6 +348,8 @@ pub struct World {
     java_raw_below: usize,
     /// How many changes chunks had, also by coming and going.
     edits: AtomicU64,
+    /// Which blocks changed last (for `Near::keeping`).
+    recent: recent::Changes,
     shards: Vec<RwLock<rustc_hash::FxHashMap<ChunkPos, Arc<LiveChunk>>>>,
     /// Chunks asked of the generator and not delivered yet (sharded like `shards`), with the
     /// time in seconds the game last asked for them itself (None: only for players to see).
@@ -915,6 +940,7 @@ impl World {
             template_bedrock: OnceLock::new(),
             java_raw_below: if java_threshold < 0 { usize::MAX } else { java_threshold as usize },
             edits: AtomicU64::new(0),
+            recent: Default::default(),
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
@@ -1015,6 +1041,7 @@ impl World {
             template_bedrock: OnceLock::new(),
             java_raw_below: overworld.java_raw_below,
             edits: AtomicU64::new(0),
+            recent: Default::default(),
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
@@ -1843,6 +1870,12 @@ impl World {
         self.lids.stand_in([x, y, z]).or_else(|| self.movers.holds([x, y, z])).unwrap_or_else(|| self.get_block(x, y, z))
     }
 
+    /// `support` for many reads close together.
+    #[inline]
+    pub fn support_near(&self, near: &Near, x: i32, y: i32, z: i32) -> u16 {
+        self.lids.stand_in([x, y, z]).or_else(|| self.movers.holds([x, y, z])).unwrap_or_else(|| self.block_near(near, x, y, z))
+    }
+
     /// `get_block` for many reads close together.
     #[inline]
     pub fn block_near(&self, near: &Near, x: i32, y: i32, z: i32) -> u16 {
@@ -1860,6 +1893,14 @@ impl World {
         if !self.dim.contains_y(y) {
             return Some(ids::AIR);
         }
+        match &near.read {
+            Some(r) => r.get(&self.recent, x, y, z, || self.read_chunk_near(near, x, y, z, find)),
+            None => self.read_chunk_near(near, x, y, z, find),
+        }
+    }
+
+    #[inline]
+    fn read_chunk_near(&self, near: &Near, x: i32, y: i32, z: i32, find: impl FnOnce(ChunkPos) -> Option<Arc<LiveChunk>>) -> Option<u16> {
         let pos = ChunkPos::of_block(x, z);
         let mut chunks = near.chunks.borrow_mut();
         let i = ((pos.x & 7) << 3 | (pos.z & 7)) as usize;
@@ -1943,6 +1984,7 @@ impl World {
             self.due.add(x, ly + 16, z, prev);
         }
         drop(g);
+        self.recent.add(x, y, z);
         self.changed(&live);
         self.changes.mark(center);
         self.after_set(x, y, z, prev, state);
@@ -2257,7 +2299,18 @@ impl World {
         for shard in &self.shards {
             let all: Vec<Arc<LiveChunk>> = shard.read().values().cloned().collect();
             for l in all {
-                n += l.chunk.stow() as usize;
+                if l.chunk.stow() {
+                    n += 1;
+                } else {
+                    // Near players: it stays as it can be read, but what was built or lit
+                    // since the last time can be small again.
+                    let (edit, was) = (l.edit.load(Ordering::Acquire), l.settled.load(Ordering::Relaxed));
+                    if was == FRESH {
+                        l.settled.store(STAYING, Ordering::Relaxed);
+                    } else if was != edit && l.chunk.settle() {
+                        l.settled.store(edit, Ordering::Relaxed);
+                    }
+                }
                 if now.saturating_sub(l.sent.load(Ordering::Relaxed)) >= ENCODED_SECS {
                     l.java.write().take();
                     l.bedrock.write().take();
