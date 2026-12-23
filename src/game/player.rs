@@ -728,7 +728,11 @@ impl Player {
         if l.spectator {
             // `ServerPlayer.updateInvisibilityStatus`: no swirls around somebody nobody sees.
             l.particles.clear();
-            (l.ambient, l.bedrock) = (false, 0);
+            l.bedrock = 0;
+        }
+        if l.spectator || self.effects.is_empty() {
+            // (Whether the last swirls were a beacon's stays as it was.)
+            l.ambient = self.snap.look.ambient;
         }
         l
     }

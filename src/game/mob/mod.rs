@@ -2200,14 +2200,19 @@ impl Mob {
     /// Effects as viewers see them (particles, invisibility, glowing).
     pub fn refresh_look(&mut self) {
         let look = effect::look(&self.effects);
-        // An armor stand is hidden by its own switch only (`updateInvisibilityStatus`).
-        let invisible = if let kinds::Kind::ArmorStand(s) = &self.kind { s.invisible } else { look.invisible };
+        // An armor stand is hidden by its own switch only, and shows no swirls
+        // (`updateInvisibilityStatus`).
+        let stand = if let kinds::Kind::ArmorStand(s) = &self.kind { Some(s.invisible) } else { None };
+        let invisible = stand.unwrap_or(look.invisible);
         self.set_shared_flag(data::flag::INVISIBLE, invisible);
         self.set_shared_flag(data::flag::GLOWING, look.glowing || self.glowing);
-        if self.t.has(MobType::LIVING) {
+        if self.t.has(MobType::LIVING) && stand.is_none() {
             let parts: Vec<data::Particle> = look.particles.iter().map(|&(ty, c)| data::Particle { ty: ty as i32, color: c as i32 }).collect();
             self.data.set(meta::LIVING_ENTITY_EFFECT_PARTICLES, data::Value::Particles(parts.into()));
-            self.data.set_bool(meta::LIVING_ENTITY_EFFECT_AMBIENCE, look.ambient);
+            // (Whether the last ones were a beacon's stays as it was.)
+            if !self.effects.is_empty() {
+                self.data.set_bool(meta::LIVING_ENTITY_EFFECT_AMBIENCE, look.ambient);
+            }
         }
     }
 

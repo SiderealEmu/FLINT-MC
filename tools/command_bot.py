@@ -808,7 +808,8 @@ def main():
     op.run('tp CmdUser ~5 ~ ~', 0.8)
     wp = op.got(142)
     user.pump(0.3)  # accept the teleport
-    expect(wp and wp[-1][0] in (0, 2) and b'default' in wp[-1], f'a nearby player shows on the locator bar ({wp})')
+    # (Who is there already is only told to move: that message names no icon.)
+    expect(wp and wp[0][0] == 0 and b'default' in wp[0] and wp[-1][0] in (0, 2), f'a nearby player shows on the locator bar ({wp})')
     r = list(op.run('waypoint list'))
     expect(any(x.startswith('2 waypoint(s) in minecraft:overworld: ') and 'CmdUser' in x for x in r), f'/waypoint list ({r})')
     r = list(op.run('waypoint modify CmdUser color red', 0.8))

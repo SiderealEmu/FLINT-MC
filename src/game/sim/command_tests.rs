@@ -225,3 +225,39 @@ fn the_source_itself_has_to_be_in_the_box() {
         assert_eq!(said.matches("Test passed").count(), both, "{only}: {said}");
     }
 }
+
+/// `updateInvisibilityStatus`: armor stands show no swirls, and whether somebody's last ones
+/// were a beacon's stays as it was.
+#[test]
+fn swirls_of_effects_as_clients_are_told() {
+    use crate::game::effect::Effect;
+    use crate::game::mob::{data::Value, types_gen::{id as ty, meta}};
+    let mut s = sim("command-swirls");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    cmd(&mut s, "summon armor_stand 2 -60 2");
+    cmd(&mut s, "summon pig 2 -60 4 {NoAI:1b,active_effects:[{id:speed,duration:3,ambient:1b}]}");
+    cmd(&mut s, "effect give @e[type=armor_stand] glowing 30");
+    let told = |s: &Sim, ty: u16| {
+        let m = s.mobs.list.values().find(|m| m.ty == ty).unwrap();
+        let swirls = matches!(m.data.get(meta::LIVING_ENTITY_EFFECT_PARTICLES), Value::Particles(p) if !p.is_empty());
+        (swirls, m.data.bool(meta::LIVING_ENTITY_EFFECT_AMBIENCE))
+    };
+    s.run_tick();
+    assert_eq!((told(&s, ty::ARMOR_STAND), told(&s, ty::PIG)), ((false, false), (true, true)));
+    for _ in 0..4 {
+        s.run_tick();
+    }
+    assert_eq!(told(&s, ty::PIG), (false, true));
+    cmd(&mut s, "effect give @e[type=pig] luck");
+    s.run_tick();
+    assert_eq!(told(&s, ty::PIG), (true, false));
+    // Players' too.
+    let look = |s: &Sim| (!s.players[&id].snap.look.particles.is_empty(), s.players[&id].snap.look.ambient);
+    s.add_effect(id, Effect { ambient: true, ..Effect::new(crate::game::effect::by_name("speed").unwrap(), 2, 0) });
+    s.run_tick();
+    assert_eq!(look(&s), (true, true));
+    for _ in 0..3 {
+        s.run_tick();
+    }
+    assert_eq!(look(&s), (false, true));
+}
