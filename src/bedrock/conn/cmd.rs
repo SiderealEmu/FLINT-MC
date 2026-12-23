@@ -585,6 +585,8 @@ impl Conn {
                 self.title(if *reset { 1 } else { 0 }, "", [-1; 3]);
             }
             CmdEvent::Pictures(list) => self.titles.show(list, Instant::now()),
+            CmdEvent::Scene(told) => self.scene(told),
+            CmdEvent::Fade(f) => self.fade(f),
             // A sound named by its Java id (`/playsound`, plugins), under Bedrock's name for
             // it. Bedrock has no sound categories.
             CmdEvent::Sound { id, pos, volume, pitch, .. } => {
@@ -612,8 +614,13 @@ impl Conn {
                     });
                 }
             }
-            // A transfer names a Java server address.
-            CmdEvent::Transfer { .. } => {}
+            CmdEvent::Transfer { host, port } => self.send(TRANSFER, |b| {
+                b.str(host);
+                b.extend_from_slice(&(*port as u16).to_le_bytes());
+                // Its world is not loaded again, it joins no gathering, and the screen on the way
+                // says what the game says by itself.
+                b.extend_from_slice(&[0; 3]);
+            }),
             CmdEvent::GameRule { rule, value } => {
                 let (name, v) = match rule.as_str() {
                     "immediate_respawn" => ("doimmediaterespawn", *value != 0),

@@ -71,6 +71,14 @@ pub fn class(ty: u16) -> Option<Class> {
     }
 }
 
+/// What an arrow at `pos` hangs on by: the block at `at` in this state, whose shape it touches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Held {
+    pub pos: [f64; 3],
+    pub at: [i32; 3],
+    pub state: u16,
+}
+
 /// What a projectile carries (the fields of `Projectile`, `AbstractArrow` and its subclasses).
 #[derive(Clone, Debug, Default)]
 pub struct Proj {
@@ -95,6 +103,8 @@ pub struct Proj {
     pub last_state: Option<u16>,
     /// The moving structure it stuck in instead, which takes it along.
     pub stuck: Option<Stuck>,
+    /// The block that keeps it from falling, as it was when that was looked at last.
+    pub held: Option<Held>,
     pub life: i32,
     pub shake: i32,
     pub base_damage: f64,
@@ -915,9 +925,11 @@ impl Behavior for ProjectileBehavior {
         }
     }
 
-    fn hurt_non_living(&self, m: &mut Mob, _cx: &mut Cx, _d: Damage, _amount: f32) -> bool {
-        // `Projectile.hurtServer`: markHurt, never hurt.
-        m.tracker.sync_velocity = true;
+    fn hurt_non_living(&self, m: &mut Mob, cx: &mut Cx, d: Damage, _amount: f32) -> bool {
+        // `Projectile.hurtServer`: markHurt, never hurt. (An eye of ender is no `Projectile`.)
+        if m.ty != id::EYE_OF_ENDER && !super::combat::invulnerable_to(m, cx, d.kind) {
+            m.tracker.sync_velocity = true;
+        }
         false
     }
 
@@ -1088,6 +1100,24 @@ impl Behavior for ProjectileBehavior {
             p.has_been_shot = flag("HasBeenShot");
             p.can_break = c.get("can_break").cloned().map(Box::new);
         }
+    }
+}
+
+/// What a shot does not save goes on as it was when `/data merge` reads it anew.
+pub fn carry_over(old: &Mob, new: &mut Mob) {
+    let (Some(o), Some(n)) = (proj(old), proj_mut(new)) else { return };
+    if o.owner == n.owner {
+        (n.owner_id, n.owner_player) = (o.owner_id, o.owner_player);
+    }
+    (n.first_tick, n.left_owner_checked, n.last_deflected_by) = (o.first_tick, o.left_owner_checked, o.last_deflected_by);
+    (n.in_ground_time, n.in_water, n.ticket_timer, n.return_ticks, n.no_deflect) = (o.in_ground_time, o.in_water, o.ticket_timer, o.return_ticks, o.no_deflect);
+    (n.pierced, n.pierced_killed, n.attached) = (o.pierced.clone(), o.pierced_killed.clone(), o.attached);
+    n.passed.clone_from(&o.passed);
+    if old.ty == id::EYE_OF_ENDER {
+        (n.life, n.signal, n.survive) = (o.life, o.signal, o.survive);
+    }
+    if old.ty == id::FISHING_BOBBER {
+        *n = o.clone();
     }
 }
 

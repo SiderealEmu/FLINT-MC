@@ -381,6 +381,8 @@ impl Sim {
     /// The plugins stop: everyone is themselves again.
     pub(super) fn plugin_players_clear(&mut self) {
         self.plugin_names_clear();
+        self.plugin_skins_clear();
+        self.plugin_disguises_clear();
         self.plugin_chunks_clear();
         self.plugin_entities_clear();
         let ids: Vec<i32> = self.players.all_ids().copied().collect();

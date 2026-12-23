@@ -325,15 +325,13 @@ impl Sim {
             return;
         }
         let Some(e) = self.entities.get_mut(&id) else { return };
-        let looked = e.more.as_ref().is_some_and(|m| m.look != EntityLook::default());
+        let was = e.snapshot(id);
         let there = e.read(c);
         (e.sent_pos, e.sent_vel) = (e.pos, e.vel);
+        // (`Entity.load`: `needsSync`.)
+        e.told.due = true;
         let (pos, vel) = (e.pos, e.vel);
-        let mut snap = e.snapshot(id);
-        if looked && snap.look.is_none() {
-            // Clients still show the old name and outline: take them off.
-            snap.look = Some(Default::default());
-        }
+        let now = e.snapshot(id);
         self.item_index.0 = u64::MAX;
         if !there {
             if let Some(e) = self.remove_light(id) {
@@ -342,7 +340,9 @@ impl Sim {
             self.broadcast(Event::EntitiesRemoved(vec![id]));
             return;
         }
-        self.broadcast(Event::EntityChanged(snap));
+        if !now.shows_as(&was) {
+            self.broadcast(Event::EntityChanged { now, was: Some(Box::new(was)) });
+        }
         self.broadcast(Event::EntitiesMoved(vec![(id, pos, vel)]));
     }
 
@@ -366,7 +366,8 @@ impl Sim {
             return None;
         }
         e.pos = at.unwrap_or(e.pos);
-        (e.sent_pos, e.sent_vel) = (e.pos, e.vel);
+        e.track_from_here();
+        e.told.due = true;
         let id = self.alloc_id();
         self.entities.insert(id, e);
         self.item_index.0 = u64::MAX;
@@ -392,7 +393,7 @@ impl Sim {
         let mut e = Entity::new(Body::new(kind));
         let there = e.read(c);
         e.uuid = uuid_in(c, "UUID").unwrap_or(e.uuid);
-        (e.pos, e.sent_pos, e.sent_vel) = (pos, pos, e.vel);
+        e.pos = pos;
         if !there {
             let id = self.alloc_id();
             self.keep_gone(id, e);

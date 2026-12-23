@@ -737,7 +737,7 @@ fn emit(id: i32, p: Pending, out: &mut Vec<MobUpdate>) {
         let sync = p.mv.is_some() && (0..3).any(|k| (to[k] - from[k]).abs() > MAX_DELTA);
         let head_yaw = p.head.map_or(p.yaw, |h| h.0);
         let Pending { ty, rot, yaw, pitch, on_ground, .. } = p;
-        out.push(MobUpdate::Move { id, ty, from, to, pos: p.mv.is_some(), rot, sync, yaw, pitch, head_yaw, on_ground });
+        out.push(MobUpdate::Move { id, ty, from, to, pos: p.mv.is_some(), rot, sync, yaw, pitch, head_yaw, on_ground, path: Default::default() });
     }
     if let Some((head_yaw, at)) = p.head {
         out.push(MobUpdate::Head { id, head_yaw, at });
@@ -1025,7 +1025,7 @@ mod tests {
     }
 
     fn mv(id: i32, from: f64, to: f64) -> MobUpdate {
-        MobUpdate::Move { id, ty: 0, from: [from, 64.0, 0.0], to: [to, 64.0, 0.0], pos: true, rot: false, sync: false, yaw: 10.0, pitch: 0.0, head_yaw: 10.0, on_ground: true }
+        MobUpdate::Move { id, ty: 0, from: [from, 64.0, 0.0], to: [to, 64.0, 0.0], pos: true, rot: false, sync: false, yaw: 10.0, pitch: 0.0, head_yaw: 10.0, on_ground: true, path: Default::default() }
     }
 
     fn low() -> Profile {
@@ -1103,7 +1103,7 @@ mod tests {
         th.offer(&mv(5, 0.0, 1.0), far, &p, t0, &mut flush);
         th.offer(&mv(5, 1.0, 2.0), far, &p, t0, &mut flush);
         flush.clear();
-        let sync = MobUpdate::Move { id: 5, ty: 0, from: [2.0, 64.0, 0.0], to: [50.0, 64.0, 0.0], pos: true, rot: true, sync: true, yaw: 0.0, pitch: 0.0, head_yaw: 0.0, on_ground: true };
+        let sync = MobUpdate::Move { id: 5, ty: 0, from: [2.0, 64.0, 0.0], to: [50.0, 64.0, 0.0], pos: true, rot: true, sync: true, yaw: 0.0, pitch: 0.0, head_yaw: 0.0, on_ground: true, path: Default::default() };
         assert_eq!(th.offer(&sync, far, &p, t0, &mut flush), Pass::Send);
         assert!(flush.is_empty());
         // A head turn of a mob that is not held back passes.

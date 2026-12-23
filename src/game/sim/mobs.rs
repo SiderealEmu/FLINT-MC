@@ -1087,7 +1087,8 @@ impl Sim {
         // so do mannequins (map makers pose them with /data merge).
         let inert = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
         // Which wall it hangs on and the like only comes with the spawn packet.
-        let stays = m.b.spawn_data(&m) == old.b.spawn_data(old) && !m.t.is_a(mob::types_gen::base::BLOCKATTACHEDENTITY);
+        let hangs = |m: &Mob| mob::decor::hang(m).map(|h| h.pos);
+        let stays = m.b.spawn_data(&m) == old.b.spawn_data(old) && hangs(&m) == hangs(old);
         if inert {
             mob::decor::display::carry_over(old, &mut m);
         } else if !stays {
@@ -1322,8 +1323,11 @@ impl Sim {
         }
         // `LivingEntity.take`: the item flies to the mob on every client.
         self.broadcast(Event::TakeItem { collector: id, item, count: taken, orb: None });
-        match self.entities.get(&item) {
-            Some(e) if matches!(&e.body, Body::Item { stack, .. } if !stack.is_empty()) => self.broadcast(Event::EntityChanged(e.snapshot(item))),
+        match self.entities.get_mut(&item) {
+            Some(e) if matches!(&e.body, Body::Item { stack, .. } if !stack.is_empty()) => {
+                let snap = e.changed(item);
+                self.broadcast(Event::EntityChanged { now: snap, was: None });
+            }
             _ => {
                 self.remove_light(item);
                 self.broadcast(Event::EntitiesRemoved(vec![item]));
@@ -2204,6 +2208,7 @@ impl Sim {
             }
         } else {
             self.broadcast(Event::SwingFor { id, source: "interact", own });
+            self.disguise_swings(id, false, None);
         }
     }
 
@@ -2468,7 +2473,7 @@ impl Sim {
             if !self.mobs.bodies.is_empty() && self.players.get(&pid).is_some_and(|p| p.snap.edition == Edition::Java) {
                 let mut bones = Vec::new();
                 for m in list.iter().filter_map(|s| self.mobs.list.get(&s.id)) {
-                    mob::body::show(m, &mut bones);
+                    mob::body::show(m, m.pos, &mut bones);
                 }
                 list.append(&mut bones);
             }
@@ -2512,14 +2517,14 @@ impl Sim {
             let Some(m) = self.mobs.list.get_mut(&id) else { continue };
             mob::body::watch(m, seen.iter().any(|s| s.binary_search(&id).is_ok()));
             let Some([there, eye]) = mob::body::wants_light(m) else { continue };
-            let world = &self.world;
-            let light = |[x, y, z]: [i32; 3]| match world.is_loaded(ChunkPos::of_block(x, z)) {
-                true => (world.block_light(x, y, z) as i32) << 4 | (world.sky_light(x, y, z) as i32) << 20,
-                false => 0,
-            };
-            let own = if light(there) == 0 { light(eye) } else { 0 };
-            mob::body::set_light(m, if own == 0 { -1 } else { own });
+            let light = bones_light(&self.world, [there, eye]);
+            mob::body::set_light(m, light);
         }
+    }
+
+    /// `bones_light` in the active level.
+    pub(super) fn light_for_bones(&self, places: [[i32; 3]; 2]) -> i32 {
+        bones_light(&self.world, places)
     }
 
     /// Take mobs off a player's client.
@@ -2533,6 +2538,17 @@ impl Sim {
             p.send(Event::MobsHidden(list));
         }
     }
+}
+
+/// The light to show the bones of a mob in (`mob::body::set_light`): its eyes' if the place clients
+/// look at is dark, as inside a block.
+fn bones_light(world: &World, [there, eye]: [[i32; 3]; 2]) -> i32 {
+    let light = |[x, y, z]: [i32; 3]| match world.is_loaded(ChunkPos::of_block(x, z)) {
+        true => (world.block_light(x, y, z) as i32) << 4 | (world.sky_light(x, y, z) as i32) << 20,
+        false => 0,
+    };
+    let own = if light(there) == 0 { light(eye) } else { 0 };
+    if own == 0 { -1 } else { own }
 }
 
 /// `EntityType.PLAYER.clientTrackingRange`, in chunks.
@@ -2737,7 +2753,9 @@ impl Sim {
             self.push_light(id, d);
         } else {
             let world = self.world.clone();
-            self.with_mob_cx(id, d.unwrap_or_default(), |m, cx| mob::motion::piston_move(m, cx, d, |m| super::projectile::arrow_moved(&world, m)));
+            let arrow = self.mobs.list.get(&id).filter(|m| mob::projectile::proj(m).is_some());
+            let solids = arrow.map_or_else(Vec::new, |m| self.solids_in_box(&super::projectile::arrow_tip(m).inflate(0.6, 0.6, 0.6)));
+            self.with_mob_cx(id, d.unwrap_or_default(), |m, cx| mob::motion::piston_move(m, cx, d, |m| super::projectile::arrow_moved(&world, &solids, m)));
         }
     }
 
@@ -2781,9 +2799,7 @@ impl Sim {
         let mut out = Vec::new();
         let r = {
             let m = self.mobs.list.get_mut(&id)?;
-            let r = f(m, &mut env.cx(&region, &scene, &mut out));
-            m.mark_moved();
-            r
+            f(m, &mut env.cx(&region, &scene, &mut out))
         };
         drop(scene);
         self.run_mob_actions(&env, &region, out);
@@ -2802,6 +2818,7 @@ impl Sim {
         if let Some(e) = self.entities.get_mut(&id) {
             e.vel = vel;
             e.sent_vel = [f64::INFINITY; 3];
+            e.told.due = true;
         } else if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| m.ty != mob::types_gen::id::SHULKER) {
             // (`Shulker.setDeltaMovement` does nothing.)
             m.vel = vel;

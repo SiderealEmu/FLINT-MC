@@ -29,6 +29,8 @@ mod past;
 pub mod movers;
 pub mod far;
 mod hollow;
+pub mod reveal;
+mod heights;
 pub mod flat;
 mod packing;
 pub mod pipeline;
@@ -114,6 +116,9 @@ impl ChunkPos {
 /// How long a chunk's network encodings are kept after a player was sent one.
 const ENCODED_SECS: u32 = 60;
 
+/// An encoding that went to this many players was worth making small.
+const MANY_USES: u32 = 8;
+
 /// Tells how long the server has run.
 struct Clock {
     started: Instant,
@@ -128,6 +133,9 @@ pub struct LiveChunk {
     bedrock: RwLock<Option<Arc<BedrockChunk>>>,
     /// When one of the encodings was last asked for.
     sent: AtomicU32,
+    /// How often each of the encodings was sent ([`MANY_USES`] where none was made lately).
+    java_uses: AtomicU32,
+    bedrock_uses: AtomicU32,
     /// How often the contents have changed.
     edits: AtomicU32,
     /// Shares the template's encodings (never modified since it was generated).
@@ -150,6 +158,13 @@ pub struct LiveChunk {
     /// of `FRESH` and `STAYING`.
     settled: AtomicU64,
     ticking: Mutex<Ticking>,
+}
+
+/// Whether an encoding made now is worth making small, by the uses of the one before it. Land
+/// that keeps changing (water that runs, leaves that fall) is encoded again and again, each
+/// time for a player or two.
+fn worth_it(uses: &AtomicU32) -> bool {
+    uses.swap(0, Ordering::Relaxed) >= MANY_USES
 }
 
 /// `LiveChunk::settled` of a chunk `World::stow_idle` has not come by yet, and of one it has
@@ -177,6 +192,8 @@ impl LiveChunk {
             java: RwLock::new(None),
             bedrock: RwLock::new(None),
             sent: AtomicU32::new(now),
+            java_uses: AtomicU32::new(MANY_USES),
+            bedrock_uses: AtomicU32::new(MANY_USES),
             edits: AtomicU32::new(0),
             generated: AtomicBool::new(false),
             dirty: AtomicBool::new(false),
@@ -1581,10 +1598,10 @@ impl World {
     fn java_encoded(&self, live: &LiveChunk, pos: ChunkPos) -> Option<Arc<JavaChunk>> {
         self.light_up_around(pos);
         if live.generated.load(Ordering::Acquire) {
-            return Some(self.template_java.get_or_init(|| Arc::new(JavaChunk::build(&self.template, self.compression_level, self.java_raw_below))).clone());
+            return Some(self.template_java.get_or_init(|| Arc::new(JavaChunk::build(&self.template, self.compression_level, true, self.java_raw_below))).clone());
         }
         live.sent.store(self.look_at_clock(), Ordering::Relaxed);
-        live.java.read().clone()
+        live.java.read().clone().inspect(|_| _ = live.java_uses.fetch_add(1, Ordering::Relaxed))
     }
 
     fn java_encode(&self, live: Arc<LiveChunk>, pos: ChunkPos) -> Arc<JavaChunk> {
@@ -1601,7 +1618,7 @@ impl World {
             }
             self.light_up_around(pos);
         };
-        let e = Arc::new(JavaChunk::build(&chunk, self.compression_level, self.java_raw_below));
+        let e = Arc::new(JavaChunk::build(&chunk, self.compression_level, worth_it(&live.java_uses), self.java_raw_below));
         live.keep_encoded(&live.java, &e, edits);
         e
     }
@@ -1615,10 +1632,10 @@ impl World {
     /// The Bedrock encoding of a chunk, if there is one of it as it is now.
     fn bedrock_encoded(&self, live: &LiveChunk, pos: ChunkPos) -> Option<Arc<BedrockChunk>> {
         if live.generated.load(Ordering::Acquire) {
-            return Some(self.template_bedrock.get_or_init(|| Arc::new(BedrockChunk::build(&self.template, self.compression_level, pos))).clone());
+            return Some(self.template_bedrock.get_or_init(|| Arc::new(BedrockChunk::build(&self.template, self.compression_level, true, pos))).clone());
         }
         live.sent.store(self.look_at_clock(), Ordering::Relaxed);
-        live.bedrock.read().clone()
+        live.bedrock.read().clone().inspect(|_| _ = live.bedrock_uses.fetch_add(1, Ordering::Relaxed))
     }
 
     fn bedrock_encode(&self, live: Arc<LiveChunk>, pos: ChunkPos) -> Arc<BedrockChunk> {
@@ -1627,7 +1644,7 @@ impl World {
         }
         let edits = live.edits.load(Ordering::Acquire);
         let chunk = live.chunk.glance();
-        let e = Arc::new(BedrockChunk::build(&chunk, self.compression_level, pos));
+        let e = Arc::new(BedrockChunk::build(&chunk, self.compression_level, worth_it(&live.bedrock_uses), pos));
         live.keep_encoded(&live.bedrock, &e, edits);
         e
     }
@@ -2420,6 +2437,7 @@ impl World {
         if let Some(f) = self.scouts.get().and_then(|f| f.as_ref()) {
             f.evict(std::iter::empty(), now);
         }
+        self.packing.unlike.lock().retain(|p, _| self.views.contain(*p));
         if let Some(p) = self.gen_pipeline() {
             p.tidy();
         }
@@ -2480,6 +2498,8 @@ impl World {
                 if now.saturating_sub(l.sent.load(Ordering::Relaxed)) >= ENCODED_SECS {
                     l.java.write().take();
                     l.bedrock.write().take();
+                    l.java_uses.store(MANY_USES, Ordering::Relaxed);
+                    l.bedrock_uses.store(MANY_USES, Ordering::Relaxed);
                 }
             }
         }
@@ -2584,7 +2604,9 @@ impl pipeline::Host for World {
     fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
         let mut w = self.shards[pos.shard()].write();
         // New terrain is saved when it unloads, like vanilla.
-        self.insert(&mut w, pos, Arc::new(chunk), false, true);
+        let live = self.insert(&mut w, pos, Arc::new(chunk), false, true);
+        // (The generator has settled it.)
+        live.settled.store(live.edit.load(Ordering::Relaxed), Ordering::Relaxed);
         self.pending[pos.shard()].lock().remove(&pos);
         for f in self.fars() {
             f.forget(pos);

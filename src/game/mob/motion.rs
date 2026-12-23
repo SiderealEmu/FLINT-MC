@@ -62,8 +62,11 @@ pub fn expand_towards(b: &Aabb, d: [f64; 3]) -> Aabb {
     }
     r
 }
+/// `AABB.deflate`. (What is smaller than that is turned inside out, and a box looks the same
+/// from there: a bolt of lightning, which has no size, touches the block above and below.)
 pub fn deflate(b: &Aabb, e: f64) -> Aabb {
-    b.inflate(-e, -e, -e)
+    let b = b.inflate(-e, -e, -e);
+    Aabb { min: std::array::from_fn(|i| b.min[i].min(b.max[i])), max: std::array::from_fn(|i| b.min[i].max(b.max[i])) }
 }
 /// `Mth.equal` for doubles.
 #[inline]
@@ -596,7 +599,7 @@ fn restitute(m: &mut Mob, cx: &mut Cx, effect_state: u16, xc: bool, zc: bool, mv
             cx.sound("block.shelf_mushroom.bounce", "", [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5], 1.0, 1.0);
         }
         cx.push(super::Action::GameEvent { event: GameEvent::Bounce, pos: m.pos, by: Some(m.id), state: None });
-        m.mark_moved();
+        m.tracker.bounced = true;
     }
     m.vel = after;
 }
@@ -703,6 +706,7 @@ pub fn piston_step(m: &mut Mob, cx: &mut Cx, d: [f64; 3]) {
 /// What the blocks do between where a piston found it and where it is now.
 pub fn moved_by_piston(m: &mut Mob, cx: &mut Cx, from: [f64; 3]) {
     let to = m.pos;
+    m.tracker.steps.shoved(std::array::from_fn(|k| to[k] - from[k]));
     block_effects_with(m, cx, Some(vec![Move::straight(from, to)]), true);
     m.moves.pop();
 }

@@ -284,7 +284,6 @@ impl Sim {
                 m.pos = pos;
                 m.old_pos = pos;
                 mob::kinds::shulker::placed(m);
-                m.tracker.force = true;
             }
         }
     }
@@ -444,14 +443,9 @@ impl Sim {
                 return;
             }
             v.steer = None;
-            let was_player = v.controller.is_some() && !v.controlled_by_mob;
             let steers = mob_rider && !v.no_ai && v.t.has(MobType::LIVING);
             v.controller = if steers { first } else { None };
             v.controlled_by_mob = steers;
-            if was_player {
-                // The server moves it again: viewers get where it is now.
-                v.tracker.force = true;
-            }
         }
     }
 

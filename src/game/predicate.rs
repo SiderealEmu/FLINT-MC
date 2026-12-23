@@ -645,7 +645,12 @@ pub fn tag_members(dir: &str, id: &str) -> Option<Vec<String>> {
                     }
                 }
                 Some(_) => {}
-                None => out.push(full(s)),
+                None => {
+                    let id = full(s);
+                    if !out.contains(&id) {
+                        out.push(id);
+                    }
+                }
             }
         }
         true

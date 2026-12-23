@@ -5,7 +5,7 @@ use super::packets::{JavaPut, angle};
 use crate::game::mob::data::{Synced, Value, flag};
 use crate::game::mob::track::{MobSpawn, MobUpdate, pack_degrees};
 use crate::game::mob::types_gen::{meta, ser};
-use crate::game::mob::{attrs, body, own, types};
+use crate::game::mob::{MobType, attrs, body, own, types};
 use crate::net::buf::Put;
 
 /// Clientbound play packet ids (26.4.1) used only here.
@@ -13,6 +13,7 @@ pub mod id {
     pub const ANIMATE: i32 = 3;
     pub const DAMAGE_EVENT: i32 = 26;
     pub const ENTITY_POSITION_SYNC: i32 = 36;
+    pub const TELEPORT_ENTITY: i32 = 129;
     pub const HURT_ANIMATION: i32 = 44;
     pub const MOVE_ENTITY_POS: i32 = 55;
     pub const MOVE_ENTITY_POS_ROT: i32 = 56;
@@ -38,6 +39,11 @@ fn stand_in(d: &Synced) -> Option<u16> {
     d.shape.and_then(|_| body::stand_in(d.ty)).map(|(ty, _)| ty)
 }
 
+/// `Entity.getYHeadRot`: only the living have a head to turn.
+fn has_head(ty: u16) -> bool {
+    types::get(ty).has(MobType::LIVING)
+}
+
 /// ADD_ENTITY for a mob.
 pub fn add_entity(b: &mut Vec<u8>, s: &MobSpawn) {
     b.var(s.id);
@@ -46,10 +52,10 @@ pub fn add_entity(b: &mut Vec<u8>, s: &MobSpawn) {
     b.f64_be(s.pos[0]);
     b.f64_be(s.pos[1]);
     b.f64_be(s.pos[2]);
-    b.lp_vec3(s.vel);
+    b.lp_vec3(s.told_vel);
     b.u8(pack_degrees(s.pitch));
     b.u8(pack_degrees(s.yaw));
-    b.u8(pack_degrees(s.head_yaw));
+    b.u8(if has_head(s.ty) { pack_degrees(s.head_yaw) } else { 0 });
     b.var(s.spawn_data);
 }
 
@@ -286,29 +292,56 @@ pub fn updates(list: &[MobUpdate], threshold: Option<usize>) -> crate::game::Wir
 pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
     let mut b = Vec::with_capacity(32);
     let pid = match u {
-        MobUpdate::Move { id, from, to, pos, rot, sync, yaw, pitch, on_ground, .. } => {
-            if *sync {
-                // ENTITY_POSITION_SYNC: linear path to the absolute position.
+        MobUpdate::Move { id, ty, from, to, pos, rot, sync, yaw, pitch, head_yaw, on_ground, path } => {
+            if let Some(vel) = path.put {
                 b.var(*id);
-                b.var(0);
-                for c in to {
-                    b.f64_be(*c);
+                to.iter().chain(&vel).for_each(|c| b.f64_be(*c));
+                b.f32_be(*yaw);
+                b.f32_be(*pitch);
+                b.i32_be(0); // nothing of it relative
+                b.bool(*on_ground);
+                id::TELEPORT_ENTITY
+            } else if *sync {
+                // ENTITY_POSITION_SYNC: a plain way to the absolute position, or one with steps.
+                b.var(*id);
+                b.var(!path.is_plain() as i32);
+                if path.is_plain() {
+                    to.iter().for_each(|c| b.f64_be(*c));
+                } else {
+                    b.var(path.steps(*to).count() as i32);
+                    for (at, ticks) in path.steps(*to) {
+                        at.iter().for_each(|c| b.f64_be(*c));
+                        b.var(ticks as i32);
+                    }
+                    b.bool(path.now);
                 }
                 b.f32_be(*yaw);
                 b.f32_be(*pitch);
-                b.f32_be(*yaw);
+                b.f32_be(if has_head(*ty) { *head_yaw } else { 0.0 });
                 b.bool(*on_ground);
                 id::ENTITY_POSITION_SYNC
             } else {
                 b.var(*id);
                 if *pos {
-                    // 26.x VecDelta with no steps: three shorts of 1/4096 block.
-                    b.var(*on_ground as i32);
-                    for k in 0..3 {
-                        // VecDeltaCodec: Math.round(v * 4096).
-                        let enc = |v: f64| (v * 4096.0 + 0.5).floor() as i64;
-                        let d = (enc(to[k]) - enc(from[k])) as i16;
-                        b.i16_be(d);
+                    // 26.x VecDelta: three shorts of 1/4096 block, for each step if there are any.
+                    let mut delta = |b: &mut Vec<u8>, from: [f64; 3], to: [f64; 3]| {
+                        for k in 0..3 {
+                            // VecDeltaCodec: Math.round(v * 4096).
+                            let enc = |v: f64| (v * 4096.0 + 0.5).floor() as i64;
+                            b.i16_be((enc(to[k]) - enc(from[k])) as i16);
+                        }
+                    };
+                    b.var(*on_ground as i32 | (path.steps(*to).count() as i32) << 1);
+                    if path.is_plain() {
+                        delta(&mut b, *from, *to);
+                    } else {
+                        b.bool(path.now);
+                        let mut last = *from;
+                        for (at, ticks) in path.steps(*to) {
+                            b.var(ticks as i32);
+                            delta(&mut b, last, at);
+                            last = at;
+                        }
                     }
                     if *rot {
                         b.u8(angle(*yaw));
@@ -326,6 +359,7 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
                 }
             }
         }
+        MobUpdate::Head { at, .. } if !has_head(at.ty) => return None,
         MobUpdate::Head { id, head_yaw, .. } => {
             b.var(*id);
             b.u8(angle(*head_yaw));
@@ -465,6 +499,29 @@ mod tests {
     use crate::game::mob::decor::mannequin;
     use crate::nbt::Tag;
 
+    /// `VecDelta.Stepped` and `PositionPath.Stepped`: where it bounced on the way comes along.
+    #[test]
+    fn a_way_with_steps() {
+        use crate::game::mob::track::Path;
+        let path = Path { ticks: 2, now: true, turns: Some([([1.0, 0.5, 0.0], 1)].into()), put: None };
+        let went = |sync, ty| MobUpdate::Move { id: 5, ty, from: [1.0, 1.0, 0.0], to: [1.0, 0.75, 0.0], pos: true, rot: false, sync, yaw: 1.0, pitch: 2.0, head_yaw: 3.0, on_ground: true, path: path.clone() };
+        let cow = crate::game::mob::types_gen::id::COW;
+        assert_eq!(update(&went(false, cow)).unwrap(), (id::MOVE_ENTITY_POS, vec![5, 1 | 2 << 1, 1, 1, 0, 0, 0xf8, 0, 0, 0, 2, 0, 0, 4, 0, 0, 0]));
+        let mut b = vec![5u8, 1, 2];
+        for (at, ticks) in [([1.0, 0.5, 0.0], 1), ([1.0f64, 0.75, 0.0], 2)] {
+            at.iter().for_each(|c: &f64| b.f64_be(*c));
+            b.u8(ticks);
+        }
+        b.u8(1);
+        [1.0, 2.0, 3.0].iter().for_each(|f| b.f32_be(*f));
+        b.u8(1);
+        assert_eq!(update(&went(true, cow)).unwrap(), (id::ENTITY_POSITION_SYNC, b.clone()));
+        // What does not live has no head to turn.
+        let n = b.len();
+        b[n - 5..n - 1].fill(0);
+        assert_eq!(update(&went(true, crate::game::mob::types_gen::id::MINECART)).unwrap().1, b);
+    }
+
     /// `ClientboundSetEntityLinkPacket`: the leashed entity and its holder as plain ints.
     #[test]
     fn the_link_packet_is_two_plain_ints() {
@@ -479,7 +536,7 @@ mod tests {
     /// `ClientboundMoveEntityPacket.Rot`: the id, whether it is on the ground, then the angles.
     #[test]
     fn a_turn_on_the_spot_goes_out_as_the_client_reads_it() {
-        let turn = MobUpdate::Move { id: 5, ty: 0, from: [0.0; 3], to: [0.0; 3], pos: false, rot: true, sync: false, yaw: 90.0, pitch: -45.0, head_yaw: 0.0, on_ground: true };
+        let turn = MobUpdate::Move { id: 5, ty: 0, from: [0.0; 3], to: [0.0; 3], pos: false, rot: true, sync: false, yaw: 90.0, pitch: -45.0, head_yaw: 0.0, on_ground: true, path: Default::default() };
         assert_eq!(update(&turn), Some((id::MOVE_ENTITY_ROT, vec![5, 1, 64, 224])));
     }
 

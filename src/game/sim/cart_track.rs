@@ -56,8 +56,7 @@ impl Sim {
         }
         with_cart(run.m(), |_, c| c.on_rails = false);
         run.with_cx(|m, cx| motion::moved_by_piston(m, cx, from));
-        let mut m = run.m.take().expect("the cart");
-        m.mark_moved();
+        let m = run.m.take().expect("the cart");
         self.mobs.list.insert(id, m);
         self.run_mob_actions(&env, &region, out);
     }

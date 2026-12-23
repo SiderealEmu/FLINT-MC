@@ -222,7 +222,7 @@ impl Sim {
             }
             Hit::Block(_) => {
                 self.send_particles("minecraft:explosion", m.pos, 2, [0.2; 3], 0.0);
-                self.projectile_sound(m.pos, "entity.shulker_bullet.hit", 1.0, 1.0);
+                self.sound_of(m, "entity.shulker_bullet.hit", 1.0, 1.0);
             }
         }
         m.removed = true;
@@ -233,14 +233,16 @@ impl Sim {
     pub(in crate::game::sim) fn bullet_hurt(&mut self, id: i32) -> bool {
         let Some(o) = self.mobs.list.get_mut(&id) else { return false };
         o.removed = true;
-        let pos = o.pos;
-        self.bullet_breaks(pos);
-        self.game_event(GameEvent::EntityDamage, pos, GameCtx::by(id));
+        let (pos, silent) = (o.pos, o.silent);
+        self.bullet_breaks(id, pos, silent);
         true
     }
 
-    pub(super) fn bullet_breaks(&mut self, pos: [f64; 3]) {
-        self.projectile_sound(pos, "entity.shulker_bullet.hurt", 1.0, 1.0);
+    pub(super) fn bullet_breaks(&mut self, id: i32, pos: [f64; 3], silent: bool) {
+        if !silent {
+            self.projectile_sound(pos, "entity.shulker_bullet.hurt", 1.0, 1.0);
+        }
         self.send_particles("minecraft:crit", pos, 15, [0.2; 3], 0.0);
+        self.game_event(GameEvent::EntityDamage, pos, GameCtx::by(id));
     }
 }

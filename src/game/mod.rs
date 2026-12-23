@@ -37,6 +37,7 @@ pub mod env_format;
 pub mod envattr;
 pub mod features;
 pub mod fluid;
+pub mod disguise;
 pub mod form;
 pub mod gameevent;
 pub mod ids;
@@ -65,6 +66,7 @@ pub mod recipe_format;
 pub mod recipe_book;
 pub mod recipe_net;
 pub mod rules;
+pub mod scene;
 pub mod sequences;
 pub(crate) mod player;
 mod sim;
@@ -86,6 +88,7 @@ pub(crate) use sim::{api_stack, game_stack};
 pub(crate) use sim::splash_data;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
 pub mod plugin_packs;
+pub use sim::plugin_skins::Skins as PluginSkins;
 pub use sim::{CmdSettings, JigsawRequest, SbRequest, Settings, TibRequest, bedrock_structure_actor, start_packs};
 
 use crate::text::Text;
@@ -286,7 +289,7 @@ pub struct MoveUpdate {
 }
 
 /// A non-player entity Flint simulates.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EntityKind {
     Item(ItemStack),
     /// An experience orb worth this many points.
@@ -303,6 +306,8 @@ pub struct EntitySnapshot {
     pub uuid: Uuid,
     pub pos: [f64; 3],
     pub vel: [f64; 3],
+    /// Where Java clients are to have it, from where they are told its moves.
+    pub java: EntityToldAt,
     /// Vanilla's NoGravity flag (Java entity data 5, Bedrock's HasGravity flag cleared).
     pub no_gravity: bool,
     /// It rides something, so its own weight does not move it. (Java clients know; for
@@ -310,10 +315,19 @@ pub struct EntitySnapshot {
     pub held: bool,
     /// Shown burning (vanilla's shared flag 0, set from `remainingFireTicks` each tick).
     pub on_fire: bool,
-    /// Its name, outline and silence, if it has any of them. In an `EntityChanged`: what
-    /// they are now, given when they may have changed.
+    /// Its name, outline and silence, if it has any of them.
     pub look: Option<Box<EntityLook>>,
     pub kind: EntityKind,
+}
+
+/// Where Java viewers of an item, orb, falling block or lit TNT were last told it is
+/// (sim/light_tracker.rs).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EntityToldAt {
+    pub pos: [f64; 3],
+    pub vel: [f64; 3],
+    pub yaw: f32,
+    pub pitch: f32,
 }
 
 /// A name and the like that commands gave an item, orb, falling block or lit TNT.
@@ -327,6 +341,10 @@ pub struct EntityLook {
 }
 
 impl EntitySnapshot {
+    /// Whether clients that know the other one know this one too, but for where it is.
+    pub fn shows_as(&self, was: &EntitySnapshot) -> bool {
+        (self.java_flags(), self.no_gravity, self.held, &self.look, &self.kind) == (was.java_flags(), was.no_gravity, was.held, &was.look, &was.kind)
+    }
     /// Java's shared flags (entity data 0): burning and the glowing outline.
     pub fn java_flags(&self) -> u8 {
         self.on_fire as u8 | (self.look.as_ref().is_some_and(|l| l.glowing) as u8) << 6
@@ -535,7 +553,11 @@ pub enum Event {
     /// An item, orb, falling block or lit TNT came within this player's range (sent to
     /// that player only; the rest of these events go to everyone).
     EntitySpawned(EntitySnapshot),
-    /// Entities whose motion changed: position and velocity (clients simulate in between).
+    /// The same for what Java clients hear of where they are and how they move
+    /// (sim/light_tracker.rs).
+    LightUpdates(MobUpdates),
+    /// Those whose motion changed: position and velocity (Bedrock; its clients simulate in
+    /// between).
     EntitiesMoved(Vec<(i32, [f64; 3], [f64; 3])>),
     /// Everyone who rides an item, orb, falling block or lit TNT, or what carries one: in
     /// place of who rode it before.
@@ -543,10 +565,13 @@ pub enum Event {
     /// Where riders sit now that Bedrock clients cannot seat themselves (nothing rides an
     /// item there). Java clients seat everyone by `Riders`.
     SeatsMoved(Vec<(i32, [f64; 3])>),
-    /// An entity's contents changed (stacks merged).
-    EntityChanged(EntitySnapshot),
+    /// What clients are shown of an entity is another. `was`: what it was, None when only its
+    /// stack changed.
+    EntityChanged { now: EntitySnapshot, was: Option<Box<EntitySnapshot>> },
     /// An entity started or stopped being shown burning (`EntitySnapshot::on_fire`).
     EntityFlags(EntitySnapshot),
+    /// It sits on something now, or no longer does (`EntitySnapshot::held`, for Bedrock).
+    EntityHeld(EntitySnapshot),
     EntitiesRemoved(Vec<i32>),
     /// `collector` picked up `count` from entity `item` (the pickup animation).
     /// `orb`: it is an experience orb, there (Bedrock gets a sound then, not an animation).
@@ -589,6 +614,9 @@ pub enum Event {
     /// A player's skin arrived or changed after they joined. `java`: the profile properties
     /// (what Java clients draw) changed; `bedrock`: the Bedrock skin did. Everyone gets it.
     PlayerSkin { player: PlayerSnapshot, java: bool, bedrock: bool },
+    /// Their own body is to be made anew where it is, as a Java client reads what skin its player
+    /// wears just once for each. (Everything about the player goes out again after it.)
+    NewBody,
     /// This player goes to another dimension (portal, command or respawn).
     ChangeDimension(Box<DimChange>),
     /// Vanilla `blockEvent`: a chest or shulker lid (action 1, param = viewers), a note...
@@ -613,7 +641,7 @@ pub enum Event {
     /// This player is out of breath: bubbles (Java entity event 67).
     Drowning { id: i32 },
     /// An explosion's effects: its sound and particles, and how many blocks it hit.
-    Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool, blast: Blast },
+    Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool, blast: Blast, silent: bool },
     /// A game state change for this player (`ClientboundGameEventPacket`), such as 6, an
     /// arrow of theirs hitting a player.
     GameEvent { event: u8, value: f32 },

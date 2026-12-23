@@ -111,6 +111,8 @@ struct Dress {
 #[derive(Clone, Debug)]
 pub struct Body {
     shape: &'static Shape,
+    /// The id of its first bone, if those do not follow the mob's own (`number`).
+    first: Option<i32>,
     /// Ticks it has been told of.
     age: u32,
     /// Where it was a tick ago, and how long it has not gone anywhere.
@@ -143,6 +145,7 @@ impl Body {
     pub fn new(shape: &'static Shape, at: [f64; 3]) -> Body {
         Body {
             shape,
+            first: None,
             age: 0,
             at,
             still: STANDS,
@@ -422,6 +425,14 @@ pub fn tick(m: &mut Mob) {
 
 // ---------- Java ----------
 
+/// It is back from the dead, and begins again as a new one.
+pub fn revive(m: &mut Mob) {
+    let at = m.pos;
+    if let Some(b) = m.body.as_deref_mut() {
+        *b = Body { first: b.first, light: b.light, size: b.size, ..Body::new(b.shape, at) };
+    }
+}
+
 /// How many entities Java clients have for it beside its own.
 pub fn parts(m: &Mob) -> i32 {
     m.body.as_ref().map_or(0, |b| b.shape.drawn.len() as i32)
@@ -429,7 +440,19 @@ pub fn parts(m: &Mob) -> i32 {
 
 /// Their ids.
 pub fn ids(m: &Mob) -> Range<i32> {
-    m.id + 1..m.id + 1 + parts(m)
+    let first = first(m, m.body.as_deref());
+    first..first + parts(m)
+}
+
+fn first(m: &Mob, b: Option<&Body>) -> i32 {
+    b.and_then(|b| b.first).unwrap_or(m.id + 1)
+}
+
+/// Number its bones from `first` on, and not after the mob's own id (a disguised player's).
+pub fn number(m: &mut Mob, first: i32) {
+    if let Some(b) = &mut m.body {
+        b.first = Some(first);
+    }
 }
 
 /// The passengers of a mob as Java clients have them: its riders, then its bones.
@@ -534,18 +557,21 @@ impl Body {
     }
 }
 
-/// The spawns of a mob's bones for a new Java viewer, after its own.
-pub fn show(m: &Mob, out: &mut Vec<MobSpawn>) {
+/// The spawns of a mob's bones for a new Java viewer, after its own. `at` is where it is now. The
+/// mob itself is told where the others were told of it last and moved from there; the bones only ride
+/// along, which they never begin to do if they come into the world where the viewer has no land.
+pub fn show(m: &Mob, at: [f64; 3], out: &mut Vec<MobSpawn>) {
     let Some(b) = m.body.as_deref().filter(|b| b.watched) else { return };
     let last = b.bones.len().wrapping_sub(1);
     for k in 0..b.bones.len() {
         out.push(MobSpawn {
-            id: m.id + 1 + k as i32,
+            id: first(m, Some(b)) + k as i32,
             // Made from the mob's own, so that no two entities share one.
             uuid: Uuid::from_u128(m.uuid.as_u128() ^ (k as u128 + 1) << 64),
             ty: id::ITEM_DISPLAY,
-            pos: m.tracker.base,
+            pos: at,
             vel: [0.0; 3],
+            told_vel: [0.0; 3],
             yaw: b.yaw as f32 * 360.0 / 256.0,
             pitch: 0.0,
             head_yaw: 0.0,
@@ -581,7 +607,7 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
 
 impl Body {
     fn tell(&mut self, m: &Mob, out: &mut Vec<MobUpdate>) {
-        let (now, first) = (self.age, m.id + 1);
+        let (now, first) = (self.age, first(m, Some(self)));
         if now % CHANGE == 0 {
             let yaw = pack_degrees(m.body_yaw);
             if yaw != self.yaw {
@@ -598,6 +624,7 @@ impl Body {
                     pitch: 0.0,
                     head_yaw: 0.0,
                     on_ground: false,
+                    path: Default::default(),
                 }));
             }
             let look = look(m);

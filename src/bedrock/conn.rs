@@ -35,10 +35,12 @@ mod locator;
 mod mob_list;
 mod plugin_menu;
 mod resume;
+mod scene;
 mod split;
 mod survival;
 mod trade;
 mod tune;
+mod unveil;
 pub use decor::frame_block;
 pub use resume::{Parked, resume_relayed};
 use survival::{MAX_AIR, TRACKED, meta};
@@ -293,8 +295,8 @@ struct Conn {
     center: Option<ChunkPos>,
     loaded: FxHashSet<ChunkPos>,
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
-    /// real chunk follows when the player comes near.
-    far_sent: FxHashSet<ChunkPos>,
+    /// client is told of what is different in the real ones when the player comes near.
+    unveil: unveil::Unveil,
     /// Chunks as they look from afar that were asked for and are not there yet.
     far_asked: FxHashSet<ChunkPos>,
     /// There are more of them to ask for once some of these are there.
@@ -314,6 +316,8 @@ struct Conn {
     want_join: bool,
     /// The client has the pack that gives it Java's look (src/looks).
     java_look: bool,
+    /// A plugin has the camera (`scene`).
+    in_scene: bool,
     /// The pictures plugins show, which go as titles, and whether it has their pack.
     titles: pictures::Titles,
     /// It took the pictures' pack over this connection.
@@ -343,6 +347,8 @@ struct Conn {
     others: FxHashMap<i32, PlayerSnapshot>,
     /// The other players on its player list, which holds all who are online.
     listed: HashMap<i32, Uuid>,
+    /// The client was told that its player wears another skin than its own (a plugin gave it one).
+    dressed: bool,
     /// Other players' bodies as this client was last told (survival.rs other_data).
     bodies: FxHashMap<i32, survival::Shown>,
     /// What this client was last told each inventory slot (and the cursor) holds, with the
@@ -626,7 +632,7 @@ impl Conn {
             last_emote: None,
             center: None,
             loaded: Default::default(),
-            far_sent: FxHashSet::default(),
+            unveil: Default::default(),
             far_asked: FxHashSet::default(),
             far_more: false,
             mirages: Default::default(),
@@ -638,6 +644,7 @@ impl Conn {
             joined: false,
             want_join: false,
             java_look: false,
+            in_scene: false,
             titles: pictures::Titles::default(),
             pictures_sent: false,
             packs_asked: Default::default(),
@@ -651,6 +658,7 @@ impl Conn {
             skin_changed: None,
             others: Default::default(),
             listed: HashMap::new(),
+            dressed: false,
             bodies: Default::default(),
             absorption: 0.0,
             max_health: 20.0,
@@ -728,8 +736,8 @@ impl Conn {
         let mut idle = tokio::time::interval(Duration::from_secs(5));
         idle.tick().await;
         loop {
-            let deadline = [self.link.next_deadline(), self.tune_deadline(), self.screens_deadline()];
-            let deadline = deadline.into_iter().chain(self.split.subs.iter().flatten().map(|s| s.screens_deadline())).flatten().min();
+            let deadline = [self.link.next_deadline(), self.tune_deadline(), self.unveil_deadline(), self.screens_deadline()];
+            let deadline = deadline.into_iter().chain(self.split.subs.iter().flatten().flat_map(|s| [s.screens_deadline(), s.unveil_deadline()])).flatten().min();
             let [sub1, sub2, sub3] = &mut self.split.subs;
             tokio::select! {
                 d = rx.recv() => {
@@ -813,6 +821,7 @@ impl Conn {
                 return Ok(());
             }
             self.tune_turn();
+            self.unveil_turn();
             self.screens_turn();
             self.pictures_turn();
             self.split_drain();
@@ -2919,7 +2928,7 @@ impl Conn {
         self.world = c.world.clone();
         self.chunks_rx = Some(c.world.chunks_ready());
         self.loaded.clear();
-        self.far_sent.clear();
+        self.unveil.clear();
         self.far_asked.clear();
         self.mirages.clear();
         self.border_forget();
@@ -3042,7 +3051,7 @@ impl Conn {
         });
         // Forget chunks outside the circle (the client drops them on its own).
         self.loaded.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
-        self.far_sent.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
+        self.unveil.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
         self.far_asked.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r);
         let real = self.real_radius();
         self.viewer.look_far(&self.world, c, real, r);
@@ -3093,17 +3102,20 @@ impl Conn {
             let mut group = Vec::with_capacity(CHUNKS_PER_BATCH);
             for p in list.by_ref() {
                 let near = near(p);
+                if near && self.loaded.contains(p) && self.unveil(*p) {
+                    continue;
+                }
                 let ready = if near {
-                    world.bedrock_chunk_ready(*p)
+                    world.bedrock_chunk_ready(*p).map(|e| (e, None))
                 } else if self.far_asked.len() < FAR_ASKED || self.far_asked.contains(p) {
                     world.bedrock_far_ready(*p)
                 } else {
                     self.far_more = true;
                     break;
                 };
-                if let Some(e) = ready {
+                if let Some((e, shown)) = ready {
                     self.far_asked.remove(p);
-                    group.push((*p, e, near));
+                    group.push((*p, e, shown));
                     if group.len() == CHUNKS_PER_BATCH {
                         break;
                     }
@@ -3123,7 +3135,9 @@ impl Conn {
                 // Have the next ones made meanwhile.
                 for p in list.take(FAR_ASKED) {
                     if near(p) {
-                        world.bedrock_chunk_ready(*p);
+                        if !self.loaded.contains(p) || !self.unveil(*p) {
+                            world.bedrock_chunk_ready(*p);
+                        }
                     } else if self.far_asked.len() < FAR_ASKED && world.bedrock_far_ready(*p).is_none() {
                         self.far_asked.insert(*p);
                     }
@@ -3136,7 +3150,7 @@ impl Conn {
             out.push(ID_GAME);
             out.push(0x00);
             let mut head = Vec::with_capacity(32);
-            for (p, enc, near) in &group {
+            for (p, enc, shown) in &group {
                 let payload_len = enc.raw_len - 1; // last byte is client_biome_update
                 let mut pk = Vec::with_capacity(24);
                 pk.uvar(LEVEL_CHUNK | split::addressee(self.split.sub));
@@ -3153,11 +3167,7 @@ impl Conn {
                 head.extend_from_slice(&pk);
                 raw_splice(&head, &enc.spliced, &mut out);
                 self.loaded.insert(*p);
-                if *near {
-                    self.far_sent.remove(p);
-                } else {
-                    self.far_sent.insert(*p);
-                }
+                self.unveil.sent(*p, shown.clone());
             }
             out.extend_from_slice(&FINAL_BLOCK);
             self.send_sealed(out);
@@ -3507,7 +3517,14 @@ impl Conn {
             // A player's skin arrived late or changed: the client takes a listed player's
             // skin from the player list entry, so the entry is sent again.
             Event::PlayerSkin { player: p, bedrock, .. } => {
-                if *bedrock && self.listed.contains_key(&p.id) {
+                let told = if p.id == self.id {
+                    // (Its own skin it knows, unless it was told of another.)
+                    let others = self.profile.as_ref().is_some_and(|own| *own.skin != *skin_of(p));
+                    std::mem::replace(&mut self.dressed, others) || others
+                } else {
+                    self.listed.contains_key(&p.id)
+                };
+                if *bedrock && told {
                     self.player_list_add(std::iter::once(p));
                 }
             }
@@ -3642,7 +3659,7 @@ impl Conn {
                     self.pending_entities.insert(e.id, e.clone());
                 }
             }
-            Event::EntityChanged(e) => {
+            Event::EntityChanged { now: e, .. } => {
                 // Only one this client was shown (the game shows each player what is near).
                 if let Some(p) = self.pending_entities.get_mut(&e.id) {
                     *p = e.clone();
@@ -3650,7 +3667,7 @@ impl Conn {
                     self.entity_changed(e);
                 }
             }
-            Event::EntityFlags(e) => {
+            Event::EntityFlags(e) | Event::EntityHeld(e) => {
                 if self.stage == Stage::Playing {
                     self.entity_flags_changed(e);
                 } else if self.pending_entities.contains_key(&e.id) {
@@ -3667,7 +3684,7 @@ impl Conn {
             Event::SeatsMoved(seats) => self.seats_moved(seats),
             Event::Riders { .. } => {} // `SeatsMoved` is what this edition gets
             Event::MountEffect { .. } => {} // for Java
-            Event::Explosion { center, radius: _, blocks: _, small, blast } => self.explosion(*center, *small, *blast),
+            Event::Explosion { center, small, blast, silent, .. } => self.explosion(*center, *small, *blast, *silent),
             Event::Impulse(v) => self.velocity_event(self.id, *v),
             Event::Together(list) => list.iter().for_each(|e| self.event(e)),
             Event::Stamp(_) | Event::ShoveNobody(_) => {} // Java only

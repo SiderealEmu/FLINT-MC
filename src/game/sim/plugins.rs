@@ -961,7 +961,8 @@ impl Sim {
                 self.close_screen(id, true);
             }
         }
-        let sc = std::mem::take(&mut self.plugins.screens);
+        let mut sc = std::mem::take(&mut self.plugins.screens);
+        self.plugin_scenes_gone(&mut sc);
         for id in sc.forms.keys() {
             if let Some(p) = self.players.get(id) {
                 p.send(Event::CloseForm);
@@ -985,6 +986,7 @@ impl Sim {
         for id in sc.sidebars.keys() {
             self.sidebar_gone(*id);
         }
+        self.plugin_marks_gone(&sc.marks);
         self.plugins.screens.next = sc.next;
         self.plugin_players_clear();
     }
@@ -1015,14 +1017,18 @@ impl Sim {
 
     /// Before the player is removed, so plugins still find them online.
     pub(super) fn plugin_quit(&mut self, id: i32) {
+        self.plugins.skins.forget(id);
         // What plugins had on this player's screen went with the connection.
         let sc = &mut self.plugins.screens;
-        if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty()) {
+        sc.scenes.remove(&id);
+        sc.fades.remove(&id);
+        if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.marks.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
             sc.bars.remove(&id);
             sc.sidebars.remove(&id);
             sc.pictures.remove(&id);
+            sc.marks.remove(&id);
         }
         if !self.plugins.wants(Ev::Quit) || self.plugins.busy() {
             return;
@@ -2073,6 +2079,12 @@ impl pl::Host for Sim {
         Arc::make_mut(&mut self.plugins.names).insert(list, Arc::new(names));
     }
 
+    fn transfer(&mut self, id: i32, host: &str, port: u16) -> bool {
+        let Some(p) = self.players.get(&id) else { return false };
+        p.send(Event::Cmd(Arc::new(CmdEvent::Transfer { host: host.to_string(), port: port as i32 })));
+        true
+    }
+
     fn kick(&mut self, id: i32, reason: &str) {
         Sim::kick(self, id, Text::plain(reason));
     }
@@ -2081,6 +2093,8 @@ impl pl::Host for Sim {
         let (d, pos, rot) = (game_dim(to.dimension), [to.x, to.y, to.z], Some([to.yaw, to.pitch]));
         if d.there() && self.plug_find(id) {
             self.teleport_to(id, &super::travel::Trip::to(d, pos, rot));
+            // (Vanilla's own teleports leave them as far from their seat as they were.)
+            self.reseat_riders_of(id);
         }
     }
 
@@ -2944,8 +2958,8 @@ impl pl::Host for Sim {
         if let Body::Item { stack, .. } = &mut e.body {
             *stack = new;
         }
-        let snap = e.snapshot(id);
-        Sim::broadcast(self, Event::EntityChanged(snap));
+        let snap = e.changed(id);
+        Sim::broadcast(self, Event::EntityChanged { now: snap, was: None });
         Ok(())
     }
 
@@ -4097,6 +4111,50 @@ impl pl::Host for Sim {
         if let Some(p) = self.players.get(&id) {
             p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid, op: BossOp::Remove })));
         }
+    }
+
+    fn set_mark(&mut self, plugin: &str, id: i32, name: &str, mark: &pl::Mark) -> Result<(), String> {
+        self.plug_set_mark(plugin, id, name, mark)
+    }
+
+    fn remove_mark(&mut self, plugin: &str, id: i32, name: &str) {
+        self.plug_remove_mark(plugin, id, name)
+    }
+
+    fn set_disguise(&mut self, plugin: &str, id: i32, disguise: Option<&pl::Disguise>) -> Result<(), String> {
+        self.plug_set_disguise(plugin, id, disguise)
+    }
+
+    fn disguise(&self, id: i32) -> Option<pl::Disguise> {
+        self.plug_disguise(id)
+    }
+
+    fn set_skin(&mut self, plugin: &str, id: i32, skin: Option<&pl::NpcSkin>) -> Result<(), String> {
+        self.plug_set_skin(plugin, id, skin)
+    }
+
+    fn skin(&self, id: i32) -> Option<pl::NpcSkin> {
+        self.plug_skin(id)
+    }
+
+    fn skin_textures(&self, id: i32) -> Option<(String, Option<String>)> {
+        self.plug_skin_textures(id)
+    }
+
+    fn move_camera(&mut self, plugin: &str, id: i32, shots: &[pl::CameraShot]) -> Result<(), String> {
+        self.plug_move_camera(plugin, id, shots)
+    }
+
+    fn release_camera(&mut self, plugin: &str, id: i32) {
+        self.plug_release_camera(plugin, id)
+    }
+
+    fn camera(&self, id: i32) -> Option<pl::Location> {
+        self.plug_camera(id)
+    }
+
+    fn fade_screen(&mut self, id: i32, color: u32, ticks: [u32; 3]) -> bool {
+        self.plug_fade(id, color, ticks)
     }
 
     fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {

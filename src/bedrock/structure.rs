@@ -53,7 +53,7 @@ pub fn structure(t: &Template, origin: [i32; 3]) -> Compound {
     // layer the water it stands in.
     let (mut blocks, mut water) = (vec![-1; cells], Vec::new());
     let (mut palette, mut data) = (Palette::default(), Compound::new());
-    for b in t.palettes.first().into_iter().flatten() {
+    for b in t.palettes.first().into_iter().flat_map(|p| p.iter()) {
         let p = [b.pos.x, b.pos.y, b.pos.z];
         if (0..3).any(|a| !(0..size[a]).contains(&p[a])) {
             continue;
@@ -236,7 +236,8 @@ mod tests {
                 block(1, 1, 1, state("stone", &[]), None),
                 block(0, 1, 1, state("air", &[]), None),
                 block(0, 1, 0, state("chest", &[]), Some(chest)),
-            ]],
+            ]
+            .into()],
             entities: vec![entity(cow), entity(display)],
             author: String::new(),
         };

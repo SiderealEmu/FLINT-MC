@@ -30,7 +30,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.87.0";
+pub const API_VERSION: &str = "0.91.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -1347,6 +1347,14 @@ impl Runtime {
         }
     }
 
+    /// A skin this plugin gave a player is on them, or cannot be had.
+    pub fn on_skin(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, skin: &NpcSkin, problem: Option<&str>) {
+        let deadline = self.plugins.deadline;
+        if let Some(mut p) = self.running(plugin) {
+            call(&mut p, host, deadline, For::Other("on_skin"), None, |b, s| b.flint_plugin_events().call_on_skin(s, player, skin, problem));
+        }
+    }
+
     /// An item menu went from a player's screen, with these items in its open slots. False when
     /// the plugin is not there to hear it.
     pub fn on_menu_close(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, items: &[MenuItem]) -> bool {
@@ -2623,6 +2631,11 @@ impl server::Host for State {
         if let Some(to) = self.used.as_ref().map(|u| u.sender.clone()) {
             self.host().reply(&to, &message);
         }
+    }
+
+    fn transfer(&mut self, player: i32, host: String, port: u16) -> bool {
+        let host = host.trim();
+        !host.is_empty() && host.len() <= 255 && self.host().transfer(player, host, port)
     }
 
     fn kick(&mut self, player: i32, reason: String) {
@@ -4010,6 +4023,56 @@ impl server::Host for State {
     fn remove_boss_bar(&mut self, player: i32, id: String) {
         let plugin = self.id.clone();
         self.host().remove_boss_bar(&plugin, player, &id)
+    }
+
+    fn set_mark(&mut self, player: i32, name: String, mark: Mark) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().set_mark(&plugin, player, &name, &mark)
+    }
+
+    fn remove_mark(&mut self, player: i32, name: String) {
+        let plugin = self.id.clone();
+        self.host().remove_mark(&plugin, player, &name)
+    }
+
+    fn set_disguise(&mut self, player: i32, disguise: Option<Disguise>) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().set_disguise(&plugin, player, disguise.as_ref())
+    }
+
+    fn get_disguise(&mut self, player: i32) -> Option<Disguise> {
+        self.host().disguise(player)
+    }
+
+    fn set_skin(&mut self, player: i32, skin: Option<NpcSkin>) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().set_skin(&plugin, player, skin.as_ref())
+    }
+
+    fn get_skin(&mut self, player: i32) -> Option<NpcSkin> {
+        self.host().skin(player)
+    }
+
+    fn skin_textures(&mut self, player: i32) -> Option<(String, Option<String>)> {
+        self.host().skin_textures(player)
+    }
+
+    fn move_camera(&mut self, player: i32, shots: Vec<CameraShot>) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().move_camera(&plugin, player, &shots)
+    }
+
+    fn release_camera(&mut self, player: i32) {
+        let plugin = self.id.clone();
+        self.host().release_camera(&plugin, player)
+    }
+
+    fn get_camera(&mut self, player: i32) -> Option<Location> {
+        self.host().camera(player)
+    }
+
+    fn fade_screen(&mut self, player: i32, color: u32, fade_in: u32, stay: u32, fade_out: u32) -> bool {
+        self.host().fade_screen(player, color, [fade_in, stay, fade_out])
     }
 
     fn set_sidebar(&mut self, player: i32, title: String, lines: Vec<String>) {

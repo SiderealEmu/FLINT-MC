@@ -150,6 +150,12 @@ macro_rules! logged {
                 self.touched.all();
                 self.map.values_mut()
             }
+            /// To count on in one of them (how old it is), which nobody else can tell.
+            #[allow(dead_code)]
+            #[inline]
+            pub fn secretly_one(&mut self, id: i32) -> Option<&mut $of> {
+                self.map.get_mut(&id)
+            }
             /// To change them in ways that nobody else can tell: what was sent to clients.
             #[allow(dead_code)]
             pub fn secretly_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {

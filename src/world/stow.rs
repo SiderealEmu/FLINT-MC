@@ -12,8 +12,10 @@
 use super::bricks::Bricks;
 use super::chunk::{Blocks, Chunk, Light, Packed};
 use super::dim::Dim;
+use super::heights::Heights;
 use super::missing::Missing;
 use crate::nbt::{self, Compound};
+use crate::net::deflate::{keep_buffer, take_buffer};
 use parking_lot::{MappedRwLockReadGuard, MappedRwLockWriteGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -183,7 +185,12 @@ pub(super) struct Small {
 
 impl Small {
     pub fn new(raw: &[u8]) -> Small {
-        Small { body: lz4_flex::block::compress(raw).into(), len: raw.len() as u32 }
+        let mut out = take_buffer();
+        out.resize(lz4_flex::block::get_maximum_output_size(raw.len()), 0);
+        let n = lz4_flex::block::compress_into(raw, &mut out).expect("there is room for the worst");
+        let body = out[..n].into();
+        keep_buffer(out);
+        Small { body, len: raw.len() as u32 }
     }
     pub fn unpack(&self) -> Vec<u8> {
         lz4_flex::block::decompress(&self.body, self.len as usize).expect("it was packed by us")
@@ -204,7 +211,7 @@ pub(super) struct Stowed {
 impl Stowed {
     /// None if something in it would not come out as it is.
     fn pack(c: &Chunk) -> Option<Stowed> {
-        let mut out = Vec::with_capacity(64 * 1024);
+        let mut out = take_buffer();
         for s in c.sections.iter() {
             for v in [&s.blocks, &s.biomes] {
                 put_blocks(v, &mut out);
@@ -224,14 +231,16 @@ impl Stowed {
                 }
             }
         }
-        c.heightmaps.iter().flatten().for_each(|h| out.extend(h.to_le_bytes()));
+        c.heightmaps.write(&mut out);
         put(&c.extra, &mut out)?;
         out.extend((c.block_entities.len() as u32).to_le_bytes());
         for (at, be) in &c.block_entities {
             out.extend(at.to_le_bytes());
             put(be, &mut out)?;
         }
-        Some(Stowed { body: Small::new(&out), dim: c.dim, missing: c.missing.clone() })
+        let body = Small::new(&out);
+        keep_buffer(out);
+        Some(Stowed { body, dim: c.dim, missing: c.missing.clone() })
     }
 
     fn unpack(&self) -> Chunk {
@@ -251,7 +260,7 @@ impl Stowed {
                 _ => Light::Array(Box::new(r.array())),
             };
         }
-        c.heightmaps.iter_mut().flatten().for_each(|h| *h = r.u16());
+        c.heightmaps = Heights::read(|n| r.take(n));
         c.extra = r.compound();
         for _ in 0..r.u32() {
             c.block_entities.insert(r.u32(), r.compound());
@@ -498,7 +507,8 @@ mod tests {
         // Saved and sent without being unpacked.
         assert!(w.save_all() >= 2);
         *live(at).java.write() = None;
-        assert_eq!(w.java_chunk(at).spliced.deflated, body.spliced.deflated);
+        let again = w.java_chunk(at);
+        assert_eq!((again.spliced.len, again.spliced.adler), (body.spliced.len, body.spliced.adler));
         assert!(live(at).chunk.is_stowed());
 
         // While somebody looks in again and again it stays open, and small all the same.
@@ -513,7 +523,8 @@ mod tests {
             assert!(cubes().1 > 0);
         }
         assert_eq!(cubes().0, cubes().1, "all of it is in cubes");
-        assert_eq!(w.java_chunk(at).spliced.deflated, body.spliced.deflated);
+        let again = w.java_chunk(at);
+        assert_eq!((again.spliced.len, again.spliced.adler), (body.spliced.len, body.spliced.adler));
 
         // Built in: the light next door is right.
         assert_eq!(w.get_block(at.x * 16 + 15, 80, at.z * 16), lamp);

@@ -53,6 +53,22 @@ mod tests {
         codec::unbound(&names, |_, _| false).into_iter().next().map_or(Ok(read), |(_, e)| Err(e))
     }
 
+    /// A number in a file does not say what kind it is: in the data of an item it is of the
+    /// smallest kind that holds it, unless the data is written as a string.
+    #[test]
+    fn numbers_of_item_data_are_as_small_as_they_can_be() {
+        let given = json!({"a": 1000, "b": 70000, "c": 5000000000i64, "d": 0.1, "e": 1.5, "f": true, "g": [1, 300], "h": [], "i": -129, "j": 2.0});
+        let small = "{a:1000s,b:70000,c:5000000000L,d:0.1d,e:1.5f,f:1b,g:[1b,300s],h:[],i:-129s,j:2b}";
+        let shown = |t: Option<&Tag>| crate::command::snbt::to_snbt(t.expect("no data"));
+        let modifier = |tag: Value| json_tag(&file("item_modifier", &json!({"type": "set_custom_data", "tag": tag})).unwrap());
+        assert_eq!(shown(modifier(given.clone()).as_compound().unwrap().get("tag")), small);
+        assert_eq!(shown(modifier(json!("{a:1,b:2.0}")).as_compound().unwrap().get("tag")), "{a:1,b:2.0d}");
+        let recipe = json!({"type": "crafting_shapeless", "ingredients": ["stick"], "result": {"id": "stick", "components": {"custom_data": given}}});
+        let recipe = json_tag(&file("recipe", &recipe).unwrap());
+        let made = recipe.as_compound().unwrap().compound("result").unwrap().compound("components").unwrap();
+        assert_eq!(shown(made.get("minecraft:custom_data")), small);
+    }
+
     #[test]
     fn vanilla_loot_tables_pass() {
         let mut checked = 0;

@@ -38,6 +38,7 @@ pub mod liquids;
 mod finds;
 mod lists;
 pub mod loot;
+pub mod marks;
 pub mod mobs;
 pub mod mods;
 pub mod models;
@@ -545,6 +546,10 @@ pub trait Host {
     /// The names there are for a part of commands (already in order, each once).
     fn set_command_names(&mut self, list: String, names: Vec<String>) {}
     fn kick(&mut self, id: i32, reason: &str);
+    /// Send player `id` to another server. False when there is no such player.
+    fn transfer(&mut self, id: i32, host: &str, port: u16) -> bool {
+        false
+    }
     fn teleport(&mut self, id: i32, to: Location);
     fn set_game_mode(&mut self, id: i32, mode: GameMode);
     fn set_health(&mut self, id: i32, health: f32);
@@ -1221,6 +1226,43 @@ pub trait Host {
     }
     fn set_boss_bar(&mut self, plugin: &str, id: i32, bar: &str, look: &BossBar) {}
     fn remove_boss_bar(&mut self, plugin: &str, id: i32, bar: &str) {}
+    /// Put `plugin`'s mark `name` on player `id`'s locator bar, or change it.
+    fn set_mark(&mut self, plugin: &str, id: i32, name: &str, mark: &Mark) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn remove_mark(&mut self, plugin: &str, id: i32, name: &str) {}
+    /// Make player `id` look like something else to the others, or like themself again.
+    fn set_disguise(&mut self, plugin: &str, id: i32, disguise: Option<&Disguise>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn disguise(&self, id: i32) -> Option<Disguise> {
+        None
+    }
+    /// Give player `id` another skin, or their own again.
+    fn set_skin(&mut self, plugin: &str, id: i32, skin: Option<&NpcSkin>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn skin(&self, id: i32) -> Option<NpcSkin> {
+        None
+    }
+    /// The signed skin a player wears now: a value and its signature.
+    fn skin_textures(&self, id: i32) -> Option<(String, Option<String>)> {
+        None
+    }
+    /// Send player `id`'s camera from shot to shot (`game::scene`).
+    fn move_camera(&mut self, plugin: &str, id: i32, shots: &[CameraShot]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// End the scene `plugin` shows a player.
+    fn release_camera(&mut self, plugin: &str, id: i32) {}
+    fn camera(&self, id: i32) -> Option<Location> {
+        None
+    }
+    /// Cover a player's screen with a colour: ticks to come, to stay, to go. False when they are not
+    /// shown it.
+    fn fade_screen(&mut self, id: i32, color: u32, ticks: [u32; 3]) -> bool {
+        false
+    }
     fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {}
     fn clear_sidebar(&mut self, plugin: &str, id: i32) {}
     fn set_tab_list(&mut self, id: i32, header: &str, footer: &str) {}
@@ -1274,6 +1316,8 @@ pub enum News {
     Menu(Player, String, u32, Vec<u32>),
     /// An offer that was taken on a plugin's trade screen: the plugin, the menu's number, which.
     Offer(Player, String, u32, u32),
+    /// A skin that a plugin gave them is on them, or what is wrong with it.
+    Skin(Player, String, NpcSkin, Option<String>),
 }
 
 impl News {
@@ -1282,7 +1326,7 @@ impl News {
         match self {
             News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Blow(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) | News::Menu(p, ..) => Some(p.id),
             News::Jump(p) | News::Landed(p) | News::Sprint(p, ..) | News::Wear(p, ..) | News::ItemBreak(p, ..) | News::EffectEnd(p, ..) => Some(p.id),
-            News::Trade(p, ..) | News::Offer(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
+            News::Trade(p, ..) | News::Offer(p, ..) | News::Skin(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
             News::Breed { .. } | News::Dismount(..) | News::Make(..) | News::Redstone { .. } => None,
         }
     }
@@ -1349,6 +1393,21 @@ pub struct Sidebar {
     pub lines: Vec<String>,
 }
 
+/// A mark on a player's locator bar.
+pub struct OwnMark {
+    /// What the client knows it by.
+    pub uuid: uuid::Uuid,
+    pub mark: Mark,
+    /// What it looks like for a player who has the plugins' pack, or has not (`packed`).
+    pub look: Arc<crate::game::command_out::WaypointIcon>,
+    pub packed: bool,
+    /// What the client was told last: the level it was in, the block, the look.
+    pub shown: Option<(crate::world::dim::Dim, [i32; 3], Arc<crate::game::command_out::WaypointIcon>)>,
+}
+
+/// The marks of each player, by (plugin, the plugin's name for it).
+pub type Marks = std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), OwnMark>>;
+
 /// What plugins have on players' screens, by player id. A player who leaves takes
 /// theirs along; disabling the plugins clears everything.
 #[derive(Default)]
@@ -1362,7 +1421,11 @@ pub struct Screens {
     /// Pictures by (plugin, the plugin's name for it). One boss bar carries all of a
     /// player's (`pictures`); it is there as long as there are any.
     pub pictures: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), ScreenPicture>>,
-    /// Counts forms and bars, for their numbers and ids.
+    pub marks: Marks,
+    pub scenes: std::collections::BTreeMap<i32, crate::game::scene::Scene>,
+    /// The colours over players' screens.
+    pub fades: std::collections::BTreeMap<i32, crate::game::scene::Fade>,
+    /// Counts forms, bars and marks, for their numbers and ids.
     pub next: u32,
 }
 
@@ -1491,6 +1554,10 @@ pub struct Plugins {
     pub enabled: bool,
     /// Forms, boss bars and sidebars plugins are showing.
     pub screens: Screens,
+    /// What players look like to the others, by their ids.
+    pub disguises: std::collections::BTreeMap<i32, crate::game::disguise::Costume>,
+    /// The skins that plugins gave players.
+    pub skins: crate::game::PluginSkins,
     /// Who has which permission (`permissions.json`), and the nodes plugins declared.
     pub perms: perms::Permissions,
     /// Command trees for players who may not use every plugin command they would see by

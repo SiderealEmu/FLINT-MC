@@ -650,8 +650,8 @@ impl Sim {
         let tell = there && !stack.is_empty();
         *s = stack;
         if tell {
-            let snap = e.snapshot(id);
-            self.broadcast(Event::EntityChanged(snap));
+            let snap = e.changed(id);
+            self.broadcast(Event::EntityChanged { now: snap, was: None });
         }
         true
     }

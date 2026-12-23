@@ -789,6 +789,10 @@ impl Sim {
     /// `OminousItemSpawner.tickServer`: a warning sound 36 ticks before its time, then the
     /// item goes (shot down if it is a projectile, dropped otherwise) and it is gone.
     pub(super) fn item_spawner_tick(&mut self, m: &mut mob::Mob) {
+        self.projectile_base_tick(m);
+        if m.removed {
+            return;
+        }
         let after = ominous::after(m);
         let age = m.age as i64;
         if age == after - ominous::WARNING_TICKS {

@@ -82,7 +82,6 @@ impl Sim {
         mob::kinds::shulker::placed(m);
         // `BlockAttachedEntity.setPos`: it hangs in the block that holds the spot.
         mob::decor::moved_to(m);
-        m.mark_moved();
         self.reseat_riders_of(id);
     }
 
@@ -94,7 +93,6 @@ impl Sim {
         // (One that was just killed turns too, as `ent` still knows it.)
         let Some(m) = self.mobs.list.get_mut(&id) else { return };
         (m.yaw, m.old_yaw, m.head_yaw, m.pitch) = (yaw, yaw, yaw, pitch);
-        m.mark_moved();
     }
 
     // ---------------------------------------------------------------- teams

@@ -500,7 +500,7 @@ fn held(d: &Synced, form: Form, yaw: f32, pitch: f32, shift: [f64; 3]) -> Option
 /// its fence block's corner, and Bedrock draws the knot around its own position (Geyser:
 /// half a block in and a quarter up).
 fn shown_pos(ty: u16, pos: [f64; 3]) -> [f64; 3] {
-    if ty == ty::LEASH_KNOT { [pos[0] + 0.5, pos[1] + 0.25, pos[2] + 0.5] } else { pos }
+    if ty == ty::LEASH_KNOT { [pos[0].floor() + 0.5, pos[1].floor() + 0.25, pos[2].floor() + 0.5] } else { pos }
 }
 
 /// How Bedrock shows an armor stand (Geyser's mapping). Java draws a stand's name only when
@@ -2467,6 +2467,7 @@ fn spawned(id: i32, data: std::sync::Arc<Synced>, pos: [f64; 3], [yaw, pitch]: [
         ty: data.ty,
         pos,
         vel: [0.0; 3],
+        told_vel: [0.0; 3],
         yaw,
         pitch,
         head_yaw: yaw,
@@ -2981,6 +2982,7 @@ mod tests {
             ty: data.ty,
             pos: [8.5, 64.0, 8.5],
             vel: [0.0; 3],
+            told_vel: [0.0; 3],
             yaw: 0.0,
             pitch: 0.0,
             head_yaw: 0.0,
@@ -3216,7 +3218,7 @@ mod tests {
         // It moves along, and goes with its armor or with the stand.
         let mut out = Vec::new();
         let to = [9.0, 65.0, 8.5];
-        let u = MobUpdate::Move { id: 9, ty: s.ty, from: s.pos, to, pos: true, rot: false, sync: false, yaw: 0.0, pitch: 0.0, head_yaw: 0.0, on_ground: true };
+        let u = MobUpdate::Move { id: 9, ty: s.ty, from: s.pos, to, pos: true, rot: false, sync: false, yaw: 0.0, pitch: 0.0, head_yaw: 0.0, on_ground: true, path: Default::default() };
         update(&u, &mut shown, &mut out);
         assert_eq!(kinds(&out), [MOVE_ACTOR_ABSOLUTE; 2]);
         assert_eq!(kinds(&gone(9, &shown)), [REMOVE_ACTOR; 2]);
@@ -3289,7 +3291,7 @@ mod tests {
                 let to = if pos || sync { base.map(|v| v + rng.f64() * 4.0 - 2.0) } else { base };
                 let mut list = Vec::new();
                 if rng.u8(..3) > 0 {
-                    list.push(MobUpdate::Move { id: 9, ty: kind, from: base, to, pos: pos || sync, rot: true, sync, yaw, pitch, head_yaw, on_ground });
+                    list.push(MobUpdate::Move { id: 9, ty: kind, from: base, to, pos: pos || sync, rot: true, sync, yaw, pitch, head_yaw, on_ground, path: Default::default() });
                     base = to;
                 }
                 let at = match list.first() {

@@ -51,7 +51,9 @@ what it sends.
   cube of one kind, twelve for one of two kinds. Equal cubes are kept once. Blocks, biomes and
   light take a third of the memory this way, and any single block is still read directly. A
   section that is built in goes back to vanilla's form, and is cut into cubes again a few
-  seconds after the last change.
+  seconds after the last change. New land is cut into cubes by the generator, once, before it
+  is handed over: whoever needs a copy of it copies the small form. Ten players flying over
+  new land: 266 MB at the peak before, 244 MB now.
 - **Chunks nobody looks at are packed.** Most chunks around a player are only there to be
   seen: nothing reads them once they have been sent. Every 5 seconds Flint writes each chunk
   that was not read since the last round down in one piece and compresses it with LZ4: 80 KB
@@ -81,6 +83,13 @@ what it sends.
   to repeat. Both games read wider numbers just as well, so Flint sends whole bytes there (and
   4 bits for 3): the packet is longer before compression and up to a fifth smaller after it. A chunk
   is also compressed one level harder than other packets, since that happens once for everybody.
+- **Chunks have a compressor of their own** (`src/net/pack.rs`). zlib takes the longest repeat it
+  finds at each place. Weighing all the ways to write a chunk against each other makes it 6%
+  shorter for Java and 4% for Bedrock, but the compressors that do so take ten times as long. Flint's
+  takes about twice as long as zlib: it prices every way by the code that suited the chunk before,
+  so it goes over the data once and not several times. Land that keeps changing is left to zlib:
+  where water still runs or leaves fall, a chunk is packed again after each change, often for one
+  or two players. The clients read both the same.
 - **Mob movement is encoded once.** All mob updates of a tick are one shared message. The first
   connection of each edition that needs it writes the packets, and every other one copies the
   ranges its player sees. Clients that are slowed down (far mobs, weak devices) take theirs
@@ -130,6 +139,13 @@ what it sends.
   which have changed since (`src/world/recent.rs`): one plain read, no lock. A line of dust that
   blinks takes less than half of vanilla's time (`tools/parity/machine_speed.py` times the same
   machines on several servers).
+- **Blasts, flowing water and stuck arrows.** A blast sends 1,352 rays through the blocks around it.
+  Flint keeps what each block does to a ray in one small cube around the blast, so a block is looked
+  up once and a step of a ray costs a few additions (`src/game/sim/explosion.rs`). Flowing water looks
+  for the nearest drop one ring of blocks at a time and visits each block once, where vanilla tries
+  every way there is (`slope_distance` in `src/game/sim/fluids.rs`). An arrow that sticks in a block
+  only grows older until something beside it changes (`arrow_waits` in `src/game/sim/projectile.rs`).
+  Tests hold all three to vanilla's own way of doing it, on random worlds.
 - **Functions run in vanilla's order without vanilla's queue.** Vanilla puts every command into a
   queue and takes it out again. Flint keeps the same queue
   ([`chain.rs`](../src/game/sim/commands/chain.rs)) for what has to wait, and runs what would be
@@ -1228,6 +1244,26 @@ what it sends.
   misses a plugin's command waits and is read again once the plugins have added theirs. Functions and
   command blocks were written for the game's own commands, so there these go before a plugin's of the
   same name. `/plugins` and `/perm` have forms of the same kind, all but the list for level 4 only.
+  Marks a plugin puts on a player's locator bar (`game/sim/plugin_marks.rs`) are waypoints like
+  those of players, with ids of their own and always an exact block: the client works out the
+  direction. A mark's icon is a waypoint style in the Java pack and a texture named to the client on
+  Bedrock (`plugin/marks.rs`).
+  Scenes (`game/scene.rs`, `game/sim/plugin_scenes.rs`): the server knows where a player's camera is
+  at every tick. A Java client looks through an empty item display that only it was told of, moved
+  every tick, and takes itself for a spectator meanwhile, which hides the hotbar and the hand
+  (`java/conn/scene.rs`); a Bedrock client gets one `CameraInstruction` for each flight. What the
+  player's body does in a scene is dropped as it comes in (`only_watches`). A colour over the screen is
+  Bedrock's own camera fade, and on Java one enormous character of a font in the pack, as the title of
+  a blank boss bar, sent again for each of its 32 strengths (`plugin/pictures.rs`).
+  A disguised player (`game/disguise.rs`, `game/sim/plugin_disguises.rs`) is a mob to every other
+  client: one that is in no world, copied from the player once a tick and told by the same code as real
+  mobs (`game/mob/track.rs`), under the player's own entity id. So clicks and blows on it reach the
+  player by themselves, and clients pass over what they hear of a player's body that they do not have.
+  A skin that a plugin gives a player (`game/sim/plugin_skins.rs`) takes the place of their own in what
+  joining clients are told of them, and `PlayerSkin` tells those who are here. Lookups and signing run on
+  other threads. A Java client reads its own player's skin once for each body, so it gets a respawn
+  packet that keeps everything, and then all that is known of the player again. Unsigned skins are worn by
+  such a stand-in, for Java clients alone.
   A mob of a plugin's own is one of the game's mobs with the plugin's id beside it
   (`game/mob/own.rs`). One with a shape of its own (`plugin/shapes.rs` reads what Blockbench
   exports) is an entity type of its own to Bedrock clients, which the pack Flint builds draws
@@ -1360,7 +1396,7 @@ tick_threads = 0          # threads a tick may use then; 0 = one per CPU core (a
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
 cross_save = true         # players may link their Java and Bedrock accounts to have one save (/link)
 enforce_secure_profile = true   # Java players' chat must be signed with their account's key
-compression_level = 4     # 1-9; chunks are precompressed once (a level higher), so this mainly affects other packets
+compression_level = 4     # 1-9; chunks are precompressed once, harder than this, so it mainly affects other packets
 worker_threads = 0        # 0 = one per CPU core
 op_permission_level = 4   # level /op gives (1-4)
 white_list = false        # only whitelisted players may join
@@ -1564,7 +1600,8 @@ and everything above it as the seed gives it (real heights, biomes, seas and riv
 and plants, villages and the other structures that stand on the ground), with plain
 stone below and no caves or ores. They are ordinary chunk packets,
 so Java and Bedrock clients show them with no mod. When a player comes within
-`real_distance` of one, the real chunk is sent in its place.
+`real_distance` of one, a Java client is sent the real chunk in its place, and a Bedrock
+client what is different in it (see "No flashing" below).
 
 A surface chunk takes about a quarter of the time of a real one to make (2.5 ms against
 10 ms on one core), is about half the size on the wire for Java and a fifth for Bedrock, is
@@ -1593,6 +1630,15 @@ server can make a game show more. A view of 96 chunks is 29,000 of them, eight t
 36: a chunk is compressed in memory once its packet is made, a packet is dropped a minute
 after it was last sent, and a player asks for 1,024 at a time, so that players who come to new
 land at the same time take turns.
+
+**No flashing.** Bedrock seems to throw a chunk away and draw it anew when it is sent whole a
+second time, which looks like a flash at the edge of the real chunks as one walks. So a Bedrock
+player is only told of the blocks that differ (`world/reveal.rs` finds them,
+`bedrock/conn/unveil.rs` sends them): those that can be seen from outside, usually a few leaves
+or a cave mouth, when the chunk comes within `real_distance`, and the caves and ores in the
+ground once the player is within four chunks (six where no daylight is), the nearest first and
+about a thousand at a time. A chunk with more than 16,384 blocks to change in plain sight is sent
+whole.
 
 ### Split screen
 
@@ -2582,7 +2628,9 @@ identity, so a login naming a player who is already on the console is taken as a
   `nethernet_bot far` (Bedrock) join a server with a real distance of 4 and a view of 16:
   the whole view arrives, each chunk once, chunks past the real distance are surface
   chunks, and after a teleport of five chunks exactly the 45 chunks that came within the
-  real distance are sent again as real chunks. `nethernet_bot farview` (Bedrock) asks for 96
+  real distance are sent again as real chunks (Java) or none is, and the blocks that differ are
+  told of (Bedrock). `nethernet_bot farwalk` walks through a wide view and then compares every
+  block near it with those a player gets who has just joined there. `nethernet_bot farview` (Bedrock) asks for 96
   chunks, times them, and has a tower built 72 chunks away, of which every block must arrive.
   Unit tests: a tower at the side of a chunk is there from afar and the packet is under half
   the size; a house with a window keeps its inside and a closed one does not

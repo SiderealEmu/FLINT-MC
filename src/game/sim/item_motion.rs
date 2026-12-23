@@ -401,6 +401,7 @@ impl Entity {
         let v_coll = delta[1] != mv[1];
         hit.v_below = v_coll && delta[1] < 0.0;
         self.on_ground = hit.v_below;
+        self.told.hit = [v_coll, xc || zc];
         self.check_support(v, mv);
         let ep = self.on_pos(v, 0.2);
         let es = state_at(v, ep);
@@ -510,7 +511,7 @@ impl Sim {
         {
             *pickup_delay -= 1;
         }
-        let old = e.pos;
+        let (old, before) = (e.pos, e.vel);
         if e.wet.is_in(WATER) && e.wet.height(WATER) > 0.1_f32 as f64 {
             e.fluid_movement(0.99);
         } else if e.wet.in_lava() && e.wet.height(LAVA) > 0.1_f32 as f64 {
@@ -546,7 +547,11 @@ impl Sim {
         if e.age != UNLIMITED_AGE {
             e.age += 1;
         }
-        if e.update_fluids(&room.v, false, fast_lava) {
+        let splash = e.update_fluids(&room.v, false, fast_lava);
+        // (Vanilla says where it is every tick that it is in a fluid: `light_tracker.rs`.)
+        let wet = e.wet.is_in(WATER) || e.wet.is_in(LAVA);
+        e.told.due |= std::mem::replace(&mut e.told.wet, wet) != wet || len2([e.vel[0] - before[0], e.vel[1] - before[1], e.vel[2] - before[2]]) > 0.01;
+        if splash {
             self.item_splash(id);
         }
         if self.entities.get(&id).is_some_and(|e| e.age >= DESPAWN_AGE) {
@@ -581,6 +586,7 @@ impl Sim {
             let mut dice = JavaRandom::synced(e.uuid, time);
             let mut push = || ((dice.next_float() - dice.next_float()) * 0.2) as f64;
             e.vel = [push(), 0.2_f32 as f64, push()];
+            e.told.due = true;
         }
         let ticks = e.ticks;
         if ticks % 20 == 1 {
@@ -591,6 +597,7 @@ impl Sim {
         if e.following.is_none() && colliding && blocked(&room.v, room.solids, &e.who(), &motion::moved(&e.bb(), e.vel)) {
             let bb = e.bb();
             e.towards_closest_space(&room.v, [e.pos[0], (bb.min[1] + bb.max[1]) / 2.0, e.pos[2]], speed);
+            e.told.due = true;
         }
         let (old, fall) = (e.pos, e.vel[1]);
         let Some(hit) = self.light_move(id, old, room) else { return };
@@ -678,8 +685,8 @@ impl Sim {
         stack.count += delta;
         *pickup_delay = (*pickup_delay).max(from_delay);
         t.age = t.age.min(from_age);
-        let snap = t.snapshot(to);
-        self.broadcast(Event::EntityChanged(snap));
+        let snap = t.changed(to);
+        self.broadcast(Event::EntityChanged { now: snap, was: None });
         let Some(f) = self.entities.get_mut(&from) else { return };
         if let Body::Item { stack, .. } = &mut f.body {
             stack.count -= delta;
@@ -687,8 +694,8 @@ impl Sim {
                 self.remove_light(from);
                 gone.push(from);
             } else {
-                let snap = f.snapshot(from);
-                self.broadcast(Event::EntityChanged(snap));
+                let snap = f.changed(from);
+                self.broadcast(Event::EntityChanged { now: snap, was: None });
             }
         }
     }
@@ -712,10 +719,7 @@ impl Sim {
                 e.age = e.age.min(o.age);
             }
         }
-        if let Some(e) = self.entities.get(&id) {
-            let snap = e.snapshot(id);
-            self.broadcast(Event::EntityChanged(snap));
-        }
+        // (Clients are not told how many it is.)
     }
 
     /// `ExperienceOrb.tryMergeToExisting`: new experience joins an orb of the same value
@@ -811,7 +815,9 @@ impl Sim {
                 block: 0,
             });
         }
-        if let Some(pos) = self.entities.get(&id).map(|e| e.pos) {
+        if let Some(e) = self.entities.get_mut(&id) {
+            e.told.bounced = true;
+            let pos = e.pos;
             self.game_event(GameEvent::Bounce, pos, GameCtx::by(id));
         }
     }

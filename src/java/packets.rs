@@ -310,7 +310,7 @@ pub fn unpack_block_pos(v: i64) -> (i32, i32, i32) {
 
 #[inline]
 pub fn angle(deg: f32) -> u8 {
-    ((deg.rem_euclid(360.0)) * 256.0 / 360.0) as i32 as u8
+    crate::game::mob::track::pack_degrees(deg)
 }
 
 /// The status reply in vanilla's field order (`ServerStatus.CODEC`): fields that are empty or
