@@ -2467,5 +2467,7 @@ concrete slabs and stairs, and others), which the game only knows from the serve
   Bedrock's server-side inventory and death flow. Registry, tag and block data comes from Mojang's own data
   generator.
 - License texts of the third-party data are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+  Those of the Rust libraries are added to the copy published with the development build, by
+  `.github/scripts/library_licenses.py`, which reads them from Cargo's data.
 - Minecraft is a trademark of Mojang Studios. Flint is not affiliated with Mojang or
   Microsoft.
