@@ -309,6 +309,14 @@ mod plugin_templates;
 mod plugin_records_tests;
 mod plugin_worlds;
 mod plugin_scores;
+mod plugin_makes;
+#[cfg(test)]
+mod plugin_makes_tests;
+#[cfg(test)]
+mod plugin_enchant_tests;
+mod plugin_screens;
+#[cfg(test)]
+mod plugin_screens_tests;
 mod plugin_slots;
 mod player_tracking;
 mod debug_views;
@@ -1364,6 +1372,9 @@ impl Sim {
         }
         self.trapped_chest_opened(pos, state);
         let Some(snd) = lid_sounds(name) else { return };
+        if prev == 0 && !name.ends_with("shulker_box") {
+            self.schedule_block(pos, r.block_index(state), 5, 0);
+        }
         if snd.block_event || name == "barrel" && (prev == 0 || now == 0) {
             self.broadcast(Event::BlockAction { x, y, z, action: 1, param: now.min(255) as u8, block: r.block_index(state) });
         }
@@ -1401,6 +1412,24 @@ impl Sim {
         // from the middle of the block, as Mojang's server sends it.
         let state = self.world.get_block(x, y, z);
         self.broadcast_near(pos_f(pos), 16.0, Event::LevelSound { pos: middle, name: bedrock, extra: -1, state, entity: "" });
+    }
+
+    /// `ContainerOpenersCounter.recheckOpeners`, five ticks after a chest was opened and as long
+    /// as somebody looks into it: who comes near meanwhile sees it open.
+    fn lid_tick(&mut self, pos: [i32; 3], state: u16) {
+        let r = registry();
+        let open = self.openers.get(&pos).copied().unwrap_or(0);
+        if r.block_of(state).name != "barrel" {
+            let [x, y, z] = pos;
+            let ev = Arc::new(Event::BlockAction { x, y, z, action: 1, param: open.min(255) as u8, block: r.block_index(state) });
+            // (Bedrock's server says it once.)
+            for p in self.players.values().filter(|p| p.snap.edition == Edition::Java) {
+                let _ = p.tx.send(ev.clone());
+            }
+        }
+        if open > 0 {
+            self.schedule_block(pos, r.block_index(state), 5, 0);
+        }
     }
 
     fn after_lid(&mut self, pos: [i32; 3], open: bool, sound: Option<Event>) {
@@ -1465,13 +1494,27 @@ impl Sim {
 
     /// Apply something to a player's open screen with the storage behind it.
     fn with_view<R>(&mut self, id: i32, f: impl FnOnce(&mut menu::View) -> R) -> Option<R> {
+        let r = self.on_view(id, |v| {
+            v.judge_anew();
+            f(v)
+        });
+        self.ask_results(id);
+        r
+    }
+
+    /// The same, leaving what plugins are to be asked about the result for later.
+    fn on_view<R>(&mut self, id: i32, f: impl FnOnce(&mut menu::View) -> R) -> Option<R> {
+        let (judged, table_asks) = (self.results_judged(id), self.table_asks(id));
         let guest = self.guest_items(id);
         let p = self.players.get_mut(&id)?;
         let mut buf = gather(&self.containers, &self.mobs.list, &p.ender, &guest, &p.menu);
         crafter_view(&self.containers, &mut p.menu, &buf);
         let creative = p.gamemode == 1;
         p.menu.work.xp_level = p.xp_level;
+        p.menu.set_judged(judged);
+        p.menu.work.table_asks = table_asks;
         let mut view = menu::View::new(&mut p.inv, &mut buf, &mut p.menu, creative);
+        view.only = p.limited_crafting.then_some(&p.book.known);
         view.maps = Some(&mut self.maps);
         let r = f(&mut view);
         let fx = std::mem::take(&mut view.fx);
@@ -1991,6 +2034,8 @@ impl Sim {
                     }
                     let (h, o) = (p.inv.held().clone(), p.inv.slots[inventory::OFFHAND].clone());
                     let sel = p.inv.selected;
+                    p.put_away(sel);
+                    p.put_away(inventory::OFFHAND);
                     p.inv.set(sel, o);
                     p.inv.set(inventory::OFFHAND, h);
                     if p.using.take().is_some() {
@@ -2031,8 +2076,17 @@ impl Sim {
                 // In a plugin's item menu it has a say, and clients know nothing of its rules.
                 let theirs = self.plugin_menu_open(id);
                 let click = |v: &mut menu::View| v.click(slot, button, mode);
-                let drops = if theirs { self.plugin_menu_use(id, click) } else { self.with_view(id, click) }.unwrap_or_default();
-                if theirs || stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
+                // (A number key moves whole stacks.)
+                let used = p.emit.using.filter(|_| mode == mode::SWAP).map(|u| (u.slot, p.inv.slots[u.slot].id));
+                let drops = if theirs { self.plugin_menu_use(id, click) } else { self.use_screen(id, click) };
+                let kept = drops.is_none();
+                let drops = drops.unwrap_or_default();
+                if let (Some((s, item)), Some(p)) = (used, self.players.get_mut(&id))
+                    && p.inv.slots[s].id != item
+                {
+                    p.put_away(s);
+                }
+                if theirs || kept || stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
                     // The client's view may differ from ours: resend everything.
                     self.resync(id);
                 }
@@ -2084,7 +2138,7 @@ impl Sim {
                         if self.plugin_menu_open(id) {
                             self.plugin_menu_use(id, act).unwrap_or(Err("the plugin keeps it"))
                         } else {
-                            self.with_view(id, act).unwrap_or(Err("gone"))
+                            self.use_screen(id, act).unwrap_or(Err("a plugin does not let them"))
                         }
                     }
                 };
@@ -2092,6 +2146,7 @@ impl Sim {
                 match result {
                     Ok((slots, drops)) => {
                         p.send(Event::StackResponse { req, ok: true, slots });
+                        self.screen_surprise(id);
                         for d in drops {
                             self.toss(id, d);
                         }
@@ -2114,7 +2169,8 @@ impl Sim {
                 }
                 // (Vanilla says nothing when a button does nothing; a Bedrock client is put right.)
                 let bedrock = p.snap.edition == Edition::Bedrock;
-                if self.with_view(id, |v| v.button(button)) == Some(false) && bedrock {
+                let done = self.use_screen(id, |v| v.button(button));
+                if done.is_none() || done == Some(false) && bedrock {
                     self.resync(id);
                 }
             }
@@ -2153,7 +2209,9 @@ impl Sim {
                 if p.dead || p.menu.kind != MenuKind::Beacon {
                     return;
                 }
-                self.with_view(id, |v| v.set_beacon(primary, secondary));
+                if self.use_screen(id, |v| v.set_beacon(primary, secondary)).is_none() {
+                    self.resync(id);
+                }
             }
             ToGame::PlaceRecipe { id, window, display, max } => {
                 let Some(p) = self.players.get_mut(&id) else { return };
@@ -2165,7 +2223,7 @@ impl Sim {
                     return;
                 }
                 let recipe = d.recipe;
-                let Some((ghost, drops)) = self.with_view(id, |v| v.place_recipe(recipe, max)) else { return };
+                let Some((ghost, drops)) = self.use_screen(id, |v| v.place_recipe(recipe, max)) else { return self.resync(id) };
                 let Some(p) = self.players.get(&id) else { return };
                 if ghost {
                     p.send(Event::GhostRecipe { window, display });
@@ -2195,9 +2253,15 @@ impl Sim {
                     if item.count as i32 > item.max_stack() as i32 {
                         return;
                     }
+                    let place = slot.map(|i| i as usize);
+                    if !self.creative_may(id, place, &item) {
+                        return self.resync(id);
+                    }
+                    let Some(p) = self.players.get_mut(&id) else { return };
                     match slot {
                         Some(i) if (i as usize) < inventory::SIZE && i as usize != inventory::RESULT => {
                             let i = i as usize;
+                            p.put_away(i);
                             p.inv.set(i, item);
                             // (`setRemoteSlot`: the client has it there already.)
                             if p.menu.kind == menu::MenuKind::Inventory {
@@ -2844,6 +2908,7 @@ impl Sim {
         self.mobs.poi.apply_changes();
         self.tell_places();
         self.scene_rests();
+        self.world.light_up();
         self.flush();
     }
 
@@ -2858,7 +2923,7 @@ impl Sim {
         }
         self.tickers_seen = v;
         let dist = self.s.simulation_distance;
-        let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
+        let near = self.kept_going();
         let mut active = HashSet::new();
         let mut turns = HashMap::new();
         let mut fresh = Vec::new();
@@ -2952,6 +3017,7 @@ impl Sim {
                 }
                 self.load_container(pos);
             }
+            let says = self.machine_says(pos);
             let Some(c) = self.containers.machine(&pos) else { continue };
             let Some(m) = &mut c.machine else { continue };
             match m {
@@ -2979,7 +3045,7 @@ impl Sim {
                 _ => {}
             }
             let before = m.data();
-            let out = m.tick(&mut c.items);
+            let out = m.tick(&mut c.items, says);
             // A lit furnace crackles every one to five seconds (a Java client does that itself).
             let mut crackles = "";
             if let super::machine::Machine::Furnace(f) = m {
@@ -3242,6 +3308,7 @@ impl Sim {
 
         // `ServerPlayer.tickRegeneration`: in peace health, food and what lies behind it
         // come back on their own.
+        self.plugin_item_wear(id);
         if self.players.get(&id).is_some_and(|p| !p.dead && p.changed_clothes()) {
             self.plugin_wears(id);
         }
@@ -3388,7 +3455,7 @@ impl Sim {
                             let item = p.menu.own[0].clone();
                             let options = (0..3)
                                 .filter(|&i| data[i] > 0)
-                                .map(|i| (i as u8, data[i], super::enchant::table_list(p.menu.work.seed, &item, i, data[i])))
+                                .map(|i| (i as u8, data[i], p.menu.work.offered(i, &item)))
                                 .collect();
                             p.send(Event::EnchantOptions(options));
                         }
@@ -5502,11 +5569,18 @@ fn damage_item(p: &mut Player, slot: usize, amount: u16) {
 
 /// The same for wear that may also be less than none, which mends (data packs' enchantments).
 fn wear_item(p: &mut Player, slot: usize, amount: i32) {
-    let mut s = p.inv.slots[slot].clone();
-    let n = enchant_fx::wear(&s, amount, &mut fastrand::f32);
-    if n == 0 {
-        return;
+    let n = enchant_fx::wear(&p.inv.slots[slot], amount, &mut fastrand::f32);
+    if n > 0 && p.wear_asks {
+        // Plugins have a say in it, later in this tick (sim/plugin_makes.rs).
+        p.wear_asked.push((slot, p.inv.slots[slot].clone(), n));
+    } else if n != 0 {
+        wear_by(p, slot, n);
     }
+}
+
+/// Wear an item down by just that.
+fn wear_by(p: &mut Player, slot: usize, n: i32) {
+    let mut s = p.inv.slots[slot].clone();
     let d = (s.damage() as i32 + n).clamp(0, u16::MAX as i32) as u16;
     p.wear_later.push((s.clone(), d));
     if d >= s.max_damage() {

@@ -187,8 +187,9 @@ async function gems(c, run, pack, eye, start) {
   // the pedestal, the block, the powered rail, the slab, the stairs, the wall, the bricks, the door,
   // the fence, the gate, the grate, the leaves, the log, the ore, the pane, the pillar, the plate, the
   // rail, the rod, the ruby rose, its bush, the rug, the sapling, the trapdoor, the wheat, the wind rose)
-  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 150 && blockDef.at === defs.length - 25 && oreDef.at === defs.length - 13 &&
-    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 29, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+  const gems = defs.map(b => b.name).filter(n => n.startsWith('gems:'))
+  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && blockDef.at >= 100 && gems.length === 29 && gems[4] === 'gems:ruby_block' && gems[16] === 'gems:ruby_ore' &&
+    defs.filter(b => !/^(minecraft|graves):/.test(b.name)).length === 29, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
     has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
@@ -818,7 +819,7 @@ async function gemCog(c, run, files, eye) {
     ids.length + ' ' + short(cog))
   const props = (c.got.sync_entity_property || []).map(p => p.nbt.value).find(v => v.type && v.type.value === 'gems:cog')
   const names = props ? props.properties.value.value.map(p => p.name.value + ':' + p.type.value) : []
-  check('the cog\'s properties are defined, sorted by name', JSON.stringify(names) === JSON.stringify(['flint:axis:0', 'flint:pose_x:1', 'flint:pose_y:1', 'flint:spin:1']), short(names))
+  check('the cog\'s properties are defined, sorted by name', JSON.stringify(names) === JSON.stringify(['flint:axis:0', 'flint:phase:1', 'flint:pose_x:1', 'flint:pose_y:1', 'flint:spin:1']), short(names))
   let entity = {}, geo = {}
   try { entity = JSON.parse(files['entity/flint_gems_cog.entity.json']); geo = JSON.parse(files['models/entity/flint_gems_cog.geo.json']) } catch (e) { console.log('ERR cog pack', e.message) }
   const desc = (entity['minecraft:client_entity'] || {}).description || {}
@@ -832,8 +833,10 @@ async function gemCog(c, run, files, eye) {
   const added = (c.got.add_entity || []).find(p => String(p.runtime_id) === id)
   const ints = added ? added.properties.ints.map(p => [p.index, p.value]) : []
   const floats = added ? added.properties.floats.map(p => [p.index, p.value]) : []
-  check('/gems cog shows the cog to a Bedrock player as its own entity, standing and spinning by its properties',
-    added && added.entity_type === 'gems:cog' && JSON.stringify(ints) === '[[0,1]]' && JSON.stringify(floats) === '[[1,90],[2,90],[3,18]]' && Math.abs(added.position.y - Math.round(added.position.y)) < 1e-4 && Math.abs(added.position.x - Math.floor(added.position.x) - 0.5) < 1e-4,
+  // (The phase is where the clock that all models share has a spin of 18 degrees a tick now.)
+  const phase = (floats.shift() || [])[1]
+  check('/gems cog shows the cog to a Bedrock player as its own entity, standing and spinning by its properties', phase >= 0 && phase < 360 && phase % 18 === 0 &&
+    added && added.entity_type === 'gems:cog' && JSON.stringify(ints) === '[[0,1]]' && JSON.stringify(floats) === '[[2,90],[3,90],[4,18]]' && Math.abs(added.position.y - Math.round(added.position.y)) < 1e-4 && Math.abs(added.position.x - Math.floor(added.position.x) - 0.5) < 1e-4,
     short(r) + ' ' + short(added && { type: added.entity_type, position: added.position, properties: added.properties }))
   await run('/kill @e[type=item_display]')
 }
@@ -1009,8 +1012,8 @@ async function gemOpen(c, run, eye, defs, reg, files, rid) {
   const r = await run(`/execute if block ${spot.x} ${spot.y} ${spot.z} gems:drive_shaft[axis=x]`)
   check('a placed drive shaft lies along the face it is put against, under its own id', sent.length >= 1 && sent.every(h => h === want) && r.some(t => t.includes('Test passed')), short(sent) + ' want ' + want + ' ' + short(r))
   const rod = (c.got.add_entity || []).find(p => p.entity_type === 'gems:shaft')
-  const spins = (c.got.set_entity_data || []).filter(p => rod && p.runtime_entity_id === rod.runtime_id).map(p => (p.properties.floats.find(f => f.index === 3) || {}).value)
-  const spin = rod && [...rod.properties.floats.filter(f => f.index === 3).map(f => f.value), ...spins].pop()
+  const spins = (c.got.set_entity_data || []).filter(p => rod && p.runtime_entity_id === rod.runtime_id).map(p => (p.properties.floats.find(f => f.index === 4) || {}).value)
+  const spin = rod && [...rod.properties.floats.filter(f => f.index === 4).map(f => f.value), ...spins].pop()
   check('and a rod turns in its place', rod && Math.abs(rod.position.x - (spot.x + 0.5)) < 1e-4 && Math.abs(rod.position.y - spot.y) < 1e-4 && Math.abs(rod.position.z - (spot.z + 0.5)) < 1e-4 && spin === 6,
     short(rod && { position: rod.position, properties: rod.properties }) + ' ' + short(spins))
   await run('/gamemode creative')
@@ -1629,7 +1632,7 @@ async function gemShapes(c, run, eye, defs, files) {
     JSON.stringify(box(stand)) === '[1,[[0,0,0,16,8,16]],1,[-8,0,-8],[16,8,16]]' && !box(grate), short([box(rod), box(stand), box(shaft), box(grate)]))
   const geo = {}, files_ = Object.keys(files).filter(f => f.startsWith('models/blocks/') && f.endsWith('.json')).sort()
   for (const f of files_) { try { const g = JSON.parse(files[f])['minecraft:geometry'][0]; geo[g.description.identifier] = g.bones[0].cubes } catch (e) { console.log('ERR', f, e.message) } }
-  check('the pack has the geometry of each', JSON.stringify(Object.keys(geo).filter(n => !/^geometry\.flint_(slab|stairs|door|trapdoor|gate|fence|wall|pane|sheet|plate|rail)/.test(n)).sort()) === '["geometry.flint_gems_pedestal","geometry.flint_gems_shaft","geometry.flint_rod"]' &&
+  check('the pack has the geometry of each', JSON.stringify(Object.keys(geo).filter(n => !/^geometry\.flint_(slab|stairs|door|trapdoor|gate|fence|wall|pane|sheet|plate|rail|graves_)/.test(n)).sort()) === '["geometry.flint_gems_pedestal","geometry.flint_gems_shaft","geometry.flint_rod"]' &&
     rod['minecraft:geometry'].identifier === 'geometry.flint_rod' && stand['minecraft:geometry'].identifier === 'geometry.flint_gems_pedestal' &&
     JSON.stringify([geo['geometry.flint_rod'][0].origin, geo['geometry.flint_rod'][0].size]) === '[[-2,0,-2],[4,16,4]]' && geo['geometry.flint_gems_pedestal'].length === 4, short(files_) + ' ' + short(Object.keys(geo)))
   // Every picture the faces name is one of the block's materials, which is in the atlas and
@@ -2018,7 +2021,7 @@ async function gemTurns(c, run, eye, defs, reg, rid) {
   const cog = (c.got.add_entity || []).find(p => p.entity_type === 'gems:cog')
   check('a placed gem cutter gets a cog on its front, which a Bedrock player sees',
     cog && Math.abs(cog.position.x - (spot.x + 1.0625)) < 1e-4 && Math.abs(cog.position.y - spot.y) < 1e-4 && Math.abs(cog.position.z - (spot.z + 0.5)) < 1e-4 &&
-    JSON.stringify(cog.properties.floats.map(p => p.value)) === '[90,90,0]', short(cog && { position: cog.position, properties: cog.properties }) + ' spot ' + short(spot))
+    JSON.stringify(cog.properties.floats.map(p => p.value)) === '[0,90,90,0]', short(cog && { position: cog.position, properties: cog.properties }) + ' spot ' + short(spot))
   const sent = (c.got.update_block || []).filter(p => p.position.x === spot.x && p.position.y === spot.y && p.position.z === spot.z && p.layer === 0).map(p => p.block_runtime_id >>> 0)
   const want = blockHashState('gems:gem_cutter', 'flint:facing', 'east')
   const r = await run(`/execute if block ${spot.x} ${spot.y} ${spot.z} gems:gem_cutter[facing=east]`)
@@ -2033,7 +2036,7 @@ async function gemTurns(c, run, eye, defs, reg, rid) {
   await run(`/setblock ${lamp.x} ${lamp.y} ${lamp.z} minecraft:redstone_lamp`)
   c.got.update_block = []; c.got.add_item_entity = []; c.got.set_entity_data = []
   await run(`/setblock ${spot.x} ${fy + 1} ${spot.z} minecraft:redstone_block`, 600)
-  const spins = () => (c.got.set_entity_data || []).filter(p => cog && p.runtime_entity_id === cog.runtime_id).map(p => (p.properties.floats.find(f => f.index === 3) || {}).value)
+  const spins = () => (c.got.set_entity_data || []).filter(p => cog && p.runtime_entity_id === cog.runtime_id).map(p => (p.properties.floats.find(f => f.index === 4) || {}).value)
   const lit = at(lamp)
   const ruby = (reg.find(i => i.name === 'gems:ruby') || {}).runtime_id
   const cut = (c.got.add_item_entity || []).filter(p => p.item && p.item.network_id === ruby && Math.floor(p.position.x) === spot.x + 1)
@@ -2810,6 +2813,317 @@ async function market(c, run, eye, me) {
   await run('/clear')
 }
 
+// What is left behind (API 0.71): what the showcase plugin has a block and a mob drop, and the
+// gravestone of the graves plugin that holds what a dead player had.
+async function graves(c, run, eye, rid) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const reg = ((c.got.item_registry || [])[0] || {}).itemstates || []
+  const name = id => (reg.find(e => e.runtime_id === id) || {}).name
+  const texts = () => (c.got.text || []).map(t => t.message || '')
+  const lies = () => (c.got.add_item_entity || []).map(p => `${name(p.item.network_id)} ${p.item.count}`).sort()
+  const clear = () => { for (const n of ['add_item_entity', 'update_block', 'text', 'container_open', 'inventory_content', 'inventory_slot', 'spawn_experience_orb', 'add_entity']) c.got[n] = [] }
+  const is = async (x, y, z, block) => (await run(`/execute if block ${x} ${y} ${z} ${block}`)).some(t => t.includes('Test passed'))
+  const home = async () => { await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5} 0 0`, 600); for (let i = 0; i < 4; i++) { input(c, eye); await sleep(50) } }
+  const dig = async (at, ms) => {
+    input(c, eye, { block_action: [{ action: 'start_break', position: at, face: 1 }] })
+    for (let t = 0; t < ms; t += 50) { input(c, eye); await sleep(50) }
+    input(c, eye, { block_action: [{ action: 'predict_break', position: at, face: 1 }] })
+    await sleep(500)
+  }
+  await run('/gamerule spawn_mobs false'); await run('/gamerule respawn_radius 0')
+  await run(`/fill ${fx - 5} ${fy} ${fz - 5} ${fx + 5} ${fy + 3} ${fz + 5} air`); await run('/kill @e[type=!player]'); await run('/clear'); await home()
+  await run('/gamemode survival')
+  const at = { x: fx + 3, y: fy, z: fz }
+  await run(`/setblock ${at.x} ${at.y} ${at.z} minecraft:glass`); clear()
+  await dig(at, 650)
+  const glass = lies()
+  check('glass drops itself for a Bedrock player, as a plugin has it', glass.length === 1 && glass[0] === 'minecraft:glass 1', short(glass))
+  await run('/kill @e[type=item]')
+  // (One that drops something for sure: nobody asks about nothing.)
+  await run(`/summon iron_golem ${fx + 3}.5 ${fy} ${fz + 3}.5 {NoAI:1b,CustomName:"Bob"}`); clear()
+  await run('/kill @e[type=iron_golem]', 700)
+  const tag = lies()
+  check('and a mob with a name leaves a tag', tag.length === 1 && tag[0] === 'minecraft:name_tag 1', short(tag))
+  await run('/kill @e[type=item]')
+
+  // Death.
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:diamond_sword'); await run('/experience set BedPlug 5 levels'); await run('/experience set BedPlug 0 points')
+  c.queue('mob_equipment', { runtime_entity_id: rid, item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } }, slot: 0, selected_slot: 0, window_id: 'inventory' })
+  await sleep(200); clear()
+  let r = await run('/soulbound', 600)
+  const slot = (c.got.inventory_slot || []).filter(p => p.slot === 0 && p.item && p.item.network_id).pop()
+  check('/soulbound binds the item in the hand', r.some(t => t.includes('Not even death will part you')) && slot && JSON.stringify(slot.item.extra, (k, v) => typeof v === 'bigint' ? String(v) : v).includes('Soulbound'), short(r) + ' ' + short(slot && slot.item))
+  await run('/give BedPlug minecraft:dirt 64'); await run('/give BedPlug minecraft:bread 3'); clear()
+  r = [...await run('/kill BedPlug', 800), ...texts()]
+  const stone = (c.got.update_block || []).filter(p => p.position.x === fx && p.position.y === fy && p.position.z === fz && !p.layer).map(p => p.block_runtime_id >>> 0)
+  const want = blockHashState('graves:grave', 'flint:facing', 'south') >>> 0
+  check('a gravestone stands where a player died, and nothing lies there', r.some(t => t.includes(`Your things wait for you at ${fx} ${fy} ${fz}`)) && stone[stone.length - 1] === want && !lies().length, short([r, stone, want, lies()]))
+  c.queue('respawn', { position: { x: 0, y: 0, z: 0 }, state: 2, runtime_entity_id: rid })
+  c.queue('player_action', { runtime_entity_id: rid, action: 'respawn', position: { x: 0, y: 0, z: 0 }, result_position: { x: 0, y: 0, z: 0 }, face: 0 })
+  await sleep(2500)
+  const inv = (await run('/data get entity @s Inventory', 600)).join(' ').replace(/§./g, '')
+  check('who comes back has what is bound to them, and nothing else', /diamond_sword/.test(inv) && !/dirt|bread/.test(inv), short(inv))
+  eye = { x: fx + 0.5, y: eye.y, z: fz - 2.5 }
+  await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz - 2.5} 0 0`, 800)
+  for (let i = 0; i < 6; i++) { input(c, eye); await sleep(50) }
+  clear()
+  const grave = { x: fx, y: fy, z: fz }
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: grave, face: 2, hotbar_slot: 4, hand: 'main_hand',
+      held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } },
+      player_pos: eye, click_pos: { x: 0.5, y: 0.5, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(900)
+  const open = (c.got.container_open || [])[0]
+  const holds = (c.got.inventory_content || []).filter(p => open && p.window_id === open.window_id).pop()
+  const inside = holds ? holds.input.filter(i => i.network_id).map(i => `${name(i.network_id)} ${i.count}`) : []
+  check('the grave opens for whom it is, with what they had in it', open && inside.join() === 'minecraft:dirt 64,minecraft:bread 3', short([open, inside]))
+  if (open) { c.queue('container_close', { window_id: open.window_id, window_type: 'none', server: false }); await sleep(400) }
+  clear()
+  await dig(grave, 6000)
+  const gone = await is(fx, fy, fz, 'minecraft:air')
+  // (A stack falls out in pieces, as from a chest, which find together again.)
+  const back = {}
+  for (const t of await run('/execute as @e[type=item] run data get entity @s Item', 700)) {
+    const plain = t.replace(/§./g, ''), id = /id: "minecraft:(\w+)"/.exec(plain), n = /count: (\d+)/.exec(plain)
+    if (id) back[id[1]] = (back[id[1]] || 0) + (n ? +n[1] : 1)
+  }
+  check('broken, it gives it all back', gone && back.bread === 3 && back.dirt === 64 && Object.keys(back).length === 2, short([gone, back]))
+  await sleep(1500)
+  r = await run('/experience query BedPlug levels')
+  check('and the experience', r.some(t => /has 1 experience level/.test(t.replace(/§./g, ''))), short(r))
+  await run('/kill @e[type=item]'); await run('/clear'); await run('/experience set BedPlug 0 levels'); await run('/gamemode creative'); await run('/gamerule spawn_mobs true')
+}
+
+// The game's own screens (API 0.72), with the locks plugin: a chest of somebody else's, and what
+// comes out of a crafting table, which the client works out for itself.
+async function locks(c, run, eye) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const plain = o => JSON.stringify(o, (k, v) => typeof v === 'bigint' ? String(v) : v)
+  const texts = () => (c.got.text || []).map(t => (t.message || '').replace(/§./g, ''))
+  await run('/clear'); await run('/gamemode survival')
+  await run(`/fill ${fx - 4} ${fy} ${fz - 4} ${fx + 4} ${fy + 3} ${fz + 4} air`); await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5} facing ${fx + 0.5} ${fy + 0.5} ${fz + 2.5}`, 600)
+  // (Eyes at 1.62, the middle of the block 2 away and half a block up: 29 degrees down.)
+  for (let i = 0; i < 4; i++) { input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { yaw: 0, head_yaw: 0, pitch: 29 }); await sleep(50) }
+  let nextReq = -1501
+  const slot = (container_id, s, stack_id) => ({ slot_type: { container_id }, slot: s, stack_id })
+  const request = async actions => {
+    const id = nextReq; nextReq -= 2
+    c.got.item_stack_response = []; c.got.text = []; c.got.inventory_content = []; c.got.set_title = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions, custom_names: [], cause: 'chat_public' }] })
+    await sleep(500)
+    return (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id)
+  }
+  const open = async at => {
+    c.got.container_open = []; c.got.inventory_content = []
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+      transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: at, face: 2, hotbar_slot: 8, hand: 'main_hand',
+        held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } },
+        player_pos: { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, click_pos: { x: 0.5, y: 0.5, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    await sleep(800)
+    return (c.got.container_open || [])[0]
+  }
+  const shut = async w => { if (w) { c.queue('container_close', { window_id: w.window_id, window_type: 'none', server: false }); await sleep(400) } }
+  const holding = async () => (await run('/data get entity @s Inventory', 600)).join(' ').replace(/§./g, '')
+
+  const box = { x: fx, y: fy, z: fz + 2 }, where = `${box.x} ${box.y} ${box.z}`
+  await run(`/setblock ${where} minecraft:barrel`)
+  let r = await run('/lock')
+  const kept = (await run(`/data get block ${where}`)).join(' ').replace(/§./g, '')
+  const uuid = (/owner: "([0-9a-f-]+) BedPlug"/.exec(kept) || [])[1]
+  // (Now it is Steve's.)
+  await run(`/setblock ${where} air`); await run(`/setblock ${where} minecraft:barrel`)
+  const path = kept.includes('minecraft:custom_data') ? 'components."minecraft:custom_data"."flint:plugins".locks.owner' : '"flint:plugins".locks.owner'
+  await run(`/data modify block ${where} ${path} set value "00000000-0000-0000-0000-000000000001 Steve"`)
+  await run(`/item replace block ${where} container.0 with minecraft:diamond 5`)
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:dirt 4', 500)
+  const dirt = (c.got.inventory_slot || []).filter(p => p.slot === 0 && p.item && p.item.network_id).pop()
+  let w = await open(box)
+  const there = (c.got.inventory_content || []).filter(p => w && p.window_id === w.window_id).pop()
+  const gem = there && there.input[0]
+  const took = await request([{ type_id: 'take', legacy_type_id: 0, count: 5, source: slot('barrel', 0, gem ? gem.stack_id : 0), destination: slot('hotbar', 3, 0) }])
+  const said = [...texts(), ...(c.got.set_title || []).map(t => plain(t).replace(/§./g, ''))]
+  const put = await request([{ type_id: 'place', legacy_type_id: 1, count: 4, source: slot('hotbar', 0, dirt ? dirt.item.stack_id : 0), destination: slot('barrel', 1, 0) }])
+  await shut(w)
+  const inside = (await run(`/data get block ${where} Items`)).join(' ').replace(/§./g, '')
+  check('a Bedrock player gets nothing out of a barrel somebody locked', r.some(t => t.includes('Only you take things out')) && uuid && gem && gem.count === 5 && took && took.status !== 'ok' && said.some(t => t.includes("This is Steve's")),
+    short([r, kept, gem, took, said]))
+  check('but may leave something there', put && put.status === 'ok' && /count: 5[^}]*"minecraft:diamond"/.test(inside) && /dirt/.test(inside), short([put, inside]))
+  await run('/clear')
+
+  // A sword at a table: the client shows its own, and is told of the one it has.
+  const table = { x: fx, y: fy, z: fz + 2 }
+  await run(`/setblock ${where} minecraft:crafting_table`)
+  const cd = (c.got.crafting_data || [])[0] || {}, reg = ((c.got.item_registry || [])[0] || {}).itemstates || []
+  const itemId = n => (reg.find(i => i.name === n) || {}).runtime_id
+  const recipe = n => (cd.shaped_recipes || []).find(x => x.output[0].network_id === itemId(n) && x.block === 'crafting_table')
+  const lay = async (what, cells) => {
+    c.got.inventory_slot = []
+    for (let i = 0; i < what.length; i++) await run(`/item replace entity BedPlug hotbar.${i} with minecraft:${what[i]}`, 300)
+    const ids = what.map((_, i) => ((c.got.inventory_slot || []).filter(p => p.slot === i && p.item && p.item.network_id).pop() || { item: {} }).item.stack_id || 0)
+    w = await open(table)
+    const r = await request(cells.map(([cell, from]) => ({ type_id: 'place', legacy_type_id: 1, count: 1, source: slot('hotbar', from, ids[from]), destination: slot('crafting_input', 32 + cell, 0) })))
+    const g = r && r.containers && r.containers.find(k => k.slot_type.container_id === 'crafting_input')
+    return { r, uses: cells.map(([cell]) => ({ type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('crafting_input', 32 + cell, ((g && g.slots.find(k => k.slot === 32 + cell)) || {}).item_stack_id || 0) })) }
+  }
+  const make = (n, uses) => {
+    c.got.inventory_slot = []
+    return request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: (recipe(n) || {}).network_id || 0, times_crafted: 1 }, ...uses,
+      { type_id: 'take', legacy_type_id: 0, count: 1, source: slot('creative_output', 50, 0), destination: slot('hotbar', 7, 0) }])
+  }
+  let laid = await lay(['diamond 2', 'stick'], [[1, 0], [4, 0], [7, 1]])
+  const sword = await make('minecraft:diamond_sword', laid.uses)
+  const told = (c.got.inventory_slot || []).filter(p => p.slot === 7 && p.item && p.item.network_id).pop() || (c.got.inventory_content || []).filter(p => p.window_id === 'inventory').map(p => ({ item: p.input[7] })).pop()
+  const inHand = told && told.item
+  await shut(w)
+  let inv = await holding()
+  check('a sword from a Bedrock player\'s table says who made it', sword && sword.status === 'ok' && /Made by BedPlug/.test(inv) && inHand && plain(inHand).includes('Made by BedPlug'),
+    short([laid.r && laid.r.status, sword && sword.status, inv, inHand, (c.got.inventory_content || []).map(p => p.window_id)]))
+  await run('/clear')
+  laid = await lay(['gunpowder 5', 'sand 4'], [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => [i, i % 2]))
+  const tnt = await make('minecraft:tnt', laid.uses)
+  await shut(w)
+  inv = await holding()
+  check('and nobody makes TNT', laid.r && laid.r.status === 'ok' && recipe('minecraft:tnt') && tnt && tnt.status !== 'ok' && !/tnt/.test(inv) && /gunpowder/.test(inv) && /sand/.test(inv), short([laid.r, tnt, inv]))
+  await run('/clear'); await run('/gamemode creative'); await run(`/setblock ${where} air`)
+}
+
+// What the game does by itself (API 0.73), with the smithy plugin: an enchanting table that takes
+// sticks, and armour that stops before it breaks.
+async function smithy(c, run, eye) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), at = { x: fx, y: fy, z: fz + 2 }, spot = `${at.x} ${at.y} ${at.z}`
+  const texts = () => [...(c.got.text || []).map(t => t.message || ''), ...(c.got.set_title || []).map(t => t.text || '')].map(t => t.replace(/§./g, ''))
+  const slot = (container_id, s, stack_id) => ({ slot_type: { container_id }, slot: s, stack_id })
+  let nextReq = -1601
+  const request = async actions => {
+    const id = nextReq; nextReq -= 2
+    c.got.item_stack_response = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions, custom_names: [], cause: 'chat_public' }] })
+    await sleep(450)
+    return (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id)
+  }
+  const idIn = (r, container, index) => (((r && r.containers || []).find(g => g.slot_type.container_id === container) || { slots: [] }).slots.find(s => s.slot === index) || {}).item_stack_id
+  await run('/clear'); await run('/gamemode survival'); await run('/experience set BedPlug 30 levels')
+  await run(`/fill ${fx - 4} ${fy} ${fz - 4} ${fx + 4} ${fy + 3} ${fz + 4} air`); await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`, 600)
+  for (let i = 0; i < 4; i++) { input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { yaw: 0, head_yaw: 0, pitch: 29 }); await sleep(50) }
+  await run(`/setblock ${spot} minecraft:enchanting_table`)
+  c.got.inventory_slot = []
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:stick'); await run('/item replace entity BedPlug hotbar.1 with minecraft:lapis_lazuli 9', 500)
+  const held = [0, 1].map(i => ((c.got.inventory_slot || []).filter(p => p.slot === i && p.item && p.item.network_id).pop() || { item: {} }).item.stack_id || 0)
+  c.got.container_open = []; c.got.player_enchant_options = []
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: at, face: 2, hotbar_slot: 8, hand: 'main_hand',
+      held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } },
+      player_pos: { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, click_pos: { x: 0.5, y: 0.5, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(800)
+  const w = (c.got.container_open || [])[0]
+  const place = (n, count, container, s) => request([{ type_id: 'place', legacy_type_id: 1, count, source: slot('hotbar', n, held[n]), destination: slot(container, s, 0) }])
+  const a = idIn(await place(0, 1, 'enchanting_input', 14), 'enchanting_input', 14), b = idIn(await place(1, 9, 'enchanting_lapis', 15), 'enchanting_lapis', 15)
+  await sleep(300)
+  const offers = (c.got.player_enchant_options || []).filter(p => p.options.length > 0).pop()
+  const list = o => ['equip_enchants', 'held_enchants', 'self_enchants'].flatMap(k => o[k] || []).map(e => [e.id, e.level])
+  const seen = offers ? offers.options.map(o => [o.cost, list(o)]) : []
+  const zig = v => v >= 0 ? v * 2 : -v * 2 - 1
+  const r = offers && offers.options[1] && await request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: zig(offers.options[1].option_id), times_crafted: 1 },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('enchanting_input', 14, a) },
+    { type_id: 'place', legacy_type_id: 1, count: 1, source: slot('creative_output', 50, 0), destination: slot('enchanting_input', 14, 0) }])
+  if (w) { c.queue('container_close', { window_id: w.window_id, window_type: w.window_type, server: false }); await sleep(500) }
+  const inv = (await run('/data get entity @s Inventory', 600)).join(' ').replace(/§./g, '')
+  // (Knockback is 12 in Bedrock's list.)
+  check('an enchanting table offers a Bedrock player Knockback for a stick, and gives it', w && a && b && short(seen) === '[[1,[[12,1]]],[5,[[12,3]]]]' && r && r.status === 'ok' && /"minecraft:knockback": 3/.test(inv),
+    short([!!w, a, b, seen, r, inv]))
+
+  await run(`/setblock ${spot} air`); await run('/clear'); await run('/effect give @s instant_health 1 5')
+  await run('/item replace entity @s armor.chest with minecraft:iron_chestplate[minecraft:damage=238]', 400)
+  const worn = []
+  for (let i = 0; i < 3; i++) {
+    c.got.text = []; c.got.set_title = []
+    await run('/damage @s 6 minecraft:mob_attack', 900)
+    const said = texts().some(t => t.includes('Your iron chestplate needs mending'))
+    worn.push([said, (/"minecraft:damage": (\d+)/.exec((await run('/data get entity @s equipment.chest', 400)).join(' ').replace(/§./g, '')) || [])[1]])
+    await run('/effect give @s instant_health 1 5', 300)
+  }
+  check('and armour stops before it breaks', short(worn) === '[[false,"239"],[true,"239"],[true,"239"]]', short(worn))
+  await run('/clear'); await run('/gamemode creative'); await run('/experience set BedPlug 0 levels')
+}
+
+// Enchantments of a plugin's own (API 0.74), with the runes plugin: how they look on an item, one
+// from an enchanting table, and higher jumps.
+async function runes(c, run, eye, rid) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), at = { x: fx, y: fy, z: fz + 2 }, spot = `${at.x} ${at.y} ${at.z}`
+  const slot = (container_id, s, stack_id) => ({ slot_type: { container_id }, slot: s, stack_id })
+  let nextReq = -1801
+  const request = async actions => {
+    const id = nextReq; nextReq -= 2
+    c.got.item_stack_response = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions, custom_names: [], cause: 'chat_public' }] })
+    await sleep(450)
+    return (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id)
+  }
+  const idIn = (r, container, index) => (((r && r.containers || []).find(g => g.slot_type.container_id === container) || { slots: [] }).slots.find(s => s.slot === index) || {}).item_stack_id
+  const inSlot = i => ((c.got.inventory_slot || []).filter(p => p.slot === i && p.item && p.item.network_id).pop() || { item: {} }).item
+  const written = i => short((((i.extra || {}).nbt || {}).nbt || {}).value || (i.extra || {}).nbt || {}).replace(/§./g, '')
+  await run('/clear'); await run('/gamemode survival'); await run('/experience set BedPlug 30 levels')
+  await run(`/fill ${fx - 4} ${fy} ${fz - 4} ${fx + 4} ${fy + 3} ${fz + 4} air`); await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`, 600)
+  c.got.inventory_slot = []
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:iron_boots', 400)
+  c.queue('mob_equipment', { runtime_entity_id: rid, item: inSlot(0), slot: 0, selected_slot: 0, window_id: 'inventory' }); await sleep(300)
+  c.got.inventory_slot = []
+  const said = (await run('/enchant BedPlug runes:leap 3', 500)).join(' ').replace(/§./g, '')
+  const boots = written(inSlot(0))
+  check('a Bedrock player reads the name of a plugin\'s enchantment on an item, which shimmers', /Leap III/.test(said) && /"Lore":.*Leap III/.test(boots) && /"ench":/.test(boots), short([said, boots]))
+
+  // Higher jumps come as Jump Boost, and with a real one on top.
+  const jumps = () => (c.got.mob_effect || []).filter(e => e.effect_id === 8).map(e => [e.event_id, e.event_id === 'remove' ? 0 : e.amplifier])
+  c.got.mob_effect = []
+  await run('/item replace entity @s armor.feet with minecraft:iron_boots[enchantments={"runes:leap":3}]', 500)
+  const worn = jumps(); c.got.mob_effect = []
+  await run('/effect give @s jump_boost 60 0', 400)
+  const both = jumps(); c.got.mob_effect = []
+  await run('/effect clear @s', 400)
+  const one = jumps(); c.got.mob_effect = []
+  await run('/item replace entity @s armor.feet with air', 500)
+  check('boots with Leap III have them jump higher, by itself and with Jump Boost', short([worn, both, one, jumps()]) === '[[["add",2]],[["add",3]],[["update",2]],[["remove",0]]]', short([worn, both, one, jumps()]))
+
+  // Whoever dies with them on has a new body, which jumps as usual.
+  await run('/item replace entity @s armor.feet with minecraft:iron_boots[enchantments={"runes:leap":3}]', 500)
+  await run('/kill @s', 700)
+  c.got.mob_effect = []
+  c.queue('respawn', { position: { x: 0, y: 0, z: 0 }, state: 2, runtime_entity_id: rid })
+  c.queue('player_action', { runtime_entity_id: rid, action: 'respawn', position: { x: 0, y: 0, z: 0 }, result_position: { x: 0, y: 0, z: 0 }, face: 0 })
+  await sleep(900)
+  const born = jumps().filter(j => j[0] !== 'remove'); c.got.mob_effect = []
+  await run('/effect give @s jump_boost 60 0', 400)
+  check('and no longer once they died and lost the boots', !born.length && short(jumps()) === '[["add",0]]', short([born, jumps()]))
+  await run('/effect clear @s'); await run(`/kill @e[type=item,x=${fx},y=${fy},z=${fz},distance=..40]`); await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`, 600)
+
+  // A wand at an enchanting table.
+  await run('/clear'); await run(`/setblock ${spot} minecraft:enchanting_table`)
+  for (let i = 0; i < 4; i++) { input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { yaw: 0, head_yaw: 0, pitch: 29 }); await sleep(50) }
+  c.got.inventory_slot = []
+  await run('/item replace entity BedPlug hotbar.0 with runes:wand'); await run('/item replace entity BedPlug hotbar.1 with minecraft:lapis_lazuli 9', 500)
+  const held = [0, 1].map(i => inSlot(i).stack_id || 0)
+  c.got.container_open = []; c.got.player_enchant_options = []
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: at, face: 2, hotbar_slot: 8, hand: 'main_hand',
+      held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } },
+      player_pos: { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, click_pos: { x: 0.5, y: 0.5, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(800)
+  const w = (c.got.container_open || [])[0]
+  const place = (n, count, container, s) => request([{ type_id: 'place', legacy_type_id: 1, count, source: slot('hotbar', n, held[n]), destination: slot(container, s, 0) }])
+  const a = idIn(await place(0, 1, 'enchanting_input', 14), 'enchanting_input', 14), b = idIn(await place(1, 9, 'enchanting_lapis', 15), 'enchanting_lapis', 15)
+  await sleep(300)
+  const offers = (c.got.player_enchant_options || []).filter(p => p.options.length > 0).pop()
+  const last = offers && offers.options[offers.options.length - 1]
+  const zig = v => v >= 0 ? v * 2 : -v * 2 - 1
+  const r = last && await request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: zig(last.option_id), times_crafted: 1 },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('enchanting_input', 14, a) },
+    { type_id: 'place', legacy_type_id: 1, count: 1, source: slot('creative_output', 50, 0), destination: slot('enchanting_input', 14, 0) }])
+  if (w) { c.queue('container_close', { window_id: w.window_id, window_type: w.window_type, server: false }); await sleep(500) }
+  const inv = (await run('/data get entity @s Inventory', 600)).join(' ').replace(/§./g, '')
+  check('an enchanting table gives a wand the enchantment that is for it alone', w && a && b && r && r.status === 'ok' && /"runes:echo": [1-4]/.test(inv), short([!!w, a, b, offers && offers.options.map(o => o.cost), r && r.status, inv]))
+  await run(`/setblock ${spot} air`); await run('/clear'); await run('/gamemode creative'); await run('/experience set BedPlug 0 levels')
+}
+
 // What only one player sees (API 0.61), with the hunt plugin: gold that is not there, and words.
 // The example written in JavaScript (plugin-sdk/js/examples/fortune): its cookie is eaten and the
 // paper in it read a second later, and it waits for the answer to a form.
@@ -3122,6 +3436,10 @@ async function main() {
   if (has('market')) await market(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('arena')) await worlds(c, run)
   if (has('Fortune')) await fortune(c, run, eye, BigInt(start.runtime_entity_id))
+  if (has('graves')) await graves(c, run, eye, BigInt(start.runtime_entity_id))
+  if (has('locks')) await locks(c, run, eye)
+  if (has('smithy')) await smithy(c, run, eye)
+  if (has('runes')) await runes(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('bakery')) await care(c, run, cmds)
 
   report()

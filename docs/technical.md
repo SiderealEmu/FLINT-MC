@@ -95,6 +95,15 @@ what it sends.
   most kinds take less time than on vanilla (`@e[tag=x,limit=1]` a twentieth, scores, predicates
   and returns half to four fifths). Commands that put items in chests take longer than there,
   about 2 microseconds each.
+- **Blocks that change are lit together.** A block that changes is put on a list
+  ([`src/world/due.rs`](../src/world/due.rs)), and all of a tick's changes are lit in one pass at
+  its end, or as soon as somebody asks for light near one of them, so nobody ever sees old light
+  (a chunk on its way to a player is one who asks). Light goes from the brightest place down, so
+  each place gets it once however many lamps there are, and what is back as it was needs
+  nothing. A roof of 1,024 blocks is lit in a fourteenth of the time it took block by block, a
+  floor of 256 lamps in a sixteenth, flowing water in a half to a fifth, and new land, whose
+  chunks only trade light where one side of a border is darker, in a third (`cargo test --release
+  how_long_light_takes -- --ignored --nocapture`).
 - **Functions run in vanilla's order without vanilla's queue.** Vanilla puts every command into a
   queue and takes it out again. Flint keeps the same queue
   ([`chain.rs`](../src/game/sim/commands/chain.rs)) for what has to wait, and runs what would be
@@ -277,7 +286,7 @@ what it sends.
   `player_movement_check` and `elytra_movement_check` turn the first of these off. Test
   clients have to walk: a jump of 20 blocks is refused on Flint now as on vanilla. Bedrock
   clients are only held to the world border so far.
-- Lighting: sky light and block light, updated incrementally on every block change,
+- Lighting: sky light and block light, updated incrementally as blocks change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
   under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two
   part-covered faces that close the gap between them stop it too (face shapes dumped from
@@ -997,7 +1006,8 @@ what it sends.
   only checks the time, as for any block.
   A plugin can add files of its own to both packs (`src/plugin/pack_files.rs`): Flint checks their
   paths and that JSON and PNG are what they say, its own files win, and of two plugins the first
-  one counts. The Bedrock pack declares `pbr`, without which players cannot turn Vibrant Visuals
+  one counts (without a word in the log when both bring the same file, as plugins that share a
+  library do). The Bedrock pack declares `pbr`, without which players cannot turn Vibrant Visuals
   on while they are on the server. Look settings, names with numbers, go to Java players on
   `flint:look` before they join; the companion mod puts them into its own shaders.
   For machines a plugin can follow a line to the first block or entity on it, put items
@@ -1012,6 +1022,20 @@ what it sends.
   (`flint:plugins`, one compound for each plugin), so saving, `/clone`, `/data` and moving
   structures take it along with no code of its own; a plugin block that only `keeps-data`
   has a block entity for it. Clients are sent none of it.
+  What a player does on a screen is done on a copy first when a plugin wants to hear of it: what
+  is different then is what the plugin is told, and only what it allows is done for real
+  (`src/game/sim/plugin_screens.rs`). A screen works out what its grid or work block makes in
+  the middle of a click, where nobody can be asked, so a result no plugin has judged yet stays
+  away until the click is over, and is worked out again with the answer
+  (`src/game/menu/judge.rs`). A Bedrock game works results out for itself: its request waits for
+  the answer, and what it took for something else is sent anew.
+  What goes on without a player's click is asked about where it happens
+  (`src/game/sim/plugin_makes.rs`): a machine before the tick it is done in, a mob once the one it
+  turns into is there (which gives everything back if it may not). What wears down while a player's
+  own tick or a fight goes on is put aside, and worn down at their next tick by what plugins say.
+  Enchantments of plugins' own become data pack files (`src/plugin/enchants.rs`), so that everything
+  that knows a pack's enchantments knows them; only which of plugins' items they fit is kept beside
+  that, as those share one item of the game's.
   A moving structure is drawn as block displays, which no game stands on. One made solid
   (`game/sim/structure_solids.rs`) gives each Java player near it unseen shulkers in the places
   of the blocks close to them: their game takes those for ground and walls and walks on them by
@@ -1867,6 +1891,15 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Spawners and vaults.** [`tools/parity/spawner_fuzz.py`](../tools/parity/spawner_fuzz.py) does the
   same with mob spawners, trial spawners and vaults: random settings, players who come, go, drink
   Bad Omen and turn keys. `ONLY=spawner`, `trial` or `vault` plays only that kind.
+- **Sculk.** [`tools/parity/sculk_fuzz.py`](../tools/parity/sculk_fuzz.py) puts sensors, shriekers and
+  catalysts among wool, wires, doors and amethyst, and has players, mobs, shots and blocks make noise
+  around them: which vibration each picks, when it arrives, what it switches and grows.
+- **Blocks people work with.** [`tools/parity/work_fuzz.py`](../tools/parity/work_fuzz.py) does it with
+  campfires, bells, hives, lecterns, jukeboxes, shelves, pots, composters, cauldrons, cakes, candles
+  and chests: clicks with anything, hoppers, shots, blasts and water. `ONLY=campfire` plays one kind.
+- **What flies.** [`tools/parity/flight_fuzz.py`](../tools/parity/flight_fuzz.py) sends arrows, tridents,
+  potions, pearls, charges, fireballs, fireworks, items and orbs into any blocks and at frames, boats,
+  mobs and the player, and compares every value of whatever is there after each step.
 - **Maps.** [`tools/parity/map_fuzz.py`](../tools/parity/map_fuzz.py) gives two players the same map over
   random land on both servers and compares every dot and marker each of them is shown.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two

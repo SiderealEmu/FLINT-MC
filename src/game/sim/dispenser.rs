@@ -22,6 +22,7 @@ use crate::game::mob::own;
 use crate::game::kind::{self, Kind};
 use crate::game::machine::Machine;
 use crate::nbt::{Compound, Tag};
+use crate::plugin::Say;
 use serde_json::Value;
 use std::sync::OnceLock;
 
@@ -301,6 +302,9 @@ impl Sim {
             }
             Behavior::InsertIntoContainer => {
                 let Some(into) = self.container_at(src.front()) else { return Res::Failure };
+                if !self.dropper_may(&src.inv, &into, stack, entry_face(src.facing)) {
+                    return Res::Stop;
+                }
                 let rest = self.inv_add(Some(&src.inv), &into, stack.with_count(1), Some(entry_face(src.facing)));
                 if rest.is_empty() {
                     let mut left = stack.clone();
@@ -774,10 +778,16 @@ impl Sim {
         }
         let grid: Vec<ItemStack> = (0..9).map(|i| self.inv_get(&inv, i)).collect();
         let Some((ri, result)) = recipe::recipes().craft(&grid, 3) else {
-            self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 1050, bedrock: 0, data: 0 });
-            self.sound_at(center(p), "", "crafter.fail", 1.0, 1.0);
-            return;
+            return self.crafter_fails(p);
         };
+        let rests = recipe::recipes().remaining(ri, &grid);
+        let used: Vec<ItemStack> = grid.iter().filter(|s| !s.is_empty()).map(|s| s.with_count(1)).collect();
+        let mut made: Vec<ItemStack> = std::iter::once(result).chain(rests).filter(|s| !s.is_empty()).collect();
+        match self.plugins_make(p, &used, &made) {
+            Say::Usual => {}
+            Say::Nothing => return self.crafter_fails(p),
+            Say::Other(list) => made = list,
+        }
         if let Some(c) = self.containers.get_mut(&p) {
             if let Some(Machine::Crafter(m)) = &mut c.machine {
                 m.ticks = 6;
@@ -786,16 +796,9 @@ impl Sim {
         }
         self.set_block_flags(p, kind::set_bool(state, "crafting", true), fl::CLIENTS);
         let front = crafter_front(state);
-        let rests = recipe::recipes().remaining(ri, &grid);
-        self.plugin_made(p, || {
-            let used = grid.iter().filter(|s| !s.is_empty()).map(|s| s.with_count(1)).collect();
-            (used, std::iter::once(&result).chain(rests.iter().filter(|s| !s.is_empty())).cloned().collect())
-        });
-        if self.crafter_eject(p, front, &inv, result) {
-            self.adv_crafter_crafted(p, ri, &grid);
-        }
-        for rest in rests {
-            if !rest.is_empty() && self.crafter_eject(p, front, &inv, rest) {
+        self.plugin_made(p, || (used, made.clone()));
+        for item in made {
+            if self.crafter_eject(p, front, &inv, item) {
                 self.adv_crafter_crafted(p, ri, &grid);
             }
         }
@@ -810,6 +813,12 @@ impl Sim {
             c.version = c.version.wrapping_add(1);
         }
         self.contents_changed(p);
+    }
+
+    /// The click of a crafter that makes nothing.
+    fn crafter_fails(&mut self, p: P) {
+        self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 1050, bedrock: 0, data: 0 });
+        self.sound_at(center(p), "", "crafter.fail", 1.0, 1.0);
     }
 
     /// `CrafterBlock.dispenseItem`: true when something was thrown out into the world.

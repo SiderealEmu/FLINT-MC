@@ -17,8 +17,12 @@ const MIDNIGHT: i64 = 18_000;
 
 /// A world without natural spawning, at a time of the first day, and its player.
 fn world(name: &str, day_time: i64) -> (TestSim, i32) {
+    world_from(name, day_time, [0.5, -60.0, 0.5])
+}
+
+fn world_from(name: &str, day_time: i64, at: [f64; 3]) -> (TestSim, i32) {
     let mut t = sim(name);
-    let (p, _rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    let (p, _rx) = join(&mut t, at);
     t.set_clock(OVERWORLD, day_time);
     t.s.difficulty = 3;
     (t, p)
@@ -161,7 +165,9 @@ fn a_cat_born_in_a_hut_is_black() {
 
 #[test]
 fn a_siege_brings_twenty_zombies_into_a_dark_village() {
-    let (mut t, _) = world("siege", MIDNIGHT - 1);
+    // (The middle of a chunk: a siege 32 blocks to any side then has its chunks loaded. At the
+    // chunk's edge half of its places could lie outside of them, and too few zombies came.)
+    let (mut t, _) = world_from("siege", MIDNIGHT - 1, [8.5, -60.0, 8.5]);
     // (Zombies only come where the village is.)
     claimed_beds(&mut t, (0..25).map(|i| [i % 5 * 16 - 32, i / 5 * 16 - 32]));
     // One night in ten, decided at midnight.
@@ -200,7 +206,7 @@ fn a_siege_brings_twenty_zombies_into_a_dark_village() {
     assert!(counts[56] < 20 && counts[69] >= 12, "{counts:?}");
     assert!(!t.mobs.customs.siege.tonight && t.mobs.customs.siege.zombies == 0, "and it is over");
     for m in t.mobs.list.values().filter(|m| m.ty == ty::ZOMBIE) {
-        let (x, z) = (m.pos[0], m.pos[2]);
+        let (x, z) = (m.pos[0] - 8.0, m.pos[2] - 8.0);
         assert!(m.pos[1] == -60.0 && (20.0..=44.0).contains(&x.hypot(z)), "around 32 blocks off: {:?}", m.pos);
     }
 }

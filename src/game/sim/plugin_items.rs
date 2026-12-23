@@ -103,7 +103,10 @@ impl Sim {
         if p.gamemode == 1 {
             return Ok(false);
         }
+        // (What plugins do themselves they are not asked about.)
+        let asks = std::mem::take(&mut p.wear_asks);
         damage_item(p, slot, amount);
+        p.wear_asks = asks;
         Ok(p.inv.slots[slot].is_empty())
     }
 

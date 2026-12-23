@@ -345,8 +345,8 @@ pub fn java_update_tag(ty: &str, be: &crate::nbt::Compound) -> crate::nbt::Compo
     match ty {
         "campfire" | "shelf" => {
             out.insert("Items", be.get("Items").cloned().unwrap_or(Tag::List(0, Vec::new())));
-            if let Some(v) = be.get("align_items_to_bottom") {
-                out.insert("align_items_to_bottom", v.clone());
+            if ty == "shelf" {
+                out.insert("align_items_to_bottom", be.get("align_items_to_bottom").cloned().unwrap_or(Tag::Byte(0)));
             }
         }
         "brushable_block" => {
@@ -943,5 +943,12 @@ mod tests {
         // A chunk without any wet block still has one layer.
         let (_, tail) = bedrock_tail(&flat_template(), crate::world::ChunkPos { x: 0, z: 0 });
         assert_eq!(tail[1], 1);
+    }
+
+    /// A shelf always says where its items sit.
+    #[test]
+    fn a_shelf_tells_where_its_items_sit() {
+        let tag = java_update_tag("shelf", &crate::nbt::Compound::new());
+        assert_eq!(tag.get("align_items_to_bottom"), Some(&crate::nbt::Tag::Byte(0)));
     }
 }

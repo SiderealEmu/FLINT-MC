@@ -2515,6 +2515,17 @@ fn graves_keep_what_the_dead_had() {
     assert_eq!(rt.on_block_drops(&mut g, Some(&steve), at, "graves:grave[facing=north]", nothing()).unwrap().experience, 35);
     assert!(rt.on_block_drops(&mut g, Some(&steve), at, "graves:grave[facing=north]", nothing()).is_none());
     assert!(grows(&mut rt, &mut g, 5));
+
+    // One that a command took away is forgotten.
+    g.blocks.insert(here, "minecraft:air".into());
+    g.held.insert(here, vec![None; 54]);
+    died(&mut rt, &mut g);
+    assert!(!grows(&mut rt, &mut g, 5));
+    g.blocks.insert(here, "minecraft:stone".into());
+    assert!(grows(&mut rt, &mut g, 5));
+    g.take();
+    g.now = 0;
+    assert!(!closed(&mut rt, &mut g, &alex));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -548,7 +548,7 @@ impl Sim {
         // `bloom`.
         self.set_and_update(p, kind::set_bool(state, "bloom", true));
         self.schedule_block(p, kind::block(state), 8, 0);
-        self.send_particles("sculk_soul", [p[0] as f64 + 0.5, p[1] as f64 + 1.15, p[2] as f64 + 0.5], 2, [0.2, 0.0, 0.2], 0.0);
+        self.send_particles("minecraft:sculk_soul", [p[0] as f64 + 0.5, p[1] as f64 + 1.15, p[2] as f64 + 0.5], 2, [0.2, 0.0, 0.2], 0.0);
         self.sound_at(pos_f(p), "block.sculk_catalyst.bloom", "block.sculk_catalyst.bloom", 2.0, 0.6 + fastrand::f32() * 0.4);
     }
 
@@ -1113,9 +1113,16 @@ pub(super) fn save_cursors(cursors: &[Cursor]) -> Tag {
         .map(|c| {
             let mut t = Compound::new();
             t.insert("pos", Tag::IntArray(c.pos.to_vec()));
-            t.insert("charge", Tag::Int(c.charge));
-            t.insert("decay_delay", Tag::Int(c.decay_delay));
-            t.insert("update_delay", Tag::Int(c.update_delay));
+            // (What reads as the same without being there is left out.)
+            if c.charge != 0 {
+                t.insert("charge", Tag::Int(c.charge));
+            }
+            if c.decay_delay != 1 {
+                t.insert("decay_delay", Tag::Int(c.decay_delay));
+            }
+            if c.update_delay != 0 {
+                t.insert("update_delay", Tag::Int(c.update_delay));
+            }
             if let Some(f) = c.facings {
                 let names: Vec<Tag> = (0..6u8).filter(|d| f >> d & 1 != 0).map(|d| Tag::String(place::DIR_NAMES[d as usize].to_string())).collect();
                 t.insert("facings", Tag::List(if names.is_empty() { 0 } else { 8 }, names));

@@ -310,7 +310,8 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
             }
         }
     }
-    if !ench.is_empty() {
+    // (An empty list makes an item shimmer too.)
+    if !ench.is_empty() || !lines.is_empty() {
         c.insert("ench", Tag::List(10, ench));
     }
     // A loaded crossbow shows its first projectile (Geyser's CrossbowItem).

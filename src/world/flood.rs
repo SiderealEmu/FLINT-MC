@@ -66,26 +66,33 @@ pub struct Flood<'a, V: ?Sized> {
     /// The lowest layer of sections light may come to.
     low: usize,
     secs: Vec<Sec<'a>>,
-    levels: Vec<Levels>,
     marks: &'static [u8],
-    /// Places whose light is to go on, and ones whose light went away with the level they had.
-    spread: Vec<u32>,
-    gone: Vec<u32>,
+    of: Buffers,
 }
 
-/// The levels a flood came to, and which of them it changed: of which chunk (its slot) and layer.
-pub struct Changed(Vec<(usize, usize, usize)>, Vec<Levels>);
-
-/// What a flood fills, kept from one to the next: levels, `spread` and `gone`.
-type Buffers = (Vec<Levels>, Vec<u32>, Vec<u32>);
-
-thread_local! {
-    static BUFFERS: std::cell::Cell<Buffers> = const { std::cell::Cell::new((Vec::new(), Vec::new(), Vec::new())) };
+/// What a flood fills, kept from one to the next.
+#[derive(Default)]
+pub struct Buffers {
+    /// The levels of the sections light came to.
+    levels: Vec<Levels>,
+    /// Places whose light goes on to their neighbours, by its level: from the brightest down,
+    /// each place gets its light once, however many sources there are.
+    spread: [Vec<u32>; 16],
+    /// Places put out and how bright they were: what they lit goes out too.
+    out: Vec<u32>,
 }
 
-/// This thread will not light anything for a while.
-pub fn drop_buffers() {
-    BUFFERS.take();
+impl Buffers {
+    pub const fn new() -> Buffers {
+        Buffers { levels: Vec::new(), spread: [const { Vec::new() }; 16], out: Vec::new() }
+    }
+}
+
+/// The levels a flood came to, and which of them it changed: of which chunk (its slot) and
+/// layer, and where they are.
+pub struct Changed {
+    these: Vec<(usize, usize, usize)>,
+    of: Buffers,
 }
 
 #[inline]
@@ -100,12 +107,11 @@ fn of_entry(e: u32) -> (At, u8) {
 
 impl<'a, V: LightView + ?Sized> Flood<'a, V> {
     /// For sky light or block light between two heights (`ly`).
-    pub fn new(v: &'a V, sky: bool, lys: Range<i32>) -> Self {
+    pub fn new(v: &'a V, sky: bool, lys: Range<i32>, of: Buffers) -> Self {
         let all = v.lys();
         let (low, high) = (lys.start.max(all.start) as usize >> 4, (lys.end.min(all.end) as usize).div_ceil(16));
         let sec = Sec { look: Look::Not, dirty: false, levels: 0, blocks: &AIR };
-        let (levels, spread, gone) = BUFFERS.take();
-        Flood { v, sky, low, secs: vec![sec; high.saturating_sub(low) * 9], levels, marks: marks(), spread, gone }
+        Flood { v, sky, low, secs: vec![sec; high.saturating_sub(low) * 9], marks: marks(), of }
     }
 
     /// The place of a block, if it is in reach.
@@ -139,8 +145,8 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
         };
         let li = sec / 9 + self.low;
         let blocks = li.checked_sub(1).and_then(|i| c.sections.get(i)).map_or(&AIR, |s| &s.blocks);
-        self.secs[sec] = Sec { look: Look::At, dirty: false, levels: self.levels.len() as u16, blocks };
-        self.levels.push(match levels_of(c, self.sky, li) {
+        self.secs[sec] = Sec { look: Look::At, dirty: false, levels: self.of.levels.len() as u16, blocks };
+        self.of.levels.push(match levels_of(c, self.sky, li) {
             Light::Uniform(v) => [v << 4 | v; 2048],
             Light::Array(a) => **a,
         });
@@ -149,7 +155,7 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
 
     #[inline]
     pub fn level(&self, at: At) -> u8 {
-        level(&self.levels[self.secs[at.sec as usize].levels as usize], at.i as usize)
+        level(&self.of.levels[self.secs[at.sec as usize].levels as usize], at.i as usize)
     }
 
     #[inline]
@@ -161,23 +167,26 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
     pub fn set(&mut self, at: At, v: u8) {
         let sec = &mut self.secs[at.sec as usize];
         sec.dirty = true;
-        let b = &mut self.levels[sec.levels as usize][at.i as usize >> 1];
+        let b = &mut self.of.levels[sec.levels as usize][at.i as usize >> 1];
         let sh = (at.i & 1) * 4;
         *b = *b & !(15 << sh) | v << sh;
     }
 
-    /// Light at a place may go on from there (`run`).
+    /// The light of a place goes on from there (`go`).
     #[inline]
-    pub fn from(&mut self, at: At) {
-        self.spread.push(entry(at, 0));
+    pub fn spread_from(&mut self, at: At) {
+        let l = self.level(at);
+        if l > 1 {
+            self.of.spread[l as usize].push(entry(at, l));
+        }
     }
 
-    /// Takes the light away at a place, and in `run` all that came from there.
-    pub fn take(&mut self, at: At) {
-        let old = self.level(at);
-        if old > 0 {
+    /// Takes the light away at a place. What came from there goes with it (`follow`).
+    pub fn put_out(&mut self, at: At) {
+        let l = self.level(at);
+        if l > 0 {
             self.set(at, 0);
-            self.gone.push(entry(at, old));
+            self.of.out.push(entry(at, l));
         }
     }
 
@@ -204,48 +213,45 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
         self.next(at, d)
     }
 
-    /// Lets what was taken away and what was given run its course.
-    pub fn run(&mut self) {
-        self.run_gone();
-        let mut spread = std::mem::take(&mut self.spread);
-        let mut head = 0;
-        while let Some(&e) = spread.get(head) {
-            head += 1;
-            let (at, _) = of_entry(e);
-            let lvl = self.level(at);
-            if lvl <= 1 {
-                continue;
-            }
-            for d in DIRS {
-                let Some(to) = self.next(at, d) else { continue };
-                let there = self.level(to);
-                if there + 1 >= lvl {
+    /// Lets all light spread that is to.
+    pub fn go(&mut self) {
+        for lvl in (2..16u8).rev() {
+            while let Some(e) = self.of.spread[lvl as usize].pop() {
+                let (at, _) = of_entry(e);
+                // (Darker: it was put out after all. Brighter: it had its turn as that.)
+                if self.level(at) != lvl {
                     continue;
                 }
-                let state = self.state(to);
-                let mark = self.marks[state as usize];
-                let l = lvl.saturating_sub((mark & TAKES).max(1));
-                if l <= there {
-                    continue;
+                for d in DIRS {
+                    let Some(to) = self.next(at, d) else { continue };
+                    // (Most neighbours are as bright already, whatever stands there.)
+                    let there = self.level(to);
+                    if there + 1 >= lvl {
+                        continue;
+                    }
+                    let state = self.state(to);
+                    let mark = self.marks[state as usize];
+                    let l = lvl.saturating_sub((mark & TAKES).max(1));
+                    if l <= there {
+                        continue;
+                    }
+                    let from = self.state(at);
+                    if (mark | self.marks[from as usize]) & SHAPED != 0 && light::shape_occludes(from, state, d) {
+                        continue;
+                    }
+                    self.set(to, l);
+                    if l > 1 {
+                        self.of.spread[l as usize].push(entry(to, l));
+                    }
                 }
-                let from = self.state(at);
-                if (mark | self.marks[from as usize]) & SHAPED != 0 && light::shape_occludes(from, state, d) {
-                    continue;
-                }
-                self.set(to, l);
-                spread.push(entry(to, 0));
             }
         }
-        spread.clear();
-        self.spread = spread;
     }
 
-    /// Lets what was taken away run its course; `run` then fills the gap from its edges.
-    pub fn run_gone(&mut self) {
-        let mut gone = std::mem::take(&mut self.gone);
-        let mut head = 0;
-        while let Some(&e) = gone.get(head) {
-            head += 1;
+    /// Puts out everything that may have had its light from what was put out. What lights the
+    /// hole again from around it spreads with the next `go`.
+    pub fn follow(&mut self) {
+        while let Some(e) = self.of.out.pop() {
             let (at, lvl) = of_entry(e);
             for d in DIRS {
                 let Some(to) = self.next(at, d) else { continue };
@@ -254,51 +260,46 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
                     continue;
                 }
                 if there >= lvl {
-                    self.from(to);
+                    self.spread_from(to);
                     continue;
                 }
                 // (What shines by itself goes on doing so.)
                 let own = if self.sky { 0 } else { light::emission(self.state(to)) };
                 self.set(to, own);
-                gone.push(entry(to, there));
-                if own > 0 {
-                    self.from(to);
-                }
+                self.of.out.push(entry(to, there));
+                self.spread_from(to);
             }
         }
-        gone.clear();
-        self.gone = gone;
     }
 
     pub fn changed(self) -> Changed {
-        let of = self.secs.iter().enumerate().filter(|(_, s)| s.dirty).map(|(i, s)| (i % 9, i / 9 + self.low, s.levels as usize)).collect();
-        BUFFERS.set((Vec::new(), self.spread, self.gone));
-        Changed(of, self.levels)
+        let these = self.secs.iter().enumerate().filter(|(_, s)| s.dirty).map(|(i, s)| (i % 9, i / 9 + self.low, s.levels as usize)).collect();
+        Changed { these, of: self.of }
     }
 }
 
 impl Changed {
-    pub fn write<V: LightView + ?Sized>(self, v: &mut V, sky: bool) {
-        let Changed(of, mut levels) = self;
-        for (slot, li, at) in of {
+    /// Writes them back, and gives back what the next flood can use.
+    pub fn write<V: LightView + ?Sized>(self, v: &mut V, sky: bool) -> Buffers {
+        let Changed { these, mut of } = self;
+        for (slot, li, at) in these {
+            let levels = &of.levels[at];
             // (Light that went and came back leaves the chunk as it was.)
             let same = v.chunk(slot).is_none_or(|c| match levels_of(c, sky, li) {
-                Light::Uniform(v) => levels[at] == [v << 4 | v; 2048],
-                Light::Array(a) => levels[at] == **a,
+                Light::Uniform(v) => *levels == [v << 4 | v; 2048],
+                Light::Array(a) => *levels == **a,
             });
             if same {
                 continue;
             }
             let c = v.chunk_mut(slot);
-            let l = if sky { &mut c.sky[li] } else { &mut c.block_light[li] };
-            match l {
-                Light::Array(a) => **a = levels[at],
-                l => *l = Light::Array(Box::new(levels[at])),
+            match if sky { &mut c.sky[li] } else { &mut c.block_light[li] } {
+                Light::Array(a) => **a = *levels,
+                l => *l = Light::Array(Box::new(*levels)),
             }
         }
-        levels.clear();
-        let (_, spread, gone) = BUFFERS.take();
-        BUFFERS.set((levels, spread, gone));
+        of.levels.clear();
+        of
     }
 }
 
@@ -311,7 +312,7 @@ mod tests {
     use super::*;
     use crate::data::generated as ids;
     use crate::world::chunk::flat_template;
-    use crate::world::light::{emission, opacity, relight_borders, relight_chunk_standalone, shape_occludes, sky_source};
+    use crate::world::light::{Queues, blocks_changed, emission, opacity, relight_borders, relight_chunk_standalone, shape_occludes, sky_source};
 
     /// Three by three chunks (perhaps not all there) around the origin.
     #[derive(Clone)]
@@ -468,15 +469,21 @@ mod tests {
             }
             relight_borders(&mut n);
             let mut roll = dice(seed);
+            let (mut changed, mut q) = (Vec::new(), Queues::default());
             for step in 0..360 {
                 // Now and then far above everything, and often at a border of the chunk.
                 let mut side = || [roll(16), 0, 15][roll(3) as usize];
                 let (x, z) = (side(), side());
                 let y = if roll(12) == 0 { 60 + roll(80) } else { 16 + roll(32) };
-                let old = sky_source(&n, x, z);
                 n.set(x, y, z, kinds[roll(kinds.len() as i32) as usize]);
-                let new = sky_source(&n, x, z);
-                light::on_block_changed(&mut n, x, y, z, old, new);
+                changed.push((x, y, z));
+                // One by one at first, then more and more together.
+                if roll(1 + step / 30) == 0 || step % 30 == 29 {
+                    changed.sort_by_key(|&(x, y, z)| (z, x, y));
+                    changed.dedup();
+                    blocks_changed(&mut n, &changed, &mut q);
+                    changed.clear();
+                }
                 if step % 30 == 29 {
                     n.check(&(0..9).collect::<Vec<_>>(), &format!("land {seed}, step {step}"));
                 }

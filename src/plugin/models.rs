@@ -42,6 +42,9 @@ pub const POSE_X: &str = "flint:pose_x";
 pub const POSE_Y: &str = "flint:pose_y";
 pub const AXIS: &str = "flint:axis";
 pub const SPIN: &str = "flint:spin";
+/// The Bedrock property that tells a client where a model's spin stands when it first draws
+/// it (`write_properties`).
+pub const PHASE: &str = "flint:phase";
 
 /// Limits on what a plugin may add.
 pub const MAX_MODELS: usize = 512;
@@ -385,6 +388,24 @@ pub fn left_rotation(pose: [f32; 2], axis: u8, angle: f32) -> [f32; 4] {
 /// client gives every item display.
 pub const RIGHT_ROTATION: [f32; 4] = [0.0, 1.0, 0.0, 0.0];
 
+/// Where a model spinning `spin` degrees a tick stands at tick `tick` of a clock: the same
+/// for every model with that spin, so neighbours line up whenever each began. (Counted
+/// within an hour, Bedrock's animation length, so the angle stays exact as a float; a spin
+/// of whole RPM goes round a whole number of times in an hour.)
+pub fn clock_angle(spin: f32, tick: u64) -> f32 {
+    // (+ 0.0: never -0.0.)
+    wrap(((spin as f64 * (tick % CLOCK_LOOP) as f64) % 360.0) as f32) + 0.0
+}
+
+/// An hour of ticks.
+const CLOCK_LOOP: u64 = 72_000;
+
+/// The server's clock for Bedrock spins, in ticks of real time: Bedrock clients spin models
+/// by real time too (`q.anim_time`).
+pub fn wall_ticks() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64 / 50)
+}
+
 /// How many ticks ahead a Java client is sent a spinning model's rotation: as far as it
 /// may glide (a quarter turn at most, so it glides the right way), at most a second.
 pub fn glide_ticks(spin: f32) -> u32 {
@@ -542,9 +563,10 @@ pub fn bones_geometry(identifier: &str, bones: &[(&str, &[Element])], material: 
 
 /// The animation every model shares: the pose bones turn by the pose properties, the spin
 /// bone by its speed (degrees a tick, 20 ticks a second) over the time since the client
-/// first drew it. See the module documentation for the signs.
+/// first drew it, from where the server said it stood then (the phase), so that every model
+/// follows one clock. See the module documentation for the signs.
 fn animation() -> Json {
-    let spin = |axis: u8, sign: &str| format!("q.property('{AXIS}') == {axis} ? {sign}q.anim_time * 20 * q.property('{SPIN}') : 0");
+    let spin = |axis: u8, sign: &str| format!("q.property('{AXIS}') == {axis} ? {sign}(q.property('{PHASE}') + q.anim_time * 20 * q.property('{SPIN}')) : 0");
     json!({
         "format_version": "1.8.0",
         "animations": {
@@ -614,7 +636,7 @@ pub fn bedrock_files(models: &[Model], files: &mut Vec<(String, Vec<u8>)>) {
 
 /// The entity properties of a model type, sorted by name as Mojang's server sends them;
 /// a property's index is its place here.
-const PROPERTIES: [&str; 4] = [AXIS, POSE_X, POSE_Y, SPIN];
+const PROPERTIES: [&str; 5] = [AXIS, PHASE, POSE_X, POSE_Y, SPIN];
 
 /// The body of SyncActorProperty for one model: its properties' definitions.
 pub fn property_definitions(m: &Model) -> Compound {
@@ -631,7 +653,7 @@ pub fn property_definitions(m: &Model) -> Compound {
     axis.insert("type", Tag::Int(0));
     axis.insert("min", Tag::Int(0));
     axis.insert("max", Tag::Int(2));
-    let props = vec![Tag::Compound(axis), float(POSE_X, 0.0, 360.0), float(POSE_Y, 0.0, 360.0), float(SPIN, -MAX_SPIN, MAX_SPIN)];
+    let props = vec![Tag::Compound(axis), float(PHASE, 0.0, 360.0), float(POSE_X, 0.0, 360.0), float(POSE_Y, 0.0, 360.0), float(SPIN, -MAX_SPIN, MAX_SPIN)];
     debug_assert!(PROPERTIES.windows(2).all(|w| w[0] < w[1]));
     let mut c = Compound::new();
     c.insert("properties", Tag::List(10, props));
@@ -640,14 +662,17 @@ pub fn property_definitions(m: &Model) -> Compound {
 }
 
 /// A model actor's properties as AddActor and SetActorData carry them: the axis as the
-/// one whole-number property, then the pose and spin.
-pub fn write_properties(b: &mut Vec<u8>, look: &Look) {
+/// one whole-number property, then the phase, pose and spin. `seen` is when (`wall_ticks`)
+/// this client first drew the model: its animation counts from then, so the phase is where
+/// the clock stood at that moment, and the model stands as the clock says now.
+pub fn write_properties(b: &mut Vec<u8>, look: &Look, seen: u64) {
     use crate::net::buf::Put;
+    let spin = look.spin.clamp(-MAX_SPIN, MAX_SPIN);
     b.uvar(1);
     b.uvar(0);
     b.zz32(look.axis as i32);
-    b.uvar(3);
-    for (k, v) in [(1u32, wrap(look.pose[0])), (2, wrap(look.pose[1])), (3, look.spin.clamp(-MAX_SPIN, MAX_SPIN))] {
+    b.uvar(4);
+    for (k, v) in [(1u32, clock_angle(spin, seen)), (2, wrap(look.pose[0])), (3, wrap(look.pose[1])), (4, spin)] {
         b.uvar(k);
         b.f32_le(v);
     }

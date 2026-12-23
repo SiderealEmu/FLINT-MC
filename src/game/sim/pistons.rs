@@ -505,7 +505,7 @@ impl Sim {
         let Some(m) = self.eng.pistons.map.get(&p) else { return };
         let mut c = crate::nbt::Compound::new();
         c.insert("blockState", crate::world::chunk::state_tag(m.moved));
-        c.insert("facing", Tag::Int(m.dir as i32));
+        c.insert("facing", Tag::Byte(m.dir as i8));
         c.insert("progress", Tag::Float(m.progress_o));
         c.insert("extending", Tag::Byte(m.extending as i8));
         c.insert("source", Tag::Byte(m.source as i8));
@@ -527,10 +527,7 @@ impl Sim {
         }
         let Some(be) = self.world.block_entity(p[0], p[1], p[2]) else { return };
         let moved = be.get("blockState").and_then(crate::world::chunk::palette_entry).unwrap_or(crate::data::generated::AIR);
-        let dir = match be.get("facing") {
-            Some(Tag::Int(d)) if (0..6).contains(d) => *d as u8,
-            _ => DOWN,
-        };
+        let dir = be.int("facing").filter(|d| (0..6).contains(d)).map_or(DOWN, |d| d as u8);
         let progress = match be.get("progress") {
             Some(Tag::Float(f)) => *f,
             _ => 0.0,

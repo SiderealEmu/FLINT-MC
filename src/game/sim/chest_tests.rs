@@ -73,3 +73,19 @@ fn a_chest_broken_while_open_does_not_close_its_lid() {
     assert!(seen.iter().any(|e| matches!(&**e, Event::ScreenClosed { .. })));
     assert_eq!(told(&seen), (vec![], vec![], vec![]));
 }
+
+/// Whoever comes near while somebody looks into a chest is told that it is open.
+#[test]
+fn an_open_chest_is_told_again_and_again() {
+    let mut t = sim("chest-open-told");
+    let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.put_container(AT, st("chest", &[]), "chest", 27, &[]);
+    t.open_screen(a, MenuKind::Chest(3), AT);
+    assert_eq!(told(&drain(&mut ra)).2, [1]);
+    t.run(12);
+    assert_eq!(told(&drain(&mut ra)).2, [1, 1]);
+    t.close_screen(a, true);
+    assert_eq!(told(&drain(&mut ra)).2, [0]);
+    t.run(12);
+    assert_eq!(told(&drain(&mut ra)).2, [0], "and once more when it is closed");
+}

@@ -443,3 +443,17 @@ fn who_sits_in_a_boat_stays_dry() {
     assert!(t.players[&a].env.in_water, "the head gets wet, and all of one in a sunken boat");
     assert!(t.mobs.list[&pig].water.height > 0.0);
 }
+
+#[test]
+fn boats_and_carts_far_from_everybody_stay() {
+    let mut t = sim("boat-far");
+    let _watcher = join(&mut t, [8.5, GROUND, 8.5]);
+    t.console_command("forceload add 200 8", false);
+    let at = |i: usize| [196.5 + 3.0 * i as f64, GROUND, 8.5];
+    let far = ["oak_boat", "minecart", "armor_stand", "zombie"];
+    let ids: Vec<i32> = far.iter().enumerate().map(|(i, n)| t.summon(n, at(i)).unwrap()).collect();
+    ticks(&mut t, 5);
+    // `Entity.checkDespawn` does nothing: only a mob goes.
+    let left: Vec<&str> = far.iter().zip(&ids).filter(|(_, id)| t.mobs.list.get(id).is_some_and(|m| !m.removed)).map(|(n, _)| *n).collect();
+    assert_eq!(left, ["oak_boat", "minecart", "armor_stand"]);
+}

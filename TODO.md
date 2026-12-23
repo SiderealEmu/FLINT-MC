@@ -305,6 +305,15 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   and are mended, beams in the way, players at the edge of the range, powers set by commands
 - [x] Mob spawners, trial spawners and vaults at random (`tools/parity/spawner_fuzz.py`): their
   settings, Bad Omen, keys, players at the edge of the range; what `/data get` shows of them
+- [x] Sculk at random (`tools/parity/sculk_fuzz.py`): sensors, shriekers and catalysts among wool, wires
+  and amethyst, with everything that makes a noise near them; on the way, boats and carts far from
+  everybody no longer vanish, and creative players reach as far as in vanilla
+- [x] Blocks people work with at random (`tools/parity/work_fuzz.py`): campfires, hives, lecterns,
+  jukeboxes, shelves, pots, composters, cauldrons, cakes, candles, chests and more, clicked with
+  anything, shot at, blown up, flooded, with hoppers and comparators beside them
+- [x] What flies, at random (`tools/parity/flight_fuzz.py`): arrows, tridents, potions, pearls, wind
+  charges, fireballs, fireworks, items and orbs against any block, frames, boats, mobs and players
+- [x] The world stands still around a player who stays on the death screen: dropped things wait
 - [x] Maps at random (`tools/parity/map_fuzz.py`): every block's colour, all five scales, water depths,
   two carriers, banners, item frames, markers, and maps of the Nether and the End
 - [x] A frozen game (`/tick freeze`): chunks still bring their mobs, and what carries a player moves
@@ -766,6 +775,15 @@ side ([guide](plugin-sdk/README.md)).
   Tested with scripted clients of both editions.
 - [x] Plugins decide what a block, a mob or a dying player leaves behind (items bound to their
   owner, gravestones), and where trees may not grow. Tested with scripted clients of both editions.
+- [x] Plugins have a say on the game's own screens and in hoppers: chests that only give to their
+  owner, crafted things changed or kept back, an anvil's price, hoppers with a filter. Tested with
+  scripted clients of both editions.
+- [x] Plugins have a say in what the game does by itself: what furnaces, campfires, brewing stands
+  and crafters make, what enchanting tables offer, how tools wear down, mobs that turn into others
+  and items that vanish. Tested with scripted clients of both editions.
+- [x] Enchantments of a plugin's own, at enchanting tables, in loot and with librarians, for the
+  game's items and plugins'. Tested with scripted clients of both editions; the enchanting table
+  and the anvil of a real Bedrock game are still to be looked at with them.
 - [x] Recipes that ask for a tag take plugins' items in it (a plugin's planks make sticks and
   chests). Tested with scripted clients of both editions.
 - [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,

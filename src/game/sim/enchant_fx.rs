@@ -585,7 +585,7 @@ impl Sim {
             self.broadcast(Event::ItemBroke { id, slot: slot as u8 });
             self.broadcast_near(at, 64.0, Event::break_sound(at));
         } else if let Some(m) = self.mobs.list.get_mut(&id) {
-            m.tracker.events.push(mob::combat::break_event(slot));
+            m.tracker.early.push(mob::track::MobUpdate::Event { id, event: mob::combat::break_event(slot) });
         }
     }
 

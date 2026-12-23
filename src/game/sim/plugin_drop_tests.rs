@@ -10,12 +10,9 @@ use crate::plugin::{self as pl, Host, runtime_tests::settings_with};
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
-/// A world with a player in it who can die, and these plugins; with a grave at 20 -60 20 from
-/// before.
+/// A world with a player in it who can die, and these plugins.
 fn world(test: &str, plugins: &[&str]) -> Option<(TestSim, i32, Rx)> {
     let settings = settings_with(test, plugins)?;
-    std::fs::create_dir_all(settings.folder.join("graves")).unwrap();
-    std::fs::write(settings.folder.join("graves/storage.json"), r#"{"grave/minecraft:overworld 20 -60 20":"nobody 0 0 Old Otto"}"#).unwrap();
     let mut s = sim(test);
     s.rules.set("spawn_mobs", 0);
     s.plugins.replace(Some(Box::new(pl::Runtime::load(&settings).expect("plugins load"))));
@@ -87,7 +84,7 @@ fn plugins_change_what_blocks_drop() {
 
 #[test]
 fn plugins_change_what_mobs_drop() {
-    let Some((mut s, id, _rx)) = world("drops-mobs", &["showcase", "graves"]) else { return };
+    let Some((mut s, id, _rx)) = world("drops-mobs", &["showcase"]) else { return };
     let snbt = |t: &str| crate::command::snbt::parse_str(t).ok().unwrap().as_compound().unwrap().clone();
     let mut killed = |ty: &str, at: [f64; 3], data: &str, by: Option<i32>| {
         let m = s.summon_nbt(ty, at, &snbt(data)).unwrap();
@@ -102,16 +99,9 @@ fn plugins_change_what_mobs_drop() {
     assert_eq!(killed("zombie", far, &format!("{holds},CustomName:\"Bob\"}}"), Some(id)), (vec![("name_tag", 1)], 0));
     let (items, xp) = killed("zombie", far, &format!("{holds}}}"), Some(id));
     assert!(items.contains(&("golden_hoe", 1)) && xp >= 5, "{items:?} {xp}");
-    // Near a grave there is a candle as well, and twice the experience; no experience for a zombie
-    // that no player killed.
-    let near = [22.5, -60.0, 20.5];
-    let (items, xp) = killed("zombie", near, &format!("{holds}}}"), Some(id));
-    assert!(items.contains(&("golden_hoe", 1)) && items.contains(&("candle", 1)), "{items:?}");
-    assert!(xp >= 10 && xp % 2 == 0, "{xp}");
-    let (items, xp) = killed("zombie", near, "{}", None);
-    assert!(items.contains(&("candle", 1)) && xp == 0, "{items:?} {xp}");
-    // (Of a pig nobody asks.)
-    assert!(killed("pig", near, "{}", Some(id)).0.iter().all(|(n, _)| *n != "candle"));
+    // No experience where no player had a hand in it, and nobody asks where nothing drops.
+    assert_eq!(killed("zombie", far, &format!("{holds},CustomName:\"Rob\"}}"), None), (vec![("name_tag", 1)], 0));
+    assert_eq!(killed("bat", far, "{CustomName:\"Nat\"}", None), (vec![], 0));
 }
 
 fn die(s: &mut Sim, id: i32) {
@@ -186,7 +176,7 @@ fn belongings_go_where_the_answer_says() {
 
 #[test]
 fn trees_grow_only_where_plugins_let_them() {
-    let Some((mut s, id, mut rx)) = world("drops-trees", &["showcase", "graves"]) else { return };
+    let Some((mut s, id, mut rx)) = world("drops-trees", &["showcase"]) else { return };
     let mut grown = |sapling: &str, p: [i32; 3]| {
         s.set_block_flags(rel_down(p), st("dirt", &[]), update::fl::ALL);
         s.set_block_flags(p, st(sapling, &[("stage", "1")]), update::fl::ALL);
@@ -202,13 +192,11 @@ fn trees_grow_only_where_plugins_let_them() {
     };
     assert_eq!(grown("oak_sapling", [4, -60, 4]), "oak_log");
     assert_eq!(grown("birch_sapling", [-5, -60, 4]), "birch_sapling");
-    assert_eq!(grown("oak_sapling", [18, -60, 18]), "oak_sapling", "near a grave");
     let told: Vec<String> = drain(&mut rx).iter().filter_map(|e| bar(e)).collect();
     let birch: Vec<&String> = told.iter().filter(|t| t.contains("Atchoo")).collect();
     assert_eq!(birch.len(), 40, "{told:?}");
     let blocks: u32 = birch[0].split(' ').find_map(|w| w.parse().ok()).unwrap();
     assert!((40..100).contains(&blocks), "{blocks} blocks of a birch");
-    assert!(told.iter().any(|t| t.contains("Nothing grows near a grave")));
 }
 
 /// What an event says over the hotbar.

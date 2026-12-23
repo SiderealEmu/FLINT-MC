@@ -224,6 +224,10 @@ pub struct Player {
     /// Items worn down since the last tick: the stack before and its new damage (for the
     /// item_durability_changed advancement trigger; sim/commands/triggers.rs).
     pub wear_later: Vec<(super::item::ItemStack, u16)>,
+    /// Whether plugins have a say in how things wear, and what waits for them: the slot, what was
+    /// in it and by how much (sim/plugin_makes.rs).
+    pub wear_asks: bool,
+    pub wear_asked: Vec<(usize, super::item::ItemStack, i32)>,
     /// The slots (`Event::ItemBroke`) in which something broke and what it was, to tell the others.
     pub broke_later: Vec<(u8, super::item::ItemStack)>,
     /// Step, fall and gear state behind the player's game events (sim/gameevent.rs).
@@ -607,6 +611,8 @@ impl Player {
             stats: Default::default(),
             stats_later: Vec::new(),
             wear_later: Vec::new(),
+            wear_asks: false,
+            wear_asked: Vec::new(),
             broke_later: Vec::new(),
             emit: Default::default(),
             touch: Touch::default(),
@@ -724,10 +730,16 @@ impl Player {
         [self.snap.pos.x, self.snap.pos.y + self.eye_height(), self.snap.pos.z]
     }
 
-    /// `entityInteractionRange`: how far it reaches to mobs. (Vanilla gives creative players
-    /// +2 on the attribute, and +0.5 for blocks.)
+    /// The stack in `slot` is moved elsewhere or replaced as a whole. If it is in use, the end of
+    /// that is heard, as of nothing that is used up.
+    pub fn put_away(&mut self, slot: usize) {
+        self.emit.put_away |= self.emit.using.is_some_and(|u| u.slot == slot);
+    }
+
+    /// `entityInteractionRange`: how far it reaches to mobs. (Creative players have +2 on the
+    /// attribute, and +0.5 for blocks: `attribute::snapshot`.)
     pub fn entity_reach(&self) -> f64 {
-        (self.attr(super::mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + if self.gamemode == 1 { 2.0 } else { 0.0 }).min(64.0)
+        self.attr(super::mob::types_gen::attr::ENTITY_INTERACTION_RANGE)
     }
 
     /// `blockInteractionRange`. A Bedrock client reaches further than a Java one by itself (5
@@ -741,10 +753,9 @@ impl Player {
         }
     }
 
-    /// `blockInteractionRange` for an item that looks for a block itself (buckets, boats). What
-    /// creative players get on top counts towards the attribute's limit.
+    /// `blockInteractionRange` for an item that looks for a block itself (buckets, boats).
     pub fn use_reach(&self) -> f64 {
-        (self.attr(super::mob::types_gen::attr::BLOCK_INTERACTION_RANGE) + if self.gamemode == 1 { 0.5 } else { 0.0 }).min(64.0)
+        self.attr(super::mob::types_gen::attr::BLOCK_INTERACTION_RANGE)
     }
 
     /// `isWithinEntityInteractionRange(box, buffer)`: from the eyes to the nearest point of the
@@ -853,6 +864,18 @@ impl Player {
     /// A dead Java player whose body is gone sees nobody and nothing until it respawns.
     pub fn unseeing(&self) -> bool {
         self.snap.edition == super::Edition::Java && self.body_gone()
+    }
+
+    /// Whether the world around the player goes on (`ChunkMap.skipPlayer`, `updatePlayerStatus`): it
+    /// stands still around a body that is gone, so what somebody dropped waits for them, and
+    /// around `spectators` if a game rule says so.
+    pub fn keeps_going(&self, spectators: bool) -> bool {
+        (spectators || self.gamemode != 3) && !self.unseeing()
+    }
+
+    /// The chunk the player is in.
+    pub fn chunk(&self) -> (i32, i32) {
+        ((self.snap.pos.x.floor() as i32) >> 4, (self.snap.pos.z.floor() as i32) >> 4)
     }
 
     /// The slots that changed since the last look (`Inventory::take_changed`). New items may teach

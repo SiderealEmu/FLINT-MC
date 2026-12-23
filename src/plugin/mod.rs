@@ -23,6 +23,7 @@ pub mod content;
 pub mod cuts;
 pub mod db;
 pub mod doors;
+pub mod enchants;
 pub mod fences;
 pub mod flats;
 pub mod in_hand;
@@ -137,6 +138,13 @@ pub fn collect(s: &Settings) -> Collected {
     runtime::tidy_code(s);
     let Some(mut rt) = Runtime::load(s) else { return Collected(None) };
     let mut declared = rt.content();
+    for n in std::mem::take(&mut declared.notes) {
+        rt.add_note(n);
+    }
+    if !declared.enchantments.is_empty() {
+        log::info!("Plugins add {} enchantment(s)", declared.enchantments.len());
+        enchants::install(std::mem::take(&mut declared.enchantments));
+    }
     let packs = std::mem::take(&mut declared.world_files);
     if !packs.is_empty() {
         for p in &packs {
@@ -232,7 +240,7 @@ fn install(s: &Settings, mut rt: Runtime, mut declared: content::Declared) {
 /// started with, which stays as it is until a restart.
 pub fn content_differs(rt: &mut Runtime) -> bool {
     let mut declared = rt.content();
-    if declared.world_files != plugin_packs::get() {
+    if declared.world_files != plugin_packs::get() || !enchants::same(&declared.enchantments) {
         return true;
     }
     let declared_recipes = std::mem::take(&mut declared.recipes);
@@ -337,6 +345,14 @@ pub enum Ev {
     EntityDrops,
     PlayerDrops,
     TreeGrow,
+    MoveItems,
+    PrepareResult,
+    HopperMove,
+    ItemWear,
+    PrepareEnchant,
+    PrepareMake,
+    Transform,
+    ItemDespawn,
     WeatherChange,
 }
 
@@ -378,6 +394,22 @@ pub enum Parting {
     /// They keep it all.
     KeepAll,
     Changed(PlayerDrops),
+}
+
+/// What plugins made of what is about to come out of a grid or a work block.
+#[derive(Clone, Debug)]
+pub enum Verdict {
+    Usual,
+    Nothing,
+    Other(Made),
+}
+
+/// What plugins made of something the game asked them about: as it was, not at all, or this.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Say<T> {
+    Usual,
+    Nothing,
+    Other(T),
 }
 
 /// What plugins made of a line the game is about to announce.
@@ -710,6 +742,9 @@ pub trait Host {
     fn attribute(&mut self, entity: i32, name: &str) -> Option<f64> {
         None
     }
+    fn enchantment_level(&mut self, entity: i32, id: &str) -> u8 {
+        0
+    }
     fn set_attribute(&mut self, entity: i32, name: &str, base: f64) -> Result<(), String> {
         Err("not supported".into())
     }
@@ -1014,6 +1049,10 @@ pub trait Host {
     fn bone_meal(&mut self, at: BlockPos) -> bool {
         false
     }
+    /// The portal somebody who goes through one here comes out of.
+    fn portal_exit(&mut self, pos: BlockPos) -> Result<Option<BlockPos>, String> {
+        Ok(None)
+    }
     /// What finds the place (it runs on another thread), or why there is nothing to look for.
     fn find_place(&mut self, near: BlockPos, kind: PlaceKind, what: &str) -> Result<Finder, String> {
         Err("there is no land here".into())
@@ -1296,6 +1335,10 @@ pub struct Plugins {
     pub dying: Option<Box<DyingMob>>,
     /// Who is using bone meal right now.
     pub gardener: Option<i32>,
+    /// A plugin kept the hopper that has its turn from moving something.
+    pub hopper_kept: bool,
+    /// Until when carts with a hopper that were kept from it do not ask again, by entity id.
+    pub cart_rests: std::collections::BTreeMap<i32, u64>,
     /// Plugin commands and aliases by name.
     commands: HashMap<String, Arc<CommandInfo>>,
     /// Vanilla's command tree with the plugin commands added (None: no plugin commands).
@@ -1736,6 +1779,14 @@ impl Ev {
             Ev::EntityDrops => "what a mob drops",
             Ev::PlayerDrops => "what a dying player drops",
             Ev::TreeGrow => "a tree growing",
+            Ev::MoveItems => "moving items on a screen",
+            Ev::PrepareResult => "what a grid or a work block makes",
+            Ev::HopperMove => "a hopper moving an item",
+            Ev::ItemWear => "an item wearing down",
+            Ev::PrepareEnchant => "what an enchanting table offers",
+            Ev::PrepareMake => "what a machine makes",
+            Ev::Transform => "a mob turning into another",
+            Ev::ItemDespawn => "a dropped item vanishing",
             _ => "something else",
         }
     }

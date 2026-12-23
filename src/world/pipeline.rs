@@ -1218,15 +1218,20 @@ pub(super) mod tests {
             crate::nbt::read_root(&f.read(cx, cz).unwrap().expect("chunk saved").unpack().unwrap()).unwrap()
         };
         let (mut cells, mut wrong, mut shaped) = (0u64, 0u64, 0u64);
+        let (mut alone, mut borders) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
         for cz in area[1]..=area[3] {
             for cx in area[0]..=area[2] {
                 let saved: Vec<Compound> = (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (cx + dx, cz + dz))).map(|(x, z)| load(x, z)).collect();
                 let mut chunks: Vec<Chunk> = saved.iter().map(|c| Chunk::from_nbt(c).unwrap()).collect();
+                let t = std::time::Instant::now();
                 for c in chunks.iter_mut() {
                     light::relight_chunk_standalone(c);
                 }
+                alone += t.elapsed() / 9;
                 let mut a = Area { cx, cz, chunks: chunks.iter_mut().collect() };
+                let t = std::time::Instant::now();
                 light::relight_borders(&mut a);
+                borders += t.elapsed();
                 let ours = &chunks[4];
                 let r = crate::data::blocks::registry();
                 for si in 0..sections() {
@@ -1260,7 +1265,8 @@ pub(super) mod tests {
                 }
             }
         }
-        eprintln!("light cells compared: {cells}, different: {wrong}; blocks whose shape stops light: {shaped}");
+        let n = ((area[2] - area[0] + 1) * (area[3] - area[1] + 1)) as u32;
+        eprintln!("light cells compared: {cells}, different: {wrong}; blocks whose shape stops light: {shaped}; {:?} a chunk alone, {:?} for its borders", alone / n, borders / n);
         assert!(cells > 0);
         assert_eq!(wrong, 0);
     }

@@ -183,7 +183,7 @@ impl Sim {
         let mut centers = Vec::new();
         // Whose surroundings count (`naturalSpawnChunkCounter`).
         let mut counting = Vec::new();
-        for p in self.players.values() {
+        for p in self.players.values().filter(|p| !p.unseeing()) {
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
             let c = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
             centers.push(c);

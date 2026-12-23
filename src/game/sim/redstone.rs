@@ -799,6 +799,7 @@ impl Sim {
     pub(super) fn redstone_tick(&mut self, k: Kind, state: u16, p: P) {
         match k {
             Kind::RedTorch | Kind::RedWallTorch => self.torch_tick(state, p),
+            Kind::TrappedChest => self.lid_tick(p, state),
             Kind::Repeater => {
                 if self.repeater_locked(state, p) {
                     return;
