@@ -1,7 +1,7 @@
 //! `/plugins`: what an owner does with the plugins from inside the game. Everyone may see
 //! which there are. The rest is for level 4: why one does not run and what to do about it,
 //! what a changed folder would bring, switching plugins on and off, and which plugin kept
-//! something from happening.
+//! something from happening. (`/plugins times` is in `plugin_times.rs`.)
 
 use super::plugins::strip_codes;
 use super::*;
@@ -9,10 +9,10 @@ use crate::game::sim::commands::Origin;
 use crate::plugin::{self as pl, API_VERSION, Asked, AskedBy, Standing};
 use crate::text::Text;
 
-const USAGE: &str = "§cUsage: /plugins [list|check|reload|stopped|on <plugin>|off <plugin>|<plugin>]";
+const USAGE: &str = "§cUsage: /plugins [list|check|reload|stopped|times [<plugin>]|on <plugin>|off <plugin>|<plugin>]";
 
 /// What `/plugins` takes besides plugins' names.
-const WORDS: [&str; 6] = ["check", "list", "off", "on", "reload", "stopped"];
+const WORDS: [&str; 7] = ["check", "list", "off", "on", "reload", "stopped", "times"];
 
 /// `3 s`, `5 min`, `2 h`.
 fn ago(secs: u64) -> String {
@@ -33,6 +33,8 @@ impl Sim {
             ["check"] => return self.load_plugins_again(origin, true),
             ["reload"] => return self.load_plugins_again(origin, false),
             ["stopped"] => self.plugins_stopped(),
+            ["times"] => self.plugin_times(),
+            ["times", id] => self.times_of_plugin(id),
             [way @ ("on" | "off"), id] => return self.switch_plugin(origin, id, way == "on"),
             [id] => self.about_plugin(id),
             _ => vec![USAGE.into()],
@@ -53,6 +55,7 @@ impl Sim {
             [_] => WORDS.iter().map(|w| w.to_string()).chain(ids(&|_| true)).collect(),
             [way, _] if way == "on" => ids(&|p| p.off),
             [way, _] if way == "off" => ids(&|p| !p.off),
+            [way, _] if way == "times" => ids(&|p| p.runs),
             _ => Vec::new(),
         }
     }
@@ -72,7 +75,7 @@ impl Sim {
         let mut out = vec![if names.is_empty() { "§7No plugins".to_string() } else { format!("Plugins ({}): {}", names.len(), names.join("§r, ")) }];
         if owner {
             out.extend(self.plugins.troubles().into_iter().map(|t| format!("§c{t}")));
-            out.extend(rt.notes().into_iter().map(|n| format!("§e{n}")));
+            out.extend(self.heavy_plugins().into_iter().chain(rt.notes()).map(|n| format!("§e{n}")));
         }
         out
     }

@@ -565,6 +565,8 @@ side ([guide](plugin-sdk/README.md)).
   with, and Flint orders them; one that does not fit stays off with the reason; clashes of
   commands and recipes are found; `/plugins check`, `on`, `off`, `stopped`; the world keeps
   the blocks of a plugin that is missing. Tested with scripted clients.
+- [x] `/plugins times`: how much of each tick every plugin takes and what for, and a line in
+  the log when one of them slows the game down
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
 - [x] Item events and calls: dropping, picking up, eating, swapping hands; inventories,

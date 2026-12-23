@@ -1604,6 +1604,7 @@ impl Sim {
 
     /// Run plugin timers that are due (every tick, also while nobody is online).
     pub(super) fn plugin_tick(&mut self) {
+        self.plugins.count_tick();
         if !self.plugins.copies.is_empty() {
             self.plugin_copies_tick();
         }

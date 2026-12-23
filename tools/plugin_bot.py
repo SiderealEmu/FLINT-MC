@@ -4748,6 +4748,14 @@ def care(op, user, out, folder):
     r = list(op.run('showcase:hello'))
     expect(any('Hello, PlugOp!' in c for c in r), f'a command goes by its plugin\'s name too ({r})')
 
+    # Whose time it is.
+    r, one, none, not_for = list(op.run('plugins times')), list(op.run('plugins times showcase')), list(op.run('plugins times nobody')), list(user.run('plugins times'))
+    expect(len(r) > 1 and re.search(r'^In the last (minute|\d+ s) the plugins took §l[\d.]+ ms§r of each tick, [\d.]+% of what it has$', r[0]) and any('showcase' in c for c in r),
+           f'/plugins times says how much of the game\'s time the plugins take ({r})')
+    expect(re.search(r'showcase§r took [\d.]+ ms of each tick', one[0]) and any(re.search(r'^§eon_command§r [\d.]+ ms a tick: \d+ calls?, [\d.]+ ms each, the longest [\d.]+ ms$', c) for c in one),
+           f'and what one of them does with it ({one})')
+    expect(any('There is no plugin nobody' in c for c in none) and any('Usage: /plugins' in c for c in not_for), f'not of one there is not, and not to everybody ({none}, {not_for})')
+
     # Without the bank there is no bakery, and that is said, not only logged.
     op.pk.clear()
     r = plugins('off bank', 'Reloaded')
@@ -6669,7 +6677,7 @@ def main():
     s = suggestions(op, '/hello Plug')
     expect(s and s[0] == 7 and s[1] == ['PlugOp', 'PlugUser'], f'tab completion asks the plugin ({s})')
     s = suggestions(op, '/plugins ')
-    expect(s and {'check', 'list', 'off', 'on', 'reload', 'stopped', 'showcase'} <= set(s[1]), f'/plugins completes its words and the plugins ({s})')
+    expect(s and {'check', 'list', 'off', 'on', 'reload', 'stopped', 'times', 'showcase'} <= set(s[1]), f'/plugins completes its words and the plugins ({s})')
 
     r = op.run('where')
     expect(any(x.startswith('You are at ') and 'Creative' in x for x in r), f'/where reads the player ({r})')

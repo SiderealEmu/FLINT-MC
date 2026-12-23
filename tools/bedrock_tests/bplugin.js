@@ -545,6 +545,8 @@ async function care(c, run, cmds) {
   check("a command goes by its plugin's name too", r.some(t => t.includes('Hello, BedPlug!')), short(r))
   r = await run('/plugins check', 15000, 'Nothing would change')
   check('/plugins check finds nothing to change', r.some(t => t.includes('Nothing would change')), short(r))
+  r = await run('/plugins times', 900)
+  check('/plugins times says how much of a tick the plugins take', r.some(t => /the plugins took .*[\d.]+ ms.* of each tick/.test(t)) && r.some(t => t.includes('showcase')), short(r))
   r = await run('/plugins off bank', 15000, 'bakery does not run')
   await sleep(1000)
   check('a plugin whose need is switched off stays off, and the owner reads why',

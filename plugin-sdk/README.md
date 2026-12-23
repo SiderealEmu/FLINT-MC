@@ -36,10 +36,26 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins <plugin>` | one plugin: whether it runs, what it needs, who uses it, its commands |
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
+| `/plugins times`, `/plugins times <plugin>` | how much of each tick the plugins took in the last minute, or one of them and what for |
 
 `flint --check-plugins`, with the server's program and in its folder, says whether that Flint
 runs the plugins that are there, without starting the server: ask a new version before you
 update to it.
+
+When the game stutters, `/plugins times` says whether a plugin is behind it:
+
+```
+In the last minute the plugins took 6.41 ms of each tick, 12.8% of what it has
+guards 5.92 ms (11.8%), the longest call 31.4 ms: on_move, on_timer
+shop 0.48 ms (1.0%), the longest call 2.10 ms: on_timer
+Next to nothing: homes, chatter
+Besides the game, on other cores: guards 12 jobs in 3204 ms
+```
+
+The game has 20 ticks a second, so 50 ms for each. The time of a plugin is that of its own code
+and of what it has the server do. `/plugins times guards` has a line for each kind of call. The
+log tells you without being asked when a plugin takes 15 ms of every tick, or keeps the game
+waiting for 150 ms at once.
 
 What Flint sorts out by itself:
 
