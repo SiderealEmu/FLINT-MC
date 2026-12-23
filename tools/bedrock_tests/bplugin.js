@@ -2550,6 +2550,66 @@ async function news(c, run, eye, me) {
   await run('/clear')
 }
 
+// What only one player sees (API 0.61), with the hunt plugin: gold that is not there, and words.
+async function hunt(c, run, eye, me) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const spots = [[0, 4], [4, 1], [3, -4], [-3, -4], [-4, 1]].map(([x, z]) => ({ x: fx + x, y: fy, z: fz + z }))
+  const gold = blockHash('minecraft:gold_block'), air = blockHash('minecraft:air')
+  // What each place was last said to hold.
+  const shown = () => spots.map(s => (c.got.update_block || []).filter(p => (p.layer || 0) === 0 && p.position.x === s.x && p.position.y === s.y && p.position.z === s.z).map(p => p.block_runtime_id >>> 0).pop())
+  const plain = v => JSON.stringify(v, (k, x) => typeof x === 'bigint' ? String(x) : x)
+  // The words over the middle, from whatever carries them.
+  const words = () => ['add_entity', 'add_player', 'set_entity_data'].flatMap(n => (c.got[n] || []).map(plain)).flatMap(t => t.match(/\d blocks? of gold to find/g) || [])
+  const clear = () => { for (const n of ['update_block', 'add_entity', 'add_player', 'set_entity_data', 'remove_entity']) c.got[n] = [] }
+  const none = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } }
+  const hit = async at => {
+    input(c, eye, { block_action: [{ action: 'start_break', position: at, face: 1 }] })
+    for (let i = 0; i < 6; i++) { input(c, eye); await sleep(50) }
+    await sleep(200)
+  }
+  const home = `/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`
+  await run('/gamemode creative'); await run('/clear'); await run(`/fill ${fx - 5} ${fy} ${fz - 5} ${fx + 5} ${fy + 2} ${fz + 5} air`); await run(home, 600)
+  for (let i = 0; i < 4; i++) { input(c, eye); await sleep(50) }
+  clear()
+  let r = await run('/hunt', 700)
+  const first = shown(), read = words()
+  const real = await run(`/execute if block ${spots[0].x} ${fy} ${spots[0].z} minecraft:air`)
+  check('/hunt shows a Bedrock player blocks that are not there', first.every(s => s === gold) && real.some(t => t.includes('Test passed')), short([r, first, gold, real]))
+  check('and words that float for them', read.includes('5 blocks of gold to find'), short([read, c.got.add_entity]))
+
+  // Away, to where the game forgets it all, and back.
+  await run('/tp BedPlug 2300 100 2300', 1500); clear()
+  await run(home, 2000)
+  const back = shown(), again = words()
+  check('it is all still there on Bedrock for who comes back', back.every(s => s === gold) && again.includes('5 blocks of gold to find'), short([back, again]))
+  for (let i = 0; i < 6; i++) { input(c, eye); await sleep(50) }
+
+  await run(`/setblock ${spots[1].x} ${fy} ${spots[1].z} minecraft:oak_planks`)
+  clear()
+  await hit(spots[0])
+  const one = shown()[0], left = words()
+  await hit(spots[1])
+  const two = shown()[1]
+  const whole = [await run(`/execute if block ${spots[0].x} ${fy - 1} ${spots[0].z} minecraft:grass_block`), await run(`/execute if block ${spots[1].x} ${fy} ${spots[1].z} minecraft:oak_planks`)]
+  check('a hit finds one, and the real blocks stay', one === air && two === blockHash('minecraft:oak_planks') && left.includes('4 blocks of gold to find') && whole.every(w => w.some(t => t.includes('Test passed'))),
+    short([one, two, left, whole]))
+  // The other button (a tap) finds one too.
+  clear()
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: spots[2], face: 1, hotbar_slot: 0, hand: 'main_hand',
+      held_item: none, player_pos: eye, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(500)
+  const tapped = [shown()[2], words()]
+  check('a tap finds one too', tapped[0] === air && tapped[1].includes('2 blocks of gold to find'), short(tapped))
+  await hit(spots[3])
+  c.got.text = []; clear()
+  await hit(spots[4])
+  const said = (c.got.text || []).map(t => t.message), gone = (c.got.remove_entity || []).length
+  r = await run('/clear BedPlug minecraft:gold_ingot 0')
+  check('who has found all is told so on Bedrock', said.some(t => t.includes('You have found all the gold!')) && gone >= 1 && r.some(t => t.includes('Found 1 ')), short([said, gone, r]))
+  await run(`/setblock ${spots[1].x} ${fy} ${spots[1].z} air`); await run('/clear')
+}
+
 // Worlds made and thrown away while everybody plays (API 0.46), with the arena plugin. For
 // the game they look like the overworld, so going there leads through another dimension.
 async function worlds(c, run) {
@@ -2758,6 +2818,7 @@ async function main() {
   if ((await run('/plugins')).some(t => t.includes('atlas'))) await atlas(c, run)
   if ((await run('/plugins')).some(t => t.includes('staff'))) await staff(c, run)
   if ((await run('/plugins')).some(t => t.includes('herald'))) await news(c, run, eye, BigInt(start.runtime_entity_id))
+  if ((await run('/plugins')).some(t => t.includes('hunt'))) await hunt(c, run, eye, BigInt(start.runtime_entity_id))
   if ((await run('/plugins')).some(t => t.includes('arena'))) await worlds(c, run)
   if ((await run('/plugins')).some(t => t.includes('bakery'))) await care(c, run, cmds)
 

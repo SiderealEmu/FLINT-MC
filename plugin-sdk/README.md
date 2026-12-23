@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.60.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.61.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -192,6 +192,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_player_command` | a player runs any command, vanilla ones too | yes |
 | `on_block_break`, `on_block_place` | a player breaks or places a block (`face`: the side of the clicked block a new one goes against) | yes |
 | `on_block_hit` | a player hits a block, which starts to dig it (`face`: the side they hit) | yes (the block stays whole) |
+| `on_shown_block_click` | a player clicked on a block that only they are shown (`attack`: with the button that hits) | |
 | `on_interact` | a player uses an item or right-clicks a block (`server::clicked()` tells which side, and where on it) | yes |
 | `on_interact_entity` | a player right-clicks a mob or another entity | yes |
 | `on_move` | a player moved (every movement packet, so keep it quick) | yes (they are put back) |
@@ -720,6 +721,48 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   clients the player is on a team of their own: the rules of the team they really are on
   (`/team`) stay, but teammates no longer see them while they are invisible.
 - **Lines about players:** answer `on_announce` with other words or with silence.
+
+### What only one player sees
+
+Blocks and entities can be on one player's screen and on nobody else's: the outline of what
+they are about to build, a path to follow, words that float for them, a find that is only
+theirs.
+
+```rust
+p.show_block(pos, Some("minecraft:gold_block"))?;        // nothing in the world changes
+p.show_blocks(outline, Some("minecraft:lime_stained_glass"))?;
+p.show_block(pos, None)?;                                // the real one again
+p.show_real_blocks();                                    // everywhere
+
+let words = server::spawn_entity("minecraft:text_display", over, Some("{billboard:\"center\",text:\"Yours\"}"))?;
+server::set_seen_by(words, Some(&[p.uuid.clone()]))?;    // or `Entity::show_only_to`
+```
+
+```rust
+fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String, attack: bool) -> Outcome {
+    player.show_block(pos, None).ok();
+    Outcome::Allow
+}
+```
+
+- **Blocks** stay on the player's screen whatever happens to the real ones meanwhile, when the
+  player walks away and comes back, and through a trip to another dimension. They go when the
+  plugin shows the real ones, when the plugins stop and when the player leaves. A player can be
+  shown 16384 at a time. Blocks of a plugin's own go too.
+- **They are pictures.** The world, its mobs and its light know nothing of them, and the server
+  goes by the real blocks: a wall shown as air still stops whoever walks into it, and a floor
+  that is only shown does not hold them. For something everybody can stand on, see
+  [Structures that move](#structures-that-move).
+- **Clicks** on them, with either button, do nothing to the world and come as
+  `on_shown_block_click`, to all plugins: compare `pos` with your own.
+- **Entities** of any kind but players (`hide` is for those) can be shown to a list of players,
+  by their UUIDs. Say so in the same call that spawns it, and nobody else catches a glimpse.
+  Others may hear it, and mobs and blocks notice it as ever; an item can be picked up by anyone
+  unless its data names an `Owner`. The world keeps the list with the entity, so clean up what
+  you made for a player when they leave.
+
+The [`hunt`](examples/hunt/src/lib.rs) example is made of these: gold that everybody looks for
+on their own.
 
 ### Items of your own
 
@@ -2917,6 +2960,8 @@ The [`examples/`](examples) folder shows all of this.
   floor of glass that `/arena new` throws away and makes afresh, `/match`, which has
   everybody in it fight in two teams in a copy of it and counts who struck down whom, and
   `/wild <seed>`, a world like the overworld with another seed.
+- [`hunt`](examples/hunt/src/lib.rs) hides gold that only the player who typed `/hunt` sees,
+  under words that only they can read.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest

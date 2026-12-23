@@ -250,6 +250,9 @@ mod growth_tests;
 mod plugin_care;
 mod plugin_items;
 mod plugin_machines;
+mod plugin_mirages;
+#[cfg(test)]
+mod plugin_mirage_tests;
 mod plugin_names;
 mod plugin_news;
 mod plugin_perms;
@@ -1858,9 +1861,12 @@ impl Sim {
             ToGame::SwingFor { id, source } => self.broadcast(Event::SwingFor { id, source, own: false }),
             ToGame::Dig { id, action, x, y, z, face, seq } => {
                 self.plugin_struck(id);
-                self.dig_side(id, action, x, y, z, face);
+                if !self.mirage_dug(id, [x, y, z], action) {
+                    self.dig_side(id, action, x, y, z, face);
+                }
                 self.ack(id, seq);
             }
+            ToGame::UseItemOn { id, hand, x, y, z, face, seq, .. } if self.mirage_used(id, hand, [x, y, z], face) => self.ack(id, seq),
             ToGame::UseItemOn { id, hand, x, y, z, face, cursor, sneaking, seq } => {
                 // Vanilla `handleUseItemOn` resends the clicked block and the one beside it
                 // after every click in reach and in the build range, so a client that guessed
@@ -4827,9 +4833,9 @@ impl Sim {
     /// at the end of the tick (`track_entities`).
     pub(super) fn show_entity(&mut self, id: i32) {
         let Some(e) = self.entities.get(&id) else { return };
-        let (tracking, pos, snap, gift) = (e.tracking(), e.pos, e.snapshot(id), e.is_gift());
+        let (tracking, pos, snap, gift, only) = (e.tracking(), e.pos, e.snapshot(id), e.is_gift(), e.seen_by().cloned());
         for w in self.watchers() {
-            if w.sees(tracking, pos) && !(gift && !w.java) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
+            if w.sees(tracking, pos) && !(gift && !w.java) && only.as_deref().is_none_or(|by| by.contains(&w.uuid)) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
                 if let Some(p) = self.players.get(&w.id) {
                     p.send(Event::EntitySpawned(snap.clone()));
                 }
@@ -4855,7 +4861,7 @@ impl Sim {
             seen.retain(|id| self.entities.contains_key(id));
             let (mut shown, mut hidden) = (Vec::new(), Vec::new());
             for (&id, e) in &self.entities {
-                let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift());
+                let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift()) && e.seen_by().is_none_or(|by| by.contains(&w.uuid));
                 if inside && seen.insert(id) {
                     shown.push(e.snapshot(id));
                 } else if !inside && seen.remove(&id) {

@@ -684,6 +684,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plants of a plugin's own: flowers and crops that stand on the ground they need, grow at
   random ticks in enough light, take bone meal, give something else when ripe, and can be
   part of newly made land. Tested with scripted clients.
+- [x] Blocks and entities that only one player sees, for plugins: previews, words for one
+  player, clicks on what is not there. Tested with scripted clients of both editions.
 - [ ] Plugin plants of two blocks, and ones that grow into trees
 - [ ] SDKs and tested examples for languages other than Rust
 
