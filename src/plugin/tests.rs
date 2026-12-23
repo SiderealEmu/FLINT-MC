@@ -1067,7 +1067,7 @@ fn plugins_bring_their_own_items() {
     let trees = sapling.sapling.as_ref().unwrap();
     assert_eq!((trees.trees.len(), trees.big_trees.len(), trees.one_in, trees.light, trees.bone_meal), (1, 1, 14, 9, true));
     let files: Vec<_> = declared.world_files.iter().flat_map(|p| p.files.keys()).collect();
-    assert_eq!(files, ["gems/worldgen/feature/big_ruby_tree.json", "gems/worldgen/feature/ruby_tree.json", "minecraft/tags/block/logs.json"]);
+    assert_eq!(files, ["gems/worldgen/feature/big_ruby_tree.json", "gems/worldgen/feature/ruby_tree.json", "minecraft/tags/block/logs.json", "minecraft/tags/item/logs.json"]);
     assert_eq!(declared.world_files[0].files["minecraft/tags/block/logs.json"], br#"{"values":["gems:ruby_log"]}"#);
     assert_eq!(
         declared.blocks[4..8].iter().map(|(_, b)| (b.shape, b.model.as_deref())).collect::<Vec<_>>(),
@@ -1148,6 +1148,8 @@ fn plugins_bring_their_own_items() {
             "gems:ruby_fence",
             "gems:ruby_gate",
             "gems:ruby_grate",
+            "gems:ruby_leaves",
+            "gems:ruby_log",
             "gems:ruby_ore",
             "gems:ruby_pane",
             "gems:ruby_pillar",
@@ -1156,6 +1158,7 @@ fn plugins_bring_their_own_items() {
             "gems:ruby_rod",
             "gems:ruby_rose",
             "gems:ruby_rug",
+            "gems:ruby_sapling",
             "gems:ruby_trapdoor",
             "gems:ruby_wheat",
             "gems:wind_rose"
@@ -1163,8 +1166,8 @@ fn plugins_bring_their_own_items() {
     );
     assert_eq!(
         content::plugin_states(&reg.blocks).len(),
-        2 + 3 + 6 + 4 * 2 + 1 + (6 + 80 + 324 + 1) + (64 + 32 + 32) + 2 + 1 + 32 + 3 + 3 * 2 + 1 + 64 + 3 + 4 * 2 + (24 + 2 + 20 + 4),
-        "a state for each way a block turns, two of the crusher, as many in water, three of the wheat, and one for each way the wind rose points, lit or not; vanilla's for the stairs, the slab, the door, the gate, the trapdoor and what lies flat"
+        2 + 3 + 6 + 4 * 2 + 1 + (6 + 80 + 324 + 1) + (64 + 32 + 32) + 2 + 1 + 32 + 3 + 3 * 2 + 1 + 64 + 3 + 4 * 2 + (24 + 2 + 20 + 4) + (3 + 2 + 1),
+        "a state for each way a block turns, two of the crusher, as many in water, three of the wheat, and one for each way the wind rose points, lit or not; vanilla's for the stairs, the slab, the door, the gate, the trapdoor and what lies flat; the log's three ways, the leaves that stay and those that go, the sapling"
     );
     // The wind rose has a letter on each side, and what its two properties say goes together.
     let rose = reg.block("gems:wind_rose").unwrap();
