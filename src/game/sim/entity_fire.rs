@@ -50,7 +50,7 @@ impl Sim {
             let on = e.fire > 0 || e.visual_fire;
             if on != e.on_fire {
                 e.on_fire = on;
-                let snap = e.snapshot(id);
+                let snap = e.changed(id);
                 self.broadcast(Event::EntityFlags(snap));
             }
         }
@@ -150,8 +150,13 @@ impl Sim {
                 true
             }
             Body::Xp { .. } => false,
-            _ => return false,
+            Body::Falling(_) => {
+                e.told.hurt = true;
+                return false;
+            }
+            Body::Tnt(_) => return false,
         };
+        e.told.hurt = true;
         e.health = (e.health as f32 - amount) as i16;
         let pos = at.unwrap_or(e.pos);
         let dead = e.health <= 0;

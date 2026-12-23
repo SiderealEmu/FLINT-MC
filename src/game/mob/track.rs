@@ -18,6 +18,9 @@ pub struct MobSpawn {
     /// The position base (later Java deltas are relative to it).
     pub pos: [f64; 3],
     pub vel: [f64; 3],
+    /// The motion viewers were last told, which is what Java's newcomers get too
+    /// (`getLastSentMovement`).
+    pub told_vel: [f64; 3],
     pub yaw: f32,
     pub pitch: f32,
     pub head_yaw: f32,
@@ -43,6 +46,76 @@ pub struct MobSpawn {
     pub leash: Option<i32>,
 }
 
+/// How the living got where they are since viewers were last told (`PositionPath`): clients let them
+/// take as long for it. Plain when it took as long as clients assume, straight to the place.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Path {
+    /// The ticks the last stretch took; 0: a plain one.
+    pub ticks: u16,
+    /// Clients drop what they are still showing and start on this (`startImmediately`).
+    pub now: bool,
+    /// Where it bounced on the way, and the ticks up to there.
+    pub turns: Option<Box<[([f64; 3], u16)]>>,
+    /// A teleport put it there, and it goes on this fast (Java `TELEPORT_ENTITY`).
+    pub put: Option<[f64; 3]>,
+}
+
+impl Path {
+    pub fn is_plain(&self) -> bool {
+        self.ticks == 0
+    }
+
+    /// The places on the way, with the ticks up to each; the last is `to`.
+    pub fn steps(&self, to: [f64; 3]) -> impl Iterator<Item = ([f64; 3], u16)> {
+        self.turns.iter().flatten().copied().chain((self.ticks > 0).then_some((to, self.ticks)))
+    }
+}
+
+/// `SteppedInterpolationTracker`: the steps something living took since viewers were last told.
+#[derive(Clone, Debug, Default)]
+pub struct Steps {
+    since: u16,
+    started: bool,
+    turns: Vec<([f64; 3], u16)>,
+}
+
+impl Steps {
+    /// `updateTracking`, every tick: it is at `at`, and bounced off something since the last.
+    fn tick(&mut self, at: [f64; 3], bounced: bool) {
+        if std::mem::replace(&mut self.started, true) {
+            self.since = self.since.saturating_add(1);
+        }
+        if bounced && self.since > 0 {
+            self.turns.push((at, std::mem::take(&mut self.since)));
+        }
+    }
+
+    /// What pistons and shulker boxes do clients do by themselves (`applyPredictedMovement`).
+    pub fn shoved(&mut self, d: [f64; 3]) {
+        self.turns.iter_mut().for_each(|t| t.0 = std::array::from_fn(|k| t.0[k] + d[k]));
+    }
+
+    /// `getPositionPath` and `clear`: the way to where it is now. `usual`: the ticks clients
+    /// give a move that says nothing of its time.
+    fn take(&mut self, now: bool, usual: u32) -> Path {
+        let mut turns = std::mem::take(&mut self.turns);
+        // (After a bounce in this very tick the way ends there.)
+        let ticks = match std::mem::take(&mut self.since) {
+            0 => turns.pop().map_or(0, |t| t.1),
+            n => n,
+        };
+        if !now && turns.is_empty() && ticks as u32 == usual {
+            return Path::default();
+        }
+        Path { ticks, now, turns: (!turns.is_empty()).then(|| turns.into()), put: None }
+    }
+
+    fn clear(&mut self) {
+        self.turns.clear();
+        self.since = 0;
+    }
+}
+
 /// One change to a mob that its viewers need to hear about.
 #[derive(Clone, Debug)]
 pub enum MobUpdate {
@@ -60,6 +133,7 @@ pub enum MobUpdate {
         pitch: f32,
         head_yaw: f32,
         on_ground: bool,
+        path: Path,
     },
     /// Turned its head. `at`: where it is and how it stands, which Bedrock is told along with it.
     Head {
@@ -246,6 +320,8 @@ pub struct Tracker {
     pub early: Vec<MobUpdate>,
     /// The equipment changed since the viewers were told (`detectEquipmentUpdates`).
     pub equipment: bool,
+    /// What viewers were told it wears (`lastEquipmentItems`). `None`: nothing at all.
+    pub worn: Option<Box<[ItemStack; slot::COUNT]>>,
     /// The lead was tied, moved to another holder or taken off.
     pub leash: bool,
     /// A Bedrock rider steered it this tick: the rider sees where the server moves it, so it
@@ -253,11 +329,15 @@ pub struct Tracker {
     pub steered: bool,
     /// Boats and minecarts: where it was the last time (`vehicle::bedrock_extras`).
     pub last: [f64; 3],
+    /// Bounced off something since the last tick (`syncPosition`).
+    pub bounced: bool,
+    /// How the living went since viewers were told.
+    pub steps: Steps,
 }
 
 crate::clone_fields!(Tracker {
     base, yaw, pitch, head, vel, ticks, teleport_delay, was_on_ground, was_riding, precise, passengers, force, sync_velocity, started, early,
-    equipment, leash, steered, last,
+    equipment, worn, leash, steered, last, bounced, steps,
 });
 
 impl Tracker {
@@ -275,14 +355,18 @@ impl Tracker {
             was_riding: false,
             precise: false,
             passengers: m.passengers.clone(),
-            force: false,
+            // (One that was loaded or summoned says how it moves in its first tick, `Entity.load`.)
+            force: m.tracker.force,
             sync_velocity: false,
             started: true,
             early: Vec::new(),
             equipment: false,
+            worn: None,
             leash: false,
             steered: false,
             last: m.pos,
+            bounced: false,
+            steps: Steps::default(),
         }
     }
 }
@@ -292,6 +376,27 @@ impl Tracker {
 #[inline]
 fn tracked_pos(m: &Mob) -> [f64; 3] {
     if m.t.is_a(super::types_gen::base::BLOCKATTACHEDENTITY) { super::decor::tracking_pos(m) } else { m.pos }
+}
+
+/// `Entity.sendTeleportTransitionToPlayers`: the types clients move by themselves and those that have
+/// no updates of their own are put there at once; the others go with their next update.
+pub fn teleported(m: &Mob) -> Option<MobUpdate> {
+    use super::types_gen::id;
+    let own = super::projectile::class(m.ty).is_some() || matches!(m.ty, id::END_CRYSTAL | id::AREA_EFFECT_CLOUD | id::LEASH_KNOT);
+    own.then(|| MobUpdate::Move {
+        id: m.id,
+        ty: m.shown_type(),
+        from: m.pos,
+        to: m.pos,
+        pos: true,
+        rot: true,
+        sync: true,
+        yaw: m.yaw,
+        pitch: m.pitch,
+        head_yaw: m.head_yaw,
+        on_ground: m.on_ground,
+        path: Path { put: Some(m.vel), ..Path::default() },
+    })
 }
 
 /// What a new viewer gets (`sendPairingData`).
@@ -308,8 +413,10 @@ pub fn spawn(m: &Mob) -> MobSpawn {
         id: m.id,
         uuid: m.uuid,
         ty: m.shown_type(),
-        pos: t.base,
+        // (`LeashFenceKnotEntity.getAddEntityPacket`: the block it is in.)
+        pos: if m.ty == super::types_gen::id::LEASH_KNOT { t.base.map(f64::floor) } else { t.base },
         vel: m.vel,
+        told_vel: t.vel,
         yaw: t.yaw as f32 * 360.0 / 256.0,
         // The byte is signed: a mob looking up is shown at -14 degrees, not 346 (Bedrock
         // takes the angle as it comes).
@@ -359,9 +466,18 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     let first = m.tracker.ticks == 0;
     out.append(&mut m.tracker.early);
     // `handleEquipmentChanges`: what a mob spawned with came along with it, so only a later
-    // change is sent. Every slot goes (vanilla sends the changed ones; clients end up the same).
-    if std::mem::take(&mut m.tracker.equipment) && m.tracker.ticks > 0 {
-        out.push(MobUpdate::Equipment { id: m.id, slots: body::gear(m).iter().enumerate().map(|(s, item)| (s as u8, item.clone())).collect() });
+    // change is sent: the slots that hold something else.
+    if std::mem::take(&mut m.tracker.equipment) || first {
+        let gear = body::gear(m);
+        if !first {
+            let worn = m.tracker.worn.as_deref();
+            let other = |s: usize, item: &ItemStack| worn.map_or(!item.is_empty(), |w| w[s] != *item);
+            let slots: Vec<_> = gear.iter().enumerate().filter(|(s, i)| other(*s, i)).map(|(s, i)| (s as u8, i.clone())).collect();
+            if !slots.is_empty() {
+                out.push(MobUpdate::Equipment { id: m.id, slots });
+            }
+        }
+        m.tracker.worn = gear.iter().any(|i| !i.is_empty()).then(|| Box::new(gear));
     }
     if m.passengers != m.tracker.passengers {
         m.tracker.passengers = m.passengers.clone();
@@ -369,6 +485,15 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     }
     let cur = tracked_pos(m);
     let interval = m.t.interval;
+    let living = m.t.has(MobType::LIVING);
+    let bounced = std::mem::take(&mut m.tracker.bounced);
+    if living {
+        m.tracker.steps.tick(cur, bounced);
+    } else if bounced {
+        // `UpdateInterval.nextInterval`: viewers are told of it at once.
+        let n = interval as i32;
+        m.tracker.ticks = if interval < i32::MAX as u32 && n > 0 { m.tracker.ticks / n * n + n } else { 0 };
+    }
     let steered = std::mem::take(&mut m.tracker.steered);
     let periodic = steered || (interval < i32::MAX as u32 && interval > 0 && m.tracker.ticks % interval as i32 == 0);
     if m.t.is_a(super::types_gen::base::VEHICLEENTITY) {
@@ -376,7 +501,8 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     } else if m.ty == super::types_gen::id::ARMOR_STAND {
         super::decor::stand::bedrock_extras(m);
     }
-    let data_dirty = m.data.dirty != 0 || (m.attrs.changed & super::attrs::SYNCABLE) != 0;
+    // (Attributes wait for the next update.)
+    let data_dirty = m.data.dirty != 0;
     if m.tracker.force || periodic || data_dirty {
         let yaw_n = pack_degrees(m.yaw);
         let pitch_n = pack_degrees(m.pitch);
@@ -395,10 +521,12 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
                     pitch: m.pitch,
                     head_yaw: m.head_yaw,
                     on_ground: m.on_ground,
+                    path: Path::default(),
                 });
                 m.tracker.yaw = yaw_n;
                 m.tracker.pitch = pitch_n;
             }
+            m.tracker.steps.clear();
             m.tracker.base = cur;
             dirty_data(m, out);
             m.tracker.was_riding = true;
@@ -408,8 +536,10 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
             m.tracker.teleport_delay += 1;
             let d = [cur[0] - m.tracker.base[0], cur[1] - m.tracker.base[1], cur[2] - m.tracker.base[2]];
             let moved = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= 7.6293945E-6f32 as f64;
-            let send_pos = moved || m.tracker.ticks % 60 == 0;
-            let pkt = move_packet(m, cur, yaw_n, pitch_n, send_pos, rot);
+            let arrow = m.t.is_a(super::types_gen::base::ABSTRACTARROW);
+            let send_pos = moved || m.tracker.ticks % 60 == 0 || arrow;
+            let path = if living { m.tracker.steps.take(m.tracker.force, super::types::get(m.shown_type()).interval) } else { Path::default() };
+            let pkt = move_packet(m, cur, path, send_pos, rot || arrow);
             let gliding = m.data.flag(super::types_gen::meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING);
             if m.tracker.force || m.t.has(MobType::DELTAS) || gliding {
                 let v = m.vel;
@@ -458,7 +588,7 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     if m.data.riding_dirty {
         // What only Bedrock shows does not make the entity send its place (vanilla knows
         // nothing of it).
-        dirty_data(m, out);
+        dirty_look(m, out);
     }
     m.tracker.ticks += 1;
     if m.tracker.sync_velocity {
@@ -486,7 +616,7 @@ fn structure_changes(m: &mut Mob, at: [f64; 3], out: &mut Vec<MobUpdate>) {
     m.tracker.teleport_delay = if moved { m.tracker.teleport_delay + 1 } else { 0 };
     m.tracker.was_on_ground = m.on_ground;
     if moved {
-        out.extend(move_packet(m, at, 0, 0, true, false));
+        out.extend(move_packet(m, at, Path::default(), true, false));
         m.tracker.base = at;
     }
     super::decor::moving::changes(m, out);
@@ -520,8 +650,8 @@ fn cart_steps(m: &mut Mob, cur: [f64; 3], yaw_n: u8, pitch_n: u8, rot: bool, out
 }
 
 /// `createMovePacket`.
-fn move_packet(m: &mut Mob, cur: [f64; 3], yaw_n: u8, pitch_n: u8, send_pos: bool, rot: bool) -> Option<MobUpdate> {
-    let mk = |m: &Mob, pos: bool, rot: bool, sync: bool| MobUpdate::Move {
+fn move_packet(m: &mut Mob, cur: [f64; 3], path: Path, send_pos: bool, rot: bool) -> Option<MobUpdate> {
+    let mk = |m: &Mob, pos: bool, rot: bool, sync: bool, path: Path| MobUpdate::Move {
         id: m.id,
         ty: m.shown_type(),
         from: m.tracker.base,
@@ -533,23 +663,28 @@ fn move_packet(m: &mut Mob, cur: [f64; 3], yaw_n: u8, pitch_n: u8, send_pos: boo
         pitch: m.pitch,
         head_yaw: m.head_yaw,
         on_ground: m.on_ground,
+        path,
     };
-    let _ = (yaw_n, pitch_n);
     if m.tracker.precise || m.tracker.teleport_delay > 400 || m.tracker.was_riding || m.tracker.was_on_ground != m.on_ground {
         m.tracker.was_on_ground = m.on_ground;
         m.tracker.teleport_delay = 0;
-        return Some(mk(m, true, true, true));
+        return Some(mk(m, true, true, true, path));
     }
     if send_pos {
-        let enc = |v: f64| (v * 4096.0).round() as i64;
-        let b = m.tracker.base;
-        let d = [enc(cur[0]) - enc(b[0]), enc(cur[1]) - enc(b[1]), enc(cur[2]) - enc(b[2])];
-        if d.iter().any(|&x| !(-32768..=32767).contains(&x)) {
-            return Some(mk(m, true, true, true));
+        if too_far(m.tracker.base, cur, &path) {
+            return Some(mk(m, true, true, true, path));
         }
-        return Some(mk(m, true, rot, false));
+        return Some(mk(m, true, rot, false, path));
     }
-    rot.then(|| mk(m, false, true, false))
+    rot.then(|| mk(m, false, true, false, Path::default()))
+}
+
+/// `VecDeltaCodec.isDeltaTooBig` for any stretch of the way.
+fn too_far(from: [f64; 3], to: [f64; 3], path: &Path) -> bool {
+    let enc = |v: f64| (v * 4096.0 + 0.5).floor() as i64;
+    let far = |a: [f64; 3], b: [f64; 3]| (0..3).any(|k| !(-32768..=32767).contains(&(enc(b[k]) - enc(a[k]))));
+    let mut at = from;
+    path.turns.iter().flatten().any(|t| far(std::mem::replace(&mut at, t.0), t.0)) || far(at, to)
 }
 
 /// What a player's Java viewers were last told: vanilla `ServerEntity` for a player
@@ -568,6 +703,9 @@ pub struct PlayerTracker {
     was_on_ground: bool,
     was_riding: bool,
     started: bool,
+    /// Bounced off something since the last tick (`syncPosition`).
+    pub bounced: bool,
+    steps: Steps,
 }
 
 /// `EntityType.PLAYER` `updateInterval`.
@@ -582,7 +720,9 @@ impl PlayerTracker {
         if !self.started {
             *self = PlayerTracker { base: cur, yaw: yaw_n, pitch: pitch_n, head: yaw_n, was_on_ground: pos.on_ground, started: true, ..Default::default() };
         }
+        self.steps.tick(cur, std::mem::take(&mut self.bounced));
         if self.ticks % PLAYER_UPDATE_INTERVAL == 0 {
+            let path = self.steps.take(false, PLAYER_UPDATE_INTERVAL as u32);
             let mk = |base: [f64; 3], p: bool, r: bool, sync: bool| MobUpdate::Move {
                 id,
                 ty: super::types_gen::id::PLAYER,
@@ -595,6 +735,7 @@ impl PlayerTracker {
                 pitch: pos.pitch,
                 head_yaw: pos.yaw,
                 on_ground: pos.on_ground,
+                path: if p { path.clone() } else { Path::default() },
             };
             let rot = yaw_n != self.yaw || pitch_n != self.pitch;
             if riding {
@@ -614,9 +755,7 @@ impl PlayerTracker {
                     self.teleport_delay = 0;
                     Some(mk(self.base, true, true, true))
                 } else if send_pos {
-                    let enc = |v: f64| (v * 4096.0).round() as i64;
-                    let far = (0..3).any(|k| !(-32768..=32767).contains(&(enc(cur[k]) - enc(self.base[k]))));
-                    Some(if far { mk(self.base, true, true, true) } else { mk(self.base, true, rot, false) })
+                    Some(if too_far(self.base, cur, &path) { mk(self.base, true, true, true) } else { mk(self.base, true, rot, false) })
                 } else {
                     rot.then(|| mk(self.base, false, true, false))
                 };
@@ -646,6 +785,18 @@ impl PlayerTracker {
 
 /// `sendDirtyEntityData`: changed data values and syncable attributes.
 fn dirty_data(m: &mut Mob, out: &mut Vec<MobUpdate>) {
+    let other = dirty_look(m, out);
+    let changed = m.attrs.changed & super::attrs::SYNCABLE;
+    if (changed != 0 || other) && m.t.has(MobType::LIVING) {
+        let list = m.attrs.sync_changed();
+        out.push(MobUpdate::Attributes { id: m.id, list: shown_attributes(m, list) });
+    }
+    m.attrs.changed = 0;
+}
+
+/// The synched data alone. Whether something changed that somebody shown as a person has no
+/// value for.
+fn dirty_look(m: &mut Mob, out: &mut Vec<MobUpdate>) -> bool {
     let riding = m.data.riding_dirty;
     let mut dirty = m.data.take_dirty();
     let person = m.looks_like_a_person();
@@ -658,12 +809,7 @@ fn dirty_data(m: &mut Mob, out: &mut Vec<MobUpdate>) {
         let data = if person { own::person(m) } else { m.data.snapshot() };
         out.push(MobUpdate::Data { id: m.id, data, dirty, health: m.health, max_health: m.max_health() });
     }
-    let changed = m.attrs.changed & super::attrs::SYNCABLE;
-    if (changed != 0 || other) && m.t.has(MobType::LIVING) {
-        let list = m.attrs.sync_changed();
-        out.push(MobUpdate::Attributes { id: m.id, list: shown_attributes(m, list) });
-    }
-    m.attrs.changed = 0;
+    other
 }
 
 #[cfg(test)]
@@ -785,6 +931,31 @@ mod tests {
         assert!(o.iter().all(|u| matches!(u, MobUpdate::Move { pos: false, rot: true, .. } | MobUpdate::Head { .. })) && !o.is_empty());
         // Gets off: absolute position.
         assert!(sync(&step(&mut t, &pos(112.7, -60.0, 0.5, 90.0, true), false)));
+    }
+
+    /// `SteppedInterpolationTracker`: a way is plain when it took as long as clients think, and
+    /// says its time, or where it bounced, when not.
+    #[test]
+    fn steps_on_the_way() {
+        let mut s = Steps::default();
+        let at = |y: f64| [0.0, y, 0.0];
+        s.tick(at(0.0), false);
+        assert_eq!(s.take(false, 3), Path::default());
+        (1..=3).for_each(|y| s.tick(at(y as f64), false));
+        assert_eq!(s.take(false, 3), Path::default());
+        // Told early, as when it changed its look.
+        s.tick(at(4.0), false);
+        assert_eq!(s.take(false, 3), Path { ticks: 1, now: false, turns: None, put: None });
+        // Thrown: at once, whatever it took.
+        (5..=7).for_each(|y| s.tick(at(y as f64), false));
+        assert_eq!(s.take(true, 3), Path { ticks: 3, now: true, turns: None, put: None });
+        // Down, off the ground and up again.
+        [(1.0, false), (0.5, true), (0.8, false)].into_iter().for_each(|(y, b)| s.tick(at(y), b));
+        assert_eq!(s.take(false, 3), Path { ticks: 1, now: false, turns: Some([(at(0.5), 2)].into()), put: None });
+        // Off the ground in the tick it is told.
+        [1.0, 0.9].into_iter().for_each(|y| s.tick(at(y), false));
+        s.tick(at(0.5), true);
+        assert_eq!(s.take(false, 3), Path::default());
     }
 
     #[test]

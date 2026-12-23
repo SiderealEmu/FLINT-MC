@@ -1087,7 +1087,8 @@ impl Sim {
         // so do mannequins (map makers pose them with /data merge).
         let inert = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
         // Which wall it hangs on and the like only comes with the spawn packet.
-        let stays = m.b.spawn_data(&m) == old.b.spawn_data(old) && !m.t.is_a(mob::types_gen::base::BLOCKATTACHEDENTITY);
+        let hangs = |m: &Mob| mob::decor::hang(m).map(|h| h.pos);
+        let stays = m.b.spawn_data(&m) == old.b.spawn_data(old) && hangs(&m) == hangs(old);
         if inert {
             mob::decor::display::carry_over(old, &mut m);
         } else if !stays {
@@ -1322,8 +1323,11 @@ impl Sim {
         }
         // `LivingEntity.take`: the item flies to the mob on every client.
         self.broadcast(Event::TakeItem { collector: id, item, count: taken, orb: None });
-        match self.entities.get(&item) {
-            Some(e) if matches!(&e.body, Body::Item { stack, .. } if !stack.is_empty()) => self.broadcast(Event::EntityChanged(e.snapshot(item))),
+        match self.entities.get_mut(&item) {
+            Some(e) if matches!(&e.body, Body::Item { stack, .. } if !stack.is_empty()) => {
+                let snap = e.changed(item);
+                self.broadcast(Event::EntityChanged(snap));
+            }
             _ => {
                 self.remove_light(item);
                 self.broadcast(Event::EntitiesRemoved(vec![item]));
@@ -2737,7 +2741,9 @@ impl Sim {
             self.push_light(id, d);
         } else {
             let world = self.world.clone();
-            self.with_mob_cx(id, d.unwrap_or_default(), |m, cx| mob::motion::piston_move(m, cx, d, |m| super::projectile::arrow_moved(&world, m)));
+            let arrow = self.mobs.list.get(&id).filter(|m| mob::projectile::proj(m).is_some());
+            let solids = arrow.map_or_else(Vec::new, |m| self.solids_in_box(&super::projectile::arrow_tip(m).inflate(0.6, 0.6, 0.6)));
+            self.with_mob_cx(id, d.unwrap_or_default(), |m, cx| mob::motion::piston_move(m, cx, d, |m| super::projectile::arrow_moved(&world, &solids, m)));
         }
     }
 
@@ -2781,9 +2787,7 @@ impl Sim {
         let mut out = Vec::new();
         let r = {
             let m = self.mobs.list.get_mut(&id)?;
-            let r = f(m, &mut env.cx(&region, &scene, &mut out));
-            m.mark_moved();
-            r
+            f(m, &mut env.cx(&region, &scene, &mut out))
         };
         drop(scene);
         self.run_mob_actions(&env, &region, out);
@@ -2802,6 +2806,7 @@ impl Sim {
         if let Some(e) = self.entities.get_mut(&id) {
             e.vel = vel;
             e.sent_vel = [f64::INFINITY; 3];
+            e.told.due = true;
         } else if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| m.ty != mob::types_gen::id::SHULKER) {
             // (`Shulker.setDeltaMovement` does nothing.)
             m.vel = vel;

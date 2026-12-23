@@ -2188,13 +2188,12 @@ impl Play {
             b.var(e.id);
             b.uuid(&e.uuid);
             b.var(ty);
-            b.f64_be(e.pos[0]);
-            b.f64_be(e.pos[1]);
-            b.f64_be(e.pos[2]);
-            b.lp_vec3(e.vel);
-            b.u8(0);
-            b.u8(0);
-            b.u8(0);
+            // Where viewers were last told it is: its moves are told from there.
+            e.java.pos.iter().for_each(|c| b.f64_be(*c));
+            b.lp_vec3(e.java.vel);
+            b.u8(angle(e.java.pitch));
+            b.u8(angle(e.java.yaw));
+            b.u8(0); // no head
             b.var(spawn_data);
         });
         self.entity_data(e, false);
@@ -2206,7 +2205,15 @@ impl Play {
         let falling = matches!(e.kind, EntityKind::FallingBlock(_));
         let gravity_value = changed || e.no_gravity;
         let (flags, look) = (e.java_flags(), e.look.as_deref());
-        if falling && !gravity_value && flags == 0 && look.is_none() {
+        let (usual_fuse, usual_block) = match e.kind {
+            EntityKind::Tnt { fuse, state } => {
+                let block = crate::data::blocks::registry().block_of(state);
+                (fuse == 80, block.name == "tnt" && block.default == state)
+            }
+            _ => (true, true),
+        };
+        let usual = falling || matches!(e.kind, EntityKind::Tnt { .. }) && usual_fuse && usual_block;
+        if usual && !gravity_value && flags == 0 && look.is_none() {
             return;
         }
         self.c.send(cb::SET_ENTITY_DATA, |b| {
@@ -2241,26 +2248,30 @@ impl Play {
                 b.var(ser::BOOLEAN);
                 b.bool(e.no_gravity);
             }
-            if !falling {
-                b.u8(8);
-            }
             match &e.kind {
                 EntityKind::Item(s) => {
+                    b.u8(8);
                     b.var(ser::ITEM_STACK);
                     s.write_java_plain(b);
                 }
                 EntityKind::Xp(v) => {
+                    b.u8(8);
                     b.var(ser::INT);
                     b.var(*v as i32);
                 }
                 EntityKind::FallingBlock(_) => {}
                 EntityKind::Tnt { fuse, state } => {
                     // Data 8 is the fuse, 9 the block it shows (`PrimedTnt`).
-                    b.var(ser::INT);
-                    b.var(*fuse);
-                    b.u8(9);
-                    b.var(ser::BLOCK_STATE);
-                    b.var(shown(*state) as i32);
+                    if changed || !usual_fuse {
+                        b.u8(8);
+                        b.var(ser::INT);
+                        b.var(*fuse);
+                    }
+                    if changed || !usual_block {
+                        b.u8(9);
+                        b.var(ser::BLOCK_STATE);
+                        b.var(shown(*state) as i32);
+                    }
                 }
             }
             b.u8(0xff);
@@ -2996,7 +3007,7 @@ impl Play {
                     // Shown since its last position update: the shared base is not the one
                     // this client got with the player, so it gets an absolute position once.
                     if !self.fresh_players.is_empty()
-                        && let MobUpdate::Move { pos, sync, to, yaw, pitch, on_ground, .. } = u
+                        && let MobUpdate::Move { pos, sync, to, yaw, pitch, head_yaw, on_ground, .. } = u
                         && (*pos || *sync)
                         && self.fresh_players.remove(&id)
                         && !sync
@@ -3010,7 +3021,7 @@ impl Play {
                             b.f64_be(to[2]);
                             b.f32_be(*yaw);
                             b.f32_be(*pitch);
-                            b.f32_be(*yaw);
+                            b.f32_be(*head_yaw);
                             b.bool(*on_ground);
                         });
                         continue;
@@ -3266,27 +3277,17 @@ impl Play {
                 }
             }
             Event::EntitySpawned(e) => self.spawn_entity(e),
-            Event::EntitiesMoved(list) => {
-                for (id, pos, vel) in list {
-                    if !self.entities.contains(id) {
-                        continue;
+            Event::EntitiesMoved(_) => {} // for Bedrock
+            Event::LightUpdates(list) => {
+                let threshold = self.c.wr.threshold();
+                let wire = list.wire.get_or_init(|| super::mobs::updates(list, threshold));
+                let (mut run, mut shown) = (0..0, self.entities.walk());
+                for (i, u) in list.iter().enumerate() {
+                    if shown(u.id()) {
+                        self.c.wr.shared(wire, i, &mut run);
                     }
-                    self.c.send(cb::ENTITY_POSITION_SYNC, |b| {
-                        b.var(*id);
-                        b.var(0);
-                        b.f64_be(pos[0]);
-                        b.f64_be(pos[1]);
-                        b.f64_be(pos[2]);
-                        b.f32_be(0.0);
-                        b.f32_be(0.0);
-                        b.f32_be(0.0);
-                        b.bool(false);
-                    });
-                    self.c.send(cb::SET_ENTITY_MOTION, |b| {
-                        b.var(*id);
-                        b.lp_vec3(*vel);
-                    });
                 }
+                self.c.wr.end_shared(wire, &mut run);
             }
             Event::Riders { vehicle, riders } => {
                 if self.entities.contains(vehicle) || self.mobs.contains(vehicle) {
@@ -3903,7 +3904,7 @@ impl Play {
                 self.update_chunks(true);
                 self.teleport();
             }
-            Event::Explosion { center, radius, blocks, small, blast } => {
+            Event::Explosion { center, radius, blocks, small, blast, silent } => {
                 // Vanilla ServerLevel.explode: ClientboundExplodePacket with the caller's
                 // particles and sound (TNT's, a wind charge's) and Level's block particle list
                 // (none for wind charges).
@@ -3916,8 +3917,9 @@ impl Play {
                         let particle = if *small { &own.small } else { &own.large };
                         b.bool(particle.is_some());
                         particle.iter().for_each(|p| b.extend_from_slice(&p.java));
-                        b.bool(own.sound.is_some());
-                        if let Some(s) = &own.sound {
+                        let sound = own.sound.as_ref().filter(|_| !*silent);
+                        b.bool(sound.is_some());
+                        if let Some(s) = sound {
                             match s.strip_prefix("minecraft:") {
                                 Some(s) => sounds::put_sound(b, s),
                                 None => {
@@ -3949,8 +3951,10 @@ impl Play {
                     b.i32_be(blocks);
                     b.bool(true);
                     b.var(big);
-                    b.bool(true);
-                    sounds::put_sound(b, sound.trim_start_matches("minecraft:"));
+                    b.bool(!*silent);
+                    if !*silent {
+                        sounds::put_sound(b, sound.trim_start_matches("minecraft:"));
+                    }
                     let list: &[(i32, f32)] = if block_particles { &[(poof, 0.5), (smoke, 1.0)] } else { &[] };
                     b.var(list.len() as i32);
                     for &(p, scaling) in list {

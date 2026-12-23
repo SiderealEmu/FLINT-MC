@@ -163,11 +163,17 @@ impl Sim {
         if mob::kinds::villager::trading(m).is_some() {
             self.stop_trading(id);
         }
+        let sat = self.place_of(id);
         if !as_rider {
             self.stop_riding(id);
         }
         if trip.dim == self.dim() {
-            self.travel_here(id, trip);
+            // Steps from where it is count from where it got off.
+            let mut trip = *trip;
+            if let (Some(sat), Some(now)) = (sat, self.place_of(id)) {
+                (0..3).filter(|&a| trip.near[a]).for_each(|a| trip.pos[a] += now.pos[a] - sat.pos[a]);
+            }
+            self.travel_here(id, &trip, as_rider);
             return Some(id);
         }
         self.travel_away(id, trip)
@@ -259,7 +265,7 @@ impl Sim {
     }
 
     /// `teleportSameDimension` for a mob, with everything on it.
-    fn travel_here(&mut self, id: i32, trip: &Trip) {
+    fn travel_here(&mut self, id: i32, trip: &Trip, as_rider: bool) {
         let Some(at) = self.place_of(id) else { return };
         for r in self.passengers_of(id) {
             if let Some(ra) = self.place_of(r) {
@@ -268,10 +274,13 @@ impl Sim {
         }
         let Some(m) = self.mobs.list.get_mut(&id) else { return };
         arrive(m, trip);
-        m.mark_moved();
+        let put = if as_rider { None } else { mob::track::teleported(m) };
         let steered = m.controller.filter(|_| !m.controlled_by_mob);
         let pos = m.pos;
         let kind = m.ty;
+        if let Some(put) = put {
+            self.broadcast(Event::MobUpdates(vec![put].into()));
+        }
         self.reseat_riders_of(id);
         self.hold(trip, pos);
         self.pearl_arrived(kind, pos);
@@ -387,6 +396,7 @@ impl Sim {
             e.wet = Default::default();
             (e.support, e.no_blocks, e.no_physics, e.following) = (None, false, false, None);
             e.stuck = [0.0; 3];
+            e.track_from_here();
             self.item_index.0 = u64::MAX;
             self.broadcast(Event::EntitiesRemoved(vec![id]));
             self.watchers_along(id, trip);
@@ -400,7 +410,7 @@ impl Sim {
             }
         } else {
             if !as_rider {
-                self.broadcast(Event::EntitiesMoved(vec![(id, trip.pos, vel)]));
+                self.light_teleported(id);
             }
             self.reseat_riders_of(id);
         }
@@ -489,7 +499,9 @@ impl Sim {
         let Some(trip) = self.mob_exit(m, kind, at) else { return false };
         if trip.dim == self.dim() {
             arrive(m, &trip);
-            m.mark_moved();
+            if let Some(put) = mob::track::teleported(m) {
+                self.broadcast(Event::MobUpdates(vec![put].into()));
+            }
             self.hold(&trip, m.pos);
             self.pearl_arrived(m.ty, m.pos);
             return false;

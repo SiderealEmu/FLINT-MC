@@ -532,24 +532,33 @@ impl Data {
         self.byte(id) & bit != 0
     }
 
-    /// A snapshot to hand to connections.
-    /// Take the values of `new`, a fresh copy of the same entity: what differs is dirty.
-    pub fn become_like(&mut self, new: &Data) {
-        for (i, v) in new.cur.vals.iter().enumerate() {
-            self.set(i as u8, v.clone());
+    /// Take what reading `new` out of changed data set differently than reading `same` out of
+    /// its own data did; the rest is not saved and goes on as it was.
+    pub fn become_like(&mut self, new: &Data, same: &Data) {
+        for (i, (v, was)) in new.cur.vals.iter().zip(&same.cur.vals).enumerate() {
+            match (v, was, self.get(i as u8)) {
+                _ if v == was => {}
+                (Value::Byte(v), Value::Byte(was), Value::Byte(now)) => {
+                    let v = now ^ was ^ v; // (Many are flags.)
+                    self.set(i as u8, Value::Byte(v));
+                }
+                _ => self.set(i as u8, v.clone()),
+            }
         }
         // What only Bedrock hears of.
-        let mut own = (*self.cur).clone();
+        let mut own = (*same.cur).clone();
         own.vals.clone_from(&new.cur.vals);
         own.set = new.cur.set;
         if own != *new.cur {
-            let set = self.cur.set;
-            self.cur = new.cur.clone();
-            Arc::make_mut(&mut self.cur).set = set;
+            let mut cur = (*new.cur).clone();
+            cur.vals.clone_from(&self.cur.vals);
+            cur.set = self.cur.set;
+            self.cur = Arc::new(cur);
             self.riding_dirty = true;
         }
     }
 
+    /// A snapshot to hand to connections.
     pub fn snapshot(&self) -> Arc<Synced> {
         self.cur.clone()
     }

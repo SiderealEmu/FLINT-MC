@@ -41,6 +41,7 @@ pub mod lightning;
 pub mod crystal;
 pub mod fangs;
 pub mod decor;
+mod defaults;
 pub mod ominous;
 pub mod own;
 pub mod errand;
@@ -1845,7 +1846,8 @@ impl Mob {
         }
         m.head_yaw = m.yaw;
         m.body_yaw = m.yaw;
-        m.data.set_int(meta::ENTITY_AIR_SUPPLY, 300);
+        m.data.define(meta::ENTITY_AIR_SUPPLY, data::Value::Int(b.max_air(&m)));
+        defaults::define(&mut m.data, t, ty);
         if t.has(MobType::LIVING) {
             m.data.set_float(meta::LIVING_ENTITY_HEALTH, health);
         }

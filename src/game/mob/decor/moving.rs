@@ -611,6 +611,7 @@ pub fn show_parts(m: &Mob, out: &mut Vec<MobSpawn>) {
             ty: m.ty,
             pos: m.tracker.base,
             vel: [0.0; 3],
+            told_vel: [0.0; 3],
             yaw: 0.0,
             pitch: 0.0,
             head_yaw: 0.0,

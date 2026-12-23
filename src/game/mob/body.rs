@@ -546,6 +546,7 @@ pub fn show(m: &Mob, out: &mut Vec<MobSpawn>) {
             ty: id::ITEM_DISPLAY,
             pos: m.tracker.base,
             vel: [0.0; 3],
+            told_vel: [0.0; 3],
             yaw: b.yaw as f32 * 360.0 / 256.0,
             pitch: 0.0,
             head_yaw: 0.0,
@@ -598,6 +599,7 @@ impl Body {
                     pitch: 0.0,
                     head_yaw: 0.0,
                     on_ground: false,
+                    path: Default::default(),
                 }));
             }
             let look = look(m);

@@ -43,7 +43,7 @@ pub const BEDROCK_PLACE: i32 = 1063;
 const BEDROCK_SPLINTERS: i32 = 2017;
 
 /// The six poses in saving order: (save key, synced data id, default angles).
-const POSES: [(&str, u8, [f32; 3]); 6] = [
+pub const POSES: [(&str, u8, [f32; 3]); 6] = [
     ("Head", meta::ARMOR_STAND_HEAD_POSE, [0.0, 0.0, 0.0]),
     ("Body", meta::ARMOR_STAND_BODY_POSE, [0.0, 0.0, 0.0]),
     ("LeftArm", meta::ARMOR_STAND_LEFT_ARM_POSE, [-10.0, 0.0, -10.0]),

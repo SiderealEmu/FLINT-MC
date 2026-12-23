@@ -313,7 +313,11 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
     m.seen_by = read_seen_by(c);
     m.unsaved = read_unsaved(c);
     m.old_pos = pos;
-    m.vel = read_motion(c);
+    m.tracker.force = true;
+    // (`Shulker.setDeltaMovement` does nothing.)
+    if m.ty != super::types_gen::id::SHULKER {
+        m.vel = read_motion(c);
+    }
     if let Some(r) = c.numbers::<2>("Rotation") {
         let [y, p] = r.map(|v| if (v as f32).is_finite() { v as f32 } else { 0.0 });
         (m.old_yaw, m.head_yaw, m.body_yaw) = (y, y, y);
@@ -398,9 +402,18 @@ pub fn keep_unread(old: &Mob, c: &mut Compound) {
 /// the data and takes the place of `old`. What is not in the data goes on as it was, and the
 /// viewers hear of what changed, nothing else.
 pub fn carry_on(mut old: Mob, new: &mut Mob) {
+    // What its kind keeps, if the data says nothing new of that.
+    if !matches!(old.kind, super::kinds::Kind::None) {
+        let said = save(new);
+        let read = std::mem::replace(&mut new.kind, old.kind.clone());
+        if save(new) != said {
+            new.kind = read;
+        }
+    }
+    let same = load(&save(&old), old.id).map_or_else(|| super::data::Data::new(new.ty), |m| m.data);
     new.data = {
         let mut data = std::mem::replace(&mut old.data, super::data::Data::new(new.ty));
-        data.become_like(&new.data);
+        data.become_like(&new.data, &same);
         data
     };
     new.attrs.told_like(&old.attrs);
@@ -411,7 +424,7 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
     new.tracker.equipment |= new.equipment != old.equipment;
     new.equipment_dirty = old.equipment_dirty;
     new.tracker.leash |= new.leash.as_ref().and_then(|l| l.holder()) != old.leash.as_ref().and_then(|l| l.holder());
-    new.tracker.force |= new.pos != old.pos;
+    new.tracker.force = true;
     new.viewers = std::mem::take(&mut old.viewers);
     new.rng = old.rng.clone();
     if new.ty != super::types_gen::id::AREA_EFFECT_CLOUD {

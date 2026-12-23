@@ -409,8 +409,8 @@ pub fn snap(m: &mut Mob) {
 /// What clients are told its position is (`trackingPosition`): the block's corner, from
 /// which they work the box out themselves.
 pub fn tracking_pos(m: &Mob) -> [f64; 3] {
-    if m.ty == id::CUSHION {
-        // A cushion is sent where it is (it has no `trackingPosition` of its own).
+    if m.ty == id::CUSHION || m.ty == id::LEASH_KNOT {
+        // These are sent where they are (they have no `trackingPosition` of their own).
         return m.pos;
     }
     match hang(m) {

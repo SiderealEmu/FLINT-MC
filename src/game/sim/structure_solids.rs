@@ -421,6 +421,7 @@ impl Crate {
             pitch: 0.0,
             head_yaw: 0.0,
             on_ground: false,
+            path: Default::default(),
         });
         self.at = to;
     }

@@ -146,7 +146,7 @@ impl Sim {
             return false;
         }
         m.removed = true;
-        self.bullet_breaks(m.pos);
+        self.bullet_breaks(m.id, m.pos, m.silent);
         true
     }
 

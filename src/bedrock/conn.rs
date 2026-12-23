@@ -3667,7 +3667,7 @@ impl Conn {
             Event::SeatsMoved(seats) => self.seats_moved(seats),
             Event::Riders { .. } => {} // `SeatsMoved` is what this edition gets
             Event::MountEffect { .. } => {} // for Java
-            Event::Explosion { center, radius: _, blocks: _, small, blast } => self.explosion(*center, *small, *blast),
+            Event::Explosion { center, small, blast, silent, .. } => self.explosion(*center, *small, *blast, *silent),
             Event::Impulse(v) => self.velocity_event(self.id, *v),
             Event::Together(list) => list.iter().for_each(|e| self.event(e)),
             Event::Stamp(_) | Event::ShoveNobody(_) => {} // Java only
