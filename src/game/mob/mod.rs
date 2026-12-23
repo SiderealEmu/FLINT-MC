@@ -918,6 +918,10 @@ pub enum Action {
         pos: [i32; 3],
         by: i32,
     },
+    /// A mob dies: what it drops from here to its `Died` belongs together (plugins are asked).
+    Dying {
+        id: i32,
+    },
     /// `LivingEntity.die`: the death is heard (`GameEvent.ENTITY_DIE`), and its experience
     /// (`xp`, 0 when the mob gives none) drops as orbs if `drop`, unless a sculk catalyst
     /// that heard it takes it.

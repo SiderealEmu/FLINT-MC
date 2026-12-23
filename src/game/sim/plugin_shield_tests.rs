@@ -23,6 +23,7 @@ fn shield(name: &str, spec: ShieldSpec) -> (String, pl::CustomItem) {
         repaired_by: None,
         enchanting: None,
         in_hand: None,
+        traits: None,
     };
     ("gems".to_string(), item)
 }

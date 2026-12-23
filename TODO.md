@@ -753,9 +753,17 @@ side ([guide](plugin-sdk/README.md)).
   things a block drops only now and then. Tested with scripted clients of both editions.
 - [x] Plugin plants two blocks high, and plants that bone meal turns into others or makes more
   of. Tested with scripted clients of both editions.
+- [x] Plugin items that burn as fuel, go into composters, stay in the crafting grid (moulds,
+  hammers) or leave a bowl, with a description, a rarity and safety from lava.
+  Tested with scripted clients of both editions.
+- [x] Plugins decide what a block, a mob or a dying player leaves behind (items bound to their
+  owner, gravestones), and where trees may not grow. Tested with scripted clients of both editions.
 - [x] Recipes that ask for a tag take plugins' items in it (a plugin's planks make sticks and
   chests). Tested with scripted clients of both editions.
-- [ ] SDKs and tested examples for languages other than Rust
+- [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,
+  `async`/`await`, an example and a guide ([page](plugin-sdk/js/README.md)). Tested with scripted
+  clients of both editions.
+- [ ] SDKs and tested examples for more languages (C#, Go, Python)
 
 ## Performance
 

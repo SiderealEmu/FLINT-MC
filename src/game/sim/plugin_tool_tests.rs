@@ -23,6 +23,7 @@ fn item(name: &str, behaviour: ItemBehaviour) -> pl::CustomItem {
         repaired_by: None,
         enchanting: None,
         in_hand: None,
+        traits: None,
     }
 }
 

@@ -47,6 +47,8 @@
 # With the bakery plugin (plugin-sdk/examples/bakery) too, it looks after the plugins as an
 # owner does: what needs what, /plugins check, off and on, and, when FLINT_RESTART holds a
 # command that starts the server again with the same world, a plugin that is away for a while.
+# With the fortune plugin (plugin-sdk/js/examples/fortune), which is written in JavaScript, it
+# eats a cookie, reads the paper in it and writes one.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
 # table of plugin blocks while it joins, the mod answers it, and then digs them itself.
 #
@@ -54,7 +56,7 @@
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
-# The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, scout, worlds and care;
+# The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, scout, worlds, fortune and care;
 # all of them when none is named (beetle and cart are pieces of gems). Each needs only what it names, so with a server each they can run at the same time.
 import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
@@ -213,8 +215,24 @@ def patch(raw):
         elif t == 0: out['custom_data'], j = nbt(raw, j + 1, raw[j])
         elif t == 26: out['use_cooldown'], j = use_cooldown(raw, j)
         else:
-            out['?'] = t; break
+            known = good_for(raw, j, t, out)
+            if known is None: out['?'] = t; break
+            j = known
     return out
+
+def good_for(d, j, t, out):
+    """The components that say what an item is good for and how rare it is, into `out`; the
+    index after it, or None for any other component."""
+    if t == 12: r, j = rvi(d, j); out['rarity'] = ('common', 'uncommon', 'rare', 'epic')[r]
+    elif t == 25:   # what is left after eating it: an item, how many, and no components
+        item, j = rvi(d, j); n, j = rvi(d, j); add, j = rvi(d, j); rem, j = rvi(d, j)
+        if add or rem: raise ValueError('a remainder with components')
+        out['use_remainder'] = (item, n)
+    elif t == 27: out['damage_resistant'], j = holder_set(d, j)
+    elif t == 85: out['compostable'] = struct.unpack('>i', d[j+1:j+5])[0]; j += 5
+    elif t == 86: out['cooking_fuel'] = (struct.unpack('>i', d[j+1:j+5])[0], struct.unpack('>f', d[j+6:j+10])[0]); j += 10
+    else: return None
+    return j
 
 def use_cooldown(d, j):
     """Seconds, and the cooldown group an item shares with others of its kind."""
@@ -762,13 +780,13 @@ def gems(op, user, out, host, port):
     carrier = item_id('recovery_compass')
     wand, ruby = op.slots.get((0, 36)), op.slots.get((0, 37))
     wp, rp = patch(op.comps.get((0, 36), b'\0\0')), patch(op.comps.get((0, 37), b'\0\0'))
-    expect(wand == (carrier, 1) and wp == {'item_model': 'gems:wand', 'item_name': 'Magic Wand', 'max_stack_size': 1, 'glint': True, 'custom_data': {'flint:item': 'gems:wand'}, 'use_cooldown': (0.05, 'gems:wand')},
+    expect(wand == (carrier, 1) and wp == {'item_model': 'gems:wand', 'item_name': 'Magic Wand', 'max_stack_size': 1, 'glint': True, 'custom_data': {'flint:item': 'gems:wand'}, 'use_cooldown': (0.05, 'gems:wand'), 'rarity': 'common'},
            f'the wand arrives with its model, name, stack size of 1 and glint ({wand}, {wp})')
-    expect(ruby == (carrier, 8) and rp == {'item_model': 'gems:ruby', 'item_name': 'Ruby', 'custom_data': {'flint:item': 'gems:ruby'}, 'use_cooldown': (0.05, 'gems:ruby')}, f'the rubies arrive as one stack with their model and name ({ruby}, {rp})')
+    expect(ruby == (carrier, 8) and rp == {'item_model': 'gems:ruby', 'item_name': 'Ruby', 'custom_data': {'flint:item': 'gems:ruby'}, 'use_cooldown': (0.05, 'gems:ruby'), 'rarity': 'common'}, f'the rubies arrive as one stack with their model and name ({ruby}, {rp})')
     ore, block = op.slots.get((0, 38)), op.slots.get((0, 39))
     op_, bp = patch(op.comps.get((0, 38), b'\0\0')), patch(op.comps.get((0, 39), b'\0\0'))
-    expect(ore == (carrier, 4) and op_ == {'item_model': 'gems:ruby_ore', 'item_name': 'Ruby Ore', 'custom_data': {'flint:item': 'gems:ruby_ore'}, 'use_cooldown': (0.05, 'gems:ruby_ore')}
-           and block == (carrier, 4) and bp == {'item_model': 'gems:ruby_block', 'item_name': 'Block of Ruby', 'custom_data': {'flint:item': 'gems:ruby_block'}, 'use_cooldown': (0.05, 'gems:ruby_block')},
+    expect(ore == (carrier, 4) and op_ == {'item_model': 'gems:ruby_ore', 'item_name': 'Ruby Ore', 'custom_data': {'flint:item': 'gems:ruby_ore'}, 'use_cooldown': (0.05, 'gems:ruby_ore'), 'rarity': 'common'}
+           and block == (carrier, 4) and bp == {'item_model': 'gems:ruby_block', 'item_name': 'Block of Ruby', 'custom_data': {'flint:item': 'gems:ruby_block'}, 'use_cooldown': (0.05, 'gems:ruby_block'), 'rarity': 'common'},
            f'the blocks arrive as items with their model and name ({ore}, {op_}, {block}, {bp})')
     r = list(op.run('gems count'))
     expect(any('You hold 8 rubies' in x for x in r), f'the plugin finds its items in an inventory by id ({r})')
@@ -867,6 +885,7 @@ def gems(op, user, out, host, port):
     wind_rose(op)
     plants(op)
     trees(op)
+    used_up(op)
 
     # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
@@ -1857,6 +1876,54 @@ def trees(op):
     expect(passed(op, 'if items block %d %d %d container.2 minecraft:charcoal' % oven), 'and a furnace makes charcoal of a ruby log')
     op.run('fill %d %d %d %d %d %d minecraft:air' % (x - 6, fy, z - 9, x + 9, fy + 20, z + 10))
     op.run('kill @e[type=item]'); op.run('clear')
+
+def used_up(op):
+    """What a plugin's items are good for (API 0.70): the ruby crown says what it is and lava
+    spares it, a ruby sapling burns, ruby leaves go into a composter, the ruby pickaxe stays in
+    the crafting grid and wears, and the tonic leaves its bottle."""
+    x, fy, z = 110, int(round(op.pos[1])), 150
+    here = lambda at, block: passed(op, 'if block %d %d %d %s' % (*at, block))
+    at = (x + 2, fy, z)
+    op.run('gamemode survival'); op.run('tp PlugOp %d.5 %d %d.5 -90 30' % (x, fy, z), 0.5); op.run('clear')
+    op.run('give PlugOp gems:ruby_crown', 0.4)
+    got = [item_at(op, 0, k) for k in range(36, 45)]
+    crown = next((s[2] for s in got if s[2].get('item_model') == 'gems:ruby_crown'), {})
+    expect(crown.get('rarity') == 'epic' and crown.get('damage_resistant') == 'minecraft:is_fire' and crown.get('lore') == ['Fit for a king of the hill.', '§cOpen at the top: no shade.'],
+           f'the crown comes with two lines, a rare name and nothing to fear from fire ({crown})')
+
+    # Shift-clicked, a sapling goes where fuel goes, and the furnace lights.
+    op.run('clear'); op.run('setblock %d %d %d minecraft:furnace' % at)
+    op.run('item replace block %d %d %d container.0 with minecraft:raw_iron 4' % at)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_sapling 2')
+    op.use_on(*at, 1); op.pump(0.4); op.click(30, 0, 1); op.pump(0.4); op.close()
+    lit = here(at, 'minecraft:furnace[lit=true]')
+    left = passed(op, 'if items block %d %d %d container.1 gems:ruby_sapling' % at)
+    expect(lit and left, f'a ruby sapling is fuel: the furnace burns one of two ({lit}, {left})')
+
+    op.run('setblock %d %d %d minecraft:composter' % at)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_leaves 3')
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2); op.use_on(*at, 1); op.pump(0.4)
+    layer, said = here(at, 'minecraft:composter[level=1]'), list(op.run('clear PlugOp gems:ruby_leaves 0'))
+    expect(layer and any('Found 2 matching' in t for t in said), f'ruby leaves go into a composter ({layer}, {said})')
+
+    # Two lots of ore split with one pickaxe: it stays in its place and is worn by eight each time.
+    op.run('clear'); op.run('setblock %d %d %d minecraft:crafting_table' % at)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_pickaxe'); op.run('item replace entity PlugOp hotbar.1 with gems:ruby_ore 2')
+    op.use_on(*at, 1); op.pump(0.4)
+    for slot in (37, 1, 38, 2): op.click(slot)
+    op.pump(0.3); makes = op.slot(0)
+    op.click(0, 0, 1); op.pump(0.4); grid = [op.slot(k) for k in (0, 1, 2)]
+    op.close()
+    worn = passed(op, 'if items entity PlugOp container.* minecraft:recovery_compass[minecraft:damage=16]')
+    said = list(op.run('clear PlugOp gems:ruby 0'))
+    carrier = item_id('recovery_compass')
+    expect(makes == (carrier, 2) and grid[1] == (carrier, 1) and not grid[0][1] and not grid[2][1] and worn and any('Found 4 matching' in t for t in said),
+           f'the ruby pickaxe splits ore in the grid, stays there and wears ({makes}, {grid}, {worn}, {said})')
+
+    op.run('clear'); op.run('item replace entity PlugOp hotbar.0 with gems:ruby_tonic')
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2); op.use_item(0, 0); op.pump(2.2)
+    expect(passed(op, 'if items entity PlugOp hotbar.0 minecraft:glass_bottle'), 'the bottle is left of the tonic')
+    op.run('setblock %d %d %d minecraft:air' % at); op.run('clear'); op.run('effect clear PlugOp'); op.run('gamemode creative')
 
 def land(op):
     """Newly made land has the plugin's ore in it, where the plugin says."""
@@ -3856,6 +3923,7 @@ def stack_at(d, j):
             out['enchantments' if t == 13 else 'stored_enchantments'] = have
         elif t == 19: out['repair_cost'], j = rvi(d, j)
         elif t == 33: out['repairable'], j = holder_set(d, j)
+        elif t in (12, 25, 27, 85, 86): j = good_for(d, j, t, out)
         elif t == 43: out['block_transformer'], j = rvi(d, j)
         elif t == 32:
             slot_, j = rvi(d, j)
@@ -5393,6 +5461,48 @@ def hunt(op, user, out):
            f'/hunt stop shows the real blocks again ({r}, {ended})')
     op.run('clear'); user.pump(0.2)
 
+def fortune(op, user):
+    """The example written in JavaScript: an item with a recipe, a command with its completion, a
+    form the plugin waits for, its database, its store, and a paper that is read a second later."""
+    ate = lambda: next((int(m[1]) for l in op.run('fortune eaters') for m in [re.search(r'PlugOp§r ate (\d+)', l)] if m), 0)
+    before = ate()
+    op.run('gamemode survival'); op.run('clear')
+    op.run('fortune', 0.6)
+    at = next((k for k in range(36, 45) if item_at(op, 0, k)[2].get('custom_data', {}).get('flint:item') == 'fortune:cookie'), None)
+    expect(at is not None and item_at(op, 0, at)[1] == 4, f'a plugin in JavaScript hands out its own item ({at})')
+    if at is None: return
+    op.send(54, struct.pack('>h', at - 36)); op.pump(0.2)
+    op.chat.clear(); op.use_item(0, 0); op.pump(1.1)
+    early, left = [l for l in op.chat if l.startswith('§o')], item_at(op, 0, at)[1]
+    op.pump(1.4)
+    late = [l for l in op.chat if l.startswith('§o')]
+    expect(left == 3 and not early and len(late) == 1 and re.match(r'§o".+"$', late[0]), f'whoever eats it reads their fortune a second later ({left}, {early}, {late})')
+    after = ate()
+    expect(after == before + 1, f'its database counts who ate how many ({before}, {after})')
+    r = user.run('fortune', 0.5)
+    expect(any('Bake them' in l for l in r), f'and it knows who may not have them for nothing ({r})')
+    r = op.run('fortune nonsense')
+    expect(any('/fortune [write|eaters]' in l for l in r), f'a command it does not know shows how it is used ({r})')
+
+    # A form, and what the plugin does once it is answered.
+    def ask():
+        op.run('fortune write', 0.6)
+        d = dialog(op) or {}
+        return d, (d.get('actions') or [{}])[0].get('action', {}).get('additions', {}).get('form', -1)
+    d, form = ask()
+    r = press(op, {'form': form, 'f0': 'You will pass this test.', 'f1': True})
+    expect(d.get('title') == 'A new fortune' and [i.get('type') for i in d.get('inputs', [])] == ['minecraft:text', 'minecraft:boolean'] and r == ['§6Somebody will find it in a cookie.'],
+           f'it waits for the answer to a form ({d}, {r})')
+    d, form = ask()
+    r = press(op, {'form': form, 'closed': True})
+    expect(r == ['§7The paper stays empty.'], f'also for the one that is closed ({r})')
+    r = op.run('recipe give PlugOp fortune:cookie')
+    expect(any('Unlocked 1' in l or 'No new recipes' in l for l in r), f'its item has a recipe ({r})')
+    op.run('plugins reload', 1.5)
+    again = ate()
+    expect(again == after, f'and it is all there after a reload ({again})')
+    op.run('gamemode creative'); op.run('clear')
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -5504,7 +5614,8 @@ def main():
     has_scout = any('scout' in x for x in r)
     has_duel = any('duel' in x for x in r)
     has_market = any('market' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market
+    has_fortune = any('fortune' in x.lower() for x in r)
+    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -5512,7 +5623,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -5626,6 +5737,8 @@ def main():
         starts = [int(x.rsplit('#', 1)[1]) for x in r if 'start #' in x]
         expect(starts and starts[0] >= 2, f'the plugin counts its starts in its store ({r})')
 
+    if has_fortune and 'fortune' in parts:
+        fortune(op, user)
     if has_bakery and 'care' in parts:
         return care(op, user, out, folder)
     op.sock.close(); user.sock.close()

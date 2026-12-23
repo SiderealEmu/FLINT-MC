@@ -66,11 +66,12 @@ pub use bindings::flint::plugin::types::{
 
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, ArmMotion, ArmMotionKind, BedBlock, BlockClick, Blow, Border, BorderMove, Click, CreativeTab, DamageOutcome, DataHolder,
-    ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemUse,
-    KnownPlayer, LayeredOre, LightLevel, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OpenSlot, OreBed,
-    PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ServerList, Shot, ShownBlock,
-    SkinParts, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide,
-    TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
+    Drops, DropsOutcome, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand,
+    ItemInfo, ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose,
+    NpcSkin, Objective, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Rarity, RecipeInfo,
+    RecipePlace, Reply, SaplingSpec, ScorePlace, ServerList, Shot, ShownBlock, SkinParts, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick,
+    StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer,
+    Tree, WorldGround,
 };
 
 impl Tree {
@@ -121,10 +122,10 @@ pub mod prelude {
         SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{
-        ArmMotionKind, BlockClick, Blow, Border, Click, DamageOutcome, DataHolder, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause,
-        HealOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OreBed, PlainMove, PressedBy,
-        Reply, ScorePlace, ServerList, Shot, SkinParts, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror,
-        TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+        ArmMotionKind, BlockClick, Blow, Border, Click, DamageOutcome, DataHolder, Drops, DropsOutcome, ExperienceOutcome, FishOutcome, FishWaitOutcome,
+        FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, Leftover, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin,
+        Objective, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Rarity, Reply, ScorePlace, ServerList, Shot, SkinParts, StructureClick,
+        StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{block_property, db, http, permission, stash, template};
 }
@@ -443,6 +444,22 @@ pub trait Plugin: 'static {
     fn on_fish_wait(&mut self, player: Player, at: Location, ticks: u32) -> FishWaitOutcome {
         FishWaitOutcome::Unhandled
     }
+    /// A block that goes drops this, broken by `player` or by nobody. A block that a player breaks
+    /// in survival mode is told even when it drops nothing. Cancel for nothing at all, or answer
+    /// with what drops instead ([`Drops`]).
+    fn on_block_drops(&mut self, player: Option<Player>, pos: BlockPos, block: String, drops: Drops) -> DropsOutcome {
+        DropsOutcome::Unhandled
+    }
+    /// A mob dies and drops this, its experience too.
+    fn on_entity_drops(&mut self, entity: Entity, killer: Option<i32>, drops: Drops) -> DropsOutcome {
+        DropsOutcome::Unhandled
+    }
+    /// A player dies and leaves this behind. Cancel, and they keep it all; or move what they shall
+    /// keep from `items` to `keep` and answer [`PlayerDropsOutcome::Change`]
+    /// ([`PlayerDrops::keep_if`]). Comes before [`Plugin::on_death`].
+    fn on_player_drops(&mut self, player: Player, drops: PlayerDrops) -> PlayerDropsOutcome {
+        PlayerDropsOutcome::Unhandled
+    }
     /// A player died.
     fn on_death(&mut self, player: Player, message: String) -> Outcome {
         Outcome::Unhandled
@@ -521,6 +538,11 @@ pub trait Plugin: 'static {
     /// A piston is about to push (`extending`) or pull back `blocks` (cancellable:
     /// nothing moves).
     fn on_piston(&mut self, pos: BlockPos, direction: Direction, extending: bool, blocks: Vec<BlockPos>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A sapling, a mushroom or a fungus at `pos` is about to turn into a tree of these `blocks`
+    /// (cancellable: it stays as it is). `player` used bone meal on it.
+    fn on_tree_grow(&mut self, player: Option<Player>, pos: BlockPos, block: String, blocks: Vec<BlockPos>) -> Outcome {
         Outcome::Unhandled
     }
     /// A dispenser or dropper is about to fire `item` (cancellable: it stays inside).
@@ -1328,6 +1350,14 @@ impl Player {
     /// Where their eyes are, and the way they look.
     pub fn eyes(&self) -> Location {
         server::eye_location(self.id).unwrap_or(Location { y: self.location.y + 1.62, ..self.location })
+    }
+    /// The slot of the hotbar they have turned to (0 to 8), where their `held_item` is.
+    pub fn held_slot(&self) -> u32 {
+        server::held_slot(self.id).unwrap_or(0)
+    }
+    /// Turn them to another slot of their hotbar (0 to 8).
+    pub fn hold_slot(&self, slot: u32) -> Result<(), String> {
+        server::set_held_slot(self.id, slot)
     }
     /// Who gets the credit if they die now: the player who hurt them in the last five seconds, or
     /// else the mob that did. In [`Plugin::on_death`] that is the killer.
@@ -2161,6 +2191,7 @@ impl CustomBlock {
             redstone_only: false,
             sapling: None,
             decays: false,
+            item_traits: None,
         }
     }
     /// Stairs that go with this block: made of the same, as hard, with its pictures. They are
@@ -2384,6 +2415,12 @@ impl CustomBlock {
         if let Some(p) = &mut self.plant {
             p.replaceable = true;
         }
+        self
+    }
+    /// What its item is good for besides placing it, and what its tooltip says:
+    /// `.item_traits(ItemTraits::new().burns(300))` for planks that burn as vanilla's do.
+    pub fn item_traits(mut self, traits: ItemTraits) -> CustomBlock {
+        self.item_traits = Some(traits);
         self
     }
     /// A flat picture for its item, which otherwise looks like the block: the seeds of a
@@ -2969,6 +3006,54 @@ impl Default for Content {
     }
 }
 
+impl Default for ItemTraits {
+    fn default() -> ItemTraits {
+        ItemTraits::new()
+    }
+}
+
+impl ItemTraits {
+    /// Nothing yet: `ItemTraits::new().burns(300).composts(0.3)`.
+    pub fn new() -> ItemTraits {
+        ItemTraits { description: Vec::new(), rarity: Rarity::Common, burns: 0, composts: 0.0, leaves: Leftover::Nothing, leaves_eaten: None, fireproof: false }
+    }
+    /// See [`CustomItem::description`].
+    pub fn description(mut self, text: &str) -> ItemTraits {
+        self.description.extend(text.lines().map(String::from));
+        self
+    }
+    /// See [`CustomItem::rarity`].
+    pub fn rarity(mut self, rarity: Rarity) -> ItemTraits {
+        self.rarity = rarity;
+        self
+    }
+    /// See [`CustomItem::burns`].
+    pub fn burns(mut self, ticks: u16) -> ItemTraits {
+        self.burns = ticks;
+        self
+    }
+    /// See [`CustomItem::composts`].
+    pub fn composts(mut self, chance: f32) -> ItemTraits {
+        self.composts = chance;
+        self
+    }
+    /// See [`CustomItem::leaves`].
+    pub fn leaves(mut self, leftover: Leftover) -> ItemTraits {
+        self.leaves = leftover;
+        self
+    }
+    /// See [`CustomItem::leaves_eaten`].
+    pub fn leaves_eaten(mut self, item: &str) -> ItemTraits {
+        self.leaves_eaten = Some(item.to_string());
+        self
+    }
+    /// See [`CustomItem::fireproof`].
+    pub fn fireproof(mut self) -> ItemTraits {
+        self.fireproof = true;
+        self
+    }
+}
+
 impl CustomItem {
     /// An item of this plugin's own: its name within the plugin (`ruby` makes
     /// `<plugin id>:ruby`), the name players see, and its picture as PNG file bytes
@@ -2985,7 +3070,51 @@ impl CustomItem {
             repaired_by: None,
             enchanting: None,
             in_hand: None,
+            traits: None,
         }
+    }
+    /// What it is good for and what its tooltip says, all at once: the same as the methods
+    /// from [`CustomItem::description`] to [`CustomItem::fireproof`] one by one.
+    pub fn traits(mut self, traits: ItemTraits) -> CustomItem {
+        self.traits = Some(traits);
+        self
+    }
+    fn with(mut self, set: impl FnOnce(ItemTraits) -> ItemTraits) -> CustomItem {
+        self.traits = Some(set(self.traits.take().unwrap_or_default()));
+        self
+    }
+    /// Lines under its name in the tooltip, one for each line of the text. They are grey unless
+    /// `§` codes in them say otherwise.
+    pub fn description(self, text: &str) -> CustomItem {
+        self.with(|t| t.description(text))
+    }
+    /// How rare it is: the colour of its name.
+    pub fn rarity(self, rarity: Rarity) -> CustomItem {
+        self.with(|t| t.rarity(rarity))
+    }
+    /// It is fuel: for how many ticks one burns in a furnace (a stick 100, planks 300, coal
+    /// 1600).
+    pub fn burns(self, ticks: u16) -> CustomItem {
+        self.with(|t| t.burns(ticks))
+    }
+    /// A composter takes it: the chance that one fills it by a layer (seeds 0.3, a crop 0.65,
+    /// a cake 1.0).
+    pub fn composts(self, chance: f32) -> CustomItem {
+        self.with(|t| t.composts(chance))
+    }
+    /// What stays of it where it is used up to make something: `Leftover::Worn(1)` for a hammer,
+    /// `Leftover::Itself` for a mould, `Leftover::Item("minecraft:bucket".into())` for something
+    /// in a bucket.
+    pub fn leaves(self, leftover: Leftover) -> CustomItem {
+        self.with(|t| t.leaves(leftover))
+    }
+    /// What is left in the hand of who eats or drinks one: `minecraft:bowl` of a stew.
+    pub fn leaves_eaten(self, item: &str) -> CustomItem {
+        self.with(|t| t.leaves_eaten(item))
+    }
+    /// Fire and lava do not destroy it where it lies on the ground.
+    pub fn fireproof(self) -> CustomItem {
+        self.with(|t| t.fireproof())
     }
     /// Food or drink: `.food(FoodSpec::new(5, 6.0))` eats like bread.
     pub fn food(mut self, food: FoodSpec) -> CustomItem {
@@ -3349,6 +3478,22 @@ impl Npc {
     pub fn spawn(&self, at: Location) -> Result<Entity, String> {
         let id = server::spawn_npc(at, self)?;
         server::get_entity(id).ok_or_else(|| "they are gone already".into())
+    }
+}
+
+impl PlayerDrops {
+    /// They keep what this says yes to, and drop the rest.
+    ///
+    /// ```ignore
+    /// fn on_player_drops(&mut self, _player: Player, drops: PlayerDrops) -> PlayerDropsOutcome {
+    ///     PlayerDropsOutcome::Change(drops.keep_if(|item| item.id == "minecraft:compass"))
+    /// }
+    /// ```
+    pub fn keep_if(mut self, mut keeps: impl FnMut(&ItemStack) -> bool) -> PlayerDrops {
+        let (keep, items) = std::mem::take(&mut self.items).into_iter().partition(|item| keeps(item));
+        self.items = items;
+        self.keep.extend::<Vec<_>>(keep);
+        self
     }
 }
 
@@ -4563,6 +4708,18 @@ pub mod rt {
         }
         fn on_fish_wait(player: Player, at: Location, ticks: u32) -> FishWaitOutcome {
             with(FishWaitOutcome::Unhandled, |p| p.on_fish_wait(player, at, ticks))
+        }
+        fn on_block_drops(player: Option<Player>, pos: BlockPos, block: String, drops: Drops) -> DropsOutcome {
+            with(DropsOutcome::Unhandled, |p| p.on_block_drops(player, pos, block, drops))
+        }
+        fn on_entity_drops(entity: Entity, killer: Option<i32>, drops: Drops) -> DropsOutcome {
+            with(DropsOutcome::Unhandled, |p| p.on_entity_drops(entity, killer, drops))
+        }
+        fn on_player_drops(player: Player, drops: PlayerDrops) -> PlayerDropsOutcome {
+            with(PlayerDropsOutcome::Unhandled, |p| p.on_player_drops(player, drops))
+        }
+        fn on_tree_grow(player: Option<Player>, pos: BlockPos, block: String, blocks: Vec<BlockPos>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_tree_grow(player, pos, block, blocks))
         }
         fn on_book_sign(player: Player, title: String, pages: Vec<String>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_book_sign(player, title, pages))

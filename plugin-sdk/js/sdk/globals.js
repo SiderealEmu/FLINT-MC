@@ -1,0 +1,90 @@
+// What JavaScript has everywhere else and the engine plugins run on has not.
+import { readable } from './places.js'
+import { later, Promise } from './promise.js'
+import { isRunning, server } from './server.js'
+import { text, utf8 } from './text.js'
+import { after, cancel, every } from './time.js'
+import { fetch } from './web.js'
+
+function told(value, inside = false) {
+  if (typeof value === 'string') return inside ? JSON.stringify(value) : value
+  if (value instanceof Error) return trace(value)
+  if (typeof value === 'bigint') return `${value}n`
+  if (typeof value === 'function') return `[function ${value.name || 'without a name'}]`
+  if (value === null || typeof value !== 'object') return String(value)
+  if (value instanceof Map) return `Map ${told(Object.fromEntries(value), true)}`
+  if (value instanceof Set) return `Set ${told([...value], true)}`
+  const seen = []
+  const plain = JSON.stringify(value, function (_, v) {
+    if (typeof v === 'bigint') return Number(v)
+    if (ArrayBuffer.isView(v)) return v.length > 32 ? `[${v.length} values]` : [...v]
+    if (v !== null && typeof v === 'object') {
+      while (seen.length && seen.at(-1) !== this) seen.pop()
+      if (seen.includes(v)) return '[itself]'
+      seen.push(v)
+    }
+    return v
+  })
+  return plain ?? String(value)
+}
+
+/** An error as the log shows it: what it says and where it was, by the plugin's own files. */
+export function trace(error) {
+  if (!(error instanceof Error)) return told(error)
+  const stack = readable(error.stack ?? '', globalThis.__flint_lines ?? [])
+  const cause = error.cause === undefined ? '' : `\nbecause of ${trace(error.cause)}`
+  return [`${error.name}: ${error.message}`, ...stack].join('\n') + cause
+}
+const say = level =>
+  (...values) => {
+    const line = values.map(value => told(value)).join(' ')
+    if (isRunning()) server.log(level, line)
+    else building.push(line)
+  }
+const building = []
+/** What was logged while the plugin was being built. */
+export const loggedBefore = () => building.splice(0)
+
+const ticks = ms => Math.max(1, Math.ceil((Number(ms) || 0) / 50))
+
+// (The engine makes its numbers up when the plugin is built: they would be the same after every
+// start.)
+let seed = null
+function random() {
+  seed ??= [Date.now() >>> 0, Math.floor(Date.now() / 2 ** 32), Math.floor((performance?.now?.() ?? 0) * 1e6) >>> 0, 1]
+  // sfc32
+  let [a, b, c, d] = seed
+  const t = (((a + b) | 0) + d) | 0
+  d = (d + 1) | 0
+  a = b ^ (b >>> 9)
+  b = (c + (c << 3)) | 0
+  c = (c << 21) | (c >>> 11)
+  c = (c + t) | 0
+  seed = [a, b, c, d]
+  return (t >>> 0) / 2 ** 32
+}
+/** Starts the random numbers of a server's run. */
+export function shuffle() {
+  seed = null
+  for (let i = 0; i < 12; i++) random()
+}
+Math.random = random
+
+Object.assign(globalThis, {
+  Promise,
+  queueMicrotask: later,
+  console: { log: say('info'), info: say('info'), debug: say('debug'), trace: say('trace'), warn: say('warn'), error: say('error') },
+  setTimeout: (run, ms, ...args) => after(ticks(ms), run, ...args),
+  setInterval: (run, ms, ...args) => every(ticks(ms), run, ...args),
+  clearTimeout: cancel,
+  clearInterval: cancel,
+  fetch,
+  TextEncoder: class TextEncoder {
+    encoding = 'utf-8'
+    encode = (value = '') => utf8(value)
+  },
+  TextDecoder: class TextDecoder {
+    encoding = 'utf-8'
+    decode = (bytes = []) => text(ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes))
+  },
+})
