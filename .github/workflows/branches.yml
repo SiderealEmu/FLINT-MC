@@ -1,0 +1,36 @@
+name: Clean up branches
+
+# Once a day, deletes the branches whose work is on main and that nobody has pushed to for a
+# day. The rules are in scripts/clean_branches.sh; the log names each deleted branch with its
+# last commit, so that it can be brought back.
+on:
+  schedule:
+    - cron: '23 9 * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/branches.yml'
+      - '.github/scripts/clean_branches.sh'
+      - '.github/finished-branches.txt'
+  workflow_dispatch:
+
+concurrency:
+  group: branches
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - run: .github/scripts/clean_branches.sh | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
