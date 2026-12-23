@@ -2,6 +2,7 @@
 //! their events.
 
 use super::jobs::{self, Jobs, Line, News, Pool, Seen};
+use super::times::{For, Load, Ticks, Times};
 use super::{ground, *};
 use crate::game::plugin_packs::PluginPack;
 use crate::plugin::older;
@@ -113,6 +114,8 @@ pub struct State {
     /// The time it waited in this call for others' answers, for commands and for what the server
     /// builds, which is not its own: no more than `PATIENCE` allows.
     let_off: Duration,
+    /// The time other plugins worked on their answers for it in this call.
+    others: Duration,
 }
 
 /// A plugin's store may hold this much (keys and values).
@@ -165,6 +168,7 @@ impl State {
             shelf: Weak::new(),
             depth: 0,
             let_off: Duration::ZERO,
+            others: Duration::ZERO,
             id: id.to_string(),
             host: HostPtr::default(),
             sender: None,
@@ -254,6 +258,8 @@ struct Maker {
     database_max_mb: u32,
     /// How long a job may take.
     job_time: Duration,
+    /// What it did on other cores.
+    away: Mutex<Times>,
 }
 
 struct Loaded {
@@ -277,6 +283,8 @@ struct Loaded {
     /// Makes the land of its worlds. (It goes on with that when the plugin itself has stopped:
     /// each instance has nothing to do with the others.)
     land: Option<Landmaker>,
+    /// What it spent the game's time on.
+    times: Times,
 }
 
 /// Makes land with a plugin: with as many instances of it as threads ask at once.
@@ -318,6 +326,7 @@ impl MakesLand for Copies {
         };
         let chunk = WantedChunk { world: w.world.clone(), land: w.land.clone(), seed: w.seed, x: w.x, z: w.z, min_y: w.min_y, height: w.height as u32 };
         let said = alone(&mut store, |s| bindings.flint_plugin_events().call_make_chunk(s, &chunk));
+        self.maker.away.lock().add(For::Other("make_chunk"), began.elapsed());
         // (One that went wrong is not asked again: who knows what is left in its memory.)
         let said = said.map_err(|e| {
             let why = trapped(&e);
@@ -407,7 +416,9 @@ impl Shelf {
                 continue;
             }
             p.store.data_mut().depth = depth;
-            let answer = call(p, host, self.deadline, None, |b, s| b.flint_plugin_events().call_on_ask(s, &id, question, details));
+            let began = Instant::now();
+            let answer = call(p, host, self.deadline, For::Other("on_ask"), None, |b, s| b.flint_plugin_events().call_on_ask(s, &id, question, details));
+            from.others += began.elapsed();
             p.store.data_mut().depth = 0;
             match answer {
                 Some(Reply::Unhandled) => p.wanted &= !Ev::Ask.bit(),
@@ -441,6 +452,8 @@ pub struct Runtime {
     command_clashes: Vec<String>,
     /// What plugins kept from happening, the last one first.
     stopped: Vec<Stopped>,
+    /// The ticks that the plugins' times are from.
+    ticks: Ticks,
     /// The plugin that has just asked for what the others are being asked about: it is not
     /// asked itself.
     asking: Option<String>,
@@ -757,7 +770,7 @@ impl Runtime {
             p.store.data_mut().shelf = Arc::downgrade(&plugins);
         }
         let mut rt =
-            Runtime { pool, plugins, one_thread: PhantomData, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), asking: None, commands_dirty: true };
+            Runtime { pool, plugins, one_thread: PhantomData, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), ticks: Ticks::default(), asking: None, commands_dirty: true };
         rt.tell_peers();
         rt
     }
@@ -836,7 +849,7 @@ impl Runtime {
         let mut enchantments = Vec::new();
         for mut p in self.plugins.iter_mut() {
             let p = &mut *p;
-            if let Some(c) = call(p, &mut NoServer, deadline, None, |b, s| b.call_content(s)) {
+            if let Some(c) = call(p, &mut NoServer, deadline, For::Itself, None, |b, s| b.call_content(s)) {
                 out.names.push((p.info.id.clone(), p.info.name.clone()));
                 if !c.languages.is_empty() {
                     let texts = Arc::new(super::languages::read(&p.info.id, c.languages, &mut out.notes));
@@ -926,7 +939,7 @@ impl Runtime {
             web::site(&p.info.id).clear();
             let timeout = p.store.data().timeout;
             p.store.data_mut().timeout = timeout * START;
-            let started = call(p, host, deadline, None, |b, s| b.call_enable(s));
+            let started = call(p, host, deadline, For::Itself, None, |b, s| b.call_enable(s));
             p.store.data_mut().timeout = timeout;
             match started {
                 Some(Ok(())) => {
@@ -958,7 +971,7 @@ impl Runtime {
             let mut p = self.plugins.at_mut(i);
             let p = &mut *p;
             if p.enabled && !p.failed {
-                call(p, host, deadline, None, |b, s| b.call_disable(s));
+                call(p, host, deadline, For::Itself, None, |b, s| b.call_disable(s));
                 p.enabled = false;
                 p.store.data_mut().sockets = Default::default();
                 p.store.data_mut().lines = Default::default();
@@ -1018,7 +1031,7 @@ impl Runtime {
                     if i == from || !p.enabled || p.failed || p.wanted & Ev::Message.bit() == 0 {
                         continue;
                     }
-                    if call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_message(s, &sender, &topic, &payload)) == Some(Outcome::Unhandled) {
+                    if call(p, host, deadline, For::Other("on_message"), None, |b, s| b.flint_plugin_events().call_on_message(s, &sender, &topic, &payload)) == Some(Outcome::Unhandled) {
                         p.wanted &= !Ev::Message.bit();
                     }
                 }
@@ -1150,6 +1163,34 @@ impl Runtime {
         &self.stopped
     }
 
+    /// A tick begins, for the clocks that say how much of it the plugins take.
+    pub fn count_tick(&mut self) {
+        if !self.ticks.count() {
+            return;
+        }
+        for mut p in self.plugins.iter_mut() {
+            let p = &mut *p;
+            if let Some(burden) = p.times.burden(&p.info.id) {
+                log::warn!("{burden}");
+            }
+            p.times.turn();
+            if let Some((_, maker)) = &p.store.data().pool {
+                maker.away.lock().turn();
+            }
+        }
+    }
+
+    /// How much each plugin did lately, and in how many ticks.
+    pub fn loads(&self) -> (Vec<Load>, u32) {
+        let load = |p: &Loaded| Load {
+            id: p.info.id.clone(),
+            runs: p.enabled && !p.failed,
+            game: p.times.all(),
+            away: p.store.data().pool.as_ref().map(|(_, maker)| maker.away.lock().all()).unwrap_or_default(),
+        };
+        (self.plugins.iter().map(|p| load(&p)).collect(), self.ticks.covered())
+    }
+
     fn note_stopped(&mut self, ev: Ev, i: usize) {
         let p = self.plugins.at(i);
         let mut s = match self.stopped.iter().position(|s| s.ev == ev && s.plugin == p.info.id) {
@@ -1178,7 +1219,7 @@ impl Runtime {
             if !p.enabled || p.failed || p.wanted & ev.bit() == 0 || self.asking.as_deref() == Some(p.info.id.as_str()) {
                 continue;
             }
-            let Some(r) = call(p, host, deadline, None, &mut f) else { continue };
+            let Some(r) = call(p, host, deadline, For::Event(ev), None, &mut f) else { continue };
             match seen(&r) {
                 Answer::Unhandled => p.wanted &= !ev.bit(),
                 Answer::Go => {}
@@ -1211,7 +1252,7 @@ impl Runtime {
             if !p.enabled || p.failed || p.wanted & Ev::Chat.bit() == 0 {
                 continue;
             }
-            match call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_chat(s, player, m)) {
+            match call(p, host, deadline, For::Other("on_chat"), None, |b, s| b.flint_plugin_events().call_on_chat(s, player, m)) {
                 Some(ChatOutcome::Unhandled) => p.wanted &= !Ev::Chat.bit(),
                 Some(ChatOutcome::Cancel) => msg = None,
                 Some(ChatOutcome::Rewrite(t)) => msg = Some(t),
@@ -1231,7 +1272,7 @@ impl Runtime {
         let name = cmd.own_name().to_string();
         let s2 = sender.clone();
         !matches!(
-            call(&mut p, host, deadline, Some(sender), |b, s| b.flint_plugin_events().call_on_command(s, &s2, &name, args)),
+            call(&mut p, host, deadline, For::Other("on_command"), Some(sender), |b, s| b.flint_plugin_events().call_on_command(s, &s2, &name, args)),
             Some(Outcome::Cancel | Outcome::Unhandled)
         )
     }
@@ -1240,21 +1281,21 @@ impl Runtime {
     pub fn on_form_response(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, form: u32, response: &FormResponse) {
         let deadline = self.plugins.deadline;
         let Some(mut p) = self.running(plugin) else { return };
-        call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_form_response(s, player, form, response));
+        call(&mut p, host, deadline, For::Other("on_form_response"), None, |b, s| b.flint_plugin_events().call_on_form_response(s, player, form, response));
     }
 
     /// Chunks a plugin asked for are there: only that plugin hears.
     pub fn on_chunks_ready(&mut self, host: &mut (dyn Host + 'static), plugin: &str, chunks: &[ChunkPos]) {
         let deadline = self.plugins.deadline;
         let Some(mut p) = self.running(plugin) else { return };
-        call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_chunks_ready(s, chunks));
+        call(&mut p, host, deadline, For::Other("on_chunks_ready"), None, |b, s| b.flint_plugin_events().call_on_chunks_ready(s, chunks));
     }
 
     /// A player clicked a slot of an item menu: only the plugin that showed it hears.
     pub fn on_menu_click(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, slot: u32, click: MenuClick) {
         let deadline = self.plugins.deadline;
         let Some(mut p) = self.running(plugin) else { return };
-        call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_click(s, player, menu, slot, click));
+        call(&mut p, host, deadline, For::Other("on_menu_click"), None, |b, s| b.flint_plugin_events().call_on_menu_click(s, player, menu, slot, click));
     }
 
     /// A plugin that is running, by its id.
@@ -1267,14 +1308,14 @@ impl Runtime {
         let deadline = self.plugins.deadline;
         let Some(mut p) = self.running(plugin) else { return false };
         // (Nothing is given out by a plugin that stopped over it.)
-        call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_take(s, player, menu, slot, item)).is_some_and(|o| o != Outcome::Cancel)
+        call(&mut p, host, deadline, For::Other("on_menu_take"), None, |b, s| b.flint_plugin_events().call_on_menu_take(s, player, menu, slot, item)).is_some_and(|o| o != Outcome::Cancel)
     }
 
     /// A player changed what is in these slots of an item menu.
     pub fn on_menu_change(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, slots: &[u32]) {
         let deadline = self.plugins.deadline;
         if let Some(mut p) = self.running(plugin) {
-            call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_change(s, player, menu, slots));
+            call(&mut p, host, deadline, For::Other("on_menu_change"), None, |b, s| b.flint_plugin_events().call_on_menu_change(s, player, menu, slots));
         }
     }
 
@@ -1282,7 +1323,7 @@ impl Runtime {
     pub fn on_offer_taken(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, offer: u32) {
         let deadline = self.plugins.deadline;
         if let Some(mut p) = self.running(plugin) {
-            call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_offer_taken(s, player, menu, offer));
+            call(&mut p, host, deadline, For::Other("on_offer_taken"), None, |b, s| b.flint_plugin_events().call_on_offer_taken(s, player, menu, offer));
         }
     }
 
@@ -1291,7 +1332,7 @@ impl Runtime {
     pub fn on_menu_close(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, items: &[MenuItem]) -> bool {
         let deadline = self.plugins.deadline;
         let Some(mut p) = self.running(plugin) else { return false };
-        call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_close(s, player, menu, items)).is_some()
+        call(&mut p, host, deadline, For::Other("on_menu_close"), None, |b, s| b.flint_plugin_events().call_on_menu_close(s, player, menu, items)).is_some()
     }
 
     /// Tab completion candidates for a plugin command.
@@ -1302,7 +1343,7 @@ impl Runtime {
             return Vec::new();
         }
         let name = cmd.own_name().to_string();
-        match call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_complete(s, &sender, &name, args)) {
+        match call(&mut p, host, deadline, For::Other("on_complete"), None, |b, s| b.flint_plugin_events().call_on_complete(s, &sender, &name, args)) {
             Some(Some(list)) => list,
             Some(None) => {
                 p.wanted &= !Ev::Complete.bit();
@@ -1680,7 +1721,7 @@ impl Runtime {
             if !p.enabled || p.failed || p.wanted & Ev::SignChange.bit() == 0 {
                 continue;
             }
-            match call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_sign_change(s, player, pos, front, l)) {
+            match call(p, host, deadline, For::Other("on_sign_change"), None, |b, s| b.flint_plugin_events().call_on_sign_change(s, player, pos, front, l)) {
                 Some(SignOutcome::Unhandled) => p.wanted &= !Ev::SignChange.bit(),
                 Some(SignOutcome::Cancel) => out = None,
                 Some(SignOutcome::Rewrite(new)) => out = Some(new),
@@ -1701,7 +1742,7 @@ impl Runtime {
             if !p.enabled || p.failed || p.wanted & Ev::Announce.bit() == 0 {
                 continue;
             }
-            match call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_announce(s, player, kind, &line)) {
+            match call(p, host, deadline, For::Other("on_announce"), None, |b, s| b.flint_plugin_events().call_on_announce(s, player, kind, &line)) {
                 Some(ChatOutcome::Unhandled) => p.wanted &= !Ev::Announce.bit(),
                 Some(ChatOutcome::Cancel) => return Announce::Silent,
                 Some(ChatOutcome::Rewrite(new)) => {
@@ -1883,7 +1924,7 @@ impl Runtime {
             if !p.enabled || p.failed || p.wanted & Ev::ModMessage.bit() == 0 || !p.store.data().mod_channels.contains_key(channel) {
                 continue;
             }
-            if call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_mod_message(s, player, channel, data)) == Some(Outcome::Unhandled) {
+            if call(p, host, deadline, For::Other("on_mod_message"), None, |b, s| b.flint_plugin_events().call_on_mod_message(s, player, channel, data)) == Some(Outcome::Unhandled) {
                 p.wanted &= !Ev::ModMessage.bit();
             }
         }
@@ -2104,7 +2145,7 @@ impl Runtime {
                 let Ok(done) = p.store.data().net_done.1.try_recv() else { break };
                 p.store.data_mut().net_in_flight -= 1;
                 let result = done.result.map(|a| HttpResponse { status: a.status, headers: a.headers, body: a.body });
-                if call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_http_response(s, done.number, result.as_ref().map_err(String::as_str))).is_none() {
+                if call(p, host, deadline, For::Other("on_http_response"), None, |b, s| b.flint_plugin_events().call_on_http_response(s, done.number, result.as_ref().map_err(String::as_str))).is_none() {
                     break;
                 }
             }
@@ -2112,14 +2153,15 @@ impl Runtime {
             while p.store.data().finding > 0 {
                 let Ok((request, found)) = p.store.data().found.1.try_recv() else { break };
                 p.store.data_mut().finding -= 1;
-                if call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_place_found(s, request, found.as_ref())).is_none() {
+                if call(p, host, deadline, For::Other("on_place_found"), None, |b, s| b.flint_plugin_events().call_on_place_found(s, request, found.as_ref())).is_none() {
                     break;
                 }
             }
             // What its jobs have to say. (Not all of it at once, when they say more and more.)
             for _ in 0..jobs::NEWS_MAX {
                 let Some((job, name, news)) = p.store.data_mut().jobs.next() else { break };
-                let told = call(p, host, deadline, None, |b, s| match &news {
+                let what = For::Other(if matches!(news, News::End(_)) { "on_job_done" } else { "on_job_progress" });
+                let told = call(p, host, deadline, what, None, |b, s| match &news {
                     News::Progress(data) => b.flint_plugin_events().call_on_job_progress(s, job, &name, data),
                     News::End(end) => b.flint_plugin_events().call_on_job_done(s, job, &name, end.as_ref().map(Vec::as_slice).map_err(String::as_str)),
                 });
@@ -2137,7 +2179,7 @@ impl Runtime {
                     sockets::News::Word(sockets::Word::Data(d)) => SocketEvent::Message(SocketMessage::Data(d)),
                     sockets::News::Closed(code, reason) => SocketEvent::Closed(SocketEnd { code, reason }),
                 };
-                call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_socket(s, socket, &event));
+                call(p, host, deadline, For::Other("on_socket"), None, |b, s| b.flint_plugin_events().call_on_socket(s, socket, &event));
             }
             // And its TCP lines.
             let mut left = BTreeMap::new();
@@ -2149,7 +2191,7 @@ impl Runtime {
                     tcp::News::Data(data) => TcpEvent::Data(data),
                     tcp::News::Closed(why) => TcpEvent::Closed(why),
                 };
-                call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_tcp(s, line, &event));
+                call(p, host, deadline, For::Other("on_tcp"), None, |b, s| b.flint_plugin_events().call_on_tcp(s, line, &event));
             }
             if p.failed {
                 p.store.data_mut().sockets = Default::default();
@@ -2170,7 +2212,7 @@ impl Runtime {
                 due
             };
             for task in due {
-                if call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_timer(s, task)).is_none() {
+                if call(p, host, deadline, For::Other("on_timer"), None, |b, s| b.flint_plugin_events().call_on_timer(s, task)).is_none() {
                     break;
                 }
             }
@@ -2214,18 +2256,21 @@ fn call<R>(
     p: &mut Loaded,
     host: &mut (dyn Host + 'static),
     deadline: u64,
+    what: For,
     sender: Option<CommandSender>,
     f: impl FnOnce(&Bindings, &mut Store<State>) -> wasmtime::Result<R>,
 ) -> Option<R> {
     if p.failed {
         return None;
     }
+    let began = Instant::now();
     {
         let st = p.store.data_mut();
         st.host.set(host);
         st.sender = sender;
-        st.call_started = Instant::now();
+        st.call_started = began;
         st.let_off = Duration::ZERO;
+        st.others = Duration::ZERO;
     }
     p.store.set_epoch_deadline(deadline);
     let r = f(&p.bindings, &mut p.store);
@@ -2236,6 +2281,13 @@ fn call<R>(
         && db.end_call()
     {
         log::warn!("plugin {}: a database transaction was still open when its event returned; it was rolled back (said once)", st.id);
+    }
+    if what != For::Itself {
+        let took = began.elapsed().saturating_sub(st.others);
+        p.times.add(what, took);
+        if let Some(hitch) = p.times.hitch(&p.info.id, what, took) {
+            log::warn!("{hitch}");
+        }
     }
     match r {
         Ok(v) => Some(v),
@@ -2298,6 +2350,7 @@ fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &Plugin
         max_memory: (s.max_memory_mb.max(1) as usize) << 20,
         database_max_mb: s.database_max_mb.max(1),
         job_time: Duration::from_secs(s.job_seconds.max(1) as u64),
+        away: Mutex::default(),
     };
     let mut state = maker.state()?;
     state.load_storage(s.folder.join(&info.id).join("storage.json"));
@@ -2306,7 +2359,7 @@ fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &Plugin
     let maker = Arc::new(maker);
     state.pool = Some((pool.clone(), maker.clone()));
     let (store, bindings) = maker.make(state, deadline(s))?;
-    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, land: None })
+    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, land: None, times: Times::default() })
 }
 
 impl Maker {
@@ -2349,6 +2402,7 @@ impl Maker {
         let started = Instant::now();
         let (mut store, bindings) = self.make(state, 1)?;
         let end = alone(&mut store, |s| bindings.flint_plugin_events().call_run_job(s, name, input));
+        self.away.lock().add(For::Other("run_job"), started.elapsed());
         let st = store.data();
         log::debug!("plugin {}: job {name} took {:.1} ms", self.info.id, started.elapsed().as_secs_f64() * 1000.0);
         match end {

@@ -565,6 +565,8 @@ side ([guide](plugin-sdk/README.md)).
   with, and Flint orders them; one that does not fit stays off with the reason; clashes of
   commands and recipes are found; `/plugins check`, `on`, `off`, `stopped`; the world keeps
   the blocks of a plugin that is missing. Tested with scripted clients.
+- [x] `/plugins times`: how much of each tick every plugin takes and what for, and a line in
+  the log when one of them slows the game down
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
 - [x] Item events and calls: dropping, picking up, eating, swapping hands; inventories,
@@ -711,8 +713,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Item menus players can put items into: backpacks, workbenches of a plugin's own, trade
   and donation boxes, and stashes that keep the items with the world. Tested with scripted
   clients.
-- [ ] Pictures on a Bedrock player's screen, a true book screen on Bedrock (today its pages
-  come in a window)
+- [x] Pictures on a Bedrock player's screen (tested with scripted clients)
+- [ ] A true book screen on Bedrock (today a book's pages come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
 - [x] Web sockets for plugins, to the same hosts: a chat linked with another service (API 0.59)
