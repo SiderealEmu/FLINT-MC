@@ -205,9 +205,31 @@ pub(super) fn covered(state: u16, above: u16) -> u16 {
     if fluid::of(above).kind == f.kind { registry().with_prop(own.base, "level", crate::data::blocks::COVERED) } else { own.base }
 }
 
-/// Vanilla `FlowingFluid.SpreadContext`: holes found while looking for the nearest drop.
+/// Blocks to each side of a fluid that the search for the nearest drop can see: one step to the
+/// side, up to four more from there.
+const SLOPE_REACH: i32 = 5;
+const SLOPE_SIDE: i32 = 2 * SLOPE_REACH + 1;
+
+/// Vanilla `FlowingFluid.SpreadContext`: what the search for the nearest drop has seen, by place.
 struct SpreadCtx {
-    holes: HashMap<(i32, i32), bool>,
+    /// The fluid that spreads.
+    from: P,
+    /// (The state of a block and one more, 0 where nobody looked yet.)
+    states: [u16; (SLOPE_SIDE * SLOPE_SIDE) as usize],
+    /// Places known to be a drop, and places known to be none.
+    holes: u128,
+    solid: u128,
+}
+
+impl SpreadCtx {
+    fn new(from: P) -> SpreadCtx {
+        SpreadCtx { from, states: [0; (SLOPE_SIDE * SLOPE_SIDE) as usize], holes: 0, solid: 0 }
+    }
+
+    /// The number of a place at the height of the fluid.
+    fn at(&self, p: P) -> usize {
+        ((p[2] - self.from[2] + SLOPE_REACH) * SLOPE_SIDE + p[0] - self.from[0] + SLOPE_REACH) as usize
+    }
 }
 
 impl Sim {
@@ -326,13 +348,13 @@ impl Sim {
         fluid::of(bottom_state).kind == kind || can_hold_fluid(bottom_state, FluidState::flowing(kind, 8))
     }
 
-    fn is_hole(&self, ctx: &mut SpreadCtx, kind: u8, p: P) -> bool {
-        if let Some(&h) = ctx.holes.get(&(p[0], p[2])) {
-            return h;
+    fn is_hole(&self, ctx: &mut SpreadCtx, kind: u8, p: P, state: u16) -> bool {
+        let bit = 1u128 << ctx.at(p);
+        if (ctx.holes | ctx.solid) & bit == 0 {
+            let known = if self.is_water_hole(kind, state, self.bs(rel(p, DOWN))) { &mut ctx.holes } else { &mut ctx.solid };
+            *known |= bit;
         }
-        let h = self.is_water_hole(kind, self.bs(p), self.bs(rel(p, DOWN)));
-        ctx.holes.insert((p[0], p[2]), h);
-        h
+        ctx.holes & bit != 0
     }
 
     fn source_neighbor_count(&self, kind: u8, p: P) -> usize {
@@ -342,25 +364,41 @@ impl Sim {
         }).count()
     }
 
-    /// Vanilla `getSlopeDistance`: steps to the nearest drop, 1000 when there is none in reach.
-    fn slope_distance(&self, kind: u8, p: P, pass: i32, from: u8, state: u16, ctx: &mut SpreadCtx) -> i32 {
-        let mut lowest = 1000;
-        for d in HORIZONTAL {
-            if d == from {
-                continue;
-            }
-            let tp = rel(p, d);
-            let ts = self.bs(tp);
-            if self.can_pass_through(kind, state, d, ts, fluid::of(ts)) {
-                if self.is_hole(ctx, kind, tp) {
-                    return pass;
+    /// Vanilla `getSlopeDistance`: steps to the nearest drop from `p`, which lies next to the fluid
+    /// (that is on side `from`), and 1000 when there is none in reach. Vanilla walks every way there
+    /// is, one after the other; here all places a step away are looked at, then those two steps
+    /// away and so on, each once, which finds the same nearest drop.
+    fn slope_distance(&self, kind: u8, p: P, from: u8, state: u16, ctx: &mut SpreadCtx) -> i32 {
+        let mut seen = 1u128 << ctx.at(p);
+        let mut edge: Vec<(P, u16)> = vec![(p, state)];
+        let mut next: Vec<(P, u16)> = Vec::new();
+        for pass in 1..=self.slope_find_distance(kind) {
+            for (q, state) in edge.drain(..) {
+                for d in HORIZONTAL {
+                    if pass == 1 && d == from {
+                        continue;
+                    }
+                    let tp = rel(q, d);
+                    let i = ctx.at(tp);
+                    if seen & 1 << i != 0 {
+                        continue;
+                    }
+                    if ctx.states[i] == 0 {
+                        ctx.states[i] = self.bs(tp).wrapping_add(1);
+                    }
+                    let ts = ctx.states[i].wrapping_sub(1);
+                    if self.can_pass_through(kind, state, d, ts, fluid::of(ts)) {
+                        if self.is_hole(ctx, kind, tp, ts) {
+                            return pass;
+                        }
+                        seen |= 1 << i;
+                        next.push((tp, ts));
+                    }
                 }
-                if pass < self.slope_find_distance(kind) {
-                    lowest = lowest.min(self.slope_distance(kind, tp, pass + 1, opposite(d), ts, ctx));
-                }
             }
+            std::mem::swap(&mut edge, &mut next);
         }
-        lowest
+        1000
     }
 
     /// Vanilla `getSpread`: the sides to flow to (towards the nearest drop), in `EnumMap`
@@ -380,8 +418,8 @@ impl Sim {
             if !can_hold_specific(ts, nf) {
                 continue;
             }
-            let ctx = ctx.get_or_insert_with(|| SpreadCtx { holes: HashMap::new() });
-            let distance = if self.is_hole(ctx, kind, tp) { 0 } else { self.slope_distance(kind, tp, 1, opposite(d), ts, ctx) };
+            let ctx = ctx.get_or_insert_with(|| SpreadCtx::new(p));
+            let distance = if self.is_hole(ctx, kind, tp, ts) { 0 } else { self.slope_distance(kind, tp, opposite(d), ts, ctx) };
             if distance < lowest {
                 result.clear();
             }
@@ -733,6 +771,71 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `FlowingFluid.getSlopeDistance` as vanilla has it: every way there is, one after the other.
+    fn every_way(s: &Sim, kind: u8, p: P, pass: i32, from: u8, state: u16) -> i32 {
+        let mut lowest = 1000;
+        for d in HORIZONTAL.into_iter().filter(|&d| d != from) {
+            let tp = rel(p, d);
+            let ts = s.bs(tp);
+            if s.can_pass_through(kind, state, d, ts, fluid::of(ts)) {
+                if s.is_water_hole(kind, ts, s.bs(rel(tp, DOWN))) {
+                    return pass;
+                }
+                if pass < s.slope_find_distance(kind) {
+                    lowest = lowest.min(every_way(s, kind, tp, pass + 1, opposite(d), ts));
+                }
+            }
+        }
+        lowest
+    }
+
+    /// Water and lava on random floors with walls, slabs, fences, doors and holes.
+    #[test]
+    fn the_nearest_drop_is_vanillas() {
+        let s = super::super::redstone_tests::sim("nearest_drop");
+        let mut rng = fastrand::Rng::with_seed(5);
+        let walls = [
+            st("stone", &[]),
+            st("oak_slab", &[("type", "bottom"), ("waterlogged", "false")]),
+            st("oak_slab", &[("type", "top"), ("waterlogged", "false")]),
+            st("oak_stairs", &[("facing", "north"), ("half", "bottom"), ("shape", "straight"), ("waterlogged", "false")]),
+            st("oak_stairs", &[("facing", "west"), ("half", "top"), ("shape", "straight"), ("waterlogged", "false")]),
+            registry().block("oak_fence").unwrap().default,
+            registry().block("oak_door").unwrap().default,
+            registry().block("water").unwrap().default,
+            registry().block("lava").unwrap().default,
+            registry().block("tall_grass").unwrap().default,
+            registry().block("glass_pane").unwrap().default,
+        ];
+        let mut found = [0; 6];
+        for round in 0..1500 {
+            let p = [rng.i32(-20..20), -50, rng.i32(-20..20)];
+            let (holes, thick) = (rng.u32(0..12), rng.u32(0..60));
+            for x in -6..=6 {
+                for z in -6..=6 {
+                    let floor = if rng.u32(0..100) < holes { crate::data::generated::AIR } else { walls[if rng.u32(0..10) == 0 { rng.usize(0..walls.len()) } else { 0 }] };
+                    let wall = if rng.u32(0..100) < thick { walls[rng.usize(0..walls.len())] } else { crate::data::generated::AIR };
+                    s.world.set_block(p[0] + x, p[1] - 1, p[2] + z, floor);
+                    s.world.set_block(p[0] + x, p[1], p[2] + z, wall);
+                }
+            }
+            for kind in [WATER, LAVA] {
+                let mut ctx = SpreadCtx::new(p);
+                for d in HORIZONTAL {
+                    let tp = rel(p, d);
+                    let state = s.bs(tp);
+                    if s.is_hole(&mut ctx, kind, tp, state) {
+                        continue; // (Nobody asks further.)
+                    }
+                    let ours = s.slope_distance(kind, tp, opposite(d), state, &mut ctx);
+                    assert_eq!(ours, every_way(&s, kind, tp, 1, opposite(d), state), "round {round}, {kind} at {p:?}, side {d}");
+                    found[ours.min(5) as usize] += 1;
+                }
+            }
+        }
+        assert!(found[1..].iter().all(|&n| n > 100), "{found:?}");
+    }
 
     fn st(name: &str, props: &[(&str, &str)]) -> u16 {
         registry().state(name, |k| props.iter().find(|(n, _)| *n == k).map(|(_, v)| *v)).unwrap()

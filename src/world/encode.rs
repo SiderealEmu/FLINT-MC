@@ -16,13 +16,6 @@ use crate::net::deflate::{SplicedTail, keep_buffer, take_buffer};
 /// Plains in Bedrock's biome id space (fallback for biomes Bedrock lacks).
 pub const BEDROCK_PLAINS: i32 = 1;
 
-/// The compression level of a chunk where the server's is `level`: a step more, as a chunk is
-/// compressed once for everybody who gets it. (From 4 to 5 it takes a fourteenth longer to
-/// make and is 3% smaller; 6 would take a quarter longer for another half percent.)
-fn chunk_level(level: u32) -> u32 {
-    if level == 0 { 0 } else { (level + 1).min(9) }
-}
-
 /// Java: everything after `id, x, z` in `level_chunk_with_light`, precompressed.
 pub struct JavaChunk {
     /// Uncompressed bytes, kept only when they may be sent uncompressed.
@@ -31,10 +24,11 @@ pub struct JavaChunk {
 }
 
 impl JavaChunk {
-    /// `keep_raw_below`: keep the raw bytes if shorter (the compression threshold).
-    pub fn build(c: &Chunk, level: u32, keep_raw_below: usize) -> Self {
+    /// `well`: worth making small (`SplicedTail::last`). `keep_raw_below`: keep the raw bytes
+    /// if shorter (the compression threshold).
+    pub fn build(c: &Chunk, level: u32, well: bool, keep_raw_below: usize) -> Self {
         let raw = java_tail(c);
-        let spliced = SplicedTail::last(&raw, chunk_level(level));
+        let spliced = SplicedTail::last(&raw, level, well);
         let kept = if raw.len() < keep_raw_below { raw.as_slice().to_vec() } else { Vec::new() };
         keep_buffer(raw);
         Self { raw: kept, spliced }
@@ -50,11 +44,11 @@ pub struct BedrockChunk {
 }
 
 impl BedrockChunk {
-    pub fn build(c: &Chunk, level: u32, pos: super::ChunkPos) -> Self {
+    pub fn build(c: &Chunk, level: u32, well: bool, pos: super::ChunkPos) -> Self {
         // (One for every player: its signs are in English.)
         let _reader = crate::text::read_by(None);
         let (sub_chunk_count, raw) = bedrock_tail(c, pos);
-        let made = Self { sub_chunk_count, raw_len: raw.len(), spliced: SplicedTail::new(&raw, chunk_level(level)) };
+        let made = Self { sub_chunk_count, raw_len: raw.len(), spliced: SplicedTail::new(&raw, level, well) };
         keep_buffer(raw);
         made
     }
@@ -160,7 +154,7 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
         let bits = c.dim.heightmap_bits();
         out.var(256usize.div_ceil(64 / bits as usize) as i32);
         let off = c.dim.heightmap_offset();
-        pack_longs(&mut out, c.heightmaps[k].iter().map(|&h| h.saturating_sub(off) as u64), bits as u32, 256);
+        pack_longs(&mut out, c.heightmaps.of(k).into_iter().map(|h| h.saturating_sub(off) as u64), bits as u32, 256);
     }
     // Sections (the dimension's range). A Java client is sent the states it knows: a
     // plugin's block goes as the vanilla state that carries its look (`java_blocks`).

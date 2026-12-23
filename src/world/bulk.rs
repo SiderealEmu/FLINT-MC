@@ -73,12 +73,12 @@ impl World {
         out.was.iter().for_each(|&(i, _)| columns[i as usize & 255] = true);
         for col in (0..256).filter(|&c| columns[c]) {
             for kind in 0..4 {
-                let h = c.heightmaps[kind][col] as i32;
+                let h = c.heightmaps.get(kind, col) as i32;
                 if h > bottom + 16 {
                     continue;
                 }
                 let here = (0..16).rev().find(|&y| hm_test(kind, states[y << 8 | col])).map(|y| bottom + y as i32 + 1);
-                c.heightmaps[kind][col] = match here {
+                let height = match here {
                     Some(top) => top as u16,
                     None if h > bottom => {
                         let (x, z) = (col as i32 & 15, col as i32 >> 4);
@@ -86,6 +86,7 @@ impl World {
                     }
                     None => h as u16,
                 };
+                c.heightmaps.plain()[kind][col] = height;
             }
         }
         let (x0, z0) = (pos.x * 16, pos.z * 16);

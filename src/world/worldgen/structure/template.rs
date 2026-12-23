@@ -26,6 +26,77 @@ pub struct BlockInfo {
     pub nbt: Option<Arc<Compound>>,
 }
 
+/// The blocks of a template with one of its palettes, in vanilla's order. World generation
+/// holds hundreds of templates, with thousands of blocks each, so a block takes 8 bytes here
+/// and not the 24 of a `BlockInfo`.
+#[derive(Debug, Default, PartialEq)]
+pub struct Palette {
+    rows: Rows,
+    /// The few with a block entity: which row, and what is in it.
+    nbt: Box<[(u32, Arc<Compound>)]>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Rows {
+    Near(Box<[([i16; 3], u16)]>),
+    /// A data pack's template can have blocks anywhere.
+    Far(Box<[(P, u16)]>),
+}
+
+impl Default for Rows {
+    fn default() -> Rows {
+        Rows::Near(Box::default())
+    }
+}
+
+impl From<Vec<BlockInfo>> for Palette {
+    fn from(blocks: Vec<BlockInfo>) -> Palette {
+        let near = |p: P| Some([i16::try_from(p.x).ok()?, i16::try_from(p.y).ok()?, i16::try_from(p.z).ok()?]);
+        let rows = match blocks.iter().map(|b| Some((near(b.pos)?, b.state))).collect() {
+            Some(rows) => Rows::Near(rows),
+            None => Rows::Far(blocks.iter().map(|b| (b.pos, b.state)).collect()),
+        };
+        Palette { rows, nbt: blocks.into_iter().enumerate().filter_map(|(i, b)| Some((i as u32, b.nbt?))).collect() }
+    }
+}
+
+impl Palette {
+    pub fn len(&self) -> usize {
+        match &self.rows {
+            Rows::Near(r) => r.len(),
+            Rows::Far(r) => r.len(),
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// Position and state of a block.
+    #[inline]
+    fn row(&self, i: usize) -> (P, u16) {
+        match &self.rows {
+            Rows::Near(r) => {
+                let ([x, y, z], state) = r[i];
+                (P::new(x as i32, y as i32, z as i32), state)
+            }
+            Rows::Far(r) => r[i],
+        }
+    }
+    pub fn get(&self, i: usize) -> Option<BlockInfo> {
+        (i < self.len()).then(|| {
+            let (pos, state) = self.row(i);
+            let nbt = self.nbt.binary_search_by_key(&(i as u32), |n| n.0).ok().map(|n| self.nbt[n].1.clone());
+            BlockInfo { pos, state, nbt }
+        })
+    }
+    pub fn iter(&self) -> impl Iterator<Item = BlockInfo> + '_ {
+        let mut nbt = self.nbt.iter().peekable();
+        (0..self.len()).map(move |i| {
+            let (pos, state) = self.row(i);
+            BlockInfo { pos, state, nbt: nbt.next_if(|n| n.0 == i as u32).map(|n| n.1.clone()) }
+        })
+    }
+}
+
 #[derive(Debug)]
 pub struct EntityInfo {
     pub pos: [f64; 3],
@@ -38,7 +109,7 @@ pub struct EntityInfo {
 #[derive(Debug, Default)]
 pub struct Template {
     pub size: P,
-    pub palettes: Vec<Vec<BlockInfo>>,
+    pub palettes: Vec<Palette>,
     pub entities: Vec<EntityInfo>,
     /// Who saved it with a structure block; "?" for a template read from a file (vanilla
     /// keeps the author in memory only).
@@ -431,7 +502,7 @@ impl Template {
         with_nbt.sort_by_key(key);
         full.extend(other);
         full.extend(with_nbt);
-        Template { size, palettes: vec![full], entities, author }
+        Template { size, palettes: vec![full.into()], entities, author }
     }
 
     /// `getSize(rotation)`.
@@ -532,13 +603,13 @@ impl Template {
         }
         let pal = self.random_palette(s, pos, r);
         let mut out = Vec::new();
-        for b in &self.palettes[pal] {
+        for b in self.palettes[pal].iter() {
             if block_of(b.state) != block {
                 continue;
             }
             let p = transform(b.pos, s.mirror, s.rotation, s.pivot).add(pos);
             if s.bb.is_none_or(|bb| bb.is_inside(p)) {
-                out.push(BlockInfo { pos: p, state: rotate_state(b.state, s.rotation), nbt: b.nbt.clone() });
+                out.push(BlockInfo { pos: p, state: rotate_state(b.state, s.rotation), nbt: b.nbt });
             }
         }
         out
@@ -696,7 +767,7 @@ fn wrap_degrees(a: f32) -> f32 {
     w
 }
 
-fn load_palette(palette: &[Tag], list: &[Saved]) -> Vec<BlockInfo> {
+fn load_palette(palette: &[Tag], list: &[Saved]) -> Palette {
     let of = |state: u16| (state, !crate::data::behavior::dynamic_shape(block_of(state)) && crate::data::behavior::full_block_shape(state));
     let states: Vec<(u16, bool)> = palette.iter().map(|p| of(p.as_compound().map_or(blocks().s_air, read_state))).collect();
     let air = of(blocks().s_air);
@@ -716,12 +787,9 @@ fn load_palette(palette: &[Tag], list: &[Saved]) -> Vec<BlockInfo> {
     full.sort_by_key(key);
     other.sort_by_key(key);
     entities.sort_by_key(key);
-    // (The three grew as they were filled: the one that stays has no room to spare.)
-    let mut all = Vec::with_capacity(full.len() + other.len() + entities.len());
-    all.append(&mut full);
-    all.append(&mut other);
-    all.append(&mut entities);
-    all
+    full.append(&mut other);
+    full.append(&mut entities);
+    full.into()
 }
 
 /// Block entity types that are `RandomizableContainer`s (they get a loot seed when placed).
@@ -856,23 +924,25 @@ impl Settings {
 }
 
 /// `processBlockInfos`.
-pub fn process_block_infos(l: &Region, pos: P, reference: P, s: &Settings, list: &[BlockInfo], r: &mut Random) -> Vec<BlockInfo> {
-    let mut original: Vec<&BlockInfo> = Vec::new();
+pub fn process_block_infos(l: &Region, pos: P, reference: P, s: &Settings, list: &Palette, r: &mut Random) -> Vec<BlockInfo> {
+    // Where the processed ones were in the template.
+    let mut original: Vec<P> = Vec::new();
     let mut processed: Vec<BlockInfo> = Vec::new();
     let only_in_chunk = !s.processors.iter().any(|p| p.evaluates_entire_piece());
-    for b in list {
+    for b in list.iter() {
         let p = relative_position(s, b.pos).add(pos);
         if only_in_chunk && !s.bb.is_none_or(|bb| bb.is_inside(p)) {
             continue;
         }
-        let mut info = Some(BlockInfo { pos: p, state: b.state, nbt: b.nbt.clone() });
+        let from = b.pos;
+        let mut info = Some(BlockInfo { pos: p, ..b });
         for proc in &s.processors {
             let Some(i) = info else { break };
-            info = proc.process_block(l, pos, reference, b.pos, i, s, r);
+            info = proc.process_block(l, pos, reference, from, i, s, r);
         }
         if let Some(i) = info {
             processed.push(i);
-            original.push(b);
+            original.push(from);
         }
     }
     for proc in &s.processors {
@@ -1160,7 +1230,7 @@ impl Processor {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn finalize(&self, l: &Region, pos: P, reference: P, original: &[&BlockInfo], processed: &mut [BlockInfo], s: &Settings, r: &mut Random) {
+    fn finalize(&self, l: &Region, pos: P, reference: P, original: &[P], processed: &mut [BlockInfo], s: &Settings, r: &mut Random) {
         let Processor::Capped(delegate, limit) = self else { return };
         if limit.max_inclusive() == 0 || processed.is_empty() || original.len() != processed.len() {
             return;
@@ -1178,7 +1248,7 @@ impl Processor {
                 break;
             }
             let cur = processed[i].clone();
-            if let Some(altered) = delegate.process_block(l, pos, reference, original[i].pos, cur.clone(), s, r) {
+            if let Some(altered) = delegate.process_block(l, pos, reference, original[i], cur.clone(), s, r) {
                 if altered != cur {
                     replaced += 1;
                     processed[i] = altered;
@@ -1390,7 +1460,7 @@ mod tests {
         let t = get("minecraft:igloo/top");
         assert_eq!((t.size.x, t.size.y, t.size.z), (7, 5, 8));
         assert_eq!(t.palettes.len(), 1);
-        let pal = &t.palettes[0];
+        let pal: Vec<BlockInfo> = t.palettes[0].iter().collect();
         // full blocks first, then the rest, then block entities; each by y, x, z
         let first_other = pal.iter().position(|b| !crate::data::behavior::full_block_shape(b.state) || b.nbt.is_some()).unwrap();
         assert!(pal[..first_other].windows(2).all(|w| (w[0].pos.y, w[0].pos.x, w[0].pos.z) <= (w[1].pos.y, w[1].pos.x, w[1].pos.z)));

@@ -8,6 +8,14 @@ use crate::game::mob::blocks::Special;
 use crate::game::mob::motion;
 use crate::game::mob::way::{self, Deed, Effects, Kind as EffectKind, Met, Move};
 
+/// Whether a block does nothing at all to a shot that is in it, nor the shot to the block
+/// (`Shot::meet`).
+pub(super) fn leaves_shots_alone(state: u16) -> bool {
+    static T: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+    let quiet = |s: u16| mob::blocks::special(s) == Special::None && mob::fluid::of(s).is_empty() && !Sim::reacts_to_entities(s) && !crate::game::sim::flora::is_big_dripleaf(s);
+    T.get_or_init(|| (0..registry().state_count()).map(|s| quiet(s as u16)).collect())[state as usize]
+}
+
 impl Sim {
     /// `Entity.updateFluidInteraction`: how deep it is in water and lava, the splash, and the
     /// currents, which push everything but an arrow that is stuck.
