@@ -104,6 +104,14 @@ what it sends.
   floor of 256 lamps in a sixteenth, flowing water in a half to a fifth, and new land, whose
   chunks only trade light where one side of a border is darker, in a third (`cargo test --release
   how_long_light_takes -- --ignored --nocapture`).
+  Light spreads section by section (`src/world/flood.rs`): it looks at a neighbour's level before
+  its block, and writes to a chunk only where the light there ends up different.
+- Machines at rest cost next to nothing. A hopper that can do nothing remembers the few blocks and
+  containers it saw, and looks again only when one of them has changed. Redstone asks for the same
+  blocks again and again, so the game keeps the ones it has just read and asks the world only
+  which have changed since (`src/world/recent.rs`): one plain read, no lock. A line of dust that
+  blinks takes less than half of vanilla's time (`tools/parity/machine_speed.py` times the same
+  machines on several servers).
 - **Functions run in vanilla's order without vanilla's queue.** Vanilla puts every command into a
   queue and takes it out again. Flint keeps the same queue
   ([`chain.rs`](../src/game/sim/commands/chain.rs)) for what has to wait, and runs what would be
