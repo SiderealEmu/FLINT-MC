@@ -18,9 +18,10 @@ use crate::data::reloaded::FluidTag;
 use crate::game::crew::crew;
 use crate::game::fluid;
 use crate::game::place::DIR_NAMES;
-use crate::world::chunk::Chunk;
+use crate::world::LiveChunk;
+use parking_lot::Mutex;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What a block does on a random tick, shape update or scheduled tick (by vanilla class).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -277,6 +278,7 @@ const PIECE: usize = 16;
 
 /// The random draws of a chunk in one tick (`ServerLevel.tickChunk`): so many in each section
 /// that has blocks that tick.
+#[derive(Clone, Copy)]
 struct Draws {
     /// The next section, and how many draws the one before it has left.
     section: usize,
@@ -291,30 +293,30 @@ impl Draws {
     }
 
     /// The next that meets a block that ticks: its state, and its place (x and z in the chunk).
-    fn next(&mut self, c: &Chunk) -> Option<(u16, P)> {
-        loop {
-            if self.left == 0 {
-                if self.section == c.sections.len() {
-                    return None;
+    fn next(&mut self, chunk: &LiveChunk) -> Option<(u16, P)> {
+        // Nearly every draw meets a layer without any, which is known without the chunk.
+        chunk.ticking_layers(|layers| {
+            loop {
+                if self.left == 0 {
+                    self.left = if *layers.get(self.section)? > 0 { self.speed } else { 0 };
+                    self.section += 1;
+                    continue;
                 }
-                self.left = if c.sections[self.section].ticking > 0 { self.speed } else { 0 };
-                self.section += 1;
-                continue;
+                self.left -= 1;
+                let s = self.section - 1;
+                // Level.getBlockRandomPos.
+                self.rand = self.rand.wrapping_mul(3).wrapping_add(1013904223);
+                let v = self.rand >> 2;
+                let (x, y, z) = (v & 15, v >> 16 & 15, v >> 8 & 15);
+                if layers[s] >> y & 1 == 0 {
+                    continue;
+                }
+                let state = chunk.read().sections[s].blocks.get((y << 8 | z << 4 | x) as usize);
+                if registry().info(state).has(flag::RANDOM_TICKS) || behavior::fluid(state).0 == LAVA {
+                    return Some((state, [x, crate::world::min_y() + s as i32 * 16 + y, z]));
+                }
             }
-            self.left -= 1;
-            let s = self.section - 1;
-            // Level.getBlockRandomPos.
-            self.rand = self.rand.wrapping_mul(3).wrapping_add(1013904223);
-            let v = self.rand >> 2;
-            let (x, y, z) = (v & 15, v >> 16 & 15, v >> 8 & 15);
-            if c.sections[s].ticking_layers >> y & 1 == 0 {
-                continue;
-            }
-            let state = c.sections[s].blocks.get((y << 8 | z << 4 | x) as usize);
-            if registry().info(state).has(flag::RANDOM_TICKS) || behavior::fluid(state).0 == LAVA {
-                return Some((state, [x, crate::world::min_y() + s as i32 * 16 + y, z]));
-            }
-        }
+        })
     }
 }
 
@@ -347,40 +349,60 @@ impl Sim {
         // and where its draws begin (vanilla's go on from chunk to chunk).
         let dice: Vec<(u32, i32)> = chunks.iter().map(|_| ((0..speed).filter(|_| fastrand::i32(0..48) == 0).count() as u32, fastrand::i32(..))).collect();
         // Nearly every draw meets a block that does nothing: with many chunks all cores go through
-        // the draws first, and tell which chunks have a block that ticks.
+        // the draws first, and tell which chunks have blocks that tick, and where.
         let edits = self.world.edits();
         let crew = (chunks.len() >= MANY).then(crew).filter(|c| c.helpers() > 0);
-        let hits = crew.map(|crew| {
-            let hits: Vec<AtomicBool> = chunks.iter().map(|_| AtomicBool::new(false)).collect();
+        let found = crew.map(|crew| {
+            let found = Mutex::new(Vec::new());
             let (next, world) = (AtomicUsize::new(0), &*self.world);
             crew.run(&|_| {
+                let mut mine = Vec::new();
                 loop {
                     let from = next.fetch_add(PIECE, Ordering::Relaxed);
                     let Some(piece) = chunks.get(from..chunks.len().min(from + PIECE)).filter(|p| !p.is_empty()) else { break };
                     for (i, &cp) in (from..).zip(piece) {
-                        let hit = world.hold(cp).is_some_and(|c| Draws::new(speed, dice[i].1).next(&c.read()).is_some());
-                        hits[i].store(hit, Ordering::Relaxed);
+                        let Some(c) = world.hold(cp) else { continue };
+                        let mut draws = Draws::new(speed, dice[i].1);
+                        while let Some(hit) = draws.next(&c) {
+                            mine.push((i, draws, hit));
+                        }
                     }
                 }
+                found.lock().append(&mut mine);
             });
-            hits
+            let mut found = found.into_inner();
+            // (Those of a chunk were found one after another.)
+            found.sort_by_key(|f| f.0);
+            found
         });
+        let looked = found.is_some();
+        let mut found = found.into_iter().flatten().peekable();
         for (i, cp) in chunks.into_iter().enumerate() {
             let (snow, start) = dice[i];
             for _ in 0..snow {
                 self.tick_precipitation_chunk(cp);
             }
-            // (Unless something has changed the chunk since they looked.)
-            let none = hits.as_ref().is_some_and(|h| !h[i].load(Ordering::Relaxed)) && (self.world.edits() == edits || self.world.same_since(cp, true, edits));
-            if none && !cfg!(test) {
+            // (What they found holds unless something has changed the chunk since.)
+            while found.next_if(|f| f.0 < i).is_some() {}
+            if looked && !cfg!(test) && found.peek().is_none_or(|f| f.0 != i) && (self.world.edits() == edits || self.world.same_since(cp, true, edits)) {
                 continue;
             }
             let Some(chunk) = self.world.hold(cp) else { continue };
             let mut draws = Draws::new(speed, start);
             loop {
-                // (A block that ticks may change the chunk, so it is read anew after each.)
-                let Some((state, [x, y, z])) = draws.next(&chunk.read()) else { break };
-                assert!(!none, "a block that ticks where nobody had found one");
+                // (A block that ticks may change the chunk: from then on it is read anew.)
+                let hit = if looked && chunk.same_since(edits) {
+                    let known = found.next_if(|f| f.0 == i);
+                    #[cfg(test)]
+                    assert_eq!(draws.clone().next(&chunk), known.map(|f| f.2), "another block ticks than was found");
+                    known.map(|f| {
+                        draws = f.1;
+                        f.2
+                    })
+                } else {
+                    draws.next(&chunk)
+                };
+                let Some((state, [x, y, z])) = hit else { break };
                 let p = [cp.x * 16 + x, y, cp.z * 16 + z];
                 if registry().info(state).has(flag::RANDOM_TICKS) {
                     self.random_tick(state, p);

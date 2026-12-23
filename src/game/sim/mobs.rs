@@ -11,6 +11,7 @@ mod sulfur;
 pub(super) mod spawner;
 mod traders;
 mod withers;
+use crate::game::sim::near::ChunkSet;
 #[cfg(test)]
 pub(super) use traders::TraderData;
 pub(super) use spawner::spawn_box;
@@ -696,9 +697,8 @@ impl Sim {
         }
         let arena_on = self.arena_active();
         let held: HashSet<(i32, i32)> = forced.iter().copied().collect();
-        let near = |c: (i32, i32), r: i32| {
-            centers.iter().any(|&(x, z)| (c.0 - x).abs() <= r && (c.1 - z).abs() <= r) || held.contains(&c) || (arena_on && c.0.abs() <= arena && c.1.abs() <= arena)
-        };
+        let around = ChunkSet::around(centers.iter().copied(), view + 2);
+        let near = |c: (i32, i32)| around.contains(c) || held.contains(&c) || (arena_on && c.0.abs() <= arena && c.1.abs() <= arena);
         // Load.
         let mut want = Vec::new();
         for &c in &forced {
@@ -706,27 +706,19 @@ impl Sim {
                 want.push(c);
             }
         }
-        for &(px, pz) in &centers {
-            for dz in -(view + 1)..=view + 1 {
-                for dx in -(view + 1)..=view + 1 {
-                    let c = (px + dx, pz + dz);
-                    if !self.mobs.chunks.contains_key(&c) && self.world.is_loaded(ChunkPos { x: c.0, z: c.1 }) {
-                        want.push(c);
-                    }
-                }
-            }
-        }
+        let new = ChunkSet::around(centers.iter().copied(), view + 1);
+        want.extend(new.iter().filter(|&c| !self.mobs.chunks.contains_key(&c) && self.world.is_loaded(ChunkPos { x: c.0, z: c.1 })));
         // A mob that walked into a chunk whose entities are not in the world brings them in,
         // so the chunk is saved whole later.
         for m in self.mobs.list.values() {
             let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-            if !m.removed && !self.mobs.chunks.contains_key(&c) && near(c, view + 2) {
+            if !m.removed && !self.mobs.chunks.contains_key(&c) && near(c) {
                 want.push(c);
             }
         }
         for e in self.entities.values() {
             let c = e.chunk();
-            if !self.mobs.chunks.contains_key(&c) && near(c, view + 2) {
+            if !self.mobs.chunks.contains_key(&c) && near(c) {
                 want.push(c);
             }
         }
@@ -738,20 +730,20 @@ impl Sim {
             self.mob_store().read(c.0, c.1);
         }
         // Unload.
-        let far: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().filter(|(c, _)| !near(**c, view + 2)).map(|(c, s)| (*c, *s)).collect();
+        let far: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().filter(|(c, _)| !near(**c)).map(|(c, s)| (*c, *s)).collect();
         let mut by_chunk: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
         for (id, m) in &self.mobs.list {
             if m.removed {
                 continue;
             }
             let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-            if !near(c, view + 2) {
+            if !near(c) {
                 by_chunk.entry(c).or_default().push(*id);
             }
         }
         for (id, e) in &self.entities {
             let c = e.chunk();
-            if !near(c, view + 2) {
+            if !near(c) {
                 by_chunk.entry(c).or_default().push(*id);
             }
         }
@@ -2199,7 +2191,7 @@ impl Sim {
     pub(super) fn track_mobs(&mut self) {
         // One look at them all, on every core: most of them only move.
         let looks = self.mobs.list.of_each(|id, m, out| {
-            let odd = m.removed || m.effects_dirty || !m.passengers.is_empty() || m.seen_by.is_some();
+            let odd = m.removed || m.effects_dirty || !m.passengers.is_empty() || m.vehicle.is_some() || m.seen_by.is_some();
             out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd));
         });
         let odd: Vec<i32> = looks.iter().filter(|l| l.1).map(|l| l.0.id).collect();
@@ -2225,13 +2217,15 @@ impl Sim {
                 self.scores_mob_gone(*id, m.uuid, m.team.is_some());
             }
         }
-        let still = gone.is_empty() && self.mobs.moving.is_empty();
+        let still = self.mobs.moving.is_empty();
         self.settle_structures();
         // What the test below needs of each mob, in one flat list (in id order, as the lists of
         // who sees which are, so that one walk through both finds what changed).
         let mut marks: Vec<Mark> = match still {
+            // (Some went, and those who rode them were put down somewhere.)
+            true if !odd.is_empty() => looks.into_iter().filter_map(|(k, odd)| if odd { self.mobs.list.get(&k.id).map(|m| Mark::new(k.id, m.pos, k.tracking)) } else { Some(k) }).collect(),
             true => looks.into_iter().map(|l| l.0).collect(),
-            // (Some went, or were moved with the structure they stand on.)
+            // (Moved with the structure they stand on.)
             false => self.mobs.list.iter().map(|(&id, m)| Mark::new(id, m.pos, m.t.tracking as i32)).collect(),
         };
         // `TrackedEntity.getEffectiveRange`: what carries someone is seen as far as they are.

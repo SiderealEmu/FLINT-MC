@@ -526,9 +526,15 @@ is done. If something has, the mob has its turn as ever.
   its fifteen goals anew took longer than the mob's turn.
 - Every core looks after the same mobs tick after tick, so that it has them in its cache. What
   the ordered part needs of them is asked for a few mobs early (`crew::fetch`).
-- With few mobs one core is as quick, and all together would only burn more power. A few ticks
-  now and then go each way, and the clock decides which way the next ones go. That is the one
-  place where the clock has a say, and it only chooses who does the work.
+- With few mobs one core is as quick, and all together would only burn more power. Now and then
+  the two ways take turns for 24 ticks, and the clock decides which way the next ones go. That is
+  the one place where the clock has a say, and it only chooses who does the work. The two are
+  tried side by side because 30 players who join at once keep all cores busy: tried one after the
+  other, all cores could look slower than one. If they do, they are tried again two seconds later,
+  then four, and so on.
+- All mobs of a level are thought ahead in one go (up to 8,192). In groups of 1,024 the same
+  number of thoughts were of use (99 of 100), but every group had to look up the land anew:
+  36 ms for the turns of 4,500 mobs, now 31.
 - In tests every thought that is taken is also had again in the mob's turn and compared, and a
   world with 24 kinds of mobs has to come out the same with one thread and with many.
 
@@ -541,7 +547,9 @@ chunks where one of them found something have their turn in the same order as ev
   mob (`Rng::of`), for random ticks each chunk's draws begin at a number of its own. So a chunk
   that finds nothing can be left out, and nobody after it throws anything else.
 - A chunk that was changed since the search (a plant grew over its border) is searched again in
-  its turn.
+  its turn. In all others the blocks that tick are known from the search.
+- Which layers of a chunk can have such blocks at all is kept in 48 bytes beside it. Most draws
+  end there, without a look at the chunk's sections.
 - In tests every chunk that was left out is searched again, and must find nothing.
 
 **What clients are told of mobs** (`track_mobs`) is worked out on every core too, and the picture
@@ -558,7 +566,9 @@ Measured with `python3 tools/bench_mobs.py`, one player, four virtual cores, mil
 
 With 30 players spread over natural land and 4,000 natural mobs (hard, at night) a tick took 81 to
 98 ms before the searches were shared and 55 to 65 ms after, both on four cores that also had to
-serve the players.
+serve the players. The next stage (all mobs in one go, a fair trial of both ways, less looked up
+twice) took another quarter off, measured in turns at normal speed: 76 and 86 ms before, 62 and
+71 after the first half of it, and 4 to 9 in 100 less again after the second.
 
 What holds it back now is the ordered part, about 1 microsecond a mob on one thread, and the
 copying. Taking over many thoughts at once, where nobody in between needs a turn of its own, is

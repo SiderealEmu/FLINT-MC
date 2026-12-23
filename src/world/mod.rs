@@ -122,6 +122,19 @@ pub struct LiveChunk {
     walks: RwLock<Option<Arc<walks::Walks>>>,
     /// The number of its last change (`World::edits`).
     edit: AtomicU64,
+    ticking: Mutex<Ticking>,
+}
+
+/// Which layers of a chunk's sections may have blocks that take random ticks: what
+/// `Section::ticking_layers` says, all in one place and 0 for a section with none. The random
+/// ticks ask every chunk near a player every tick, and need nothing else of most of them.
+#[derive(Default)]
+struct Ticking {
+    /// The chunk's `edit` this was read at (0: never).
+    edit: u64,
+    layers: [u16; 24],
+    /// All of them, where a world is higher than vanilla's.
+    more: Box<[u16]>,
 }
 
 impl LiveChunk {
@@ -140,6 +153,7 @@ impl LiveChunk {
             sites: Default::default(),
             walks: RwLock::new(None),
             edit: AtomicU64::new(0),
+            ticking: Default::default(),
         }
     }
 
@@ -155,6 +169,37 @@ impl LiveChunk {
     /// The chunk as it is now. Let go of it before changing a block in it.
     pub fn read(&self) -> impl std::ops::Deref<Target = Arc<Chunk>> + '_ {
         self.chunk.read()
+    }
+
+    /// Whether it has not changed since a change's number (`World::edits`).
+    pub fn same_since(&self, edit: u64) -> bool {
+        self.edit.load(Ordering::Acquire) <= edit
+    }
+
+    /// Calls `f` with a number for each section (at least 24): the layers with blocks that may
+    /// take random ticks, a bit each.
+    pub fn ticking_layers<R>(&self, f: impl FnOnce(&[u16]) -> R) -> R {
+        let mut t = self.ticking.lock();
+        // (Asked before the chunk is read: what changes in between counts as a change after.)
+        let edit = self.edit.load(Ordering::Acquire);
+        if t.edit != edit || edit == 0 {
+            let c = self.chunk.read();
+            let layers = c.sections.iter().map(|s| if s.ticking > 0 { s.ticking_layers } else { 0 });
+            t.layers = [0; 24];
+            if c.sections.len() > t.layers.len() {
+                t.more = layers.collect();
+            } else {
+                t.layers.iter_mut().zip(layers).for_each(|(to, l)| *to = l);
+            }
+            t.edit = edit;
+        }
+        self.chunk.look();
+        #[cfg(test)]
+        for (i, s) in self.chunk.read().sections.iter().enumerate() {
+            let known = if t.more.is_empty() { t.layers[i] } else { t.more[i] };
+            assert!(s.ticking == 0 || known == s.ticking_layers, "section {i} has changed and nobody was told");
+        }
+        f(if t.more.is_empty() { &t.layers } else { &t.more })
     }
 }
 

@@ -188,6 +188,10 @@ impl Settings {
         static EMPTY: List = List::EMPTY;
         self.lists[c.index()].as_ref().unwrap_or(&EMPTY)
     }
+    /// The types that cost something here.
+    pub fn costly(&self) -> impl Iterator<Item = u16> + '_ {
+        self.costs.iter().map(|c| c.0)
+    }
     pub fn cost(&self, ty: u16) -> Option<Cost> {
         self.costs.iter().find(|(t, _)| *t == ty).map(|(_, c)| *c)
     }
