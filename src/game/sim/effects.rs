@@ -271,7 +271,7 @@ impl Sim {
             for t in l {
                 let Some(c) = t.as_compound() else { continue };
                 let Some(eid) = c.str("id").and_then(effect::by_name) else { continue };
-                let d = c.get("duration").and_then(crate::nbt::Tag::as_i64).unwrap_or(160) as i32;
+                let d = c.int("duration").unwrap_or(160) as i32;
                 self.add_effect(id, Effect::new(eid, d, 0));
             }
         }
@@ -460,8 +460,5 @@ fn turtle_helmet_worn(p: &Player) -> bool {
 
 /// `ServerPlayer.getRaidOmenPosition` (saved as "raid_omen_position").
 fn raid_omen_position(p: &Player) -> Option<[i32; 3]> {
-    match p.extra.get("raid_omen_position") {
-        Some(crate::nbt::Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]),
-        _ => None,
-    }
+    p.extra.ints("raid_omen_position")
 }

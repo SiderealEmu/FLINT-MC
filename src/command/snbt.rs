@@ -456,28 +456,11 @@ pub fn uuid_tag(u: &uuid::Uuid) -> Tag {
     Tag::IntArray((0..4).map(|i| i32::from_be_bytes(b[i * 4..i * 4 + 4].try_into().unwrap())).collect())
 }
 
-/// A list; elements of mixed types are wrapped in compounds (`{"": value}`) like vanilla's
-/// `ListTag` does when it has to store them in one list.
+/// A list, of one kind of things or several (only when written to a file or a client are those
+/// wrapped, `nbt::put_payload`).
 pub fn make_list(items: Vec<Tag>) -> Tag {
-    let Some(first) = items.first() else { return Tag::List(0, Vec::new()) };
-    let id = first.id();
-    if items.iter().all(|i| i.id() == id) {
-        return Tag::List(id, items);
-    }
-    Tag::List(
-        10,
-        items
-            .into_iter()
-            .map(|i| match i {
-                Tag::Compound(c) if !c.0.is_empty() => Tag::Compound(c),
-                other => {
-                    let mut c = Compound::new();
-                    c.insert("", other);
-                    Tag::Compound(c)
-                }
-            })
-            .collect(),
-    )
+    let id = items.first().map_or(0, Tag::id);
+    Tag::List(if items.iter().all(|i| i.id() == id) { id } else { 10 }, items)
 }
 
 /// Vanilla's SNBT text for a tag (`Tag.toString`, `StringTagVisitor`), as messages and macros
@@ -539,11 +522,7 @@ fn write(t: &Tag, out: &mut String) {
                 if i > 0 {
                     out.push(',');
                 }
-                // A list of several kinds holds them wrapped (see `make_list`).
-                match e {
-                    Tag::Compound(c) if c.0.len() == 1 && c.0[0].0.is_empty() => write(&c.0[0].1, out),
-                    _ => write(e, out),
-                }
+                write(e, out);
             }
             out.push(']');
         }

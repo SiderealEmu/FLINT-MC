@@ -3,7 +3,7 @@
 //! and `/summon` takes, and how the entity files keep them with their chunks.
 
 use super::*;
-use crate::game::mob::save::{read_seen_by, read_unsaved, save_seen_by, save_unsaved, uuid_of, uuid_tag};
+use crate::game::mob::save::{read_motion, read_pos, read_seen_by, read_tags, read_unsaved, save_seen_by, save_unsaved, uuid_of, uuid_tag};
 use crate::nbt::{Compound, Tag};
 
 /// The age of an item that never despawns (`ItemEntity.setUnlimitedLifetime`).
@@ -34,6 +34,8 @@ pub(super) struct More {
     pub lit_by: Option<Uuid>,
     /// `FallingBlockEntity.blockData`: what the block entity gets where it lands.
     pub tile: Option<Compound>,
+    /// `FallHurtAmount` and `FallHurtMax` of a falling block that hurts nobody.
+    pub harmless: Option<(f32, i32)>,
 }
 
 /// The entity type a saved form names, if it is one of these four.
@@ -51,19 +53,8 @@ fn flag(on: bool) -> Tag {
     Tag::Byte(on as i8)
 }
 
-fn on(c: &Compound, k: &str) -> bool {
-    c.int(k).is_some_and(|v| v != 0)
-}
-
 fn uuid_in(c: &Compound, k: &str) -> Option<Uuid> {
     c.get(k).and_then(uuid_of)
-}
-
-/// Three doubles that are numbers.
-fn vec3(c: &Compound, k: &str) -> Option<[f64; 3]> {
-    let l = c.list(k).filter(|l| l.len() == 3)?;
-    let v = [l[0].as_f64()?, l[1].as_f64()?, l[2].as_f64()?];
-    v.iter().all(|x| x.is_finite()).then_some(v)
 }
 
 /// 26.x `BlockState.CODEC`: a block name, or `{id, properties}` (the older `Name` and
@@ -211,8 +202,9 @@ impl Entity {
                 c.insert("Time", Tag::Int(f.time));
                 c.insert("DropItem", flag(f.drop_item));
                 c.insert("HurtEntities", flag(f.hurt.is_some()));
-                c.insert("FallHurtAmount", Tag::Float(f.hurt.map_or(0.0, |h| h.0)));
-                c.insert("FallHurtMax", Tag::Int(f.hurt.map_or(40, |h| h.1)));
+                let (amount, max) = f.hurt.or(more.and_then(|m| m.harmless)).unwrap_or((0.0, 40));
+                c.insert("FallHurtAmount", Tag::Float(amount));
+                c.insert("FallHurtMax", Tag::Int(max));
                 if let Some(t) = more.and_then(|m| m.tile.as_ref()) {
                     c.insert("TileEntityData", Tag::Compound(t.clone()));
                 }
@@ -226,28 +218,28 @@ impl Entity {
     /// back to its default. The UUID is the caller's to read, and so is a position left out.
     /// False for an item with nothing in it, which discards itself.
     fn read(&mut self, c: &Compound) -> bool {
-        if let Some(p) = vec3(c, "Pos") {
-            self.pos = [p[0].clamp(-3.0000512e7, 3.0000512e7), p[1].clamp(-2.0e7, 2.0e7), p[2].clamp(-3.0000512e7, 3.0000512e7)];
+        if c.get("Pos").is_some() {
+            self.pos = read_pos(c).unwrap_or_default();
         }
-        self.vel = vec3(c, "Motion").unwrap_or_default().map(|v| if v.abs() > 10.0 { 0.0 } else { v });
-        let angle = |i: usize| c.list("Rotation").filter(|l| l.len() == 2).and_then(|l| l[i].as_f64()).unwrap_or(0.0) as f32;
-        self.rot = [angle(0), angle(1).clamp(-90.0, 90.0)];
-        self.fire = c.int("Fire").unwrap_or(0) as i16 as i32;
-        self.on_ground = on(c, "OnGround");
+        self.vel = read_motion(c);
+        let [yaw, pitch] = c.numbers::<2>("Rotation").unwrap_or_default().map(|v| if (v as f32).is_finite() { v as f32 % 360.0 } else { 0.0 });
+        self.rot = [yaw, pitch.clamp(-90.0, 90.0)];
+        self.fire = c.short("Fire").unwrap_or(0) as i32;
+        self.on_ground = c.flag("OnGround");
         self.fall = c.float("fall_distance").unwrap_or(0.0);
-        self.invulnerable = on(c, "Invulnerable");
+        self.invulnerable = c.flag("Invulnerable");
         self.invulnerable_time = c.int("invulnerable_time").unwrap_or(0) as i32;
         self.portal.cooldown = c.int("PortalCooldown").unwrap_or(0) as i32;
-        self.no_gravity = on(c, "NoGravity");
-        self.visual_fire = on(c, "HasVisualFire");
+        self.no_gravity = c.flag("NoGravity");
+        self.visual_fire = c.flag("HasVisualFire");
         let look = EntityLook {
             name: c.get("CustomName").map(|n| Arc::new(n.clone())),
-            name_visible: on(c, "CustomNameVisible"),
-            silent: on(c, "Silent"),
-            glowing: on(c, "Glowing"),
+            name_visible: c.flag("CustomNameVisible"),
+            silent: c.flag("Silent"),
+            glowing: c.flag("Glowing"),
         };
         let mut more = More {
-            tags: c.list("Tags").map_or_else(Default::default, |l| l.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()),
+            tags: read_tags(c).into(),
             look,
             frozen: c.int("TicksFrozen").unwrap_or(0) as i32,
             airless: 300 - c.int("Air").unwrap_or(300) as i32,
@@ -256,7 +248,7 @@ impl Entity {
             unsaved: read_unsaved(c),
             ..More::default()
         };
-        let short = |k: &str, d: i16| c.int(k).map_or(d, |v| v as i16);
+        let short = |k: &str, d: i16| c.short(k).unwrap_or(d);
         let mut there = true;
         match &mut self.body {
             Body::Item { stack, pickup_delay } => {
@@ -285,10 +277,12 @@ impl Entity {
                 f.state = c.get("BlockState").and_then(block_state_codec).unwrap_or_else(|| default_state("sand"));
                 f.time = c.int("Time").unwrap_or(0) as i32;
                 let anvil = falling::fallable(f.state) == Some(falling::Fb::Anvil);
-                let hurts = c.int("HurtEntities").map_or(anvil, |h| h != 0);
-                f.hurt = hurts.then(|| (c.float("FallHurtAmount").unwrap_or(0.0) as f32, c.int("FallHurtMax").unwrap_or(40) as i32));
-                f.drop_item = c.int("DropItem").is_none_or(|d| d != 0);
-                f.cancel_drop = on(c, "CancelDrop");
+                let hurts = c.bool("HurtEntities").unwrap_or(anvil);
+                let harm = (c.float("FallHurtAmount").unwrap_or(0.0) as f32, c.int("FallHurtMax").unwrap_or(40) as i32);
+                f.hurt = hurts.then_some(harm);
+                more.harmless = (!hurts && harm != (0.0, 40)).then_some(harm);
+                f.drop_item = c.bool("DropItem").unwrap_or(true);
+                f.cancel_drop = c.flag("CancelDrop");
                 more.tile = c.compound("TileEntityData").cloned();
             }
         }
@@ -309,6 +303,7 @@ impl More {
             && self.thrower.is_none()
             && self.lit_by.is_none()
             && self.tile.is_none()
+            && self.harmless.is_none()
     }
 }
 

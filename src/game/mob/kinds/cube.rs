@@ -482,7 +482,7 @@ pub(super) fn load(m: &mut Mob, c: &Compound) {
     }
     let health = c.float("Health").map_or(m.max_health(), |h| h as f32);
     m.set_health(health);
-    state(m).was_on_ground = c.int("wasOnGround").unwrap_or(0) != 0;
+    state(m).was_on_ground = c.flag("wasOnGround");
 }
 
 /// `AbstractCubeMob.remove`: a dead cube bigger than 1 splits into `count` half-size cubes

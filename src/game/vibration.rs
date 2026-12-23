@@ -149,7 +149,7 @@ impl Data {
     pub fn load(c: Option<&Compound>) -> Data {
         let Some(c) = c else { return Data::default() };
         let Some(sel) = c.compound("selector") else { return Data::default() };
-        let Some(tick) = sel.int("tick") else { return Data::default() };
+        let Some(tick) = sel.long("tick") else { return Data::default() };
         let picked = sel.compound("event").and_then(Info::load).map(|v| (v, tick));
         let travel_time = c.int("event_delay").unwrap_or(0).max(0) as i32;
         Data { current: c.compound("event").and_then(Info::load), travel_time, selector: Selector { current: picked }, reload_particle: true }
@@ -357,7 +357,7 @@ mod tests {
         assert_eq!(ev.str("game_event"), Some("minecraft:block_place"));
         assert_eq!(ev.float("distance"), Some(3.5));
         assert!(matches!(ev.get("source"), Some(Tag::IntArray(a)) if a.len() == 4));
-        assert_eq!(c.compound("selector").unwrap().int("tick"), Some(42));
+        assert_eq!(c.compound("selector").unwrap().long("tick"), Some(42));
         let back = Data::load(Some(&c));
         assert_eq!(back.travel_time, 3);
         assert!(back.reload_particle);
@@ -367,7 +367,7 @@ mod tests {
         assert_eq!(back.selector.chosen(43).unwrap().event, GameEvent::Step);
         // Empty data saves the selector with tick -1, as vanilla does.
         let e = Data::default().save();
-        assert_eq!(e.compound("selector").unwrap().int("tick"), Some(-1));
+        assert_eq!(e.compound("selector").unwrap().long("tick"), Some(-1));
         assert!(e.get("event").is_none());
         assert!(Data::load(Some(&e)).idle());
         assert!(Data::load(None).idle());

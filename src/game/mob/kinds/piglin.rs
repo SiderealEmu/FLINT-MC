@@ -1122,8 +1122,8 @@ impl Behavior for Piglin {
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
         piglin_base::load(m, c);
-        set_baby(m, c.int("IsBaby").unwrap_or(0) != 0);
-        st(m).cannot_hunt = c.int("CannotHunt").unwrap_or(0) != 0;
+        set_baby(m, c.flag("IsBaby"));
+        st(m).cannot_hunt = c.flag("CannotHunt");
         // `fromItemList`: the stacks are added again one by one.
         st(m).inventory = Default::default();
         for t in c.list("Inventory").unwrap_or(&[]) {

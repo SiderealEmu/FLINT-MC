@@ -433,11 +433,8 @@ impl Behavior for Bee {
         c.insert("CropsGrownSincePollination", Tag::Int(s.crops_grown));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        let at = |k: &str| match c.get(k) {
-            Some(Tag::IntArray(a)) if a.len() == 3 => Some([a[0], a[1], a[2]]),
-            _ => None,
-        };
-        let on = |k: &str| c.get(k).and_then(|t| t.as_i64()).unwrap_or(0);
+        let at = |k: &str| c.ints(k);
+        let on = |k: &str| c.int(k).unwrap_or(0);
         set_nectar(m, on("HasNectar") != 0);
         m.data.set_flag(meta::BEE_FLAGS, FLAG_STUNG, on("HasStung") != 0);
         let s = st(m);

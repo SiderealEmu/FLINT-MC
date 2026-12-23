@@ -566,7 +566,7 @@ impl Behavior for Camel {
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
         horse::load(m, c);
-        let at = c.int("LastPoseTick").unwrap_or(0);
+        let at = c.long("LastPoseTick").unwrap_or(0);
         if at < 0 {
             m.set_pose(pose::SITTING);
         }

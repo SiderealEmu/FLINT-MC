@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum Tag {
     Byte(i8),
     Short(i16),
@@ -13,11 +13,33 @@ pub enum Tag {
     Double(f64),
     ByteArray(Vec<u8>),
     String(String),
-    /// Element type id + elements (all of that type).
+    /// Element type id + elements. A list of several kinds (type 10) holds them as they are:
+    /// only in files and packets those that are not compounds are wrapped (`put_payload`).
     List(u8, Vec<Tag>),
     Compound(Compound),
     IntArray(Vec<i32>),
     LongArray(Vec<i64>),
+}
+
+/// (Two lists with the same in them are the same, whatever type they were declared with.)
+impl PartialEq for Tag {
+    fn eq(&self, other: &Tag) -> bool {
+        match (self, other) {
+            (Tag::Byte(a), Tag::Byte(b)) => a == b,
+            (Tag::Short(a), Tag::Short(b)) => a == b,
+            (Tag::Int(a), Tag::Int(b)) => a == b,
+            (Tag::Long(a), Tag::Long(b)) => a == b,
+            (Tag::Float(a), Tag::Float(b)) => a == b,
+            (Tag::Double(a), Tag::Double(b)) => a == b,
+            (Tag::ByteArray(a), Tag::ByteArray(b)) => a == b,
+            (Tag::String(a), Tag::String(b)) => a == b,
+            (Tag::List(_, a), Tag::List(_, b)) => a == b,
+            (Tag::Compound(a), Tag::Compound(b)) => a == b,
+            (Tag::IntArray(a), Tag::IntArray(b)) => a == b,
+            (Tag::LongArray(a), Tag::LongArray(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 /// Insertion-ordered compound; chunk compounds are small enough that a linear scan is
@@ -68,6 +90,60 @@ impl Tag {
             _ => return self.as_i64().map(|v| v as f64),
         })
     }
+    /// Numbers of any kind as vanilla reads them where a whole one is wanted (`NumericTag`): a
+    /// fraction goes down to the next (and stops at the largest there is), whole ones lose what does
+    /// not fit.
+    pub fn long(&self) -> Option<i64> {
+        Some(match *self {
+            Tag::Float(v) => (v as f64).floor() as i64,
+            Tag::Double(v) => v.floor() as i64,
+            _ => return self.as_i64(),
+        })
+    }
+    pub fn int(&self) -> Option<i64> {
+        let v = self.long()?;
+        Some(if matches!(self, Tag::Float(_) | Tag::Double(_)) { v.clamp(i32::MIN as i64, i32::MAX as i64) } else { v as i32 as i64 })
+    }
+    pub fn short(&self) -> Option<i16> {
+        let v = self.long()?;
+        Some(if matches!(self, Tag::Float(_) | Tag::Double(_)) { v.clamp(i16::MIN as i64, i16::MAX as i64) as i16 } else { v as i16 })
+    }
+    pub fn byte(&self) -> Option<i8> {
+        let v = self.long()?;
+        Some(if matches!(self, Tag::Float(_) | Tag::Double(_)) { v.clamp(i8::MIN as i64, i8::MAX as i64) as i8 } else { v as i8 })
+    }
+    /// A number of any kind where a codec wants an int: a fraction is cut off.
+    pub fn cut(&self) -> Option<i32> {
+        Some(match *self {
+            Tag::Float(v) => v as i32,
+            Tag::Double(v) => v as i32,
+            _ => self.as_i64()? as i32,
+        })
+    }
+    /// The first `N` of a list or array of numbers, as vanilla's codecs read a position or a UUID:
+    /// nothing if there are fewer or something else is among them.
+    pub fn ints<const N: usize>(&self) -> Option<[i32; N]> {
+        let v: Vec<i32> = match self {
+            Tag::IntArray(v) => return v.first_chunk().copied(),
+            Tag::List(_, l) => l.iter().map(Tag::cut).collect::<Option<_>>()?,
+            Tag::ByteArray(v) => v.iter().map(|&b| b as i8 as i32).collect(),
+            Tag::LongArray(v) => v.iter().map(|&l| l as i32).collect(),
+            _ => return None,
+        };
+        v.first_chunk().copied()
+    }
+    /// The first `N` numbers of a list or array (`Vec3.CODEC` and its like; what is no number in it
+    /// is passed over).
+    pub fn numbers<const N: usize>(&self) -> Option<[f64; N]> {
+        let v: Vec<f64> = match self {
+            Tag::List(_, l) => l.iter().filter_map(Tag::as_f64).take(N).collect(),
+            Tag::IntArray(v) => v.iter().map(|&i| i as f64).collect(),
+            Tag::ByteArray(v) => v.iter().map(|&b| b as i8 as f64).collect(),
+            Tag::LongArray(v) => v.iter().map(|&l| l as f64).collect(),
+            _ => return None,
+        };
+        v.first_chunk().copied()
+    }
     pub fn as_str(&self) -> Option<&str> {
         if let Tag::String(s) = self { Some(s) } else { None }
     }
@@ -100,12 +176,37 @@ impl Compound {
         let i = self.0.iter().position(|(n, _)| n == k)?;
         Some(self.0.remove(i).1)
     }
+    /// Any number as a whole one that fits in an `i32` (`getIntOr`; see `Tag::long`).
     pub fn int(&self, k: &str) -> Option<i64> {
-        self.get(k)?.as_i64()
+        self.get(k)?.int()
+    }
+    pub fn long(&self, k: &str) -> Option<i64> {
+        self.get(k)?.long()
+    }
+    pub fn short(&self, k: &str) -> Option<i16> {
+        self.get(k)?.short()
+    }
+    pub fn byte(&self, k: &str) -> Option<i8> {
+        self.get(k)?.byte()
+    }
+    /// `getBooleanOr`: any number whose last byte is not 0.
+    pub fn bool(&self, k: &str) -> Option<bool> {
+        self.byte(k).map(|b| b != 0)
+    }
+    /// The same where it is off if nothing is said.
+    pub fn flag(&self, k: &str) -> bool {
+        self.bool(k) == Some(true)
+    }
+    /// See `Tag::ints` and `Tag::numbers`.
+    pub fn ints<const N: usize>(&self, k: &str) -> Option<[i32; N]> {
+        self.get(k)?.ints()
+    }
+    pub fn numbers<const N: usize>(&self, k: &str) -> Option<[f64; N]> {
+        self.get(k)?.numbers()
     }
     /// Any number, cut to a whole one as vanilla's codecs do (`4.9d` is 4).
     pub fn whole(&self, k: &str) -> Option<i64> {
-        self.int(k).or_else(|| self.float(k).map(|f| f as i64))
+        self.get(k)?.cut().map(i64::from)
     }
     pub fn float(&self, k: &str) -> Option<f64> {
         self.get(k)?.as_f64()
@@ -373,6 +474,20 @@ fn put_payload(out: &mut Vec<u8>, t: &Tag) {
     }
 }
 
+/// The type a list is written with, and its elements: those of a list of several kinds as
+/// compounds (as `put_payload` does it for Java).
+pub fn list_as_written(v: &[Tag]) -> (u8, std::borrow::Cow<'_, [Tag]>) {
+    let first = v.first().map_or(0, Tag::id);
+    if v.iter().all(|e| e.id() == first) {
+        return (first, v.into());
+    }
+    let all = v.iter().map(|e| match e {
+        Tag::Compound(c) if !is_wrapper(c) => e.clone(),
+        e => Tag::Compound(Compound(vec![(String::new(), e.clone())])),
+    });
+    (10, all.collect::<Vec<_>>().into())
+}
+
 /// A compound standing for a list element that is not one (`ListTag.isWrapper`).
 fn is_wrapper(c: &Compound) -> bool {
     c.0.len() == 1 && c.0[0].0.is_empty()
@@ -489,8 +604,9 @@ pub fn write_bedrock_network(c: &Compound, out: &mut Vec<u8>) {
                 out.extend_from_slice(v);
             }
             Tag::String(v) => s(out, v),
-            Tag::List(ty, v) => {
-                out.push(if v.is_empty() { 0 } else { *ty });
+            Tag::List(_, v) => {
+                let (ty, v) = list_as_written(v);
+                out.push(ty);
                 payload(out, &Tag::Int(v.len() as i32));
                 v.iter().for_each(|e| payload(out, e));
             }
@@ -567,6 +683,18 @@ fn encode_mutf8(s: &str) -> std::borrow::Cow<'_, [u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_of_several_kinds_is_written_as_compounds() {
+        let wrapped = |t: Tag| Tag::Compound(Compound(vec![(String::new(), t)]));
+        let own = Tag::Compound(Compound(vec![("a".into(), Tag::Int(1))]));
+        assert_eq!(list_as_written(&[Tag::Int(1), Tag::Int(2)]), (3, vec![Tag::Int(1), Tag::Int(2)].into()));
+        let mixed = [Tag::Int(1), own.clone(), wrapped(Tag::Int(2))];
+        let (ty, v) = list_as_written(&mixed);
+        assert_eq!((ty, &v[..]), (10, &[wrapped(Tag::Int(1)), own, wrapped(wrapped(Tag::Int(2)))][..]));
+        assert_eq!(Tag::List(10, vec![Tag::Int(1)]), Tag::List(3, vec![Tag::Int(1)]));
+    }
+
     #[test]
     fn roundtrip() {
         let mut c = Compound::new();

@@ -96,7 +96,7 @@ impl Sim {
     fn shoulder_chatter(&mut self, id: i32, side: usize) {
         let Some(p) = self.players.get(&id) else { return };
         let tag = &p.shoulder[side];
-        if tag.0.is_empty() || tag.int("Silent").unwrap_or(0) != 0 || fastrand::i32(0..200) != 0 {
+        if tag.0.is_empty() || tag.flag("Silent") || fastrand::i32(0..200) != 0 {
             return;
         }
         if shoulder_variant(tag).is_none() {

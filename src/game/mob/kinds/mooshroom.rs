@@ -206,7 +206,7 @@ impl Behavior for Mooshroom {
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
         set_variant(m, (c.str("Type") == Some("brown")) as i32);
-        st(m).stew = c.get("stew_effects").filter(|t| matches!(t, Tag::List(_, l) if !l.is_empty())).cloned();
+        st(m).stew = c.get("stew_effects").filter(|t| matches!(t, Tag::List(..))).cloned();
     }
     fn apply_component(&self, m: &mut Mob, name: &str, value: &Tag) {
         if name == "mooshroom/variant" {

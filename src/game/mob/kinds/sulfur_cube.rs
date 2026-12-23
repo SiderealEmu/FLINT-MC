@@ -738,7 +738,7 @@ impl Behavior for SulfurCube {
     }
     fn load_from_bucket(&self, m: &mut Mob, tag: &Compound) {
         m.set_baby_age(tag.int("age").unwrap_or(0) as i32);
-        m.data.set_bool(meta::AGEABLE_MOB_AGE_LOCKED, tag.int("age_locked").unwrap_or(0) != 0);
+        m.data.set_bool(meta::AGEABLE_MOB_AGE_LOCKED, tag.flag("age_locked"));
     }
     fn apply_component(&self, m: &mut Mob, name: &str, value: &Tag) {
         // The block inside: a stack, or only the item's name.
@@ -877,7 +877,7 @@ impl Behavior for SulfurCube {
         s.fuse = fuse;
         m.data.set_int(meta::SULFUR_CUBE_MAX_FUSE, fuse);
         m.data.set_lifetime(fuse.max(0));
-        m.data.set_bool(meta::SULFUR_CUBE_FROM_BUCKET, c.int("from_bucket").unwrap_or(0) != 0);
+        m.data.set_bool(meta::SULFUR_CUBE_FROM_BUCKET, c.flag("from_bucket"));
         // The block inside takes effect in the cube's first tick (its equipment is new).
         m.equipment_dirty = true;
         // `canPickUpLoot` goes by the block alone, whatever was saved.

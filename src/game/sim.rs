@@ -499,7 +499,7 @@ mod turns;
 mod villagers;
 mod golems;
 mod trading;
-mod gateway;
+pub(in crate::game) mod gateway;
 mod gameevent;
 mod spawners;
 mod spawn_eggs;
@@ -1345,7 +1345,7 @@ impl Sim {
         let mut c = BlockInv::load(be, ty);
         // `CrafterBlock.newBlockEntity`: a new one goes by its block.
         if let (true, Some(super::machine::Machine::Crafter(m))) = (new, &mut c.machine) {
-            m.triggered = kind::get_bool(state, "triggered");
+            m.triggered = kind::get_bool(state, "triggered") as i32;
         }
         self.containers.insert(pos, c);
     }
@@ -1355,7 +1355,7 @@ impl Sim {
     fn unpack_loot(&mut self, pos: [i32; 3], by: Option<i32>) -> Option<String> {
         let c = self.containers.get_mut(&pos)?;
         let table = c.rest.str("LootTable").map(str::to_string)?;
-        let seed = c.rest.get("LootTableSeed").and_then(crate::nbt::Tag::as_i64).unwrap_or(0);
+        let seed = c.rest.long("LootTableSeed").unwrap_or(0);
         c.rest.remove("LootTable");
         c.rest.remove("LootTableSeed");
         let mut items = std::mem::take(&mut c.items);
@@ -2946,9 +2946,6 @@ impl Sim {
                 self.store_container(pos, false);
             }
         }
-        // Points of interest follow this tick's block changes (vanilla queues them as
-        // server tasks, run once the tick is over).
-        self.mobs.poi.apply_changes();
         self.tell_places();
         self.scene_rests();
         self.world.light_up();
@@ -3926,7 +3923,7 @@ impl Sim {
             if let (Some(table), Some(ty)) = (be.str("LootTable"), crate::data::block_entities::of_block(name)) {
                 let size = super::container::size_of(ty);
                 let mut items = super::container::read_items(be.list("Items"), size);
-                let seed = be.get("LootTableSeed").and_then(crate::nbt::Tag::as_i64).unwrap_or(0);
+                let seed = be.long("LootTableSeed").unwrap_or(0);
                 self.fill_loot(&mut items, table, seed, [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], None);
                 self.drop_contents([x, y, z], items);
                 return;

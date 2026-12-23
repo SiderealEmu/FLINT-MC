@@ -52,7 +52,7 @@ fn a_camel_sits_and_gets_up() {
     ticks(&mut t, 1);
     assert!(camel::sitting(m(&t, c)) && !camel::changing_pose(m(&t, c)));
     let saved = crate::game::mob::save::save(m(&t, c));
-    assert_eq!(saved.int("LastPoseTick"), Some(-5002));
+    assert_eq!(saved.long("LastPoseTick"), Some(-5002));
     assert_eq!(saved.int("Tame"), Some(1), "camels are born tame");
 
     // A rider who wants to go gets it up; until it stands it does not move.

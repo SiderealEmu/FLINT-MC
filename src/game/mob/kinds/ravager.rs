@@ -182,9 +182,9 @@ impl Behavior for Ravager {
             let bb = m.bb().inflate(0.2, 0.2, 0.2);
             let reg = crate::data::blocks::registry();
             let mut destroyed = false;
-            for x in bb.min[0].floor() as i32..=bb.max[0].floor() as i32 {
+            for z in bb.min[2].floor() as i32..=bb.max[2].floor() as i32 {
                 for y in bb.min[1].floor() as i32..=bb.max[1].floor() as i32 {
-                    for z in bb.min[2].floor() as i32..=bb.max[2].floor() as i32 {
+                    for x in bb.min[0].floor() as i32..=bb.max[0].floor() as i32 {
                         if reg.block_of(cx.view.block(x, y, z)).name.ends_with("leaves") {
                             cx.push(Action::DestroyBlock { pos: [x, y, z], drop: true, by: m.id });
                             destroyed = true;

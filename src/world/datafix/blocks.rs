@@ -153,7 +153,7 @@ fn no_light(chunk: &mut Compound) {
 
 /// `ChunkDeleteIgnoredLightDataFix`.
 pub fn ignored_light(chunk: &mut Compound) {
-    if !chunk.flag("isLightOn", false) {
+    if !chunk.flag_or("isLightOn", false) {
         no_light(chunk);
     }
 }
@@ -283,7 +283,7 @@ pub fn blending(chunk: &mut Compound) {
         if skip(&named(r.get("target_status"))) {
             return;
         }
-        below_zero = r.flag("has_below_zero_retrogen", false);
+        below_zero = r.flag_or("has_below_zero_retrogen", false);
     }
     let (min, max) = if below_zero { (0, 16) } else { (-4, 20) };
     chunk.insert("blending_data", compound([("min_section", Tag::Int(min)), ("max_section", Tag::Int(max))]));

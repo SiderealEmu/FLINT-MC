@@ -296,15 +296,15 @@ impl Effect {
     }
 
     fn read_details(id: u8, c: &Compound, depth: u8) -> Effect {
-        let particles = c.get("show_particles").and_then(Tag::as_i64).map_or(true, |v| v != 0);
+        let particles = c.int("show_particles").map_or(true, |v| v != 0);
         Effect {
             id,
             // (`UNSIGNED_BYTE`: 128 and more are saved as negative bytes.)
-            amplifier: c.get("amplifier").and_then(Tag::as_i64).unwrap_or(0) as u8,
-            duration: c.get("duration").and_then(Tag::as_i64).unwrap_or(0) as i32,
-            ambient: c.get("ambient").and_then(Tag::as_i64).is_some_and(|v| v != 0),
+            amplifier: c.int("amplifier").unwrap_or(0) as u8,
+            duration: c.int("duration").unwrap_or(0) as i32,
+            ambient: c.flag("ambient"),
             particles,
-            icon: c.get("show_icon").and_then(Tag::as_i64).map_or(particles, |v| v != 0),
+            icon: c.int("show_icon").map_or(particles, |v| v != 0),
             hidden: match c.get("hidden_effect") {
                 Some(Tag::Compound(h)) if depth < 8 => Some(Box::new(Self::read_details(id, h, depth + 1))),
                 _ => None,

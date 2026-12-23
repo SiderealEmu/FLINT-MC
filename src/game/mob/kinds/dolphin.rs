@@ -453,7 +453,7 @@ impl Behavior for Dolphin {
         c.insert("Moistness", Tag::Int(m.data.int(meta::DOLPHIN_MOISTNESS_LEVEL)));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        m.data.set_bool(meta::DOLPHIN_GOT_FISH, c.get("GotFish").and_then(|t| t.as_i64()).unwrap_or(0) != 0);
-        m.data.set_int(meta::DOLPHIN_MOISTNESS_LEVEL, c.get("Moistness").and_then(|t| t.as_i64()).unwrap_or(MOIST as i64) as i32);
+        m.data.set_bool(meta::DOLPHIN_GOT_FISH, c.flag("GotFish"));
+        m.data.set_int(meta::DOLPHIN_MOISTNESS_LEVEL, c.int("Moistness").unwrap_or(MOIST as i64) as i32);
     }
 }

@@ -121,8 +121,6 @@ pub fn set_text(m: &mut Mob, t: Tag) {
 /// is a plain string, and a list is its first part with the rest as `extra`.
 fn stored_text(t: Tag) -> Tag {
     match t {
-        // A list of mixed kinds arrives with its plain parts wrapped (`{"": part}`).
-        Tag::Compound(mut c) if c.0.len() == 1 && c.0[0].0.is_empty() => stored_text(c.0.pop().map_or(Tag::String(String::new()), |(_, v)| v)),
         Tag::Compound(mut c) => {
             if c.0.len() == 1 && matches!(c.0.first(), Some((k, Tag::String(_))) if k == "text") {
                 return c.0.pop().map_or(Tag::String(String::new()), |(_, v)| v);
@@ -204,7 +202,7 @@ pub fn read_block(t: &Tag) -> u16 {
 }
 
 fn int(c: &Compound, k: &str, default: i32) -> i32 {
-    c.get(k).and_then(Tag::as_i64).map_or(default, |v| v as i32)
+    c.int(k).map_or(default, |v| v as i32)
 }
 
 fn float(c: &Compound, k: &str, default: f32) -> f32 {
@@ -212,7 +210,7 @@ fn float(c: &Compound, k: &str, default: f32) -> f32 {
 }
 
 fn flag(c: &Compound, k: &str) -> bool {
-    c.get(k).and_then(Tag::as_i64).is_some_and(|v| v != 0)
+    c.flag(k)
 }
 
 fn byte(on: bool) -> Tag {
@@ -221,7 +219,7 @@ fn byte(on: bool) -> Tag {
 
 /// `Brightness.CODEC`: block and sky light, each 0 to 15, packed as light coordinates.
 fn read_brightness(t: Option<&Tag>) -> i32 {
-    let light = |c: &Compound, k: &str| c.get(k).and_then(Tag::as_i64).filter(|v| (0..=15).contains(v));
+    let light = |c: &Compound, k: &str| c.int(k).filter(|v| (0..=15).contains(v));
     match t.and_then(Tag::as_compound).and_then(|c| Some((light(c, "block")?, light(c, "sky")?))) {
         Some((block, sky)) => (block << 4 | sky << 20) as i32,
         None => -1,
@@ -661,7 +659,7 @@ mod tests {
         assert!(responds(&m));
         assert_eq!(clicks(&m).unwrap().attack, Some((who, 77)));
         let c = save::save(&m);
-        assert_eq!(c.compound("attack").and_then(|a| a.int("timestamp")), Some(77));
+        assert_eq!(c.compound("attack").and_then(|a| a.long("timestamp")), Some(77));
         assert_eq!(c.get("response"), Some(&Tag::Byte(1)));
     }
 }

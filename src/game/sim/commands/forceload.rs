@@ -152,7 +152,7 @@ impl Forced {
                     f.chunks.insert((p[0], p[1]));
                 }
                 (Some("portal"), Some(Tag::IntArray(p))) if p.len() == 2 => {
-                    f.timed.insert((Ticket::Portal, p[0], p[1]), c.int("ticks_left").unwrap_or(0).max(0));
+                    f.timed.insert((Ticket::Portal, p[0], p[1]), c.long("ticks_left").unwrap_or(0).max(0));
                 }
                 _ => f.other.push(t.clone()),
             }
@@ -420,6 +420,11 @@ impl Sim {
             self.world.read_chunk(c, |_| ());
         }
         true
+    }
+
+    /// Whether tickets or players hold a chunk, be it in memory yet or not.
+    pub(super) fn chunk_held(&self, c: ChunkPos) -> bool {
+        self.cmd.forced.players.is_none() || self.chunk_level(c) <= LOADED
     }
 
     /// `ExecuteCommand.isChunkLoaded`: its entities tick, or would if someone were near.

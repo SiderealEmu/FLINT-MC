@@ -246,7 +246,7 @@ impl Sim {
         let [x, y, z] = pos;
         let Some(mut be) = self.world.block_entity(x, y, z) else { return };
         let Some(table) = be.str("LootTable").map(str::to_string) else { return };
-        let seed = be.get("LootTableSeed").and_then(Tag::as_i64).unwrap_or(0);
+        let seed = be.long("LootTableSeed").unwrap_or(0);
         be.remove("LootTable");
         be.remove("LootTableSeed");
         let brusher = self.players.get(&id).map(|p| ((if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }).clone(), p.attr(crate::game::attribute::LUCK) as f32));

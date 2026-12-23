@@ -18,6 +18,9 @@ fn count(s: &mut Sim, sel: &str) -> usize {
 #[test]
 fn tags_find_those_that_have_them() {
     let mut s = sim("command-tags");
+    // (Nobody finds what is in land that is not loaded.)
+    cmd(&mut s, "forceload add 0 0");
+    cmd(&mut s, "execute in the_nether run forceload add 0 0");
     for i in 0..40 {
         cmd(&mut s, &format!("summon marker {}.5 -60 0.5 {{Tags:[\"all\",\"m{}\"]}}", i % 8, i % 4));
     }
@@ -47,6 +50,8 @@ fn tags_find_those_that_have_them() {
     cmd(&mut s, "kill @e[tag=all]");
     s.run_tick();
     assert_eq!([count(&mut s, "@e[tag=all]"), count(&mut s, "@e[tag=few]"), count(&mut s, "@e[tag=other]")], [0, 3, 1]);
+    cmd(&mut s, "tp @e[tag=few,limit=1] 1000 -60 0");
+    assert_eq!(count(&mut s, "@e[tag=few]"), 2);
 }
 
 #[test]

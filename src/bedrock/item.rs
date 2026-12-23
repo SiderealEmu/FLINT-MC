@@ -462,8 +462,8 @@ fn bedrock_explosion(e: &Compound) -> Compound {
     b.insert("FireworkType", Tag::Byte(shape));
     b.insert("FireworkColor", colors("colors"));
     b.insert("FireworkFade", colors("fade_colors"));
-    b.insert("FireworkTrail", Tag::Byte(e.int("has_trail").is_some_and(|v| v != 0) as i8));
-    b.insert("FireworkFlicker", Tag::Byte(e.int("has_twinkle").is_some_and(|v| v != 0) as i8));
+    b.insert("FireworkTrail", Tag::Byte(e.flag("has_trail") as i8));
+    b.insert("FireworkFlicker", Tag::Byte(e.flag("has_twinkle") as i8));
     b
 }
 
@@ -947,8 +947,9 @@ mod le {
                 out.extend_from_slice(v);
             }
             Tag::String(s) => put_str(out, s),
-            Tag::List(et, v) => {
-                out.push(if v.is_empty() { 0 } else { *et });
+            Tag::List(_, v) => {
+                let (ty, v) = crate::nbt::list_as_written(v);
+                out.push(ty);
                 out.extend_from_slice(&(v.len() as i32).to_le_bytes());
                 v.iter().for_each(|e| put(out, e));
             }

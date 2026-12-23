@@ -6,6 +6,7 @@
 use crate::game::item::ItemStack;
 use crate::game::mob::save::{uuid_of, uuid_tag};
 use crate::game::spawner::{self, Potentials, SpawnData};
+use crate::command::reader::valid_id;
 use crate::nbt::{Compound, Tag};
 use uuid::Uuid;
 
@@ -86,50 +87,26 @@ impl Default for Config {
 }
 
 impl Config {
-    /// `TrialSpawnerConfig.DIRECT_CODEC`. None when a field does not read.
-    pub fn load(c: &Compound) -> Option<Config> {
+    /// `TrialSpawnerConfig.DIRECT_CODEC`: a field that does not read is as usual.
+    pub fn load(c: &Compound) -> Config {
         let d = Config::default();
-        let int = |k: &str, d: i32, min: i64, max: i64| match c.get(k) {
-            None => Some(d),
-            Some(t) => t.as_f64().map(|v| v as i64).filter(|v| (min..=max).contains(v)).map(|v| v as i32),
+        let int = |k: &str, d: i32, min: i64, max: i64| c.whole(k).filter(|v| (min..=max).contains(v)).map_or(d, |v| v as i32);
+        let float = |k: &str, d: f32| c.float(k).filter(|v| *v >= 0.0).map_or(d, |v| v as f32);
+        let eject = |t: &Tag| {
+            let e = t.as_compound()?;
+            Some((valid_id(e.str("data")?)?, e.whole("weight").filter(|w| *w >= 0)? as i32))
         };
-        let float = |k: &str, d: f32| match c.get(k) {
-            None => Some(d),
-            Some(t) => t.as_f64().filter(|v| *v >= 0.0).map(|v| v as f32),
-        };
-        let potentials = match c.get("spawn_potentials") {
-            None => Vec::new(),
-            Some(Tag::List(_, l)) => spawner::load_potentials(l)?,
-            Some(_) => return None,
-        };
-        let loot_tables = match c.get("loot_tables_to_eject") {
-            None => d.loot_tables,
-            Some(Tag::List(_, l)) => {
-                let mut out = Vec::with_capacity(l.len());
-                for t in l {
-                    let e = t.as_compound()?;
-                    let weight = e.int("weight").filter(|w| (0..=i32::MAX as i64).contains(w))?;
-                    out.push((namespaced(e.str("data")?), weight as i32));
-                }
-                out
-            }
-            Some(_) => return None,
-        };
-        let ominous_items = match c.get("items_to_drop_when_ominous") {
-            None => d.ominous_items,
-            Some(t) => namespaced(t.as_str()?),
-        };
-        Some(Config {
-            spawn_range: int("spawn_range", d.spawn_range, 1, 128)?,
-            total_mobs: float("total_mobs", d.total_mobs)?,
-            simultaneous_mobs: float("simultaneous_mobs", d.simultaneous_mobs)?,
-            total_mobs_added_per_player: float("total_mobs_added_per_player", d.total_mobs_added_per_player)?,
-            simultaneous_mobs_added_per_player: float("simultaneous_mobs_added_per_player", d.simultaneous_mobs_added_per_player)?,
-            ticks_between_spawn: int("ticks_between_spawn", d.ticks_between_spawn, 0, i32::MAX as i64)?,
-            potentials,
-            loot_tables,
-            ominous_items,
-        })
+        Config {
+            spawn_range: int("spawn_range", d.spawn_range, 1, 128),
+            total_mobs: float("total_mobs", d.total_mobs),
+            simultaneous_mobs: float("simultaneous_mobs", d.simultaneous_mobs),
+            total_mobs_added_per_player: float("total_mobs_added_per_player", d.total_mobs_added_per_player),
+            simultaneous_mobs_added_per_player: float("simultaneous_mobs_added_per_player", d.simultaneous_mobs_added_per_player),
+            ticks_between_spawn: int("ticks_between_spawn", d.ticks_between_spawn, 0, i32::MAX as i64),
+            potentials: c.get("spawn_potentials").and_then(crate::game::codec::elements).map(|l| spawner::load_potentials(&l)).unwrap_or_default(),
+            loot_tables: c.list("loot_tables_to_eject").map_or(d.loot_tables, |l| l.iter().filter_map(eject).collect()),
+            ominous_items: c.str("items_to_drop_when_ominous").and_then(valid_id).unwrap_or(d.ominous_items),
+        }
     }
 
     /// The codec's output: fields that hold their default are left out.
@@ -210,9 +187,9 @@ impl Held {
                 let key = namespaced(key);
                 let json = crate::data::items::datapack_json(&format!("trial_spawner/{}", path(&key)))?;
                 let Tag::Compound(c) = crate::world::worldgen::structure::template::json_to_nbt(&json) else { return None };
-                Some(Held { config: Config::load(&c)?, key: Some(key) })
+                Some(Held { config: Config::load(&c), key: Some(key) })
             }
-            Some(Tag::Compound(c)) => Some(Held { key: None, config: Config::load(c)? }),
+            Some(Tag::Compound(c)) => Some(Held { key: None, config: Config::load(c) }),
             Some(_) => None,
         }
     }
@@ -241,21 +218,15 @@ impl Default for FullConfig {
 }
 
 impl FullConfig {
-    /// `FullConfig.MAP_CODEC`; a config that does not read is the default one.
+    /// `FullConfig.MAP_CODEC`: a field that does not read is as usual.
     fn load(c: &Compound) -> FullConfig {
-        let read = || {
-            let int = |k: &str, d: i32, min: i64, max: i64| match c.get(k) {
-                None => Some(d),
-                Some(t) => t.as_f64().map(|v| v as i64).filter(|v| (min..=max).contains(v)).map(|v| v as i32),
-            };
-            Some(FullConfig {
-                normal: Held::load(c.get("normal_config"))?,
-                ominous: Held::load(c.get("ominous_config"))?,
-                target_cooldown_length: int("target_cooldown_length", 36000, 0, i32::MAX as i64)?,
-                required_player_range: int("required_player_range", 14, 1, 128)?,
-            })
-        };
-        read().unwrap_or_default()
+        let int = |k: &str, d: i32, min: i64, max: i64| c.whole(k).filter(|v| (min..=max).contains(v)).map_or(d, |v| v as i32);
+        FullConfig {
+            normal: Held::load(c.get("normal_config")).unwrap_or_default(),
+            ominous: Held::load(c.get("ominous_config")).unwrap_or_default(),
+            target_cooldown_length: int("target_cooldown_length", 36000, 0, i32::MAX as i64),
+            required_player_range: int("required_player_range", 14, 1, 128),
+        }
     }
 
     fn save(&self, c: &mut Compound) {
@@ -275,9 +246,14 @@ impl FullConfig {
     }
 }
 
+/// (`lenientOptionalFieldOf`: with one that is no UUID there are none.)
 fn uuid_set(c: &Compound, k: &str) -> Vec<Uuid> {
     let mut out: Vec<Uuid> = Vec::new();
-    for u in c.list(k).unwrap_or(&[]).iter().filter_map(uuid_of) {
+    let list = c.list(k).unwrap_or(&[]);
+    if list.iter().any(|t| crate::game::codec::ints(t, 4).err.is_some()) {
+        return out;
+    }
+    for u in list.iter().filter_map(uuid_of) {
         if !out.contains(&u) {
             out.push(u);
         }
@@ -337,11 +313,11 @@ impl TrialSpawner {
         TrialSpawner {
             players: uuid_set(c, "registered_players"),
             mobs: uuid_set(c, "current_mobs"),
-            cooldown_ends_at: c.int("cooldown_ends_at").unwrap_or(0),
-            next_mob_spawns_at: c.int("next_mob_spawns_at").unwrap_or(0),
-            total_mobs_spawned: c.int("total_mobs_spawned").filter(|v| (0..=i32::MAX as i64).contains(v)).unwrap_or(0) as i32,
+            cooldown_ends_at: codec_long(c, "cooldown_ends_at"),
+            next_mob_spawns_at: codec_long(c, "next_mob_spawns_at"),
+            total_mobs_spawned: c.whole("total_mobs_spawned").filter(|v| *v >= 0).unwrap_or(0) as i32,
             next: c.compound("spawn_data").and_then(SpawnData::load),
-            ejecting: c.str("ejecting_loot_table").map(namespaced),
+            ejecting: c.str("ejecting_loot_table").and_then(valid_id),
             config: FullConfig::load(c),
             rest,
         }
@@ -541,6 +517,22 @@ const VAULT_KEYS: [&str; 7] = ["id", "x", "y", "z", "config", "server_data", "sh
 /// `MAX_REWARD_PLAYERS`.
 const MAX_REWARDED: usize = 128;
 
+/// `Codec.LONG`: fractions are cut off.
+fn codec_long(c: &Compound, k: &str) -> i64 {
+    match c.get(k) {
+        Some(Tag::Float(v)) => *v as i64,
+        Some(Tag::Double(v)) => *v as i64,
+        t => t.and_then(Tag::as_i64).unwrap_or(0),
+    }
+}
+
+/// `ItemStack.lenientOptionalFieldOf`: an item with nothing wrong about it.
+fn whole_item(c: &Compound) -> Option<ItemStack> {
+    let count = c.get("count").is_none_or(|n| n.cut().is_some_and(|n| (1..=99).contains(&n)));
+    let parts = c.get("components").is_none_or(|p| crate::game::component_format::patch(p).err.is_none());
+    Some(ItemStack::from_nbt(c)).filter(|s| count && parts && !s.is_empty())
+}
+
 impl Vault {
     /// `VaultBlockEntity.loadAdditional`, from a block entity (or none: a freshly placed one).
     pub fn load(be: Option<&Compound>) -> Vault {
@@ -552,9 +544,8 @@ impl Vault {
         }
         if let Some(s) = c.compound("server_data") {
             v.rewarded = uuid_set(s, "rewarded_players");
-            v.resumes_at = s.int("state_updating_resumes_at").unwrap_or(0);
-            v.items_to_eject =
-                s.list("items_to_eject").unwrap_or(&[]).iter().filter_map(|t| t.as_compound()).map(ItemStack::from_nbt).filter(|s| !s.is_empty()).collect();
+            v.resumes_at = codec_long(s, "state_updating_resumes_at");
+            v.items_to_eject = s.list("items_to_eject").unwrap_or(&[]).iter().map(|t| whole_item(t.as_compound()?)).collect::<Option<_>>().unwrap_or_default();
             // `VaultServerData.set` leaves `total_ejections_needed` behind: a vault loaded
             // in the middle of ejecting counts from nothing (only the sound's pitch shows).
         }
@@ -564,15 +555,15 @@ impl Vault {
             let activation = cfg.float("activation_range").unwrap_or(4.0);
             let deactivation = cfg.float("deactivation_range").unwrap_or(4.5);
             if activation <= deactivation {
-                v.loot_table = cfg.str("loot_table").map_or_else(|| DEFAULT_VAULT_LOOT.into(), namespaced);
+                v.loot_table = cfg.str("loot_table").and_then(valid_id).unwrap_or_else(|| DEFAULT_VAULT_LOOT.into());
                 v.activation_range = activation;
                 v.deactivation_range = deactivation;
-                v.key_item = cfg.compound("key_item").map_or(ItemStack::EMPTY, ItemStack::from_nbt);
-                v.display_loot_table = cfg.str("override_loot_table_to_display").map(namespaced);
+                v.key_item = cfg.compound("key_item").and_then(whole_item).unwrap_or_default();
+                v.display_loot_table = cfg.str("override_loot_table_to_display").and_then(valid_id);
             }
         }
         if let Some(s) = c.compound("shared_data") {
-            v.display_item = s.compound("display_item").map_or(ItemStack::EMPTY, ItemStack::from_nbt);
+            v.display_item = s.compound("display_item").and_then(whole_item).unwrap_or_default();
             v.connected = uuid_set(s, "connected_players");
             v.particles_range = s.float("connected_particles_range").unwrap_or(4.5);
         }
@@ -753,9 +744,9 @@ mod tests {
         assert_eq!(n.target_simultaneous_mobs(1), 3);
         // What it saves reads back the same.
         assert_eq!(TrialSpawner::load(Some(&t.save())), t);
-        // A broken field makes the whole config the default one.
+        // A field that cannot be read takes its default, the others stay.
         let bad = compound(vec![("required_player_range", Tag::Int(500)), ("target_cooldown_length", Tag::Int(100))]);
-        assert_eq!(TrialSpawner::load(Some(&bad)).config, FullConfig::default());
+        assert_eq!(TrialSpawner::load(Some(&bad)).config, FullConfig { target_cooldown_length: 100, ..FullConfig::default() });
     }
 
     #[test]

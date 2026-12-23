@@ -953,7 +953,7 @@ impl Player {
                     Some([a, b]) => (a.as_f64().unwrap_or(0.0) as f32, b.as_f64().unwrap_or(0.0) as f32),
                     _ => (0.0, 0.0),
                 };
-                let p = Pos { x: x.as_f64()?, y: y.as_f64()?, z: z.as_f64()?, yaw, pitch, on_ground: c.int("OnGround").unwrap_or(0) != 0 };
+                let p = Pos { x: x.as_f64()?, y: y.as_f64()?, z: z.as_f64()?, yaw, pitch, on_ground: c.flag("OnGround") };
                 (p.x.is_finite() && p.y.is_finite() && p.z.is_finite()).then_some(p)
             }
             _ => None,
@@ -970,7 +970,7 @@ impl Player {
         self.fall_distance = c.float("fall_distance").unwrap_or(0.0).max(0.0);
         self.env.fire = c.int("Fire").unwrap_or(-20) as i32;
         self.env.air = c.int("Air").unwrap_or(300).clamp(-20, 300) as i32;
-        self.fall_flying = c.int("FallFlying").is_some_and(|v| v != 0);
+        self.fall_flying = c.flag("FallFlying");
         self.env.frozen = c.int("TicksFrozen").unwrap_or(0).clamp(0, 140) as i32;
         self.portal.cooldown = c.int("PortalCooldown").unwrap_or(0).max(0) as i32;
         self.sleep.counter = c.int("SleepTimer").unwrap_or(0).clamp(0, 110) as i32;

@@ -251,7 +251,7 @@ pub fn load_boost(m: &mut Mob, c: &Compound) {
     let Some(at) = boost_index(m.ty) else { return };
     let s = c.compound("item_based_steering");
     let int = |k| s.and_then(|s| s.int(k)).unwrap_or(0) as i32;
-    let b = Boost { on: int("boosting") != 0, time: int("boost_time") };
+    let b = Boost { on: s.is_some_and(|s| s.flag("boosting")), time: int("boost_time") };
     m.data.set_int(at, if b.on { int("boost_time_total") } else { 0 });
     *boost_of(m) = b;
 }

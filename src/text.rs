@@ -440,8 +440,6 @@ impl Style {
 
 fn render(t: &Tag, out: &mut String, way: Way, stack: &mut Vec<Style>) {
     match t {
-        // A list of different kinds of things keeps each in a wrapper.
-        Tag::Compound(c) if c.0.len() == 1 && c.0[0].0.is_empty() => render(&c.0[0].1, out, way, stack),
         Tag::Compound(c) => {
             let codes = way.codes;
             let parent = stack.last().cloned().unwrap_or_default();

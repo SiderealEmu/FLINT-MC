@@ -396,6 +396,6 @@ impl Behavior for IronGolem {
         c.insert("PlayerCreated", Tag::Byte(player_created(m) as i8));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        set_player_created(m, c.int("PlayerCreated").unwrap_or(0) != 0);
+        set_player_created(m, c.flag("PlayerCreated"));
     }
 }

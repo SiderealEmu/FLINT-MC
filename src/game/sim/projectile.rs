@@ -500,6 +500,7 @@ impl Sim {
         m.old_pos = m.pos;
         m.old_yaw = m.yaw;
         m.age = m.age.wrapping_add(1);
+        m.spared -= (m.spared > 0) as i32;
         match pj::class(m.ty) {
             Some(Class::Arrow) => self.arrow_tick(&mut m),
             Some(Class::Throwable) => self.throwable_tick(&mut m),
@@ -833,7 +834,7 @@ impl Sim {
                 m.fire_ticks -= 1;
             }
         }
-        m.data.set_flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, m.fire_ticks > 0);
+        m.data.set_flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, m.fire_ticks > 0 || m.visual_fire);
         if let Some(p) = pj::proj_mut(m) {
             p.first_tick = false;
         }
@@ -932,7 +933,7 @@ impl Sim {
                 let way = Move::straight(m.old_pos, m.pos);
                 self.projectile_block_effects(m, way);
             }
-            m.data.set_flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, m.fire_ticks > 0);
+            m.data.set_flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, m.fire_ticks > 0 || m.visual_fire);
             self.arrow_ground_effects(m);
             return;
         }
@@ -1639,15 +1640,20 @@ impl Sim {
 
     /// `Projectile.mayBreak`: impact projectiles break blocks while the game rule allows,
     /// unless an adventure mode player (or, with no owner, an adventure default game mode)
-    /// or a mob without mob griefing threw them.
-    fn projectile_may_break(&self, m: &Mob, owner: Option<Owner>) -> bool {
+    /// or a mob without mob griefing threw them. An arrow whose item has a `can_break` that names
+    /// the block may in any case.
+    fn projectile_may_break(&self, m: &Mob, owner: Option<Owner>, at: P) -> bool {
+        let named = || {
+            let list = pj::proj(m).and_then(|p| p.can_break.as_deref());
+            list.is_some() && super::special_items::preds_of(list).iter().any(|b| self.block_pred_at(b, at))
+        };
         m.tagged("impact_projectiles")
             && self.rules.bool("projectiles_can_break_blocks")
-            && match owner {
+            && (match owner {
                 Some(o) if o.player => self.players.get(&o.id).is_some_and(|p| p.gamemode != 2),
                 Some(_) => self.rules.bool("mob_griefing"),
                 None => self.s.gamemode != 2,
-            }
+            } || named())
     }
 
     /// `BlockBehaviour.onProjectileHit` of the blocks that react: target blocks give a signal,
@@ -1696,11 +1702,11 @@ impl Sim {
                         self.set_block_flags(p, kind::set_bool(state, "lit", true), fl::ALL | fl::IMMEDIATE);
                     }
                 }
-                "ChorusFlowerBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner) => {
+                "ChorusFlowerBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner, p) => {
                     let id = m.id;
                     self.lend(m, |s| s.destroy_block_by(p, true, UPDATE_LIMIT, Some(id)));
                 }
-                "DecoratedPotBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner) => {
+                "DecoratedPotBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner, p) => {
                     self.set_block_flags(p, kind::set_bool(state, "cracked", true), fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
                     // `destroy_block_by` spills the item the pot holds.
                     let id = m.id;
@@ -1710,7 +1716,7 @@ impl Sim {
                     && m.ty == ty::TRIDENT
                     && length(m.vel) > 0.6
                     && self.projectile_may_interact(owner, p)
-                    && self.projectile_may_break(m, owner) =>
+                    && self.projectile_may_break(m, owner, p) =>
                 {
                     self.destroy_block_world(p, true, UPDATE_LIMIT);
                 }

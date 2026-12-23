@@ -459,7 +459,7 @@ impl Behavior for Fox {
         for u in c.list("Trusted").into_iter().flatten().filter_map(save::uuid_of) {
             trust(m, u);
         }
-        let on = |k: &str| c.get(k).and_then(|t| t.as_i64()).unwrap_or(0) != 0;
+        let on = |k: &str| c.flag(k);
         set(m, SLEEPING, on("Sleeping"));
         m.data.set_int(meta::FOX_TYPE, (c.str("Type") == Some("snow")) as i32);
         set(m, SITTING, on("Sitting"));

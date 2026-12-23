@@ -48,7 +48,7 @@ fn click(s: &mut Sim, player: i32, id: i32, height: f32) {
 }
 
 fn flag_of(c: &crate::nbt::Compound, key: &str) -> Option<i64> {
-    c.get(key).and_then(|t| t.as_i64())
+    c.int(key)
 }
 
 fn wait(s: &mut Sim, ticks: u64) {

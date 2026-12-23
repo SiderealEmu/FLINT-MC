@@ -623,7 +623,7 @@ def plain(answer, line):
     if "active_effects" in s or line.endswith("active_effects"):
         # In the order of a map keyed by addresses too.
         s = re.sub(r"\[(\{.*?\})\]", lambda m: "[" + ", ".join(sorted(re.findall(r"\{.*?\}", m[1]))) + "]", s)
-    if line.startswith("help") or "build_time" in s:
+    if re.search(r"(^|run )/?help", line) or "build_time" in s:
         s = re.sub(r"\((\w[^()]*)\)", lambda m: "|".join(sorted(m[1].split("|"))), re.sub("build_time = .*?(pack|stable)", "\\1", s))
     return s
 

@@ -19,23 +19,29 @@ pub fn uuid_tag(u: Uuid) -> Tag {
 }
 
 pub fn uuid_of(t: &Tag) -> Option<Uuid> {
-    match t {
-        Tag::IntArray(a) if a.len() == 4 => Some(Uuid::from_u128(a.iter().fold(0u128, |acc, &x| (acc << 32) | x as u32 as u128))),
-        _ => None,
-    }
+    Some(Uuid::from_u128(t.ints::<4>()?.iter().fold(0u128, |acc, &x| (acc << 32) | x as u32 as u128)))
 }
 
-fn read_doubles(c: &Compound, k: &str) -> Option<[f64; 3]> {
-    let l = c.list(k)?;
-    if l.len() != 3 {
-        return None;
-    }
-    let v = [l[0].as_f64()?, l[1].as_f64()?, l[2].as_f64()?];
-    v.iter().all(|x| x.is_finite()).then_some(v)
+/// `Pos` as `Entity.load` takes it.
+pub fn read_pos(c: &Compound) -> Option<[f64; 3]> {
+    let [x, y, z] = c.numbers::<3>("Pos").filter(|p| p.iter().all(|v| !v.is_nan()))?;
+    Some([x.clamp(-3.0000512e7, 3.0000512e7), y.clamp(-2.0e7, 2.0e7), z.clamp(-3.0000512e7, 3.0000512e7)])
 }
 
-fn flag(c: &Compound, k: &str) -> bool {
-    c.int(k).is_some_and(|v| v != 0)
+/// `Motion` as `Entity.load` takes it.
+pub fn read_motion(c: &Compound) -> [f64; 3] {
+    c.numbers::<3>("Motion").unwrap_or_default().map(|v| if v.is_nan() || v.abs() > 10.0 { 0.0 } else { v })
+}
+
+/// `Entity.TAG_LIST_CODEC`, put into a set.
+pub fn read_tags(c: &Compound) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    for t in c.list("Tags").unwrap_or_default().iter().filter_map(Tag::as_str).take(1024) {
+        if !tags.iter().any(|x| x == t) {
+            tags.push(t.into());
+        }
+    }
+    tags
 }
 
 fn byte(on: bool) -> Tag {
@@ -61,7 +67,7 @@ pub fn save_unsaved(c: &mut Compound, unsaved: bool) {
 }
 
 pub fn read_unsaved(c: &Compound) -> bool {
-    c.int(UNSAVED).is_some_and(|v| v != 0)
+    c.flag(UNSAVED)
 }
 
 pub fn save_seen_by(c: &mut Compound, by: Option<&[Uuid]>) {
@@ -97,11 +103,14 @@ pub fn save(m: &Mob) -> Compound {
     c.insert("Motion", doubles(m.vel));
     c.insert("Rotation", Tag::List(5, vec![Tag::Float(m.yaw), Tag::Float(m.pitch)]));
     c.insert("fall_distance", Tag::Double(m.fall_distance));
-    c.insert("Fire", Tag::Short(m.fire_ticks.clamp(-32768, 32767) as i16));
-    c.insert("Air", Tag::Short(m.air.clamp(-32768, 32767) as i16));
+    c.insert("Fire", Tag::Short(m.fire_ticks as i16));
+    c.insert("Air", Tag::Short(m.air as i16));
     c.insert("OnGround", byte(m.on_ground));
     c.insert("Invulnerable", byte(m.invulnerable));
     c.insert("PortalCooldown", Tag::Int(m.portal.cooldown));
+    if m.spared > 0 {
+        c.insert("invulnerable_time", Tag::Int(m.spared));
+    }
     c.insert("UUID", uuid_tag(m.uuid));
     if let Some(n) = &m.custom_name {
         c.insert("CustomName", (**n).clone());
@@ -121,6 +130,9 @@ pub fn save(m: &Mob) -> Compound {
     if m.frozen_ticks > 0 {
         c.insert("TicksFrozen", Tag::Int(m.frozen_ticks));
     }
+    if m.visual_fire {
+        c.insert("HasVisualFire", byte(true));
+    }
     if !m.tags.is_empty() {
         // Vanilla keeps them in a HashSet and saves them in its order.
         let mut tags = m.tags.to_vec();
@@ -132,7 +144,10 @@ pub fn save(m: &Mob) -> Compound {
     }
     if m.t.has(MobType::LIVING) {
         // `LivingEntity` only; other entities have no such field.
-        c.insert("current_impulse_context_reset_grace_time", Tag::Int(0));
+        c.insert("current_impulse_context_reset_grace_time", Tag::Int(m.impulse.0));
+        if let Some(p) = &m.impulse.1 {
+            c.insert("current_explosion_impact_pos", doubles(**p));
+        }
         save_living(m, &mut c);
     } else if m.t.is_a(base::LEASHABLE) {
         // Boats keep their lead too (`AbstractBoat.addAdditionalSaveData`).
@@ -166,10 +181,11 @@ fn save_leash(m: &Mob, c: &mut Compound) {
 
 /// `readLeashData`: a lead in the data waits for its holder (`leash::tick` finds it).
 fn load_leash(m: &mut Mob, c: &Compound) {
+    // (One of two codecs has to fit, and a list too long fits none.)
+    let fits = |t: &Tag, n: usize| crate::game::codec::ints(t, n).err.is_none();
     m.leash = match c.get("leash") {
-        Some(Tag::IntArray(p)) if p.len() == 3 => Some(Leash::Knot([p[0], p[1], p[2]])),
-        Some(Tag::Compound(l)) => l.get("UUID").and_then(uuid_of).map(Leash::Uuid),
-        _ => None,
+        Some(Tag::Compound(l)) => l.get("UUID").filter(|t| fits(t, 4)).and_then(uuid_of).map(Leash::Uuid),
+        t => t.filter(|t| fits(t, 3)).and_then(Tag::ints).map(Leash::Knot),
     };
 }
 
@@ -214,7 +230,9 @@ fn save_living(m: &Mob, c: &mut Compound) {
     c.insert("PersistenceRequired", byte(m.persistent));
     c.insert("LeftHanded", byte(m.left_handed));
     if let Some(l) = &m.death_loot {
-        c.insert("DeathLootTable", Tag::String(l.0.clone()));
+        if let Some(t) = &l.0 {
+            c.insert("DeathLootTable", Tag::String(t.clone()));
+        }
         if l.1 != 0 {
             c.insert("DeathLootTableSeed", Tag::Long(l.1));
         }
@@ -270,10 +288,13 @@ pub fn load(c: &Compound, id: i32) -> Option<Mob> {
     if t.has(MobType::SAVE) || t.has(MobType::SUMMON) { read(c, id) } else { None }
 }
 
+/// What stands for "this many ticks from now" in `Mob.anger_end` until `anger_from_now`.
+const ANGER_TIME: i64 = i64::MIN + (1 << 31);
+
 /// A mob that `AngerTime` made angry is so from now on.
 pub fn anger_from_now(m: &mut Mob, now: i64) {
-    if m.anger_end < -1 {
-        m.anger_end = now + (-2 - m.anger_end);
+    if m.anger_end < ANGER_TIME + (1 << 31) {
+        m.anger_end = now + (m.anger_end - ANGER_TIME);
     }
 }
 
@@ -285,32 +306,29 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
     let saved = c.str(own::KEY).filter(|_| kind.is_none());
     kind = kind.or_else(|| own::find(saved?).filter(|o| o.ty == ty));
     // Vanilla reads a missing position as the origin (/summon passengers have none).
-    let pos = read_doubles(c, "Pos").unwrap_or([0.0; 3]);
+    let pos = read_pos(c).unwrap_or_default();
     let mut m = Mob::new_of(ty, kind, id, pos, SpawnReason::Load);
     m.missing_own = saved.filter(|_| kind.is_none()).map(Into::into);
     m.came_as = c.str(REASON).and_then(SpawnReason::named);
     m.seen_by = read_seen_by(c);
     m.unsaved = read_unsaved(c);
     m.old_pos = pos;
-    if let Some(v) = read_doubles(c, "Motion") {
-        m.vel = v.map(|x| if x.abs() > 10.0 { 0.0 } else { x });
-    }
-    if let Some(r) = c.list("Rotation") {
-        if let (Some(y), Some(p)) = (r.first().and_then(Tag::as_f64), r.get(1).and_then(Tag::as_f64)) {
-            let y = if (y as f32).is_finite() { y as f32 } else { 0.0 };
-            let p = if (p as f32).is_finite() { p as f32 } else { 0.0 };
-            (m.old_yaw, m.head_yaw, m.body_yaw) = (y, y, y);
-            m.yaw = y % 360.0;
-            m.pitch = (p % 360.0).clamp(-90.0, 90.0);
-        }
+    m.vel = read_motion(c);
+    if let Some(r) = c.numbers::<2>("Rotation") {
+        let [y, p] = r.map(|v| if (v as f32).is_finite() { v as f32 } else { 0.0 });
+        (m.old_yaw, m.head_yaw, m.body_yaw) = (y, y, y);
+        m.yaw = y % 360.0;
+        m.pitch = (p % 360.0).clamp(-90.0, 90.0);
     }
     m.fall_distance = c.float("fall_distance").or_else(|| c.float("FallDistance")).unwrap_or(0.0);
-    m.fire_ticks = c.int("Fire").unwrap_or(0) as i32;
+    m.fire_ticks = c.short("Fire").unwrap_or(0) as i32;
+    m.visual_fire = c.flag("HasVisualFire");
+    m.spared = c.int("invulnerable_time").unwrap_or(0) as i32;
     if let Some(a) = c.int("Air") {
         super::motion::set_air(&mut m, a as i32);
     }
-    m.on_ground = flag(c, "OnGround");
-    m.invulnerable = flag(c, "Invulnerable");
+    m.on_ground = c.flag("OnGround");
+    m.invulnerable = c.flag("Invulnerable");
     m.portal.cooldown = c.int("PortalCooldown").unwrap_or(0) as i32;
     if let Some(u) = c.get("UUID").and_then(uuid_of) {
         m.uuid = u;
@@ -318,16 +336,14 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
     if let Some(n) = c.get("CustomName") {
         m.set_custom_name(Some(Arc::new(n.clone())));
     }
-    m.data.set_bool(meta::ENTITY_CUSTOM_NAME_VISIBLE, flag(c, "CustomNameVisible"));
-    m.set_silent(flag(c, "Silent"));
-    m.set_no_gravity(flag(c, "NoGravity"));
-    m.glowing = flag(c, "Glowing");
+    m.data.set_bool(meta::ENTITY_CUSTOM_NAME_VISIBLE, c.flag("CustomNameVisible"));
+    m.set_silent(c.flag("Silent"));
+    m.set_no_gravity(c.flag("NoGravity"));
+    m.glowing = c.flag("Glowing");
     m.set_shared_flag(super::data::flag::GLOWING, m.glowing);
     m.frozen_ticks = c.int("TicksFrozen").unwrap_or(0) as i32;
     m.data.set_int(meta::ENTITY_TICKS_FROZEN, m.frozen_ticks);
-    if let Some(t) = c.list("Tags") {
-        m.tags = t.iter().filter_map(|t| t.as_str().map(str::to_string)).collect();
-    }
+    m.tags = read_tags(c).into();
     m.custom_data = c.compound("data").filter(|d| !d.0.is_empty()).map(|d| Box::new(d.clone()));
     if m.t.has(MobType::LIVING) {
         load_living(&mut m, c);
@@ -339,10 +355,45 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
     }
     let b = m.b;
     b.load(&mut m, c);
+    super::kinds::shulker::settle(&mut m);
     if let Some(Tag::Compound(brain)) = c.get("Brain") {
         m.ai.mind.load(brain);
     }
     Some(m)
+}
+
+/// Fields vanilla takes over from data only if they are there and can be read: a mob that is
+/// there already keeps those it has.
+pub fn keep_unread(old: &Mob, c: &mut Compound) {
+    use super::types_gen::id;
+    if old.t.has(MobType::LIVING) {
+        // `AttributeMap.apply`: the ones it says nothing about stay.
+        let given = c.list("attributes").unwrap_or(&[]);
+        fn name(t: &Tag) -> Option<&str> {
+            t.as_compound()?.str("id").map(|id| id.strip_prefix("minecraft:").unwrap_or(id))
+        }
+        if let Tag::List(_, has) = old.attrs.to_nbt(old.t, |_| None) {
+            let mut all: Vec<Tag> = has.into_iter().filter(|a| !given.iter().any(|g| name(g) == name(a))).collect();
+            if !all.is_empty() {
+                all.extend_from_slice(given);
+                c.insert("attributes", Tag::List(10, all));
+            }
+        }
+    }
+    let number = |c: &Compound, k: &str| c.long(k).is_some();
+    let (key, read) = match old.ty {
+        id::CHICKEN => ("EggLayTime", number(c, "EggLayTime")),
+        id::ARMADILLO => ("scute_time", number(c, "scute_time")),
+        id::ENDER_DRAGON => ("DragonPhase", number(c, "DragonPhase")),
+        id::CREAKING => ("home_pos", c.ints::<3>("home_pos").is_some()),
+        id::ARMOR_STAND => ("Pose", c.compound("Pose").is_some()),
+        id::MANNEQUIN => ("profile", c.get("profile").and_then(super::decor::mannequin::read_profile).is_some()),
+        id::VILLAGER | id::PILLAGER | id::PIGLIN | id::ALLAY => ("Inventory", c.list("Inventory").is_some()),
+        _ => return,
+    };
+    if !read && let Some(t) = save(old).get(key) {
+        c.insert(key, t.clone());
+    }
 }
 
 /// `Entity.load` on a mob that is there already (`/data merge entity`): `new` was made from
@@ -365,7 +416,9 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
     new.tracker.force |= new.pos != old.pos;
     new.viewers = std::mem::take(&mut old.viewers);
     new.rng = old.rng.clone();
-    new.age = old.age;
+    if new.ty != super::types_gen::id::AREA_EFFECT_CLOUD {
+        new.age = old.age; // (A cloud's is in its data.)
+    }
     (new.water, new.lava, new.in_powder_snow) = (old.water, old.lava, old.in_powder_snow);
     (new.h_collision, new.v_collision, new.v_collision_below, new.support) = (old.h_collision, old.v_collision, old.v_collision_below, old.support);
     (new.move_dist, new.fly_dist, new.next_step) = (old.move_dist, old.fly_dist, old.next_step);
@@ -398,7 +451,7 @@ fn load_living(m: &mut Mob, c: &Compound) {
         m.attrs.load_nbt(l);
     }
     if let Some(a) = c.float("AbsorptionAmount") {
-        m.absorption = (a as f32).max(0.0);
+        m.absorption = a as f32;
     }
     m.effects = c.list("active_effects").map_or_else(Vec::new, |l| l.iter().filter_map(|t| crate::game::effect::Effect::read(t.as_compound()?)).collect());
     m.effects_dirty = !m.effects.is_empty();
@@ -409,18 +462,17 @@ fn load_living(m: &mut Mob, c: &Compound) {
     // (One that says nothing of its health has all of it.)
     let health = c.float("Health").map_or(m.max_health(), |h| h as f32);
     m.set_health(health);
-    m.hurt_time = c.int("HurtTime").unwrap_or(0).max(0) as u16;
-    m.death_time = c.int("DeathTime").unwrap_or(0).max(0) as u16;
+    m.hurt_time = c.short("HurtTime").unwrap_or(0) as i32;
+    m.death_time = c.short("DeathTime").unwrap_or(0) as i32;
+    m.impulse = (c.int("current_impulse_context_reset_grace_time").unwrap_or(0) as i32, c.numbers::<3>("current_explosion_impact_pos").map(Box::new));
     m.last_hurt_by_player = c.get("last_hurt_by_player").and_then(uuid_of).map(|u| (0, u));
     m.last_hurt_by_player_time = c.int("last_hurt_by_player_memory_time").unwrap_or(0) as i32;
     m.last_hurt_by_uuid = c.get("last_hurt_by_mob").and_then(uuid_of);
     m.last_hurt_by_mob_time = m.age.wrapping_sub(c.int("ticks_since_last_hurt_by_mob").unwrap_or(0) as u32);
-    m.set_shared_flag(super::data::flag::FALL_FLYING, flag(c, "FallFlying"));
+    m.set_shared_flag(super::data::flag::FALL_FLYING, c.flag("FallFlying"));
     // A sleeper lies down again; its first tick puts it back on the bed.
-    if let Some(Tag::IntArray(v)) = c.get("sleeping_pos") {
-        if let [x, y, z] = v[..] {
-            super::sleep::lie_down(m, [x, y, z], None);
-        }
+    if let Some(bed) = c.ints("sleeping_pos") {
+        super::sleep::lie_down(m, bed, None);
     }
     if let Some(eq) = c.compound("equipment") {
         for (s, name) in slot::NAMES.iter().enumerate() {
@@ -433,26 +485,26 @@ fn load_living(m: &mut Mob, c: &Compound) {
     if !m.t.is_a(base::MOB) {
         return;
     }
-    m.can_pick_up_loot = flag(c, "CanPickUpLoot");
-    m.persistent = flag(c, "PersistenceRequired");
+    m.can_pick_up_loot = c.flag("CanPickUpLoot");
+    m.persistent = c.flag("PersistenceRequired");
     let table = c.str("DeathLootTable").and_then(crate::command::reader::valid_id);
-    m.death_loot = table.map(|t| Box::new((t, c.get("DeathLootTableSeed").and_then(Tag::as_i64).unwrap_or(0))));
-    m.set_left_handed(flag(c, "LeftHanded"));
-    m.set_no_ai(flag(c, "NoAI"));
+    let seed = c.long("DeathLootTableSeed").unwrap_or(0);
+    m.death_loot = (table.is_some() || seed != 0).then(|| Box::new((table, seed)));
+    m.set_left_handed(c.flag("LeftHanded"));
+    m.set_no_ai(c.flag("NoAI"));
     let dc = c.compound("drop_chances");
     for (s, name) in slot::NAMES.iter().enumerate() {
         m.drop_chances[s] = dc.and_then(|dc| dc.float(name)).map_or(DROP_CHANCE, |v| v as f32);
     }
     load_leash(m, c);
-    if let (Some(Tag::IntArray(p)), Some(r)) = (c.get("home_pos"), c.int("home_radius")) {
-        if p.len() == 3 {
-            m.home = Some(([p[0], p[1], p[2]], r as i32));
-        }
+    if let Some(r) = c.int("home_radius").map(|r| r as i32).filter(|r| *r != -1) {
+        // (Less than nothing is as good as that much, but the place is not asked for.)
+        m.home = Some((c.ints("home_pos").filter(|_| r >= 0).unwrap_or_default(), r));
     }
     if m.t.is_a(base::AGEABLEMOB) && m.b.can_be_a_baby(m) {
         m.set_baby_age(c.int("Age").unwrap_or(0) as i32);
         m.forced_age = c.int("ForcedAge").unwrap_or(0) as i32;
-        m.data.set_bool(meta::AGEABLE_MOB_AGE_LOCKED, flag(c, "AgeLocked"));
+        m.data.set_bool(meta::AGEABLE_MOB_AGE_LOCKED, c.flag("AgeLocked"));
     }
     if m.t.is_a(base::ANIMAL) {
         m.in_love = c.int("InLove").unwrap_or(0) as i32;
@@ -460,12 +512,12 @@ fn load_living(m: &mut Mob, c: &Compound) {
     }
     if m.t.is_a(base::TAMABLEANIMAL) {
         m.set_owner(c.get("Owner").and_then(uuid_of));
-        m.sitting = flag(c, "Sitting");
+        m.sitting = c.flag("Sitting");
         m.set_in_sitting_pose(m.sitting);
     }
     if m.t.is_a(base::NEUTRALMOB) {
         // `NeutralMob.readPersistentAngerSaveData`, also as it was before 26.
-        m.anger_end = c.int("anger_end_time").or_else(|| Some(-2 - c.int("AngerTime")?.max(0))).unwrap_or(-1);
+        m.anger_end = c.long("anger_end_time").or_else(|| Some(ANGER_TIME + c.int("AngerTime")?)).unwrap_or(-1);
         m.angry_at = c.get("angry_at").and_then(uuid_of);
         // The target is set from angry_at once the mob is in the world.
     }
