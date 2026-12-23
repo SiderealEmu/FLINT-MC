@@ -119,6 +119,8 @@ mod plugin_flat_tests;
 #[cfg(test)]
 mod plugin_tool_tests;
 #[cfg(test)]
+mod plugin_trait_tests;
+#[cfg(test)]
 mod plugin_shield_tests;
 #[cfg(test)]
 mod plugin_host_tests;

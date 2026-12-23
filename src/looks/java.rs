@@ -276,7 +276,7 @@ pub fn without_tooltip(s: ItemStack, damage: Flavor) -> ItemStack {
 
 /// Whether two texts are the same however they are written: games write their parts in any
 /// order, and one that is nothing but words as a plain string.
-fn same_text(a: &Tag, b: &Tag) -> bool {
+pub fn same_text(a: &Tag, b: &Tag) -> bool {
     fn plain(t: &Tag) -> &Tag {
         match t {
             // (A value among others of another kind is saved as `{"": value}`.)

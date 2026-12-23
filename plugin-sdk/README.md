@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.69.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.70.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -1116,6 +1116,49 @@ Content::new()
 - **What an enchantment does** is the game's business for a tool, a weapon and armour. For an
   item held in use it is the plugin's: read it with `item.enchantment("minecraft:power")`
   (the example's bow does). Unbreaking and Mending work by themselves.
+
+### What an item is good for, and what its tooltip says
+
+Whatever else it does, an item can burn in a furnace, go into a composter, stay in the
+crafting grid it was used in, and be described:
+
+```rust
+Content::new()
+    .item(CustomItem::new("ruby_crown", "Ruby Crown", include_bytes!("../assets/ruby_crown.png"))
+        .description("Fit for a king of the hill.\n§cOpen at the top: no shade.")
+        .rarity(Rarity::Epic)
+        .fireproof())
+    .item(CustomItem::new("hammer", "Hammer", include_bytes!("../assets/hammer.png"))
+        .tool(ToolSpec::new(ToolKind::Pickaxe, ToolTier::Iron).durability(200))
+        // Each time something is made with it in a grid, it is worn by one.
+        .leaves(Leftover::Worn(1)))
+    .block(CustomBlock::new("ruby_planks", "Ruby Planks", include_bytes!("../assets/ruby_planks.png"))
+        .material(BlockMaterial::Wood)
+        .item_traits(ItemTraits::new().burns(300)))
+```
+
+- **`description(text)`**: the lines under its name, at most 16 of up to 128 characters. They
+  are grey unless `§` codes in them say otherwise. Lines that a stack has of its own
+  (`ItemStack::lore`) come below them.
+- **`rarity(..)`**: the colour of its name in the tooltip and in the chat: `Common` white,
+  `Uncommon` yellow, `Rare` light blue, `Epic` pink.
+- **`burns(ticks)`**: it is fuel. A stick burns for 100 ticks, planks for 300, coal for 1600;
+  cooking one thing takes 200. A smoker and a blast furnace burn it twice as fast, as they do
+  everything. A hopper beside a furnace brings it to the fuel, too.
+- **`composts(chance)`**: a composter takes it, by hand and from a hopper, and it adds a layer
+  with this chance: seeds 0.3, crops 0.65, bread 0.85, cake 1.0.
+- **`leaves(..)`**: what stays where one is used up to make something, in a crafting grid, a
+  crafter, a furnace or a brewing stand: `Leftover::Item("minecraft:bucket".into())` for
+  anything in a bucket, `Leftover::Itself` for a mould or a pattern, `Leftover::Worn(n)` for a
+  hammer or a saw, which breaks in the end.
+- **`leaves_eaten(item)`**: what is left in the hand after eating or drinking it, such as
+  `minecraft:bowl`.
+- **`fireproof()`**: neither fire nor lava destroys it where it lies, as with netherite. (For a
+  block, `CustomBlock::fireproof` says that the block in the world does not burn; its item is
+  fireproof when its traits say so.)
+
+A block's item has the same as `CustomBlock::item_traits(ItemTraits::new()...)`. A wooden block
+is no fuel by itself: say how long it burns.
 
 ### Items held in use
 

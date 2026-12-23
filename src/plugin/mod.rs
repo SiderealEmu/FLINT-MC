@@ -46,6 +46,7 @@ pub mod shields;
 pub mod skins;
 pub mod sounds;
 pub mod stash;
+pub mod traits;
 pub mod web;
 pub mod words;
 pub mod zip;

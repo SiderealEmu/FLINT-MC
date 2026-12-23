@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.69.0;
+package flint:plugin@0.70.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -629,6 +629,64 @@ interface types {
         /// How it lies in a hand. None: as an item of its size does, a tool upright and
         /// anything else flat. Not for armour and shields.
         in-hand: option<in-hand>,
+        /// What it is good for besides (fuel, compost, a mould that is used again) and what
+        /// its tooltip says. None: nothing more than its name.
+        traits: option<item-traits>,
+    }
+
+    /// What an item of a plugin's own is good for besides its behaviour, and what its tooltip
+    /// says of it. Both editions show and honour all of it: a player can put the item into a
+    /// furnace's fuel slot, a hopper brings it there, a composter takes it.
+    record item-traits {
+        /// Lines under its name in the tooltip, at most 16 of up to 128 characters each. They
+        /// are grey unless `§` codes in them say otherwise. A stack's own `lore` comes below.
+        description: list<string>,
+        /// How rare it is: the colour of its name in the tooltip, and in the chat where the
+        /// game names it.
+        rarity: rarity,
+        /// For how many ticks one burns as fuel in a furnace: 100 a stick, 300 planks, 1600 a
+        /// lump of coal, 16000 a block of it. Smokers and blast furnaces, which cook twice as
+        /// fast, burn it in half the time. 0: it is no fuel.
+        burns: u16,
+        /// The chance, to a hundredth, that one of it fills a composter by a layer: 0.3
+        /// seeds, 0.65 a crop, 0.85 bread, 1 a cake. 0: a composter does not take it.
+        composts: f32,
+        /// What stays where one is used up to make something: in the grid of a crafting table
+        /// or a crafter, as fuel in a furnace, as the reagent of a brewing stand.
+        leaves: leftover,
+        /// What is left in the hand of who eats or drinks one, by id: `minecraft:bowl` of a
+        /// stew. Of food only.
+        leaves-eaten: option<string>,
+        /// Fire and lava do not destroy it where it lies on the ground, as anything of
+        /// netherite.
+        fireproof: bool,
+    }
+
+    /// How rare an item is, as vanilla has it.
+    enum rarity {
+        /// Its name is white: most things.
+        common,
+        /// Yellow: a totem of undying.
+        uncommon,
+        /// Light blue: a trident.
+        rare,
+        /// Pink: a mace.
+        epic,
+    }
+
+    /// What stays of an item that was used to make something.
+    variant leftover {
+        /// Nothing: it is used up.
+        nothing,
+        /// Another item, by id: `minecraft:bucket` of anything in a bucket.
+        item(string),
+        /// The item itself, as it was: a mould, a pattern. (As fuel it never burns up.)
+        itself,
+        /// The item itself, worn down by so many points: a hammer, a saw. It breaks when it has
+        /// none left. Only for an item that wears down (a tool, or a held item with a
+        /// durability). Unbreaking does not help it here. Two of them in a grid with nothing
+        /// else are one repaired, as ever.
+        worn(u16),
     }
 
     /// How an item lies in the hand of whoever holds it: larger than the game's own, for a
@@ -1060,6 +1118,9 @@ interface types {
         /// `true`, those that say `true` stay, and so says every one a player places. Whoever
         /// breaks it with shears or Silk Touch gets the block itself, whatever it drops.
         decays: bool,
+        /// What its item is good for besides placing it (planks that burn, leaves for a
+        /// composter) and what its tooltip says. None: nothing more than its name.
+        item-traits: option<item-traits>,
     }
 
     /// A tree that a sapling of a plugin's turns into.

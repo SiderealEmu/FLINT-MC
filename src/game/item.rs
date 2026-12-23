@@ -397,7 +397,7 @@ impl ItemStack {
     fn plugin_components(&self) -> impl Iterator<Item = &'static (u16, Vec<u8>)> + use<> {
         let it = crate::plugin::content::get().filter(|c| self.id == c.carrier).and_then(|c| c.of(self));
         let uses = it.and_then(|it| it.uses.as_ref()).map_or(&[][..], |u| u.java());
-        uses.iter().chain(it.map(|it| &it.java_cooldown))
+        uses.iter().chain(it.into_iter().flat_map(|it| &it.java))
     }
 
     /// `write_java_own_patch`, with the tooltip Bedrock would show where Java players get
@@ -440,7 +440,9 @@ impl ItemStack {
             } else if let Some(name) = k.strip_prefix("minecraft:") {
                 let Some(id) = component_id(name) else { continue };
                 let mut body = Vec::new();
-                if encode_component(name, v, &mut body) {
+                // (Under what a plugin says of its item comes what the stack itself says.)
+                let lines = if name == "lore" { crate::plugin::traits::with_lines(self, v) } else { None };
+                if encode_component(name, lines.as_ref().unwrap_or(v), &mut body) {
                     added.push((id, body));
                 }
             }
@@ -469,6 +471,7 @@ impl ItemStack {
         let mut s = Self::read_java_impl(r, true)?;
         // A plugin item comes back with what Flint tells clients about it: that is the
         // plugin's to say, not the stack's.
+        crate::plugin::traits::without_lines(&mut s);
         for (id, body) in s.plugin_components() {
             let Some(name) = component_name(*id as i32) else { continue };
             let mut now = Vec::new();

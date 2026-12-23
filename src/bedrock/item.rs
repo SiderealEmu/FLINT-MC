@@ -123,7 +123,7 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
         };
         // (A plant's item is one of its own that places the plant: Mojang's server names no
         // block with such a one.)
-        return (it.bedrock_id, 0, it.block.filter(|_| it.icon.is_empty()).map_or(0, block));
+        return (it.bedrock_id, 0, it.block.filter(|_| it.is_of_block()).map_or(0, block));
     }
     let info = s.info();
     if info.name == "compass" && s.component("lodestone_tracker").is_some() {
@@ -333,6 +333,8 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
         // The item's name as it is, not one that was given to it: not leaning.
         display.insert("Name", Tag::String(format!("§r{}", Text(name.clone()).to_bedrock())));
     }
+    // What a plugin says of its item, then what the stack itself says.
+    lines.extend(crate::plugin::traits::bedrock_lines(s).map(Tag::String));
     if let Some(Tag::List(_, lore)) = s.component("lore") {
         lines.extend(lore.iter().map(|l| Tag::String(Text(l.clone()).to_bedrock_on(Style::ITEM_LORE))));
     }
@@ -651,9 +653,11 @@ pub fn registry_body() -> Vec<u8> {
 /// data-driven items are (compare `minecraft:breeze_rod` in the vanilla registry). A
 /// plugin block's item is listed as vanilla's block items are (`minecraft:stone`): by
 /// name and id only, since the game makes it from the block.
-/// (A plant's or a door's item is a flat picture, and one of its own: see `placer`.)
+/// (A plant's or a door's item is a flat picture, and one of its own: see `placer`. So is that of
+/// a block that burns or goes into a composter, which looks like its block all the same, as
+/// `minecraft:shelf_mushroom` does.)
 fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
-    if it.block.is_some() && it.icon.is_empty() {
+    if it.is_of_block() {
         b.str(&it.id);
         b.i16_le(it.bedrock_id);
         b.bool(false); // not made of components
@@ -667,12 +671,14 @@ fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
         c.insert("value", v);
         Tag::Compound(c)
     };
-    let mut textures = Compound::new();
-    textures.insert("default", Tag::String(it.icon.clone()));
-    let mut icon = Compound::new();
-    icon.insert("textures", Tag::Compound(textures));
     let mut props = Compound::new();
-    props.insert("minecraft:icon", Tag::Compound(icon));
+    if !it.icon.is_empty() {
+        let mut textures = Compound::new();
+        textures.insert("default", Tag::String(it.icon.clone()));
+        let mut icon = Compound::new();
+        icon.insert("textures", Tag::Compound(textures));
+        props.insert("minecraft:icon", Tag::Compound(icon));
+    }
     props.insert("allow_off_hand", flag(true));
     props.insert("can_destroy_in_creative", flag(true));
     props.insert("creative_category", Tag::Int(it.tab() as i32));
@@ -1216,7 +1222,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_plugin_item_is_a_component_item_in_the_registry() {
-        let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, plant: false, glint: true, bedrock_id: 890, icon: "flint_gems_wand".into(), block: None, uses: None, java_cooldown: Default::default(), behaviour: String::new() };
+        let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, plant: false, glint: true, bedrock_id: 890, icon: "flint_gems_wand".into(), block: None, uses: None, java: Vec::new(), behaviour: String::new() };
         let mut b = Vec::new();
         registry_entry(&mut b, &wand);
         let mut r = Reader::new(&b);
@@ -1245,7 +1251,7 @@ pub(crate) mod tests {
         }
 
         // A plain item says nothing about the hand, the glint or its stack size.
-        let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, plant: false, glint: false, bedrock_id: 889, icon: "flint_gems_ruby".into(), block: None, uses: None, java_cooldown: Default::default(), behaviour: String::new() };
+        let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, plant: false, glint: false, bedrock_id: 889, icon: "flint_gems_ruby".into(), block: None, uses: None, java: Vec::new(), behaviour: String::new() };
         let (mut b, mut got) = (Vec::new(), Vec::new());
         registry_entry(&mut b, &ruby);
         let mut r = Reader::new(&b);
@@ -1253,6 +1259,29 @@ pub(crate) mod tests {
         walk(&mut r, 10, "", &mut got);
         assert!(got.iter().any(|g| g == "/components/item_properties/max_stack_size=64"), "{got:#?}");
         assert!(!got.iter().any(|g| g.contains("minecraft:glint") || g.contains("minecraft:hand_equipped") || g.contains("minecraft:max_stack_size")), "{got:#?}");
+
+        // The item of a block that burns places the block and looks like it, with no picture of
+        // its own (compare `minecraft:shelf_mushroom` in the vanilla registry).
+        let burns = crate::plugin::ItemTraits {
+            description: Vec::new(),
+            rarity: crate::plugin::Rarity::Common,
+            burns: 300,
+            composts: 0.0,
+            leaves: crate::plugin::Leftover::Nothing,
+            leaves_eaten: None,
+            fireproof: false,
+        };
+        let uses = Some(crate::plugin::item_uses::build_of_block(&burns, 1));
+        let planks = content::Item { id: "gems:planks".into(), display: "Planks".into(), max_stack: 64, handheld: false, plant: false, glint: false, bedrock_id: 901, icon: String::new(), block: Some(0), uses, java: Vec::new(), behaviour: String::new() };
+        let (mut b, mut got) = (Vec::new(), Vec::new());
+        registry_entry(&mut b, &planks);
+        let mut r = Reader::new(&b);
+        (r.str(64).unwrap(), r.i16_le().unwrap(), r.bool().unwrap(), r.zz32().unwrap(), r.u8().unwrap(), r.str(8).unwrap());
+        walk(&mut r, 10, "", &mut got);
+        for want in ["/components/minecraft:fuel/duration=15", "/components/minecraft:block_placer/block=gems:planks", "/components/minecraft:block_placer/canUseBlockAsIcon=1"] {
+            assert!(got.iter().any(|g| g == want), "{want} is missing from {got:#?}");
+        }
+        assert!(!got.iter().any(|g| g.contains("minecraft:icon")), "{got:#?}");
 
         // Without plugin items the registry is the vanilla one, byte for byte.
         if content::get().is_none() {

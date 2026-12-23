@@ -741,6 +741,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Trees of a plugin's own: saplings that turn into them, leaves that go away without a trunk,
   things a block drops only now and then. Tested with scripted clients of both editions.
 - [x] Plugin plants two blocks high, and plants that bone meal turns into others or makes more
+- [x] Plugin items that burn as fuel, go into composters, stay in the crafting grid (moulds,
+  hammers) or leave a bowl, with a description, a rarity and safety from lava
   of. Tested with scripted clients of both editions.
 - [x] Recipes that ask for a tag take plugins' items in it (a plugin's planks make sticks and
   chests). Tested with scripted clients of both editions.

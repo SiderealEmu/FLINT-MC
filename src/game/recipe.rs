@@ -834,11 +834,19 @@ impl Recipes {
         self.assemble(i, &input).filter(|s| !s.is_empty())
     }
 
+    /// What stays of one of a stack where it is used up to make something: a bucket of a milk
+    /// bucket (`getCraftingRemainder`), or what a plugin says of its item.
+    pub fn left_of(&self, s: &ItemStack) -> Option<ItemStack> {
+        if s.is_empty() { None } else { self.remainders.get(&s.id).cloned().or_else(|| crate::plugin::traits::leaves(s)) }
+    }
+
     /// What stays in each grid slot after crafting (vanilla `getRemainingItems`).
     pub fn remaining(&self, i: u16, grid: &[ItemStack]) -> Vec<ItemStack> {
-        let rem = |s: &ItemStack| if s.is_empty() { None } else { self.remainders.get(&s.id).cloned() };
+        let rem = |s: &ItemStack| self.left_of(s);
         let mut out: Vec<ItemStack> = vec![ItemStack::EMPTY; grid.len()];
         match &self.get(i).kind {
+            // Two worn plugin tools that become one leave no other behind.
+            Kind::RepairItem if grid.iter().any(|s| crate::plugin::content::item_id_of(s).is_some()) => {}
             Kind::BookCloning { .. } => {
                 for (slot, s) in grid.iter().enumerate() {
                     if let Some(r) = rem(s) {

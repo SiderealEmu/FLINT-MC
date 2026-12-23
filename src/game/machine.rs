@@ -396,10 +396,6 @@ pub fn campfire_recipe(input: &ItemStack) -> Option<(ItemStack, i32)> {
     }
 }
 
-/// The crafting remainder of an item (a lava bucket leaves a bucket).
-fn remainder(id: u16) -> Option<ItemStack> {
-    recipes().remainders.get(&id).cloned()
-}
 
 impl Furnace {
     fn fast(&self) -> usize {
@@ -545,9 +541,9 @@ fn burn(items: &mut [ItemStack], result: &ItemStack) {
 /// `consumeFuel` (and the brewing stand's fuel step): one fuel item is used; its crafting
 /// remainder replaces it, or drops when more fuel is left.
 fn consume_fuel(items: &mut [ItemStack], slot: usize, drops: &mut Vec<ItemStack>) {
-    let id = items[slot].id;
+    let rem = recipes().left_of(&items[slot]);
     items[slot].shrink(1);
-    if let Some(rem) = remainder(id) {
+    if let Some(rem) = rem {
         if items[slot].is_empty() {
             items[slot] = rem;
         } else {
