@@ -115,6 +115,83 @@ def sand():
     yield f'fill 2 {Y + 24} 2 33 {Y + 24} 33 sand'
 
 
+def many(kind, data, step=2, up=0.0, more=lambda i: ''):
+    """The same thing every so many blocks."""
+    for i, (x, z) in enumerate(grid(step, step)):
+        yield f'summon {kind} {x + 0.5} {Y + up} {z + 0.5} {{{data}{more(i)}}}'
+
+
+def items():
+    """Full stacks, which do not join, lying about."""
+    return many('item', 'Item:{id:"minecraft:stone",count:64},Age:-32768s')
+
+
+def items_piled():
+    """The same number in a few heaps: a farm that nobody empties."""
+    for x, z in grid(24, 24):
+        for i in range(140):
+            yield f'summon item {x + 0.3 + i % 7 / 10} {Y} {z + 0.3 + i // 7 % 7 / 10} {{Item:{{id:"minecraft:stone",count:64}},Age:-32768s}}'
+
+
+def items_streams():
+    """Items carried round and round: water that flows to a place where a bubble column lifts them."""
+    for x, z in grid(9, 6):
+        yield f'fill {x} {Y} {z} {x + 8} {Y + 1} {z + 2} stone'
+        yield f'fill {x + 1} {Y + 1} {z + 1} {x + 7} {Y + 1} {z + 1} water'
+        for i in range(6):
+            yield f'summon item {x + 1.5 + i} {Y + 1.5} {z + 1.5} {{Item:{{id:"minecraft:stone",count:64}},Age:-32768s}}'
+
+
+def orbs():
+    return many('experience_orb', 'Age:-32768s,Count:1', more=lambda i: f',Value:{i % 40 + 1}')
+
+
+def arrows():
+    return many('arrow', 'life:-30000s,pickup:1b')
+
+
+def stands():
+    return many('armor_stand', '')
+
+
+def boats():
+    return many('oak_boat', '', 3)
+
+
+def carts():
+    for z in range(2, 94, 3):
+        yield f'fill 2 {Y} {z} 93 {Y} {z} rail[shape=east_west]'
+    for x, z in grid(3, 3):
+        yield f'summon minecart {x + 0.5} {Y} {z + 0.5}'
+
+
+def carts_rolling():
+    """Round and round on powered rails."""
+    for x, z in grid(8, 8):
+        a, b, c, d = x, x + 6, z, z + 6
+        yield f'fill {a} {Y - 1} {c} {b} {Y - 1} {d} redstone_block'
+        for zz in (c, d):
+            yield f'fill {a + 1} {Y} {zz} {b - 1} {Y} {zz} powered_rail[shape=east_west,powered=true]'
+        for xx in (a, b):
+            yield f'fill {xx} {Y} {c + 1} {xx} {Y} {d - 1} powered_rail[shape=north_south,powered=true]'
+        for xx, zz, shape in ((a, c, 'south_east'), (b, c, 'south_west'), (a, d, 'north_east'), (b, d, 'north_west')):
+            yield f'setblock {xx} {Y} {zz} rail[shape={shape}]'
+        yield f'summon minecart {a + 3.5} {Y} {c + 0.5} {{Motion:[0.4,0.0,0.0]}}'
+
+
+def tnt():
+    """A block of TNT, lit at one side."""
+    yield f'fill 40 {Y} 40 49 {Y + 5} 49 tnt'
+    yield f'setblock 39 {Y} 45 redstone_block'
+
+
+def tnt_cannon():
+    """Many that fly through each other's blasts and break nothing (they are in water)."""
+    yield f'fill 30 {Y} 30 60 {Y + 3} 60 water'
+    for i in range(400):
+        yield f'summon tnt {40.5 + i % 10} {Y + 1} {40.5 + i // 10 % 10} {{fuse:{20 + i % 40}s}}'
+
+
 # name: (what builds it, ticks of a sprint, built anew for each sprint)
 CASES = {
     'nothing': (lambda: [], 400, False),
@@ -132,6 +209,17 @@ CASES = {
     'comparators': (comparators, 400, False),
     'water': (water, 80, True),
     'sand': (sand, 60, True),
+    'items': (items, 400, False),
+    'items_piled': (items_piled, 200, False),
+    'items_streams': (items_streams, 200, False),
+    'orbs': (orbs, 200, False),
+    'arrows': (arrows, 400, False),
+    'stands': (stands, 400, False),
+    'boats': (boats, 200, False),
+    'carts': (carts, 200, False),
+    'carts_rolling': (carts_rolling, 200, False),
+    'tnt': (tnt, 160, True),
+    'tnt_cannon': (tnt_cannon, 65, True),
 }
 
 
