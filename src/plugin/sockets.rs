@@ -156,7 +156,7 @@ impl Sockets {
     }
 }
 
-fn runtime() -> Result<&'static tokio::runtime::Handle, String> {
+pub(super) fn runtime() -> Result<&'static tokio::runtime::Handle, String> {
     static RT: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
     let rt = RT.get_or_init(|| {
         let made =
@@ -194,7 +194,7 @@ async fn live(to: net::SocketTarget, request: http::Request<()>, orders: Receive
     }
 }
 
-fn tls_config() -> Arc<rustls::ClientConfig> {
+pub(super) fn tls_config() -> Arc<rustls::ClientConfig> {
     static TLS: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
     TLS.get_or_init(|| {
         #[allow(unused_mut)] // the tests bring a root of their own
@@ -211,7 +211,7 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
 
 /// Look the host up and connect to an address the plugin may reach: the one that is checked
 /// is the one connected to.
-async fn connect(to: &net::SocketTarget) -> Result<TcpStream, String> {
+pub(super) async fn connect(to: &net::SocketTarget) -> Result<TcpStream, String> {
     let found: Vec<SocketAddr> = tokio::net::lookup_host((to.host.as_str(), to.port)).await.map_err(|_| "the host was not found".to_string())?.collect();
     let may: Vec<SocketAddr> = found.into_iter().filter(|a| to.trust == Trust::Named || net::public(a.ip())).collect();
     if may.is_empty() {

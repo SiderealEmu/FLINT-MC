@@ -10,6 +10,7 @@ use std::path::Path;
 const SDK_CARGO: &str = include_str!("../../plugin-sdk/Cargo.toml");
 const SDK_CODE: &str = include_str!("../../plugin-sdk/src/lib.rs");
 const SDK_AREA: &str = include_str!("../../plugin-sdk/src/area.rs");
+const SDK_TCP: &str = include_str!("../../plugin-sdk/src/tcp.rs");
 const SDK_LAND: &str = include_str!("../../plugin-sdk/src/land.rs");
 const GUIDE: &str = include_str!("../../plugin-sdk/README.md");
 /// The example the first code is taken from (the examples are built with every change of
@@ -36,6 +37,7 @@ fn sdk() -> Vec<(String, String)> {
         ("Cargo.toml", cargo.to_string()),
         ("src/lib.rs", text(SDK_CODE)),
         ("src/area.rs", text(SDK_AREA)),
+        ("src/tcp.rs", text(SDK_TCP)),
         ("src/land.rs", text(SDK_LAND)),
         ("wit/flint.wit", text(API)),
         ("README.md", guide),

@@ -7,6 +7,7 @@ import { events as known } from 'flint:tables'
 import { convert } from './convert.js'
 import { heard, over, pack, unpack } from './jobs.js'
 import { LandChunk } from './land.js'
+import { socketNews, tcpNews } from './lines.js'
 import { runJobs } from './promise.js'
 import { nowRunning, server } from './server.js'
 import { dueTask } from './time.js'
@@ -127,6 +128,13 @@ function completeCommand(sender, name, args) {
 const values = { text: String, toggle: Boolean, dropdown: Number, slider: Number }
 const formAnswer = ({ tag, val }) => (tag === 'closed' ? undefined : tag === 'values' ? val.map(value => (value.tag in values ? value.val : undefined)) : val)
 
+/** Calls what waits for that. `undefined`: nobody of the SDK's does. */
+function tell(what, listeners) {
+  if (!listeners) return undefined
+  for (const run of listeners) call(what, run)
+  return 'allow'
+}
+
 // What the SDK does with an event itself. `undefined`: it is the plugin's.
 const first = {
   onCommand: runCommand,
@@ -140,13 +148,13 @@ const first = {
   onFormResponse: (player, form, response) => (arrived('form', form, formAnswer(response)) ? 'allow' : undefined),
   onPlaceFound: (request, found) => (arrived('place', request, found) ? 'allow' : undefined),
   onHttpResponse: (request, response) => (answered(request, response) ? 'allow' : undefined),
+  onSocket: (socket, event) => tell('what listens to a web socket', socketNews(socket, event)),
+  onTcp: (line, event) => tell('what listens to a TCP line', tcpNews(line, event)),
   onQuit: player => void gone(player.id),
   onJobDone: (job, name, end) => (over(job, end) ? 'allow' : undefined),
   onJobProgress: (job, name, part) => {
-    const tell = heard(job, part)
-    if (!tell) return undefined
-    call(`what the job ${name} tells`, tell)
-    return 'allow'
+    const told = heard(job, part)
+    return tell(`what the job ${name} tells`, told && [told])
   },
 }
 

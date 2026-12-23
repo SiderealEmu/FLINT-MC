@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.82.0;
+package flint:plugin@0.83.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3420,6 +3420,26 @@ interface types {
         closed(socket-end),
     }
 
+    /// Who called a port the plugin listens on.
+    record tcp-caller {
+        port: u16,
+        /// The address they call from: `203.0.113.7`, `2001:db8::7`.
+        address: string,
+    }
+
+    /// What a plugin hears of a TCP line (`on-tcp`).
+    variant tcp-event {
+        /// The line the plugin opened (`tcp-connect`) is through.
+        open,
+        /// Somebody called a port the plugin listens on (`tcp-listen`): a new line, open already.
+        caller(tcp-caller),
+        /// Bytes came. They come in the order they were sent, but not in the pieces they were
+        /// sent in: a message can come in two parts, or two at once.
+        data(list<u8>),
+        /// It is over, the last event of this line: why, or nothing when either side hung up.
+        closed(string),
+    }
+
     /// One value in a database row, or for a `?` in a statement.
     variant db-value {
         null,
@@ -4608,8 +4628,8 @@ interface server {
     /// redirects to another address are not followed: a redirect comes back as the
     /// answer it is (status 301, 302 and so on, with its `location` header).
     http-send: func(request: http-request) -> result<u32, string>;
-    /// Whether the owner allowed this plugin to send requests to this address, or to open a
-    /// web socket to it.
+    /// Whether the owner allowed this plugin to send requests to this address, to open a web
+    /// socket to it, or a TCP line (`tcp://db.example.org:3306`).
     http-allowed: func(url: string) -> bool;
     /// Open a web socket (`wss://gateway.discord.gg/?v=10&encoding=json`, or `ws://` without
     /// encryption) and give its number. It connects in the background; `on-socket` tells when it
@@ -4629,6 +4649,27 @@ interface server {
     /// of the service's from 3000 to 4999, and a reason of at most 123 bytes. `on-socket` tells
     /// when it is closed. One that is gone already is no error.
     socket-close: func(socket: u32, code: u16, reason: string) -> result<_, string>;
+    /// Open a TCP line to a service that speaks a protocol of its own (a database, the console of
+    /// another server), and give its number. `tls`: encrypted, with a certificate that is checked.
+    /// It connects in the background; `on-tcp` tells when it is through, what comes and when it is
+    /// over, also if it never came about. Fails at once when the owner did not allow that host with
+    /// that port for this plugin (`mydb = ["db.example.org:3306"]`), or 64 lines are open already.
+    /// Lines close when the plugin stops, also for a reload or a live update of the server.
+    tcp-connect: func(host: string, port: u16, tls: bool) -> result<u32, string>;
+    /// Listen on a port of this machine for whoever calls, at most 4 of them. Each call is a line
+    /// of its own (`on-tcp`, `caller`). Fails when the owner did not allow it for this plugin
+    /// (`votes = ["listen 8192"]`, or `"listen 127.0.0.1:8192"` for this machine alone) or something
+    /// else has the port. Whoever can reach the machine can call: believe nobody who does not prove
+    /// who they are. With 64 lines open, the caller who was quiet for the longest is hung up on
+    /// when somebody else calls.
+    tcp-listen: func(port: u16) -> result<_, string>;
+    /// Nobody can call this port any more. Lines that are open stay so.
+    tcp-stop-listening: func(port: u16);
+    /// Send bytes through a line, at most 1 MiB at a time. Those sent before it is open go out
+    /// then. Fails when it is closed or 256 pieces wait already.
+    tcp-send: func(line: u32, data: list<u8>) -> result<_, string>;
+    /// Hang up, once what was sent before is out. `on-tcp` tells when it is closed.
+    tcp-close: func(line: u32);
 
     // ----- a web site -----
     //
@@ -4674,7 +4715,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
+    use types.{tcp-event, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
 
     // ----- players coming and going -----
 
@@ -5092,6 +5133,9 @@ interface events {
     /// it is open, a message came, or it is closed. Messages come in the order they were sent, up
     /// to 4 MiB each.
     on-socket: func(socket: u32, event: socket-event) -> outcome;
+    /// News from a TCP line, by its number: one this plugin opened (`tcp-connect`), or one that
+    /// somebody opened to a port it listens on (`tcp-listen`).
+    on-tcp: func(line: u32, event: tcp-event) -> outcome;
 
     // ----- work on other cores -----
 

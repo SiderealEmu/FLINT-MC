@@ -2059,6 +2059,103 @@ fn a_plugin_keeps_a_line_to_a_service() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Lists of servers tell the votes plugin about votes on a port of its own: what is signed with its
+/// token counts, once, and who is away gets the reward when they are back.
+#[test]
+fn a_plugin_listens_for_whoever_calls() {
+    use base64::Engine;
+    use hmac::Mac;
+    use std::io::{Read, Write};
+    let Some(dir) = folder("votes", &["votes"]) else { return };
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    std::fs::create_dir_all(dir.join("votes")).unwrap();
+    std::fs::write(dir.join("votes/config.toml"), format!("port = {port}\nreward = \"give @s diamond\"\nsay = \"{{player}}, {{service}}, {{votes}}\"\n")).unwrap();
+    let allowed = |entry: String| [("votes".to_string(), vec![entry])].into();
+    let start = |g: &mut Mock, network: &std::collections::BTreeMap<String, Vec<String>>| {
+        let mut rt = Runtime::load(&Settings { network: Arc::new(net::Policy::parse(network)), ..settings(&dir) }).expect("plugins load");
+        rt.enable_all(g);
+        let cmds = rt.take_commands().expect("commands");
+        g.take();
+        (rt, cmds)
+    };
+    let mut g = Mock::new();
+    let votes = |rt: &mut Runtime, g: &mut Mock, cmds: &[CommandInfo]| {
+        rt.on_command(g, command(cmds, "votes"), CommandSender::Console, &[]);
+        g.take()
+    };
+    // Not where the owner did not say so.
+    let (mut rt, cmds) = start(&mut g, &allowed(format!("127.0.0.1:{port}")));
+    let told = votes(&mut rt, &mut g, &cmds);
+    assert!(told[0].ends_with("Nobody has voted yet") && told[1].contains(&format!("votes = [\"listen {port}\"]")), "{told:?}");
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+    rt.disable_all(&mut g);
+    drop(rt);
+
+    let (mut rt, cmds) = start(&mut g, &allowed(format!("listen 127.0.0.1:{port}")));
+    assert!(votes(&mut rt, &mut g, &cmds)[1].contains(&format!("Votes come in on port {port}")));
+    let token = std::fs::read_to_string(dir.join("votes/token.txt")).unwrap().trim().to_string();
+    assert_eq!(token.len(), 32);
+    // A list of servers, on a thread of its own: what it is answered.
+    let vote = |rt: &mut Runtime, g: &mut Mock, name: &str, token: &str| {
+        let (name, token) = (name.to_string(), token.to_string());
+        let list = std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            let mut greeting = [0; 36];
+            s.read_exact(&mut greeting).unwrap();
+            let challenge = std::str::from_utf8(&greeting).unwrap().strip_prefix("VOTIFIER 2 ").unwrap().trim_end().to_string();
+            let payload = serde_json::json!({"username": name, "serviceName": "a list", "challenge": challenge, "timestamp": 1, "address": "::1"}).to_string();
+            let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(token.as_bytes()).unwrap();
+            mac.update(payload.as_bytes());
+            let signature = base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes());
+            let said = serde_json::json!({"payload": payload, "signature": signature}).to_string();
+            let mut message = vec![0x73, 0x3a];
+            message.extend((said.len() as u16).to_be_bytes());
+            message.extend(said.as_bytes());
+            // In two pieces, as it can happen on the way.
+            s.write_all(&message[..50]).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            s.write_all(&message[50..]).unwrap();
+            let mut answer = String::new();
+            s.read_to_string(&mut answer).unwrap();
+            answer
+        });
+        while !list.is_finished() {
+            std::thread::sleep(Duration::from_millis(5));
+            rt.tick(g);
+        }
+        (list.join().unwrap(), g.take())
+    };
+    let ok = "{\"status\":\"ok\"}\r\n";
+    let reward = |uuid: &str, id: i32| [format!("run execute as {uuid} at @s run give @s diamond"), format!("sound minecraft:entity.player.levelup Some({id})")];
+    let steve = g.get(1).unwrap();
+    let (answer, log) = vote(&mut rt, &mut g, "steve", &token);
+    assert_eq!((answer.as_str(), &log[0][..], &log[1..]), (ok, "broadcast steve, a list, 1", &reward(&steve.uuid, 1)[..]));
+    let (answer, log) = vote(&mut rt, &mut g, "Steve", "a guess");
+    assert!(answer.contains("is it the right token?") && log.is_empty(), "{answer} {log:?}");
+    // Somebody who comes later.
+    let (answer, log) = vote(&mut rt, &mut g, "Late", &token);
+    assert_eq!((answer.as_str(), &log[..]), (ok, &["broadcast Late, a list, 1".to_string()][..]));
+    let late = player(3, "Late", Edition::Bedrock);
+    g.players.push(late.clone());
+    rt.on_join(&mut g, &late);
+    let log = g.take();
+    assert!(log[0].ends_with("Thank you for 1 vote while you were away!") && log[1..] == reward(&late.uuid, 3), "{log:?}");
+    rt.on_join(&mut g, &late);
+    assert_eq!(g.take(), [""; 0]);
+    // The dead would lose it.
+    g.players[1].health = 0.0;
+    assert_eq!(vote(&mut rt, &mut g, "Alex", &token).1, ["broadcast Alex, a list, 1"]);
+    g.players[1].health = 20.0;
+    let alex = g.get(2).unwrap();
+    rt.on_respawn(&mut g, &alex);
+    assert_eq!(g.take()[1..], reward(&alex.uuid, 2));
+    // The port goes with the plugin.
+    rt.disable_all(&mut g);
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A web server for one request: answers 204 and hands back what it was sent.
 fn hook_server() -> (u16, std::thread::JoinHandle<String>) {
     use std::io::{Read, Write};
