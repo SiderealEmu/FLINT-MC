@@ -325,6 +325,7 @@ impl Sim {
         };
         let mut m = mob::save::read(&mob::save::save(old), new)?;
         m.portal = old.portal;
+        m.came_as = Some(old.first_reason());
         m.spawn_reason = mob::SpawnReason::Dimension;
         mob::kinds::vex::copy_owner(old, &mut m);
         Some(m)

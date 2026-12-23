@@ -42,7 +42,7 @@ impl Icon {
 
     pub fn from_nbt(c: &crate::nbt::Compound) -> Icon {
         let style = c.str("style").map(|s| if s.contains(':') { s.to_string() } else { format!("minecraft:{s}") }).filter(|s| s != DEFAULT_STYLE);
-        Icon { style, color: c.int("color").map(|v| v as i32 & 0xFFFFFF) }
+        Icon { style, color: c.int("color").map(|v| v as i32) }
     }
 
     pub fn to_nbt(&self) -> crate::nbt::Compound {
@@ -111,6 +111,9 @@ struct Rx {
 pub(in crate::game::sim) struct Waypoints {
     /// Icons set by `/waypoint` on mobs (players keep theirs in their save).
     pub mob_icons: HashMap<i32, Icon>,
+    /// Mobs whose icon `/waypoint modify` changed: they are tracked from then on, also those
+    /// that nobody sees for they transmit no farther than 0.
+    by_hand: Vec<i32>,
     /// Each level's connections (vanilla keeps a `ServerWaypointManager` per level).
     levels: HashMap<Dim, LevelWaypoints>,
 }
@@ -490,7 +493,7 @@ impl Sim {
                 continue;
             }
             let range = m.attrs.get(mob_attr::WAYPOINT_TRANSMIT_RANGE);
-            if range > 0.0 {
+            if range > 0.0 || self.cmd.waypoints.by_hand.contains(&id) {
                 let icon = self.cmd.waypoints.mob_icons.get(&id).cloned().unwrap_or_default();
                 tx.push(Tx { id, uuid: m.uuid, pos: m.pos, spectator: false, range, icon: self.waypoint_icon(id, &icon) });
             }
@@ -591,7 +594,7 @@ impl Sim {
             }
             (Some("color"), Some("hex")) => {
                 let Some(Arg::HexColor(c)) = a.get("color") else { return Err(CmdError::key("command.unknown.argument")) };
-                icon.color = Some(*c as i32);
+                icon.color = Some((*c | 0xFF00_0000) as i32);
                 Text::tr("commands.waypoint.modify.color", vec![Text::plain(format!("{:06X}", c & 0xFFFFFF)).color(&format!("#{:06X}", c & 0xFFFFFF))])
             }
             (Some("color"), _) => {
@@ -634,6 +637,10 @@ impl Sim {
                 }
             }
             None => {
+                let mut by_hand = std::mem::take(&mut self.cmd.waypoints.by_hand);
+                by_hand.retain(|&m| m != id && self.ent_anywhere(m).is_some());
+                by_hand.push(id);
+                self.cmd.waypoints.by_hand = by_hand;
                 if icon.has_data() {
                     self.cmd.waypoints.mob_icons.insert(id, icon);
                 } else {
@@ -649,7 +656,8 @@ impl Sim {
     fn waypoint_list(&mut self, src: &Source) -> CResult<i32> {
         // The source's level (commands run in it).
         let dim = self.dim().key();
-        let (txs, _) = self.waypoint_sides();
+        let (mut txs, _) = self.waypoint_sides();
+        txs.sort_unstable_by_key(|t| t.id);
         if txs.is_empty() {
             self.ok(src, Text::tr("commands.waypoint.list.empty", vec![t(dim)]), false);
             return Ok(0);

@@ -40,6 +40,10 @@ pub(in crate::game::sim) struct Stopwatches {
 }
 
 impl Stopwatches {
+    pub fn ids(&self) -> impl Iterator<Item = &String> {
+        self.watches.keys()
+    }
+
     pub fn load(dir: &Path) -> Stopwatches {
         let path = dir.join("data/minecraft/stopwatches.dat");
         let mut s = Stopwatches { watches: BTreeMap::new(), path, dirty: false };

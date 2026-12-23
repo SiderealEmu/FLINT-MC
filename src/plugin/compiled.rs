@@ -11,6 +11,8 @@
 //! file, this version of wasmtime and its settings, and this processor's features) and what
 //! is in it, so one that belongs to something else, or is damaged, is never used.
 
+use super::older::{self, Carried};
+use super::runtime::API;
 use sha2::{Digest, Sha256};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -56,11 +58,13 @@ impl Hasher for Sum {
     }
 }
 
-/// What the code of a plugin file is made from: the file, and all that wasmtime says matters
-/// (its version and settings, and what this processor can do).
+/// What the code of a plugin file is made from: the file, the plugin API it is made to fit, and all
+/// that wasmtime says matters (its version and settings, and what this processor can do).
 fn made_from(engine: &Engine, wasm: &[u8]) -> String {
     let mut sum = Sum(Sha256::new());
     engine.precompile_compatibility_hash().hash(&mut sum);
+    // (One for an older version of the plugin API is wrapped up for this one: see `older`.)
+    sum.0.update(API);
     sum.0.update(wasm);
     short(sum.0)
 }
@@ -90,6 +94,10 @@ pub fn component(engine: &Engine, file: &Path, folder: &Path) -> Result<Componen
     if let Some(c) = kept() {
         return Ok(c);
     }
+    let wasm = match older::carry(&wasm, API)? {
+        Carried::AsItIs => wasm,
+        Carried::From(_, wrapped) => wrapped,
+    };
     let code = engine.precompile_component(&wasm).map_err(|e| format!("not a WebAssembly component: {e}"))?;
     drop(wasm);
     match keep(&plugin, &from, &code, folder) {

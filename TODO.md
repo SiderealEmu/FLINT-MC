@@ -19,8 +19,8 @@ Last updated: 22 December 2026.
   [Blocks and items](#blocks-and-items))
 - [x] **8. The Nether and the End:** portals, end gateways, beds, respawn anchors, the
   ender dragon fight
-- [ ] **9. Commands:** every vanilla command exists; the gaps under
-  [Commands and data packs](#commands-and-data-packs) remain
+- [x] **9. Commands:** every vanilla command, compared with vanilla by random input;
+  see [Commands and data packs](#commands-and-data-packs)
 - [x] **10. Both editions together:** Java and Bedrock players see each other, build and chat
 
 ## Mobs
@@ -369,6 +369,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
+- [x] Commands compared with vanilla by random input: about 16,000 random commands and 12,000
+  half-typed ones for tab completion (`tools/parity/command_fuzz.py`), with the same answers,
+  mistakes and effects on the world, players and scores
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
   respawn_radius (new players scatter around the world spawn)
@@ -571,6 +574,9 @@ side ([guide](plugin-sdk/README.md)).
   vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
   has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.
 - [ ] More shapes for plugin blocks (buttons, torches, beds)
+- [x] Plugins that break many blocks for a player (a whole tree) so that other plugins are asked
+  about each, mobs from spawners that stay known as such after their chunk was put away, and the
+  boxes of any block (API 0.58). Tested with scripted clients.
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
@@ -646,6 +652,8 @@ side ([guide](plugin-sdk/README.md)).
   played in many times). Tested with scripted clients.
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
   click, taught and taken away by plugins. Tested with scripted clients.
+- [x] Plugins built for an older version of the plugin API run on newer servers without being built
+  again, from API 0.51 on, and a test that a change to the API does not leave them behind.
 - [x] Plugins see the whole plugins folder (what is switched off or cannot run, and why) and
   can switch plugins for an owner from a menu. Tested in unit tests and with scripted clients.
 - [x] Every item and recipe there is, for plugins that look them up (a recipe browser).

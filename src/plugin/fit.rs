@@ -18,6 +18,8 @@ pub struct Found {
     /// The file's name in the plugins folder.
     pub file: String,
     pub modified: Option<SystemTime>,
+    /// The version of the plugin API it was built for, when that is an older one.
+    pub older: Option<String>,
     pub info: PluginInfo,
 }
 
@@ -279,7 +281,7 @@ mod tests {
             asked: Asked::Normally,
         };
         more(&mut info);
-        Found { file: file.into(), modified: None, info }
+        Found { file: file.into(), modified: None, older: None, info }
     }
 
     fn need(id: &str, versions: &str) -> PluginNeed {

@@ -875,7 +875,9 @@ impl Sim {
                 // `Block.isPossibleToRespawnInThis`.
                 let free = |y: i32| {
                     let b = world.get_block(s.pos[0], y, s.pos[2]);
-                    !crate::data::behavior::solid(b) && !crate::data::behavior::liquid(b)
+                    // (Signs, banners and pressure plates have rules of their own.)
+                    let thin = || matches!(class(b), "StandingSignBlock" | "WallSignBlock" | "CeilingHangingSignBlock" | "WallHangingSignBlock" | "BannerBlock" | "WallBannerBlock" | "PressurePlateBlock" | "WeightedPressurePlateBlock");
+                    !crate::data::behavior::solid(b) && !crate::data::behavior::liquid(b) || thin()
                 };
                 if free(s.pos[1]) && free(s.pos[1] + 1) {
                     // Mojang's Bedrock server puts the player right on the ground (from above

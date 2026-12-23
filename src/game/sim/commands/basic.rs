@@ -37,8 +37,7 @@ impl Sim {
 
     pub(super) fn cmd_list(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let uuids = a.has("uuids");
-        let mut ids: Vec<i32> = self.players.all_ids().copied().collect();
-        ids.sort_unstable();
+        let ids: Vec<i32> = self.players.online().iter().map(|p| p.snap.id).collect();
         let names: Vec<Text> = ids
             .iter()
             .map(|&id| {
@@ -239,7 +238,7 @@ impl Sim {
             ("block", Some(at)) => {
                 let p = self.resolve_pos(&crate::command::args::coords(&mut crate::command::reader::Reader::new(at), false, true)?, src);
                 let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
-                if self.world.is_loaded(ChunkPos::of_block(b[0], b[2])) {
+                if self.chunk_there(ChunkPos::of_block(b[0], b[2])) {
                     roots.extend(self.block_entity_view(b));
                 }
             }
@@ -341,9 +340,6 @@ impl Sim {
         let path = a.path();
         let category = path.get(2).and_then(|c| SOUND_SOURCES.iter().position(|s| s == c)).unwrap_or(0) as u8;
         let targets = if a.has("targets") { self.arg_players(a, "targets", src)? } else { src.entity.filter(|id| self.is_player(*id)).into_iter().collect() };
-        if targets.is_empty() {
-            return Err(CmdError::key("argument.entity.notfound.player"));
-        }
         let pos = if a.has("pos") { self.arg_pos(a, "pos", src)? } else { src.pos };
         let volume = a.float("volume").unwrap_or(1.0);
         let pitch = a.float("pitch").unwrap_or(1.0);
@@ -352,7 +348,7 @@ impl Sim {
         let seed = fastrand::i64(..);
         let mut played = Vec::new();
         for id in targets {
-            let Some(p) = self.players.get(&id) else { continue };
+            let Some(p) = self.players.get(&id).filter(|p| p.snap.dim == src.dim) else { continue };
             let (dx, dy, dz) = (pos[0] - p.snap.pos.x, pos[1] - p.snap.pos.y, pos[2] - p.snap.pos.z);
             let d2 = dx * dx + dy * dy + dz * dz;
             let (mut at, mut vol) = (pos, volume);
@@ -414,6 +410,8 @@ impl Sim {
             Text::tr("commands.version.series", vec![t("main")]),
             Text::tr("commands.version.protocol", vec![t(p), t(format!("0x{p:x}"))]),
             Text::tr("commands.version.build_time", vec![t(concat!("Flint ", env!("CARGO_PKG_VERSION")))]),
+            Text::tr("commands.version.pack.resource", vec![t(format!("{}.0", crate::java::RESOURCE_PACK_FORMAT))]),
+            Text::tr("commands.version.pack.data", vec![t(format!("{}.0", super::packs::DATA_FORMAT))]),
             Text::key("commands.version.stable.yes"),
         ] {
             self.tell(src, line);

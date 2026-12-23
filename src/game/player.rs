@@ -30,10 +30,22 @@ pub struct Using {
     pub item: u16,
 }
 
+/// Lists of entities are in the order in which they came, which their ids tell. But a player
+/// who comes back from death or goes to another level keeps the id, and stands at the end
+/// again: after the entity that was the newest then, in the order of such arrivals.
+#[derive(Clone, Copy, Default)]
+pub struct Place {
+    pub online: Option<(i32, u32)>,
+    pub level: Option<(i32, u32)>,
+}
+
 pub struct Player {
     pub snap: PlayerSnapshot,
     /// The chunk section they are in and since when (`sim/sections.rs`); `id` is the level's.
     pub listed: super::sim::sections::Listed,
+    /// Their place among everybody online and among the entities of their level, if that is
+    /// not the one their id gives them (`Player::online_place`, `level_place`).
+    pub place: Place,
     pub tx: EventTx,
     /// How many times the game put the player somewhere (`Event::places`), and the moves
     /// ignored since because its connection had not heard of the last one.
@@ -249,6 +261,19 @@ pub struct Touch {
 /// Where it is saved which of the worlds plugins made the player is in (`Dim::made`).
 const WORLD_NUMBER: &str = "flint:world";
 
+/// The order vanilla writes a player's fields in (`saveWithoutId` and each class's
+/// `addAdditionalSaveData`): `/data get` shows fields that share a hash bucket in it.
+const FIELDS: [&str; 67] = [
+    "Pos", "Motion", "Rotation", "fall_distance", "Fire", "Air", "OnGround", "Invulnerable", "PortalCooldown", "invulnerable_time", "UUID", "CustomName", "CustomNameVisible",
+    "Silent", "NoGravity", "Glowing", "TicksFrozen", "HasVisualFire", "Tags", "data",
+    "Health", "HurtTime", "DeathTime", "AbsorptionAmount", "current_impulse_context_reset_grace_time", "current_explosion_impact_pos", "attributes", "active_effects", "FallFlying",
+    "sleeping_pos", "Brain", "last_hurt_by_player", "last_hurt_by_player_memory_time", "last_hurt_by_mob", "ticks_since_last_hurt_by_mob", "equipment", "locator_bar_icon",
+    "DataVersion", "Inventory", "SelectedItemSlot", "SleepTimer", "XpP", "XpLevel", "XpTotal", "XpSeed", "Score", "foodLevel", "foodTickTimer", "foodSaturationLevel",
+    "foodExhaustionLevel", "abilities", "EnderItems", "LastDeathLocation",
+    "warden_spawn_tracker", "playerGameType", "previousPlayerGameType", "seenCredits", "entered_nether_pos", "last_explosion_impact_pos", "RootVehicle", "recipeBook", "Dimension",
+    "respawn", "spawn_extra_particles_on_fall", "raid_omen_position", "ender_pearls", "post_effects",
+];
+
 /// Where the shoulder parrots are saved (vanilla ServerPlayer).
 const SHOULDER_KEYS: [&str; 2] = ["ShoulderEntityLeft", "ShoulderEntityRight"];
 
@@ -350,6 +375,12 @@ impl Default for Env {
 }
 
 impl Player {
+    pub fn online_place(&self) -> (i32, u32) {
+        self.place.online.unwrap_or((self.snap.id, 0))
+    }
+    pub fn level_place(&self) -> (i32, u32) {
+        self.place.level.unwrap_or((self.snap.id, 0))
+    }
     /// The player dies here (vanilla `setLastDeathLocation`).
     pub fn died_here(&mut self) -> super::DeathPlace {
         let (dim, p) = (self.snap.dim, self.snap.pos);
@@ -462,6 +493,7 @@ impl Player {
         Player {
             snap,
             listed: Default::default(),
+            place: Default::default(),
             tx,
             placed: Default::default(),
             stale_moves: 0,
@@ -887,6 +919,7 @@ impl Player {
         }
         self.warden = super::vibration::WardenTracker::load(c.compound("warden_spawn_tracker"));
         self.extra = c;
+        super::attribute::walk_as_able(&mut self.extra);
         if self.extra.int("XpSeed").unwrap_or(0) == 0 {
             self.extra.insert("XpSeed", crate::nbt::Tag::Int(fastrand::i32(..)));
         }
@@ -995,12 +1028,25 @@ impl Player {
         }
         let (inv, eq) = self.inv.to_nbt();
         c.insert("Inventory", inv);
-        if eq.0.is_empty() {
+        // (`PlayerEquipment.isEmpty` asks the hand, which is not among them, as well.)
+        if eq.0.is_empty() && self.inv.held().is_empty() {
             c.remove("equipment");
         } else {
             c.insert("equipment", Tag::Compound(eq));
         }
         c.insert("recipeBook", Tag::Compound(self.book.to_nbt()));
+        // What vanilla always writes, though nothing of it is ever so for a player here.
+        let mut brain = Compound::new();
+        brain.insert("memories", Tag::Compound(Compound::new()));
+        c.insert("Brain", Tag::Compound(brain));
+        for k in ["Invulnerable", "seenCredits", "spawn_extra_particles_on_fall"] {
+            if c.get(k).is_none() {
+                c.insert(k, Tag::Byte(0));
+            }
+        }
+        if c.get("current_impulse_context_reset_grace_time").is_none() {
+            c.insert("current_impulse_context_reset_grace_time", Tag::Int(0));
+        }
         c.insert("EnderItems", super::container::write_items(&self.ender));
         let creative = self.gamemode == 1;
         let spectator = self.gamemode == 3;
@@ -1017,6 +1063,7 @@ impl Player {
             ab.insert("walkSpeed", Tag::Float(0.1));
         }
         c.insert("abilities", Tag::Compound(ab));
+        c.0.sort_by_key(|(k, _)| FIELDS.iter().position(|f| f == k).unwrap_or(FIELDS.len()));
         c
     }
 }
@@ -1085,6 +1132,23 @@ mod tests {
             dim: Default::default(),
         };
         Player::new(snap, super::super::post::post().0, 0)
+    }
+
+    /// However the fields were ordered in the file, they are written as vanilla writes them.
+    #[test]
+    fn fields_are_in_vanilla_s_order() {
+        let mut p = player();
+        for k in ["locator_bar_icon", "post_effects", "Tags"] {
+            p.extra.insert(k, Tag::List(8, vec![Tag::String("x".into())]));
+        }
+        let keys = |p: &Player| p.to_nbt().0.into_iter().map(|(k, _)| k).collect::<Vec<_>>();
+        let first = keys(&p);
+        assert_eq!(first[..4], ["Pos", "Motion", "Rotation", "fall_distance"]);
+        assert_eq!(first.last().map(String::as_str), Some("post_effects"));
+        assert!(first.iter().all(|k| FIELDS.contains(&k.as_str())), "{first:?}");
+        p.extra = p.to_nbt();
+        p.extra.0.reverse();
+        assert_eq!(keys(&p), first);
     }
 
     #[test]

@@ -251,6 +251,40 @@ impl Stat {
     }
 }
 
+/// Scoreboard criteria that are no statistics and of no team.
+pub const SIMPLE_CRITERIA: [&str; 11] = ["dummy", "trigger", "deathCount", "playerKillCount", "totalKillCount", "health", "xp", "level", "food", "air", "armor"];
+
+/// Every statistic there is.
+pub fn every() -> impl Iterator<Item = Stat> {
+    (0..TYPES.len() as u8).flat_map(|ty| (0..).map(move |id| Stat { ty, id }).take_while(|s| s.value_name().is_some()))
+}
+
+/// `ObjectiveCriteria.byName`: the name a scoreboard criterion is kept under. The error is what
+/// is wrong with the ids of a statistic, if it is that.
+pub fn criteria_name(c: &str) -> Result<String, Option<String>> {
+    let of_team = c.strip_prefix("teamkill.").or_else(|| c.strip_prefix("killedByTeam."));
+    if SIMPLE_CRITERIA.contains(&c) || of_team.is_some_and(|color| crate::command::args::TEAM_COLORS[..16].contains(&color)) {
+        return Ok(c.to_string());
+    }
+    // Statistics: <stat type>:<stat>, both ids written with '.' for ':'.
+    let Some((ty, stat)) = c.split_once(':') else { return Err(None) };
+    let id = |s: &str| -> Result<String, Option<String>> {
+        let (space, path) = s.split_once('.').unwrap_or(("", s));
+        let full = format!("{}:{path}", if space.is_empty() { "minecraft" } else { space });
+        let allowed = |s: &str, more: &str| s.chars().all(|c| c.is_ascii_digit() || c.is_ascii_lowercase() || more.contains(c));
+        match () {
+            _ if !allowed(space, "_.-") => Err(Some(format!("Non [a-z0-9_.-] character in namespace of identifier: {full}"))),
+            _ if !allowed(path, "/._-") => Err(Some(format!("Non [a-z0-9/._-] character in path of location: {full}"))),
+            _ => Ok(full),
+        }
+    };
+    let ty = id(ty)?;
+    if !ty.strip_prefix("minecraft:").is_some_and(|t| TYPES.contains(&t)) {
+        return Err(None);
+    }
+    Stat::parse(&ty, &id(stat)?).and_then(Stat::criterion).ok_or(None)
+}
+
 /// A player's counters. Custom stats (the ones that change every tick) are a plain array.
 #[derive(Clone, Debug)]
 pub struct Stats {
@@ -386,6 +420,11 @@ mod tests {
 
     #[test]
     fn names_and_criteria() {
+        assert_eq!(criteria_name("custom:jump").as_deref(), Ok("minecraft.custom:minecraft.jump"));
+        assert_eq!(criteria_name("teamkill.red").as_deref(), Ok("teamkill.red"));
+        assert_eq!(criteria_name("custom:nothing"), Err(None));
+        assert_eq!(criteria_name("nothing:Jump"), Err(None));
+        assert_eq!(criteria_name("minecraft.custom:minecraft.jump'").unwrap_err().unwrap(), "Non [a-z0-9/._-] character in path of location: minecraft:jump'");
         assert_eq!(CUSTOM_NAMES[custom::JUMP as usize], "jump");
         assert_eq!(CUSTOM_NAMES[custom::CROUCH_TIME as usize], "sneak_time");
         assert_eq!(CUSTOM_NAMES[custom::INTERACT_WITH_SMITHING_TABLE as usize], "interact_with_smithing_table");
