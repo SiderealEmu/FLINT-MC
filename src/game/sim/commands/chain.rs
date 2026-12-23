@@ -726,6 +726,9 @@ impl Sim {
 
     /// How a command or a function ended.
     fn tell_result(&mut self, told: &[Told], ok: bool, n: i32) {
+        if self.cmd.chain.broken {
+            return;
+        }
         for t in told {
             match t {
                 Told::Store(s) => self.store_result(s, ok, n),

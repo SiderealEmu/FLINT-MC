@@ -1119,6 +1119,58 @@ mod tests {
         s.console_command(&format!("scoreboard players get {who} s"), false).concat().split(" has ").nth(1)?.split(' ').next()?.parse().ok()
     }
 
+    /// `/loot replace block` with more slots than there are after the first: vanilla looks at no
+    /// end, so it breaks off there with what it had put already, and nothing after it runs.
+    #[test]
+    fn loot_past_a_containers_last_slot_breaks_off() {
+        let mut s = with_functions("loot-past-the-end", &[
+            ("t:put", "loot replace block 0 -60 0 container.26 3 loot minecraft:blocks/dirt\nscoreboard players add #ran s 1\n"),
+        ]);
+        let cmd = |s: &mut Sim, c: &str| s.console_command(c, false).concat();
+        cmd(&mut s, "setblock 0 -60 0 chest");
+        let said = cmd(&mut s, "function t:put");
+        assert_eq!((score(&mut s, "#ran"), said.as_str()), (None, "Running function t:putAn unexpected error occurred while trying to execute that command"));
+        assert!(cmd(&mut s, "data get block 0 -60 0 Items").contains("Slot: 26b"));
+        let unexpected = "An unexpected error occurred while trying to execute that command";
+        for (block, slot, with, says) in [
+            ("furnace", 2, "minecraft:blocks/dirt", unexpected),
+            ("brewing_stand", 4, "minecraft:blocks/dirt", "Dropped 0 items"),
+            ("chiseled_bookshelf", 5, "minecraft:blocks/dirt", "Dropped 0 items"),
+            ("jukebox", 0, "minecraft:blocks/dirt", "Dropped 0 items"),
+            // (It says it took all three, and has the first.)
+            ("decorated_pot", 0, "minecraft:blocks/dirt", "Dropped 3 items"),
+            ("shulker_box", 26, "minecraft:blocks/dirt", unexpected),
+        ] {
+            cmd(&mut s, "setblock 0 -60 0 air");
+            cmd(&mut s, &format!("setblock 0 -60 0 {block}"));
+            assert_eq!(cmd(&mut s, &format!("loot replace block 0 -60 0 container.{slot} 3 loot {with}")), says, "{block}");
+        }
+    }
+
+    /// What vanilla puts into the chest from the same random sequence: a tag stands for its
+    /// items in the order it lists them, and the items inside another item are made one after
+    /// the other, each with its own chance before the next one's.
+    #[test]
+    fn loot_draws_in_vanillas_order() {
+        let mut s = with_functions("loot-order", &[]);
+        let mut roll = |salt: i32, table: &str| {
+            for c in [&*format!("random reset t:u {salt} false false"), "setblock 0 -60 0 air", "setblock 0 -60 0 chest"] {
+                s.console_command(c, false);
+            }
+            s.console_command(&format!("loot insert 0 -60 0 loot {{{table},random_sequence:\"t:u\"}}"), false);
+            s.console_command("data get block 0 -60 0 Items", false).concat()
+        };
+        let planks = roll(3, r##"pools:[{rolls:1,entries:[{type:tag,items:"#planks"}]},{rolls:6,entries:[{type:tag,items:"#planks",expand:true}]}]"##);
+        let planks: Vec<&str> = planks.split("minecraft:").skip(1).map(|p| p.split('_').next().unwrap()).collect();
+        assert_eq!(planks, ["oak", "spruce", "birch", "jungle", "acacia", "dark", "pale", "crimson", "warped", "mangrove", "bamboo", "cherry", "poplar"]);
+        for (salt, eggs, apple) in [(0, 16, false), (1, 7, true), (2, 8, false), (3, 15, true), (4, 8, true), (5, 10, true)] {
+            let inside = roll(salt, "pools:[{rolls:1,entries:[{type:item,name:stick}],modifier:{type:set_contents,component:container,entries:[{type:sequence,children:[\
+                {type:item,name:egg,modifier:{type:set_count,count:{type:uniform,min:1,max:16}}},{type:item,name:apple,condition:{type:random_chance,chance:0.5}}]}]}}]");
+            assert!(inside.contains(&format!("count: {eggs}, id: \"minecraft:egg\"")), "{salt}: {inside}");
+            assert_eq!(inside.contains("minecraft:apple"), apple, "{salt}: {inside}");
+        }
+    }
+
     /// A result stored in scores that only the game writes ends everything (vanilla throws).
     #[test]
     fn storing_in_a_read_only_objective_ends_it_all() {
