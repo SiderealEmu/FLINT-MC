@@ -334,7 +334,7 @@ fn who_feels_water_and_who_burns() {
         let ask = format!("execute as @e[tag=wet] if predicate {{type:entity_properties,entity:this,predicate:{{'minecraft:flags':{{{name}:1b}}}}}}");
         run(s, &ask).starts_with("Test passed")
     };
-    for (kind, feels) in [("end_crystal", false), ("marker", false), ("lightning_bolt", true), ("ominous_item_spawner", true), ("area_effect_cloud", true), ("armor_stand", true)] {
+    for (kind, feels) in [("end_crystal", false), ("marker", false), ("lightning_bolt", true), ("ominous_item_spawner", true), ("area_effect_cloud", true), ("armor_stand", true), ("ender_dragon", true)] {
         run(&mut s, "fill 5 -50 5 7 -48 7 water");
         run(&mut s, &format!("summon {kind} 6.5 -49.5 6.5 {{Tags:[wet],NoGravity:1b,Fire:50s,spawn_item_after_ticks:100L,Duration:100}}"));
         s.run_tick();
