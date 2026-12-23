@@ -1473,6 +1473,7 @@ impl Sim {
         if !fx.is_empty() {
             self.screen_fx(id, fx);
         }
+        self.tell_inventory(id);
         for pos in touched {
             self.contents_changed(pos);
         }
@@ -1484,6 +1485,15 @@ impl Sim {
             });
         }
         Some(r)
+    }
+
+    /// What changed in a player's inventory counts at once (`AbstractContainerMenu.broadcastChanges`
+    /// after a click or a command), also when the next one in the same tick undoes it.
+    pub(in crate::game::sim) fn tell_inventory(&mut self, id: i32) {
+        let news = self.players.get_mut(&id).map_or(0, |p| p.inventory_news());
+        if news != 0 {
+            self.adv_inventory_changed(id, news);
+        }
     }
 
     /// A player took a furnace's output: the experience of everything cooked since the last
@@ -2113,7 +2123,10 @@ impl Sim {
                         return;
                     }
                     match slot {
-                        Some(i) if (i as usize) < inventory::SIZE && i as usize != inventory::RESULT => p.inv.set(i as usize, item),
+                        Some(i) if (i as usize) < inventory::SIZE && i as usize != inventory::RESULT => {
+                            p.inv.set(i as usize, item);
+                            self.tell_inventory(id);
+                        }
                         Some(_) => {}
                         None => {
                             if !item.is_empty() {
@@ -3224,18 +3237,9 @@ impl Sim {
                     }
                 }
             }
-            let screen = if p.menu.kind == MenuKind::Inventory { 0 } else { p.menu.window };
-            let news = p.inv.take_changed(screen, screen == 0 || p.menu.slots.last().is_some_and(|s| matches!(s.at, menu::At::Inv(_))));
+            let news = p.inventory_news();
             if news != 0 {
                 inv_changed.push((p.snap.id, news));
-                // Vanilla's inventory_changed trigger: new items may teach recipes.
-                let changed: Vec<u16> = (0..41).filter(|&i| news & (1u64 << i) != 0 && !p.inv.slots[i].is_empty()).map(|i| p.inv.slots[i].id).collect();
-                if !changed.is_empty() {
-                    let new = p.book.check_inventory(&p.inv, &changed);
-                    if !new.is_empty() {
-                        p.send(Event::RecipesUnlocked(new));
-                    }
-                }
             }
             if p.inv.dirty != 0 || p.inv.cursor_dirty {
                 let (slots, cursor) = p.inv.take_dirty();
