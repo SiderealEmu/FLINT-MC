@@ -45,6 +45,9 @@ const MAX_DECOMPRESSED: usize = 8 * 1024 * 1024;
 const PACK_CHUNK: usize = 128 * 1024;
 /// Chunks per spliced batch: keeps a batch comfortably under the client's limits.
 const CHUNKS_PER_BATCH: usize = 32;
+/// The most chunks as seen from afar a player has asked for at a time. Players take turns that
+/// way, and one who moves on leaves little behind that nobody needs any more.
+const FAR_ASKED: usize = 1024;
 /// PlayerList data (skins) per batch before it is flushed.
 const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
 /// Eye height: Bedrock positions players by their eyes. Mojang's server adds 1.62001, not
@@ -268,7 +271,11 @@ struct Conn {
     loaded: FxHashSet<ChunkPos>,
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
     /// real chunk follows when the player comes near.
-    far_sent: HashSet<ChunkPos>,
+    far_sent: FxHashSet<ChunkPos>,
+    /// Chunks as they look from afar that were asked for and are not there yet.
+    far_asked: FxHashSet<ChunkPos>,
+    /// There are more of them to ask for once some of these are there.
+    far_more: bool,
     /// The blocks the client is shown in place of the real ones.
     mirages: crate::game::mirage::Mirages,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
@@ -568,7 +575,9 @@ impl Conn {
             sneaking: false,
             center: None,
             loaded: Default::default(),
-            far_sent: HashSet::new(),
+            far_sent: FxHashSet::default(),
+            far_asked: FxHashSet::default(),
+            far_more: false,
             mirages: Default::default(),
             viewer: Default::default(),
             chunks_rx,
@@ -785,6 +794,9 @@ impl Conn {
             ready.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r && self.wants_chunk(c, *p));
             crate::world::view::nearest_first(&mut ready, c);
             self.send_chunks(&ready);
+            if self.far_more && !self.tune.blocked && self.far_asked.len() < FAR_ASKED / 2 {
+                self.send_missing();
+            }
         }
     }
 
@@ -2749,6 +2761,7 @@ impl Conn {
         self.chunks_rx = Some(c.world.chunks_ready());
         self.loaded.clear();
         self.far_sent.clear();
+        self.far_asked.clear();
         self.mirages.clear();
         self.border_forget();
         self.radius_for_world();
@@ -2871,8 +2884,18 @@ impl Conn {
         // Forget chunks outside the circle (the client drops them on its own).
         self.loaded.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
         self.far_sent.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
+        self.far_asked.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r);
         let real = self.real_radius();
-        self.viewer.look(&self.world, c, real);
+        self.viewer.look_far(&self.world, c, real, r);
+        let changes = self.mirages.shades.look_from(c);
+        self.shades_changed(changes);
+        self.send_missing();
+    }
+
+    /// Send what the client lacks of its view, nearest first, and ask for what is not there.
+    pub(super) fn send_missing(&mut self) {
+        let Some(c) = self.center else { return };
+        self.far_more = false;
         let mut want = self.missing_chunks(c);
         want.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
         self.send_chunks(&want);
@@ -2896,23 +2919,56 @@ impl Conn {
         want
     }
 
-    /// Send the chunks of `list` that are ready (the rest follow as they are generated).
+    /// Send the chunks of `list` that are ready (the rest follow as they are generated). It is
+    /// in the order they are wanted in: a view can be 29,000 chunks, of which no more are looked
+    /// at than the connection has room for, and only so many asked for ahead (`FAR_ASKED`).
     fn send_chunks(&mut self, list: &[ChunkPos]) {
         let world = self.world.clone();
         let dim = self.dim.bedrock_id();
         // Near the player the real chunk; further out what it looks like from afar.
         let (real, c) = (self.real_radius(), self.center);
         let near = |p: &ChunkPos| c.is_none_or(|c| (p.x - c.x).abs() <= real && (p.z - c.z).abs() <= real);
-        let ready: Vec<_> =
-            list.iter().filter_map(|p| if near(p) { world.bedrock_chunk_ready(*p) } else { world.bedrock_far_ready(*p) }.map(|e| (*p, e, near(p)))).collect();
-        if ready.is_empty() {
-            return;
-        }
-        self.flush_batch();
-        for group in ready.chunks(CHUNKS_PER_BATCH) {
+        let mut list = list.iter();
+        let mut flushed = false;
+        loop {
+            let mut group = Vec::with_capacity(CHUNKS_PER_BATCH);
+            for p in list.by_ref() {
+                let near = near(p);
+                let ready = if near {
+                    world.bedrock_chunk_ready(*p)
+                } else if self.far_asked.len() < FAR_ASKED || self.far_asked.contains(p) {
+                    world.bedrock_far_ready(*p)
+                } else {
+                    self.far_more = true;
+                    break;
+                };
+                if let Some(e) = ready {
+                    self.far_asked.remove(p);
+                    group.push((*p, e, near));
+                    if group.len() == CHUNKS_PER_BATCH {
+                        break;
+                    }
+                } else if !near {
+                    self.far_asked.insert(*p);
+                }
+            }
+            if group.is_empty() {
+                return;
+            }
+            if !std::mem::replace(&mut flushed, true) {
+                self.flush_batch();
+            }
             // No faster than the connection carries them: the rest follow as it drains.
             if !self.chunk_room() {
                 self.chunks_held();
+                // Have the next ones made meanwhile.
+                for p in list.take(FAR_ASKED) {
+                    if near(p) {
+                        world.bedrock_chunk_ready(*p);
+                    } else if self.far_asked.len() < FAR_ASKED && world.bedrock_far_ready(*p).is_none() {
+                        self.far_asked.insert(*p);
+                    }
+                }
                 break;
             }
             self.chunks_sent(group.len());
@@ -2921,7 +2977,7 @@ impl Conn {
             out.push(ID_GAME);
             out.push(0x00);
             let mut head = Vec::with_capacity(32);
-            for (p, enc, near) in group {
+            for (p, enc, near) in &group {
                 let payload_len = enc.raw_len - 1; // last byte is client_biome_update
                 let mut pk = Vec::with_capacity(24);
                 pk.uvar(LEVEL_CHUNK | split::addressee(self.split.sub));
@@ -2949,16 +3005,25 @@ impl Conn {
             let sent: Vec<ChunkPos> = group.iter().map(|(p, _, _)| *p).collect();
             self.border_chunks_sent(&sent);
             for p in &sent {
-                self.show_mirages(*p, &self.mirages.of_chunk(*p));
+                self.show_mirages(*p, &self.mirages.of_chunk(*p, &self.world));
             }
             self.decor_in_chunks(&sent);
             self.entities_in_chunks(&sent);
         }
     }
 
+    /// Show what became of the structures the client sees from afar.
+    fn shades_changed(&mut self, changes: crate::game::shade::Changes) {
+        let list = self.mirages.after(changes, &self.world);
+        for part in list.chunk_by(|(a, _), (b, _)| (a[0] >> 4, a[2] >> 4) == (b[0] >> 4, b[2] >> 4)) {
+            let [x, _, z] = part[0].0;
+            self.show_mirages(ChunkPos::of_block(x, z), part);
+        }
+    }
+
     /// Show the client blocks that are not there, in a chunk it has as it really is.
     fn show_mirages(&mut self, chunk: ChunkPos, list: &[([i32; 3], u16)]) {
-        if !self.loaded.contains(&chunk) || self.far_sent.contains(&chunk) {
+        if !self.loaded.contains(&chunk) {
             return;
         }
         for &([x, y, z], state) in list {
@@ -3033,6 +3098,10 @@ impl Conn {
                 for &(at, state, layer) in &s.blocks {
                     self.block_changed(s.pos(at), state, layer);
                 }
+            }
+            Event::Shade(s) => {
+                let changes = self.mirages.shades.set(s);
+                self.shades_changed(changes);
             }
             Event::Mirages(list) => {
                 for &(pos, state) in list.iter() {

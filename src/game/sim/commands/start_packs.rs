@@ -262,6 +262,54 @@ mod tests {
         GenOptions { level_type: "normal".into(), seed: "1".into(), ..GenOptions::flat() }
     }
 
+    /// A structure a pack brings is seen from afar, though its step is one of those that
+    /// vanilla has only for what is under the ground.
+    #[test]
+    fn packs_structures_show_from_afar() {
+        let Some(dir) = own_process("packs_structures_show_from_afar") else { return };
+        let house = json!({"weight": 1, "element": {"element_type": "minecraft:single_pool_element", "location": "minecraft:village/plains/houses/plains_small_house_1", "processors": "minecraft:empty", "projection": "rigid"}});
+        pack(
+            &dir,
+            &[
+                ("fl/worldgen/template_pool/hut.json", json!({"fallback": "minecraft:empty", "elements": [house]})),
+                (
+                    "fl/worldgen/structure/hut.json",
+                    json!({"type": "minecraft:jigsaw", "biomes": "#minecraft:is_overworld", "step": "underground_structures", "spawn_overrides": {}, "terrain_adaptation": "beard_thin",
+                        "start_pool": "fl:hut", "size": 1, "start_height": {"absolute": 0}, "project_start_to_heightmap": "WORLD_SURFACE_WG", "max_distance_from_center": 80, "use_expansion_hack": false}),
+                ),
+                (
+                    "fl/worldgen/structure_set/huts.json",
+                    json!({"structures": [{"structure": "fl:hut", "weight": 1}], "placement": {"type": "minecraft:random_spread", "salt": 7, "spacing": 4, "separation": 2}}),
+                ),
+            ],
+        );
+        read(&dir, Some((&[], &[]))).unwrap();
+        let far = crate::world::far::FarOptions { real_distance: 3, view_distance: 6 };
+        let w = World::open_with(&dir, 1, 256, &GenOptions { structures: true, threads: 3, far: Some(far), ..normal() }).unwrap();
+        let mut player = crate::world::view::Viewer::default();
+        player.look_far(&w, ChunkPos { x: 40, z: 0 }, 3, 6);
+        let around: Vec<ChunkPos> = (-4..=4).flat_map(|z| (36..=44).map(move |x| ChunkPos { x, z })).collect();
+        let reg = data::blocks::registry();
+        let stairs = reg.block_index(reg.block("oak_stairs").unwrap().default);
+        let count = |c: &crate::world::chunk::Chunk| c.sections.iter().map(|s| (0..4096).filter(|&i| reg.block_index(s.blocks.get(i)) == stairs).count()).sum::<usize>();
+        let t = std::time::Instant::now();
+        let mut seen = 0;
+        for &p in &around {
+            seen += loop {
+                if let Some(c) = w.seen_from_afar(p) {
+                    break count(&c);
+                }
+                assert!(t.elapsed().as_secs() < 120, "a surface chunk never came");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+        }
+        let real: usize = around.iter().map(|&p| w.read_chunk(p, |c| count(c))).sum();
+        eprintln!("{seen} stairs from afar, {real} in the real chunks");
+        assert!(real >= 40, "the pack's houses are there ({real})");
+        assert!(seen * 10 >= real * 9 && seen * 9 <= real * 10, "{seen} from afar, {real} there");
+        w.stop_generation();
+    }
+
     #[test]
     fn packs_entries_reach_the_game() {
         let Some(dir) = own_process("packs_entries_reach_the_game") else { return };
