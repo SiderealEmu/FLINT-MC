@@ -520,7 +520,7 @@ impl Conn {
         // The world again (the same blocks, from this game's chunks).
         self.loaded.clear();
         self.border_resume();
-        self.far_sent.clear();
+        self.unveil.clear();
         self.far_asked.clear();
         // (The client keeps the last seat of its own player.)
         self.seats_sent.insert(self.id, super::super::mobs::Sent::default());

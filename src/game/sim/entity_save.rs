@@ -328,6 +328,8 @@ impl Sim {
         let was = e.snapshot(id);
         let there = e.read(c);
         (e.sent_pos, e.sent_vel) = (e.pos, e.vel);
+        // (`Entity.load`: `needsSync`.)
+        e.told.due = true;
         let (pos, vel) = (e.pos, e.vel);
         let now = e.snapshot(id);
         self.item_index.0 = u64::MAX;
@@ -364,7 +366,8 @@ impl Sim {
             return None;
         }
         e.pos = at.unwrap_or(e.pos);
-        (e.sent_pos, e.sent_vel) = (e.pos, e.vel);
+        e.track_from_here();
+        e.told.due = true;
         let id = self.alloc_id();
         self.entities.insert(id, e);
         self.item_index.0 = u64::MAX;
@@ -390,7 +393,7 @@ impl Sim {
         let mut e = Entity::new(Body::new(kind));
         let there = e.read(c);
         e.uuid = uuid_in(c, "UUID").unwrap_or(e.uuid);
-        (e.pos, e.sent_pos, e.sent_vel) = (pos, pos, e.vel);
+        e.pos = pos;
         if !there {
             let id = self.alloc_id();
             self.keep_gone(id, e);

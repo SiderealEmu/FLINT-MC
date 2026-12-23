@@ -15,11 +15,12 @@
 
 use super::encode::{BedrockChunk, JavaChunk};
 use super::pipeline::{self, Pipeline};
+use super::reveal::Unlike;
 use super::stow::Keep;
 use super::{Chunk, ChunkPos, World, hollow, packing};
 use parking_lot::{Mutex, RwLock};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The most chunks a player can be shown: what Bedrock's game goes up to on a PC.
@@ -37,17 +38,19 @@ pub struct FarOptions {
 }
 
 /// What a player beyond `real_distance` is sent for one chunk.
-struct FarChunk {
-    chunk: Keep,
+pub struct FarChunk {
+    pub(super) chunk: Keep,
     java: RwLock<Option<Arc<JavaChunk>>>,
     bedrock: RwLock<Option<Arc<BedrockChunk>>>,
     /// When one of the two was last asked for.
     sent: AtomicU32,
+    /// Where the real chunk is another one, once somebody who was shown this came near.
+    pub(super) unlike: OnceLock<Arc<Unlike>>,
 }
 
 impl FarChunk {
     fn new(chunk: Chunk, now: u32) -> Arc<FarChunk> {
-        Arc::new(FarChunk { chunk: Keep::new(Arc::new(chunk)), java: RwLock::new(None), bedrock: RwLock::new(None), sent: AtomicU32::new(now) })
+        Arc::new(FarChunk { chunk: Keep::new(Arc::new(chunk)), java: RwLock::new(None), bedrock: RwLock::new(None), sent: AtomicU32::new(now), unlike: OnceLock::new() })
     }
 }
 
@@ -105,7 +108,11 @@ impl Far {
 
     /// The real chunk at `pos` changed on disk: what the cache holds of it is out of date.
     pub fn forget(&self, pos: ChunkPos) {
-        self.state.chunks.lock().remove(&pos);
+        if let Some(f) = self.state.chunks.lock().remove(&pos) {
+            // (Those who were shown it may keep it, but nobody is sent it any more.)
+            f.java.write().take();
+            f.bedrock.write().take();
+        }
     }
 
     /// Somebody looks at the chunks up to `radius` from `center`: they are kept for a while.
@@ -294,27 +301,28 @@ impl World {
         if self.far.is_none() {
             return self.java_chunk_ready(pos);
         }
-        self.packed_far(pos, packing::JAVA_FAR, |l| self.java_encoded(l, pos), |f| f.java.read().clone())
+        self.packed_far(pos, packing::JAVA_FAR, |l| self.java_encoded(l, pos), |f| f.java.read().clone()).map(|(e, _)| e)
     }
 
-    /// Bedrock chunk packet tail for a chunk far from the player, if it is ready.
-    pub fn bedrock_far_ready(self: &Arc<Self>, pos: ChunkPos) -> Option<Arc<BedrockChunk>> {
+    /// Bedrock chunk packet tail for a chunk far from the player, if it is ready, and what it was
+    /// made from if that is not the real chunk.
+    pub fn bedrock_far_ready(self: &Arc<Self>, pos: ChunkPos) -> Option<(Arc<BedrockChunk>, Option<Arc<FarChunk>>)> {
         if self.far.is_none() {
-            return self.bedrock_chunk_ready(pos);
+            return self.bedrock_chunk_ready(pos).map(|e| (e, None));
         }
         self.packed_far(pos, packing::BEDROCK_FAR, |l| self.bedrock_encoded(l, pos), |f| f.bedrock.read().clone())
     }
 
-    fn packed_far<T>(self: &Arc<Self>, pos: ChunkPos, what: u8, live: impl Fn(&super::LiveChunk) -> Option<T>, far: impl Fn(&FarChunk) -> Option<T>) -> Option<T> {
+    fn packed_far<T>(self: &Arc<Self>, pos: ChunkPos, what: u8, live: impl Fn(&super::LiveChunk) -> Option<T>, far: impl Fn(&FarChunk) -> Option<T>) -> Option<(T, Option<Arc<FarChunk>>)> {
         let state = &self.far.as_ref()?.state;
         loop {
             let there = self.loaded(pos);
             let seen = if there.is_none() { state.chunks.lock().get(&pos).cloned() } else { None };
             if let Some(e) = there.as_ref().and_then(|l| live(l)).or_else(|| far(seen.as_ref()?)) {
-                if let Some(f) = seen {
+                if let Some(f) = &seen {
                     f.sent.store(self.now(), Ordering::Relaxed);
                 }
-                return Some(e);
+                return Some((e, seen));
             }
             if there.is_none() && seen.is_none() && !self.saved(pos) {
                 // To be made; `chunks_ready` tells when it is.
@@ -469,7 +477,7 @@ mod tests {
         assert_eq!(from_disk.chunk.glance().heightmaps, real.heightmaps);
         assert!((base..base + 60).all(|y| from_disk.chunk.glance().at(0, y, 0) == gold), "the tower from afar");
         // Of what is under the ground, only as much as can be seen: a fraction of the packet.
-        let (seen, whole) = (w.bedrock_far_ready(center).unwrap(), BedrockChunk::build(&real, 1, true, center));
+        let (seen, whole) = (w.bedrock_far_ready(center).unwrap().0, BedrockChunk::build(&real, 1, true, center));
         let bytes = |b: &BedrockChunk| b.spliced.deflated.len();
         eprintln!("a saved chunk: {} bytes from afar, {} in full", bytes(&seen), bytes(&whole));
         assert!(bytes(&seen) * 2 < bytes(&whole), "{} bytes from afar, {} in full", bytes(&seen), bytes(&whole));

@@ -51,7 +51,6 @@ pub fn random_teleport(m: &mut Mob, cx: &mut Cx, x: f64, y: f64, z: f64, particl
             }
             m.pos = to;
             m.old_pos = to;
-            m.tracker.force = true;
             if particles {
                 cx.push(Action::EntityEvent { id: m.id, event: 46 });
             }

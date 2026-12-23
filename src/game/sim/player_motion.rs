@@ -324,6 +324,8 @@ impl Sim {
 
     /// What a player's bounce does besides (`Block.bounceOn`, `GameEvent.BOUNCE`).
     pub(super) fn player_bounced(&mut self, id: i32, at: [f64; 3]) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.tracker.bounced = true;
         let Some(p) = self.players.get(&id) else { return };
         let (under, _) = self.player_support(at, p.width(), true);
         let state = self.bs([under[0], (at[1] - 0.2_f32 as f64).floor() as i32, under[2]]);

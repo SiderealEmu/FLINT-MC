@@ -216,6 +216,7 @@ pub fn define(d: &mut Data, ty: u16) {
     d.define(meta::DISPLAY_SHADOW_STRENGTH, Value::Float(1.0));
     d.define(meta::DISPLAY_GLOW_COLOR_OVERRIDE, Value::Int(-1));
     if ty == id::TEXT_DISPLAY {
+        d.define(meta::TEXT_DISPLAY_TEXT, Value::Text(Some(Arc::new(Tag::String(String::new())))));
         d.define(meta::TEXT_DISPLAY_LINE_WIDTH, Value::Int(DEFAULT_LINE_WIDTH));
         d.define(meta::TEXT_DISPLAY_BACKGROUND_COLOR, Value::Int(DEFAULT_BACKGROUND));
         d.define(meta::TEXT_DISPLAY_TEXT_OPACITY, Value::Byte(255));
@@ -379,6 +380,7 @@ pub fn carry_over(old: &Mob, new: &mut Mob) {
     }
     new.data = data;
     new.tracker = old.tracker.clone();
+    new.tracker.force = true; // (`Entity.load`)
     new.age = old.age;
 }
 

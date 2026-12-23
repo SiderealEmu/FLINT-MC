@@ -421,6 +421,7 @@ impl Sim {
                     e.vel = [e.vel[0] - look[0] * f, e.vel[1] + 0.1, e.vel[2] - look[1] * f];
                 }
                 e.sent_vel = [f64::INFINITY; 3];
+                e.told.due = true;
             }
         } else {
             let (body, part) = match self.dragon_part(target) {

@@ -119,6 +119,7 @@ mod tests {
                         pitch: 0.0,
                         head_yaw: 7.0,
                         on_ground: true,
+                        path: Default::default(),
                     });
                 }
                 if rng.bool() {

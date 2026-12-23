@@ -305,6 +305,8 @@ pub struct EntitySnapshot {
     pub uuid: Uuid,
     pub pos: [f64; 3],
     pub vel: [f64; 3],
+    /// Where Java clients are to have it, from where they are told its moves.
+    pub java: EntityToldAt,
     /// Vanilla's NoGravity flag (Java entity data 5, Bedrock's HasGravity flag cleared).
     pub no_gravity: bool,
     /// It rides something, so its own weight does not move it. (Java clients know; for
@@ -315,6 +317,16 @@ pub struct EntitySnapshot {
     /// Its name, outline and silence, if it has any of them.
     pub look: Option<Box<EntityLook>>,
     pub kind: EntityKind,
+}
+
+/// Where Java viewers of an item, orb, falling block or lit TNT were last told it is
+/// (sim/light_tracker.rs).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EntityToldAt {
+    pub pos: [f64; 3],
+    pub vel: [f64; 3],
+    pub yaw: f32,
+    pub pitch: f32,
 }
 
 /// A name and the like that commands gave an item, orb, falling block or lit TNT.
@@ -540,7 +552,11 @@ pub enum Event {
     /// An item, orb, falling block or lit TNT came within this player's range (sent to
     /// that player only; the rest of these events go to everyone).
     EntitySpawned(EntitySnapshot),
-    /// Entities whose motion changed: position and velocity (clients simulate in between).
+    /// The same for what Java clients hear of where they are and how they move
+    /// (sim/light_tracker.rs).
+    LightUpdates(MobUpdates),
+    /// Those whose motion changed: position and velocity (Bedrock; its clients simulate in
+    /// between).
     EntitiesMoved(Vec<(i32, [f64; 3], [f64; 3])>),
     /// Everyone who rides an item, orb, falling block or lit TNT, or what carries one: in
     /// place of who rode it before.
@@ -621,7 +637,7 @@ pub enum Event {
     /// This player is out of breath: bubbles (Java entity event 67).
     Drowning { id: i32 },
     /// An explosion's effects: its sound and particles, and how many blocks it hit.
-    Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool, blast: Blast },
+    Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool, blast: Blast, silent: bool },
     /// A game state change for this player (`ClientboundGameEventPacket`), such as 6, an
     /// arrow of theirs hitting a player.
     GameEvent { event: u8, value: f32 },

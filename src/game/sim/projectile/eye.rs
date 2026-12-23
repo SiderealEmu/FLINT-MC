@@ -50,7 +50,7 @@ impl Sim {
         }
         let (survive, item) = (p.survive, p.item.clone());
         m.removed = true;
-        self.projectile_sound(m.pos, "entity.ender_eye.death", 1.0, 1.0);
+        self.sound_of(m, "entity.ender_eye.death", 1.0, 1.0);
         if survive {
             let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
             self.spawn_entity(m.pos, vel, Body::Item { stack: item, pickup_delay: 0 });

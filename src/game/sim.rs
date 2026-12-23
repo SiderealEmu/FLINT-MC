@@ -385,6 +385,9 @@ mod entity_fire;
 #[cfg(test)]
 mod entity_fire_tests;
 mod item_motion;
+mod light_tracker;
+#[cfg(test)]
+mod light_tracker_tests;
 #[cfg(test)]
 mod item_motion_tests;
 #[cfg(test)]
@@ -666,8 +669,11 @@ struct Entity {
     /// from -32768. A nether star starts at -6000.
     age: i32,
     body: Body,
+    /// What Bedrock clients were last told of where it is.
     sent_pos: [f64; 3],
     sent_vel: [f64; 3],
+    /// What Java clients were (sim/light_tracker.rs).
+    told: light_tracker::Told,
     /// The portal it is in and the wait after a trip (sim/travel.rs).
     portal: crate::game::mob::portal::Portal,
     /// Vanilla `Entity.isNoGravity` (NoGravity): `applyGravity` adds nothing.
@@ -725,6 +731,7 @@ impl Entity {
             body,
             sent_pos: [0.0; 3],
             sent_vel: [0.0; 3],
+            told: Default::default(),
             portal: Default::default(),
             no_gravity: false,
             health: 5,
@@ -779,7 +786,10 @@ impl Entity {
             Body::Tnt(t) => EntityKind::Tnt { fuse: t.fuse, state: t.state },
         };
         let look = self.more.as_ref().filter(|m| m.look != EntityLook::default()).map(|m| Box::new(m.look.clone()));
-        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, no_gravity: self.no_gravity, held: self.rides(), on_fire: self.on_fire, look, kind }
+        let t = &self.told;
+        let turn = |a: u8| a as i8 as f32 * 360.0 / 256.0;
+        let java = EntityToldAt { pos: t.base, vel: t.vel, yaw: turn(t.yaw), pitch: turn(t.pitch) };
+        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, java, no_gravity: self.no_gravity, held: self.rides(), on_fire: self.on_fire, look, kind }
     }
     /// Its box, if players can point at it (`isPickable`): falling blocks and lit TNT.
     fn pickable_box(&self) -> Option<super::physics::Aabb> {
@@ -2953,6 +2963,7 @@ impl Sim {
         // What hits and pushes left players with, before they move on.
         self.tell_speeds();
         self.track_entities();
+        self.track_lights();
         // The level's locator bar connections (vanilla updates them as entities move).
         self.tick_waypoints();
         self.tick_plugin_marks();
@@ -5361,13 +5372,13 @@ impl Sim {
         let yaw = if matches!(body, Body::Item { .. } | Body::Xp { .. }) { fastrand::f32() * 360.0 } else { 0.0 };
         let mut e = Entity::new(body);
         (e.pos, e.vel, e.rot) = (pos, vel, [yaw, 0.0]);
-        (e.sent_pos, e.sent_vel) = (pos, vel);
         self.add_entity(e)
     }
 
     /// `ServerLevel.addFreshEntity`: a new item, orb, falling block or lit TNT comes into the
     /// world.
-    fn add_entity(&mut self, e: Entity) -> i32 {
+    fn add_entity(&mut self, mut e: Entity) -> i32 {
+        e.track_from_here();
         let id = self.alloc_id();
         self.entities.insert(id, e);
         // Plugins see it in the world before anyone is shown it, and may take it out again.
@@ -5488,7 +5499,6 @@ impl Sim {
         let Some((pos, vel)) = self.leaves_hand(id, false) else { return };
         let mut e = Entity::new(Body::Item { stack, pickup_delay: NEVER_PICKED_UP });
         (e.pos, e.vel, e.rot) = (pos, vel, [fastrand::f32() * 360.0, 0.0]);
-        (e.sent_pos, e.sent_vel) = (pos, vel);
         e.age = GIFT_AGE;
         self.add_entity(e);
     }
@@ -5590,7 +5600,7 @@ impl Sim {
                             // (Nobody hears of a part being taken.)
                             if rest.count < stack.count {
                                 *stack = rest;
-                                events.push(Event::EntityChanged { now: e.snapshot(eid), was: None });
+                                events.push(Event::EntityChanged { now: e.changed(eid), was: None });
                             }
                             continue;
                         }

@@ -2955,7 +2955,7 @@ impl pl::Host for Sim {
         if let Body::Item { stack, .. } = &mut e.body {
             *stack = new;
         }
-        let snap = e.snapshot(id);
+        let snap = e.changed(id);
         Sim::broadcast(self, Event::EntityChanged { now: snap, was: None });
         Ok(())
     }

@@ -131,11 +131,14 @@ def pistons(r, n):
     return list(blocks.items()), things, clock
 
 
+SCENE_OF = {'track': track, 'stream': stream, 'pistons': pistons}
+
+
 def plan():
     out = []
     for n in range(COUNT):
         r = random.Random(SEED * 100000 + n)
-        out.append(({'track': track, 'stream': stream, 'pistons': pistons}[SCENES[n % len(SCENES)]](r, n), SCENES[n % len(SCENES)]))
+        out.append((SCENE_OF[SCENES[n % len(SCENES)]](r, n), SCENES[n % len(SCENES)]))
     return out
 
 

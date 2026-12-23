@@ -612,6 +612,7 @@ pub fn show_parts(m: &Mob, out: &mut Vec<MobSpawn>) {
             // (See `mob::body::show`.)
             pos: m.pos,
             vel: [0.0; 3],
+            told_vel: [0.0; 3],
             yaw: 0.0,
             pitch: 0.0,
             head_yaw: 0.0,

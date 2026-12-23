@@ -207,7 +207,7 @@ impl Behavior for CloudBehavior {
     fn create(&self, m: &mut Mob) {
         m.kind = Kind::Cloud(Box::default());
         m.no_physics = true;
-        m.data.set_float(meta::AREA_EFFECT_CLOUD_RADIUS, 3.0);
+        m.data.define(meta::AREA_EFFECT_CLOUD_RADIUS, Value::Float(3.0));
         m.data.set_bool(meta::AREA_EFFECT_CLOUD_WAITING, false);
         m.data.set(meta::AREA_EFFECT_CLOUD_PARTICLE, Value::Particle(Particle { ty: ENTITY_EFFECT, color: -1 }));
     }

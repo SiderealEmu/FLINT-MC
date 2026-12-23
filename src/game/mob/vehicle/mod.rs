@@ -72,6 +72,23 @@ pub fn define_data(m: &mut Mob) {
     m.data.define(meta::VEHICLE_ENTITY_ID_HURTDIR, super::data::Value::Int(1));
 }
 
+/// What a boat or minecart does not save goes on as it was when `/data merge` gives it other
+/// cargo. (`save::carry_on` sees to the rest.)
+pub fn carry_over(old: &Mob, new: &mut Mob) {
+    match (&old.kind, &mut new.kind) {
+        (super::kinds::Kind::Boat(o), super::kinds::Kind::Boat(n)) => {
+            let chest = n.chest.take();
+            *n = o.clone();
+            n.chest = chest;
+        }
+        (super::kinds::Kind::Minecart(o), super::kinds::Kind::Minecart(n)) => {
+            (n.on_rails, n.experimental, n.threw) = (o.on_rails, o.experimental, o.threw);
+            n.steps.clone_from(&o.steps);
+        }
+        _ => {}
+    }
+}
+
 /// The wobble fades: `hurtTime` and `damage` count down each tick (the start of a boat's
 /// and a minecart's `tick`).
 pub fn tick_hurt(m: &mut Mob) {

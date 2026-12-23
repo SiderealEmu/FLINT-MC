@@ -174,7 +174,7 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
     if full {
         cx.push(Action::Hurt { target: m.id, amount: 0.0, damage: d, knockback: None, event_only: true, on_hit: OnHit::default() });
         if !d.kind.no_impact() {
-            m.mark_moved();
+            m.tracker.sync_velocity = true; // `markHurt`
         }
         if !d.kind.no_knockback() {
             default_knockback(m, cx, &d, dmg);
