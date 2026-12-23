@@ -3777,7 +3777,8 @@ async function warps(c, run, cmds) {
   const forms = n => ((cmds().find(d => d.name === n) || {}).overloads || []).map(o => o.parameters.map(p => p.parameter_name).join(' '))
   await run('/tp BedPlug 700.5 -60 700.5', 800)
   for (const n of ['home', 'dock']) await run('/delwarp ' + n, 150)
-  check('a command is listed with each way to write it', forms('warp').includes('name') && forms('warp').includes('name who') && forms('what').length > 5, short(forms('warp')) + ' ' + short(forms('what')))
+  const who = ((cmds().find(d => d.name === 'warp') || {}).overloads || [])[0]
+  check('a command is listed with each way to write it', forms('warp')[0] === 'name who' && who.parameters.map(p => p.optional).join() === 'false,true' && forms('what').includes('position value') && forms('what').length > 5, short(forms('warp')) + ' ' + short(forms('what')))
   c.got.update_soft_enum = []
   let r = await plain('/setwarp home', 2600)
   const told = (c.got.update_soft_enum || []).slice(-1)[0]

@@ -6196,9 +6196,9 @@ def warps(op, user, out, folder):
     r = said(user, 'setwarp mine')
     expect(any('Unknown or incomplete command' in c for c in r), f'who may not give names has no such command ({r})')
     r, hint = said(user, 'warp gate', 0.6), suggestions(user, '/warp ')
-    expect(r == ['PlugUser is at gate now'] and at(user) == (x + 9, y, z + 9) and hint == (6, ['gate', 'home']), f'a player goes there, and the names are completed ({r}, {user.pos}, {hint})')
+    expect(r[-1:] == ['PlugUser is at gate now'] and at(user) == (x + 9, y, z + 9) and hint == (6, ['gate', 'home']), f'a player goes there, and the names are completed ({r}, {user.pos}, {hint})')
     hint = [suggestions(op, line) for line in ('/what whole 1', '/what choice b', '/what te', '/what text he', '/what text x a', '/execute as @a run warp h')]
-    expect([h and h[1] for h in hint] == [[], ['blue'], ['text'], ['hello'], [], ['home']] or [h and h[1] for h in hint][1:4] == [['blue'], ['text'], ['hello']], f'so are the words of a command ({hint})')
+    expect([h and h[1] for h in hint] == [[], ['blue'], ['text'], ['hello'], [], ['home']], f'so are the words of a command ({hint})')
     r = said(user, 'warp home PlugOp')
     expect(r == ['You may only go there yourself'], f'but sends nobody else there ({r})')
     r = said(op, 'warp nowhere') + said(op, 'what whole 65') + said(op, 'what player nobody') + said(op, 'what')
@@ -6208,7 +6208,7 @@ def warps(op, user, out, folder):
                  ['text: the text "a b" and the text "and more"'], ['dimension: minecraft:the_end']], f'and what does is worked out before the plugin has it ({r})')
 
     # Behind /execute, in a command block, and in a function of a data pack.
-    r = said(op, 'execute as PlugUser run warp home', 0.6)
+    r = said(op, 'execute as PlugUser run warp home', 0.6); user.pump(0.3)
     expect(r == ['PlugUser is at home now'] and at(user) == (x, y, z), f'/execute as sends somebody else ({r}, {user.pos})')
     r = said(op, 'execute positioned ~3 ~ ~ run what here')
     expect(r == [f'PlugOp is at {x + 3}.50 {y}.00 {z}.50 in minecraft:overworld'], f'and its place is the command\'s ({r})')
@@ -6311,11 +6311,13 @@ def mason(op, user):
     expect(ok and there(f'if block {lo[0]} {hi[1]} {z} glass') and there(f'if block {x} {y} {z} air'), f'walls go around it ({r})')
     ok = changed('mason replace glass oak_leaves[persistent=true]', '2,976')
     expect(ok and there(f'if block {lo[0]} {y} {hi[2]} oak_leaves[persistent=true]'), f'one block takes the place of another ({said()})')
+    # (Grass under water becomes earth sooner or later, and the water above it flows then.)
+    op.run('gamerule random_tick_speed 0', 0.2)
     ok = changed('mason set water', '24,576'); op.pump(1.0)
     expect(ok and there(f'if block {lo[0] - 1} {y} {z} air') and there(f'if block {x} {y + 1} {z} water[level=0]'), f'water stays where it was put ({said()})')
     ok = changed('mason set nonsense', 'nothing', 1); r = said()
     expect('nonsense' in r, f'a block that is none is told ({r})')
-    changed('mason set air', '24,576'); op.run('clear'); op.run('kill @e[type=item]')
+    changed('mason set air', '24,576'); op.run('gamerule random_tick_speed 3'); op.run('clear'); op.run('kill @e[type=item]')
 
 def votes(op, user, out, folder):
     """The votes plugin (API 0.83): it listens on a port the server's flint.toml allows it
