@@ -381,6 +381,7 @@ impl Sim {
     /// The plugins stop: everyone is themselves again.
     pub(super) fn plugin_players_clear(&mut self) {
         self.plugin_names_clear();
+        self.plugin_skins_clear();
         self.plugin_disguises_clear();
         self.plugin_chunks_clear();
         self.plugin_entities_clear();

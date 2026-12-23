@@ -88,6 +88,7 @@ pub(crate) use sim::{api_stack, game_stack};
 pub(crate) use sim::splash_data;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
 pub mod plugin_packs;
+pub use sim::plugin_skins::Skins as PluginSkins;
 pub use sim::{CmdSettings, JigsawRequest, SbRequest, Settings, TibRequest, bedrock_structure_actor, start_packs};
 
 use crate::text::Text;
@@ -613,6 +614,9 @@ pub enum Event {
     /// A player's skin arrived or changed after they joined. `java`: the profile properties
     /// (what Java clients draw) changed; `bedrock`: the Bedrock skin did. Everyone gets it.
     PlayerSkin { player: PlayerSnapshot, java: bool, bedrock: bool },
+    /// Their own body is to be made anew where it is, as a Java client reads what skin its player
+    /// wears just once for each. (Everything about the player goes out again after it.)
+    NewBody,
     /// This player goes to another dimension (portal, command or respawn).
     ChangeDimension(Box<DimChange>),
     /// Vanilla `blockEvent`: a chest or shulker lid (action 1, param = viewers), a note...

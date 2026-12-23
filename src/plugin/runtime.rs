@@ -30,7 +30,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.90.0";
+pub const API_VERSION: &str = "0.91.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -1344,6 +1344,14 @@ impl Runtime {
         let deadline = self.plugins.deadline;
         if let Some(mut p) = self.running(plugin) {
             call(&mut p, host, deadline, For::Other("on_offer_taken"), None, |b, s| b.flint_plugin_events().call_on_offer_taken(s, player, menu, offer));
+        }
+    }
+
+    /// A skin this plugin gave a player is on them, or cannot be had.
+    pub fn on_skin(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, skin: &NpcSkin, problem: Option<&str>) {
+        let deadline = self.plugins.deadline;
+        if let Some(mut p) = self.running(plugin) {
+            call(&mut p, host, deadline, For::Other("on_skin"), None, |b, s| b.flint_plugin_events().call_on_skin(s, player, skin, problem));
         }
     }
 
@@ -4034,6 +4042,19 @@ impl server::Host for State {
 
     fn get_disguise(&mut self, player: i32) -> Option<Disguise> {
         self.host().disguise(player)
+    }
+
+    fn set_skin(&mut self, player: i32, skin: Option<NpcSkin>) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().set_skin(&plugin, player, skin.as_ref())
+    }
+
+    fn get_skin(&mut self, player: i32) -> Option<NpcSkin> {
+        self.host().skin(player)
+    }
+
+    fn skin_textures(&mut self, player: i32) -> Option<(String, Option<String>)> {
+        self.host().skin_textures(player)
     }
 
     fn move_camera(&mut self, player: i32, shots: Vec<CameraShot>) -> Result<(), String> {

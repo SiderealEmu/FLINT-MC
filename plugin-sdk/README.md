@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.90.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.91.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -568,6 +568,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   see [people](#people-who-are-no-players).
 - **Disguises:** `Player::disguise` makes a fox, a mob of your own or somebody else of a player,
   for everybody but themself: see [disguises](#disguises).
+- **Skins:** `Player::set_skin` gives a player another skin, one of your own or anybody else's, for
+  everybody and themself: see [skins for players](#skins-for-players).
 - **Riding:** `mount(entity, vehicle)` seats a player or mob on any entity that takes
   riders (a display or a model of your own too), `dismount` gets it off, `vehicle` and
   `passengers` say who rides what. `held_keys(player)` gives the movement keys a rider
@@ -3604,6 +3606,40 @@ player.disguised_as(); // Option<Disguise>: also one that another plugin made
 The [`masks`](examples/masks/src/lib.rs) example has two masks to wear, and `/mask as <what>` for
 operators.
 
+### Skins for players
+
+A uniform for each team, a costume from a shop, the skin of a friend: a plugin can give players
+another skin while they play. It is on their body, in their hand, in the menus and on the player list,
+for everybody and for themself, on both editions.
+
+```rust
+player.set_skin(NpcSkin::Player("Notch".into()))?;      // anybody who has the game
+player.set_skin(NpcSkin::Custom("knight".into()))?;     // one of your `Content::skin`s
+player.set_skin(NpcSkin::Textures((value, Some(signature))))?; // one that a skin service signed
+player.reset_skin();
+
+player.skin();         // Option<NpcSkin>: what a plugin gave them, also another one
+player.signed_skin();  // Option<NpcSkin>: what they wear now, to keep or give to somebody else
+```
+
+- What the server has is on them at once: your own skins, signed ones and those of players who are
+  here. The skin of anybody else is asked for at Mojang, which takes a moment. `on_skin(player, skin,
+  problem)` tells you when it is on them, or why it cannot be had.
+- **Java games show only skins that Mojang signed on a player**, and your own are not. Flint has them
+  signed if the server's owner has a free key for it (`mineskin_key`, see [skins](../docs/skins.md)):
+  once for each skin, for all players and for good. Without a key, or in the few seconds until it is
+  back, other Java players see a person with your skin in the player's place, much as with a
+  [disguise](#disguises), and the player sees their old skin on themself. Bedrock games take any skin.
+- A Java player's own game has to make their body anew to show it to them: they see the screen
+  *Loading terrain* for a blink. It waits until they are neither dead, asleep, riding, eating nor
+  in a screen.
+- It stays through death and other worlds, and goes when the player leaves or your plugin stops. So
+  write down who wears what, and put it on again in `on_join`, as the example does.
+- A disguise goes before it, and brings it back when it ends.
+
+The [`wardrobe`](examples/wardrobe/src/lib.rs) example has three skins in a menu, and
+`/skin of <player>`.
+
 ### Animations for players
 
 A plugin can move the bodies of players too: a slash from below, a roll, a bow before the king. Draw
@@ -4481,6 +4517,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`cinema`](examples/cinema/src/lib.rs) flies players' cameras along places that somebody chose in the
   game, with the screen dark before and after: scenes made without a line of code.
 - [`masks`](examples/masks/src/lib.rs) makes a fox or a stranger of whoever puts on one of its masks.
+- [`wardrobe`](examples/wardrobe/src/lib.rs) gives players another skin: one of its own from a menu, or
+  anybody's with `/skin of <player>`.
 - [`hub`](examples/hub/src/lib.rs) takes players from one server of a network to another, from a menu
   or with `/server <name>`.
 - [`scout`](examples/scout/src/lib.rs) is for explorers: the way to the nearest village, with a flag

@@ -1017,6 +1017,7 @@ impl Sim {
 
     /// Before the player is removed, so plugins still find them online.
     pub(super) fn plugin_quit(&mut self, id: i32) {
+        self.plugins.skins.forget(id);
         // What plugins had on this player's screen went with the connection.
         let sc = &mut self.plugins.screens;
         sc.scenes.remove(&id);
@@ -4124,6 +4125,18 @@ impl pl::Host for Sim {
 
     fn disguise(&self, id: i32) -> Option<pl::Disguise> {
         self.plug_disguise(id)
+    }
+
+    fn set_skin(&mut self, plugin: &str, id: i32, skin: Option<&pl::NpcSkin>) -> Result<(), String> {
+        self.plug_set_skin(plugin, id, skin)
+    }
+
+    fn skin(&self, id: i32) -> Option<pl::NpcSkin> {
+        self.plug_skin(id)
+    }
+
+    fn skin_textures(&self, id: i32) -> Option<(String, Option<String>)> {
+        self.plug_skin_textures(id)
     }
 
     fn move_camera(&mut self, plugin: &str, id: i32, shots: &[pl::CameraShot]) -> Result<(), String> {

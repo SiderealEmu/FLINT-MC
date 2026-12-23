@@ -19,6 +19,9 @@ const SPINS: u8 = 4;
 pub struct Costume {
     /// As the plugin said it.
     pub asked: crate::plugin::Disguise,
+    /// No disguise: a person for Java players alone, whose games would not show a player with this
+    /// skin (`sim::plugin_skins`).
+    pub face: bool,
     mob: Box<Mob>,
     /// Nobody has it: what the next one is told is where the player is then.
     fresh: bool,
@@ -55,7 +58,13 @@ fn body_yaw(body: f32, head: f32, went: [f64; 2], swings: bool) -> f32 {
 
 impl Costume {
     pub fn new(asked: crate::plugin::Disguise, mob: Mob) -> Costume {
-        Costume { asked, mob: Box::new(mob), fresh: true, named: None, news: Vec::new() }
+        Costume { asked, face: false, mob: Box::new(mob), fresh: true, named: None, news: Vec::new() }
+    }
+
+    /// Whether this player is shown it, and not the other as they are.
+    pub fn is_for(&self, viewer: &Player) -> bool {
+        let from_pack = matches!(self.asked.skin, Some(crate::plugin::NpcSkin::Custom(_)));
+        !self.face || viewer.snap.edition == super::Edition::Java && (viewer.has_pack || !from_pack)
     }
 
     /// All the ids clients have of it, the player's own first.

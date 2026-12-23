@@ -822,6 +822,11 @@ pub trait Plugin: 'static {
     fn on_offer_taken(&mut self, player: Player, menu: u32, offer: u32) -> Outcome {
         Outcome::Unhandled
     }
+    /// A skin this plugin gave a player with [`Player::set_skin`] is on them now, or cannot be had:
+    /// `problem` says why, and they look as before.
+    fn on_skin(&mut self, player: Player, skin: NpcSkin, problem: Option<String>) -> Outcome {
+        Outcome::Unhandled
+    }
     /// The nearest structure or biome this plugin looked for ([`BlockPos::find_structure`],
     /// [`BlockPos::find_biome`]): `request` is the number that call returned. None: there is no
     /// such place near enough.
@@ -1510,6 +1515,24 @@ impl Player {
     /// What they are disguised as.
     pub fn disguised_as(&self) -> Option<Disguise> {
         server::get_disguise(self.id)
+    }
+    /// Give them another skin, for everybody and themself:
+    /// `p.set_skin(NpcSkin::Player("Notch".into()))?`. [`Plugin::on_skin`] says when it is on them.
+    pub fn set_skin(&self, skin: NpcSkin) -> Result<(), String> {
+        server::set_skin(self.id, Some(&skin))
+    }
+    /// Their own skin again.
+    pub fn reset_skin(&self) {
+        let _ = server::set_skin(self.id, None);
+    }
+    /// The skin a plugin gave them.
+    pub fn skin(&self) -> Option<NpcSkin> {
+        server::get_skin(self.id)
+    }
+    /// The skin they wear now, as one that can be given to a person or another player; none if it is
+    /// one of the game's own or was never signed.
+    pub fn signed_skin(&self) -> Option<NpcSkin> {
+        server::skin_textures(self.id).map(NpcSkin::Textures)
     }
     /// Say who and what takes no notice of them (`Onlookers::empty()`: all do, as at first).
     pub fn set_unnoticed_by(&self, by: Onlookers) {
@@ -5580,6 +5603,9 @@ pub mod rt {
         }
         fn on_offer_taken(player: Player, menu: u32, offer: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_offer_taken(player, menu, offer))
+        }
+        fn on_skin(player: Player, skin: NpcSkin, problem: Option<String>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_skin(player, skin, problem))
         }
         fn on_place_found(request: u32, found: Option<FoundPlace>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_place_found(request, found))

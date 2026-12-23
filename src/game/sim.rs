@@ -344,6 +344,9 @@ mod plugin_area_tests;
 mod plugin_records_tests;
 mod plugin_worlds;
 mod plugin_disguises;
+pub mod plugin_skins;
+#[cfg(test)]
+mod plugin_skin_tests;
 mod plugin_scenes;
 #[cfg(test)]
 mod plugin_scene_tests;
@@ -1892,7 +1895,7 @@ impl Sim {
         };
         match msg {
             ToGame::Join { uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply } => self.join(uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply),
-            ToGame::SetSkin { id, bedrock, java } => self.set_skin(id, bedrock, java),
+            ToGame::SetSkin { id, bedrock, java } => self.skin_ready(id, bedrock, java),
             ToGame::Command { id, line, signed } => {
                 self.cmd.signed = signed;
                 self.player_command(id, &line);
@@ -1954,11 +1957,15 @@ impl Sim {
                 if let Some(p) = self.players.get_mut(&id) {
                     let hat = |parts: u8| parts & 0x40 != 0;
                     let changed = hat(p.skin_parts) != hat(parts);
+                    let others = p.skin_parts != parts;
                     (p.skin_parts, p.left_handed) = (parts, left_handed);
                     p.effects_dirty = true;
                     let uuid = p.snap.uuid;
                     if changed {
                         self.broadcast(Event::HatShown { uuid, on: hat(parts) });
+                    }
+                    if others {
+                        self.skin_layers_changed(id);
                     }
                 }
             }
@@ -2422,7 +2429,10 @@ impl Sim {
     /// A player's skin for the other edition arrived after they joined (it had to be
     /// downloaded or signed first), or a Bedrock player changed skins: everyone who shows
     /// the player is told, in every dimension (the player list is global).
-    fn set_skin(&mut self, id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>>) {
+    fn skin_ready(&mut self, id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>>) {
+        if self.plugins.skins.keep_own(id, &java, &bedrock) {
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let (to_java, to_bedrock) = (java.is_some(), bedrock.is_some());
         if let Some(skin) = bedrock {
@@ -2875,6 +2885,7 @@ impl Sim {
         }
         self.players_have_their_turns(&ticked, runs);
         self.tick_plugin_scenes();
+        self.tick_plugin_skins();
         for d in ticked {
             self.enter(d);
             self.finish_level();
@@ -5346,6 +5357,7 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
+        self.plugins.skins.has_new_body(id);
         p.send(Event::YouRespawned { pos: p.snap.pos, own: Box::new(p.spawn_info()) });
         // The new body's data for the player itself, as vanilla's new player sends it.
         p.send(Event::Look { id, look: p.snap.look.clone() });

@@ -3817,6 +3817,43 @@ async function masks(c, run, eye) {
   await run('/gamemode creative'); await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
 }
 
+// The wardrobe plugin (API 0.91): a player in another skin, for everybody and themself.
+async function wardrobe(c, run) {
+  await run('/gamemode creative')
+  const d = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'BedSkin', raknetBackend: 'jsp-raknet', version: '1.26.70' })
+  d.got = {}
+  d.on('error', e => console.log('ERR', e && e.message))
+  d.on('packet', des => { const n = des.data.name; (d.got[n] = d.got[n] || []).push(des.data.params) })
+  await new Promise(ok => d.once('spawn', ok))
+  await sleep(900)
+  const fresh = () => { for (const x of [c, d]) for (const n of ['player_list', 'add_player', 'remove_entity', 'text', 'modal_form_request']) x.got[n] = [] }
+  const ids = x => (x.got.player_list || []).flatMap(p => (p.records || [])).filter(r => r.username === 'BedPlug' && r.skin_data).map(r => r.skin_data.skin_id)
+  const own = (d.got.player_list || []).flatMap(p => (p.records || [])).filter(r => r.username === 'BedPlug' && r.skin_data).map(r => r.skin_data.skin_id).pop()
+  const choose = async button => {
+    fresh(); await run('/skin', 600)
+    const f = (c.got.modal_form_request || []).pop(); if (!f) return {}
+    c.got.text = []
+    c.queue('modal_form_response', { form_id: f.form_id, has_response_data: true, data: button + '\n', has_cancel_reason: false })
+    await sleep(600)
+    return JSON.parse(f.data)
+  }
+  const told = () => (c.got.text || []).map(t => t.message)
+
+  const form = await choose(1)
+  check('/skin opens the wardrobe', short((form.buttons || []).map(b => b.text)) === short(['Diver', 'Knight', 'Gardener', 'My own skin']), short(form))
+  const seen = [ids(d), ids(c)]
+  check('the skin that was chosen is on the player, for others and themself', seen.every(s => s.length === 1 && s[0].includes('wardrobe:knight')), short(seen))
+  check('nobody goes and comes back for that, and the plugin hears of it', !(d.got.remove_entity || []).length && !(d.got.add_player || []).length && short(told()) === short(['You wear the Knight skin now']), short([(d.got.remove_entity || []).length, told()]))
+  fresh(); let r = await run('/skin of BedSkin', 700)
+  const lent = ids(d)
+  check('somebody who is here lends theirs', lent.length === 1 && !lent[0].includes('wardrobe') && r.some(t => t.includes("You wear BedSkin's skin now")), short([lent, r]))
+  fresh(); r = await run('/skin of Nobody99', 4000)
+  check('a skin that cannot be had is said to be so', r.some(t => t.includes('Mojang knows no player Nobody99')) && !ids(d).length, short([r, ids(d)]))
+  await choose(0); fresh(); r = await run('/skin off', 600)
+  check('/skin off brings back their own', short(ids(d)) === short([own]) && short(ids(c)) === short([own]) && r.some(t => t.includes('You wear your own skin')), short([own, ids(d), ids(c), r]))
+  d.close(); await sleep(300)
+}
+
 // The votes plugin: a vote (a pretended one here, /votes test) rewards a Bedrock player too.
 async function votes(c, run) {
   await run('/gamemode creative'); await run('/clear'); c.got.text = []
@@ -4122,6 +4159,7 @@ async function main() {
   if (has('hub')) await hub(c, run, cmds)
   if (has('cinema')) await cinema(c, run, eye)
   if (has('masks')) await masks(c, run, eye)
+  if (has('wardrobe')) await wardrobe(c, run)
   if (has('votes')) await votes(c, run)
   if (has('wagon')) await wagon(c, run)
   if (has('bakery')) await care(c, run, cmds)

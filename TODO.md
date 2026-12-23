@@ -587,6 +587,7 @@ side ([guide](plugin-sdk/README.md)).
   colour (API 0.89)
 - [x] Disguises: a player whom everybody else sees as a fox, a plugin's own mob or another person
   (API 0.90)
+- [x] Skins that plugins give players while they play: their own, anybody's or signed ones (API 0.91)
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes

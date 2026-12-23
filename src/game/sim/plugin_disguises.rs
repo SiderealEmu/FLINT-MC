@@ -25,7 +25,7 @@ pub(super) fn bodies_gone(p: &Player, ids: Vec<i32>, worn: &Costumes) {
 
 impl Sim {
     /// Make what a plugin wants a player to look like.
-    fn costume(&mut self, plugin: &str, id: i32, d: &pl::Disguise) -> Result<Costume, String> {
+    pub(super) fn costume(&mut self, plugin: &str, id: i32, d: &pl::Disguise) -> Result<Costume, String> {
         let own = format!("{plugin}:{}", d.kind);
         let kind = if !d.kind.contains(':') && mob::own::find(&own).is_some() { &own } else { &d.kind };
         let (t, _) = mob::own::named(kind).ok_or_else(|| format!("there is no kind of creature {}", d.kind))?;
@@ -68,16 +68,18 @@ impl Sim {
         if !self.players.contains_key(&id) {
             return Err("no such player".into());
         }
-        if new.is_some() || self.plugins.disguises.contains_key(&id) {
+        if new.is_some() || self.plugins.disguises.get(&id).is_some_and(|c| !c.face) {
+            let new = new.or_else(|| self.face(id));
             self.change_costume(id, new);
         }
         Ok(())
     }
 
     /// Everybody who sees the player sees them as this from now on.
-    fn change_costume(&mut self, id: i32, new: Option<Costume>) {
+    pub(super) fn change_costume(&mut self, id: i32, new: Option<Costume>) {
+        let whole = new.iter().chain(self.plugins.disguises.get(&id)).any(|c| !c.face);
         self.in_ent_level(id, |s| {
-            s.take_body(id);
+            s.take_body_from(id, |viewer| whole || viewer.snap.edition == Edition::Java);
             match new {
                 Some(c) => _ = s.plugins.disguises.insert(id, c),
                 None => _ = s.plugins.disguises.remove(&id),
@@ -87,7 +89,7 @@ impl Sim {
     }
 
     pub(super) fn plug_disguise(&self, id: i32) -> Option<pl::Disguise> {
-        self.plugins.disguises.get(&id).map(|c| c.asked.clone())
+        self.plugins.disguises.get(&id).filter(|c| !c.face).map(|c| c.asked.clone())
     }
 
     /// The plugins stop: everybody looks like themself.
