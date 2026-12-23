@@ -185,6 +185,17 @@ impl Sim {
         self.bs([under[0], (at[1] - 0.500001_f32 as f64).floor() as i32, under[2]])
     }
 
+    /// `LivingEntity.getJumpPower` of a player.
+    pub(super) fn jump_power(&self, id: i32) -> f32 {
+        let Some(p) = self.players.get(&id) else { return 0.0 };
+        let factor = |s: u16| crate::data::items::block_extra(registry().block_index(s)).jump_factor;
+        let mut here = factor(self.bs(p.feet().map(|c| c.floor() as i32)));
+        if here == 1.0 {
+            here = factor(self.player_moves_on(p, p.feet(), p.melee.grounded));
+        }
+        p.attr(attribute::JUMP_STRENGTH) as f32 * here + 0.1 * p.effect_level(effect::JUMP_BOOST) as f32
+    }
+
     /// `Player.getBlockSpeedFactor` for a player at `at`.
     pub(super) fn block_speed_at(&self, p: &Player, at: [f64; 3], grounded: bool) -> f32 {
         if p.is_flying() || p.fall_flying {

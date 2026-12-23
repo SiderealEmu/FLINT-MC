@@ -14,9 +14,11 @@ use crate::data::blocks::{flag, registry};
 use crate::game::combat::{self, Flavor, Owed};
 use crate::game::damage::DamageKind;
 use crate::game::effect;
+use crate::game::player::Doing;
 use crate::game::gameevent::GameEvent;
 use crate::game::mob::blocks::{Special, special};
 use crate::game::mob::motion;
+use crate::game::mob::track::{Body, MobUpdate};
 use crate::game::mob::types_gen::attr;
 use super::player_moves::Went;
 use crate::game::mob::view::Region;
@@ -80,6 +82,7 @@ impl Player {
     pub(super) fn thrown(&mut self, v: [f64; 3]) {
         self.melee.server_vel = v;
         self.melee.owed = Owed::Push;
+        self.tracker.force = true;
     }
 
     /// Tell the client the speed it is owed, if any. (Mojang's Bedrock server leaves a player
@@ -94,8 +97,12 @@ impl Player {
 
     /// `Entity.push`, on top of how the player moves already.
     pub(super) fn pushed(&mut self, v: [f64; 3]) {
+        if v == [0.0; 3] {
+            return;
+        }
         let s = &mut self.melee.server_vel;
         *s = [s[0] + v[0], s[1] + v[1], s[2] + v[2]];
+        self.tracker.force = true;
     }
 
     /// `getEffectiveGravity`.
@@ -106,10 +113,75 @@ impl Player {
 }
 
 impl Sim {
-    /// `ServerEntity.sendChanges` for players: the speeds that hits and pushes left.
-    pub(super) fn tell_speeds(&mut self) {
-        for p in self.players.values_mut() {
-            p.tell_speed();
+    /// `ServerEntity.sendChanges` for players, in id order: what of their data and attributes is
+    /// others, where they are, and the speeds that hits and pushes left.
+    pub(super) fn tell_of_players(&mut self) {
+        let mut ids: Vec<i32> = self.players.keys().copied().collect();
+        ids.sort_unstable();
+        let (mut java, mut looks, mut attributes) = (Vec::new(), Vec::new(), Vec::new());
+        for id in ids {
+            let spins = self.eng.spins.contains_key(&id);
+            let Some(p) = self.players.get_mut(&id) else { continue };
+            p.show_stance();
+            let placed = p.placed.load(std::sync::atomic::Ordering::Relaxed);
+            if std::mem::replace(&mut p.tracker.placed, placed) != placed {
+                p.tracker.facing = p.snap.pos.yaw;
+            }
+            // Others see the health too (in the look).
+            let seen = &p.snap.look;
+            let moved = p.health.max(0.0) != seen.health || p.absorption != seen.absorption || p.score != seen.score;
+            let again = std::mem::take(&mut p.flags_again);
+            if std::mem::take(&mut p.effects_dirty) || moved || again {
+                let look = p.look();
+                if again || *p.snap.look != look {
+                    p.tracker.data_changed |= again || !look.same_for_java(&p.snap.look);
+                    p.snap.look = Arc::new(look);
+                    let look = p.snap.look.clone();
+                    looks.push(if again { Event::LookAgain { id, look } } else { Event::Look { id, look } });
+                }
+            }
+            // (`ColorParticleOption` has no `equals`: a colour set again is news on Java's server.)
+            if std::mem::take(&mut p.effects_again) && p.gamemode != 3 {
+                p.tracker.data_changed |= p.snap.look.particles.iter().any(|q| effect::particle_has_color(q.0));
+            }
+            // What was told as it happened is news for the tracker as well.
+            let doing = Doing { using: p.using.as_ref().map(|u| (u.hand, u.start)), spins, bed: p.sleep.bed, shoulders: p.snap.shoulders };
+            p.tracker.data_changed |= p.doing_told != doing;
+            p.doing_told = doing;
+            let mut due = false;
+            if !p.body_gone() {
+                let gliding = p.fall_flying;
+                let body = Body { id, pos: &p.snap.pos, vel: p.melee.server_vel, on_ground: p.melee.grounded, riding: p.vehicle.is_some(), gliding };
+                due = p.tracker.changes(&body, &mut java);
+            }
+            // (Attributes wait for the next update. A Bedrock client moves by its own.)
+            if (due || p.snap.edition == Edition::Bedrock) && std::mem::take(&mut p.attrs_changed) {
+                let list: Vec<_> = p.attrs.iter().filter(|a| a.synced() && !p.attrs_sent.iter().any(|s| s == *a)).cloned().collect();
+                let speed = p.attr(attr::MOVEMENT_SPEED) as f32;
+                let sent_speed = p.attrs_sent.iter().find(|a| a.id == attr::MOVEMENT_SPEED).map(|a| a.value() as f32);
+                if !list.is_empty() || sent_speed != Some(speed) {
+                    attributes.push(Event::Attributes { id, list, speed });
+                    p.show_attrs();
+                }
+                p.attrs_sent = p.attrs.clone();
+            }
+            if p.tell_speed() {
+                java.push(MobUpdate::Motion { id, vel: p.melee.server_vel });
+            }
+        }
+        if !java.is_empty() {
+            self.broadcast(Event::Moves { moved: Vec::new(), java, wire: Default::default(), bedrock: Default::default() });
+        }
+        for e in looks.into_iter().chain(attributes) {
+            self.broadcast(e);
+        }
+    }
+
+    /// `yHeadRot = getYRot()` at the end of a player's own turn: others see the head turn after
+    /// the body.
+    pub(super) fn head_follows(&mut self, id: i32) {
+        if let Some(p) = self.players.get_mut(&id).filter(|p| !p.body_gone() && p.sleep.bed.is_none()) {
+            p.tracker.facing = p.snap.pos.yaw;
         }
     }
 
@@ -174,6 +246,7 @@ impl Sim {
         }
         let len = (x * x + z * z).sqrt();
         let t = combat::Target { vel: p.melee.server_vel, on_ground: p.melee.grounded, resistance };
+        p.tracker.force = true;
         p.melee.server_vel = combat::knock_java(&t, t.vel, strength, [x / len, z / len]);
         if p.melee.owed == Owed::Hurt {
             p.melee.owed = Owed::Push;
@@ -199,6 +272,8 @@ impl Sim {
         const NOT: ([f64; 3], bool) = ([0.0; 3], false);
         let Some(p) = self.players.get_mut(&id) else { return NOT };
         p.melee.slid = [0.0; 3];
+        // `Player.tick`: a spectator never stands.
+        p.melee.grounded &= p.gamemode != 3;
         // (`Entity.move` of a body that was taken out of the world makes no sound.)
         if p.body_gone() {
             return NOT;
@@ -221,9 +296,10 @@ impl Sim {
             p.melee.grounded = false;
             let g = p.pull();
             let Some(p) = self.players.get(&id) else { return NOT };
-            let vel = self.server_travel(p, [0.0; 3], g).vel;
+            // (`rideTick` stopped it; who bumped into it since counts.)
+            let m = self.server_travel(p, p.melee.server_vel, g);
             if let Some(p) = self.players.get_mut(&id) {
-                p.melee.server_vel = vel;
+                (p.melee.server_vel, p.melee.slid) = (m.vel, m.moved);
             }
             return NOT;
         }
@@ -341,7 +417,8 @@ impl Sim {
     fn server_travel(&self, p: &Player, v: [f64; 3], g: f64) -> Motion {
         let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let feet = [at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32];
-        let (flying, was_grounded) = (p.is_flying(), p.melee.grounded);
+        // (`Player.travel`: nobody flies who sits on something.)
+        let (flying, was_grounded) = (p.is_flying() && p.vehicle.is_none(), p.melee.grounded);
         let region = Region::new(&self.world);
         let mut v = v;
         // `Player.travel`: swimmers go where they look.
@@ -368,7 +445,7 @@ impl Sim {
         // `Entity.move`: what sticks to it lets it go only so far, and takes its speed.
         let by = p.env.held;
         let held = by != [0.0; 3];
-        let asked = if held { [v[0] * by[0], v[1] * by[1], v[2] * by[2]] } else { v };
+        let mut asked = if held { [v[0] * by[0], v[1] * by[1], v[2] * by[2]] } else { v };
         let mut moved = asked;
         if p.gamemode != 3 && asked != [0.0; 3] {
             let (mut bb, walls) = (p.bb(), self.walls_for(p));
@@ -376,6 +453,7 @@ impl Sim {
             // (a happy ghast) may be a hair inside it, where nothing would hold them up.
             let hair = if p.snap.edition == Edition::Bedrock { 2.0e-4 } else { 0.0 };
             bb.min[1] += hair;
+            asked = walls.kept_on_edge(p, &bb, asked);
             moved = motion::collide_stepping(&bb, asked, p.attr(attr::STEP_HEIGHT) as f32, was_grounded, |area, out| walls.boxes(&bb, area, out));
             if hair != 0.0 && asked[1] < 0.0 && moved[1] != asked[1] {
                 moved[1] = (moved[1] + hair).min(0.0);
@@ -458,7 +536,7 @@ impl Sim {
         if p.gamemode == 3 || p.is_flying() || p.env.sneaking && grounded || len > 100.0 {
             return;
         }
-        let (sneaking, swimming, in_water, vel) = (p.env.sneaking, p.stance.swimming, p.env.in_water, p.melee.server_vel);
+        let (crouching, swimming, in_water, vel) = (p.stance.pose == super::super::stance::pose::CROUCHING, p.stance.swimming, p.env.in_water, p.melee.server_vel);
         let (mut e, width) = (p.emit, p.width());
         let mut support = None;
         let mut climbed = 0.0;
@@ -474,7 +552,7 @@ impl Sim {
         if e.move_dist > e.next_step {
             let (on, state) = support.unwrap_or_else(|| self.player_support(at, width, grounded));
             if !registry().info(state).has(flag::AIR) {
-                let walks = |s: u16| (grounded || motion::climbable_state(s) || sneaking && d[1] == 0.0) && !swimming && !registry().info(s).has(flag::AIR);
+                let walks = |s: u16| (grounded || motion::climbable_state(s) || crouching && d[1] == 0.0) && !swimming && !registry().info(s).has(flag::AIR);
                 // `getOnPosLegacy`: the block a little further down (under a carpet) sounds.
                 let under = [on[0], (at[1] - 0.2_f32 as f64).floor() as i32, on[2]];
                 let tall = matches!(special(state), Special::Fence | Special::Wall | Special::FenceGate);

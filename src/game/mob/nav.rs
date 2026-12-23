@@ -755,8 +755,10 @@ pub fn standard_move(m: &mut Mob, cx: &mut Cx) {
                 m.zza = 0.0;
                 return;
             }
-            let target = super::angle_of(zd, xd) - 90.0;
-            m.yaw = rotlerp(m.yaw, target, 90.0);
+            if !m.ai.look.held {
+                let target = super::angle_of(zd, xd) - 90.0;
+                m.yaw = rotlerp(m.yaw, target, 90.0);
+            }
             m.set_speed((m.ai.mover.speed * m.attrs.get(attr::MOVEMENT_SPEED)) as f32);
             let bp = m.block_pos();
             let s = cx.view.block(bp[0], bp[1], bp[2]);
@@ -879,6 +881,8 @@ pub struct LookControl {
     pub y_speed: f32,
     pub x_max: f32,
     pub cooldown: i32,
+    /// A command turned the mob: it looks that way for this tick (`overrideLookControl`).
+    pub held: bool,
 }
 
 impl LookControl {

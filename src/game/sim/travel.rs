@@ -193,11 +193,16 @@ impl Sim {
     /// `ServerPlayer.teleport`. Whether the player went.
     fn travel_player(&mut self, id: i32, trip: &Trip, as_rider: bool) -> bool {
         let Some(at) = self.place_of(id) else { return false };
-        if !as_rider {
-            self.stop_riding(id);
+        // (`removeVehicle`: a player does not step down beside it first, so a teleport by some
+        // steps counts from the seat.)
+        if !as_rider && let Some(vehicle) = self.vehicle_of(id) {
+            self.plugin_dismount(id, vehicle);
+            self.remove_vehicle(id);
         }
+        // `PositionMoveRotation.of`: what of its motion a player keeps is how its client moved last.
+        let known = self.known_motion(id);
         let Some(p) = self.players.get_mut(&id) else { return false };
-        let (yaw, pitch, vel) = trip.arrive(at.yaw, at.pitch, p.melee.server_vel);
+        let (yaw, pitch, vel) = trip.arrive(at.yaw, at.pitch, known);
         p.melee.server_vel = vel;
         let bedrock = p.snap.edition == Edition::Bedrock;
         let back = self.dim();

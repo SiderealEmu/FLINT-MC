@@ -130,7 +130,7 @@ fn punching_a_fireball_sends_it_back_as_yours() {
     let p = pj::proj(m).unwrap();
     assert_eq!(p.owner, Some(uuid), "the player's now");
     assert!((p.acceleration - 0.1).abs() < 1e-12, "batted back: acceleration 0.1 again");
-    assert!(m.tracker.sync_velocity, "clients learn the new motion");
+    assert!(m.tracker.force, "clients learn the new motion");
     let mut sounds = Vec::new();
     while let Ok(e) = rx.try_recv() {
         if let Event::Sound { java, .. } = *e {

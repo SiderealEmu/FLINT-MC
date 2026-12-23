@@ -65,6 +65,7 @@ impl Sim {
         p.snap.gamemode = g;
         // (`updateInvisibilityStatus`: a spectator is invisible, to itself as well.)
         p.effects_dirty |= was_spectator || g == 3;
+        p.effects_again = true;
         p.end_fall();
         // `GameType.updatePlayerAbilities`: survival and adventure stop flying
         // (unless a plugin lets them), spectators fly.
@@ -186,6 +187,7 @@ impl Sim {
     pub(in crate::game::sim) fn teleport_ent(&mut self, id: i32, pos: [f64; 3], rot: Option<[f32; 2]>) {
         // `ServerPlayer.teleportTo` gets a sleeper up first (bed.rs).
         self.wake_up(id);
+        let known = self.known_motion(id);
         if let Some(p) = self.players.get_mut(&id) {
             let mut np = p.snap.pos;
             np.x = pos[0];
@@ -198,9 +200,8 @@ impl Sim {
             p.snap.pos = np;
             p.end_fall();
             p.moved = true;
-            if rot.is_some() {
-                p.melee.server_vel = [0.0; 3];
-            }
+            // (What they keep is how their client moved last.)
+            p.melee.server_vel = if rot.is_some() { [0.0; 3] } else { known };
             p.send(if rot.is_some() {
                 Event::Teleport(np)
             } else {
@@ -274,6 +275,7 @@ impl Sim {
         if let Some(p) = self.players.get_mut(&id) {
             [p.snap.pos.yaw, p.snap.pos.pitch] = rot;
             p.moved = true;
+            p.tracker.facing = rot[0];
             p.send(Event::LookAt { pos: p.snap.pos, from_eyes: l.from_eyes, at, entity: l.entity });
             self.any_moved = true;
         } else {
@@ -309,6 +311,7 @@ impl Sim {
                 if let Some(p) = s.players.get_mut(&id) {
                     [p.snap.pos.yaw, p.snap.pos.pitch] = rot;
                     p.moved = true;
+                    p.tracker.facing = rot[0];
                     p.send(Event::Turned { pos: p.snap.pos, by: [yaw.angle(), pitch.angle()], rel: [yaw.is_by(), pitch.is_by()] });
                     s.any_moved = true;
                 } else {

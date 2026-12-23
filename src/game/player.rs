@@ -31,6 +31,16 @@ pub struct Using {
     pub item: u16,
 }
 
+/// What else of a player's synched data others were told of, as it happened.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Doing {
+    /// The hand that uses an item, and since when.
+    pub using: Option<(u8, u64)>,
+    pub spins: bool,
+    pub bed: Option<[i32; 3]>,
+    pub shoulders: [Option<super::Shoulder>; 2],
+}
+
 /// Lists of entities are in the order in which they came, which their ids tell. But a player
 /// who comes back from death or goes to another level keeps the id, and stands at the end
 /// again: after the entity that was the newest then, in the order of such arrivals.
@@ -62,6 +72,8 @@ pub struct Player {
     pub move_tick: u64,
     /// What Java viewers were last told of this player's position (vanilla `ServerEntity`).
     pub tracker: super::mob::track::PlayerTracker,
+    /// What `tracker` last knew the player to do.
+    pub doing_told: Doing,
     pub inv: Inventory,
     /// The open screen (the inventory screen when nothing else is open).
     pub menu: super::menu::Menu,
@@ -164,7 +176,7 @@ pub struct Player {
     pub missed: Option<u64>,
     /// What the combat rules keep per player (game/combat.rs).
     pub melee: super::combat::MeleeState,
-    pub last_held: (usize, u16),
+    pub last_held: u16,
     pub xp_level: i32,
     pub xp_progress: f32,
     pub xp_total: i32,
@@ -186,12 +198,19 @@ pub struct Player {
     /// needs sending again.
     pub effects: Vec<super::effect::Effect>,
     pub effects_dirty: bool,
+    /// The flags among it go out even if they are what they were (`Event::LookAgain`).
+    pub flags_again: bool,
+    /// Its effects changed: others are told their colours again, the same or not.
+    pub effects_again: bool,
     /// Attributes with their modifiers, each one's value (by registry id), what the client
     /// was last sent, and whether they changed since.
     pub attrs: Vec<super::attribute::Attr>,
     /// What the attributes count as worn (`lastEquipmentItems`, in the order of `equipment`).
     pub worn: [ItemStack; 8],
     pub attr_values: [f64; super::attribute::COUNT],
+    /// The scale the player's box has: the attribute as it was when the last turn ended
+    /// (`refreshDimensions`).
+    pub scale_now: f64,
     pub attrs_sent: Vec<super::attribute::Attr>,
     pub attrs_changed: bool,
     /// Which ones their save tells of (`attribute::in_use`).
@@ -476,8 +495,9 @@ impl Player {
 
     /// Health and absorption shrink to fit their maximum (`onAttributeUpdated` for the two):
     /// at the end of the player's tick, or when an effect ends or changes. Until then a player
-    /// may have more than the new maximum.
+    /// may have more than the new maximum, and the size from before.
     pub fn fit_health(&mut self) {
+        self.scale_now = self.attr(super::attribute::SCALE);
         let (mh, ma) = (self.max_health(), self.max_absorption());
         if self.health > mh {
             self.health = mh;
@@ -533,6 +553,7 @@ impl Player {
             moved: false,
             move_tick: 0,
             tracker: Default::default(),
+            doing_told: Default::default(),
             inv: Inventory::default(),
             menu: super::menu::Menu::inventory(),
             ender: vec![ItemStack::EMPTY; 27],
@@ -546,10 +567,13 @@ impl Player {
             absorption: 0.0,
             effects: Vec::new(),
             effects_dirty: false,
+            flags_again: false,
+            effects_again: false,
             worn: std::array::from_fn(|_| ItemStack::EMPTY),
             attrs: Vec::new(),
             attrs_used: 0,
             attr_values: super::attribute::values(&[]),
+            scale_now: 1.0,
             attrs_sent: Vec::new(),
             attrs_changed: false,
             age: 0,
@@ -602,7 +626,7 @@ impl Player {
             struck: None,
             missed: None,
             melee: super::combat::MeleeState { grounded, ..Default::default() },
-            last_held: (0, 0),
+            last_held: 0,
             xp_level: 0,
             xp_progress: 0.0,
             xp_total: 0,
@@ -743,6 +767,22 @@ impl Player {
         l
     }
 
+    /// Whoever comes to see the player from now on is told its attributes as they are.
+    pub fn show_attrs(&mut self) {
+        self.snap.attrs = Arc::new(self.attrs.iter().filter(|a| a.synced() && !a.is_default()).cloned().collect());
+    }
+
+    /// Others come to see a new body from now on: the player just came into the world.
+    pub fn new_body(&mut self) {
+        self.tracker = super::mob::track::PlayerTracker::start(&self.snap.pos, self.melee.server_vel, self.melee.grounded);
+    }
+
+    /// Where Java clients that see the player have the body.
+    pub fn told_at(&self) -> super::EntityToldAt {
+        let pos = &self.snap.pos;
+        self.tracker.told().unwrap_or(super::EntityToldAt { pos: self.feet(), vel: [0.0; 3], yaw: pos.yaw, pitch: pos.pitch, head: pos.yaw })
+    }
+
     /// Where the feet are.
     pub fn feet(&self) -> [f64; 3] {
         [self.snap.pos.x, self.snap.pos.y, self.snap.pos.z]
@@ -769,7 +809,7 @@ impl Player {
 
     /// The `scale` attribute (a sleeper's box ignores it).
     pub fn scale(&self) -> f64 {
-        if self.stance.pose == super::stance::pose::SLEEPING { 1.0 } else { self.attr(super::attribute::SCALE) }
+        if self.stance.pose == super::stance::pose::SLEEPING { 1.0 } else { self.scale_now }
     }
 
     /// The player's box, which follows its pose.

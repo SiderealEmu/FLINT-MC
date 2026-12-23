@@ -66,6 +66,7 @@ fn lava_burns_and_sets_players_alight() {
     tick(&mut t, id, 1);
     assert_eq!(health(&t, id), 16.0, "lava does 4 damage");
     assert!(t.players[&id].env.fire >= 299, "lava sets the player alight for 15 s");
+    t.tell_of_players();
     assert!(t.players[&id].snap.look.on_fire, "others see the player burn");
     // Out of the lava, the player keeps burning: a point of damage a second.
     t.set_block_flags([0, 1, 0], ids::AIR, 2);
@@ -234,6 +235,7 @@ fn powder_snow_freezes_and_slows() {
     let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
     let speed = t.players[&id].attr(crate::game::attribute::MOVEMENT_SPEED);
     tick(&mut t, id, 70);
+    t.tell_of_players();
     let p = &t.players[&id];
     assert_eq!(p.env.frozen, 70);
     assert!(p.attr(crate::game::attribute::MOVEMENT_SPEED) < speed, "freezing slows the player");

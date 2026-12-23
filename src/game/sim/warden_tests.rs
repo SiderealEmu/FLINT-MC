@@ -21,7 +21,7 @@ fn run(t: &mut Sim, n: u32) {
     for _ in 0..n {
         super::shulker_tests::run(t, 1);
         t.tick_listeners();
-        t.tell_speeds();
+        t.tell_of_players();
     }
 }
 

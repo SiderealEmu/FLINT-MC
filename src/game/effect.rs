@@ -398,6 +398,14 @@ pub struct Look {
     pub score: i32,
 }
 
+impl Look {
+    /// Whether a Java client shows both alike (some of it is for Bedrock alone).
+    pub fn same_for_java(&self, other: &Look) -> bool {
+        let plain = |l: &Look| Look { bedrock: 0, stance: super::stance::Stance { moving: false, ..l.stance }, ..l.clone() };
+        plain(self) == plain(other)
+    }
+}
+
 /// `LivingEntity.arrowCount` and `stingerCount`: what sticks in a player or a mob falls out
 /// one by one, the sooner the more there is.
 #[derive(Clone, Copy, Debug, Default)]

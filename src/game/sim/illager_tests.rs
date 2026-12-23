@@ -315,7 +315,7 @@ fn a_roar_throws_players_back_on_both_editions() {
         summon(&mut t, "ravager", [0.5, GROUND, 0.5], ",NoAI:1b,StunTick:1");
         t.players.get_mut(&p).unwrap().melee.grounded = true;
         run(&mut t, 14);
-        t.tell_speeds();
+        t.tell_of_players();
         assert!(t.players[&p].health < 20.0, "hurt");
         let sent = super::interact_tests::drain(&mut rx);
         let motions: Vec<f64> = sent.iter().filter_map(|e| if let Event::Velocity(v) = **e { Some(v[2]) } else { None }).collect();
