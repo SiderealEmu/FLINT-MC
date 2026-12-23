@@ -882,8 +882,12 @@ impl Event {
     }
 
     /// The player is put somewhere else: what its client said before it knew no longer counts.
-    pub fn places(&self) -> bool {
-        matches!(self, Event::Teleport(_) | Event::TeleportBy { .. } | Event::ChangeDimension(_) | Event::YouRespawned { .. })
+    pub fn places(&self) -> Option<&Pos> {
+        match self {
+            Event::Teleport(pos) | Event::TeleportBy { pos, .. } | Event::YouRespawned { pos, .. } => Some(pos),
+            Event::ChangeDimension(d) => Some(&d.pos),
+            _ => None,
+        }
     }
 }
 

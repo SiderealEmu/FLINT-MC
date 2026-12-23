@@ -3228,7 +3228,7 @@ impl Conn {
 
     fn event(&mut self, ev: &Event) {
         let _reader = crate::text::read_by(self.reads.as_ref());
-        self.placed = self.placed.wrapping_add(ev.places() as u32);
+        self.placed = self.placed.wrapping_add(ev.places().is_some() as u32);
         if matches!(self.stage, Stage::Login | Stage::Verifying | Stage::Handshake | Stage::Packs) {
             return;
         }

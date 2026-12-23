@@ -7,10 +7,10 @@ use super::*;
 use crate::data::blocks::{flag as bflag, registry};
 use crate::game::fluid;
 use crate::game::mob::motion;
+use crate::game::player::MAX_AIR;
 
 /// `Player.getFireImmuneTicks`: ticks of standing in fire before catching it.
 pub(super) const FIRE_IMMUNE_TICKS: i32 = 20;
-const MAX_AIR: i32 = 300;
 /// `Entity.getTicksRequiredToFreeze`.
 const TICKS_TO_FREEZE: i32 = 140;
 
@@ -271,6 +271,7 @@ impl Sim {
         }
         if p.env.air != p.env.air_sent {
             p.env.air_sent = p.env.air;
+            p.effects_dirty = true;
             p.send(Event::Air { air: p.env.air });
         }
     }
