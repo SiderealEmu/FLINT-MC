@@ -4,6 +4,10 @@ Flint's own code is dual-licensed under MIT ([LICENSE-MIT](LICENSE-MIT)) or Apac
 ([LICENSE-APACHE](LICENSE-APACHE)), at your option. Some generated data files
 are derived from the projects below, which are also under the MIT license.
 
+The servers on the Releases page also contain the Rust libraries Flint is built with. The copy
+of this file next to them lists every one with its license text
+(made by `.github/scripts/library_licenses.py`).
+
 Mojang's own game files (structure templates, the vanilla data pack, language files) are not
 part of this repository: Flint reads them from Mojang's official server jar at first start.
 The same goes for the pictures, sounds and Bedrock pack definitions its resource packs are made
