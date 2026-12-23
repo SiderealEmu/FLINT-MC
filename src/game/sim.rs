@@ -28,6 +28,7 @@ use std::time::Duration;
 
 pub mod arm;
 mod ahead;
+mod blocks_ahead;
 mod away;
 mod cross_save;
 #[cfg(test)]
@@ -827,6 +828,10 @@ struct Sim {
     /// How often players came to a level anew, keeping their id (`Place`).
     arrivals: u32,
     tick: u64,
+    /// Scheduled ticks thought ahead (blocks_ahead.rs), and what this simulation needs if it is
+    /// one that only thinks them.
+    blocks: blocks_ahead::Ahead,
+    helper: Option<Box<blocks_ahead::Helper>>,
     /// The players have yet to have their own turns in this tick.
     turns_due: bool,
     online: Arc<AtomicUsize>,
@@ -1109,12 +1114,20 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, doer: None, tongues: Default::default(), click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
+        let mut sim = Sim::bare(worlds, online, settings, cmd, rules, sequences, time, maps);
+        sim.eng.rand_value = fastrand::i32(..);
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
         Dim::every().for_each(|d| sim.border_moved(d));
         sim
+    }
+
+    /// One without files: with the overworld as its level and nobody in it.
+    #[allow(clippy::too_many_arguments)]
+    fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: commands::CmdState, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: super::map::Maps) -> Sim {
+        let world = worlds.overworld.clone();
+        Sim { rules, sequences, block_answered: None, doer: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps, eng: Default::default(), cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
@@ -1173,6 +1186,9 @@ fn rand_range(lo: f64, hi: f64) -> f64 {
 
 impl Sim {
     fn broadcast(&self, ev: Event) {
+        if let Some(h) = &self.helper {
+            return h.tells.borrow_mut().push(blocks_ahead::Tell::All(ev));
+        }
         if self.doer.is_some() && self.players.values().any(|p| !self.notices(p, &ev)) {
             let ev = Arc::new(ev);
             for p in self.players.values().filter(|p| in_earshot(p, &ev) && self.notices(p, &ev)) {
@@ -1534,6 +1550,9 @@ impl Sim {
 
     /// Send an event to players within `range` blocks of `pos`.
     fn broadcast_near(&self, pos: [f64; 3], range: f64, ev: Event) {
+        if let Some(h) = &self.helper {
+            return h.tells.borrow_mut().push(blocks_ahead::Tell::Near(pos, range, ev));
+        }
         let ev = Arc::new(ev);
         for p in self.players.values() {
             let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
@@ -1548,6 +1567,9 @@ impl Sim {
     /// player needs too goes out separately as `LevelSound`, to everyone: Bedrock clients
     /// leave the sounds of their own actions to the server.
     fn broadcast_near_except(&self, except: Option<i32>, pos: [f64; 3], range: f64, ev: Event) {
+        if self.beyond_thought() {
+            return;
+        }
         let ev = Arc::new(ev);
         for (&id, p) in self.players.iter() {
             let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
@@ -2884,6 +2906,10 @@ impl Sim {
                 self.enter(d);
                 self.settle_level();
             }
+            if !self.level_ticks(d) && d != self.dim() && let Some(l) = &mut self.levels[d.index()] {
+                // (Its chunks may unload.)
+                l.eng.living = Default::default();
+            }
         }
         self.players_have_their_turns(&ticked, runs);
         self.tick_plugin_scenes();
@@ -2920,6 +2946,9 @@ impl Sim {
         }
         // (With nobody left the game may stand still from here on.)
         let last = self.players.nobody() && !self.awake_while_empty();
+        if last {
+            self.eng.living = Default::default();
+        }
         if self.cmd.control.about_to_save.swap(false, std::sync::atomic::Ordering::AcqRel) || last {
             self.each_level(|s| s.store_machines());
         }

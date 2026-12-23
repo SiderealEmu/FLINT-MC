@@ -448,6 +448,12 @@ impl Sim {
     /// frame hanging in a block and facing `dir` gives a comparator (nothing when there is
     /// no such frame, or more than one).
     pub(super) fn item_frame_signal(&mut self, pos: P, dir: u8) -> Option<i32> {
+        if let Some(h) = &self.helper {
+            if h.ground.frames.contains_key(&pos) {
+                self.beyond_thought();
+            }
+            return None;
+        }
         if self.mobs.frames.is_empty() {
             return None;
         }

@@ -198,7 +198,8 @@ impl Sim {
                     0
                 }
             }
-            Kind::TrappedChest => self.openers.get(&p).map_or(0, |&n| (n as i32).clamp(0, 15)),
+            Kind::TrappedChest => self.helper.as_ref().map_or(&self.openers, |h| &h.ground.openers).get(&p).map_or(0, |&n| (n as i32).clamp(0, 15)),
+            Kind::Jukebox if self.beyond_thought() => 0,
             Kind::Jukebox => self.jukebox_signal(p),
             Kind::Other => self.test_block_signal(state, p),
             _ => 0,
@@ -208,7 +209,7 @@ impl Sim {
     /// `BlockState.getSignal(level, pos, direction)`: `dir` points from the asking block
     /// to this one.
     pub(super) fn signal(&self, state: u16, p: P, dir: u8) -> i32 {
-        if Self::by_plugin(state) {
+        if Self::by_plugin(state) && !self.beyond_thought() {
             // What its plugin makes a plugin block give (sim/plugins.rs).
             return self.plugin_signal(p, dir);
         }
@@ -265,7 +266,7 @@ impl Sim {
 
     /// `BlockState.getDirectSignal`: strong power into the block in direction `-dir`.
     pub(super) fn direct_signal(&self, state: u16, p: P, dir: u8) -> i32 {
-        if Self::by_plugin(state) {
+        if Self::by_plugin(state) && !self.beyond_thought() {
             // What a plugin block gives from one side is strong, as a repeater's output.
             return self.plugin_side_signal(p, dir);
         }
@@ -395,6 +396,10 @@ impl Sim {
         let r = registry();
         let name = r.block_of(state).name;
         let int = |k: &str| kind::get_int(state, k);
+        let kept = r.info(state).has(flag::BLOCK_ENTITY) && !matches!(kind::of(state), Kind::Comparator | Kind::Crafter) && plain_container(state).is_none();
+        if (kept || kind::of(state) == Kind::DetectorRail) && self.beyond_thought() {
+            return 0;
+        }
         match kind::of(state) {
             Kind::Comparator => return 0,
             Kind::CopperBulb => return if kind::get_bool(state, "lit") { 15 } else { 0 },
@@ -459,20 +464,20 @@ impl Sim {
 
     /// A container's items, live or as saved.
     fn container_items(&self, p: P, ty: &str) -> std::borrow::Cow<'_, [item::ItemStack]> {
-        if let Some(c) = self.containers.get(&p) {
+        if let Some(c) = self.containers_now().get(&p) {
             return (&c.items[..]).into();
         }
-        let be = self.world.block_entity(p[0], p[1], p[2]);
+        let be = crate::world::over::aside(|| self.world.block_entity(p[0], p[1], p[2]));
         super::super::container::read_items(be.as_ref().and_then(|b| b.list("Items")), super::super::container::size_of(ty)).into()
     }
 
     /// `CrafterBlockEntity.getRedstoneSignal`: filled or disabled slots.
     fn crafter_signal(&self, p: P) -> i32 {
         let items = self.container_items(p, "crafter");
-        let disabled = match self.containers.get(&p).and_then(|c| c.machine.as_ref()) {
+        let disabled = match self.containers_now().get(&p).and_then(|c| c.machine.as_ref()) {
             Some(super::super::machine::Machine::Crafter(c)) => c.disabled,
             _ => {
-                let be = self.world.block_entity(p[0], p[1], p[2]);
+                let be = crate::world::over::aside(|| self.world.block_entity(p[0], p[1], p[2]));
                 let mut d = [false; 9];
                 if let Some(crate::nbt::Tag::IntArray(a)) = be.as_ref().and_then(|b| b.get("disabled_slots")) {
                     for &i in a {
@@ -1133,19 +1138,18 @@ impl Sim {
 
     /// `isToggledTooFrequently`: 8 toggles within 60 ticks burn a torch out.
     fn torch_too_frequent(&mut self, p: P, add: bool) -> bool {
+        let now = self.game_time();
         if add {
-            let t = self.game_time();
-            self.eng.torch_toggles.push_back((p, t));
+            self.eng.torches.add(p, now);
+            if let Some(h) = &mut self.helper {
+                h.toggles.push((p, now));
+            }
         }
-        self.eng.torch_toggles.iter().filter(|(q, _)| *q == p).nth(7).is_some()
+        self.eng.torches.lately(p, now) + self.helper.as_ref().map_or(0, |h| h.ground.torches.lately(p, now)) >= 8
     }
 
     fn torch_tick(&mut self, state: u16, p: P) {
         let signal = self.torch_input(state, p);
-        let now = self.game_time();
-        while self.eng.torch_toggles.front().is_some_and(|&(_, t)| now - t > 60) {
-            self.eng.torch_toggles.pop_front();
-        }
         if kind::get_bool(state, "lit") {
             if signal {
                 self.set_and_update(p, kind::set_bool(state, "lit", false));
@@ -1298,13 +1302,21 @@ impl Sim {
         if let Some(&v) = self.eng.comparators.get(&p) {
             return v;
         }
-        self.world.block_entity(p[0], p[1], p[2]).and_then(|be| be.int("OutputSignal")).unwrap_or(0) as i32
+        if let Some(&v) = self.helper.as_ref().and_then(|h| h.ground.comparators.get(&p)) {
+            return v;
+        }
+        crate::world::over::aside(|| self.world.block_entity(p[0], p[1], p[2])).and_then(|be| be.int("OutputSignal")).unwrap_or(0) as i32
     }
 
-    fn set_comparator_output(&mut self, p: P, v: i32) {
+    pub(super) fn set_comparator_output(&mut self, p: P, v: i32) {
         let old = self.comparator_output(p);
         self.eng.comparators.insert(p, v);
+        if let Some(h) = &mut self.helper {
+            h.signals.push((p, v));
+            return;
+        }
         if old != v {
+            self.world.tell_of(p);
             let mut be = self.world.block_entity(p[0], p[1], p[2]).unwrap_or_default();
             be.insert("OutputSignal", crate::nbt::Tag::Int(v));
             self.world.set_block_entity(p[0], p[1], p[2], "comparator", be);

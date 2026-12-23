@@ -1,7 +1,7 @@
 # Multi-core world ticking
 
-Status: **being built, stage by stage.** Built so far: mobs think ahead on every core
-([what is built](#what-is-built)). The rest of this page is the plan. The
+Status: **being built, stage by stage.** Built so far: mobs, redstone, water and lava think
+ahead on every core ([what is built](#what-is-built)). The rest of this page is the plan. The
 [coding rules](#coding-rules-for-every-thread-starting-now) at the end apply to all code.
 
 It is on by default. `multi_core_ticking = false` in flint.toml turns it off, and
@@ -553,6 +553,36 @@ chunks where one of them found something have their turn in the same order as ev
 - Which layers of a chunk can have such blocks at all is kept in 48 bytes beside it. Most draws
   end there, without a look at the chunk's sections.
 - In tests every chunk that was left out is searched again, and must find nothing.
+
+**Redstone, water and lava think ahead** (src/game/sim/blocks_ahead.rs, src/world/over.rs,
+December 2026). The scheduled ticks that are due in a tick (repeaters, torches, comparators,
+observers, lamps, dust that follows them, water and lava) are put into groups by the chunks around
+them. Every core takes groups and runs their ticks with the game's usual code, but on a *sheet* laid
+over the world: what is written stays on the sheet, what is read under it is noted by cubes of
+8x8x8 blocks, and what would be told to players, scheduled or put out by a comparator is a list.
+Then the ticks go on in vanilla's order on one thread. Where nothing in the noted cubes has been
+changed since by somebody else, the list is carried out. If something has, the tick runs as ever.
+
+- There is no second version of redstone or water for this. The same functions run, and
+  `World::get_block`, `set_block` and `schedule_tick` go to the sheet while a thought is on.
+- Whatever a sheet cannot hold spoils the thought (`Sim::beyond_thought`): block entities, items
+  that drop, game events, pistons that start to move, dice. Such a tick runs in its turn as ever.
+  A new block needs nothing for this: only kinds in the table `Known` are thought about at all.
+- Groups that got in each other's way are one group for the next minute, so a machine that spans
+  many chunks stays whole after its first clash.
+- Below 12 ticks at once, and wherever the clock says that one core is as quick, nothing is
+  thought ahead.
+- In tests every other thought that is taken is also run for real, and blocks, schedules,
+  comparators, dice and messages have to be the same. Another test builds random heaps of machines
+  and water twice and runs them with one thread and with many (320 such worlds while it was
+  written; two thirds of the ticks came from thoughts).
+
+30 players, each beside a redstone base with clocks, pistons, lamps and water, four cores that also
+serve the players, milliseconds a tick measured in turns: 32 and 34 before, 23 and 22 after. With
+one thread it is the same as before.
+
+**Blocks that tick at random** no longer look up their 9,000 chunks each tick: the list and the
+chunks are kept until a player crosses into another chunk or land comes or goes.
 
 **What clients are told of mobs** (`track_mobs`) is worked out on every core too, and the picture
 of all entities is kept from one tick to the next.

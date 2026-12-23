@@ -918,6 +918,7 @@ for what Flint already does):
   players stay connected ([how it works](docs/live-updates.md))
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
+- [x] Multi-core ticking, second part: redstone, water and lava on every core, same results
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
   the rest of multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
   spectating, a tiny footprint, and automatic TPS-target scaling (Flint adjusts its own
