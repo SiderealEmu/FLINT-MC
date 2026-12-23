@@ -291,7 +291,9 @@ fn what_it_does_is_played() {
     let why = |r: Result<(), String>| r.unwrap_err();
     assert!(why(Host::play_animation(&mut *s, id, Some("sing"))).contains("no animation \"sing\""));
     assert!(why(Host::play_animation(&mut *s, doe, Some("walk"))).contains("no shape"));
-    assert!(why(Host::play_animation(&mut *s, p, Some("walk"))).contains("not a mob"));
+    assert!(
+        why(Host::play_animation(&mut *s, p, Some("walk"))).contains("no animation for players")
+    );
     assert!(Host::play_animation(&mut *s, 99999, None).is_err());
 
     // Nothing goes before death.

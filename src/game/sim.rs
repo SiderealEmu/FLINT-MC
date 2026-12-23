@@ -1846,6 +1846,9 @@ impl Sim {
                 // nothing may arrive first.
                 let jabs = |p: &Player| p.snap.edition == Edition::Bedrock && spear::jabs(p.inv.held());
                 let Some(motion) = self.players.get(&id).map(|p| arm::Motion::attack(p.inv.held())) else { return };
+                if reset {
+                    self.plugin_swung_at_nothing(id);
+                }
                 self.arm_swing(id, false, motion, false);
                 if let Some(p) = self.players.get_mut(&id).filter(|p| reset && !jabs(p)) {
                     p.attack_ticker = 0;
@@ -2135,7 +2138,11 @@ impl Sim {
             ToGame::PickBlock { id, x, y, z, data } => self.pick_block(id, [x, y, z], data),
             ToGame::PickEntity { id, target, data } => self.pick_entity(id, target, data),
             ToGame::Attack { id, target } if self.grip_clicked(id, target, 0, true) => {}
-            ToGame::Attack { id, target } if self.within_border(target) => self.attack(id, target),
+            ToGame::Attack { id, target } if self.within_border(target) => {
+                let charge = self.charge_of(id);
+                self.attack(id, target);
+                self.plugin_struck(id, target, charge);
+            }
             ToGame::Attack { .. } => {}
             ToGame::InteractEntity { id, target, hand, at } => {
                 self.arm_click(id, hand);

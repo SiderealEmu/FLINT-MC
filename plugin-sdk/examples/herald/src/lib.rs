@@ -131,6 +131,16 @@ impl Plugin for Herald {
         Outcome::Allow
     }
 
+    fn on_blow(&mut self, player: Player, swing: Blow) -> Outcome {
+        let at = swing.target.map_or("nobody".to_string(), |t| who(&t));
+        self.say(&format!(
+            "{} strikes at {at} ({:.0}% ready)",
+            player.name,
+            swing.charge * 100.0
+        ));
+        Outcome::Allow
+    }
+
     fn on_level_change(&mut self, player: Player, level: u32, was: u32) -> Outcome {
         self.say(&format!("{} goes from level {was} to {level}", player.name));
         Outcome::Allow

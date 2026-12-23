@@ -36,9 +36,11 @@ use super::cuts;
 use super::doors;
 use super::fences;
 use super::flats;
+use super::in_hand;
 use super::mobs::{self, OwnMob};
 use super::models::{self, Model};
 use super::pack_files::{self, Extra};
+use super::player_moves::{self, Move};
 use super::sounds::{self, Sound};
 use super::zip::Zip;
 use super::{
@@ -372,6 +374,8 @@ pub struct Registry {
     /// By id.
     mobs: Vec<OwnMob>,
     extra: Extra,
+    /// By id.
+    moves: Vec<Move>,
     /// What turns up in each biome with the plugins' mobs among it, once it was asked for.
     own_spawns: OnceLock<Option<Vec<Settings>>>,
     mob_settings: crate::world::dimtype::PerType<Biomes>,
@@ -477,6 +481,11 @@ fn problem(it: &CustomItem) -> Option<String> {
         .or_else(|| texture_problem("texture", &it.texture))
         .or_else(|| super::item_uses::problem(&it.behaviour))
         .or_else(|| super::item_uses::care_problem(it))
+        .or_else(|| {
+            it.in_hand
+                .as_ref()
+                .and_then(|h| in_hand::problem(h, &it.behaviour))
+        })
 }
 
 /// What is wrong with a block a plugin declared, if anything.
@@ -771,6 +780,8 @@ pub struct Declared {
     pub mobs: Vec<(String, super::CustomMob)>,
     /// Files of their own for the packs, and what the companion mod is told (`plugin::pack_files`).
     pub pack_files: Vec<(String, super::PackFile)>,
+    /// For players' bodies (`plugin::player_moves`).
+    pub player_animations: Vec<(String, super::PlayerAnimations)>,
     pub look: Vec<(String, super::LookSetting)>,
 }
 
@@ -788,6 +799,8 @@ pub struct Checked {
     sounds: Vec<Sound>,
     mobs: Vec<OwnMob>,
     extra: Extra,
+    /// By id.
+    moves: Vec<Move>,
     /// What there was no room for, for the owner.
     pub left_out: Vec<String>,
 }
@@ -976,6 +989,7 @@ pub fn check(mut declared: Declared) -> Checked {
         }
     }
     let extra = pack_files::check(declared.pack_files, declared.look);
+    let moves = player_moves::check(declared.player_animations);
     let order = blocks.iter().map(|(id, _)| id.clone()).chain(items.iter().map(|(id, _)| id.clone())).collect();
     // By id, so that ids on the wire, in the block tables and in text do not depend on
     // the order plugins load in.
@@ -1048,7 +1062,7 @@ pub fn check(mut declared: Declared) -> Checked {
         _ => None,
     });
     let sounds = sounds::check(declared.sounds, &mut left_out);
-    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, extra, left_out }
+    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, extra, moves, left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
@@ -1111,6 +1125,7 @@ impl Checked {
             && self.mobs.is_empty()
             && !self.pictures
             && self.extra.is_empty()
+            && self.moves.is_empty()
     }
 
     /// Every plugin item (the blocks' items too) and how many fit in a slot.
@@ -1216,7 +1231,7 @@ impl Registry {
         if checked.is_empty() {
             return None;
         }
-        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, extra, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, extra, moves, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -1247,7 +1262,7 @@ impl Registry {
             .map(|(i, (id, src))| {
                 match src {
                     Src::Item(it) => {
-                        let mut art = ItemArt { icon: &it.texture, worn: None, held: None, shield: None };
+                        let mut art = ItemArt { icon: &it.texture, worn: None, held: None, shield: None, in_hand: it.in_hand.as_ref() };
                         match &it.behaviour {
                             super::ItemBehaviour::Armour(a) => art.worn = a.worn.as_ref(),
                             super::ItemBehaviour::Held(h) => art.held = Some(h),
@@ -1274,7 +1289,7 @@ impl Registry {
                         item_of_block[*k] = i;
                         let b = &declared[*k].1;
                         let flat = flat[*k].as_deref();
-                        item_art.push(flat.map(|icon| ItemArt { icon, worn: None, held: None, shield: None }));
+                        item_art.push(flat.map(|icon| ItemArt { icon, worn: None, held: None, shield: None, in_hand: None }));
                         Item {
                             id: id.to_string(),
                             display: b.display_name.trim().to_string(),
@@ -1400,7 +1415,7 @@ impl Registry {
         }
         let mut reg = Registry {
             java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, on_screen, &extra.java),
-            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &categories, &extra.bedrock),
+            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &categories, &moves, &extra.bedrock),
             carrier,
             items,
             categories,
@@ -1411,6 +1426,7 @@ impl Registry {
             sounds,
             mobs,
             extra: extra.packed(),
+            moves,
             own_spawns: OnceLock::new(),
             mob_settings: crate::world::dimtype::PerType::new(),
             by_id,
@@ -1428,12 +1444,22 @@ impl Registry {
     /// The pack Bedrock clients get: none when all that plugins add is for Java (pictures,
     /// skins).
     pub fn bedrock_pack(&self) -> Option<&BedrockPack> {
-        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty() && self.extra.bedrock.is_empty() && mobs::shapes_of(&self.mobs).next().is_none())).then_some(&self.bedrock)
+        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty() && self.extra.bedrock.is_empty() && self.moves.is_empty() && mobs::shapes_of(&self.mobs).next().is_none())).then_some(&self.bedrock)
     }
 
     /// What the companion mod is told of how the world looks (`plugin::pack_files`).
     pub fn look_payload(&self) -> Option<Vec<u8>> {
         self.extra.look_payload()
+    }
+
+    /// The plugins' animations for players, by id.
+    pub fn moves(&self) -> &[Move] {
+        &self.moves
+    }
+
+    /// The place of one among them, by its id (`blades:slash`).
+    pub fn move_named(&self, id: &str) -> Option<usize> {
+        self.moves.binary_search_by(|m| m.id.as_str().cmp(id)).ok()
     }
 
     /// A plugin sound by its id (`gems:chime`).
@@ -1690,7 +1716,7 @@ impl Registry {
     /// Whether two registries hold the same content (a reload found nothing new). The order the
     /// plugins declared it in does not count.
     pub fn same_as(&self, other: &Registry) -> bool {
-        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs && self.extra.look == other.extra.look
+        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs && self.extra.look == other.extra.look && self.moves == other.moves
     }
 
     /// What is not in the packs: how blocks and items behave.
@@ -1983,6 +2009,8 @@ struct ItemArt<'a> {
     held: Option<&'a super::HeldSpec>,
     /// Its picture on the arm, for a shield.
     shield: Option<&'a [u8]>,
+    /// How it lies in a hand, for one that says so.
+    in_hand: Option<&'a super::InHand>,
 }
 
 /// Write into a line of a `blockstates` file how far its model is turned about x and y, and
@@ -2040,19 +2068,35 @@ fn java_pack(
             _ if it.handheld => "minecraft:item/handheld",
             _ => "minecraft:item/generated",
         };
-        let mut model = serde_json::json!({ "type": "minecraft:model", "model": format!("{ns}:item/{name}") });
+        let flat =
+            serde_json::json!({ "type": "minecraft:model", "model": format!("{ns}:item/{name}") });
+        // The model shown in a hand is another one where the item says how it lies there.
+        let display = art
+            .in_hand
+            .map(|h| in_hand::java_display(h, art.held.map(|h| h.pose)));
+        let mut flat_file = |at: &str, picture: &str| {
+            let mut v = serde_json::json!({ "parent": parent, "textures": { "layer0": format!("{ns}:{picture}") } });
+            if let Some(d) = &display {
+                v["display"] = d.clone();
+            }
+            zip.file(&format!("assets/{ns}/models/{at}.json"), &json(v));
+            serde_json::json!({ "type": "minecraft:model", "model": format!("{ns}:{at}") })
+        };
+        let mut model = match art.in_hand {
+            Some(h) => {
+                let own = format!("item/hand/{name}");
+                let icon = format!("item/{name}");
+                flat_file(&own, if h.texture.is_some() { &own } else { &icon })
+            }
+            None => flat.clone(),
+        };
         let stages = art.held.map_or(&[][..], |h| &h.stages);
         if !stages.is_empty() {
             // As vanilla's bow: other models by how long it has been in use.
             let mut entries = Vec::new();
             for (i, s) in stages.iter().enumerate() {
                 let at = format!("item/held/{name}_{i}");
-                zip.file(&format!("assets/{ns}/textures/{at}.png"), &s.texture);
-                zip.file(
-                    &format!("assets/{ns}/models/{at}.json"),
-                    &json(serde_json::json!({ "parent": parent, "textures": { "layer0": format!("{ns}:{at}") } })),
-                );
-                entries.push(serde_json::json!({ "threshold": s.after as f32, "model": { "type": "minecraft:model", "model": format!("{ns}:{at}") } }));
+                entries.push(serde_json::json!({ "threshold": s.after as f32, "model": flat_file(&at, &at) }));
             }
             model = serde_json::json!({
                 "type": "minecraft:condition",
@@ -2060,6 +2104,18 @@ fn java_pack(
                 "on_false": model,
                 "on_true": { "type": "minecraft:range_dispatch", "property": "minecraft:use_duration", "entries": entries, "fallback": model },
             });
+        }
+        for (i, s) in stages.iter().enumerate() {
+            zip.file(
+                &format!("assets/{ns}/textures/item/held/{name}_{i}.png"),
+                &s.texture,
+            );
+        }
+        if let Some(h) = art.in_hand {
+            model = in_hand::java_item(flat, model);
+            if let Some(png) = &h.texture {
+                zip.file(&format!("assets/{ns}/textures/item/hand/{name}.png"), png);
+            }
         }
         if let Some(png) = art.shield {
             model = super::shields::java_item(ns, name);
@@ -2330,6 +2386,7 @@ fn bedrock_pack(
     added_sounds: &[Sound],
     own_mobs: &[OwnMob],
     categories: &[Category],
+    moves: &[Move],
     own_files: &BTreeMap<String, Vec<u8>>,
 ) -> BedrockPack {
     let mut lang = String::new();
@@ -2354,8 +2411,36 @@ fn bedrock_pack(
             files.push((format!("{path}.png"), png.to_vec()));
             files.push((format!("attachables/{}.json", it.icon), json(super::shields::bedrock_attachable(&it.id, &path))));
         }
-        if let Some(super::item_uses::Kind::Armour(piece, look)) = it.uses.as_ref().map(|u| u.kind) {
-            files.push((format!("attachables/{}.json", it.icon), json(super::item_uses::bedrock_attachable(&it.id, piece, look, worn.as_ref().map(|(path, _)| path.as_str())))));
+        // (A drawn bow is held as the game holds a flat item: its arms know no other.)
+        let drawn = art
+            .held
+            .is_some_and(|h| matches!(h.pose, super::HeldPose::Bow | super::HeldPose::Crossbow));
+        if let Some(h) = art.in_hand.filter(|_| !drawn) {
+            let mut path = format!("textures/items/{ns}/{name}");
+            if let Some(png) = &h.texture {
+                path = format!("textures/items/{ns}/hand/{name}");
+                files.push((format!("{path}.png"), png.clone()));
+            }
+            in_hand::bedrock_files(
+                &it.id,
+                &it.icon,
+                h,
+                &path,
+                h.texture.as_deref().unwrap_or(art.icon),
+                &mut files,
+            );
+        }
+        if let Some(super::item_uses::Kind::Armour(piece, look)) = it.uses.as_ref().map(|u| u.kind)
+        {
+            files.push((
+                format!("attachables/{}.json", it.icon),
+                json(super::item_uses::bedrock_attachable(
+                    &it.id,
+                    piece,
+                    look,
+                    worn.as_ref().map(|(path, _)| path.as_str()),
+                )),
+            ));
         }
     }
     if !atlas.is_empty() {
@@ -2464,6 +2549,7 @@ fn bedrock_pack(
         shape.bedrock_files(&mut files);
     }
     sounds::bedrock_files(added_sounds, &mut files);
+    player_moves::bedrock_files(moves, &mut files);
     files.push(("texts/en_US.lang".into(), lang.into_bytes()));
     let made = files.iter().map(|(path, _)| path.clone()).collect();
     files.extend(pack_files::beside("Bedrock", own_files, &made).into_iter().map(|(path, data)| (path.clone(), data.clone())));
@@ -2726,6 +2812,17 @@ pub mod tests {
             let yard = yard.into_iter().chain([yard_pad, yard_plate, yard_scale, yard_rail, yard_booster, yard_detector]);
             let blocks = [planks, stone, krate, window, shaft, step, axle, herb, bin].into_iter().chain(yard);
             let declared = Declared {
+                player_animations: vec![(
+                    "flint_test".into(),
+                    crate::plugin::PlayerAnimations {
+                        file: r#"{"animations":{
+                            "bow":{"animation_length":0.25,"bones":{"waist":{"rotation":{"0.0":[0,0,0],"0.1":[40,0,0]}}}},
+                            "guard":{"loop":true,"bones":{"leftArm":{"rotation":[-90,0,0]}}}
+                        }}"#
+                        .into(),
+                        instead: vec![],
+                    },
+                )],
                 items: vec![("flint_test".into(), shard)],
                 blocks: blocks.map(|b| ("flint_test".to_string(), b)).collect(),
                 icons: Vec::new(),
@@ -2777,6 +2874,7 @@ pub mod tests {
             behaviour: crate::plugin::ItemBehaviour::Plain,
             repaired_by: None,
             enchanting: None,
+            in_hand: None,
         }
     }
 
@@ -2810,6 +2908,91 @@ pub mod tests {
 
     fn parsed(files: &[(String, Vec<u8>)], name: &str) -> serde_json::Value {
         serde_json::from_slice(file(files, name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+
+    #[test]
+    fn an_item_is_held_the_way_it_says() {
+        use crate::plugin::{InHand, ItemBehaviour, ToolKind, ToolSpec, ToolTier};
+        let sword = ToolSpec {
+            kind: ToolKind::Sword,
+            tier: ToolTier::Iron,
+            durability: None,
+            attack_damage: None,
+            attack_speed: None,
+            swing: None,
+        };
+        let big = |texture| CustomItem {
+            behaviour: ItemBehaviour::Tool(sword.clone()),
+            in_hand: Some(InHand {
+                texture,
+                size: 2.0,
+                grip: 0.1,
+                lean: 0.0,
+            }),
+            ..item("claymore", "Claymore")
+        };
+        let reg = build(
+            vec![
+                ("gems".to_string(), big(Some(png(32, [9, 9, 9, 255])))),
+                ("gold".to_string(), big(None)),
+            ],
+            900,
+        )
+        .expect("content");
+        let java = super::super::zip::read(&reg.java.zip);
+        let model = &parsed(&java, "assets/gems/items/claymore.json")["model"];
+        assert_eq!(model["cases"][0]["model"]["model"], "gems:item/claymore");
+        assert_eq!(model["fallback"]["model"], "gems:item/hand/claymore");
+        let held = parsed(&java, "assets/gems/models/item/hand/claymore.json");
+        assert_eq!(
+            (held["parent"].as_str(), held["textures"]["layer0"].as_str()),
+            (
+                Some("minecraft:item/handheld"),
+                Some("gems:item/hand/claymore")
+            )
+        );
+        assert!(
+            held["display"]["thirdperson_righthand"]["scale"][0]
+                .as_f64()
+                .unwrap()
+                > 1.6
+        );
+        assert_eq!(
+            parsed(&java, "assets/gold/models/item/hand/claymore.json")["textures"]["layer0"],
+            "gold:item/claymore"
+        );
+        file(&java, "assets/gems/textures/item/hand/claymore.png");
+        let bedrock = super::super::zip::read(&reg.bedrock.zip);
+        let hand = &parsed(&bedrock, "attachables/flint_gems_claymore.json")["minecraft:attachable"]
+            ["description"];
+        assert_eq!(
+            (
+                hand["identifier"].as_str(),
+                hand["textures"]["default"].as_str()
+            ),
+            (
+                Some("gems:claymore"),
+                Some("textures/items/gems/hand/claymore")
+            )
+        );
+        assert_eq!(
+            parsed(&bedrock, "models/entity/flint_gems_claymore.geo.json")["minecraft:geometry"][0]
+                ["description"]["texture_width"],
+            32
+        );
+        let bad = CustomItem {
+            in_hand: Some(InHand {
+                texture: None,
+                size: 9.0,
+                grip: 0.1,
+                lean: 0.0,
+            }),
+            ..item("tree", "Tree")
+        };
+        assert!(
+            build(vec![("gems".to_string(), bad)], 900).is_none(),
+            "nobody can hold that"
+        );
     }
 
     #[test]

@@ -92,6 +92,45 @@ fn plugins_may_keep_players_where_they_are() {
 }
 
 #[test]
+fn plugins_hear_of_blows() {
+    let Some((mut s, id, mut rx)) = heralded("news-swing") else {
+        return;
+    };
+    let pig = s.summon("pig", [0.5, -60.0, 2.0]).unwrap();
+    s.players.get_mut(&id).unwrap().attack_ticker = 100;
+    // A Java client says that its arm swung after each blow.
+    s.handle(ToGame::Attack { id, target: pig });
+    s.handle(ToGame::Swing { id, reset: true });
+    assert_eq!(
+        told(&mut s, &mut rx),
+        ["p1000 strikes at a pig (100% ready)"]
+    );
+    s.tick += 2;
+    s.players.get_mut(&id).unwrap().attack_ticker = 2;
+    s.handle(ToGame::Swing { id, reset: true });
+    assert_eq!(
+        told(&mut s, &mut rx),
+        ["p1000 strikes at nobody (50% ready)"]
+    );
+    // Digging is no blow, and neither is an arm that only moves.
+    s.handle(ToGame::Dig {
+        id,
+        action: Dig::Start,
+        x: 0,
+        y: -61,
+        z: 1,
+        face: 1,
+        seq: 0,
+    });
+    s.handle(ToGame::Swing { id, reset: true });
+    s.handle(ToGame::SwingFor {
+        id,
+        source: "interact",
+    });
+    assert!(told(&mut s, &mut rx).is_empty());
+}
+
+#[test]
 fn plugins_hear_of_slots_levels_and_advancements() {
     let Some((mut s, id, mut rx)) = heralded("news-slots") else { return };
     s.handle(ToGame::SelectSlot { id, slot: 4 });

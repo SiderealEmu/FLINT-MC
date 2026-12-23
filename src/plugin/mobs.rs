@@ -251,6 +251,7 @@ pub fn check(declared: Vec<(String, CustomMob)>, left_out: &mut Vec<String>) -> 
                         behaviour: ItemBehaviour::Plain,
                         repaired_by: None,
                         enchanting: None,
+                        in_hand: None,
                     },
                 )),
             }

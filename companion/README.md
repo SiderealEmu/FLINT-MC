@@ -15,7 +15,10 @@ plugins add, through the resource pack the server sends. With the mod, those blo
 - glowing blocks are lit by the game itself (without the mod the server keeps sending
   their light);
 - see-through blocks let no leaves fall and drip no rain (without the mod the game takes
-  them for leaves).
+  them for leaves);
+- players move in the **animations** the server's plugins have for them, such as a blow with a
+  great sword or a roll, on others and on the player's own body and hand (without the mod the game
+  shows the nearest movement it knows).
 
 A server can also give the world a **look** of its own: sunlight with shadows, a sky and mist in
 its colours, water, metal that shines. That part needs [Iris](https://modrinth.com/mod/iris) (see
@@ -58,6 +61,8 @@ same jar from the same sources every time. CI builds it on every change to this 
 
 ## How it works
 
+### Plugin blocks
+
 While a Java player joins, a Flint server whose plugins add blocks sends a configuration
 custom payload on the channel `flint:blocks` (a game without the mod has no codec for it
 and drops it unread). The table holds the version, the number of blocks, and
@@ -86,6 +91,17 @@ Those of them past what Java has room for look like vanilla's and are not
 in the table: the server does the digging of those for every player. A table of a newer version than the mod
 knows is skipped and not answered, so an old mod on a newer server just leaves the player
 with the no-mod behaviour.
+
+### Animations
+
+The animations come while joining too, on `flint:animations` (`plugin::player_moves` on the server
+writes it, `MovesPayload` reads it): the version (1), how many there are, and of each its length in
+seconds (float), its end (byte: 0 over, 1 stays, 2 begins again) and its bones. A bone is its number
+(byte: `root`, `waist`, `head`, `rightArm`, `leftArm`, `rightLeg`, `leftLeg`, `view`) and the moments of
+its turn (degrees) and of its place (sixteenths of a block): when (float), three floats as it is come
+to, three as it is left, and whether it goes there in a curve (boolean). The mod answers on
+`flint:animated` with the version. From then on the server sends `flint:animate` with an entity and
+the place of an animation in that list, or -1 when it is done, instead of a movement of the game's.
 
 ## The server's look
 

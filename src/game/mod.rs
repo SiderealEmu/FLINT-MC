@@ -548,6 +548,9 @@ pub enum Event {
     /// A player started or stopped a riptide spin attack (living entity flag 4; Bedrock
     /// DAMAGE_NEARBY_MOBS, as Geyser maps it).
     SpinAttack { id: i32, on: bool },
+    /// A player's body begins one of the plugins' animations, by its place among them
+    /// (`plugin::player_moves`), or is done with it (None).
+    PlayerMove { id: i32, play: Option<usize> },
     /// A held or worn item broke (`slot`: 0 main hand, 1 offhand, 2..=5 feet..head).
     ItemBroke { id: i32, slot: u8 },
     /// Another player came into view, or bodies the client has went out of it

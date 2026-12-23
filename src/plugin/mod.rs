@@ -25,6 +25,7 @@ pub mod db;
 pub mod doors;
 pub mod fences;
 pub mod flats;
+pub mod in_hand;
 pub mod item_uses;
 pub mod land;
 mod lists;
@@ -37,6 +38,7 @@ mod older;
 pub mod pack_files;
 pub mod perms;
 pub mod pictures;
+pub mod player_moves;
 pub mod recipes;
 mod runtime;
 pub mod shapes;
@@ -314,10 +316,11 @@ pub enum Ev {
     ShieldBlock,
     PlatePress,
     WeatherChange,
+    Blow,
 }
 
 /// Every event there is: up to the last one of the list.
-pub const ALL_EVENTS: u128 = (Ev::WeatherChange.bit() << 1) - 1;
+pub const ALL_EVENTS: u128 = (Ev::Blow.bit() << 1) - 1;
 
 impl Ev {
     pub const fn bit(self) -> u128 {
@@ -624,7 +627,8 @@ pub trait Host {
     fn spin_model(&mut self, id: i32, axis: ModelAxis, degrees: f32) -> Result<(), String> {
         Err("not supported".into())
     }
-    /// Have a mob with a shape play one of its animations, or stop that (None).
+    /// Have a mob with a shape play one of its animations, or a player one of the plugins'
+    /// (`blades:slash`), or stop that (None).
     fn play_animation(&mut self, id: i32, name: Option<&str>) -> Result<(), String> {
         Err("not supported".into())
     }
@@ -914,6 +918,7 @@ pub enum News {
     Wake(Player, BlockPos),
     /// The slot they turned to, and the one before.
     HoldSlot(Player, u32, u32),
+    Blow(Player, Blow),
     /// Their new level, and the one before.
     Level(Player, u32, u32),
     /// What they made, and the recipe's id.
@@ -936,7 +941,7 @@ impl News {
     /// Whose doing it was: nobody hears of someone who is gone.
     pub fn player(&self) -> Option<i32> {
         match self {
-            News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) | News::Menu(p, ..) => Some(p.id),
+            News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Blow(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) | News::Menu(p, ..) => Some(p.id),
             News::Trade(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
             News::Breed { .. } | News::Dismount(..) => None,
         }
@@ -1110,6 +1115,12 @@ pub struct Plugins {
     pub contents: std::collections::BTreeSet<(crate::world::dim::Dim, [i32; 3])>,
     /// Models that spin, by entity id (ticked in id order).
     pub spinning: std::collections::BTreeMap<i32, Spin>,
+    /// Animations players' bodies are playing, by their ids: which of `player_moves`, and the
+    /// tick it is over (None: when a plugin says so).
+    pub playing: std::collections::BTreeMap<i32, (usize, Option<u64>)>,
+    /// The tick each player last struck at somebody: the swing told of right after is that
+    /// blow's.
+    pub struck: HashMap<i32, u64>,
     /// Moving structures that got to where they were sent, for `on-structure-arrive`.
     pub arrived: Vec<(crate::world::dim::Dim, i32)>,
     /// Cracks plugins show on blocks their machines dig, the oldest first.

@@ -54,6 +54,47 @@ fn log_in(s: &mut Sim, name: &str) -> (i32, Vec<i32>, Rx) {
 }
 
 #[test]
+fn a_player_plays_an_animation_until_it_is_over() {
+    let _content = crate::plugin::content::tests::with_test_blocks();
+    let mut s = sim("pp_moves");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let mut told = |s: &mut Sim| {
+        s.plugin_tick();
+        s.tick += 1;
+        drain(&mut rx)
+            .iter()
+            .filter_map(|e| {
+                if let Event::PlayerMove { id, play } = &**e {
+                    Some((*id, play.is_some()))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    told(&mut s);
+    assert!(
+        Host::play_animation(&mut *s, id, Some("flint_test:hop"))
+            .unwrap_err()
+            .contains("no animation")
+    );
+    Host::play_animation(&mut *s, id, Some("flint_test:bow")).unwrap();
+    // It takes a quarter of a second.
+    let seen: Vec<_> = (0..8).map(|_| told(&mut s)).collect();
+    assert_eq!(
+        (seen[0].as_slice(), seen[5].as_slice(), seen.concat().len()),
+        (&[(id, true)][..], &[(id, false)][..], 2),
+        "{seen:?}"
+    );
+    // This one goes on until it is stopped.
+    Host::play_animation(&mut *s, id, Some("flint_test:guard")).unwrap();
+    assert_eq!((0..40).map(|_| told(&mut s).len()).sum::<usize>(), 1);
+    Host::play_animation(&mut *s, id, None).unwrap();
+    Host::play_animation(&mut *s, id, None).unwrap();
+    assert_eq!(told(&mut s), [(id, false)], "said once");
+}
+
+#[test]
 fn flight_lifts_survival_players_and_softens_their_falls() {
     let mut s = sim("pp_flight");
     let (id, mut rx) = join(&mut s, [0.5, -40.0, 0.5]);

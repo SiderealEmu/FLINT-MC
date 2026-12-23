@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.59.0;
+package flint:plugin@0.60.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -618,6 +618,26 @@ interface types {
         /// armour or a shield takes those of vanilla's; anything else that wears down takes Unbreaking,
         /// Mending and Curse of Vanishing from books, as a brush does; the rest take none.
         enchanting: option<enchanting>,
+        /// How it lies in a hand. None: as an item of its size does, a tool upright and
+        /// anything else flat. Not for armour and shields.
+        in-hand: option<in-hand>,
+    }
+
+    /// How an item lies in the hand of whoever holds it: larger than the game's own, for a
+    /// greatsword or a pole, or with another picture than in a slot. It is held upright like a
+    /// sword: the picture shows it from the lower left (the grip) to the upper right.
+    record in-hand {
+        /// The picture in the hand, a PNG as `texture` is. None: the same as in a slot.
+        texture: option<list<u8>>,
+        /// How large it is next to one of the game's swords, 0.25 to 4. Whoever holds it sees it
+        /// less large through their own eyes, so that it does not hide what they look at.
+        size: f32,
+        /// Where the hand holds it, from the picture's lower left corner (0) to its upper right
+        /// one (1). The game's swords are held at 0.2, a pole is at 0.4 or so.
+        grip: f32,
+        /// How far it leans forward from there, 0 to 90 degrees: 0 as a sword, which stands
+        /// across the arm, 80 a lance, which goes on where the arm ends.
+        lean: f32,
     }
 
     /// How an item takes enchantments.
@@ -802,6 +822,25 @@ interface types {
         /// Full-strength hits per second, 0.1 to 20. None: the vanilla tool's
         /// (sword: 1.6, pickaxe: 1.2).
         attack-speed: option<f32>,
+        /// How the arm moves for a blow with it. None: the game's usual blow in 6 ticks.
+        /// Bedrock has one blow for everything.
+        swing: option<arm-motion>,
+    }
+
+    /// How an arm moves for a blow.
+    record arm-motion {
+        kind: arm-motion-kind,
+        /// How long it takes, 1 to 100.
+        ticks: u8,
+    }
+
+    enum arm-motion-kind {
+        /// From above, as with a sword or an axe.
+        whack,
+        /// Straight ahead, as with a spear.
+        stab,
+        /// The arm keeps still, for a weapon whose blows are all animations of the plugin's own.
+        still,
     }
 
     /// Where an armour piece is worn.
@@ -1675,6 +1714,45 @@ interface types {
         contents: list<u8>,
     }
 
+    /// Animations for players' bodies (`server.play-animation`). Bedrock players and Java
+    /// players with the companion mod see them, on themselves as well (from outside, and with a
+    /// `view` bone, on Java, also through their own eyes).
+    record player-animations {
+        /// The text of an animation file as Blockbench exports it for a *Bedrock Entity*
+        /// (`.animation.json`), with any number of animations. They are played by the last word
+        /// of their names. The bones are those of the game's player: `root` (the whole body,
+        /// round the feet), `waist` (all above the hips), `head`, `rightArm`, `leftArm`,
+        /// `rightLeg`, `leftLeg`, and `view`: the right hand and its item as the player sees
+        /// them through their own eyes. A bone stands as the animation says, whatever the
+        /// player does meanwhile; only the head goes on looking where the player looks, turned
+        /// by that much more. Bones an animation does not name are left alone. Only numbers are
+        /// read, no formulas, and of a bone its `rotation` and `position`.
+        file: string,
+        /// What a Java player without the companion mod sees in place of an animation, by its
+        /// name. Of those not named they see nothing.
+        instead: list<tuple<string, plain-move>>,
+    }
+
+    /// Movements every Java game knows.
+    enum plain-move {
+        /// A blow from above with the right arm.
+        whack,
+        /// A thrust with the right arm.
+        stab,
+        /// The body goes flat and spins, as with a Riptide trident, for as long as the
+        /// animation takes. Unlike with the trident it hits nobody.
+        spin,
+    }
+
+    /// A blow of a player's arm.
+    record blow {
+        /// Whom it struck: what the player clicked on, in reach.
+        target: option<entity>,
+        /// How far the weapon had recharged when it was swung, 0.0 to 1.0. Always 1.0 where
+        /// the server's rules have no attack cooldown.
+        charge: f32,
+    }
+
     /// Something about how the world looks, for Java players with the Flint companion mod
     /// (`companion/README.md` lists what it knows): `sun.strength` = `3.0`.
     record look-setting {
@@ -1722,6 +1800,8 @@ interface types {
         pack-files: list<pack-file>,
         /// How the world looks, for the companion mod. A game without it is told nothing.
         look: list<look-setting>,
+        /// Animations for players' bodies (`server.play-animation`).
+        player-animations: list<player-animations>,
     }
 
     // ----- words and names -----
@@ -2996,8 +3076,10 @@ interface server {
     /// `attack` or `hurt` it would play. One that does not loop is over at its end; others go
     /// on until `stop-animation` or another one. Fails for an entity with no shape and for an
     /// animation it does not have.
+    ///
+    /// A player plays one of the plugin's `player-animations`.
     play-animation: func(entity: s32, name: string) -> result<_, string>;
-    /// Stop what `play-animation` began. Fails for an entity with no shape.
+    /// Stop what `play-animation` began. Fails for a mob with no shape.
     stop-animation: func(entity: s32) -> result<_, string>;
 
     // ----- blocks -----
@@ -3332,7 +3414,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, socket-event, announcement, teleport-cause, weather, structure-click};
+    use types.{blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, socket-event, announcement, teleport-cause, weather, structure-click};
 
     // ----- players coming and going -----
 
@@ -3417,6 +3499,9 @@ interface events {
     /// A player turned to another slot of their hotbar (0 to 8). The item they now hold is that
     /// slot of `inventory`.
     on-hold-slot: func(player: player, slot: u32, was: u32) -> outcome;
+    /// A player swung their arm at somebody or at nothing. (Not for digging or using a block or
+    /// an item.) What it did is done: `on-entity-damage` and `on-damage` came before.
+    on-blow: func(player: player, swing: blow) -> outcome;
     /// A player's experience level changed. Told once a tick.
     on-level-change: func(player: player, level: u32, was: u32) -> outcome;
     /// A player is about to get hungrier: `food` is what they would have left. Can be cancelled.

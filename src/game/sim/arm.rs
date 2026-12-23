@@ -48,6 +48,12 @@ impl Motion {
         if stack.is_empty() {
             return Motion::default();
         }
+        if let Some((kind, ticks)) = crate::plugin::item_uses::swing(stack) {
+            return Motion {
+                kind,
+                ticks: ticks as i32,
+            };
+        }
         Motion::of(stack, "attack_animation").unwrap_or_else(|| match spear() {
             0 => Motion::default(),
             ticks => Motion { kind: 2, ticks },

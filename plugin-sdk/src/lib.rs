@@ -65,8 +65,8 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{
-    BlockClick, Click, CreativeTab, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemInfo, ItemUse,
-    LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, PackEdition, PackFile, RecipeInfo, RecipePlace, ScorePlace, ServerList,
+    ArmMotion, ArmMotionKind, Blow, BlockClick, Click, CreativeTab, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemUse,
+    LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, PackEdition, PackFile, PlainMove, PlayerAnimations, RecipeInfo, RecipePlace, ScorePlace, ServerList,
     Shot, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause,
     TextColour, WorldGround,
 };
@@ -101,8 +101,8 @@ pub mod prelude {
         Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{
-        BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
-        Objective, PressedBy, ScorePlace, ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour,
+        ArmMotionKind, Blow, BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
+        Objective, PlainMove, PressedBy, ScorePlace, ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour,
     };
     pub use crate::{block_property, db, http, permission, stash};
 }
@@ -290,6 +290,11 @@ pub trait Plugin: 'static {
     }
     /// A player turned to another slot of their hotbar (0 to 8).
     fn on_hold_slot(&mut self, player: Player, slot: u32, was: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player swung their arm at somebody or at nothing (not for digging or using something).
+    /// What the blow did is done by then.
+    fn on_blow(&mut self, player: Player, swing: Blow) -> Outcome {
         Outcome::Unhandled
     }
     /// A player's experience level changed.
@@ -1268,7 +1273,8 @@ impl Entity {
 
 impl Content {
     /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land`,
-    /// `world_file`, `sound`, `mob`, `java_file`, `bedrock_file` and `look`.
+    /// `world_file`, `sound`, `mob`, `java_file`, `bedrock_file`, `look` and
+    /// `player_animations`.
     pub fn new() -> Content {
         Content {
             items: Vec::new(),
@@ -1284,6 +1290,7 @@ impl Content {
             mobs: Vec::new(),
             pack_files: Vec::new(),
             look: Vec::new(),
+            player_animations: Vec::new(),
         }
     }
     /// A file in the resource pack of Java players, by its path below `assets/`
@@ -1301,6 +1308,16 @@ impl Content {
     /// Something about how the world looks, for Java players with the companion mod.
     pub fn look(mut self, name: &str, value: impl std::fmt::Display) -> Content {
         self.look.push(LookSetting { name: name.into(), value: value.to_string() });
+        self
+    }
+    /// Animations for players' bodies, to play with `server::play_animation`: the text of a file
+    /// as Blockbench exports it for a Bedrock entity (`include_str!`), and what a Java player
+    /// without the companion mod sees in place of some of them, by name.
+    pub fn player_animations(mut self, file: &str, instead: &[(&str, PlainMove)]) -> Content {
+        self.player_animations.push(PlayerAnimations {
+            file: file.into(),
+            instead: instead.iter().map(|(n, m)| (n.to_string(), *m)).collect(),
+        });
         self
     }
     /// A data pack file, by its path below `data/` (`gems/worldgen/biome/cave.json`). It
@@ -2430,6 +2447,7 @@ impl CustomItem {
             behaviour: ItemBehaviour::Plain,
             repaired_by: None,
             enchanting: None,
+            in_hand: None,
         }
     }
     /// Food or drink: `.food(FoodSpec::new(5, 6.0))` eats like bread.
@@ -2471,6 +2489,37 @@ impl CustomItem {
     pub fn handheld(mut self) -> CustomItem {
         self.handheld = true;
         self
+    }
+    /// How large it is in the hand next to one of the game's swords (0.25 to 4), as for a
+    /// greatsword or a pole.
+    pub fn size_in_hand(mut self, size: f32) -> CustomItem {
+        self.in_hand_look().size = size;
+        self
+    }
+    /// Where the hand holds it, from the picture's lower left corner (0) to its upper right one
+    /// (1). A sword is held at 0.2, unless you say so.
+    pub fn grip(mut self, grip: f32) -> CustomItem {
+        self.in_hand_look().grip = grip;
+        self
+    }
+    /// How far it leans forward, 0 to 90 degrees: 0 as a sword does, 80 as a lance that goes on
+    /// where the arm ends.
+    pub fn lean(mut self, degrees: f32) -> CustomItem {
+        self.in_hand_look().lean = degrees;
+        self
+    }
+    /// Another picture in the hand than in a slot, a PNG as the item's own is.
+    pub fn texture_in_hand(mut self, texture: &[u8]) -> CustomItem {
+        self.in_hand_look().texture = Some(texture.to_vec());
+        self
+    }
+    fn in_hand_look(&mut self) -> &mut InHand {
+        self.in_hand.get_or_insert(InHand {
+            texture: None,
+            size: 1.0,
+            grip: 0.2,
+            lean: 0.0,
+        })
     }
     /// Shimmers like an enchanted item.
     pub fn glint(mut self) -> CustomItem {
@@ -2527,7 +2576,7 @@ impl ToolSpec {
     /// A tool of this kind like vanilla's of this tier: how fast it digs, what it gets
     /// drops from, its durability, damage and enchantability.
     pub fn new(kind: ToolKind, tier: ToolTier) -> ToolSpec {
-        ToolSpec { kind, tier, durability: None, attack_damage: None, attack_speed: None }
+        ToolSpec { kind, tier, durability: None, attack_damage: None, attack_speed: None, swing: None }
     }
     /// Uses before it breaks (1 to 65535).
     pub fn durability(mut self, uses: u16) -> ToolSpec {
@@ -2542,6 +2591,11 @@ impl ToolSpec {
     /// Full-strength hits per second (a sword: 1.6).
     pub fn attack_speed(mut self, per_second: f32) -> ToolSpec {
         self.attack_speed = Some(per_second);
+        self
+    }
+    /// How the arm moves for a blow with it, and for how many ticks (1 to 100).
+    pub fn swing(mut self, kind: ArmMotionKind, ticks: u8) -> ToolSpec {
+        self.swing = Some(ArmMotion { kind, ticks });
         self
     }
 }
@@ -3798,6 +3852,9 @@ pub mod rt {
         }
         fn on_hold_slot(player: Player, slot: u32, was: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_hold_slot(player, slot, was))
+        }
+        fn on_blow(player: Player, swing: Blow) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_blow(player, swing))
         }
         fn on_level_change(player: Player, level: u32, was: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_level_change(player, level, was))

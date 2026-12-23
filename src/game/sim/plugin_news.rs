@@ -34,6 +34,7 @@ impl Sim {
             self.with_plugins(|rt, h| match &news {
                 News::Wake(p, bed) => rt.on_wake(h, p, *bed),
                 News::HoldSlot(p, slot, was) => rt.on_hold_slot(h, p, *slot, *was),
+                News::Blow(p, swing) => rt.on_blow(h, p, swing),
                 News::Level(p, level, was) => rt.on_level_change(h, p, *level, *was),
                 News::Craft(p, item, recipe) => rt.on_craft(h, p, item, recipe),
                 News::Enchant(p, item, levels) => rt.on_enchant(h, p, item, *levels),
@@ -93,6 +94,105 @@ impl Sim {
             && let Some(p) = self.api_player(id)
         {
             self.plugins.news.push(News::HoldSlot(p, slot as u32, was as u32));
+        }
+    }
+
+    /// How far a player's weapon has recharged.
+    pub(super) fn charge_of(&self, id: i32) -> f32 {
+        self.players.get(&id).map_or(0.0, |p| {
+            crate::game::combat::charge(
+                &self.s.combat,
+                p.attack_ticker,
+                p.attr(crate::game::attribute::ATTACK_SPEED),
+            )
+        })
+    }
+
+    /// A player struck at an entity.
+    pub(super) fn plugin_struck(&mut self, id: i32, target: i32, charge: f32) {
+        if self.plugins.subscribed(Ev::Blow) {
+            self.plugins.struck.insert(id, self.tick);
+            self.plugin_swing(id, Some(target), charge);
+        }
+    }
+
+    /// A player's arm swung. A Java client says so after each blow at somebody too, and all the
+    /// while it digs.
+    pub(super) fn plugin_swung_at_nothing(&mut self, id: i32) {
+        if !self.plugins.subscribed(Ev::Blow)
+            || self.players.get(&id).is_none_or(|p| p.dig.is_some())
+        {
+            return;
+        }
+        if self
+            .plugins
+            .struck
+            .remove(&id)
+            .is_none_or(|at| self.tick > at + 1)
+        {
+            self.plugin_swing(id, None, self.charge_of(id));
+        }
+    }
+
+    /// Have a player's body play one of the plugins' animations, or stop it.
+    pub(super) fn play_move(&mut self, id: i32, name: Option<&str>) -> Result<(), String> {
+        let play = match name {
+            None => None,
+            Some(name) => {
+                let there =
+                    crate::plugin::content::get().and_then(|c| Some((c.move_named(name)?, c)));
+                let (at, c) = there
+                    .ok_or_else(|| format!("there is no animation for players called {name}"))?;
+                Some((at, c.moves()[at].ticks().map(|t| self.tick + t as u64)))
+            }
+        };
+        match play {
+            Some(play) => _ = self.plugins.playing.insert(id, play),
+            None if self.plugins.playing.remove(&id).is_none() => return Ok(()),
+            None => {}
+        }
+        self.broadcast(Event::PlayerMove {
+            id,
+            play: play.map(|p| p.0),
+        });
+        Ok(())
+    }
+
+    /// Animations of players that are over.
+    pub(super) fn plugin_moves_tick(&mut self) {
+        let over: Vec<i32> = self
+            .plugins
+            .playing
+            .iter()
+            .filter(|(id, (_, until))| {
+                until.is_some_and(|t| t <= self.tick) || !self.players.contains_key(id)
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        for id in over {
+            self.plugins.playing.remove(&id);
+            if self.players.contains_key(&id) {
+                self.enter_player(id);
+                self.broadcast(Event::PlayerMove { id, play: None });
+            }
+        }
+    }
+
+    /// A player swung their arm, at `target` or at nothing, with this much of the recharge done.
+    pub(super) fn plugin_swing(&mut self, id: i32, target: Option<i32>, charge: f32) {
+        if !self.plugins.subscribed(Ev::Blow)
+            || self
+                .players
+                .get(&id)
+                .is_none_or(|p| p.dead || p.gamemode == 3)
+        {
+            return;
+        }
+        let target = target.and_then(|t| self.api_entity(t));
+        if let Some(p) = self.api_player(id) {
+            self.plugins
+                .news
+                .push(News::Blow(p, pl::Blow { target, charge }));
         }
     }
 
