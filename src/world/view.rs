@@ -18,13 +18,20 @@ pub struct View {
     pub radius: i32,
     /// Java's shape (vanilla's `ChunkTrackingView`), else a square.
     pub java: bool,
+    /// How far the player sees, chunks as seen from afar included (`world::far`).
+    pub far: i32,
 }
 
 impl View {
     /// What a Java player with this view distance has: one chunk further than it, as the client
     /// only draws a chunk that has its neighbours, with the corners rounded off.
     pub fn java(center: ChunkPos, radius: i32) -> View {
-        View { center, radius, java: true }
+        View { center, radius, java: true, far: radius }
+    }
+
+    /// The same view for a player who sees `far` chunks, those past `radius` from afar.
+    pub fn seeing(self, far: i32) -> View {
+        View { far: far.max(self.radius), ..self }
     }
 
     /// Whether `p` is in the view or at most `margin` chunks outside it.
@@ -72,7 +79,13 @@ impl Viewer {
     /// The player is sent the chunks within `radius` of `center` in `world` from now on (and
     /// no longer those of the view named before). Call it before asking for the chunks.
     pub fn look(&mut self, world: &Arc<World>, center: ChunkPos, radius: i32) {
-        self.see(world, View { center, radius, java: false });
+        self.look_far(world, center, radius, radius);
+    }
+
+    /// `look` for a player who is shown chunks as far as `far`, those past `radius` as they
+    /// look from afar.
+    pub fn look_far(&mut self, world: &Arc<World>, center: ChunkPos, radius: i32, far: i32) {
+        self.see(world, View { center, radius, java: false, far }.seeing(far));
     }
 
     /// `look` for a view of any shape.

@@ -7,14 +7,25 @@
 //! is made as always and replaces the surface chunk on that player's screen.
 //!
 //! A chunk that exists for real (loaded, or saved by an earlier visit) is shown as it is,
-//! so what players built is seen from afar too.
+//! so what players built is seen from afar too. Of a saved one only what can be seen from
+//! outside is kept (`hollow`).
+//!
+//! A view of 96 chunks has 29,000 of them, so each is kept small: compressed once its packet
+//! is made, and without the packet when nobody has been sent it for a while.
 
 use super::encode::{BedrockChunk, JavaChunk};
 use super::pipeline::{self, Pipeline};
-use super::{Chunk, ChunkPos, World, packing};
-use parking_lot::Mutex;
+use super::stow::Keep;
+use super::{Chunk, ChunkPos, World, hollow, packing};
+use parking_lot::{Mutex, RwLock};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// The most chunks a player can be shown: what Bedrock's game goes up to on a PC.
+pub const MAX_VIEW: u32 = 96;
+/// How long after a player has gone (seconds) the chunks they saw are kept for their return.
+const GONE_SECS: u32 = 30;
 
 /// How far real chunks and surface chunks reach (the `[far_terrain]` settings).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,9 +38,17 @@ pub struct FarOptions {
 
 /// What a player beyond `real_distance` is sent for one chunk.
 struct FarChunk {
-    chunk: Arc<Chunk>,
-    java: OnceLock<Arc<JavaChunk>>,
-    bedrock: OnceLock<Arc<BedrockChunk>>,
+    chunk: Keep,
+    java: RwLock<Option<Arc<JavaChunk>>>,
+    bedrock: RwLock<Option<Arc<BedrockChunk>>>,
+    /// When one of the two was last asked for.
+    sent: AtomicU32,
+}
+
+impl FarChunk {
+    fn new(chunk: Chunk, now: u32) -> Arc<FarChunk> {
+        Arc::new(FarChunk { chunk: Keep::new(Arc::new(chunk)), java: RwLock::new(None), bedrock: RwLock::new(None), sent: AtomicU32::new(now) })
+    }
 }
 
 #[derive(Default)]
@@ -37,15 +56,18 @@ struct State {
     chunks: Mutex<HashMap<ChunkPos, Arc<FarChunk>>>,
     /// Asked of the far pipeline and not delivered yet.
     pending: Mutex<HashSet<ChunkPos>>,
+    /// The world's time in seconds when it was last looked at.
+    now: AtomicU32,
 }
 
 impl pipeline::Host for State {
     fn existing(&self, pos: ChunkPos) -> Option<Chunk> {
-        self.chunks.lock().get(&pos).map(|f| (*f.chunk).clone())
+        let f = self.chunks.lock().get(&pos).cloned();
+        f.map(|f| Arc::unwrap_or_clone(f.chunk.glance()))
     }
 
     fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
-        self.chunks.lock().insert(pos, Arc::new(FarChunk { chunk: Arc::new(chunk), java: OnceLock::new(), bedrock: OnceLock::new() }));
+        self.chunks.lock().insert(pos, FarChunk::new(chunk, self.now.load(Ordering::Relaxed)));
         self.pending.lock().remove(&pos);
     }
 }
@@ -54,8 +76,9 @@ pub(super) struct Far {
     pub opts: FarOptions,
     pipeline: Arc<Pipeline>,
     state: Arc<State>,
-    /// Where players were lately (chunk and the time in seconds), to know what to keep.
-    viewers: Mutex<Vec<(ChunkPos, u32)>>,
+    /// Where players were lately, how far they saw and the time in seconds, to know what to
+    /// keep.
+    viewers: Mutex<Vec<(ChunkPos, i32, u32)>>,
 }
 
 impl Far {
@@ -72,27 +95,25 @@ impl Far {
         self.pipeline.stop();
     }
 
-    /// A player is at `center` now.
-    pub fn viewer(&self, center: ChunkPos, now: u32) {
-        let mut v = self.viewers.lock();
-        v.retain(|(c, _)| *c != center);
-        v.push((center, now));
-    }
-
     /// The real chunk at `pos` changed on disk: what the cache holds of it is out of date.
     pub fn forget(&self, pos: ChunkPos) {
         self.state.chunks.lock().remove(&pos);
     }
 
-    /// Drop what no player can see any more. Returns how many chunks went.
-    pub fn evict(&self, now: u32) -> usize {
-        let centers: Vec<ChunkPos> = {
+    /// Drop what no player can see any more. `views`: where players are now and how far each
+    /// sees. Returns how many chunks went.
+    pub fn evict(&self, views: impl Iterator<Item = (ChunkPos, i32)>, now: u32) -> usize {
+        self.state.now.store(now, Ordering::Relaxed);
+        let seen: Vec<(ChunkPos, i32)> = {
             let mut v = self.viewers.lock();
-            v.retain(|(_, t)| now.saturating_sub(*t) < 30);
-            v.iter().map(|(c, _)| *c).collect()
+            for (c, r) in views {
+                v.retain(|(d, s, _)| *d != c || *s > r);
+                v.push((c, r, now));
+            }
+            v.retain(|(_, _, t)| now.saturating_sub(*t) < GONE_SECS);
+            v.iter().map(|&(c, r, _)| (c, r)).collect()
         };
-        let r = self.opts.view_distance;
-        let near = |p: ChunkPos, extra: i32| centers.iter().any(|c| (p.x - c.x).abs() <= r + extra && (p.z - c.z).abs() <= r + extra);
+        let near = |p: ChunkPos, extra: i32| seen.iter().any(|(c, r)| (p.x - c.x).abs() <= r + extra && (p.z - c.z).abs() <= r + extra);
         let n = {
             let mut chunks = self.state.chunks.lock();
             let before = chunks.len();
@@ -104,6 +125,22 @@ impl Far {
         let mut pending = self.state.pending.lock();
         for p in gone {
             pending.remove(&p);
+        }
+        n
+    }
+
+    /// Compress the chunks nobody has looked into since the last time, and drop the packets
+    /// nobody was sent for `idle` seconds (they are made again when someone wants them).
+    pub fn stow(&self, now: u32, idle: u32) -> usize {
+        self.state.now.store(now, Ordering::Relaxed);
+        let all: Vec<Arc<FarChunk>> = self.state.chunks.lock().values().cloned().collect();
+        let mut n = 0;
+        for f in all {
+            n += f.chunk.stow() as usize;
+            if now.saturating_sub(f.sent.load(Ordering::Relaxed)) >= idle {
+                f.java.write().take();
+                f.bedrock.write().take();
+            }
         }
         n
     }
@@ -143,8 +180,9 @@ impl World {
         }
         // Saved by an earlier visit: show it as it was left, without loading it into the
         // world (it does not tick for someone who only sees it from afar).
-        if let Some(c) = self.load(pos) {
-            let f = Arc::new(FarChunk { chunk: Arc::new(c), java: OnceLock::new(), bedrock: OnceLock::new() });
+        if let Some(mut c) = self.load(pos) {
+            hollow::hollow(&mut c);
+            let f = FarChunk::new(c, self.now());
             far.state.chunks.lock().insert(pos, f.clone());
             return Some(Err(f));
         }
@@ -154,12 +192,31 @@ impl World {
         None
     }
 
+    /// What a player who is far from the chunk is shown of it, once it is made.
+    #[cfg(test)]
+    pub fn seen_from_afar(self: &Arc<Self>, pos: ChunkPos) -> Option<Arc<Chunk>> {
+        self.java_far_ready(pos)?;
+        match self.far_source(pos)? {
+            Ok(l) => Some(l.chunk.glance()),
+            Err(f) => Some(f.chunk.glance()),
+        }
+    }
+
+    /// The blocks of a chunk that is at hand, for the world or for those who see it from afar.
+    pub fn glance(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
+        if let Some(l) = self.loaded(pos) {
+            return Some(l.chunk.glance());
+        }
+        let f = self.far.as_ref()?.state.chunks.lock().get(&pos)?.clone();
+        Some(f.chunk.glance())
+    }
+
     /// Java chunk packet tail for a chunk far from the player, if it is ready.
     pub fn java_far_ready(self: &Arc<Self>, pos: ChunkPos) -> Option<Arc<JavaChunk>> {
         if self.far.is_none() {
             return self.java_chunk_ready(pos);
         }
-        self.packed_far(pos, packing::JAVA_FAR, |l| self.java_encoded(l), |f| f.java.get().cloned())
+        self.packed_far(pos, packing::JAVA_FAR, |l| self.java_encoded(l), |f| f.java.read().clone())
     }
 
     /// Bedrock chunk packet tail for a chunk far from the player, if it is ready.
@@ -167,7 +224,7 @@ impl World {
         if self.far.is_none() {
             return self.bedrock_chunk_ready(pos);
         }
-        self.packed_far(pos, packing::BEDROCK_FAR, |l| self.bedrock_encoded(l, pos), |f| f.bedrock.get().cloned())
+        self.packed_far(pos, packing::BEDROCK_FAR, |l| self.bedrock_encoded(l, pos), |f| f.bedrock.read().clone())
     }
 
     fn packed_far<T>(self: &Arc<Self>, pos: ChunkPos, what: u8, live: impl Fn(&super::LiveChunk) -> Option<T>, far: impl Fn(&FarChunk) -> Option<T>) -> Option<T> {
@@ -176,6 +233,9 @@ impl World {
             let there = self.loaded(pos);
             let seen = if there.is_none() { state.chunks.lock().get(&pos).cloned() } else { None };
             if let Some(e) = there.as_ref().and_then(|l| live(l)).or_else(|| far(seen.as_ref()?)) {
+                if let Some(f) = seen {
+                    f.sent.store(self.now(), Ordering::Relaxed);
+                }
                 return Some(e);
             }
             if there.is_none() && seen.is_none() && !self.saved(pos) {
@@ -202,12 +262,17 @@ impl World {
                 }
             }
             Some(Err(f)) => {
-                if java {
-                    f.java.get_or_init(|| Arc::new(JavaChunk::build(&f.chunk, self.compression_level, self.java_raw_below)));
+                f.sent.store(self.now(), Ordering::Relaxed);
+                let chunk = f.chunk.glance();
+                if java && f.java.read().is_none() {
+                    *f.java.write() = Some(Arc::new(JavaChunk::build(&chunk, self.compression_level, self.java_raw_below)));
                 }
-                if bedrock {
-                    f.bedrock.get_or_init(|| Arc::new(BedrockChunk::build(&f.chunk, self.compression_level, pos)));
+                if bedrock && f.bedrock.read().is_none() {
+                    *f.bedrock.write() = Some(Arc::new(BedrockChunk::build(&chunk, self.compression_level, pos)));
                 }
+                // Nothing else reads it but the makers of the chunks beside it, once.
+                drop(chunk);
+                f.chunk.put_away();
             }
             None => {}
         }
@@ -220,6 +285,7 @@ mod tests {
     use crate::world::GenOptions;
     use crate::world::chunk;
     use crate::world::light::LightView;
+    use crate::world::view::Viewer;
     use std::time::{Duration, Instant};
 
     /// Poll until every chunk of the square is ready (surface chunks arrive on threads).
@@ -256,7 +322,8 @@ mod tests {
         let center = ChunkPos { x: 40, z: -30 };
         let loaded = w.loaded_chunks();
         w.save_all();
-        w.keep_loaded(center, 3);
+        let mut player = Viewer::default();
+        player.look_far(&w, center, 3, 6);
         let took = wait_far(&w, center, 6);
         // (A worker hands its chunk in first and crosses it off the list right after.)
         let t = Instant::now();
@@ -271,14 +338,14 @@ mod tests {
         assert_eq!(w.save_all(), 0);
         // A surface chunk has ground, sky light above it and none deep inside it.
         let f = w.far.as_ref().unwrap().state.chunks.lock().get(&center).unwrap().clone();
-        let top = f.chunk.heightmaps[chunk::HM_WORLD_SURFACE][0] as i32;
+        let seen = f.chunk.glance();
+        let top = seen.heightmaps[chunk::HM_WORLD_SURFACE][0] as i32;
         assert!(top > 64, "ground at {top}");
-        assert_eq!(f.chunk.light(true, 0, top + 16 + 1, 0), 15);
-        assert_eq!(f.chunk.light(true, 0, 16 + 8, 0), 0);
+        assert_eq!(seen.light(true, 0, top + 16 + 1, 0), 15);
+        assert_eq!(seen.light(true, 0, 16 + 8, 0), 0);
         assert!(w.bedrock_far_ready(center).is_some());
         // The player goes far away: at the next clean-up everything here is dropped.
-        w.far.as_ref().unwrap().viewers.lock().clear();
-        w.keep_loaded(ChunkPos { x: 500, z: 500 }, 3);
+        player.look_far(&w, ChunkPos { x: 500, z: 500 }, 3, 6);
         w.unload_idle(1000);
         // (Chunks a worker is busy with stay until the clean-up after.)
         let t = Instant::now();
@@ -288,22 +355,21 @@ mod tests {
             w.unload_idle(1000);
         }
         // And comes back: it is all made again, the same.
-        w.far.as_ref().unwrap().viewers.lock().clear();
-        w.keep_loaded(center, 3);
+        player.look_far(&w, center, 3, 6);
         wait_far(&w, center, 6);
         let again = w.far.as_ref().unwrap().state.chunks.lock().get(&center).unwrap().clone();
-        for (a, b) in f.chunk.sections.iter().zip(again.chunk.sections.iter()) {
+        for (a, b) in seen.sections.iter().zip(again.chunk.glance().sections.iter()) {
             for i in 0..4096 {
                 assert_eq!(a.blocks.get(i), b.blocks.get(i));
             }
         }
         // Part of it is dropped while the rest stays; the dropped part is made again.
         w.far.as_ref().unwrap().viewers.lock().clear();
-        w.keep_loaded(ChunkPos { x: center.x + 10, z: center.z }, 3);
+        player.look_far(&w, ChunkPos { x: center.x + 10, z: center.z }, 3, 6);
         w.unload_idle(1000);
         let (held, _, _) = w.far_stats().unwrap();
         assert!(held > 0 && held < 169, "{held} kept");
-        w.keep_loaded(center, 3);
+        player.look_far(&w, center, 3, 6);
         wait_far(&w, center, 6);
         // The real chunk, once made, is what far viewers get too.
         let real = w.read_chunk(center, |c| c.clone());
@@ -311,15 +377,29 @@ mod tests {
         let shown = w.java_far_ready(center).unwrap();
         let direct = w.java_chunk_ready(center).unwrap();
         assert!(Arc::ptr_eq(&shown, &direct));
+        // A tower is built on it, at its very side.
+        let (gold, base) = (crate::data::blocks::registry().block("gold_block").unwrap().default, real.heightmaps[chunk::HM_WORLD_SURFACE][0] as i32 + crate::world::min_y());
+        (base..base + 60).for_each(|y| drop(w.set_block(center.x * 16, y, center.z * 16, gold)));
+        let real = w.read_chunk(center, |c| c.clone());
         // Saved and unloaded, it is shown from disk without being loaded again.
         assert!(w.save_all() >= 1);
         w.unload_idle(0);
         assert!(!w.is_loaded(center));
-        w.keep_loaded(center, 3);
         assert!(w.java_far_ready(center).is_some());
         assert!(!w.is_loaded(center));
         let from_disk = w.far.as_ref().unwrap().state.chunks.lock().get(&center).unwrap().clone();
-        assert_eq!(from_disk.chunk.heightmaps, real.heightmaps);
+        assert_eq!(from_disk.chunk.glance().heightmaps, real.heightmaps);
+        assert!((base..base + 60).all(|y| from_disk.chunk.glance().at(0, y, 0) == gold), "the tower from afar");
+        // Of what is under the ground, only as much as can be seen: a fraction of the packet.
+        let (seen, whole) = (w.bedrock_far_ready(center).unwrap(), BedrockChunk::build(&real, 1, center));
+        let bytes = |b: &BedrockChunk| b.spliced.deflated.len();
+        eprintln!("a saved chunk: {} bytes from afar, {} in full", bytes(&seen), bytes(&whole));
+        assert!(bytes(&seen) * 2 < bytes(&whole), "{} bytes from afar, {} in full", bytes(&seen), bytes(&whole));
+        // Packed away once it was sent, and without its packet after a while.
+        assert!(from_disk.chunk.is_stowed());
+        w.far.as_ref().unwrap().stow(w.now() + 100, 60);
+        assert!(from_disk.bedrock.read().is_none());
+        assert!(w.bedrock_far_ready(center).is_some());
         w.stop_generation();
         drop(w);
         let _ = std::fs::remove_dir_all(&dir);
@@ -339,12 +419,12 @@ mod tests {
         let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 3, far: Some(FarOptions { real_distance: 3, view_distance: 10 }), generator_settings: None };
         let w = World::open_with(&dir, 1, 256, &opts).unwrap();
         let village = ChunkPos { x: -134, z: 36 };
-        w.keep_loaded(ChunkPos { x: village.x + 8, z: village.z }, 3);
+        Viewer::default().look_far(&w, ChunkPos { x: village.x + 8, z: village.z }, 3, 10);
         wait_far(&w, village, 2);
         let reg = crate::data::blocks::registry();
         let path = crate::world::worldgen::feature::level::block_index("dirt_path");
         let around: Vec<ChunkPos> = (-2..=2).flat_map(|dz| (-2..=2).map(move |dx| ChunkPos { x: village.x + dx, z: village.z + dz })).collect();
-        let far: Vec<Arc<Chunk>> = around.iter().map(|p| w.far.as_ref().unwrap().state.chunks.lock().get(p).expect("a surface chunk").chunk.clone()).collect();
+        let far: Vec<Arc<Chunk>> = around.iter().map(|p| w.far.as_ref().unwrap().state.chunks.lock().get(p).expect("a surface chunk").chunk.glance()).collect();
         assert!(around.iter().all(|p| !w.is_loaded(*p)));
         let paths = |c: &Chunk| c.sections.iter().map(|s| (0..4096).filter(|&i| reg.block_index(s.blocks.get(i)) == path).count()).sum::<usize>();
         let far_paths: usize = far.iter().map(|c| paths(c)).sum();
@@ -383,7 +463,8 @@ mod tests {
         let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 3, far: Some(FarOptions { real_distance: 8, view_distance: r }), generator_settings: None };
         let w = World::open_with(&dir, 1, 256, &opts).unwrap();
         let center = ChunkPos { x: 40, z: -30 };
-        w.keep_loaded(center, 3);
+        let mut player = Viewer::default();
+        player.look_far(&w, center, 8, r);
         let before = rss_mb();
         let took = wait_far(&w, center, r);
         let n = (2 * r + 1) * (2 * r + 1);
@@ -391,19 +472,20 @@ mod tests {
         let far = w.far.as_ref().unwrap();
         let (mut blocks, mut light, mut java) = (0usize, 0usize, 0usize);
         for f in far.state.chunks.lock().values() {
+            let chunk = f.chunk.glance();
             let heap = |b: &chunk::Blocks| match b {
                 chunk::Blocks::Single(_) => 0,
                 chunk::Blocks::Paletted { palette, idx } => palette.len() * 2 + idx.data.len() * 8,
             };
-            blocks += f.chunk.sections.iter().map(|s| heap(&s.blocks) + heap(&s.biomes)).sum::<usize>();
-            light += f.chunk.sky.iter().chain(f.chunk.block_light.iter()).filter(|l| !matches!(l, chunk::Light::Uniform(_))).count() * 2048;
-            java += f.java.get().map_or(0, |j| j.raw.len() + j.spliced.deflated.len());
+            blocks += chunk.sections.iter().map(|s| heap(&s.blocks) + heap(&s.biomes)).sum::<usize>();
+            light += chunk.sky.iter().chain(chunk.block_light.iter()).filter(|l| !matches!(l, chunk::Light::Uniform(_))).count() * 2048;
+            java += f.java.read().as_ref().map_or(0, |j| j.raw.len() + j.spliced.deflated.len());
         }
         let mut extra = Vec::new();
         for f in far.state.chunks.lock().values() {
-            crate::nbt::write_root(&f.chunk.extra, &mut extra);
+            crate::nbt::write_root(&f.chunk.glance().extra, &mut extra);
         }
-        eprintln!("extra per chunk as NBT: {} bytes; block entities {}", extra.len() / n as usize, far.state.chunks.lock().values().map(|f| f.chunk.block_entities.len()).sum::<usize>());
+        eprintln!("extra per chunk as NBT: {} bytes; block entities {}", extra.len() / n as usize, far.state.chunks.lock().values().map(|f| f.chunk.glance().block_entities.len()).sum::<usize>());
         eprintln!("per surface chunk: blocks and biomes {} bytes, light {} bytes, Java packet {} bytes", blocks / n as usize, light / n as usize, java / n as usize);
         std::thread::sleep(Duration::from_secs(3));
         crate::memory::release();
@@ -412,7 +494,7 @@ mod tests {
         crate::memory::release();
         eprintln!("without the cache (pipeline only): {:.0} MB", rss_mb());
         far.viewers.lock().clear();
-        w.keep_loaded(ChunkPos { x: 5000, z: 5000 }, 3);
+        player.look_far(&w, ChunkPos { x: 5000, z: 5000 }, 3, 3);
         for _ in 0..5 {
             w.unload_idle(1000);
             std::thread::sleep(Duration::from_millis(200));

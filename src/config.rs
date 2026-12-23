@@ -367,7 +367,7 @@ pub struct FarTerrainConfig {
 
 impl Default for FarTerrainConfig {
     fn default() -> Self {
-        Self { enabled: false, real_distance: 8, view_distance: 36 }
+        Self { enabled: false, real_distance: 8, view_distance: 96 }
     }
 }
 
@@ -388,7 +388,7 @@ impl FarTerrainConfig {
     /// The settings in use, if far terrain is on.
     pub fn options(&self) -> Option<crate::world::far::FarOptions> {
         self.enabled.then(|| {
-            let view = self.view_distance.clamp(3, 64) as i32;
+            let view = self.view_distance.clamp(3, crate::world::far::MAX_VIEW) as i32;
             crate::world::far::FarOptions { real_distance: (self.real_distance as i32).clamp(3, view), view_distance: view }
         })
     }
@@ -878,9 +878,9 @@ enabled = false
 real_distance = 8
 # The most a player sees, surface chunks included. With far terrain on, this takes the
 # place of view_distance: each player still gets what their own game asks for, up to
-# this (Java clients show at most 32), and [tuning] still shortens it for a device that
-# falls behind.
-view_distance = 36
+# this, and [tuning] still shortens it for a device that falls behind. 96 is the most
+# there is: Bedrock on a PC goes that far, consoles to 16 to 36, Java to 32.
+view_distance = 96
 
 # Fighting. Java and Bedrock Edition fight by different rules in Mojang's games. Flint
 # runs one game for both, so everyone here fights by the same rules, whichever edition

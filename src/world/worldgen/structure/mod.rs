@@ -142,6 +142,13 @@ impl Def {
     pub fn full_id(&self) -> String {
         crate::data::start_files::full(&self.id)
     }
+
+    /// Whether the structure is built when only the generation steps whose bit is set in
+    /// `steps` are run. Which step a structure is in says little about where it stands when
+    /// it is not vanilla's: a tower a plugin brings may well be an "underground structure".
+    pub fn shows(&self, steps: u32) -> bool {
+        steps >> self.step & 1 != 0 || self.id.contains(':')
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -883,12 +890,12 @@ pub fn starts(g: &Generator, state: &State, cx: i32, cz: i32) -> Vec<Start> {
     starts_of_steps(g, state, cx, cz, u32::MAX)
 }
 
-/// `starts` for the structures of the generation steps whose bit is set in `steps` only.
+/// `starts` for the structures that show with the generation steps in `steps` (`Def::shows`).
 /// Each structure set is placed and picks its structure by itself, so the starts that are
 /// made are the ones `starts` makes.
 pub fn starts_of_steps(g: &Generator, state: &State, cx: i32, cz: i32, steps: u32) -> Vec<Start> {
     let reg = registry();
-    let wanted = |d: usize| steps >> reg.defs[d].step & 1 != 0;
+    let wanted = |d: usize| reg.defs[d].shows(steps);
     let mut out: Vec<Start> = Vec::new();
     for &set in &state.possible {
         if steps != u32::MAX && !reg.sets[set].entries.iter().any(|e| wanted(e.0)) {

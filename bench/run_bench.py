@@ -14,7 +14,8 @@ Tick time comes from the server's own `tick query` command (vanilla's, which Fli
 and Pumpkin also have), asked several times while the bots are online. Pass `--tick-cmd ""`
 for a server without it.
 
-Writes one JSON line to stdout (and to FILE). Linux only (reads /proc).
+Writes one JSON line to stdout (and to FILE). Linux only (reads /proc). `compare.py` runs it
+for Flint and other servers side by side.
 """
 import json, os, re, resource, subprocess, sys, threading, time
 
@@ -59,6 +60,16 @@ class Server:
             self.p.stdin.flush()
         except Exception:
             pass
+
+    def stop(self, seconds=60):
+        """Ask it to stop: whether it did in time (it is killed otherwise)."""
+        self.send('stop')
+        try:
+            self.p.wait(seconds)
+            return True
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+            return False
 
     def tick_query(self, cmd):
         """One `tick query`: (average ms, p50, p95, p99) over the server's last 100 ticks."""
@@ -116,6 +127,48 @@ def run_bots(port, bots, secs, mode, interval_ms, prefix):
         res['errors'] = {e: errs.count(e) for e in sorted(set(errs))}
     return res
 
+def measure(name, port, ready, cwd, cmd, phases, sample_s=40, tick_cmd='tick query', interval_ms=50):
+    """Start `cmd`, put each of `phases` (`<bots>@<mode>`) on it and stop it: (results, its log)."""
+    srv = Server(cmd, cwd, re.compile(ready))
+    try:
+        while srv.startup is None:
+            if srv.p.poll() is not None or time.time() - srv.t0 > 600:
+                return {'server': name, 'error': 'did not start', 'log': ''.join(srv.log[-20:])}, srv.log
+            time.sleep(0.05)
+        res = {'server': name, 'startup_s': round(srv.startup, 2), 'phases': []}
+        time.sleep(10)  # let JIT/world settle
+        res['idle'] = sample(srv, 15)
+        for n, spec in enumerate(phases):
+            bots, mode = spec.split('@', 1)
+            bots = int(bots)
+            ramp = bots * interval_ms / 1000 + 6  # all joined (one every 50 ms) and their first chunks sent
+            if mode.startswith('fly'):
+                top = float((mode.split(':') + ['280'])[1])
+                ramp += (top - 60) / 10  # the climb to cruising height, at 10 blocks/s
+            box = {}
+            t = threading.Thread(target=lambda: box.update(run_bots(port, bots, int(ramp + sample_s + 4), mode, interval_ms, f'p{n}b')))
+            t.start()
+            time.sleep(ramp)
+            ph = {'bots': bots, 'mode': mode}
+            ph.update(sample(srv, sample_s, tick_cmd))
+            t.join()
+            ph['client'] = box
+            res['phases'].append(ph)
+            if srv.p.poll() is not None:
+                res['error'] = 'server exited during ' + spec
+                res['log'] = ''.join(srv.log[-20:])
+                break
+            time.sleep(6)  # players leave, chunks unload
+        if srv.p.poll() is None:
+            res['after'] = sample(srv, 5)
+            t_stop = time.time()
+            stopped = srv.stop()
+            res['shutdown_s'] = round(time.time() - t_stop, 2) if stopped else None
+        return res, srv.log
+    finally:
+        if srv.p.poll() is None:
+            srv.p.kill()
+
 def main():
     a = sys.argv[1:]
     split = a.index('--')
@@ -124,54 +177,13 @@ def main():
     while len(a) > 4:
         opts[a[-2]] = a[-1]
         a = a[:-2]
-    name, port, ready, cwd = a[0], int(a[1]), re.compile(a[2]), a[3]
-    sample_s, tick_cmd, interval_ms = int(opts['--sample']), opts['--tick-cmd'], 50
-    srv = Server(cmd, cwd, ready)
-    while srv.startup is None:
-        if srv.p.poll() is not None or time.time() - srv.t0 > 600:
-            print(json.dumps({'server': name, 'error': 'did not start', 'log': ''.join(srv.log[-20:])}))
-            return
-        time.sleep(0.05)
-    res = {'server': name, 'startup_s': round(srv.startup, 2), 'phases': []}
-    time.sleep(10)  # let JIT/world settle
-    res['idle'] = sample(srv, 15)
-    for n, spec in enumerate(opts['--phases'].split(',')):
-        bots, mode = spec.split('@', 1)
-        bots = int(bots)
-        ramp = bots * interval_ms / 1000 + 6  # all joined (one every 50 ms) and their first chunks sent
-        if mode.startswith('fly'):
-            top = float((mode.split(':') + ['280'])[1])
-            ramp += (top - 60) / 10  # the climb to cruising height, at 10 blocks/s
-        box = {}
-        t = threading.Thread(target=lambda: box.update(run_bots(port, bots, int(ramp + sample_s + 4), mode, interval_ms, f'p{n}b')))
-        t.start()
-        time.sleep(ramp)
-        ph = {'bots': bots, 'mode': mode}
-        ph.update(sample(srv, sample_s, tick_cmd))
-        t.join()
-        ph['client'] = box
-        res['phases'].append(ph)
-        if srv.p.poll() is not None:
-            res['error'] = 'server exited during ' + spec
-            res['log'] = ''.join(srv.log[-20:])
-            break
-        time.sleep(6)  # players leave, chunks unload
-    if srv.p.poll() is None:
-        res['after'] = sample(srv, 5)
-        srv.send('stop')
-        t_stop = time.time()
-        try:
-            srv.p.wait(60)
-            res['shutdown_s'] = round(time.time() - t_stop, 2)
-        except subprocess.TimeoutExpired:
-            srv.p.kill()
-            res['shutdown_s'] = None
+    res, log = measure(a[0], int(a[1]), a[2], a[3], cmd, opts['--phases'].split(','), int(opts['--sample']), opts['--tick-cmd'])
     line = json.dumps(res)
     if opts['--out']:
         with open(opts['--out'], 'w') as f:
             f.write(line + '\n')
         with open(opts['--out'] + '.log', 'w') as f:
-            f.writelines(srv.log)
+            f.writelines(log)
     print(line)
 
 if __name__ == '__main__':
