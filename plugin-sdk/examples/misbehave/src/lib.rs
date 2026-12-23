@@ -2,6 +2,7 @@
 //! plugins and check that the sandbox holds: each command below breaks a rule, the server
 //! stops or refuses it, and everything else keeps running.
 //!
+//! - `/order`: has the server run a command that may take long.
 //! - `/spin`: loops forever (the call is stopped and the plugin disabled).
 //! - `/hog`: asks for 1 GiB of memory (more than the plugin's memory cap).
 //! - `/crash`: panics.
@@ -21,7 +22,7 @@ struct Misbehave;
 
 impl Plugin for Misbehave {
     fn enable() -> Result<Self, String> {
-        for name in ["spin", "hog", "crash", "nap", "escape", "files", "badcmd"] {
+        for name in ["spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order"] {
             Command::new(name).register()?;
         }
         Ok(Misbehave)
@@ -40,6 +41,10 @@ impl Plugin for Misbehave {
                 server::reply(&format!("got {} bytes", std::hint::black_box(&v).len()));
             }
             "crash" => panic!("on purpose"),
+            "order" => {
+                server::run_command("locate structure rare");
+                server::reply("found");
+            }
             "nap" => {
                 let t = std::time::Instant::now();
                 std::thread::sleep(std::time::Duration::from_secs(10));

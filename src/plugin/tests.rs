@@ -682,6 +682,10 @@ impl Host for Mock {
         Ok(())
     }
     fn run_command(&mut self, line: &str) -> Vec<String> {
+        // One that takes long.
+        if line == "locate structure rare" {
+            std::thread::sleep(Duration::from_millis(600));
+        }
         self.log.push(format!("run {line}"));
         Vec::new()
     }
@@ -2217,6 +2221,12 @@ fn sandbox_holds_against_a_misbehaving_plugin() {
     assert!(took < Duration::from_millis(250), "{took:?}");
     assert_eq!(out.len(), 1);
     assert!(out[0].starts_with("console napped "), "{out:?}");
+
+    // A command that takes longer than a call may is not the plugin's fault.
+    let (out, took) = run(&mut rt, &mut g, "order");
+    assert!(took >= Duration::from_millis(600), "{took:?}");
+    assert_eq!(out, ["run locate structure rare", "console found"]);
+    assert!(rt.list()[0].2, "still enabled");
 
     // An endless loop is stopped after the time limit and the plugin is disabled.
     let (out, took) = run(&mut rt, &mut g, "spin");

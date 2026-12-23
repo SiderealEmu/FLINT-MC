@@ -169,8 +169,9 @@ pub struct SetDef {
     pub reducer: Reducer,
     pub frequency: f32,
     pub salt: i32,
-    /// (other set index, chunk count).
-    pub exclusion: Option<(usize, i32)>,
+    /// (other set index, chunk count): `exclusion_zone` and Flint's own list of more,
+    /// `flint:exclusion_zones`.
+    pub exclusions: Vec<(usize, i32)>,
 }
 
 pub struct Registry {
@@ -274,13 +275,22 @@ pub fn check_set(j: &Value) -> Result<(), String> {
         "dimension_origin" => {}
         t => return Err(format!("unknown structure placement type {t}")),
     }
-    if let Some(e) = p.get("exclusion_zone") {
+    for e in zones(p)? {
         let other = e.get("other_set").and_then(|s| s.as_str()).ok_or("exclusion_zone without other_set")?;
         if !known("structure_set", other) {
             return Err(format!("unknown structure set {other}"));
         }
     }
     Ok(())
+}
+
+/// The exclusion zones of a placement: vanilla's one, and any more in `flint:exclusion_zones`.
+fn zones(placement: &Value) -> Result<Vec<&Value>, String> {
+    let more = match placement.get("flint:exclusion_zones") {
+        Some(l) => l.as_array().ok_or("flint:exclusion_zones is not a list")?.as_slice(),
+        None => &[],
+    };
+    Ok(placement.get("exclusion_zone").into_iter().chain(more).collect())
 }
 
 fn load() -> Registry {
@@ -338,9 +348,10 @@ fn load() -> Registry {
             "legacy_type_3" => Reducer::Legacy3,
             _ => Reducer::Default,
         };
-        exclusions.push(p.get("exclusion_zone").map(|e| {
+        let zone = |e: &Value| {
             (e.get("other_set").and_then(|s| s.as_str()).unwrap_or("").to_string(), e.get("chunk_count").and_then(|c| c.as_i64()).unwrap_or(1) as i32)
-        }));
+        };
+        exclusions.push(zones(&p).unwrap_or_default().into_iter().map(zone).collect::<Vec<_>>());
         sets.push(SetDef {
             id: id.to_string(),
             entries,
@@ -349,13 +360,11 @@ fn load() -> Registry {
             reducer,
             frequency: p.get("frequency").and_then(|f| f.as_f64()).unwrap_or(1.0) as f32,
             salt: int("salt", 0),
-            exclusion: None,
+            exclusions: Vec::new(),
         });
     }
     for (i, e) in exclusions.into_iter().enumerate() {
-        if let Some((other, n)) = e {
-            sets[i].exclusion = set_ids.iter().position(|s| *s == strip(&other)).map(|o| (o, n));
-        }
+        sets[i].exclusions = e.iter().filter_map(|(other, n)| Some((set_ids.iter().position(|s| *s == strip(other))?, *n))).collect();
     }
     Registry { defs, sets }
 }
@@ -495,15 +504,7 @@ impl State {
 
     /// `ExclusionZone.isPlacementForbidden`.
     fn excluded(&self, g: &Generator, s: &SetDef, cx: i32, cz: i32) -> bool {
-        let Some((other, n)) = s.exclusion else { return false };
-        for x in cx - n..=cx + n {
-            for z in cz - n..=cz + n {
-                if self.is_structure_chunk(g, other, x, z) {
-                    return true;
-                }
-            }
-        }
-        false
+        s.exclusions.iter().any(|&(other, n)| (cx - n..=cx + n).any(|x| (cz - n..=cz + n).any(|z| self.is_structure_chunk(g, other, x, z))))
     }
 
     /// `getRingPositionsFor`: computed once, the biome searches in parallel like vanilla.

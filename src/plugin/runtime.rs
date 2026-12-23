@@ -88,7 +88,7 @@ pub struct State {
     shelf: Weak<Shelf>,
     /// How many plugins wait for the answer of this one, each for the next.
     depth: u32,
-    /// Time it waited for others' answers in this call: not its own.
+    /// Time it waited for others' answers and for commands in this call: not its own.
     waited: Duration,
 }
 
@@ -1721,7 +1721,7 @@ fn instantiate(engine: &Engine, pre: &bindings::PluginPre<State>, info: &PluginI
     let mut store = Store::new(engine, state);
     store.limiter(|s| &mut s.limits);
     store.set_epoch_deadline(deadline(s));
-    // Out of time. But the time others took to answer it was not its own.
+    // Out of time. But the time others took to answer it, and commands took, was not its own.
     store.epoch_deadline_callback(|mut s| {
         let more = std::mem::take(&mut s.data_mut().waited).as_millis() as u64 / EPOCH_MS;
         Ok(if more > 0 { UpdateDeadline::Continue(more) } else { UpdateDeadline::Interrupt })
@@ -1733,6 +1733,13 @@ fn instantiate(engine: &Engine, pre: &bindings::PluginPre<State>, info: &PluginI
 impl State {
     fn host(&mut self) -> &mut dyn Host {
         self.host.get()
+    }
+
+    /// The time since `began` does not count towards how long this call may take.
+    fn not_mine(&mut self, began: Instant) {
+        let took = began.elapsed();
+        self.waited += took;
+        self.call_started += took;
     }
 
     /// A permission this plugin may declare: well formed, and under its own id.
@@ -2798,11 +2805,16 @@ impl server::Host for State {
     }
 
     fn run_command(&mut self, line: String) -> Vec<String> {
-        self.host().run_command(&line)
+        let began = Instant::now();
+        let r = self.host().run_command(&line);
+        self.not_mine(began);
+        r
     }
 
     fn run_command_as(&mut self, player: i32, line: String) {
-        self.host().run_command_as(player, &line)
+        let began = Instant::now();
+        self.host().run_command_as(player, &line);
+        self.not_mine(began);
     }
 
     fn show_form(&mut self, player: i32, form: Form) -> Result<u32, String> {
@@ -3014,8 +3026,7 @@ impl server::Host for State {
         let Some(shelf) = self.shelf.upgrade() else { return Ok(None) };
         let began = Instant::now();
         let r = shelf.ask(self, &who, &question, &details);
-        self.waited += began.elapsed();
-        self.call_started += began.elapsed();
+        self.not_mine(began);
         r
     }
 

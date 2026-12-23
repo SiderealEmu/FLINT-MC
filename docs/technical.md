@@ -891,6 +891,15 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   plugin. A patch for one of the world's own dimensions is applied to the saved entry as the
   world opens (`world/dimgen.rs`) and not saved. The packs stand in the order the plugins
   start, and `plugin_packs::clashes` finds the files and keys two of them set differently.
+- Two keys of Flint's own in world files; vanilla passes over both. A jigsaw structure with
+  `"flint:level_ground": {"radius": 40, "max_difference": 12, "max_step": 6}` starts only where
+  the ground within that many blocks of its middle differs by no more than that many blocks in
+  height, and by no more than `max_step` between places six blocks apart, so not at the edge of
+  a cliff, and lies under no more than `max_water` blocks of water (the last two may be left
+  out); its set then tries its other structures, as when the biome is wrong. It
+  looks at the heightmap of `project_start_to_heightmap` (`WORLD_SURFACE_WG` without one).
+  `/place` does not ask for it. A structure set's placement takes `"flint:exclusion_zones"`, a list
+  of more zones like vanilla's one `exclusion_zone`.
 - Dimensions (`world/dim.rs`) are a list settled as the world opens, with 64 places behind
   it for worlds that plugins make while the server runs. Everything that differs
   between them (sky, weather, night, build heights, beds, portals, coordinate scale) goes by
@@ -1295,7 +1304,7 @@ password = ""
 enabled = true
 folder = "plugins"
 max_memory_mb = 64        # per plugin
-timeout_ms = 1000         # longest one event may run before the plugin is stopped
+timeout_ms = 1000         # longest one event may run before the plugin is stopped (commands it has the server run don't count)
 require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
 

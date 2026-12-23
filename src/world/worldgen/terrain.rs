@@ -67,6 +67,8 @@ pub struct Generator {
     pub rules: Rules,
     pub(super) picker: FluidPicker,
     noise_biomes: Mutex<HashMap<(i32, i32), Arc<NoiseBiomes>>>,
+    /// `ground_heights` looked up before: the structures of a set ask about the same columns.
+    heights: Mutex<HashMap<(i32, i32), (i32, i32)>>,
     decorator: std::sync::OnceLock<super::feature::Decorator>,
     /// Features no biome lists (`feature::added`), the plugins' for this dimension.
     pub added: Vec<Arc<super::feature::added::Added>>,
@@ -169,7 +171,7 @@ impl Generator {
             }
             spawn_target.push(list);
         }
-        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), decorator: Default::default(), added: Vec::new(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, flat_sets: None, debug: None })
+        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), heights: Default::default(), decorator: Default::default(), added: Vec::new(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, flat_sets: None, debug: None })
     }
 
     /// The debug world's generator (vanilla `DebugLevelSource`).
@@ -489,6 +491,24 @@ impl Generator {
             Some(i) => min_y + i as i32 + 1,
             None => min_y,
         }
+    }
+
+    /// Both of `first_free_height`: on the water and on the ground below it. Remembered, for
+    /// those who look at many columns.
+    pub fn ground_heights(&self, x: i32, z: i32) -> (i32, i32) {
+        const KEPT: usize = 1 << 16;
+        if let Some(&h) = self.heights.lock().unwrap().get(&(x, z)) {
+            return h;
+        }
+        let (min_y, column) = self.base_column(x, z);
+        let solid = column.iter().rposition(|&b| b == SOLID).map_or(0, |i| i as i32 + 1);
+        let h = (min_y + column.len() as i32, min_y + solid);
+        let mut heights = self.heights.lock().unwrap();
+        if heights.len() >= KEPT {
+            heights.clear();
+        }
+        heights.insert((x, z), h);
+        h
     }
 
     fn build_terrain(&self, p: &mut Proto, beardifier: Option<&dyn sampler::FieldSampler>) {
