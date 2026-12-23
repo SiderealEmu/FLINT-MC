@@ -71,6 +71,14 @@ pub fn class(ty: u16) -> Option<Class> {
     }
 }
 
+/// What an arrow at `pos` hangs on by: the block at `at` in this state, whose shape it touches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Held {
+    pub pos: [f64; 3],
+    pub at: [i32; 3],
+    pub state: u16,
+}
+
 /// What a projectile carries (the fields of `Projectile`, `AbstractArrow` and its subclasses).
 #[derive(Clone, Debug, Default)]
 pub struct Proj {
@@ -95,6 +103,8 @@ pub struct Proj {
     pub last_state: Option<u16>,
     /// The moving structure it stuck in instead, which takes it along.
     pub stuck: Option<Stuck>,
+    /// The block that keeps it from falling, as it was when that was looked at last.
+    pub held: Option<Held>,
     pub life: i32,
     pub shake: i32,
     pub base_damage: f64,

@@ -326,3 +326,73 @@ fn dispensers_shoot_arrows_thrown_items_potions_and_wind_charges() {
     fly(&mut s, 40);
     assert!(of(&s, ty::SNOWBALL).is_empty(), "the snowball broke");
 }
+
+/// An arrow that rests in a block only counts its age (`arrow_waits`). Whatever the blocks around it
+/// turn into meanwhile, that comes to the same as its whole turn, and it never rests when a whole
+/// turn would do something.
+#[test]
+fn resting_arrows_miss_nothing() {
+    let mut s = sim("arrows_rest");
+    let (_, mut rx) = join(&mut s, [30.5, -60.0, 0.5]);
+    let names = ["air", "air", "stone", "stone", "oak_slab", "oak_fence", "water", "lava", "fire", "cobweb", "powder_snow", "tall_grass", "stone_pressure_plate", "oak_trapdoor", "honey_block", "big_dripleaf", "campfire", "snow", "white_carpet", "nether_portal", "bubble_column", "sweet_berry_bush"];
+    let mut rng = fastrand::Rng::with_seed(23);
+    let (mut rested, mut fell, mut burnt, mut gone) = (0, 0, 0, 0);
+    let all = |m: &mob::Mob| {
+        // (Which of the blocks it touches it hangs on by is all the same.)
+        let p = pj::Proj { held: None, ..pj::proj(m).unwrap().clone() };
+        (format!("{:?}", mob::save::save(m)), format!("{p:?} {:?} {:?} {:?}", m.pos, m.vel, m.data), (m.age, m.old_yaw, m.old_pos, m.fall_distance, m.fire_ticks, m.frozen_ticks, m.removed, m.extinguish_cooldown))
+    };
+    for round in 0..250 {
+        for n in 0..7 * 5 * 7 {
+            let p = [n % 7 - 3, n / 49 - 60, n / 7 % 7 - 3];
+            let name = if rng.u32(0..3) == 0 { names[rng.usize(0..names.len())] } else { "air" };
+            s.world.set_block(p[0], p[1], p[2], registry().block(name).unwrap().default);
+        }
+        let mut a = pj::new([ty::ARROW, ty::SPECTRAL_ARROW][rng.usize(0..2)], [rng.f64() * 4.0 - 2.0, -54.0, rng.f64() * 4.0 - 2.0]);
+        if rng.u32(0..3) == 0 {
+            let mut tipped = stack("tipped_arrow", 1);
+            tipped.set_component("potion_contents", crate::nbt::Tag::String("minecraft:swiftness".into()));
+            pj::set_item(&mut a, tipped);
+        }
+        let old = rng.u32(0..3);
+        pj::proj_mut(&mut a).unwrap().life = [0, 1150, 600][old as usize];
+        pj::shoot(&mut a, [rng.f64() - 0.5, -1.0, rng.f64() - 0.5], 1.0 + rng.f32() * 2.0, 0.0);
+        let id = s.add_mob(a);
+        for t in 0..120 {
+            s.tick += 1;
+            if t == 40 && old == 2 {
+                if let Some(p) = s.mobs.list.get_mut(&id).and_then(|m| pj::proj_mut(m)) {
+                    p.in_ground_time = 570;
+                }
+            }
+            let Some(m) = s.mobs.list.get(&id) else { break };
+            if t > 20 && rng.u32(0..12) == 0 {
+                let at = m.pos.map(|c| (c + (rng.f64() - 0.5) * 2.0).floor() as i32);
+                s.world.set_block(at[0], at[1].max(-61), at[2], registry().block(names[rng.usize(0..names.len())]).unwrap().default);
+            }
+            let before = s.mobs.list.get(&id).unwrap().clone();
+            drain(&mut rx);
+            let quick = s.arrow_waits(id).then(|| all(s.mobs.list.get(&id).unwrap()));
+            assert!(quick.is_none() || drain(&mut rx).is_empty());
+            s.mobs.list.remove(&id);
+            s.mobs.list.insert(id, before);
+            let was = pj::proj(s.mobs.list.get(&id).unwrap()).unwrap().in_ground;
+            s.whole_shot_turn(id, &mut Default::default());
+            let m = s.mobs.list.get(&id).unwrap();
+            if let Some(quick) = quick {
+                assert_eq!(quick, all(m), "round {round}, tick {t}");
+                assert!(drain(&mut rx).is_empty(), "round {round}, tick {t}: a whole turn told something");
+                rested += 1;
+            }
+            fell += (was && !pj::proj(m).unwrap().in_ground) as u32;
+            burnt += (was && m.fire_ticks > 0) as u32;
+            if m.removed {
+                gone += 1;
+                s.mobs.list.remove(&id);
+                break;
+            }
+        }
+        s.mobs.list.remove(&id);
+    }
+    assert!(rested > 3_000 && fell > 30 && burnt > 30 && gone > 30, "{rested} rested, {fell} fell, {burnt} burnt, {gone} gone");
+}

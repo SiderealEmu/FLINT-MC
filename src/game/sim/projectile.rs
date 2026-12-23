@@ -246,15 +246,37 @@ fn or_border(world: &World, from: [f64; 3], to: [f64; 3], hit: Option<BlockHit>)
     Some(BlockHit { pos, block: pos.map(|v| v.floor() as i32), face, inside: false, border: true, aboard: None })
 }
 
-/// `AbstractArrow.shouldFall`: the block it was in is gone, and no boat or shulker (`solids`)
-/// is around it either.
-fn arrow_should_fall(world: &World, solids: &[(i32, Aabb)], m: &Mob) -> bool {
-    let b = arrow_tip(m);
-    !solids.iter().any(|(_, x)| x.intersects(&b)) && !physics::block_boxes(world, &b).iter().any(|x| x.intersects(&b))
-}
-
 pub(super) fn arrow_tip(m: &Mob) -> Aabb {
     Aabb { min: m.pos.map(|c| c - 0.06), max: m.pos.map(|c| c + 0.06) }
+}
+
+/// `AbstractArrow.shouldFall`: the block it was in is gone, and no boat or shulker (`solids`)
+/// is around it either.
+fn arrow_should_fall(world: &World, solids: &[(i32, Aabb)], m: &mut Mob) -> bool {
+    let b = arrow_tip(m);
+    let falls = !solids.iter().any(|(_, x)| x.intersects(&b)) && !physics::block_boxes(world, &b).iter().any(|x| x.intersects(&b));
+    let held = if falls { None } else { arrow_hangs_on(world, m.pos, &b) };
+    if let Some(p) = pj::proj_mut(m) {
+        p.held = held;
+    }
+    falls
+}
+
+/// The block an arrow whose surroundings are `b` hangs on by (none if it is something else, a
+/// shulker box's lid or what a piston moves).
+fn arrow_hangs_on(world: &World, pos: [f64; 3], b: &Aabb) -> Option<pj::Held> {
+    let (lo, hi) = (b.min.map(|c| c.floor() as i32), b.max.map(|c| c.floor() as i32));
+    for y in (lo[1] - 1..=hi[1]).rev() {
+        for z in lo[2]..=hi[2] {
+            for x in lo[0]..=hi[0] {
+                let (at, state) = ([x, y, z], world.get_block(x, y, z));
+                if collide::boxes(state, at, &Who::NONE).iter().any(|o| (0..3).all(|i| at[i] as f64 + (o[i] as f64) < b.max[i] && at[i] as f64 + o[i + 3] as f64 > b.min[i])) {
+                    return Some(pj::Held { pos, at, state });
+                }
+            }
+        }
+    }
+    None
 }
 
 /// `AbstractArrow.startFalling`.
@@ -514,6 +536,12 @@ impl Sim {
     /// The turn of a shot, a cloud, a bolt of lightning or an ominous item spawner
     /// (`turns.rs`).
     pub(super) fn shot_turn(&mut self, id: i32, flights: &mut Flights) {
+        if !self.arrow_waits(id) {
+            self.whole_shot_turn(id, flights);
+        }
+    }
+
+    pub(super) fn whole_shot_turn(&mut self, id: i32, flights: &mut Flights) {
         self.mobs.list.settle();
         // Out of the list while it flies, so it never finds itself.
         let Some(mut m) = self.mobs.list.remove(&id) else { return };
@@ -546,6 +574,46 @@ impl Sim {
         if !self.cmd.adv.later.is_empty() {
             self.adv_fire_later();
         }
+    }
+
+    /// The turn of an arrow that sticks in a block and has nothing to do but grow old: nothing
+    /// has moved it or set it alight, the block it is in is what it was, and nothing around it
+    /// does anything to it. False: it needs a whole turn (`arrow_tick`), which does the same and
+    /// more. Most arrows spend most of their time so.
+    pub(super) fn arrow_waits(&mut self, id: i32) -> bool {
+        let watched = self.passes_are_watched();
+        let Some(m) = self.mobs.list.get(&id) else { return false };
+        // (A trident may have to go back to its owner.)
+        if !matches!(m.ty, ty::ARROW | ty::SPECTRAL_ARROW) || watched {
+            return false;
+        }
+        let Some(p) = pj::proj(m) else { return false };
+        let waits = p.in_ground && p.shake <= 0 && p.stuck.is_none() && !p.no_physics && !m.no_physics;
+        let still = m.pos == m.old_pos && m.vel == [0.0; 3] && !(m.on_ground && m.fall_distance > 0.0);
+        let cold = m.fire_ticks == 0 && !m.visual_fire && m.frozen_ticks <= 0 && m.spared <= 0 && !m.data.flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE);
+        // (It goes after a minute, and tipped ones lose their potion after half of one.)
+        let young = p.life + 1 < 1200 && (p.in_ground_time + 1 < 600 || p.item.component("potion_contents").is_none());
+        if !(waits && still && cold && young && !m.removed) {
+            return false;
+        }
+        let inside = m.pos.map(|c| c.floor() as i32);
+        let holds = |h: pj::Held| h.pos == m.pos && self.bs(h.at) == h.state;
+        if p.last_state != Some(self.bs(inside)) && !p.held.is_some_and(holds) {
+            return false;
+        }
+        let bb = m.bb();
+        let (lo, hi) = (bb.min.map(|c| c.floor() as i32), bb.max.map(|c| c.floor() as i32));
+        let quiet = (lo[1]..=hi[1]).all(|y| (lo[2]..=hi[2]).all(|z| (lo[0]..=hi[0]).all(|x| blocks::leaves_shots_alone(self.bs([x, y, z])))));
+        if !quiet {
+            return false;
+        }
+        let Some(m) = self.mobs.list.secretly_one(id) else { return false };
+        m.old_yaw = m.yaw;
+        m.age = m.age.wrapping_add(1);
+        let p = pj::proj_mut(m).unwrap();
+        p.life += 1;
+        p.in_ground_time += 1;
+        true
     }
 
     /// Only Bedrock clients need these; Java clients fly projectiles themselves.
