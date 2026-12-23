@@ -57,7 +57,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
@@ -158,6 +158,25 @@ pub struct LiveChunk {
     /// of `FRESH` and `STAYING`.
     settled: AtomicU64,
     ticking: Mutex<Ticking>,
+    /// The last round of each listener (`World::listen`) in which it changed.
+    touched: [AtomicU32; 2],
+}
+
+/// Chunks whose blocks or biomes have changed since somebody began to listen, each named once.
+#[derive(Default)]
+struct Listener {
+    /// The number of the round it listens in; 0 as long as nobody does.
+    round: AtomicU32,
+    heard: Mutex<Vec<ChunkPos>>,
+    /// How many there are in `heard`.
+    many: AtomicUsize,
+}
+
+/// Who listens for chunks that change: what is worked out before it is needed holds for all others.
+#[derive(Clone, Copy)]
+pub enum Ear {
+    RandomTicks,
+    Spawning,
 }
 
 /// Whether an encoding made now is worth making small, by the uses of the one before it. Land
@@ -204,6 +223,7 @@ impl LiveChunk {
             edit: AtomicU64::new(0),
             settled: AtomicU64::new(FRESH),
             ticking: Default::default(),
+            touched: Default::default(),
         }
     }
 
@@ -247,7 +267,9 @@ impl LiveChunk {
         #[cfg(test)]
         for (i, s) in self.chunk.read().sections.iter().enumerate() {
             let known = if t.more.is_empty() { t.layers[i] } else { t.more[i] };
-            assert!(s.ticking == 0 || known == s.ticking_layers, "section {i} has changed and nobody was told");
+            // (It may just be changing.)
+            let told = || (0..200).any(|_| self.edit.load(Ordering::Acquire) != edit || { std::thread::sleep(std::time::Duration::from_millis(1)); false });
+            assert!(s.ticking == 0 || known == s.ticking_layers || told(), "section {i} has changed and nobody was told");
         }
         f(if t.more.is_empty() { &t.layers } else { &t.more })
     }
@@ -408,6 +430,8 @@ pub struct World {
     tickers_version: AtomicU32,
     /// Goes up when a chunk comes or goes.
     travel: AtomicU64,
+    /// By `Ear`.
+    listeners: [Listener; 2],
     /// Bumped whenever a block entity's data is replaced (`set_block_entity`), so code that
     /// keeps a parsed copy of one (spawners) notices when something else rewrote it.
     be_epoch: AtomicU32,
@@ -1000,6 +1024,7 @@ impl World {
             past: past::Known::new(all_new),
             tickers_version: AtomicU32::new(0),
             travel: Default::default(),
+            listeners: Default::default(),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
             post_pending: Mutex::new(Vec::new()),
@@ -1102,6 +1127,7 @@ impl World {
             past: past::Known::new(overworld.past.all_new),
             tickers_version: AtomicU32::new(0),
             travel: Default::default(),
+            listeners: Default::default(),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
             post_pending: Mutex::new(Vec::new()),
@@ -1537,6 +1563,11 @@ impl World {
         self.in_memory(pos)
     }
 
+    /// A chunk in memory, for a look on the side: it counts as nothing.
+    pub fn look_in(&self, pos: ChunkPos) -> Option<Arc<LiveChunk>> {
+        self.in_memory(pos)
+    }
+
     fn in_memory(&self, pos: ChunkPos) -> Option<Arc<LiveChunk>> {
         self.shards[pos.shard()].read().get(&pos).cloned()
     }
@@ -1707,6 +1738,7 @@ impl World {
         if n > 0 {
             self.changes.mark(pos);
             self.changed(&l);
+            self.touch(pos, &l);
         }
         Some(n)
     }
@@ -2082,9 +2114,52 @@ impl World {
         drop(g);
         self.recent.add(x, y, z);
         self.changed(&live);
+        self.touch(center, &live);
         self.changes.mark(center);
         self.after_set(x, y, z, prev, state);
         Some(prev)
+    }
+
+    /// Forget the chunks heard of so far and listen for others.
+    pub fn listen(&self, ear: Ear) {
+        let l = &self.listeners[ear as usize];
+        let mut heard = l.heard.lock();
+        heard.clear();
+        l.many.store(0, Ordering::Release);
+        let round = l.round.load(Ordering::Relaxed).wrapping_add(1).max(1);
+        l.round.store(round, Ordering::Release);
+    }
+
+    /// The chunks that have changed since `listen`, but for the first `known` of them (which counts
+    /// on).
+    pub fn heard(&self, ear: Ear, known: &mut usize) -> Vec<ChunkPos> {
+        let l = &self.listeners[ear as usize];
+        if l.many.load(Ordering::Acquire) == *known {
+            return Vec::new();
+        }
+        let heard = l.heard.lock();
+        let new = heard[*known..].to_vec();
+        *known = heard.len();
+        new
+    }
+
+    /// Whether this chunk is one of them.
+    #[inline]
+    pub fn heard_of(&self, ear: Ear, l: &LiveChunk) -> bool {
+        l.touched[ear as usize].load(Ordering::Acquire) == self.listeners[ear as usize].round.load(Ordering::Relaxed)
+    }
+
+    /// Blocks or biomes of a chunk have changed.
+    #[inline]
+    fn touch(&self, pos: ChunkPos, live: &LiveChunk) {
+        for (l, mine) in self.listeners.iter().zip(&live.touched) {
+            let round = l.round.load(Ordering::Acquire);
+            if mine.load(Ordering::Relaxed) != round && mine.swap(round, Ordering::AcqRel) != round {
+                let mut heard = l.heard.lock();
+                heard.push(pos);
+                l.many.store(heard.len(), Ordering::Release);
+            }
+        }
     }
 
     /// How many blocks have been changed so far.

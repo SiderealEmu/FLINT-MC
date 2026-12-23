@@ -2909,6 +2909,7 @@ impl Sim {
             if !self.level_ticks(d) && d != self.dim() && let Some(l) = &mut self.levels[d.index()] {
                 // (Its chunks may unload.)
                 l.eng.living = Default::default();
+                l.mobs.early_spawns = None;
             }
         }
         self.players_have_their_turns(&ticked, runs);
@@ -2948,6 +2949,7 @@ impl Sim {
         let last = self.players.nobody() && !self.awake_while_empty();
         if last {
             self.eng.living = Default::default();
+            self.mobs.early_spawns = None;
         }
         if self.cmd.control.about_to_save.swap(false, std::sync::atomic::Ordering::AcqRel) || last {
             self.each_level(|s| s.store_machines());
