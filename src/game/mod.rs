@@ -84,7 +84,7 @@ mod wire;
 pub use wire::sound_id;
 
 pub use item::ItemStack;
-pub(crate) use sim::{api_stack, game_stack};
+pub(crate) use sim::{api_stack, block_input, game_stack, state_string};
 pub(crate) use sim::splash_data;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
 pub mod plugin_packs;

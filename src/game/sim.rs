@@ -341,6 +341,9 @@ mod plugin_times;
 #[cfg(test)]
 mod plugin_time_tests;
 mod plugin_areas;
+mod plugin_buildings;
+#[cfg(test)]
+mod plugin_building_tests;
 #[cfg(test)]
 mod plugin_area_tests;
 #[cfg(test)]
@@ -370,7 +373,7 @@ mod debug_views;
 #[cfg(test)]
 mod debug_views_tests;
 mod plugins;
-pub(crate) use plugins::{api_stack, game_stack, named_state};
+pub(crate) use plugins::{api_stack, block_input, game_stack, named_state, state_string};
 mod rails;
 mod shoulders;
 mod shoves;
