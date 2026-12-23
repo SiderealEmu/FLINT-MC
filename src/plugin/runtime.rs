@@ -29,7 +29,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.83.0";
+pub const API_VERSION: &str = "0.84.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -1755,6 +1755,10 @@ impl Runtime {
         self.tell(host, Ev::StructureClick, |b, s| b.flint_plugin_events().call_on_structure_click(s, player, click));
     }
 
+    pub fn on_structure_shot(&mut self, host: &mut (dyn Host + 'static), projectile: &Entity, shooter: Option<i32>, hit: &StructureHit) -> bool {
+        self.ask(host, Ev::StructureShot, |b, s| b.flint_plugin_events().call_on_structure_shot(s, projectile, shooter, hit))
+    }
+
     pub fn on_swap_hands(&mut self, host: &mut (dyn Host + 'static), player: &Player) -> bool {
         self.ask(host, Ev::SwapHands, |b, s| b.flint_plugin_events().call_on_swap_hands(s, player))
     }
@@ -3229,6 +3233,10 @@ impl server::Host for State {
 
     fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), String> {
         self.host().set_structure_solid(id, solid)
+    }
+
+    fn set_structure_hoppers(&mut self, id: i32, reach: bool) -> Result<(), String> {
+        self.host().set_structure_hoppers(id, reach)
     }
 
     fn structure_standing(&mut self, id: i32) -> Vec<i32> {
