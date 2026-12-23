@@ -167,7 +167,7 @@ impl Sim {
         let (in_water, in_lava) = (contact.water > 0.0, contact.lava > 0.0);
         let in_wall = self.player_in_wall(p);
         let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        let past_border = self.border_harm(at[0], at[2], &p.bb());
+        let past_border = self.border_harm(id, at[0], at[2], &p.bb());
         let eye_water = self.player_eye_in_water(p) && {
             let e = [p.snap.pos.x.floor() as i32, p.eye()[1].floor() as i32, p.snap.pos.z.floor() as i32];
             kind::of(self.world.get_block(e[0], e[1], e[2])) != Kind::BubbleColumn

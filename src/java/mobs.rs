@@ -318,9 +318,10 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
                         id::MOVE_ENTITY_POS
                     }
                 } else {
+                    // Here the ground comes first, unlike in the absolute position packet.
+                    b.bool(*on_ground);
                     b.u8(angle(*yaw));
                     b.u8(angle(*pitch));
-                    b.bool(*on_ground);
                     id::MOVE_ENTITY_ROT
                 }
             }
@@ -473,6 +474,13 @@ mod tests {
         b.clear();
         entity_link(&mut b, 300, None);
         assert_eq!(b, [0, 0, 1, 44, 0, 0, 0, 0], "0 for nobody");
+    }
+
+    /// `ClientboundMoveEntityPacket.Rot`: the id, whether it is on the ground, then the angles.
+    #[test]
+    fn a_turn_on_the_spot_goes_out_as_the_client_reads_it() {
+        let turn = MobUpdate::Move { id: 5, ty: 0, from: [0.0; 3], to: [0.0; 3], pos: false, rot: true, sync: false, yaw: 90.0, pitch: -45.0, head_yaw: 0.0, on_ground: true };
+        assert_eq!(update(&turn), Some((id::MOVE_ENTITY_ROT, vec![5, 1, 64, 224])));
     }
 
     fn snbt(s: &str) -> Tag {

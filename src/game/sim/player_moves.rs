@@ -152,7 +152,7 @@ fn shrunk(b: &Aabb, by: f64) -> Aabb {
 impl Sim {
     /// What player `p` runs into.
     pub(super) fn walls_for(&self, p: &Player) -> Walls<'_> {
-        Walls { region: Region::new(&self.world), border: self.world.border(), who: Who::player(p), mobs: &self.mobs.list, mount: p.vehicle }
+        Walls { region: Region::new(&self.world), border: self.border_for(p.snap.id), who: Who::player(p), mobs: &self.mobs.list, mount: p.vehicle }
     }
 
     /// `moved too quickly`: further since the last tick than 10 blocks for each move (17 with

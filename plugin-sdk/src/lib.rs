@@ -54,21 +54,23 @@ pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
     BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput,
     ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock,
-    CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition,
-    Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand,
-    HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange,
-    LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget,
-    Outcome, PermissionSpec, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState, ProjectileHit,
-    RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome, SliderField,
-    SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn,
-    Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
+    CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSkin, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField,
+    Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue,
+    GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel,
+    LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
+    OreSpread, OreTarget, Outcome, PermissionSpec, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding,
+    PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec,
+    SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel,
+    ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
-    BlockClick, Click, CreativeTab, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemInfo, ItemUse,
-    KnownPlayer, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, PackEdition, PackFile, RecipeInfo, RecipePlace, Reply,
-    ScorePlace, ServerList, Shot, ShownBlock, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos,
-    TagKind, Team, TeamSide, TeleportCause, TextColour, WorldGround,
+    Advancement, AdvancementProgress, ArmMotion, ArmMotionKind, BedBlock, BlockClick, Blow, Border, BorderMove, Click, CreativeTab, DamageOutcome, DataHolder,
+    ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemUse,
+    KnownPlayer, LayeredOre, LightLevel, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OpenSlot, OreBed,
+    PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, RecipeInfo, RecipePlace, Reply, ScorePlace, ServerList, Shot, ShownBlock, SkinParts,
+    SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause,
+    TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -108,11 +110,12 @@ pub mod prelude {
         SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{
-        BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
-        Objective, PressedBy, Reply, ScorePlace, ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause,
-        TextColour,
+        ArmMotionKind, BlockClick, Blow, Border, Click, DamageOutcome, DataHolder, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause,
+        HealOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OreBed, PlainMove, PressedBy,
+        Reply, ScorePlace, ServerList, Shot, SkinParts, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror,
+        TemplatePlacing, TemplateTurn, TextColour, TradeOffer,
     };
-    pub use crate::{block_property, db, http, permission, stash};
+    pub use crate::{block_property, db, http, permission, stash, template};
 }
 
 /// Formatting codes for messages (both editions show them).
@@ -259,6 +262,49 @@ pub trait Plugin: 'static {
     fn on_toggle_sneak(&mut self, player: Player, sneaking: bool) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player jumped.
+    fn on_jump(&mut self, player: Player) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player started or stopped sprinting.
+    fn on_toggle_sprint(&mut self, player: Player, sprinting: bool) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player who may fly takes off, or stops flying (cancellable: they go on as they were).
+    fn on_toggle_flight(&mut self, player: Player, flying: bool) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player starts to glide with an elytra (cancellable), or has stopped.
+    fn on_toggle_glide(&mut self, player: Player, gliding: bool) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player's armour or off hand is another item than before.
+    fn on_wear(&mut self, player: Player, slot: EquipmentSlot, item: Option<ItemStack>, was: Option<ItemStack>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Something a player held or wore is worn out and gone.
+    fn on_item_break(&mut self, player: Player, item: ItemStack) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is about to get an effect, or a stronger one than they have (cancellable).
+    /// `source` is the entity that gives it, if one does.
+    fn on_effect(&mut self, player: Player, effect: Effect, source: Option<i32>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// An effect of a player's ran out or was taken away.
+    fn on_effect_end(&mut self, player: Player, effect: String) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is about to get `amount` half hearts back (cancellable, and the amount can be
+    /// changed).
+    fn on_heal(&mut self, player: Player, amount: f32, cause: HealCause) -> HealOutcome {
+        HealOutcome::Unhandled
+    }
+    /// A player is about to get the experience of an orb they picked up (cancellable, and the
+    /// number can be changed).
+    fn on_experience(&mut self, player: Player, points: u32) -> ExperienceOutcome {
+        ExperienceOutcome::Unhandled
+    }
     /// A player pressed the swap-hands key (cancellable).
     fn on_swap_hands(&mut self, player: Player) -> Outcome {
         Outcome::Unhandled
@@ -310,6 +356,11 @@ pub trait Plugin: 'static {
     }
     /// A player turned to another slot of their hotbar (0 to 8).
     fn on_hold_slot(&mut self, player: Player, slot: u32, was: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player swung their arm at somebody or at nothing (not for digging or using something).
+    /// What the blow did is done by then.
+    fn on_blow(&mut self, player: Player, swing: Blow) -> Outcome {
         Outcome::Unhandled
     }
     /// A player's experience level changed.
@@ -420,6 +471,11 @@ pub trait Plugin: 'static {
     }
     /// A mob goes after someone (cancellable: it leaves them alone for five seconds).
     fn on_target(&mut self, mob: Entity, target: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Somebody, a player or a mob, shot or threw a projectile, which is on its way
+    /// (cancellable: it is gone).
+    fn on_launch(&mut self, projectile: Entity, shooter: Entity) -> Outcome {
         Outcome::Unhandled
     }
     /// A projectile hit a block or an entity (`shooter`: who shot or threw it). Plugins
@@ -547,6 +603,18 @@ pub trait Plugin: 'static {
     /// News from a [`WebSocket`] this plugin opened: it is open, a message came, or it is over
     /// (also if it never came about). One that broke off is not opened again by itself.
     fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player took offer number `offer` (from 0) of the trade screen this plugin opened with
+    /// [`Player::open_trades`]; `menu` is the number that call returned. They have paid and have
+    /// what they bought.
+    fn on_offer_taken(&mut self, player: Player, menu: u32, offer: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// The nearest structure or biome this plugin looked for ([`BlockPos::find_structure`],
+    /// [`BlockPos::find_biome`]): `request` is the number that call returned. None: there is no
+    /// such place near enough.
+    fn on_place_found(&mut self, request: u32, found: Option<FoundPlace>) -> Outcome {
         Outcome::Unhandled
     }
 }
@@ -999,6 +1067,17 @@ impl Player {
     pub fn show_menu(&self, menu: &ItemMenu) -> Result<u32, String> {
         server::show_menu(self.id, menu)
     }
+    /// Open a trade screen, as a villager's, with offers of the plugin's own. The game takes the
+    /// payment and hands over the item; each time comes to [`Plugin::on_offer_taken`] with the
+    /// number this returns, and the end to [`Plugin::on_menu_close`]. [`Player::close_menu`]
+    /// closes it.
+    pub fn open_trades(&self, title: &str, offers: &[TradeOffer]) -> Result<u32, String> {
+        server::open_trades(self.id, title, offers)
+    }
+    /// Change the offers of the trade screen this plugin has open for the player.
+    pub fn set_trades(&self, offers: &[TradeOffer]) -> Result<(), String> {
+        server::set_trades(self.id, offers)
+    }
     /// Change one slot of the menu this plugin is showing the player (`None` empties
     /// it). The menu stays open.
     pub fn set_menu_item(&self, slot: u32, item: Option<&ItemStack>) {
@@ -1178,6 +1257,15 @@ impl Player {
     pub fn give_stack(&self, item: &ItemStack) -> Result<(), String> {
         server::give_item(self.id, item)
     }
+    /// Play one of the plugin's animations for players (`Content::player_animations`), by the
+    /// last word of its name.
+    pub fn play(&self, animation: &str) -> Result<(), String> {
+        server::play_animation(self.id, animation)
+    }
+    /// Stop what [`Player::play`] began.
+    pub fn stop_playing(&self) -> Result<(), String> {
+        server::stop_animation(self.id)
+    }
     /// Teach them a recipe (`gems:wand`); true when it was new to them.
     pub fn learn_recipe(&self, recipe: &str) -> Result<bool, String> {
         server::learn_recipe(self.id, recipe)
@@ -1276,6 +1364,86 @@ impl Player {
     }
 }
 
+/// What the game keeps count of for a player.
+impl Player {
+    /// One of their statistics: `player.statistic("mined", "minecraft:stone")`,
+    /// `("killed", "minecraft:zombie")`, `("custom", "jump")`. 0 if there is no such statistic.
+    pub fn statistic(&self, kind: &str, what: &str) -> i32 {
+        server::statistic(self.id, kind, what).unwrap_or(0)
+    }
+    pub fn set_statistic(&self, kind: &str, what: &str, value: i32) -> Result<(), String> {
+        server::set_statistic(self.id, kind, what, value)
+    }
+    /// How far they are with an advancement (`minecraft:story/mine_stone`).
+    pub fn advancement(&self, id: &str) -> Result<AdvancementProgress, String> {
+        server::get_advancement(self.id, id)
+    }
+    /// Whether they have an advancement.
+    pub fn has_advancement(&self, id: &str) -> bool {
+        self.advancement(id).is_ok_and(|a| a.done)
+    }
+    /// Give them an advancement, with its toast and rewards. False: they had it.
+    pub fn grant_advancement(&self, id: &str) -> Result<bool, String> {
+        server::grant_advancement(self.id, id, None)
+    }
+    /// Give them one step of an advancement; the last one that is missing completes it.
+    pub fn grant_step(&self, id: &str, criterion: &str) -> Result<bool, String> {
+        server::grant_advancement(self.id, id, Some(criterion))
+    }
+    /// Take an advancement away, with all its steps. False: they had none of them.
+    pub fn revoke_advancement(&self, id: &str) -> Result<bool, String> {
+        server::revoke_advancement(self.id, id, None)
+    }
+    pub fn revoke_step(&self, id: &str, criterion: &str) -> Result<bool, String> {
+        server::revoke_advancement(self.id, id, Some(criterion))
+    }
+    /// Where they come back after a death; none: at the world's spawn.
+    pub fn respawn_point(&self) -> Option<Location> {
+        server::respawn_point(self.id)
+    }
+    /// Have them come back at this place (or, with none, at the world's spawn).
+    pub fn set_respawn_point(&self, to: Option<Location>) -> Result<(), String> {
+        server::set_respawn_point(self.id, to)
+    }
+    /// The border they have for themself, if any.
+    pub fn border(&self) -> Option<Border> {
+        server::player_border(self.id)
+    }
+    /// Give them a border of their own in the dimension they are in, which only they see and
+    /// are stopped by ([`Border::around`]); none gives them the dimension's again.
+    pub fn set_border(&self, border: Option<Border>) -> Result<(), String> {
+        server::set_player_border(self.id, border)
+    }
+}
+
+/// `Border::around(x, z, 100.0).closing_in(20.0, 60 * 20)`.
+impl Border {
+    /// A border with its middle there, this many blocks from one side to the other, which else is
+    /// as a new world's: it warns 5 blocks (or 15 seconds) ahead, and harms from 5 blocks past it.
+    pub fn around(x: f64, z: f64, size: f64) -> Border {
+        Border { center_x: x, center_z: z, size, moves: None, warning_blocks: 5, warning_ticks: 300, safe_blocks: 5.0, damage_per_block: 0.2 }
+    }
+    /// It goes to another size, for this many ticks.
+    pub fn moving_to(mut self, size: f64, ticks: u32) -> Border {
+        self.moves = Some(BorderMove { to: size, ticks });
+        self
+    }
+    /// Screens turn red this many blocks from it, or this many ticks before it comes.
+    pub fn warning(mut self, blocks: u32, ticks: u32) -> Border {
+        (self.warning_blocks, self.warning_ticks) = (blocks, ticks);
+        self
+    }
+    /// The harm for each block somebody is further out than `safe` blocks.
+    pub fn harm(mut self, per_block: f64, safe: f64) -> Border {
+        (self.damage_per_block, self.safe_blocks) = (per_block, safe);
+        self
+    }
+    /// Whether a place is inside it.
+    pub fn holds(&self, x: f64, z: f64) -> bool {
+        (x - self.center_x).abs() < self.size / 2.0 && (z - self.center_z).abs() < self.size / 2.0
+    }
+}
+
 /// Whether they are here or away, it is the same to these.
 impl KnownPlayer {
     /// Somebody who has been on this server, by name (any letter case) or UUID.
@@ -1326,6 +1494,42 @@ impl KnownPlayer {
 impl Entity {
     pub fn is_player(&self) -> bool {
         self.kind == "minecraft:player"
+    }
+    /// What a person who is no player is like ([`Npc::spawn`]). None for anybody else.
+    pub fn npc(&self) -> Option<Npc> {
+        server::get_npc(self.id)
+    }
+    /// Change what a person is like, while they stay where they are.
+    pub fn set_npc(&self, npc: &Npc) -> Result<(), String> {
+        server::set_npc(self.id, npc)
+    }
+    /// Send a mob or a person somewhere, at `speed` times their usual speed. True when there is
+    /// a way there, false when they only get closer.
+    pub fn walk_to(&self, to: impl Into<Vec3>, speed: f64) -> Result<bool, String> {
+        server::walk_to(self.id, to.into(), speed)
+    }
+    pub fn is_walking(&self) -> bool {
+        server::is_walking(self.id)
+    }
+    pub fn stop_walking(&self) {
+        server::stop_walking(self.id)
+    }
+    /// Turn a mob's or a person's head to a place.
+    pub fn look_at(&self, at: impl Into<Vec3>) -> Result<(), String> {
+        server::look_at(self.id, at.into())
+    }
+    /// They swing an arm. Nobody is hit.
+    pub fn swing_arm(&self, hand: Hand) -> Result<(), String> {
+        server::swing_arm(self.id, hand)
+    }
+    /// What a villager or a wandering trader sells.
+    pub fn trades(&self) -> Result<Vec<TradeOffer>, String> {
+        server::villager_trades(self.id)
+    }
+    /// Give a villager or a wandering trader other things to sell. They keep them until they take
+    /// up another profession; with each new level a villager learns the offers of that level too.
+    pub fn set_trades(&self, offers: &[TradeOffer]) -> Result<(), String> {
+        server::set_villager_trades(self.id, offers)
     }
     pub fn teleport(&self, to: Location) {
         server::teleport(self.id, to)
@@ -1384,7 +1588,8 @@ impl Entity {
 
 impl Content {
     /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land`,
-    /// `world_file`, `sound`, `mob`, `java_file`, `bedrock_file` and `look`.
+    /// `world_file`, `sound`, `mob`, `java_file`, `bedrock_file`, `look` and
+    /// `player_animations`.
     pub fn new() -> Content {
         Content {
             items: Vec::new(),
@@ -1400,6 +1605,8 @@ impl Content {
             mobs: Vec::new(),
             pack_files: Vec::new(),
             look: Vec::new(),
+            player_animations: Vec::new(),
+            skins: Vec::new(),
         }
     }
     /// A file in the resource pack of Java players, by its path below `assets/`
@@ -1417,6 +1624,19 @@ impl Content {
     /// Something about how the world looks, for Java players with the companion mod.
     pub fn look(mut self, name: &str, value: impl std::fmt::Display) -> Content {
         self.look.push(LookSetting { name: name.into(), value: value.to_string() });
+        self
+    }
+    /// Animations for players' bodies, to play with `server::play_animation`: the text of a file
+    /// as Blockbench exports it for a Bedrock entity (`include_str!`), and what a Java player
+    /// without the companion mod sees in place of some of them, by name.
+    pub fn player_animations(mut self, file: &str, instead: &[(&str, PlainMove)]) -> Content {
+        self.player_animations.push(PlayerAnimations { file: file.into(), instead: instead.iter().map(|(n, m)| (n.to_string(), *m)).collect() });
+        self
+    }
+    /// A skin for people ([`Npc`]): a player's skin as a PNG (`include_bytes!`), by which name
+    /// they have it (`NpcSkin::Custom`), and whether it is drawn for thin arms.
+    pub fn skin(mut self, name: &str, picture: impl Into<Vec<u8>>, slim: bool) -> Content {
+        self.skins.push(CustomSkin { name: name.into(), picture: picture.into(), slim });
         self
     }
     /// A data pack file, by its path below `data/` (`gems/worldgen/biome/cave.json`). It
@@ -2305,36 +2525,81 @@ impl LandAddition {
     pub fn surface(name: &str, feature: &str) -> LandAddition {
         LandAddition::new(name, LandPart::Surface(feature.to_string()))
     }
-    fn with_ore(mut self, change: impl FnOnce(&mut Ore)) -> LandAddition {
-        if let LandPart::Ore(ore) = &mut self.part {
-            change(ore);
+    /// Lumps of layered stone in newly made land, as big as a house and rare: beds of several
+    /// stones and ores, one on another. One lump of 24 blocks in every ten chunks, at heights
+    /// from 0 to 64, in the overworld's stone and deepslate, unless the other methods say
+    /// otherwise. Say what it is made of with `bed`.
+    pub fn layers(name: &str) -> LandAddition {
+        let replaces = ["#minecraft:stone_ore_replaceables", "#minecraft:deepslate_ore_replaceables"].map(String::from).to_vec();
+        LandAddition::new(
+            name,
+            LandPart::Layers(LayeredOre { replaces, beds: Vec::new(), size: 24, lumps: 0.1, lowest: 0, highest: 64, spread: OreSpread::Even }),
+        )
+    }
+    /// One more bed of a layered lump.
+    pub fn bed(mut self, bed: OreBed) -> LandAddition {
+        if let LandPart::Layers(l) = &mut self.part {
+            l.beds.push(bed);
+        }
+        self
+    }
+    /// The blocks and `#tags` a layered lump takes the place of, instead of the overworld's stone
+    /// and deepslate.
+    pub fn within(mut self, stones: &[&str]) -> LandAddition {
+        if let LandPart::Layers(l) = &mut self.part {
+            l.replaces = stones.iter().map(|s| s.to_string()).collect();
         }
         self
     }
     /// The ore takes the place of this block, or of the blocks in this `#tag`. Call it again
-    /// for another kind of stone; the first that fits is used.
-    pub fn replaces(self, what: &str, block: &str) -> LandAddition {
-        self.with_ore(|o| o.targets.push(OreTarget { replaces: what.to_string(), block: block.to_string() }))
+    /// for another kind of stone; the first that fits is used. (Beds: see [`OreBed::ore`].)
+    pub fn replaces(mut self, what: &str, block: &str) -> LandAddition {
+        if let LandPart::Ore(o) = &mut self.part {
+            o.targets.push(OreTarget { replaces: what.to_string(), block: block.to_string() });
+        }
+        self
     }
-    /// How big a vein is, 1 to 64, counted like vanilla's (iron has 9).
-    pub fn size(self, size: u32) -> LandAddition {
-        self.with_ore(|o| o.size = size)
+    /// How big a vein is, 1 to 64, counted like vanilla's (iron has 9). A layered lump: how many
+    /// blocks from end to end, 4 to 32.
+    pub fn size(mut self, size: u32) -> LandAddition {
+        match &mut self.part {
+            LandPart::Ore(o) => o.size = size,
+            LandPart::Layers(l) => l.size = size,
+            _ => {}
+        }
+        self
     }
-    /// How many veins a chunk gets; 0.25 is one in every four chunks.
-    pub fn veins(self, veins: f32) -> LandAddition {
-        self.with_ore(|o| o.veins = veins)
+    /// How many veins or lumps a chunk gets; 0.25 is one in every four chunks.
+    pub fn veins(mut self, veins: f32) -> LandAddition {
+        match &mut self.part {
+            LandPart::Ore(o) => o.veins = veins,
+            LandPart::Layers(l) => l.lumps = veins,
+            _ => {}
+        }
+        self
+    }
+    fn lies(mut self, lowest: i32, highest: i32, spread: OreSpread) -> LandAddition {
+        match &mut self.part {
+            LandPart::Ore(o) => (o.lowest, o.highest, o.spread) = (lowest, highest, spread),
+            LandPart::Layers(l) => (l.lowest, l.highest, l.spread) = (lowest, highest, spread),
+            _ => {}
+        }
+        self
     }
     /// The heights the veins lie at, every height as likely.
     pub fn heights(self, lowest: i32, highest: i32) -> LandAddition {
-        self.with_ore(|o| (o.lowest, o.highest, o.spread) = (lowest, highest, OreSpread::Even))
+        self.lies(lowest, highest, OreSpread::Even)
     }
     /// The heights the veins lie at, most in the middle and fewer towards both ends.
     pub fn heights_around_middle(self, lowest: i32, highest: i32) -> LandAddition {
-        self.with_ore(|o| (o.lowest, o.highest, o.spread) = (lowest, highest, OreSpread::Middle))
+        self.lies(lowest, highest, OreSpread::Middle)
     }
     /// The chance, 0 to 1, that a block of ore open to the air is left out.
-    pub fn hidden(self, chance: f32) -> LandAddition {
-        self.with_ore(|o| o.hidden = chance)
+    pub fn hidden(mut self, chance: f32) -> LandAddition {
+        if let LandPart::Ore(o) = &mut self.part {
+            o.hidden = chance;
+        }
+        self
     }
     /// Which of vanilla's dimensions it is in.
     pub fn dimension(self, dimension: Dimension) -> LandAddition {
@@ -2349,6 +2614,36 @@ impl LandAddition {
     /// Only in these biomes (`minecraft:plains`, `#minecraft:is_forest`).
     pub fn biomes(mut self, biomes: &[&str]) -> LandAddition {
         self.biomes = biomes.iter().map(|b| b.to_string()).collect();
+        self
+    }
+}
+
+impl OreBed {
+    /// A bed between `thinnest` and `thickest` blocks thick (1 to 16), as likely as any other.
+    /// Say what it is made of with the other methods; of several blocks each place gets one by
+    /// chance.
+    pub fn new(thinnest: u32, thickest: u32) -> OreBed {
+        OreBed { blocks: Vec::new(), thinnest, thickest, weight: 1 }
+    }
+    /// How often it comes, next to the other beds.
+    pub fn weight(mut self, weight: u32) -> OreBed {
+        self.weight = weight;
+        self
+    }
+    /// It has this block in it. Call it again for another one, or for more of the same.
+    pub fn block(self, block: &str) -> OreBed {
+        self.ore(block, &[])
+    }
+    /// The same with another block where the stone is of a certain kind:
+    /// `.ore("gems:ruby_ore", &[("#minecraft:deepslate_ore_replaceables", "gems:deep_ruby_ore")])`.
+    pub fn ore(mut self, block: &str, instead: &[(&str, &str)]) -> OreBed {
+        let instead = instead.iter().map(|(stone, block)| OreTarget { replaces: stone.to_string(), block: block.to_string() }).collect();
+        self.blocks.push(BedBlock { block: Some(block.to_string()), instead });
+        self
+    }
+    /// Here and there (or everywhere, as the only one) the stone stays as it is.
+    pub fn stone(mut self) -> OreBed {
+        self.blocks.push(BedBlock { block: None, instead: Vec::new() });
         self
     }
 }
@@ -2546,6 +2841,7 @@ impl CustomItem {
             behaviour: ItemBehaviour::Plain,
             repaired_by: None,
             enchanting: None,
+            in_hand: None,
         }
     }
     /// Food or drink: `.food(FoodSpec::new(5, 6.0))` eats like bread.
@@ -2587,6 +2883,32 @@ impl CustomItem {
     pub fn handheld(mut self) -> CustomItem {
         self.handheld = true;
         self
+    }
+    /// How large it is in the hand next to one of the game's swords (0.25 to 4), as for a
+    /// greatsword or a pole.
+    pub fn size_in_hand(mut self, size: f32) -> CustomItem {
+        self.in_hand_look().size = size;
+        self
+    }
+    /// Where the hand holds it, from the picture's lower left corner (0) to its upper right one
+    /// (1). A sword is held at 0.2, unless you say so.
+    pub fn grip(mut self, grip: f32) -> CustomItem {
+        self.in_hand_look().grip = grip;
+        self
+    }
+    /// How far it leans forward, 0 to 90 degrees: 0 as a sword does, 80 as a lance that goes on
+    /// where the arm ends.
+    pub fn lean(mut self, degrees: f32) -> CustomItem {
+        self.in_hand_look().lean = degrees;
+        self
+    }
+    /// Another picture in the hand than in a slot, a PNG as the item's own is.
+    pub fn texture_in_hand(mut self, texture: &[u8]) -> CustomItem {
+        self.in_hand_look().texture = Some(texture.to_vec());
+        self
+    }
+    fn in_hand_look(&mut self) -> &mut InHand {
+        self.in_hand.get_or_insert(InHand { texture: None, size: 1.0, grip: 0.2, lean: 0.0 })
     }
     /// Shimmers like an enchanted item.
     pub fn glint(mut self) -> CustomItem {
@@ -2643,7 +2965,7 @@ impl ToolSpec {
     /// A tool of this kind like vanilla's of this tier: how fast it digs, what it gets
     /// drops from, its durability, damage and enchantability.
     pub fn new(kind: ToolKind, tier: ToolTier) -> ToolSpec {
-        ToolSpec { kind, tier, durability: None, attack_damage: None, attack_speed: None }
+        ToolSpec { kind, tier, durability: None, attack_damage: None, attack_speed: None, swing: None }
     }
     /// Uses before it breaks (1 to 65535).
     pub fn durability(mut self, uses: u16) -> ToolSpec {
@@ -2658,6 +2980,11 @@ impl ToolSpec {
     /// Full-strength hits per second (a sword: 1.6).
     pub fn attack_speed(mut self, per_second: f32) -> ToolSpec {
         self.attack_speed = Some(per_second);
+        self
+    }
+    /// How the arm moves for a blow with it, and for how many ticks (1 to 100).
+    pub fn swing(mut self, kind: ArmMotionKind, ticks: u8) -> ToolSpec {
+        self.swing = Some(ArmMotion { kind, ticks });
         self
     }
 }
@@ -2817,6 +3144,129 @@ impl Shot {
     }
 }
 
+/// Somebody without a name, with one of the game's own skins, who stands there and can be
+/// neither hurt nor pushed.
+impl Default for Npc {
+    fn default() -> Npc {
+        Npc {
+            name: None,
+            description: None,
+            skin: NpcSkin::Default,
+            slim: None,
+            hidden: SkinParts::empty(),
+            pose: NpcPose::Standing,
+            left_handed: false,
+            immovable: true,
+            invulnerable: true,
+            watches: 0.0,
+        }
+    }
+}
+
+impl Npc {
+    /// `Npc::new("Otto").skin(NpcSkin::Custom("keeper".into())).watching(8.0).spawn(at)?`: Otto
+    /// stands there, looks at who comes near, and can be neither hurt nor pushed.
+    pub fn new(name: &str) -> Npc {
+        Npc { name: Some(name.to_string()), ..Default::default() }
+    }
+    pub fn skin(mut self, skin: NpcSkin) -> Npc {
+        self.skin = skin;
+        self
+    }
+    /// A line under the name.
+    pub fn described(mut self, line: &str) -> Npc {
+        self.description = Some(line.to_string());
+        self
+    }
+    pub fn posed(mut self, pose: NpcPose) -> Npc {
+        self.pose = pose;
+        self
+    }
+    /// They look at the nearest player within so many blocks.
+    pub fn watching(mut self, blocks: f32) -> Npc {
+        self.watches = blocks;
+        self
+    }
+    /// They can walk (`Entity::walk_to`), fall and be pushed.
+    pub fn movable(mut self) -> Npc {
+        self.immovable = false;
+        self
+    }
+    /// They can be hurt and killed.
+    pub fn vulnerable(mut self) -> Npc {
+        self.invulnerable = false;
+        self
+    }
+    /// Parts of the skin that are not shown: `SkinParts::HAT | SkinParts::CAPE`.
+    pub fn without(mut self, parts: SkinParts) -> Npc {
+        self.hidden |= parts;
+        self
+    }
+    /// Put them into the world; `at` says where they look, too.
+    pub fn spawn(&self, at: Location) -> Result<Entity, String> {
+        let id = server::spawn_npc(at, self)?;
+        server::get_entity(id).ok_or_else(|| "they are gone already".into())
+    }
+}
+
+impl TradeOffer {
+    /// So many of one item for so many of another, as often as one likes:
+    /// `TradeOffer::new(ItemStack::new("minecraft:emerald", 1), ItemStack::new("minecraft:bread", 6))`.
+    pub fn new(wants: ItemStack, gives: ItemStack) -> TradeOffer {
+        TradeOffer { wants, also: None, gives, uses: 0, max_uses: None, experience: false, villager_experience: 0, price_multiplier: 0.0 }
+    }
+    /// It costs this too.
+    pub fn and(mut self, also: ItemStack) -> TradeOffer {
+        self.also = Some(also);
+        self
+    }
+    /// It can be taken so often; `uses` counts.
+    pub fn times(mut self, most: u32) -> TradeOffer {
+        self.max_uses = Some(most);
+        self
+    }
+    /// The player gets experience for it, as from a villager.
+    pub fn experience(mut self) -> TradeOffer {
+        self.experience = true;
+        self
+    }
+    /// For a villager: how much they learn from it, and how much the price changes with demand
+    /// and with what they think of the player (the game's own trades have 0.05 or 0.2).
+    pub fn villager(mut self, experience: u32, price_multiplier: f32) -> TradeOffer {
+        (self.villager_experience, self.price_multiplier) = (experience, price_multiplier);
+        self
+    }
+    pub fn sold_out(&self) -> bool {
+        self.max_uses.is_some_and(|most| self.uses >= most)
+    }
+}
+
+/// All of it, as it was saved.
+impl Default for TemplatePlacing {
+    fn default() -> TemplatePlacing {
+        TemplatePlacing { turn: TemplateTurn::None, mirror: TemplateMirror::None, integrity: 1.0, entities: true }
+    }
+}
+
+impl TemplatePlacing {
+    pub fn turned(turn: TemplateTurn) -> TemplatePlacing {
+        TemplatePlacing { turn, ..Default::default() }
+    }
+    pub fn mirrored(mut self, mirror: TemplateMirror) -> TemplatePlacing {
+        self.mirror = mirror;
+        self
+    }
+    /// Only so much of it (0.0 to 1.0): a ruin.
+    pub fn integrity(mut self, part: f32) -> TemplatePlacing {
+        self.integrity = part;
+        self
+    }
+    pub fn without_entities(mut self) -> TemplatePlacing {
+        self.entities = false;
+        self
+    }
+}
+
 impl ItemStack {
     /// A plain stack: `ItemStack::new("minecraft:diamond", 3)`, or one of a plugin's own
     /// items: `ItemStack::new("gems:ruby", 3)`.
@@ -2867,6 +3317,13 @@ impl Vec3 {
 }
 
 /// One block that way.
+/// The point alone, without its dimension.
+impl From<Location> for Vec3 {
+    fn from(l: Location) -> Vec3 {
+        Vec3 { x: l.x, y: l.y, z: l.z }
+    }
+}
+
 impl From<Direction> for Vec3 {
     fn from(d: Direction) -> Vec3 {
         let (x, y, z) = d.step();
@@ -3087,6 +3544,14 @@ impl Dimension {
     pub fn remove(self) -> Result<(), String> {
         server::remove_world(self)
     }
+    /// Its border.
+    pub fn border(self) -> Option<Border> {
+        server::get_border(self)
+    }
+    /// Change its border, for everybody ([`Border::around`]).
+    pub fn set_border(self, border: Border) -> Result<(), String> {
+        server::set_border(self, border)
+    }
     /// A place in this dimension.
     pub fn at(self, x: f64, y: f64, z: f64) -> Location {
         Location { dimension: self, x, y, z, yaw: 0.0, pitch: 0.0 }
@@ -3238,6 +3703,33 @@ impl BlockPos {
         let (x, y, z) = to.step();
         self.offset(x, y, z)
     }
+    /// How light it is there; none where the world is not loaded.
+    pub fn light(&self) -> Option<LightLevel> {
+        server::light(*self)
+    }
+    /// Look for the nearest structure from here: an id (`minecraft:village_plains`) or a tag
+    /// (`#minecraft:village`). The answer comes to [`Plugin::on_place_found`] with the number
+    /// this returns.
+    pub fn find_structure(&self, what: &str) -> Result<u32, String> {
+        server::find_place(*self, PlaceKind::Structure, what)
+    }
+    /// Look for the nearest place with this biome, or one of a tag's. The answer comes to
+    /// [`Plugin::on_place_found`].
+    pub fn find_biome(&self, what: &str) -> Result<u32, String> {
+        server::find_place(*self, PlaceKind::Biome, what)
+    }
+    /// Let something of the land grow or lie here, as `/place feature` does: `minecraft:cherry`.
+    pub fn place_feature(&self, id: &str) -> Result<(), String> {
+        server::place_feature(id, *self)
+    }
+    /// Build a whole structure in this chunk, as `/place structure` does: `minecraft:igloo`.
+    pub fn place_structure(&self, id: &str) -> Result<(), String> {
+        server::place_structure(id, *self)
+    }
+    /// Use bone meal on the block. False: nothing came of it.
+    pub fn bone_meal(&self) -> bool {
+        server::bone_meal(*self)
+    }
     /// What this plugin keeps on the block under a key (see [`BlockPos::set_data`]).
     pub fn data(&self, key: &str) -> Option<String> {
         server::get_data(DataHolder::Block(*self), key)
@@ -3308,6 +3800,47 @@ pub mod stash {
     /// The names of the stashes that hold something, in order.
     pub fn names() -> Vec<String> {
         server::stashes()
+    }
+}
+
+/// Pieces of land to put down as often as one likes: the game's templates, those of data packs and
+/// plugins, and those kept in the world with a structure block or with [`template::save`].
+pub mod template {
+    use crate::{BlockPos, Player, ShownBlock, TemplatePlacing, Vec3, server};
+
+    /// The ids of all there are.
+    pub fn ids() -> Vec<String> {
+        server::templates()
+    }
+    /// How large it is before it is turned.
+    pub fn size(id: &str) -> Result<Vec3, String> {
+        server::template_size(id)
+    }
+    /// What it would put where, if placed at `at`.
+    pub fn blocks(id: &str, at: BlockPos, how: TemplatePlacing) -> Result<Vec<(BlockPos, String)>, String> {
+        let list = server::template_blocks(id, how.turn, how.mirror)?;
+        Ok(list.into_iter().map(|(p, block)| (at.offset(p.x, p.y, p.z), block)).collect())
+    }
+    /// Place it: its corner with the smallest x, y and z goes to `at`, and a turned one lies round
+    /// that corner.
+    pub fn place(id: &str, at: BlockPos, how: TemplatePlacing) -> Result<(), String> {
+        server::place_template(id, at, how)
+    }
+    /// Show a player, and nobody else, how it would look, all but its air.
+    /// [`Player::show_real_blocks`] takes it away.
+    pub fn show(player: &Player, id: &str, at: BlockPos, how: TemplatePlacing) -> Result<(), String> {
+        let there = blocks(id, at, how)?.into_iter().filter(|(_, block)| block != "minecraft:air");
+        let list: Vec<ShownBlock> = there.map(|(pos, block)| ShownBlock { pos, block: Some(block) }).collect();
+        server::show_blocks(player.id, &list)
+    }
+    /// Keep the blocks of a box (at most 48 a side) as `<plugin>:<name>`, with what lives in it if
+    /// `entities` is true. It stays with the world.
+    pub fn save(name: &str, from: BlockPos, to: BlockPos, entities: bool) -> Result<(), String> {
+        server::save_template(name, from, to, entities)
+    }
+    /// Throw away one this plugin saved. False: there was none.
+    pub fn remove(name: &str) -> Result<bool, String> {
+        server::remove_template(name)
     }
 }
 
@@ -3828,6 +4361,39 @@ pub mod rt {
         fn on_item_release(player: Player, item: ItemStack, hand: Hand, ticks: u32, finished: bool) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_item_release(player, item, hand, ticks, finished))
         }
+        fn on_jump(player: Player) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_jump(player))
+        }
+        fn on_toggle_sprint(player: Player, sprinting: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_toggle_sprint(player, sprinting))
+        }
+        fn on_toggle_flight(player: Player, flying: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_toggle_flight(player, flying))
+        }
+        fn on_toggle_glide(player: Player, gliding: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_toggle_glide(player, gliding))
+        }
+        fn on_wear(player: Player, slot: EquipmentSlot, item: Option<ItemStack>, was: Option<ItemStack>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_wear(player, slot, item, was))
+        }
+        fn on_item_break(player: Player, item: ItemStack) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_item_break(player, item))
+        }
+        fn on_effect(player: Player, effect: Effect, source: Option<i32>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_effect(player, effect, source))
+        }
+        fn on_effect_end(player: Player, effect: String) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_effect_end(player, effect))
+        }
+        fn on_heal(player: Player, amount: f32, cause: HealCause) -> HealOutcome {
+            with(HealOutcome::Unhandled, |p| p.on_heal(player, amount, cause))
+        }
+        fn on_experience(player: Player, points: u32) -> ExperienceOutcome {
+            with(ExperienceOutcome::Unhandled, |p| p.on_experience(player, points))
+        }
+        fn on_launch(projectile: Entity, shooter: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_launch(projectile, shooter))
+        }
         fn on_swap_hands(player: Player) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_swap_hands(player))
         }
@@ -3921,6 +4487,9 @@ pub mod rt {
         fn on_hold_slot(player: Player, slot: u32, was: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_hold_slot(player, slot, was))
         }
+        fn on_blow(player: Player, swing: Blow) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_blow(player, swing))
+        }
         fn on_level_change(player: Player, level: u32, was: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_level_change(player, level, was))
         }
@@ -3995,6 +4564,12 @@ pub mod rt {
         }
         fn on_socket(socket: u32, event: SocketEvent) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_socket(WebSocket(socket), event))
+        }
+        fn on_offer_taken(player: Player, menu: u32, offer: u32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_offer_taken(player, menu, offer))
+        }
+        fn on_place_found(request: u32, found: Option<FoundPlace>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_place_found(request, found))
         }
     }
 }

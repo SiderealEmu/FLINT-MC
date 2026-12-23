@@ -219,6 +219,9 @@ impl Sim {
     pub(super) fn merchant_still_valid(&self, player: i32) -> bool {
         let Some(p) = self.players.get(&player) else { return false };
         let Some(v) = self.trading_with(player) else { return false };
+        if v == trade::NOBODY {
+            return !p.dead && self.plugin_menu(player).is_some();
+        }
         let Some(m) = self.mobs.list.get(&v).filter(|m| !m.removed && m.health > 0.0) else { return false };
         if villager::trading(m) != Some(player) || p.dead {
             return false;
@@ -239,6 +242,12 @@ impl Sim {
     /// the stat, then `notifyTrade` on the villager) or new payment (`notifyTradeUpdated`).
     pub(super) fn trade_fx(&mut self, player: i32, fx: Fx) {
         let Some(villager) = self.trading_with(player) else { return };
+        if villager == trade::NOBODY {
+            if let Fx::Trade(index) = fx {
+                self.plugin_offer_taken(player, index);
+            }
+            return;
+        }
         match fx {
             Fx::Trade(index) => {
                 self.award_custom(player, custom::TRADED_WITH_VILLAGER, 1);

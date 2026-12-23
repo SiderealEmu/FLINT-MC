@@ -33,7 +33,7 @@ pub enum Source {
     Properties(Vec<Property>),
     Name(String),
     Id(Uuid),
-    /// The skin of a mob of a plugin's own, here already.
+    /// The skin of a plugin's own, here already.
     Own(Arc<[u8]>),
 }
 
@@ -111,9 +111,12 @@ pub fn lookup(profile: &Tag, parts: u8) -> Lookup {
     l
 }
 
-/// The skin a plugin gave its mob, by the picture's name in the Java pack
-/// (`gems:entity/ruby_knight`).
+/// The skin a plugin gave its mob or a person, by the picture's name in the Java pack
+/// (`gems:entity/ruby_knight`, `market:skin/keeper`).
 fn own_skin(texture: &str) -> Option<Arc<[u8]>> {
+    if let Some(id) = crate::plugin::skins::id_of(texture) {
+        return Some(crate::plugin::content::get()?.skin(&id)?.skin.bedrock.clone());
+    }
     let (ns, name) = texture.split_once(":entity/")?;
     let skin = crate::game::mob::own::find(&format!("{ns}:{name}"))?.skin.as_ref()?;
     Some(skin.bedrock.clone())

@@ -88,10 +88,10 @@ fn phantoms_look_every_one_to_two_minutes_at_night() {
     let (mut t, p) = world("phantom-times", 6000);
     awake_for(&mut t, p, i32::MAX);
     t.players.get_mut(&p).unwrap().snap.pos.y = 100.0;
-    let run = |t: &mut Sim| {
+    let run = |t: &mut Sim, ticks: i32| {
         let env = t.mob_env();
         let mut when = Vec::new();
-        for tick in 0..24_000 {
+        for tick in 0..ticks {
             t.tick_phantom_spawner(&env);
             if count(t, ty::PHANTOM) > 0 {
                 t.mobs.list.clear();
@@ -100,13 +100,14 @@ fn phantoms_look_every_one_to_two_minutes_at_night() {
         }
         when
     };
-    assert!(run(&mut t).is_empty(), "by day");
+    assert!(run(&mut t, 24_000).is_empty(), "by day");
     t.set_clock(OVERWORLD, MIDNIGHT);
-    let when = run(&mut t);
-    assert!(when.len() >= 5, "{when:?}");
+    // They look 55 times or so in this time, and more than every other look finds a place.
+    let when = run(&mut t, 100_000);
+    assert!(when.len() >= 12, "{when:?}");
     assert!(when.windows(2).all(|w| w[1] - w[0] >= 1200), "{when:?}");
     t.rules.set("spawn_phantoms", 0);
-    assert!(run(&mut t).is_empty(), "the rule");
+    assert!(run(&mut t, 24_000).is_empty(), "the rule");
 }
 
 #[test]

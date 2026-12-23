@@ -3,11 +3,17 @@
 //! poses, a line of description under its name, and a switch that holds it still. It has
 //! no AI, drops nothing and can be hurt and killed like any living entity.
 //!
+//! The people plugins put into the world (`server.spawn-npc`) are mannequins too. Those walk
+//! where they are sent (`mob::errand`) and look at who is near; one that no plugin asked
+//! anything of does nothing here that vanilla's does not.
+//!
 //! Java clients resolve the profile themselves, so it is kept and sent as it was given.
 //! Bedrock players see a player figure with the profile's skin (`bedrock/mannequin.rs`).
 
 use super::super::data::{Value, pose};
 use super::super::kinds::{Behavior, Kind};
+use super::super::nav::{self, Op};
+use super::super::scene::Ent;
 use super::super::types_gen::meta;
 use super::super::{Cx, Mob};
 use crate::nbt::{Compound, Tag};
@@ -47,11 +53,18 @@ pub struct Mannequin {
     pub description: Arc<Tag>,
     /// `hideDescription`.
     pub hide_description: bool,
+    /// How far off a player may be for them to look at (`npc.watches`); 0: at nobody.
+    pub watches: f32,
+    /// The way they faced before somebody came to look at.
+    rest: Option<f32>,
 }
+
+/// What `watches` is saved as.
+const WATCHES: &str = "flint:watches";
 
 impl Default for Mannequin {
     fn default() -> Self {
-        Mannequin { description: default_description(), hide_description: false }
+        Mannequin { description: default_description(), hide_description: false, watches: 0.0, rest: None }
     }
 }
 
@@ -183,6 +196,76 @@ fn read_layers(t: &Tag) -> Option<u8> {
     Some(mask)
 }
 
+/// What a person of a plugin's does by themself: they go where they were sent and look at who
+/// is near, and back to where they faced when nobody is.
+fn think(m: &mut Mob, cx: &mut Cx) {
+    let watches = state(m).map_or(0.0, |s| s.watches);
+    let walks = m.errand.is_some() || !m.ai.nav.done();
+    // (One who has just arrived has to be stopped.)
+    let idle = m.ai.mover.op == Op::Wait && m.zza == 0.0 && !m.jumping && !m.ai.jump.jump;
+    if idle && !walks && watches == 0.0 && m.ai.look.cooldown <= 0 {
+        return;
+    }
+    if m.errand.is_some() {
+        super::super::errand::tick(m, cx);
+    }
+    // They swim like anyone who is on their way (`FloatGoal`).
+    if walks && m.floats() && m.rng.float() < 0.8 {
+        m.ai.jump.jump();
+    }
+    let mut ways = std::mem::take(&mut m.ai.nav);
+    ways.tick(m, cx);
+    m.ai.nav = ways;
+    if watches > 0.0 {
+        let seen = if m.ai.nav.done() { who_is_near(m, cx, watches as f64) } else { None };
+        watch(m, seen);
+    }
+    nav::move_tick(m, cx);
+    if m.ai.look.cooldown > 0 {
+        nav::look_tick(m, cx);
+    }
+    m.jumping = m.ai.jump.jump;
+    m.ai.jump.jump = false;
+}
+
+/// The eyes of the nearest player to look at.
+fn who_is_near(m: &Mob, cx: &Cx, within: f64) -> Option<[f64; 3]> {
+    let players = cx.scene.players().filter(|p| p.alive() && !p.has(Ent::SPECTATOR));
+    let (_, p) = players.map(|p| (p.dist_sqr(m.pos), p)).filter(|(d, _)| *d <= within * within).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)))?;
+    Some(p.eye())
+}
+
+fn watch(m: &mut Mob, seen: Option<[f64; 3]>) {
+    let (on_the_way, faces) = (!m.ai.nav.done(), m.body_yaw);
+    let Kind::Mannequin(s) = &mut m.kind else { return };
+    if on_the_way {
+        s.rest = None;
+        return;
+    }
+    if let Some(at) = seen {
+        s.rest.get_or_insert(faces);
+        return nav::look_at(m, at);
+    }
+    let Some(rest) = s.rest else { return };
+    if super::super::wrap_degrees(faces - rest).abs() < 1.0 {
+        s.rest = None;
+        return;
+    }
+    let (eye, way) = (m.eye(), rest * super::super::DEG);
+    nav::look_at(m, [eye[0] - super::super::sin(way) as f64 * 8.0, eye[1], eye[2] + super::super::cos(way) as f64 * 8.0]);
+}
+
+/// Change how far off they look at players.
+pub fn set_watches(m: &mut Mob, within: f32) {
+    if let Kind::Mannequin(s) = &mut m.kind {
+        (s.watches, s.rest) = (within, None);
+    }
+}
+
+pub fn watches(m: &Mob) -> f32 {
+    state(m).map_or(0.0, |s| s.watches)
+}
+
 pub struct MannequinKind;
 pub static MANNEQUIN: MannequinKind = MannequinKind;
 
@@ -196,6 +279,13 @@ impl Behavior for MannequinKind {
         m.data.define(meta::MANNEQUIN_PROFILE, Value::Profile(empty_profile()));
         // The constructor sets every layer shown, which is not the synced default (none).
         m.data.set_byte(meta::AVATAR_PLAYER_MODE_CUSTOMISATION, ALL_LAYERS);
+        m.ai.nav.can_float = true;
+    }
+
+    fn pre_ai_step(&self, m: &mut Mob, cx: &mut Cx) {
+        if m.alive() && !m.no_ai {
+            think(m, cx);
+        }
     }
 
     fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
@@ -230,6 +320,9 @@ impl Behavior for MannequinKind {
         } else if *s.description != *default_description() {
             c.insert("description", (*s.description).clone());
         }
+        if s.watches > 0.0 {
+            c.insert(WATCHES, Tag::Float(s.watches));
+        }
     }
 
     fn load(&self, m: &mut Mob, c: &Compound) {
@@ -252,6 +345,7 @@ impl Behavior for MannequinKind {
             s.hide_description = hide;
             s.description = description;
         }
+        set_watches(m, c.get(WATCHES).and_then(Tag::as_f64).map_or(0.0, |v| v as f32));
         update_description(m);
     }
 }

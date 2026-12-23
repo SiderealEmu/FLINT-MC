@@ -25,6 +25,7 @@ pub mod db;
 pub mod doors;
 pub mod fences;
 pub mod flats;
+pub mod in_hand;
 pub mod item_uses;
 pub mod land;
 mod lists;
@@ -37,10 +38,12 @@ mod older;
 pub mod pack_files;
 pub mod perms;
 pub mod pictures;
+pub mod player_moves;
 pub mod recipes;
 mod runtime;
 pub mod shapes;
 pub mod shields;
+pub mod skins;
 pub mod sounds;
 pub mod stash;
 pub mod web;
@@ -315,8 +318,20 @@ pub enum Ev {
     PlatePress,
     Ask,
     Swing,
+    Blow,
     Make,
     ShownBlockClick,
+    Jump,
+    ToggleSprint,
+    ToggleFlight,
+    ToggleGlide,
+    Wear,
+    ItemBreak,
+    Effect,
+    EffectEnd,
+    Heal,
+    Experience,
+    Launch,
     WeatherChange,
 }
 
@@ -355,6 +370,9 @@ pub enum Blast {
     Cancel,
     KeepBlocks,
 }
+
+/// Looks for a place away from the game thread (`Host::find_place`).
+pub type Finder = Box<dyn FnOnce() -> Option<FoundPlace> + Send>;
 
 /// What plugins may do to the game. The simulation implements it; every method works the
 /// same for both editions. (The defaults do nothing: tests implement what they check.)
@@ -522,6 +540,31 @@ pub trait Host {
         true
     }
     fn add_exhaustion(&mut self, id: i32, amount: f32) {}
+    fn respawn_point(&self, id: i32) -> Option<Location> {
+        None
+    }
+    fn set_respawn_point(&mut self, id: i32, to: Option<Location>) -> Result<(), String> {
+        Ok(())
+    }
+    fn statistic(&self, id: i32, kind: &str, what: &str) -> Result<i32, String> {
+        Ok(0)
+    }
+    fn statistics(&self, id: i32) -> Vec<(String, String, i32)> {
+        Vec::new()
+    }
+    fn set_statistic(&mut self, id: i32, kind: &str, what: &str, value: i32) -> Result<(), String> {
+        Ok(())
+    }
+    fn advancements(&mut self) -> Vec<Advancement> {
+        Vec::new()
+    }
+    fn advancement(&mut self, id: i32, advancement: &str) -> Result<AdvancementProgress, String> {
+        Err(format!("there is no advancement {advancement}"))
+    }
+    /// Give or take away an advancement, or one step of it.
+    fn set_advancement(&mut self, id: i32, advancement: &str, step: Option<&str>, has: bool) -> Result<bool, String> {
+        Ok(true)
+    }
     fn set_experience(&mut self, id: i32, level: i32, progress: f32) {}
     fn give_experience(&mut self, id: i32, points: i32) {}
     fn add_effect(&mut self, id: i32, effect: &Effect) -> bool {
@@ -613,6 +656,18 @@ pub trait Host {
     fn look_at(&mut self, id: i32, at: Vec3) -> Result<(), String> {
         Err("not supported".into())
     }
+    fn swing_arm(&mut self, entity: i32, hand: Hand) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn spawn_npc(&mut self, plugin: &str, at: Location, npc: &Npc) -> Result<i32, String> {
+        Err("not supported".into())
+    }
+    fn npc(&mut self, entity: i32) -> Option<Npc> {
+        None
+    }
+    fn set_npc(&mut self, plugin: &str, entity: i32, npc: &Npc) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn attack_target(&mut self, id: i32) -> Option<i32> {
         None
     }
@@ -666,7 +721,8 @@ pub trait Host {
     fn spin_model(&mut self, id: i32, axis: ModelAxis, degrees: f32) -> Result<(), String> {
         Err("not supported".into())
     }
-    /// Have a mob with a shape play one of its animations, or stop that (None).
+    /// Have a mob with a shape play one of its animations, or a player one of the plugins'
+    /// (`blades:slash`), or stop that (None).
     fn play_animation(&mut self, id: i32, name: Option<&str>) -> Result<(), String> {
         Err("not supported".into())
     }
@@ -808,6 +864,12 @@ pub trait Host {
     fn biome(&mut self, pos: BlockPos) -> String {
         "minecraft:plains".into()
     }
+    fn set_biome(&mut self, from: BlockPos, to: BlockPos, biome: &str) -> Result<u32, String> {
+        Ok(0)
+    }
+    fn light(&mut self, pos: BlockPos) -> Option<LightLevel> {
+        None
+    }
     fn is_loaded(&mut self, pos: BlockPos) -> bool {
         true
     }
@@ -873,6 +935,56 @@ pub trait Host {
         None
     }
     fn spawn_location(&self) -> Location;
+    fn set_spawn_location(&mut self, to: Location) -> Result<(), String> {
+        Ok(())
+    }
+    fn border(&self, dimension: Dimension) -> Option<Border> {
+        None
+    }
+    fn set_border(&mut self, dimension: Dimension, border: &Border) -> Result<(), String> {
+        Ok(())
+    }
+    fn player_border(&self, id: i32) -> Option<Border> {
+        None
+    }
+    fn set_player_border(&mut self, id: i32, border: Option<&Border>) -> Result<(), String> {
+        Ok(())
+    }
+    fn roll_loot(&mut self, table: &str, at: Location, who: Option<i32>, luck: f32) -> Result<Vec<ItemStack>, String> {
+        Ok(Vec::new())
+    }
+    fn templates(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn template_size(&self, id: &str) -> Result<Vec3, String> {
+        Err(format!("there is no template {id}"))
+    }
+    fn template_blocks(&self, id: &str, turn: TemplateTurn, mirror: TemplateMirror) -> Result<Vec<(BlockPos, String)>, String> {
+        Err(format!("there is no template {id}"))
+    }
+    fn place_template(&mut self, id: &str, at: BlockPos, how: TemplatePlacing) -> Result<(), String> {
+        Err("there is no land here".into())
+    }
+    /// Keep a box of the world as `plugin`'s template `name`.
+    fn save_template(&mut self, plugin: &str, name: &str, from: BlockPos, to: BlockPos, entities: bool) -> Result<(), String> {
+        Err("there is no land here".into())
+    }
+    fn remove_template(&mut self, plugin: &str, name: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn place_feature(&mut self, id: &str, at: BlockPos) -> Result<(), String> {
+        Err("there is no land here".into())
+    }
+    fn place_structure(&mut self, id: &str, at: BlockPos) -> Result<(), String> {
+        Err("there is no land here".into())
+    }
+    fn bone_meal(&mut self, at: BlockPos) -> bool {
+        false
+    }
+    /// What finds the place (it runs on another thread), or why there is nothing to look for.
+    fn find_place(&mut self, near: BlockPos, kind: PlaceKind, what: &str) -> Result<Finder, String> {
+        Err("there is no land here".into())
+    }
     fn time_of_day(&self) -> u32 {
         0
     }
@@ -912,6 +1024,20 @@ pub trait Host {
     /// Show player `id` an item menu on behalf of `plugin`: the menu's number, or what
     /// is wrong with it.
     fn show_menu(&mut self, plugin: &str, id: i32, menu: ItemMenu) -> Result<u32, String> {
+        Err("not supported".into())
+    }
+    /// Open a trade screen with `plugin`'s offers for player `id`: the menu's number.
+    fn open_trades(&mut self, plugin: &str, id: i32, title: &str, offers: &[TradeOffer]) -> Result<u32, String> {
+        Err("not supported".into())
+    }
+    fn set_trades(&mut self, plugin: &str, id: i32, offers: &[TradeOffer]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// What a villager or a wandering trader sells.
+    fn villager_trades(&mut self, id: i32) -> Result<Vec<TradeOffer>, String> {
+        Err("not supported".into())
+    }
+    fn set_villager_trades(&mut self, id: i32, offers: &[TradeOffer]) -> Result<(), String> {
         Err("not supported".into())
     }
     fn set_menu_item(&mut self, plugin: &str, id: i32, slot: u32, item: Option<ItemStack>) {}
@@ -956,6 +1082,7 @@ pub enum News {
     Wake(Player, BlockPos),
     /// The slot they turned to, and the one before.
     HoldSlot(Player, u32, u32),
+    Blow(Player, Blow),
     /// Their new level, and the one before.
     Level(Player, u32, u32),
     /// What they made, and the recipe's id.
@@ -972,16 +1099,29 @@ pub enum News {
     Tame(Player, Entity),
     Breed { by: Option<Player>, parent: Entity, other: Entity, child: Option<i32> },
     Dismount(Entity, Option<Entity>),
+    Jump(Player),
+    Sprint(Player, bool),
+    /// They stopped gliding.
+    Landed(Player),
+    /// What they wear there now, and what they wore before.
+    Wear(Player, EquipmentSlot, Option<ItemStack>, Option<ItemStack>),
+    /// What is worn out.
+    ItemBreak(Player, ItemStack),
+    /// Its id.
+    EffectEnd(Player, String),
     /// Slots of an item menu that changed: the plugin that showed it and the menu's number.
     Menu(Player, String, u32, Vec<u32>),
+    /// An offer that was taken on a plugin's trade screen: the plugin, the menu's number, which.
+    Offer(Player, String, u32, u32),
 }
 
 impl News {
     /// Whose doing it was: nobody hears of someone who is gone.
     pub fn player(&self) -> Option<i32> {
         match self {
-            News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) | News::Menu(p, ..) => Some(p.id),
-            News::Trade(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
+            News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Blow(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) | News::Menu(p, ..) => Some(p.id),
+            News::Jump(p) | News::Landed(p) | News::Sprint(p, ..) | News::Wear(p, ..) | News::ItemBreak(p, ..) | News::EffectEnd(p, ..) => Some(p.id),
+            News::Trade(p, ..) | News::Offer(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
             News::Breed { .. } | News::Dismount(..) | News::Make(..) => None,
         }
     }
@@ -1038,6 +1178,7 @@ pub struct OpenMenu {
     pub window: u8,
     /// What is in its open slots when it closes is the plugin's.
     pub hand_over: bool,
+    pub title: crate::nbt::Tag,
 }
 
 /// A sidebar a plugin shows a player.
@@ -1154,6 +1295,9 @@ pub struct Plugins {
     pub contents: std::collections::BTreeSet<(crate::world::dim::Dim, [i32; 3])>,
     /// Models that spin, by entity id (ticked in id order).
     pub spinning: std::collections::BTreeMap<i32, Spin>,
+    /// Animations players' bodies are playing, by their ids: which of `player_moves`, and the
+    /// tick it is over (None: when a plugin says so).
+    pub playing: std::collections::BTreeMap<i32, (usize, Option<u64>)>,
     /// Moving structures that got to where they were sent, for `on-structure-arrive`.
     pub arrived: Vec<(crate::world::dim::Dim, i32)>,
     /// Cracks plugins show on blocks their machines dig, the oldest first.
@@ -1545,6 +1689,12 @@ impl Ev {
             Ev::Piston => "a piston moving",
             Ev::Dispense => "a dispenser firing",
             Ev::Announce => "an announcement",
+            Ev::ToggleFlight => "taking off or landing",
+            Ev::ToggleGlide => "gliding",
+            Ev::Effect => "an effect",
+            Ev::Heal => "healing",
+            Ev::Experience => "experience",
+            Ev::Launch => "a shot",
             _ => "something else",
         }
     }

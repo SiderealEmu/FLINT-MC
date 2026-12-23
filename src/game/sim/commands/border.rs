@@ -7,6 +7,7 @@ use crate::game::command_out::BorderOp;
 use crate::nbt::{Compound, Tag};
 use crate::world::border::Edges;
 use crate::world::dim::Dim;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const MAX_SIZE: f64 = 5.999997E7_f32 as f64;
@@ -134,9 +135,57 @@ impl Border {
         Edges { min: self.center.map(|c| (c - h).clamp(-m, m)), max: self.center.map(|c| (c + h).clamp(-m, m)) }
     }
 
-    pub fn init_op(&self) -> BorderOp {
-        BorderOp::Init { center: self.center, old: self.size, new: self.lerp_target(), lerp: self.lerp_time(), max: self.max, warning_blocks: self.warning_blocks, warning_time: self.warning_time }
+    fn init_op(&self, own: bool) -> BorderOp {
+        BorderOp::Init {
+            center: self.center,
+            old: self.size,
+            new: self.lerp_target(),
+            lerp: self.lerp_time(),
+            max: self.max,
+            warning_blocks: self.warning_blocks,
+            warning_time: self.warning_time,
+            own: own.then(|| self.edges()),
+        }
     }
+
+    /// What plugins are told of it.
+    fn shape(&self) -> Shape {
+        Shape {
+            center: self.center,
+            size: self.size,
+            moves: self.lerp.map(|l| (l.to, l.progress)),
+            warning_blocks: self.warning_blocks,
+            warning_time: self.warning_time,
+            safe_zone: self.safe_zone,
+            damage_per_block: self.damage_per_block,
+        }
+    }
+
+    fn take_shape(&mut self, s: &Shape) {
+        self.center = s.center;
+        (self.warning_blocks, self.warning_time) = (s.warning_blocks, s.warning_time);
+        (self.safe_zone, self.damage_per_block) = (s.safe_zone, s.damage_per_block);
+        match s.moves.filter(|(_, ticks)| *ticks > 0) {
+            Some((to, ticks)) => self.lerp_between(s.size, to, ticks),
+            None => {
+                let to = s.moves.map_or(s.size, |(to, _)| to);
+                self.lerp_between(to, to, 0);
+            }
+        }
+    }
+}
+
+/// All there is to say of a border, at once: what plugins read and set.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::game::sim) struct Shape {
+    pub center: [f64; 2],
+    pub size: f64,
+    /// The size it goes to, and in how many ticks.
+    pub moves: Option<(f64, i64)>,
+    pub warning_blocks: i32,
+    pub warning_time: i32,
+    pub safe_zone: f64,
+    pub damage_per_block: f64,
 }
 
 /// Java's `String.format("%.Nf", v)`, which rounds a half up (Rust: to the even digit).
@@ -154,12 +203,13 @@ fn java_fixed(v: f64, places: usize) -> String {
     if v.is_sign_negative() { format!("-{out}") } else { out }
 }
 
-/// The border of every dimension.
-pub(in crate::game::sim) struct Borders(Vec<Border>);
+/// The border of every dimension, and those that plugins gave single players for themselves:
+/// each holds in one dimension, in place of that dimension's.
+pub(in crate::game::sim) struct Borders(Vec<Border>, BTreeMap<i32, (Dim, Border)>);
 
 impl Borders {
     pub fn load(world: &Path, max: i32) -> Borders {
-        Borders(Dim::every().map(|d| Border::load(world, d, max.clamp(1, ABSOLUTE_MAX))).collect())
+        Borders(Dim::every().map(|d| Border::load(world, d, max.clamp(1, ABSOLUTE_MAX))).collect(), BTreeMap::new())
     }
 
     pub fn save(&mut self) {
@@ -182,6 +232,16 @@ impl Borders {
     pub fn of(&self, d: Dim) -> &Border {
         &self.0[d.index()]
     }
+
+    /// The border player `id` has for themself in dimension `d`.
+    pub fn own(&self, id: i32, d: Dim) -> Option<&Border> {
+        self.1.get(&id).filter(|(of, _)| *of == d).map(|(_, b)| b)
+    }
+
+    /// A player left.
+    pub fn forget(&mut self, id: i32) {
+        self.1.remove(&id);
+    }
 }
 
 impl Sim {
@@ -192,7 +252,7 @@ impl Sim {
 
     fn border_send(&self, d: Dim, op: BorderOp) {
         let ev = Arc::new(Event::Cmd(Arc::new(command_out::CmdEvent::Border(op))));
-        for p in self.players.all().filter(|p| p.snap.dim == d) {
+        for p in self.players.all().filter(|p| p.snap.dim == d && self.cmd.borders.own(p.snap.id, d).is_none()) {
             let _ = p.tx.send(ev.clone());
         }
     }
@@ -200,12 +260,56 @@ impl Sim {
     /// The border of the dimension a player comes into, as they first see it.
     pub(in crate::game::sim) fn border_sync(&self, id: i32) {
         if let Some(p) = self.players.get(&id) {
-            p.send(self.border_event(p.snap.dim));
+            p.send(self.border_event(id, p.snap.dim));
         }
     }
 
-    pub(in crate::game::sim) fn border_event(&self, d: Dim) -> Event {
-        Event::Cmd(Arc::new(command_out::CmdEvent::Border(self.cmd.borders.of(d).init_op())))
+    /// The border player `id` has in dimension `d`, whole.
+    pub(in crate::game::sim) fn border_event(&self, id: i32, d: Dim) -> Event {
+        let own = self.cmd.borders.own(id, d);
+        Event::Cmd(Arc::new(command_out::CmdEvent::Border(own.unwrap_or_else(|| self.cmd.borders.of(d)).init_op(own.is_some()))))
+    }
+
+    /// Where the land ends for player `id` in the dimension at hand.
+    pub(in crate::game::sim) fn border_for(&self, id: i32) -> Edges {
+        self.cmd.borders.own(id, self.dim()).map_or_else(|| self.world.border(), Border::edges)
+    }
+
+    /// The border of dimension `d`, for plugins.
+    pub(in crate::game::sim) fn border_shape(&self, d: Dim) -> Shape {
+        self.cmd.borders.of(d).shape()
+    }
+
+    pub(in crate::game::sim) fn set_border_shape(&mut self, d: Dim, to: &Shape) {
+        self.cmd.borders.0[d.index()].take_shape(to);
+        self.border_moved(d);
+        self.border_send(d, self.cmd.borders.of(d).init_op(false));
+    }
+
+    /// The border player `id` has for themself where they are.
+    pub(in crate::game::sim) fn own_border_shape(&self, id: i32) -> Option<Shape> {
+        self.cmd.borders.own(id, self.players.get(&id)?.snap.dim).map(Border::shape)
+    }
+
+    /// Give player `id` a border of their own where they are, or take it away.
+    pub(in crate::game::sim) fn set_own_border(&mut self, id: i32, to: Option<&Shape>) {
+        let Some(d) = self.players.get(&id).map(|p| p.snap.dim) else { return };
+        match to {
+            Some(to) => {
+                let mut b = self.cmd.borders.of(d).clone();
+                b.take_shape(to);
+                self.cmd.borders.1.insert(id, (d, b));
+            }
+            None => self.cmd.borders.forget(id),
+        }
+        self.border_sync(id);
+    }
+
+    /// The plugins stop: everybody has the dimensions' borders again.
+    pub(in crate::game::sim) fn end_own_borders(&mut self) {
+        for id in std::mem::take(&mut self.cmd.borders.1).into_keys() {
+            self.border_sync(id);
+        }
     }
 
     /// Every border moves on, also in dimensions where nobody is.
@@ -217,16 +321,24 @@ impl Sim {
                 self.border_moved(d);
             }
         }
+        for (id, (d, b)) in &mut self.cmd.borders.1 {
+            if b.lerp.is_some() {
+                b.tick();
+                if let Some(p) = self.players.get(id).filter(|p| p.snap.dim == *d && p.snap.edition == Edition::Bedrock) {
+                    p.send(Event::Cmd(Arc::new(command_out::CmdEvent::Border(BorderOp::Own(b.edges())))));
+                }
+            }
+        }
     }
 
-    /// The harm a player with this box takes from being past the border's safe zone
+    /// The harm player `id` with this box takes from being past the border's safe zone
     /// (`LivingEntity.baseTick`).
-    pub(in crate::game::sim) fn border_harm(&self, x: f64, z: f64, body: &crate::game::physics::Aabb) -> Option<f32> {
-        let edges = self.world.border();
+    pub(in crate::game::sim) fn border_harm(&self, id: i32, x: f64, z: f64, body: &crate::game::physics::Aabb) -> Option<f32> {
+        let edges = self.border_for(id);
         if edges.contains_box(body) {
             return None;
         }
-        let b = self.cmd.borders.of(self.dim());
+        let b = self.cmd.borders.own(id, self.dim()).unwrap_or_else(|| self.cmd.borders.of(self.dim()));
         let past = -(edges.distance(x, z) + b.safe_zone);
         (past > 0.0 && b.damage_per_block > 0.0).then(|| ((past * b.damage_per_block).floor() as i32).max(1) as f32)
     }
@@ -243,7 +355,7 @@ impl Sim {
         let mv = [to.x - from.x, to.y - from.y, to.z - from.z];
         let body = p.bb();
         let area = motion::expand_towards(&body, mv);
-        let walls: Vec<Aabb> = Who::player(p).walls(self.world.border(), &area).collect();
+        let walls: Vec<Aabb> = Who::player(p).walls(self.border_for(id), &area).collect();
         let goes = motion::collide_with(mv, &body, &walls);
         let past = (goes[0] - mv[0]).abs().max((goes[2] - mv[2]).abs());
         if past == 0.0 {
