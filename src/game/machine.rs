@@ -132,6 +132,8 @@ pub struct Campfire {
 pub struct Hopper {
     pub cooldown: i32,
     pub ticked: u64,
+    /// Why its last turn moved nothing.
+    pub rest: Option<Box<super::sim::hopper::Rest>>,
 }
 
 #[derive(Clone, Debug)]
@@ -241,7 +243,7 @@ impl Machine {
             return Some(Machine::Crafter(Crafter { disabled, triggered, ticks: int(be, "crafting_ticks_remaining", 0) }));
         }
         if ty == "hopper" {
-            return Some(Machine::Hopper(Hopper { cooldown: int(be, "TransferCooldown", -1), ticked: 0 }));
+            return Some(Machine::Hopper(Hopper { cooldown: int(be, "TransferCooldown", -1), ticked: 0, rest: None }));
         }
         if ty == "jukebox" {
             let (saved_ticks, playlist) = (be.long("ticks_since_song_started"), be.int("playlist_position").map(|v| v as i32));

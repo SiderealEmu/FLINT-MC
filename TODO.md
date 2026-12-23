@@ -320,6 +320,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   strong, names and pot patterns typed in commands are kept as vanilla writes them
 - [x] Maps at random (`tools/parity/map_fuzz.py`): every block's colour, all five scales, water depths,
   two carriers, banners, item frames, markers, and maps of the Nether and the End
+- [x] Worlds saved by older versions of the game, from 1.18 on, are upgraded as vanilla does it
+  (`src/world/datafix`): checked with vanilla's own code on over 20,000 records and with whole worlds made
+  by nine old servers (`tools/parity/old_worlds.py`)
+- [ ] The seam between chunks of an old world and new land next to them is smoothed as in vanilla
+  (terrain blending)
 - [x] A frozen game (`/tick freeze`): chunks still bring their mobs, and what carries a player moves
 - [x] The random tests again under the rules of the Nether and the End (`tools/parity/odd_dims.py`):
   exploding beds, explosions, fights, digging, clicks, dispensers, redstone; and who comes first
@@ -633,7 +638,7 @@ side ([guide](plugin-sdk/README.md)).
   Tried in the official Java game; on Bedrock with scripted clients only.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
 - [ ] Mobs that find their way on moving structures, and arrows that hit them
-- [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
+- [ ] Plugin entities that hoppers can feed
 - [x] What lies flat, of a plugin's own: rugs and other sheets, pressure plates and rails that work as
   vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
   has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.
@@ -788,6 +793,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Enchantments of a plugin's own, at enchanting tables, in loot and with librarians, for the
   game's items and plugins'. Tested with scripted clients of both editions; the enchanting table
   and the anvil of a real Bedrock game are still to be looked at with them.
+- [x] Liquids of a plugin's own (honey, oil, acid) that flow, harden where they meet others, go into
+  buckets and dispensers, and can be swum in. Tested with scripted clients of both editions; how
+  they look is still to be seen in the real games.
 - [x] Recipes that ask for a tag take plugins' items in it (a plugin's planks make sticks and
   chests). Tested with scripted clients of both editions.
 - [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,

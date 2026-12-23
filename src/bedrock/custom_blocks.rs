@@ -39,6 +39,7 @@ use crate::plugin::cuts::{self, Fills};
 use crate::plugin::doors;
 use crate::plugin::fences;
 use crate::plugin::flats;
+use crate::plugin::liquids;
 use crate::plugin::{BlockMaterial, ToolLevel};
 
 fn compound(entries: Vec<(&str, Tag)>) -> Tag {
@@ -130,7 +131,7 @@ fn other_picture(b: &Block) -> Tag {
 
 /// How much darker its corners get where blocks meet: nothing for what has no thickness.
 fn occlusion(b: &Block) -> f32 {
-    if b.shape.is_plant() || matches!(b.shape, Shape::Rail(_)) { 0.0 } else { 1.0 }
+    if b.shape.is_plant() || matches!(b.shape, Shape::Rail(_) | Shape::Fluid) { 0.0 } else { 1.0 }
 }
 
 /// A rule for water at a block: whether it can stand in it, and what becomes of the block when
@@ -151,6 +152,14 @@ fn water(stands: bool, touched: &str) -> Tag {
 fn boxes(b: &Block) -> [Tag; 2] {
     let whole = content::shape_box(b.shape, b.turn);
     match b.shape {
+        // (One points through a liquid at what is in it.)
+        Shape::Fluid => {
+            let [walked, mut pointed] = boxes_of(&[], whole);
+            if let Tag::Compound(c) = &mut pointed {
+                c.insert("enabled", flag(false));
+            }
+            [walked, pointed]
+        }
         shape if shape.is_plant() || shape.is_flat() => boxes_of(&[], whole),
         Shape::Stairs | Shape::Halves => cut_boxes(cuts::fills(b.shape, cuts::dry_states(b.shape)[0])),
         shape if fences::is_joined(shape) => joined_boxes(shape, fences::ways(shape)[0].0),
@@ -215,7 +224,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     let plant = b.shape.is_plant();
     let dampening = match b.look {
         Look::Solid => 15,
-        _ => !small as i8,
+        _ => (!small || b.shape == Shape::Fluid) as i8,
     };
     let [collision, selection] = boxes(b);
     let mut components = Vec::new();
@@ -253,7 +262,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     if first.light > 0 {
         components.push(("minecraft:light_emission", emission(first)));
     }
-    if b.waterlogs {
+    if b.waterlogs || b.shape == Shape::Fluid {
         // The water is a second block in its place (`world::encode::bedrock_water_layer`).
         components.push(("minecraft:liquid_detection", water(true, "blocking")));
     } else if plant {
@@ -263,7 +272,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     if !plant {
         components.push(("minecraft:redstone_conductivity", conductivity(!b.look.open())));
     }
-    if b.plant.as_ref().is_some_and(|(_, replaceable, _)| *replaceable) {
+    if b.shape == Shape::Fluid || b.plant.as_ref().is_some_and(|(_, replaceable, _)| *replaceable) {
         components.push(("minecraft:replaceable", compound(Vec::new())));
     }
     if small {
@@ -309,6 +318,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
         shape if flats::is_laid(shape) => flats::dry_states(shape),
         // (The lower half first.)
         Shape::TallPlant => vec![b.shape.with(0, "half", "lower"), b.shape.with(0, "half", "upper")],
+        Shape::Fluid => liquids::states().collect(),
         shape => cuts::dry_states(shape),
     };
     let says = |state: usize, name: &str| b.shape.says(state, name);
@@ -373,6 +383,13 @@ pub fn definition(b: &Block, k: usize) -> Compound {
             _ => {}
         }
         permutation(on, &|| if says(0, "power").is_empty() { is("powered", "true") } else { "query.block_state('flint:power') != '0'".into() });
+    } else if b.shape == Shape::Fluid {
+        for &state in &states[1..] {
+            let height = liquids::height(state);
+            let full = || format!("{} || {}", is("level", "8"), is("level", crate::data::blocks::COVERED));
+            let when = || if height == 8 { full() } else { is("level", says(state, "level")) };
+            permutation(vec![("minecraft:geometry", geometry(&format!("geometry.{}", liquids::geometry(height))))], &when);
+        }
     } else if b.shape == Shape::TallPlant {
         permutation(vec![("minecraft:material_instances", other_picture(b))], &|| is("half", "upper"));
     } else if !vanillas.is_empty() {
@@ -586,6 +603,7 @@ pub(crate) mod tests {
             holds: None,
             keeps_data: false,
             plant: None,
+            fluid: None,
             growth: None,
             sapling: None,
             decays: false,
@@ -716,7 +734,7 @@ pub(crate) mod tests {
         let mut b = Vec::new();
         write_definitions(&mut b, VANILLA);
         let list = read_list(&b);
-        assert_eq!(list.len(), 125 + 27);
+        assert_eq!(list.len(), 125 + 29);
         assert_eq!(list[124].0, "minecraft:green_concrete_stairs", "vanilla's come first, untouched");
         let has = |lines: &[String], l: &str| assert!(lines.iter().any(|x| x == l), "no {l} in {lines:#?}");
         // A block that turns: a property of its own with the Java values, and a turn for
@@ -826,7 +844,7 @@ pub(crate) mod tests {
         assert!(!window.iter().any(|l| l.contains("waterlogged") || l.contains("/properties/")), "{window:?}");
         let wet = ["window", "axle", "herb", "yard_fence", "yard_hatch", "yard_pane", "yard_slab", "yard_stairs", "yard_wall"].into_iter();
         let wet: Vec<String> = wet
-            .chain(["yard_rail", "yard_rail_booster", "yard_rail_detector", "yew_sapling", "yew_shrub", "yew_sprout"])
+            .chain(["yard_rail", "yard_rail_booster", "yard_rail_detector", "yew_sapling", "yew_shrub", "yew_sprout", "yolk", "zest"])
             .map(|n| format!("flint_test:{n}"))
             .collect();
         assert!(list.iter().all(|(n, l)| l.iter().any(|l| l.contains("liquid_detection")) == wet.contains(n) || !n.starts_with("flint_test:")));
@@ -1142,6 +1160,41 @@ pub(crate) mod tests {
         assert!(!r.bool().unwrap(), "not made of components");
         assert_eq!(r.zz32().unwrap(), 2);
         assert_eq!(r.take(3).unwrap(), [10, 0, 0], "an empty compound");
+    }
+
+    /// A liquid is as high as its state says, gives way to blocks, and nobody runs into it.
+    #[test]
+    fn a_liquid_is_as_high_as_it_stands() {
+        use crate::data::blocks::TEST_SYRUP;
+        let _content = with_test_blocks();
+        let mut b = Vec::new();
+        crate::nbt::write_bedrock_network(&definition(test_content().block(TEST_SYRUP).unwrap(), 0), &mut b);
+        let mut r = Reader::new(&b);
+        assert_eq!((r.u8().unwrap(), r.str(8).unwrap()), (10, ""));
+        let mut lines = Vec::new();
+        walk(&mut r, 10, "", &mut lines);
+        let get = |path: &str| lines.iter().find_map(|l| l.strip_prefix(path)?.strip_prefix('='));
+        assert_eq!(get("/components/minecraft:geometry/identifier"), Some("geometry.flint_liquid0"));
+        for what in ["collision_box", "selection_box"] {
+            assert_eq!(get(&format!("/components/minecraft:{what}/enabled")), Some("0"), "{what}");
+        }
+        assert!(lines.iter().any(|l| l.starts_with("/components/minecraft:replaceable")), "{lines:#?}");
+        assert_eq!((get("/properties"), get("/permutations")), (Some("[1 of 10]"), Some("[8 of 10]")));
+        // One permutation holds for each state but that of a source, and has its height.
+        let reg = crate::data::blocks::registry();
+        let def = reg.block(TEST_SYRUP).unwrap();
+        for i in 0..10 {
+            let (_, level) = reg.bedrock_props(def.base + i as u16).find(|(k, _)| *k == "level").unwrap();
+            let holds = |k: &usize| {
+                get(&format!("/permutations/{k}/condition")).unwrap().split(" || ").any(|one| one == format!("query.block_state('flint:level') == '{level}'"))
+            };
+            let found: Vec<usize> = (0..8).filter(holds).collect();
+            assert_eq!(found.len(), (i > 0) as usize, "level {level}");
+            for k in found {
+                let want = format!("geometry.{}", liquids::geometry(liquids::height(i)));
+                assert_eq!(get(&format!("/permutations/{k}/components/minecraft:geometry/identifier")), Some(&*want), "level {level}");
+            }
+        }
     }
 
     /// Plates and rails: every state looks and turns as it is to, whichever permutations it has.

@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.74.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.75.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
 plugins.
 
@@ -247,6 +247,7 @@ of these again".
 | `on_item_despawn` | an item has lain on the ground for five minutes and is about to vanish | yes (it lies there for another five) |
 | `on_mount`, `on_dismount` | a player or a mob is about to get on something, or got off | getting on: yes |
 | `on_plate_press` | somebody or something is about to press a pressure plate, vanilla's or a plugin's (a player comes as an entity of the kind `minecraft:player` with their player id) | yes (it stays up, and asks about the same one again after a second) |
+| `on_fluid_touch` | somebody or something is in a [liquid of a plugin's own](#liquids-of-your-own): within half a second of getting in, and every half second while they stay (`eyes`: in over their head) | |
 | `on_tame` | a player tamed an animal | |
 | `on_breed` | two animals had a young one, or laid eggs (`player` fed them) | (cancel the young one's `on_entity_spawn`) |
 | `on_weather_change` | the weather is about to turn: by itself, by a command, or after a night's sleep | yes (it stays as it is) |
@@ -1665,7 +1666,7 @@ content.block_with_cuts("gems", bricks, "ruby_brick", "Ruby Brick")
   `gems:ruby_booster[powered=true,shape=ascending_north,waterlogged=false]`, and `power` from 0 to 15
   for `Weight`. They are in the block tags vanilla's are in, such as `minecraft:rails`. They have no
   model, no other pictures and no properties of their own, and no recipes until you add some.
-- Java has room for 76 looks of them, all plugins of a server together: a sheet takes one for each
+- Java has room for 76 looks of them, all plugins of a server together (and of liquids): a sheet takes one for each
   way it turns and each value of its properties, a plate two, a plain rail ten and any other rail
   twelve. A sheet past the last one is a full block for everybody, and a plate or rail looks like
   vanilla's to Java players; the server's log says so. In water there is room for 25, which is two
@@ -1962,6 +1963,67 @@ CustomBlock::tall_plant(
   the plugin's, as many as there are.
 - Checked with unit tests and scripted clients of both editions; not yet seen in a real game.
 
+### Liquids of your own
+
+Honey, oil, acid: `CustomBlock::fluid` makes a block that flows. From
+[`vats`](examples/vats/src/lib.rs):
+
+```rust
+.block(
+    CustomBlock::fluid("honey", "Honey", include_bytes!("../assets/honey.png"))
+        .pace(20)
+        .reach(3)
+        .hardens("minecraft:water", "minecraft:honeycomb_block")
+        .hardens("minecraft:lava", "minecraft:magma_block"),
+)
+.block(
+    CustomBlock::fluid("acid", "Acid", include_bytes!("../assets/acid.png"))
+        .bucket_name("Bucket of Acid")
+        .reach(5)
+        .light(7)
+        .hardens(HONEY, "minecraft:slime_block"),
+)
+```
+
+- **It flows as water does**: down wherever it can, towards the nearest drop, round corners and
+  through gaps, and dries up without its source. `pace` says how many ticks it takes for each
+  block (5 for water, 30 for lava), `reach` how many blocks it goes on level ground (7 and 3), and
+  with `renews()` a place between two sources becomes one too, as with water.
+- **Where it meets another fluid** it turns into the block you name with `hardens`, whichever of
+  the two came first: vanilla's water and lava, or another plugin's liquid by its id. What you
+  do not name it stops at.
+- **Its item is a bucket of it**, with the block's id. Players pour it out and take it up again
+  with an empty bucket, dispensers do both, creative players find it with the items, and used in
+  a recipe it leaves an empty bucket. Without `item_texture(png)` Flint draws a bucket with
+  the liquid's own colour in it.
+- **Whoever is in it swims** where it is deep, floats, holds their breath and stops burning, as in
+  water, and wades through what flows or falls. What else it does is for you to say.
+  `on_fluid_touch` tells within half a second who got in, and again every half second:
+
+  ```rust
+  fn on_fluid_touch(&mut self, entity: Entity, _pos: BlockPos, fluid: String, eyes: bool) -> Outcome {
+      match (fluid.as_str(), &entity.item) {
+          (ACID, Some(item)) => self.dissolve(&entity, item),
+          // Twice as bad for who is in over their head.
+          (ACID, None) => _ = entity.damage(if eyes { 4.0 } else { 2.0 }),
+          ...
+  ```
+
+- **For your code** it is a block with water's property: `vats:honey[level=0]` is a source, 1 to 7
+  flow (1 is the most), 8 falls, and 9 is a source with more of it on top. `get_fluid`,
+  `take_fluid` and `place_fluid` know it by its id, so a pump that moves water moves honey too.
+- **How it looks:** `texture` is the liquid itself, and `top(png)` another picture for its
+  surface. It goes down in steps where vanilla's water slopes, and its picture stands still. Give it
+  no see-through places: there is water behind it in the deep parts, and who dives sees blue. It
+  has no shape, model, turns, properties or items of its own.
+- **Java** players can see 12 liquids with a look of their own, all plugins of a server together.
+  The rest look like water to them. What flows is shown on the same room as rugs, plates and rails,
+  a liquid taking 8 of the 76 looks there. They see the deep parts as the tip of a kelp and the rest
+  as a pressed plate, and aim at it as at those: a click on it reaches what is behind it all the
+  same. **Bedrock** players see as many as there are, and look right through them.
+- Liquids that new land comes with (a data pack's lake) flow once something next to them changes.
+- Checked with unit tests and scripted clients of both editions; not yet seen in a real game.
+
 ### Trees
 
 A tree of your own is a log, leaves and a sapling, and the tree itself:
@@ -2123,7 +2185,7 @@ if self.progress < 1.0 {
   there, work as well. With `None` a machine also does what a hand does and a hopper cannot:
   it puts food on a campfire and a book on a lectern, and takes them off again. A disc put
   into a jukebox plays. Both fail where nothing holds items.
-- **Water and lava:** `get_fluid(pos)` tells which of the two is there, whether it is a
+- **Water, lava and [plugins' liquids](#liquids-of-your-own):** `get_fluid(pos)` tells which is there, whether it is a
   source, how high it stands and which way it pushes: a water wheel turns with
   `fluid.flow`, which has length 1 and is all 0 in still water. `take_fluid(pos)` takes a
   source as an empty bucket does and says what it was; `place_fluid(pos, "minecraft:water")`
@@ -2139,7 +2201,7 @@ if self.progress < 1.0 {
   ```
 
   The water in a block that stands in water counts, a cauldron's does not (that is a block:
-  `minecraft:water_cauldron[level=3]`). Fluids of a plugin's own do not exist yet.
+  `minecraft:water_cauldron[level=3]`).
 - **Looking along a line:** `raycast` for a laser, a deployer or a sensor: it stops at
   blocks by their outline, at fluids, at entities by their hitbox, or at whichever of them
   comes first. `ignore` names one entity it goes through. For what a player points at use
@@ -3641,6 +3703,8 @@ The [`examples/`](examples) folder shows all of this.
   diamonds that do not vanish; `/beyond` tells where a portal leads.
 - [`runes`](examples/runes/src/lib.rs) has enchantments of its own: tools that smelt what they dig,
   boots that leap, blades that heal who swings them, a curse, and one for its own wand.
+- [`vats`](examples/vats/src/lib.rs) has two liquids: honey that holds on to who is in it, and acid that
+  hurts, eats what is thrown in and makes two ingots of a piece of raw ore.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
@@ -3659,8 +3723,7 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 ### Not in the API yet
 
-Other pictures of a held item for Bedrock players, fluids of a
-plugin's own, pictures on a Bedrock player's
+Other pictures of a held item for Bedrock players, pictures on a Bedrock player's
 screen or in the lower half of a Java one's, brewing in a bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`),
 network connections other than web
 requests and web sockets (raw TCP), events for the blocks of a chunk being loaded (only its

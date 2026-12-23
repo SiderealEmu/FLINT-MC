@@ -19,6 +19,7 @@ use crate::data::items::{self, block_extra, tags};
 use crate::data::reloaded::ItemTag;
 use crate::plugin::HealCause;
 use crate::world::{ChunkPos, Near, World};
+use containers::Containers;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
@@ -45,6 +46,7 @@ mod bundle;
 mod bookshelf;
 mod cake;
 mod composter;
+mod containers;
 mod flower_pot;
 mod jukebox;
 mod lectern;
@@ -118,6 +120,8 @@ mod plugin_door_tests;
 mod plugin_fence_tests;
 #[cfg(test)]
 mod plugin_flat_tests;
+#[cfg(test)]
+mod plugin_liquid_tests;
 #[cfg(test)]
 mod plugin_tool_tests;
 #[cfg(test)]
@@ -194,7 +198,7 @@ mod commands;
 mod dispenser;
 mod effects;
 mod fluids;
-mod hopper;
+pub(super) mod hopper;
 mod maps;
 mod melee;
 #[cfg(test)]
@@ -268,6 +272,7 @@ mod plugin_doings_tests;
 #[cfg(test)]
 mod plugin_drop_tests;
 mod plugin_items;
+mod plugin_liquids;
 mod plugin_machines;
 mod plugin_mirages;
 mod structure_shades;
@@ -321,7 +326,7 @@ mod debug_views;
 #[cfg(test)]
 mod debug_views_tests;
 mod plugins;
-pub(crate) use plugins::api_stack;
+pub(crate) use plugins::{api_stack, named_state};
 mod rails;
 mod shoulders;
 mod shoves;
@@ -751,9 +756,6 @@ impl Entity {
     }
 }
 
-/// Live block inventories by place.
-type Containers = rustc_hash::FxHashMap<[i32; 3], BlockInv>;
-
 struct Sim {
     /// The active level's world (see levels.rs).
     world: Arc<World>,
@@ -784,7 +786,7 @@ struct Sim {
     ticking: HashSet<[i32; 3]>,
     /// The world's ticker list version last looked at.
     tickers_seen: u32,
-    /// Containers a hopper made live, with the tick it last touched them.
+    /// Containers a hopper made live, with the tick it last touched them (hopper.rs).
     hopper_used: rustc_hash::FxHashMap<[i32; 3], u64>,
     /// Dropped items by the block they are in, and the tick that was worked out on.
     item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
@@ -1038,7 +1040,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Default::default(), containers: Default::default(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
+        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -2978,6 +2980,14 @@ impl Sim {
             if !border.contains_block(pos) {
                 continue;
             }
+            match self.hopper_idles(pos) {
+                hopper::Idle::Yes => continue,
+                hopper::Idle::No => {
+                    self.tick_hopper(pos);
+                    continue;
+                }
+                hopper::Idle::NoHopper => {}
+            }
             if !self.containers.contains_key(&pos) {
                 let state = self.world.get_block(x, y, z);
                 if kind::of(state) == Kind::MovingPiston {
@@ -3014,9 +3024,10 @@ impl Sim {
                 self.load_container(pos);
             }
             let says = self.machine_says(pos);
-            let Some(c) = self.containers.get_mut(&pos) else { continue };
+            let Some(c) = self.containers.machine(&pos) else { continue };
             let Some(m) = &mut c.machine else { continue };
             match m {
+                // (It was read just now, with nothing noted of it yet.)
                 super::machine::Machine::Hopper(_) => {
                     self.tick_hopper(pos);
                     continue;
@@ -3064,6 +3075,7 @@ impl Sim {
                 c.machine_dirty = true;
             }
             if out.changed {
+                self.containers.touch(&pos);
                 self.contents_changed(pos);
             }
             if !crackles.is_empty() {
@@ -3550,6 +3562,11 @@ impl Sim {
             return;
         }
         let state = world.get_block(x, y, z);
+        // Nobody digs a liquid, but whoever is shown something else in a plugin's place can try.
+        if action != Dig::Abort && super::fluid::of(state).kind >= crate::data::behavior::FIRST_OWN {
+            self.resend_block(id, [x, y, z]);
+            return;
+        }
         // Spawn protection and the world border (vanilla `handleBlockBreakAction`); a refused
         // finish (Bedrock predicts the break) gets the block back.
         if action != Dig::Abort && !self.may_interact(id, [x, y, z]) {
@@ -4242,7 +4259,7 @@ impl Sim {
             }
             return;
         }
-        if buckets::is_bucket(info.name) {
+        if buckets::is_bucket(&stack) {
             // Java clients follow up with a use-item packet (the bucket traces the view
             // itself); Bedrock clients send the block they aimed at, fluids included.
             if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
@@ -4466,14 +4483,14 @@ impl Sim {
             return;
         }
         let info = stack.info();
-        let (item, hatches) = (stack.id, mob::own::hatched_by(stack).is_some());
+        let (item, hatches, bucket) = (stack.id, mob::own::hatched_by(stack).is_some(), buckets::is_bucket(stack));
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
         if self.horn_use(id, hand) || self.knowledge_book_use(id, hand) || self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
-        if buckets::is_bucket(info.name) {
+        if bucket {
             return self.use_bucket(id, hand, None);
         }
         if info.class == "PlaceOnFluidBlockItem" {

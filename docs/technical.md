@@ -112,6 +112,14 @@ what it sends.
   floor of 256 lamps in a sixteenth, flowing water in a half to a fifth, and new land, whose
   chunks only trade light where one side of a border is darker, in a third (`cargo test --release
   how_long_light_takes -- --ignored --nocapture`).
+  Light spreads section by section (`src/world/flood.rs`): it looks at a neighbour's level before
+  its block, and writes to a chunk only where the light there ends up different.
+- **Machines at rest cost next to nothing.** A hopper that can do nothing remembers the few blocks and
+  containers it saw, and looks again only when one of them has changed. Redstone asks for the same
+  blocks again and again, so the game keeps the ones it has just read and asks the world only
+  which have changed since (`src/world/recent.rs`): one plain read, no lock. A line of dust that
+  blinks takes less than half of vanilla's time (`tools/parity/machine_speed.py` times the same
+  machines on several servers).
 - **Functions run in vanilla's order without vanilla's queue.** Vanilla puts every command into a
   queue and takes it out again. Flint keeps the same queue
   ([`chain.rs`](../src/game/sim/commands/chain.rs)) for what has to wait, and runs what would be
@@ -174,6 +182,14 @@ what it sends.
   per-block biomes, light and block entities) and saves changes back in the same format,
   every 5 minutes and on shutdown. It holds vanilla's `session.lock`, so two servers never
   write one world.
+- Worlds of older versions: a world saved by 1.18 or later is upgraded as vanilla does it
+  (`src/world/datafix`). The files go to their new places and the small ones are upgraded at the
+  first start; chunks and mobs when they are read. `level.dat` is written last, so an upgrade
+  that was stopped halfway goes on at the next start. Worlds with chunks older than 1.18 are not
+  opened, with a message that says how Minecraft's own server brings them up to date. Make a copy
+  of a world first, as with vanilla: older versions can't open it afterwards. Checked with vanilla's own
+  code on more than 20,000 records, and with whole worlds made by nine old servers
+  (`tools/parity/old_worlds.py`).
 - Online mode (on by default, like vanilla): Java players are checked with Mojang's session
   server (real UUIDs and skins) and their connection is encrypted with AES-CFB8, keyed by
   the X25519 and HKDF-SHA256 key exchange that 26.4 brought in (a key and IV for each
@@ -1044,6 +1060,12 @@ what it sends.
   Enchantments of plugins' own become data pack files (`src/plugin/enchants.rs`), so that everything
   that knows a pack's enchantments knows them; only which of plugins' items they fit is kept beside
   that, as those share one item of the game's.
+  A liquid of a plugin's own is a block with the states of vanilla's water (`Shape::Fluid` in
+  `src/data/blocks.rs`), and each is a kind of fluid of its own to the code that has water and lava
+  flow (`src/game/fluid.rs`, `src/game/sim/fluids.rs`). Clients draw no liquids but their own two, so
+  it is a box with the picture on it (`src/plugin/liquids.rs`), with water inside where it is deep:
+  players' games then swim by themselves, and the server takes it for water there too. A source has
+  one level more than vanilla's, for when there is more of it on top and it has no surface.
   A moving structure is drawn as block displays, which no game stands on. One made solid
   (`game/sim/structure_solids.rs`) gives each Java player near it unseen shulkers in the places
   of the blocks close to them: their game takes those for ground and walls and walks on them by

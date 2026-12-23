@@ -10,15 +10,19 @@ pub mod border;
 pub mod bricks;
 pub mod chunk;
 pub mod copy;
+pub mod datafix;
 pub mod dim;
 pub mod dimgen;
 pub mod dimtype;
 mod due;
 pub mod disk;
 pub mod encode;
+mod flood;
 pub mod light;
+mod recent;
 pub mod made;
 pub mod missing;
+mod old;
 pub mod movers;
 pub mod far;
 mod hollow;
@@ -71,6 +75,13 @@ fn make_room(low: i32, high: i32) {
     let (low, high) = (low.min(min_y()), high.max(min_y() + height()));
     ROOM[0].store(low, Ordering::Relaxed);
     ROOM[1].store(high - low, Ordering::Relaxed);
+}
+
+/// The level.dat of a world made now.
+fn new_level() -> Compound {
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(NEW_LEVEL_DAT).read_to_end(&mut out).expect("built-in level.dat");
+    nbt::read_root(&out).expect("built-in level.dat")
 }
 
 const SHARDS: usize = 64;
@@ -231,17 +242,28 @@ pub struct Near {
     chunks: RefCell<[Option<(ChunkPos, Arc<LiveChunk>)>; 64]>,
     /// The places taken, a bit for each.
     taken: std::cell::Cell<u64>,
+    /// The blocks read last, if they are kept (`Near::keeping`).
+    read: Option<recent::Read>,
 }
 
 impl Default for Near {
     fn default() -> Near {
-        Near { chunks: RefCell::new([const { None }; 64]), taken: Default::default() }
+        Near { chunks: RefCell::new([const { None }; 64]), taken: Default::default(), read: None }
     }
 }
 
 impl Near {
+    /// One that also keeps the blocks themselves, for who reads the same ones often. It is for
+    /// one world until `forget`.
+    pub fn keeping() -> Near {
+        Near { read: Some(Default::default()), ..Default::default() }
+    }
+
     /// Let go of all chunks.
     pub fn forget(&self) {
+        if let Some(r) = &self.read {
+            r.forget();
+        }
         let mut taken = self.taken.take();
         if taken != 0 {
             let mut chunks = self.chunks.borrow_mut();
@@ -326,6 +348,8 @@ pub struct World {
     java_raw_below: usize,
     /// How many changes chunks had, also by coming and going.
     edits: AtomicU64,
+    /// Which blocks changed last (for `Near::keeping`).
+    recent: recent::Changes,
     shards: Vec<RwLock<rustc_hash::FxHashMap<ChunkPos, Arc<LiveChunk>>>>,
     /// Chunks asked of the generator and not delivered yet (sharded like `shards`), with the
     /// time in seconds the game last asked for them itself (None: only for players to see).
@@ -364,6 +388,8 @@ pub struct World {
     /// after they are unloaded (nothing changes a chunk that isn't loaded), so mobs streaming
     /// through a portal don't have the chunks around its far side read again and again.
     portals_known: Mutex<HashSet<ChunkPos>>,
+    /// The biomes of 4x4x4 blocks near chunks of older versions (see `old`).
+    old_biomes: Mutex<HashMap<ChunkPos, Arc<worldgen::biome::NoiseBiomes>>>,
     /// Boxes of blocks that reach out of their own block for now: open shulker boxes.
     pub lids: Lids,
     /// Blocks on their way with a piston.
@@ -630,11 +656,7 @@ impl World {
         let mut created = false;
         if !level_path.exists() {
             std::fs::create_dir_all(dir.join("data/minecraft"))?;
-            let mut level = {
-                let mut out = Vec::new();
-                flate2::read::GzDecoder::new(NEW_LEVEL_DAT).read_to_end(&mut out)?;
-                nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
-            };
+            let mut level = new_level();
             if let Some(Tag::Compound(data)) = level.get_mut("Data") {
                 let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "world".into());
                 data.insert("LevelName", Tag::String(name));
@@ -918,6 +940,7 @@ impl World {
             template_bedrock: OnceLock::new(),
             java_raw_below: if java_threshold < 0 { usize::MAX } else { java_threshold as usize },
             edits: AtomicU64::new(0),
+            recent: Default::default(),
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
@@ -936,6 +959,7 @@ impl World {
             next_turn: AtomicU64::new(0),
             portals: Mutex::new(HashMap::new()),
             portals_known: Mutex::new(HashSet::new()),
+            old_biomes: Default::default(),
             tickers_version: AtomicU32::new(0),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
@@ -1017,6 +1041,7 @@ impl World {
             template_bedrock: OnceLock::new(),
             java_raw_below: overworld.java_raw_below,
             edits: AtomicU64::new(0),
+            recent: Default::default(),
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
@@ -1033,6 +1058,7 @@ impl World {
             next_turn: AtomicU64::new(0),
             portals: Mutex::new(HashMap::new()),
             portals_known: Mutex::new(HashSet::new()),
+            old_biomes: Default::default(),
             tickers_version: AtomicU32::new(0),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
@@ -1260,15 +1286,17 @@ impl World {
                 return None;
             }
         };
-        let parsed = nbt::read_root(&bytes).map_err(|e| e.0).and_then(|c| Chunk::from_nbt_in(&c, self.dim).map(|ch| (ch, c)));
-        match parsed {
-            Ok((ch, c)) => {
-                // Chunks vanilla only partly generated (no blocks yet) are treated as absent.
-                if ch.highest_non_empty_section().is_none() && c.str("status").is_some_and(|s| s != "minecraft:full" && s != "full") {
-                    return None;
-                }
-                Some(ch)
+        let parsed = nbt::read_root(&bytes).map_err(|e| e.0).and_then(|mut c| {
+            // What vanilla only partly generated is as good as absent.
+            if !self.bring_up_to_date(&mut c) {
+                return Ok(None);
             }
+            let mut ch = Chunk::from_nbt_in(&c, self.dim)?;
+            self.biomes_of_blocks(pos, &c, &mut ch);
+            Ok(Some(ch))
+        });
+        match parsed {
+            Ok(ch) => ch,
             Err(e) => {
                 log::warn!("chunk {} {} is unreadable ({e}); using generated terrain", pos.x, pos.z);
                 None
@@ -1842,6 +1870,12 @@ impl World {
         self.lids.stand_in([x, y, z]).or_else(|| self.movers.holds([x, y, z])).unwrap_or_else(|| self.get_block(x, y, z))
     }
 
+    /// `support` for many reads close together.
+    #[inline]
+    pub fn support_near(&self, near: &Near, x: i32, y: i32, z: i32) -> u16 {
+        self.lids.stand_in([x, y, z]).or_else(|| self.movers.holds([x, y, z])).unwrap_or_else(|| self.block_near(near, x, y, z))
+    }
+
     /// `get_block` for many reads close together.
     #[inline]
     pub fn block_near(&self, near: &Near, x: i32, y: i32, z: i32) -> u16 {
@@ -1859,6 +1893,14 @@ impl World {
         if !self.dim.contains_y(y) {
             return Some(ids::AIR);
         }
+        match &near.read {
+            Some(r) => r.get(&self.recent, x, y, z, || self.read_chunk_near(near, x, y, z, find)),
+            None => self.read_chunk_near(near, x, y, z, find),
+        }
+    }
+
+    #[inline]
+    fn read_chunk_near(&self, near: &Near, x: i32, y: i32, z: i32, find: impl FnOnce(ChunkPos) -> Option<Arc<LiveChunk>>) -> Option<u16> {
         let pos = ChunkPos::of_block(x, z);
         let mut chunks = near.chunks.borrow_mut();
         let i = ((pos.x & 7) << 3 | (pos.z & 7)) as usize;
@@ -1942,6 +1984,7 @@ impl World {
             self.due.add(x, ly + 16, z, prev);
         }
         drop(g);
+        self.recent.add(x, y, z);
         self.changed(&live);
         self.changes.mark(center);
         self.after_set(x, y, z, prev, state);

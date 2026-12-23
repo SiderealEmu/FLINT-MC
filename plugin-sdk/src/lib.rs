@@ -67,12 +67,12 @@ pub use bindings::flint::plugin::types::{
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, AmountOutcome, ArmMotion, ArmMotionKind, AttributeChange, BedBlock, BlockClick, Blow, Border, BorderMove, Click,
     CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome, EnchantmentAttribute, EnchantmentFound,
-    ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo,
-    ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting, MachineOutcome, Made, MadeOutcome, MenuKeeping, MessagePart, NameTag,
-    NewWorld, Npc, NpcPose, NpcSkin, Objective, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops,
-    PlayerDropsOutcome, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange,
-    SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause,
-    TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
+    ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage,
+    InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting, MachineOutcome, Made, MadeOutcome, MenuKeeping,
+    MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations,
+    PlayerDrops, PlayerDropsOutcome, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts,
+    SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide,
+    TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
 };
 
 impl Tree {
@@ -596,6 +596,22 @@ pub trait Plugin: 'static {
     /// a `minecraft:player` entity with their player id). Cancellable: it stays up, and asks
     /// about the same one again after a second.
     fn on_plate_press(&mut self, pos: BlockPos, block: String, by: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Somebody or something is in the plugin liquid `fluid` ([`CustomBlock::fluid`]): told within
+    /// half a second of getting in, and every half second while they stay. `pos` is the block of it
+    /// they stand in, `eyes` whether they are in over their head. A player comes as a
+    /// `minecraft:player` entity with their player id.
+    ///
+    /// ```ignore
+    /// fn on_fluid_touch(&mut self, entity: Entity, _pos: BlockPos, fluid: String, _eyes: bool) -> Outcome {
+    ///     if fluid == "vats:acid" {
+    ///         entity.damage(2.0);
+    ///     }
+    ///     Outcome::Allow
+    /// }
+    /// ```
+    fn on_fluid_touch(&mut self, entity: Entity, pos: BlockPos, fluid: String, eyes: bool) -> Outcome {
         Outcome::Unhandled
     }
     /// The weather is about to turn (cancellable).
@@ -2280,6 +2296,7 @@ impl CustomBlock {
             sapling: None,
             decays: false,
             item_traits: None,
+            fluid: None,
         }
     }
     /// Stairs that go with this block: made of the same, as hard, with its pictures. They are
@@ -2464,6 +2481,60 @@ impl CustomBlock {
             plant: Some(PlantSpec { grows_on: Vec::new(), replaceable: false, tall: false, bone_meal: None }),
             ..CustomBlock::new(name, display_name, texture)
         }
+    }
+    /// A liquid of this plugin's own: honey, oil, acid. The picture is that of the liquid itself, and
+    /// has no see-through places; [`CustomBlock::top`] gives its surface another one. Its item is a
+    /// bucket of it, with a picture Flint makes from the liquid's colour or
+    /// [`CustomBlock::item_texture`]. It starts out like water: it flows on every 5 ticks, 7 blocks
+    /// far, but a place between two sources stays as it is.
+    ///
+    /// ```ignore
+    /// CustomBlock::fluid("honey", "Honey", include_bytes!("honey.png"))
+    ///     .pace(25)
+    ///     .reach(3)
+    ///     .hardens("minecraft:water", "minecraft:honey_block")
+    /// ```
+    ///
+    /// Players swim in it where it is deep. What else it does to them is for
+    /// [`Plugin::on_fluid_touch`] to say. Java players can see 12 liquids with a look of their own,
+    /// all plugins of a server together; the rest look like water to them.
+    pub fn fluid(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock {
+            hardness: 100.0,
+            blast_resistance: 100.0,
+            look: BlockLook::SeeThrough,
+            drops: BlockDrops::Nothing,
+            fluid: Some(FluidSpec { pace: 5, reach: 7, renews: false, hardens: Vec::new(), bucket_name: None }),
+            ..CustomBlock::new(name, display_name, texture)
+        }
+    }
+    fn flows(mut self, change: impl FnOnce(&mut FluidSpec)) -> CustomBlock {
+        if let Some(f) = &mut self.fluid {
+            change(f);
+        }
+        self
+    }
+    /// How many ticks pass before a liquid flows on by a block: 5 for water, 30 for lava.
+    pub fn pace(self, ticks: u16) -> CustomBlock {
+        self.flows(|f| f.pace = ticks)
+    }
+    /// How many blocks a liquid flows away from its source on level ground, 0 to 7.
+    pub fn reach(self, blocks: u8) -> CustomBlock {
+        self.flows(|f| f.reach = blocks)
+    }
+    /// A place between two sources of a liquid becomes one too, as with water: two buckets of it
+    /// are then enough for any number.
+    pub fn renews(self) -> CustomBlock {
+        self.flows(|f| f.renews = true)
+    }
+    /// What a liquid turns into next to another fluid (`minecraft:water`, `minecraft:lava`, a
+    /// plugin's): a block's id. May be given several times.
+    pub fn hardens(self, with: &str, makes: &str) -> CustomBlock {
+        self.flows(|f| f.hardens.push(FluidMeeting { with: with.to_string(), makes: makes.to_string() }))
+    }
+    /// The name of a liquid's bucket, where it is not "<the liquid's name> Bucket".
+    pub fn bucket_name(self, name: &str) -> CustomBlock {
+        self.flows(|f| f.bucket_name = Some(name.to_string()))
     }
     /// A plant two blocks high, as vanilla's rose bush is: the pictures of its lower block and of
     /// its upper one, which is also its item's. The game keeps the two together. It has no
@@ -5105,6 +5176,9 @@ pub mod rt {
         }
         fn on_plate_press(pos: BlockPos, block: String, by: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_plate_press(pos, block, by))
+        }
+        fn on_fluid_touch(entity: Entity, pos: BlockPos, fluid: String, eyes: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_fluid_touch(entity, pos, fluid, eyes))
         }
         fn on_weather_change(weather: Weather) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_weather_change(weather))

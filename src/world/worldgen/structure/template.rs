@@ -8,6 +8,7 @@ use super::bb::BoundingBox;
 use super::piece::{Mirror, PieceBase, Rotation, mirror_state, parse_state, rotate_state};
 use crate::data::blocks::registry;
 use crate::nbt::{Compound, Tag};
+use crate::world::datafix;
 use crate::world::worldgen::feature::level::*;
 use crate::world::worldgen::feature::predicate::{BlockSet, RuleTest};
 use crate::world::worldgen::feature::shape::{Voxels, update_shape, update_shape_at_edge};
@@ -371,6 +372,11 @@ fn read(raw: &[u8]) -> Result<Template, crate::nbt::NbtError> {
             Ok(())
         })
     })?;
+    if datafix::version(&rest) < crate::data::generated::DATA_VERSION {
+        let mut all = crate::nbt::read_root(raw)?;
+        datafix::folder::record(datafix::Kind::Structure, &mut all);
+        return Ok(Template::from_nbt(&all));
+    }
     Ok(Template::of(&rest, &blocks))
 }
 

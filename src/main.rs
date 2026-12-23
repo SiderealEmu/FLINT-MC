@@ -108,6 +108,13 @@ fn main() {
         game::start_packs::set_safe_mode();
     }
     let world_dir = std::path::Path::new(&cfg.world);
+    // (In a live update the old server still runs the world: `run` does it later.)
+    if !upgrade::taking_over()
+        && let Err(e) = world::datafix::folder::upgrade_world(world_dir)
+    {
+        log::error!("cannot open world \"{}\": {e}", cfg.world);
+        std::process::exit(1);
+    }
     let initial = (!world_dir.join("level.dat").exists()).then(|| (config::pack_list(&cfg.initial_enabled_packs), config::pack_list(&cfg.initial_disabled_packs)));
     let broken_packs = |e: String| -> ! {
         log::error!("{e}");
@@ -192,6 +199,12 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     }
     // From here players are waiting, if this is a takeover.
     let taking = std::time::Instant::now();
+    if takeover.is_some()
+        && let Err(e) = world::datafix::folder::upgrade_world(std::path::Path::new(&cfg.world))
+    {
+        log::error!("cannot open world \"{}\": {e}", cfg.world);
+        return 1;
+    }
     // A world made now takes server.properties' hardcore; an existing one keeps its own.
     let fresh = !std::path::Path::new(&cfg.world).join("level.dat").exists();
     let world = match world::World::open_prepared(std::path::Path::new(&cfg.world), cfg.compression_level, cfg.java.compression_threshold, &gen_opts, prepared) {

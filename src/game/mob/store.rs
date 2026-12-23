@@ -5,7 +5,7 @@
 //! its entities so mobs coming in find their claims.
 
 use crate::nbt::{self, Compound, Tag};
-use crate::world::region::RegionStore;
+use crate::world::{datafix, region::RegionStore};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -208,10 +208,11 @@ fn read(regions: &mut RegionStore, cx: i32, cz: i32) -> Vec<Compound> {
             return Vec::new();
         }
     };
-    let Ok(c) = nbt::read_root(&bytes) else {
+    let Ok(mut c) = nbt::read_root(&bytes) else {
         log::error!("entities of chunk {cx} {cz} are not valid NBT");
         return Vec::new();
     };
+    datafix::folder::record(datafix::Kind::EntityChunk, &mut c);
     c.list("Entities").map_or_else(Vec::new, |l| l.iter().filter_map(|t| t.as_compound().cloned()).collect())
 }
 
@@ -223,9 +224,10 @@ fn read_poi(regions: &mut RegionStore, cx: i32, cz: i32) -> Option<Compound> {
             return None;
         }
     };
-    let c = nbt::read_root(&bytes).ok();
-    if c.is_none() {
-        log::error!("points of interest of chunk {cx} {cz} are not valid NBT");
+    let mut c = nbt::read_root(&bytes).ok();
+    match &mut c {
+        Some(c) => datafix::folder::record(datafix::Kind::PoiChunk, c),
+        None => log::error!("points of interest of chunk {cx} {cz} are not valid NBT"),
     }
     c
 }

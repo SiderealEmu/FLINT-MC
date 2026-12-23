@@ -45,8 +45,12 @@ fn face_met(state: u16, at: [i32; 3], p: [f64; 3], d: [f64; 3]) -> u8 {
 }
 
 impl Sim {
-    /// The water or lava in a block's place, for plugins: also the water a block stands in.
+    /// The fluid in a block's place, for plugins: also the water a block stands in.
     pub(super) fn fluid_facts(&self, [x, y, z]: [i32; 3]) -> Option<pl::Fluid> {
+        let own = crate::game::fluid::of(self.bs([x, y, z]));
+        if own.kind >= crate::data::behavior::FIRST_OWN {
+            return Some(self.own_fluid_facts(own, [x, y, z]));
+        }
         let region = Region::new(&self.world);
         let f = mob::fluid::of(self.world.get_block(x, y, z));
         if f.is_empty() {
@@ -62,6 +66,31 @@ impl Sim {
         })
     }
 
+    /// The same of a plugin's liquid.
+    fn own_fluid_facts(&self, f: crate::game::fluid::FluidState, p: [i32; 3]) -> pl::Fluid {
+        let at = |d: [i32; 3]| crate::game::fluid::of(self.bs([p[0] + d[0], p[1] + d[1], p[2] + d[2]]));
+        // Towards where there is less of it, or where it falls. (It stands still for who swims in it.)
+        let mut flow = [0.0_f64; 2];
+        for [dx, dz] in [[0, -1], [0, 1], [-1, 0], [1, 0]] {
+            let (there, below) = (at([dx, 0, dz]), at([dx, -1, dz]));
+            let less = match () {
+                _ if there.kind == f.kind => f.own_height() - there.own_height(),
+                _ if there.is_empty() && below.kind == f.kind => f.own_height() - (below.own_height() - 8.0 / 9.0),
+                _ => 0.0,
+            };
+            flow = [flow[0] + dx as f64 * less as f64, flow[1] + dz as f64 * less as f64];
+        }
+        let long = flow[0].hypot(flow[1]).max(1e-9);
+        let [x, z] = if long < 1e-4 { [0.0; 2] } else { flow.map(|v| v / long) };
+        pl::Fluid {
+            id: crate::game::fluid::id_of(f.kind).into(),
+            source: f.source,
+            falling: f.falling(),
+            height: if at([0, 1, 0]).kind == f.kind { 1.0 } else { f.own_height() },
+            flow: pl::Vec3 { x, y: 0.0, z },
+        }
+    }
+
     /// Take a source of water or lava as an empty bucket does (vanilla
     /// `BucketPickup.pickupBlock`); its id, or None when there is none to take.
     pub(super) fn scoop(&mut self, p: [i32; 3]) -> Option<&'static str> {
@@ -70,7 +99,8 @@ impl Sim {
         let id = match crate::game::fluid::of(state).kind {
             crate::data::behavior::WATER => "minecraft:water",
             crate::data::behavior::LAVA => "minecraft:lava",
-            _ => return None,
+            0 => return None,
+            own => crate::game::fluid::id_of(own),
         };
         let (_, java, bedrock) = self.pickup_block(p, state, false)?;
         self.bucket_sound(None, p.map(|c| c as f64 + 0.5), java, bedrock);

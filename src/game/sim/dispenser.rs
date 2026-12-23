@@ -113,7 +113,9 @@ fn item_behaviors(s: &ItemStack) -> &'static [Behavior] {
     }
     static BY_ITEM: OnceLock<HashMap<u16, &'static str>> = OnceLock::new();
     let by_item = BY_ITEM.get_or_init(|| crate::data::dispense_gen::DISPENSE.iter().filter_map(|&(item, b)| Some((items::item_id(item)?, b))).collect());
-    behaviors(by_item.get(&s.id).copied().unwrap_or("default"))
+    // (Nor does it matter whose liquid is in a bucket.)
+    let id = if super::buckets::content_of(s).is_some_and(|c| c != 0) { items::item_id("water_bucket").unwrap_or(s.id) } else { s.id };
+    behaviors(by_item.get(&id).copied().unwrap_or("default"))
 }
 
 /// The settings of an item's `shoot_projectile` behaviour, if it has one (an ominous item
@@ -455,7 +457,7 @@ impl Sim {
                 let Some((filled, java, bedrock)) = self.pickup_block(f, st, false) else { return Res::Failure };
                 self.sound_at(center(f), java, bedrock, 1.0, 1.0);
                 self.game_event_at(GameEvent::FluidPickup, f, GameCtx::NONE);
-                self.consume_with_remainder(src, stack, item(filled))
+                self.consume_with_remainder(src, stack, super::buckets::bucket_named(filled))
             }
             Behavior::EmptyBucket => {
                 // `EmptyBucketDispenseBehavior`.
@@ -466,7 +468,7 @@ impl Sim {
                     };
                 }
                 let mob = super::buckets::mob_bucket(stack.info().name);
-                let Some(content) = mob.map(|m| m.fluid).or_else(|| super::buckets::bucket_content(stack.info().name).filter(|&c| c != 0)) else { return Res::Failure };
+                let Some(content) = mob.map(|m| m.fluid).or_else(|| super::buckets::content_of(stack).filter(|&c| c != 0)) else { return Res::Failure };
                 if !self.empty_contents(None, content, mob, src.front(), None) {
                     return Res::Failure;
                 }

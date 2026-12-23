@@ -41,7 +41,7 @@ fn with_side(state: u16, d: u8, side: usize) -> u16 {
 
 #[inline]
 fn power(state: u16) -> i32 {
-    kind::get_int(state, "power")
+    kind::power(state)
 }
 
 #[inline]

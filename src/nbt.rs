@@ -288,6 +288,31 @@ impl<'a> Rd<'a> {
         let n = self.len()?;
         (0..n).try_for_each(|_| f(self, t))
     }
+    /// Goes past what is not needed.
+    pub fn skip(&mut self, t: u8) -> R<()> {
+        let size = match t {
+            1 => 1,
+            2 => 2,
+            3 | 5 => 4,
+            4 | 6 => 8,
+            7 => self.len()?,
+            8 => u16::from_be_bytes(self.arr()?) as usize,
+            11 => self.len()?.saturating_mul(4),
+            12 => self.len()?.saturating_mul(8),
+            9 => {
+                self.depth += 1;
+                if self.depth > 512 {
+                    return Err(NbtError("NBT too deep"));
+                }
+                self.elements(|r, t| r.skip(t))?;
+                self.depth -= 1;
+                0
+            }
+            10 => return self.fields(|r, _, t| r.skip(t)),
+            _ => return Err(NbtError("bad tag type")),
+        };
+        self.take(size).map(drop)
+    }
     pub fn payload(&mut self, t: u8) -> R<Tag> {
         Ok(match t {
             1 => Tag::Byte(self.u8()? as i8),
