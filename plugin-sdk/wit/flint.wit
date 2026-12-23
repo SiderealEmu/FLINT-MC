@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.57.0;
+package flint:plugin@0.58.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -520,6 +520,22 @@ interface types {
         full-cube: bool,
         /// Whether a block placed there takes its place, as with grass, snow and water.
         replaceable: bool,
+    }
+
+    /// A box in the space of a block, in blocks from its lowest corner in the north-west: a
+    /// whole block is 0 0 0 to 1 1 1.
+    record block-box {
+        %from: vec3,
+        to: vec3,
+    }
+
+    /// Which of a block's boxes (`block-boxes`).
+    enum block-boxes-kind {
+        /// What players and mobs bump into and stand on. A fence's are 1.5 high; a torch, tall
+        /// grass and water have none.
+        solid,
+        /// What a player who aims at the block points at, the lines drawn round it.
+        outline,
     }
 
     /// What a projectile hit.
@@ -2343,7 +2359,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info};
+    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, block-box, block-boxes-kind, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -2734,9 +2750,9 @@ interface server {
     /// `spawner`, `trial_spawner`, `structure`, `breeding`, `mob_summoned`, `jockey`,
     /// `event`, `conversion`, `reinforcement`, `triggered`, `bucket`, `spawn_item_use` (a
     /// spawn egg), `command` (`/summon` and `spawn-entity`), `dispenser`, `patrol`. Known
-    /// from `on-entity-spawn` until the mob is put away with its chunk; after that `load`
-    /// (`dimension_travel` for one that came through a portal). None for anything that is
-    /// not a mob or is gone.
+    /// from `on-entity-spawn` on for as long as the mob lives: it is saved with the mob and
+    /// goes with it through portals. `load` for a mob that was saved while the server had no
+    /// plugins, or by another server. None for anything that is not a mob or is gone.
     spawn-reason: func(id: s32) -> option<string>;
     /// What a mob holds and wears, in the order of `equipment-slot`: main hand, off hand,
     /// feet, legs, chest, head. An empty list for players (`inventory` has theirs) and for
@@ -2991,6 +3007,20 @@ interface server {
     /// Break a block as the world does (particles and sound), with its drops or not.
     /// False when there was nothing to break.
     break-block: func(pos: block-pos, drops: bool) -> bool;
+    /// Break a block as if this player had just dug it with what they hold: the other plugins
+    /// hear `on-block-break` and can say no (one that protects land, one that counts blocks),
+    /// the drops and the experience are those of the tool, the tool wears, the statistics
+    /// count it. For an axe that fells the whole tree, or a hammer that digs nine at once.
+    ///
+    /// It is done at the end of the tick, not during this call, since the others cannot be
+    /// asked meanwhile; in the order asked for, and what is asked for while that goes on in the
+    /// next tick. The plugin that asks does not hear `on-block-break` for it. Nothing happens
+    /// if the player is gone or dead by then, or another block is there. If the tool breaks,
+    /// the rest is dug with an empty hand.
+    ///
+    /// Fails when there is nothing to break or the player could not dig it there: another
+    /// dimension, a place that is not loaded, bedrock in survival, adventure mode.
+    break-block-as: func(player: s32, pos: block-pos) -> result<_, string>;
     /// A block entity's data as SNBT (a sign's text, a chest's items); none when the
     /// block has no data.
     block-data: func(pos: block-pos) -> option<string>;
@@ -3032,6 +3062,11 @@ interface server {
     /// What a block is like: its hardness, the tool for it, its light. Takes a block id or
     /// state, a plugin's own blocks included; none for a block nobody knows.
     get-block-info: func(block: string) -> option<block-info>;
+    /// The boxes a block is made of, for a block id (as it is placed by itself) or a state
+    /// (`minecraft:oak_stairs[facing=east,half=top]`), a plugin's own included. No boxes when
+    /// it has none (air); none for a block nobody knows. Flowers, bamboo and the like, which
+    /// stand a little off the middle, are given as they are at 0 0 0.
+    block-boxes: func(block: string, kind: block-boxes-kind) -> option<list<block-box>>;
     /// Every item there is: the game's in the order of the creative inventory, then those in no
     /// tab, then the plugins' own, plugin by plugin. It stays the same while the server runs.
     items: func() -> list<item-info>;

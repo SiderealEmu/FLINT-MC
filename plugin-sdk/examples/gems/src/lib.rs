@@ -22,6 +22,7 @@
 //! stands in its place. What else they *do* is up to the plugin, through the usual events:
 //!
 //! - redstone ore drops a ruby when a player breaks it;
+//! - the ruby axe takes a tree's whole trunk while its owner sneaks (`Player::break_block`);
 //! - using the wand spends a ruby for ten seconds of speed and high jumps; hitting a block
 //!   with it digs nothing but tells which side was hit (`on_block_hit`, `has_tag`), and a
 //!   click while sneaking tells where on the block it landed (`clicked`);
@@ -312,6 +313,30 @@ impl Ride {
 /// The middle of a block.
 fn middle(pos: BlockPos) -> Location {
     Location { dimension: pos.dimension, x: pos.x as f64 + 0.5, y: pos.y as f64 + 0.5, z: pos.z as f64 + 0.5, yaw: 0.0, pitch: 0.0 }
+}
+
+/// A ruby axe takes the whole trunk while its owner sneaks: every log of that kind that hangs
+/// together with the one being broken, from there up. The player breaks each of them, so that
+/// a plugin that protects land is asked about them all, and the axe wears.
+fn fell(player: &Player, first: BlockPos, log: &str) {
+    if !server::has_tag(TagKind::Block, log, "minecraft:logs") {
+        return;
+    }
+    let kind = |block: &str| block.split('[').next().unwrap_or("").to_string();
+    let (mut trunk, mut next) = (vec![first], 0);
+    while next < trunk.len() && trunk.len() < 128 {
+        let at = trunk[next];
+        next += 1;
+        for (y, x, z) in (0..=1).flat_map(|y| (-1..=1).flat_map(move |x| (-1..=1).map(move |z| (y, x, z)))) {
+            let beside = BlockPos { x: at.x + x, y: at.y + y, z: at.z + z, ..at };
+            if !trunk.contains(&beside) && kind(&server::get_block(beside)) == kind(log) {
+                trunk.push(beside);
+            }
+        }
+    }
+    for &at in &trunk[1..] {
+        let _ = player.break_block(at);
+    }
 }
 
 /// The way a drive shaft lies, from its state (`gems:drive_shaft[axis=x]`).
@@ -1113,6 +1138,9 @@ impl Plugin for Gems {
             for rod in server::entities_near(middle(pos), 0.1).into_iter().filter(|e| e.kind == "minecraft:item_display") {
                 server::remove_entity(rod.id);
             }
+        }
+        if player.sneaking && player.held_item.as_ref().is_some_and(|i| i.id == RUBY_AXE) {
+            fell(&player, pos, &block);
         }
         if player.game_mode != GameMode::Creative && (block.starts_with("minecraft:redstone_ore") || block.starts_with("minecraft:deepslate_redstone_ore")) {
             let at = Location { dimension: pos.dimension, x: pos.x as f64 + 0.5, y: pos.y as f64 + 0.5, z: pos.z as f64 + 0.5, yaw: 0.0, pitch: 0.0 };

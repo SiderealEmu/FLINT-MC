@@ -25,7 +25,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.57.0";
+pub const API_VERSION: &str = "0.58.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -225,6 +225,9 @@ pub struct Runtime {
     command_clashes: Vec<String>,
     /// What plugins kept from happening, the last one first.
     stopped: Vec<Stopped>,
+    /// The plugin that has just asked for what the others are being asked about: it is not
+    /// asked itself.
+    asking: Option<String>,
     /// Epochs a call may run for.
     deadline: u64,
     commands_dirty: bool,
@@ -529,7 +532,7 @@ impl Runtime {
         let start: Vec<usize> = start.iter().filter_map(|i| place.get(i).copied()).collect();
         let notes = notes.clone();
         let mut rt =
-            Runtime { plugins, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), deadline: deadline(s), commands_dirty: true };
+            Runtime { plugins, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), asking: None, deadline: deadline(s), commands_dirty: true };
         rt.tell_peers();
         rt
     }
@@ -897,7 +900,7 @@ impl Runtime {
         let deadline = self.deadline;
         let mut stopped_by = None;
         for (i, p) in self.plugins.iter_mut().enumerate() {
-            if !p.enabled || p.failed || p.wanted & ev.bit() == 0 {
+            if !p.enabled || p.failed || p.wanted & ev.bit() == 0 || self.asking.as_deref() == Some(p.info.id.as_str()) {
                 continue;
             }
             let Some(r) = call(p, host, deadline, None, &mut f) else { continue };
@@ -1035,9 +1038,12 @@ impl Runtime {
     }
 
     /// Cancellable events: false when a plugin cancelled.
-    pub fn on_block_break(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str) -> bool {
+    /// `asked_by`: the plugin that has the player break it (`break-block-as`).
+    pub fn on_block_break(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str, asked_by: Option<&str>) -> bool {
         let mut ok = true;
+        self.asking = asked_by.map(String::from);
         self.each(host, Ev::BlockBreak, |b, s| b.flint_plugin_events().call_on_block_break(s, player, pos, block), |o| cancel(*o, &mut ok));
+        self.asking = None;
         ok
     }
 
@@ -2339,6 +2345,11 @@ impl server::Host for State {
         self.host().break_block(pos, drops)
     }
 
+    fn break_block_as(&mut self, player: i32, pos: BlockPos) -> Result<(), String> {
+        let id = self.id.clone();
+        self.host().break_block_as(&id, player, pos)
+    }
+
     fn block_data(&mut self, pos: BlockPos) -> Option<String> {
         self.host().block_data(pos)
     }
@@ -2527,6 +2538,10 @@ impl server::Host for State {
 
     fn get_block_info(&mut self, block: String) -> Option<BlockInfo> {
         self.host().block_info(&block)
+    }
+
+    fn block_boxes(&mut self, block: String, kind: BlockBoxesKind) -> Option<Vec<BlockBox>> {
+        self.host().block_boxes(&block, kind)
     }
 
     fn show_cracks(&mut self, pos: BlockPos, progress: Option<f32>) -> Result<(), String> {

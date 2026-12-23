@@ -63,7 +63,7 @@ impl Sim {
             return;
         }
         let Some(side) = p.shoulder.iter().position(|c| c.0.is_empty()) else { return };
-        let tag = mob::save::save(m);
+        let tag = mob::save::save_known(m, self.plugins.running());
         let now = self.world.game_time();
         if let Some(m) = self.mobs.list.get_mut(&parrot) {
             m.removed = true;

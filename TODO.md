@@ -559,6 +559,9 @@ side ([guide](plugin-sdk/README.md)).
   vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
   has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.
 - [ ] More shapes for plugin blocks (buttons, torches, beds)
+- [x] Plugins that break many blocks for a player (a whole tree) so that other plugins are asked
+  about each, mobs from spawners that stay known as such after their chunk was put away, and the
+  boxes of any block (API 0.58). Tested with scripted clients.
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.

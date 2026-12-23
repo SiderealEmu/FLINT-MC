@@ -2823,6 +2823,23 @@ def workshop(op):
     expect(tagged == [True, False, False, False], f'commands find it among the axes, and it is no iron one ({tagged})')
     said = ' '.join(op.run('enchant PlugOp minecraft:efficiency 2'))
     expect(passed(op, 'if items entity PlugOp hotbar.0 gems:ruby_axe[minecraft:enchantments~[{enchantments:"minecraft:efficiency",levels:2}]]'), f'and /enchant takes it ({said})')
+    # A whole trunk at one blow while sneaking (`break-block-as`): five logs and a branch, not the
+    # birch beside them. The five that the player's own game has not broken are shown to them.
+    op.run(f'fill {x} {fy} {z} {x} {fy + 4} {z} minecraft:oak_log'); op.run(f'setblock {x + 1} {fy + 3} {z} minecraft:oak_log[axis=x]')
+    op.run(f'setblock {x - 1} {fy + 1} {z} minecraft:birch_log'); op.run('kill @e[type=item]')
+    put(0, 'gems:ruby_axe'); op.sneak(True); op.pump(0.3); op.events.clear()
+    op.dig_seq += 1; op.send(41, vi(0) + javabot.pos_long(x, fy, z) + bytes([1]) + vi(op.dig_seq)); op.pump(0.8)
+    op.dig_seq += 1; op.send(41, vi(2) + javabot.pos_long(x, fy, z) + bytes([1]) + vi(op.dig_seq)); op.pump(0.4)
+    shown = sorted(e[2] for e in op.events if e[0] == 'level_event' and e[1] == 2001)
+    op.sneak(False); op.pump(0.1)
+    gone = passed(op, f'if blocks {x} {fy} {z} {x} {fy + 4} {z} {x + 3} {fy} {z} all') and passed(op, f'if block {x + 1} {fy + 3} {z} minecraft:air')
+    left = passed(op, f'if block {x - 1} {fy + 1} {z} minecraft:birch_log')
+    worn = passed(op, 'if items entity PlugOp hotbar.0 gems:ruby_axe[minecraft:damage=6]')
+    lying = len([e for e in op.run('execute as @e[type=item,distance=..12] run data get entity @s Item.id') if 'oak_log' in e])
+    held = ''.join(op.run('clear PlugOp minecraft:oak_log 0'))
+    expect(gone and left and worn and len(shown) == 5 and (x, fy, z) not in map(tuple, shown),
+           f'sneaking with the ruby axe takes the whole trunk, a use for each log ({gone}, {left}, {worn}, {shown}, {lying}, {held})')
+    op.run(f'fill {x - 1} {fy} {z} {x + 1} {fy + 4} {z} minecraft:air')
     op.run(f'setblock {here} minecraft:air'); op.run('gamemode creative'); op.run('clear'); op.run('effect clear PlugOp'); op.run('kill @e[type=item]')
 
 def no_slimes(op):

@@ -1350,6 +1350,20 @@ async function gemWork(c, run, eye, reg, rid) {
   const bare = (await run(`/execute if block ${spot} minecraft:stripped_oak_log`)).some(t => t.includes('Test passed'))
   const worn = await has(0, 'gems:ruby_axe[minecraft:damage=1]')
   check('the ruby axe strips a log and wears down', bare && worn, bare + ' ' + worn + ' ' + short((c.got.level_sound_event || []).map(p => p.sound_id)))
+  // A trunk of three at one blow while sneaking (`break-block-as`), a use for each log.
+  await run(`/fill ${at.x} ${at.y} ${at.z} ${at.x} ${at.y + 2} ${at.z} minecraft:oak_log`, 300)
+  const low = more => Object.assign({ input_data: ['vertical_collision', 'sneaking', 'sneak_down'] }, more)
+  const blow = action => low({ block_action: [{ action, position: at, face: 1 }] })
+  for (let i = 0; i < 3; i++) { input(c, eye, low()); await sleep(50) }
+  c.got.level_event = []
+  input(c, eye, blow('start_break'))
+  for (let i = 1; i < 16; i++) { await sleep(50); input(c, eye, i < 12 ? blow('crack_break') : i === 12 ? blow('predict_break') : low()) }
+  await sleep(300)
+  const broke = (c.got.level_event || []).filter(e => e.event === 'particle_destroy_block' || e.event === 2001).map(e => Math.floor(e.position.y) - at.y).sort()
+  const cut = (await run(`/execute if blocks ${at.x} ${at.y} ${at.z} ${at.x} ${at.y + 2} ${at.z} ${at.x + 1} ${at.y} ${at.z} all`)).some(t => t.includes('Test passed'))
+  const tired = await has(0, 'gems:ruby_axe[minecraft:damage=4]')
+  check('sneaking with the ruby axe takes a whole trunk, a use for each log', cut && tired, cut + ' ' + tired + ' ' + short(broke) + ' ' + short([...new Set((c.got.level_event || []).map(e => e.event))]))
+  for (let i = 0; i < 2; i++) { input(c, eye); await sleep(50) }
   await run('/gamemode creative BedPlug'); await run('/effect clear BedPlug'); await run(area); await run('/clear')
 }
 

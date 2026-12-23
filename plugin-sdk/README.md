@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.57.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.58.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -268,6 +268,31 @@ block before and after and a `BlockCause`:
 Blocks that players break or place come through `on_block_break` and `on_block_place`
 instead, and blocks a plugin changes are not reported back to plugins.
 
+### Breaking blocks for a player
+
+An axe that fells the whole tree breaks many blocks for one the player dug. With
+`break_block` nobody would hear of the others: a plugin that protects land would only be
+asked about the first. `Player::break_block` breaks a block as if the player had just dug it:
+
+```rust
+fn on_block_break(&mut self, player: Player, pos: BlockPos, block: String) -> Outcome {
+    if player.sneaking && server::has_tag(TagKind::Block, &block, "minecraft:logs") {
+        for log in the_trunk_above(pos) {
+            let _ = player.break_block(log); // an error says why they could not
+        }
+    }
+    Outcome::Allow
+}
+```
+
+- Every other plugin hears `on_block_break` for each block and can cancel it. Yours does not
+  hear of those it asked for, so the code above does not start again at every log.
+- The drops, the experience and the wear are those of what the player holds, and the
+  statistics count the blocks. If the tool breaks on the way, the rest is dug with an empty
+  hand: ask for no more blocks than the tool will last where that matters.
+- It is done at the end of the tick, in the order you asked, not during the call.
+- For a machine there is no player: that is `break_block`.
+
 A few of the newer events, from the warden example:
 
 ```rust
@@ -370,7 +395,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `set_equipment` changes one slot of it, with the chance that it drops:
   `server::set_equipment(id, EquipmentSlot::Head, Some(&ItemStack::new("gems:ruby_helmet", 1)), Some(0.0))`.
   `spawn_reason` says why a mob is there (`natural`, `spawner`, `spawn_item_use`), so that
-  `on_entity_spawn` can leave spawners alone. A dropped item's `Entity` carries its stack in
+  `on_entity_spawn` can leave spawners alone and a mob from a spawner gives no experience,
+  however often its chunk was put away meanwhile. A dropped item's `Entity` carries its stack in
   `item` (a plugin item keeps its own id), and `set_item_entity` changes that stack in
   place (count 0 removes it). `play_animation` and `stop_animation` (or `Entity::play`)
   move a mob with a shape of its own. `spawn_model`, `pose_model` and `spin_model` put models of
@@ -405,7 +431,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `set_side_redstone_output` and `side_redstone_power` (the same for one side only, as a
   repeater gives from its front and hears its back),
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
-  state), `show_cracks`, `clicked` (the side of a block being clicked). Many blocks at once:
+  state), `block_boxes` (the boxes it is made of: what one bumps into, or what one aims at),
+  `break_block_as` (see [below](#breaking-blocks-for-a-player)), `show_cracks`, `clicked` (the side of a block being clicked). Many blocks at once:
   `read_chunk`, `changed_chunks`, `saved_chunks`, see "Whole chunks" below.
 - **Tags:** `has_tag(TagKind::Block, &block, "minecraft:logs")` and `tag_members`, for
   blocks, items, entity types, fluids, biomes and damage types, with what the server's data

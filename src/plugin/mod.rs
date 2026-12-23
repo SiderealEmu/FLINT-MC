@@ -707,6 +707,10 @@ pub trait Host {
     fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
         false
     }
+    /// `plugin` asks for it.
+    fn break_block_as(&mut self, plugin: &str, player: i32, pos: BlockPos) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn block_data(&mut self, pos: BlockPos) -> Option<String> {
         None
     }
@@ -795,6 +799,9 @@ pub trait Host {
         Err("not supported".into())
     }
     fn block_info(&mut self, block: &str) -> Option<BlockInfo> {
+        None
+    }
+    fn block_boxes(&mut self, block: &str, kind: BlockBoxesKind) -> Option<Vec<BlockBox>> {
         None
     }
     fn show_cracks(&mut self, pos: BlockPos, progress: Option<f32>) -> Result<(), String> {
@@ -932,6 +939,17 @@ impl News {
     }
 }
 
+/// A block a plugin wants a player to have broken.
+#[derive(Debug)]
+pub struct BreakAs {
+    pub plugin: String,
+    pub player: i32,
+    pub dim: crate::world::dim::Dim,
+    pub pos: [i32; 3],
+    /// The kind of block it was then (`Registry::block_index`).
+    pub block: u16,
+}
+
 /// An event that happened while plugins were busy, delivered once they return.
 #[derive(Debug)]
 pub enum Queued {
@@ -1065,6 +1083,10 @@ pub struct Plugins {
     pub queue: Vec<Queued>,
     /// What plugins hear of at their next turn.
     pub news: Vec<News>,
+    /// Blocks players are to break, as plugins asked (`break-block-as`).
+    pub breaks: Vec<BreakAs>,
+    /// The plugin a player is breaking a block for right now.
+    pub breaking_for: Option<String>,
     /// The `/plugins` command exists (plugins are switched on).
     pub enabled: bool,
     /// Forms, boss bars and sidebars plugins are showing.
@@ -1177,6 +1199,11 @@ impl Plugins {
     #[inline]
     pub fn wants(&self, ev: Ev) -> bool {
         self.subscribed(ev) && !self.busy
+    }
+
+    /// There are plugins, though maybe none that is switched on.
+    pub fn running(&self) -> bool {
+        self.rt.is_some() || self.busy
     }
 
     /// A plugin wants this event (it may have to wait in the queue while a call runs).
