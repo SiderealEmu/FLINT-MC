@@ -55,7 +55,7 @@ impl Cost {
         }
         self.components
             .as_ref()
-            .is_none_or(|c| c.0.iter().all(|(k, v)| s.components.as_ref().and_then(|have| have.get(k)).is_some_and(|h| same_component(h, v))))
+            .is_none_or(|c| c.0.iter().all(|(k, v)| s.whole(k.trim_start_matches("minecraft:")).is_some_and(|h| same_component(&h, v))))
     }
 
     fn to_nbt(&self) -> Compound {

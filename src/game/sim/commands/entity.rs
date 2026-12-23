@@ -796,7 +796,7 @@ pub(in crate::game::sim) fn item_matches(p: &ItemPredicate, s: &ItemStack) -> bo
                     // (`count` is no component, but may be asked for like one.)
                     None => key == "count" || s.whole(key).is_some(),
                     Some(v) if key == "count" => count_matches(v, s),
-                    Some(v) => s.whole(key).is_some_and(|have| crate::game::item_defaults::same(&have, v)),
+                    Some(v) => s.whole(key).is_some_and(|have| *have == *v),
                 };
                 hit != *negate
             }

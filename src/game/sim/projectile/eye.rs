@@ -69,6 +69,7 @@ impl Sim {
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let stack = p.inv.slots[slot].clone();
         let (creative, height) = (p.gamemode == 1, p.height());
+        let (java, busy) = (p.snap.edition == Edition::Java, p.using.is_some());
         let reach = p.attr(mob::types_gen::attr::BLOCK_INTERACTION_RANGE);
         let eye = [s.pos[0], s.pos[1] + s.eye_height, s.pos[2]];
         let look = mob::motion::view_vector(s.pitch, s.yaw);
@@ -78,8 +79,14 @@ impl Sim {
                 return false;
             }
         }
-        // `startUsingItem`: over in the next tick, and heard if any eye is left then.
-        self.start_vibration(id, slot);
+        // `startUsingItem`: it lasts no time, so it never gets done, and Java players let go of
+        // the eye when their finger leaves the button.
+        if !java || !busy {
+            self.start_vibration(id, slot);
+        }
+        if java {
+            self.start_using(id, hand);
+        }
         let Some(target) = self.nearest_eye_structure([s.pos[0].floor() as i32, s.pos[1].floor() as i32, s.pos[2].floor() as i32]) else {
             return true;
         };

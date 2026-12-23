@@ -142,13 +142,7 @@ impl ItemStack {
     /// set in does not count, as in vanilla: a client, a loot table and the server each
     /// list the same components in an order of their own.
     pub fn stacks_with(&self, other: &ItemStack) -> bool {
-        if self.id != other.id {
-            return false;
-        }
-        match (&self.components, &other.components) {
-            (Some(a), Some(b)) => a == b || a.0.len() == b.0.len() && a.0.iter().all(|(k, v)| b.get(k) == Some(v)),
-            (a, b) => a == b,
-        }
+        self.id == other.id && self.components == other.components
     }
 
     /// Take up to `n` items off this stack.
@@ -197,7 +191,7 @@ impl ItemStack {
     /// crafted rocket of one gunpowder would not stack with any other.
     pub fn set_component(&mut self, name: &str, v: Tag) {
         let v = full_form(name, v);
-        let own = super::item_defaults::get(self.id, name).is_some_and(|d| super::item_defaults::same(&d, &v));
+        let own = super::item_defaults::get(self.id, name).is_some_and(|d| *d == v);
         let c = self.components.get_or_insert_with(Default::default);
         c.remove(&format!("!minecraft:{name}"));
         if own {

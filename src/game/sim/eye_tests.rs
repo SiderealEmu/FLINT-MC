@@ -124,6 +124,14 @@ fn eyes_find_superflat_strongholds() {
     s.players.get_mut(&id).unwrap().inv.set(0, stack("ender_eye", 2));
     s.use_item(id, 0);
     assert_eq!(eyes(&s).len(), 1, "the default superflat world has strongholds");
+    // It is in use until the button is let go, or no eye is left (`startUsingItem`).
+    decor_tests::step(&mut s, 3);
+    assert!(s.players[&id].using.is_some());
+    s.stop_using(id);
+    assert!(s.players[&id].using.is_none());
+    s.use_item(id, 0);
+    decor_tests::step(&mut s, 1);
+    assert!(s.players[&id].using.is_none() && s.players[&id].inv.held().is_empty());
     // A world made without structures has none to find (`findNearestMapStructure`).
     let mut s = sim("eye_flat_off");
     let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);

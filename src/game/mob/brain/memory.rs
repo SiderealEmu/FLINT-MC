@@ -226,6 +226,25 @@ impl Mem {
     }
 }
 
+impl Mem {
+    /// A saved value, as the codec of this memory reads it.
+    fn read(self, t: &Tag) -> Option<Val> {
+        use Mem::*;
+        Some(match self {
+            UniversalAnger | AdmiringItem | AdmiringDisabled | HuntedRecently | IsPanicking | GolemDetectedRecently | HasHuntingCooldown | DangerDetectedRecently => Val::Bool(t.cut()? as i8 != 0),
+            TemptationCooldownTicks | GazeCooldownTicks | ChargeCooldownTicks | AttackTargetCooldown | ItemPickupCooldownTicks | PlayDeadTicks | LongJumpCooldownTicks | LikedNoteblockCooldownTicks
+            | RamCooldownTicks => Val::Int(t.cut()?),
+            LastSlept | LastWoken | LastWorkedAtPoi => Val::Long(long_of(t)?),
+            AngryAt | LikedPlayer => Val::Uuid(crate::game::mob::save::uuid_of(t)?),
+            BreezeJumpTarget => Val::Pos(t.ints()?),
+            Home | JobSite | PotentialJobSite | MeetingPoint | LikedNoteblock => global_of(t).map(|(d, p)| Val::Global(d, p))?,
+            SnifferExploredPositions | VisitedBlockPositions | UnreachableTransportBlockPositions => Val::Globals(t.as_list()?.iter().filter_map(global_of).collect()),
+            // (The rest only are there or not.)
+            _ => t.as_compound().map(|_| Val::Unit)?,
+        })
+    }
+}
+
 /// Vanilla `MemoryStatus`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -399,10 +418,17 @@ fn global_tag(dim: &str, p: [i32; 3]) -> Tag {
 }
 
 fn global_of(t: &Tag) -> Option<GlobalPos> {
-    let Tag::Compound(g) = t else { return None };
-    match (g.get("dimension"), g.get("pos")) {
-        (Some(Tag::String(d)), Some(p)) => Some((d.as_str().into(), p.ints()?)),
-        _ => None,
+    let g = t.as_compound()?;
+    let dim = crate::command::reader::valid_id(g.str("dimension")?)?;
+    Some((dim.into(), g.ints("pos")?))
+}
+
+/// `Codec.LONG`: a fraction is cut off.
+fn long_of(t: &Tag) -> Option<i64> {
+    match *t {
+        Tag::Float(v) => Some(v as i64),
+        Tag::Double(v) => Some(v as i64),
+        _ => t.as_i64(),
     }
 }
 
@@ -732,25 +758,10 @@ impl Mind {
         let keys: Vec<Mem> = self.slots.iter().map(|s| s.mem).collect();
         for k in keys {
             let Some(name) = k.name() else { continue };
-            let Some(Tag::Compound(c)) = memories.get(name) else { continue };
-            let v = match c.get("value") {
-                Some(Tag::Byte(b)) => Val::Bool(*b != 0),
-                Some(Tag::Int(n)) => Val::Int(*n),
-                Some(Tag::Long(n)) => Val::Long(*n),
-                Some(Tag::IntArray(p)) if p.len() == 3 => Val::Pos([p[0], p[1], p[2]]),
-                Some(t @ Tag::IntArray(_)) => match crate::game::mob::save::uuid_of(t) {
-                    Some(u) => Val::Uuid(u),
-                    None => continue,
-                },
-                Some(t @ Tag::Compound(_)) => global_of(t).map_or(Val::Unit, |(d, p)| Val::Global(d, p)),
-                Some(Tag::List(_, l)) => Val::Globals(l.iter().filter_map(global_of).collect()),
-                _ => continue,
-            };
-            let ttl = match c.get("ttl") {
-                Some(Tag::Long(t)) => *t,
-                _ => NEVER,
-            };
-            self.set_for(k, v, ttl);
+            // (Typed data may leave the namespace out.)
+            let Some(Tag::Compound(c)) = memories.get(name).or_else(|| memories.get(name.strip_prefix("minecraft:")?)) else { continue };
+            let Some(v) = c.get("value").and_then(|t| k.read(t)) else { continue };
+            self.set_for(k, v, c.get("ttl").and_then(long_of).unwrap_or(NEVER));
         }
     }
 }
