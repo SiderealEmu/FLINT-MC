@@ -706,6 +706,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins that ask one another and have the answer at once (a shop asks the economy for the
   coins), clicks at nothing (wands), and what furnaces, campfires, brewing stands and crafters
   make (API 0.60)
+- [x] Jobs: long work of plugins (maps, searches, counting) runs on other cores while the game goes
+  on, and can read the world there (API 0.80). Tested with scripted clients.
 - [ ] Raw TCP connections for plugins, and ports they listen on
 - [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
   players (also from everyone without a permission), other players' inventories and ender

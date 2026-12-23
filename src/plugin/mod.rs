@@ -30,6 +30,7 @@ pub mod flats;
 pub mod hung;
 pub mod in_hand;
 pub mod item_uses;
+pub mod jobs;
 pub mod land;
 pub mod languages;
 pub mod liquids;
@@ -95,6 +96,10 @@ pub struct Settings {
     pub code_folder: std::path::PathBuf,
     pub max_memory_mb: u32,
     pub timeout_ms: u32,
+    /// How many of the plugins' jobs run at once (0: half as many as the machine has cores), and
+    /// how long one may take.
+    pub job_threads: u32,
+    pub job_seconds: u32,
     /// How big a plugin's database may grow (MB).
     pub database_max_mb: u32,
     /// The hosts each plugin may send web requests to.
@@ -113,6 +118,8 @@ impl Default for Settings {
             code_folder: "cache/plugins".into(),
             max_memory_mb: 64,
             timeout_ms: 1000,
+            job_threads: 0,
+            job_seconds: 60,
             database_max_mb: 256,
             network: Arc::default(),
             watch: false,
@@ -364,6 +371,8 @@ pub enum Ev {
     Transform,
     ItemDespawn,
     FluidTouch,
+    JobDone,
+    JobProgress,
     WeatherChange,
 }
 
@@ -967,6 +976,10 @@ pub trait Host {
         true
     }
     fn block_hardness(&mut self, block: &str) -> Option<f32> {
+        None
+    }
+    /// What of the server can be read from other threads, for jobs.
+    fn reads(&mut self) -> Option<Arc<dyn jobs::Reads>> {
         None
     }
     fn read_chunk(&mut self, chunk: ChunkPos) -> Option<ChunkBlocks> {
@@ -1921,19 +1934,19 @@ impl Host for NoServer {
     fn set_health(&mut self, _id: i32, _health: f32) {}
     fn set_food(&mut self, _id: i32, _food: u8) {}
     fn give_item(&mut self, _id: i32, _item: &ItemStack) -> Result<(), String> {
-        Err("the server has not started yet".into())
+        Err("there is no game here: the server has not started yet, or this is a job".into())
     }
     fn inventory(&self, _id: i32) -> Vec<Option<ItemStack>> {
         Vec::new()
     }
     fn set_slot(&mut self, _id: i32, _slot: u8, _item: Option<&ItemStack>) -> Result<(), String> {
-        Err("the server has not started yet".into())
+        Err("there is no game here: the server has not started yet, or this is a job".into())
     }
     fn get_block(&mut self, _pos: BlockPos) -> String {
         "minecraft:air".into()
     }
     fn set_block(&mut self, _pos: BlockPos, _block: &str) -> Result<(), String> {
-        Err("the server has not started yet".into())
+        Err("there is no game here: the server has not started yet, or this is a job".into())
     }
     fn spawn_location(&self) -> Location {
         Location { dimension: Dimension::Overworld, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0 }

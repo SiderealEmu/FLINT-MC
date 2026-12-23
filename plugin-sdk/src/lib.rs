@@ -796,6 +796,27 @@ pub trait Plugin: 'static {
     fn on_place_found(&mut self, request: u32, found: Option<FoundPlace>) -> Outcome {
         Outcome::Unhandled
     }
+
+    /// Do a piece of work that `server::start_job` was called for, on another core of the machine
+    /// while the game goes on. This runs in a fresh copy of the plugin made for this job alone, so
+    /// there is no `self` and nothing in a `static`: `input` has to say all it needs to know. It
+    /// can read the world (`server::read_chunk`), the database, the plugin's folder and what is
+    /// known of items and recipes, but there are no players and nothing can be changed.
+    fn run_job(name: String, input: Vec<u8>) -> Result<Vec<u8>, String>
+    where
+        Self: Sized,
+    {
+        Err(format!("the plugin has no job \"{name}\""))
+    }
+    /// A job is over: what it came to (`job` is the number `server::start_job` returned), or why it
+    /// failed.
+    fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A job says how far it is (`server::job_progress`).
+    fn on_job_progress(&mut self, job: u32, name: String, data: Vec<u8>) -> Outcome {
+        Outcome::Unhandled
+    }
 }
 
 /// Builds a [`CommandSpec`] and registers it.
@@ -5008,6 +5029,14 @@ macro_rules! export {
             <$ty as $crate::Plugin>::content()
         }
         #[doc(hidden)]
+        #[unsafe(no_mangle)]
+        pub fn __flint_plugin_run_job(
+            name: ::std::string::String,
+            input: ::std::vec::Vec<u8>,
+        ) -> ::core::result::Result<::std::vec::Vec<u8>, ::std::string::String> {
+            <$ty as $crate::Plugin>::run_job(name, input)
+        }
+        #[doc(hidden)]
         use $crate::rt::Shim as __FlintPluginShim;
         $crate::bindings::__export_plugin_world!(__FlintPluginShim);
     };
@@ -5016,13 +5045,14 @@ macro_rules! export {
 #[doc(hidden)]
 pub mod rt {
     use super::*;
-    use crate::bindings::exports::flint::plugin::events;
+    use crate::bindings::exports::flint::plugin::events::{self, JobEnd};
     use std::cell::RefCell;
 
     unsafe extern "Rust" {
         safe fn __flint_plugin_enable() -> Result<Box<dyn Plugin>, String>;
         safe fn __flint_plugin_info() -> PluginInfo;
         safe fn __flint_plugin_content() -> Content;
+        safe fn __flint_plugin_run_job(name: String, input: Vec<u8>) -> Result<Vec<u8>, String>;
     }
 
     thread_local! {
@@ -5379,6 +5409,18 @@ pub mod rt {
         }
         fn on_place_found(request: u32, found: Option<FoundPlace>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_place_found(request, found))
+        }
+        fn run_job(name: String, input: Vec<u8>) -> JobEnd {
+            match __flint_plugin_run_job(name, input) {
+                Ok(data) => JobEnd::Done(data),
+                Err(why) => JobEnd::Failed(why),
+            }
+        }
+        fn on_job_done(job: u32, name: String, end: Result<Vec<u8>, String>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_job_done(job, name, end))
+        }
+        fn on_job_progress(job: u32, name: String, data: Vec<u8>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_job_progress(job, name, data))
         }
     }
 }

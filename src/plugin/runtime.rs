@@ -1,6 +1,7 @@
 //! Running plugins with wasmtime: loading, the server functions plugins call, and calling
 //! their events.
 
+use super::jobs::{self, Jobs, Line, News, Pool, Seen};
 use super::*;
 use crate::game::plugin_packs::PluginPack;
 use crate::plugin::older;
@@ -26,7 +27,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.79.0";
+pub const API_VERSION: &str = "0.80.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -91,6 +92,12 @@ pub struct State {
     finding: u32,
     found: (Sender<Found>, Receiver<Found>),
     sockets: sockets::Sockets,
+    /// Work it has done on other cores (`start-job`), who does it, and what it takes to make the
+    /// instance of the plugin that a job gets.
+    jobs: Jobs,
+    pool: Option<(Arc<Pool>, Arc<Maker>)>,
+    /// In a job: how it talks to the plugin, and what it can read.
+    job: Option<(Line, Seen)>,
     /// The other plugins (none while this one only says who it is).
     shelf: Weak<Shelf>,
     /// How many plugins wait for the answer of this one, each for the next.
@@ -141,6 +148,9 @@ impl State {
             finding: 0,
             found: std::sync::mpsc::channel(),
             sockets: Default::default(),
+            jobs: Jobs::default(),
+            pool: None,
+            job: None,
             shelf: Weak::new(),
             depth: 0,
             let_off: Duration::ZERO,
@@ -185,7 +195,11 @@ impl State {
     fn db(&mut self) -> Result<&mut db::Database, String> {
         if self.db.is_none() {
             let file = self.db_file.clone().ok_or("the database is not available here")?;
-            self.db = Some(db::Database::open(&file, self.db_max_mb, self.timeout)?);
+            let db = db::Database::open(&file, self.db_max_mb, self.timeout)?;
+            if self.job.is_some() {
+                db.wait_longer();
+            }
+            self.db = Some(db);
         }
         let until = self.call_started + self.timeout.mul_f32(0.9);
         let db = self.db.as_mut().unwrap();
@@ -216,6 +230,19 @@ impl WasiView for State {
     fn ctx(&mut self) -> WasiCtxView<'_> {
         WasiCtxView { ctx: &mut self.wasi, table: &mut self.table }
     }
+}
+
+/// A plugin's code and what an instance of it is given.
+struct Maker {
+    engine: Engine,
+    code: bindings::PluginPre<State>,
+    info: PluginInfo,
+    /// The folder with the plugins and their folders.
+    folder: PathBuf,
+    max_memory: usize,
+    database_max_mb: u32,
+    /// How long a job may take.
+    job_time: Duration,
 }
 
 struct Loaded {
@@ -300,6 +327,8 @@ impl Shelf {
 /// The loaded plugins.
 pub struct Runtime {
     plugins: Arc<Shelf>,
+    /// The threads that do the plugins' jobs.
+    pool: Arc<Pool>,
     /// (Its plugins must not be used by two threads at once, see `Shelf`.)
     one_thread: PhantomData<Cell<()>>,
     /// The ones that can run, in the order they start.
@@ -597,12 +626,13 @@ impl Runtime {
         let fit::Plan { start, asked, held, notes } = plan;
         let mut plugins: Vec<Loaded> = Vec::new();
         let mut unused = broken.clone();
+        let pool = Pool::new(s.job_threads);
         // Where each of the found plugins ended up.
         let mut place: BTreeMap<usize, usize> = BTreeMap::new();
         let back = held.iter().filter(|(_, h)| !matches!(h, fit::Held::Copy(_))).map(|(&i, _)| i);
         for i in asked.iter().copied().chain(back) {
             let fit::Found { file, info, modified, older } = &found[i];
-            match instantiate(engine, &code[i], info, file, s) {
+            match instantiate(engine, &code[i], info, file, s, &pool) {
                 Ok(mut p) => {
                     match held.get(&i) {
                         Some(fit::Held::Off) => p.off = true,
@@ -629,7 +659,7 @@ impl Runtime {
             p.store.data_mut().shelf = Arc::downgrade(&plugins);
         }
         let mut rt =
-            Runtime { plugins, one_thread: PhantomData, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), asking: None, commands_dirty: true };
+            Runtime { pool, plugins, one_thread: PhantomData, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), asking: None, commands_dirty: true };
         rt.tell_peers();
         rt
     }
@@ -829,9 +859,12 @@ impl Runtime {
                 p.enabled = false;
                 p.store.data_mut().sockets = Default::default();
             }
+            p.store.data_mut().jobs.stop_all();
             web::site(&p.info.id).clear();
             p.store.data_mut().save_storage(true);
         }
+        // (They may be writing in the plugins' folders.)
+        self.pool.part();
     }
 
     pub fn wanted(&self) -> u128 {
@@ -843,7 +876,7 @@ impl Runtime {
     pub fn has_timers(&self) -> bool {
         self.plugins.iter().any(|p| {
             let st = p.store.data();
-            p.enabled && !p.failed && (!st.timers.is_empty() || st.storage_dirty || st.net_in_flight > 0 || st.finding > 0 || !st.sockets.is_empty())
+            p.enabled && !p.failed && (!st.timers.is_empty() || st.storage_dirty || st.net_in_flight > 0 || st.finding > 0 || !st.sockets.is_empty() || !st.jobs.is_empty())
         })
     }
 
@@ -1951,6 +1984,17 @@ impl Runtime {
                     break;
                 }
             }
+            // What its jobs have to say. (Not all of it at once, when they say more and more.)
+            for _ in 0..jobs::NEWS_MAX {
+                let Some((job, name, news)) = p.store.data_mut().jobs.next() else { break };
+                let told = call(p, host, deadline, None, |b, s| match &news {
+                    News::Progress(data) => b.flint_plugin_events().call_on_job_progress(s, job, &name, data),
+                    News::End(end) => b.flint_plugin_events().call_on_job_done(s, job, &name, end.as_ref().map(Vec::as_slice).map_err(String::as_str)),
+                });
+                if told.is_none() {
+                    break;
+                }
+            }
             // What its sockets have to say, no more than was waiting for it.
             let mut left = BTreeMap::new();
             while !p.failed && !p.store.data().sockets.is_empty() {
@@ -2051,9 +2095,10 @@ fn call<R>(
     match r {
         Ok(v) => Some(v),
         Err(e) => {
-            let why = if e.downcast_ref::<wasmtime::Trap>() == Some(&wasmtime::Trap::Interrupt) { "it ran for too long".to_string() } else { format!("{e:?}") };
+            let why = trapped(&e);
             log::error!("plugin {} stopped and is now disabled: {why}", p.info.id);
             p.failed = true;
+            p.store.data_mut().jobs.stop_all();
             p.why = Some(format!("it stopped: {}", why.lines().next().unwrap_or_default()));
             p.store.data_mut().commands_dirty = true;
             None
@@ -2099,37 +2144,109 @@ fn identify(engine: &Engine, linker: &Linker<State>, component: &Component, s: &
 }
 
 /// A plugin with its data folder, ready to be called.
-fn instantiate(engine: &Engine, pre: &bindings::PluginPre<State>, info: &PluginInfo, file: &str, s: &Settings) -> Result<Loaded, String> {
-    let (folder, max_memory) = (&s.folder, (s.max_memory_mb.max(1) as usize) << 20);
-    let data = folder.join(&info.id);
-    std::fs::create_dir_all(&data).map_err(|e| format!("cannot make its folder {}: {e}", data.display()))?;
-    let mut wasi = WasiCtx::builder();
-    wasi.inherit_stdout().inherit_stderr().allow_blocking_current_thread(true);
-    wasi.preopened_dir(&data, "/", FsPerms::ReadWrite).map_err(|e| format!("cannot open its folder {}: {e}", data.display()))?;
-    let mut state = State::new(&info.id, wasi.build(), max_memory);
-    state.load_storage(data.join("storage.json"));
-    // Outside the plugin's own folder: the plugin can put any bytes into that one.
-    state.db_file = Some(folder.join(db::FOLDER).join(format!("{}.sqlite", info.id)));
-    state.db_max_mb = s.database_max_mb.max(1);
+fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &PluginInfo, file: &str, s: &Settings, pool: &Arc<Pool>) -> Result<Loaded, String> {
+    let maker = Maker {
+        engine: engine.clone(),
+        code: code.clone(),
+        info: info.clone(),
+        folder: s.folder.clone(),
+        max_memory: (s.max_memory_mb.max(1) as usize) << 20,
+        database_max_mb: s.database_max_mb.max(1),
+        job_time: Duration::from_secs(s.job_seconds.max(1) as u64),
+    };
+    let mut state = maker.state()?;
+    state.load_storage(s.folder.join(&info.id).join("storage.json"));
     state.timeout = Duration::from_millis(s.timeout_ms.max(1) as u64);
     state.net_policy = s.network.clone();
-    let mut store = Store::new(engine, state);
-    store.limiter(|s| &mut s.limits);
-    store.set_epoch_deadline(deadline(s));
-    // Out of time, unless others took it to answer, or commands to run: `call_started` has moved on
-    // by that. The clock decides, since epochs come late on a busy machine.
-    store.epoch_deadline_callback(|s| {
-        let st = s.data();
-        let left = st.timeout.saturating_sub(st.call_started.elapsed());
-        Ok(if left.is_zero() { UpdateDeadline::Interrupt } else { UpdateDeadline::Continue((left.as_millis() as u64).div_ceil(EPOCH_MS).max(1)) })
-    });
-    let bindings = pre.instantiate(&mut store).map_err(|e| format!("failed to start: {e}"))?;
+    let maker = Arc::new(maker);
+    state.pool = Some((pool.clone(), maker.clone()));
+    let (store, bindings) = maker.make(state, deadline(s))?;
     Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false })
+}
+
+impl Maker {
+    /// The sandbox of an instance: the plugin's own folder, and its database.
+    fn state(&self) -> Result<State, String> {
+        let data = self.folder.join(&self.info.id);
+        std::fs::create_dir_all(&data).map_err(|e| format!("cannot make its folder {}: {e}", data.display()))?;
+        let mut wasi = WasiCtx::builder();
+        wasi.inherit_stdout().inherit_stderr().allow_blocking_current_thread(true);
+        wasi.preopened_dir(&data, "/", FsPerms::ReadWrite).map_err(|e| format!("cannot open its folder {}: {e}", data.display()))?;
+        let mut state = State::new(&self.info.id, wasi.build(), self.max_memory);
+        // Outside the plugin's own folder: the plugin can put any bytes into that one.
+        state.db_file = Some(self.folder.join(db::FOLDER).join(format!("{}.sqlite", self.info.id)));
+        state.db_max_mb = self.database_max_mb;
+        Ok(state)
+    }
+
+    fn make(&self, state: State, deadline: u64) -> Result<(Store<State>, Bindings), String> {
+        let mut store = Store::new(&self.engine, state);
+        store.limiter(|s| &mut s.limits);
+        store.set_epoch_deadline(deadline);
+        // Out of time, unless others took it to answer, or commands to run: `call_started` has
+        // moved on by that. The clock decides, since epochs come late on a busy machine.
+        store.epoch_deadline_callback(|s| {
+            let st = s.data();
+            let left = st.timeout.saturating_sub(st.call_started.elapsed());
+            Ok(match &st.job {
+                _ if left.is_zero() => UpdateDeadline::Interrupt,
+                Some((line, _)) if line.stopped() => UpdateDeadline::Interrupt,
+                Some(_) => UpdateDeadline::Continue(1),
+                None => UpdateDeadline::Continue((left.as_millis() as u64).div_ceil(EPOCH_MS).max(1)),
+            })
+        });
+        let bindings = self.code.instantiate(&mut store).map_err(|e| format!("failed to start: {e}"))?;
+        Ok((store, bindings))
+    }
+
+    /// Do a job, on a thread that has nothing to do with the game.
+    fn job(&self, state: State, name: &str, input: &[u8]) -> Result<Vec<u8>, String> {
+        let started = Instant::now();
+        let (mut store, bindings) = self.make(state, 1)?;
+        let mut nobody = NoServer;
+        let st = store.data_mut();
+        st.host.set(&mut nobody);
+        st.call_started = Instant::now();
+        let end = bindings.flint_plugin_events().call_run_job(&mut store, name, input);
+        let st = store.data_mut();
+        st.host.clear();
+        if let Some(db) = &mut st.db {
+            db.end_call();
+        }
+        log::debug!("plugin {}: job {name} took {:.1} ms", self.info.id, started.elapsed().as_secs_f64() * 1000.0);
+        match end {
+            Ok(JobEnd::Done(d)) if d.len() > jobs::DATA_MAX => Err(format!("what came out of it is bigger than {} MiB", jobs::DATA_MAX >> 20)),
+            Ok(JobEnd::Done(d)) => Ok(d),
+            Ok(JobEnd::Failed(why)) => Err(why),
+            Ok(JobEnd::Unhandled) => Err(format!("the plugin has no job \"{name}\"")),
+            Err(_) if st.job.as_ref().is_some_and(|j| j.0.stopped()) => Err("it was stopped".into()),
+            Err(e) => {
+                let why = trapped(&e);
+                log::error!("plugin {}: its job {name} stopped: {why}", self.info.id);
+                Err(why.lines().next().unwrap_or_default().to_string())
+            }
+        }
+    }
+}
+
+/// Why a call into a plugin did not end well.
+fn trapped(e: &wasmtime::Error) -> String {
+    if e.downcast_ref::<wasmtime::Trap>() == Some(&wasmtime::Trap::Interrupt) { "it ran for too long".to_string() } else { format!("{e:?}") }
 }
 
 impl State {
     fn host(&mut self) -> &mut dyn Host {
         self.host.get()
+    }
+
+    /// An error in a job, for what only the plugin itself can do.
+    fn not_in_a_job(&self) -> Result<(), String> {
+        if self.job.is_some() { Err("a job cannot do that: have the plugin do it when the job is done".into()) } else { Ok(()) }
+    }
+
+    /// What a job may read, when this is one.
+    fn reads(&self) -> Option<&dyn jobs::Reads> {
+        self.job.as_ref().map(|(_, seen)| &*seen.reads)
     }
 
     /// Have the server do something that may take it longer than a plugin has: a command, a
@@ -2213,11 +2330,19 @@ impl server::Host for State {
     }
 
     fn name_of(&mut self, what: Named, id: String, language: String) -> String {
-        self.host().name_of(what, &id, &crate::vanilla::languages::named(&language))
+        let language = crate::vanilla::languages::named(&language);
+        match self.reads() {
+            Some(r) => r.name_of(what, &id, &language),
+            None => self.host().name_of(what, &id, &language),
+        }
     }
 
     fn stack_name(&mut self, item: ItemStack, language: String) -> String {
-        self.host().stack_name(&item, &crate::vanilla::languages::named(&language))
+        let language = crate::vanilla::languages::named(&language);
+        match self.reads() {
+            Some(r) => r.stack_name(&item, &language),
+            None => self.host().stack_name(&item, &language),
+        }
     }
 
     fn get_known_player(&mut self, who: String) -> Option<KnownPlayer> {
@@ -2288,11 +2413,17 @@ impl server::Host for State {
     }
 
     fn get_server_info(&mut self) -> ServerInfo {
-        self.host().server_info()
+        match &self.job {
+            Some((_, seen)) => seen.info.clone(),
+            None => self.host().server_info(),
+        }
     }
 
     fn dimensions(&mut self) -> Vec<DimensionInfo> {
-        self.host().dimensions()
+        match &self.job {
+            Some((_, seen)) => seen.dimensions.clone(),
+            None => self.host().dimensions(),
+        }
     }
 
     fn create_world(&mut self, world: NewWorld) -> Result<Dimension, String> {
@@ -3200,19 +3331,31 @@ impl server::Host for State {
         if !(-MAX_CHUNK..=MAX_CHUNK).contains(&chunk.x) || !(-MAX_CHUNK..=MAX_CHUNK).contains(&chunk.z) {
             return None;
         }
-        self.host().read_chunk(chunk)
+        match self.reads() {
+            Some(r) => r.read_chunk(chunk),
+            None => self.host().read_chunk(chunk),
+        }
     }
 
     fn saved_regions(&mut self, dimension: Dimension) -> Vec<(i32, i32)> {
-        self.host().saved_regions(dimension)
+        match self.reads() {
+            Some(r) => r.saved_regions(dimension),
+            None => self.host().saved_regions(dimension),
+        }
     }
 
     fn saved_chunks(&mut self, dimension: Dimension, region_x: i32, region_z: i32) -> Vec<ChunkPos> {
-        self.host().saved_chunks(dimension, region_x, region_z)
+        match self.reads() {
+            Some(r) => r.saved_chunks(dimension, region_x, region_z),
+            None => self.host().saved_chunks(dimension, region_x, region_z),
+        }
     }
 
     fn changed_chunks(&mut self, dimension: Dimension, since: u64) -> ChunkChanges {
-        self.host().changed_chunks(dimension, since)
+        match self.reads() {
+            Some(r) => r.changed_chunks(dimension, since),
+            None => self.host().changed_chunks(dimension, since),
+        }
     }
 
     fn show_picture(&mut self, player: i32, id: String, picture: ScreenPicture) -> Result<(), String> {
@@ -3432,6 +3575,7 @@ impl server::Host for State {
     }
 
     fn register_command(&mut self, spec: CommandSpec) -> Result<(), String> {
+        self.not_in_a_job()?;
         let spec = CommandSpec { name: spec.name.to_ascii_lowercase(), aliases: spec.aliases.iter().map(|a| a.to_ascii_lowercase()).collect(), ..spec };
         for n in std::iter::once(&spec.name).chain(spec.aliases.iter()) {
             if !valid_name(n) {
@@ -3458,6 +3602,7 @@ impl server::Host for State {
     }
 
     fn register_permission(&mut self, spec: PermissionSpec) -> Result<(), String> {
+        self.not_in_a_job()?;
         self.own_node(&spec.node)?;
         if spec.node.ends_with('*') {
             return Err(format!("\"{}\" is a wildcard: declare each permission by its own name", spec.node));
@@ -3591,6 +3736,37 @@ impl server::Host for State {
         content::get().and_then(|c| c.icon(&id)).map(String::from)
     }
 
+    fn start_job(&mut self, name: String, input: Vec<u8>) -> Result<u32, String> {
+        self.not_in_a_job()?;
+        let (Some((pool, maker)), Some(reads)) = (self.pool.clone(), self.host().reads()) else { return Err("the server is not running yet".into()) };
+        if input.len() > jobs::DATA_MAX {
+            return Err(format!("what it is to know is bigger than {} MiB", jobs::DATA_MAX >> 20));
+        }
+        let (info, dimensions) = (self.host().server_info(), self.host().dimensions());
+        let seen = Seen { reads, info, dimensions };
+        let (texts, peers, folder) = (self.texts.clone(), self.peers.clone(), self.folder.clone());
+        let work = {
+            let name = name.clone();
+            move |line: &Line| {
+                let state = State { job: Some((line.clone(), seen)), timeout: maker.job_time, texts, peers, folder, ..maker.state()? };
+                maker.job(state, &name, &input)
+            }
+        };
+        self.jobs.start(&pool, &self.id, name, work)
+    }
+
+    fn cancel_job(&mut self, job: u32) -> bool {
+        self.jobs.cancel(job)
+    }
+
+    fn job_progress(&mut self, data: Vec<u8>) -> Result<(), String> {
+        let Some((line, _)) = &self.job else { return Err("this is no job".into()) };
+        if data.len() > jobs::DATA_MAX {
+            return Err(format!("that is more than {} MiB", jobs::DATA_MAX >> 20));
+        }
+        if line.say(News::Progress(data), Some(self.call_started + self.timeout)) { Ok(()) } else { Err("nobody listens any more".into()) }
+    }
+
     fn schedule(&mut self, delay: u32, period: u32) -> u32 {
         let id = self.next_task;
         self.next_task = self.next_task.wrapping_add(1).max(1);
@@ -3611,6 +3787,7 @@ impl server::Host for State {
     }
 
     fn storage_set(&mut self, key: String, value: String) -> Result<(), String> {
+        self.not_in_a_job()?;
         let old = self.storage.get(&key).map_or(0, |v| key.len() + v.len());
         let new = key.len() + value.len();
         if self.storage_bytes - old + new > STORAGE_MAX {
@@ -3653,6 +3830,7 @@ impl server::Host for State {
     }
 
     fn http_send(&mut self, req: HttpRequest) -> Result<u32, String> {
+        self.not_in_a_job()?;
         if self.net_in_flight >= net::IN_FLIGHT_MAX {
             return Err(format!("{} requests are already under way: wait for an answer", net::IN_FLIGHT_MAX));
         }
@@ -3670,6 +3848,7 @@ impl server::Host for State {
     }
 
     fn socket_open(&mut self, url: String, headers: Vec<(String, String)>) -> Result<u32, String> {
+        self.not_in_a_job()?;
         self.sockets.open(&self.net_policy, &self.id, &url, headers)
     }
 
@@ -3713,6 +3892,10 @@ impl server::Host for State {
     }
 
     fn publish(&mut self, topic: String, payload: String) {
+        if let Err(e) = self.not_in_a_job() {
+            log::warn!("plugin {}: message \"{topic}\" dropped: {e}", self.id);
+            return;
+        }
         if self.outbox.len() >= OUTBOX_MAX || topic.len() + payload.len() > MESSAGE_MAX {
             log::warn!("plugin {}: message \"{topic}\" dropped (too many waiting, or too big)", self.id);
             return;

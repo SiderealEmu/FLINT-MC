@@ -125,57 +125,6 @@ pub(super) fn state_string(state: u16) -> String {
     s
 }
 
-/// A chunk as plugins get it whole (`read-chunk`).
-fn chunk_blocks(c: &crate::world::chunk::Chunk) -> pl::ChunkBlocks {
-    use crate::world::chunk::HM_WORLD_SURFACE;
-    let first = c.dim.first_section();
-    let end = c.highest_non_empty_section().map_or(first, |s| s + 1).max(first);
-    let count = (end - first) * 4096;
-    let mut states: Vec<u16> = Vec::new();
-    let mut place: HashMap<u16, u16> = HashMap::new();
-    let mut number = |s: u16| {
-        *place.entry(s).or_insert_with(|| {
-            states.push(s);
-            (states.len() - 1) as u16
-        })
-    };
-    let mut blocks: Vec<u16> = Vec::with_capacity(count);
-    let mut light: Vec<u8> = Vec::with_capacity(count);
-    for s in first..end {
-        let (pal, idx) = c.sections[s].blocks.compact();
-        let pal: Vec<u16> = pal.into_iter().map(&mut number).collect();
-        match idx {
-            None => blocks.resize(blocks.len() + 4096, pal[0]),
-            Some(idx) => blocks.extend(idx.into_iter().map(|i| pal[i as usize])),
-        }
-        // Light sections start one below the world's.
-        let (sky, glow) = (&c.sky[s + 1], &c.block_light[s + 1]);
-        light.extend((0..4096).map(|i| sky.get(i) << 4 | glow.get(i) & 15));
-    }
-    let bottom = c.dim.min_y();
-    let surface: Vec<i32> = (0..256).map(|i| (c.top(HM_WORLD_SURFACE, i & 15, i >> 4) - 1).max(bottom - 1)).collect();
-    let mut seen: Vec<u8> = Vec::new();
-    let surface_biomes = (0..256)
-        .map(|i| {
-            let b = c.biome(i & 15, surface[i as usize], i >> 4);
-            seen.iter().position(|s| *s == b).unwrap_or_else(|| {
-                seen.push(b);
-                seen.len() - 1
-            }) as u8
-        })
-        .collect();
-    pl::ChunkBlocks {
-        min_y: bottom,
-        palette: states.iter().map(|s| state_string(*s)).collect(),
-        map_colors: states.iter().map(|s| map::plain_rgb(*s)).collect(),
-        blocks,
-        light,
-        surface,
-        biomes: seen.iter().map(|b| crate::data::start_files::full(registry().biomes.get(*b as usize).map_or("plains", |b| b.0))).collect(),
-        surface_biomes,
-    }
-}
-
 fn same_picture(a: &pl::ScreenPicture, b: &pl::ScreenPicture) -> bool {
     (a.width, a.height, a.corner as u8, a.x, a.y) == (b.width, b.height, b.corner as u8, b.x, b.y) && a.pixels == b.pixels
 }
@@ -2142,11 +2091,11 @@ impl pl::Host for Sim {
     }
 
     fn name_of(&self, what: pl::Named, id: &str, language: &str) -> String {
-        plugin_languages::name_of(what, id).to_legacy_in(language)
+        pl::jobs::Reads::name_of(&*self.worlds, what, id, language)
     }
 
     fn stack_name(&self, item: &pl::ItemStack, language: &str) -> String {
-        game_stack(item).map_or_else(|_| item.id.clone(), |s| super::commands::select::item_name(&s).to_legacy_in(language))
+        pl::jobs::Reads::stack_name(&*self.worlds, item, language)
     }
 
     fn unnoticed_by(&self, id: i32) -> pl::Onlookers {
@@ -3595,24 +3544,24 @@ impl pl::Host for Sim {
 
     // ---------- whole chunks ----------
 
+    fn reads(&mut self) -> Option<Arc<dyn pl::jobs::Reads>> {
+        Some(self.worlds.clone())
+    }
+
     fn read_chunk(&mut self, at: pl::ChunkPos) -> Option<pl::ChunkBlocks> {
-        let world = self.worlds.saved(game_dim(at.dimension))?;
-        let c = world.peek_chunk(ChunkPos { x: at.x, z: at.z })?;
-        Some(chunk_blocks(&c))
+        pl::jobs::Reads::read_chunk(&*self.worlds, at)
     }
 
     fn saved_regions(&mut self, dimension: pl::Dimension) -> Vec<(i32, i32)> {
-        self.worlds.saved(game_dim(dimension)).map_or_else(Vec::new, |w| w.saved_regions())
+        pl::jobs::Reads::saved_regions(&*self.worlds, dimension)
     }
 
     fn saved_chunks(&mut self, dimension: pl::Dimension, rx: i32, rz: i32) -> Vec<pl::ChunkPos> {
-        let Some(w) = self.worlds.saved(game_dim(dimension)) else { return Vec::new() };
-        w.saved_chunks(rx, rz).into_iter().map(|p| pl::ChunkPos { dimension, x: p.x, z: p.z }).collect()
+        pl::jobs::Reads::saved_chunks(&*self.worlds, dimension, rx, rz)
     }
 
     fn changed_chunks(&mut self, dimension: pl::Dimension, since: u64) -> pl::ChunkChanges {
-        let (upto, list) = self.worlds.changed_chunks(game_dim(dimension), since);
-        pl::ChunkChanges { upto, chunks: list.into_iter().map(|p| pl::ChunkPos { dimension, x: p.x, z: p.z }).collect() }
+        pl::jobs::Reads::changed_chunks(&*self.worlds, dimension, since)
     }
 
     // ---------- pictures and maps ----------

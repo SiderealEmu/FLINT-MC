@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.79.0;
+package flint:plugin@0.80.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2843,6 +2843,16 @@ interface types {
         rewrite(string),
     }
 
+    /// How a job ended (`run-job`).
+    variant job-end {
+        /// The plugin has no job of that name.
+        unhandled,
+        /// What came out of it.
+        done(list<u8>),
+        /// Why nothing did.
+        failed(string),
+    }
+
     /// What a plugin says to a question another one asks it (`on-ask`).
     variant reply {
         /// This plugin answers no questions: the server stops passing them on to it.
@@ -4389,6 +4399,31 @@ interface server {
     /// `period` ticks (0: only once). Returns the task's number.
     schedule: func(delay: u32, period: u32) -> u32;
     cancel-task: func(task: u32);
+
+    // ----- work on other cores -----
+
+    /// Have the plugin's `run-job` do a piece of work on another core of the machine, for what
+    /// takes longer than a moment (drawing a map, searching the world, counting), while the game
+    /// goes on. Returns the job's number; `on-job-done` tells what came out of it.
+    ///
+    /// A job runs in a copy of the plugin that knows nothing of what the plugin has in memory: it
+    /// gets a name and what it needs to know (`input`, up to 64 MiB) and hands back what it found.
+    /// Several run at once, as the server's owner allows (`job_threads`, `job_seconds`), the others
+    /// wait their turn; up to 256 for each plugin.
+    ///
+    /// These calls work in a job as they do elsewhere: `log`, `read-chunk`, `saved-regions`,
+    /// `saved-chunks`, `changed-chunks`, `dimensions`, `get-server-info`, the database, `web-page`,
+    /// `translate`, `name-of`, and what is known of items, recipes, tags, loot tables and trades.
+    /// The plugin's folder is there too. There is no game to ask or to change anything in: other
+    /// calls find nobody and nothing, or say that they cannot.
+    start-job: func(name: string, input: list<u8>) -> result<u32, string>;
+    /// Stop a job, or take it off the list of those that wait. It is not heard of again. False
+    /// when it was over already.
+    cancel-job: func(job: u32) -> bool;
+    /// In a job: tell the plugin how far it is, or a part of what it found (up to 64 MiB), which
+    /// gets it with `on-job-progress`. Waits while more than a few are still on their way. An
+    /// error anywhere else.
+    job-progress: func(data: list<u8>) -> result<_, string>;
     /// Ticks since the server started.
     current-tick: func() -> u64;
 
@@ -4535,7 +4570,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
+    use types.{job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
 
     // ----- players coming and going -----
 
@@ -4953,6 +4988,20 @@ interface events {
     /// it is open, a message came, or it is closed. Messages come in the order they were sent, up
     /// to 4 MiB each.
     on-socket: func(socket: u32, event: socket-event) -> outcome;
+
+    // ----- work on other cores -----
+
+    /// Do a job this plugin started with `start-job`. This is not the plugin that was enabled but
+    /// a fresh copy of it, on another core, made for this job alone: nothing the plugin keeps in
+    /// memory is there. It may take as long as the server's owner allows (a minute, if they said
+    /// nothing).
+    run-job: func(name: string, input: list<u8>) -> job-end;
+    /// A job is over (`job` is the number `start-job` returned): what came out of it, or why
+    /// nothing did (what `run-job` said, or that it took too long, or crashed, which stops the job
+    /// alone and not the plugin).
+    on-job-done: func(job: u32, name: string, end: result<list<u8>, string>) -> outcome;
+    /// A job says how far it is (`job-progress`). All of it comes before `on-job-done`, in order.
+    on-job-progress: func(job: u32, name: string, data: list<u8>) -> outcome;
 }
 
 /// What every Flint plugin is.

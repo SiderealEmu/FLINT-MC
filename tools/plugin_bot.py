@@ -5919,6 +5919,28 @@ def almanac(op):
     expect('minecraft:saddle' in names and 'minecraft:chests/simple_dungeon' in names, f'items and tables are suggested ({names[:200]})')
     op.run('clear')
 
+def survey(op):
+    """Work on other cores: counts the blocks of the land around with jobs that read the world."""
+    x, z = 3008, 3008
+    op.run('gamemode creative'); op.run(f'tp PlugOp {x}.5 -60 {z}.5', 2.0)
+    op.run(f'fill {x} -50 {z} {x + 2} -50 {z} minecraft:diamond_ore', 0.4)
+    def survey_of(chunks):
+        op.pk.clear(); op.run(f'survey {chunks}', 0.2)
+        wait(op, 'blocks in', 30)
+        op.pump(0.2)
+        return [re.sub('§.', '', l) for l in op.chat]
+    r = survey_of(1)
+    # Four chunks of flat land (a layer of bedrock, two of dirt, one of grass) and the ores.
+    expect(re.match(r'4,099 blocks in 4 chunks, counted in \d+\.\d s', r[0]) and r[1:] == ['Ores: Diamond Ore 3', 'Most of it: Dirt 2,048, Bedrock 1,024, Grass Block 1,024'],
+           f'/survey counts the blocks around, on other cores ({r})')
+    titles = [p for p, d in op.pk if b'Survey: ' in d]
+    expect(titles, f'and a bar shows how far it is ({len(titles)})')
+    r = survey_of(6)
+    expect(re.match(r'[\d,]+ blocks in 144 chunks', r[0]) and 'Diamond Ore 3' in r[1], f'more chunks in several jobs at once ({r})')
+    op.run(f'fill {x} -50 {z} {x + 2} -50 {z} minecraft:air')
+    expect(op.run('survey 99')[0].endswith('/survey [chunks | stop]'), f'and not more than it can ({op.chat})')
+    expect(op.run('survey stop') == ['§cYou have no survey under way'], f'none is under way after that ({op.chat})')
+
 def runes(op, user):
     """Enchantments of a plugin's own: the names a Java game is told, one put on by command, by an enchanting table and at
     an anvil, and what they do."""
@@ -6295,8 +6317,9 @@ def main():
     has_vats = any('vats' in x for x in r)
     has_tongues = any('tongues' in x for x in r)
     has_almanac = any('almanac' in x for x in r)
+    has_survey = any('survey' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -6304,7 +6327,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -6436,6 +6459,8 @@ def main():
         tongues(op, out)
     if has_almanac and 'almanac' in parts:
         almanac(op)
+    if has_survey and 'survey' in parts:
+        survey(op)
     if has_bakery and 'care' in parts:
         return care(op, user, out, folder)
     op.sock.close(); user.sock.close()

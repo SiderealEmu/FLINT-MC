@@ -96,6 +96,56 @@ test('answers to events', async () => {
   await assert.rejects(run('export default { onjoin() {}, onJion() {} }'), /there is no event `onJion`/)
 })
 
+test('jobs for other cores', async () => {
+  const source = `import { job, sleep } from 'flint-plugin'
+    const told = part => console.log('told', part)
+    export default {
+      jobs: {
+        sum({ upto }, { progress }) {
+          let sum = 0
+          for (let i = 1; i <= upto; i++) sum += i
+          progress(['ä', sum])
+          return { sum }
+        },
+        turned: bytes => bytes.reverse(),
+        async later(input) { return [await input] },
+        never: () => sleep(5),
+        fails() { throw new TypeError('no luck') },
+      },
+      async onJoin() { console.log(await job('sum', { upto: 4 }, told)) },
+      async onQuit() { console.log(await job('turned', new Uint8Array([1, 2, 3])), await job('later')) },
+      async onSleep() { await job('fails') },
+      async onWake() { const work = job('never'); work.stop(); work.stop(); console.log('stopped', await work) },
+    }`
+  let number = 0
+  const { plugin, take } = await run(source, { startJob: () => ++number, cancelJob: true })
+  const { events } = plugin
+  plugin.enable()
+  const logged = () => take().filter(c => c[0] === 'log').map(c => c[2])
+  // Does what was asked for as Flint would: in another copy of the plugin.
+  const work = async () => {
+    const [, name, input] = take().find(c => c[0] === 'startJob')
+    const copy = await run(source, { jobProgress: part => events.onJobProgress(number, name, part) })
+    const end = copy.plugin.events.runJob(name, input)
+    assert.equal(events.onJobDone(number, name, end.tag === 'done' ? { tag: 'ok', val: end.val } : { tag: 'err', val: end.val }), 'allow')
+  }
+  events.onJoin(player)
+  await work()
+  assert.deepEqual(logged(), ['told ["ä",10]', '{"sum":10}'])
+  events.onQuit(player)
+  await work()
+  await work()
+  assert.deepEqual(logged(), ['[3,2,1] [null]'])
+  events.onSleep(player)
+  await work()
+  assert.match(logged()[0], /^onSleep failed: Error: the job fails: TypeError: no luck/)
+  events.onWake(player)
+  assert.deepEqual(take().map(c => [c[0], c[1]]), [['startJob', 'never'], ['cancelJob', number], ['log', 'info']])
+  assert.match(events.runJob('never', new Uint8Array()).val, /does not come in a job/)
+  assert.deepEqual([events.runJob('other', new Uint8Array()), events.onJobDone(99, 'other', { tag: 'err', val: '' })], [{ tag: 'unhandled' }, 'allow'])
+  await assert.rejects(run('export default { jobs: { a: 1 } }'), /jobs.a has to be a function/)
+})
+
 test('waiting for ticks, forms and the web', async () => {
   let form = 0
   const { plugin, take } = await run(

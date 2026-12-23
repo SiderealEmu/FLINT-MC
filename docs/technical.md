@@ -1381,6 +1381,8 @@ enabled = true
 folder = "plugins"
 max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped (what the server does for it in between, such as commands, may take 20 times as long)
+job_threads = 0           # plugins' jobs that run at once beside the game (0: half as many as there are cores)
+job_seconds = 60          # longest one of them may take
 require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
 watch = false             # true: load the plugins again when a file in the folder changes (for whoever writes one)

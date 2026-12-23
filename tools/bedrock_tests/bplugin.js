@@ -3476,6 +3476,16 @@ async function almanac(c, run) {
   await run('/clear')
 }
 
+// Work on other cores (API 0.80), with the survey plugin.
+async function survey(c, run) {
+  const [x, z] = [4000, 4000]
+  await run(`/tp @s ${x + 0.5} -60 ${z + 0.5}`, 2000)
+  await run(`/fill ${x} -50 ${z} ${x + 2} -50 ${z} minecraft:diamond_ore`)
+  const r = (await run('/survey 1', 2500)).map(t => t.replace(/§./g, ''))
+  check('/survey counts the blocks around, on other cores', /^4,099 blocks in 4 chunks/.test(r[0]) && short(r.slice(1)) === short(['Ores: Diamond Ore 3', 'Most of it: Dirt 2,048, Bedrock 1,024, Grass Block 1,024']), short(r))
+  await run(`/fill ${x} -50 ${z} ${x + 2} -50 ${z} minecraft:air`)
+}
+
 async function main() {
   fs.appendFileSync(consoleFile, 'deop BedPlug\n') // a clean start after an earlier run
   await sleep(300)
@@ -3657,6 +3667,7 @@ async function main() {
   if (has('rigging')) await rigging(c, run, pack, eye, start)
   if (has('tongues')) await tongues(c, run, pack, eye)
   if (has('almanac')) await almanac(c, run)
+  if (has('survey')) await survey(c, run)
   if (has('bakery')) await care(c, run, cmds)
 
   report()

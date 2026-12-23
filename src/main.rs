@@ -64,6 +64,8 @@ fn plugin_settings(cfg: &config::Config) -> plugin::Settings {
         folder: cfg.plugins.folder.clone().into(),
         max_memory_mb: cfg.plugins.max_memory_mb,
         timeout_ms: cfg.plugins.timeout_ms,
+        job_threads: cfg.plugins.job_threads,
+        job_seconds: cfg.plugins.job_seconds,
         database_max_mb: cfg.plugins.database_max_mb,
         network: std::sync::Arc::new(plugin::net::Policy::parse(&cfg.plugins.network)),
         watch: cfg.plugins.watch,

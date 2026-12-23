@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.79.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.80.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
 plugins.
 
@@ -299,6 +299,7 @@ of these again".
 | `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
 | `on_menu_take`, `on_menu_change` | a player is about to take what is in a `take_only` slot of such a menu; they changed what is in its open slots | `on_menu_take` |
 | `on_timer` | a task from `server::schedule` is due | |
+| `on_job_done`, `on_job_progress` | a job the plugin started on another core is over, or says how far it is (see [work on other cores](#work-on-other-cores)) | |
 | `on_message` | another plugin published a message | |
 | `on_ask` | another plugin asks this one something and waits for the answer (see [asking another plugin](#asking-another-plugin)) | `Reply` is the answer |
 | `on_http_response`, `on_socket` | an answer to a web request, or news from a web socket (see [web requests](#web-requests)) | |
@@ -539,6 +540,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `pos.set_data(key, value)`: see ["Blocks that keep data"](#blocks-of-your-own).
 - **The network:** web requests to the hosts the server's owner allowed the plugin: see
   "Web requests" below. And a web site of the plugin's own: see "A web site" below.
+- **Work on other cores:** `start_job(name, input)` has long work done beside the game: see
+  [work on other cores](#work-on-other-cores).
 - **The plugins folder:** `plugin_standings` lists every plugin in it, also those that are
   switched off or cannot run and why, each with its file and its commands, and
   `plugin_problems` says what else the owner should know. A plugin for the owner switches
@@ -3647,11 +3650,70 @@ self.seen = news.upto;
 - A chunk that is not in memory is read from the world's files; one that was never made
   gives `None` and stays that way.
 - `saved_regions` and `saved_chunks` list what the files hold, to go through a whole
-  world a few chunks at a time (a chunk takes a millisecond or so: mind `timeout_ms`, and
-  do long work in slices from a timer).
+  world a few chunks at a time (a chunk takes a millisecond or so). Going through many is work
+  for a [job](#work-on-other-cores), which reads them the same way.
 - `changed_chunks` lists the chunks that were made or had a block changed since the last
   call, whatever changed them. The count begins again when the server starts: do not store
   it, begin with 0 in `enable`.
+
+### Work on other cores
+
+A plugin's events run on the game's own thread, so what takes long there makes everybody wait.
+Drawing a map, searching the world, counting or planning goes into a job, which runs on another
+core of the machine while the game goes on:
+
+```rust
+fn on_command(&mut self, _sender: CommandSender, _command: String, _args: Vec<String>) -> Outcome {
+    match server::start_job("count-chests", b"12 -3") {                   // a name, and any bytes
+        Ok(job) => info!("job {job} is under way"),
+        Err(why) => warn!("{why}"),
+    }
+    Outcome::Allow
+}
+
+/// On another core, in a fresh copy of the plugin: no `self`.
+fn run_job(name: String, input: Vec<u8>) -> Result<Vec<u8>, String> {
+    let text = String::from_utf8(input).map_err(|e| e.to_string())?;
+    let (x, z) = text.split_once(' ').ok_or("not a chunk")?;
+    let (x, z) = (x.parse().map_err(|_| "no x")?, z.parse().map_err(|_| "no z")?);
+    let chunk = server::read_chunk(ChunkPos { dimension: Dimension::Overworld, x, z }).ok_or("nothing there yet")?;
+    let chests = chunk.palette.iter().map(|b| b.starts_with("minecraft:chest[")).collect::<Vec<_>>();
+    let n = chunk.blocks.iter().filter(|&&b| chests[b as usize]).count();
+    Ok(n.to_string().into_bytes())
+}
+
+fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) -> Outcome {
+    match end {
+        Ok(found) => info!("{name}: {}", String::from_utf8_lossy(&found)),
+        Err(why) => warn!("job {job} failed: {why}"),
+    }
+    Outcome::Allow
+}
+```
+
+- Each job gets a fresh copy of the plugin, made in a moment and gone when the job is done.
+  Nothing the plugin keeps in memory is there, neither its fields nor a `static`: `input` says all
+  the job needs to know. Input and result are bytes, up to 64 MiB each; text, JSON or numbers,
+  as the plugin likes.
+- **What a job can do:** read whole chunks (`read_chunk`, `saved_regions`, `saved_chunks`,
+  `changed_chunks`), ask what there is (`items`, `recipes_for`, `would_make`, `loot_of`, `tag_members`,
+  `name_of`, `dimensions`...), use the plugin's folder and its database, change pages of its web
+  site, write to the log. A long query is no trouble there. A job that writes a lot into the database
+  does so in short transactions, since the plugin has to wait for them.
+- **What it cannot:** see players or change the world. There is no game in a job: such calls find
+  nobody and nothing or return an error, and so do `storage_set`, `http_send` and `start_job`. That is
+  for `on_job_done`.
+- `server::job_progress(&bytes)` in a job tells the plugin how far it is, or a first part of what it
+  found, which comes to `on_job_progress`. `server::cancel_job(number)` stops one.
+- Several jobs run at once: as many as `job_threads` in `flint.toml` allows (half as many as the
+  machine has cores), and the plugins take turns. The rest wait, up to 256 for each plugin. So cut
+  big work into parts: a map into tiles, the land into squares.
+- The game comes first: when the machine is busy, jobs get what it leaves (on Linux).
+- A job may take a minute (`job_seconds`). One that takes longer, crashes or runs out of memory
+  (`max_memory_mb`, for each job) fails, and the plugin runs on. All of a plugin's jobs end
+  with it, at a reload too.
+- The example `survey` counts every block of the land around a player with them. Tested with
+  scripted clients of both editions.
 
 ### A database
 
@@ -3914,6 +3976,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`almanac`](examples/almanac/src/lib.rs) knows where things come from: `/from` tells what makes,
   drops and sells an item, `/loot-in` what is in a loot table, and `/mix` what the things in your
   hotbar would make.
+- [`survey`](examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of
+  chunks if you like, on other cores while the game goes on.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
@@ -3949,6 +4013,8 @@ enabled = true
 folder = "plugins"     # *.wasm files, and each plugin's data folder plugins/<id>/
 max_memory_mb = 64     # memory cap per plugin
 timeout_ms = 1000      # longest a single event may run (`enable`: five times as long)
+job_threads = 0        # how many jobs run at once (0: half as many as the machine has cores)
+job_seconds = 60       # longest a job may run
 require_pack = false   # see "Items of your own" and "Blocks of your own"
 java_pack_url = ""
 database_max_mb = 256  # how big each plugin's database may grow
@@ -3969,7 +4035,8 @@ database_max_mb = 256  # how big each plugin's database may grow
   access beyond the web requests and the web site the owner allows them, no environment variables and no
   other files.
 - Plugins run on the game thread between ticks and must not wait. `std::thread::sleep`
-  returns at once. Use `server::schedule` to do something later.
+  returns at once. Use `server::schedule` to do something later, and a
+  [job](#work-on-other-cores) for what takes long.
 - A plugin built for an older version of the API runs on newer servers without being built
   again (see [Versions of the API](#versions-of-the-api)). One built for a newer version than the
   server's is refused with a message that says so.

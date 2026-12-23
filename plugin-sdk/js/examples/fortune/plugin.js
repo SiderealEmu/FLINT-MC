@@ -4,7 +4,8 @@
 //   /fortune          four cookies (operators)
 //   /fortune write    a form to write a fortune in
 //   /fortune eaters   who ate the most
-import { ask, db, plugin, server, sleep, storage } from 'flint-plugin'
+//   /fortune wheat    how many cookies the ripe wheat around is good for
+import { ask, db, job, plugin, server, sleep, storage } from 'flint-plugin'
 import cookie from './cookie.png'
 import fortunes from './fortunes.txt'
 
@@ -31,6 +32,21 @@ async function write(player) {
   server.sendMessage(player, '§6Somebody will find it in a cookie.')
 }
 
+/**
+ * The ripe wheat in the chunks around one. That is a million blocks to look at, which takes a
+ * while: a job for another core, so that the game goes on meanwhile.
+ * @param {import('flint-plugin').ChunkPos} middle
+ */
+function ripeWheat({ dimension, x, z }) {
+  let ripe = 0
+  for (let i = 0; i < 25; i++) {
+    const chunk = server.readChunk({ dimension, x: x - 2 + (i % 5), z: z - 2 + Math.floor(i / 5) })
+    const wheat = chunk?.palette.indexOf('minecraft:wheat[age=7]') ?? -1
+    if (chunk && wheat >= 0) for (const block of chunk.blocks) if (block === wheat) ripe++
+  }
+  return ripe
+}
+
 export default plugin({
   name: 'Fortune Cookies',
   content: {
@@ -53,11 +69,12 @@ export default plugin({
       },
     ],
   },
+  jobs: { ripeWheat },
   commands: {
     fortune: {
       description: 'Fortune cookies',
-      usage: '/fortune [write|eaters]',
-      complete: ({ args }) => (args.length === 1 ? ['write', 'eaters'] : []),
+      usage: '/fortune [write|eaters|wheat]',
+      complete: ({ args }) => (args.length === 1 ? ['write', 'eaters', 'wheat'] : []),
       run({ player, args: [what], reply }) {
         if (what === 'eaters') {
           const eaters = db.all('SELECT name, cookies FROM eaters ORDER BY cookies DESC, name LIMIT 5')
@@ -65,6 +82,11 @@ export default plugin({
         }
         if (!player) return reply('Only players can hold a cookie.')
         if (what === 'write') return write(player)
+        if (what === 'wheat') {
+          const { dimension, x, z } = player.location
+          const middle = { dimension, x: Math.floor(x / 16), z: Math.floor(z / 16) }
+          return job('ripeWheat', middle).then(ripe => reply(`§6The ripe wheat around is good for ${ripe * 4} cookies.`))
+        }
         if (what !== undefined) return false
         if (player.opLevel < 2) return reply('§cBake them: wheat, cocoa beans and paper.')
         server.giveItem(player, { id: 'fortune:cookie', count: 4 })
