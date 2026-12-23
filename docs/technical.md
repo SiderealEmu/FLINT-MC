@@ -84,6 +84,17 @@ what it sends.
   minute drop theirs. The searches themselves work in room the thread keeps from one to the
   next. In a crowd of 200 to 400 mobs that all look for ways, path finding takes about half the
   time it did, and every way is the same as before, node by node.
+- **Data packs are read once, into numbers.** A function's commands are parsed when the packs
+  load, and what they name is looked up then: score holders are UUIDs or names compared as one
+  value, entity types and blocks are numbers, a predicate is a tree ready to be asked. Each world
+  knows at all times which entities have which tag and which type, so `@e[tag=boss]` looks at
+  the bosses, not at every entity. Loot tables are made ready the same way when they are first
+  rolled ([`src/game/loot/ready.rs`](../src/game/loot/ready.rs)); before, every broken block and
+  every block of an explosion went through the file's text again. `tools/parity/command_speed.py`
+  runs functions of thousands of commands of 26 kinds on a warmed-up vanilla server and on Flint:
+  most kinds take less time than on vanilla (`@e[tag=x,limit=1]` a twentieth, scores, predicates
+  and returns half to four fifths). Commands that put items in chests take longer than there,
+  about 2 microseconds each.
 - **Compression state lives per thread, not per player.** zlib state takes hundreds of KB.
   Each worker thread keeps one copy that every connection borrows.
 - **The game loop sleeps when nothing happens.** It wakes on events, and runs at 20 Hz only
