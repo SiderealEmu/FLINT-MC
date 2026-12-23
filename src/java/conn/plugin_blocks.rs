@@ -359,7 +359,8 @@ mod tests {
         let mut told = std::collections::BTreeSet::new();
         states.retain(|&s| crate::data::java_blocks::has_own_look(s) && told.insert(shown(s)));
         let flat = 4 + 2 + 2 + 20 + 24 + 12;
-        assert_eq!((count, states.len()), (32 + 6 + 80 + 80 + 32 + 32 + 146 + flat, 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat));
+        let tree = 2 + 1;
+        assert_eq!((count, states.len()), (32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + tree, 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + tree));
         let mut seen = Vec::new();
         for state in states {
             let id = rd.str(256).unwrap();
@@ -375,7 +376,7 @@ mod tests {
             let carried_by = match (id, r.info(state).dampening) {
                 (crate::data::blocks::TEST_AXLE, _) => "waxed_lightning_rod",
                 (crate::data::blocks::TEST_STEP, _) => "sculk_sensor",
-                (crate::data::blocks::TEST_HERB, _) => "sugar_cane",
+                (crate::data::blocks::TEST_HERB | crate::data::blocks::TEST_SAPLING, _) => "sugar_cane",
                 (crate::data::blocks::TEST_HALVES, _) => "waxed_cut_copper_slab",
                 (crate::data::blocks::TEST_STAIRS, _) => "waxed_cut_copper_stairs",
                 (crate::data::blocks::TEST_DOOR, _) => "oak_door",

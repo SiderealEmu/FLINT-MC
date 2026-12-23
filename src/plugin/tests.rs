@@ -977,7 +977,7 @@ fn plugins_bring_their_own_items() {
     assert_eq!(tables, ["minecraft:chests/*", "minecraft:chests/buried_treasure", "minecraft:entities/zombie"]);
     // It puts ore into the overworld's stone and into netherrack, and pillars on the End.
     let land = super::land::check(declared.land.clone());
-    let land: Vec<(&str, &str, usize, &str)> = land.iter().map(|l| (l.id.as_str(), l.dim.as_str(), l.step, l.feature["feature"]["type"].as_str().unwrap())).collect();
+    let land: Vec<(&str, &str, usize, &str)> = land.iter().map(|l| (l.id.as_str(), l.dim.as_str(), l.step, l.feature["feature"]["type"].as_str().or(l.feature["feature"].as_str()).unwrap())).collect();
     assert_eq!(
         land,
         [
@@ -985,7 +985,8 @@ fn plugins_bring_their_own_items() {
             ("gems:nether_ruby_ore", "minecraft:the_nether", 6, "minecraft:ore"),
             ("gems:ruby_beds", "minecraft:overworld", 6, "flint:layered_ore"),
             ("gems:ruby_pillar", "minecraft:the_end", 9, "minecraft:block_column"),
-            ("gems:ruby_roses", "minecraft:overworld", 9, "minecraft:simple_block")
+            ("gems:ruby_roses", "minecraft:overworld", 9, "minecraft:simple_block"),
+            ("gems:ruby_trees", "minecraft:overworld", 9, "gems:ruby_tree")
         ]
     );
     // and its blocks: an ore that drops rubies to an iron pickaxe, a block that glows
@@ -1018,7 +1019,10 @@ fn plugins_bring_their_own_items() {
             ("ruby_rug", "Ruby Rug", BlockMaterial::Wool, 0.1, 0, ToolLevel::Hand),
             ("ruby_plate", "Ruby Pressure Plate", BlockMaterial::Stone, 0.5, 0, ToolLevel::Hand),
             ("ruby_rail", "Ruby Rail", BlockMaterial::Metal, 0.7, 0, ToolLevel::Hand),
-            ("ruby_booster", "Ruby Powered Rail", BlockMaterial::Metal, 0.7, 0, ToolLevel::Hand)
+            ("ruby_booster", "Ruby Powered Rail", BlockMaterial::Metal, 0.7, 0, ToolLevel::Hand),
+            ("ruby_log", "Ruby Log", BlockMaterial::Wood, 2.0, 0, ToolLevel::Hand),
+            ("ruby_leaves", "Ruby Leaves", BlockMaterial::Leaves, 0.2, 0, ToolLevel::Hand),
+            ("ruby_sapling", "Ruby Sapling", BlockMaterial::Stone, 0.0, 0, ToolLevel::Hand)
         ]
     );
     // the pillar lies along an axis as a log does; the cutter faces the player, with a front
@@ -1051,9 +1055,20 @@ fn plugins_bring_their_own_items() {
             BlockLook::SeeThrough,
             BlockLook::SeeThrough,
             BlockLook::SeeThrough,
+            BlockLook::SeeThrough,
+            BlockLook::Solid,
+            BlockLook::SeeThrough,
             BlockLook::SeeThrough
         ]
     );
+    // the log is one to the game's rules, and the trees come as a data pack's files
+    let [leaves, sapling] = [&declared.blocks[26].1, &declared.blocks[27].1];
+    assert!(leaves.decays && matches!(&leaves.drops, BlockDrops::Several(d) if d.iter().map(|d| d.chance).eq([Some(0.05), Some(0.01)])));
+    let trees = sapling.sapling.as_ref().unwrap();
+    assert_eq!((trees.trees.len(), trees.big_trees.len(), trees.one_in, trees.light, trees.bone_meal), (1, 1, 14, 9, true));
+    let files: Vec<_> = declared.world_files.iter().flat_map(|p| p.files.keys()).collect();
+    assert_eq!(files, ["gems/worldgen/feature/big_ruby_tree.json", "gems/worldgen/feature/ruby_tree.json", "minecraft/tags/block/logs.json"]);
+    assert_eq!(declared.world_files[0].files["minecraft/tags/block/logs.json"], br#"{"values":["gems:ruby_log"]}"#);
     assert_eq!(
         declared.blocks[4..8].iter().map(|(_, b)| (b.shape, b.model.as_deref())).collect::<Vec<_>>(),
         [(BlockShape::Cube, None), (BlockShape::Rod, Some("shaft")), (BlockShape::Rod, None), (BlockShape::Slab, Some("pedestal"))]
@@ -1063,7 +1078,7 @@ fn plugins_bring_their_own_items() {
     assert!(declared.blocks[12..15].iter().all(|(_, b)| b.texture == declared.blocks[12].1.texture));
     // a door of two pictures, a trapdoor only redstone opens and a gate
     assert_eq!(
-        declared.blocks[15..].iter().map(|(_, b)| (b.shape, b.redstone_only, b.top.is_some(), b.waterlogs)).collect::<Vec<_>>(),
+        declared.blocks[15..25].iter().map(|(_, b)| (b.shape, b.redstone_only, b.top.is_some(), b.waterlogs)).collect::<Vec<_>>(),
         [
             (BlockShape::Door, false, true, false),
             (BlockShape::Trapdoor, true, false, true),

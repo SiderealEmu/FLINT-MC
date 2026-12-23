@@ -706,7 +706,9 @@ side ([guide](plugin-sdk/README.md)).
   turned, mirrored, in ruins. Tested with scripted clients.
 - [x] People who are no players, for plugins: with a skin of the plugin's own or a player's, who
   look at who comes near, walk, wave and can be clicked. Tested with scripted clients.
-- [ ] Plugin plants of two blocks, and ones that grow into trees
+- [x] Trees of a plugin's own: saplings that turn into them, leaves that go away without a trunk,
+  things a block drops only now and then. Tested with scripted clients of both editions.
+- [ ] Plugin plants of two blocks
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance

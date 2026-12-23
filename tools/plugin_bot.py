@@ -67,6 +67,8 @@ RESULTS = []
 # {vanilla block: {(model, x, y): state}}; and the ones in water, for blocks that can stand
 # in some.
 SPARE, WET = {}, {}
+# Every state that shows a plugin block: by the vanilla block, the state and the model.
+SHOWN = {}
 # The blocks whose looks the stairs and the slab of the example plugin have.
 CUTS = ('waxed_cut_copper_stairs', 'waxed_cut_copper_slab')
 # And what is told apart by its redstone power only: a door that opens like copper, a trapdoor
@@ -642,18 +644,19 @@ def gems(op, user, out, host, port):
             for table, water in ((SPARE, False), (WET, True)):
                 table[block] = {(v['model'], v.get('x', 0), v.get('y', 0)): k for k, v in all_.items() if v['model'].startswith('gems:') and ('waterlogged=true' in k) == water}
             sizes[block] = len(all_)
+            SHOWN[block] = {k: v['model'] for k, v in all_.items() if v['model'].startswith('gems:')}
             others[block] = {v['model'].split('/')[1] for v in all_.values() if not v['model'].startswith('gems:')}
         rose, seeds = model('models/block/ruby_rose'), (model('items/ruby_wheat'), model('models/item/ruby_wheat'))
         nothing, grate, item, drawn, box, stand = (model(n) for n in ('models/block/unseen/drive_shaft', 'models/block/ruby_grate', 'items/drive_shaft', 'models/block/drive_shaft', 'models/block/ruby_rod', 'models/block/pedestal'))
     except Exception as e:
         rose = seeds = nothing = grate = item = drawn = box = stand = repr(e)
     lies = lambda m: [(m, 0, 0), (m, 90, 0), (m, 90, 90)]
-    want = {'sugar_cane': [(f'gems:block/{n}', 0, 0) for n in ('ruby_rose', 'ruby_wheat', 'ruby_wheat-1', 'ruby_wheat-2')], 'spruce_leaves': [('gems:block/ruby_grate', 0, 0)], 'waxed_lightning_rod': lies('gems:block/ruby_rod') + [('gems:block/unseen/drive_shaft', 0, 0)],
+    want = {'sugar_cane': [(f'gems:block/{n}', 0, 0) for n in ('ruby_rose', 'ruby_sapling', 'ruby_wheat', 'ruby_wheat-1', 'ruby_wheat-2')], 'spruce_leaves': [('gems:block/ruby_grate', 0, 0), ('gems:block/ruby_leaves', 0, 0)], 'waxed_lightning_rod': lies('gems:block/ruby_rod') + [('gems:block/unseen/drive_shaft', 0, 0)],
             'sculk_sensor': [('gems:block/pedestal', 0, y) for y in (0, 90, 180, 270)]}
     # (A fence and a wall that join nothing are posts, on rods that stand.)
     posts = [('gems:block/fence_post/ruby_fence', 0, 0), ('gems:block/wall_post/ruby_brick_wall', 0, 0)]
     want['waxed_lightning_rod'] = sorted(want['waxed_lightning_rod'] + posts)
-    wet = {**want, 'sugar_cane': [], 'waxed_lightning_rod': sorted(lies('gems:block/ruby_rod') + posts)}
+    wet = {**want, 'sugar_cane': [], 'spruce_leaves': [('gems:block/ruby_grate', 0, 0)], 'waxed_lightning_rod': sorted(lies('gems:block/ruby_rod') + posts)}
     expect({b: sorted(v) for b, v in WET.items()} == wet, f'those that can stand in water are on as many states that are in water, and look the same ({WET})')
     expect({b: sorted(v) for b, v in SPARE.items()} == want and sizes == {'sugar_cane': 16, 'spruce_leaves': 28, 'waxed_lightning_rod': 24, 'sculk_sensor': 96} and others == game
            and grate == {'parent': 'minecraft:block/cube_all', 'textures': {'all': 'gems:block/ruby_grate'}}
@@ -862,6 +865,7 @@ def gems(op, user, out, host, port):
     taps(op)
     wind_rose(op)
     plants(op)
+    trees(op)
 
     # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
@@ -1736,6 +1740,70 @@ def plants(op):
     for at in (rose, crop, stone):
         op.run('setblock %d %d %d minecraft:air' % at)
         op.run('setblock %d %d %d minecraft:grass_block' % (at[0], at[1] - 1, at[2]))
+
+def trees(op):
+    """Trees of a plugin's own (API 0.68): a ruby sapling is planted, bone meal makes it a tree of
+    ruby logs and leaves, four in a square a large one. Leaves go away when the trunk is gone,
+    those a player placed stay."""
+    x, fy, z = 110, int(round(op.pos[1])), 150
+    sapling, four, mine = (x + 2, fy, z), (x + 2, fy, z + 3), (x + 2, fy, z - 3)
+    op.run('fill %d %d %d %d %d %d minecraft:air' % (x - 6, fy, z - 9, x + 9, fy + 20, z + 10))
+    op.run('tp PlugOp %d.5 %d %d.5 -90 30' % (x, fy, z), 0.6); op.run('clear'); op.run('kill @e[type=item]')
+    here = lambda at, block: passed(op, 'if block %d %d %d %s' % (*at, block))
+    op.events.clear()
+    op.run('setblock %d %d %d minecraft:sugar_cane' % (x + 1, fy, z + 1))
+    op.run('setblock %d %d %d minecraft:spruce_leaves' % (x + 1, fy, z - 1))
+    cane, leaf = [s for s in updates(op, (x + 1, fy, z + 1)) if s], updates(op, (x + 1, fy, z - 1))
+    cane, leaf = cane[0] if cane else -1000, (leaf[-1] if leaf else -1000) - 27
+    canes = {cane + offset('sugar_cane', s) for s, m in SHOWN['sugar_cane'].items() if m == 'gems:block/ruby_sapling'}
+    looks = {leaf + offset('spruce_leaves', s) for s, m in SHOWN['spruce_leaves'].items() if m == 'gems:block/ruby_leaves'}
+    for side in (1, -1):
+        op.run('setblock %d %d %d minecraft:air' % (x + 1, fy, z + side))
+
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_sapling 16')
+    op.run('item replace entity PlugOp hotbar.1 with minecraft:bone_meal 64')
+    op.run('item replace entity PlugOp hotbar.2 with gems:ruby_leaves 16')
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.events.clear()
+    op.use_on(sapling[0], fy - 1, sapling[2], 1); op.pump(0.4)
+    sent = updates(op, sapling)
+    expect(len(canes) == 1 and set(sent) == canes and here(sapling, 'gems:ruby_sapling') and len(looks) == 2, f'a ruby sapling is planted, and sent as the cane state the pack shows it on ({sent}, {canes}, {looks})')
+
+    def meal(at, tries=40):
+        op.send(54, struct.pack('>h', 1)); op.pump(0.1)
+        for n in range(tries):
+            op.use_on(*at, 1); op.pump(0.15)
+            if not here(at, 'gems:ruby_sapling'): return n + 1
+        return None
+    op.events.clear()
+    took = meal(sapling); op.pump(0.5)
+    top = next((y for y in range(fy, fy + 12) if not here((sapling[0], y, sapling[2]), 'gems:ruby_log[axis=y]')), None)
+    leaves = lambda state='': [(sapling[0] + a, y, sapling[2] + b) for y in range(fy + 2, fy + 8) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)) if here((sapling[0] + a, y, sapling[2] + b), 'gems:ruby_leaves' + state)]
+    grown = leaves('[persistent=false]')
+    seen = {s for at in grown for s in updates(op, at)}
+    expect(took and top and 4 <= top - fy <= 6 and len(grown) >= 10 and seen and seen <= looks, f'bone meal makes it a tree of ruby logs and leaves ({took}, {top}, {len(grown)}, {seen}, {looks})')
+
+    # What a player puts down stays. Then the trunk goes, and the leaves after it.
+    op.send(54, struct.pack('>h', 2)); op.pump(0.2)
+    op.use_on(mine[0], fy - 1, mine[2], 1); op.pump(0.3)
+    kept = here(mine, 'gems:ruby_leaves[persistent=true]')
+    op.run('gamerule random_tick_speed 0', 0.2)
+    op.run('fill %d %d %d %d %d %d minecraft:air' % (*sapling, sapling[0], fy + 8, sapling[2]))
+    before = len(leaves())
+    op.run('gamerule random_tick_speed 500', 0.1); op.pump(4.0)
+    op.run('gamerule random_tick_speed 3', 0.2)
+    after = len(leaves())
+    expect(kept and before == len(grown) and after == 0 and here(mine, 'gems:ruby_leaves[persistent=true]'), f'without the trunk the leaves go away, but not those a player put there ({kept}, {before}, {after})')
+
+    # Four in a square.
+    square = [(four[0] + a, fy, four[2] + b) for a in (0, 1) for b in (0, 1)]
+    for at in square:
+        op.run('setblock %d %d %d gems:ruby_sapling' % at)
+    took = meal(square[0])
+    high = [all(here((at[0], fy + y, at[2]), 'gems:ruby_log[axis=y]') for y in range(8)) for at in square]
+    expect(took and all(high), f'four saplings in a square become one large tree ({took}, {high})')
+    op.run('fill %d %d %d %d %d %d minecraft:air' % (x - 6, fy, z - 9, x + 9, fy + 20, z + 10))
+    op.run('kill @e[type=item]'); op.run('clear')
 
 def land(op):
     """Newly made land has the plugin's ore in it, where the plugin says."""

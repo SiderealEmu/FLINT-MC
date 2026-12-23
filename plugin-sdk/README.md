@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.67.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.68.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -1267,8 +1267,11 @@ shape (see "Models and shapes" below). Any side can have a picture of its own: `
   walk against and point at: a `Cube` (the default), a `Slab` or a `Rod`; see "Models and
   shapes" below.
 - **Drops:** the block itself unless you say otherwise. `drops(item, min, max)` drops
-  another item (vanilla's or your own), `drops_nothing()` nothing. Explosions drop it
+  another item (vanilla's or your own), `drops_nothing()` nothing. `may_drop(item, chance)`
+  adds one that comes only now and then: 0.05 is every twentieth time. Explosions drop it
   the way they drop vanilla blocks.
+- **Tags** go with the content: `Content::tag(TagKind::Block, "minecraft:logs", &["gems:ruby_log"])`
+  puts your block among the game's logs. See [data pack files](#world-generation-and-other-data-pack-files).
 
 In the game these are ordinary blocks. Players dig them at their own speed with the right
 tool, pistons push them, TNT breaks them, mobs walk on them, light spreads from them, and
@@ -1804,6 +1807,56 @@ CustomBlock::plant("ruby_wheat", "Ruby Seeds", include_bytes!("../assets/ruby_wh
   the plugin's, as many as there are.
 - Checked with unit tests and scripted clients of both editions; not yet seen in a real game.
 
+### Trees
+
+A tree of your own is a log, leaves and a sapling, and the tree itself:
+
+```rust
+Content::new()
+    .block(
+        CustomBlock::new("ruby_log", "Ruby Log", include_bytes!("../assets/ruby_log.png"))
+            .top(include_bytes!("../assets/ruby_log_top.png"))
+            .bottom(include_bytes!("../assets/ruby_log_top.png"))
+            .turns(BlockTurn::Axis)
+            .material(BlockMaterial::Wood),
+    )
+    // The game's rules go by its tags: this makes the log a trunk that leaves hold on to.
+    .tag(TagKind::Block, "minecraft:logs", &["gems:ruby_log"])
+    .block(
+        CustomBlock::leaves("ruby_leaves", "Ruby Leaves", include_bytes!("../assets/ruby_leaves.png"))
+            .may_drop("gems:ruby_sapling", 0.05),
+    )
+    .block(
+        CustomBlock::sapling("ruby_sapling", "Ruby Sapling", include_bytes!("../assets/ruby_sapling.png"), Tree::feature("gems:ruby_tree"))
+            .big_tree(Tree::feature("gems:big_ruby_tree"), 1),
+    )
+    // The trees, as a data pack writes them (`minecraft:tree`).
+    .world_file("gems/worldgen/feature/ruby_tree.json", include_str!("../assets/ruby_tree.json"))
+    .world_file("gems/worldgen/feature/big_ruby_tree.json", include_str!("../assets/big_ruby_tree.json"))
+```
+
+- **A sapling** is a [plant](#plants-and-crops), so `grows_on` says where it stands, and it can
+  go through a few looks first (`grows`). Then it turns into its tree as vanilla's do: at one in
+  14 random ticks (`turns_into_tree(n)` for another number), in a light of 9 or more
+  (`least_light`), and with bone meal in 45 of 100 cases. If there is no room it stays a sapling.
+- `or_tree(tree, weight)` adds another tree that it becomes `weight` times as often as the first,
+  and `big_tree(tree, weight)` one that four saplings in a square become.
+- **A tree** is a `Tree::feature`, one of the game's (`minecraft:cherry`) or of a data pack file
+  of yours, or a `Tree::template`: a file (`gems/structure/ruby_tree.nbt`), or what your plugin
+  saved with [`template::save`](#templates-trees-and-structures). A template is turned any way by
+  chance, stands with the middle of its lowest layer where the sapling was, and grows only where all of its
+  blocks find air, leaves or plants. It is at most 32 blocks wide.
+- **Leaves** go away by themselves, at a random tick, when no block of the tag `minecraft:logs` is
+  within six blocks, from leaves to leaves, vanilla's too. The game's own leaves do not hold on
+  through yours. Those a player places stay: they have a property `persistent`, `true` for those.
+  They drop only what you say, and shears and Silk Touch take them whole. A hoe digs them quickly.
+- In the block tags the leaves are where oak leaves are, and the sapling where oak saplings are.
+- Let trees grow in new land with [`LandAddition::surface`](#ores-and-plants-in-the-land), as
+  the gems example does in birch forests, or put one down at any time with `server::place_feature`.
+- Leaves take two of Java's places for blocks light goes through, and a sapling one of those for
+  plants.
+- Checked with unit tests and scripted clients of both editions; not yet seen in a real game.
+
 ### Models that turn and spin
 
 A model is a shape of your own put into the world on its own, not as a block: a shaft, a
@@ -2311,7 +2364,8 @@ Content::new()
   shape the terrain (`noise_router`) while another lays its biomes over it (`material_rule`,
   the biome source), and they work together. It is for the files read at the start: world
   generation, dimensions and the other registries `/reload` leaves alone.
-  Tags go in with `world_file`, which adds to them already.
+  Tags go in with `world_file`, which adds to them already, or in short with
+  `tag(kind, tag, members)`: `.tag(TagKind::Biome, "minecraft:is_overworld", &["gems:ruby_cave"])`.
 - To lay out biomes in the overworld, merge into `minecraft/dimension/overworld.json`:
   `{"generator": {"biome_source": {...}}}`. This changes what the world's own settings say
   for as long as the plugin is there, and is never saved in the world. (When the old source
@@ -3215,8 +3269,8 @@ The [`examples/`](examples) folder shows all of this.
   pump`, which brings the water you look at to you, `/gems lift`, which takes the blocks you
   look at (all of that kind that hang together) five blocks up, and `/gems swing`, which tips
   them over, away from you. `/gems cart` makes a cart of planks with a lever that sends it off
-  and stops it, and a barrel one can use on the way. It has a ruby rose that glows, and ruby wheat that grows on
-  farmland and gives rubies. New land has its ruby ore in it, and `/gems ore` tells where
+  and stops it, and a barrel one can use on the way. It has a ruby rose that glows, ruby wheat that grows on
+  farmland and gives rubies, and ruby trees with their logs, leaves and saplings. New land has its ruby ore in it, and `/gems ore` tells where
   the nearest is. Its wand rings with a chime of its own (`/gems chime`, `/gems hush`). Its
   ruby knights live in forests: `/gems knight` calls one to you, `/gems duel` sets it on the
   nearest other mob. `/gems beetle` calls a ruby beetle, a mob with a shape and movements made

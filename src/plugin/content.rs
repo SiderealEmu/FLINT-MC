@@ -43,6 +43,7 @@ use super::pack_files::{self, Extra};
 use super::player_moves::{self, Move};
 use super::skins::{self, OwnSkin};
 use super::sounds::{self, Sound};
+use super::runtime::bindings::flint::plugin::types::Tree as PluginTree;
 use super::zip::Zip;
 use super::{
     BlockDrop, BlockDrops, BlockHolds, BlockLook, BlockMaterial, BlockProperty, BlockShape, BlockTurn, BlockValue, CustomBlock, CustomIcon, CustomItem, CustomModel,
@@ -147,17 +148,13 @@ pub struct Category {
     pub items: Vec<usize>,
 }
 
-/// What a plugin block drops.
+/// One of the things a plugin block drops.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Drops {
     Itself,
-    Nothing,
-    /// Between `min` and `max` of an item (a vanilla one or a plugin's own).
-    Items {
-        item: String,
-        min: u8,
-        max: u8,
-    },
+    /// Between `min` and `max` of an item (a vanilla one or a plugin's own), this often if not
+    /// always.
+    Items { item: String, min: u8, max: u8, chance: Option<f32> },
 }
 
 /// What a plugin block drops while properties of its own have these values.
@@ -178,7 +175,7 @@ pub struct Block {
     pub hardness: f32,
     pub blast_resistance: f32,
     pub needs: ToolLevel,
-    pub drops: Drops,
+    pub drops: Vec<Drops>,
     /// Whether it turns to face a way, and so how many states it has.
     pub turn: blocks::Turn,
     /// It can give off redstone (`set-redstone-output`), and dust leads to it.
@@ -200,6 +197,10 @@ pub struct Block {
     /// said it, for `Registry::same_as` (the game goes by `blocks::Custom`).
     pub plant: Option<(Vec<String>, bool)>,
     pub growth: Option<(String, u32, u8, bool)>,
+    /// The trees it turns into, if it is a sapling: what the plugin said, for `Registry::same_as`.
+    pub sapling: Option<String>,
+    /// It is leaves that go away far from a trunk.
+    pub decays: bool,
     /// What it drops with some values of its own properties, where a value says so.
     pub drops_when: Vec<DropsWhen>,
     /// How it is drawn: one way, or one for each way to combine the values of those
@@ -521,6 +522,59 @@ fn block_problem(b: &CustomBlock) -> Option<String> {
             }
             (g.one_in == 0 || g.light > 15).then(|| "it grows at one in some random ticks, at least 1, and in a light of 0 to 15".into())
         })
+        .or_else(|| sapling_problem(b))
+        .or_else(|| {
+            let p = b.properties.iter().find(|p| b.decays && p.name == blocks::PERSISTENT)?;
+            (!p.values.iter().map(|v| v.name.as_str()).eq(["false", "true"]))
+                .then(|| format!("the values of the property \"{}\" of leaves are \"false\" and \"true\"", p.name))
+        })
+}
+
+/// What is wrong with a block as a sapling, if it is one and anything is. (Whether the trees
+/// are there shows when it grows: a data pack may bring them later.)
+fn sapling_problem(b: &CustomBlock) -> Option<String> {
+    let s = b.sapling.as_ref()?;
+    if b.plant.is_none() {
+        return Some("a sapling is a plant".into());
+    }
+    if s.one_in == 0 || s.light > 15 {
+        return Some("a sapling grows at one in some random ticks, at least 1, and in a light of 0 to 15".into());
+    }
+    if s.trees.is_empty() || s.trees.len().max(s.big_trees.len()) > MAX_TREES {
+        return Some(format!("a sapling turns into one of 1 to {MAX_TREES} trees"));
+    }
+    s.trees.iter().chain(&s.big_trees).find_map(|(tree, weight)| {
+        let (PluginTree::Feature(id) | PluginTree::Template(id)) = tree;
+        if !names_something(id) {
+            return Some(format!("it turns into \"{id}\", which is no id of a tree (such as minecraft:cherry)"));
+        }
+        (!(1..=1_000_000).contains(weight)).then(|| format!("how often it turns into {id} is a number from 1 to 1,000,000"))
+    })
+}
+
+/// The most kinds of trees one sapling can turn into.
+const MAX_TREES: usize = 64;
+
+/// Whether this is an id with its namespace.
+fn names_something(id: &str) -> bool {
+    id.split_once(':').is_some_and(|(ns, name)| {
+        let ok = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-./".contains(&b));
+        ok(ns) && ok(name)
+    })
+}
+
+/// A sapling as the block registry takes it, for as long as the server lives.
+fn sapling_of(b: &CustomBlock) -> Option<blocks::Sapling> {
+    let s = b.sapling.as_ref()?;
+    let trees = |list: &[(PluginTree, u32)]| -> &'static [(blocks::Tree, i32)] {
+        let keep = |id: &String| -> &'static str { Box::leak(id.clone().into_boxed_str()) };
+        let one = |(tree, weight): &(PluginTree, u32)| match tree {
+            PluginTree::Feature(id) => (blocks::Tree::Feature(keep(id)), *weight as i32),
+            PluginTree::Template(id) => (blocks::Tree::Template(keep(id)), *weight as i32),
+        };
+        Box::leak(list.iter().map(one).collect())
+    };
+    Some(blocks::Sapling { trees: trees(&s.trees), big: trees(&s.big_trees), one_in: s.one_in, light: s.light, bone_meal: s.bone_meal })
 }
 
 /// What is wrong with a block as stairs, a slab, a door or the like as vanilla's are, if it is
@@ -579,14 +633,7 @@ fn plant_problem(b: &CustomBlock) -> Option<String> {
     if b.holds.is_some() {
         return Some("a plant cannot hold items".into());
     }
-    let named = |what: &str| {
-        let id = what.strip_prefix('#').unwrap_or(what);
-        id.split_once(':').is_some_and(|(ns, name)| {
-            let ok = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-./".contains(&b));
-            ok(ns) && ok(name)
-        })
-    };
-    p.grows_on.iter().find(|what| !named(what)).map(|what| format!("it grows on \"{what}\", which is no block or tag (such as minecraft:sand or #minecraft:dirt)"))
+    p.grows_on.iter().find(|what| !names_something(what.strip_prefix('#').unwrap_or(what))).map(|what| format!("it grows on \"{what}\", which is no block or tag (such as minecraft:sand or #minecraft:dirt)"))
 }
 
 /// A block's own pictures: for its sides, and for each side that has another one, in the
@@ -1041,16 +1088,21 @@ pub fn check(mut declared: Declared) -> Checked {
             Some(format!("drops \"{}\", which is not an item (a vanilla item is minecraft:<name>)", d.item))
         } else if d.min > d.max || d.max == 0 || d.max > 64 {
             Some(format!("drops {} to {} of \"{}\": it must be between 0 and 64, least first", d.min, d.max, d.item))
+        } else if let Some(chance) = d.chance.filter(|c| !(0.0..=1.0).contains(c)) {
+            Some(format!("drops \"{}\" with a chance of {chance}: it must be from 0 to 1", d.item))
         } else {
             None
         }
     };
     for (id, b) in &mut blocks {
-        if let BlockDrops::Items(d) = &b.drops {
-            if let Some(why) = wrong(d) {
-                log::error!("block {id} {why}; it drops itself instead");
-                b.drops = BlockDrops::Itself;
-            }
+        let why = match &b.drops {
+            BlockDrops::Items(d) => wrong(d),
+            BlockDrops::Several(list) => list.iter().find_map(wrong),
+            BlockDrops::Itself | BlockDrops::Nothing => None,
+        };
+        if let Some(why) = why {
+            log::error!("block {id} {why}; it drops itself instead");
+            b.drops = BlockDrops::Itself;
         }
         for (name, v) in b.properties.iter_mut().flat_map(|p| p.values.iter_mut().map(|v| (&p.name, v))) {
             let Some(drops) = &mut v.drops else { continue };
@@ -1064,8 +1116,8 @@ pub fn check(mut declared: Declared) -> Checked {
         }
     }
     mobs::check_drops(&mut mobs, |d| match d {
-        Drops::Items { item, min, max } => wrong(&BlockDrop { item: item.clone(), min: *min, max: *max }),
-        _ => None,
+        Drops::Items { item, min, max, chance } => wrong(&BlockDrop { item: item.clone(), min: *min, max: *max, chance: *chance }),
+        Drops::Itself => None,
     });
     let sounds = sounds::check(declared.sounds, &mut left_out);
     let skins = skins::check(declared.skins, &mut left_out);
@@ -1113,6 +1165,7 @@ fn material_facts(m: BlockMaterial) -> (&'static str, Option<&'static str>) {
         BlockMaterial::Metal => ("iron_block", Some("pickaxe")),
         BlockMaterial::Dirt => ("dirt", Some("shovel")),
         BlockMaterial::Wool => ("white_wool", None),
+        BlockMaterial::Leaves => (blocks::LEAVES_TEMPLATE, Some("hoe")),
     }
 }
 
@@ -1165,7 +1218,7 @@ impl Checked {
                         ToolLevel::Diamond => 3,
                     },
                     requires_tool: level != ToolLevel::Hand,
-                    loot: if matches!(b.drops, BlockDrops::Nothing) && drops_when(b).is_empty() { "" } else { keep(loot_name(id)) },
+                    loot: if drops_of(b).is_empty() && drops_when(b).is_empty() && !b.decays { "" } else { keep(loot_name(id)) },
                     turn: turn_of(b.turns),
                     fireproof: b.fireproof,
                     look: look_of(b.look),
@@ -1180,6 +1233,8 @@ impl Checked {
                         light: g.light,
                         bone_meal: g.bone_meal,
                     }),
+                    sapling: sapling_of(b),
+                    decays: b.decays,
                     holds: b.holds.as_ref().map(holds_of),
                     keeps_data: b.keeps_data,
                     own: Box::leak(b.properties.iter().map(own_property).collect()),
@@ -1338,6 +1393,8 @@ impl Registry {
                     drops_when: drops_when(b),
                     plant: b.plant.as_ref().map(|p| (p.grows_on.clone(), p.replaceable)),
                     growth: b.growth.as_ref().map(|g| (g.property.clone(), g.one_in, g.light, g.bone_meal)),
+                    sapling: b.sapling.as_ref().map(|s| format!("{s:?}")),
+                    decays: b.decays,
                     turn,
                     emits_redstone: b.emits_redstone,
                     fireproof: b.fireproof,
@@ -1639,7 +1696,7 @@ impl Registry {
     fn loot_of(&self, b: &Block) -> Option<serde_json::Value> {
         let mut pools: Vec<serde_json::Value> = Vec::new();
         if b.drops_when.is_empty() {
-            pools.extend(self.loot_pool(b, &b.drops));
+            pools.extend(b.drops.iter().filter_map(|d| self.loot_pool(b, d)));
         }
         let both = serde_json::json!({ "condition": "minecraft:block_state_property", "block": b.id, "properties": { "type": "double" } });
         if matches!(b.shape, blocks::Shape::Door(_)) {
@@ -1649,7 +1706,7 @@ impl Registry {
                 entry["conditions"] = serde_json::json!([lower]);
             }
         }
-        if b.shape == blocks::Shape::Halves && matches!(b.drops, Drops::Itself) {
+        if b.shape == blocks::Shape::Halves && b.drops == [Drops::Itself] {
             // As vanilla's: a stack of two for two in one place, of which an explosion may take
             // some.
             for pool in &mut pools {
@@ -1680,6 +1737,18 @@ impl Registry {
                 pools.push(pool);
             }
         }
+        if b.decays && !(b.drops == [Drops::Itself] && b.drops_when.is_empty()) {
+            // As vanilla's leaves: whole for shears and Silk Touch, and what they drop otherwise.
+            let whole = serde_json::json!({ "type": "minecraft:any_of", "terms": ["minecraft:tool/can_shear", "minecraft:tool/can_silk_touch"] });
+            for pool in &mut pools {
+                let not = serde_json::json!({ "type": "minecraft:inverted", "term": whole });
+                match pool["conditions"].as_array_mut() {
+                    Some(conditions) => conditions.insert(0, not),
+                    None => pool["conditions"] = serde_json::json!([not]),
+                }
+            }
+            pools.push(serde_json::json!({ "rolls": 1.0, "bonus_rolls": 0.0, "entries": [self.loot_entry(&b.id)], "conditions": [whole] }));
+        }
         (!pools.is_empty()).then(|| serde_json::json!({ "type": "minecraft:block", "pools": pools }))
     }
 
@@ -1689,9 +1758,9 @@ impl Registry {
         Some(serde_json::json!({ "type": "minecraft:entity", "pools": pools }))
     }
 
-    /// Between so many and so many of an item, for sure.
+    /// Between so many and so many of an item, always or as often as it says.
     fn items_pool(&self, drops: &Drops) -> Option<serde_json::Value> {
-        let Drops::Items { item, min, max } = drops else { return None };
+        let Drops::Items { item, min, max, chance } = drops else { return None };
         let mut entry = self.loot_entry(item);
         let mut functions = entry["functions"].as_array().cloned().unwrap_or_default();
         if (*min, *max) != (1, 1) {
@@ -1705,13 +1774,16 @@ impl Registry {
         if !functions.is_empty() {
             entry["functions"] = functions.into();
         }
-        Some(serde_json::json!({ "rolls": 1.0, "bonus_rolls": 0.0, "entries": [entry] }))
+        let mut pool = serde_json::json!({ "rolls": 1.0, "bonus_rolls": 0.0, "entries": [entry] });
+        if let Some(chance) = chance {
+            pool["conditions"] = serde_json::json!([{ "condition": "minecraft:random_chance", "chance": chance }]);
+        }
+        Some(pool)
     }
 
     /// The part of a block's loot table for one of the things it drops.
     fn loot_pool(&self, b: &Block, drops: &Drops) -> Option<serde_json::Value> {
         Some(match drops {
-            Drops::Nothing => return None,
             // Like vanilla's blocks that drop themselves: all or nothing in an explosion.
             Drops::Itself => serde_json::json!({
                 "rolls": 1.0,
@@ -1758,6 +1830,8 @@ impl Registry {
             fireproof: b.fireproof,
             plant: b.plant.as_ref(),
             growth: b.growth.as_ref(),
+            sapling: b.sapling.as_deref(),
+            decays: b.decays,
             drops_when: &b.drops_when,
         });
         (blocks.collect(), self.items.iter().map(|it| it.behaviour.as_str()).collect())
@@ -1773,7 +1847,7 @@ struct BlockFacts<'a> {
     numbers: [u32; 2],
     light: Vec<u8>,
     needs: ToolLevel,
-    drops: &'a Drops,
+    drops: &'a [Drops],
     turn: blocks::Turn,
     emits_redstone: bool,
     look: blocks::Look,
@@ -1785,6 +1859,8 @@ struct BlockFacts<'a> {
     fireproof: bool,
     plant: Option<&'a (Vec<String>, bool)>,
     growth: Option<&'a (String, u32, u8, bool)>,
+    sapling: Option<&'a str>,
+    decays: bool,
     drops_when: &'a [DropsWhen],
 }
 
@@ -1881,7 +1957,7 @@ fn opens(b: &CustomBlock) -> blocks::Opens {
     match b.material {
         _ if b.redstone_only => blocks::Opens::Iron,
         BlockMaterial::Stone | BlockMaterial::Metal => blocks::Opens::Copper,
-        BlockMaterial::Wood | BlockMaterial::Dirt | BlockMaterial::Wool => blocks::Opens::Wood,
+        BlockMaterial::Wood | BlockMaterial::Dirt | BlockMaterial::Wool | BlockMaterial::Leaves => blocks::Opens::Wood,
     }
 }
 
@@ -1898,16 +1974,17 @@ fn door_icon(lower: &[u8], upper: &[u8]) -> Vec<u8> {
 }
 
 /// What a block drops, whatever the values of its own properties.
-fn drops_of(b: &CustomBlock) -> Drops {
+fn drops_of(b: &CustomBlock) -> Vec<Drops> {
     match &b.drops {
-        BlockDrops::Itself => Drops::Itself,
-        BlockDrops::Nothing => Drops::Nothing,
-        BlockDrops::Items(d) => some_of(d),
+        BlockDrops::Itself => vec![Drops::Itself],
+        BlockDrops::Nothing => Vec::new(),
+        BlockDrops::Items(d) => vec![some_of(d)],
+        BlockDrops::Several(list) => list.iter().map(some_of).collect(),
     }
 }
 
 pub(super) fn some_of(d: &BlockDrop) -> Drops {
-    Drops::Items { item: d.item.clone(), min: d.min, max: d.max }
+    Drops::Items { item: d.item.clone(), min: d.min, max: d.max, chance: d.chance }
 }
 
 /// What it drops with each of the values of those of its properties whose values say
@@ -1924,7 +2001,7 @@ fn drops_when(b: &CustomBlock) -> Vec<DropsWhen> {
         let said = values.iter().rev().find_map(|(_, v)| v.drops.as_ref());
         DropsWhen {
             values: values.iter().map(|(p, v)| (p.name.clone(), v.name.clone())).collect(),
-            drops: said.map_or_else(|| vec![drops_of(b)], |l| l.iter().map(some_of).collect()),
+            drops: said.map_or_else(|| drops_of(b), |l| l.iter().map(some_of).collect()),
         }
     };
     (0..sizes.iter().product()).map(with).collect()
@@ -2374,6 +2451,7 @@ fn bedrock_sound(b: &Block) -> &'static str {
         BlockMaterial::Metal => "metal",
         BlockMaterial::Dirt => "gravel",
         BlockMaterial::Wool => "cloth",
+        BlockMaterial::Leaves => "grass",
     }
 }
 
@@ -2655,6 +2733,8 @@ pub mod tests {
             waterlogs: false,
             item_texture: None,
             redstone_only: false,
+            sapling: None,
+            decays: false,
         }
     }
 
@@ -2663,7 +2743,7 @@ pub mod tests {
     }
 
     fn drop_of(item: &str, min: u8, max: u8) -> BlockDrops {
-        BlockDrops::Items(crate::plugin::BlockDrop { item: item.into(), min, max })
+        BlockDrops::Items(crate::plugin::BlockDrop { item: item.into(), min, max, chance: None })
     }
 
     /// The model every test build has, `flint_test:wheel`: a disc lying flat.
@@ -2745,7 +2825,7 @@ pub mod tests {
             };
             // A plant that grows, on sand too: its item is a picture of its seeds, a half grown
             // one drops nothing and a ripe one a harvest.
-            let drop = |item: &str, n: u8| BlockDrop { item: item.into(), min: n, max: n };
+            let drop = |item: &str, n: u8| BlockDrop { item: item.into(), min: n, max: n, chance: None };
             let herb = CustomBlock {
                 hardness: 7.0,
                 plant: Some(crate::plugin::PlantSpec {
@@ -2831,7 +2911,30 @@ pub mod tests {
             let yard_detector = flat("yard_rail_detector", "Yard Detector", BlockShape::DetectorRail);
             let yard = [yard_slab, yard_stairs, yard_door, yard_gate, yard_hatch, yard_fence, yard_wall, yard_pane];
             let yard = yard.into_iter().chain([yard_pad, yard_plate, yard_scale, yard_rail, yard_booster, yard_detector]);
-            let blocks = [planks, stone, krate, window, shaft, step, axle, herb, bin].into_iter().chain(yard);
+            // Leaves, some of which drop a shard, and a sapling that turns into the game's trees.
+            let leaves = CustomBlock {
+                material: BlockMaterial::Leaves,
+                hardness: 0.2,
+                blast_resistance: 0.2,
+                look: BlockLook::SeeThrough,
+                drops: drop_of("flint_test:shard", 1, 1),
+                properties: vec![BlockProperty { name: "persistent".into(), values: vec![value("false"), value("true")] }],
+                decays: true,
+                ..block("yew_leaves", "Yew Leaves")
+            };
+            let tree = |id: &str| vec![(PluginTree::Feature(id.into()), 1)];
+            let sapling = CustomBlock {
+                plant: Some(crate::plugin::PlantSpec { grows_on: Vec::new(), replaceable: false }),
+                sapling: Some(crate::plugin::SaplingSpec {
+                    trees: tree("minecraft:birch"),
+                    big_trees: tree("minecraft:mega_spruce"),
+                    one_in: 3,
+                    light: 9,
+                    bone_meal: true,
+                }),
+                ..block("yew_sapling", "Yew Sapling")
+            };
+            let blocks = [planks, stone, krate, window, shaft, step, axle, herb, bin].into_iter().chain(yard).chain([leaves, sapling]);
             let declared = Declared {
                 skins: vec![("flint_test".into(), crate::plugin::CustomSkin { name: "keeper".into(), picture: png(64, [120, 80, 40, 255]), slim: true })],
                 player_animations: vec![(
@@ -3430,7 +3533,7 @@ pub mod tests {
         assert!(java.iter().any(|(n, _)| n == "assets/flint_test/textures/block/crate_front.png"));
         let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
         let ways = plugin_states(&test.blocks);
-        assert_eq!(ways.len(), 34 + 6 + 80 + 160 + 32 + 32 + 324 + (4 + 2 + 16 + 20 + 24 + 24), "those with the states of vanilla's come last");
+        assert_eq!(ways.len(), 34 + 6 + 80 + 160 + 32 + 32 + 324 + (4 + 2 + 16 + 20 + 24 + 24) + 2 + 1, "those with the states of vanilla's come after the others");
         let carriers = java_blocks::carriers(bodies(&test.blocks));
         let note = carriers.iter().find(|c| c.name == java_blocks::CARRIER).unwrap();
         // (After the six states of the axle, which the note block does not carry.)
@@ -3463,7 +3566,7 @@ pub mod tests {
         }
         assert_eq!(
             leaves.into_iter().collect::<Vec<_>>(),
-            [("flint_test:block/unseen/shaft", 1), ("flint_test:block/window", 2), ("minecraft:block/spruce_leaves", 25)]
+            [("flint_test:block/unseen/shaft", 1), ("flint_test:block/window", 2), ("flint_test:block/yew_leaves", 2), ("minecraft:block/spruce_leaves", 23)]
         );
         assert_eq!(
             parsed(&java, "assets/flint_test/models/block/unseen/shaft.json"),
@@ -4066,10 +4169,10 @@ pub mod tests {
         assert_eq!(reg.items.iter().filter(|i| i.id == "gems:ore").count(), 1);
         assert!(reg.item("gems:ore").unwrap().block.is_some());
         assert_eq!(reg.block("gems:fluff").unwrap().needs, ToolLevel::Hand);
-        assert_eq!(reg.block("gems:ore").unwrap().drops, Drops::Items { item: "gems:ruby".into(), min: 1, max: 3 });
+        assert_eq!(reg.block("gems:ore").unwrap().drops, [Drops::Items { item: "gems:ruby".into(), min: 1, max: 3, chance: None }]);
         // drops that make no sense became the block itself
         for id in ["gems:odd", "gems:odder", "gems:oddest"] {
-            assert_eq!(reg.block(id).unwrap().drops, Drops::Itself, "{id}");
+            assert_eq!(reg.block(id).unwrap().drops, [Drops::Itself], "{id}");
         }
         assert!(reg.loot_table("gems:blocks/fluff").is_none());
         assert!(reg.loot_table("gems:blocks/ore").is_some());
@@ -4122,6 +4225,58 @@ pub mod tests {
         assert!(got[0].stacks_with(&reg.stack(shard, 1)), "{:?}", got[0]);
         assert_eq!((got[0].count, got[0].max_stack()), (2, 16));
     }
+
+    /// Several things can drop, some only now and then. A chance that is none is said, and the
+    /// block drops itself then.
+    #[test]
+    fn some_things_drop_now_and_then() {
+        use crate::game::loot;
+        let drop = |item: &str, chance: Option<f32>| BlockDrop { item: item.into(), min: 1, max: 1, chance };
+        let bush = |name: &str, all: Vec<BlockDrop>| ("gems".to_string(), CustomBlock { drops: BlockDrops::Several(all), ..block(name, name) });
+        let some = vec![drop("minecraft:stick", Some(0.25)), drop("minecraft:apple", Some(0.0)), drop("minecraft:coal", None)];
+        let declared = Declared { blocks: vec![bush("bush", some), bush("odd", vec![drop("minecraft:stick", Some(1.5))]), bush("bare", vec![])], ..Default::default() };
+        let reg = Registry::build(check(declared), 900).expect("content");
+        let table = reg.loot_table("gems:blocks/bush").unwrap();
+        let mut counts = BTreeMap::new();
+        for stack in (0..1000).flat_map(|_| loot::roll_json(&table, &loot::Ctx::default())) {
+            *counts.entry(stack.info().name).or_insert(0) += 1;
+        }
+        let sticks = counts.remove("stick").unwrap_or(0);
+        assert!((180..320).contains(&sticks) && counts == BTreeMap::from([("coal", 1000)]), "{sticks} sticks, {counts:?}");
+        assert_eq!(reg.block("gems:odd").unwrap().drops, [Drops::Itself]);
+        assert!(reg.block("gems:bare").unwrap().drops.is_empty() && reg.loot_table("gems:blocks/bare").is_none());
+    }
+
+    /// What a sapling and leaves have to say of themselves.
+    #[test]
+    fn saplings_and_leaves_are_checked() {
+        let tree = |id: &str, weight: u32| (PluginTree::Template(id.into()), weight);
+        let sapling = |trees: Vec<(PluginTree, u32)>, one_in: u32| CustomBlock {
+            plant: Some(crate::plugin::PlantSpec { grows_on: Vec::new(), replaceable: false }),
+            sapling: Some(crate::plugin::SaplingSpec { trees, big_trees: Vec::new(), one_in, light: 9, bone_meal: true }),
+            ..block("tree", "Tree")
+        };
+        assert_eq!(block_problem(&sapling(vec![tree("gems:tree", 1), tree("minecraft:igloo/top", 3)], 14)), None);
+        for (wrong, why) in [
+            (CustomBlock { plant: None, ..sapling(vec![tree("gems:tree", 1)], 14) }, "is a plant"),
+            (sapling(vec![], 14), "1 to 64 trees"),
+            (sapling(vec![tree("tree", 1)], 14), "no id of a tree"),
+            (sapling(vec![tree("gems:tree", 0)], 14), "how often"),
+            (sapling(vec![tree("gems:tree", 1)], 0), "at least 1"),
+        ] {
+            let said = block_problem(&wrong).unwrap_or_default();
+            assert!(said.contains(why), "{said:?} does not say {why:?}");
+        }
+        let leaves = |values: &[&str]| CustomBlock {
+            decays: true,
+            look: BlockLook::SeeThrough,
+            properties: vec![BlockProperty { name: "persistent".into(), values: values.iter().map(|v| value(v)).collect() }],
+            ..block("leaves", "Leaves")
+        };
+        assert_eq!(block_problem(&leaves(&["false", "true"])), None);
+        assert!(block_problem(&leaves(&["true", "false"])).is_some_and(|w| w.contains("persistent")));
+    }
+
     fn icon(name: &str, w: u32, h: u32, rgba: [u8; 4]) -> CustomIcon {
         let mut img = Image::new(w, h);
         for px in img.rgba.chunks_exact_mut(4) {

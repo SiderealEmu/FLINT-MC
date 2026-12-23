@@ -51,7 +51,8 @@
 //!   lava they stand in and which way it flows (`get_fluid`), and `/gems pump` brings the
 //!   water they look at to where they stand (`take_fluid`, `place_fluid`);
 //! - newly made land holds ruby ore, in the overworld's stone and in netherrack, and pillars
-//!   of ruby stand on the End's outer islands (`Content::land`); `/gems ore` tells where the
+//!   of ruby stand on the End's outer islands, and ruby trees in birch forests (`Content::land`);
+//!   those grow from ruby saplings too (`CustomBlock::sapling`, `leaves`). `/gems ore` tells where the
 //!   nearest ore in the chunk is (`read_chunk`);
 //! - `/gems note <words>` leaves a note on the block or the mob the player looks at, and
 //!   `/gems note` reads it (`set_data`, `get_data`): a pedestal, a gem crusher, a chest or a
@@ -731,6 +732,29 @@ impl Plugin for Gems {
                 include_bytes!("../assets/ruby_booster.png"),
                 include_bytes!("../assets/ruby_booster_on.png"),
             ))
+            // Ruby trees: a log that lies along what it is placed against, leaves that go away
+            // when the last log is felled (they hold on to blocks in `minecraft:logs`) and now and
+            // then drop a sapling, and the sapling, which turns into such a tree, or into a large
+            // one where four stand in a square. The trees are written as a data pack would.
+            .block(
+                CustomBlock::new("ruby_log", "Ruby Log", include_bytes!("../assets/ruby_log.png"))
+                    .top(include_bytes!("../assets/ruby_log_top.png"))
+                    .bottom(include_bytes!("../assets/ruby_log_top.png"))
+                    .turns(BlockTurn::Axis)
+                    .material(BlockMaterial::Wood),
+            )
+            .tag(TagKind::Block, "minecraft:logs", &["gems:ruby_log"])
+            .block(
+                CustomBlock::leaves("ruby_leaves", "Ruby Leaves", include_bytes!("../assets/ruby_leaves.png"))
+                    .may_drop("gems:ruby_sapling", 0.05)
+                    .may_drop(RUBY, 0.01),
+            )
+            .block(
+                CustomBlock::sapling("ruby_sapling", "Ruby Sapling", include_bytes!("../assets/ruby_sapling.png"), Tree::feature("gems:ruby_tree"))
+                    .big_tree(Tree::feature("gems:big_ruby_tree"), 1),
+            )
+            .world_file("gems/worldgen/feature/ruby_tree.json", include_str!("../assets/ruby_tree.json"))
+            .world_file("gems/worldgen/feature/big_ruby_tree.json", include_str!("../assets/big_ruby_tree.json"))
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
             .sound(CustomSound::new("chime", include_bytes!("../assets/chime.ogg")).subtitle("A gem rings").range(24).category(SoundCategory::Player))
@@ -811,6 +835,11 @@ impl Plugin for Gems {
             )
             // Ruby roses in the plains, in patches as the game's own flowers grow in.
             .land(LandAddition::surface("ruby_roses", include_str!("../assets/ruby_roses.json")).biomes(&["minecraft:plains", "minecraft:sunflower_plains"]))
+            // And ruby trees in birch forests, one now and then.
+            .land(
+                LandAddition::surface("ruby_trees", include_str!("../assets/ruby_trees.json"))
+                    .biomes(&["minecraft:birch_forest", "minecraft:old_growth_birch_forest"]),
+            )
             // Recipes, at the game's own crafting table, furnaces and stonecutter: nine
             // rubies make a block and a block makes nine rubies again; ruby ore smelts
             // into a ruby; a ruby on a stick makes the wand; a block of redstone cuts

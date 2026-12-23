@@ -259,6 +259,7 @@ async function gems(c, run, pack, eye, start) {
   await gemTaps(c, run, eye)
   await gemRose(c, run, defs, files, eye)
   await gemPlants(c, run, reg, defs, files, eye, BigInt(start.runtime_entity_id))
+  await gemTrees(c, run, reg, defs, files, eye, BigInt(start.runtime_entity_id))
   await gemCog(c, run, files, eye)
   await gemRide(c, run, eye, BigInt(start.runtime_entity_id))
   await gemSteer(c, run, eye)
@@ -1159,6 +1160,51 @@ async function gemPlants(c, run, reg, defs, files, eye, rid) {
   check('a ripe one gives rubies and seeds, at a touch', await is(crop, 'minecraft:air') && ruby && got.length === 2 && got.includes(ruby.runtime_id) && got.includes(items[1].runtime_id), short(got) + ' want ' + ruby.runtime_id + ' ' + items[1].runtime_id)
   await run('/gamemode creative'); await run('/kill @e[type=item]'); await run('/clear')
   for (const q of [rose, crop]) { await run(`/setblock ${there(q)} minecraft:air`); await run(`/setblock ${under(q)} minecraft:grass_block`) }
+}
+
+// Trees of a plugin's own (API 0.68): the leaves are blocks a hoe cuts, the sapling is a plant, and
+// bone meal makes it a tree whose blocks the player is sent under their own ids.
+async function gemTrees(c, run, reg, defs, files, eye, rid) {
+  const full = v => JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x.toString() : x)
+  const [log, leaves, sapling] = ['log', 'leaves', 'sapling'].map(n => full(defs.find(b => b.name === 'gems:ruby_' + n) || {}))
+  check('ruby logs, leaves and saplings are blocks of the plugin\'s', log.includes('minecraft:is_axe_item_destructible') && leaves.includes('minecraft:is_hoe_item_destructible') && leaves.includes('alpha_test') &&
+    sapling.includes('minecraft:geometry.cross') && ['log', 'log_top', 'leaves', 'sapling'].every(n => files[`textures/blocks/gems/ruby_${n}.png`]), leaves.slice(0, 1500))
+  const at = { x: Math.floor(eye.x) + 2, y: Math.round(eye.y - 1.62), z: Math.floor(eye.z) }
+  const box = `${at.x - 3} ${at.y} ${at.z - 3} ${at.x + 3} ${at.y + 9} ${at.z + 3}`
+  const is = async (y, block) => (await run(`/execute if block ${at.x} ${at.y + y} ${at.z} ${block}`)).some(t => t.includes('Test passed'))
+  const click = async (slot, on, y) => {
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+      transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: on, face: 1, hotbar_slot: slot.slot, hand: 'main_hand',
+        held_item: slot.item, player_pos: eye, click_pos: { x: 0.5, y, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    await sleep(250)
+  }
+  const hold = async name => {
+    await run('/clear')
+    c.got.inventory_slot = []
+    await run(`/give BedPlug ${name} 64`, 500)
+    const slot = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id !== 0).pop()
+    if (slot) c.queue('mob_equipment', { runtime_entity_id: rid, item: slot.item, slot: slot.slot, selected_slot: slot.slot, window_id: 'inventory' })
+    await sleep(200)
+    return slot
+  }
+  await run('/gamemode creative')
+  await run(`/setblock ${at.x} ${at.y - 1} ${at.z} minecraft:grass_block`)
+  const seed = await hold('gems:ruby_sapling')
+  c.got.update_block = []
+  if (seed) await click(seed, { x: at.x, y: at.y - 1, z: at.z }, 1)
+  const planted = (c.got.update_block || []).filter(p => p.position.x === at.x && p.position.y === at.y && p.position.z === at.z && p.layer === 0).map(p => p.block_runtime_id >>> 0)
+  check('a ruby sapling is planted', planted.length >= 1 && planted.every(h => h === (blockHash('gems:ruby_sapling') >>> 0)) && await is(0, 'gems:ruby_sapling'), short(planted))
+  const meal = await hold('minecraft:bone_meal')
+  c.got.update_block = []; c.got.update_subchunk_blocks = []
+  let used = 0
+  while (meal && used < 40 && await is(0, 'gems:ruby_sapling')) { await click(meal, at, 0.5); used++ }
+  await sleep(300)
+  const sent = [...(c.got.update_block || []).filter(p => p.layer === 0).map(p => ({ at: p.position, id: p.block_runtime_id >>> 0 })),
+    ...(c.got.update_subchunk_blocks || []).flatMap(p => p.blocks.map(b => ({ at: b.position, id: b.runtime_id >>> 0 })))]
+  const count = id => new Set(sent.filter(s => s.id === (id >>> 0) && Math.abs(s.at.x - at.x) <= 3 && Math.abs(s.at.z - at.z) <= 3).map(s => short(s.at))).size
+  const trunk = count(blockHashState('gems:ruby_log', 'flint:axis', 'y')), crown = count(blockHashState('gems:ruby_leaves', 'flint:persistent', 'false'))
+  check('bone meal makes it a tree of ruby logs and leaves', await is(0, 'gems:ruby_log[axis=y]') && await is(3, 'gems:ruby_log[axis=y]') && trunk >= 4 && trunk <= 6 && crown >= 20, `${used} ${trunk} ${crown} ${short(sent.slice(0, 5))}`)
+  await run(`/fill ${box} minecraft:air`); await run('/kill @e[type=item]'); await run('/clear')
 }
 
 // The ruby bow (API 0.34): the item list says it is held like a bow, and letting go of it

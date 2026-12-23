@@ -1251,13 +1251,23 @@ mod tests {
         assert_eq!((reg.block_of(shown(flooded)).name, reg.prop(shown(flooded), "waterlogged")), ("spruce_leaves", Some("true")));
         assert_ne!(shown(flooded), wet);
         assert_eq!(shown(reg.block("oak_leaves").unwrap().base), reg.block("oak_leaves").unwrap().base, "a kind that carries nothing is not touched");
-        // The pack: the shaft's first state and the window's two.
+        // The pack: the shaft's first state, the window's two, and the two of a tree's leaves.
         let all = carriers(blocks());
         let leaf = &all.iter().find(|c| c.name == "spruce_leaves").unwrap().variants;
         assert_eq!(leaf.len(), 28);
         let carried: Vec<_> = leaf.iter().filter_map(|v| Some((v.name.clone(), v.carries?))).collect();
         let k = |s: u16| s as usize - reg.vanilla_states;
-        assert_eq!(carried, [(variant(reg, shown(flooded)), k(flooded)), (variant(reg, carrier), k(shaft.base)), (variant(reg, shown(window)), k(window))]);
+        let yew = reg.block(crate::data::blocks::TEST_LEAVES).unwrap().base;
+        assert_eq!(
+            carried,
+            [
+                (variant(reg, shown(flooded)), k(flooded)),
+                (variant(reg, carrier), k(shaft.base)),
+                (variant(reg, shown(window)), k(window)),
+                (variant(reg, shown(yew)), k(yew)),
+                (variant(reg, shown(yew + 1)), k(yew + 1)),
+            ]
+        );
         assert_eq!(variant(reg, carrier), "distance=1,persistent=true,waterlogged=false");
     }
 }

@@ -83,6 +83,7 @@ fn tags(b: &Block) -> Vec<Tag> {
         BlockMaterial::Stone | BlockMaterial::Metal => out.push(text("minecraft:is_pickaxe_item_destructible")),
         BlockMaterial::Wood => out.push(text("minecraft:is_axe_item_destructible")),
         BlockMaterial::Dirt => out.push(text("minecraft:is_shovel_item_destructible")),
+        BlockMaterial::Leaves => out.push(text("minecraft:is_hoe_item_destructible")),
         BlockMaterial::Wool => {}
     }
     match b.needs {
@@ -571,7 +572,7 @@ pub(crate) mod tests {
             hardness: 0.5,
             blast_resistance: 0.5,
             needs: ToolLevel::Wood,
-            drops: content::Drops::Itself,
+            drops: vec![content::Drops::Itself],
             turn: crate::data::blocks::Turn::Fixed,
             emits_redstone: false,
             fireproof: false,
@@ -581,6 +582,8 @@ pub(crate) mod tests {
             keeps_data: false,
             plant: None,
             growth: None,
+            sapling: None,
+            decays: false,
             drops_when: Vec::new(),
             own: Vec::new(),
             waterlogs: false,
@@ -708,7 +711,7 @@ pub(crate) mod tests {
         let mut b = Vec::new();
         write_definitions(&mut b, VANILLA);
         let list = read_list(&b);
-        assert_eq!(list.len(), 125 + 23);
+        assert_eq!(list.len(), 125 + 25);
         assert_eq!(list[124].0, "minecraft:green_concrete_stairs", "vanilla's come first, untouched");
         let has = |lines: &[String], l: &str| assert!(lines.iter().any(|x| x == l), "no {l} in {lines:#?}");
         // A block that turns: a property of its own with the Java values, and a turn for
@@ -817,7 +820,7 @@ pub(crate) mod tests {
         }
         assert!(!window.iter().any(|l| l.contains("waterlogged") || l.contains("/properties/")), "{window:?}");
         let wet = ["window", "axle", "herb", "yard_fence", "yard_hatch", "yard_pane", "yard_slab", "yard_stairs", "yard_wall"].into_iter();
-        let wet: Vec<String> = wet.chain(["yard_rail", "yard_rail_booster", "yard_rail_detector"]).map(|n| format!("flint_test:{n}")).collect();
+        let wet: Vec<String> = wet.chain(["yard_rail", "yard_rail_booster", "yard_rail_detector", "yew_sapling"]).map(|n| format!("flint_test:{n}")).collect();
         assert!(list.iter().all(|(n, l)| l.iter().any(|l| l.contains("liquid_detection")) == wet.contains(n) || !n.starts_with("flint_test:")));
 
         // One drawn with a model, and a thin rod to walk against, upright until it is turned

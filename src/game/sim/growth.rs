@@ -12,7 +12,7 @@
 
 use super::update::*;
 use super::*;
-use crate::data::blocks::{flag, registry};
+use crate::data::blocks::{Sapling, Tree, flag, registry};
 use crate::world::worldgen::feature::level::{self as wl, Region};
 use crate::world::worldgen::feature::{self as wf, Features};
 use crate::world::worldgen::rand::Random;
@@ -117,6 +117,48 @@ fn place_configured(name: &str, l: &mut Region, r: &mut Random, p: wl::P) -> boo
         }
     }
 }
+
+/// A template as a tree: turned any way, with the middle of its lowest layer where the sapling
+/// is (or the four of them, `wide` 2). False when something is in its way, or it is no tree for
+/// a sapling. Its air takes nothing away.
+fn put_tree(id: &str, l: &mut Region, r: &mut Random, p: wl::P, wide: i32) -> bool {
+    use crate::world::worldgen::structure::piece::{Mirror, Rotation, rotate_state};
+    use crate::world::worldgen::structure::template;
+    let Some(t) = template::find(id) else {
+        log::warn!("a sapling cannot turn into the template {id}: there is none");
+        return false;
+    };
+    let turn = [Rotation::None, Rotation::Cw90, Rotation::Cw180, Rotation::Ccw90][r.next_int_bound(4) as usize];
+    // (A sapling's region is its chunk and those around it.)
+    if t.size.x.max(t.size.z) > TREE_WIDE {
+        log::warn!("a sapling cannot turn into the template {id}: it is {} x {} blocks wide, and {TREE_WIDE} are the most", t.size.x, t.size.z);
+        return false;
+    }
+    let far = template::transform(wl::P::new(t.size.x - 1, 0, t.size.z - 1), Mirror::None, turn, wl::P::new(0, 0, 0));
+    let start = |to: i32, at: i32| at - to.min(0) - (to.abs() + 1 - wide).div_euclid(2);
+    let (x, z) = (start(far.x, p.x), start(far.z, p.z));
+    let nothing = wl::block_index("structure_void");
+    let Some(blocks) = t.palettes.first() else { return false };
+    let blocks: Vec<(wl::P, u16)> = blocks
+        .iter()
+        .filter(|b| !is_air(b.state) && registry().block_index(b.state) != nothing)
+        .map(|b| {
+            let q = template::transform(b.pos, Mirror::None, turn, wl::P::new(0, 0, 0));
+            (wl::P::new(x + q.x, p.y + q.y, z + q.z), rotate_state(b.state, turn))
+        })
+        .collect();
+    let room = |q: wl::P| (l.min_y..l.min_y + l.height).contains(&q.y) && wf::tree::valid_tree_pos(l, q);
+    if blocks.is_empty() || !blocks.iter().all(|&(q, _)| room(q)) {
+        return false;
+    }
+    for (q, state) in blocks {
+        l.set(q, state, fl::CLIENTS | fl::KNOWN_SHAPE);
+    }
+    true
+}
+
+/// How wide a template can be that a sapling turns into.
+const TREE_WIDE: i32 = 32;
 
 // ---------- the bone meal flowers of each biome ----------
 
@@ -368,6 +410,29 @@ impl Sim {
             rr.set_seed(seed);
             remove_sapling(l, gp(p));
             place_configured(name, l, rr, gp(p))
+        })
+    }
+
+    /// A plugin's sapling turns into one of its trees, if there is room for that one; four in a
+    /// square into one of the big ones, if there are any.
+    pub(super) fn plugin_tree(&mut self, sapling: &'static Sapling, state: u16, p: P) -> bool {
+        let mut r = Random::legacy(fastrand::i64(..));
+        let square = self.two_by_two(state, p).filter(|_| !sapling.big.is_empty());
+        let (list, corner, wide) = match square {
+            Some((dx, dz)) => (sapling.big, [p[0] + dx, p[1], p[2] + dz], 2),
+            None => (sapling.trees, p, 1),
+        };
+        let Some(tree) = wf::pick_weighted(list, &mut r) else { return false };
+        let seed = r.next_long();
+        self.in_region(corner, |l, rr| {
+            rr.set_seed(seed);
+            for (ox, oz) in [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().filter(|&(ox, oz)| ox < wide && oz < wide) {
+                remove_sapling(l, gp([corner[0] + ox, corner[1], corner[2] + oz]));
+            }
+            match *tree {
+                Tree::Feature(id) => place_configured(id, l, rr, gp(corner)),
+                Tree::Template(id) => put_tree(id, l, rr, gp(corner), wide),
+            }
         })
     }
 

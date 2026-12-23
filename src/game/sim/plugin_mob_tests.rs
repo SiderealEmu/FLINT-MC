@@ -36,7 +36,7 @@ fn declared() -> Vec<(String, pl::CustomMob)> {
         look: pl::MobLook::Person(png(64, [90, 90, 110, 255])),
         attributes: vec![("minecraft:max_health".into(), 40.0), ("attack_damage".into(), 7.0)],
         data: Some(r#"{IsBaby:0b,equipment:{mainhand:{id:"minecraft:iron_sword",count:1}},drop_chances:{mainhand:0.0f}}"#.into()),
-        drops: Some(vec![pl::BlockDrop { item: "minecraft:emerald".into(), min: 2, max: 2 }]),
+        drops: Some(vec![pl::BlockDrop { item: "minecraft:emerald".into(), min: 2, max: 2, chance: None }]),
         experience: Some(12),
         burns_in_daylight: Some(false),
         sounds: pl::MobSounds { ambient: Some(String::new()), hurt: Some("entity.iron_golem.hurt".into()), death: None },
