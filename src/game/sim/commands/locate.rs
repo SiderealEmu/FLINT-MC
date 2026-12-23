@@ -274,7 +274,7 @@ fn poi_blocks(ty: &str) -> Option<Vec<u16>> {
         "weaponsmith" => all(&["grindstone"]),
         // Beds count by their head half.
         "home" => {
-            all(&named("_bed")).into_iter().filter(|&s| r.prop(s, "part") == Some("head")).collect()
+            all(&named("_bed")).into_iter().filter(|&s| r.prop(s, "part") == Some("head") && r.block_of(s).name != "straw_bed").collect()
         }
         "meeting" => all(&["bell"]),
         "beehive" => all(&["beehive"]),

@@ -51,10 +51,10 @@ fn saved(s: &Sim) -> Vec<(String, Compound)> {
 }
 
 const SUMMONS: [&str; 4] = [
-    r#"summon item 4.5 -60 4.5 {Tags:["a"],NoGravity:1b,Item:{id:"minecraft:diamond_sword",count:1,components:{"minecraft:damage":7}},Age:-32768,PickupDelay:32767s,Health:3s,CustomName:"Prize",CustomNameVisible:1b,Glowing:1b,Silent:1b,data:{x:5},Owner:[I;1,2,3,4],Thrower:[I;5,6,7,8],Fire:-20s,TicksFrozen:3}"#,
+    r#"summon item 4.5 -60 4.5 {Tags:["a"],NoGravity:1b,Item:{id:"minecraft:diamond_sword",count:1,components:{"minecraft:damage":7}},Age:-32768,PickupDelay:32767s,Health:3s,CustomName:"Prize",CustomNameVisible:1b,Glowing:1b,Silent:1b,data:{x:5},Owner:[I;1,2,3,4],Thrower:[I;5,6,7,8],Fire:-20s,Air:250s,TicksFrozen:3}"#,
     r#"summon experience_orb 40.5 -60 4.5 {Tags:["b"],NoGravity:1b,Value:17s,Count:3,Age:-30000s,Invulnerable:1b}"#,
     r#"summon falling_block 4.5 -40 40.5 {Tags:["c"],NoGravity:1b,BlockState:{id:"minecraft:chest",properties:{facing:"west"}},Time:-20000,DropItem:0b,CancelDrop:1b,HurtEntities:1b,FallHurtAmount:2.5f,FallHurtMax:12,TileEntityData:{CustomName:"Loot"}}"#,
-    r#"summon tnt 40.5 -40 40.5 {Tags:["d"],NoGravity:1b,fuse:20000s,block_state:"minecraft:stone",explosion_power:1.5f,owner:[I;9,10,11,12],PortalCooldown:9000}"#,
+    r#"summon tnt 40.5 -40 40.5 {Tags:["d"],NoGravity:1b,fuse:20000s,block_state:"minecraft:stone",explosion_power:1.5f,owner:[I;9,10,11,12],PortalCooldown:9000,Air:-7s}"#,
 ];
 
 #[test]
@@ -345,4 +345,26 @@ fn what_the_dead_dropped_waits_for_them() {
     s.players.get_mut(&id).unwrap().death_ticks = 20;
     assert!(s.ticking_entities().is_empty());
     assert!(!s.chunk_ticks(crate::world::ChunkPos { x: 0, z: 0 }));
+}
+
+/// `/summon`, `/setblock` and `/data` read what was typed and write it their own way; what is no
+/// such thing is gone.
+#[test]
+fn typed_data_is_written_as_vanilla_writes_it() {
+    let mut s = sim("typed_data");
+    join(&mut s, [8.5, -60.0, 8.5]);
+    let get = |s: &mut Sim, what: &str| cmd(s, &format!("data get {what}"));
+    cmd(&mut s, r##"summon pig 4.5 -60 4.5 {Tags:["p"],CustomName:{text:"a",color:"#ff00aa"},Passengers:[{id:"minecraft:cow",Tags:["c"],CustomName:{text:"b"}}]}"##);
+    assert!(get(&mut s, "entity @e[tag=p,limit=1] CustomName").contains("#FF00AA"));
+    assert!(get(&mut s, "entity @e[tag=c,limit=1] CustomName").ends_with(r#""b""#));
+    cmd(&mut s, r##"setblock 5 -60 5 chest{CustomName:{text:"a",color:"#ff00aa"}}"##);
+    assert!(get(&mut s, "block 5 -60 5 CustomName").contains("#FF00AA"));
+    cmd(&mut s, r#"setblock 6 -60 5 decorated_pot{sherds:["minecraft:brick"]}"#);
+    assert!(!get(&mut s, "block 6 -60 5").contains("sherds"));
+    cmd(&mut s, r#"setblock 6 -60 6 decorated_pot{sherds:{front:"minecraft:angler_pottery_sherd"}}"#);
+    assert!(get(&mut s, "block 6 -60 6").contains("angler_pottery_sherd"));
+    // A zombie villager on its way to be cured is strong, and weak no more.
+    cmd(&mut s, r#"summon zombie_villager 7.5 -60 4.5 {Tags:["z"],ConversionTime:900,active_effects:[{id:"minecraft:weakness",duration:99}]}"#);
+    let z = get(&mut s, "entity @e[tag=z,limit=1]");
+    assert!(z.contains("effect.strength") && !z.contains("weakness"), "{z}");
 }
