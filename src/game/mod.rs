@@ -52,6 +52,7 @@ pub mod machine;
 pub mod map;
 pub mod menu;
 pub mod mirage;
+pub mod shade;
 pub mod mob;
 pub mod particle;
 pub mod physics;
@@ -435,8 +436,9 @@ pub enum Event {
     /// Players that moved this tick (Bedrock viewers), and what Java viewers are sent about
     /// players this tick (`mob::track::PlayerTracker`: moves relative to a shared base).
     /// `wire` is the Java packets for `java`, made once by the first Java connection and
-    /// copied by the rest (every viewer is sent the same bytes).
-    Moves { moved: Vec<MoveUpdate>, java: Vec<mob::track::MobUpdate>, wire: std::sync::OnceLock<Wire> },
+    /// copied by the rest (every viewer is sent the same bytes). `bedrock` is the Bedrock
+    /// packets for `moved`, made by the first Bedrock connection.
+    Moves { moved: Vec<MoveUpdate>, java: Vec<mob::track::MobUpdate>, wire: std::sync::OnceLock<Wire>, bedrock: std::sync::OnceLock<crate::net::pieces::Pieces> },
     /// A chat line, already formatted as plain text.
     Chat(Arc<str>),
     /// `layer`: the spot held water before or holds it now inside another block, so a
@@ -448,6 +450,8 @@ pub enum Event {
     /// Blocks this player is shown in place of the real ones from now on, whatever becomes of
     /// those (None: no longer; the real one follows). In the dimension they are in.
     Mirages(Arc<[([i32; 3], Option<u16>)]>),
+    /// A moving structure as blocks, for those too far away to see its entities.
+    Shade(shade::Shade),
     /// Block light as the server worked it out, for clients that cannot work it out
     /// themselves (`Sim::plugin_glow_keep`): chunks, each with the lowest and the highest
     /// block height whose light is to be sent again.

@@ -3274,7 +3274,12 @@ mod tests {
                 let mut got = Vec::new();
                 for (i, u) in list.iter().enumerate() {
                     match shared.entry(i) {
-                        Entry::Packet { start, len, .. } if together.follow(u) => got.push(&shared.packet(start, len)[2..]),
+                        Entry::Packet(n) if together.follow(u) => {
+                            let mut packet = Vec::new();
+                            shared.packets.copy(&[n], &mut packet);
+                            // (Its length and its id are a byte each.)
+                            got.push(packet.split_off(2));
+                        }
                         Entry::Along if matches!(u, MobUpdate::Head { head_yaw, .. } if together.faces(*head_yaw)) => along += 1,
                         _ => {
                             own_way += 1;
@@ -3284,7 +3289,7 @@ mod tests {
                 }
                 if let Some(last) = got.last() {
                     let name = types::get(kind).name;
-                    assert_eq!((got.len(), *last), (1, &each.last().unwrap().1[..]), "{name} in round {round}");
+                    assert_eq!((got.len(), last), (1, &each.last().unwrap().1), "{name} in round {round}");
                     told += 1;
                 }
                 let stands = |s: &Shown| (s.pos, [s.yaw, s.pitch, s.head_yaw].map(byte_angle));

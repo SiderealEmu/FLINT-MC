@@ -1,0 +1,254 @@
+//! What moving structures look like from afar (`game::shade`). Every second or so the game looks
+//! where the blocks of each stand, as near as blocks can stand to that, and tells the players of
+//! the level, whose connections show it to those who do not have the structure's entities. A
+//! structure whose chunk is put away stays in sight where it was last: that is kept in the
+//! world's folder too (`data/minecraft/flint_structures.dat`).
+
+use super::mobs::Watcher;
+use super::*;
+use crate::game::mob::decor::moving;
+use crate::game::shade::{Cells, Shade, order};
+use crate::nbt::{Compound, Tag};
+use crate::world::chunk::{palette_entry, state_tag};
+use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
+
+/// How many ticks pass before a structure that moves is looked at again...
+const EVERY: u64 = 20;
+/// ...and one of more than so many blocks.
+const EVERY_BIG: u64 = 40;
+const BIG: usize = 500;
+/// Bedrock clients are sent a structure's entities when one of its blocks is this near (they draw
+/// none that is further away), and lose them this much further out.
+const BEDROCK_NEAR: f64 = 80.0;
+const BEDROCK_SLACK: f64 = 16.0;
+/// A structure that is not in its chunk when that has been in the world for so many ticks is gone.
+const LOST: u32 = 200;
+const FILE: &str = "flint_structures";
+
+#[derive(Default)]
+pub(super) struct Shades {
+    known: BTreeMap<Uuid, Known>,
+    /// What each player was told: how each structure looks (`Known::stamp`), and whether they
+    /// have its entities.
+    told: FxHashMap<i32, BTreeMap<Uuid, (u64, bool)>>,
+    stamps: u64,
+    /// The file was read.
+    read: bool,
+    /// The file is behind.
+    dirty: bool,
+}
+
+struct Known {
+    cells: Cells,
+    /// The lowest and highest x and z of those.
+    room: [i32; 4],
+    stamp: u64,
+    /// The chunk it is saved with.
+    chunk: (i32, i32),
+    /// Its number, while it is in the world.
+    id: Option<i32>,
+    /// What it was like when it was looked at (`Moving::version`), and when.
+    version: u64,
+    looked: u64,
+    /// Ticks it was missed in its chunk.
+    missed: u32,
+    only: Option<Arc<[Uuid]>>,
+    unsaved: bool,
+}
+
+fn room(cells: &Cells) -> [i32; 4] {
+    cells.iter().fold([i32::MAX, i32::MAX, i32::MIN, i32::MIN], |[x0, z0, x1, z1], ([x, _, z], _)| [x0.min(*x), z0.min(*z), x1.max(*x), z1.max(*z)])
+}
+
+impl Shades {
+    /// A structure is no more.
+    pub fn gone(&mut self, id: Uuid) {
+        self.dirty |= self.known.remove(&id).is_some();
+    }
+
+    #[cfg(test)]
+    pub fn knows(&self, id: Uuid) -> bool {
+        self.known.contains_key(&id)
+    }
+
+    /// A player left the level.
+    pub fn forget(&mut self, player: i32) {
+        self.told.remove(&player);
+    }
+
+    /// The structures too far away for this Bedrock player to see their entities, of which they
+    /// have those in `seen`.
+    pub fn beyond(&self, w: &Watcher, seen: &[i32]) -> impl Iterator<Item = i32> {
+        self.known.values().filter_map(move |k| {
+            let id = k.id?;
+            let [x0, z0, x1, z1] = k.room.map(f64::from);
+            let (dx, dz) = (w.pos[0] - w.pos[0].clamp(x0, x1 + 1.0), w.pos[2] - w.pos[2].clamp(z0, z1 + 1.0));
+            let slack = if seen.binary_search(&id).is_ok() { BEDROCK_SLACK } else { 0.0 };
+            (dx.hypot(dz) > BEDROCK_NEAR + slack).then_some(id)
+        })
+    }
+
+    fn save(&self) -> Compound {
+        let one = |(id, k): (&Uuid, &Known)| {
+            let mut c = Compound::new();
+            let (hi, lo) = id.as_u64_pair();
+            c.insert("id", Tag::IntArray([hi >> 32, hi, lo >> 32, lo].map(|v| v as u32 as i32).to_vec()));
+            c.insert("chunk", Tag::IntArray(vec![k.chunk.0, k.chunk.1]));
+            let mut palette: Vec<u16> = k.cells.iter().map(|c| c.1).collect();
+            palette.sort_unstable();
+            palette.dedup();
+            let cells = k.cells.iter().flat_map(|(p, s)| [p[0], p[1], p[2], palette.binary_search(s).unwrap_or(0) as i32]).collect();
+            c.insert("cells", Tag::IntArray(cells));
+            c.insert("palette", Tag::List(TAG_COMPOUND, palette.into_iter().map(|s| Tag::Compound(entry(s))).collect()));
+            if let Some(only) = &k.only {
+                mob::save::save_seen_by(&mut c, Some(only));
+            }
+            Tag::Compound(c)
+        };
+        let mut data = Compound::new();
+        data.insert("structures", Tag::List(TAG_COMPOUND, self.known.iter().filter(|(_, k)| !k.unsaved).map(one).collect()));
+        data
+    }
+
+    fn load(&mut self, data: &Compound) {
+        let Some(Tag::List(_, list)) = data.get("structures") else { return };
+        for c in list.iter().filter_map(Tag::as_compound) {
+            let (Some(Tag::IntArray(id)), Some(Tag::IntArray(chunk)), Some(Tag::IntArray(cells)), Some(Tag::List(_, palette))) =
+                (c.get("id"), c.get("chunk"), c.get("cells"), c.get("palette"))
+            else {
+                continue;
+            };
+            let (&[a, b, x, y], &[cx, cz]) = (id.as_slice(), chunk.as_slice()) else { continue };
+            let id = Uuid::from_u64_pair((a as u32 as u64) << 32 | b as u32 as u64, (x as u32 as u64) << 32 | y as u32 as u64);
+            // (Blocks of a plugin that is not here are left out until the structure is looked at.)
+            let states: Vec<Option<u16>> = palette.iter().map(|t| palette_entry(t.as_compound()?.get("block")?)).collect();
+            let mut cells: Vec<_> = cells.chunks_exact(4).filter_map(|c| Some(([c[0], c[1], c[2]], (*states.get(c[3] as usize)?)?))).collect();
+            cells.sort_by(|a, b| order(&a.0, &b.0));
+            let cells: Cells = cells.into();
+            self.stamps += 1;
+            let k = Known {
+                room: room(&cells),
+                cells,
+                stamp: self.stamps,
+                chunk: (cx, cz),
+                id: None,
+                version: 0,
+                looked: 0,
+                missed: 0,
+                only: mob::save::read_seen_by(c),
+                unsaved: false,
+            };
+            self.known.entry(id).or_insert(k);
+        }
+    }
+}
+
+const TAG_COMPOUND: u8 = 10;
+
+/// (A list holds one kind of tag, and states come as names or as compounds.)
+fn entry(state: u16) -> Compound {
+    let mut c = Compound::new();
+    c.insert("block", state_tag(state));
+    c
+}
+
+impl Sim {
+    /// Look at the structures again and tell the players what they look like from afar.
+    pub(super) fn shade_structures(&mut self, players: &[Watcher]) {
+        let mut shades = std::mem::take(&mut self.mobs.shades);
+        if !shades.read {
+            shades.read = true;
+            if let Ok(root) = crate::world::read_gzip_nbt(&self.dim().folder(&self.world.dir).join(format!("data/minecraft/{FILE}.dat"))) {
+                shades.load(root.compound("data").unwrap_or(&root));
+            }
+        }
+        if !self.mobs.moving.is_empty() || !shades.known.is_empty() || shades.told.values().any(|t| !t.is_empty()) {
+            self.look_at_structures(&mut shades);
+            self.tell_shades(&mut shades, players);
+        }
+        self.mobs.shades = shades;
+    }
+
+    fn look_at_structures(&mut self, shades: &mut Shades) {
+        let now = self.tick;
+        for id in self.mobs.moving.keys() {
+            let Some(m) = self.mobs.list.get(id).filter(|m| !m.removed) else { continue };
+            let Some(s) = moving::of(m) else { continue };
+            let chunk = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
+            if let Some(k) = shades.known.get_mut(&m.uuid)
+                && (k.chunk, &k.only, k.unsaved) != (chunk, &m.seen_by, m.unsaved)
+            {
+                (k.chunk, k.only, k.unsaved) = (chunk, m.seen_by.clone(), m.unsaved);
+                shades.dirty = true;
+            }
+            let was = shades.known.get(&m.uuid);
+            // Its place, its turn and its blocks all count in `version`.
+            let same = was.is_some_and(|k| k.id == Some(*id) && k.version == s.version);
+            let soon = was.is_some_and(|k| k.id == Some(*id) && now.wrapping_sub(k.looked) < if k.cells.len() > BIG { EVERY_BIG } else { EVERY });
+            if same || soon {
+                continue;
+            }
+            let mut cells = moving::seen_on_grid(m);
+            cells.sort_by(|a, b| order(&a.0, &b.0));
+            cells.dedup_by_key(|c| c.0);
+            let (cells, stamp) = match was {
+                Some(k) if *k.cells == cells[..] => (k.cells.clone(), k.stamp),
+                _ => {
+                    shades.stamps += 1;
+                    shades.dirty = true;
+                    (cells.into(), shades.stamps)
+                }
+            };
+            let (version, only, unsaved) = (s.version, m.seen_by.clone(), m.unsaved);
+            let k = Known { room: room(&cells), cells, stamp, chunk, id: Some(*id), version, looked: now, missed: 0, only, unsaved };
+            shades.known.insert(m.uuid, k);
+        }
+        // Those that are not in the world: put away with their chunk, or lost.
+        shades.known.retain(|_, k| {
+            if k.id.is_some_and(|id| self.mobs.list.contains_key(&id)) {
+                return true;
+            }
+            k.id = None;
+            k.missed = if self.entities_loaded(k.chunk) { k.missed + 1 } else { 0 };
+            let stays = !k.unsaved && k.missed < LOST;
+            shades.dirty |= !stays;
+            stays
+        });
+    }
+
+    fn tell_shades(&self, shades: &mut Shades, players: &[Watcher]) {
+        shades.told.retain(|id, _| self.players.contains_key(id));
+        for w in players {
+            let Some(p) = self.players.get(&w.id) else { continue };
+            let told = shades.told.entry(w.id).or_default();
+            let seen = self.mobs.seen.get(&w.id);
+            let shown = |k: &Known| k.only.as_ref().is_none_or(|by| by.contains(&w.uuid));
+            told.retain(|id, _| {
+                let stays = shades.known.get(id).is_some_and(shown);
+                if !stays {
+                    p.send(Event::Shade(Shade { id: *id, cells: None, near: false }));
+                }
+                stays
+            });
+            for (id, k) in shades.known.iter().filter(|(_, k)| shown(k)) {
+                let near = k.id.is_some_and(|id| seen.is_some_and(|s| s.binary_search(&id).is_ok()));
+                if told.get(id) != Some(&(k.stamp, near)) {
+                    told.insert(*id, (k.stamp, near));
+                    p.send(Event::Shade(Shade { id: *id, cells: Some(k.cells.clone()), near }));
+                }
+            }
+        }
+    }
+
+    /// With the world's other data, for the active level.
+    pub(super) fn save_shades(&mut self) {
+        if !std::mem::take(&mut self.mobs.shades.dirty) {
+            return;
+        }
+        let data = self.mobs.shades.save();
+        if let Err(e) = crate::world::write_saved_data(&self.dim().folder(&self.world.dir), FILE, data) {
+            log::warn!("could not save where moving structures are: {e}");
+        }
+    }
+}

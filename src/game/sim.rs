@@ -256,6 +256,9 @@ mod plugin_care;
 mod plugin_items;
 mod plugin_machines;
 mod plugin_mirages;
+mod structure_shades;
+#[cfg(test)]
+mod structure_shade_tests;
 #[cfg(test)]
 mod plugin_mirage_tests;
 mod plugin_names;
@@ -1085,7 +1088,7 @@ impl Sim {
             }
         }
         if !moved.is_empty() || !java.is_empty() {
-            self.broadcast(Event::Moves { moved, java, wire: Default::default() });
+            self.broadcast(Event::Moves { moved, java, wire: Default::default(), bedrock: Default::default() });
         }
     }
 
