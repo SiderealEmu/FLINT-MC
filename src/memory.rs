@@ -42,9 +42,14 @@ pub fn rest() {
 /// The same at once, for a thread at the end of a longer piece of work.
 #[cfg(all(feature = "mimalloc", target_os = "linux"))]
 pub fn give_up_pages() {
-    // SAFETY: this is what happens at a thread's end: its pages are left to the other threads.
-    // The thread's next allocation sets it up again.
-    unsafe { libmimalloc_sys::mi_thread_done() }
+    // SAFETY: the first is what happens at a thread's end: its pages are left to the other
+    // threads. It leaves behind a pointer to what it freed, though, for mimalloc to clean up
+    // once more when the thread does end, unless it is set up again before. So that is done here,
+    // and not left to the next allocation, which may never come.
+    unsafe {
+        libmimalloc_sys::mi_thread_done();
+        libmimalloc_sys::mi_thread_init();
+    }
 }
 
 #[cfg(not(all(feature = "mimalloc", target_os = "linux")))]
@@ -169,5 +174,29 @@ mod tests {
             }
             drop(txs);
         });
+    }
+
+    /// Threads that end with nothing in between: mimalloc cleans up after them once, not twice.
+    #[test]
+    fn threads_end_after_they_rested() {
+        for _ in 0..300 {
+            std::thread::scope(|s| {
+                for _ in 0..16 {
+                    s.spawn(|| {
+                        thread_local!(static LAST: End = const { End });
+                        LAST.with(|_| ());
+                        drop(std::hint::black_box(vec![1u8; 3000]));
+                        super::give_up_pages();
+                    });
+                }
+            });
+        }
+        /// Rests when the thread's own values are dropped, after which nothing asks for memory.
+        struct End;
+        impl Drop for End {
+            fn drop(&mut self) {
+                super::give_up_pages();
+            }
+        }
     }
 }
