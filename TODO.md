@@ -277,6 +277,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Fights between two players with random weapons, enchantments, armour, shields, effects and
   stances (`tools/parity/fight_fuzz.py`): health, wear, pushes, sounds and particles as in
   vanilla; nobody is reborn sprinting; who stands on a block that is long gone is told so
+- [x] Digging any block with any tool, enchantment and effect, let go too early or given up
+  (`tools/parity/dig_fuzz.py`): the wrong tool makes nobody hungry, cracks are for those near and
+  grow as in vanilla, and one can give up from afar
 - [x] Bedrock's recipe book makes any number of stacks with one tap, as on Mojang's server
   (`bedrock_diff` script `bulkcraft`)
 - [x] What a Bedrock player may ask to move in a screen: cursed armour and locked slots of a

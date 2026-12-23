@@ -1000,12 +1000,17 @@ fn broadcast_to(players: &Players, ev: Event) {
 
 /// `PlayerList.broadcast` for sounds: Java players are only sent those they could hear, 16
 /// blocks around and further when louder (`SoundEvent.getRange`). A Bedrock client gets the
-/// sounds of all chunks it has: how far each one carries is in its own files.
+/// sounds of all chunks it has: how far each one carries is in its own files. Cracks in a
+/// block are for those less than 32 blocks away (`ServerLevel.destroyBlockProgress`).
 fn in_earshot(p: &Player, ev: &Event) -> bool {
-    let (Event::Sound { pos, volume, .. } | Event::MobSound { pos, volume, .. }) = ev else { return true };
     if p.snap.edition != super::Edition::Java {
         return true;
     }
+    if let Event::BreakProgress { by, x, y, z, stage, .. } = *ev {
+        let (dx, dy, dz) = (p.snap.pos.x - x as f64, p.snap.pos.y - y as f64, p.snap.pos.z - z as f64);
+        return stage < 0 || by == p.snap.id || dx * dx + dy * dy + dz * dz < 1024.0;
+    }
+    let (Event::Sound { pos, volume, .. } | Event::MobSound { pos, volume, .. }) = ev else { return true };
     #[cfg(test)]
     if p.all_ears {
         return true;
@@ -3001,12 +3006,15 @@ impl Sim {
         }
         let per_tick = destroy_progress(&self.world, p, state);
         let progress = per_tick * (spent + 1) as f32;
-        // (Stage 10 takes the crack away again, as -1 does.)
+        // (From stage 10 on nothing is to be seen, as with -1.)
         let through = progress >= 1.0 && (late || when_due);
-        let stage = if through { -1 } else { ((progress * 10.0) as i32).clamp(0, 10) as i8 };
+        let stage = if through && when_due { -1 } else { (progress * 10.0) as i32 as i8 };
         let Some(d) = (if late { p.late_dig.as_mut() } else { p.dig.as_mut() }) else { return };
         if stage != d.stage {
-            d.stage = stage;
+            // (`lastSentState` is one for both, so each reminds of the other's cracks.)
+            for d in p.dig.iter_mut().chain(&mut p.late_dig) {
+                d.stage = stage;
+            }
             broadcast_to(&self.players, Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
         }
         if through {
@@ -3370,7 +3378,11 @@ impl Sim {
     fn dig_side(&mut self, id: i32, action: Dig, x: i32, y: i32, z: i32, face: u8) {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.dead || p.gamemode == 3 || !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) {
+        if p.dead || p.gamemode == 3 {
+            return;
+        }
+        // (Who has gone too far away can still give up.)
+        if action != Dig::Abort && !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) {
             return;
         }
         let state = world.get_block(x, y, z);
@@ -3387,7 +3399,14 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         match action {
             Dig::Start => {
-                if registry().info(state).has(flag::AIR) || !self.plugin_block_hit(id, [x, y, z], state, face) {
+                if registry().info(state).has(flag::AIR) {
+                    // What a Java client still sees there it digs for a tick, and nothing else.
+                    if p.snap.edition == Edition::Java && p.survival_like() {
+                        self.dig_begins(id, DigState { x, y, z, start: self.tick, face, stage: 10, when_due: false }, 1);
+                    }
+                    return;
+                }
+                if !self.plugin_block_hit(id, [x, y, z], state, face) {
                     return;
                 }
                 // What does not break goes back to a Java client as it is, which knows it by
@@ -3444,16 +3463,14 @@ impl Sim {
                     }
                 } else {
                     let stage = (per_tick * 10.0) as i8;
-                    let before = p.dig.replace(DigState { x, y, z, start: self.tick, face, stage, when_due: false });
-                    if let Some(d) = before.filter(|d| java && [d.x, d.y, d.z] != [x, y, z]) {
-                        self.resend_block(id, [d.x, d.y, d.z]);
-                    }
-                    self.broadcast(Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
+                    let dig = DigState { x, y, z, start: self.tick, face, stage, when_due: false };
+                    self.dig_begins(id, dig, (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16);
                 }
             }
             Dig::Abort => {
-                if let Some(d) = p.dig.take() {
-                    self.broadcast(Event::BreakProgress { by: id, x: d.x, y: d.y, z: d.z, stage: -1, ticks: 0 });
+                let other = p.dig.take().map(|d| [d.x, d.y, d.z]).filter(|&d| d != [x, y, z]);
+                for [x, y, z] in other.into_iter().chain([[x, y, z]]) {
+                    self.broadcast(Event::BreakProgress { by: id, x, y, z, stage: -1, ticks: 0 });
                 }
             }
             Dig::WhenDue => {
@@ -3489,6 +3506,20 @@ impl Sim {
         }
     }
 
+    /// The digging of a block that takes a while begins, in place of any other: `ticks` in all.
+    fn dig_begins(&mut self, id: i32, dig: DigState, ticks: u16) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let (x, y, z, stage, java) = (dig.x, dig.y, dig.z, dig.stage, p.snap.edition == Edition::Java);
+        let before = p.dig.replace(dig);
+        if let Some(late) = p.late_dig.as_mut() {
+            late.stage = stage;
+        }
+        if let Some(d) = before.filter(|d| java && [d.x, d.y, d.z] != [x, y, z]) {
+            self.resend_block(id, [d.x, d.y, d.z]);
+        }
+        self.broadcast(Event::BreakProgress { by: id, x, y, z, stage, ticks });
+    }
+
     /// A player breaks a block: drops, experience, tool wear, hunger.
     fn destroy_block(&mut self, id: i32, x: i32, y: i32, z: i32) {
         let world = self.world.clone();
@@ -3521,7 +3552,10 @@ impl Sim {
         let harvest = !reg.info(state).has(flag::REQUIRES_TOOL) || tool.tool().is_some_and(|t| t.correct_for_drops(block));
         let hardness = reg.info(state).hardness;
         if survival {
-            p.add_exhaustion(0.005);
+            // (`Block.playerDestroy`: only what is broken with the right tool.)
+            if harvest {
+                p.add_exhaustion(0.005);
+            }
             // (`ShearsItem.mineBlock`: shears wear on flowers and vines too.)
             let blunts = if tool.info().class == "ShearsItem" { !items::tags().block("fire").is_some_and(|t| t.contains(block)) } else { hardness != 0.0 };
             if blunts {
@@ -5330,9 +5364,8 @@ fn destroy_progress(world: &World, p: &Player, state: u16) -> f32 {
     if hardness < 0.0 {
         return 0.0;
     }
-    if hardness == 0.0 {
-        return 1.0;
-    }
+    // (What has no hardness breaks at once, infinitely fast; but not for somebody whose speed is
+    // nothing: 0 / 0 is never enough.)
     let block = reg.block_index(state);
     let tool = p.inv.held();
     let t = tool.tool();

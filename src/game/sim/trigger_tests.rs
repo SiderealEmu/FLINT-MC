@@ -62,7 +62,7 @@ impl Watched {
     }
 }
 
-fn run(s: &mut Sim, c: &str) -> String {
+pub(super) fn run(s: &mut Sim, c: &str) -> String {
     s.console_command(c, false).join("\n")
 }
 
@@ -344,5 +344,6 @@ fn who_stands_on_a_ghost_block_is_told() {
         s.moved(p, Pos { x: at.x + 0.1, on_ground: true, ..at });
         std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(**e, Event::BlockChanged { y: -51, .. })).count()
     };
-    assert_eq!([told(&mut s, 210), told(&mut s, 2), told(&mut s, 200)], [1, 0, 1]);
+    // (The third step ends above two blocks.)
+    assert_eq!([told(&mut s, 210), told(&mut s, 2), told(&mut s, 200)], [1, 0, 2]);
 }

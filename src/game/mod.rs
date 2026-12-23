@@ -501,8 +501,8 @@ pub enum Event {
     SwingFor { id: i32, source: &'static str, own: bool },
     /// Block break particles and sound, for everyone but the breaker.
     BlockBroken { by: i32, x: i32, y: i32, z: i32, state: u16 },
-    /// Crack overlay (0..=9, or -1 to clear) on a block someone is mining.
-    /// Crack overlay stage 0..9 (-1 clears it); `ticks` is the expected total break time.
+    /// Cracks on a block someone is mining: stage 0 to 9, anything else for none (vanilla
+    /// counts on past 9); `ticks` is the expected total break time.
     BreakProgress { by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16 },
     /// A falling block became a block here: Java draws it until its chunk is built anew, or
     /// there would be nothing for a moment.
