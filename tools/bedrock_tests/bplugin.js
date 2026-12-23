@@ -3417,6 +3417,50 @@ async function worlds(c, run) {
   check('whoever is in a world that goes lands at the spawn', short(g.ways) === '[2,0]' && await inWorld('minecraft:overworld'), short(g))
 }
 
+// Names and texts in each player's own language (API 0.78), with the tongues plugin: what the pack
+// holds for the game's languages, and a second player whose game is in German.
+async function tongues(c, run, pack, eye) {
+  const files = unzip(Buffer.concat(pack.chunks.map(p => Buffer.from(p.payload))))
+  const lines = l => String(files[`texts/${l}.lang`] || '').split('\n')
+  let listed = []
+  try { listed = JSON.parse(files['texts/languages.json']) } catch (e) { console.log('ERR languages', e.message) }
+  const has = [['en_US', 'item.tongues:phrasebook.name=Phrasebook'], ['de_DE', 'item.tongues:phrasebook.name=Sprachführer'], ['de_DE', 'tile.tongues:talking_stone.name=Sprechender Stein'],
+    ['es_MX', 'tile.tongues:talking_stone.name=Piedra parlante'], ['ja_JP', 'item.tongues:phrasebook.name=Phrasebook']].filter(([l, t]) => !lines(l).includes(t))
+  check('the pack names a plugin\'s things in each of the game\'s languages', listed.length === 29 && listed.every(l => files[`texts/${l}.lang`]) && !has.length, short([listed.length, has]))
+  const shown = x => { const e = (((x.got.item_registry || [])[0] || {}).itemstates || []).find(i => i.name === 'tongues:phrasebook'); return e ? JSON.stringify(e.nbt, (k, v) => typeof v === 'bigint' ? String(v) : v).replace(/^.*"minecraft:display_name":/, '').slice(0, 120) : '' }
+  check('the list of items has their names', /"Phrasebook"/.test(shown(c)), shown(c))
+
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  await run('/gamemode creative'); await run(`/fill ${fx - 3} ${fy} ${fz - 3} ${fx + 3} ${fy + 3} ${fz + 4} air`)
+  const d = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'BedDe', raknetBackend: 'jsp-raknet', version: '1.26.70', skinData: { LanguageCode: 'de_DE' } })
+  d.got = {}
+  d.on('error', e => console.log('ERR', e && e.message))
+  d.on('packet', des => { const n = des.data.name; (d.got[n] = d.got[n] || []).push(des.data.params) })
+  await new Promise(ok => d.once('spawn', ok))
+  await sleep(1200)
+  const heard = () => (d.got.text || []).map(t => t.message)
+  check('a player whose game is in German is welcomed in German', heard().includes('§aWillkommen, BedDe!'), short(heard()))
+  check('and has items called in German', /"Sprachführer"/.test(shown(d)), shown(d))
+
+  await run(`/tp BedDe ${fx + 0.5} ${fy} ${fz + 0.5} 0 60`, 500); await run(`/setblock ${fx} ${fy} ${fz + 1} tongues:talking_stone`)
+  await run('/item replace entity BedDe hotbar.0 with tongues:phrasebook', 500)
+  const at = { x: fx + 0.5, y: fy + 1.62, z: fz + 0.5 }
+  for (let i = 0; i < 6; i++) { input(d, at, { pitch: 60, yaw: 0, head_yaw: 0 }); await sleep(50) }
+  const what = async (...language) => {
+    d.got.text = []
+    d.queue('command_request', { command: ['/what', ...language].join(' '), origin: { type: 'player', uuid: '00000000-0000-0000-0000-000000000000', request_id: '', player_entity_id: 0n }, internal: false, version: '1' })
+    await sleep(400)
+    return heard()
+  }
+  let r = await what()
+  check('/what names a plugin\'s item and block in German', short(r) === short(['In deiner Hand: §bSprachführer', 'Vor dir: §bSprechender Stein']), short(r))
+  await run(`/setblock ${fx} ${fy} ${fz + 1} minecraft:crafting_table`)
+  for (let i = 0; i < 40; i++) { r = await what(); if (r.some(t => t.includes('Werkbank'))) break }
+  check('and the game\'s own block as Mojang does', short(r) === short(['In deiner Hand: §bSprachführer', 'Vor dir: §bWerkbank']), short(r))
+  d.close()
+  await sleep(300)
+}
+
 async function main() {
   fs.appendFileSync(consoleFile, 'deop BedPlug\n') // a clean start after an earlier run
   await sleep(300)
@@ -3595,6 +3639,7 @@ async function main() {
   if (has('runes')) await runes(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('vats')) await vats(c, run, pack, eye, start)
   if (has('rigging')) await rigging(c, run, pack, eye, start)
+  if (has('tongues')) await tongues(c, run, pack, eye)
   if (has('bakery')) await care(c, run, cmds)
 
   report()

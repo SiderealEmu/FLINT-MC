@@ -1,0 +1,14 @@
+[package]
+name = "tongues"
+version = "0.1.0"
+edition = "2024"
+description = "Speaks to all players in their own language: names of its own things, texts, and what the game calls something"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }

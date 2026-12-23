@@ -68,11 +68,12 @@ pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, AmountOutcome, ArmMotion, ArmMotionKind, AttributeChange, BedBlock, BlockClick, BlockSounds, Blow, Border, BorderMove,
     Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome, EnchantmentAttribute,
     EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause, HealOutcome, HeldPose,
-    HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting, MachineOutcome, Made, MadeOutcome,
-    MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove,
-    PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot,
-    ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind,
-    Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
+    HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, LanguageTexts, LayeredOre, Leftover, LightLevel, LookSetting, MachineOutcome,
+    Made, MadeOutcome, MenuKeeping, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, OreBed, PackEdition,
+    PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace,
+    ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks,
+    StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+    WorldGround,
 };
 
 impl BlockSounds {
@@ -170,9 +171,9 @@ pub mod prelude {
     pub use crate::{
         AmountOutcome, ArmMotionKind, AttributeChange, BlockClick, Blow, Border, Click, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome,
         EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause, HealOutcome, HeldPose,
-        HeldSpec, ItemTraits, ItemUse, Leftover, MachineOutcome, Made, MadeOutcome, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective,
-        Onlookers, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Rarity, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot,
-        SkinParts, SlotChange, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing,
+        HeldSpec, ItemTraits, ItemUse, Leftover, MachineOutcome, Made, MadeOutcome, MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin,
+        Objective, Onlookers, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Rarity, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList,
+        Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing,
         TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
@@ -1430,6 +1431,20 @@ impl Player {
     pub fn send_message(&self, message: &str) {
         server::send_message(self.id, message)
     }
+    /// The language of their game as Minecraft Java names it: `en_us`, `de_de`.
+    pub fn language(&self) -> String {
+        server::player_language(self.id)
+    }
+    /// One of the plugin's texts ([`Content::language`]) or the game's in their language, with
+    /// what stands for its `%s`. The key itself if there is no such text.
+    pub fn translate(&self, key: &str, args: &[&str]) -> String {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        server::translate(key, &args, &self.language()).unwrap_or_else(|| key.to_string())
+    }
+    /// Send them such a text.
+    pub fn send_translated(&self, key: &str, args: &[&str]) {
+        self.send_message(&self.translate(key, args))
+    }
     /// Send them a chat line of several pieces, some of which can be clicked on.
     pub fn send_parts(&self, parts: &[MessagePart]) -> Result<(), String> {
         server::send_parts(self.id, parts)
@@ -1802,7 +1817,7 @@ impl Entity {
 impl Content {
     /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land`,
     /// `world_file`, `tag`, `sound`, `mob`, `enchantment`, `java_file`, `bedrock_file`, `look`,
-    /// `player_animations` and `skin`.
+    /// `player_animations`, `skin` and `language`.
     pub fn new() -> Content {
         Content {
             items: Vec::new(),
@@ -1821,6 +1836,7 @@ impl Content {
             player_animations: Vec::new(),
             skins: Vec::new(),
             enchantments: Vec::new(),
+            languages: Vec::new(),
         }
     }
     /// A file in the resource pack of Java players, by its path below `assets/`
@@ -1856,6 +1872,14 @@ impl Content {
     /// An enchantment for items, the game's and plugins'.
     pub fn enchantment(mut self, enchantment: CustomEnchantment) -> Content {
         self.enchantments.push(enchantment);
+        self
+    }
+    /// Names of what the plugin adds and texts of its own in a language (`de_de`): a JSON object
+    /// with a text for each key, best a file of its own (`include_str!("../lang/de_de.json")`).
+    /// The names have the keys `item.<name>`, `block.<name>`, `entity.<name>` and
+    /// `enchantment.<name>`; [`Player::translate`] finds the others.
+    pub fn language(mut self, language: &str, texts: &str) -> Content {
+        self.languages.push(LanguageTexts { language: language.into(), texts: texts.into() });
         self
     }
     /// A data pack file, by its path below `data/` (`gems/worldgen/biome/cave.json`). It
@@ -4021,6 +4045,10 @@ impl ItemStack {
     pub fn components(mut self, snbt: &str) -> ItemStack {
         self.components = Some(snbt.to_string());
         self
+    }
+    /// What players read as its name in a language: the one it was given, or its item's.
+    pub fn name_in(&self, language: &str) -> String {
+        server::stack_name(self, language)
     }
     /// The level of an enchantment on this item (0: none).
     pub fn enchantment(&self, id: &str) -> u8 {

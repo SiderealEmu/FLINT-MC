@@ -978,7 +978,10 @@ fn plain_item_name(stack: &ItemStack) -> Text {
         "compass" if stack.component("lodestone_tracker").is_some() => return Text::key("item.minecraft.lodestone_compass"),
         _ => {}
     }
-    stack.whole("item_name").map_or_else(Text::empty, |n| Text(n.into_owned()))
+    let Some(name) = stack.whole("item_name") else { return Text::empty() };
+    // (Of a plugin's item, in each reader's language.)
+    let own = crate::plugin::content::get().and_then(|c| c.java_name(stack, &name));
+    Text(own.unwrap_or_else(|| name.into_owned()))
 }
 
 /// The translation key of an item (`block.minecraft.stone` or `item.minecraft.diamond`).
@@ -1028,7 +1031,10 @@ fn world_limited(sel: &Selector) -> bool {
 pub(in crate::game::sim) fn mob_name(m: &mob::Mob) -> Text {
     match &m.custom_name {
         Some(n) => Text((**n).clone()),
-        None if m.own.is_some() => Text::plain(m.own.map_or("", |o| o.display.as_str())),
+        None if m.own.is_some() => match (m.own, crate::plugin::content::get()) {
+            (Some(o), Some(c)) => c.names.shown("entity", &o.id, &o.display),
+            (o, _) => Text::plain(o.map_or("", |o| o.display.as_str())),
+        },
         // `Villager.getTypeName`: the profession's name.
         None if m.ty == mob::types_gen::id::VILLAGER => {
             let prof = mob::kinds::villager::get(m).profession as usize;

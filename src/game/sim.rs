@@ -272,6 +272,8 @@ mod plugin_drops;
 #[cfg(test)]
 mod plugin_doings_tests;
 #[cfg(test)]
+mod plugin_language_tests;
+#[cfg(test)]
 mod plugin_unnoticed_tests;
 #[cfg(test)]
 mod plugin_drop_tests;
@@ -284,6 +286,7 @@ mod structure_shades;
 mod structure_shade_tests;
 #[cfg(test)]
 mod plugin_mirage_tests;
+mod plugin_languages;
 mod plugin_names;
 mod plugin_news;
 mod plugin_perms;
@@ -809,6 +812,8 @@ struct Sim {
     /// The hidden player whose doing this is, when others are not to notice it
     /// (sim/plugin_players.rs).
     doer: Option<i32>,
+    /// The languages of those who are about to join.
+    tongues: std::collections::BTreeMap<Uuid, String>,
     /// The hand of the right click being handled, for the swing it ends in (sim/arm.rs).
     click: arm::Click,
     /// World clocks (day/night) and weather.
@@ -1047,7 +1052,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, doer: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
+        let mut sim = Sim { rules, sequences, block_answered: None, doer: None, tongues: Default::default(), click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -1282,7 +1287,8 @@ impl Sim {
             title = world.block_entity(x, y, z).and_then(|be| be.get("CustomName").cloned());
         }
         if plugins && title.is_none() {
-            title = Some(crate::nbt::Tag::String(crate::plugin::content::get().and_then(|c| c.block_at(state)).map(|b| b.display.clone()).unwrap_or_default()));
+            let named = crate::plugin::content::get().and_then(|c| Some((c, c.block_at(state)?)));
+            title = Some(named.map_or_else(|| crate::nbt::Tag::String(String::new()), |(c, b)| c.names.shown("block", &b.id, &b.display).0));
         }
         let beacon = match self.containers.get(&block).and_then(|c| c.machine.as_ref()) {
             Some(m @ super::machine::Machine::Beacon(_)) if kind == MenuKind::Beacon => {
@@ -1886,6 +1892,7 @@ impl Sim {
                     p.view = view;
                 }
             }
+            ToGame::Speaks { uuid, language } => self.speaks(uuid, language),
             ToGame::SkinLayers { id, parts, left_handed } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     let hat = |parts: u8| parts & 0x40 != 0;
@@ -2430,6 +2437,7 @@ impl Sim {
         // Same account again (reconnect after a crash): the new login wins, like vanilla, and
         // keeps the old session's unsaved state.
         let mut saved = self.away_back(uuid).or(saved);
+        let language = self.tongue(uuid);
         let stale: Vec<i32> = self.players.all().filter(|p| p.snap.uuid == uuid || *p.snap.name == *name).map(|p| p.snap.id).collect();
         for old in stale {
             self.enter_player(old);
@@ -2473,6 +2481,7 @@ impl Sim {
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: world_spawn.yaw, pitch: world_spawn.pitch, on_ground: true };
         let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, gamemode: self.s.gamemode, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), attrs: Default::default(), dim: world_spawn.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, chat_key: None };
         let mut p = Player::new(snap, tx, self.s.gamemode);
+        p.language = language;
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
                 p.snap.pos = pos;

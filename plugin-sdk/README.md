@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.77.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.78.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
 plugins.
 
@@ -410,7 +410,7 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **Players:** `online_players`, `get_player`, `find_player`, `player_by_uuid`, `kick`,
   `teleport` (also across dimensions), `set_game_mode`, `set_health`, `set_food`,
   `add_exhaustion` (tires them, which costs hunger), `set_experience`, `give_experience`,
-  `set_frozen_ticks` (mobs too), `ping`.
+  `set_frozen_ticks` (mobs too), `ping`, `language` (see [Several languages](#several-languages)).
   `Player::looking_at(range)`, `target_block` and `target_entity` tell what they point
   at.
 - **One player at a time:** `set_flight` and `get_flight`, `hold_still`, `hide_player`, `show_player`,
@@ -3004,6 +3004,53 @@ player.set_sidebar("§6Bank", &[&format!("§f{coin} §e12")]);
 - Checked so far by reading both packs back (the font entry and file for Java, the
   glyph sheet for Bedrock). They have not been seen in a real game yet.
 
+### Several languages
+
+Give the plugin's texts in as many languages as you like, each in a file as mods have them:
+
+```json
+{
+  "item.ruby": "Rubin",
+  "block.ruby_block": "Rubinblock",
+  "entity.ruby_knight": "Rubinritter",
+  "enchantment.leap": "Sprung",
+  "welcome": "§aWillkommen, %s!"
+}
+```
+
+```rust
+fn content() -> Content {
+    Content::new()
+        .item(CustomItem::new("ruby", "Ruby", include_bytes!("../assets/ruby.png")))
+        .language("en_us", include_str!("../lang/en_us.json"))
+        .language("de_de", include_str!("../lang/de_de.json"))
+}
+
+fn on_join(&mut self, player: Player) -> Outcome {
+    player.send_translated("welcome", &[&player.name]);
+    Outcome::Allow
+}
+```
+
+- **Names** of what the plugin adds have the keys `item.<name>`, `block.<name>`, `entity.<name>`
+  and `enchantment.<name>`; `name` is the plugin's own. Every player's game shows them in its own
+  language: in inventories and chests, in death messages, in Bedrock's creative inventory.
+  (Bedrock's games are told names of blocks and items; enchantments and what stands in the chat
+  come in English there.) They are read as the server starts.
+- **Texts of its own** have any other key. `player.translate(key, args)` gives one in the
+  player's language, `player.send_translated` sends it, and `server::translate(key, args, language)`
+  takes any language. `%s` is the next argument, `%2$s` the second one. A reload takes new ones.
+- **What the game calls things:** `server::name_of(Named::Block, "minecraft:stone", "de_de")` is
+  `Stein`; there are items, blocks, kinds of entities, effects, enchantments, biomes and attributes, the
+  plugins' own too. `item.name_in(language)` is what players read as a stack's name, and
+  `translate` knows the game's own keys (`death.attack.fall`).
+- `player.language()` is `en_us`, `de_de`, `pt_br`, as Java names them, on both editions.
+- Whoever speaks another language of the same tongue (`de_at`) gets the nearest one, and
+  everybody else `en_us`, so have that one if you have any texts of your own.
+- The game's words in a language come from Mojang the first time somebody who speaks it joins (half a
+  megabyte, kept in `cache/`). Until they are there, a second or so later, they are in English; they
+  stay so if the server cannot reach Mojang.
+
 ### Sounds of your own
 
 ```rust
@@ -3816,6 +3863,8 @@ The [`examples/`](examples) folder shows all of this.
   hurts, eats what is thrown in and makes two ingots of a piece of raw ore.
 - [`rigging`](examples/rigging/src/lib.rs) has ropes to climb that are let down block by block and come
   down when they are cut, an iron ladder, a dim lantern, and gauges that show how full a chest is.
+- [`tongues`](examples/tongues/src/lib.rs) speaks to everybody in the language of their game, and
+  `/what` tells what that calls the thing in front of you.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest

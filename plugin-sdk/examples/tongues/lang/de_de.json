@@ -1,0 +1,11 @@
+{
+  "name": "Sprachen",
+  "item.phrasebook": "Sprachführer",
+  "block.talking_stone": "Sprechender Stein",
+  "enchantment.eloquence": "Beredsamkeit",
+  "welcome": "§aWillkommen, %s!",
+  "stone_says": "§7Der Stein sagt: §fGuten Tag!",
+  "in_hand": "In deiner Hand: §b%s",
+  "in_sight": "Vor dir: §b%s",
+  "biome": "Um dich herum: §b%s"
+}

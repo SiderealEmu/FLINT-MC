@@ -17,6 +17,7 @@ use std::sync::OnceLock;
 
 pub mod bedrock;
 pub mod client;
+pub mod languages;
 
 pub const VERSION: &str = "26.4.1";
 const JAR_URL: &str = "https://piston-data.mojang.com/v1/objects/20079a472e74225dc17f924ae69eb7710b372f58/server.jar";
@@ -86,12 +87,16 @@ fn get(url: &str, seconds: u64) -> ureq::RequestBuilder<ureq::typestate::Without
     AGENT.get(url).config().timeout_global(Some(std::time::Duration::from_secs(seconds))).build()
 }
 
+/// A file's SHA-1 as Mojang writes it.
+fn sha1_of(bytes: &[u8]) -> String {
+    crate::skin::hex(&<sha1::Sha1 as sha1::Digest>::digest(bytes))
+}
+
 fn download() -> Result<Vec<u8>, String> {
-    use sha1::{Digest, Sha1};
     let fail = |e: String| format!("cannot download {JAR_URL}: {e}. Put the {VERSION} server jar somewhere and set FLINT_SERVER_JAR to its path");
     let mut resp = get(JAR_URL, 600).call().map_err(|e| fail(e.to_string()))?;
     let jar = resp.body_mut().with_config().limit(256 << 20).read_to_vec().map_err(|e| fail(e.to_string()))?;
-    let hash: String = Sha1::digest(&jar).iter().map(|b| format!("{b:02x}")).collect();
+    let hash = sha1_of(&jar);
     if hash != JAR_SHA1 {
         return Err(fail(format!("SHA-1 is {hash}, expected {JAR_SHA1}")));
     }

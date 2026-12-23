@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.77.0";
+pub const API_VERSION: &str = "0.78.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -63,6 +63,8 @@ pub struct State {
     /// The store changed since it was saved, and when it was last saved.
     storage_dirty: bool,
     storage_saved: Instant,
+    /// What the plugin says in several languages (`translate`).
+    texts: Arc<super::languages::Texts>,
     /// Messages for the other plugins, sent once this call returns.
     outbox: Vec<(String, String)>,
     /// Every loaded plugin.
@@ -158,6 +160,7 @@ impl State {
             storage_file: None,
             storage_dirty: false,
             storage_saved: Instant::now(),
+            texts: Arc::default(),
             outbox: Vec::new(),
             peers: Arc::default(),
             folder: Arc::default(),
@@ -702,6 +705,11 @@ impl Runtime {
             let p = &mut *p;
             if let Some(c) = call(p, &mut NoServer, deadline, None, |b, s| b.call_content(s)) {
                 out.names.push((p.info.id.clone(), p.info.name.clone()));
+                if !c.languages.is_empty() {
+                    let texts = Arc::new(super::languages::read(&p.info.id, c.languages, &mut out.notes));
+                    p.store.data_mut().texts = texts.clone();
+                    out.languages.push((p.info.id.clone(), texts));
+                }
                 out.items.extend(c.items.into_iter().map(|it| (p.info.id.clone(), it)));
                 out.blocks.extend(c.blocks.into_iter().map(|b| (p.info.id.clone(), b)));
                 out.icons.extend(c.icons.into_iter().map(|ic| (p.info.id.clone(), ic)));
@@ -727,13 +735,14 @@ impl Runtime {
                 out.look.extend(c.look.into_iter().map(|s| (p.info.id.clone(), s)));
             }
         }
+        let names = super::languages::Names::new(out.languages.clone());
         for (info, list, run) in enchantments {
             let has_tag = |tag: &str| {
                 let (space, name) = tag.trim_start_matches('#').split_once(':').unwrap_or(("minecraft", tag));
                 let path = format!("{space}/tags/item/{name}.json");
                 space == "minecraft" && crate::vanilla::datapack().contains(&format!("tags/item/{name}")) || out.world_files.iter().any(|p| p.files.contains_key(&path))
             };
-            let (files, fits) = super::enchants::files(&info.id, list, run, has_tag, &mut out.notes);
+            let (files, fits) = super::enchants::files(&info.id, list, &names, run, has_tag, &mut out.notes);
             out.enchantments.extend(fits);
             let at = out.world_files.iter().position(|p| p.plugin() == info.id).unwrap_or_else(|| {
                 out.world_files.push(PluginPack::new(&info.id, &info.name, Vec::new()));
@@ -2193,6 +2202,22 @@ impl server::Host for State {
 
     fn find_player(&mut self, name: String) -> Option<Player> {
         self.host().find_player(&name)
+    }
+
+    fn player_language(&mut self, player: i32) -> String {
+        self.host().player_language(player)
+    }
+
+    fn translate(&mut self, key: String, args: Vec<String>, language: String) -> Option<String> {
+        super::languages::translate(&self.texts, &key, args, &crate::vanilla::languages::named(&language))
+    }
+
+    fn name_of(&mut self, what: Named, id: String, language: String) -> String {
+        self.host().name_of(what, &id, &crate::vanilla::languages::named(&language))
+    }
+
+    fn stack_name(&mut self, item: ItemStack, language: String) -> String {
+        self.host().stack_name(&item, &crate::vanilla::languages::named(&language))
     }
 
     fn get_known_player(&mut self, who: String) -> Option<KnownPlayer> {

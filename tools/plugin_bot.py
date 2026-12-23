@@ -51,6 +51,8 @@
 # eats a cookie, reads the paper in it and writes one.
 # With the graves plugin (plugin-sdk/examples/graves) it dies, finds its gravestone and gets back
 # what is in it, and what the showcase plugin has blocks and mobs drop is looked at too.
+# With the tongues plugin (plugin-sdk/examples/tongues) a player whose game is in German joins, is
+# spoken to in German and chooses Spanish then.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
 # table of plugin blocks while it joins, the mod answers it, and then digs them itself.
 #
@@ -94,8 +96,10 @@ class Bot(CommandBot):
     # answers the server's keep-alives (it is dropped after 15 seconds without an answer).
     online = []
 
-    def __init__(self, name, out, decline=False, mod=False):
+    def __init__(self, name, out, decline=False, mod=False, language=None):
         self.pack = None; self.decline = decline; self.pumped = time.time()
+        # The language of its game, which it tells the server as the vanilla client does.
+        self.language = language
         # The table of plugin blocks the server sent while joining, and whether the bot
         # answers it as the companion mod does.
         self.table = None; self.mod = mod
@@ -180,7 +184,17 @@ class Bot(CommandBot):
             content, j = text(data, 0)
             j = rvi(data, j)[1]
             self.chat.append('%s %s' % (text(data, j)[0], content))
+        before = self.state
         super().on_packet(pid, data)
+        if self.language and before == 'login' and self.state == 'config': self.speak(self.language)
+
+    def speak(self, language):
+        """Tell the server the game's settings, with this language: while joining and, when a
+        player chooses another one, while playing."""
+        self.language = language
+        # (Language, view distance, chat mode, chat colours, skin parts, main hand, text
+        # filtering, listing, particles.)
+        self.send(14 if self.state == 'play' else 0, st(language) + bytes([8]) + vi(0) + b'\x01\x7f' + vi(1) + b'\x00\x01' + vi(0))
 
     def say(self, msg):
         """Chat as the vanilla client does: the message, its time and salt, no signature,
@@ -5820,6 +5834,60 @@ def smithy(op, user):
     op.run(f'execute in the_nether run fill {x // 8 + 4} 69 {z // 8 + 3} {x // 8 + 7} 73 {z // 8 + 3} air'); op.run('execute in the_nether run forceload remove all')
     op.run(f'fill {x - 6} {fy} {z - 6} {x + 6} {fy + 6} {z + 8} air'); op.run('experience set PlugOp 0 levels'); op.run('gamerule spawn_mobs true')
 
+def tongues(op, out):
+    """Names and texts in each player's own language: what the pack and the items say, what a
+    plugin says to a player whose game is in German, and what it says once they chose Spanish."""
+    x, fy, z = 760, -60, 420
+    at = (x, fy, z + 2)
+    op.run('gamemode creative'); op.run(f'tp PlugOp {x + 4}.5 {fy} {z}.5', 1.0)
+    op.run(f'fill {x - 3} {fy} {z - 3} {x + 3} {fy + 4} {z + 5} air')
+    german = Bot('PlugDe', f'{out}/PlugDe', language='de_de')
+    for _ in range(80):
+        german.pump(0.05)
+        if german.pos and german.id: break
+    german.pump(0.8)
+    expect('§aWillkommen, PlugDe!' in german.chat, f'a German player is welcomed in German ({german.chat})')
+
+    # What the game itself puts into words: by a key, with a text for who has not got the pack.
+    pack = zipfile.ZipFile(io.BytesIO(http(german.pack['url'])[1]))
+    words = {l: json.loads(pack.read(f'assets/tongues/lang/{l}.json')) for l in ('en_us', 'de_de', 'de_at', 'es_es', 'es_mx')}
+    is_ = [words[l].get(k) for l, k in (('en_us', 'item.tongues.phrasebook'), ('de_de', 'item.tongues.phrasebook'), ('de_at', 'block.tongues.talking_stone'), ('es_mx', 'enchantment.tongues.eloquence'))]
+    expect(is_ == ['Phrasebook', 'Sprachführer', 'Sprechender Stein', 'Elocuencia'] and not any('welcome' in k for w in words.values() for k in w), f'the pack names the plugin\'s things in each language, and in its kin ({is_})')
+    registry = b''.join(d for d in german.registries if d.startswith(st('minecraft:enchantment')))
+    expect(b'enchantment.tongues.eloquence' in registry and b'Eloquence' in registry, 'an enchantment is told by its key, with its name for who has no pack')
+    op.run('gamemode creative PlugDe'); op.run(f'tp PlugDe {x}.5 {fy} {z}.5 0 0'); op.run('setblock %d %d %d tongues:talking_stone' % at)
+    german.pump(0.6); german.pk.clear()
+    op.run('item replace entity PlugDe hotbar.0 with tongues:phrasebook', 0.3); german.pump(0.4)
+    given = [d for p, d in german.pk if b'tongues:phrasebook' in d]
+    expect(given and all(b'item.tongues.phrasebook' in d and b'Phrasebook' in d for d in given), f'and so is an item in the hand ({len(given)})')
+    german.send(54, struct.pack('>h', 0)); german.look(*german.look_at(at[0] + 0.5, at[1] + 0.5, at[2] + 0.5)); german.pump(0.4)
+
+    def what(*language): return list(german.run(' '.join(('what',) + language), 0.4))
+    r = what()
+    expect(r == ['In deiner Hand: §bSprachführer', 'Vor dir: §bSprechender Stein'], f'/what names a plugin\'s item and block in German ({r})')
+    r = what('es_es')
+    expect(r == ['In deiner Hand: §bLibro de frases', 'Vor dir: §bPiedra parlante'], f'or in another language ({r})')
+    german.chat.clear()
+    german.use_on(*at, 2); german.pump(0.4)
+    expect('§7Der Stein sagt: §fGuten Tag!' in german.chat, f'the stone speaks German with them ({german.chat})')
+    op.chat.clear(); op.look(*op.look_at(at[0] + 0.5, at[1] + 0.5, at[2] + 0.5)); op.use_on(*at, 2); op.pump(0.4)
+    expect('§7The stone says: §fGood day to you!' in op.chat, f'and English with somebody else ({op.chat})')
+
+    # The game's own things are called as Mojang calls them, once the server has the words.
+    op.run('setblock %d %d %d minecraft:crafting_table' % at); op.run('item replace entity PlugDe hotbar.0 with minecraft:diamond_sword[enchantments={"tongues:eloquence":2}]'); german.pump(0.4)
+    for _ in range(40):
+        r = what()
+        if r and 'Diamantschwert' in r[0]: break
+        german.pump(0.5)
+    expect(r == ['In deiner Hand: §bDiamantschwert', 'Vor dir: §bWerkbank'], f'the game\'s own things have their German names ({r})')
+
+    # Another language, chosen while they play.
+    german.speak('es_es'); german.pump(0.3)
+    op.run('item replace entity PlugDe hotbar.0 with tongues:phrasebook', 0.3); op.run('setblock %d %d %d tongues:talking_stone' % at); german.pump(0.4)
+    r = what()
+    expect(r == ['En tu mano: §bLibro de frases', 'Delante de ti: §bPiedra parlante'], f'a language chosen while they play is spoken from then on ({r})')
+    german.sock.close(); Bot.online.remove(german)
+
 def runes(op, user):
     """Enchantments of a plugin's own: the names a Java game is told, one put on by command, by an enchanting table and at
     an anvil, and what they do."""
@@ -6194,8 +6262,9 @@ def main():
     has_smithy = any('smithy' in x for x in r)
     has_runes = any('runes' in x for x in r)
     has_vats = any('vats' in x for x in r)
+    has_tongues = any('tongues' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -6203,7 +6272,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -6331,6 +6400,8 @@ def main():
         vats(op, user)
     if has_rigging and 'rigging' in parts:
         rigging(op, user)
+    if has_tongues and 'tongues' in parts:
+        tongues(op, out)
     if has_bakery and 'care' in parts:
         return care(op, user, out, folder)
     op.sock.close(); user.sock.close()

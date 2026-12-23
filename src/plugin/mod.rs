@@ -31,6 +31,7 @@ pub mod hung;
 pub mod in_hand;
 pub mod item_uses;
 pub mod land;
+pub mod languages;
 pub mod liquids;
 mod lists;
 pub mod loot;
@@ -465,6 +466,16 @@ pub trait Host {
     fn find_player(&self, name: &str) -> Option<Player>;
     fn player_by_uuid(&self, uuid: &str) -> Option<Player> {
         self.players().into_iter().find(|p| p.uuid.eq_ignore_ascii_case(uuid))
+    }
+    fn player_language(&self, id: i32) -> String {
+        "en_us".into()
+    }
+    /// What something is called in a language.
+    fn name_of(&self, what: Named, id: &str, language: &str) -> String {
+        id.into()
+    }
+    fn stack_name(&self, item: &ItemStack, language: &str) -> String {
+        item.id.clone()
     }
     /// Somebody who has been on the server, by name or UUID.
     fn known_player(&self, who: &str) -> Option<KnownPlayer> {

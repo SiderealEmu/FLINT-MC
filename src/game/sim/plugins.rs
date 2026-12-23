@@ -2134,6 +2134,18 @@ impl pl::Host for Sim {
         self.plug_unnoticed(id, by)
     }
 
+    fn player_language(&self, id: i32) -> String {
+        self.players.get(&id).map_or("en_us", |p| &p.language).to_string()
+    }
+
+    fn name_of(&self, what: pl::Named, id: &str, language: &str) -> String {
+        plugin_languages::name_of(what, id).to_legacy_in(language)
+    }
+
+    fn stack_name(&self, item: &pl::ItemStack, language: &str) -> String {
+        game_stack(item).map_or_else(|_| item.id.clone(), |s| super::commands::select::item_name(&s).to_legacy_in(language))
+    }
+
     fn unnoticed_by(&self, id: i32) -> pl::Onlookers {
         self.players.get(&id).map_or(pl::Onlookers::empty(), |p| p.unnoticed_by)
     }

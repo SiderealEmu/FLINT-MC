@@ -336,6 +336,7 @@ fn device_of(c: &serde_json::Value, os: i32) -> Device {
         platform_type: int("PlatformType", 0, 16, -1),
         input_mode: int("CurrentInputMode", 0, 16, -1),
         game_version: text("GameVersion"),
+        language: crate::vanilla::languages::named(&text("LanguageCode")),
     }
 }
 

@@ -650,6 +650,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins that make a player vanish for good: mobs, sculk, plates, sleepers, commands of others and
   the player list take no notice of them, and plugins that are told of redstone their own calls cause
   (API 0.77). Tested with scripted clients.
+- [x] Names of what plugins add, texts of their own and the game's names of things in each player's
+  language, on both editions (API 0.78). Tested with scripted clients.
+- [ ] What the server says in the chat (deaths, commands) in each Bedrock player's language
 - [x] Plugins that break many blocks for a player (a whole tree) so that other plugins are asked
   about each, mobs from spawners that stay known as such after their chunk was put away, and the
   boxes of any block (API 0.58). Tested with scripted clients.
