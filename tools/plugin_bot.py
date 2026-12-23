@@ -838,8 +838,11 @@ def gems(op, user, out, host, port):
     left = list(op.run('clear PlugOp gems:ruby 2')) + list(op.run('gems count'))
     expect(any('You hold 22 rubies' in x for x in r) and any('You hold 20 rubies' in x for x in left), f'/give and /clear know the plugin\'s items by id ({r}, {left})')
 
+    # (Nothing decays or grows by itself meanwhile: real leaves, half a door on grass.)
+    op.run('gamerule random_tick_speed 0', 0.2)
     states = gem_blocks(op, carrier, own, states) + see_through(op)
     shaped = {**shapes(op), **cuts(op), **swinging(op)}
+    op.run('gamerule random_tick_speed 3', 0.2)
     companion(op, out, *states, shaped, joining(op), flat(op))
     machines(op)
     crusher(op)
@@ -4762,8 +4765,7 @@ def news(op):
     allow('flying'); op.chat.clear()
     op.send(ABILITIES, b'\2'); high = heard(); op.send(ABILITIES, b'\0'); high += heard()
     expect(low == ['PlugOp takes off, but that is forbidden'] and told_so[-1:] == [0] and high == ['PlugOp takes off', 'PlugOp stops flying'], f'who flies, and who may not ({low}, {told_so}, {high})')
-    op.chat.clear(); op.run('item replace entity @s armor.chest with minecraft:elytra', 0.4); glide = heard()
-    glide = told(list(op.chat)) + glide
+    op.run('item replace entity @s armor.chest with minecraft:elytra', 0.4)
     def high_up():
         op.run('tp PlugOp %d.5 %d %d.5 0 0' % (x, y + 12, z), 0.4)
         op.move(x + 0.5, y + 11.9, z + 0.5, ground=False); op.pump(0.2); op.chat.clear()
@@ -4773,11 +4775,14 @@ def news(op):
     expect(no == ['PlugOp glides, but that is forbidden'] and yes[0] == 'PlugOp glides' and 'PlugOp stops gliding' in yes, f'who glides, and who may not ({no}, {yes})')
 
     # What is worn, and worn out; effects; health; orbs; shots.
+    def seen(cmd, secs):
+        """What is told from a command on, for so long."""
+        op.run(cmd, 0.4)
+        return heard(secs)
     op.run('gamerule spawn_mobs false', 0.2); op.run('kill @e[type=!player]', 0.3)
-    worn = do('item replace entity @s armor.head with minecraft:golden_helmet[damage=76]')
-    worn += [t for t in heard(0.2)]
+    worn = seen('item replace entity @s armor.head with minecraft:golden_helmet[damage=76]', 0.2)
     op.run('gamemode survival', 0.3); op.run('effect give PlugOp saturation 1 20 true', 0.3); forbid('healing'); op.chat.clear()
-    broke = do('damage PlugOp 8 minecraft:mob_attack') + heard(0.6)
+    broke = seen('damage PlugOp 8 minecraft:mob_attack', 0.6)
     expect(worn == ['PlugOp has golden helmet on the head, not nothing'] and [t for t in broke if 'helmet' in t] == ['the golden helmet of PlugOp breaks', 'PlugOp has nothing on the head, not golden helmet'],
            f'what is put on, and what breaks ({worn}, {broke})')
     life = op.health; held = heard(1.5); same = op.health
@@ -4785,11 +4790,11 @@ def news(op):
     expect(any(re.fullmatch(r'PlugOp gets [\d.]+ back \(food\), but that is forbidden', t) for t in held) and same == life < 20 and any(re.fullmatch(r'PlugOp gets [\d.]+ back \(food\)', t) for t in back) and op.health > life,
            f'who heals, and who may not ({held}, {life}, {same}, {back}, {op.health})')
     op.run('gamemode creative', 0.3); op.run('item replace entity @s armor.chest with air', 0.3); op.chat.clear()
-    fast = do('effect give PlugOp speed 1 1') + heard(1.5)
+    fast = [t for t in seen('effect give PlugOp speed 1 1', 1.5) if '(food)' not in t]
     forbid('effects'); slow = do('effect give PlugOp speed 1 1'); allow('effects')
     expect(fast == ['PlugOp gets speed 2', 'PlugOp has no speed any more'] and slow == ['PlugOp gets speed 2, but that is forbidden'], f'who gets an effect, and who may not ({fast}, {slow})')
-    learnt = do('summon experience_orb ~ ~ ~ {Value:7}') + heard(1.0)
-    forbid('experience'); dull = do('summon experience_orb ~ ~ ~ {Value:7}') + heard(1.0); allow('experience')
+    learnt = seen('summon experience_orb ~ ~ ~ {Value:7}', 1.0)
+    forbid('experience'); dull = seen('summon experience_orb ~ ~ ~ {Value:7}', 1.0); allow('experience')
     expect(learnt == ['PlugOp learns 7'] and dull == ['PlugOp learns 7, but that is forbidden'], f'who learns, and who may not ({learnt}, {dull})')
     op.run('item replace entity @s weapon.mainhand with minecraft:snowball 3', 0.3); op.chat.clear()
     op.pk.clear(); op.use_item(0, -60); shot = heard(); balls = len(op.got(1))

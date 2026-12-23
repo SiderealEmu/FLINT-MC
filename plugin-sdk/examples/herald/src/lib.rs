@@ -198,7 +198,7 @@ impl Plugin for Herald {
     }
 
     fn on_effect(&mut self, player: Player, effect: Effect, source: Option<i32>) -> Outcome {
-        let by = source.and_then(server::get_entity).map(|e| format!(" from {}", who(&e))).unwrap_or_default();
+        let by = source.filter(|&s| s != player.id).and_then(server::get_entity).map(|e| format!(" from {}", who(&e))).unwrap_or_default();
         self.judge("effects", &format!("{} gets {} {}{by}", player.name, plain(&effect.id), effect.amplifier as u32 + 1))
     }
 

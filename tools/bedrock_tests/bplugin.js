@@ -2490,7 +2490,7 @@ async function news(c, run, eye, me) {
 
   // Running, jumping, flying and gliding (API 0.63).
   const at0 = { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, keys = (...flags) => () => input(c, at0, { input_data: ['vertical_collision', ...flags] })
-  const ways = [...await during(keys('start_sprint')), ...await during(keys('stop_sprint')), ...await during(async () => {
+  const ways = [...await during(keys('start_sprinting')), ...await during(keys('stop_sprinting')), ...await during(async () => {
     for (const up of [0.42, 0.75, 1.0, 1.17, 1.25, 1.17, 1.0, 0.76, 0.44, 0.04]) { input(c, { ...at0, y: at0.y + up }, { input_data: [] }); await sleep(50) }
     input(c, at0); await sleep(50)
   })]
@@ -2507,7 +2507,7 @@ async function news(c, run, eye, me) {
   await run(`/tp BedPlug ${fx + 0.5} ${fy + 12} ${fz + 0.5}`)
   const falls = { ...at0, y: at0.y + 11.9 }
   for (let i = 0; i < 3; i++) { input(c, falls, { input_data: [] }); await sleep(50) }
-  const glides = [...await during(() => input(c, falls, { input_data: ['start_glide'] })), ...await during(() => input(c, falls, { input_data: ['stop_glide'] }))]
+  const glides = [...await during(() => input(c, falls, { input_data: ['start_gliding'] })), ...await during(() => input(c, falls, { input_data: ['stop_gliding'] }))]
   check('who wears an elytra on Bedrock, and glides', JSON.stringify([dressed, glides]) === '[["BedPlug has elytra on the chest, not nothing"],["BedPlug glides","BedPlug stops gliding"]]', short([dressed, glides]))
   await run('/item replace entity BedPlug armor.chest with air'); await run(home)
   for (let i = 0; i < 3; i++) { input(c, at0); await sleep(50) }
@@ -2839,24 +2839,25 @@ async function main() {
   r = await run(`/execute if block ${bx} ${by + 2} ${bz + 1} minecraft:air`)
   check('placing TNT is cancelled', noTnt && r.some(t => t.includes('Test passed')), short(texts()) + ' ' + short(r))
 
-  r = await run('/plugins')
+  r = await run('/plugins', 5000, 'showcase')
   check('/plugins lists the plugin', r.some(t => t.includes('showcase 0.1.0')), short(r))
+  const there = [...r], has = name => there.some(t => t.includes(name))
   await run(`/tp BedPlug ${bx + 15} ${by + 3} ${bz + 15}`, 500)
   c.got.move_player = []
   r = await run('/spawn', 600)
   const mv = (c.got.move_player || []).pop()
   check('/spawn teleports', r.some(t => t.includes('Whoosh!')) && mv && Math.abs(mv.position.x - (bx + 15)) > 5, short(r) + ' ' + short(mv && mv.position))
 
-  if ((await run('/plugins')).some(t => t.includes('warden'))) await warden(c, run, texts, bx, Math.round(eye.y - 1.62), bz)
-  if ((await run('/plugins')).some(t => t.includes('gems'))) await gems(c, run, pack, eye, start)
-  if ((await run('/plugins')).some(t => t.includes('menus'))) { await menus(c, run); await shop(c, run); await openMenus(c, run); await notices(c, run) }
-  if ((await run('/plugins')).some(t => t.includes('bank'))) await bank(c, run)
-  if ((await run('/plugins')).some(t => t.includes('atlas'))) await atlas(c, run)
-  if ((await run('/plugins')).some(t => t.includes('staff'))) await staff(c, run)
-  if ((await run('/plugins')).some(t => t.includes('herald'))) await news(c, run, eye, BigInt(start.runtime_entity_id))
-  if ((await run('/plugins')).some(t => t.includes('hunt'))) await hunt(c, run, eye, BigInt(start.runtime_entity_id))
-  if ((await run('/plugins')).some(t => t.includes('arena'))) await worlds(c, run)
-  if ((await run('/plugins')).some(t => t.includes('bakery'))) await care(c, run, cmds)
+  if (has('warden')) await warden(c, run, texts, bx, Math.round(eye.y - 1.62), bz)
+  if (has('gems')) await gems(c, run, pack, eye, start)
+  if (has('menus')) { await menus(c, run); await shop(c, run); await openMenus(c, run); await notices(c, run) }
+  if (has('bank')) await bank(c, run)
+  if (has('atlas')) await atlas(c, run)
+  if (has('staff')) await staff(c, run)
+  if (has('herald')) await news(c, run, eye, BigInt(start.runtime_entity_id))
+  if (has('hunt')) await hunt(c, run, eye, BigInt(start.runtime_entity_id))
+  if (has('arena')) await worlds(c, run)
+  if (has('bakery')) await care(c, run, cmds)
 
   report()
   c.close()
