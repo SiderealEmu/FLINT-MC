@@ -5533,7 +5533,9 @@ def graves(op, user):
     op.run('gamerule spawn_mobs false'); op.run('gamerule respawn_radius 0'); op.run('spawnpoint PlugOp 0 -60 0'); op.run('effect clear PlugOp')
     user.send(12, vi(0)); user.pump(0.5)   # (main() has had them killed)
     op.run(there % ('PlugOp', x, fy, z), 1.0); op.run(there % ('PlugUser', x, fy, z - 3), 0.8); user.pump(0.5)
-    op.run('kill @e[type=!player]'); op.run('clear'); op.run('clear PlugUser'); op.run('gamemode survival'); op.run('experience set PlugOp 0 levels'); op.run('experience set PlugOp 0 points')
+    op.run('kill @e[type=!player]'); op.run('clear'); op.run('clear PlugUser')
+    op.pump(1.0); op.run('kill @e[type=!player]')   # (a slime from a chunk that came in late would kill the operator, whose grave is then in the way)
+    op.run('gamemode survival'); op.run('experience set PlugOp 0 levels'); op.run('experience set PlugOp 0 points')
     op.run('item replace entity PlugOp hotbar.0 with minecraft:diamond_pickaxe[enchantments={"minecraft:efficiency":5}]')
     op.run('item replace entity PlugOp hotbar.1 with minecraft:shears')
 
