@@ -221,6 +221,25 @@ impl Host for Mock {
     fn find_player(&self, name: &str) -> Option<Player> {
         self.players.iter().find(|p| p.name.eq_ignore_ascii_case(name)).cloned()
     }
+    fn known_player(&self, who: &str) -> Option<KnownPlayer> {
+        let known = |uuid: &str, name: &str, online| KnownPlayer { uuid: uuid.into(), name: name.into(), online };
+        match who.eq_ignore_ascii_case("Gone") {
+            true => Some(known("gone", "Gone", None)),
+            false => self.find_player(who).map(|p| known(&p.uuid, &p.name, Some(p.id))),
+        }
+    }
+    fn away_player(&mut self, uuid: &str) -> Option<AwayPlayer> {
+        let location = Location { x: -7.4, ..self.players[0].location };
+        (uuid == "gone").then(|| AwayPlayer { uuid: uuid.into(), name: "Gone".into(), location, game_mode: GameMode::Survival, health: 20.0, food: 20, level: 9, last_seen: 86_400 })
+    }
+    fn open_away_items(&mut self, viewer: i32, uuid: &str, items: PlayerItems, can_change: bool) -> Result<(), String> {
+        self.log.push(format!("peek {viewer} {uuid} {items:?} {can_change}"));
+        Ok(())
+    }
+    fn move_away_player(&mut self, uuid: &str, to: Location) -> Result<(), String> {
+        self.log.push(format!("{uuid} comes back at {} {} {}", to.x, to.y, to.z));
+        Ok(())
+    }
     fn has_permission(&self, id: i32, node: &str) -> bool {
         match self.perms.iter().find(|(p, n, _)| *p == id && n == node) {
             Some(&(_, _, allowed)) => allowed,
@@ -1630,6 +1649,15 @@ fn plugins_look_after_single_players() {
     assert_eq!(run(&mut rt, &mut g, "peek", &["Alex"]), ["peek 1 2 PlayerItems::Inventory true"]);
     assert_eq!(run(&mut rt, &mut g, "peek", &["Alex", "ender", "look"]), ["peek 1 2 PlayerItems::EnderChest false"]);
     assert_eq!(run(&mut rt, &mut g, "peek", &["Steve"]), ["msg 1 §cthat is your own"]);
+    // Who is away is looked after the same way.
+    assert_eq!(run(&mut rt, &mut g, "peek", &["gone", "ender"]), ["peek 1 gone PlayerItems::EnderChest true"]);
+    let seen = run(&mut rt, &mut g, "seen", &["gone"]);
+    assert!(seen[0].starts_with("msg 1 Gone was here ") && seen[0].ends_with(", at level 9.") && seen[0].contains(" days ago, at -7 "), "{seen:?}");
+    assert!(run(&mut rt, &mut g, "seen", &["alex"])[0].starts_with("msg 1 Alex is online, at "));
+    let at = steve.location;
+    assert_eq!(run(&mut rt, &mut g, "bring", &["gone"]), [format!("gone comes back at {} {} {}", at.x, at.y, at.z), "msg 1 Gone will come back here.".into()]);
+    assert_eq!(run(&mut rt, &mut g, "bring", &["Alex"]), [format!("tp 2 {} {} {}", at.x, at.y, at.z), "msg 1 Alex is here.".into()]);
+    assert_eq!(run(&mut rt, &mut g, "seen", &["Nobody"]), ["msg 1 §cNobody has never been here"]);
     assert_eq!(run(&mut rt, &mut g, "bench", &["loom"]), ["open 1 Workstation::Loom"]);
     assert_eq!(run(&mut rt, &mut g, "trash", &[]), ["disposal 1 Trash 3"]);
     assert_eq!(run(&mut rt, &mut g, "sky", &["18000"]), ["time 1 Some((18000, false))", "msg 1 Your sky: 18000."]);

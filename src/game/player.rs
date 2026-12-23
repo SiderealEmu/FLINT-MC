@@ -267,7 +267,7 @@ pub struct Touch {
 }
 
 /// Where it is saved which of the worlds plugins made the player is in (`Dim::made`).
-const WORLD_NUMBER: &str = "flint:world";
+pub(super) const WORLD_NUMBER: &str = "flint:world";
 
 /// The order vanilla writes a player's fields in (`saveWithoutId` and each class's
 /// `addAdditionalSaveData`): `/data get` shows fields that share a hash bucket in it.

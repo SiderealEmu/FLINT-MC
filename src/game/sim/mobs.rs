@@ -797,7 +797,7 @@ impl Sim {
             if m.removed || !self.saves_as_root(*id) {
                 continue;
             }
-            if !m.dead && m.t.has(mob::MobType::SAVE)
+            if !m.dead && !m.unsaved && m.t.has(mob::MobType::SAVE)
                 && let Some(c) = self.save_with_passengers(*id)
             {
                 out.push(c);
@@ -831,7 +831,7 @@ impl Sim {
         let mut roots: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
         for m in self.mobs.list.values() {
             // Stacks are saved from the bottom mob, with their passengers.
-            if m.removed || m.dead || !m.t.has(mob::MobType::SAVE) || !self.saves_as_root(m.id) {
+            if m.removed || m.dead || m.unsaved || !m.t.has(mob::MobType::SAVE) || !self.saves_as_root(m.id) {
                 continue;
             }
             let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
@@ -844,7 +844,7 @@ impl Sim {
         simple.sort_unstable_by_key(|s| s.0);
         for (id, c) in simple {
             // (Saved with its mount.)
-            if self.mobs.stacked.contains(&id) && !self.saves_as_root(id) {
+            if self.unsaved(id) || self.mobs.stacked.contains(&id) && !self.saves_as_root(id) {
                 continue;
             }
             if let Some(tag) = self.simple_nbt(id) {

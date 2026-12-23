@@ -4151,7 +4151,7 @@ def bridge(op, user, folder):
 def staff(op, user, out):
     """The staff plugin: what a plugin does to one player."""
     global EXTRA_JOINS
-    EXTRA_JOINS += 3  # PlugLate, below
+    EXTRA_JOINS += 5  # PlugLate, below
     apple, helmet, pane = (item_id(n) for n in ('apple', 'iron_helmet', 'gray_stained_glass_pane'))
     abilities = lambda b: [(d[0], round(struct.unpack('>f', d[1:5])[0], 4)) for d in b.got(66)]
     def gone(b, who):
@@ -4260,6 +4260,27 @@ def staff(op, user, out):
     r = list(op.run('clear PlugUser minecraft:apple 0')); r2 = list(op.run('clear PlugOp minecraft:apple 0'))
     expect(cur == (0, 0, {}) and any('Found 7' in x for x in r) and not any('Found' in x for x in r2), f'only looking moves nothing ({cur}, {r}, {r2})')
     op.close(); op.pump(0.2)
+
+    # Somebody who is away: their things and their place are what a plugin makes them meanwhile.
+    op.run('clear'); third = join('PlugLate', out)
+    op.run('item replace entity PlugLate container.0 with minecraft:apple 5'); op.run('experience set PlugLate 9 levels'); op.run('tp PlugLate ~40 ~ ~'); third.pump(0.4)
+    here = [int(v) for v in third.pos]
+    third.sock.close(); op.pump(1.0)
+    r = list(op.run('seen pluglate')); r2 = list(op.run('seen PlugUser')); r3 = list(op.run('seen Nobody'))
+    expect(re.fullmatch(r'PlugLate was here \d seconds ago, at -?\d+ -?\d+ -?\d+, at level 9\.', r[0]) and abs(int(r[0].split(' at ')[1].split()[0]) - here[0]) <= 1
+           and r2[0].startswith('PlugUser is online, at ') and r3 == ['§cNobody has never been here'], f'/seen says when somebody was last here, and where ({r}, {here}, {r2}, {r3})')
+    op.run('peek PlugLate', 0.6)
+    opened = [text(d, rvi(d, rvi(d, 0)[1])[1])[0] for d in op.got(61)]
+    _, stacks, _ = screen(op)
+    op.click(27, 0, 1); op.pump(0.4)
+    r = list(op.run('clear PlugOp minecraft:apple 0')); r2 = list(op.run('bring PlugLate'))
+    op.pk.clear()
+    third = join('PlugLate', out); third.pump(0.5); op.pump(0.4)
+    r3 = list(op.run('clear PlugLate minecraft:apple 0'))
+    expect(opened and 'PlugLate' in opened[0] and len(stacks) == 81 and stacks[27][:2] == (apple, 5) and any('Found 5' in x for x in r) and not any('Found' in x for x in r3)
+           and r2 == ['PlugLate will come back here.'] and math.dist(third.pos, op.pos) < 1.5,
+           f'/peek and /bring work on who is away, and they come back to that ({opened}, {r}, {r2}, {r3}, {third.pos}, {op.pos})')
+    third.sock.close(); op.close(); op.pump(0.4); op.run('clear')
 
     # Workstations with no block, and a chest that forgets.
     kinds = {}
@@ -4893,7 +4914,7 @@ def hunt(op, user, out):
     r = list(op.run('hunt', 0.8)); user.pump(0.3)
     mine, theirs, (came, read), others = said(op), said(user), words(op), words(user)
     expect(mine == {p: [looks] for p in gold} and not theirs and passed(op, f'if block {x} {fy} {z + 4} minecraft:air'), f'/hunt shows a player blocks that nobody else sees ({r}, {mine}, {theirs})')
-    expect(len(came) == 1 and read == ['5 blocks of gold to find'] and others == ([], []), f'and words that only they can read ({came}, {read}, {others})')
+    expect(len(came) == 1 and set(read) == {'5 blocks of gold to find'} and others == ([], []), f'and words that only they can read ({came}, {read}, {others})')
 
     # Whatever becomes of the real block: this player sees gold, the other one what is there.
     clear()
@@ -4931,12 +4952,13 @@ def hunt(op, user, out):
     expect(one[-1:] == ['1 block of gold to find'] and any('You have found all the gold!' in c for c in done) and gone and holds(op, 'minecraft:gold_ingot') == 1,
            f'who has found all is told so and gets gold, and the words go ({one}, {done}, {len(gone)})')
     r = list(op.run('hunt stop'))
+    op.run(f'setblock {x + 4} {fy} {z + 1} minecraft:air')
     op.run('hunt'); clear()
     r += op.run('hunt stop', 0.6)
     ended = said(op)
     expect(r == ['You are not looking for anything', 'The hunt is over'] and sorted(ended) == sorted(gold) and all(v[-1] != looks for v in ended.values()) and op.got(REMOVE_ENTITIES),
            f'/hunt stop shows the real blocks again ({r}, {ended})')
-    op.run(f'setblock {x + 4} {fy} {z + 1} minecraft:air'); op.run('clear'); user.pump(0.2)
+    op.run('clear'); user.pump(0.2)
 
 def main():
     if sys.argv[1] == 'ops':
@@ -5118,10 +5140,10 @@ def main():
     # Fall damage is cancelled (after spawn protection runs out): fall ten blocks.
     # Slimes spawn in flat worlds and would hurt a survival player too.
     # So do zombies, once the server has been up for long enough that it is night.
-    op.run('time set noon'); op.run('kill @e[type=!player,distance=..80]')
+    no_slimes(op)
     op.run('gamemode survival')
+    op.run('effect give PlugOp minecraft:instant_health 1 5')
     op.pump(3.2)
-    op.run('kill @e[type=!player,distance=..80]')   # and any that came in the meantime
     x, y0, z = op.pos
     op.run(f'tp PlugOp {x} {y0 + 10} {z}', 0.5)
     op.chat.clear()

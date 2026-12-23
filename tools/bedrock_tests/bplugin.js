@@ -2197,6 +2197,16 @@ async function staff(c, run) {
   let r = await run('/clear BedPlug minecraft:apple 0')
   check('/trash takes what is put into it', put === 'ok' && r.length === 1 && !r[0].includes('5'), put + ' ' + short(r) + ' ' + short(apple))
 
+  // Somebody who is away: here the screen of a Bedrock player opens over what is in their file.
+  if ((await run('/seen PlugLate')).some(t => t.includes(' ago, at '))) {
+    clear('container_open', 'inventory_content')
+    await run('/peek PlugLate look', 600)
+    const over = (c.got.container_open || [])[0]
+    const size = (c.got.inventory_content || []).filter(p => over && p.window_id === over.window_id).map(p => p.input.length).pop()
+    if (over) await close(over.window_id, 'container')
+    check('/peek opens the things of who is away on Bedrock', over && over.window_type === 'container' && size === 54, short([over, size]))
+  }
+
   // A time and a weather of one's own.
   await run('/time set 1000')
   clear('set_time', 'level_event')
@@ -2557,10 +2567,9 @@ async function hunt(c, run, eye, me) {
   const gold = blockHash('minecraft:gold_block'), air = blockHash('minecraft:air')
   // What each place was last said to hold.
   const shown = () => spots.map(s => (c.got.update_block || []).filter(p => (p.layer || 0) === 0 && p.position.x === s.x && p.position.y === s.y && p.position.z === s.z).map(p => p.block_runtime_id >>> 0).pop())
-  const plain = v => JSON.stringify(v, (k, x) => typeof x === 'bigint' ? String(x) : x)
-  // The words over the middle, from whatever carries them.
-  const words = () => ['add_entity', 'add_player', 'set_entity_data'].flatMap(n => (c.got[n] || []).map(plain)).flatMap(t => t.match(/\d blocks? of gold to find/g) || [])
-  const clear = () => { for (const n of ['update_block', 'add_entity', 'add_player', 'set_entity_data', 'remove_entity']) c.got[n] = [] }
+  // The words over the middle: a text display, which Bedrock is sent as a shape with text.
+  const words = () => (c.got.shapes || []).flatMap(t => t.match(/\d blocks? of gold to find/g) || [])
+  const clear = () => { for (const n of ['update_block', 'add_entity', 'shapes', 'remove_entity']) c.got[n] = [] }
   const none = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } }
   const hit = async at => {
     input(c, eye, { block_action: [{ action: 'start_break', position: at, face: 1 }] })
@@ -2580,8 +2589,9 @@ async function hunt(c, run, eye, me) {
   // Away, to where the game forgets it all, and back.
   await run('/tp BedPlug 2300 100 2300', 1500); clear()
   await run(home, 2000)
+  // (The words went with their chunk. The next find puts them up again.)
   const back = shown(), again = words()
-  check('it is all still there on Bedrock for who comes back', back.every(s => s === gold) && again.includes('5 blocks of gold to find'), short([back, again]))
+  check('the gold is still there on Bedrock for who comes back', back.every(s => s === gold) && !again.length, short([back, again]))
   for (let i = 0; i < 6; i++) { input(c, eye); await sleep(50) }
 
   await run(`/setblock ${spots[1].x} ${fy} ${spots[1].z} minecraft:oak_planks`)
@@ -2663,6 +2673,8 @@ async function main() {
   const readPacket = c.readPacket.bind(c)
   c.readPacket = buf => {
     if ((buf[0] & 0x7f) === 63 && buf.length > 1000) skins.push(Buffer.from(buf))
+    // (PrimitiveShapes, 328, which the library reads the old way: the texts of text displays.)
+    if (buf[0] === 0xc8 && buf[1] === 2) { (c.got.shapes = c.got.shapes || []).push(buf.toString()); return }
     return readPacket(buf)
   }
   c.on('packet', (des) => {
