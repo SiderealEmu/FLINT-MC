@@ -2,6 +2,7 @@
 // Server and against Flint, and reports every difference in what the two servers send.
 //
 //	bedrock_diff run -flint <flint binary> -bds <unpacked BDS dir> [-only a,b] [-out dir]
+//	bedrock_diff watch -url <url> -rcon <host:port> -password <password> command...
 //	bedrock_diff list
 package main
 
@@ -36,6 +37,8 @@ func main() {
 		os.Exit(run(os.Args[2:]))
 	case "load":
 		os.Exit(load(os.Args[2:]))
+	case "watch":
+		os.Exit(watch(os.Args[2:]))
 	case "report":
 		os.Exit(report(os.Args[2:]))
 	default:
@@ -97,7 +100,7 @@ func finish(w *bufio.Writer, all []Diff, exp *Expected, full bool) int {
 }
 
 func usage() {
-	fmt.Println("usage: bedrock_diff run -flint <binary> [-bds <dir>] [-only names] [-out dir] [-expected file]\n       bedrock_diff report [-out dir] [-expected file]\n       bedrock_diff load -flint <binary> [-players 30] [-mobs 200] [-kinds cow,pig] [-seconds 20]\n       bedrock_diff list")
+	fmt.Println("usage: bedrock_diff run -flint <binary> [-bds <dir>] [-only names] [-out dir] [-expected file]\n       bedrock_diff report [-out dir] [-expected file]\n       bedrock_diff load -flint <binary> [-players 30] [-mobs 200] [-kinds cow,pig] [-seconds 20]\n       bedrock_diff watch -url <url> -rcon <host:port> -password <password> [-at \"x y z\"] command...\n       bedrock_diff list")
 	os.Exit(2)
 }
 

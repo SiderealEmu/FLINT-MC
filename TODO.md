@@ -258,6 +258,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   burst at once
 - [x] Anvils, grindstones and smithing tables with thousands of random items, results and costs,
   on Flint and on vanilla (`tools/parity/forge_fuzz.py`): no difference
+- [x] A Bedrock player who watched thousands of blocks, mobs and things change knows the same as
+  one who joins afterwards (`bedrock_diff watch`)
+- [x] What a Bedrock player may ask to move in a screen: cursed armour and locked slots of a
+  plugin's menu stay however they are asked for, and random requests neither make nor lose items
 - [x] What counts in the statistics after thousands of random clicks, uses and broken blocks, on
   Flint and on vanilla (`tools/parity/stats_diff.py`): things put up on walls, whatever is
   shift-clicked out of a crafting, furnace or trading result, spears lowered without a blow,
