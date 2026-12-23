@@ -23,6 +23,10 @@ pub struct MoveThroughVillage {
     visited: Vec<[i32; 3]>,
 }
 
+crate::clone_fields!(MoveThroughVillage {
+    speed, distance, doors, path, poi, visited,
+});
+
 impl MoveThroughVillage {
     pub fn new(speed: f64, distance: f64, doors: fn(&Mob) -> bool) -> MoveThroughVillage {
         MoveThroughVillage { speed, distance, doors, path: None, poi: [0; 3], visited: Vec::new() }
@@ -110,6 +114,7 @@ const V_RANGE: i32 = 3;
 
 /// `Zombie.ZombieAttackTurtleEggGoal`: go to the nearest turtle eggs within 24 blocks and
 /// jump on them for three seconds, which breaks them all.
+#[derive(Clone)]
 pub struct AttackTurtleEgg {
     base: MoveToBlock,
     /// `ticksSinceReachedGoal`.

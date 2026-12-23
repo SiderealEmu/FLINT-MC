@@ -152,17 +152,15 @@ impl Sim {
     }
 
     /// Vanilla `MapItem.useOn` for banners: mark or unmark the banner on the held map.
-    /// True when the click was the map's (even if the banner could not be marked).
-    pub(super) fn map_on_banner(&mut self, stack: &ItemStack, pos: [i32; 3], clicked: u16) -> bool {
-        let Some(mid) = map_id(stack) else { return false };
-        if !tags().block("banners").is_some_and(|t| t.contains(registry().block_index(clicked))) {
-            return false;
+    /// None when the click is not the map's, else whether the arm swings (not when the banner
+    /// could not be marked).
+    pub(super) fn map_on_banner(&mut self, stack: &ItemStack, pos: [i32; 3], clicked: u16) -> Option<bool> {
+        if !tags().block("banners").is_some_and(|t| t.contains(registry().block_index(clicked))) || stack.info().class != "MapItem" {
+            return None;
         }
-        let Some(banner) = map::banner_at(&self.world, pos) else { return true };
-        if let Some(data) = self.maps.get(mid) {
-            data.toggle_banner(banner);
-        }
-        true
+        let banner = map::banner_at(&self.world, pos);
+        let Some(data) = map_id(stack).and_then(|mid| self.maps.get(mid)) else { return Some(true) };
+        Some(banner.is_some_and(|b| data.toggle_banner(b)))
     }
 
     pub(super) fn save_maps(&mut self) {

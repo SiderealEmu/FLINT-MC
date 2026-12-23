@@ -64,6 +64,8 @@ pub(super) struct Mobs {
     /// (sim/stacks.rs), and those that got off since clients last heard.
     pub stacked: BTreeSet<i32>,
     pub unseated: Vec<i32>,
+    /// How thinking mobs ahead went so far (sim/ahead.rs).
+    pub luck: super::ahead::Luck,
     /// Shoves that wait for whom they are for.
     pub shoves: super::shoves::Shoves,
     /// Which players see each other (`Sim::track_players`).
@@ -199,31 +201,47 @@ fn smelts_loot(held: &ItemStack) -> bool {
 /// Where entities tick: in chunks within simulation distance of a player, in force-loaded
 /// chunks, and on the End's arena during the dragon fight.
 pub(super) struct Awake {
+    pub rules: AwakeRules,
+    /// The chunks asked about so far.
+    known: std::cell::RefCell<Known>,
+}
+
+/// Chunks, and whether what is in them ticks.
+pub(super) type Known = rustc_hash::FxHashMap<(i32, i32), bool>;
+
+pub(super) struct AwakeRules {
     /// (None: neighbours are waited for.)
     world: Option<Arc<World>>,
     dist: i32,
     near: Vec<(i32, i32)>,
     arena: bool,
-    /// The chunks asked about so far.
-    known: std::cell::RefCell<rustc_hash::FxHashMap<(i32, i32), bool>>,
+}
+
+/// The chunk an entity ticks with.
+#[inline]
+fn chunk_at(pos: [f64; 3]) -> (i32, i32) {
+    ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4)
 }
 
 impl Awake {
     pub fn at(&self, forced: &super::commands::forceload::Forced, region: &Region, pos: [f64; 3]) -> bool {
-        let (bx, bz) = (pos[0].floor() as i32, pos[2].floor() as i32);
-        let c = (bx >> 4, bz >> 4);
-        if let Some(&known) = self.known.borrow().get(&c) {
-            return known;
-        }
-        let (cx, cz) = c;
-        let ticks = (self.near.iter().any(|&(px, pz)| (cx - px).abs() <= self.dist && (cz - pz).abs() <= self.dist)
+        self.rules.at(&mut self.known.borrow_mut(), forced, region, pos)
+    }
+}
+
+impl AwakeRules {
+    /// The same with somebody's own list of what is `known`.
+    pub fn at(&self, known: &mut Known, forced: &super::commands::forceload::Forced, region: &Region, pos: [f64; 3]) -> bool {
+        *known.entry(chunk_at(pos)).or_insert_with_key(|&c| self.ask(forced, region, c))
+    }
+
+    fn ask(&self, forced: &super::commands::forceload::Forced, region: &Region, (cx, cz): (i32, i32)) -> bool {
+        (self.near.iter().any(|&(px, pz)| (cx - px).abs() <= self.dist && (cz - pz).abs() <= self.dist)
             || forced.entities_tick((cx, cz))
             || (self.arena && cx.abs() <= super::dragon_fight::ARENA_RADIUS - 2 && cz.abs() <= super::dragon_fight::ARENA_RADIUS - 2))
-            && region.loaded(bx, bz)
+            && region.loaded(cx << 4, cz << 4)
             // What is next to it may be asked for any moment: nothing comes to the end of the land.
-            && self.world.as_ref().is_none_or(|w| w.surrounded(ChunkPos { x: cx, z: cz }));
-        self.known.borrow_mut().insert(c, ticks);
-        ticks
+            && self.world.as_ref().is_none_or(|w| w.surrounded(ChunkPos { x: cx, z: cz }))
     }
 }
 
@@ -1092,13 +1110,13 @@ impl Sim {
 
     /// Where entities tick now.
     pub(super) fn awake(&self) -> Awake {
-        Awake {
+        let rules = AwakeRules {
             world: (!self.land.all_wait()).then(|| self.world.clone()),
-            known: Default::default(),
             dist: self.s.simulation_distance,
             near: self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect(),
             arena: self.arena_active(),
-        }
+        };
+        Awake { rules, known: Default::default() }
     }
 
     /// `passenger.startRiding(vehicle, force)` for an `Action::Mount`.
@@ -1689,7 +1707,7 @@ impl Sim {
                     let state = self.world.get_block(pos[0], pos[1], pos[2]);
                     if Self::reacts_to_entities(state) {
                         let presses = self.mobs.list.get(&by).is_none_or(|m| !mob::decor::presses_nothing(m));
-                        self.entity_inside_block(pos, state, presses);
+                        self.entity_inside_block(pos, state, presses, super::redstone::By::Entity(by));
                     } else if super::redstone_ore::is_redstone_ore(state) {
                         // `RedStoneOreBlock.stepOn` (mob/motion.rs `step_on`).
                         self.redstone_ore_interact(pos);
@@ -2185,41 +2203,50 @@ impl Sim {
     /// Show and hide mobs as they and the players move, drop removed mobs, and send what
     /// changed (vanilla `ChunkMap.tick`: `updatePlayers`, then `sendChanges`).
     pub(super) fn track_mobs(&mut self) {
-        self.eject_from_removed();
+        // One look at them all, on every core: most of them only move.
+        let looks = self.mobs.list.of_each(|id, m, out| {
+            let odd = m.removed || m.effects_dirty || !m.passengers.is_empty();
+            out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd));
+        });
+        let odd: Vec<i32> = looks.iter().filter(|l| l.1).map(|l| l.0.id).collect();
+        let is = |s: &Sim, f: &dyn Fn(&Mob) -> bool| -> Vec<i32> { odd.iter().copied().filter(|id| s.mobs.list.get(id).is_some_and(|m| f(m))).collect() };
+        let gone = is(self, &|m| m.removed);
+        if !gone.is_empty() {
+            self.eject_from_removed();
+        }
         self.track_mount_effects();
         // `ServerEntity.sendChanges` calls `updateDataBeforeSync`: only now is a mob seen to be
         // invisible or to glow.
-        for m in self.mobs.list.still_mut().filter(|m| m.effects_dirty) {
-            m.effects_dirty = false;
-            m.refresh_look();
+        for id in is(self, &|m| m.effects_dirty) {
+            if let Some(m) = self.mobs.list.get_mut(&id) {
+                m.effects_dirty = false;
+                m.refresh_look();
+            }
         }
         let players = self.watchers();
         self.mobs.seen.retain(|id, _| players.iter().any(|p| p.id == *id));
-        let gone: Vec<i32> = self.mobs.list.iter().filter(|(_, m)| m.removed).map(|(id, _)| *id).collect();
         for id in &gone {
             if let Some(m) = self.mobs.list.remove(id) {
                 // A destroyed mob's scores and team place go with it (commands/scores.rs).
                 self.scores_mob_gone(*id, m.uuid, m.team.is_some());
             }
         }
+        let still = gone.is_empty() && self.mobs.moving.is_empty();
         self.settle_structures();
         // What the test below needs of each mob, in one flat list (in id order, as the lists of
         // who sees which are, so that one walk through both finds what changed).
-        let marks: Vec<Mark> = self
-            .mobs
-            .list
-            .iter()
-            .map(|(&id, m)| {
-                let mut tracking = m.t.tracking as i32;
-                // `TrackedEntity.getEffectiveRange`: what carries someone is seen as far as
-                // they are.
-                if !m.passengers.is_empty() {
-                    let far = |p: i32| self.mobs.list.get(&p).map_or(PLAYER_TRACKING, |m| m.t.tracking as i32);
-                    tracking = self.indirect_passengers(id).into_iter().map(far).fold(tracking, i32::max);
-                }
-                Mark::new(id, m.pos, tracking)
-            })
-            .collect();
+        let mut marks: Vec<Mark> = match still {
+            true => looks.into_iter().map(|l| l.0).collect(),
+            // (Some went, or were moved with the structure they stand on.)
+            false => self.mobs.list.iter().map(|(&id, m)| Mark::new(id, m.pos, m.t.tracking as i32)).collect(),
+        };
+        // `TrackedEntity.getEffectiveRange`: what carries someone is seen as far as they are.
+        for id in is(self, &|m| !m.passengers.is_empty()) {
+            let far = |p: i32| self.mobs.list.get(&p).map_or(PLAYER_TRACKING, |m| m.t.tracking as i32);
+            if let Ok(i) = marks.binary_search_by_key(&id, |m| m.id) {
+                marks[i].tracking = self.indirect_passengers(id).into_iter().map(far).fold(marks[i].tracking, i32::max);
+            }
+        }
         let mut shown: Vec<(i32, Vec<MobSpawn>)> = Vec::new();
         let mut hidden: Vec<(i32, Vec<i32>)> = Vec::new();
         let mut now = Vec::new();
@@ -2266,10 +2293,7 @@ impl Sim {
         let list = &self.mobs.list;
         self.mobs.moving.retain(|id, _| list.contains_key(id));
         self.mobs.bodies.retain(|id, _| list.contains_key(id));
-        let mut updates = Vec::new();
-        for m in self.mobs.list.still_mut() {
-            track::changes(m, &mut updates);
-        }
+        let mut updates = self.mobs.list.of_each(|_, m, out| track::changes(m, out));
         for u in &mut updates {
             if matches!(u, MobUpdate::Passengers { .. }) {
                 self.fill_riding(None, Some(u));

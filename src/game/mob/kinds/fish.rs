@@ -8,6 +8,7 @@
 //! A pufferfish near anything that scares it blows itself up in two steps, and a puffed one
 //! stings and poisons whatever touches it.
 
+use crate::game::mob::scene::Kinds;
 use super::super::combat;
 use super::super::goal::Goal;
 use super::super::goals::Targeting;
@@ -135,7 +136,7 @@ fn count_school(m: &mut Mob, cx: &Cx) {
     }
     if has_followers(m) && m.rng.int(200) == 1 {
         let area = m.bb().inflate(8.0, 8.0, 8.0);
-        if cx.scene.near(&area).filter(|e| e.ty == m.ty && !e.player && e.bb.intersects(&area)).take(2).count() <= 1 {
+        if cx.scene.near_of(&area, Kinds::One(m.ty)).filter(|e| e.ty == m.ty && !e.player && e.bb.intersects(&area)).take(2).count() <= 1 {
             st(m).school = 1;
         }
     }
@@ -262,6 +263,7 @@ fn scary_near(m: &mut Mob, cx: &Cx, area: &Aabb) -> Vec<Ent> {
 }
 
 /// `PufferfishPuffGoal`.
+#[derive(Clone)]
 struct Puff;
 
 impl Goal for Puff {
@@ -309,7 +311,7 @@ fn puff(m: &mut Mob, cx: &mut Cx) {
 /// `Pufferfish.touch` and `playerTouch`: a puffed fish stings what touches it.
 fn sting(m: &mut Mob, cx: &mut Cx, e: &Ent) {
     let puffed = puff_state(m);
-    if puffed == 0 || !cx.scene.teams.may_harm(&e.team, &m.team) {
+    if puffed == 0 || !cx.scene.teams().may_harm(&e.team, &m.team) {
         return;
     }
     // A player alone hears its own sting, through a game event.
@@ -373,7 +375,7 @@ impl Behavior for Fish {
         if m.ty == ty::PUFFERFISH {
             m.ai.goals.add(1, Puff);
         }
-        m.ai.goals.add(2, AvoidEntity::new(|_, _, e| e.player, 8.0, 1.6, 1.4));
+        m.ai.goals.add(2, AvoidEntity::new(|_, _, e| e.player, 8.0, 1.6, 1.4).only(Kinds::One(ty::PLAYER)));
         let swim: RandomStroll = random_swimming(1.0, 40).only_if(|m, cx| leader(m, cx).is_none());
         m.ai.goals.add(4, swim);
         if schools(m) {

@@ -1080,7 +1080,7 @@ impl Sim {
         let ok = self.with_plugins(|rt, h| rt.on_block_break(h, &p, api_pos(pos, dim), &block)).unwrap_or(true);
         if !ok {
             if let Some(pl) = self.players.get_mut(&id) {
-                pl.dig = None;
+                (pl.dig, pl.late_dig) = (None, None);
             }
             broadcast_to(&self.players, Event::BreakProgress { by: id, x: pos[0], y: pos[1], z: pos[2], stage: -1, ticks: 0 });
             self.restore_blocks(id, &[pos]);
@@ -3869,7 +3869,7 @@ pub(super) fn api_direction(d: u8) -> pl::Direction {
 impl Sim {
     /// A mob as plugins see it, from the mob itself (a projectile is out of the list
     /// during its own tick).
-    fn api_mob(&self, m: &mob::Mob) -> pl::Entity {
+    pub(super) fn api_mob(&self, m: &mob::Mob) -> pl::Entity {
         let kind = m.kind_id().to_string();
         let location = pl::Location { dimension: api_dim(self.dim()), x: snap(m.pos[0]), y: snap(m.pos[1]), z: snap(m.pos[2]), yaw: m.yaw, pitch: m.pitch };
         let name = m.custom_name.as_ref().map(|t| Text((**t).clone()).to_legacy());

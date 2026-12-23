@@ -4,6 +4,7 @@
 //! doubling the blast, and what a charged creeper kills drops its head. Creepers keep away
 //! from cats and ocelots, swell a little from falls, and leave a cloud of their effects.
 
+use crate::game::mob::scene::Kinds;
 use super::super::goal::{Goal, flag};
 use super::super::goals::basic::{Float, LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
 use super::super::goals::combat::{AvoidEntity, MeleeAttack};
@@ -84,6 +85,7 @@ fn explode(m: &mut Mob, cx: &mut Cx) {
 
 /// `SwellGoal`: swell while the target is within 3 blocks when it starts, keep swelling
 /// while it stays within 7 and in sight, else shrink back.
+#[derive(Clone)]
 pub struct Swell {
     target: Option<i32>,
 }
@@ -125,8 +127,8 @@ impl Behavior for Creeper {
         let float = Float::new(m);
         m.ai.goals.add(1, float);
         m.ai.goals.add(2, Swell { target: None });
-        m.ai.goals.add(3, AvoidEntity::new(ocelot, 6.0, 1.0, 1.2));
-        m.ai.goals.add(3, AvoidEntity::new(cat, 6.0, 1.0, 1.2));
+        m.ai.goals.add(3, AvoidEntity::new(ocelot, 6.0, 1.0, 1.2).only(Kinds::One(ty::OCELOT)));
+        m.ai.goals.add(3, AvoidEntity::new(cat, 6.0, 1.0, 1.2).only(Kinds::One(ty::CAT)));
         m.ai.goals.add(4, MeleeAttack::new(1.0, false));
         m.ai.goals.add(5, RandomStroll::avoiding_water(0.8));
         m.ai.goals.add(6, LookAtPlayer::new(LookTarget::Player, 8.0));

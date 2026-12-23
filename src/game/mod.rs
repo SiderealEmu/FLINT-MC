@@ -26,6 +26,7 @@ pub mod combat_log;
 pub mod stance;
 pub mod container;
 pub mod contents;
+pub mod crew;
 pub mod damage;
 pub mod ease;
 pub mod effect;
@@ -498,6 +499,9 @@ pub enum Event {
     /// Crack overlay (0..=9, or -1 to clear) on a block someone is mining.
     /// Crack overlay stage 0..9 (-1 clears it); `ticks` is the expected total break time.
     BreakProgress { by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16 },
+    /// A falling block became a block here: Java draws it until its chunk is built anew, or
+    /// there would be nothing for a moment.
+    FallLanded { x: i32, y: i32, z: i32, state: u16 },
     /// One tick of mining at a side of a block (the first after the click is 1): splinters, and now and then
     /// the sound of the blow.
     Dug { by: i32, x: i32, y: i32, z: i32, face: u8, tick: u64 },
@@ -879,6 +883,9 @@ pub enum Dig {
     Start,
     Abort,
     Finish,
+    /// Said for a client that can't know how long the block takes (a plugin's, on Java): it breaks
+    /// by itself once it is due, unless the dig is given up before.
+    WhenDue,
 }
 
 pub enum ToGame {
@@ -946,6 +953,8 @@ pub enum ToGame {
     UseItem { id: i32, hand: u8, seq: i32 },
     /// Let go of the use button.
     ReleaseUse { id: i32 },
+    /// A Java player thinks better of it: the bow is lowered and nothing flies.
+    CancelUse { id: i32 },
     SelectSlot { id: i32, slot: u8 },
     SwapHands { id: i32 },
     DropHeld { id: i32, all: bool },
@@ -1090,7 +1099,7 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stamp { id, .. } | ToGame::Stepped { id } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stamp { id, .. } | ToGame::Stepped { id } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::CancelUse { id } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),

@@ -93,6 +93,7 @@ pub fn face_movement_direction(m: &mut Mob, cx: &Cx) {
 
 /// `RandomFloatAroundGoal(ghast, distanceToBlocks)`: with a distance (happy ghasts), only to
 /// air that has a block that near above, below or beside it.
+#[derive(Clone)]
 pub struct RandomFloatAround(pub i32);
 
 /// `chooseRandomPosition`: up to 16 blocks off on each axis.
@@ -154,6 +155,7 @@ impl Goal for RandomFloatAround {
 }
 
 /// `GhastLookGoal`.
+#[derive(Clone)]
 struct GhastLook;
 
 impl Goal for GhastLook {
@@ -173,6 +175,7 @@ impl Goal for GhastLook {
 }
 
 /// `GhastShootFireballGoal`.
+#[derive(Clone)]
 struct ShootFireball {
     charge_time: i32,
 }

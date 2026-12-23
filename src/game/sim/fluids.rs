@@ -446,8 +446,9 @@ impl Sim {
         let name = r.block_of(state).name;
         if super::campfire::is_campfire(name) {
             if lit {
-                self.play(p, "block.fire.extinguish", "extinguish.fire", 1.0, 1.0);
                 let [x, y, z] = p;
+                let pos = p.map(|c| c as f64 + 0.5);
+                self.broadcast_near(pos, 16.0, Event::MobSound { java: "entity.generic.extinguish_fire", bedrock: "extinguish.fire", pos, volume: 1.0, pitch: 1.0, source: 4, entity: "", baby: false, block: 0 });
                 self.broadcast(Event::LevelEvent { x, y, z, java: 1009, bedrock: 0, data: 0 });
                 self.game_event_at(GameEvent::BlockChange, p, GameCtx::maybe(None));
             }

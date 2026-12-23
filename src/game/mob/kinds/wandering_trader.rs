@@ -7,6 +7,7 @@
 //! leave when their `DespawnDelay` runs out unless someone is trading with them. The
 //! spawner that brings them with two trader llamas is sim/mobs/traders.rs.
 
+use crate::game::mob::scene::Kinds;
 use super::super::goal::{Goal, adjusted, flag};
 use super::super::goals::basic::{Float, LookAtPlayer, LookTarget, Panic, RandomStroll};
 use super::super::goals::combat::AvoidEntity;
@@ -82,6 +83,7 @@ fn milk() -> ItemStack {
 
 /// `UseItemGoal`: when a test holds, take an item in the main hand and use it up; when
 /// done, the hand is empty and a sound plays.
+#[derive(Clone)]
 struct UseItem {
     item: fn() -> ItemStack,
     sound: (&'static str, &'static str),
@@ -110,6 +112,7 @@ impl Goal for UseItem {
 /// `TradeWithPlayerGoal`: stand still while a player trades with it, standing on the
 /// ground out of the water, not just hurt, with the player within 4 blocks; when that
 /// ends, so does the trade.
+#[derive(Clone)]
 struct TradeWithPlayer;
 
 impl Goal for TradeWithPlayer {
@@ -135,7 +138,7 @@ impl Goal for TradeWithPlayer {
 
 /// `LookAtTradingPlayerGoal`: watch the player it trades with (a `LookAtPlayerGoal` of 8
 /// blocks that always picks that player).
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct LookAtTradingPlayer {
     look_at: Option<i32>,
     look_time: i32,
@@ -170,6 +173,7 @@ impl Goal for LookAtTradingPlayer {
 }
 
 /// `InteractGoal`: a `LookAtPlayerGoal` that also holds the mob still while it looks.
+#[derive(Clone)]
 struct InteractGoal(LookAtPlayer);
 
 impl Goal for InteractGoal {
@@ -203,6 +207,7 @@ fn too_far(m: &Mob, p: [i32; 3], d: f64) -> bool {
 /// `WanderingTrader.WanderToPositionGoal`: walk to the wander target, ten blocks at a time
 /// in a straight line while it is farther than that. Stopping for anything forgets the
 /// target (vanilla does too).
+#[derive(Clone)]
 struct WanderToPosition {
     stop_distance: f64,
     speed: f64,
@@ -239,6 +244,7 @@ impl Goal for WanderToPosition {
 }
 
 /// `MoveTowardsRestrictionGoal`: back towards its home when it strays outside it.
+#[derive(Clone)]
 struct MoveTowardsRestriction {
     speed: f64,
     wanted: [f64; 3],
@@ -320,13 +326,13 @@ impl Behavior for WanderingTrader {
         m.ai.goals
             .add(0, UseItem { item: milk, sound: ("entity.wandering_trader.reappeared", "reappeared"), when: |m, cx| cx.is_bright_outside() && m.invisible() });
         m.ai.goals.add(1, TradeWithPlayer);
-        m.ai.goals.add(1, AvoidEntity::new(zombie, 8.0, 0.5, 0.5));
-        m.ai.goals.add(1, AvoidEntity::new(evoker, 12.0, 0.5, 0.5));
-        m.ai.goals.add(1, AvoidEntity::new(vindicator, 8.0, 0.5, 0.5));
-        m.ai.goals.add(1, AvoidEntity::new(vex, 8.0, 0.5, 0.5));
-        m.ai.goals.add(1, AvoidEntity::new(pillager, 15.0, 0.5, 0.5));
-        m.ai.goals.add(1, AvoidEntity::new(illusioner, 12.0, 0.5, 0.5));
-        m.ai.goals.add(1, AvoidEntity::new(zoglin, 10.0, 0.5, 0.5));
+        m.ai.goals.add(1, AvoidEntity::new(zombie, 8.0, 0.5, 0.5).only(Kinds::Is(base::ZOMBIE)));
+        m.ai.goals.add(1, AvoidEntity::new(evoker, 12.0, 0.5, 0.5).only(Kinds::One(ty::EVOKER)));
+        m.ai.goals.add(1, AvoidEntity::new(vindicator, 8.0, 0.5, 0.5).only(Kinds::One(ty::VINDICATOR)));
+        m.ai.goals.add(1, AvoidEntity::new(vex, 8.0, 0.5, 0.5).only(Kinds::One(ty::VEX)));
+        m.ai.goals.add(1, AvoidEntity::new(pillager, 15.0, 0.5, 0.5).only(Kinds::One(ty::PILLAGER)));
+        m.ai.goals.add(1, AvoidEntity::new(illusioner, 12.0, 0.5, 0.5).only(Kinds::One(ty::ILLUSIONER)));
+        m.ai.goals.add(1, AvoidEntity::new(zoglin, 10.0, 0.5, 0.5).only(Kinds::One(ty::ZOGLIN)));
         m.ai.goals.add(1, Panic::new(0.5));
         m.ai.goals.add(1, LookAtTradingPlayer::default());
         m.ai.goals.add(2, WanderToPosition { stop_distance: 2.0, speed: 0.35 });

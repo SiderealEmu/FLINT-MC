@@ -121,17 +121,32 @@ pub fn java_hash_order(ps: &mut Vec<P>) {
     ps.sort_by_key(bucket);
 }
 
+/// Who is in a block that feels it (`Sim::entity_inside_block`).
+#[derive(Clone, Copy)]
+pub(super) enum By<'a> {
+    /// A player, or something in this level.
+    Entity(i32),
+    /// A projectile, which is not in the level's list while it flies.
+    Shot(&'a mob::Mob),
+}
+
 impl Sim {
     // ======================================================================
     // Signals (vanilla SignalGetter and each block's getSignal/getDirectSignal)
     // ======================================================================
+
+    /// Whether a block gives redstone by a plugin's word alone: it is a plugin's own, and no
+    /// pressure plate or detector rail, which give it as vanilla's do.
+    fn by_plugin(state: u16) -> bool {
+        registry().is_custom(state) && !matches!(kind::of(state), Kind::PressurePlate | Kind::WeightedPlate | Kind::DetectorRail)
+    }
 
     /// `isSignalSource`.
     pub(super) fn is_signal_source(&self, state: u16) -> bool {
         if kind::of(state) == Kind::Wire {
             return !self.eng.no_wire_signal;
         }
-        if registry().is_custom(state) {
+        if Self::by_plugin(state) {
             // A plugin block its plugin said gives off redstone (sim/plugins.rs).
             return Sim::plugin_emits(state);
         }
@@ -181,7 +196,7 @@ impl Sim {
     /// `BlockState.getSignal(level, pos, direction)`: `dir` points from the asking block
     /// to this one.
     pub(super) fn signal(&self, state: u16, p: P, dir: u8) -> i32 {
-        if registry().is_custom(state) {
+        if Self::by_plugin(state) {
             // What its plugin makes a plugin block give (sim/plugins.rs).
             return self.plugin_signal(p, dir);
         }
@@ -238,7 +253,7 @@ impl Sim {
 
     /// `BlockState.getDirectSignal`: strong power into the block in direction `-dir`.
     pub(super) fn direct_signal(&self, state: u16, p: P, dir: u8) -> i32 {
-        if registry().is_custom(state) {
+        if Self::by_plugin(state) {
             // What a plugin block gives from one side is strong, as a repeater's output.
             return self.plugin_side_signal(p, dir);
         }
@@ -823,7 +838,7 @@ impl Sim {
             Kind::PressurePlate | Kind::WeightedPlate => {
                 let s = self.plate_signal(state);
                 if s > 0 {
-                    self.plate_check_pressed(state, p, s);
+                    self.plate_check_pressed(state, p, s, None);
                 }
             }
             Kind::Target => {
@@ -1344,6 +1359,11 @@ impl Sim {
         if Self::stone_set(registry().block_of(state).name) { 20 } else { 30 }
     }
 
+    /// Whether a pressure plate goes down under players and mobs alone.
+    pub(super) fn only_beings_press(state: u16) -> bool {
+        kind::of(state) == Kind::PressurePlate && Self::stone_set(registry().acts_as(state))
+    }
+
     fn stone_set(name: &str) -> bool {
         name.starts_with("stone_") || name.starts_with("polished_blackstone_")
     }
@@ -1448,7 +1468,7 @@ impl Sim {
 
     /// `getSignalStrength`: entities on the plate.
     fn plate_strength(&self, state: u16, p: P) -> i32 {
-        let name = registry().block_of(state).name;
+        let name = registry().acts_as(state);
         // `TOUCH_AABB`: 14 pixels wide, 4 high.
         let bb = physics::Aabb { min: [p[0] as f64 + 0.0625, p[1] as f64, p[2] as f64 + 0.0625], max: [p[0] as f64 + 0.9375, p[1] as f64 + 0.25, p[2] as f64 + 0.9375] };
         match kind::of(state) {
@@ -1462,7 +1482,7 @@ impl Sim {
                 }
             }
             _ => {
-                let living_only = Self::stone_set(name);
+                let living_only = Self::only_beings_press(state);
                 if self.entities_touching(&bb, living_only, 1) > 0 {
                     15
                 } else {
@@ -1520,16 +1540,19 @@ impl Sim {
         self.update_neighbors_at(rel(p, DOWN), block);
     }
 
-    /// `checkPressed`.
-    fn plate_check_pressed(&mut self, state: u16, p: P, old: i32) {
+    /// `checkPressed`; `by` is who got into a plate that is not pressed.
+    fn plate_check_pressed(&mut self, state: u16, p: P, old: i32, by: Option<By>) {
         let signal = self.plate_strength(state, p);
         let (was, is) = (old > 0, signal > 0);
+        if is && !was && by.is_some_and(|by| !self.plugin_plate_press(p, state, by)) {
+            return;
+        }
         if old != signal {
             let new = if kind::of(state) == Kind::WeightedPlate { kind::set_int(state, "power", signal) } else { kind::set_bool(state, "powered", is) };
             self.set_block_flags(p, new, fl::CLIENTS);
             self.plate_update(state, p);
         }
-        let name = registry().block_of(state).name;
+        let name = registry().acts_as(state);
         if !is && was {
             self.play_block(p, Self::set_sound(name, "pressure_plate", false), "pressure_plate.click_off", state, 1.0, 0.5);
             self.game_event_at(GameEvent::BlockDeactivate, p, GameCtx::NONE);
@@ -1546,9 +1569,9 @@ impl Sim {
     /// Vanilla `entityInside` of the redstone blocks: pressure plates check for entities,
     /// wooden buttons for arrows, and tripwires take `presses`: whoever is in the string
     /// is not one of those that press nothing (`isIgnoringBlockTriggers`).
-    pub(super) fn entity_inside_block(&mut self, c: P, state: u16, presses: bool) {
+    pub(super) fn entity_inside_block(&mut self, c: P, state: u16, presses: bool, by: By) {
         match kind::of(state) {
-            Kind::PressurePlate | Kind::WeightedPlate if self.plate_signal(state) == 0 => self.plate_check_pressed(state, c, 0),
+            Kind::PressurePlate | Kind::WeightedPlate if self.plate_signal(state) == 0 => self.plate_check_pressed(state, c, 0, Some(by)),
             Kind::Tripwire => self.wire_entity_inside(c, state, presses),
             Kind::Button if !powered(state) && !Self::stone_set(registry().block_of(state).name) => self.button_check_pressed(state, c),
             // `DetectorRailBlock.entityInside`: a rail that is off looks for a cart.

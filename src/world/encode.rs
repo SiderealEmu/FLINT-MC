@@ -5,7 +5,7 @@
 //! and shared by every player; sending a chunk is then a handful of header bytes plus a
 //! memcpy (see `net::deflate`).
 
-use super::chunk::{Chunk, HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES, HM_WORLD_SURFACE, Light};
+use super::chunk::{Blocks, Chunk, HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES, HM_WORLD_SURFACE, Light};
 use crate::data;
 use crate::data::blocks::registry;
 use crate::data::generated as ids;
@@ -86,22 +86,29 @@ fn biome_bits() -> u32 {
 
 /// A section's biomes, one per block: single value, palette (1-8 bits) or direct registry ids.
 fn write_java_biomes(out: &mut Vec<u8>, s: &super::chunk::Section) {
-    let (bpal, bidx) = s.biomes.compact();
-    if bpal.len() == 1 {
-        out.u8(0);
-        out.var(bpal[0] as i32);
-    } else if bpal.len() <= 256 {
-        let bits = bits_for(bpal.len());
-        out.u8(bits as u8);
-        out.var(bpal.len() as i32);
-        for &b in &bpal {
-            out.var(b as i32);
+    java_storage(out, &s.biomes, |b| b as u32, biome_bits());
+}
+
+/// The blocks or biomes of a section for Java (`PalettedContainer.write`): what vanilla
+/// sends is what it has in memory, and so does Flint. `all` bits hold any value there is.
+fn java_storage(out: &mut Vec<u8>, b: &super::chunk::Blocks, show: impl Fn(u16) -> u32, all: u32) {
+    match b {
+        Blocks::Single(s) => {
+            out.u8(0);
+            out.var(show(*s) as i32);
         }
-        pack_longs(out, bidx.unwrap().iter().map(|&i| i as u64), bits, 4096);
-    } else {
-        let bits = biome_bits();
-        out.u8(bits as u8);
-        pack_longs(out, bidx.unwrap().iter().map(|&i| bpal[i as usize] as u64), bits, 4096);
+        Blocks::Paletted { palette, idx } if palette.len() <= 256 => {
+            out.u8(idx.bits);
+            out.var(palette.len() as i32);
+            palette.iter().for_each(|&s| out.var(show(s) as i32));
+            idx.data.iter().for_each(|&l| out.i64_be(l as i64));
+        }
+        Blocks::Paletted { palette, idx } => {
+            let mut v = [0; 4096];
+            idx.unpack(&mut v);
+            out.u8(all as u8);
+            pack_longs(out, v.iter().map(|&i| show(palette[i as usize]) as u64), all, 4096);
+        }
     }
 }
 
@@ -133,23 +140,7 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
     for s in c.sections.range(c.dim.section_range()) {
         sections.i16_be(s.non_air as i16);
         sections.i16_be(s.fluids as i16);
-        let (pal, idx) = s.blocks.compact();
-        if pal.len() == 1 {
-            sections.u8(0);
-            sections.var(show(pal[0]) as i32);
-        } else if pal.len() <= 256 {
-            let bits = bits_for(pal.len()).max(4);
-            sections.u8(bits as u8);
-            sections.var(pal.len() as i32);
-            for &p in &pal {
-                sections.var(show(p) as i32);
-            }
-            pack_longs(&mut sections, idx.unwrap().iter().map(|&i| i as u64), bits, 4096);
-        } else {
-            let bits = bits_for(ids::JAVA_STATE_COUNT);
-            sections.u8(bits as u8);
-            pack_longs(&mut sections, idx.unwrap().iter().map(|&i| show(pal[i as usize]) as u64), bits, 4096);
-        }
+        java_storage(&mut sections, &s.blocks, |s| show(s) as u32, bits_for(ids::JAVA_STATE_COUNT));
         write_java_biomes(&mut sections, s);
     }
     out.var(sections.len() as i32);
@@ -282,17 +273,21 @@ fn bedrock_storage(out: &mut Vec<u8>, pal: &[i32], idx: impl Fn(usize, usize, us
     };
     out.u8(((bits << 1) | 1) as u8);
     let per = (32 / bits) as usize;
-    let mut packed = vec![0u32; 4096usize.div_ceil(per)];
+    let (mut word, mut n) = (0u32, 0);
     for x in 0..16usize {
         for z in 0..16usize {
             for y in 0..16usize {
-                let bi = (x << 8) | (z << 4) | y;
-                packed[bi / per] |= idx(x, y, z) << ((bi % per) as u32 * bits);
+                word |= idx(x, y, z) << (n as u32 * bits);
+                n += 1;
+                if n == per {
+                    out.u32_le(word);
+                    (word, n) = (0, 0);
+                }
             }
         }
     }
-    for w in packed {
-        out.u32_le(w);
+    if n > 0 {
+        out.u32_le(word);
     }
     out.zz32(pal.len() as i32);
     for &h in pal {

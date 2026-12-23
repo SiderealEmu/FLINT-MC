@@ -7,6 +7,7 @@
 //! the mob griefing rule, and go for endermites. Endermites live two minutes unless
 //! persistent, and crawl after players.
 
+use crate::game::mob::scene::Kinds;
 use crate::game::mob::drops::{self, About};
 use super::super::data::Value;
 use super::super::goal::{Goal, adjusted, flag, reduced};
@@ -215,6 +216,7 @@ fn teleport_away(m: &mut Mob, cx: &mut Cx) {
 
 /// `EndermanFreezeWhenLookedAt`: stand still, looking back, while the target player stares
 /// within 16 blocks.
+#[derive(Clone)]
 struct FreezeWhenLookedAt {
     target: Option<i32>,
 }
@@ -245,6 +247,7 @@ impl Goal for FreezeWhenLookedAt {
 /// `EndermanLookForPlayerGoal`: a player who stares (or whom it is angry at) becomes the
 /// target after a short delay; then it teleports away when stared at close up and towards
 /// the player when more than 16 blocks behind.
+#[derive(Clone)]
 struct LookForPlayer {
     base: TargetBase,
     /// `NearestAttackableTargetGoal.target`.
@@ -342,6 +345,7 @@ impl Goal for LookForPlayer {
 }
 
 /// `EndermanTakeBlockGoal`: now and then, pick up a holdable block within reach.
+#[derive(Clone)]
 struct TakeBlock;
 
 impl Goal for TakeBlock {
@@ -366,6 +370,7 @@ impl Goal for TakeBlock {
 }
 
 /// `EndermanLeaveBlockGoal`: rarely, put the carried block down on a full block nearby.
+#[derive(Clone)]
 struct LeaveBlock;
 
 impl Goal for LeaveBlock {
@@ -394,6 +399,7 @@ impl Goal for LeaveBlock {
 }
 
 /// `ClimbOnTopOfPowderSnowGoal`: jump up out of powder snow (for mobs that walk on it).
+#[derive(Clone)]
 pub(super) struct ClimbOnTopOfPowderSnow;
 
 impl Goal for ClimbOnTopOfPowderSnow {
@@ -439,7 +445,7 @@ impl Behavior for Enderman {
         m.ai.goals.add(11, TakeBlock);
         m.ai.targets.add(1, LookForPlayer::new());
         m.ai.targets.add(2, HurtByTarget::new());
-        m.ai.targets.add(3, NearestAttackableTarget::of(endermite, true));
+        m.ai.targets.add(3, NearestAttackableTarget::of(endermite, true).only(Kinds::One(ty::ENDERMITE)));
         m.ai.targets.add(4, ResetUniversalAnger::new(false));
     }
     fn walk_target_value(&self, _m: &Mob, _cx: &Cx, _p: [i32; 3]) -> f32 {

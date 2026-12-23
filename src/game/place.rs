@@ -167,6 +167,23 @@ pub fn can_be_replaced(state: u16, block: u16) -> bool {
     }
 }
 
+/// The same for the other half of a door or a bed, or the wall behind a head, whose own place
+/// has `at`: a vine there asks the vine at the block's own place, if that is one
+/// (`VineBlock.canBeReplaced`), and else gives way with all five faces too.
+fn also_replaced(state: u16, at: u16, block: u16) -> bool {
+    match (class(state), class(at)) {
+        ("VineBlock", "VineBlock") => can_be_replaced(at, block),
+        ("VineBlock", _) => replaceable(state) && name(state) != name(block),
+        _ => can_be_replaced(state, block),
+    }
+}
+
+/// The same for what is no block: a stand, a cushion, something falling (`BlockPlaceContext`
+/// with such an item, or with none).
+pub fn gives_way(state: u16) -> bool {
+    registry().info(state).has(flag::AIR) || can_be_replaced(state, ids::AIR)
+}
+
 /// `ScaffoldingBlock.getDistance`: 0 on a sturdy top, else the scaffolding below's distance
 /// or one more than the nearest scaffolding beside it, 7 when nothing holds it up.
 pub fn scaffolding_distance(get: &dyn Fn(i32, i32, i32) -> u16, x: i32, y: i32, z: i32) -> u8 {
@@ -396,7 +413,7 @@ pub fn interact(world: &World, x: i32, y: i32, z: i32, state: u16, c: &Ctx) -> O
             let mut out = vec![(x, y, z, r.with_prop(state, "open", open))];
             if let Some((ox, oy, oz)) = other_half(x, y, z, state) {
                 let o = world.get_block(ox, oy, oz);
-                if r.block_of(o).name == n {
+                if r.block_of(o).name == n && r.prop(o, "half") != r.prop(state, "half") {
                     out.push((ox, oy, oz, r.with_prop(o, "open", open)));
                 }
             }
@@ -457,7 +474,7 @@ fn place_multiface(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> {
         let (nx, ny, nz) = step(px, py, pz, d);
         let n = world.get_block(nx, ny, nz);
         let o = wl::Dir::ALL[opposite(d) as usize];
-        if !(facts.sturdy(n, o) || facts.collision_face_full(n, o)) {
+        if !(facts.sturdy(world.support(nx, ny, nz), o) || facts.collision_face_full(n, o)) {
             continue;
         }
         let base = if same(old) {
@@ -606,7 +623,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 let st = set(wall_block, "facing", DIR_NAMES[opposite(d) as usize]);
                 // `WallSkullBlock.getStateForPlacement`: a head needs any block behind it.
                 let (ax, ay, az) = step(px, py, pz, d);
-                let holds = if head { !can_be_replaced(world.get_block(ax, ay, az), block) } else { can_survive(world, px, py, pz, st) };
+                let holds = if head { !also_replaced(world.get_block(ax, ay, az), target, block) } else { can_survive(world, px, py, pz, st) };
                 holds.then_some(st)
             })
         };
@@ -698,7 +715,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             }
             "DoorBlock" | "WeatheringCopperDoorBlock" => {
                 let above = world.get_block(px, py + 1, pz);
-                if !can_be_replaced(above, block) || py + 1 >= world.dim.max_y() {
+                if !also_replaced(above, target, block) || py + 1 >= world.dim.max_y() {
                     return None;
                 }
                 s = set(set(s, "facing", DIR_NAMES[h as usize]), "half", "lower");
@@ -711,14 +728,14 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             }
             "BedBlock" | "StrawBedBlock" => {
                 let (hx, hy, hz) = step(px, py, pz, h);
-                if !can_be_replaced(world.get_block(hx, hy, hz), block) || !world.border().contains_block([hx, hy, hz]) {
+                if !also_replaced(world.get_block(hx, hy, hz), target, block) || !world.border().contains_block([hx, hy, hz]) {
                     return None;
                 }
                 let foot = set(set(s, "facing", DIR_NAMES[h as usize]), "part", "foot");
                 return Some(vec![(px, py, pz, foot), (hx, hy, hz, set(foot, "part", "head"))]);
             }
             "DoublePlantBlock" | "TallFlowerBlock" | "SmallDripleafBlock" | "TallSeagrassBlock" => {
-                if !can_be_replaced(world.get_block(px, py + 1, pz), block) || py + 1 >= world.dim.max_y() {
+                if !also_replaced(world.get_block(px, py + 1, pz), target, block) || py + 1 >= world.dim.max_y() {
                     return None;
                 }
                 if r.prop(s, "facing").is_some() {

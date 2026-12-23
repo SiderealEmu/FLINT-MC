@@ -341,6 +341,7 @@ pub fn load(r: &mut Raider, c: &Compound) {
 /// blocks at a time towards the patrol's target, side on to it; the leader then sends the
 /// others along and picks a new target once within ten blocks of it. Alone, a member stops
 /// patrolling. A step that cannot be walked becomes a random step and a ten-second pause.
+#[derive(Clone)]
 pub struct LongDistancePatrol {
     speed: f64,
     leader_speed: f64,
@@ -428,6 +429,7 @@ impl Goal for LongDistancePatrol {
 /// (now and then calling out) until it comes within `radius`; then it attacks, and every
 /// raider within eight blocks takes the same target and attacks too. Not when a player
 /// hit it: then it fights at once.
+#[derive(Clone)]
 pub struct HoldGroundAttack {
     radius_sqr: f32,
 }
@@ -628,7 +630,7 @@ fn closer_to_center(b: [i32; 3], p: [f64; 3], d: f64) -> bool {
 /// `Raider.ObtainRaidLeaderBannerGoal`: in a raid whose wave has lost its leader, a raider
 /// that can lead goes for an ominous banner lying within its follow range (eight blocks up
 /// or down) and takes it up. A banner it cannot reach is left alone for 30 seconds.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ObtainRaidLeaderBanner {
     /// Banners found out of reach, and until when.
     unreachable: Vec<(i32, i64)>,
@@ -690,7 +692,7 @@ impl Goal for ObtainRaidLeaderBanner {
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         let Some(id) = self.banner else { return false };
-        self.path.is_some() && cx.scene.items.iter().any(|i| i.id == id) && !nav_of(m).done() && !Self::cannot(m, cx)
+        self.path.is_some() && cx.scene.item(id).is_some() && !nav_of(m).done() && !Self::cannot(m, cx)
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         let p = self.path.clone();
@@ -702,7 +704,7 @@ impl Goal for ObtainRaidLeaderBanner {
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
         let Some(id) = self.banner else { return };
-        if cx.scene.items.iter().find(|i| i.id == id).is_some_and(|i| m.dist_sqr(i.pos) < 1.414 * 1.414) {
+        if cx.scene.item(id).is_some_and(|i| m.dist_sqr(i.pos) < 1.414 * 1.414) {
             cx.push(Action::TakeRaidBanner { id: m.id, item: id });
         }
     }
@@ -712,6 +714,7 @@ impl Goal for ObtainRaidLeaderBanner {
 /// `PathfindToRaidGoal`: a raider of a raid going on that is not in the village yet heads
 /// for the raid's centre (15 blocks at a time), and once a second calls the raiders within
 /// 16 blocks that are in no raid and may join to come along.
+#[derive(Clone)]
 pub struct PathfindToRaid {
     recruitment_tick: u32,
 }
@@ -761,6 +764,7 @@ impl Goal for PathfindToRaid {
 /// `Raider.RaiderMoveThroughVillageGoal`: with no target, a raider of a raid going on walks
 /// to a random bed within 48 blocks it has not just been to (it remembers the last few),
 /// 16 blocks at a time when it cannot go straight there.
+#[derive(Clone)]
 pub struct MoveThroughVillage {
     speed: f64,
     distance: f64,
@@ -838,6 +842,7 @@ fn celebrate_sound(t: u16) -> (&'static str, &'static str) {
 
 /// `Raider.RaiderCelebration`: with no target after the raid is lost, cheer now and then and
 /// jump about (not while riding).
+#[derive(Clone)]
 pub struct Celebration;
 
 impl Goal for Celebration {

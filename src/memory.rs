@@ -39,15 +39,16 @@ pub fn rest() {
     }
 }
 
+/// The same at once, for a thread at the end of a longer piece of work.
 #[cfg(all(feature = "mimalloc", target_os = "linux"))]
-fn give_up_pages() {
+pub fn give_up_pages() {
     // SAFETY: this is what happens at a thread's end: its pages are left to the other threads.
     // The thread's next allocation sets it up again.
     unsafe { libmimalloc_sys::mi_thread_done() }
 }
 
 #[cfg(not(all(feature = "mimalloc", target_os = "linux")))]
-fn give_up_pages() {
+pub fn give_up_pages() {
     release();
 }
 

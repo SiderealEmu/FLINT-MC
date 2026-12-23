@@ -303,10 +303,9 @@ impl Sim {
     /// (vanilla clients work those out themselves: `isFlapping`, `growlTime`).
     pub(super) fn send_dragon_parts(&mut self) {
         let mut list = Vec::new();
-        for m in self.mobs.list.still_mut() {
-            if m.removed {
-                continue;
-            }
+        let dragons: Vec<i32> = self.mobs.list.of_kind(mob_id::ENDER_DRAGON).map(|m| m.id).collect();
+        for id in dragons {
+            let Some(m) = self.mobs.list.get_mut(&id) else { continue };
             let (id, silent) = (m.id, m.silent);
             let Some(d) = dragon::dragon_mut(m) else { continue };
             let tau = std::f32::consts::TAU;

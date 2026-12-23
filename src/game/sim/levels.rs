@@ -378,14 +378,14 @@ impl Sim {
         // Leave the old level (and whatever the player rode there).
         self.remove_vehicle(id);
         self.close_screen(id, true);
-        self.stop_using(id);
+        self.cease_using(id);
         self.mobs.seen.remove(&id);
         self.mobs.grips.remove(&id);
         self.mobs.solids.feet.remove(&id);
         self.mobs.seen_entities.remove(&id);
         self.debug.forget(id);
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.dig.take().is_some() {
+        if p.dig.take().is_some() | p.late_dig.take().is_some() {
             self.broadcast(Event::BreakProgress { by: id, x: 0, y: 0, z: 0, stage: -1, ticks: 0 });
         }
         let Some(p) = self.players.get_mut(&id) else { return };

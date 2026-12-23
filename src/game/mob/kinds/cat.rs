@@ -3,6 +3,7 @@
 //! turtles, and keeps away from players while wild. Variants follow the moon and
 //! structures; sound variants are picked at random.
 
+use crate::game::mob::scene::Kinds;
 use crate::game::mob::drops::{self, About};
 use super::animal::{
     ItemTag, SoundSet, animal_interact, death_or_default, hurt_or_default, mixed_color, select_variant, sound_sets, use_item, variant_id, variant_name,
@@ -102,6 +103,7 @@ fn player(_m: &Mob, _cx: &Cx, e: &Ent) -> bool {
 
 /// `CatTemptGoal`: wild cats only, and a cat that has picked out one player stops being
 /// scared off by that player's moves.
+#[derive(Clone)]
 pub struct CatTempt {
     inner: Tempt,
     selected: Option<i32>,
@@ -143,6 +145,7 @@ impl Goal for CatTempt {
 
 /// `CatRelaxOnOwnerGoal`: when its owner sleeps nearby, a tamed cat walks onto the bed,
 /// curls up, and may leave a gift by morning.
+#[derive(Clone)]
 pub struct CatRelaxOnOwner {
     owner: Option<i32>,
     goal: Option<[i32; 3]>,
@@ -163,7 +166,7 @@ impl CatRelaxOnOwner {
             min: [g[0] as f64 - 2.0, g[1] as f64 - 2.0, g[2] as f64 - 2.0],
             max: [g[0] as f64 + 3.0, g[1] as f64 + 3.0, g[2] as f64 + 3.0],
         };
-        cx.scene.near(&area).any(|e| e.id != m.id && e.ty == ty::CAT && !e.player && e.bb.intersects(&area) && e.has(Ent::CAT_RELAXED))
+        cx.scene.near_of(&area, Kinds::One(ty::CAT)).any(|e| e.id != m.id && e.ty == ty::CAT && !e.player && e.bb.intersects(&area) && e.has(Ent::CAT_RELAXED))
     }
 
     /// `giveMorningGift`: hop somewhere close and drop something from the gift table.
@@ -286,9 +289,9 @@ impl Behavior for Cat {
         m.ai.goals.add(11, RandomStroll::avoiding_water_with(0.8, 1.0000001E-5));
         m.ai.goals.add(12, LookAtPlayer::new(LookTarget::Player, 10.0));
         // reassessTameGoals: wild cats keep away from players (added after the others).
-        m.ai.goals.add(4, AvoidEntity::new(player, 16.0, 0.8, SPRINT_SPEED).untamed_only());
-        m.ai.targets.add(1, NearestAttackableTarget::of(rabbit, false).non_tame());
-        m.ai.targets.add(1, NearestAttackableTarget::of(baby_turtle_on_land, false).non_tame());
+        m.ai.goals.add(4, AvoidEntity::new(player, 16.0, 0.8, SPRINT_SPEED).only(Kinds::One(ty::PLAYER)).untamed_only());
+        m.ai.targets.add(1, NearestAttackableTarget::of(rabbit, false).only(Kinds::One(ty::RABBIT)).non_tame());
+        m.ai.targets.add(1, NearestAttackableTarget::of(baby_turtle_on_land, false).only(Kinds::One(ty::TURTLE)).non_tame());
     }
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
         finalize_base(m, cx, group);

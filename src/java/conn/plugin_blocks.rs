@@ -8,6 +8,11 @@
 //! time), the server counts the progress with the block's real hardness and the player's
 //! real tool, shows the cracks, and breaks the block when it is through.
 //!
+//! What lies flat may be shown as a tripwire or a kelp, which break at a touch: such a client
+//! takes it for gone at once and goes on with what is behind it, until it hears that the block is
+//! still there. It digs nothing until then (`slow_tap`), and finds the block as slow as any other
+//! when it is back.
+//!
 //! A client with the optional Flint companion mod (`companion/` in the repository) is
 //! told during configuration which states are which plugin blocks
 //! (`companion_table`), answers that it knows them (`companion_hello`), and from then on
@@ -26,12 +31,13 @@ const COMPANION_HELLO: &str = "flint:hello";
 /// The version of the table this server writes: 1 when note block states carry every
 /// plugin block, 2 when leaves carry some, 3 when blocks of smaller shapes do too, 4 when
 /// plants do, 5 when copper stairs and slabs do, 6 when doors, trapdoors and fence gates do, 7 when
-/// walls and copper bars do (a mod that only knows an earlier one would skip those and dig them as
-/// what carries them). The mod
-/// answers with it only when it can read it.
+/// walls and copper bars do, 8 when pressure plates, tied tripwires and kelp do (a mod that only
+/// knows an earlier one would skip those and dig them as what carries them). The mod answers with it
+/// only when it can read it.
 pub(super) fn companion_version() -> i32 {
     static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     let version = |c: &crate::data::blocks::Custom| match c.body() {
+        b if b.shape.is_flat() => 8,
         b if crate::plugin::fences::is_joined(b.shape) => 7,
         b if b.shape.has_power() => 6,
         b if b.shape.properties().is_some() => 5,
@@ -112,6 +118,14 @@ fn crack_id(player: i32) -> i32 {
     -1 - player
 }
 
+/// How long a client may go on with other blocks after it took one for gone at a tap, beside the
+/// time its packets need: it is back on the block a tick or two after it hears that it is there.
+const TAPPED: Duration = Duration::from_millis(250);
+
+/// How long ago the arm of who still digs may have moved last, by then. It does each tick, and the
+/// tap itself, which moves it as well, is longer ago.
+const STILL: Duration = Duration::from_millis(150);
+
 fn break_speed_attribute() -> u8 {
     crate::game::attribute::by_name("block_break_speed").unwrap_or(7)
 }
@@ -124,6 +138,22 @@ impl Play {
         self.end_slow_dig();
         self.slow_broke = None;
         let state = self.world.get_block(pos[0], pos[1], pos[2]);
+        if !self.digs_slowly(state) {
+            return false;
+        }
+        self.slow_dig = Some(pos);
+        if self.slow_tap.is_none() {
+            self.send_break_speed(true);
+            if registry().info(shown(state)).hardness == 0.0 {
+                let there_and_back = Duration::from_millis(self.tune.tuner.latency_ms().unwrap_or(0) as u64);
+                self.slow_tap = Some(std::time::Instant::now() + there_and_back + TAPPED);
+            }
+        }
+        true
+    }
+
+    /// Whether the server does the digging of a block for this player.
+    fn digs_slowly(&self, state: u16) -> bool {
         if self.gamemode != 0 || !registry().is_custom(state) {
             return false;
         }
@@ -132,19 +162,16 @@ impl Play {
             return false;
         }
         // A plant breaks at a touch, as the one the client takes it for does.
-        if registry().info(shown(state)).hardness == 0.0 {
-            return false;
-        }
-        self.slow_dig = Some(pos);
-        self.send_break_speed(true);
-        true
+        registry().info(shown(state)).hardness != 0.0 || registry().info(state).hardness != 0.0
     }
 
     /// The dig the server was doing is over (broken, given up, or the player is
     /// elsewhere): the client digs by itself again.
     pub(super) fn end_slow_dig(&mut self) {
         let Some(pos) = self.slow_dig.take() else { return };
-        self.send_break_speed(false);
+        if self.slow_tap.is_none() {
+            self.send_break_speed(false);
+        }
         let id = crack_id(self.id);
         self.c.send(cb::BLOCK_DESTRUCTION, |b| {
             b.var(id);
@@ -153,10 +180,29 @@ impl Play {
         });
     }
 
+    /// The time is over in which a client that took a block for gone was to come back to it. One
+    /// that still swings its arm digs on. Any other has let go, and has not said so: to it there
+    /// was nothing left to dig.
+    pub(super) fn slow_tap_over(&mut self) {
+        if self.slow_tap.is_none_or(|until| until > std::time::Instant::now()) {
+            return;
+        }
+        self.slow_tap = None;
+        match self.slow_dig {
+            Some(_) if self.swung.is_some_and(|at| at.elapsed() < STILL) => {}
+            Some([x, y, z]) => {
+                self.end_slow_dig();
+                self.game.send(ToGame::Dig { id: self.id, action: Dig::Abort, x, y, z, face: 0, seq: 0 });
+            }
+            None => self.send_break_speed(false),
+        }
+    }
+
     /// A block changed: if it is the one being dug, the dig is over. The break's
     /// particles and sound follow in `Event::BlockBroken`, which this player needs too.
     pub(super) fn slow_dig_block_changed(&mut self, pos: [i32; 3]) {
         if self.slow_dig == Some(pos) {
+            self.slow_tap = None;
             self.end_slow_dig();
             self.slow_broke = Some(pos);
         }
@@ -238,7 +284,7 @@ impl Play {
         let id = break_speed_attribute();
         if let Some(a) = list.iter().find(|a| a.id == id) {
             self.break_speed = Some((a.base, a.mods.iter().map(|m| (m.id.clone(), m.amount, m.op)).collect()));
-            if self.slow_dig.is_some() {
+            if self.slow_dig.is_some() || self.slow_tap.is_some() {
                 self.send_break_speed(true);
             }
         }
@@ -284,14 +330,16 @@ mod tests {
         let data = companion_table().expect("test builds have plugin blocks");
         let mut rd = Reader::new(&data);
         assert_eq!(rd.str(64).unwrap(), "flint:blocks");
-        assert_eq!(rd.var().unwrap(), 7, "a lightning rod, a sculk sensor, a sugar cane, waxed copper, doors and walls carry some of them");
+        assert_eq!(rd.var().unwrap(), 8, "a lightning rod, a sculk sensor, a sugar cane, waxed copper, doors, walls and pressure plates carry some of them");
         let count = rd.var().unwrap() as usize;
         let mut states: Vec<u16> = (r.vanilla_states as u16..r.state_count() as u16).collect();
         // (Doors look the same with redstone power and without, and walls in states none has by
-        // itself as in others: the first of those that do is told.)
+        // itself as in others: the first of those that do is told. A rail that found no room in water
+        // is shown as vanilla's there, and not told.)
         let mut told = std::collections::BTreeSet::new();
-        states.retain(|&s| told.insert(shown(s)));
-        assert_eq!((count, states.len()), (32 + 6 + 80 + 80 + 32 + 32 + 146, 32 + 6 + 80 + 80 + 32 + 32 + 146));
+        states.retain(|&s| crate::data::java_blocks::has_own_look(s) && told.insert(shown(s)));
+        let flat = 4 + 2 + 2 + 20 + 24 + 12;
+        assert_eq!((count, states.len()), (32 + 6 + 80 + 80 + 32 + 32 + 146 + flat, 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat));
         let mut seen = Vec::new();
         for state in states {
             let id = rd.str(256).unwrap();
@@ -318,6 +366,12 @@ mod tests {
                     let sides = crate::data::blocks::SIDES.map(|side| r.prop(state, side).is_some_and(|v| v != "false" && v != "none"));
                     let on = r.block_of(carrier as u16).name;
                     assert!(if sides == [false; 4] { on == "waxed_lightning_rod" } else { on.ends_with("_wall") }, "{id} on {on}");
+                    on
+                }
+                (own, _) if r.custom().any(|(c, ..)| c.name == own && c.shape.is_flat()) => {
+                    let on = r.block_of(carrier as u16).name;
+                    let flat = ["light_weighted_pressure_plate", "heavy_weighted_pressure_plate", "tripwire"];
+                    assert!(if r.prop(state, "waterlogged") == Some("true") { on == "kelp" } else { flat.contains(&on) }, "{id} on {on}");
                     on
                 }
                 (_, 1) => "spruce_leaves",

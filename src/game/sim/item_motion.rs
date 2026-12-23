@@ -963,7 +963,7 @@ impl Sim {
                 if let Some(kind) = crate::game::mob::portal::kind_of(sp) {
                     self.simple_in_portal(id, kind, p);
                 } else if Self::reacts_to_entities(s) {
-                    self.entity_inside_block(p, s, true);
+                    self.entity_inside_block(p, s, true, super::redstone::By::Entity(id));
                 } else if super::flora::is_big_dripleaf(s) {
                     if let Some(e) = self.entities.get(&id) {
                         self.dripleaf_stood_on(p, e.pos[1], e.on_ground);

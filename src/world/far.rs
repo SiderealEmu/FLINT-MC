@@ -11,7 +11,7 @@
 
 use super::encode::{BedrockChunk, JavaChunk};
 use super::pipeline::{self, Pipeline};
-use super::{Chunk, ChunkPos, World};
+use super::{Chunk, ChunkPos, World, packing};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
@@ -155,19 +155,62 @@ impl World {
     }
 
     /// Java chunk packet tail for a chunk far from the player, if it is ready.
-    pub fn java_far_ready(&self, pos: ChunkPos) -> Option<Arc<JavaChunk>> {
-        Some(match self.far_source(pos)? {
-            Ok(live) => self.java_encode(live),
-            Err(f) => f.java.get_or_init(|| Arc::new(JavaChunk::build(&f.chunk, self.compression_level, self.java_raw_below))).clone(),
-        })
+    pub fn java_far_ready(self: &Arc<Self>, pos: ChunkPos) -> Option<Arc<JavaChunk>> {
+        if self.far.is_none() {
+            return self.java_chunk_ready(pos);
+        }
+        self.packed_far(pos, packing::JAVA_FAR, |l| self.java_encoded(l), |f| f.java.get().cloned())
     }
 
     /// Bedrock chunk packet tail for a chunk far from the player, if it is ready.
-    pub fn bedrock_far_ready(&self, pos: ChunkPos) -> Option<Arc<BedrockChunk>> {
-        Some(match self.far_source(pos)? {
-            Ok(live) => self.bedrock_encode(live, pos),
-            Err(f) => f.bedrock.get_or_init(|| Arc::new(BedrockChunk::build(&f.chunk, self.compression_level, pos))).clone(),
-        })
+    pub fn bedrock_far_ready(self: &Arc<Self>, pos: ChunkPos) -> Option<Arc<BedrockChunk>> {
+        if self.far.is_none() {
+            return self.bedrock_chunk_ready(pos);
+        }
+        self.packed_far(pos, packing::BEDROCK_FAR, |l| self.bedrock_encoded(l, pos), |f| f.bedrock.get().cloned())
+    }
+
+    fn packed_far<T>(self: &Arc<Self>, pos: ChunkPos, what: u8, live: impl Fn(&super::LiveChunk) -> Option<T>, far: impl Fn(&FarChunk) -> Option<T>) -> Option<T> {
+        let state = &self.far.as_ref()?.state;
+        loop {
+            let there = self.loaded(pos);
+            let seen = if there.is_none() { state.chunks.lock().get(&pos).cloned() } else { None };
+            if let Some(e) = there.as_ref().and_then(|l| live(l)).or_else(|| far(seen.as_ref()?)) {
+                return Some(e);
+            }
+            if there.is_none() && seen.is_none() && !self.saved(pos) {
+                // To be made; `chunks_ready` tells when it is.
+                if state.pending.lock().contains(&pos) || self.far_source(pos).is_none() {
+                    return None;
+                }
+            }
+            if !self.pack(pos, what) {
+                return None;
+            }
+        }
+    }
+
+    /// Put what the chunk looks like from afar into the form for either edition, if it is there.
+    pub(super) fn pack_far(&self, pos: ChunkPos, java: bool, bedrock: bool) {
+        match self.far_source(pos) {
+            Some(Ok(live)) => {
+                if java {
+                    self.java_encode(live.clone());
+                }
+                if bedrock {
+                    self.bedrock_encode(live, pos);
+                }
+            }
+            Some(Err(f)) => {
+                if java {
+                    f.java.get_or_init(|| Arc::new(JavaChunk::build(&f.chunk, self.compression_level, self.java_raw_below)));
+                }
+                if bedrock {
+                    f.bedrock.get_or_init(|| Arc::new(BedrockChunk::build(&f.chunk, self.compression_level, pos)));
+                }
+            }
+            None => {}
+        }
     }
 }
 
@@ -180,7 +223,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     /// Poll until every chunk of the square is ready (surface chunks arrive on threads).
-    fn wait_far(w: &World, center: ChunkPos, r: i32) -> Duration {
+    fn wait_far(w: &Arc<World>, center: ChunkPos, r: i32) -> Duration {
         let t = Instant::now();
         loop {
             let mut left = 0;

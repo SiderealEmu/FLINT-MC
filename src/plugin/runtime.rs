@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.56.0";
+pub const API_VERSION: &str = "0.57.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -1046,6 +1046,11 @@ impl Runtime {
     /// A raised shield is about to stop `amount` of damage: whether it does.
     pub fn on_shield_block(&mut self, host: &mut (dyn Host + 'static), player: &Player, shield: &ItemStack, amount: f32, cause: &str, attacker: Option<i32>) -> bool {
         self.ask(host, Ev::ShieldBlock, |b, s| b.flint_plugin_events().call_on_shield_block(s, player, shield, amount, cause, attacker))
+    }
+
+    /// Somebody is about to press a pressure plate: whether they do.
+    pub fn on_plate_press(&mut self, host: &mut (dyn Host + 'static), pos: BlockPos, block: &str, by: &Entity) -> bool {
+        self.ask(host, Ev::PlatePress, |b, s| b.flint_plugin_events().call_on_plate_press(s, pos, block, by))
     }
 
     /// The damage left after every plugin had its say (None: cancelled). Each plugin sees

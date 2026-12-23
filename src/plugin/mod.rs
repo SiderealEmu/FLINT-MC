@@ -24,6 +24,7 @@ pub mod cuts;
 pub mod db;
 pub mod doors;
 pub mod fences;
+pub mod flats;
 pub mod item_uses;
 pub mod land;
 mod lists;
@@ -303,6 +304,7 @@ pub enum Ev {
     Dismount,
     Target,
     ShieldBlock,
+    PlatePress,
     WeatherChange,
 }
 
@@ -1087,6 +1089,9 @@ pub struct Plugins {
     pub doomed: Vec<crate::world::dim::Dim>,
     /// Worlds that are being made as copies of others.
     pub copies: Vec<crate::world::dim::Dim>,
+    /// Pressure plates that plugins kept up, and under whom, with the world's time until which
+    /// they are not asked about the same one again.
+    pub kept_up: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3], i32), u64>,
 }
 
 /// Chunks a plugin waits for, each with its dimension.

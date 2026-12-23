@@ -58,6 +58,12 @@ impl Shoves {
         }
     }
 
+    /// Whether shoves wait for a mob.
+    #[inline]
+    pub fn wait_for(&self, id: i32) -> bool {
+        !self.of.is_empty() && self.of.contains_key(&id)
+    }
+
     /// The shoves waiting for a mob, one after another as they came.
     #[inline]
     pub fn give(&mut self, m: &mut Mob) {

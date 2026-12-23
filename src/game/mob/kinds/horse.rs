@@ -533,6 +533,7 @@ pub fn mount_interact(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack, 
 
 /// `RunAroundLikeCrazyGoal`: a wild one runs about under its rider and either gives in or
 /// throws the rider off.
+#[derive(Clone)]
 pub struct RunAround {
     pub speed: f64,
     /// Llamas are easier (30).
@@ -591,6 +592,7 @@ impl Goal for RunAround {
 }
 
 /// `RandomStandGoal`: now and then it rears for no reason.
+#[derive(Clone)]
 struct RandomStand {
     next: i32,
 }
@@ -624,6 +626,7 @@ impl Goal for RandomStand {
 }
 
 /// `MountPanicGoal`: no panic while a mob rides it.
+#[derive(Clone)]
 struct MountPanic(Panic);
 
 impl Goal for MountPanic {
@@ -650,6 +653,7 @@ impl Goal for MountPanic {
 
 /// `SkeletonTrapGoal`: a player came within ten blocks of a trap. Lightning flashes, and
 /// four skeletons sit on four horses.
+#[derive(Clone)]
 struct SkeletonTrap;
 
 impl SkeletonTrap {

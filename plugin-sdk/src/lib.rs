@@ -101,7 +101,7 @@ pub mod prelude {
     };
     pub use crate::{
         BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
-        Objective, ScorePlace, ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour,
+        Objective, PressedBy, ScorePlace, ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour,
     };
     pub use crate::{block_property, db, http, permission, stash};
 }
@@ -408,6 +408,12 @@ pub trait Plugin: 'static {
     /// Something is about to explode: allow it, cancel it, or keep it from breaking blocks.
     fn on_explode(&mut self, at: Location, power: f32, source: Option<Entity>) -> ExplodeOutcome {
         ExplodeOutcome::Unhandled
+    }
+    /// Somebody is about to press a pressure plate, vanilla's or a plugin's own (a player comes as
+    /// a `minecraft:player` entity with their player id). Cancellable: it stays up, and asks
+    /// about the same one again after a second.
+    fn on_plate_press(&mut self, pos: BlockPos, block: String, by: Entity) -> Outcome {
+        Outcome::Unhandled
     }
     /// The weather is about to turn (cancellable).
     fn on_weather_change(&mut self, weather: Weather) -> Outcome {
@@ -1702,6 +1708,17 @@ pub fn block_property<'a>(block: &'a str, name: &str) -> Option<&'a str> {
     states.split(',').find_map(|s| s.split_once('=').filter(|(k, _)| *k == name)).map(|(_, v)| v)
 }
 
+/// What presses a pressure plate of a plugin's own ([`CustomBlock::pressure_plate`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PressedBy {
+    /// Everything that gets onto it, dropped items and arrows too, as one of wood.
+    Anything,
+    /// Players and mobs, as one of stone.
+    Mobs,
+    /// Everything, and the more there is on it the stronger its signal, as one of gold.
+    Weight,
+}
+
 impl CustomBlock {
     /// A block of this plugin's own: its name within the plugin (`ruby_block` makes
     /// `<plugin id>:ruby_block`, the id of the block and of the item that places it),
@@ -1786,6 +1803,62 @@ impl CustomBlock {
         CustomBlock { waterlogs: true, top: Some(edge.to_vec()), ..CustomBlock::swinging(name, display_name, texture, BlockShape::Pane) }
             .material(BlockMaterial::Stone)
             .hardness(0.3)
+    }
+    /// A sheet on the ground, a sixteenth of a block high, that nobody bumps into: a pad, a cloth,
+    /// a carpet. It lies on anything but air and drops when that goes. It starts out like wool, and
+    /// can have a model, turns and properties like any other block.
+    ///
+    /// Java players can see 76 looks of sheets, plates and rails, all plugins of a server together:
+    /// a sheet takes one for each way it turns and each value of its properties, a plate two, a
+    /// plain rail ten and any other rail twelve. The server's log says when there is no room left.
+    pub fn thin(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock { shape: BlockShape::Thin, look: BlockLook::SeeThrough, ..CustomBlock::new(name, display_name, texture) }
+            .material(BlockMaterial::Wool)
+            .hardness(0.1)
+    }
+    /// A pressure plate of this plugin's own, which works as one of vanilla's does. Its picture
+    /// covers it (the outer pixels are its sides); [`CustomBlock::pressed`] gives it another one
+    /// while it is pressed. [`Plugin::on_plate_press`] tells of who gets onto it.
+    ///
+    /// ```ignore
+    /// CustomBlock::pressure_plate("ruby_plate", "Ruby Plate", bricks, PressedBy::Mobs).pressed(glowing)
+    /// ```
+    pub fn pressure_plate(name: &str, display_name: &str, texture: &[u8], by: PressedBy) -> CustomBlock {
+        let (shape, material) = match by {
+            PressedBy::Anything => (BlockShape::Plate, BlockMaterial::Wood),
+            PressedBy::Mobs => (BlockShape::MobPlate, BlockMaterial::Stone),
+            PressedBy::Weight => (BlockShape::CountingPlate, BlockMaterial::Metal),
+        };
+        CustomBlock::swinging(name, display_name, texture, shape).material(material).hardness(0.5)
+    }
+    /// The picture of a pressure plate while it is pressed.
+    pub fn pressed(self, texture: &[u8]) -> CustomBlock {
+        self.top(texture)
+    }
+    /// A rail of this plugin's own, which joins vanilla's and carries carts as they do. The
+    /// pictures are seen from above with the north at the top: one that runs from the north to the
+    /// south, and one that goes round the corner from the south to the east.
+    pub fn rail(name: &str, display_name: &str, straight: &[u8], corner: &[u8]) -> CustomBlock {
+        CustomBlock::on_rails(name, display_name, straight, corner, BlockShape::Rail)
+    }
+    /// A rail that speeds carts up while it has redstone power and stops them while it has none.
+    /// It has a picture without power and one with it, and hands its power on to others of its
+    /// own kind only.
+    pub fn powered_rail(name: &str, display_name: &str, off: &[u8], on: &[u8]) -> CustomBlock {
+        CustomBlock::on_rails(name, display_name, off, on, BlockShape::PoweredRail)
+    }
+    /// A rail that sets carts off while it has power, as vanilla's activator rail does.
+    pub fn activator_rail(name: &str, display_name: &str, off: &[u8], on: &[u8]) -> CustomBlock {
+        CustomBlock::on_rails(name, display_name, off, on, BlockShape::ActivatorRail)
+    }
+    /// A rail that gives off redstone while a cart is on it, as vanilla's detector rail does.
+    pub fn detector_rail(name: &str, display_name: &str, off: &[u8], on: &[u8]) -> CustomBlock {
+        CustomBlock::on_rails(name, display_name, off, on, BlockShape::DetectorRail)
+    }
+    fn on_rails(name: &str, display_name: &str, texture: &[u8], other: &[u8], shape: BlockShape) -> CustomBlock {
+        CustomBlock { waterlogs: true, top: Some(other.to_vec()), ..CustomBlock::swinging(name, display_name, texture, shape) }
+            .material(BlockMaterial::Metal)
+            .hardness(0.7)
     }
     /// A door of this plugin's own, which is placed, opened by hand and by redstone, and used by
     /// villagers as vanilla's are. It wants a picture for its lower half and one for its upper,
@@ -3705,6 +3778,9 @@ pub mod rt {
         }
         fn on_target(mob: Entity, target: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_target(mob, target))
+        }
+        fn on_plate_press(pos: BlockPos, block: String, by: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_plate_press(pos, block, by))
         }
         fn on_weather_change(weather: Weather) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_weather_change(weather))

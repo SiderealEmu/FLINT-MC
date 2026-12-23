@@ -978,7 +978,11 @@ fn plugins_bring_their_own_items() {
             ("ruby_gate", "Ruby Gate", BlockMaterial::Wood, 2.0, 0, ToolLevel::Hand),
             ("ruby_fence", "Ruby Fence", BlockMaterial::Wood, 2.0, 0, ToolLevel::Hand),
             ("ruby_brick_wall", "Ruby Brick Wall", BlockMaterial::Stone, 2.0, 0, ToolLevel::Wood),
-            ("ruby_pane", "Ruby Pane", BlockMaterial::Stone, 0.3, 0, ToolLevel::Hand)
+            ("ruby_pane", "Ruby Pane", BlockMaterial::Stone, 0.3, 0, ToolLevel::Hand),
+            ("ruby_rug", "Ruby Rug", BlockMaterial::Wool, 0.1, 0, ToolLevel::Hand),
+            ("ruby_plate", "Ruby Pressure Plate", BlockMaterial::Stone, 0.5, 0, ToolLevel::Hand),
+            ("ruby_rail", "Ruby Rail", BlockMaterial::Metal, 0.7, 0, ToolLevel::Hand),
+            ("ruby_booster", "Ruby Powered Rail", BlockMaterial::Metal, 0.7, 0, ToolLevel::Hand)
         ]
     );
     // the pillar lies along an axis as a log does; the cutter faces the player, with a front
@@ -1007,6 +1011,10 @@ fn plugins_bring_their_own_items() {
             BlockLook::SeeThrough,
             // (That of the bricks: one that is no full cube lets light through all the same.)
             BlockLook::Solid,
+            BlockLook::SeeThrough,
+            BlockLook::SeeThrough,
+            BlockLook::SeeThrough,
+            BlockLook::SeeThrough,
             BlockLook::SeeThrough
         ]
     );
@@ -1027,7 +1035,12 @@ fn plugins_bring_their_own_items() {
             // and a fence, a wall of the bricks and a pane with a picture for its edge
             (BlockShape::Fence, false, false, true),
             (BlockShape::Wall, false, false, true),
-            (BlockShape::Pane, false, true, true)
+            (BlockShape::Pane, false, true, true),
+            // and what lies flat
+            (BlockShape::Thin, false, false, false),
+            (BlockShape::MobPlate, false, true, false),
+            (BlockShape::Rail, false, true, true),
+            (BlockShape::PoweredRail, false, true, true)
         ]
     );
     for (name, count) in [("ruby_brick_stairs", 4), ("ruby_brick_slab", 6)] {
@@ -1075,6 +1088,7 @@ fn plugins_bring_their_own_items() {
             "gems:gem_cutter",
             "gems:pedestal",
             "gems:ruby_block",
+            "gems:ruby_booster",
             "gems:ruby_brick_slab",
             "gems:ruby_brick_stairs",
             "gems:ruby_brick_wall",
@@ -1086,8 +1100,11 @@ fn plugins_bring_their_own_items() {
             "gems:ruby_ore",
             "gems:ruby_pane",
             "gems:ruby_pillar",
+            "gems:ruby_plate",
+            "gems:ruby_rail",
             "gems:ruby_rod",
             "gems:ruby_rose",
+            "gems:ruby_rug",
             "gems:ruby_trapdoor",
             "gems:ruby_wheat",
             "gems:wind_rose"
@@ -1095,8 +1112,8 @@ fn plugins_bring_their_own_items() {
     );
     assert_eq!(
         content::plugin_states(&reg.blocks).len(),
-        2 + 3 + 6 + 4 * 2 + 1 + (6 + 80 + 324 + 1) + (64 + 32 + 32) + 2 + 1 + 32 + 3 + 3 * 2 + 1 + 64 + 3 + 4 * 2,
-        "a state for each way a block turns, two of the crusher, as many in water, three of the wheat, and one for each way the wind rose points, lit or not; vanilla's for the stairs, the slab, the door, the gate and the trapdoor"
+        2 + 3 + 6 + 4 * 2 + 1 + (6 + 80 + 324 + 1) + (64 + 32 + 32) + 2 + 1 + 32 + 3 + 3 * 2 + 1 + 64 + 3 + 4 * 2 + (24 + 2 + 20 + 4),
+        "a state for each way a block turns, two of the crusher, as many in water, three of the wheat, and one for each way the wind rose points, lit or not; vanilla's for the stairs, the slab, the door, the gate, the trapdoor and what lies flat"
     );
     // The wind rose has a letter on each side, and what its two properties say goes together.
     let rose = reg.block("gems:wind_rose").unwrap();
@@ -2101,7 +2118,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.56.0", b"flint:plugin/server@0.56.9");
+    let (from, to) = (b"flint:plugin/server@0.57.0", b"flint:plugin/server@0.57.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -2120,7 +2137,7 @@ fn bad_plugin_files_are_refused() {
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.56.9, but this server has 0.56.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.57.9, but this server has 0.57.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.

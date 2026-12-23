@@ -144,6 +144,23 @@ fn crowded_frames_fall_in_order() {
     assert_eq!(items(s, "item_frame"), 1);
 }
 
+/// Pictures hang in scaffolding, which is only in the way of what stands on it.
+#[test]
+fn pictures_hang_in_scaffolding() {
+    let mut t = world("decor_scaffold");
+    let s = &mut *t;
+    for x in [3, 6] {
+        s.set_block(x, GROUND, 1, st("stone", &[]), false);
+    }
+    let painting = hang(s, "painting", [6, GROUND, 2], "{facing:0b,variant:\"minecraft:kebab\"}");
+    let frame = hang(s, "item_frame", [3, GROUND, 2], "{Facing:3b}");
+    for x in [3, 6] {
+        s.set_block(x, GROUND, 2, st("scaffolding", &[("distance", "0")]), false);
+    }
+    step(s, 101);
+    assert!(there(s, painting) && there(s, frame));
+}
+
 /// A hit knocks the item out, the next knocks the frame off; a painting comes off at once;
 /// a fixed frame shrugs it off; /kill leaves nothing.
 #[test]

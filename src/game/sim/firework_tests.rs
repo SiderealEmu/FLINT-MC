@@ -130,8 +130,8 @@ fn crossbows_load_rockets_from_the_hand_and_shoot_them_straight() {
     give(&mut s, id, inventory::OFFHAND, rocket(1, 1));
     give(&mut s, id, 1, stack("arrow", 4));
     s.use_item(id, 0);
-    for _ in 0..26 {
-        s.crossbow_tick(id);
+    for held in 0..26 {
+        s.crossbow_tick(id, held);
         s.tick += 1;
     }
     s.stop_using(id);

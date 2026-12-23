@@ -36,6 +36,7 @@ pub fn spear_approach(speed: f64, distance: f64) -> Box<dyn Task> {
     timed(SpearApproach { speed, distance })
 }
 
+#[derive(Clone)]
 struct SpearApproach {
     speed: f64,
     distance: f64,
@@ -75,6 +76,7 @@ pub fn spear_attack(charging: f64, repositioning: f64, in_range: f64) -> Box<dyn
     timed(SpearAttack { charging, repositioning, in_range })
 }
 
+#[derive(Clone)]
 struct SpearAttack {
     charging: f64,
     repositioning: f64,
@@ -140,6 +142,7 @@ pub fn spear_retreat(speed: f64) -> Box<dyn Task> {
     timed(SpearRetreat { speed })
 }
 
+#[derive(Clone)]
 struct SpearRetreat {
     speed: f64,
 }

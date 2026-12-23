@@ -13,6 +13,9 @@ use std::time::Instant;
 /// bots don't); it then gets chunks as they come. Long enough for a weak device that is
 /// still busy loading in.
 const ACK_TIMEOUT: Duration = Duration::from_secs(10);
+/// The most chunks in one batch, so that whatever else the client is told does not wait for a
+/// whole view.
+const MAX_BATCH: usize = 128;
 /// Batches smaller than this say more about the client's frame rate than its chunk speed.
 const MIN_SAMPLE: usize = 8;
 /// A keep-alive goes out this often (each one measures latency); one unanswered for
@@ -51,6 +54,11 @@ pub(super) struct Tune {
 }
 
 impl Tune {
+    /// How many chunks one batch may have.
+    pub fn at_once(&self) -> usize {
+        if self.no_acks { usize::MAX } else { MAX_BATCH }
+    }
+
     /// Every mob update passes as it is: nothing is thinned out or held back.
     pub fn full_detail(&self) -> bool {
         self.tuner.profile().entity_every <= 1 && self.throttle.is_empty()
@@ -132,9 +140,11 @@ impl Play {
         self.pump_chunks();
     }
 
-    /// Send chunks that were waiting for room.
+    /// Send chunks that were waiting for room, once there is some for a good part of what the
+    /// client takes at once: a look through the whole view costs as much for one chunk as for
+    /// a hundred.
     fn pump_chunks(&mut self) {
-        if self.tune.blocked && self.chunk_room() > 0 {
+        if self.tune.blocked && (self.tune.flying == 0 || self.chunk_room() >= self.tune.tuner.chunk_window() / 4) {
             self.tune.blocked = false;
             self.send_missing_chunks();
         }
