@@ -189,7 +189,7 @@ async function gems(c, run, pack, eye, start) {
   // rail, the rod, the ruby rose, its bush, the rug, the sapling, the trapdoor, the wheat, the wind rose)
   const gems = defs.map(b => b.name).filter(n => n.startsWith('gems:'))
   check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && blockDef.at >= 100 && gems.length === 29 && gems[4] === 'gems:ruby_block' && gems[16] === 'gems:ruby_ore' &&
-    defs.filter(b => !/^(minecraft|graves):/.test(b.name)).length === 29, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+    defs.filter(b => !/^(minecraft|graves|tongues):/.test(b.name)).length === 29, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
     has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
@@ -966,7 +966,7 @@ async function gemShield(c, run, eye, files) {
   check('it stops a blow while a Bedrock player sneaks, and the zombie burns for it', before < 20 && after === 20 && /: [1-9]\d*s/.test(fire) && /: [1-9]\d*/.test(worn), short([before, after, fire, worn]))
   input(c, eye, at()); await sleep(100)
   await run('/kill ' + foe); await run('/clear'); await run('/effect clear BedPlug'); await run('/gamemode creative BedPlug')
-  await run('/gamerule spawn_mobs true')
+  await run('/gamerule spawn_mobs false')
 }
 
 // Blocks light goes through (API 0.17). The grate is drawn with the holes of its picture;
@@ -2242,7 +2242,7 @@ async function openMenus(c, run) {
     && short(thanks) === short(['§aThank you for 8 items']) && found >= 0 && box.length === 54, short([r.status, beyond.status, part.status, whole.status]) + ' ' + short(thanks) + ' ' + found + ' ' + box.length)
   await close()
   await run('/clear'); await run('/gamemode creative')
-  await run('/gamerule spawn_mobs true')
+  await run('/gamerule spawn_mobs false')
 }
 
 // The staff plugin: what a plugin does to one player, as Bedrock clients get it.
@@ -2891,7 +2891,7 @@ async function graves(c, run, eye, rid) {
   await sleep(1500)
   r = await run('/experience query BedPlug levels')
   check('and the experience', r.some(t => /has 1 experience level/.test(t.replace(/§./g, ''))), short(r))
-  await run('/kill @e[type=item]'); await run('/clear'); await run('/experience set BedPlug 0 levels'); await run('/gamemode creative'); await run('/gamerule spawn_mobs true')
+  await run('/kill @e[type=item]'); await run('/clear'); await run('/experience set BedPlug 0 levels'); await run('/gamemode creative'); await run('/gamerule spawn_mobs false')
 }
 
 // The game's own screens (API 0.72), with the locks plugin: a chest of somebody else's, and what
@@ -3566,7 +3566,8 @@ async function main() {
   await sleep(900)
   check('taking it back takes /time away', !cmds().some(d => d.name === 'time'), cmds().length + ' commands')
 
-  fs.appendFileSync(consoleFile, 'op BedPlug\n')
+  // (No slime comes up from the flat land behind who stands still.)
+  fs.appendFileSync(consoleFile, 'op BedPlug\ngamerule spawn_mobs false\nkill @e[type=slime]\n')
   await sleep(900)
   check('/op adds the operator command', cmds().some(d => d.name === 'setblock-here'), cmds().map(d => d.name).filter(n => !['hello'].includes(n)).length + ' commands')
   r = await run('/setblock-here minecraft:glass')
