@@ -584,7 +584,7 @@ impl Sim {
         if let Some(p) = self.players.get(&passenger) {
             // Player.rideTick: sneaking gets off. The dead stay on till their body goes
             // (`body_off_its_seat`).
-            if p.body_gone() || p.dead && p.snap.edition == Edition::Bedrock {
+            if p.laid_to_rest() {
                 self.remove_vehicle(passenger);
                 return false;
             }

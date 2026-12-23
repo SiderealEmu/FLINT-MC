@@ -959,6 +959,11 @@ impl Player {
         self.dead && self.death_ticks >= 20
     }
 
+    /// Dead, and nothing more happens to the body. (On Mojang's Bedrock server that is so at once.)
+    pub fn laid_to_rest(&self) -> bool {
+        self.body_gone() || self.dead && self.snap.edition == super::Edition::Bedrock
+    }
+
     /// A dead Java player whose body is gone sees nobody and nothing until it respawns.
     pub fn unseeing(&self) -> bool {
         self.snap.edition == super::Edition::Java && self.body_gone()

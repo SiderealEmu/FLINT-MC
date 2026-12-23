@@ -2739,7 +2739,7 @@ impl Sim {
         // `hasChangedDimension` on the teleport confirmation that comes first).
         p.portal.changing = false;
         // (All that is heard of the dead is that a Java client is where it was put.)
-        let gone = p.dead && (p.body_gone() || p.snap.edition == Edition::Bedrock);
+        let gone = p.laid_to_rest();
         if gone || p.snap.pos == pos {
             p.move_tick = 0;
             if !gone && p.vehicle.is_none() && p.sleep.bed.is_none() {
