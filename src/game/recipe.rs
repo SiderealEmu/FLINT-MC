@@ -34,8 +34,15 @@ pub const FIREWORK_TINT: [u32; 16] = [
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ing {
     vanilla: Box<[u16]>,
-    own: Box<[Box<str>]>,
-    /// Vanilla's and the carrier, where plugins' are among them.
+    /// None for nearly all of them, and there are thousands.
+    plugins: Option<Box<Own>>,
+}
+
+/// The plugins' items among those an `Ing` takes.
+#[derive(Clone, Debug, PartialEq)]
+struct Own {
+    ids: Box<[Box<str>]>,
+    /// Vanilla's and the carrier.
     carried: Box<[u16]>,
 }
 
@@ -52,7 +59,8 @@ impl Ing {
             carried.push(carrier);
             sorted(&mut carried);
         }
-        Ing { vanilla: vanilla.into(), own: own.into(), carried: carried.into() }
+        let plugins = (!own.is_empty()).then(|| Box::new(Own { ids: own.into(), carried: carried.into() }));
+        Ing { vanilla: vanilla.into(), plugins }
     }
     #[inline]
     pub fn test(&self, s: &ItemStack) -> bool {
@@ -66,13 +74,13 @@ impl Ing {
     /// Whether this item is one of them: a vanilla item, or the plugin item it stands for.
     pub fn takes(&self, id: u16, plugin: Option<&str>) -> bool {
         match plugin {
-            Some(own) => self.own.iter().any(|o| **o == *own),
+            Some(own) => self.own().iter().any(|o| **o == *own),
             None => self.vanilla.binary_search(&id).is_ok(),
         }
     }
     /// The items it takes as slots and clients know them: vanilla's, and the carrier for plugins'.
     pub fn items(&self) -> &[u16] {
-        if self.own.is_empty() { &self.vanilla } else { &self.carried }
+        self.plugins.as_ref().map_or(&self.vanilla, |p| &p.carried)
     }
     /// Vanilla's items among those it takes.
     pub fn vanilla(&self) -> &[u16] {
@@ -80,11 +88,11 @@ impl Ing {
     }
     /// The ids of plugins' items among those it takes.
     pub fn own(&self) -> &[Box<str>] {
-        &self.own
+        self.plugins.as_ref().map_or(&[], |p| &p.ids)
     }
     /// Whether it takes nothing but plugins' items.
     pub fn only_own(&self) -> bool {
-        self.vanilla.is_empty() && !self.own.is_empty()
+        self.vanilla.is_empty() && self.plugins.is_some()
     }
     /// The same without the plugins' items a tag brought along.
     fn vanilla_first(self) -> Ing {
@@ -93,7 +101,7 @@ impl Ing {
     /// One of each item it takes.
     pub fn shown(&self) -> Vec<ItemStack> {
         let content = crate::plugin::content::get();
-        let own = self.own.iter().filter_map(|id| content.and_then(|c| Some(c.stack(c.item(id)?, 1))));
+        let own = self.own().iter().filter_map(|id| content.and_then(|c| Some(c.stack(c.item(id)?, 1))));
         self.vanilla.iter().map(|&id| ItemStack::new(id, 1)).chain(own).collect()
     }
 }
@@ -757,7 +765,8 @@ impl Recipes {
     }
 
     /// The lookup tables of a recipe list; `order` is vanilla's order (by id).
-    fn build(list: Vec<Recipe>, order: &[u16], displays: Vec<Display>, update_recipes: Box<[u8]>, stonecutter: Vec<u16>, remainders: HashMap<u16, ItemStack>, teaches: Teaches) -> Recipes {
+    fn build(mut list: Vec<Recipe>, order: &[u16], displays: Vec<Display>, update_recipes: Box<[u8]>, stonecutter: Vec<u16>, remainders: HashMap<u16, ItemStack>, teaches: Teaches) -> Recipes {
+        list.shrink_to_fit();
         let by_key = list.iter().enumerate().map(|(i, r)| (r.key.clone(), i as u16)).collect();
         let crafting = order.iter().copied().filter(|&i| list[i as usize].kind.is_crafting()).collect();
         let mut displays_of: HashMap<u16, Vec<u32>> = HashMap::new();
