@@ -8,7 +8,7 @@
 
 use super::plugins::{api_stack, game_stack};
 use super::*;
-use crate::game::menu::{Filter, Menu, MenuKind, Rule, Store, View};
+use crate::game::menu::{Filter, Menu, Rule, Store, View};
 use crate::plugin::{self as pl, News, stash};
 use std::collections::BTreeSet;
 

@@ -284,3 +284,26 @@ fn blasts_spare_the_team_and_take_over_fireballs() {
     assert!(s.mobs.list[&pigs[1]].health < 10.0);
     assert_eq!(crate::game::mob::projectile::proj(&s.mobs.list[&ball]).unwrap().owner, Some(uuid(&s, creeper)));
 }
+
+/// Whoever is hurt is told what hit; the freshly dead are thrown about, and nobody whose body is
+/// gone hears of a blast.
+#[test]
+fn blasts_are_told_to_those_who_are_there() {
+    let mut s = sim("blast-told");
+    let at = [0.5, -60.0, 0.5];
+    let (p, mut rx) = join(&mut s, at);
+    let blast = |s: &mut Sim| s.explode([2.5, -60.0, 0.5], 4.0, false, Interaction::None, Some(77), None);
+    let mut told = |s: &mut Sim| {
+        blast(s);
+        let all = drain(&mut rx);
+        let hurt = all.iter().find_map(|e| if let Event::Hurt { attacker, direct, from, .. } = &**e { Some((*attacker, *direct, *from)) } else { None });
+        let has = |f: fn(&Event) -> bool| all.iter().any(|e| f(e));
+        (hurt, has(|e| matches!(e, Event::Impulse(_))), has(|e| matches!(e, Event::Explosion { .. })))
+    };
+    s.players.get_mut(&p).unwrap().health = 1.0;
+    assert_eq!(told(&mut s), (Some((None, Some(77), None)), true, true));
+    assert!(s.players[&p].dead);
+    assert_eq!(told(&mut s), (None, true, true));
+    s.players.get_mut(&p).unwrap().death_ticks = 20;
+    assert_eq!(told(&mut s), (None, false, false));
+}

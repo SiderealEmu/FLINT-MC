@@ -1235,7 +1235,7 @@ impl Sim {
             self.on_blocked(id, b);
             return false;
         }
-        self.broadcast(Event::Hurt { id, kind, attacker, pos });
+        self.broadcast(super::shield::told(id, kind, attacker, from, pos));
         self.jolt(id, kind, attacker, from, false);
         true
     }
@@ -2373,7 +2373,7 @@ impl Sim {
         match (id, undead) {
             (INSTANT_HEALTH, false) | (INSTANT_DAMAGE, true) => {
                 if t.player {
-                    self.heal_player(t.id, heal);
+                    self.heal_player(t.id, heal, crate::plugin::HealCause::Healing);
                 } else {
                     self.with_mob(t.id, |mm, _| combat::heal(mm, heal));
                 }

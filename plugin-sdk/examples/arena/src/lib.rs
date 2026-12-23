@@ -192,7 +192,7 @@ impl Plugin for Arena {
     }
 
     fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) -> Outcome {
-        let Some(world) = chunks.first().map(|c| c.dimension) else { return Outcome::Unhandled };
+        let Some(world) = chunks.first().map(|c| c.dimension) else { return Outcome::Allow };
         if let Some(game) = self.game.as_ref().filter(|g| g.world == world) {
             if let Err(e) = self.fight(game) {
                 warn!("the match does not begin: {e}");

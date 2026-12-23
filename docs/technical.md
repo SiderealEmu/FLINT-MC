@@ -885,6 +885,15 @@ what it sends.
   plugin. A patch for one of the world's own dimensions is applied to the saved entry as the
   world opens (`world/dimgen.rs`) and not saved. The packs stand in the order the plugins
   start, and `plugin_packs::clashes` finds the files and keys two of them set differently.
+- Two keys of Flint's own in world files; vanilla passes over both. A jigsaw structure with
+  `"flint:level_ground": {"radius": 40, "max_difference": 12, "max_step": 6}` starts only where
+  the ground within that many blocks of its middle differs by no more than that many blocks in
+  height, and by no more than `max_step` between places six blocks apart, so not at the edge of
+  a cliff, and lies under no more than `max_water` blocks of water (the last two may be left
+  out); its set then tries its other structures, as when the biome is wrong. It
+  looks at the heightmap of `project_start_to_heightmap` (`WORLD_SURFACE_WG` without one).
+  `/place` does not ask for it. A structure set's placement takes `"flint:exclusion_zones"`, a list
+  of more zones like vanilla's one `exclusion_zone`.
 - Dimensions (`world/dim.rs`) are a list settled as the world opens, with 64 places behind
   it for worlds that plugins make while the server runs. Everything that differs
   between them (sky, weather, night, build heights, beds, portals, coordinate scale) goes by
@@ -1296,7 +1305,7 @@ password = ""
 enabled = true
 folder = "plugins"
 max_memory_mb = 64        # per plugin
-timeout_ms = 1000         # longest one event may run before the plugin is stopped
+timeout_ms = 1000         # longest one event may run before the plugin is stopped (what the server does for it in between, such as commands, may take 20 times as long)
 require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
 
@@ -1810,6 +1819,11 @@ identity, so a login naming a player who is already on the console is taken as a
   into them (enchanted beyond measure, worn, repaired before, named, with a repair material of
   their own) and compares what comes out, what it costs and what stays. 90 rounds, 1,440 tries,
   take a minute and find no difference.
+- **A Bedrock player's hands.** With `BEDROCK=bedrock_diff,http://IP:PORT` the clicks of
+  [`tools/parity/use_fuzz.py`](../tools/parity/use_fuzz.py) are done on Flint by a Bedrock player
+  (`bedrock_diff hands`), and by a Java player on vanilla: the world has to end up the same. After
+  each click the tool also asks what the player believes to be in the bag. `DIG=1` breaks blocks,
+  `AIR=1` uses items by aiming (buckets, boats, bottles, throwables), on either edition.
 - **Enchanting tables.** [`tools/parity/enchant_fuzz.py`](../tools/parity/enchant_fuzz.py) gives a
   player the same enchantment seed on both servers, then compares costs and hints for 34 random
   items among 0 to 15 bookshelves, and what one offer makes of the last.
@@ -1819,6 +1833,35 @@ identity, so a login naming a player who is already on the console is taken as a
   or a crowd of every mob to which things happen
   ([`tools/parity/crowd.py`](../tools/parity/crowd.py)), and compares all it was told with what a
   second player is told who joins afterwards.
+- **What is somebody told on arrival?** [`tools/parity/join_fuzz.py`](../tools/parity/join_fuzz.py)
+  changes a player (effects, attributes, experience, recipes ...), and once they left the world
+  (rules, difficulty, border, scores, teams, boss bars, the clock ...), at random on both servers,
+  and compares every packet of the first second after they join again. `WAY=die` looks at a death
+  and rebirth instead, `WAY=the_nether` at a journey.
+- **Fights.** [`tools/parity/fight_fuzz.py`](../tools/parity/fight_fuzz.py) lets one player hit
+  another with random weapons, enchantments, armour, shields, effects and attributes, sneaking,
+  sprinting or falling, several times in a row. What both have, wear and feel is written down every
+  tick, and compared together with all that the two were told.
+- **Digging.** [`tools/parity/dig_fuzz.py`](../tools/parity/dig_fuzz.py) digs any block with any
+  tool, enchanted, tired or in haste, under water or off the ground, let go too early, given up or
+  with a second block in between: when it breaks, how the cracks grow, what it costs.
+- **What clients ask for.** [`tools/parity/ask_sweep.py`](../tools/parity/ask_sweep.py) sends what
+  the game sends from its own menus and debug keys, as an operator and as nobody: another game
+  mode, difficulty or game rules, the data of every kind of mob and block entity, what a
+  spectator looks through or travels to, middle clicks on every block and mob, stacks put into
+  slots by a creative player, pages of books and lines of signs. The answers of both servers
+  are compared (`src/game/sim/commands/client_asks.rs`, `pick.rs`).
+- **The recipe book.** [`tools/parity/book_fuzz.py`](../tools/parity/book_fuzz.py) clicks random
+  recipes in Java's recipe book with random things in the bag, the grid and the furnaces, once
+  or for as many as there are, and compares all slots and hints after every click. What still
+  differs is vanilla's own random choice among several things that would do.
+- **Explosions.** [`tools/parity/blast_fuzz.py`](../tools/parity/blast_fuzz.py) lets TNT, creepers,
+  crystals, fireballs, skulls, wind charges and fireworks go off next to two players with random
+  cover, armour, shields, effects and attributes, under water too: harm, pushes, sounds.
+- **How does one sleep?** [`tools/parity/bed_fuzz.py`](../tools/parity/bed_fuzz.py) puts a bed
+  among random blocks and mobs, at any hour and in any weather. A player clicks it from somewhere
+  near, sleeps a little or through the night (or the bed is broken or buried meanwhile), gets up,
+  dies and is born again; the player's place, data and packets are compared after each step.
 - **What is counted.** [`tools/parity/stats_diff.py`](../tools/parity/stats_diff.py) runs any of
   these random tests and compares how much every statistic of the players grew on both servers and
   which advancement criteria they met.

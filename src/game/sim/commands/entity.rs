@@ -81,7 +81,7 @@ impl Sim {
         if p.snap.edition == crate::game::Edition::Bedrock {
             (p.dig, p.late_dig) = (None, None);
         }
-        let uuid = p.snap.uuid;
+        let (uuid, bedrock) = (p.snap.uuid, p.snap.edition == crate::game::Edition::Bedrock);
         p.send(Event::GameMode(g));
         if lands {
             p.flying = false;
@@ -89,7 +89,12 @@ impl Sim {
         }
         if g == 3 {
             self.drop_shoulder_parrots(id);
-            self.close_screen(id, true);
+            // (An open screen stays; spectators may look but not touch.)
+            if bedrock {
+                self.close_screen(id, true);
+            }
+            self.stop_riding(id);
+            self.cease_using(id);
         } else if was_spectator {
             // Vanilla `setGameMode`: leaving spectator mode lets go of the camera.
             self.set_camera(id, None);
@@ -104,23 +109,29 @@ impl Sim {
         let targets = if a.has("target") { self.arg_players(a, "target", src)? } else { vec![self.source_player(src)?] };
         let mut n = 0;
         for id in targets {
-            if self.set_gamemode(id, g) {
-                n += 1;
-                let mode = gamemode_text(g);
-                if src.entity == Some(id) {
-                    ok!(self, src, Text::tr("commands.gamemode.success.self", vec![mode]), true);
-                } else {
-                    if self.rules.bool("send_command_feedback") {
-                        if let Some(p) = self.players.get(&id) {
-                            p.send(Event::Message { text: Arc::new(Text::tr("gameMode.changed", vec![mode.clone()])), overlay: false });
-                        }
-                    }
-                    let name = self.display_name(id);
-                    ok!(self, src, Text::tr("commands.gamemode.success.other", vec![name, mode]), true);
-                }
-            }
+            n += self.change_gamemode(src, id, g) as i32;
         }
         Ok(n)
+    }
+
+    /// `GameModeCommand.setGameMode`: and say so. False if it already was.
+    pub(super) fn change_gamemode(&mut self, src: &Source, id: i32, g: u8) -> bool {
+        if !self.set_gamemode(id, g) {
+            return false;
+        }
+        let mode = gamemode_text(g);
+        if src.entity == Some(id) {
+            ok!(self, src, Text::tr("commands.gamemode.success.self", vec![mode]), true);
+            return true;
+        }
+        if self.rules.bool("send_command_feedback") {
+            if let Some(p) = self.players.get(&id) {
+                p.send(Event::Message { text: Arc::new(Text::tr("gameMode.changed", vec![mode.clone()])), overlay: false });
+            }
+        }
+        let name = self.display_name(id);
+        ok!(self, src, Text::tr("commands.gamemode.success.other", vec![name, mode]), true);
+        true
     }
 
     /// The source's player (`getPlayerOrException`).
@@ -166,7 +177,7 @@ impl Sim {
         // Vanilla `setDifficulty`: a hardcore world stays on hard (the reply says otherwise).
         let d = if self.cmd.admin.settings.hardcore { 3 } else { d };
         self.s.difficulty = d;
-        self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::Difficulty(d))));
+        self.tell_difficulty();
         ok!(self, src, Text::tr("commands.difficulty.success", vec![text]), true);
         Ok(0)
     }

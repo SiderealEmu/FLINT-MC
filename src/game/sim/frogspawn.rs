@@ -49,14 +49,14 @@ impl Sim {
     /// the server.
     pub(super) fn place_on_water(&mut self, id: i32, hand: u8, hit: Option<(P, u8)>) {
         let Some(pl) = self.players.get(&id) else { return };
-        if pl.gamemode == 2 || pl.gamemode == 3 {
+        // (Adventure mode does not stop it: only `ItemStack.useOn` asks for that.)
+        if pl.gamemode == 3 {
             return;
         }
         let slot = if hand == 0 { pl.inv.selected } else { inventory::OFFHAND };
         let stack = pl.inv.slots[slot].clone();
-        let (eye, at) = (pl.eye(), pl.snap.pos);
-        let range = if pl.gamemode == 1 { 5.0 } else { 4.5 };
-        let Some(([x, y, z], face)) = hit.or_else(|| self.clip_view(eye, at.yaw, at.pitch, range, true)) else { return };
+        let at = pl.snap.pos;
+        let Some(([x, y, z], face)) = hit.or_else(|| self.player_sees(pl, buckets::Fluids::Sources).map(|s| (s.pos, s.face))) else { return };
         let above = [x, y + 1, z];
         if above[1] >= self.dim().max_y() {
             return self.build_limit_message(id, true);

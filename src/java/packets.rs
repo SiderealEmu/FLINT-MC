@@ -43,6 +43,8 @@ pub mod cb {
     pub const SOUND: i32 = 120;
     pub const EXPLODE: i32 = 37;
     pub const CHANGE_DIFFICULTY: i32 = 11;
+    pub const GAME_RULE_VALUES: i32 = 41;
+    pub const TAG_QUERY: i32 = 127;
     pub const CHUNK_BATCH_FINISHED: i32 = 12;
     pub const CHUNK_BATCH_START: i32 = 13;
     pub const CONTAINER_CLOSE: i32 = 18;
@@ -50,6 +52,7 @@ pub mod cb {
     pub const CONTAINER_SET_DATA: i32 = 20;
     pub const CONTAINER_SET_SLOT: i32 = 21;
     pub const COOLDOWN: i32 = 23;
+    pub const CUSTOM_PAYLOAD: i32 = 25;
     pub const DAMAGE_EVENT: i32 = 26;
     pub const DEBUG_BLOCK_VALUE: i32 = 27;
     pub const DEBUG_CHUNK_VALUE: i32 = 28;
@@ -81,6 +84,9 @@ pub mod cb {
     pub const PLAYER_INFO_UPDATE: i32 = 72;
     pub const PLAYER_LOOK_AT: i32 = 73;
     pub const PING: i32 = 63;
+    pub const PLAY_PONG_RESPONSE: i32 = 64;
+    pub const LOW_DISK_SPACE_WARNING: i32 = 52;
+    pub const SERVER_DATA: i32 = 89;
     pub const PLAYER_POSITION: i32 = 74;
     pub const PLAYER_ROTATION: i32 = 75;
     pub const RECIPE_BOOK_ADD: i32 = 76;
@@ -223,6 +229,15 @@ pub mod sb {
     pub const TEST_INSTANCE_BLOCK_ACTION: i32 = 65;
     pub const JIGSAW_GENERATE: i32 = 27;
     pub const USE_ITEM_ON: i32 = 66;
+    pub const BLOCK_ENTITY_TAG_QUERY: i32 = 2;
+    pub const CHANGE_DIFFICULTY: i32 = 4;
+    pub const CHANGE_GAME_MODE: i32 = 5;
+    pub const ENTITY_TAG_QUERY: i32 = 25;
+    pub const PLAY_PING_REQUEST: i32 = 38;
+    pub const LOCK_DIFFICULTY: i32 = 29;
+    pub const SET_GAME_RULE: i32 = 58;
+    pub const SPECTATOR_ACTION: i32 = 63;
+    pub const TELEPORT_TO_ENTITY: i32 = 64;
     pub const USE_ITEM: i32 = 67;
     pub const SIGN_UPDATE: i32 = 62;
     pub const EDIT_BOOK: i32 = 24;

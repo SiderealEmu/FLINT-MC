@@ -288,11 +288,10 @@ pub fn dispenser_slot(m: &Mob, stack: &ItemStack) -> Option<usize> {
     (s != slot::BODY && s != slot::SADDLE && !disabled(m, s) && m.equipment[s].is_empty()).then_some(s)
 }
 
+/// (`Level.playSound`: a silent one is heard to fall apart, too.)
 fn sound(m: &Mob, cx: &mut Cx, java: &'static str, bedrock_event: i32) {
-    if !m.silent {
-        cx.push(Action::Sound { java, bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 6, mob: Some((m.ty, false)), block: 0 });
-        bedrock_event_at(m, cx, bedrock_event, 0);
-    }
+    cx.push(Action::Sound { java, bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 6, mob: Some((m.ty, false)), block: 0 });
+    bedrock_event_at(m, cx, bedrock_event, 0);
 }
 
 fn bedrock_event_at(m: &Mob, cx: &mut Cx, id: i32, data: i32) {

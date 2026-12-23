@@ -1,25 +1,34 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
 	"log/slog"
+	"maps"
+	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-// load measures what a Flint server spends on Bedrock players: some stand among many mobs
-// for a while, and the server's processor time is taken from the system (Linux only).
+// load measures what a Flint server spends on Bedrock players: some stand or walk
+// among many mobs for a while, and the server's processor time is taken from the system (Linux only).
 func load(args []string) int {
 	fs := flag.NewFlagSet("load", flag.ExitOnError)
 	flint := fs.String("flint", "", "Flint binary")
 	players := fs.Int("players", 30, "how many players")
 	mobs := fs.Int("mobs", 200, "how many mobs")
+	field := fs.Int("field", 40, "how many blocks wide the field is that the mobs stand in")
 	kinds := fs.String("kinds", "cow,pig,sheep,chicken", "which mobs, in turn")
+	walk := fs.Bool("walk", false, "the players walk about instead of standing")
 	secs := fs.Int("seconds", 20, "how long to measure")
 	out := fs.String("out", "bedrock_load_out", "directory for the server")
 	_ = fs.Parse(args)
@@ -50,23 +59,33 @@ func load(args []string) int {
 		}
 		all = append(all, c)
 		s.Console("gamemode creative Load%d", i)
-		c.WaitFor(200, func() bool { return c.World.Loaded(0, 0) })
+		// (A player who walks needs the ground it is to walk on.)
+		c.WaitFor(200, func() bool {
+			return c.World.Loaded(0, 0) && (!*walk || c.World.Loaded(-40, -40) && c.World.Loaded(-40, 40) && c.World.Loaded(40, -40) && c.World.Loaded(40, 40))
+		})
 		// From here on packets are only counted: reading them all would leave the server no room.
 		c.raw.Store(true)
 	}
+	stop := make(chan struct{})
+	defer close(stop)
+	if *walk {
+		go stroll(all, stop)
+	}
 	names := strings.Split(*kinds, ",")
 	for i := range *mobs {
-		// (In a field of 40 by 40 blocks, all within every player's sight.)
-		x, z := i%20*2-20, i/20%20*2-20
+		// (A field of 40 by 40 blocks is all within every player's sight.)
+		x, z := i%20**field/20-*field/2, i/20%20**field/20-*field/2
 		s.Console("summon %s %d -60 %d {PersistenceRequired:1b}", names[i%len(names)], x, z)
 	}
 	time.Sleep(5 * time.Second)
 	bytes, packets := counted(all)
+	kinds0, wire0 := byKind(all[0]), wireBytes()
 	from, start := threads(s.cmd.Process.Pid), time.Now()
 	time.Sleep(time.Duration(*secs) * time.Second)
 	took := time.Since(start).Seconds()
 	to := threads(s.cmd.Process.Pid)
 	b, p := counted(all)
+	kinds1, wire1 := byKind(all[0]), wireBytes()
 	sum := map[string]float64{}
 	total := 0.0
 	for id, t := range to {
@@ -80,7 +99,11 @@ func load(args []string) int {
 			lost++
 		}
 	}
-	fmt.Printf("%d players, %d mobs: %.1f%% of a core", *players, *mobs, total/took)
+	how := "standing"
+	if *walk {
+		how = "walking"
+	}
+	fmt.Printf("%d players %s, %d mobs: %.1f%% of a core", *players, how, *mobs, total/took)
 	for name, v := range sum {
 		if v/took >= 0.5 {
 			fmt.Printf(", %s %.1f", name, v/took)
@@ -88,7 +111,73 @@ func load(args []string) int {
 	}
 	each := took * float64(*players)
 	fmt.Printf("; each player %.0f packets and %.1f kB a second; %d lost\n", float64(p-packets)/each, float64(b-bytes)/each/1000, lost)
+	fmt.Printf("on the wire, both ways: %.1f kB a second for each player; the packets of one player, a second:", float64(wire1-wire0)/each/1000)
+	pool := packet.NewServerPool()
+	ids := slices.SortedFunc(maps.Keys(kinds1), func(a, b uint32) int { return cmp.Compare(kinds1[b][1]-kinds0[b][1], kinds1[a][1]-kinds0[a][1]) })
+	for _, id := range ids[:min(6, len(ids))] {
+		name := fmt.Sprint(id)
+		if f, ok := pool[id]; ok {
+			name = strings.TrimPrefix(fmt.Sprintf("%T", f()), "*packet.")
+		}
+		fmt.Printf(" %s %.0f (%.0f B)", name, float64(kinds1[id][0]-kinds0[id][0])/took, float64(kinds1[id][1]-kinds0[id][1])/took)
+	}
+	fmt.Println()
 	return 0
+}
+
+// byKind is how many packets of each kind came to a player so far, and their bytes.
+func byKind(c *Client) map[uint32][2]int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return maps.Clone(c.rawKinds)
+}
+
+// wireBytes is what this machine has sent over IP so far.
+func wireBytes() int64 {
+	raw, _ := os.ReadFile("/proc/net/netstat")
+	var names []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 || f[0] != "IpExt:" {
+			continue
+		}
+		if names == nil {
+			names = f
+			continue
+		}
+		if i := slices.Index(names, "OutOctets"); i > 0 {
+			n, _ := strconv.ParseInt(f[i], 10, 64)
+			return n
+		}
+	}
+	return 0
+}
+
+// stroll walks everyone about within 40 blocks of the middle, with a new direction each second
+// or so: the same ways in every run.
+func stroll(all []*Client, stop chan struct{}) {
+	dice := rand.New(rand.NewPCG(1, 2))
+	yaws := make([]float64, len(all))
+	for {
+		for i, c := range all {
+			c.mu.Lock()
+			x, z := c.Pos[0], c.Pos[2]
+			c.mu.Unlock()
+			if math.Hypot(x, z) > 40 {
+				yaws[i] = math.Atan2(x, -z) * 180 / math.Pi
+			} else {
+				yaws[i] += dice.Float64()*90 - 45
+			}
+			c.Look(float32(yaws[i]), float32(dice.Float64()*30))
+			c.Hold(Controls{Forward: 1})
+			// (Spread over the second, as people's turns are.)
+			select {
+			case <-stop:
+				return
+			case <-time.After(time.Second / time.Duration(len(all))):
+			}
+		}
+	}
 }
 
 func counted(all []*Client) (bytes, packets int64) {

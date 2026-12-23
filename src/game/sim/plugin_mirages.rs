@@ -101,8 +101,10 @@ impl Sim {
     /// and nothing else comes of it.
     pub(super) fn mirage_dug(&mut self, id: i32, pos: [i32; 3], action: Dig) -> bool {
         let shown = self.mirage(id, pos);
+        let (now, world) = (self.tick, self.world.clone());
         if let Some(p) = self.players.get_mut(&id) {
-            p.at_mirage = shown.is_some() && action == Dig::Start;
+            let begins = shown.filter(|_| action == Dig::Start);
+            p.at_mirage = begins.map(|state| (now, p.gamemode != 1 && destroy_progress(&world, p, state) < 1.0));
         }
         let Some(state) = shown else { return false };
         if action == Dig::Abort {

@@ -128,6 +128,15 @@ fn breaking_and_placing_blocks_is_heard() {
 fn levers_doors_chests_and_note_blocks_are_heard() {
     let (mut s, id) = world("ge_redstone");
     let p = [3, -60, 0];
+    // A shelf that a command gives something else than it has.
+    for (command, freq) in [
+        ("setblock 3 -60 0 oak_shelf{Items:[{Slot:1b,id:stick,count:3}]}", GameEvent::BlockActivate.frequency()),
+        ("setblock 3 -60 0 oak_shelf", 0),
+        ("data merge block 3 -60 0 {align_items_to_bottom:1b}", GameEvent::BlockActivate.frequency()),
+    ] {
+        s.console_command(command, false);
+        assert_eq!(heard(&mut s, 8), freq as i32, "{command}");
+    }
     s.command_setblock(p, "lever[face=floor]");
     let st = s.bs(p);
     s.lever_pull(st, p);

@@ -7,7 +7,7 @@ use crate::config::Config;
 use crate::data::java_blocks::shown;
 use crate::data::{self, generated as ids};
 use crate::game::command_out::{CmdEvent, TeamInfo};
-use crate::game::{DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
+use crate::game::{ClientAsk, DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
 use crate::plugin::content;
 use crate::world::{ChunkPos, view::View};
@@ -211,6 +211,13 @@ fn load_icon(cfg: &Config) -> Option<String> {
 }
 
 
+/// How a player looks who says so: clients count their turns on and on, the server keeps them
+/// within one, and heads up or down no further than they go.
+fn turned(yaw: f32, pitch: f32) -> [f32; 2] {
+    use crate::game::mob::wrap_degrees;
+    [wrap_degrees(yaw), wrap_degrees(pitch).clamp(-90.0, 90.0)]
+}
+
 /// `containsInvalidValues`: a client says it, or what it rides, is where nobody can be. (Too far
 /// out is no such place: it counts as the edge.)
 fn no_place(at: [f64; 3], yaw: f32, pitch: f32) -> bool {
@@ -350,7 +357,7 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
     // Anything after a `?` are properties a proxy or launcher added, not the address.
     let (host, query) = split_dialled(r.str(1024)?);
     let allowed = connection_allowed(&cfg.allowed_connection_ids, query);
-    let dialled = Dialled { host: host.to_string(), port: r.u16_be()?, local };
+    let dialled = Dialled { host: host.to_string(), port: r.u16_be()?, local, transferred: false };
     let intent = r.var()?;
     // `ServerHandshakePacketListenerImpl.handleIntention`: allowed-connection-ids closes
     // any other connection before it gets an answer.
@@ -373,7 +380,7 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
                 c.disconnect_login_json(serde_json::json!({ "translate": key, "with": [super::VERSION_NAME] })).await?;
                 return Ok(());
             }
-            login(c, peer, cfg, game, shared, logging_in, dialled).await
+            login(c, peer, cfg, game, shared, logging_in, Dialled { transferred: intent == 3, ..dialled }).await
         }
         _ => Err(err("bad intent")),
     }
@@ -478,6 +485,8 @@ struct Dialled {
     host: String,
     port: u16,
     local: Option<SocketAddr>,
+    /// Another server sent the player here.
+    transferred: bool,
 }
 
 /// Where a Java client downloads the pack built from plugin items: the address in the
@@ -625,6 +634,12 @@ async fn login(
     if let Some(look) = crate::plugin::content::get().and_then(|c| c.look_payload()) {
         c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&look));
     }
+    // How players' bodies may move, for the same mod.
+    if let Some(moves) =
+        crate::plugin::content::get().and_then(|c| crate::plugin::player_moves::payload(c.moves()))
+    {
+        c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&moves));
+    }
     if let Some(link) = &shared.bug_report_link {
         // One known link: Either.left(BUG_REPORT = 0), then the address.
         c.send(cb::CFG_SERVER_LINKS, |b| {
@@ -667,6 +682,8 @@ async fn login(
     let mut locale = String::from("en_us");
     // The plugin block table version the companion mod read (0: no mod).
     let mut companion = 0;
+    // Whether that mod plays the plugins' animations for players.
+    let mut animates = false;
     // Whether the client loaded the pack built from what plugins add.
     let mut has_pack = false;
     // Vanilla's configuration tasks after the registries: the code of conduct, then the
@@ -780,6 +797,7 @@ async fn login(
                     log::debug!("{name} ({peer}) has the Flint companion mod (plugin block table version {v})");
                     companion = v;
                 }
+                animates |= crate::plugin::player_moves::answers(&data);
             }
             _ => {}
         }
@@ -865,9 +883,16 @@ async fn login(
     log::debug!("{name} plays on a {}: view distance {view}, asked for {}", tune.tuner.device.describe(), asked.map_or("the default".to_string(), |v| v.to_string()));
     let mut p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
     p.chat_mode = chat_mode;
+    p.listed = (!dialled.transferred).then(|| {
+        use base64::Engine;
+        let entry = game.list_entry();
+        let icon = entry.own.as_deref().and_then(|l| l.icon.as_deref()).or(shared.favicon.as_deref());
+        (entry.motd.to_string(), icon.and_then(|i| base64::engine::general_purpose::STANDARD.decode(i).ok()))
+    });
     p.skin = worn;
     p.set_text_filter(text_filter);
     p.companion = companion;
+    p.animates = animates;
     p.set_has_pack(has_pack);
     drop(logging_in);
     play(p, peer, rx, join, None).await
@@ -925,6 +950,8 @@ pub struct Record {
     teleport_id: i32,
     /// The plugin block table version the client's companion mod read (0: none).
     companion: i32,
+    /// That mod plays the plugins' animations for players.
+    animates: bool,
     /// The client loaded the pack built from what plugins add.
     has_pack: bool,
     /// Every entity the client was shown.
@@ -1078,6 +1105,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     p.sneaking = rec.sneaking;
     p.teleport_id = rec.teleport_id.max(1);
     p.companion = rec.companion;
+    p.animates = rec.animates;
     p.set_has_pack(rec.has_pack);
     play(p, peer, rx, join, Some(rec)).await
 }
@@ -1138,6 +1166,8 @@ mod ser {
 
 struct Play {
     c: Conn,
+    /// What the server list says of this server (text, icon), for the client to keep.
+    listed: Option<(String, Option<Vec<u8>>)>,
     game: GameHandle,
     id: i32,
     name: Arc<str>,
@@ -1146,6 +1176,9 @@ struct Play {
     gamemode: u8,
     flight: crate::game::Flight,
     difficulty: u8,
+    difficulty_locked: bool,
+    /// The game rules when the player joined.
+    rules: crate::game::rules::Values,
     /// The world is hardcore (hearts and the death screen show it).
     hardcore: bool,
     pos: Pos,
@@ -1189,10 +1222,14 @@ struct Play {
     slow_tap: Option<std::time::Instant>,
     /// When it last swung its arm: it does so all the time while it digs.
     swung: Option<std::time::Instant>,
+    /// Players this client was told are spinning in place of an animation it cannot play.
+    spinning: rustc_hash::FxHashSet<i32>,
     break_speed: Option<(f64, Vec<(String, f64, u8)>)>,
     /// The plugin block table version the client's companion mod read (0: a client
     /// without the mod), `plugin_blocks`.
     companion: i32,
+    /// That mod plays the plugins' animations for players.
+    animates: bool,
     /// The client loaded the pack built from what plugins add.
     has_pack: bool,
     /// The walking keys last passed on (`ToGame::Input`).
@@ -1270,6 +1307,7 @@ impl Play {
         let view = if far.is_some() { view } else { view.min(cfg.view_distance.max(2)) };
         game.send(ToGame::ChunkRadius { id: join.id, radius: far.map_or(view as i32, |o| o.real_distance.min(view as i32)) });
         Play {
+            listed: None,
             c,
             game: game.clone(),
             id: join.id,
@@ -1278,7 +1316,9 @@ impl Play {
             properties,
             gamemode: join.gamemode,
             flight: Default::default(),
-            difficulty: cfg.difficulty_id(),
+            difficulty: join.difficulty,
+            difficulty_locked: join.difficulty_locked,
+            rules: join.rules.clone(),
             hardcore: cfg.hardcore,
             pos: join.spawn,
             view,
@@ -1304,8 +1344,10 @@ impl Play {
             slow_broke: None,
             slow_tap: None,
             swung: None,
+            spinning: Default::default(),
             break_speed: None,
             companion: 0,
+            animates: false,
             has_pack: false,
             ride_keys: 0,
             dead: false,
@@ -1364,6 +1406,7 @@ impl Play {
             sneaking: self.sneaking,
             teleport_id: self.teleport_id,
             companion: self.companion,
+            animates: self.animates,
             has_pack: self.has_pack,
             entities,
             chunks: sorted(self.loaded.iter().map(|p| [p.x, p.z])),
@@ -1541,6 +1584,7 @@ impl Play {
         self.flight.game_mode(c.gamemode);
         if c.respawn {
             self.dead = false;
+            self.flight.flying = c.gamemode == 3;
             // The client's new player starts from the default entity data.
             self.looks.remove(&self.id);
         }
@@ -1573,10 +1617,10 @@ impl Play {
     fn new_body(&mut self) {
         self.told_health = None;
         self.world_spawn(&self.game.world.spawn_point());
-        let difficulty = self.difficulty;
+        let (difficulty, locked) = (self.difficulty, self.difficulty_locked);
         self.c.send(cb::CHANGE_DIFFICULTY, |b| {
             b.u8(difficulty);
-            b.bool(false); // not locked
+            b.bool(locked);
         });
         self.entity_event(self.id, 24 + self.commands.0.min(4));
     }
@@ -1637,6 +1681,7 @@ impl Play {
         let secure = self.chat.secure;
         let mut info = Vec::new();
         self.spawn_info(&mut info);
+        let rule = ["reduced_debug_info", "immediate_respawn", "limited_crafting"].map(|r| self.rules.bool(r));
         self.c.send(cb::LOGIN, |b| {
             b.i32_be(id);
             b.bool(self.hardcore);
@@ -1648,22 +1693,33 @@ impl Play {
             b.var(1000); // max players (display only)
             b.var(view as i32);
             b.var(real.min(self.sim_distance)); // simulation distance
-            b.bool(false); // reduced debug info
-            b.bool(true); // respawn screen
-            b.bool(false); // limited crafting
+            b.bool(rule[0]); // reduced debug info
+            b.bool(!rule[1]); // respawn screen
+            b.bool(rule[2]); // limited crafting
             b.extend_from_slice(&info);
             b.bool(false); // online mode
             b.bool(secure); // enforces secure chat
         });
-        let difficulty = self.difficulty;
+        let (difficulty, locked) = (self.difficulty, self.difficulty_locked);
         self.c.send(cb::CHANGE_DIFFICULTY, |b| {
             b.u8(difficulty);
-            b.bool(false); // not locked
+            b.bool(locked);
         });
         self.abilities();
         // Item property sets (furnace inputs...) and the stonecutter's recipe list.
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
+        // `sendServerStatus`.
+        if let Some((motd, icon)) = self.listed.take() {
+            self.c.send(cb::SERVER_DATA, |b| {
+                crate::nbt::write_network(&crate::nbt::Tag::String(motd), b);
+                b.bool(icon.is_some());
+                if let Some(icon) = icon {
+                    b.var(icon.len() as i32);
+                    b.extend_from_slice(&icon);
+                }
+            });
+        }
         // Tab list: ourselves and everyone already online.
         let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
@@ -1745,10 +1801,10 @@ impl Play {
         let sim = real.min(self.sim_distance);
         self.c.send(cb::SET_SIMULATION_DISTANCE, |b| b.var(sim));
         self.game_event(3, self.gamemode as f32); // CHANGE_GAME_MODE
-        let difficulty = self.difficulty;
+        let (difficulty, locked) = (self.difficulty, self.difficulty_locked);
         self.c.send(cb::CHANGE_DIFFICULTY, |b| {
             b.u8(difficulty);
-            b.bool(false); // not locked
+            b.bool(locked);
         });
         self.abilities();
         let r = crate::game::recipe::recipes();
@@ -1839,6 +1895,7 @@ impl Play {
         }
         self.entities.insert(p.id);
         self.fresh_players.insert(p.id);
+        self.spinning.remove(&p.id);
         self.c.send(cb::ADD_ENTITY, |b| {
             b.var(p.id);
             b.uuid(&p.uuid);
@@ -2098,6 +2155,46 @@ impl Play {
         });
     }
 
+    /// A player's body plays one of the plugins' animations, or is done with it (None): the
+    /// companion mod plays it, any other client makes the nearest movement it knows.
+    fn player_move(&mut self, id: i32, play: Option<usize>) {
+        use crate::plugin::PlainMove;
+        if self.animates {
+            let b = crate::plugin::player_moves::play_payload(id, play);
+            return self.c.send(cb::CUSTOM_PAYLOAD, |out| out.bytes(&b));
+        }
+        let moves = crate::plugin::content::get().map_or(&[][..], |c| c.moves());
+        let new = play.and_then(|i| moves.get(i));
+        // (A game that is told so of its own player makes them small and lowers their eyes.)
+        let spins = id != self.id && new.is_some_and(|m| m.instead() == Some(PlainMove::Spin));
+        if spins != self.spinning.contains(&id) {
+            if spins {
+                self.spinning.insert(id)
+            } else {
+                self.spinning.remove(&id)
+            };
+            self.c.send(cb::SET_ENTITY_DATA, |b| {
+                b.var(id);
+                b.u8(8); // living entity flags: 4 is the spin attack
+                b.var(ser::BYTE);
+                b.u8(if spins { 4 } else { 0 });
+                b.u8(0xff);
+            });
+        }
+        let kind = match new.and_then(|m| m.instead()) {
+            Some(PlainMove::Whack) => 1,
+            Some(PlainMove::Stab) => 2,
+            _ => return,
+        };
+        let ticks = new.map_or(6, |m| m.length_ticks());
+        self.c.send(cb::SWING_ANIMATION, |b| {
+            b.var(id);
+            b.var(0); // main hand
+            b.var(kind);
+            b.var(ticks as i32);
+        });
+    }
+
     fn entity_event(&mut self, id: i32, event: u8) {
         self.c.send(cb::ENTITY_EVENT, |b| {
             b.i32_be(id);
@@ -2220,6 +2317,7 @@ impl Play {
                 if self.dead || self.awaiting_tp != 0 {
                     return Ok(());
                 }
+                let [yaw, pitch] = turned(yaw, pitch);
                 self.pos = Pos { x, y, z, yaw, pitch, on_ground: flags & 1 != 0 };
                 self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                 self.update_chunks(false);
@@ -2237,7 +2335,7 @@ impl Play {
                     self.kick_now(&crate::text::Text::key("multiplayer.disconnect.invalid_player_movement"));
                     return Ok(());
                 }
-                (self.pos.yaw, self.pos.pitch) = (yaw, pitch);
+                [self.pos.yaw, self.pos.pitch] = turned(yaw, pitch);
                 self.pos.on_ground = r.u8()? & 1 != 0;
                 if !self.dead {
                     self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
@@ -2386,7 +2484,7 @@ impl Play {
             sb::SET_CREATIVE_MODE_SLOT => {
                 let slot = r.i16_be()?;
                 let item = crate::game::ItemStack::read_java_untrusted(&mut r)?;
-                let slot = if slot < 0 { None } else { Some(inventory::from_java(slot).ok_or_else(|| err("bad slot"))? as u8) };
+                let slot = if slot < 0 { None } else { Some(inventory::from_java(slot).map_or(u8::MAX, |s| s as u8)) };
                 self.game.send(ToGame::CreativeSet { id: me, slot, item });
             }
             sb::CONTAINER_CLICK => {
@@ -2496,9 +2594,9 @@ impl Play {
                 // Vanilla turns the player to the packet's rotation first (handleUseItem).
                 if r.remaining() >= 8 {
                     let (yaw, pitch) = (r.f32_be()?, r.f32_be()?);
-                    if (yaw, pitch) != (self.pos.yaw, self.pos.pitch) && yaw.is_finite() && pitch.is_finite() && self.awaiting_tp == 0 && !self.dead {
-                        self.pos.yaw = yaw;
-                        self.pos.pitch = pitch.clamp(-90.0, 90.0);
+                    let turn = turned(yaw, pitch);
+                    if turn != [self.pos.yaw, self.pos.pitch] && yaw.is_finite() && pitch.is_finite() && self.awaiting_tp == 0 && !self.dead {
+                        [self.pos.yaw, self.pos.pitch] = turn;
                         self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                     }
                 }
@@ -2569,6 +2667,7 @@ impl Play {
                 if no_place(pos, yaw, pitch) {
                     self.kick_now(&crate::text::Text::key("multiplayer.disconnect.invalid_vehicle_movement"));
                 } else if self.awaiting_tp == 0 {
+                    let (yaw, pitch) = (crate::game::mob::wrap_degrees(yaw), crate::game::mob::wrap_degrees(pitch));
                     self.game.send(ToGame::MoveVehicle { id: me, pos, yaw, pitch, on_ground: Some(on_ground) });
                 }
             }
@@ -2617,12 +2716,23 @@ impl Play {
                 }
             }
             sb::CLIENT_COMMAND => {
-                // 0 = respawn, 1 = the statistics screen asks for the counters.
+                // 0 = respawn, 1 = the statistics screen asks for the counters, 2 = the world
+                // options ask for the game rules.
                 match r.var()? {
                     0 => self.game.send(ToGame::Respawn { id: me }),
                     1 => self.game.send(ToGame::RequestStats { id: me }),
+                    2 => self.game.send(ToGame::Ask { id: me, ask: ClientAsk::RuleValues }),
                     _ => {}
                 }
+            }
+            sb::CHANGE_GAME_MODE | sb::CHANGE_DIFFICULTY | sb::LOCK_DIFFICULTY | sb::SET_GAME_RULE | sb::SPECTATOR_ACTION | sb::TELEPORT_TO_ENTITY | sb::ENTITY_TAG_QUERY | sb::BLOCK_ENTITY_TAG_QUERY => {
+                let ask = read_ask(id, &mut r)?;
+                self.game.send(ToGame::Ask { id: me, ask });
+            }
+            sb::PLAY_PING_REQUEST => {
+                // The ping chart (F3+3).
+                let time = r.i64_be()?;
+                self.c.send(cb::PLAY_PONG_RESPONSE, |b| b.i64_be(time));
             }
             sb::ACCEPT_TELEPORTATION => {
                 if r.var()? == self.awaiting_tp {
@@ -3093,16 +3203,16 @@ impl Play {
                     }
                 }
             }
-            Event::Hurt { id, kind, attacker, .. } => {
+            Event::Hurt { id, kind, attacker, direct, from, .. } => {
                 if *id == self.id || self.entities.contains(id) {
                     let ty = damage_type_id(*kind);
-                    let cause = attacker.map_or(0, |a| a + 1);
                     self.c.send(cb::DAMAGE_EVENT, |b| {
                         b.var(*id);
                         b.var(ty);
-                        b.var(cause);
-                        b.var(cause);
-                        b.bool(false);
+                        b.var(attacker.map_or(0, |a| a + 1));
+                        b.var(direct.map_or(0, |a| a + 1));
+                        b.bool(from.is_some());
+                        from.iter().flatten().for_each(|c| b.f64_be(*c));
                     });
                 }
             }
@@ -3163,6 +3273,11 @@ impl Play {
                         b.u8(if *on { 4 } else { 0 });
                         b.u8(0xff);
                     });
+                }
+            }
+            Event::PlayerMove { id, play } => {
+                if *id == self.id || self.entities.contains(id) {
+                    self.player_move(*id, *play);
                 }
             }
             Event::ItemBroke { id, slot } => {
@@ -3619,6 +3734,7 @@ impl Play {
             }
             Event::YouRespawned { pos, own } => {
                 self.dead = false;
+                self.flight.flying = self.gamemode == 3;
                 self.own = (**own).clone();
                 self.looks.remove(&self.id);
                 self.pos = *pos;
@@ -3652,9 +3768,14 @@ impl Play {
                         particle.iter().for_each(|p| b.extend_from_slice(&p.java));
                         b.bool(own.sound.is_some());
                         if let Some(s) = &own.sound {
-                            b.var(0); // direct sound event
-                            b.str(s);
-                            b.bool(false);
+                            match s.strip_prefix("minecraft:") {
+                                Some(s) => sounds::put_sound(b, s),
+                                None => {
+                                    b.var(0); // direct sound event
+                                    b.str(s);
+                                    b.bool(false);
+                                }
+                            }
                         }
                         b.var(own.block_particles.len() as i32);
                         for (p, scaling, speed, weight) in &own.block_particles {
@@ -3679,9 +3800,7 @@ impl Play {
                     b.bool(true);
                     b.var(big);
                     b.bool(true);
-                    b.var(0); // direct sound event
-                    b.str(sound);
-                    b.bool(false);
+                    sounds::put_sound(b, sound.trim_start_matches("minecraft:"));
                     let list: &[(i32, f32)] = if block_particles { &[(poof, 0.5), (smoke, 1.0)] } else { &[] };
                     b.var(list.len() as i32);
                     for &(p, scaling) in list {
@@ -3986,6 +4105,37 @@ fn put_properties(b: &mut Vec<u8>, props: &[super::auth::Property]) {
             b.str(sig);
         }
     }
+}
+
+/// The packets of `ToGame::Ask`.
+fn read_ask(id: i32, r: &mut Reader) -> io::Result<ClientAsk> {
+    Ok(match id {
+        // (`GameType.STREAM_CODEC`: anything unknown is survival; difficulties go round.)
+        sb::CHANGE_GAME_MODE => ClientAsk::GameMode(u8::try_from(r.var()?).ok().filter(|g| *g < 4).unwrap_or(0)),
+        sb::CHANGE_DIFFICULTY => ClientAsk::Difficulty(r.var()?.rem_euclid(4) as u8),
+        sb::LOCK_DIFFICULTY => ClientAsk::LockDifficulty(r.bool()?),
+        sb::SPECTATOR_ACTION => ClientAsk::Spectate(Some(r.var()?).filter(|n| *n != 0).map(|n| n.wrapping_sub(1))),
+        sb::TELEPORT_TO_ENTITY => ClientAsk::TeleportTo(Uuid::from_slice(r.take(16)?).unwrap_or_default()),
+        sb::ENTITY_TAG_QUERY => ClientAsk::EntityData { query: r.var()?, target: r.var()? },
+        sb::BLOCK_ENTITY_TAG_QUERY => {
+            let query = r.var()?;
+            let (x, y, z) = unpack_block_pos(r.i64_be()?);
+            ClientAsk::BlockData { query, pos: [x, y, z] }
+        }
+        _ => {
+            let bad = |what: &str| io::Error::new(io::ErrorKind::InvalidData, what.to_string());
+            let n = r.var()?;
+            if !(0..=256).contains(&n) {
+                return Err(bad("too many game rules"));
+            }
+            let mut list = Vec::new();
+            for _ in 0..n {
+                let rule = u16::try_from(r.var()?).ok().filter(|i| (*i as usize) < crate::game::rules::RULES.len()).ok_or_else(|| bad("no such game rule"))?;
+                list.push((rule, r.str(64)?.to_string()));
+            }
+            ClientAsk::SetRules(list)
+        }
+    })
 }
 
 /// Vanilla's `LpVec3`: a small vector as three 15-bit fractions of a whole-number scale (one

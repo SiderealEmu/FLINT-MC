@@ -67,6 +67,15 @@ public final class Companion {
         if (id.equals(LookPayload.TYPE.id())) {
             return LookPayload.CODEC;
         }
+        if (id.equals(MovesPayload.TYPE.id())) {
+            return MovesPayload.CODEC;
+        }
+        if (id.equals(MovesAnswerPayload.TYPE.id())) {
+            return MovesAnswerPayload.CODEC;
+        }
+        if (id.equals(MovePayload.TYPE.id())) {
+            return MovePayload.CODEC;
+        }
         return null;
     }
 

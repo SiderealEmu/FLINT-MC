@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.62.0";
+pub const API_VERSION: &str = "0.67.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -83,13 +83,21 @@ pub struct State {
     net_next: u32,
     net_in_flight: u32,
     net_done: (Sender<net::Done>, Receiver<net::Done>),
+    /// Places looked for on threads of their own (`find-place`): the next number, how many are
+    /// under way, and what was found.
+    find_next: u32,
+    finding: u32,
+    found: (Sender<Found>, Receiver<Found>),
     sockets: sockets::Sockets,
     /// The other plugins (none while this one only says who it is).
     shelf: Weak<Shelf>,
     /// How many plugins wait for the answer of this one, each for the next.
     depth: u32,
-    /// Time it waited for others' answers in this call: not its own.
+    /// Time it waited in this call for others' answers, for commands and for what the server
+    /// builds, since it was last let off for that: not its own.
     waited: Duration,
+    /// All it was let off for in this call; no more than `PATIENCE` allows.
+    let_off: Duration,
 }
 
 /// A plugin's store may hold this much (keys and values).
@@ -129,10 +137,14 @@ impl State {
             net_next: 1,
             net_in_flight: 0,
             net_done: std::sync::mpsc::channel(),
+            find_next: 1,
+            finding: 0,
+            found: std::sync::mpsc::channel(),
             sockets: Default::default(),
             shelf: Weak::new(),
             depth: 0,
             waited: Duration::ZERO,
+            let_off: Duration::ZERO,
             id: id.to_string(),
             host: HostPtr::default(),
             sender: None,
@@ -709,6 +721,8 @@ impl Runtime {
                 out.mobs.extend(c.mobs.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.pictures |= c.pictures;
                 out.pack_files.extend(c.pack_files.into_iter().map(|f| (p.info.id.clone(), f)));
+                out.player_animations.extend(c.player_animations.into_iter().map(|a| (p.info.id.clone(), a)));
+                out.skins.extend(c.skins.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.look.extend(c.look.into_iter().map(|s| (p.info.id.clone(), s)));
             }
         }
@@ -804,7 +818,7 @@ impl Runtime {
     pub fn has_timers(&self) -> bool {
         self.plugins.iter().any(|p| {
             let st = p.store.data();
-            p.enabled && !p.failed && (!st.timers.is_empty() || st.storage_dirty || st.net_in_flight > 0 || !st.sockets.is_empty())
+            p.enabled && !p.failed && (!st.timers.is_empty() || st.storage_dirty || st.net_in_flight > 0 || st.finding > 0 || !st.sockets.is_empty())
         })
     }
 
@@ -1099,6 +1113,14 @@ impl Runtime {
         }
     }
 
+    /// A player took an offer of a plugin's trade screen.
+    pub fn on_offer_taken(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, offer: u32) {
+        let deadline = self.plugins.deadline;
+        if let Some(mut p) = self.running(plugin) {
+            call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_offer_taken(s, player, menu, offer));
+        }
+    }
+
     /// An item menu went from a player's screen, with these items in its open slots. False when
     /// the plugin is not there to hear it.
     pub fn on_menu_close(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, items: &[MenuItem]) -> bool {
@@ -1263,6 +1285,93 @@ impl Runtime {
             },
         );
         now.get()
+    }
+
+    /// How much health a player gets back (None: a plugin cancelled). Each plugin sees what the
+    /// one before it made of it.
+    pub fn on_heal(&mut self, host: &mut (dyn Host + 'static), player: &Player, amount: f32, cause: HealCause) -> Option<f32> {
+        let now = Cell::new(Some(amount));
+        self.each(
+            host,
+            Ev::Heal,
+            |b, s| b.flint_plugin_events().call_on_heal(s, player, now.get().unwrap_or(0.0), cause),
+            |o| match *o {
+                HealOutcome::Unhandled => Answer::Unhandled,
+                HealOutcome::Change(to) if to > 0.0 => {
+                    now.set(Some(to.min(f32::MAX)));
+                    Answer::Go
+                }
+                // (Not a number: as if it had not answered.)
+                HealOutcome::Change(to) if to.is_nan() => Answer::Go,
+                HealOutcome::Allow => Answer::Go,
+                HealOutcome::Cancel | HealOutcome::Change(_) => {
+                    now.set(None);
+                    Answer::Stop
+                }
+            },
+        );
+        now.get()
+    }
+
+    /// How many points of experience a player gets (0: none).
+    pub fn on_experience(&mut self, host: &mut (dyn Host + 'static), player: &Player, points: u32) -> u32 {
+        let now = Cell::new(points);
+        self.each(
+            host,
+            Ev::Experience,
+            |b, s| b.flint_plugin_events().call_on_experience(s, player, now.get()),
+            |o| match *o {
+                ExperienceOutcome::Unhandled => Answer::Unhandled,
+                ExperienceOutcome::Allow => Answer::Go,
+                ExperienceOutcome::Change(to) if to > 0 => {
+                    now.set(to);
+                    Answer::Go
+                }
+                ExperienceOutcome::Cancel | ExperienceOutcome::Change(_) => {
+                    now.set(0);
+                    Answer::Stop
+                }
+            },
+        );
+        now.get()
+    }
+
+    /// A player is about to get an effect: whether they do.
+    pub fn on_effect(&mut self, host: &mut (dyn Host + 'static), player: &Player, effect: &Effect, source: Option<i32>) -> bool {
+        self.ask(host, Ev::Effect, |b, s| b.flint_plugin_events().call_on_effect(s, player, effect, source))
+    }
+
+    pub fn on_effect_end(&mut self, host: &mut (dyn Host + 'static), player: &Player, effect: &str) {
+        self.tell(host, Ev::EffectEnd, |b, s| b.flint_plugin_events().call_on_effect_end(s, player, effect));
+    }
+
+    pub fn on_jump(&mut self, host: &mut (dyn Host + 'static), player: &Player) {
+        self.tell(host, Ev::Jump, |b, s| b.flint_plugin_events().call_on_jump(s, player));
+    }
+
+    pub fn on_toggle_sprint(&mut self, host: &mut (dyn Host + 'static), player: &Player, sprinting: bool) {
+        self.tell(host, Ev::ToggleSprint, |b, s| b.flint_plugin_events().call_on_toggle_sprint(s, player, sprinting));
+    }
+
+    pub fn on_toggle_flight(&mut self, host: &mut (dyn Host + 'static), player: &Player, flying: bool) -> bool {
+        self.ask(host, Ev::ToggleFlight, |b, s| b.flint_plugin_events().call_on_toggle_flight(s, player, flying))
+    }
+
+    pub fn on_toggle_glide(&mut self, host: &mut (dyn Host + 'static), player: &Player, gliding: bool) -> bool {
+        self.ask(host, Ev::ToggleGlide, |b, s| b.flint_plugin_events().call_on_toggle_glide(s, player, gliding))
+    }
+
+    pub fn on_wear(&mut self, host: &mut (dyn Host + 'static), player: &Player, slot: EquipmentSlot, item: Option<&ItemStack>, was: Option<&ItemStack>) {
+        self.tell(host, Ev::Wear, |b, s| b.flint_plugin_events().call_on_wear(s, player, slot, item, was));
+    }
+
+    pub fn on_item_break(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack) {
+        self.tell(host, Ev::ItemBreak, |b, s| b.flint_plugin_events().call_on_item_break(s, player, item));
+    }
+
+    /// Somebody shot or threw something: whether it flies on.
+    pub fn on_launch(&mut self, host: &mut (dyn Host + 'static), projectile: &Entity, shooter: &Entity) -> bool {
+        self.ask(host, Ev::Launch, |b, s| b.flint_plugin_events().call_on_launch(s, projectile, shooter))
     }
 
     pub fn on_death(&mut self, host: &mut (dyn Host + 'static), player: &Player, message: &str) {
@@ -1486,6 +1595,10 @@ impl Runtime {
         self.tell(host, Ev::HoldSlot, |b, s| b.flint_plugin_events().call_on_hold_slot(s, player, slot, was));
     }
 
+    pub fn on_blow(&mut self, host: &mut (dyn Host + 'static), player: &Player, swing: &Blow) {
+        self.tell(host, Ev::Blow, |b, s| b.flint_plugin_events().call_on_blow(s, player, swing));
+    }
+
     pub fn on_level_change(&mut self, host: &mut (dyn Host + 'static), player: &Player, level: u32, was: u32) {
         self.tell(host, Ev::LevelChange, |b, s| b.flint_plugin_events().call_on_level_change(s, player, level, was));
     }
@@ -1568,6 +1681,14 @@ impl Runtime {
                     break;
                 }
             }
+            // Places it looked for.
+            while p.store.data().finding > 0 {
+                let Ok((request, found)) = p.store.data().found.1.try_recv() else { break };
+                p.store.data_mut().finding -= 1;
+                if call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_place_found(s, request, found.as_ref())).is_none() {
+                    break;
+                }
+            }
             // What its sockets have to say, no more than was waiting for it.
             let mut left = BTreeMap::new();
             while !p.failed && !p.store.data().sockets.is_empty() {
@@ -1646,6 +1767,7 @@ fn call<R>(
         st.sender = sender;
         st.call_started = Instant::now();
         st.waited = Duration::ZERO;
+        st.let_off = Duration::ZERO;
     }
     p.store.set_epoch_deadline(deadline);
     let r = f(&p.bindings, &mut p.store);
@@ -1673,6 +1795,10 @@ fn call<R>(
 /// How many times longer than anything else a plugin's `enable` may take: it may have files to
 /// read and a database to make, on a slow disk.
 const START: u32 = 5;
+
+/// How many times as long as a plugin itself the server and other plugins may work for it in one
+/// call.
+const PATIENCE: u32 = 20;
 
 /// How long a call into a plugin may take, in epochs.
 fn deadline(s: &Settings) -> u64 {
@@ -1721,7 +1847,7 @@ fn instantiate(engine: &Engine, pre: &bindings::PluginPre<State>, info: &PluginI
     let mut store = Store::new(engine, state);
     store.limiter(|s| &mut s.limits);
     store.set_epoch_deadline(deadline(s));
-    // Out of time. But the time others took to answer it was not its own.
+    // Out of time. But the time others took to answer it, and commands took, was not its own.
     store.epoch_deadline_callback(|mut s| {
         let more = std::mem::take(&mut s.data_mut().waited).as_millis() as u64 / EPOCH_MS;
         Ok(if more > 0 { UpdateDeadline::Continue(more) } else { UpdateDeadline::Interrupt })
@@ -1733,6 +1859,24 @@ fn instantiate(engine: &Engine, pre: &bindings::PluginPre<State>, info: &PluginI
 impl State {
     fn host(&mut self) -> &mut dyn Host {
         self.host.get()
+    }
+
+    /// Have the server do something that may take it longer than a plugin has: a command, a
+    /// structure to build.
+    fn build<R>(&mut self, work: impl FnOnce(&mut dyn Host) -> R) -> R {
+        let began = Instant::now();
+        let r = work(self.host());
+        self.not_mine(began);
+        r
+    }
+
+    /// The time since `began` does not count towards how long this call may take, within reason:
+    /// a plugin that has the server work without end is stopped too.
+    fn not_mine(&mut self, began: Instant) {
+        let took = began.elapsed().min((self.timeout * PATIENCE).saturating_sub(self.let_off));
+        self.let_off += took;
+        self.waited += took;
+        self.call_started += took;
     }
 
     /// A permission this plugin may declare: well formed, and under its own id.
@@ -2097,6 +2241,45 @@ impl server::Host for State {
         self.host().set_food(player, food.min(20))
     }
 
+    fn respawn_point(&mut self, player: i32) -> Option<Location> {
+        self.host().respawn_point(player)
+    }
+
+    fn set_respawn_point(&mut self, player: i32, to: Option<Location>) -> Result<(), String> {
+        if to.is_some_and(|to| !sane(to)) {
+            return Err("not a place".into());
+        }
+        self.host().set_respawn_point(player, to)
+    }
+
+    fn statistic(&mut self, player: i32, kind: String, what: String) -> Result<i32, String> {
+        self.host().statistic(player, &kind, &what)
+    }
+
+    fn statistics(&mut self, player: i32) -> Vec<(String, String, i32)> {
+        self.host().statistics(player)
+    }
+
+    fn set_statistic(&mut self, player: i32, kind: String, what: String, value: i32) -> Result<(), String> {
+        self.host().set_statistic(player, &kind, &what, value)
+    }
+
+    fn advancements(&mut self) -> Vec<Advancement> {
+        self.host().advancements()
+    }
+
+    fn get_advancement(&mut self, player: i32, id: String) -> Result<AdvancementProgress, String> {
+        self.host().advancement(player, &id)
+    }
+
+    fn grant_advancement(&mut self, player: i32, id: String, criterion: Option<String>) -> Result<bool, String> {
+        self.host().set_advancement(player, &id, criterion.as_deref(), true)
+    }
+
+    fn revoke_advancement(&mut self, player: i32, id: String, criterion: Option<String>) -> Result<bool, String> {
+        self.host().set_advancement(player, &id, criterion.as_deref(), false)
+    }
+
     fn add_exhaustion(&mut self, player: i32, amount: f32) {
         if amount.is_finite() && amount > 0.0 {
             self.host().add_exhaustion(player, amount);
@@ -2269,6 +2452,27 @@ impl server::Host for State {
         self.host().look_at(id, at)
     }
 
+    fn swing_arm(&mut self, entity: i32, hand: Hand) -> Result<(), String> {
+        self.host().swing_arm(entity, hand)
+    }
+
+    fn spawn_npc(&mut self, at: Location, npc: Npc) -> Result<i32, String> {
+        if !sane(at) {
+            return Err("that position is outside the world".into());
+        }
+        let plugin = self.id.clone();
+        self.host().spawn_npc(&plugin, at, &npc)
+    }
+
+    fn get_npc(&mut self, entity: i32) -> Option<Npc> {
+        self.host().npc(entity)
+    }
+
+    fn set_npc(&mut self, entity: i32, npc: Npc) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().set_npc(&plugin, entity, &npc)
+    }
+
     fn attack_target(&mut self, id: i32) -> Option<i32> {
         self.host().attack_target(id)
     }
@@ -2381,6 +2585,12 @@ impl server::Host for State {
     }
 
     fn play_animation(&mut self, entity: i32, name: String) -> Result<(), String> {
+        // (A mob's are its own, whoever plays them.)
+        let name = if name.contains(':') {
+            name
+        } else {
+            format!("{}:{name}", self.id)
+        };
         self.host().play_animation(entity, Some(&name))
     }
 
@@ -2610,6 +2820,64 @@ impl server::Host for State {
         self.host().biome(pos)
     }
 
+    fn set_biome(&mut self, from: BlockPos, to: BlockPos, biome: String) -> Result<u32, String> {
+        self.host().set_biome(from, to, &biome)
+    }
+
+    fn light(&mut self, pos: BlockPos) -> Option<LightLevel> {
+        self.host().light(pos)
+    }
+
+    fn templates(&mut self) -> Vec<String> {
+        self.host().templates()
+    }
+
+    fn template_size(&mut self, id: String) -> Result<Vec3, String> {
+        self.host().template_size(&id)
+    }
+
+    fn template_blocks(&mut self, id: String, turn: TemplateTurn, mirror: TemplateMirror) -> Result<Vec<(BlockPos, String)>, String> {
+        self.host().template_blocks(&id, turn, mirror)
+    }
+
+    fn place_template(&mut self, id: String, at: BlockPos, how: TemplatePlacing) -> Result<(), String> {
+        self.build(|h| h.place_template(&id, at, how))
+    }
+
+    fn save_template(&mut self, name: String, from: BlockPos, to: BlockPos, entities: bool) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.build(|h| h.save_template(&plugin, &name, from, to, entities))
+    }
+
+    fn remove_template(&mut self, name: String) -> Result<bool, String> {
+        let plugin = self.id.clone();
+        self.host().remove_template(&plugin, &name)
+    }
+
+    fn place_feature(&mut self, id: String, at: BlockPos) -> Result<(), String> {
+        self.build(|h| h.place_feature(&id, at))
+    }
+
+    fn place_structure(&mut self, id: String, at: BlockPos) -> Result<(), String> {
+        self.build(|h| h.place_structure(&id, at))
+    }
+
+    fn bone_meal(&mut self, at: BlockPos) -> bool {
+        self.host().bone_meal(at)
+    }
+
+    fn find_place(&mut self, near: BlockPos, kind: PlaceKind, what: String) -> Result<u32, String> {
+        if self.finding >= FINDS_MAX {
+            return Err(format!("{FINDS_MAX} places are looked for already: wait for an answer"));
+        }
+        let find = self.host().find_place(near, kind, &what)?;
+        let (number, tell) = (self.find_next, self.found.0.clone());
+        std::thread::Builder::new().name("find-place".into()).spawn(move || _ = tell.send((number, find()))).map_err(|e| e.to_string())?;
+        self.find_next = self.find_next.wrapping_add(1).max(1);
+        self.finding += 1;
+        Ok(number)
+    }
+
     fn is_loaded(&mut self, pos: BlockPos) -> bool {
         self.host().is_loaded(pos)
     }
@@ -2733,6 +3001,38 @@ impl server::Host for State {
         self.host().spawn_location()
     }
 
+    fn set_spawn_location(&mut self, to: Location) -> Result<(), String> {
+        if !sane(to) {
+            return Err("not a place".into());
+        }
+        self.host().set_spawn_location(to)
+    }
+
+    fn get_border(&mut self, dimension: Dimension) -> Option<Border> {
+        self.host().border(dimension)
+    }
+
+    fn set_border(&mut self, dimension: Dimension, border: Border) -> Result<(), String> {
+        check_border(&border)?;
+        self.host().set_border(dimension, &border)
+    }
+
+    fn player_border(&mut self, player: i32) -> Option<Border> {
+        self.host().player_border(player)
+    }
+
+    fn set_player_border(&mut self, player: i32, border: Option<Border>) -> Result<(), String> {
+        border.as_ref().map_or(Ok(()), check_border)?;
+        self.host().set_player_border(player, border.as_ref())
+    }
+
+    fn roll_loot(&mut self, table: String, at: Location, who: Option<i32>, luck: f32) -> Result<Vec<ItemStack>, String> {
+        if !sane(at) || !luck.is_finite() {
+            return Err("not a place, or not a number for the luck".into());
+        }
+        self.host().roll_loot(&table, at, who, luck)
+    }
+
     fn time_of_day(&mut self) -> u32 {
         self.host().time_of_day()
     }
@@ -2834,11 +3134,11 @@ impl server::Host for State {
     }
 
     fn run_command(&mut self, line: String) -> Vec<String> {
-        self.host().run_command(&line)
+        self.build(|h| h.run_command(&line))
     }
 
     fn run_command_as(&mut self, player: i32, line: String) {
-        self.host().run_command_as(player, &line)
+        self.build(|h| h.run_command_as(player, &line))
     }
 
     fn show_form(&mut self, player: i32, form: Form) -> Result<u32, String> {
@@ -2854,6 +3154,24 @@ impl server::Host for State {
     fn show_menu(&mut self, player: i32, menu: ItemMenu) -> Result<u32, String> {
         let plugin = self.id.clone();
         self.host().show_menu(&plugin, player, menu)
+    }
+
+    fn open_trades(&mut self, player: i32, title: String, offers: Vec<TradeOffer>) -> Result<u32, String> {
+        let plugin = self.id.clone();
+        self.host().open_trades(&plugin, player, &title, &offers)
+    }
+
+    fn set_trades(&mut self, player: i32, offers: Vec<TradeOffer>) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().set_trades(&plugin, player, &offers)
+    }
+
+    fn villager_trades(&mut self, entity: i32) -> Result<Vec<TradeOffer>, String> {
+        self.host().villager_trades(entity)
+    }
+
+    fn set_villager_trades(&mut self, entity: i32, offers: Vec<TradeOffer>) -> Result<(), String> {
+        self.host().set_villager_trades(entity, &offers)
     }
 
     fn set_menu_item(&mut self, player: i32, slot: u32, item: Option<ItemStack>) {
@@ -3050,8 +3368,7 @@ impl server::Host for State {
         let Some(shelf) = self.shelf.upgrade() else { return Ok(None) };
         let began = Instant::now();
         let r = shelf.ask(self, &who, &question, &details);
-        self.waited += began.elapsed();
-        self.call_started += began.elapsed();
+        self.not_mine(began);
         r
     }
 
@@ -3083,6 +3400,25 @@ fn db_out(v: db::Value) -> DbValue {
         db::Value::Text(t) => DbValue::Text(t),
         db::Value::Blob(b) => DbValue::Blob(b),
     }
+}
+
+/// Most places a plugin looks for at once.
+const FINDS_MAX: u32 = 4;
+/// The number of a `find-place`, and what it found.
+type Found = (u32, Option<FoundPlace>);
+
+fn check_border(b: &Border) -> Result<(), String> {
+    let size = |s: f64| (1.0..=59_999_968.0).contains(&s);
+    if !size(b.size) || b.moves.is_some_and(|m| !size(m.to)) {
+        return Err("a border is 1 to 59999968 blocks wide".into());
+    }
+    if ![b.center_x, b.center_z].iter().all(|c| c.abs() <= 29_999_984.0) {
+        return Err("a border's middle is no further out than 29999984".into());
+    }
+    if ![b.safe_blocks, b.damage_per_block].iter().all(|v| v.is_finite() && *v >= 0.0) {
+        return Err("the harm past a border, and how far it is safe, are 0 or more".into());
+    }
+    Ok(())
 }
 
 fn sane(l: Location) -> bool {

@@ -2113,6 +2113,34 @@ pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f
     (b, link)
 }
 
+/// The villager a trade screen with nobody behind it opens on (Bedrock's needs an actor), too
+/// small to see and below the player, whose passenger it is so that it stays near. Geyser does
+/// the same. Returns the AddActor and the SetActorLink.
+pub fn shopkeeper(actor: i32, player: i32, pos: [f32; 3]) -> (Vec<u8>, Vec<u8>) {
+    let mut meta = metadata(&crate::game::mob::data::Data::new(ty::VILLAGER).snapshot(), actor, [0.0; 2]);
+    const NONE: [u32; 3] = [key::SCALE, key::WIDTH, key::HEIGHT];
+    meta.entries.retain(|e| !NONE.contains(&e.0));
+    for k in NONE {
+        meta.put(k, META_T_F32, |b| b.f32_le(0.0));
+    }
+    let mut b = Vec::with_capacity(160);
+    b.zz64(actor as i64);
+    b.uvar64(actor as u64);
+    b.str(types::get(ty::VILLAGER).bedrock);
+    b.vec3(pos[0], pos[1] - 3.0, pos[2]);
+    b.vec3(0.0, 0.0, 0.0);
+    for _ in 0..4 {
+        b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
+    }
+    b.uvar(0); // attributes
+    meta.write(&mut b);
+    b.uvar(0); // int properties
+    b.uvar(0); // float properties
+    b.uvar(0); // links (sent on their own)
+    b.bool(false); // not riding a block
+    (b, link(player, actor, 2))
+}
+
 /// SetActorLink: `rider` gets on `vehicle` (`kind` 1 as the one in control, 2 as a passenger)
 /// or off (`kind` 0).
 pub fn link(vehicle: i32, rider: i32, kind: u8) -> Vec<u8> {
@@ -2616,6 +2644,7 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             shown.pitch = last.pitch;
             out.push(move_absolute(*id, shown, false));
         }
+        MobUpdate::Power { .. } => {}
         MobUpdate::Motion { id, vel } => {
             let mut b = Vec::with_capacity(24);
             put_motion(&mut b, *id, *vel);
@@ -3273,7 +3302,12 @@ mod tests {
                 let mut got = Vec::new();
                 for (i, u) in list.iter().enumerate() {
                     match shared.entry(i) {
-                        Entry::Packet { start, len, .. } if together.follow(u) => got.push(&shared.packet(start, len)[2..]),
+                        Entry::Packet(n) if together.follow(u) => {
+                            let mut packet = Vec::new();
+                            shared.packets.copy(&[n], &mut packet);
+                            // (Its length and its id are a byte each.)
+                            got.push(packet.split_off(2));
+                        }
                         Entry::Along if matches!(u, MobUpdate::Head { head_yaw, .. } if together.faces(*head_yaw)) => along += 1,
                         _ => {
                             own_way += 1;
@@ -3283,7 +3317,7 @@ mod tests {
                 }
                 if let Some(last) = got.last() {
                     let name = types::get(kind).name;
-                    assert_eq!((got.len(), *last), (1, &each.last().unwrap().1[..]), "{name} in round {round}");
+                    assert_eq!((got.len(), last), (1, &each.last().unwrap().1), "{name} in round {round}");
                     told += 1;
                 }
                 let stands = |s: &Shown| (s.pos, [s.yaw, s.pitch, s.head_yaw].map(byte_angle));

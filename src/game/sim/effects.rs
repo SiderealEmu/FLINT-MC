@@ -5,6 +5,7 @@
 use super::*;
 use crate::game::collide::Who;
 use crate::game::effect::{self, Consume, Effect};
+use crate::plugin::HealCause;
 
 impl Sim {
     fn effect_packet(p: &Player, e: &Effect, new: bool) {
@@ -19,6 +20,9 @@ impl Sim {
 
     /// `addEffect` with the entity that gives it.
     pub(super) fn add_effect_from(&mut self, id: i32, new: Effect, source: Option<i32>) -> bool {
+        if !self.plugin_effect(id, &new, source) {
+            return false;
+        }
         let Some(p) = self.players.get_mut(&id) else { return false };
         if p.dead {
             return false;
@@ -87,6 +91,7 @@ impl Sim {
         p.refresh_attrs();
         p.fit_health();
         self.effects_ended(id, which == effect::LEVITATION);
+        self.plugin_effect_end(id, which);
         true
     }
 
@@ -97,6 +102,9 @@ impl Sim {
             return false;
         }
         self.effects_ended(id, gone.iter().any(|e| e.id == effect::LEVITATION));
+        for e in gone {
+            self.plugin_effect_end(id, e.id);
+        }
         true
     }
 
@@ -135,6 +143,8 @@ impl Sim {
     pub(super) fn tick_effects(&mut self, id: i32) {
         // `BadOmenMobEffect`: in a village it becomes Raid Omen.
         let bad_omen_turns = self.players.get(&id).is_some_and(|p| !p.dead && p.effects.iter().any(|e| e.id == effect::BAD_OMEN)) && self.bad_omen_turns(id);
+        // (Plugins are asked about healing once all effects had their turn.)
+        let ask = self.plugins.wants(crate::plugin::Ev::Heal);
         let Some(mut p) = self.players.get_mut(&id) else { return };
         if p.effects.is_empty() || p.dead {
             return;
@@ -142,6 +152,7 @@ impl Sim {
         let age = p.age as i32;
         let mut i = 0;
         let mut hurts: Vec<(f32, DamageKind)> = Vec::new();
+        let mut heals: Vec<(f32, HealCause)> = Vec::new();
         // Raid Omen to add (its level), a raid to start or extend (where, the omen's level).
         let (mut raid_omen, mut raid_at) = (None, None);
         while i < p.effects.len() {
@@ -153,7 +164,9 @@ impl Sim {
                 match e.id {
                     effect::REGENERATION => {
                         let max = p.max_health();
-                        if p.health < max {
+                        if ask {
+                            heals.push((1.0, HealCause::Regeneration));
+                        } else if p.health < max {
                             p.health = (p.health + 1.0).min(max);
                             p.health_dirty = true;
                         }
@@ -175,6 +188,7 @@ impl Sim {
                             p.health_dirty = true;
                         }
                     }
+                    effect::INSTANT_HEALTH if ask => heals.push((effect::heal_amount(amp).max(0) as f32, HealCause::Healing)),
                     effect::INSTANT_HEALTH => {
                         let max = p.max_health();
                         p.health = (p.health + effect::heal_amount(amp).max(0) as f32).min(max);
@@ -205,6 +219,7 @@ impl Sim {
                 p.refresh_attrs();
                 p.fit_health();
                 self.effects_ended(id, gone.id == effect::LEVITATION);
+                self.plugin_effect_end(id, gone.id);
             } else {
                 i += 1;
                 if switched {
@@ -233,6 +248,9 @@ impl Sim {
                 let bp = [p.snap.pos.x.floor() as i32, p.snap.pos.y.floor() as i32, p.snap.pos.z.floor() as i32];
                 p.extra.insert("raid_omen_position", crate::nbt::Tag::IntArray(bp.to_vec()));
             }
+        }
+        for (amount, cause) in heals {
+            self.heal_player(id, amount, cause);
         }
         for (amount, kind) in hurts {
             self.hurt(id, amount, kind, None, 0.0);
@@ -296,20 +314,12 @@ impl Sim {
         }
     }
 
-    /// `LivingEntity.heal`, which does nothing for the dead.
-    pub(super) fn heal_player(&mut self, id: i32, amount: f32) {
-        if let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead && p.health > 0.0) {
-            p.health = (p.health + amount.max(0.0)).min(p.max_health());
-            p.health_dirty = true;
-        }
-    }
-
     /// Potion effects: instant ones act right away (`applyInstantenousEffect`), the rest
     /// are added.
     pub(super) fn apply_now_or_add(&mut self, id: i32, e: Effect) {
         match e.id {
             effect::INSTANT_HEALTH => {
-                self.heal_player(id, effect::heal_amount(e.amplifier) as f32);
+                self.heal_player(id, effect::heal_amount(e.amplifier) as f32, HealCause::Healing);
             }
             effect::INSTANT_DAMAGE => {
                 // (`indirectMagic(player, player)`: whoever drinks it hurts themselves.)

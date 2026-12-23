@@ -624,6 +624,16 @@ pub fn block_biome(zseed: i64, x: i32, y: i32, z: i32, noise: &mut dyn FnMut(i32
     noise(if min_i & 4 == 0 { px } else { px + 1 }, if min_i & 2 == 0 { py } else { py + 1 }, if min_i & 1 == 0 { pz } else { pz + 1 })
 }
 
+/// Lends out this thread's buffer for the biomes of a chunk's blocks. What is in it is anything.
+pub fn with_block_buffer<R>(height: i32, f: impl FnOnce(&mut [BiomeId]) -> R) -> R {
+    thread_local!(static ALL: std::cell::Cell<Vec<BiomeId>> = const { std::cell::Cell::new(Vec::new()) });
+    let mut all = ALL.take();
+    all.resize(height as usize * 256, 0);
+    let r = f(&mut all);
+    ALL.set(all);
+    r
+}
+
 /// Per-block biomes of one chunk from the noise biomes of it and its 8 neighbours
 /// (`CachedChunkBiomeResolver`). `nb(dx, dz)` gives the neighbour at chunk offset dx, dz.
 pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, nb: &dyn Fn(i32, i32) -> Arc<NoiseBiomes>, out: &mut [BiomeId]) {

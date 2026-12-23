@@ -145,7 +145,7 @@ mod tests {
         let ore = places(&with, emerald);
         assert!((30..120).contains(&ore.len()), "ten veins of size 9: {}", ore.len());
         let other = |a: &[Proto], b: &[Proto], but: &[u16]| {
-            a.iter().zip(b).flat_map(|(a, b)| a.blocks.iter().zip(&b.blocks)).filter(|(x, y)| x != y && !but.contains(x) && !but.contains(y)).count()
+            a.iter().zip(b).flat_map(|(a, b)| a.blocks.iter().zip(b.blocks.iter())).filter(|(x, y)| x != y && !but.contains(x) && !but.contains(y)).count()
         };
         assert_eq!(other(&plain, &with, &[emerald]), 0, "all else is where it was");
         // A second one leaves the first where it is, and has places of its own.
@@ -165,6 +165,49 @@ mod tests {
         let here = registry().biomes[plain[4].biome(8, 40, 8) as usize].0.trim_start_matches("minecraft:").to_string();
         assert!(places(&decorated(vec![vein("t:one", "minecraft:emerald_block", &["minecraft:the_void", "#minecraft:is_nether"])]), emerald).is_empty());
         assert!(!places(&decorated(vec![vein("t:one", "minecraft:emerald_block", &[&here])]), emerald).is_empty());
+    }
+
+    #[test]
+    fn a_lump_has_beds_of_stone() {
+        let (emerald, gold, lapis) = (block("emerald_block"), block("gold_block"), block("lapis_block"));
+        let bed = |state: Option<&str>, thick: i32, instead: Value| {
+            let mut b = json!({"instead": instead});
+            if let Some(s) = state {
+                b["state"] = Value::from(s);
+            }
+            json!({"blocks": [b], "thinnest": thick, "thickest": thick, "weight": 1})
+        };
+        let is = |b: &str| json!({"predicate_type": "block_match", "block": b});
+        let deep = json!([{"target": is("minecraft:deepslate"), "state": "minecraft:lapis_block"}]);
+        let lump = |y: i32, beds: Value| {
+            let json = json!({
+                "feature": {"type": "flint:layered_ore", "within": [is("minecraft:stone"), is("minecraft:deepslate")], "beds": beds, "size": 24},
+                "placement": [{"type": "in_square"}, {"type": "height_range", "height": {"absolute": y}}]
+            });
+            Added::parse("t:lump", "minecraft:overworld", UNDERGROUND_ORES, &json, &[]).unwrap()
+        };
+        let two = json!([bed(Some("minecraft:emerald_block"), 2, deep), bed(Some("minecraft:gold_block"), 1, json!([]))]);
+        let plain = decorated(vec![]);
+        let with = decorated(vec![lump(20, two.clone())]);
+        let (green, yellow) = (places(&with, emerald), places(&with, gold));
+        // A ball 24 across has 7000 blocks; its rim is ragged, and caves may run through it.
+        assert!((1500..7300).contains(&(green.len() + yellow.len())), "{} and {}", green.len(), yellow.len());
+        assert!(green.len() > yellow.len(), "twice as thick: {} and {}", green.len(), yellow.len());
+        // Only in those stones, and all else is as it was.
+        let was = |c: usize, i: usize| registry().block_of(plain[c].blocks[i]).name;
+        assert!(green.iter().chain(&yellow).all(|&(c, i)| matches!(was(c, i), "stone" | "deepslate")));
+        let changed = plain.iter().zip(&with).flat_map(|(a, b)| a.blocks.iter().zip(b.blocks.iter())).filter(|(a, b)| a != b);
+        let others: Vec<_> =
+            changed.map(|(a, b)| [a, b].map(|&s| registry().block_of(s).name)).filter(|[_, b]| !matches!(*b, "emerald_block" | "gold_block")).collect();
+        assert!(others.iter().flatten().all(|&b| matches!(b, "glow_lichen" | "water" | "air" | "cave_air")), "but for what grows on the stone: {others:?}");
+        assert_eq!(places(&decorated(vec![lump(20, two.clone())]), emerald), green, "the same every time");
+        // In deepslate the first bed has another look, and the second keeps its own.
+        let low = decorated(vec![lump(-40, two)]);
+        assert!(!places(&low, lapis).is_empty() && places(&low, emerald).is_empty());
+        // A bed that leaves the stone as it is, and nothing over the ground.
+        let gaps = decorated(vec![lump(20, json!([bed(Some("minecraft:emerald_block"), 1, json!([])), bed(None, 1, json!([]))]))]);
+        assert!((500..places(&with, emerald).len() * 2).contains(&places(&gaps, emerald).len()));
+        assert!(places(&decorated(vec![lump(300, json!([bed(Some("minecraft:gold_block"), 1, json!([]))]))]), gold).is_empty());
     }
 
     #[test]

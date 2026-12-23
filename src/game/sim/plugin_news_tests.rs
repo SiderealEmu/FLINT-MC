@@ -10,10 +10,10 @@ use crate::game::mob::Action;
 use crate::game::mob::view::Region;
 use crate::plugin as pl;
 
-type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+pub(super) type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
 /// A flat world with one player and the herald (None: the example plugins are not built).
-fn heralded(name: &str) -> Option<(TestSim, i32, Rx)> {
+pub(super) fn heralded(name: &str) -> Option<(TestSim, i32, Rx)> {
     let mut s = sim(name);
     calm(&mut s);
     let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
@@ -29,14 +29,14 @@ fn heralded(name: &str) -> Option<(TestSim, i32, Rx)> {
 }
 
 /// What the herald has said since the last time, after a turn of the plugins.
-fn told(s: &mut Sim, rx: &mut Rx) -> Vec<String> {
+pub(super) fn told(s: &mut Sim, rx: &mut Rx) -> Vec<String> {
     s.plugin_tick();
     let said =
         |e: Arc<Event>| if let Event::Message { text, .. } = &*e { plugins::strip_codes(&text.to_plain()).strip_prefix("* ").map(String::from) } else { None };
     std::iter::from_fn(|| rx.try_recv().ok()).filter_map(said).collect()
 }
 
-fn console(s: &mut Sim, line: &str) {
+pub(super) fn console(s: &mut Sim, line: &str) {
     s.console_command(line, false);
 }
 
@@ -89,6 +89,40 @@ fn plugins_may_keep_players_where_they_are() {
     let pig = s.summon("pig", [3.5, -60.0, 0.5]).unwrap();
     console(&mut s, "tp @e[type=pig] 6 -60 0");
     assert_eq!((told(&mut s, &mut rx).len(), s.mobs.list[&pig].pos[0]), (0, 6.5));
+}
+
+/// A blow is told of with whom it struck and how far the weapon had recharged before it.
+#[test]
+fn plugins_hear_of_blows() {
+    let Some((mut s, id, mut rx)) = heralded("news-blow") else { return };
+    let ready = |s: &mut Sim, ticks| s.players.get_mut(&id).unwrap().attack_ticker = ticks;
+    let mut blows = |s: &mut Sim| told(s, &mut rx).into_iter().filter(|t| t.contains("strikes")).collect::<Vec<_>>();
+    let pig = s.summon("pig", [0.5, -60.0, 2.0]).unwrap();
+    ready(&mut s, 100);
+    // A Java client says that its arm swung after each blow.
+    s.handle(ToGame::Attack { id, target: pig });
+    s.handle(ToGame::Swing { id, reset: true });
+    assert_eq!(blows(&mut s), ["p1000 strikes at a pig (100% ready)"]);
+    // A client may say that it hit what is far away: that is no blow.
+    let far = s.summon("pig", [0.5, -60.0, 12.0]).unwrap();
+    s.tick += 2;
+    for target in [far, 4_000_000] {
+        s.handle(ToGame::Attack { id, target });
+        s.handle(ToGame::Swing { id, reset: true });
+    }
+    assert!(blows(&mut s).is_empty());
+    console(&mut s, "kill @e[type=pig]");
+    s.tick += 2;
+    s.mobs.list.clear();
+    ready(&mut s, 2);
+    s.handle(ToGame::Swing { id, reset: true });
+    assert_eq!(blows(&mut s), ["p1000 strikes at nobody (50% ready)"]);
+    // Digging is no blow, and neither is an arm that only moves.
+    s.tick += 2;
+    s.handle(ToGame::Dig { id, action: Dig::Start, x: 0, y: -61, z: 1, face: 1, seq: 0 });
+    s.handle(ToGame::Swing { id, reset: true });
+    s.handle(ToGame::SwingFor { id, source: "interact" });
+    assert!(blows(&mut s).is_empty());
 }
 
 #[test]
@@ -340,7 +374,7 @@ fn plugins_hear_of_swings_at_nothing() {
         s.tick += 2;
         s.handle(ToGame::Swing { id, reset: true });
         s.tick += 1;
-        told(s, &mut rx)
+        told(s, &mut rx).into_iter().filter(|t| t.contains("swings")).collect::<Vec<_>>()
     };
     let miss = |what: &str| vec![format!("p1000 swings {what} at nothing")];
     look(&mut s, 0.0, 0.0);
@@ -373,6 +407,19 @@ fn plugins_hear_of_swings_at_nothing() {
     s.handle(ToGame::Swing { id, reset: true });
     s.handle(ToGame::Swing { id, reset: true });
     assert_eq!(swing(&mut s).len(), 2);
+    // Who digs at a block that only they are shown swings at that, for as long as it takes: in
+    // creative mode it is gone at once, and the client says nothing more of it.
+    let gold = pl::ShownBlock { pos: pl::BlockPos { dimension: pl::Dimension::Overworld, x, y, z }, block: Some("gold_block".into()) };
+    s.plug_show_blocks(id, &[gold]).unwrap();
+    for (mode, goes_on) in [(1, false), (0, true)] {
+        s.players.get_mut(&id).unwrap().gamemode = mode;
+        s.tick += 2;
+        s.handle(ToGame::Dig { id, action: Dig::Start, x, y, z, face: 2, seq: 0 });
+        s.handle(ToGame::Swing { id, reset: true });
+        assert_eq!(swing(&mut s).is_empty(), goes_on, "in game mode {mode}");
+        s.handle(ToGame::Dig { id, action: Dig::Abort, x, y, z, face: 2, seq: 0 });
+        assert_eq!(swing(&mut s).len(), 1, "in game mode {mode}");
+    }
     s.players.get_mut(&id).unwrap().gamemode = 3;
     assert!(swing(&mut s).is_empty());
 }

@@ -392,7 +392,7 @@ pub(super) fn api_hand(hand: u8) -> pl::Hand {
     if hand == 0 { pl::Hand::MainHand } else { pl::Hand::OffHand }
 }
 
-fn api_effect(e: &effect::Effect) -> pl::Effect {
+pub(super) fn api_effect(e: &effect::Effect) -> pl::Effect {
     pl::Effect { id: format!("minecraft:{}", effect::name(e.id)), amplifier: e.amplifier, duration: e.duration, particles: e.particles }
 }
 
@@ -536,6 +536,8 @@ impl Sim {
     pub(super) fn stop_plugins(&mut self, in_use: &[Dim]) {
         self.with_plugins(|rt, h| rt.disable_all(h));
         self.plugin_screens_clear();
+        self.end_own_borders();
+        self.end_moves(|_| true);
         // (Half a copy of a world would be thrown away at the next start.)
         while self.plugins.copies.iter().any(|&d| self.worlds.copying(d)) {
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -674,7 +676,7 @@ impl Sim {
 
     /// Make a dimension the active level if it is open (plugins that only look do not
     /// open a dimension nobody has been to).
-    fn plug_peek(&mut self, d: pl::Dimension) -> bool {
+    pub(super) fn plug_peek(&mut self, d: pl::Dimension) -> bool {
         let d = game_dim(d);
         let open = self.open_levels().contains(&d);
         if open {
@@ -685,7 +687,7 @@ impl Sim {
 
     /// Make a dimension the active level, opening it if nobody was there yet. One of vanilla's
     /// that the world was made without stays closed.
-    fn plug_enter(&mut self, d: pl::Dimension) -> Result<Dim, String> {
+    pub(super) fn plug_enter(&mut self, d: pl::Dimension) -> Result<Dim, String> {
         let d = game_dim(d);
         if !d.there() {
             return Err(format!("this world has no {}", d.key()));
@@ -874,7 +876,7 @@ impl Sim {
     /// menu: nothing moves there, the click is told to the plugin, and the client's guess at
     /// what the click did is put right.
     pub(super) fn plugin_menu_click(&mut self, id: i32, slot: i16, button: u8, mode: u8) -> bool {
-        let Some((number, plugin)) = self.plugin_menu(id) else { return false };
+        let Some((number, plugin)) = self.plugin_menu(id).filter(|_| !self.plugin_shop(id)) else { return false };
         let plugin = plugin.to_string();
         let own = self.players.get(&id).map_or(0, |p| p.menu.kind.own_count());
         let button_hit = slot >= 0 && (slot as usize) < own && !self.open_slot(id, slot as usize);
@@ -902,7 +904,7 @@ impl Sim {
     /// told to the plugin as a click.
     pub(super) fn plugin_menu_request(&mut self, id: i32, actions: &[inventory::StackAction]) -> bool {
         use inventory::{ReqSlot, StackAction};
-        let Some((number, plugin)) = self.plugin_menu(id) else { return false };
+        let Some((number, plugin)) = self.plugin_menu(id).filter(|_| !self.plugin_shop(id)) else { return false };
         let plugin = plugin.to_string();
         let Some(p) = self.players.get(&id) else { return true };
         let own = p.menu.kind.own_count();
@@ -975,6 +977,7 @@ impl Sim {
         if self.plugins.busy() {
             return self.plugins.queue.push(Queued::MenuClosed(id, plugin.to_string(), number, items, theirs));
         }
+        self.offers_told(number);
         let Some(p) = self.api_player(id) else { return };
         let heard = self.with_plugins(|rt, h| rt.on_menu_close(h, plugin, &p, number, &items));
         if theirs && heard != Some(true) {
@@ -1642,6 +1645,9 @@ impl Sim {
         }
         if !self.plugins.breaks.is_empty() {
             self.plugin_breaks_tick();
+        }
+        if !self.plugins.playing.is_empty() {
+            self.plugin_moves_tick();
         }
         if !self.plugins.spinning.is_empty() {
             self.spin_models();
@@ -2401,7 +2407,7 @@ impl pl::Host for Sim {
         if changed.is_empty() {
             return Ok(false);
         }
-        p.send(if known { Event::RecipesUnlocked(changed) } else { Event::RecipesRemoved(changed) });
+        self.recipe_book_changed(id, changed, known);
         Ok(true)
     }
 
@@ -2736,7 +2742,7 @@ impl pl::Host for Sim {
     }
 
     fn walk_to(&mut self, id: i32, to: pl::Vec3, speed: f64) -> Result<bool, String> {
-        self.plug_mob(id)?;
+        self.plug_walker(id)?;
         self.with_mob(id, |m, cx| mob::errand::send(m, cx, [to.x, to.y, to.z], speed)).unwrap_or_else(|| Err("no such entity".into()))
     }
 
@@ -2753,13 +2759,29 @@ impl pl::Host for Sim {
     }
 
     fn look_at(&mut self, id: i32, at: pl::Vec3) -> Result<(), String> {
-        self.plug_mob(id)?;
+        self.plug_walker(id)?;
         let m = self.mobs.list.get_mut(&id).unwrap();
         if m.no_ai {
             return Err("it does not think (NoAI)".into());
         }
         mob::nav::look_at(m, [at.x, at.y, at.z]);
         Ok(())
+    }
+
+    fn swing_arm(&mut self, entity: i32, hand: pl::Hand) -> Result<(), String> {
+        self.plug_swing_arm(entity, hand)
+    }
+
+    fn spawn_npc(&mut self, plugin: &str, at: pl::Location, npc: &pl::Npc) -> Result<i32, String> {
+        self.plug_spawn_npc(plugin, at, npc)
+    }
+
+    fn npc(&mut self, entity: i32) -> Option<pl::Npc> {
+        self.plug_npc(entity)
+    }
+
+    fn set_npc(&mut self, plugin: &str, entity: i32, npc: &pl::Npc) -> Result<(), String> {
+        self.plug_set_npc(plugin, entity, npc)
     }
 
     fn attack_target(&mut self, id: i32) -> Option<i32> {
@@ -3162,6 +3184,11 @@ impl pl::Host for Sim {
 
     fn play_animation(&mut self, id: i32, name: Option<&str>) -> Result<(), String> {
         let there = self.plug_find(id);
+        if self.players.contains_key(&id) {
+            return self.play_move(id, name);
+        }
+        // (Whose animation it is is told by the mob.)
+        let name = name.map(|n| n.rsplit(':').next().unwrap_or(n));
         let m = self.mobs.list.get_mut(&id).filter(|_| there).ok_or_else(|| format!("entity {id} is not a mob"))?;
         match name {
             Some(name) => m.play(name),
@@ -3573,6 +3600,74 @@ impl pl::Host for Sim {
         pl::Location { dimension: api_dim(at.dim), x, y, z, yaw: at.yaw, pitch: at.pitch }
     }
 
+    fn set_spawn_location(&mut self, to: pl::Location) -> Result<(), String> {
+        self.plug_set_spawn(to)
+    }
+
+    fn border(&self, dimension: pl::Dimension) -> Option<pl::Border> {
+        self.plug_border(dimension)
+    }
+
+    fn set_border(&mut self, dimension: pl::Dimension, border: &pl::Border) -> Result<(), String> {
+        self.plug_set_border(dimension, border)
+    }
+
+    fn player_border(&self, id: i32) -> Option<pl::Border> {
+        self.plug_player_border(id)
+    }
+
+    fn set_player_border(&mut self, id: i32, border: Option<&pl::Border>) -> Result<(), String> {
+        self.plug_set_player_border(id, border)
+    }
+
+    fn roll_loot(&mut self, table: &str, at: pl::Location, who: Option<i32>, luck: f32) -> Result<Vec<pl::ItemStack>, String> {
+        self.plug_roll_loot(table, at, who, luck)
+    }
+
+    fn find_place(&mut self, near: pl::BlockPos, kind: pl::PlaceKind, what: &str) -> Result<pl::Finder, String> {
+        self.plug_find_place(near, kind, what)
+    }
+
+    fn set_biome(&mut self, from: pl::BlockPos, to: pl::BlockPos, biome: &str) -> Result<u32, String> {
+        self.plug_set_biome(from, to, biome)
+    }
+
+    fn light(&mut self, pos: pl::BlockPos) -> Option<pl::LightLevel> {
+        self.plug_light(pos)
+    }
+
+    fn respawn_point(&self, id: i32) -> Option<pl::Location> {
+        self.plug_respawn_point(id)
+    }
+
+    fn set_respawn_point(&mut self, id: i32, to: Option<pl::Location>) -> Result<(), String> {
+        self.plug_set_respawn_point(id, to)
+    }
+
+    fn statistic(&self, id: i32, kind: &str, what: &str) -> Result<i32, String> {
+        self.plug_statistic(id, kind, what)
+    }
+
+    fn statistics(&self, id: i32) -> Vec<(String, String, i32)> {
+        self.plug_statistics(id)
+    }
+
+    fn set_statistic(&mut self, id: i32, kind: &str, what: &str, value: i32) -> Result<(), String> {
+        self.plug_set_statistic(id, kind, what, value)
+    }
+
+    fn advancements(&mut self) -> Vec<pl::Advancement> {
+        self.plug_advancements()
+    }
+
+    fn advancement(&mut self, id: i32, advancement: &str) -> Result<pl::AdvancementProgress, String> {
+        self.plug_advancement(id, advancement)
+    }
+
+    fn set_advancement(&mut self, id: i32, advancement: &str, step: Option<&str>, has: bool) -> Result<bool, String> {
+        self.plug_set_advancement(id, advancement, step, has)
+    }
+
     fn time_of_day(&self) -> u32 {
         self.clock_ticks(wt::OVERWORLD).rem_euclid(24000) as u32
     }
@@ -3733,15 +3828,68 @@ impl pl::Host for Sim {
         p.menu = screen;
         p.using = None;
         let kind = p.menu.kind;
-        p.send(Event::OpenScreen { window, kind, block: None, title: Some(Tag::String(menu.title)), entity: None });
+        let title = Tag::String(menu.title);
+        p.send(Event::OpenScreen { window, kind, block: None, title: Some(title.clone()), entity: None });
         let hand_over = matches!(menu.keeping, pl::MenuKeeping::HandOver);
-        self.plugins.screens.menus.insert(id, pl::OpenMenu { number, plugin: plugin.to_string(), window, hand_over });
+        self.plugins.screens.menus.insert(id, pl::OpenMenu { number, plugin: plugin.to_string(), window, hand_over, title });
         self.resync(id);
         Ok(number)
     }
 
+    fn open_trades(&mut self, plugin: &str, id: i32, title: &str, offers: &[pl::TradeOffer]) -> Result<u32, String> {
+        self.plug_open_trades(plugin, id, title, offers)
+    }
+
+    fn set_trades(&mut self, plugin: &str, id: i32, offers: &[pl::TradeOffer]) -> Result<(), String> {
+        self.plug_set_trades(plugin, id, offers)
+    }
+
+    fn villager_trades(&mut self, id: i32) -> Result<Vec<pl::TradeOffer>, String> {
+        self.plug_villager_trades(id)
+    }
+
+    fn set_villager_trades(&mut self, id: i32, offers: &[pl::TradeOffer]) -> Result<(), String> {
+        self.plug_set_villager_trades(id, offers)
+    }
+
+    fn templates(&self) -> Vec<String> {
+        crate::world::worldgen::structure::template::ids()
+    }
+
+    fn template_size(&self, id: &str) -> Result<pl::Vec3, String> {
+        super::plugin_templates::size(id)
+    }
+
+    fn template_blocks(&self, id: &str, turn: pl::TemplateTurn, mirror: pl::TemplateMirror) -> Result<Vec<(pl::BlockPos, String)>, String> {
+        super::plugin_templates::blocks(id, turn, mirror)
+    }
+
+    fn place_template(&mut self, id: &str, at: pl::BlockPos, how: pl::TemplatePlacing) -> Result<(), String> {
+        self.plug_place_template(id, at, how)
+    }
+
+    fn save_template(&mut self, plugin: &str, name: &str, from: pl::BlockPos, to: pl::BlockPos, entities: bool) -> Result<(), String> {
+        self.plug_save_template(plugin, name, from, to, entities)
+    }
+
+    fn remove_template(&mut self, plugin: &str, name: &str) -> Result<bool, String> {
+        super::plugin_templates::remove(plugin, name)
+    }
+
+    fn place_feature(&mut self, id: &str, at: pl::BlockPos) -> Result<(), String> {
+        self.plug_place_feature(id, at)
+    }
+
+    fn place_structure(&mut self, id: &str, at: pl::BlockPos) -> Result<(), String> {
+        self.plug_place_structure(id, at)
+    }
+
+    fn bone_meal(&mut self, at: pl::BlockPos) -> bool {
+        self.plug_bone_meal(at)
+    }
+
     fn set_menu_item(&mut self, plugin: &str, id: i32, slot: u32, item: Option<pl::ItemStack>) {
-        if !self.plugin_menu(id).is_some_and(|(_, shown_by)| shown_by == plugin) {
+        if !self.plugin_menu(id).is_some_and(|(_, shown_by)| shown_by == plugin) || self.plugin_shop(id) {
             return;
         }
         let stack = match item.as_ref().map(game_stack) {

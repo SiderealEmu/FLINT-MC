@@ -1185,6 +1185,9 @@ impl Sim {
                 // Comparators read containers.
                 self.contents_changed(*pos);
                 let data = self.world.block_entity(x, y, z).unwrap_or(c);
+                if ty == "shelf" {
+                    self.shelf_heard(*pos);
+                }
                 self.send_block_changes();
                 self.broadcast(Event::BlockEntityData { x, y, z, state, ty, data: Arc::new(data) });
                 Ok(())

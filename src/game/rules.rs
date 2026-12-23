@@ -71,6 +71,19 @@ pub const RULES: &[(&str, bool, i32)] = &[
     ("water_source_conversion", true, 1),
 ];
 
+/// What the rules are at one moment (for a player who joins).
+#[derive(Clone)]
+pub struct Values(Vec<i32>);
+
+impl Values {
+    pub fn get(&self, name: &str) -> i32 {
+        find(name).map_or(0, |i| self.0[i])
+    }
+    pub fn bool(&self, name: &str) -> bool {
+        self.get(name) != 0
+    }
+}
+
 /// The world's game rules. Bool rules hold 0 or 1.
 pub struct Rules {
     values: Vec<i32>,
@@ -129,6 +142,9 @@ impl Rules {
 
     pub fn get(&self, name: &str) -> i32 {
         find(name).map(|i| self.values[i]).unwrap_or(0)
+    }
+    pub fn values(&self) -> Values {
+        Values(self.values.clone())
     }
     pub fn bool(&self, name: &str) -> bool {
         self.get(name) != 0

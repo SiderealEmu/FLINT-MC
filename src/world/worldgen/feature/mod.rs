@@ -7,6 +7,7 @@
 
 pub mod added;
 pub mod basic;
+pub mod beds;
 pub mod cave;
 pub mod dripstone;
 pub mod level;
@@ -74,6 +75,9 @@ fn parse_type(v: &Value) -> R<Arc<Feature>> {
         return Ok(f);
     }
     if let Some(f) = templates::parse(t, v)? {
+        return Ok(f);
+    }
+    if let Some(f) = beds::parse(t, v)? {
         return Ok(f);
     }
     if unported().lock().unwrap().insert(t.to_string()) {
@@ -952,7 +956,7 @@ mod order_probe {
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let k = (c.0 + dx, c.1 + dz);
-                let n = a[&k].blocks.iter().zip(&b[&k].blocks).filter(|(x, y)| x != y).count();
+                let n = a[&k].blocks.iter().zip(b[&k].blocks.iter()).filter(|(x, y)| x != y).count();
                 eprintln!("chunk {:?}: {n} blocks differ between orders", k);
             }
         }

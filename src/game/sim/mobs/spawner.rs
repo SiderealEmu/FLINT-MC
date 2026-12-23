@@ -209,13 +209,25 @@ impl Sim {
         let biomes = spawn::biome_settings(self.dim(), Some(&self.now()));
         let world = self.world.clone();
         let region = Region::new(&world);
+        // (Only these are asked in which biome they are.)
+        let mut costly: Vec<u16> = biomes.iter().flat_map(|b| b.costly()).collect();
+        costly.sort_unstable();
+        costly.dedup();
         let counted_mobs = self.mobs.list.of_each(|_, m, counted| {
             if m.removed || m.persistent || m.t.category == Category::Misc || m.b.requires_persistence(m) {
                 return;
             }
             let p = m.block_pos();
-            let Some(biome) = world.with_loaded_chunk(ChunkPos::of_block(p[0], p[2]), |c| c.biome(p[0], p[1], p[2])) else { return };
-            counted.push((m.t.category, p, biomes[biome as usize].cost(m.ty).map(|c| c.charge)));
+            let cp = ChunkPos::of_block(p[0], p[2]);
+            let charge = if costly.contains(&m.ty) {
+                let Some(biome) = world.with_loaded_chunk(cp, |c| c.biome(p[0], p[1], p[2])) else { return };
+                biomes[biome as usize].cost(m.ty).map(|c| c.charge)
+            } else if world.is_loaded(cp) {
+                None
+            } else {
+                return;
+            };
+            counted.push((m.t.category, p, charge));
         });
         for (cat, p, charge) in counted_mobs {
             if let Some(charge) = charge {
@@ -239,9 +251,12 @@ impl Sim {
         let around = ChunkSet::around(centers, view + 1);
         let mut chunks: Vec<(i32, i32)> = counted.iter().filter(|&c| around.contains(c)).collect();
         chunks.sort_unstable();
+        // (Shuffled by their numbers: the cores look through them side by side, neighbours one
+        // after another.)
         let mut rng = std::mem::take(&mut self.mobs.rng);
-        for i in (1..chunks.len()).rev() {
-            chunks.swap(i, rng.int(i as i32 + 1) as usize);
+        let mut order: Vec<u32> = (0..chunks.len() as u32).collect();
+        for i in (1..order.len()).rev() {
+            order.swap(i, rng.int(i as i32 + 1) as usize);
         }
         let dice = rng.u64();
         self.mobs.rng = rng;
@@ -259,7 +274,8 @@ impl Sim {
         let edits = world.edits();
         let mut out = Vec::new();
         let mut fresh = Vec::new();
-        for (i, &c) in chunks.iter().enumerate() {
+        for i in order {
+            let (i, c) = (i as usize, chunks[i as usize]);
             // (A plugin that hears of a new mob may change blocks. The rest is asked anew then.)
             let known = maybe.as_ref().filter(|_| world.edits() == edits).map(|m| m[i].load(Ordering::Relaxed));
             if known == Some(0) && !cfg!(test) || State::players_near(&players, c).next().is_none() || !places.open(c, &region) {

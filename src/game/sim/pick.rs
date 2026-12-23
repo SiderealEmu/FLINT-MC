@@ -19,6 +19,9 @@ fn other_item(state: u16) -> Option<&'static str> {
         "big_dripleaf_stem" => "big_dripleaf",
         "cave_vines" | "cave_vines_plant" => "glow_berries",
         "kelp_plant" => "kelp",
+        "lava_cauldron" | "powder_snow_cauldron" | "water_cauldron" => "cauldron",
+        "piston_head" if registry().prop(state, "type") == Some("sticky") => "sticky_piston",
+        "piston_head" => "piston",
         "tall_seagrass" => "seagrass",
         "twisting_vines_plant" => "twisting_vines",
         "weeping_vines_plant" => "weeping_vines",
@@ -63,6 +66,10 @@ impl Sim {
                     for (k, v) in block_data::collect(ty, &be).0 {
                         stack.set_component(k.strip_prefix("minecraft:").unwrap_or(&k), v);
                     }
+                }
+                // (Nothing says that the item of a copper chest is empty, but the block.)
+                if data && name.ends_with("copper_chest") && stack.component("container").is_none() {
+                    stack.set_component("container", Tag::List(10, vec![]));
                 }
                 if let Some(t) = block_data::rest(ty, &be).filter(|_| data) {
                     stack.set_component("block_entity_data", t);

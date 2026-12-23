@@ -10,6 +10,9 @@ use crate::nbt::{Compound, Tag};
 use crate::net::buf::Put;
 use serde_json::Value;
 
+/// The merchant of a trade screen with nobody behind it (a plugin's).
+pub const NOBODY: i32 = -1;
+
 /// `ItemCost`: an item, how many, and the components a paid item must have exactly.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cost {
@@ -44,6 +47,10 @@ impl Cost {
     /// `ItemCost.test`: the right item, with every component the cost asks for.
     pub fn test(&self, s: &ItemStack) -> bool {
         if s.is_empty() || s.id != self.item {
+            return false;
+        }
+        // Plugins' items share a number with a vanilla one, and are not it.
+        if (s.components.is_some() || self.components.is_some()) && !s.same_item(&self.stack()) {
             return false;
         }
         self.components

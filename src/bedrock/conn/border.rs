@@ -40,6 +40,8 @@ pub(super) struct View {
     fog: bool,
     /// `warningBlocks`, `warningTime`, and while the border moves: where to and how fast.
     warning: (i32, i32),
+    /// The edges of a border this player has for themself, in place of the dimension's.
+    own: Option<Edges>,
     moving: Option<(f64, f64)>,
     /// Java's wall: what it was doing when last drawn, and the ticks until its next pieces.
     wall: Option<(Moves, u32)>,
@@ -47,7 +49,7 @@ pub(super) struct View {
 
 impl Default for View {
     fn default() -> View {
-        View { barriers: HashMap::new(), ticks: 0, fog: false, warning: (5, 300), moving: None, wall: None }
+        View { barriers: HashMap::new(), ticks: 0, fog: false, warning: (5, 300), own: None, moving: None, wall: None }
     }
 }
 
@@ -140,7 +142,8 @@ impl Conn {
         let v = &mut self.border;
         let moving = |old: f64, new: f64, ticks: i64| (ticks > 0).then(|| (new, (old - new).abs() / ticks as f64));
         match op {
-            BorderOp::Init { old, new, lerp, warning_blocks, warning_time, .. } => {
+            BorderOp::Init { old, new, lerp, warning_blocks, warning_time, own, .. } => {
+                v.own = *own;
                 v.warning = (*warning_blocks, *warning_time);
                 v.moving = moving(*old, *new, *lerp);
             }
@@ -149,6 +152,7 @@ impl Conn {
             BorderOp::WarningTime(t) => v.warning.1 = *t,
             BorderOp::WarningBlocks(n) => v.warning.0 = *n,
             BorderOp::Center(_) => {}
+            BorderOp::Own(edges) => v.own = Some(*edges),
         }
     }
 
@@ -169,7 +173,7 @@ impl Conn {
 
     /// Each tick of the client.
     pub(super) fn border_tick(&mut self) {
-        let edges = self.world.border();
+        let edges = self.border.own.unwrap_or_else(|| self.world.border());
         let at = [self.pos.x, self.pos.y, self.pos.z];
         let distance = edges.distance(at[0], at[2]);
         let java = self.java_look && crate::looks::parts().border;

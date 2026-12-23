@@ -27,7 +27,7 @@ impl Sim {
     /// Vanilla `ServerLevel.mayInteract` for a player: not under spawn protection and inside
     /// the world border.
     pub(in crate::game::sim) fn may_interact(&self, id: i32, pos: [i32; 3]) -> bool {
-        !self.under_spawn_protection(id, pos) && self.border_contains(self.world.dim(), pos)
+        !self.under_spawn_protection(id, pos) && self.border_for(id).contains_block(pos)
     }
 
     /// Vanilla `sendSpawnProtectionMessage`: "x, y, z is under spawn protection" above the hotbar.
@@ -108,6 +108,8 @@ impl Sim {
             | ToGame::Click { id, .. }
             | ToGame::StackRequest { id, .. }
             | ToGame::Button { id, .. }
+            | ToGame::RequestStats { id }
+            | ToGame::Ask { id, ask: ClientAsk::Spectate(_) | ClientAsk::RuleValues }
             | ToGame::PlaceRecipe { id, .. } => *id,
             _ => return None,
         })
@@ -247,6 +249,7 @@ impl Sim {
             let c = self.cmd.conns.entry(id).or_default();
             c.chat = c.chat.saturating_sub(1);
             c.commands = c.commands.saturating_sub(1);
+            c.thrown = c.thrown.saturating_sub(1);
             c.answered = false;
             if c.asked.is_some() {
                 asking.push(id);
@@ -288,6 +291,8 @@ pub(in crate::game::sim) struct ConnState {
     /// Chat and command throttles.
     pub chat: u32,
     pub commands: u32,
+    /// The same for things thrown out of the creative screen.
+    pub thrown: u32,
     /// The last move left the player floating, and for how many ticks they have been.
     pub floating: bool,
     pub above_ground: u32,
@@ -317,6 +322,7 @@ impl Default for ConnState {
             last_action: Instant::now(),
             chat: 0,
             commands: 0,
+            thrown: 0,
             floating: false,
             above_ground: 0,
             vehicle_floating: false,

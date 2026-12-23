@@ -65,6 +65,8 @@ pub struct Player {
     /// The open screen (the inventory screen when nothing else is open).
     pub menu: super::menu::Menu,
     pub book: super::recipe_book::RecipeBook,
+    /// The rule `limited_crafting`: only recipes in the book can be crafted.
+    pub limited_crafting: bool,
     /// Last container id handed out (1..=99, shared by both editions' numbering).
     pub window: u8,
     /// The ender chest inventory (27 slots, vanilla `EnderItems`).
@@ -222,8 +224,8 @@ pub struct Player {
     /// Items worn down since the last tick: the stack before and its new damage (for the
     /// item_durability_changed advancement trigger; sim/commands/triggers.rs).
     pub wear_later: Vec<(super::item::ItemStack, u16)>,
-    /// The slots (`Event::ItemBroke`) in which something broke, to tell the others.
-    pub broke_later: Vec<u8>,
+    /// The slots (`Event::ItemBroke`) in which something broke and what it was, to tell the others.
+    pub broke_later: Vec<(u8, super::item::ItemStack)>,
     /// Step, fall and gear state behind the player's game events (sim/gameevent.rs).
     pub emit: super::vibration::Emit,
     /// The entity a Bedrock touch-screen player points at, and what its interact button
@@ -240,10 +242,10 @@ pub struct Player {
     pub hidden: Option<Option<String>>,
     /// The hidden players this one may not see, sorted.
     pub cannot_see: Vec<i32>,
-    /// The blocks plugins show this player in place of the real ones, and whether it digs at
-    /// one of them (sim/plugin_mirages.rs).
+    /// The blocks plugins show this player in place of the real ones, and since when it digs at
+    /// one of them, and whether that takes it any time (sim/plugin_mirages.rs).
     pub mirages: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3]), u16>,
-    pub at_mirage: bool,
+    pub at_mirage: Option<(u64, bool)>,
     /// The time of day and the weather (rain, thunder) a plugin shows them.
     pub(in crate::game) own_time: Option<super::sim::OwnTime>,
     pub own_weather: Option<(f32, f32)>,
@@ -400,7 +402,9 @@ impl Player {
     /// The open screen with the storage behind it, for applying clicks.
     pub fn view(&mut self) -> super::menu::View<'_> {
         let creative = self.gamemode == 1;
-        super::menu::View::new(&mut self.inv, &mut [], &mut self.menu, creative)
+        let mut v = super::menu::View::new(&mut self.inv, &mut [], &mut self.menu, creative);
+        v.only = self.limited_crafting.then_some(&self.book.known);
+        v
     }
 
     /// Close the open screen: the cursor and any crafting grid go back into the inventory.
@@ -517,6 +521,7 @@ impl Player {
             ender_version: 0,
             window: 0,
             book: Default::default(),
+            limited_crafting: false,
             gamemode,
             team: None,
             health: 20.0,
@@ -611,7 +616,7 @@ impl Player {
             hidden: None,
             cannot_see: Vec::new(),
             mirages: Default::default(),
-            at_mirage: false,
+            at_mirage: None,
             own_time: None,
             own_weather: None,
             name_tag: None,
@@ -673,6 +678,11 @@ impl Player {
         (l.left_handed, l.skin_parts) = (self.left_handed, self.skin_parts);
         (l.absorption, l.score) = (self.absorption, self.score);
         l.spectator = self.gamemode == 3;
+        if l.spectator {
+            // `ServerPlayer.updateInvisibilityStatus`: no swirls around somebody nobody sees.
+            l.particles.clear();
+            (l.ambient, l.bedrock) = (false, 0);
+        }
         l
     }
 
@@ -681,18 +691,23 @@ impl Player {
         [self.snap.pos.x, self.snap.pos.y, self.snap.pos.z]
     }
 
+    /// `EntityDimensions.scale`, which counts in small numbers.
+    fn scaled(&self, d: f64) -> f64 {
+        (d as f32 * self.scale() as f32) as f64
+    }
+
     /// `getDimensions(pose)`: the width of the box; sleepers are small cubes, not scaled.
     pub fn width(&self) -> f64 {
-        super::stance::width(self.stance.pose) * self.scale()
+        self.scaled(super::stance::width(self.stance.pose))
     }
 
     /// The height of the box: lower for sneaking, crawling, swimming and gliding players.
     pub fn height(&self) -> f64 {
-        super::stance::height(self.stance.pose) * self.scale()
+        self.scaled(super::stance::height(self.stance.pose))
     }
 
     pub fn eye_height(&self) -> f64 {
-        super::stance::eye_height(self.stance.pose) * self.scale()
+        self.scaled(super::stance::eye_height(self.stance.pose))
     }
 
     /// The `scale` attribute (a sleeper's box ignores it).
@@ -712,18 +727,24 @@ impl Player {
     /// `entityInteractionRange`: how far it reaches to mobs. (Vanilla gives creative players
     /// +2 on the attribute, and +0.5 for blocks.)
     pub fn entity_reach(&self) -> f64 {
-        self.attr(super::mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + if self.gamemode == 1 { 2.0 } else { 0.0 }
+        (self.attr(super::mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + if self.gamemode == 1 { 2.0 } else { 0.0 }).min(64.0)
     }
 
     /// `blockInteractionRange`. A Bedrock client reaches further than a Java one by itself (5
     /// blocks, and 12 in creative): what its own client lets it do must not be refused.
     pub fn block_reach(&self) -> f64 {
         let creative = self.gamemode == 1;
-        let reach = self.attr(super::mob::types_gen::attr::BLOCK_INTERACTION_RANGE) + if creative { 0.5 } else { 0.0 };
+        let reach = self.use_reach();
         match self.snap.edition {
             Edition::Bedrock => reach.max(if creative { 12.0 } else { 5.0 }),
             Edition::Java => reach,
         }
+    }
+
+    /// `blockInteractionRange` for an item that looks for a block itself (buckets, boats). What
+    /// creative players get on top counts towards the attribute's limit.
+    pub fn use_reach(&self) -> f64 {
+        (self.attr(super::mob::types_gen::attr::BLOCK_INTERACTION_RANGE) + if self.gamemode == 1 { 0.5 } else { 0.0 }).min(64.0)
     }
 
     /// `isWithinEntityInteractionRange(box, buffer)`: from the eyes to the nearest point of the

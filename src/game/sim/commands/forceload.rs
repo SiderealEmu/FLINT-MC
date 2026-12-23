@@ -63,6 +63,8 @@ pub(in crate::game::sim) struct Forced {
     unsettled: bool,
     /// The level of every chunk a ticket reaches (33 and below).
     levels: BTreeMap<(i32, i32), i32>,
+    /// Counts up whenever `levels` may have changed.
+    pub version: u64,
     /// Tickets of kinds Flint does not use read from the file, written back unchanged.
     other: Vec<Tag>,
     path: PathBuf,
@@ -133,6 +135,7 @@ impl Forced {
             timed: BTreeMap::new(),
             plugins: BTreeMap::new(),
             levels: BTreeMap::new(),
+            version: 0,
             players: None,
             settled: BTreeMap::new(),
             unsettled: true,
@@ -188,6 +191,7 @@ impl Forced {
 
     fn refresh_all(&mut self, at: &[(i32, i32)]) {
         self.unsettled = true;
+        self.version += 1;
         let around = |&(x, z): &(i32, i32)| (-3..=3).flat_map(move |dx| (-3..=3).map(move |dz| (x + dx, z + dz)));
         for c in at.iter().flat_map(around).collect::<BTreeSet<_>>() {
             let l = self.level_of(c);

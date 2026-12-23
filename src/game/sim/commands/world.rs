@@ -118,6 +118,7 @@ impl Sim {
                 if ty == "lectern" {
                     self.lectern_loaded(pos, &mut c);
                 }
+                let shelf = (ty == "shelf").then(|| self.block_entity_data(pos));
                 self.containers.remove(&pos);
                 self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c.clone());
                 self.creaking_heart_loaded(pos);
@@ -130,6 +131,9 @@ impl Sim {
                 } else {
                     self.send_block_changes();
                     self.broadcast(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state: now, ty, data: Arc::new(c) });
+                }
+                if shelf.is_some_and(|had| had != self.block_entity_data(pos)) {
+                    self.shelf_heard(pos);
                 }
                 // (The same data again changes nothing.)
                 affected = affected || self.block_entity_data(pos) != before;
@@ -393,16 +397,21 @@ impl Sim {
         count
     }
 
-    pub(super) fn cmd_setworldspawn(&mut self, a: &Args, src: &Source) -> CResult<i32> {
-        let pos = if a.has("pos") { self.arg_spawnable_pos(a, "pos", src)? } else { [src.pos[0].floor() as i32, src.pos[1].floor() as i32, src.pos[2].floor() as i32] };
-        let rot = self.arg_rot(a, "rotation", src).unwrap_or([0.0, 0.0]);
-        let (yaw, pitch) = (wrap_degrees(rot[0]), rot[1].clamp(-90.0, 90.0));
-        let to = crate::world::SpawnPoint { dim: self.dim(), pos, yaw, pitch };
+    /// The world spawn is `to` from now on.
+    pub(in crate::game::sim) fn move_world_spawn(&mut self, to: crate::world::SpawnPoint) {
         if to != self.world.spawn_as_set() {
             self.world.set_spawn(to);
             self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::WorldSpawn(to))));
             self.adjust_world_spawn();
         }
+    }
+
+    pub(super) fn cmd_setworldspawn(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let pos = if a.has("pos") { self.arg_spawnable_pos(a, "pos", src)? } else { [src.pos[0].floor() as i32, src.pos[1].floor() as i32, src.pos[2].floor() as i32] };
+        let rot = self.arg_rot(a, "rotation", src).unwrap_or([0.0, 0.0]);
+        let (yaw, pitch) = (wrap_degrees(rot[0]), rot[1].clamp(-90.0, 90.0));
+        let to = crate::world::SpawnPoint { dim: self.dim(), pos, yaw, pitch };
+        self.move_world_spawn(to);
         ok!(self, src, Text::tr("commands.setworldspawn.success", vec![t(pos[0]), t(pos[1]), t(pos[2]), jf(yaw), jf(pitch), t(self.dim().key())]), true);
         Ok(1)
     }
