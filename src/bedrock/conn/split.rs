@@ -245,6 +245,7 @@ impl Conn {
             sub.want_join = false;
             let (tx, rx) = crate::game::post::post();
             let skin = sub.java_skin();
+            sub.say_language();
             let res = sub.game.join(sub.uuid, sub.name.clone(), Edition::Bedrock, skin, sub.profile.clone(), Some(sub.link.peer().ip()), tx).await;
             if let Err(reason) = sub.start_game(res, rx) {
                 // start_game told the player why.

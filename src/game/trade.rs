@@ -335,6 +335,15 @@ pub fn roll_trade(t: &Value, ctx: &loot::Ctx) -> Option<Offer> {
     Some(Offer::new(buy, buy_b, result, max_uses, xp, discount))
 }
 
+/// The trades a trade set is drawn from.
+fn drawn_from(ts: &Value) -> Vec<String> {
+    match &ts["trades"] {
+        Value::String(s) => loot::registry_ids("villager_trade", s),
+        Value::Array(l) => l.iter().filter_map(|v| v.as_str()).map(|s| s.strip_prefix("minecraft:").unwrap_or(s).to_string()).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// `AbstractVillager.addOffersFromTradeSet`: draw a trade set's offers ("farmer/level_1")
 /// onto the list. Without duplicates (the vanilla sets) a trade is drawn at most once.
 /// Everything is drawn from the set's random sequence, in vanilla's order.
@@ -342,11 +351,7 @@ pub fn roll_set(set: &str, ctx: &loot::Ctx, offers: &mut Vec<Offer>) {
     let Some(ts) = loot::json("trade_set", set) else { return };
     ctx.random.begin(&ts);
     let n = loot::int_value(&ts["amount"], ctx);
-    let mut pool: Vec<String> = match &ts["trades"] {
-        Value::String(s) => loot::registry_ids("villager_trade", s),
-        Value::Array(l) => l.iter().filter_map(|v| v.as_str()).map(|s| s.strip_prefix("minecraft:").unwrap_or(s).to_string()).collect(),
-        _ => Vec::new(),
-    };
+    let mut pool = drawn_from(&ts);
     let duplicates = ts["allow_duplicates"].as_bool() == Some(true);
     let mut found = 0;
     while found < n && !pool.is_empty() {
@@ -365,6 +370,81 @@ pub fn roll_set(set: &str, ctx: &loot::Ctx, offers: &mut Vec<Offer>) {
             }
         }
     }
+}
+
+/// A trade that villagers of a profession or wandering traders may make, for those who show it.
+pub struct Known {
+    /// `minecraft:farmer/1/wheat_emerald`
+    pub id: String,
+    /// The profession, or `minecraft:wandering_trader`.
+    pub trader: String,
+    /// The villager's level it comes with; 0 where there are no levels.
+    pub level: u8,
+    /// How likely it is among those that are drawn for a trader.
+    pub chance: f64,
+    /// Its price, and the most it can be.
+    pub wants: ItemStack,
+    pub wants_most: i32,
+    pub also: Option<ItemStack>,
+    pub gives: ItemStack,
+    pub max_uses: i32,
+    pub xp: i32,
+    /// What has to hold for the trader.
+    pub asks: Vec<loot::told::Asks>,
+}
+
+/// The trades of one trader, or all there are: by trader, level and id.
+pub fn known(trader: Option<&str>) -> Vec<Known> {
+    let mut all = Vec::new();
+    for set in loot::ids("trade_set") {
+        let (of, part) = set.rsplit_once('/').unwrap_or((&set, ""));
+        if trader.is_some_and(|t| t != of) {
+            continue;
+        }
+        let Some(ts) = loot::json("trade_set", &set) else { continue };
+        let pool = drawn_from(&ts);
+        let ctx = loot::Ctx { random: loot::Rand::seeded(1), ..Default::default() };
+        let chance = (loot::int_value(&ts["amount"], &ctx).max(0) as f64 / pool.len().max(1) as f64).min(1.0);
+        let level = part.strip_prefix("level_").and_then(|n| n.parse().ok()).unwrap_or(0);
+        all.extend(pool.iter().filter_map(|id| told(id, of, level, chance)));
+    }
+    all
+}
+
+/// One trade as it is told: what its price and its goods are in a number of tries.
+fn told(id: &str, trader: &str, level: u8, chance: f64) -> Option<Known> {
+    const TRIES: i64 = 48;
+    let t = loot::json("villager_trade", id)?;
+    let asks = loot::told::asks_of(&t["merchant_predicate"]);
+    // (Whom it is for is told, not asked.)
+    let mut any = (*t).clone();
+    any["merchant_predicate"] = Value::Null;
+    let offers = |t: &Value, tries: i64| -> Vec<Offer> {
+        (1..=tries).filter_map(|seed| roll_trade(t, &loot::Ctx { additional_cost: true, random: loot::Rand::seeded(seed), ..Default::default() })).collect()
+    };
+    let mut made = offers(&any, TRIES);
+    if made.is_empty() {
+        // One that has to look around in the world first, as the maps do.
+        any["given_item_modifier"] = Value::Null;
+        made = offers(&any, 1);
+    }
+    let first = made.first()?;
+    let prices = made.iter().map(|o| o.cost_a().count as i32);
+    // (Goods that are others each time are told as they are before that.)
+    let gives = if made.iter().all(|o| o.sell == first.sell) { first.sell.clone() } else { template(&t["gives"]) };
+    Some(Known {
+        id: if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") },
+        trader: trader.to_string(),
+        level,
+        chance,
+        wants: first.buy.stack().with_count(prices.clone().min()?.clamp(1, 99) as u8),
+        wants_most: prices.max()?,
+        also: first.buy_b.as_ref().map(Cost::stack),
+        gives,
+        max_uses: first.max_uses,
+        xp: first.xp,
+        asks,
+    })
 }
 
 /// `VillagerProfession.getTrades`: the trade set of a profession's level, if it has one.

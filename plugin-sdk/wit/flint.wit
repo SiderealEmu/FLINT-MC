@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.77.0;
+package flint:plugin@0.80.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -403,6 +403,74 @@ interface types {
         makes: item-stack,
         /// How long it cooks there, in ticks (0 where nothing is cooked).
         cook-ticks: u32,
+    }
+
+    /// What comes of putting things together (`server.would-make`).
+    record product {
+        /// The recipe that does it: `minecraft:cake`.
+        recipe: string,
+        makes: item-stack,
+        /// What stays of the ingredients, one for each that was given: the empty bucket of a milk
+        /// bucket. (One of each is used up.)
+        left: list<option<item-stack>>,
+        /// How long it cooks, in ticks, and the experience it gives (0 where nothing is cooked).
+        cook-ticks: u32,
+        experience: f32,
+    }
+
+    /// Something that has to hold, as data packs know it.
+    record loot-condition {
+        /// Its kind (`minecraft:killed_by_player`, `minecraft:match_block`), or the predicate it
+        /// names (`minecraft:tool/can_silk_touch`).
+        name: string,
+        /// It must not hold.
+        not: bool,
+        /// The condition as the data pack has it (JSON).
+        json: string,
+    }
+
+    /// Something a loot table can give (`server.loot-of`).
+    record loot-line {
+        /// One of it. What is another each time (an enchantment, the wear of a tool) is not on it.
+        item: item-stack,
+        /// How many come at once, when any do.
+        least: u32,
+        most: u32,
+        /// How likely the table gives any of it at all, 0.0 to 1.0: with a tool or weapon without
+        /// enchantments, without luck, and where all of `conditions` holds.
+        chance: f32,
+        /// What has to hold for it. A thing that comes only when others do not has nothing here
+        /// about them: stone's table gives stone with `minecraft:tool/can_silk_touch`, and
+        /// cobblestone.
+        conditions: list<loot-condition>,
+    }
+
+    /// A trade that a kind of trader may make (`server.known-trades`).
+    record known-trade {
+        /// `minecraft:farmer/1/wheat_emerald`.
+        id: string,
+        /// The profession (`minecraft:farmer`), or `minecraft:wandering_trader`.
+        trader: string,
+        /// The level at which a villager may learn it, 1 to 5; 0 for a trader without levels.
+        level: u8,
+        /// How likely a villager who gets to that level learns it, or a wandering trader brings
+        /// it, 0.0 to 1.0, where `conditions` holds.
+        chance: f32,
+        /// What it costs, before demand and what the villager thinks of the player, and the most
+        /// it can be (an enchanted book's price is another each time).
+        wants: item-stack,
+        wants-most: u32,
+        /// A second item it costs.
+        also: option<item-stack>,
+        /// What the player gets. What is another each time (an enchantment) is not on it.
+        gives: item-stack,
+        /// How often it can be taken before the villager has to work again.
+        max-uses: u32,
+        /// How much the villager learns from it.
+        villager-experience: u32,
+        /// What has to hold for the trader: a cartographer's maps depend on where the villager
+        /// comes from.
+        conditions: list<loot-condition>,
     }
 
     /// The water, the lava or the plugin's liquid at a position (`get-fluid`).
@@ -2237,6 +2305,42 @@ interface types {
         skins: list<custom-skin>,
         /// Enchantments for items, the game's and plugins'.
         enchantments: list<custom-enchantment>,
+        /// What the plugin says in several languages: names of what is above, and texts of its
+        /// own (`server.translate`).
+        languages: list<language-texts>,
+    }
+
+    /// A plugin's texts in one language.
+    record language-texts {
+        /// As Minecraft Java names its languages: `de_de`, `pt_br`. Whoever speaks another one
+        /// of the same tongue (`de_at`) gets these too, and whoever speaks one that a plugin
+        /// has nothing for gets those of `en_us`.
+        language: string,
+        /// A JSON object with a text for each key, as the language files of mods have it:
+        /// `{"item.ruby": "Rubin", "welcome": "Willkommen, %s!"}`.
+        ///
+        /// Names of what the plugin adds have the keys `item.<name>`, `block.<name>`,
+        /// `entity.<name>` (a mob) and `enchantment.<name>`, and `name` is the plugin's own name
+        /// (its category in Bedrock's creative inventory). Each player's game shows them in its
+        /// own language, on both editions; `display-name` is for all others. They are read as
+        /// the server starts. Any other key is the plugin's own to choose.
+        texts: string,
+    }
+
+    /// What `server.name-of` knows names of.
+    enum named {
+        /// Items by id, `minecraft:stick` or a plugin's.
+        item,
+        /// Blocks, with or without properties behind the id.
+        block,
+        /// Kinds of entities: `minecraft:zombie`, `gems:ruby_knight`.
+        entity,
+        /// Status effects, `minecraft:speed`.
+        effect,
+        enchantment,
+        biome,
+        /// `minecraft:max_health`.
+        attribute,
     }
 
     // ----- words and names -----
@@ -2739,6 +2843,16 @@ interface types {
         rewrite(string),
     }
 
+    /// How a job ended (`run-job`).
+    variant job-end {
+        /// The plugin has no job of that name.
+        unhandled,
+        /// What came out of it.
+        done(list<u8>),
+        /// Why nothing did.
+        failed(string),
+    }
+
     /// What a plugin says to a question another one asks it (`on-ask`).
     variant reply {
         /// This plugin answers no questions: the server stops passing them on to it.
@@ -3239,7 +3353,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -3291,6 +3405,23 @@ interface server {
     find-player: func(name: string) -> option<player>;
     /// The online player with this UUID.
     player-by-uuid: func(uuid: string) -> option<player>;
+    /// The language of a player's game as Minecraft Java names it: `en_us`, `de_de`, `pt_br`.
+    /// (On Java it can change while they play.)
+    player-language: func(player: s32) -> string;
+    /// A text by its key in a language: the plugin's own (`content.languages`), or else the
+    /// game's (`death.attack.fall`, `container.chest`). `%s` in it is the next of `args`,
+    /// `%2$s` the second one. None if neither has such a key. What there is not in this
+    /// language comes in the nearest one, or in English.
+    ///
+    /// The server fetches the game's texts in a language from Mojang the first time somebody
+    /// who speaks it joins, which takes a second or so; until then they are in English.
+    translate: func(key: string, args: list<string>, language: string) -> option<string>;
+    /// What the game or a plugin calls something in a language: `Stone`, `Stein`. What has no
+    /// name there is called by its id (`gems:deep_cave` is `Deep Cave`).
+    name-of: func(what: named, id: string, language: string) -> string;
+    /// What players read as a stack's name: the one it was given, or its item's (`Potion of
+    /// Swiftness`), with `§` codes.
+    stack-name: func(item: item-stack, language: string) -> string;
     /// Somebody who has been on this server, online or not, by their name (any letter case) or
     /// UUID.
     get-known-player: func(who: string) -> option<known-player>;
@@ -4136,6 +4267,13 @@ interface server {
     recipes-for: func(item: string) -> list<recipe-info>;
     /// The recipes an item goes into. The same few are left out.
     recipes-using: func(item: string) -> list<recipe-info>;
+    /// What these things make in that place, as the game would have it, those few recipes
+    /// included. Nothing is used up. For `crafting`, `items` is a grid row by row, at most 3 by 3,
+    /// and `width` how wide it is. The other places take their ingredients in the order
+    /// `recipe-info` has them, and no `width`. It is one product or none, but for the
+    /// stonecutter, which lists all there is to choose from. (What plugins do in
+    /// `on-prepare-result` is not in it.) Fails when there are too many items, or one nobody knows.
+    would-make: func(place: recipe-place, items: list<option<item-stack>>, width: u8) -> result<list<product>, string>;
     /// The ids a tag lists (`minecraft:logs`, a data pack's `mypack:ores`), those of the tags
     /// in it included. None when there is no such tag.
     tag-members: func(kind: tag-kind, tag: string) -> option<list<string>>;
@@ -4191,6 +4329,24 @@ interface server {
     /// data pack's own), rolled as if at that place. `who`: the entity it is about (who opens
     /// the chest, or who died). The items go nowhere: that is up to the plugin.
     roll-loot: func(table: string, at: location, who: option<s32>, luck: f32) -> result<list<item-stack>, string>;
+    /// Every loot table there is, in the order of the alphabet: the game's
+    /// (`minecraft:chests/simple_dungeon`, `minecraft:entities/zombie`, `minecraft:blocks/stone`),
+    /// data packs' and those of plugins' blocks (`gems:blocks/ruby_ore`).
+    loot-tables: func() -> list<string>;
+    /// What a loot table can give, with the changes plugins make to it. A table in a table is
+    /// looked into. Not told: what is in the block that breaks (a shulker box, a decorated pot).
+    /// Fails when there is no such table.
+    loot-of: func(table: string) -> result<list<loot-line>, string>;
+    /// The loot tables that can give an item (`minecraft:saddle`, `gems:ruby`). The first call
+    /// looks through all of them, which takes a moment.
+    loot-with: func(item: string) -> list<string>;
+    /// A loot table as data packs write it (JSON), with the changes plugins make to it; none when
+    /// there is no such table.
+    loot-json: func(table: string) -> option<string>;
+    /// The trades that a kind of trader may make (`minecraft:librarian`,
+    /// `minecraft:wandering_trader`), or without one all there are, by trader and level.
+    /// (`villager-trades` tells what one villager sells.)
+    known-trades: func(trader: option<string>) -> list<known-trade>;
     /// The time of day in ticks: 0 sunrise, 6000 noon, 12000 sunset, 18000 midnight.
     time-of-day: func() -> u32;
     set-time-of-day: func(ticks: u32);
@@ -4243,6 +4399,31 @@ interface server {
     /// `period` ticks (0: only once). Returns the task's number.
     schedule: func(delay: u32, period: u32) -> u32;
     cancel-task: func(task: u32);
+
+    // ----- work on other cores -----
+
+    /// Have the plugin's `run-job` do a piece of work on another core of the machine, for what
+    /// takes longer than a moment (drawing a map, searching the world, counting), while the game
+    /// goes on. Returns the job's number; `on-job-done` tells what came out of it.
+    ///
+    /// A job runs in a copy of the plugin that knows nothing of what the plugin has in memory: it
+    /// gets a name and what it needs to know (`input`, up to 64 MiB) and hands back what it found.
+    /// Several run at once, as the server's owner allows (`job_threads`, `job_seconds`), the others
+    /// wait their turn; up to 256 for each plugin.
+    ///
+    /// These calls work in a job as they do elsewhere: `log`, `read-chunk`, `saved-regions`,
+    /// `saved-chunks`, `changed-chunks`, `dimensions`, `get-server-info`, the database, `web-page`,
+    /// `translate`, `name-of`, and what is known of items, recipes, tags, loot tables and trades.
+    /// The plugin's folder is there too. There is no game to ask or to change anything in: other
+    /// calls find nobody and nothing, or say that they cannot.
+    start-job: func(name: string, input: list<u8>) -> result<u32, string>;
+    /// Stop a job, or take it off the list of those that wait. It is not heard of again. False
+    /// when it was over already.
+    cancel-job: func(job: u32) -> bool;
+    /// In a job: tell the plugin how far it is, or a part of what it found (up to 64 MiB), which
+    /// gets it with `on-job-progress`. Waits while more than a few are still on their way. An
+    /// error anywhere else.
+    job-progress: func(data: list<u8>) -> result<_, string>;
     /// Ticks since the server started.
     current-tick: func() -> u64;
 
@@ -4389,7 +4570,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
+    use types.{job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
 
     // ----- players coming and going -----
 
@@ -4415,7 +4596,9 @@ interface events {
     /// `allow` means it was handled; `cancel` shows the command's usage to the sender.
     on-command: func(sender: command-sender, command: string, args: list<string>) -> outcome;
     /// Java tab completion for one of this plugin's commands: candidates for the last
-    /// word of `args`. None means the plugin does not complete commands.
+    /// word of `args`. The server shows those that go on from what is typed: they start with it,
+    /// or, for ids, the part after `:`, `/` or `_` does (`sadd` finds `minecraft:saddle`).
+    /// None means the plugin does not complete commands.
     on-complete: func(sender: command-sender, command: string, args: list<string>) -> option<list<string>>;
     /// A player is running any command (`line` has no `/`), before it runs. Can be
     /// cancelled.
@@ -4805,6 +4988,20 @@ interface events {
     /// it is open, a message came, or it is closed. Messages come in the order they were sent, up
     /// to 4 MiB each.
     on-socket: func(socket: u32, event: socket-event) -> outcome;
+
+    // ----- work on other cores -----
+
+    /// Do a job this plugin started with `start-job`. This is not the plugin that was enabled but
+    /// a fresh copy of it, on another core, made for this job alone: nothing the plugin keeps in
+    /// memory is there. It may take as long as the server's owner allows (a minute, if they said
+    /// nothing).
+    run-job: func(name: string, input: list<u8>) -> job-end;
+    /// A job is over (`job` is the number `start-job` returned): what came out of it, or why
+    /// nothing did (what `run-job` said, or that it took too long, or crashed, which stops the job
+    /// alone and not the plugin).
+    on-job-done: func(job: u32, name: string, end: result<list<u8>, string>) -> outcome;
+    /// A job says how far it is (`job-progress`). All of it comes before `on-job-done`, in order.
+    on-job-progress: func(job: u32, name: string, data: list<u8>) -> outcome;
 }
 
 /// What every Flint plugin is.

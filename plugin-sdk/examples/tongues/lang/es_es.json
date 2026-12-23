@@ -1,0 +1,11 @@
+{
+  "name": "Lenguas",
+  "item.phrasebook": "Libro de frases",
+  "block.talking_stone": "Piedra parlante",
+  "enchantment.eloquence": "Elocuencia",
+  "welcome": "§a¡Te damos la bienvenida, %s!",
+  "stone_says": "§7La piedra dice: §f¡Buenos días!",
+  "in_hand": "En tu mano: §b%s",
+  "in_sight": "Delante de ti: §b%s",
+  "biome": "A tu alrededor: §b%s"
+}

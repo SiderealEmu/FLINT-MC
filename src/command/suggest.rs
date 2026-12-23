@@ -137,7 +137,7 @@ fn matches(typed: &str, name: &str) -> bool {
 }
 
 /// `SuggestionContext.filterResources`.
-fn id_matches(typed: &str, id: &str) -> bool {
+pub fn id_matches(typed: &str, id: &str) -> bool {
     if typed.contains(':') {
         return matches(typed, id);
     }
@@ -274,7 +274,7 @@ pub fn registry(reg: &str) -> Vec<String> {
         "entity_type" => crate::data::items::ENTITY_TYPES.iter().map(|n| full(n)).chain(crate::plugin::content::get().into_iter().flat_map(|c| c.mobs()).map(|m| m.id.clone())).collect(),
         "attribute" => crate::game::mob::types_gen::attr::INFO.iter().map(|i| full(i.0)).collect(),
         "point_of_interest_type" => args::POI_TYPES.iter().map(|n| full(n)).collect(),
-        "advancement" => crate::game::advancement::ids().read().iter().cloned().collect(),
+        "advancement" => crate::game::advancement::ids().read().iter().map(|id| id.to_string()).collect(),
         "recipe" => crate::game::recipe::recipes().list.iter().map(|r| r.key.to_string()).collect(),
         "loot_table" | "item_modifier" | "predicate" => crate::game::loot::ids(reg),
         _ => {

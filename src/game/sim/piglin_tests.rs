@@ -326,3 +326,22 @@ fn brutes_turn_into_zombified_piglins_outside_the_nether() {
     assert!(z.has_effect(crate::game::effect::NAUSEA), "and is dizzy");
     assert!(z.persistent);
 }
+
+/// What structures come with is as new as what spawns: a bastion's brutes have their axes.
+/// Where its maker did not ask for it (an igloo's
+/// zombie villager) it stays as its template says.
+#[test]
+fn structures_make_whole_mobs() {
+    use crate::world::worldgen::structure::{FINALIZE, scattered::structure_mob};
+    let mut t = sim("structure_mobs");
+    let at = |x| crate::world::worldgen::feature::level::P::new(x, -60, 0);
+    let brute = t.add_generated(&structure_mob("minecraft:piglin_brute", at(0)), &mut Default::default()).unwrap();
+    let m = &t.mobs.list[&brute];
+    assert_eq!(m.equipment[slot::MAINHAND].id, item("golden_axe"));
+    assert!(m.persistent && m.first_reason() == crate::game::mob::SpawnReason::Structure);
+    assert!(m.attrs.modifiers().iter().any(|a| a.id == "minecraft:random_spawn_bonus"));
+    let mut plain = structure_mob("minecraft:piglin_brute", at(4));
+    plain.remove(FINALIZE);
+    let brute = t.add_generated(&plain, &mut Default::default()).unwrap();
+    assert!(t.mobs.list[&brute].equipment[slot::MAINHAND].is_empty());
+}

@@ -158,6 +158,8 @@ struct Mock {
     teams: std::collections::BTreeMap<String, String>,
     /// The hour, for plugins that wait for days.
     now: u64,
+    /// What jobs read of the world.
+    land: Option<Arc<dyn jobs::Reads>>,
 }
 
 impl Mock {
@@ -173,6 +175,9 @@ impl Mock {
 }
 
 impl Host for Mock {
+    fn reads(&mut self) -> Option<Arc<dyn jobs::Reads>> {
+        self.land.clone()
+    }
     fn server_info(&self) -> ServerInfo {
         ServerInfo {
             version: "9.9.9".into(),
@@ -2276,6 +2281,117 @@ fn plugins_answer_each_other() {
     assert_eq!(ask(&format!("bank balance {steve}")), ("bank: 75".to_string(), 2));
 }
 
+/// Land with a chunk like any other wherever x is not negative.
+struct Plains;
+
+impl jobs::Reads for Plains {
+    fn read_chunk(&self, at: ChunkPos) -> Option<ChunkBlocks> {
+        (at.x >= 0).then(|| ChunkBlocks {
+            min_y: 0,
+            palette: vec!["minecraft:air".into(), "minecraft:oak_log[axis=y]".into(), "minecraft:oak_log[axis=x]".into(), "gems:ruby_ore".into(), "minecraft:wheat[age=7]".into()],
+            map_colors: vec![0; 5],
+            blocks: (0..4096).map(|i| [(2000, 1), (3000, 2), (3010, 3), (3020, 4)].iter().find(|(to, _)| i < *to).map_or(0, |(_, b)| *b)).collect(),
+            light: vec![0; 4096],
+            surface: vec![15; 256],
+            biomes: vec!["minecraft:plains".into()],
+            surface_biomes: vec![0; 256],
+        })
+    }
+    fn saved_regions(&self, _: Dimension) -> Vec<(i32, i32)> {
+        Vec::new()
+    }
+    fn saved_chunks(&self, _: Dimension, _: i32, _: i32) -> Vec<ChunkPos> {
+        Vec::new()
+    }
+    fn changed_chunks(&self, _: Dimension, _: u64) -> ChunkChanges {
+        ChunkChanges { upto: 0, chunks: Vec::new() }
+    }
+    fn name_of(&self, _: Named, id: &str, _: &str) -> String {
+        id.into()
+    }
+    fn stack_name(&self, item: &ItemStack, _: &str) -> String {
+        item.id.clone()
+    }
+}
+
+/// Tick until the plugins have said this many things, or for ten seconds.
+fn wait_for(rt: &mut Runtime, g: &mut Mock, lines: usize) -> Vec<String> {
+    let until = Instant::now() + Duration::from_secs(10);
+    while g.log.len() < lines && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+        rt.tick(g);
+    }
+    g.take()
+}
+
+#[test]
+fn jobs_are_done_beside_the_game() {
+    let Some(dir) = folder("jobs", &["misbehave", "survey"]) else { return };
+    let mut g = Mock { land: Some(Arc::new(Plains)), ..Mock::new() };
+    let mut rt = Runtime::load(&Settings { job_seconds: 1, job_threads: 2, ..settings(&dir) }).unwrap();
+    rt.enable_all(&mut g);
+    let cmds = rt.take_commands().unwrap();
+    let work = |rt: &mut Runtime, g: &mut Mock, what: &str| {
+        rt.on_command(g, command(&cmds, "work"), CommandSender::Console, &args(&[what]));
+        g.take()
+    };
+
+    // One that says something on the way, and then what it came to.
+    assert!(!rt.has_timers());
+    assert_eq!(work(&mut rt, &mut g, "sum"), ["console Ok(1)"]);
+    assert!(rt.has_timers());
+    assert_eq!(wait_for(&mut rt, &mut g, 2), ["broadcast 1 sum: half way", "broadcast 1 sum is done: Ok(\"5050\")"]);
+    assert!(!rt.has_timers());
+    // It cannot do what only the plugin can, but has the plugin's folder.
+    work(&mut rt, &mut g, "reach");
+    assert_eq!(wait_for(&mut rt, &mut g, 1), ["broadcast 2 reach is done: Ok(\"0 of 4 allowed, 0 players\")"]);
+    assert_eq!(std::fs::read_to_string(dir.join("misbehave/job.txt")).unwrap(), "was here");
+    work(&mut rt, &mut g, "nothing");
+    assert_eq!(wait_for(&mut rt, &mut g, 1), ["broadcast 3 nothing is done: Err(\"what is nothing?\")"]);
+    // One that crashes or takes too much takes nobody with it.
+    for (i, bad) in ["crash", "hog"].iter().enumerate() {
+        work(&mut rt, &mut g, bad);
+        let said = wait_for(&mut rt, &mut g, 1);
+        assert!(said.len() == 1 && said[0].starts_with(&format!("broadcast {} {bad} is done: Err(", i + 4)), "{said:?}");
+    }
+    // Nor does one that never ends, and the game goes on beside it.
+    let began = Instant::now();
+    work(&mut rt, &mut g, "spin");
+    work(&mut rt, &mut g, "spin");
+    work(&mut rt, &mut g, "sum");
+    assert!(began.elapsed() < Duration::from_millis(500), "{:?}", began.elapsed());
+    // The third has to wait for a thread, until the first of them is cancelled.
+    std::thread::sleep(Duration::from_millis(100));
+    rt.tick(&mut g);
+    assert_eq!(g.take(), [""; 0]);
+    rt.on_command(&mut g, command(&cmds, "quit"), CommandSender::Console, &args(&["6"]));
+    rt.on_command(&mut g, command(&cmds, "quit"), CommandSender::Console, &args(&["6"]));
+    assert_eq!(g.take(), ["console true", "console false"]);
+    assert_eq!(wait_for(&mut rt, &mut g, 2)[1], "broadcast 8 sum is done: Ok(\"5050\")");
+    assert_eq!(wait_for(&mut rt, &mut g, 1), ["broadcast 7 spin is done: Err(\"it ran for too long\")"]);
+    assert!(rt.list().iter().all(|p| p.2), "both run on");
+
+    // Many at once, which read the world.
+    let steve = g.players[0].clone();
+    rt.on_command(&mut g, command(&cmds, "survey"), CommandSender::Player(steve.clone()), &args(&["32"]));
+    g.take();
+    let until = Instant::now() + Duration::from_secs(20);
+    let mut said = Vec::new();
+    while said.len() < 3 && Instant::now() < until {
+        said.extend(wait_for(&mut rt, &mut g, 1).into_iter().filter(|l| l.starts_with("msg")));
+    }
+    // (Half of the 4096 chunks are there.)
+    assert!(said[0].contains(&format!("{} blocks in 4096 chunks", "6,184,960")), "{said:?}");
+    assert!(said[1].contains("gems:ruby_ore") && said[1].ends_with("20,480") && said[2].contains("oak_log §b6,144,000"), "{said:?}");
+
+    // They end with their plugin.
+    work(&mut rt, &mut g, "spin");
+    std::thread::sleep(Duration::from_millis(50));
+    let began = Instant::now();
+    rt.disable_all(&mut g);
+    assert!(began.elapsed() < Duration::from_millis(500), "{:?}", began.elapsed());
+}
+
 #[test]
 fn sandbox_holds_against_a_misbehaving_plugin() {
     let Some(dir) = folder("sandbox", &["misbehave", "showcase"]) else { return };
@@ -2645,7 +2761,7 @@ fn a_plugin_in_javascript_runs_as_any_other() {
         return;
     }
     let dir = folder("javascript", &["fortune"]).unwrap();
-    let mut g = Mock::new();
+    let mut g = Mock { land: Some(Arc::new(Plains)), ..Mock::new() };
     let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
     let declared = rt.content();
     let (plugin, cookie) = &declared.items[0];
@@ -2680,6 +2796,11 @@ fn a_plugin_in_javascript_runs_as_any_other() {
     let answer = FormResponse::Values(vec![FormValue::Text("You are being tested.".into()), FormValue::Toggle(true)]);
     rt.on_form_response(&mut g, "fortune", &steve, 1, &answer);
     assert_eq!(g.take(), ["msg 1 §6Somebody will find it in a cookie."]);
+
+    // Work on another core, in a copy of the plugin. (Three of the five rows of chunks are there.)
+    let steve = Player { location: Location { x: 3.0, z: -20.0, ..steve.location.clone() }, ..steve };
+    assert!(run(&mut rt, &mut g, &steve, &["wheat"]).is_empty());
+    assert_eq!(wait_for(&mut rt, &mut g, 1), ["msg 1 §6The ripe wheat around is good for 600 cookies."]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

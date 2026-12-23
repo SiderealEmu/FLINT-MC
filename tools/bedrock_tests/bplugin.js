@@ -189,7 +189,7 @@ async function gems(c, run, pack, eye, start) {
   // rail, the rod, the ruby rose, its bush, the rug, the sapling, the trapdoor, the wheat, the wind rose)
   const gems = defs.map(b => b.name).filter(n => n.startsWith('gems:'))
   check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && blockDef.at >= 100 && gems.length === 29 && gems[4] === 'gems:ruby_block' && gems[16] === 'gems:ruby_ore' &&
-    defs.filter(b => !/^(minecraft|graves):/.test(b.name)).length === 29, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+    defs.filter(b => !/^(minecraft|graves|tongues):/.test(b.name)).length === 29, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
     has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
@@ -966,7 +966,7 @@ async function gemShield(c, run, eye, files) {
   check('it stops a blow while a Bedrock player sneaks, and the zombie burns for it', before < 20 && after === 20 && /: [1-9]\d*s/.test(fire) && /: [1-9]\d*/.test(worn), short([before, after, fire, worn]))
   input(c, eye, at()); await sleep(100)
   await run('/kill ' + foe); await run('/clear'); await run('/effect clear BedPlug'); await run('/gamemode creative BedPlug')
-  await run('/gamerule spawn_mobs true')
+  await run('/gamerule spawn_mobs false')
 }
 
 // Blocks light goes through (API 0.17). The grate is drawn with the holes of its picture;
@@ -2242,7 +2242,7 @@ async function openMenus(c, run) {
     && short(thanks) === short(['§aThank you for 8 items']) && found >= 0 && box.length === 54, short([r.status, beyond.status, part.status, whole.status]) + ' ' + short(thanks) + ' ' + found + ' ' + box.length)
   await close()
   await run('/clear'); await run('/gamemode creative')
-  await run('/gamerule spawn_mobs true')
+  await run('/gamerule spawn_mobs false')
 }
 
 // The staff plugin: what a plugin does to one player, as Bedrock clients get it.
@@ -2891,7 +2891,7 @@ async function graves(c, run, eye, rid) {
   await sleep(1500)
   r = await run('/experience query BedPlug levels')
   check('and the experience', r.some(t => /has 1 experience level/.test(t.replace(/§./g, ''))), short(r))
-  await run('/kill @e[type=item]'); await run('/clear'); await run('/experience set BedPlug 0 levels'); await run('/gamemode creative'); await run('/gamerule spawn_mobs true')
+  await run('/kill @e[type=item]'); await run('/clear'); await run('/experience set BedPlug 0 levels'); await run('/gamemode creative'); await run('/gamerule spawn_mobs false')
 }
 
 // The game's own screens (API 0.72), with the locks plugin: a chest of somebody else's, and what
@@ -3417,6 +3417,75 @@ async function worlds(c, run) {
   check('whoever is in a world that goes lands at the spawn', short(g.ways) === '[2,0]' && await inWorld('minecraft:overworld'), short(g))
 }
 
+// Names and texts in each player's own language (API 0.78), with the tongues plugin: what the pack
+// holds for the game's languages, and a second player whose game is in German.
+async function tongues(c, run, pack, eye) {
+  const files = unzip(Buffer.concat(pack.chunks.map(p => Buffer.from(p.payload))))
+  const lines = l => String(files[`texts/${l}.lang`] || '').split('\n')
+  let listed = []
+  try { listed = JSON.parse(files['texts/languages.json']) } catch (e) { console.log('ERR languages', e.message) }
+  const has = [['en_US', 'item.tongues:phrasebook.name=Phrasebook'], ['de_DE', 'item.tongues:phrasebook.name=Sprachführer'], ['de_DE', 'tile.tongues:talking_stone.name=Sprechender Stein'],
+    ['es_MX', 'tile.tongues:talking_stone.name=Piedra parlante'], ['ja_JP', 'item.tongues:phrasebook.name=Phrasebook']].filter(([l, t]) => !lines(l).includes(t))
+  check('the pack names a plugin\'s things in each of the game\'s languages', listed.length === 29 && listed.every(l => files[`texts/${l}.lang`]) && !has.length, short([listed.length, has]))
+  const shown = x => { const e = (((x.got.item_registry || [])[0] || {}).itemstates || []).find(i => i.name === 'tongues:phrasebook'); return e ? JSON.stringify(e.nbt, (k, v) => typeof v === 'bigint' ? String(v) : v).replace(/^.*"minecraft:display_name":/, '').slice(0, 120) : '' }
+  check('the list of items has their names', /"Phrasebook"/.test(shown(c)), shown(c))
+
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  await run('/gamemode creative'); await run(`/fill ${fx - 3} ${fy} ${fz - 3} ${fx + 3} ${fy + 3} ${fz + 4} air`)
+  const d = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'BedDe', raknetBackend: 'jsp-raknet', version: '1.26.70', skinData: { LanguageCode: 'de_DE' } })
+  d.got = {}
+  d.on('error', e => console.log('ERR', e && e.message))
+  d.on('packet', des => { const n = des.data.name; (d.got[n] = d.got[n] || []).push(des.data.params) })
+  await new Promise(ok => d.once('spawn', ok))
+  await sleep(1200)
+  const heard = () => (d.got.text || []).map(t => t.message)
+  check('a player whose game is in German is welcomed in German', heard().includes('§aWillkommen, BedDe!'), short(heard()))
+  check('and has items called in German', /"Sprachführer"/.test(shown(d)), shown(d))
+
+  await run(`/tp BedDe ${fx + 0.5} ${fy} ${fz + 0.5} 0 60`, 500); await run(`/setblock ${fx} ${fy} ${fz + 1} tongues:talking_stone`)
+  await run('/item replace entity BedDe hotbar.0 with tongues:phrasebook', 500)
+  const at = { x: fx + 0.5, y: fy + 1.62, z: fz + 0.5 }
+  for (let i = 0; i < 6; i++) { input(d, at, { pitch: 60, yaw: 0, head_yaw: 0 }); await sleep(50) }
+  const what = async (...language) => {
+    d.got.text = []
+    d.queue('command_request', { command: ['/what', ...language].join(' '), origin: { type: 'player', uuid: '00000000-0000-0000-0000-000000000000', request_id: '', player_entity_id: 0n }, internal: false, version: '1' })
+    await sleep(400)
+    return heard()
+  }
+  let r = await what()
+  check('/what names a plugin\'s item and block in German', short(r) === short(['In deiner Hand: §bSprachführer', 'Vor dir: §bSprechender Stein']), short(r))
+  await run(`/setblock ${fx} ${fy} ${fz + 1} minecraft:crafting_table`)
+  for (let i = 0; i < 40; i++) { r = await what(); if (r.some(t => t.includes('Werkbank'))) break }
+  check('and the game\'s own block as Mojang does', short(r) === short(['In deiner Hand: §bSprachführer', 'Vor dir: §bWerkbank']), short(r))
+  d.close()
+  await sleep(300)
+}
+
+// Where things come from (API 0.79), with the almanac plugin.
+async function almanac(c, run) {
+  const said = async (what, ms) => (await run(what, ms || 500)).map(t => t.replace(/§./g, ''))
+  let r = await said('/from minecraft:saddle', 2500)
+  check('/from finds the chests a saddle is in, with the chance', r[0] === 'Saddle (minecraft:saddle)' && r.some(t => /^- chests\/[a-z_/]+: [0-9.]+%$/.test(t)), short(r))
+  r = await said('/loot-in blocks/stone')
+  check('/loot-in tells what stone gives', short(r) === short(['minecraft:blocks/stone', '- Stone: always, if tool/can_silk_touch', '- Cobblestone: always']), short(r))
+  await run('/clear')
+  const grid = ['milk_bucket', 'milk_bucket', 'milk_bucket', 'sugar', 'egg', 'sugar', 'wheat', 'wheat', 'wheat']
+  for (let i = 0; i < 9; i++) await run(`/item replace entity @s hotbar.${i} with minecraft:${grid[i]}`, 120)
+  r = await said('/mix')
+  check('/mix tells what the hotbar would make, and what stays of it', short(r) === short(['These make 1 Cake, and leave Bucket, Bucket, Bucket']), short(r))
+  await run('/clear')
+}
+
+// Work on other cores (API 0.80), with the survey plugin.
+async function survey(c, run) {
+  const [x, z] = [4000, 4000]
+  await run(`/tp @s ${x + 0.5} -60 ${z + 0.5}`, 2000)
+  await run(`/fill ${x} -50 ${z} ${x + 2} -50 ${z} minecraft:diamond_ore`)
+  const r = (await run('/survey 1', 2500)).map(t => t.replace(/§./g, ''))
+  check('/survey counts the blocks around, on other cores', /^4,099 blocks in 4 chunks/.test(r[0]) && short(r.slice(1)) === short(['Ores: Diamond Ore 3', 'Most of it: Dirt 2,048, Bedrock 1,024, Grass Block 1,024']), short(r))
+  await run(`/fill ${x} -50 ${z} ${x + 2} -50 ${z} minecraft:air`)
+}
+
 async function main() {
   fs.appendFileSync(consoleFile, 'deop BedPlug\n') // a clean start after an earlier run
   await sleep(300)
@@ -3522,7 +3591,8 @@ async function main() {
   await sleep(900)
   check('taking it back takes /time away', !cmds().some(d => d.name === 'time'), cmds().length + ' commands')
 
-  fs.appendFileSync(consoleFile, 'op BedPlug\n')
+  // (No slime comes up from the flat land behind who stands still.)
+  fs.appendFileSync(consoleFile, 'op BedPlug\ngamerule spawn_mobs false\nkill @e[type=slime]\n')
   await sleep(900)
   check('/op adds the operator command', cmds().some(d => d.name === 'setblock-here'), cmds().map(d => d.name).filter(n => !['hello'].includes(n)).length + ' commands')
   r = await run('/setblock-here minecraft:glass')
@@ -3595,6 +3665,9 @@ async function main() {
   if (has('runes')) await runes(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('vats')) await vats(c, run, pack, eye, start)
   if (has('rigging')) await rigging(c, run, pack, eye, start)
+  if (has('tongues')) await tongues(c, run, pack, eye)
+  if (has('almanac')) await almanac(c, run)
+  if (has('survey')) await survey(c, run)
   if (has('bakery')) await care(c, run, cmds)
 
   report()

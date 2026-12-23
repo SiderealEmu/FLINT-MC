@@ -1,0 +1,11 @@
+{
+  "name": "Tongues",
+  "item.phrasebook": "Phrasebook",
+  "block.talking_stone": "Talking Stone",
+  "enchantment.eloquence": "Eloquence",
+  "welcome": "§aWelcome, %s!",
+  "stone_says": "§7The stone says: §fGood day to you!",
+  "in_hand": "In your hand: §b%s",
+  "in_sight": "Before you: §b%s",
+  "biome": "Around you: §b%s"
+}

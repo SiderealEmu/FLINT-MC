@@ -1179,7 +1179,7 @@ pub(crate) mod tests {
         let crate_item = c.block_item(c.block("flint_test:crate").unwrap());
         assert_eq!(super::super::item::ids(&crate_item).2, hashes[0], "its item places it facing north, as it is by default");
         // and its item is listed as vanilla's block items are: no components
-        let body = super::super::item::registry_body();
+        let body = super::super::item::registry_body("en_us");
         let at = body.windows(21).rposition(|w| w == b"flint_test:glow_stone").expect("the item is in the registry") + 21;
         let mut r = Reader::new(&body[at..]);
         assert_eq!(r.i16_le().unwrap(), c.items[block.item].bedrock_id);

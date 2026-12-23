@@ -15,7 +15,7 @@ use crate::plugin::content::{self, BedrockPack};
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -148,22 +148,15 @@ pub struct Shared {
     encrypt_offline: bool,
     /// Pre-built compressed batches sent to every client during spawn.
     item_registry: Vec<u8>,
+    /// The same with the plugins' items called as in other languages than English, once
+    /// somebody spoke them.
+    item_registries: parking_lot::Mutex<BTreeMap<String, Vec<u8>>>,
     biomes: Vec<u8>,
     creative: Vec<u8>,
-    crafting: Vec<u8>,
-    /// The recipe table `crafting` was made from: after a data pack reload changed the
-    /// recipes, joining players get the new table instead.
-    crafting_table: usize,
 }
 
 impl Shared {
     pub fn new(cfg: &Config) -> Self {
-        // Vanilla's items and the plugins' own.
-        let items = super::item::registry_body();
-        let mut item_registry = Vec::with_capacity(items.len() + 8);
-        item_registry.uvar(ITEM_REGISTRY);
-        item_registry.extend_from_slice(&items);
-
         let mut biomes = Vec::new();
         biomes.uvar(BIOME_DEFINITION_LIST);
         biomes.extend_from_slice(&super::biomes::body());
@@ -174,24 +167,44 @@ impl Shared {
         let mut creative = Vec::new();
         creative.uvar(CREATIVE_CONTENT);
         creative.extend_from_slice(&super::item::creative_content());
-        let mut crafting = Vec::new();
-        crafting.uvar(CRAFTING_DATA);
-        let table = super::recipes::table();
-        crafting.extend_from_slice(&table.packet);
+        // (Everybody gets these too: made now, before somebody waits for them.)
+        super::recipes::table();
         Self {
-            crafting_table: table as *const _ as usize,
             oidc,
             encrypt_offline,
-            item_registry: compress_one(&mut d, &item_registry),
+            item_registry: item_registry_in(&mut d, "en_us"),
+            item_registries: Default::default(),
             biomes: compress_one(&mut d, &biomes),
             creative: compress_one(&mut d, &creative),
-            crafting: compress_one(&mut d, &crafting),
         }
+    }
+
+    /// The ItemRegistry batch for a player whose game has this language. (The game takes what
+    /// it is told a plugin's item is called, whether or not it has the plugins' pack.)
+    fn item_registry_in(&self, language: &str) -> Vec<u8> {
+        let named = crate::plugin::content::get().is_some_and(|c| !c.names.is_empty());
+        // (Only for languages the game has: a client may say anything.)
+        let known = || crate::plugin::languages::BEDROCK.iter().any(|l| crate::vanilla::languages::named(l) == language);
+        if language == "en_us" || !named || !known() {
+            return self.item_registry.clone();
+        }
+        let mut made = self.item_registries.lock();
+        made.entry(language.to_string()).or_insert_with(|| item_registry_in(&mut Deflater::new(6), language)).clone()
     }
 }
 
+/// The ItemRegistry packet as a batch: vanilla's items and the plugins' own, called as in a
+/// language.
+fn item_registry_in(d: &mut Deflater, language: &str) -> Vec<u8> {
+    let items = super::item::registry_body(language);
+    let mut packet = Vec::with_capacity(items.len() + 8);
+    packet.uvar(ITEM_REGISTRY);
+    packet.extend_from_slice(&items);
+    compress_one(d, &packet)
+}
+
 /// A full 0xFE batch with one packet, compressed.
-fn compress_one(d: &mut Deflater, packet: &[u8]) -> Vec<u8> {
+pub(super) fn compress_one(d: &mut Deflater, packet: &[u8]) -> Vec<u8> {
     let mut plain = Vec::with_capacity(packet.len() + 5);
     plain.uvar(packet.len() as u32);
     plain.extend_from_slice(packet);
@@ -716,6 +729,7 @@ impl Conn {
                             self.want_join = false;
                             let (tx, rx) = crate::game::post::post();
                             let skin = self.java_skin();
+                            self.say_language();
                             let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, skin, self.profile.clone(), Some(self.link.peer().ip()), tx).await;
                             if let Err(reason) = self.start_game(res, rx) {
                                 self.flush_batch();
@@ -1282,12 +1296,7 @@ impl Conn {
                     self.send_raw_batch(creative);
                     let table = super::recipes::table();
                     self.recipes_sent = table as *const _ as usize;
-                    if self.recipes_sent == self.shared.crafting_table {
-                        let crafting = self.shared.crafting.clone();
-                        self.send_raw_batch(crafting);
-                    } else {
-                        self.send(CRAFTING_DATA, |b| b.extend_from_slice(&table.packet));
-                    }
+                    self.send_raw_batch(table.batch.clone());
                 }
             }
             (Stage::Spawning, SET_LOCAL_PLAYER_AS_INITIALISED) => {
@@ -1657,7 +1666,7 @@ impl Conn {
         // A sub-client shares the item registry its primary player was sent (Mojang's server
         // sends it once per connection).
         if self.split.sub == 0 {
-            let reg = self.shared.item_registry.clone();
+            let reg = self.shared.item_registry_in(&self.language());
             self.send_raw_batch(reg);
         }
         let bio = self.shared.biomes.clone();
@@ -1725,6 +1734,16 @@ impl Conn {
     }
 
     // ---------- this player's skin, for Java viewers ----------
+
+    /// The language of this player's game, as `vanilla::languages` names it.
+    fn language(&self) -> String {
+        crate::vanilla::languages::named(&self.tune.tuner.device.language)
+    }
+
+    /// Tell the game which language this player speaks, before it joins.
+    fn say_language(&self) {
+        self.game.send(ToGame::Speaks { uuid: self.uuid, language: self.language() });
+    }
 
     /// The profile properties this player joins with: its skin as Java clients take it,
     /// when that was signed before, else nothing (Java clients then draw a default skin
@@ -3117,7 +3136,7 @@ impl Conn {
                 let table = super::recipes::table();
                 if self.recipes_sent != table as *const _ as usize {
                     self.recipes_sent = table as *const _ as usize;
-                    self.send(CRAFTING_DATA, |b| b.extend_from_slice(&table.packet));
+                    self.send_raw_batch(table.batch.clone());
                 }
             }
             // A plugin's form: the game lays it out from JSON and answers with its number.

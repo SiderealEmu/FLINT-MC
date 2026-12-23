@@ -405,6 +405,11 @@ pub struct PluginsConfig {
     pub max_memory_mb: u32,
     /// A plugin call running longer than this (ms) is stopped and the plugin disabled.
     pub timeout_ms: u32,
+    /// How many of the plugins' jobs (work they do beside the game) run at once. 0: half as many
+    /// as the machine has cores.
+    pub job_threads: u32,
+    /// How long one job may take (s).
+    pub job_seconds: u32,
     /// Players must take the resource pack built from plugin items to join (otherwise
     /// they may decline it and see those items without their pictures).
     pub require_pack: bool,
@@ -429,6 +434,8 @@ impl Default for PluginsConfig {
             folder: "plugins".into(),
             max_memory_mb: 64,
             timeout_ms: 1000,
+            job_threads: 0,
+            job_seconds: 60,
             require_pack: false,
             java_pack_url: String::new(),
             database_max_mb: 256,
@@ -821,6 +828,11 @@ max_memory_mb = 64
 # A plugin call that runs longer than this many milliseconds is stopped and the plugin
 # switched off.
 timeout_ms = 1000
+# Plugins can do long work (drawing a map, searching the world) on other cores while the game
+# goes on. How many of these jobs run at once (0: half as many as the machine has cores), and
+# how many seconds one may take. The game comes first when the machine is busy.
+job_threads = 0
+job_seconds = 60
 # Plugins can add items of their own. Flint builds a resource pack from them for each
 # edition and sends it to players as they join, so nobody installs anything. A player may
 # decline the pack and still play (the items then show without their pictures); set this

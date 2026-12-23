@@ -41,6 +41,7 @@ use super::in_hand;
 use super::liquids;
 use super::mobs::{self, OwnMob};
 use super::models::{self, Model};
+use super::languages::{Line, Names};
 use super::pack_files::{self, Extra};
 use super::player_moves::{self, Move};
 use super::skins::{self, OwnSkin};
@@ -399,6 +400,8 @@ pub struct Registry {
     /// By id.
     moves: Vec<Move>,
     skins: Vec<OwnSkin>,
+    /// The names of all this in the languages the plugins have them in.
+    pub names: Names,
     /// What turns up in each biome with the plugins' mobs among it, once it was asked for.
     own_spawns: OnceLock<Option<Vec<Settings>>>,
     mob_settings: crate::world::dimtype::PerType<Biomes>,
@@ -904,6 +907,8 @@ pub struct Declared {
     /// For people who are no players (`plugin::skins`).
     pub skins: Vec<(String, super::CustomSkin)>,
     pub look: Vec<(String, super::LookSetting)>,
+    /// What each plugin says in several languages (`plugin::languages`).
+    pub languages: Vec<(String, Arc<super::languages::Texts>)>,
 }
 
 /// What the plugins declared with everything wrong left out, in the order the server
@@ -924,6 +929,7 @@ pub struct Checked {
     moves: Vec<Move>,
     /// By id.
     skins: Vec<OwnSkin>,
+    translated: Names,
     /// What there was no room for, for the owner.
     pub left_out: Vec<String>,
 }
@@ -1230,7 +1236,7 @@ pub fn check(mut declared: Declared) -> Checked {
     });
     let sounds = sounds::check(declared.sounds, &mut left_out);
     let skins = skins::check(declared.skins, &mut left_out);
-    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, extra, moves, skins, left_out }
+    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, extra, moves, skins, translated: Names::new(declared.languages), left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
@@ -1306,6 +1312,7 @@ impl Checked {
             && self.extra.is_empty()
             && self.moves.is_empty()
             && self.skins.is_empty()
+            && self.translated.is_empty()
     }
 
     /// Every plugin item (the blocks' items too) and how many fit in a slot.
@@ -1445,7 +1452,7 @@ impl Registry {
             return None;
         }
         let only_biomes = checked.adds_nothing();
-        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, extra, moves, skins, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, extra, moves, skins, translated, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -1653,8 +1660,8 @@ impl Registry {
             }
         }
         let mut reg = Registry {
-            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &skins, on_screen, &extra.java),
-            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &categories, &moves, &super::biome_looks::own(), &extra.bedrock),
+            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &skins, on_screen, &translated, &extra.java),
+            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &categories, &moves, &super::biome_looks::own(), &translated, &extra.bedrock),
             carrier,
             items,
             categories,
@@ -1667,6 +1674,7 @@ impl Registry {
             extra: extra.packed(),
             moves,
             skins,
+            names: translated,
             own_spawns: OnceLock::new(),
             mob_settings: crate::world::dimtype::PerType::new(),
             by_id,
@@ -1870,6 +1878,11 @@ impl Registry {
     /// A plugin block's loot table by the table's name (`gems:blocks/ruby_block`).
     pub fn loot_table(&self, name: &str) -> Option<Arc<serde_json::Value>> {
         self.loot.get(name).cloned()
+    }
+
+    /// The names of the plugin blocks' loot tables, in no order.
+    pub fn loot_tables(&self) -> impl Iterator<Item = &str> {
+        self.loot.keys().map(String::as_str)
     }
 
     /// A plugin block's loot table in the data pack's form: what vanilla would have in
@@ -2360,6 +2373,7 @@ fn java_pack(
     own_mobs: &[OwnMob],
     own_skins: &[OwnSkin],
     on_screen: bool,
+    names: &Names,
     own_files: &BTreeMap<String, Vec<u8>>,
 ) -> JavaPack {
     let format = crate::java::RESOURCE_PACK_FORMAT;
@@ -2666,6 +2680,7 @@ fn java_pack(
         zip.file("assets/minecraft/font/default.json", &font);
         zip.file("assets/minecraft/font/uniform.json", &font);
     }
+    names.java_files(&mut zip);
     for (path, data) in pack_files::beside("Java", own_files, zip.files()) {
         zip.file(path, data);
     }
@@ -2733,13 +2748,13 @@ fn bedrock_pack(
     categories: &[Category],
     moves: &[Move],
     biomes: &[super::biome_looks::OwnBiome],
+    names: &Names,
     own_files: &BTreeMap<String, Vec<u8>>,
 ) -> BedrockPack {
-    let mut lang = String::new();
     // (A plugin has the same name in every tab.)
-    for (key, display) in categories.iter().map(|c| (&c.key, &c.display)).collect::<BTreeMap<_, _>>() {
-        lang.push_str(&format!("{key}={display}\n"));
-    }
+    let of_plugins = categories.iter().map(|c| (&c.key, &c.display)).collect::<BTreeMap<_, _>>();
+    let mut lang: Vec<(String, Line, String)> =
+        of_plugins.into_iter().map(|(key, display)| (key.clone(), Line::Plugin(split(key).0.to_string()), display.clone())).collect();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     // `sounds.json`: the blocks' and the biomes' part of it.
     let mut heard = serde_json::Value::Null;
@@ -2748,7 +2763,8 @@ fn bedrock_pack(
         let Some(art) = art else { continue };
         let (ns, name) = split(&it.id);
         atlas.insert(it.icon.clone(), serde_json::json!({ "textures": format!("textures/items/{ns}/{name}") }));
-        lang.push_str(&format!("item.{}.name={}\n", it.id, it.display));
+        let key = super::languages::key(if it.block.is_some() && !it.bucket { "block" } else { "item" }, &it.id);
+        lang.push((format!("item.{}.name", it.id), Line::Thing(key), it.display.clone()));
         files.push((format!("textures/items/{ns}/{name}.png"), art.icon.to_vec()));
         let worn = art.worn.map(|w| (format!("textures/models/armor/{}", it.icon), w));
         if let Some((path, w)) = &worn {
@@ -2810,7 +2826,7 @@ fn bedrock_pack(
             }
             let sound = if b.sounds.is_some() { b.id.as_str() } else { bedrock_sound(b) };
             sounds.insert(b.id.clone(), serde_json::json!({ "sound": sound }));
-            lang.push_str(&format!("tile.{}.name={}\n", b.id, b.display));
+            lang.push((format!("tile.{}.name", b.id), Line::Thing(super::languages::key("block", &b.id)), b.display.clone()));
         }
         // The geometry of blocks that are not drawn as a cube, once for all that share it,
         // and the pictures of the models among it.
@@ -2924,7 +2940,7 @@ fn bedrock_pack(
     }
     sounds::bedrock_files(added_sounds, &mut files);
     player_moves::bedrock_files(moves, &mut files);
-    files.push(("texts/en_US.lang".into(), lang.into_bytes()));
+    names.bedrock_files(&lang, &mut files);
     let made = files.iter().map(|(path, _)| path.clone()).collect();
     files.extend(pack_files::beside("Bedrock", own_files, &made).into_iter().map(|(path, data)| (path.clone(), data.clone())));
     BedrockPack::seal("Flint plugin content", "What this server's plugins add", &files)
@@ -3314,7 +3330,7 @@ pub mod tests {
         InTest(())
     }
 
-    fn item(name: &str, shown: &str) -> CustomItem {
+    pub fn item(name: &str, shown: &str) -> CustomItem {
         CustomItem {
             name: name.into(),
             display_name: shown.into(),

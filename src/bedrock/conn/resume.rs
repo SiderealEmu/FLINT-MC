@@ -270,6 +270,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: Resume, rx: mpsc::Rec
     resume_game.id = rec.entity_id;
     let (tx, events) = crate::game::post::post();
     let skin = c.java_skin();
+    c.say_language();
     let join = c.game.join_as(c.uuid, c.name.clone(), Edition::Bedrock, skin, c.profile.clone(), None, Some(peer.ip()), Some(resume_game), tx).await;
     let ok = match join {
         Ok(join) => c.resume_game(join, events, &rec),
@@ -347,6 +348,7 @@ impl Conn {
         let resume_game = Resume { id: rec.entity_id, sprinting: rec.sprinting, sneaking: rec.sneaking };
         let (tx, events) = crate::game::post::post();
         let skin = sub.java_skin();
+        sub.say_language();
         let join = sub.game.join_as(sub.uuid, sub.name.clone(), Edition::Bedrock, skin, sub.profile.clone(), None, Some(sub.link.peer().ip()), Some(resume_game), tx).await;
         let ok = match join {
             Ok(join) => sub.resume_game(join, events, rec),

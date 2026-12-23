@@ -110,8 +110,7 @@ fn spawn_jockey(m: &mut Mob, cx: &mut Cx, group: &mut Group) {
         (rider.yaw, rider.head_yaw, rider.body_yaw) = (m.yaw, m.yaw, m.yaw);
         // `ZombieGroupData(getSpawnAsBabyOdds(random), false)`: rolled with the level's random.
         let mut riders = Group { started: true, baby: m.rng.float() < 0.05, flag: false, ..Group::default() };
-        let b = rider.b;
-        b.finalize_spawn(&mut rider, cx, &mut riders);
+        m.finalize_other(&mut rider, cx, &mut riders);
         rider.set_item(slot::MAINHAND, ItemStack::new(FUNGUS_ON_A_STICK.id(), 1));
         m.jockey = Some(Jockey::Carry(Box::new(rider)));
         m.set_item(slot::SADDLE, ItemStack::new(SADDLE.id(), 1));
@@ -121,8 +120,7 @@ fn spawn_jockey(m: &mut Mob, cx: &mut Cx, group: &mut Group) {
         let mut rider = Mob::new(ty::STRIDER, 0, m.pos, SpawnReason::Jockey);
         (rider.yaw, rider.head_yaw, rider.body_yaw) = (m.yaw, m.yaw, m.yaw);
         rider.set_baby_age(-24000);
-        let b = rider.b;
-        b.finalize_spawn(&mut rider, cx, &mut Group::default());
+        m.finalize_other(&mut rider, cx, &mut Group::default());
         m.jockey = Some(Jockey::Carry(Box::new(rider)));
         *group = Group::ageable(true, 0.0);
     } else {

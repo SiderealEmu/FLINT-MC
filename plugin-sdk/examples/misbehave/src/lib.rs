@@ -12,6 +12,9 @@
 //!   connection, and replies with what it got.
 //! - `/files`: writes a file in its data folder and reads it back.
 //! - `/badcmd`: tries to register commands with invalid names.
+//! - `/work <job>`: has a job done: `sum` counts to 100, `spin` never ends, `hog` and `crash` do
+//!   what the commands do, `reach` tries what only the plugin itself can do.
+//! - `/quit <number>`: cancels a job.
 //!
 //! Asked `back` by another plugin, it asks that one something in turn; asked `slow <ms>`, it takes
 //! that long for its answer, `spin` never ends, and `crash` panics.
@@ -23,13 +26,13 @@ struct Misbehave;
 
 impl Plugin for Misbehave {
     fn enable() -> Result<Self, String> {
-        for name in ["spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order", "orders"] {
+        for name in ["spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order", "orders", "work", "quit"] {
             Command::new(name).register()?;
         }
         Ok(Misbehave)
     }
 
-    fn on_command(&mut self, _sender: CommandSender, command: String, _args: Vec<String>) -> Outcome {
+    fn on_command(&mut self, _sender: CommandSender, command: String, args: Vec<String>) -> Outcome {
         match command.as_str() {
             "spin" => {
                 let mut n = 0u64;
@@ -82,8 +85,46 @@ impl Plugin for Misbehave {
                 bad.extend(nodes.iter().filter(|n| Command::new("perm-test").permission(n).register().is_ok()).map(|n| format!("command node {n:?}")));
                 server::reply(&if bad.is_empty() { "all refused".to_string() } else { format!("accepted {}", bad.join(" ")) });
             }
+            "work" => server::reply(&format!("{:?}", server::start_job(args.first().map_or("", String::as_str), &[100]))),
+            "quit" => server::reply(&format!("{}", args.first().is_some_and(|n| server::cancel_job(n.parse().unwrap_or(0))))),
             _ => return Outcome::Cancel,
         }
+        Outcome::Allow
+    }
+
+    fn run_job(name: String, input: Vec<u8>) -> Result<Vec<u8>, String> {
+        match name.as_str() {
+            "sum" => {
+                server::job_progress(b"half way")?;
+                Ok((1..=input[0] as u32).sum::<u32>().to_string().into_bytes())
+            }
+            "spin" => loop {
+                std::hint::black_box(&name);
+            },
+            "hog" => Ok(vec![1u8; 1 << 30]),
+            "crash" => panic!("on purpose"),
+            "reach" => {
+                let tried = [
+                    server::start_job("sum", &input).map(|_| ()),
+                    server::storage_set("a", "b"),
+                    Command::new("again").register(),
+                    server::set_block(BlockPos { dimension: Dimension::Overworld, x: 0, y: 0, z: 0 }, "minecraft:stone"),
+                ];
+                let players = server::online_players().len();
+                std::fs::write("/job.txt", "was here").map_err(|e| e.to_string())?;
+                Ok(format!("{} of {} allowed, {players} players", tried.iter().filter(|t| t.is_ok()).count(), tried.len()).into_bytes())
+            }
+            _ => Err(format!("what is {name}?")),
+        }
+    }
+
+    fn on_job_progress(&mut self, job: u32, name: String, data: Vec<u8>) -> Outcome {
+        server::broadcast(&format!("{job} {name}: {}", String::from_utf8_lossy(&data)));
+        Outcome::Allow
+    }
+
+    fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) -> Outcome {
+        server::broadcast(&format!("{job} {name} is done: {:?}", end.map(|d| String::from_utf8_lossy(&d).into_owned())));
         Outcome::Allow
     }
 

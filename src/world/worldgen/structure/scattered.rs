@@ -797,7 +797,7 @@ pub fn structure_mob(id: &str, p: P) -> Compound {
     c.insert("Pos", Tag::List(6, vec![Tag::Double(p.x as f64 + 0.5), Tag::Double(p.y as f64), Tag::Double(p.z as f64 + 0.5)]));
     c.insert("Rotation", Tag::List(5, vec![Tag::Float(0.0), Tag::Float(0.0)]));
     c.insert("PersistenceRequired", Tag::Byte(1));
-    c.insert("SpawnReason", Tag::String("structure".into()));
+    c.insert(super::FINALIZE, Tag::Byte(1));
     c
 }
 

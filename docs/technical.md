@@ -39,6 +39,11 @@ what it sends.
   plus packed indices, so a typical section takes about 2 KB instead of 8 KB, and the Java
   encoding is mostly a copy. Chunks load lazily from the region files and unload once no
   player is near. Terrain that does not exist on disk is one shared, copy-on-write template.
+- **Tables that never change are one block of memory.** The names of vanilla's 10,000 data
+  files and the game's texts are needed all the time but never change. Instead of a hash map
+  with three allocations for each entry, each table is one block with all names and values
+  one after the other, and a row of numbers that says where an entry begins
+  ([`src/data/frozen.rs`](../src/data/frozen.rs)). What only loading needs is thrown away.
 - **Chunks that stay in use are kept in small cubes.** The chunks near players are read all
   the time, so they cannot be compressed. In vanilla's form every block of a section takes as
   many bits as the rarest block needs. But land comes in lumps, so Flint cuts these sections
@@ -208,6 +213,8 @@ what it sends.
   from is called off about once a second (`world::view`, `Pipeline::tidy`). Chunks that
   features already wrote into are kept half-made, so the terrain is the same whether or not
   someone turned back. They are saved half-made too, as in vanilla, and gone on with after a restart.
+  The animals of new land and the mobs of structures get their looks and gear when they join the game,
+  thrown with vanilla's dice for that chunk (`Rng::land`), so the same seed has the same black cat.
 - The game never stands still for a chunk
   ([`src/game/sim/land.rs`](../src/game/sim/land.rs),
   [`src/world/ready.rs`](../src/world/ready.rs)). Vanilla's server thread waits when something
@@ -1379,6 +1386,8 @@ enabled = true
 folder = "plugins"
 max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped (what the server does for it in between, such as commands, may take 20 times as long)
+job_threads = 0           # plugins' jobs that run at once beside the game (0: half as many as there are cores)
+job_seconds = 60          # longest one of them may take
 require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
 watch = false             # true: load the plugins again when a file in the folder changes (for whoever writes one)
@@ -1944,6 +1953,8 @@ identity, so a login naming a player who is already on the console is taken as a
   `LIVED=1500` lets a village be raided and a dragon met first, `FIRST=flint` begins with Flint's world.
 - **Old land beside new.** [`tools/parity/seam.py`](../tools/parity/seam.py) lets vanilla and Flint go on
   with a world an older server made, over its edge, and compares every block and biome.
+- **Who lives where.** [`tools/parity/dwellers.py`](../tools/parity/dwellers.py) has vanilla and Flint make
+  the land around each kind of structure from one seed and compares every chest, spawner, animal and guard.
 - **Maps.** [`tools/parity/map_fuzz.py`](../tools/parity/map_fuzz.py) gives two players the same map over
   random land on both servers and compares every dot and marker each of them is shown.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two

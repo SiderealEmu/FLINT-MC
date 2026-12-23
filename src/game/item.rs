@@ -436,8 +436,13 @@ impl ItemStack {
                 let Some(id) = component_id(name) else { continue };
                 let mut body = Vec::new();
                 // (Under what a plugin says of its item comes what the stack itself says.)
-                let lines = if name == "lore" { crate::plugin::traits::with_lines(self, v) } else { None };
-                if encode_component(name, lines.as_ref().unwrap_or(v), &mut body) {
+                // Its name goes out for each game to show in its own language.
+                let shown = match name {
+                    "lore" => crate::plugin::traits::with_lines(self, v),
+                    "item_name" => crate::plugin::content::get().and_then(|c| c.java_name(self, v)),
+                    _ => None,
+                };
+                if encode_component(name, shown.as_ref().unwrap_or(v), &mut body) {
                     added.push((id, body));
                 }
             }
@@ -467,6 +472,9 @@ impl ItemStack {
         // A plugin item comes back with what Flint tells clients about it: that is the
         // plugin's to say, not the stack's.
         crate::plugin::traits::without_lines(&mut s);
+        if let Some(c) = crate::plugin::content::get() {
+            c.without_java_name(&mut s);
+        }
         for (id, body) in s.plugin_components() {
             let Some(name) = component_name(*id as i32) else { continue };
             let mut now = Vec::new();

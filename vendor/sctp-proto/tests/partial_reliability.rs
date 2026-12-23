@@ -267,12 +267,15 @@ fn run(reorder: bool) {
             transmissions[2].clone(),
         );
     }
+    // Two small messages are acknowledged when the timer says so.
+    b.assoc.handle_timeout(base + Duration::from_millis(250));
+    sacks.extend(b.drain(base + Duration::from_millis(250)));
     assert!(!sacks.is_empty(), "initial data must generate SACK");
     for p in sacks {
-        println!("110ms A receives {:?}", chunks(&p));
-        a.receive(base + Duration::from_millis(110), b.addr, p);
+        println!("310ms A receives {:?}", chunks(&p));
+        a.receive(base + Duration::from_millis(310), b.addr, p);
     }
-    let forwards = a.drain(base + Duration::from_millis(110));
+    let forwards = a.drain(base + Duration::from_millis(310));
     assert!(
         !forwards
             .iter()
@@ -280,16 +283,16 @@ fn run(reorder: bool) {
         "original DATA remains in flight until recovery is needed"
     );
     for p in forwards {
-        println!("160ms B receives {:?}", chunks(&p));
-        b.receive(base + Duration::from_millis(160), a.addr, p);
+        println!("360ms B receives {:?}", chunks(&p));
+        b.receive(base + Duration::from_millis(360), a.addr, p);
     }
     if reorder {
         println!(
-            "170ms B receives delayed original DATA {:?}",
+            "370ms B receives delayed original DATA {:?}",
             chunks(&transmissions[2])
         );
         b.receive(
-            base + Duration::from_millis(170),
+            base + Duration::from_millis(370),
             a.addr,
             transmissions[2].clone(),
         );

@@ -15,6 +15,7 @@ use crate::game::ItemStack;
 use crate::game::recipe::{Ing, Kind, Station, dye_color, recipes};
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, Put, Reader};
+use crate::net::deflate::Deflater;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
@@ -26,8 +27,9 @@ const MAX_VARIANTS: usize = 500;
 const MAX_MIXES: usize = 32;
 
 pub struct Table {
-    /// The CraftingData packet body.
-    pub packet: Vec<u8>,
+    /// The CraftingData packet as a batch, compressed (a tenth of it), as all joining players
+    /// get it.
+    pub batch: Vec<u8>,
     /// Network id - 1 -> Java recipe index.
     net: Vec<u16>,
 }
@@ -534,6 +536,7 @@ fn build() -> Table {
         }
     }
     let mut p = Vec::with_capacity(shaped.len() + shapeless.len() + 4096);
+    p.uvar(super::packets::CRAFTING_DATA);
     p.uvar(n_shaped);
     p.extend_from_slice(&shaped);
     p.uvar(n_shapeless);
@@ -565,7 +568,8 @@ fn build() -> Table {
         bld.dropped,
         p.len()
     );
-    Table { packet: p, net: bld.net }
+    bld.net.shrink_to_fit();
+    Table { batch: super::conn::compress_one(&mut Deflater::new(9), &p), net: bld.net }
 }
 
 #[cfg(test)]
@@ -575,14 +579,14 @@ mod tests {
     #[test]
     fn crafting_data() {
         let t = table();
-        eprintln!("{} bedrock recipes, {} bytes", t.net.len(), t.packet.len());
+        eprintln!("{} bedrock recipes, {} bytes", t.net.len(), t.batch.len());
         assert!(t.net.len() > 1500, "{} recipes", t.net.len());
         let r = recipes();
         let planks = r.by_key["minecraft:crafting_table"];
         assert!(t.net.contains(&planks));
         // The crafting table uses the planks tag rather than one entry per wood.
         assert_eq!(t.net.iter().filter(|&&x| x == planks).count(), 1);
-        assert!(t.packet.len() > 50_000);
+        assert!(t.batch.len() > 20_000);
     }
 
     #[test]

@@ -80,6 +80,9 @@ pub struct Device {
     /// `CurrentInputMode` (-1: not said).
     pub input_mode: i32,
     pub game_version: String,
+    /// `LanguageCode`, the game's language, as `vanilla::languages` names it.
+    #[serde(default)]
+    pub language: String,
 }
 
 impl Device {
@@ -90,7 +93,7 @@ impl Device {
 
     /// A Bedrock client that told us nothing.
     pub fn unknown() -> Self {
-        Self { java: false, os: -1, model: String::new(), memory_tier: -1, max_view: 0, ui_profile: -1, graphics_mode: -1, platform_type: -1, input_mode: -1, game_version: String::new() }
+        Self { java: false, os: -1, model: String::new(), memory_tier: -1, max_view: 0, ui_profile: -1, graphics_mode: -1, platform_type: -1, input_mode: -1, game_version: String::new(), language: String::new() }
     }
 
     pub fn os_name(&self) -> &'static str {

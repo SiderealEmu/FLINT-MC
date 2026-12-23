@@ -67,7 +67,7 @@ mod scores;
 pub(in crate::game::sim) use holder::{Holder, Holders};
 pub(in crate::game::sim) use scoreboard::{Objective, Team};
 pub(in crate::game::sim) use scores::{READ_ONLY, valid_criteria};
-mod select;
+pub(super) mod select;
 pub(in crate::game::sim) use select::mob_name;
 pub(in crate::game) use functions::template as macro_template;
 pub(in crate::game) use lootworld::{copy_data, loot_float, loot_int};

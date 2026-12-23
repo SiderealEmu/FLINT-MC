@@ -4,6 +4,7 @@
 
 use super::super::biome::BiomeId;
 use super::super::rand::Random;
+use super::super::structure::FINALIZE;
 use super::super::layers::Values;
 use super::super::terrain::Proto;
 use crate::data::reloaded::Reloaded;
@@ -739,7 +740,13 @@ impl<'a> Region<'a> {
         if p.y >= ch.min_y && p.y < ch.min_y + ch.height {
             let i = ch.idx(lx, p.y, lz) as u32;
             if has_block_entity(s) {
-                ch.extra.block_entities.insert(i, None);
+                // One that is there stays when its block only changes (a ruined portal's chest
+                // that water flows into keeps its loot).
+                let ty = crate::data::block_entities::of_block(block_name(s)).map(crate::data::block_entities::full_id);
+                let same = |d: &crate::nbt::Compound| d.str("id").is_some() && d.str("id") == ty.as_deref();
+                if !ch.extra.block_entities.get(&i).is_some_and(|e| e.as_ref().is_some_and(same)) {
+                    ch.extra.block_entities.insert(i, None);
+                }
             } else if old.is_some_and(has_block_entity) {
                 ch.extra.block_entities.remove(&i);
             }
@@ -814,8 +821,12 @@ impl<'a> Region<'a> {
         ch.extra.block_ticks.iter().any(|&(at, s, _)| at == i && block_of(s) == block)
     }
 
-    /// `addFreshEntity`: the entity goes into the chunk its position is in.
-    pub fn add_entity(&mut self, e: crate::nbt::Compound) {
+    /// `addFreshEntity`: the entity goes into the chunk its position is in. One that is still to
+    /// get its looks and gear takes along the random vanilla throws for them here.
+    pub fn add_entity(&mut self, mut e: crate::nbt::Compound) {
+        if let Some(t) = e.get_mut(FINALIZE) {
+            *t = crate::nbt::Tag::LongArray(self.random.state());
+        }
         let pos: Vec<f64> = e.list("Pos").map(|l| l.iter().filter_map(|t| t.as_f64()).collect()).unwrap_or_default();
         if pos.len() == 3 {
             let (x, z) = (pos[0].floor() as i32, pos[2].floor() as i32);
@@ -1298,5 +1309,44 @@ mod jset_tests {
         }
         eprintln!("{} sets, {bad} differ, {trees} tree bins", lines.len() / 2);
         assert_eq!(bad, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nbt::{Compound, Tag};
+
+    /// Water that flows into a ruined portal's chest leaves its loot alone; another block does not.
+    #[test]
+    fn a_changed_block_keeps_its_data() {
+        let mut protos: Vec<Proto> = (0..9).map(|i| Proto::new(i % 3 - 1, i / 3 - 1, 0, 64)).collect();
+        protos.iter_mut().for_each(Proto::prime);
+        let mut w = Region {
+            chunks: protos.iter_mut().collect(),
+            cx: 0,
+            cz: 0,
+            r: 1,
+            min_y: 0,
+            height: 64,
+            sea_level: 32,
+            seed: 0,
+            anchors: super::super::super::df::Anchors { min_y: 0, height: 64, sea_level: 32 },
+            random: Random::legacy(0),
+            frozen_wg: None,
+            log: None,
+        };
+        let p = P::new(3, 10, 5);
+        let chest = |wet: &str| with_prop(default_state("chest"), "waterlogged", wet);
+        w.set2(p, chest("false"));
+        w.set_block_entity(p, Compound(vec![("id".into(), Tag::String("minecraft:chest".into())), ("LootTable".into(), Tag::String("minecraft:chests/ruined_portal".into()))]));
+        let i = w.chunks[4].idx(3, 10, 5) as u32;
+        let loot = |w: &Region| w.chunks[4].extra.block_entities.get(&i).cloned().map(|e| e.is_some_and(|e| e.str("LootTable").is_some()));
+        w.set2(p, chest("true"));
+        assert_eq!(loot(&w), Some(true));
+        w.set2(p, default_state("barrel"));
+        assert_eq!(loot(&w), Some(false), "a new barrel");
+        w.set2(p, default_state("stone"));
+        assert_eq!(loot(&w), None);
     }
 }

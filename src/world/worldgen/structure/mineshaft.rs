@@ -756,6 +756,7 @@ impl MPiece {
             c.insert("id", Tag::String("minecraft:chest_minecart".into()));
             c.insert("Pos", Tag::List(6, vec![Tag::Double(p.x as f64 + 0.5), Tag::Double(p.y as f64 + 0.5), Tag::Double(p.z as f64 + 0.5)]));
             c.insert("LootTable", Tag::String("minecraft:chests/abandoned_mineshaft".into()));
+            c.insert("HasTicked", Tag::Byte(1)); // (which says that it has not)
             c.insert("LootTableSeed", Tag::Long(r.next_long()));
             w.add_entity(c);
             return true;

@@ -24,7 +24,7 @@ pub(super) fn forget() {
 
 /// What the files were read with: another one of these, and they have to be read again.
 #[derive(Clone, Copy, PartialEq)]
-struct Age {
+pub struct Age {
     packs: u64,
     tags: u64,
     /// The plugins' changes to loot, and what else plugins added (fixed while a server runs).
@@ -33,7 +33,7 @@ struct Age {
 }
 
 impl Age {
-    fn now() -> Age {
+    pub fn now() -> Age {
         Age {
             packs: PACKS.load(Ordering::Acquire),
             tags: items::overlay_load(),

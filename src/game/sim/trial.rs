@@ -611,7 +611,7 @@ impl Sim {
         (m.yaw, m.head_yaw, m.body_yaw, m.old_yaw, m.pitch) = (yaw, yaw, yaw, yaw, 0.0);
         if t.is_a(mob::types_gen::base::MOB) {
             let mut cx = env.cx(&region, &scene, &mut out);
-            if !spawn::spawn_obstruction_ok(&m, &cx, &[]) {
+            if !spawn::spawn_obstruction_ok(&m, &cx, Some(&[])) {
                 return None;
             }
             if data.only_id() {

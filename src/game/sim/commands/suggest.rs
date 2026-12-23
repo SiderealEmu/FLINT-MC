@@ -125,7 +125,7 @@ impl Sim {
             ("advancement", "criterion") => {
                 let Some(id) = a.str("advancement") else { return true };
                 let list = &self.cmd.adv.tree.list;
-                b.words(list.iter().filter(|x| x.id == id).flat_map(|x| &x.criteria));
+                b.words(list.iter().filter(|x| *x.id == *id).flat_map(|x| &x.criteria));
             }
             ("attribute", "id") => b.ids(self.suggested_modifiers(a, src)),
             ("bossbar", _) => b.ids(self.cmd.bars.bars.iter().map(|x| &x.id)),

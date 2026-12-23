@@ -14,6 +14,7 @@ pub mod start_files;
 pub mod entity_tags;
 pub mod reloaded;
 pub mod entry_check;
+pub mod frozen;
 #[rustfmt::skip]
 mod items_gen;
 #[rustfmt::skip]

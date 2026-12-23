@@ -363,7 +363,7 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
         let name = strip(t.as_compound().map_or_else(|| t.as_str(), |c| c.str("id")).unwrap_or(""));
         let lang = crate::text::lang();
         if let Some(text) = lang.get(&format!("block.minecraft.{name}")).or_else(|| lang.get(&format!("item.minecraft.{name}"))) {
-            c.insert("ColorID", Tag::String(text.clone()));
+            c.insert("ColorID", Tag::String(text.into()));
         }
     }
     if let Some(cost) = s.component("repair_cost").and_then(Tag::as_i64) {
@@ -635,8 +635,8 @@ pub fn read_instance(r: &mut Reader) -> DResult<(ItemStack, i32)> {
 // ---------- plugin items ----------
 
 /// The body of the ItemRegistry packet: vanilla's items as Bedrock Dedicated Server sends
-/// them, then the plugins' own.
-pub fn registry_body() -> Vec<u8> {
+/// them, then the plugins' own, called as in a language (`de_de`).
+pub fn registry_body(language: &str) -> Vec<u8> {
     let vanilla = crate::data::BEDROCK_ITEM_REGISTRY;
     let Some(c) = content::get() else { return vanilla.to_vec() };
     let mut r = Reader::new(vanilla);
@@ -645,7 +645,7 @@ pub fn registry_body() -> Vec<u8> {
     b.uvar(count + c.items.len() as u32);
     b.bytes(r.rest());
     for it in &c.items {
-        registry_entry(&mut b, it);
+        registry_entry(&mut b, it, &c.item_name(it, language));
     }
     b
 }
@@ -657,7 +657,7 @@ pub fn registry_body() -> Vec<u8> {
 /// (A plant's or a door's item is a flat picture, and one of its own: see `placer`. So is that of
 /// a block that burns or goes into a composter, which looks like its block all the same, as
 /// `minecraft:shelf_mushroom` does.)
-fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
+fn registry_entry(b: &mut Vec<u8>, it: &content::Item, name: &str) {
     if it.is_of_block() {
         b.str(&it.id);
         b.i16_le(it.bedrock_id);
@@ -715,7 +715,7 @@ fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
     comps.insert("item_tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
     // The name itself rather than a translation key, so it also reads right for a
     // player who skipped the resource pack.
-    comps.insert("minecraft:display_name", value(Tag::String(it.display.clone())));
+    comps.insert("minecraft:display_name", value(Tag::String(name.to_string())));
     if it.handheld {
         comps.insert("minecraft:hand_equipped", value(flag(true)));
     }
@@ -1110,7 +1110,7 @@ pub(crate) mod tests {
     /// `custom_blocks::tests::fields_are_of_the_kind_the_servers_own_are`). Returns what the
     /// server's list has none of, with the kinds.
     pub(crate) fn plugin_items_are_written_as_vanillas() -> Vec<(String, u8)> {
-        let (ours, vanilla) = (kinds(&registry_body()), kinds(crate::data::BEDROCK_ITEM_REGISTRY));
+        let (ours, vanilla) = (kinds(&registry_body("en_us")), kinds(crate::data::BEDROCK_ITEM_REGISTRY));
         // (Ours holds vanilla's as well, so a field of two kinds has stopped it already.)
         ours.into_iter().filter(|(path, _)| !vanilla.contains_key(path)).collect()
     }
@@ -1226,7 +1226,7 @@ pub(crate) mod tests {
     fn a_plugin_item_is_a_component_item_in_the_registry() {
         let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, plant: false, bucket: false, glint: true, bedrock_id: 890, icon: "flint_gems_wand".into(), block: None, uses: None, java: Vec::new(), behaviour: String::new() };
         let mut b = Vec::new();
-        registry_entry(&mut b, &wand);
+        registry_entry(&mut b, &wand, &wand.display);
         let mut r = Reader::new(&b);
         assert_eq!(r.str(64).unwrap(), "gems:wand");
         assert_eq!(r.i16_le().unwrap(), 890);
@@ -1255,7 +1255,7 @@ pub(crate) mod tests {
         // A plain item says nothing about the hand, the glint or its stack size.
         let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, plant: false, bucket: false, glint: false, bedrock_id: 889, icon: "flint_gems_ruby".into(), block: None, uses: None, java: Vec::new(), behaviour: String::new() };
         let (mut b, mut got) = (Vec::new(), Vec::new());
-        registry_entry(&mut b, &ruby);
+        registry_entry(&mut b, &ruby, &ruby.display);
         let mut r = Reader::new(&b);
         (r.str(64).unwrap(), r.i16_le().unwrap(), r.bool().unwrap(), r.zz32().unwrap(), r.u8().unwrap(), r.str(8).unwrap());
         walk(&mut r, 10, "", &mut got);
@@ -1276,7 +1276,7 @@ pub(crate) mod tests {
         let uses = Some(crate::plugin::item_uses::build_of_block(&burns, 1));
         let planks = content::Item { id: "gems:planks".into(), display: "Planks".into(), max_stack: 64, handheld: false, plant: false, bucket: false, glint: false, bedrock_id: 901, icon: String::new(), block: Some(0), uses, java: Vec::new(), behaviour: String::new() };
         let (mut b, mut got) = (Vec::new(), Vec::new());
-        registry_entry(&mut b, &planks);
+        registry_entry(&mut b, &planks, &planks.display);
         let mut r = Reader::new(&b);
         (r.str(64).unwrap(), r.i16_le().unwrap(), r.bool().unwrap(), r.zz32().unwrap(), r.u8().unwrap(), r.str(8).unwrap());
         walk(&mut r, 10, "", &mut got);
@@ -1287,7 +1287,7 @@ pub(crate) mod tests {
 
         // Without plugin items the registry is the vanilla one, byte for byte.
         if content::get().is_none() {
-            assert_eq!(registry_body(), crate::data::BEDROCK_ITEM_REGISTRY);
+            assert_eq!(registry_body("en_us"), crate::data::BEDROCK_ITEM_REGISTRY);
         }
     }
 }

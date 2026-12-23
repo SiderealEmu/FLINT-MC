@@ -82,12 +82,12 @@ pub enum CmdEvent {
         reset: bool,
         tree: Arc<crate::game::advancement::Tree>,
         added: Vec<usize>,
-        removed: Vec<String>,
+        removed: Vec<Arc<str>>,
         progress: Vec<(usize, Vec<Option<i64>>)>,
         show: bool,
     },
     /// Open this tab of the advancement screen (`select_advancements_tab`).
-    AdvancementTab(Option<String>),
+    AdvancementTab(Option<Arc<str>>),
     /// A spectator follows their camera: the server moved them here (no teleport).
     ViewPos(super::Pos),
     /// The server's tick rate and whether the game is frozen (`/tick`).

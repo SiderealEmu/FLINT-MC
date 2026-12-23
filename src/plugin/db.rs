@@ -146,6 +146,11 @@ impl Database {
         Ok(Database { conn, until, budget, call_end: None, max_mb, warned: false })
     }
 
+    /// The game does not wait for this one: let it wait for the others that write.
+    pub fn wait_longer(&self) {
+        let _ = self.conn.busy_timeout(Duration::from_secs(5));
+    }
+
     /// The statements from now on belong to a call that has to be over by `until`.
     pub fn set_call_end(&mut self, until: Instant) {
         self.call_end = Some(until);
