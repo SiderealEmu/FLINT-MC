@@ -52,6 +52,7 @@ pub mod machine;
 pub mod map;
 pub mod menu;
 pub mod mirage;
+pub mod shade;
 pub mod mob;
 pub mod particle;
 pub mod physics;
@@ -448,6 +449,8 @@ pub enum Event {
     /// Blocks this player is shown in place of the real ones from now on, whatever becomes of
     /// those (None: no longer; the real one follows). In the dimension they are in.
     Mirages(Arc<[([i32; 3], Option<u16>)]>),
+    /// A moving structure as blocks, for those too far away to see its entities.
+    Shade(shade::Shade),
     /// Block light as the server worked it out, for clients that cannot work it out
     /// themselves (`Sim::plugin_glow_keep`): chunks, each with the lowest and the highest
     /// block height whose light is to be sent again.

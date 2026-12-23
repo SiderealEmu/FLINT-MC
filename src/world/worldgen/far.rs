@@ -21,9 +21,10 @@ use crate::data::blocks::registry;
 
 /// The generation steps that show from above: lakes, local modifications (rocks, ice
 /// spikes, icebergs), surface structures, vegetation and the top layer (snow and ice).
-/// Left out: raw generation, underground structures, strongholds, ores, underground
-/// decoration and springs.
-pub const FAR_STEPS: u32 = 1 << 1 | 1 << 2 | 1 << 4 | 1 << 9 | 1 << 10;
+/// Raw generation too: vanilla has nothing in it here, and what a pack puts there is land.
+/// Left out: underground structures, strongholds, ores, underground decoration and springs.
+/// (Structures of packs and plugins are built whatever their step: `structure::Def::shows`.)
+pub const FAR_STEPS: u32 = 1 | 1 << 1 | 1 << 2 | 1 << 4 | 1 << 9 | 1 << 10;
 
 /// How far below a column's top the material rules still run (deeper is stone).
 const RULE_DEPTH: i32 = 8;
@@ -240,7 +241,7 @@ impl Generator {
     ///
     /// `structures`: the centre chunk's structure references, as for `decorate`. The
     /// structures of the steps that run are built: villages, outposts, temples, shipwrecks
-    /// and the like, not mineshafts or strongholds.
+    /// and the like, not mineshafts or strongholds; and all of packs' and plugins' own.
     pub fn decorate_far(&self, chunks: Vec<&mut Proto>, structures: Option<&[(usize, Vec<super::structure::Shared>)]>) {
         self.decorate_steps(chunks, structures, FAR_STEPS)
     }
