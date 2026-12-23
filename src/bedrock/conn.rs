@@ -12,6 +12,7 @@ use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, stored_blo
 use crate::net::pieces::Pieces;
 use crate::looks::SwordPlace;
 use crate::plugin::content::{self, BedrockPack};
+use crate::plugin::pictures::bedrock as pictures;
 use crate::text::Text;
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
@@ -310,6 +311,10 @@ struct Conn {
     want_join: bool,
     /// The client has the pack that gives it Java's look (src/looks).
     java_look: bool,
+    /// The pictures plugins show, which go as titles, and whether it has their pack.
+    titles: pictures::Titles,
+    /// It took the pictures' pack over this connection.
+    pictures_sent: bool,
     /// The packs the client still waits for: they go one after the other.
     packs_asked: std::collections::VecDeque<&'static BedrockPack>,
     /// It took the look's pack over this connection.
@@ -358,6 +363,9 @@ struct Conn {
     shopkeeper: bool,
     /// The chest this client was shown so that a plugin's item menu can open on it.
     fake_chest: Option<plugin_menu::FakeChest>,
+    /// The screen the server closed last, until the client has answered.
+    closing: Option<(u8, Instant)>,
+    sent_form: Option<plugin_menu::SentForm>,
     dead: bool,
     /// Item and experience-orb entities spawned on this client.
     entities: FxHashSet<i32>,
@@ -624,6 +632,8 @@ impl Conn {
             joined: false,
             want_join: false,
             java_look: false,
+            titles: pictures::Titles::default(),
+            pictures_sent: false,
             packs_asked: Default::default(),
             look_sent: false,
             sword_place,
@@ -655,6 +665,8 @@ impl Conn {
             screen_block: [0; 3],
             shopkeeper: false,
             fake_chest: None,
+            closing: None,
+            sent_form: None,
             dead: false,
             entities: Default::default(),
             tnt: HashSet::new(),
@@ -709,7 +721,8 @@ impl Conn {
         let mut idle = tokio::time::interval(Duration::from_secs(5));
         idle.tick().await;
         loop {
-            let deadline = [self.link.next_deadline(), self.tune_deadline(), self.fake_chest_deadline()].into_iter().flatten().min();
+            let deadline = [self.link.next_deadline(), self.tune_deadline(), self.screens_deadline()];
+            let deadline = deadline.into_iter().chain(self.split.subs.iter().flatten().map(|s| s.screens_deadline())).flatten().min();
             let [sub1, sub2, sub3] = &mut self.split.subs;
             tokio::select! {
                 d = rx.recv() => {
@@ -793,7 +806,8 @@ impl Conn {
                 return Ok(());
             }
             self.tune_turn();
-            self.fake_chest_turn();
+            self.screens_turn();
+            self.pictures_turn();
             self.split_drain();
             self.flush_batch();
             self.flush_net().await?;
@@ -1144,21 +1158,32 @@ impl Conn {
 
     /// The packs this server has for Bedrock clients, and whether they have to be taken: the
     /// one built from what plugins add (their items' icons and names), if they add anything,
-    /// and the one that gives them Java's look (src/looks).
+    /// the one that draws pictures on the screen, if a plugin shows any, and the one that gives
+    /// them Java's look (src/looks).
     fn packs(&self) -> (Vec<&'static BedrockPack>, bool) {
         let (plugins, look) = (content::get().and_then(|c| c.bedrock_pack()), crate::looks::bedrock_pack());
+        let drawn = Self::pictures_pack();
         let required = plugins.is_some() && self.cfg.plugins.require_pack || look.is_some() && self.cfg.looks.require_pack;
-        (plugins.into_iter().chain(look).collect(), required)
+        (plugins.into_iter().chain(drawn).chain(look).collect(), required)
     }
 
-    /// The client has its packs. Does it have Java's look? A client that may say no does not
-    /// tell whether it did, only that it is done.
+    fn pictures_pack() -> Option<&'static BedrockPack> {
+        content::get().filter(|c| c.pictures).map(|_| pictures::pack())
+    }
+
+    /// The client has its packs. Does it have Java's look, and the one that draws pictures? A
+    /// client that may say no does not tell whether it did, only that it is done.
     fn packs_done(&mut self) {
-        let Some(pack) = crate::looks::bedrock_pack() else { return };
-        if self.look_sent {
-            crate::looks::note_taken(pack, self.uuid);
-        }
-        self.java_look = self.packs().1 || self.look_sent || crate::looks::has_taken(pack, self.uuid);
+        let required = self.packs().1;
+        let taken = |pack: &BedrockPack, file: &str, sent: bool| {
+            if sent {
+                crate::looks::note_taken(file, pack, self.uuid);
+            }
+            required || sent || crate::looks::has_taken(file, pack, self.uuid)
+        };
+        let look = crate::looks::bedrock_pack().map(|p| taken(p, "java_on_bedrock", self.look_sent));
+        self.titles.on = Self::pictures_pack().is_some_and(|p| taken(p, "pictures_on_bedrock", self.pictures_sent));
+        self.java_look = look.unwrap_or(self.java_look);
     }
 
     /// ResourcePackStack: the packs the client applies, in order, which ends the pack
@@ -1226,6 +1251,7 @@ impl Conn {
         self.flush_batch();
         if start + PACK_CHUNK >= p.zip.len() {
             self.look_sent |= crate::looks::bedrock_pack().is_some_and(|l| l.id == p.id);
+            self.pictures_sent |= p.id == pictures::pack().id;
             self.next_pack();
         }
         Ok(())
@@ -1372,6 +1398,10 @@ impl Conn {
             (Stage::Spawning | Stage::Playing, MODAL_FORM_RESPONSE) => {
                 let form = r.uvar().map_err(derr)?;
                 let data = if r.bool().map_err(derr)? { Some(r.str(65536).map_err(derr)?.to_string()) } else { None };
+                let busy = data.is_none() && r.bool().unwrap_or(false) && r.u8().unwrap_or(0) == 1;
+                if self.form_refused(form, busy) {
+                    return Ok(());
+                }
                 self.game.send(ToGame::FormAnswer { id: self.id, form, answer: crate::game::form::Raw::Bedrock(data) });
             }
             (Stage::Spawning | Stage::Playing, COMMAND_BLOCK_UPDATE) => {
@@ -1515,6 +1545,7 @@ impl Conn {
         self.world = join.world.clone();
         self.events = Some(rx);
         self.tell_look();
+        self.tell_pictures();
         self.stage = Stage::Spawning;
         self.gamemode = join.gamemode;
         self.flight.flying = join.flying;
@@ -3155,13 +3186,12 @@ impl Conn {
             }
             // A plugin's form: the game lays it out from JSON and answers with its number.
             Event::Form { id, form } => {
-                let json = form.bedrock();
-                self.send(MODAL_FORM_REQUEST, |b| {
-                    b.uvar(*id);
-                    b.str(&json);
-                });
+                self.form_open(*id, form.bedrock());
             }
-            Event::CloseForm => self.send(CLIENTBOUND_CLOSE_FORM, |_| {}),
+            Event::CloseForm => {
+                self.sent_form = None;
+                self.send(CLIENTBOUND_CLOSE_FORM, |_| {});
+            }
             Event::Toast { title, message, .. } => self.send(TOAST_REQUEST, |b| {
                 b.str(title);
                 b.str(message);
@@ -3171,10 +3201,7 @@ impl Conn {
                 // are shown one below the other in a window. Nobody waits for its answer
                 // (form 0 is no plugin's).
                 let json = serde_json::json!({ "type": "form", "title": title, "content": pages.join("\n\n"), "buttons": [{ "text": "OK" }] });
-                self.send(MODAL_FORM_REQUEST, |b| {
-                    b.uvar(0);
-                    b.str(&json.to_string());
-                });
+                self.form_open(0, json.to_string());
             }
             Event::Cmd(ev) => self.cmd_event(ev),
             Event::Fx(fx) => self.fx_event(fx),

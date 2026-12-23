@@ -104,8 +104,6 @@ impl Goal for OpenDoor {
 /// `BreakDoorGoal.getDoorBreakTime`: 12 seconds (the shorter time vindicators ask for never
 /// counts).
 pub const DOOR_BREAK_TIME: i32 = 240;
-/// Ticks an arm swing lasts (`isSwinging`).
-const SWING: u64 = 6;
 
 /// `BreakDoorGoal`: beat on a closed door for 12 seconds until it breaks, on the
 /// difficulties in `valid` and only with mob griefing.
@@ -116,12 +114,11 @@ pub struct BreakDoor {
     time: i32,
     /// `lastBreakProgress` (kept from door to door, as in vanilla).
     progress: i32,
-    swung: u64,
 }
 
 impl BreakDoor {
     pub fn new(valid: fn(Difficulty) -> bool) -> BreakDoor {
-        BreakDoor { door: Door::default(), valid, time: 0, progress: -1, swung: 0 }
+        BreakDoor { door: Door::default(), valid, time: 0, progress: -1 }
     }
     fn crack(&self, m: &Mob, cx: &mut Cx, stage: i32) {
         let ticks = DOOR_BREAK_TIME as u16;
@@ -151,9 +148,8 @@ impl Goal for BreakDoor {
         if m.rng.int(20) == 0 {
             // The blow on the door (Bedrock's level event 1010).
             cx.push(Action::LevelEvent { pos: self.door.pos, java: 1019, bedrock: 1010, data: 0 });
-            if cx.tick >= self.swung + SWING {
-                self.swung = cx.tick;
-                cx.push(Action::Swing { id: m.id, offhand: false });
+            if m.swing.is_none() {
+                cx.push(m.blow(false));
             }
         }
         self.time += 1;

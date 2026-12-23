@@ -325,6 +325,7 @@ impl Conn {
         sub.tune.tuner.set_device(self.tune.tuner.device.clone());
         sub.level = sub.tune.tuner.profile().compression;
         sub.java_look = self.java_look;
+        sub.titles.on = self.titles.on;
         // No key exchange and no resource packs for a sub-client: login success, then the game.
         sub.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
         sub.want_join = true;
@@ -367,7 +368,8 @@ impl Conn {
                 sub.tune.tuner.latency(Duration::from_millis(ms as u64));
             }
             sub.tune_turn();
-            sub.fake_chest_turn();
+            sub.screens_turn();
+            sub.pictures_turn();
             sub.flush_batch();
             let gone = sub.link.closed() || sub.view.kicked;
             for seg in std::mem::take(&mut sub.split.out) {

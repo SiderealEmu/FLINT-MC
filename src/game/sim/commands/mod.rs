@@ -794,7 +794,7 @@ impl Sim {
 
     /// The source's eye position (its entity's eyes, or its position).
     fn eye_pos(&self, src: &Source) -> [f64; 3] {
-        let h = src.entity.and_then(|id| self.ent(id)).map(|e| e.eye).unwrap_or(0.0);
+        let h = src.entity.and_then(|id| self.ent_anywhere(id)).map(|e| e.eye).unwrap_or(0.0);
         [src.pos[0], src.pos[1] + h, src.pos[2]]
     }
 

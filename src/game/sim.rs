@@ -326,6 +326,9 @@ mod plugin_trade_tests;
 #[cfg(test)]
 mod plugin_npc_tests;
 mod plugin_templates;
+mod plugin_times;
+#[cfg(test)]
+mod plugin_time_tests;
 mod plugin_areas;
 #[cfg(test)]
 mod plugin_area_tests;
@@ -5293,6 +5296,7 @@ impl Sim {
         p.inv.begin();
         p.snap.equipment = Arc::new(p.equipment());
         // Others see the new body whole (not with the health it died with).
+        p.snap.look = Default::default();
         p.snap.look = Arc::new(p.look());
         let pos = Pos { x: sx, y: sy, z: sz, yaw: spawn_yaw, pitch: spawn_pitch, on_ground: true };
         if from != to {

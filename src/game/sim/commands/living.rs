@@ -72,7 +72,7 @@ impl Sim {
             let Some(item) = held.clone().filter(|i| !i.is_empty()) else {
                 if single {
                     let why = if held.is_some() { "commands.enchant.failed.itemless" } else { "commands.enchant.failed.entity" };
-                    return Err(CmdError::tr(why, vec![t(self.name_anywhere(id).to_plain())]));
+                    return Err(CmdError::tr(why, vec![t(self.display_name(id).to_plain())]));
                 }
                 continue;
             };
@@ -334,8 +334,21 @@ impl Sim {
             self.enter_ent(id);
             let living = self.players.contains_key(&id) || self.mob(id).is_some_and(|m| m.t.has(crate::game::mob::MobType::LIVING));
             if living {
-                self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::SwingArm { id, hand, kind, duration })));
                 tr.track(id, 1);
+                let motion = arm::Motion { kind, ticks: duration };
+                let begins = match self.is_player(id) {
+                    true => self.arm_begins(id, motion),
+                    false => self.mob_mut(id).is_some_and(|m| m.swings(motion)),
+                };
+                if !begins {
+                    continue;
+                }
+                let swing = Event::Cmd(Arc::new(command_out::CmdEvent::SwingArm { id, hand, kind, duration }));
+                if self.is_player(id) || self.mobs.seen.values().any(|s| s.binary_search(&id).is_ok()) {
+                    self.broadcast(swing);
+                } else {
+                    self.mobs.at_sight.push(swing);
+                }
             }
         }
         self.enter(src.dim);
