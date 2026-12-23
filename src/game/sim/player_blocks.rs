@@ -262,7 +262,7 @@ impl Sim {
     /// `applyEffectsFromBlocks`: what the player stands on, then all it met on its way, then
     /// rain, and the count of ticks in a fire.
     pub(super) fn player_block_effects(&mut self, id: i32) {
-        let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return };
+        let Some(p) = self.players.get_mut(&id).filter(|p| !p.laid_to_rest()) else { return };
         let mut moves = p.take_moves();
         if p.gamemode == 3 {
             return;

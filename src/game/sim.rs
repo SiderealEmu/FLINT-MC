@@ -2769,7 +2769,7 @@ impl Sim {
         // `hasChangedDimension` on the teleport confirmation that comes first).
         p.portal.changing = false;
         // (All that is heard of the dead is that a Java client is where it was put.)
-        let gone = p.dead && (p.body_gone() || p.snap.edition == Edition::Bedrock);
+        let gone = p.laid_to_rest();
         if gone || p.snap.pos == pos {
             p.move_tick = 0;
             if !gone && p.vehicle.is_none() && p.sleep.bed.is_none() {
@@ -3541,14 +3541,14 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let eye = p.eye();
-        let alive = !p.dead;
+        let there = !p.laid_to_rest();
         for (slot, item) in std::mem::take(&mut p.broke_later) {
             // `LivingEntity.onEquippedItemBroken`: the player was told at once.
             self.broadcast_near_except(Some(id), pos, 512.0, Event::ItemBroke { id, slot });
             self.broadcast_near_except(Some(id), pos, 64.0, Event::break_sound(eye));
             self.plugin_broke(id, slot, &item);
         }
-        if alive {
+        if there {
             self.env_base_tick(id);
         }
         if let Some(p) = self.players.get_mut(&id) {
@@ -3570,6 +3570,10 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead {
             melee::draw_indicator(p, combat::Meter::Off);
+            // (The body can still be dressed.)
+            if !p.laid_to_rest() && p.changed_clothes() {
+                p.dress();
+            }
             p.death_ticks += 1;
             if p.death_ticks == 20 {
                 // The body vanishes for everyone else in a puff of smoke (`tickDeath`).

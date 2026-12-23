@@ -277,9 +277,13 @@ def compare(said, title, kind_of):
         if LANE and n != int(LANE): continue
         if sorted(a[n]) != sorted(twin[n]): dice += 1
         va, vt, vb = (collections.Counter(x[n]) for x in (a, twin, b))
-        if va != vt and not LANE: continue
+        apart = sorted(((va - vt) + (vt - va)).elements())
+        # (From where chance had its say, nothing can be said.)
+        chance = apart[0][0] if apart else 9999
+        if not LANE: va, vb = (collections.Counter({l: k for l, k in c.items() if l[0] < chance}) for c in (va, vb))
         lines = [(l, 'only vanilla') for l in (va - vb).elements()] + [(l, 'only flint  ') for l in (vb - va).elements()]
         if SHOW: lines += [(l, 'both        ') for l in (va & vb).elements()]
+        if apart: print(f'  dice in lane {n} from {chance}: {" ".join(map(str, apart[0][1:]))[:130]}')
         if not lines: continue
         differ += 1
         lines.sort()

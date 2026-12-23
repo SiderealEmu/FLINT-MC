@@ -192,7 +192,7 @@ impl Sim {
 
     /// `ServerPlayer.teleport`. Whether the player went.
     fn travel_player(&mut self, id: i32, trip: &Trip, as_rider: bool) -> bool {
-        let Some(at) = self.place_of(id) else { return false };
+        let Some(at) = self.place_of(id).filter(|_| !self.players.get(&id).is_some_and(|p| p.body_gone())) else { return false };
         // (`removeVehicle`: a player does not step down beside it first, so a teleport by some
         // steps counts from the seat.)
         if !as_rider && let Some(vehicle) = self.vehicle_of(id) {

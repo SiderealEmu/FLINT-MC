@@ -236,9 +236,8 @@ impl Run<'_, '_> {
         }
         let id = m.id;
         let hit = m.bb().inflate(0.2, 0.0, 0.2);
-        let found: Vec<(i32, bool, u16)> =
-            self.sim.scene_now().bumped(&hit, id).into_iter().filter(|e| e.pushable()).map(|e| (e.id, e.player, e.ty)).collect();
-        for (eid, player, t) in found {
+        let scene = self.sim.scene_now();
+        for Touched { id: eid, player, ty: t, .. } in self.sim.cart_meets(&scene, &m, &hit, false) {
             if player || t == ty::IRON_GOLEM || mc::is_minecart(t) || !m.passengers.is_empty() || self.sim.vehicle_of(eid).is_some() {
                 continue;
             }
@@ -256,18 +255,11 @@ impl Run<'_, '_> {
     /// `pushEntities`: a cart one could ride pushes players, iron golems, carts, and (when it
     /// carries someone) everything; any other cart pushes only carts. True: it pushed.
     fn push(&mut self, m: &mut Mob) -> bool {
-        let id = m.id;
         let hit = m.bb().inflate(1.0e-7, 1.0e-7, 1.0e-7);
         let rideable = mc::rideable(m);
-        let passengers = m.passengers.clone();
-        let found: Vec<Touched> = self
-            .sim
-            .scene_now()
-            .bumped(&hit, id)
-            .into_iter()
-            .filter(|e| if rideable { e.pushable() } else { !passengers.contains(&e.id) && e.pushable() && mc::is_minecart(e.ty) })
-            .map(|e| Touched { id: e.id, ty: e.ty, player: e.player, pos: e.pos, bb: e.bb })
-            .collect();
+        let scene = self.sim.scene_now();
+        let mut found = self.sim.cart_meets(&scene, m, &hit, !rideable);
+        found.retain(|e| rideable || !m.passengers.contains(&e.id));
         let mut pushed = false;
         for e in found {
             if rideable && !(e.player || e.ty == ty::IRON_GOLEM || mc::is_minecart(e.ty) || !m.passengers.is_empty() || self.sim.vehicle_of(e.id).is_some()) {
