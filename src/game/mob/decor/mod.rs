@@ -571,10 +571,16 @@ fn spawn_at(m: &Mob, cx: &mut Cx, stack: ItemStack, y_off: f32) {
     cx.push(Action::DropItem { pos, stack, vel: None });
 }
 
+/// The item of a plugin's painting that no ordinary painting item becomes.
+fn rare_painting(m: &Mob) -> Option<ItemStack> {
+    let p = crate::plugin::content::get().filter(|_| m.ty == id::PAINTING)?.painting(variant_name(variant(m)))?;
+    (!p.common).then(|| p.stack())
+}
+
 /// The entity's own item, keeping a custom name.
 fn own_item(m: &Mob) -> ItemStack {
     let Some(i) = crate::data::items::item_id(m.t.name) else { return ItemStack::EMPTY };
-    let mut stack = ItemStack::new(i, 1);
+    let mut stack = rare_painting(m).unwrap_or_else(|| ItemStack::new(i, 1));
     if let Some(name) = &m.custom_name {
         stack.set_component("custom_name", (**name).clone());
     }
@@ -623,6 +629,9 @@ fn frame_drop(m: &mut Mob, cx: &mut Cx, by: Option<i32>, with_frame: bool) {
 
 /// `Entity.getPickResult`: the item a creative player gets by picking it.
 pub fn pick_item(m: &Mob) -> ItemStack {
+    if let Some(own) = rare_painting(m) {
+        return own;
+    }
     let named = |n: &str| crate::data::items::item_id(n).map_or(ItemStack::EMPTY, |i| ItemStack::new(i, 1));
     match m.ty {
         id::ITEM_FRAME | id::GLOW_ITEM_FRAME => {

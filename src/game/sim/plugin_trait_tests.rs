@@ -29,6 +29,7 @@ fn item(name: &str, behaviour: ItemBehaviour, traits: ItemTraits) -> (String, pl
         enchanting: None,
         in_hand: None,
         traits: Some(traits),
+        song: None,
     };
     ("gems".to_string(), item)
 }

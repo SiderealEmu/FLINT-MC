@@ -44,6 +44,7 @@ use super::models::{self, Model};
 use super::languages::{Line, Names};
 use super::pack_files::{self, Extra};
 use super::player_moves::{self, Move};
+use super::arts::{self, Painting};
 use super::skins::{self, OwnSkin};
 use super::sounds::{self, Sound};
 use super::runtime::bindings::flint::plugin::types::{PlantBoneMeal, Tree as PluginTree};
@@ -116,11 +117,23 @@ pub struct Item {
     /// The components Java clients are told of every item: its cooldown group (`use_cooldown`)
     /// and how rare it is.
     pub java: Vec<(u16, Vec<u8>)>,
+    /// The song a jukebox plays with it in, by its id.
+    pub song: Option<String>,
+    /// The component that tells Java clients so.
+    pub disc: OnceLock<Option<(u16, Vec<u8>)>>,
     /// The behaviour as the plugin wrote it, to see whether a reload changed it.
     pub behaviour: String,
 }
 
 impl Item {
+    /// The component that makes it a disc for Java clients. (It says the song by its number,
+    /// which nobody knows before all data packs are read.)
+    pub fn disc(&self) -> Option<&(u16, Vec<u8>)> {
+        let song = self.song.as_ref()?;
+        let coded = || Some((super::item_uses::component("jukebox_playable"), super::item_uses::coded("jukebox_playable", &crate::nbt::Tag::String(song.clone()))?));
+        self.disc.get_or_init(coded).as_ref()
+    }
+
     /// Whether it is worn as armour.
     pub fn is_armour(&self) -> bool {
         self.uses.as_ref().is_some_and(|u| matches!(u.kind, super::item_uses::Kind::Armour(..)))
@@ -400,6 +413,8 @@ pub struct Registry {
     /// By id.
     moves: Vec<Move>,
     skins: Vec<OwnSkin>,
+    /// By id.
+    paintings: Vec<Painting>,
     /// The names of all this in the languages the plugins have them in.
     pub names: Names,
     /// What turns up in each biome with the plugins' mobs among it, once it was asked for.
@@ -906,6 +921,11 @@ pub struct Declared {
     pub player_animations: Vec<(String, super::PlayerAnimations)>,
     /// For people who are no players (`plugin::skins`).
     pub skins: Vec<(String, super::CustomSkin)>,
+    /// To hang on walls (`plugin::arts`, which made data pack files of the rest of them, and of
+    /// songs and horns).
+    pub paintings: Vec<Painting>,
+    /// How far songs and horns carry plugins' sounds, in blocks, by the sounds' ids.
+    pub far: BTreeMap<String, u32>,
     pub look: Vec<(String, super::LookSetting)>,
     /// What each plugin says in several languages (`plugin::languages`).
     pub languages: Vec<(String, Arc<super::languages::Texts>)>,
@@ -929,6 +949,8 @@ pub struct Checked {
     moves: Vec<Move>,
     /// By id.
     skins: Vec<OwnSkin>,
+    /// By id.
+    paintings: Vec<Painting>,
     translated: Names,
     /// What there was no room for, for the owner.
     pub left_out: Vec<String>,
@@ -1234,9 +1256,14 @@ pub fn check(mut declared: Declared) -> Checked {
         Drops::Items { item, min, max, chance } => wrong(&BlockDrop { item: item.clone(), min: *min, max: *max, chance: *chance }),
         Drops::Itself => None,
     });
-    let sounds = sounds::check(declared.sounds, &mut left_out);
+    let mut sounds = sounds::check(declared.sounds, &mut left_out);
+    for s in &mut sounds {
+        s.far = declared.far.get(&s.id).copied().filter(|far| *far > s.range);
+    }
     let skins = skins::check(declared.skins, &mut left_out);
-    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, extra, moves, skins, translated: Names::new(declared.languages), left_out }
+    let actors: std::collections::HashSet<&str> = models.iter().map(|m| m.id.as_str()).chain(mobs::shapes_of(&mobs).map(|s| s.actor.as_str())).collect();
+    let paintings = arts::settle(declared.paintings, |name| actors.contains(name));
+    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, extra, moves, skins, paintings, translated: Names::new(declared.languages), left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
@@ -1312,6 +1339,7 @@ impl Checked {
             && self.extra.is_empty()
             && self.moves.is_empty()
             && self.skins.is_empty()
+            && self.paintings.is_empty()
             && self.translated.is_empty()
     }
 
@@ -1452,7 +1480,7 @@ impl Registry {
             return None;
         }
         let only_biomes = checked.adds_nothing();
-        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, extra, moves, skins, translated, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, extra, moves, skins, paintings, translated, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -1508,6 +1536,8 @@ impl Registry {
                             block: None,
                             uses: super::item_uses::build(id, it, carrier),
                             java: vec![super::item_uses::java_cooldown(id), super::traits::java_rarity(it.traits.as_ref())],
+                            song: it.song.as_ref().map(|s| arts::own_id(split(id).0, s)),
+                            disc: OnceLock::new(),
                             behaviour: super::item_uses::describe(it),
                         }
                     }
@@ -1532,6 +1562,8 @@ impl Registry {
                             block: Some(*k),
                             uses,
                             java: vec![super::item_uses::java_cooldown(id), super::traits::java_rarity(b.item_traits.as_ref())],
+                            song: None,
+                            disc: OnceLock::new(),
                             behaviour: super::traits::describe(b.item_traits.as_ref()),
                         }
                     }
@@ -1660,8 +1692,8 @@ impl Registry {
             }
         }
         let mut reg = Registry {
-            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &skins, on_screen, &translated, &extra.java),
-            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &categories, &moves, &super::biome_looks::own(), &translated, &extra.bedrock),
+            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, on_screen, &translated, &extra.java),
+            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &categories, &moves, &super::biome_looks::own(), &translated, &extra.bedrock),
             carrier,
             items,
             categories,
@@ -1674,6 +1706,7 @@ impl Registry {
             extra: extra.packed(),
             moves,
             skins,
+            paintings,
             names: translated,
             own_spawns: OnceLock::new(),
             mob_settings: crate::world::dimtype::PerType::new(),
@@ -1698,7 +1731,7 @@ impl Registry {
     /// The pack Bedrock clients get: none when all that plugins add is for Java (pictures,
     /// skins).
     pub fn bedrock_pack(&self) -> Option<&BedrockPack> {
-        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty() && self.extra.bedrock.is_empty() && self.moves.is_empty() && mobs::shapes_of(&self.mobs).next().is_none()) || super::biome_looks::any()).then_some(&self.bedrock)
+        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty() && self.extra.bedrock.is_empty() && self.moves.is_empty() && mobs::shapes_of(&self.mobs).next().is_none() && self.paintings.is_empty()) || super::biome_looks::any()).then_some(&self.bedrock)
     }
 
     /// What the companion mod is told of how the world looks (`plugin::pack_files`).
@@ -1739,6 +1772,16 @@ impl Registry {
     /// A plugin's own skin by its id (`market:keeper`).
     pub fn skin(&self, id: &str) -> Option<&OwnSkin> {
         self.skins.binary_search_by(|s| s.id.as_str().cmp(id)).ok().map(|i| &self.skins[i])
+    }
+
+    /// A plugin's own painting by its id (`gems:dawn`).
+    pub fn painting(&self, id: &str) -> Option<&Painting> {
+        self.paintings.binary_search_by(|p| p.id.as_str().cmp(id)).ok().map(|i| &self.paintings[i])
+    }
+
+    /// By id.
+    pub fn paintings(&self) -> &[Painting] {
+        &self.paintings
     }
 
     /// What plugins' own mobs add to what turns up in each biome.
@@ -2001,7 +2044,7 @@ impl Registry {
     /// Whether two registries hold the same content (a reload found nothing new). The order the
     /// plugins declared it in does not count.
     pub fn same_as(&self, other: &Registry) -> bool {
-        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs && self.extra.look == other.extra.look && self.moves == other.moves && self.skins == other.skins
+        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs && self.extra.look == other.extra.look && self.moves == other.moves && self.skins == other.skins && self.paintings == other.paintings
     }
 
     /// What is not in the packs: how blocks and items behave.
@@ -2372,6 +2415,7 @@ fn java_pack(
     sounds: &[Sound],
     own_mobs: &[OwnMob],
     own_skins: &[OwnSkin],
+    paintings: &[Painting],
     on_screen: bool,
     names: &Names,
     own_files: &BTreeMap<String, Vec<u8>>,
@@ -2665,6 +2709,7 @@ fn java_pack(
     sounds::java_files(sounds, &mut zip);
     mobs::java_files(own_mobs, &mut zip);
     skins::java_files(own_skins, &mut zip);
+    arts::java_files(paintings, &mut zip);
     if !icons.is_empty() {
         // One picture to a provider, as tall as a capital letter and on the same line.
         // Fonts add up across packs, so these lines join the game's own.
@@ -2748,6 +2793,7 @@ fn bedrock_pack(
     models: &[Model],
     added_sounds: &[Sound],
     own_mobs: &[OwnMob],
+    paintings: &[Painting],
     categories: &[Category],
     moves: &[Move],
     biomes: &[super::biome_looks::OwnBiome],
@@ -2939,6 +2985,7 @@ fn bedrock_pack(
     }
     files.extend(super::marks::bedrock_files(icons, icon_textures));
     models::bedrock_files(models, &mut files);
+    arts::bedrock_files(paintings, &mut files);
     for shape in mobs::shapes_of(own_mobs) {
         shape.bedrock_files(&mut files);
     }
@@ -3353,6 +3400,7 @@ pub mod tests {
             enchanting: None,
             in_hand: None,
             traits: None,
+            song: None,
         }
     }
 

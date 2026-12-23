@@ -30,7 +30,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.91.0";
+pub const API_VERSION: &str = "0.92.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -860,6 +860,8 @@ impl Runtime {
         let deadline = self.plugins.deadline;
         let mut out = content::Declared::default();
         let mut enchantments = Vec::new();
+        let mut arts = Vec::new();
+        let mut lengths = BTreeMap::new();
         for mut p in self.plugins.iter_mut() {
             let p = &mut *p;
             if let Some(c) = call(p, &mut NoServer, deadline, For::Itself, None, |b, s| b.call_content(s)) {
@@ -875,6 +877,11 @@ impl Runtime {
                 out.models.extend(c.models.into_iter().map(|m| (p.info.id.clone(), m)));
                 if !c.enchantments.is_empty() {
                     enchantments.push((p.info.clone(), c.enchantments, !p.off && p.why.is_none()));
+                }
+                let own = super::arts::Arts { songs: c.songs, horns: c.horns, paintings: c.paintings };
+                super::arts::lengths(&p.info.id, &c.sounds, &mut lengths);
+                if !own.is_empty() {
+                    arts.push((p.info.clone(), own));
                 }
                 if p.off || p.why.is_some() {
                     continue;
@@ -895,6 +902,36 @@ impl Runtime {
             }
         }
         let names = super::languages::Names::new(out.languages.clone());
+        fn into_pack(packs: &mut Vec<PluginPack>, info: &PluginInfo, files: Vec<(String, serde_json::Value)>) {
+            let at = packs.iter().position(|p| p.plugin() == info.id).unwrap_or_else(|| {
+                packs.push(PluginPack::new(&info.id, &info.name, Vec::new()));
+                packs.len() - 1
+            });
+            files.into_iter().for_each(|(path, json)| packs[at].add(path, json));
+        }
+        for (info, own) in arts {
+            let made = super::arts::make(&info.id, own, &lengths, &names, &mut out.notes);
+            into_pack(&mut out.world_files, &info, made.files);
+            out.paintings.extend(made.paintings);
+            for (sound, blocks) in made.far {
+                let most = out.far.entry(sound).or_default();
+                *most = blocks.max(*most);
+            }
+        }
+        for (plugin, it) in &mut out.items {
+            let Some(song) = it.song.as_ref().map(|s| super::arts::own_id(plugin, s)) else { continue };
+            let (space, name) = song.split_once(':').unwrap_or_default();
+            let path = format!("{space}/jukebox_song/{name}.json");
+            // (Anybody else's may come with a data pack of the world.)
+            let there = match space {
+                "minecraft" => crate::vanilla::datapack().contains(&format!("jukebox_song/{name}")),
+                _ => space != plugin || out.world_files.iter().any(|p| p.files.contains_key(&path)),
+            };
+            if !there {
+                out.notes.push(format!("the item {plugin}:{} is no disc: there is no song {song}", it.name));
+                it.song = None;
+            }
+        }
         for (info, list, run) in enchantments {
             let has_tag = |tag: &str| {
                 let (space, name) = tag.trim_start_matches('#').split_once(':').unwrap_or(("minecraft", tag));
@@ -903,11 +940,7 @@ impl Runtime {
             };
             let (files, fits) = super::enchants::files(&info.id, list, &names, run, has_tag, &mut out.notes);
             out.enchantments.extend(fits);
-            let at = out.world_files.iter().position(|p| p.plugin() == info.id).unwrap_or_else(|| {
-                out.world_files.push(PluginPack::new(&info.id, &info.name, Vec::new()));
-                out.world_files.len() - 1
-            });
-            files.into_iter().for_each(|(path, json)| out.world_files[at].add(path, json));
+            into_pack(&mut out.world_files, &info, files);
         }
         out.world_files.retain(|p| !p.files.is_empty() || !p.merges.is_empty());
         // As they start, not as they are asked: what a plugin needs comes before it.

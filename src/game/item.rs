@@ -387,7 +387,7 @@ impl ItemStack {
     fn plugin_components(&self) -> impl Iterator<Item = &'static (u16, Vec<u8>)> + use<> {
         let it = crate::plugin::content::get().filter(|c| self.id == c.carrier).and_then(|c| c.of(self));
         let uses = it.and_then(|it| it.uses.as_ref()).map_or(&[][..], |u| u.java());
-        uses.iter().chain(it.into_iter().flat_map(|it| &it.java))
+        uses.iter().chain(it.into_iter().flat_map(|it| it.java.iter().chain(it.disc())))
     }
 
     /// `write_java_own_patch`, with the tooltip Bedrock would show where Java players get

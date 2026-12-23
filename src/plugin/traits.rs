@@ -299,6 +299,7 @@ mod tests {
             enchanting: None,
             in_hand: None,
             traits,
+            song: None,
         };
         ("gems".to_string(), item)
     }

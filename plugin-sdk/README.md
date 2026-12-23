@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.91.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.92.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -3348,11 +3348,12 @@ fn on_join(&mut self, player: Player) -> Outcome {
 }
 ```
 
-- **Names** of what the plugin adds have the keys `item.<name>`, `block.<name>`, `entity.<name>`
-  and `enchantment.<name>`; `name` is the plugin's own. Every player's game shows them in its own
-  language: in inventories and chests, in death messages, in Bedrock's creative inventory.
-  (Bedrock's games are told names of blocks and items; enchantments and what stands in the chat
-  come in English there.) They are read as the server starts.
+- **Names** of what the plugin adds have the keys `item.<name>`, `block.<name>`, `entity.<name>`,
+  `enchantment.<name>`, `song.<name>`, `horn.<name>` and `painting.<name>`; `name` is the plugin's
+  own. Every player's game shows them in its own language: in inventories and chests, in death
+  messages, in Bedrock's creative inventory. (Bedrock's games are told names of blocks and items;
+  the others, and what stands in the chat, come in English there.) They are read as the server
+  starts.
 - **Texts of its own** have any other key. `player.translate(key, args)` gives one in the
   player's language, `player.send_translated` sends it, and `server::translate(key, args, language)`
   takes any language. `%s` is the next argument, `%2$s` the second one. A reload takes new ones.
@@ -3396,6 +3397,48 @@ travel in the pack Flint sends to players of both editions.
 - `category` is the volume slider it goes by, `long()` is for music and anything else that
   takes longer than a few seconds, and `subtitle` is what Java players with subtitles on
   read.
+
+### Music discs, goat horns and paintings
+
+```rust
+fn content() -> Content {
+    Content::new()
+        .sound(CustomSound::new("waltz", include_bytes!("../assets/waltz.ogg")).category(SoundCategory::Record).long())
+        .song(CustomSong::new("waltz", "waltz", "Flint - Waltz for Sparks").comparator(9))
+        .item(CustomItem::new("waltz_disc", "Music Disc", include_bytes!("../assets/waltz_disc.png")).disc("waltz"))
+        .sound(CustomSound::new("muster", include_bytes!("../assets/muster.ogg")).category(SoundCategory::Record))
+        .horn(CustomHorn::new("muster", "muster", "Muster").seconds(3.0).range(128.0))
+        .painting(CustomPainting::new("dawn", include_bytes!("../assets/dawn.png"), 4, 2).title("Dawn").author("Flint"))
+}
+
+player.give("gallery:waltz_disc", 1)?;
+player.give_stack(&ItemStack::horn("gallery:muster"))?;
+player.give_stack(&ItemStack::painting("gallery:dawn"))?;
+```
+
+All three work as the game's own do, for players of both editions.
+
+- **A song** has a sound, one of the plugin's or any other by its id, and a title that players read as
+  it starts. `.disc("waltz")` makes an item a music disc with it. Players put it into jukeboxes, and so
+  do hoppers; everybody within 64 blocks hears it, the jukebox gives off redstone power until it is
+  over, allays dance, and a comparator reads what `.comparator(...)` says. It plays as long as its
+  recording is. For a sound that is not the plugin's say how long: `.seconds(95.0)`.
+- An item can play a song of the game (`.disc("minecraft:cat")`) or of another plugin. Any other item
+  becomes a disc by the component `{"minecraft:jukebox_playable":"gallery:waltz"}`.
+- **A horn's call** has a sound, how long a player holds the horn up (and has to wait until any horn
+  sounds for them again), and how far it carries. The item is the game's goat horn with that call.
+- **A painting** has a picture with the painting's proportions, 16 pixels to a block like the game's or
+  finer, and a size in blocks, up to 16 on a side. Only its own item becomes it, and that is what it
+  drops. With `.common()` the game's painting items turn into it by chance too, and it drops one of
+  those again.
+- To put one of the last two into a recipe's result, a chest or an offer, use the stack
+  `ItemStack::horn` and `ItemStack::painting` give.
+- Titles can be in several [languages](#several-languages): `song.waltz`, `horn.muster` and
+  `painting.dawn`.
+- The paintings of a plugin that is switched off stay where they hang. Once the plugin is gone
+  altogether, one of the game's own hangs there, for good, as with those of a data pack.
+
+The [`gallery`](examples/gallery/src/lib.rs) example has one of each: `/gallery`.
 
 ### Files of your own in the resource packs
 
@@ -4519,6 +4562,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`masks`](examples/masks/src/lib.rs) makes a fox or a stranger of whoever puts on one of its masks.
 - [`wardrobe`](examples/wardrobe/src/lib.rs) gives players another skin: one of its own from a menu, or
   anybody's with `/skin of <player>`.
+- [`gallery`](examples/gallery/src/lib.rs) has a music disc with a waltz of its own, a goat horn that
+  musters, and two paintings.
 - [`hub`](examples/hub/src/lib.rs) takes players from one server of a network to another, from a menu
   or with `/server <name>`.
 - [`scout`](examples/scout/src/lib.rs) is for explorers: the way to the nearest village, with a flag

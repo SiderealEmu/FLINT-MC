@@ -598,11 +598,7 @@ impl Conn {
             }
             CmdEvent::StopSound { id, .. } => {
                 let name = id.as_deref().map(|s| self.blow_sound(s).unwrap_or_else(|| crate::bedrock::sounds::bedrock(s).0.to_string()));
-                self.send(STOP_SOUND, |b| {
-                    b.str(name.as_deref().unwrap_or(""));
-                    b.bool(name.is_none()); // stop all
-                    b.bool(false);
-                });
+                self.stop_sound(name.as_deref());
             }
             CmdEvent::PlayerGameMode { id, gamemode, .. } => {
                 if *id != self.id {
